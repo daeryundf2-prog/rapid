@@ -4,8 +4,11 @@ import {
   codeId,
   countBucket,
   emit,
+  filterApplied,
   gridLoaded,
   gridSorted,
+  intakeCardOpened,
+  outputDownloaded,
   sessionStarted,
   setTelemetryEnabled,
   stageEntered,
@@ -30,6 +33,9 @@ const ALLOWED: Record<TelemetryEvent["event"], readonly string[]> = {
   grid_sorted: ["surface", "column_kind", "direction", "scope", "loaded_rows_bucket", "total_rows_bucket"],
   review_stage_entered: ["stage"],
   review_tag_applied: ["action", "row_count", "source_surface", "artifact_type"],
+  intake_card_opened: ["card", "action"],
+  filter_applied: ["kind", "scope", "count_bucket"],
+  output_downloaded: ["format", "source"],
 };
 
 describe("countBucket", () => {
@@ -88,6 +94,20 @@ describe("event builders", () => {
       run_id: "r1",
       props: { stage: "review" },
     });
+    expect(intakeCardOpened("r1", "unanalyzed", "open")).toEqual({
+      event: "intake_card_opened",
+      run_id: "r1",
+      props: { card: "unanalyzed", action: "open" },
+    });
+    expect(filterApplied("quick_range", "server", 42)).toEqual({
+      event: "filter_applied",
+      props: { kind: "quick_range", scope: "server", count_bucket: "10-99" },
+    });
+    expect(outputDownloaded("xlsx", "artifact_export", "r1")).toEqual({
+      event: "output_downloaded",
+      run_id: "r1",
+      props: { format: "xlsx", source: "artifact_export" },
+    });
   });
 
   it("never carry paths, file names or free text", () => {
@@ -118,6 +138,9 @@ describe("event builders", () => {
         artifactType: PATH,
         tag: "중요",
       }),
+      intakeCardOpened("r1", "other", "refresh"),
+      filterApplied("condition", "loaded", 7),
+      outputDownloaded("other", "export", "r1"),
     ];
     for (const event of events) {
       expect(Object.keys(event.props).every((key) => ALLOWED[event.event].includes(key))).toBe(true);

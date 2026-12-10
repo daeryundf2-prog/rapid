@@ -221,6 +221,19 @@ EVENTS: Mapping[str, Mapping[str, Prop]] = {
         "component": enum("api", "run", "worker"),
         "app_version": VERSION_PROP,
     },
+    "intake_card_opened": {
+        "card": enum("briefing", "first_todo", "evidence_source", "unanalyzed", "problems", "overview"),
+        "action": enum("open", "expand", "hide", "refresh", "retry"),
+    },
+    "filter_applied": {
+        "kind": enum("quick_range", "clock", "flag", "condition", "display", "clear"),
+        "scope": enum("server", "loaded"),
+        "count_bucket": COUNT,
+    },
+    "output_downloaded": {
+        "format": enum("md", "html", "docx", "pdf", "xlsx", "csv", "zip"),
+        "source": enum("report", "export", "artifact_export"),
+    },
 }
 
 #: ``_``-separated words no property name may contain: the forbidden data classes of the proposal

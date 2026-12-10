@@ -103,8 +103,8 @@ export function openStage(stage: Stage): void {
   const next = stageRoute(stage, store.route);
   if (!next) return;
   store.navigate(next);
-  // Entering a stage where rows are reviewed (local telemetry: time from run end to first review).
-  if (next.runId && (stage === "explore" || stage === "review")) emit(stageEntered(next.runId, stage));
+  // WHY: review_stage_entered's schema (approved-p0.json event:review.stage_entered.scope, H-B2) already allows every stage, so sending all five, not just explore/review, lets F1 see where a case stalls.
+  if (next.runId) emit(stageEntered(next.runId, stage));
   // Focus the new stage's panel heading (tabindex=-1 h1) and say the stage name once.
   announce(`단계: ${STAGE_DEFS[stage].label}`, { hold: true });
   // Narrow layout with the panel drawer closed, or the wide panel folded to its strip (F24): the

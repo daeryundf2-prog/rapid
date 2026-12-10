@@ -14,6 +14,7 @@ import type { ReviewStatus } from "../../contracts/collection";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
+import { emit, filterApplied } from "../../telemetry/telemetry";
 import { zoneName } from "../../utils/time";
 import { type Grade, useCatalog } from "../flags/catalog";
 import { REVIEW_LABELS } from "../grid/columns/common";
@@ -32,7 +33,7 @@ import {
 import { useConditionPanel } from "./conditionPanel";
 import { FilterDateTime } from "./FilterDateTime";
 import { activeChips, type FilterChip, hasActiveFilters, removeChip, timeRangeText } from "./filterModel";
-import { type FilterReport, useFilterStore } from "./filterStore";
+import { type FilterReport, filterReportCount, filterReportScope, useFilterStore } from "./filterStore";
 import { orderedRange } from "./rowConditions";
 import "./filters.css";
 import { typeOptionsFor } from "./typeLabels";
@@ -139,6 +140,9 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
   const tagOptions = useFilterStore((s) => s.tagOptions);
   const patch = useFilterStore((s) => s.patchFilters);
   const typeCounts = useFilterStore((s) => s.typeCounts);
+  const report = useFilterStore((s) => s.report);
+  const onConditionApplied = () =>
+    emit(filterApplied("condition", filterReportScope(report), filterReportCount(report)));
   const [typeQuery, setTypeQuery] = useState("");
   const { timezone } = useTimezone();
   const { reversed } = orderedRange(filters.from, filters.to);
@@ -205,7 +209,10 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
               <input
                 type="checkbox"
                 checked={filters.types.includes(type.id)}
-                onChange={() => patch({ types: toggle(filters.types, type.id) })}
+                onChange={() => {
+                  patch({ types: toggle(filters.types, type.id) });
+                  onConditionApplied();
+                }}
               />
               <span className="filter-type-text">
                 {type.label ? <span className="filter-type-label">{type.label}</span> : null}
@@ -251,7 +258,10 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
           list={tagListId}
           placeholder="태그 추가 (Enter)"
           onCommit={(value) => {
-            if (value && !filters.tags.includes(value)) patch({ tags: [...filters.tags, value] });
+            if (value && !filters.tags.includes(value)) {
+              patch({ tags: [...filters.tags, value] });
+              onConditionApplied();
+            }
           }}
         />
         <datalist id={tagListId}>
@@ -267,7 +277,10 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
           placeholder="docx (Enter)"
           onCommit={(value) => {
             const ext = value.trim().replace(/^\.+/, "").toLowerCase();
-            if (ext && !filters.ext.includes(ext)) patch({ ext: [...filters.ext, ext] });
+            if (ext && !filters.ext.includes(ext)) {
+              patch({ ext: [...filters.ext, ext] });
+              onConditionApplied();
+            }
           }}
         />
         <CommitInput
@@ -276,7 +289,10 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
           stacked
           className="filter-wide"
           placeholder="경로 일부"
-          onCommit={(value) => patch({ path: value.trim() })}
+          onCommit={(value) => {
+            patch({ path: value.trim() });
+            onConditionApplied();
+          }}
         />
       </div>
     </>
@@ -302,6 +318,9 @@ const GRADE_CHOICES: Array<{ value: Grade | undefined; label: string }> = [
 function FlagConditions() {
   const filters = useFilterStore((s) => s.filters);
   const patch = useFilterStore((s) => s.patchFilters);
+  const report = useFilterStore((s) => s.report);
+  const onFlagApplied = () =>
+    emit(filterApplied("flag", filterReportScope(report), filterReportCount(report)));
   const catalog = useCatalog();
   const [query, setQuery] = useState("");
   const selected = filters.flags ?? [];
@@ -322,7 +341,10 @@ function FlagConditions() {
             key={choice.label}
             type="button"
             aria-pressed={filters.flagGrade === choice.value}
-            onClick={() => patch({ flagGrade: choice.value })}
+            onClick={() => {
+              patch({ flagGrade: choice.value });
+              onFlagApplied();
+            }}
           >
             {choice.label}
           </button>
@@ -345,13 +367,14 @@ function FlagConditions() {
             <input
               type="checkbox"
               checked={selected.includes(rule.id)}
-              onChange={() =>
+              onChange={() => {
                 patch({
                   flags: selected.includes(rule.id)
                     ? selected.filter((id) => id !== rule.id)
                     : [...selected, rule.id],
-                })
-              }
+                });
+                onFlagApplied();
+              }}
             />
             <span className="filter-type-text">
               <span className="filter-type-label">
@@ -441,6 +464,9 @@ function SavedConditions({ onApply }: { onApply: (saved: SavedCondition) => void
 }
 
 function DisplaySection({ display }: { display: DisplaySettings }) {
+  const report = useFilterStore((s) => s.report);
+  const onDisplayApplied = () =>
+    emit(filterApplied("display", filterReportScope(report), filterReportCount(report)));
   return (
     <fieldset className="popover-section filter-display" aria-label="표시">
       <legend className="popover-title">표시</legend>
@@ -449,7 +475,10 @@ function DisplaySection({ display }: { display: DisplaySettings }) {
           <span>열 구성</span>
           <select
             value={display.preset}
-            onChange={(event) => display.onPreset(event.target.value as GridPreset)}
+            onChange={(event) => {
+              display.onPreset(event.target.value as GridPreset);
+              onDisplayApplied();
+            }}
           >
             {(Object.keys(PRESET_LABELS) as GridPreset[]).map((id) => (
               <option key={id} value={id}>
@@ -462,7 +491,10 @@ function DisplaySection({ display }: { display: DisplaySettings }) {
           <span>밀도</span>
           <select
             value={display.density}
-            onChange={(event) => display.onDensity(event.target.value as Density)}
+            onChange={(event) => {
+              display.onDensity(event.target.value as Density);
+              onDisplayApplied();
+            }}
           >
             {(Object.keys(DENSITY_LABELS) as Density[]).map((id) => (
               <option key={id} value={id}>
@@ -748,7 +780,7 @@ export function FilterBar(props: FilterBarProps) {
                 <button
                   type="button"
                   className="button ghost"
-                  onClick={() =>
+                  onClick={() => {
                     setFilters({
                       ...filters,
                       from: undefined,
@@ -766,8 +798,9 @@ export function FilterBar(props: FilterBarProps) {
                       partial: undefined,
                       content: undefined,
                       geo: undefined,
-                    })
-                  }
+                    });
+                    emit(filterApplied("clear", filterReportScope(report), 0));
+                  }}
                 >
                   초기화
                 </button>
@@ -867,6 +900,7 @@ export function FilterBar(props: FilterBarProps) {
               setText("");
               lastCommitted.current = "";
               onQuery("");
+              emit(filterApplied("clear", filterReportScope(report), 0));
             }}
           >
             조건 지우기

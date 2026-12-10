@@ -46,7 +46,10 @@ RapidTriage가 이 PC 안에만 남기는 제품 사용 기록입니다. 목적�
 | `run_failed` | `RunProgress.fail` | stage, error_class, duration_ms |
 | `grid_loaded` | 그리드 첫 페이지 수신(`useCollectionQuery`) | surface, artifact_type, row_count_bucket, latency_ms, server_ms, total_known, truncated |
 | `grid_sorted` | 열 정렬(`DataGrid` cycleSort) | surface, column_kind, direction, scope, loaded_rows_bucket, total_rows_bucket |
-| `review_stage_entered` | 탐색/검토 단계 진입(`openStage`) | stage, run_status, ms_since_run_finished |
+| `review_stage_entered` | 접수닼탐색처리검토보고 단계 진입(`openStage`) | stage, run_status, ms_since_run_finished |
+| `intake_card_opened` | 대시보드 카드 열기/숨기기/새로고침(`Card.tsx`, `CaseDashboard.tsx`) | card, action |
+| `filter_applied` | 필터바·빠른 범위·요일·시간대·표시 설정 적용(`FilterBar.tsx`, `CaseQuickRanges.tsx`, `ConditionSections.tsx`) | kind, scope, count_bucket |
+| `output_downloaded` | 보고서·내보내기 내려받기(`exports.ts` `performExport`) | format, source |
 | `review_tag_applied` | 검토 표시 적용(`applyReviewAction`) | action, row_count, source_surface, artifact_type, tag_hid, is_first_in_run |
 | `case_report_created` | `POST /api/runs/{id}/case-report` | format, tagged_row_count, duration_ms, status |
 | `search_submitted` | `POST /api/runs/{id}/search/query` 첫 페이지 | term_count, term_len_bucket, script, category, scope, from_keyword_pack |
