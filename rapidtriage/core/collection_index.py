@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import io
+import json
 import os
 import stat
 import sys
@@ -22,9 +23,14 @@ from typing import BinaryIO, NamedTuple
 
 from .collect_engine import ENGINE_ENV, selected_module
 from .collection_scope import current_scope
+from .extraction_failures import E01_EXTRACT_DIR_NAME
 from .link_safe_walk import REPARSE_TAG_NAME_SURROGATE, info_is_link
 
 HEAD_BYTES = 4096
+# WHY: RAPIDTRIAGE_E01_CATALOG gates reading the JSONL catalog e01_extract_engine writes; unset
+# (the default) keeps every file read directly, same as before this flag existed.
+E01_CATALOG_ENV = "RAPIDTRIAGE_E01_CATALOG"
+E01_CATALOG_FILE_NAME = "catalog.jsonl"
 BATCH_SIZE = 256
 MEMORY_HEAD_LIMIT = 8 * 1024 * 1024
 SCRATCH_HEAD_LIMIT = 64 * 1024 * 1024
@@ -617,11 +623,25 @@ class CollectionIndex:
                     yield path, full, info
                 yield from deferred.values()
 
+            catalog_rows = self._catalog_rows_for_run()
             stream = jobs()
             while batch := list(islice(stream, BATCH_SIZE)):
+                # WHY: a file a catalog JSONL row covers (same size, no error) skips the open/read
+                # pass below: its hashes and head come from that row's bytes instead
+                # (`_catalog_content`), for exactly the jobs the scan would otherwise make, so
+                # memory stays bounded the same.
+                pending = []
+                for path, full, info in batch:
+                    record = self._catalog_content(catalog_rows, path, full, info, scratch_dir)
+                    if record is None:
+                        pending.append((path, full, info))
+                        continue
+                    self._publish_content(path, info, record, link_names, identity)
+                if not pending:
+                    continue
                 requests = [
                     (Path(self.alias_targets.get(str(path), path)), full, info)
-                    for path, full, info in batch
+                    for path, full, info in pending
                 ]
                 rows = (
                     native_scan.scan_files(requests, workers)
@@ -629,16 +649,71 @@ class CollectionIndex:
                     else executor.map(_scan_file, requests)
                 )
                 for (path, _, info), (head, hashes, head_error, hash_error) in zip(
-                    batch, rows
+                    pending, rows
                 ):
                     location = self._store_head(head, scratch_dir)
                     record = Content(location, len(head), hashes, head_error, hash_error, info)
                     if head_error == CHANGED_DURING_COLLECTION:
                         self.changed_paths.add(str(path))
-                    self.content[str(path)] = record
-                    if link_names:
-                        for alias in link_names.get(identity(str(path), info), ()):
-                            self.content[alias] = record
+                    self._publish_content(path, info, record, link_names, identity)
+
+    def _catalog_rows_for_run(self) -> dict[str, dict]:
+        """``{absolute file path: catalog row}`` from every ``catalog.jsonl`` written next to an
+        extraction root (``E01_EXTRACT_DIR_NAME``) found under this index, when
+        ``E01_CATALOG_ENV`` is set. Empty by default: a build that never looks for a catalog file
+        behaves exactly as before the flag exists.
+        """
+        if (os.environ.get(E01_CATALOG_ENV) or "").strip() != "1":
+            return {}
+        rows: dict[str, dict] = {}
+        seen: set[str] = set()
+        for directory in list(self.directories):
+            if os.path.basename(directory) != E01_EXTRACT_DIR_NAME:
+                continue
+            catalog_path = os.path.join(os.path.dirname(directory), E01_CATALOG_FILE_NAME)
+            if catalog_path in seen:
+                continue
+            seen.add(catalog_path)
+            try:
+                with open(catalog_path, encoding="utf-8") as handle:
+                    for line in handle:
+                        line = line.strip()
+                        if not line:
+                            continue
+                        row = json.loads(line)
+                        relative = row.get("path")
+                        if relative:
+                            rows[os.path.join(directory, *relative.split("/"))] = row
+            except OSError:
+                continue  # WHY: no catalog JSONL exists for this extraction root; its files keep the read path.
+            except ValueError:
+                continue  # WHY: a malformed catalog JSONL row must fall back to reading, never break the build.
+        return rows
+
+    def _catalog_content(self, catalog_rows: dict[str, dict], path: Path, full: bool, info: os.stat_result,
+                          scratch_dir: Path | None) -> Content | None:
+        """The file's ``Content`` from its catalog row, or None to keep the read path: a missing
+        row, a reported error, a size mismatch (the row is stale), or an ``MZ`` head (the read path
+        extends a PE header's head past HEAD_BYTES; the catalog row never does) all fall through."""
+        row = catalog_rows.get(str(path))
+        if row is None or row.get("error") is not None or int(row.get("size", -1)) != info.st_size:
+            return None
+        try:
+            head = bytes.fromhex(row.get("head_hex") or "")
+        except ValueError:
+            return None
+        if head.startswith(b"MZ"):
+            return None
+        hashes = (row["md5"], row["sha1"], row["sha256"]) if full else None
+        location = self._store_head(head, scratch_dir)
+        return Content(location, len(head), hashes, None, None, info)
+
+    def _publish_content(self, path: Path, info: os.stat_result, record: Content,
+                          link_names: dict[tuple[int, int] | str, list[str]], identity: Callable) -> None:
+        self.content[str(path)] = record
+        if link_names:
+            for alias in link_names.get(identity(str(path), info), ()):
+                self.content[alias] = record
 
     def _junction_entries(self, targets: dict[str, str]):
         """Share physical directory listings under each acyclic, in-scope junction spelling."""
