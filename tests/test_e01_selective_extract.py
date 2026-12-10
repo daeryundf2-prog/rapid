@@ -30,6 +30,8 @@ REQUIRE = os.environ.get("RAPIDTRIAGE_REQUIRE_RUST_E01_EXTRACT") == "1"
 
 
 def _missing() -> str:
+    if e01_native.NTFS is None:
+        return "dissect.ntfs is not installed"
     module, problem = e01_extract_engine.load_extract_extension()
     return "" if module is not None else f"rapid_extract_native unavailable: {problem}"
 
