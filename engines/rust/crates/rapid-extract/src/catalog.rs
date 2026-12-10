@@ -7,7 +7,7 @@
 //! bytes a non-sparse run reads come from one bigger, prefetched [`VolRead`] call instead of one
 //! per run.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -21,7 +21,7 @@ use sha2::{Digest, Sha256};
 use crate::extract::{self, Job, Options};
 use crate::ntfs::{DirectReader, Media, Ntfs, Res, Run, Stream, VolRead};
 
-/// Largest single prefetch read [`merge_ranges`] will produce.
+/// Largest single prefetch read [`merge_within`] will produce.
 pub const MAX_MERGE: i128 = 64 << 20;
 /// Chunk size [`stream_chunks`] reads at a time (matches [`extract::copy_into`]'s `CHUNK`), so a
 /// huge file streams through the hashers instead of sitting in memory at once.
@@ -147,14 +147,16 @@ impl Hashers {
 /// Merge physical byte ranges that touch or overlap into fewer, bigger ranges (each capped at
 /// [`MAX_MERGE`]), so a run of adjacent fragments becomes one big sequential read instead of
 /// several small ones. Order does not need to be sorted on input; the result is sorted by start.
-pub(crate) fn merge_ranges(mut ranges: Vec<(i128, i128)>) -> Vec<(i128, i128)> {
+/// Also joins ranges at most `gap` bytes apart: reading a short gap on a hard disk costs less
+/// than seeking past it.
+fn merge_within(mut ranges: Vec<(i128, i128)>, gap: i128) -> Vec<(i128, i128)> {
     ranges.retain(|(_, len)| *len > 0);
     ranges.sort_by_key(|range| range.0);
     let mut out: Vec<(i128, i128)> = Vec::with_capacity(ranges.len());
     for (start, len) in ranges {
         if let Some(last) = out.last_mut() {
             let last_end = last.0 + last.1;
-            if start <= last_end && start + len - last.0 <= MAX_MERGE {
+            if start <= last_end + gap && start + len - last.0 <= MAX_MERGE {
                 last.1 = (start + len - last.0).max(last.1);
                 continue;
             }
@@ -164,21 +166,18 @@ pub(crate) fn merge_ranges(mut ranges: Vec<(i128, i128)>) -> Vec<(i128, i128)> {
     out
 }
 
-/// The physical (volume-relative) byte ranges a runlist's non-sparse runs occupy.
-fn physical_ranges(runs: &[Run], cluster: i128) -> Vec<(i128, i128)> {
-    runs.iter()
-        .filter_map(|(lcn, count)| lcn.map(|lcn| (lcn * cluster, count * cluster)))
-        .collect()
-}
-
 /// A [`VolRead`] that serves a data read from one of a few big, already-fetched buffers
-/// ([`merge_ranges`]'s merged reads) when one covers it whole, else falls through to the real
+/// ([`merge_within`]'s merged reads) when one covers it whole, else falls through to the real
 /// reader (metadata reads always do: nothing here is prefetched for them). `Stream::read` is
 /// otherwise unmodified, so every alignment, sparse and truncation rule it has stays exact; this
 /// only changes where the bytes for a plain data read come from.
 struct Prefetched<'a, V: VolRead> {
     inner: &'a mut V,
+    /// The current window's reads, sorted by start.
     buffers: Vec<(i128, Vec<u8>)>,
+    /// The windows still to fetch, in file order; a data read the current window misses fetches
+    /// the next one.
+    pending: VecDeque<Vec<(i128, i128)>>,
 }
 
 impl<V: VolRead> Prefetched<'_, V> {
@@ -186,17 +185,29 @@ impl<V: VolRead> Prefetched<'_, V> {
         if offset < 0 || len <= 0 {
             return None;
         }
-        for (start, data) in &self.buffers {
-            if offset < *start {
-                continue;
-            }
-            let from = (offset - start) as usize;
-            let to = from + len as usize;
-            if to <= data.len() {
-                return Some(data[from..to].to_vec());
-            }
-        }
-        None
+        let at = self.buffers.partition_point(|(start, _)| *start <= offset);
+        let (start, data) = self.buffers.get(at.checked_sub(1)?)?;
+        let from = (offset - start) as usize;
+        let to = from + len as usize;
+        (to <= data.len()).then(|| data[from..to].to_vec())
+    }
+
+    /// Replace the buffers with the next window's reads. A read that fails is left out: the
+    /// stream's own read of those bytes then goes to the real reader and reports the error.
+    fn fetch_next(&mut self) -> bool {
+        let Some(window) = self.pending.pop_front() else {
+            return false;
+        };
+        self.buffers = window
+            .into_iter()
+            .filter_map(|(start, len)| {
+                self.inner
+                    .vread(start, len, false)
+                    .ok()
+                    .map(|data| (start, data))
+            })
+            .collect();
+        true
     }
 }
 
@@ -205,6 +216,11 @@ impl<V: VolRead> VolRead for Prefetched<'_, V> {
         if !metadata {
             if let Some(bytes) = self.lookup(offset, len) {
                 return Ok(bytes);
+            }
+            if self.fetch_next() {
+                if let Some(bytes) = self.lookup(offset, len) {
+                    return Ok(bytes);
+                }
             }
         }
         self.inner.vread(offset, len, metadata)
@@ -241,7 +257,7 @@ fn stream_chunks<V: VolRead>(
 
 /// Produces exactly the bytes [`extract::copy_into`] would write for this stream, fed to `sink`.
 /// An uncompressed runlist no bigger than [`MAX_MERGE`] has its own non-sparse runs prefetched as
-/// a few big reads first ([`merge_ranges`]); everything else (resident data, LZNT1-compressed
+/// a few big reads first ([`merge_within`]); everything else (resident data, LZNT1-compressed
 /// streams, and any runlist too big to prefetch) reads directly, [`STREAM_CHUNK`] bytes at a time.
 fn read_job<V: VolRead>(
     stream: &Stream,
@@ -250,21 +266,46 @@ fn read_job<V: VolRead>(
     vol: &mut V,
     mut sink: impl FnMut(&[u8]),
 ) -> Result<(), String> {
-    if size > 0 && size <= MAX_MERGE {
+    if size > 0 {
         if let Some(runs) = stream.runlist_runs() {
-            let merged = merge_ranges(physical_ranges(runs, cluster));
-            let mut buffers = Vec::with_capacity(merged.len());
-            for (start, len) in merged {
-                buffers.push((start, vol.vread(start, len, false)?));
-            }
             let mut prefetched = Prefetched {
                 inner: vol,
-                buffers,
+                buffers: Vec::new(),
+                pending: windows(runs, cluster),
             };
             return stream_chunks(stream, size, &mut prefetched, &mut sink);
         }
     }
     stream_chunks(stream, size, vol, &mut sink)
+}
+
+/// File bytes whose fragments are fetched together, sorted by position.
+const WINDOW: i128 = 64 << 20;
+/// Unread bytes between fragments read through rather than sought past.
+const GAP: i128 = 256 << 10;
+
+/// A runlist's non-sparse runs grouped, in file order, into windows of about [`WINDOW`] file
+/// bytes (each run whole in one window), each window's ranges sorted and merged across short
+/// gaps: a large file split into thousands of fragments is then read as a few sequential sweeps
+/// instead of one seek per fragment.
+fn windows(runs: &[Run], cluster: i128) -> VecDeque<Vec<(i128, i128)>> {
+    let mut out = VecDeque::new();
+    let mut current = Vec::new();
+    let mut covered: i128 = 0;
+    for &(lcn, count) in runs {
+        if let Some(lcn) = lcn {
+            current.push((lcn * cluster, count * cluster));
+        }
+        covered += count * cluster;
+        if covered >= WINDOW {
+            out.push_back(merge_within(std::mem::take(&mut current), GAP));
+            covered = 0;
+        }
+    }
+    if !current.is_empty() {
+        out.push_back(merge_within(current, GAP));
+    }
+    out
 }
 
 /// What the single reader sends a hashing worker about one file, in file order.
@@ -416,11 +457,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn windows_join_short_gaps_and_split_by_file_bytes() {
+        let cluster = 4096;
+        // Fragments of 8 clusters, 16 clusters apart (64 KiB gap), plus a sparse run.
+        let runs: Vec<Run> = vec![(Some(0), 8), (None, 8), (Some(24), 8), (Some(48), 8)];
+        let w = windows(&runs, cluster);
+        assert_eq!(w.len(), 1);
+        assert_eq!(w[0], vec![(0, 56 * cluster)]);
+        // A gap past GAP stays a seek.
+        let far: Vec<Run> = vec![(Some(0), 8), (Some(1000), 8)];
+        assert_eq!(windows(&far, cluster)[0].len(), 2);
+        // Each run lands whole in one window of about WINDOW file bytes.
+        let per_run = WINDOW / cluster / 2;
+        let big: Vec<Run> = (0..5).map(|i| (Some(i * 10 * per_run), per_run)).collect();
+        let w = windows(&big, cluster);
+        assert_eq!(w.iter().map(Vec::len).sum::<usize>(), 5);
+        assert_eq!(w.len(), 3);
+    }
+
+    #[test]
     fn merge_ranges_joins_touching_and_overlapping() {
-        assert_eq!(merge_ranges(vec![(0, 10), (10, 5), (15, 5)]), vec![(0, 20)]);
-        assert_eq!(merge_ranges(vec![(0, 10), (5, 10)]), vec![(0, 15)]);
         assert_eq!(
-            merge_ranges(vec![(100, 10), (0, 10)]),
+            merge_within(vec![(0, 10), (10, 5), (15, 5)], 0),
+            vec![(0, 20)]
+        );
+        assert_eq!(merge_within(vec![(0, 10), (5, 10)], 0), vec![(0, 15)]);
+        assert_eq!(
+            merge_within(vec![(100, 10), (0, 10)], 0),
             vec![(0, 10), (100, 10)]
         );
     }
@@ -428,14 +491,14 @@ mod tests {
     #[test]
     fn merge_ranges_keeps_far_ranges_apart_and_drops_empty() {
         assert_eq!(
-            merge_ranges(vec![(0, 10), (1000, 10), (5, 0)]),
+            merge_within(vec![(0, 10), (1000, 10), (5, 0)], 0),
             vec![(0, 10), (1000, 10)]
         );
     }
 
     #[test]
     fn merge_ranges_caps_at_max_merge() {
-        let merged = merge_ranges(vec![(0, MAX_MERGE), (MAX_MERGE, 10)]);
+        let merged = merge_within(vec![(0, MAX_MERGE), (MAX_MERGE, 10)], 0);
         assert_eq!(merged, vec![(0, MAX_MERGE), (MAX_MERGE, 10)]);
     }
 
