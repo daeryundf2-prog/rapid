@@ -2140,6 +2140,8 @@ def _extract_e01_native_fallback(
     from .e01_extract_engine import (
         E01_CATALOG_FILE_NAME,
         E01_PYTHON_EXTRACT_ENGINE_LABEL,
+        SELECTIVE_EXTRACT_SKIP_EXTENSIONS,
+        e01_selective_enabled,
         extract_engine_metadata,
         run_e01_catalog,
     )
@@ -2242,6 +2244,24 @@ def _extract_e01_native_fallback(
         size=int(selected_partition.get("size_bytes") or 0),
         out_path=extract_dir.parent / E01_CATALOG_FILE_NAME,
     )
+    # WHY: provenance for whether this run kept SELECTIVE_EXTRACT_SKIP_EXTENSIONS catalog-only
+    # (the Rust engine's own skipped_files/skipped_bytes land in native_extraction_stats below);
+    # "active" is false on the Python fallback engine, which has no skip path (e01_native.py).
+    selective_status = {
+        "requested": e01_selective_enabled(),
+        "active": e01_selective_enabled() and extract_engine.get("active") == "rust",
+        "skip_extensions": sorted(SELECTIVE_EXTRACT_SKIP_EXTENSIONS),
+    }
+    if selective_status["active"]:
+        # WHY: collection_index reads a catalog-only file's full bytes back from this same
+        # image/partition on demand, since no real path for it exists under extract_dir.
+        from .collection_index import register_e01_image_source
+
+        register_e01_image_source(
+            extract_dir.parent, segments=segments,
+            partition_offset=int(selected_partition.get("byte_offset") or 0),
+            partition_size=int(selected_partition.get("size_bytes") or 0),
+        )
     recovered_manifest = build_recovered_root_manifest(extract_dir)
     recovered_manifest = {
         **recovered_manifest,
@@ -2257,6 +2277,7 @@ def _extract_e01_native_fallback(
         # WHY: e01_catalog records the catalog JSONL pass's stats (files/bytes/errors/seconds) when
         # written, else {"written": False, "reason": ...}, for the recovered-root manifest's provenance.
         "e01_catalog": catalog_status,
+        "e01_selective": selective_status,
     }
     command_history.append(
         {

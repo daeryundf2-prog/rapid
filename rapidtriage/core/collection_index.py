@@ -27,10 +27,41 @@ from .extraction_failures import E01_EXTRACT_DIR_NAME
 from .link_safe_walk import REPARSE_TAG_NAME_SURROGATE, info_is_link
 
 HEAD_BYTES = 4096
-# WHY: RAPIDTRIAGE_E01_CATALOG gates reading the JSONL catalog e01_extract_engine writes; unset
-# (the default) keeps every file read directly, same as before this flag existed.
+# WHY: RAPIDTRIAGE_E01_CATALOG (or RAPIDTRIAGE_E01_SELECTIVE, which implies it) gates reading the
+# JSONL catalog e01_extract_engine writes; unset (the default) keeps every file read directly,
+# same as before either flag existed.
 E01_CATALOG_ENV = "RAPIDTRIAGE_E01_CATALOG"
+E01_SELECTIVE_ENV = "RAPIDTRIAGE_E01_SELECTIVE"
 E01_CATALOG_FILE_NAME = "catalog.jsonl"
+# WHY: FILETIME ticks (100 ns units since 1601-01-01) to Unix epoch seconds, matching
+# engines/rust/crates/rapid-extract/src/image.rs's list_metadata conversion.
+_FILETIME_EPOCH_DELTA_TICKS = 116_444_736_000_000_000
+
+# Catalog-only files read their full bytes on demand from the E01 image they came from
+# (RAPIDTRIAGE_E01_SELECTIVE): {realpath(CollectionIndex root): (segments, partition_offset,
+# partition_size)}, registered once per run by e01.py right after extraction.
+_E01_IMAGE_SOURCES: dict[str, tuple[list[str], int, int]] = {}
+
+
+def register_e01_image_source(root: Path, *, segments: list, partition_offset: int, partition_size: int) -> None:
+    """Record where a catalog-only file under ``root`` (a run's stage directory, the parent of
+    ``fs/``) reads its full bytes from on demand. A no-op to call when selective extraction never
+    ran: nothing looks this registry up unless a catalog row has no real backing file."""
+    _E01_IMAGE_SOURCES[os.path.realpath(root)] = (
+        [str(path) for path in segments], int(partition_offset), int(partition_size),
+    )
+
+
+def _ticks_to_epoch(ticks: object) -> float:
+    if ticks is None:
+        return 0.0
+    return (int(ticks) - _FILETIME_EPOCH_DELTA_TICKS) / 10_000_000.0
+
+
+def _load_extract_module():
+    from .e01_extract_engine import load_extract_extension
+
+    return load_extract_extension()
 BATCH_SIZE = 256
 MEMORY_HEAD_LIMIT = 8 * 1024 * 1024
 SCRATCH_HEAD_LIMIT = 64 * 1024 * 1024
@@ -390,6 +421,20 @@ def _below(path: str, root: str) -> bool:
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
 
 
+def _synthetic_stat_result(*, is_dir: bool, size: int, modified_ticks: object, accessed_ticks: object) -> os.stat_result:
+    """A fabricated ``os.stat_result`` for a path that exists only in a catalog row: not backed
+    by any real inode, so its device/inode are 0 (never aliased to a real file's identity)."""
+    mode = (stat.S_IFDIR | 0o755) if is_dir else (stat.S_IFREG | 0o644)
+    mtime = _ticks_to_epoch(modified_ticks)
+    atime = _ticks_to_epoch(accessed_ticks) if accessed_ticks is not None else mtime
+    base = (mode, 0, 0, 1, 0, 0, size, int(atime), int(mtime), int(mtime))
+    extra = {
+        "st_atime": atime, "st_mtime": mtime, "st_ctime": mtime,
+        "st_atime_ns": int(atime * 1e9), "st_mtime_ns": int(mtime * 1e9), "st_ctime_ns": int(mtime * 1e9),
+    }
+    return os.stat_result(base, extra)
+
+
 def _data_reparse_directory(info: os.stat_result) -> bool:
     tag = getattr(info, "st_reparse_tag", 0)
     return stat.S_ISDIR(info.st_mode) and bool(tag) and not tag & REPARSE_TAG_NAME_SURROGATE
@@ -410,6 +455,11 @@ class CollectionIndex:
         self.spill_failed = False
         self.lock = threading.Lock()
         self.head_bytes = 0
+        # Selective extraction (RAPIDTRIAGE_E01_SELECTIVE): {key: (relative_path, size)} of every
+        # catalog row with no real file under ``root`` to back it; its listing/content all come
+        # from the catalog row and, for a full read, register_e01_image_source's image.
+        self.catalog_only: dict[str, tuple[str, int]] = {}
+        self.image_source = _E01_IMAGE_SOURCES.get(self.real_root)
 
     def key(self, path: str) -> str:
         # Providers use both the spelling supplied by the operator and resolved paths.
@@ -624,6 +674,8 @@ class CollectionIndex:
                 yield from deferred.values()
 
             catalog_rows = self._catalog_rows_for_run()
+            if catalog_rows:
+                self._register_catalog_only_files(catalog_rows, scratch_dir)
             stream = jobs()
             while batch := list(islice(stream, BATCH_SIZE)):
                 # WHY: a file a catalog JSONL row covers (same size, no error) skips the open/read
@@ -659,11 +711,12 @@ class CollectionIndex:
 
     def _catalog_rows_for_run(self) -> dict[str, dict]:
         """``{absolute file path: catalog row}`` from every ``catalog.jsonl`` written next to an
-        extraction root (``E01_EXTRACT_DIR_NAME``) found under this index, when
-        ``E01_CATALOG_ENV`` is set. Empty by default: a build that never looks for a catalog file
-        behaves exactly as before the flag exists.
+        extraction root (``E01_EXTRACT_DIR_NAME``) found under this index, when ``E01_CATALOG_ENV``
+        or ``E01_SELECTIVE_ENV`` (which implies it) is set. Empty by default: a build that never
+        looks for a catalog file behaves exactly as before either flag exists.
         """
-        if (os.environ.get(E01_CATALOG_ENV) or "").strip() != "1":
+        selective = (os.environ.get(E01_SELECTIVE_ENV) or "").strip() == "1"
+        if not selective and (os.environ.get(E01_CATALOG_ENV) or "").strip() != "1":
             return {}
         rows: dict[str, dict] = {}
         seen: set[str] = set()
@@ -714,6 +767,68 @@ class CollectionIndex:
         if link_names:
             for alias in link_names.get(identity(str(path), info), ()):
                 self.content[alias] = record
+
+    def _register_catalog_only_files(self, catalog_rows: dict[str, dict], scratch_dir: Path | None) -> None:
+        """Give every catalog row with no real file under this index (selective extraction never
+        wrote it to ``fs/``) a synthetic directory entry and ``Content`` record, so listings,
+        hashes and heads see it exactly as a real file the walk found -- built from the row alone,
+        touching no filesystem path that does not exist."""
+        for absolute, row in catalog_rows.items():
+            if row.get("error") is not None or self.entry_for(absolute) is not None:
+                continue  # an error row has nothing to synthesize; an existing entry was extracted
+            relative = row.get("path")
+            if not relative:
+                continue
+            size = int(row.get("size") or 0)
+            info = _synthetic_stat_result(
+                is_dir=False, size=size,
+                modified_ticks=row.get("modified_ticks"), accessed_ticks=row.get("accessed_ticks"),
+            )
+            parent_entries = self._ensure_synthetic_directory(os.path.dirname(absolute))
+            name = os.path.basename(absolute)
+            if parent_entries.get(name) is not None:
+                continue
+            parent_entries.add(name, Entry(absolute, info, None, True))
+            key = self.key(absolute)
+            self.catalog_only[key] = (relative, size)
+            record = self._catalog_content({absolute: row}, Path(absolute), True, info, scratch_dir)
+            if record is not None:
+                self.content[absolute] = record
+
+    def _ensure_synthetic_directory(self, path: str) -> _DirectoryEntries:
+        """The ``_DirectoryEntries`` at ``path``, creating it (and any missing ancestor, up to a
+        directory this index already has) as a synthetic, never-written directory."""
+        key = self.key(path)
+        existing = self.directories.get(key)
+        if existing is not None:
+            return existing[0]
+        entries = _DirectoryEntries(key)
+        self.directories[key] = (entries, None)
+        parent = os.path.dirname(key)
+        if parent and parent != key:
+            parent_entries = self._ensure_synthetic_directory(parent)
+            name = os.path.basename(key)
+            if parent_entries.get(name) is None:
+                parent_info = _synthetic_stat_result(is_dir=True, size=0, modified_ticks=None, accessed_ticks=None)
+                parent_entries.add(name, Entry(key, parent_info, None, True))
+        return entries
+
+    def read_catalog_only(self, key: str) -> bytes:
+        """Full bytes of the catalog-only file ``key``, read on demand from the E01 image
+        ``register_e01_image_source`` recorded for this index's root."""
+        relative, size = self.catalog_only[key]
+        if self.image_source is None:
+            raise OSError(errno.EIO, "no E01 image source registered for a catalog-only read", key)
+        segments, partition_offset, partition_size = self.image_source
+        module, problem = _load_extract_module()
+        if module is None:
+            raise OSError(errno.EIO, f"E01 extraction extension unavailable for a catalog-only read: {problem}", key)
+        return bytes(
+            module.read_cataloged(
+                segments=segments, partition_offset=partition_offset, partition_size=partition_size,
+                relative_path=relative, offset=0, length=size,
+            )
+        )
 
     def _junction_entries(self, targets: dict[str, str]):
         """Share physical directory listings under each acyclic, in-scope junction spelling."""
@@ -930,6 +1045,9 @@ def read_expectation(path: Path) -> tuple[Path, os.stat_result | None]:
 def validate_content(path: Path) -> os.stat_result | None:
     physical, expected = read_expectation(path)
     if expected is not None:
+        index = index_for(path)
+        if index is not None and index.key(_absolute(path)) in index.catalog_only:
+            return expected  # catalog-only: no real file to version-check against; the row is final.
         try:
             check_version(path, os.lstat(physical), expected)
         except ChangedDuringCollectionError:
@@ -940,6 +1058,11 @@ def validate_content(path: Path) -> os.stat_result | None:
 
 @contextmanager
 def open_content(path: Path):
+    data = catalog_only_bytes(path)
+    if data is not None:
+        with io.BytesIO(data) as stream:
+            yield stream
+        return
     physical, expected = read_expectation(path)
     if expected is None:
         with Path(physical).open("rb") as stream:
@@ -974,6 +1097,9 @@ def collection_error_for(path: Path) -> str | None:
 
 
 def present(path: Path) -> bool:
+    index = index_for(path)
+    if index is not None and index.key(_absolute(path)) in index.catalog_only:
+        return True  # catalog-only: never on disk, so an lstat below would wrongly report absent.
     try:
         os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
@@ -981,6 +1107,18 @@ def present(path: Path) -> bool:
     except OSError:
         pass  # Retain inaccessible entries and their original error semantics.
     return True
+
+
+def catalog_only_bytes(path: Path) -> bytes | None:
+    """Full bytes of ``path`` read on demand from its E01 image, or None when ``path`` is not a
+    catalog-only file (the ordinary read path serves it instead)."""
+    index = index_for(path)
+    if index is None:
+        return None
+    key = index.key(_absolute(path))
+    if key not in index.catalog_only:
+        return None
+    return index.read_catalog_only(key)
 
 
 def read_head(path: Path, size: int) -> bytes:

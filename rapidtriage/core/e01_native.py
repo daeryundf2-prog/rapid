@@ -25,7 +25,12 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from .e01_extract_engine import e01_extract_engine_status, run_rust_extraction
+from .e01_extract_engine import (
+    SELECTIVE_EXTRACT_SKIP_EXTENSIONS,
+    e01_extract_engine_status,
+    e01_selective_enabled,
+    run_rust_extraction,
+)
 
 try:  # optional native decoders
     import pyewf  # type: ignore[import-not-found]
@@ -1360,6 +1365,11 @@ def extract_e01_native(
             "name_collisions_unresolved": 0,
             "disk_space_skips": 0,
             "time_restore_skips": 0,
+            # WHY: the Python engine has no skip-extension path (RAPIDTRIAGE_E01_SELECTIVE only
+            # saves tree space through the Rust engine); both report these keys so
+            # tests/test_e01_extract_rust_parity.py compares identical stats shapes.
+            "skipped_files": 0,
+            "skipped_bytes": 0,
             "file_limit": native_extract_file_limit(mft_records),
             "file_limit_from_env": int(native_extract_file_limit_override() is not None),
             "mft_record_count": mft_records,
@@ -1385,6 +1395,10 @@ def extract_e01_native(
                 free_at_start=guard.free_at_start,
                 min_free_bytes=guard.reserve,
                 free_space_probe=guard._probe,
+                # WHY: only the Rust walk can skip an extension (extract.rs Walker.dump); the
+                # Python fallback below has no such path and always extracts everything, so
+                # RAPIDTRIAGE_E01_SELECTIVE saves output-tree space only when the Rust engine ran.
+                skip_extensions=SELECTIVE_EXTRACT_SKIP_EXTENSIONS if e01_selective_enabled() else frozenset(),
             )
         ):
             root = fs.mft.get(5)

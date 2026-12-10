@@ -76,6 +76,17 @@ E01_CATALOG_ENV = "RAPIDTRIAGE_E01_CATALOG"
 # collectors walk, so it is never mistaken for recovered evidence.
 E01_CATALOG_FILE_NAME = "catalog.jsonl"
 
+# WHY: RAPIDTRIAGE_E01_SELECTIVE (opt-in, implies E01_CATALOG_ENV) is the only switch that keeps
+# SELECTIVE_EXTRACT_SKIP_EXTENSIONS out of fs/; unset (the default) leaves extraction and
+# collection_index exactly as before this stage (S2/S3) existed.
+E01_SELECTIVE_ENV = "RAPIDTRIAGE_E01_SELECTIVE"
+# WHY: these are read only from the catalog (size/hashes/times/first 4096 bytes); collectors that
+# need a Windows system binary's full bytes (signature verification tooling, say) read it back
+# on demand through collection_index's cataloged-file helper instead of from fs/.
+SELECTIVE_EXTRACT_SKIP_EXTENSIONS: frozenset[str] = frozenset(
+    {".exe", ".dll", ".sys", ".mui", ".cat", ".mum", ".manifest", ".winmd", ".pyc"}
+)
+
 _extension: tuple[ModuleType | None, str] | None = None
 
 
@@ -184,6 +195,7 @@ def run_rust_extraction(
     free_at_start: int = -1,
     min_free_bytes: int = 0,
     free_space_probe: Callable[[], int] | None = None,
+    skip_extensions: frozenset[str] = frozenset(),
 ) -> bool:
     """Run the Rust walk into ``stats`` and ``collisions`` (``output_name_collisions``); False
     (``status`` switched to the Python fallback, any files it wrote removed, ``stats`` and
@@ -220,6 +232,7 @@ def run_rust_extraction(
             free_at_start=int(free_at_start),
             min_free_bytes=int(min_free_bytes),
             free_space=free_space_probe,
+            skip_extensions=sorted(skip_extensions),
         )
     except BaseException as exc:  # the Rust engine reports every failure as one exception
         if not _is_engine_failure(exc):
@@ -284,11 +297,19 @@ def _fallback(requested: str, notice: str, reason: str) -> dict[str, str]:
     return {"requested": requested, "active": "python", "notice_ko": notice, "fallback_reason": reason}
 
 
+def e01_selective_enabled() -> bool:
+    """``RAPIDTRIAGE_E01_SELECTIVE=1``: ``SELECTIVE_EXTRACT_SKIP_EXTENSIONS`` files are never
+    written to ``fs/`` (catalog-only). Unset/any other value keeps today's behavior exactly
+    (stage S2/S3 opt-in flag)."""
+    return (os.environ.get(E01_SELECTIVE_ENV) or "").strip() == "1"
+
+
 def e01_catalog_enabled() -> bool:
-    """``RAPIDTRIAGE_E01_CATALOG=1``: the prepare stage also writes a catalog, and
-    ``collection_index`` reads it instead of opening files it covers. Unset/any other value keeps
-    today's behavior exactly (stage S1 opt-in flag)."""
-    return (os.environ.get(E01_CATALOG_ENV) or "").strip() == "1"
+    """``RAPIDTRIAGE_E01_CATALOG=1`` (or ``RAPIDTRIAGE_E01_SELECTIVE=1``, which implies it: a
+    catalog-only file's listing/content comes from the catalog row): the prepare stage also
+    writes a catalog, and ``collection_index`` reads it instead of opening files it covers.
+    Unset/any other value keeps today's behavior exactly (stage S1 opt-in flag)."""
+    return (os.environ.get(E01_CATALOG_ENV) or "").strip() == "1" or e01_selective_enabled()
 
 
 def run_e01_catalog(*, segments: list[Path], byte_offset: int, size: int, out_path: Path) -> dict[str, Any]:

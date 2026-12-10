@@ -7,6 +7,7 @@ import difflib
 import fnmatch
 import glob
 import hashlib
+import io
 import json
 import os
 import re
@@ -557,6 +558,14 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
 
     def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
         if mode in ("r", "rb", "br", "rt", "tr"):
+            # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real path to open; its
+            # bytes come from the E01 image on demand instead.
+            data = collection_index.catalog_only_bytes(self)
+            if data is not None:
+                stream = io.BytesIO(data)
+                if mode in ("rb", "br"):
+                    return stream
+                return io.TextIOWrapper(stream, encoding=encoding, errors=errors, newline=newline)
             actual, expected = collection_index.read_expectation(self)
             if expected is not None:
                 return collection_index.checked_open(
@@ -575,8 +584,10 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
             if entry is not None and entry.visible and entry.info is not None:
                 if not follow_symlinks or not info_is_link(entry.info):
                     # A path retained by a provider before unlink must report
-                    # ENOENT even if its original directory entry is cached.
-                    if stat_module.S_ISREG(entry.info.st_mode):
+                    # ENOENT even if its original directory entry is cached. A
+                    # catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real path to
+                    # lstat against; its row is the final answer.
+                    if stat_module.S_ISREG(entry.info.st_mode) and scope.index.key(path) not in scope.index.catalog_only:
                         live = os.lstat(self)
                         try:
                             collection_index.check_version(self, live, entry.info)
