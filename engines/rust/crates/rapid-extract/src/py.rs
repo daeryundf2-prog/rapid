@@ -1,7 +1,7 @@
 // PyO3 0.22's `#[pyfunction]` expansion converts `PyErr` into itself (clippy::useless_conversion).
 #![allow(clippy::useless_conversion)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -179,7 +179,7 @@ fn collisions_list<'py>(py: Python<'py>, collisions: &[Collision]) -> PyResult<B
 /// negative `free_at_start` or no `free_space` leaves the run unguarded. Raises a `RuntimeError`
 /// starting with `free-space-reserve` when the reserve would be reached.
 #[pyfunction]
-#[pyo3(signature = (handle, base, size, extract_dir, limit, include_deleted, priority_paths, progress=None, progress_every=256, segments=Vec::new(), media_size=0, threads=1, reader="auto", free_at_start=-1, min_free_bytes=0, free_space=None))]
+#[pyo3(signature = (handle, base, size, extract_dir, limit, include_deleted, priority_paths, progress=None, progress_every=256, segments=Vec::new(), media_size=0, threads=1, reader="auto", free_at_start=-1, min_free_bytes=0, free_space=None, skip_extensions=Vec::new()))]
 #[allow(clippy::too_many_arguments)]
 fn extract_tree(
     py: Python<'_>,
@@ -199,6 +199,7 @@ fn extract_tree(
     free_at_start: i64,
     min_free_bytes: i64,
     free_space: Option<Py<PyAny>>,
+    skip_extensions: Vec<String>,
 ) -> PyResult<Py<PyDict>> {
     let reader = reader.to_string();
     let space = free_space.map(|probe| SpaceReserve {
@@ -247,6 +248,10 @@ fn extract_tree(
                     progress_every,
                     threads,
                     space,
+                    skip_extensions: skip_extensions
+                        .into_iter()
+                        .map(|ext| ext.to_lowercase())
+                        .collect::<HashSet<_>>(),
                 },
             )?;
             let vol = ntfs.vol.borrow();
@@ -366,6 +371,10 @@ fn catalog(
                     progress_every: u64::MAX,
                     threads: 1,
                     space: None,
+                    // WHY: the catalog pass always covers every file, regardless of selective
+                    // extraction's skip set, so collection_index can serve a catalog-only file's
+                    // listing/content for a path the extraction walk never writes.
+                    skip_extensions: HashSet::new(),
                 };
                 crate::catalog::run(&ntfs, &options, &out_path, threads)
             })
@@ -377,6 +386,47 @@ fn catalog(
     dict.set_item("errors", i64::try_from(stats.errors).unwrap_or(i64::MAX))?;
     dict.set_item("seconds", stats.seconds)?;
     Ok(dict.unbind())
+}
+
+/// On-demand read of one catalog-only file (selective extraction never wrote it to `fs/`):
+/// `length` bytes at `offset` of the file named `relative_path` (the exact path a catalog JSONL
+/// row's `path` field carries), in the NTFS volume at `partition_offset`/`partition_size` of the
+/// media `segments` describes. Opens the image fresh each call (`collection_index` calls this
+/// rarely -- a catalog-only file is, by construction, one a collector asked to open in full); the
+/// bytes match exactly what [`extract::extract`] would have written for the same file.
+#[pyfunction]
+#[pyo3(signature = (segments, partition_offset, partition_size, relative_path, offset, length))]
+#[allow(clippy::too_many_arguments)]
+fn read_cataloged(
+    py: Python<'_>,
+    segments: Vec<PathBuf>,
+    partition_offset: u64,
+    partition_size: u64,
+    relative_path: String,
+    offset: u64,
+    length: usize,
+) -> PyResult<Py<PyBytes>> {
+    let data = py
+        .allow_threads(move || {
+            catch_panic(move || {
+                let volume = open_catalog_source(&segments, partition_offset, partition_size)?;
+                let ntfs = Ntfs::open(volume)?;
+                let options = Options {
+                    extract_dir: PathBuf::new(),
+                    limit: i128::MAX,
+                    include_deleted: false,
+                    priority_paths: Vec::new(),
+                    progress: Box::new(|_| Ok(())),
+                    progress_every: u64::MAX,
+                    threads: 1,
+                    space: None,
+                    skip_extensions: HashSet::new(),
+                };
+                crate::catalog::read_one(&ntfs, &options, &relative_path, offset.into(), length)
+            })
+        })
+        .map_err(PyRuntimeError::new_err)?;
+    Ok(PyBytes::new_bound(py, &data).unbind())
 }
 
 /// Read `length` media bytes at `offset` with the Rust EWF reader (tests compare it with pyewf;
@@ -552,6 +602,7 @@ fn rapid_extract_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(engine_version, m)?)?;
     m.add_function(wrap_pyfunction!(extract_tree, m)?)?;
     m.add_function(wrap_pyfunction!(catalog, m)?)?;
+    m.add_function(wrap_pyfunction!(read_cataloged, m)?)?;
     m.add_function(wrap_pyfunction!(ewf_read, m)?)?;
     #[cfg(windows)]
     m.add_function(wrap_pyfunction!(list_windows_directory, m)?)?;

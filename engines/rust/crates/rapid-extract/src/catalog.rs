@@ -383,6 +383,34 @@ fn hash_worker(jobs: &[Job], pieces: Receiver<Piece>, rows: SyncSender<Row>) {
     }
 }
 
+/// A bounded slice of one cataloged file's bytes, located by the exact relative path a catalog
+/// JSONL row carries (`Row::to_json`'s `path`, forward-slash separated): reuses
+/// [`extract::plan`] for the file set/paths (identical to [`run`]'s and to `extract`'s own), then
+/// [`Stream::read`] for the actual bytes -- the same call [`extract::copy_into`] makes, so a
+/// catalog-only file (selective extraction skipped it) reads back exactly what full extraction
+/// would have written. `options.extract_dir` must be empty (as the `catalog` Python binding's own
+/// `Options` already is), so `plan`'s job keys are already the relative paths catalog rows use.
+/// Returns an error when no job matches `relative_path` (not a file this image's catalog covers).
+pub fn read_one<M: Media>(
+    ntfs: &Ntfs<M>,
+    options: &Options<'_>,
+    relative_path: &str,
+    offset: i128,
+    length: usize,
+) -> Result<Vec<u8>, String> {
+    let (jobs, _walk_stats, _collisions) = extract::plan(ntfs, options)?;
+    let job = jobs
+        .iter()
+        .find(|job| job.key.0.to_string_lossy().replace('\\', "/") == relative_path)
+        .ok_or_else(|| format!("no cataloged file at relative path {relative_path:?}"))?;
+    let requested = (job.size - offset).clamp(0, length as i128);
+    if requested <= 0 {
+        return Ok(Vec::new());
+    }
+    job.stream
+        .read(&mut *ntfs.vol.borrow_mut(), offset, requested)
+}
+
 /// Runs the planning walk (the same file set and output paths [`extract::extract`] would
 /// produce), reads every file once, in physical order on one reader thread (several readers
 /// interleave a hard disk's head and decode shared EWF chunks more than once), hashing on

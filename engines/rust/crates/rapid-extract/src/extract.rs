@@ -45,10 +45,14 @@ pub struct Stats {
     pub name_collisions_unresolved: i128,
     pub time_restore_skips: i128,
     pub file_limit: i128,
+    /// Files `Options::skip_extensions` kept out of the output tree (never written, never
+    /// counted as an error): selective extraction's catalog-only files.
+    pub skipped_files: i128,
+    pub skipped_bytes: i128,
 }
 
 impl Stats {
-    pub fn pairs(&self) -> [(&'static str, i128); 12] {
+    pub fn pairs(&self) -> [(&'static str, i128); 14] {
         [
             ("files", self.files),
             ("bytes", self.bytes),
@@ -65,6 +69,8 @@ impl Stats {
             ),
             ("time_restore_skips", self.time_restore_skips),
             ("file_limit", self.file_limit),
+            ("skipped_files", self.skipped_files),
+            ("skipped_bytes", self.skipped_bytes),
         ]
     }
 }
@@ -105,6 +111,12 @@ pub struct Options<'a> {
     /// Worker threads for copying file data; 1 copies inline during the walk (no speculation).
     pub threads: usize,
     pub space: Option<SpaceReserve>,
+    /// Selective extraction (empty by default = identical behavior to before this field existed):
+    /// lowercase extensions, without the leading dot, whose files are never written to the output
+    /// tree and never counted as errors (`Stats::skipped_files`/`skipped_bytes` instead). A row for
+    /// every file, skipped or not, still comes from the separate catalog pass ([`crate::catalog]),
+    /// whose own `Options` never sets this field.
+    pub skip_extensions: HashSet<String>,
 }
 
 /// A deferred file copy of the planning walk (`_dump_ntfs_record` past its checks), keyed by
@@ -194,6 +206,7 @@ pub struct Walker<'a, M: Media> {
     /// Whether an output path Python could not write fails the walk; off for the catalog,
     /// which never writes the paths it computes.
     check_paths: bool,
+    skip_extensions: HashSet<String>,
 }
 
 impl<'a, M: Media> Walker<'a, M> {
@@ -255,6 +268,16 @@ impl<'a, M: Media> Walker<'a, M> {
                 return Ok(());
             }
         };
+        if !self.skip_extensions.is_empty() {
+            let extension = Path::new(self.names.base(entry))
+                .extension()
+                .map(|ext| ext.to_string_lossy().to_lowercase());
+            if extension.is_some_and(|ext| self.skip_extensions.contains(&ext)) {
+                self.stats.skipped_files += 1;
+                self.stats.skipped_bytes += size;
+                return Ok(());
+            }
+        }
         self.reserve_space(size).map_err(Raised::Fatal)?;
         let parent = self
             .names
@@ -958,6 +981,7 @@ fn discard_new_paths(dir: &Path, before: &HashSet<PathBuf>) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn new_walker<'a, M: Media>(
     ntfs: &'a Ntfs<M>,
     progress: ProgressFn<'a>,
@@ -966,6 +990,7 @@ fn new_walker<'a, M: Media>(
     every: u64,
     space: Option<&SpaceReserve>,
     names: OutputNames,
+    skip_extensions: HashSet<String>,
 ) -> Walker<'a, M> {
     Walker {
         ntfs,
@@ -989,6 +1014,7 @@ fn new_walker<'a, M: Media>(
             }),
         names,
         check_paths: true,
+        skip_extensions,
     }
 }
 
@@ -1026,6 +1052,7 @@ pub(crate) fn plan<'a, M: Media>(
         options.progress_every,
         options.space.as_ref(),
         names,
+        options.skip_extensions.clone(),
     );
     walker.check_paths = false;
     walk_all(&mut walker, ntfs, options)?;
@@ -1062,6 +1089,7 @@ pub fn extract<'a, M: Media>(
     let (options_limit, options_every) = (options.limit, options.progress_every);
     let space = options.space.clone();
     let (extract_dir, include_deleted) = (options.extract_dir.clone(), options.include_deleted);
+    let skip_extensions = options.skip_extensions.clone();
     let fresh = |progress: ProgressFn<'a>, planning: bool, known: HashMap<JobKey, JobOutcome>| {
         let mut walker = new_walker(
             ntfs,
@@ -1071,6 +1099,7 @@ pub fn extract<'a, M: Media>(
             options_every,
             space.as_ref(),
             OutputNames::new(&extract_dir, include_deleted, planning),
+            skip_extensions.clone(),
         );
         walker.known = known;
         walker
