@@ -631,8 +631,8 @@ def populate(
     for index in range(12):
         b.add_file(prefetch, f"APP{index:02d}.EXE-{index:08X}.pf", rng.randbytes(rng.randint(500, 30_000)))
     b.add_file(b.makedirs("Windows", "inf"), "setupapi.dev.log", rng.randbytes(12_000))
-    # Selective extraction's catalog-only extensions (tests/test_e01_selective_extract.py): a
-    # small, varied set of system-binary-shaped files, resident and non-resident, so the
+    # WHY: selective extraction's catalog-only extensions (tests/test_e01_selective_extract.py):
+    # a small, varied set of NTFS system-binary-shaped files, resident and non-resident, so the
     # skip/catalog-only path is exercised for more than one data layout.
     system32 = b.makedirs("Windows", "System32")
     b.add_file(system32, "kernel-sample.dll", rng.randbytes(60_000), layout="fragmented")

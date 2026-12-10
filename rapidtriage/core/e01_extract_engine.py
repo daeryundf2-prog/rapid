@@ -77,8 +77,8 @@ E01_CATALOG_ENV = "RAPIDTRIAGE_E01_CATALOG"
 E01_CATALOG_FILE_NAME = "catalog.jsonl"
 
 # WHY: RAPIDTRIAGE_E01_SELECTIVE (opt-in, implies E01_CATALOG_ENV) is the only switch that keeps
-# SELECTIVE_EXTRACT_SKIP_EXTENSIONS out of fs/; unset (the default) leaves extraction and
-# collection_index exactly as before this stage (S2/S3) existed.
+# SELECTIVE_EXTRACT_SKIP_EXTENSIONS out of the NTFS tree extraction writes; unset (the default)
+# leaves extraction and collection_index exactly as before this stage (S2/S3) existed.
 E01_SELECTIVE_ENV = "RAPIDTRIAGE_E01_SELECTIVE"
 # WHY: these are read only from the catalog (size/hashes/times/first 4096 bytes); collectors that
 # need a Windows system binary's full bytes (signature verification tooling, say) read it back

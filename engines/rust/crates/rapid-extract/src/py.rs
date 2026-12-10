@@ -250,7 +250,7 @@ fn extract_tree(
                     space,
                     skip_extensions: skip_extensions
                         .into_iter()
-                        .map(|ext| ext.to_lowercase())
+                        .map(|ext| ext.trim_start_matches('.').to_lowercase())
                         .collect::<HashSet<_>>(),
                 },
             )?;

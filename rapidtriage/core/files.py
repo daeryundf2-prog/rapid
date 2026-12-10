@@ -583,10 +583,10 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
             entry = scope.index.entry_for(path)
             if entry is not None and entry.visible and entry.info is not None:
                 if not follow_symlinks or not info_is_link(entry.info):
-                    # A path retained by a provider before unlink must report
-                    # ENOENT even if its original directory entry is cached. A
-                    # catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real path to
-                    # lstat against; its row is the final answer.
+                    # WHY: a path retained by a provider before unlink must report ENOENT even
+                    # if its original directory entry is cached. A catalog-only file
+                    # (RAPIDTRIAGE_E01_SELECTIVE) has no real NTFS path to lstat against; its
+                    # catalog JSONL row is the final answer.
                     if stat_module.S_ISREG(entry.info.st_mode) and scope.index.key(path) not in scope.index.catalog_only:
                         live = os.lstat(self)
                         try:

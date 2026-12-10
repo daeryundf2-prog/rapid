@@ -1366,7 +1366,7 @@ def extract_e01_native(
             "disk_space_skips": 0,
             "time_restore_skips": 0,
             # WHY: the Python engine has no skip-extension path (RAPIDTRIAGE_E01_SELECTIVE only
-            # saves tree space through the Rust engine); both report these keys so
+            # saves NTFS tree space through the Rust engine); both report these keys so
             # tests/test_e01_extract_rust_parity.py compares identical stats shapes.
             "skipped_files": 0,
             "skipped_bytes": 0,
@@ -1396,7 +1396,7 @@ def extract_e01_native(
                 min_free_bytes=guard.reserve,
                 free_space_probe=guard._probe,
                 # WHY: only the Rust walk can skip an extension (extract.rs Walker.dump); the
-                # Python fallback below has no such path and always extracts everything, so
+                # Python fallback below has no such path and always extracts every NTFS file, so
                 # RAPIDTRIAGE_E01_SELECTIVE saves output-tree space only when the Rust engine ran.
                 skip_extensions=SELECTIVE_EXTRACT_SKIP_EXTENSIONS if e01_selective_enabled() else frozenset(),
             )

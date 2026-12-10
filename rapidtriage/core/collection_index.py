@@ -33,13 +33,14 @@ HEAD_BYTES = 4096
 E01_CATALOG_ENV = "RAPIDTRIAGE_E01_CATALOG"
 E01_SELECTIVE_ENV = "RAPIDTRIAGE_E01_SELECTIVE"
 E01_CATALOG_FILE_NAME = "catalog.jsonl"
-# WHY: FILETIME ticks (100 ns units since 1601-01-01) to Unix epoch seconds, matching
-# engines/rust/crates/rapid-extract/src/image.rs's list_metadata conversion.
+# WHY: FILETIME ticks (100 ns units since 1601-01-01) are the catalog row's modified/accessed
+# timestamp encoding; engines/rust/crates/rapid-extract/src/image.rs's list_metadata uses the
+# same epoch conversion.
 _FILETIME_EPOCH_DELTA_TICKS = 116_444_736_000_000_000
 
-# Catalog-only files read their full bytes on demand from the E01 image they came from
-# (RAPIDTRIAGE_E01_SELECTIVE): {realpath(CollectionIndex root): (segments, partition_offset,
-# partition_size)}, registered once per run by e01.py right after extraction.
+# WHY: a catalog-only file's bytes are read from the E01 image, not a real path under root, so
+# the run must record which image/partition offset to read: {realpath(CollectionIndex root):
+# (segments, partition_offset, partition_size)}, registered once per run by e01.py.
 _E01_IMAGE_SOURCES: dict[str, tuple[list[str], int, int]] = {}
 
 
@@ -62,6 +63,8 @@ def _load_extract_module():
     from .e01_extract_engine import load_extract_extension
 
     return load_extract_extension()
+
+
 BATCH_SIZE = 256
 MEMORY_HEAD_LIMIT = 8 * 1024 * 1024
 SCRATCH_HEAD_LIMIT = 64 * 1024 * 1024
@@ -455,9 +458,9 @@ class CollectionIndex:
         self.spill_failed = False
         self.lock = threading.Lock()
         self.head_bytes = 0
-        # Selective extraction (RAPIDTRIAGE_E01_SELECTIVE): {key: (relative_path, size)} of every
-        # catalog row with no real file under ``root`` to back it; its listing/content all come
-        # from the catalog row and, for a full read, register_e01_image_source's image.
+        # WHY: {key: (relative_path, size)} of every catalog JSONL row with no real file under
+        # ``root`` to back it (RAPIDTRIAGE_E01_SELECTIVE); its listing/content all come from the
+        # row, and a full read uses register_e01_image_source's image.
         self.catalog_only: dict[str, tuple[str, int]] = {}
         self.image_source = _E01_IMAGE_SOURCES.get(self.real_root)
 
@@ -775,7 +778,7 @@ class CollectionIndex:
         touching no filesystem path that does not exist."""
         for absolute, row in catalog_rows.items():
             if row.get("error") is not None or self.entry_for(absolute) is not None:
-                continue  # an error row has nothing to synthesize; an existing entry was extracted
+                continue  # WHY: an error catalog JSONL row has nothing to synthesize; an existing entry was extracted
             relative = row.get("path")
             if not relative:
                 continue
@@ -1047,7 +1050,7 @@ def validate_content(path: Path) -> os.stat_result | None:
     if expected is not None:
         index = index_for(path)
         if index is not None and index.key(_absolute(path)) in index.catalog_only:
-            return expected  # catalog-only: no real file to version-check against; the row is final.
+            return expected  # WHY: catalog-only (no real NTFS file to lstat against); the catalog JSONL row is final.
         try:
             check_version(path, os.lstat(physical), expected)
         except ChangedDuringCollectionError:
@@ -1099,7 +1102,7 @@ def collection_error_for(path: Path) -> str | None:
 def present(path: Path) -> bool:
     index = index_for(path)
     if index is not None and index.key(_absolute(path)) in index.catalog_only:
-        return True  # catalog-only: never on disk, so an lstat below would wrongly report absent.
+        return True  # WHY: catalog-only (no NTFS file ever written); an lstat below would wrongly report it absent.
     try:
         os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
