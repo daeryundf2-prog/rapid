@@ -49,7 +49,7 @@ class CatalogParityTests(unittest.TestCase):
         # WHY: a short temp root. The generator's fixed-entry long names (near the 180-byte
         # _safe_component cap) plus a deep default %TEMP% path exceed the 248-byte NTFS
         # long-path threshold on a machine with long paths disabled (extract.rs's check_output_path).
-        cls.temp = tempfile.TemporaryDirectory(dir="C:/work")
+        cls.temp = tempfile.TemporaryDirectory()
         cls.image = Path(cls.temp.name) / "disk.raw"
         # WHY: one seeded NTFS volume covers ordinary, fragmented, sparse, resident and
         # LZNT1-compressed data-run byte layouts (tests/ntfs_volume_gen.py's module docstring).
