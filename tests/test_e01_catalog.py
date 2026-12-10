@@ -50,7 +50,7 @@ class CatalogParityTests(unittest.TestCase):
         # WHY: a short temp root. The generator's fixed-entry long names (near the 180-byte
         # _safe_component cap) plus a deep default %TEMP% path exceed the 248-byte NTFS
         # long-path threshold on a machine with long paths disabled (extract.rs's check_output_path).
-        cls.temp = tempfile.TemporaryDirectory(dir="C:/work")
+        cls.temp = tempfile.TemporaryDirectory()
         cls.image = Path(cls.temp.name) / "disk.raw"
         # WHY: one seeded NTFS volume covers ordinary, fragmented, sparse, resident and
         # LZNT1-compressed data-run byte layouts (tests/ntfs_volume_gen.py's module docstring).
@@ -214,7 +214,7 @@ class PeHeadCatalogTests(unittest.TestCase):
         missing = _missing()
         if missing and not REQUIRE:
             raise unittest.SkipTest(missing)
-        cls.temp = tempfile.TemporaryDirectory(dir="C:/work")
+        cls.temp = tempfile.TemporaryDirectory()
         image = Path(cls.temp.name) / "disk.raw"
         build_disk_image(image, bulk_files=4, bulk_dirs=1, seed=23, pe_fixture=True)
         partition_offset = PARTITION_SECTOR * SECTOR
@@ -309,7 +309,7 @@ class CatalogImageTests(unittest.TestCase):
         missing = _missing()
         if missing and not REQUIRE:
             raise unittest.SkipTest(missing)
-        cls.temp = tempfile.TemporaryDirectory(dir="C:/work")
+        cls.temp = tempfile.TemporaryDirectory()
         cls.image = Path(cls.temp.name) / "disk.raw"
         build_disk_image(cls.image, bulk_files=40, bulk_dirs=3, seed=29)
         cls.partition_offset = PARTITION_SECTOR * SECTOR
