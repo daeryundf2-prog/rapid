@@ -38,9 +38,7 @@ class RunE01CatalogTests(unittest.TestCase):
         missing = _missing()
         if missing and not REQUIRE:
             raise unittest.SkipTest(missing)
-        # WHY: a short temp root keeps the deepest NTFS path under Windows' long-path limit;
-        # see tests/test_e01_catalog.py for the measured threshold.
-        cls.temp = tempfile.TemporaryDirectory(dir="C:/work")
+        cls.temp = tempfile.TemporaryDirectory()
         cls.image = Path(cls.temp.name) / "disk.raw"
         build_disk_image(cls.image, bulk_files=8, bulk_dirs=2, seed=3)
         cls.partition_offset = PARTITION_SECTOR * SECTOR
