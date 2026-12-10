@@ -12,6 +12,50 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// On Windows without the system-wide long-path opt-in, `CreateDirectoryW` (`mkdir`) fails from
+/// this length even through a `parents=True` chain: the kernel reserves room for an 8.3-style
+/// child inside the directory being created (`MAX_PATH` 260, minus 12). Rust's std would not fail
+/// here itself (it writes through a `\\?\` path once a component crosses this length), so
+/// `OutputNames::directory` checks it explicitly to keep the two engines' output tree identical.
+const DIR_PATH_FLOOR: usize = 248;
+/// Equivalent floor for a file (`CreateFileW` / `os.open`): plain `MAX_PATH`.
+pub const FILE_PATH_FLOOR: usize = 260;
+
+/// Whether `path`, at or past `floor` characters, is a path Python's `mkdir`/`open` would refuse
+/// on this Windows host (no system-wide long-path opt-in) where Rust's std would silently write
+/// through a `\\?\` path; always `false` off Windows.
+#[cfg(windows)]
+pub fn windows_long_path_blocked(path: &Path, floor: usize) -> bool {
+    use std::os::windows::ffi::OsStrExt;
+    // raw-dylib: no import library needed for this ntdll export (Windows 10 1607+).
+    #[link(name = "ntdll", kind = "raw-dylib")]
+    extern "system" {
+        fn RtlAreLongPathsEnabled() -> u8;
+    }
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    if full.as_os_str().encode_wide().count() < floor {
+        return false;
+    }
+    // SAFETY: takes no arguments and only reads the process's long-path setting.
+    unsafe { RtlAreLongPathsEnabled() == 0 }
+}
+
+#[cfg(not(windows))]
+pub fn windows_long_path_blocked(_path: &Path, _floor: usize) -> bool {
+    false
+}
+
+/// The `OSError` Python's `mkdir`/`open` would raise for a path [`windows_long_path_blocked`]
+/// refused; the caller counts it like any other creation failure.
+fn long_path_error(path: &Path) -> io::Error {
+    io::Error::other(format!(
+        "windows-long-path: {} is longer than this system supports without long paths",
+        std::path::absolute(path)
+            .unwrap_or_else(|_| path.to_path_buf())
+            .display()
+    ))
+}
+
 /// Name of the deleted-record sweep folder below the extraction root.
 pub const DELETED_SWEEP_DIR: &str = "_deleted_mft";
 /// Names one record tries (the plain name, then tagged ones) before it is reported unresolved.
@@ -303,6 +347,9 @@ impl OutputNames {
         let Some(parent) = self.entries[id].parent else {
             let root = self.entries[id].path.clone().unwrap_or_default();
             if !self.root_made {
+                if windows_long_path_blocked(&root, DIR_PATH_FLOOR) {
+                    return Err(long_path_error(&root));
+                }
                 if !self.planning {
                     fs::create_dir_all(&root)?;
                 }
@@ -322,6 +369,9 @@ impl OutputNames {
             let path = parent_path.join(name);
             if self.taken(&path, id) {
                 continue;
+            }
+            if windows_long_path_blocked(&path, DIR_PATH_FLOOR) {
+                return Err(long_path_error(&path));
             }
             let identity = if self.planning {
                 None

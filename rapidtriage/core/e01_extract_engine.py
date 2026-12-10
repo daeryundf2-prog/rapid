@@ -15,7 +15,8 @@ the same stats:
 Select with ``RAPIDTRIAGE_E01_EXTRACT_ENGINE``; unset means ``auto`` (see
 :mod:`rapidtriage.core.native_engines`): Rust when the extension loads, else Python with a warning
 logged once and the output of ``python``. ``RAPIDTRIAGE_E01_EXTRACT_THREADS`` sets the
-copy/decode threads (default: CPU count, at most 8; ``1`` copies during the walk) and
+copy/decode threads (default: CPU count, at most 8, or ``1`` when the first segment sits on a
+drive Windows reports as incurring a seek penalty, i.e. a hard disk; ``1`` copies during the walk) and
 ``RAPIDTRIAGE_E01_EXTRACT_READER=python`` keeps every media read on pyewf. Both engines produce identical output
 (``tests/test_e01_extract_rust_parity.py``). When ``rust`` is requested but the extension is
 missing or built for another contract, or the Rust engine fails on the image (``rust`` or ``auto``),
@@ -154,10 +155,47 @@ def e01_extract_engine_status() -> dict[str, str]:
     return {"requested": requested, "active": "rust", "notice_ko": ""}
 
 
-def e01_extract_threads() -> int:
+def incurs_seek_penalty(path: Path) -> bool:
+    """Whether ``path``'s volume reports a seek penalty (a hard disk), per Windows'
+    ``StorageDeviceSeekPenaltyProperty``; False off Windows or when the drive does not answer."""
+    if os.name != "nt":
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    drive = os.path.splitdrive(os.path.abspath(path))[0]
+    if len(drive) != 2 or drive[1] != ":":
+        return False
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.CreateFileW.restype = wintypes.HANDLE
+    no_access, share_read_write, open_existing = 0, 0x3, 3
+    handle = kernel32.CreateFileW(f"\\\\.\\{drive}", no_access, share_read_write, None, open_existing, 0, None)
+    if handle in (None, wintypes.HANDLE(-1).value):
+        return False
+    try:
+        ioctl_storage_query_property, storage_device_seek_penalty_property, property_standard_query = (
+            0x2D1400, 7, 0,
+        )
+        query = (ctypes.c_uint32 * 3)(storage_device_seek_penalty_property, property_standard_query, 0)
+        version_size_seek_penalty = (ctypes.c_uint32 * 3)()
+        returned = wintypes.DWORD()
+        ok = kernel32.DeviceIoControl(
+            wintypes.HANDLE(handle), ioctl_storage_query_property, query, ctypes.sizeof(query),
+            version_size_seek_penalty, ctypes.sizeof(version_size_seek_penalty), ctypes.byref(returned), None,
+        )
+        return bool(ok) and returned.value >= 9 and bool(version_size_seek_penalty[2] & 0xFF)
+    finally:
+        kernel32.CloseHandle(wintypes.HANDLE(handle))
+
+
+def e01_extract_threads(segments: list[Path] | None = None) -> int:
     raw = (os.environ.get(E01_EXTRACT_THREADS_ENV) or "").strip()
     if raw.isdigit() and int(raw) > 0:
         return int(raw)
+    if segments and incurs_seek_penalty(segments[0]):
+        # WHY: parallel copies make a hard disk seek between EWF segments' byte ranges; on a real
+        # split image on an HDD 8 threads read about 2.6 MB/s while one finished in 39 minutes.
+        return 1
     return max(1, min(os.cpu_count() or 1, 8))
 
 
@@ -208,7 +246,7 @@ def run_rust_extraction(
             progress,
             segments=[str(path) for path in segments],
             media_size=int(handle.get_media_size()),
-            threads=e01_extract_threads(),
+            threads=e01_extract_threads(segments),
             reader="python" if (os.environ.get(E01_EXTRACT_READER_ENV) or "").strip().lower() == "python" else "auto",
             free_at_start=int(free_at_start),
             min_free_bytes=int(min_free_bytes),
