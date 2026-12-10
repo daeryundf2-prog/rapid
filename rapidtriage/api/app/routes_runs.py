@@ -359,7 +359,9 @@ def record_timeline_entered(run_id: str, page: Mapping[str, object], latency_ms:
         events = page.get("events")
         count = len(events) if isinstance(events, list) else None
     telemetry.record(
-        "timeline_entered", {"event_count_bucket": telemetry.count_bucket(count), "latency_ms": latency_ms}, run_id=run_id
+        "timeline_entered",
+        {"event_count_bucket": telemetry.count_bucket(count), "latency_bucket": telemetry.latency_bucket(latency_ms)},
+        run_id=run_id,
     )
 def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str, read_only: bool) -> str | None:
     """A run output folder inside ``RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS`` and outside the evidence roots (422 otherwise; R1·R10).

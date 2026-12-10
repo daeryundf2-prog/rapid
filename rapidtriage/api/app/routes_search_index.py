@@ -270,7 +270,7 @@ def record_search_telemetry(run_id: str, q: str, result: dict[str, object]) -> N
         "search_results_returned",
         {
             "hit_count_bucket": telemetry.count_bucket(hits),
-            "latency_ms": result.get("elapsed_ms"),
+            "latency_bucket": telemetry.latency_bucket(result.get("elapsed_ms")),
             "zero_result": hits == 0 if hits is not None else not result.get("rows"),
             "backend": "fts",
             "truncated": bool(result.get("truncated")),

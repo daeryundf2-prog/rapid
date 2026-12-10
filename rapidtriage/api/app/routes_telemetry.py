@@ -23,7 +23,14 @@ from ...core.telemetry.funnels import build_report
 from ...core.telemetry.recorder import hid
 
 ClientEventName = Literal[
-    "app_session_started", "grid_loaded", "grid_sorted", "review_stage_entered", "review_tag_applied"
+    "app_session_started",
+    "grid_loaded",
+    "grid_sorted",
+    "review_stage_entered",
+    "review_tag_applied",
+    "intake_card_opened",
+    "filter_applied",
+    "output_downloaded",
 ]
 
 
