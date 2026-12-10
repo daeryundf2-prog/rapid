@@ -242,7 +242,7 @@ class SelectiveExtractTests(unittest.TestCase):
             any(Path(key[0]).name in fixture_names for key in full_keys),
             "the fixture volume must include the pinned skipped-extension mismatch fixtures",
         )
-        # WHY: pins the exact regression this stage introduced -- a catalog-only file's
+        # WHY: pins the artifact regression this stage introduced -- a catalog-only file's
         # unguarded path.stat() aborted the whole scan, losing every mismatch row after it.
         self.assertEqual(selective_keys, full_keys)
 
