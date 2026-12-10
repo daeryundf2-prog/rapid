@@ -602,7 +602,13 @@ class VolumeBuilder:
 
 
 def populate(
-    builder: VolumeBuilder, *, bulk_files: int = 400, bulk_dirs: int = 8, seed: int = 1, payload: str = "random"
+    builder: VolumeBuilder,
+    *,
+    bulk_files: int = 400,
+    bulk_dirs: int = 8,
+    seed: int = 1,
+    payload: str = "random",
+    selective_extract_fixtures: bool = False,
 ) -> dict[str, int]:
     """Add the edge-case tree plus ``bulk_files`` files over ``bulk_dirs`` directories.
 
@@ -639,6 +645,22 @@ def populate(
     b.add_file(system32, "notepad-sample.exe", rng.randbytes(30_000))
     b.add_file(system32, "driver-sample.sys", rng.randbytes(8_000))
     b.add_file(system32, "tiny-sample.mui", b"resident mui bytes")
+    if selective_extract_fixtures:
+        # WHY: opt-in (every other populate() caller pins an exact fixture-volume layout against
+        # these bulk_files/bulk_dirs/seed values, so adding files unconditionally would shift
+        # MFT record numbers and break those golden tests): signature-mismatch fixtures that must
+        # keep yielding the same collect_signature_mismatch_artifacts row whether or not selective
+        # extraction kept the file catalog-only (tests/test_e01_selective_extract.py) -- a strict
+        # extension whose content carries no PE structure, and a loose extension whose content
+        # starts with a PE magic it never expects -- plus the disk-backed memory files
+        # (hiberfil.sys/pagefile.sys/swapfile.sys) selective extraction must never keep
+        # catalog-only: rapidtriage.artifacts.memory, kakaotalk_residue_memory and the
+        # indicator/media collectors scan them by walking the extracted tree directly, bypassing
+        # collection_index's catalog-only synthesis.
+        b.add_file(system32, "renamed-binary.txt", b"MZ" + rng.randbytes(3_000))
+        b.add_file(system32, "pagefile.sys", rng.randbytes(16_000), layout="fragmented")
+        b.add_file(system32, "hiberfil.sys", rng.randbytes(16_000), layout="fragmented")
+        b.add_file(system32, "swapfile.sys", rng.randbytes(16_000), layout="fragmented")
     users = b.makedirs("Users")
     for user in ("alice", "bob"):
         home = b.add_dir(users, user)
@@ -773,10 +795,18 @@ def build_disk_image(
     case_twins: bool = False,
     pe_fixture: bool = False,
     builder: VolumeBuilder | None = None,
+    selective_extract_fixtures: bool = False,
 ) -> dict[str, int]:
     """Write an MBR disk (one 0x07 partition at sector 2048) holding the synthetic volume."""
     builder = builder or VolumeBuilder(seed)
-    info = populate(builder, bulk_files=bulk_files, bulk_dirs=bulk_dirs, seed=seed, payload=payload)
+    info = populate(
+        builder,
+        bulk_files=bulk_files,
+        bulk_dirs=bulk_dirs,
+        seed=seed,
+        payload=payload,
+        selective_extract_fixtures=selective_extract_fixtures,
+    )
     if collisions:
         add_name_collisions(builder)
     if case_twins:

@@ -18,10 +18,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from rapidtriage.artifacts.windows import filesystem as fs_collectors
 from rapidtriage.core import collection_index as collect
 from rapidtriage.core import e01_extract_engine, e01_native
 from rapidtriage.core import files as files_module
 from tests.ntfs_volume_gen import PARTITION_SECTOR, SECTOR, build_disk_image
+
+NEVER_SKIP_NAMES = e01_extract_engine.SELECTIVE_EXTRACT_NEVER_SKIP_NAMES
 
 REQUIRE = os.environ.get("RAPIDTRIAGE_REQUIRE_RUST_E01_EXTRACT") == "1"
 
@@ -46,7 +49,7 @@ class SelectiveExtractTests(unittest.TestCase):
             raise unittest.SkipTest(missing)
         cls.temp = tempfile.TemporaryDirectory()
         cls.image = Path(cls.temp.name) / "disk.raw"
-        build_disk_image(cls.image, bulk_files=16, bulk_dirs=2, seed=9)
+        build_disk_image(cls.image, bulk_files=16, bulk_dirs=2, seed=9, selective_extract_fixtures=True)
         cls.partition_offset = PARTITION_SECTOR * SECTOR
         cls.partition_size = cls.image.stat().st_size - cls.partition_offset
 
@@ -132,7 +135,8 @@ class SelectiveExtractTests(unittest.TestCase):
 
         skip_extensions = e01_extract_engine.SELECTIVE_EXTRACT_SKIP_EXTENSIONS
         skipped_relative = [
-            relative for relative in full_snapshot if Path(relative).suffix.lower() in skip_extensions
+            relative for relative in full_snapshot
+            if Path(relative).suffix.lower() in skip_extensions and Path(relative).name.lower() not in NEVER_SKIP_NAMES
         ]
         self.assertTrue(skipped_relative, "fixture volume must contain a catalog-only extension")
         for relative in skipped_relative:
@@ -195,6 +199,52 @@ class SelectiveExtractTests(unittest.TestCase):
         full_root = self.full_stage / "fs"
         on_disk = {path.suffix.lower() for path in full_root.rglob("*") if path.is_file()}
         self.assertTrue(on_disk & skip_extensions, "the reference extraction must include every extension")
+
+    def test_e_disk_memory_files_are_extracted_in_both_modes(self) -> None:
+        # WHY: pagefile.sys/hiberfil.sys/swapfile.sys are scanned in full by
+        # rapidtriage.artifacts.memory, kakaotalk_residue_memory and the indicator/media
+        # collectors by walking fs/ directly (not through collection_index), so selective
+        # extraction must never keep them catalog-only even though their extension otherwise is.
+        for stage in (self.full_stage, self.selective_stage):
+            fs_root = stage / "fs"
+            for name in NEVER_SKIP_NAMES:
+                matches = list(fs_root.rglob(name))
+                self.assertTrue(matches, f"{name} must be extracted to fs/ under {stage.name}")
+                for path in matches:
+                    self.assertGreater(path.stat().st_size, 0, f"{name} under {stage.name} must carry its real bytes")
+
+    def test_f_signature_mismatch_collector_yields_identical_rows(self) -> None:
+        # WHY: a .dll with no PE structure (``kernel-sample.dll``, random bytes) and a .txt
+        # carrying a PE magic it never expects (``renamed-binary.txt``) are both catalog-only
+        # under selective extraction; collect_signature_mismatch_artifacts must report the same
+        # mismatch rows whether or not the flag kept their bytes out of fs/.
+        full_index = self._build_index(self.full_stage, selective=False)
+        selective_index = self._build_index(self.selective_stage, selective=True)
+        full_root = self.full_stage / "fs"
+        selective_root = self.selective_stage / "fs"
+
+        def mismatch_keys(root, index):
+            with patch.object(collect, "index_for", lambda p, _i=index: (
+                _i if str(p).startswith(str(root)) else None
+            )):
+                records = list(fs_collectors.collect_signature_mismatch_artifacts(root))
+            keys = set()
+            for record in records:
+                relative = Path(record.path).relative_to(root.resolve()).as_posix()
+                keys.add((relative, record.details["mismatch_direction"], record.details["detected_signature_kind"]))
+            return keys
+
+        full_keys = mismatch_keys(full_root, full_index)
+        selective_keys = mismatch_keys(selective_root, selective_index)
+        self.assertTrue(full_keys, "the fixture volume must contain at least one signature mismatch")
+        fixture_names = {"kernel-sample.dll", "renamed-binary.txt"}
+        self.assertTrue(
+            any(Path(key[0]).name in fixture_names for key in full_keys),
+            "the fixture volume must include the pinned skipped-extension mismatch fixtures",
+        )
+        # WHY: pins the exact regression this stage introduced -- a catalog-only file's
+        # unguarded path.stat() aborted the whole scan, losing every mismatch row after it.
+        self.assertEqual(selective_keys, full_keys)
 
 
 if __name__ == "__main__":

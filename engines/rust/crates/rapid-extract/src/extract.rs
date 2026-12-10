@@ -30,6 +30,12 @@ const SPACE_MARGIN: i128 = SPACE_CHECK_EVERY_BYTES;
 const SPACE_BLOCK: i128 = 4096;
 /// Prefix of the error returned when the output drive nears its free-space reserve.
 pub const SPACE_RESERVE_ERROR: &str = "free-space-reserve";
+/// Files `Options::skip_extensions` never withholds, whatever their extension: the disk-backed
+/// memory files that `rapidtriage.artifacts.memory`, `kakaotalk_residue_memory` and the
+/// indicators/media collectors scan by walking the extracted output tree directly (not through
+/// `collection_index`'s catalog-aware reads), so a catalog-only (unwritten) copy is invisible to
+/// them. Keep in sync with `rapidtriage/core/e01_extract_engine.py:SELECTIVE_EXTRACT_NEVER_SKIP_NAMES`.
+const NEVER_SKIP_NAMES: [&str; 3] = ["pagefile.sys", "hiberfil.sys", "swapfile.sys"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -269,10 +275,13 @@ impl<'a, M: Media> Walker<'a, M> {
             }
         };
         if !self.skip_extensions.is_empty() {
-            let extension = Path::new(self.names.base(entry))
+            let base_name = self.names.base(entry).to_lowercase();
+            let extension = Path::new(&base_name)
                 .extension()
-                .map(|ext| ext.to_string_lossy().to_lowercase());
-            if extension.is_some_and(|ext| self.skip_extensions.contains(&ext)) {
+                .map(|ext| ext.to_string_lossy().into_owned());
+            if !NEVER_SKIP_NAMES.contains(&base_name.as_str())
+                && extension.is_some_and(|ext| self.skip_extensions.contains(&ext))
+            {
                 self.stats.skipped_files += 1;
                 self.stats.skipped_bytes += size;
                 return Ok(());

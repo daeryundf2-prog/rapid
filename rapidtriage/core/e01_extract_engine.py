@@ -87,6 +87,12 @@ E01_MATERIALIZE_ENV = "RAPIDTRIAGE_E01_MATERIALIZE"
 SELECTIVE_EXTRACT_SKIP_EXTENSIONS: frozenset[str] = frozenset(
     {".exe", ".dll", ".sys", ".mui", ".cat", ".mum", ".manifest", ".winmd", ".pyc"}
 )
+# WHY: disk-backed memory files that rapidtriage.artifacts.memory, kakaotalk_memory and the
+# indicator/media collectors scan by walking fs/ directly (not through collection_index's
+# catalog-aware reads), so a catalog-only copy is invisible to them; extract.rs's Walker never
+# withholds these names regardless of SELECTIVE_EXTRACT_SKIP_EXTENSIONS. Keep in sync with
+# engines/rust/crates/rapid-extract/src/extract.rs:NEVER_SKIP_NAMES.
+SELECTIVE_EXTRACT_NEVER_SKIP_NAMES: frozenset[str] = frozenset({"pagefile.sys", "hiberfil.sys", "swapfile.sys"})
 
 _extension: tuple[ModuleType | None, str] | None = None
 
