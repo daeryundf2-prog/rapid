@@ -1,18 +1,29 @@
+"""On-demand E01 trees: the extraction folder as a Windows Projected File System root.
+
+With ``RAPIDTRIAGE_E01_MATERIALIZE=lazy`` the prepare stage reads the image once (the Rust
+physical-order catalog pass, :func:`run_e01_catalog`) instead of copying every file. The folder
+then shows every path, size and time a full extraction would write, from the Rust planning walk
+(``rapid_extract_native.CatalogImage``), and a file's bytes are read from the image only when a
+collector opens it. ``collection_index`` takes hashes and heads from the catalog, so listing and
+hashing hydrate nothing.
+"""
+
 from __future__ import annotations
 
 import json
 import logging
 import os
+import posixpath
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
-from collections import OrderedDict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from .e01_extract_engine import E01_MATERIALIZE_ENV, load_extract_extension
 from .projfs import (
     ProjectedTree,
     TreeEntry,
@@ -21,15 +32,14 @@ from .projfs import (
     projfs_available,
 )
 
-MATERIALIZE_ENV = "RAPIDTRIAGE_E01_MATERIALIZE"
 PLAN_FILE_NAME = "rapidtriage-lazy-tree.sqlite"
 STATS_FILE_NAME = "rapidtriage-lazy-tree-stats.json"
 SERVER_LOG_NAME = "rapidtriage-lazy-tree.log"
 _STATS_INTERVAL_SECONDS = 5
 _STOP_WAIT_SECONDS = 60
-PLAN_VERSION = "e01-lazy-tree-v1"
-_STREAM_CACHE = 64
-_ROW = tuple[int, int | None, str, str, int, int | None, int, int | None, int | None]
+PLAN_VERSION = "e01-lazy-tree-v2"
+_FILETIME_UNIX_EPOCH_TICKS = 116_444_736_000_000_000
+_ROW = tuple[int, int | None, str, str, int, str, int, int | None, int | None]
 _LOG = logging.getLogger(__name__)
 
 
@@ -37,121 +47,74 @@ def plan_path_for(extract_dir: Path) -> Path:
     return extract_dir.parent / PLAN_FILE_NAME
 
 
+def lazy_requested() -> bool:
+    return (os.environ.get(E01_MATERIALIZE_ENV) or "").strip().lower() == "lazy"
+
+
 def lazy_materialization_choice(extract_dir: Path) -> tuple[bool, str]:
-    """``(lazy, reason)``: lazy unless the user asked for full copies, the Projected File System is
-    unavailable, or the output folder already holds files (a resumed full extraction)."""
-    mode = (os.environ.get(MATERIALIZE_ENV) or "auto").strip().lower()
-    if mode == "full":
-        return False, f"{MATERIALIZE_ENV}=full"
+    """``(lazy, reason)``: lazy only when ``RAPIDTRIAGE_E01_MATERIALIZE=lazy`` and the Projected File
+    System, the Rust extension and an empty output folder are all there; otherwise a full copy."""
+    if not lazy_requested():
+        return False, f"{E01_MATERIALIZE_ENV} is not lazy"
     if getattr(sys, "frozen", False):
         return False, "a frozen build cannot start the on-demand tree server"
     if not projfs_available():
         return False, "Windows Projected File System (Client-ProjFS) is not enabled"
+    module, problem = load_extract_extension()
+    if module is None or not hasattr(module, "CatalogImage"):
+        return False, f"the Rust E01 extension cannot serve an on-demand tree: {problem or 'no CatalogImage'}"
     if extract_dir.exists() and any(extract_dir.iterdir()):
         return False, "the output folder is not empty"
     return True, "on-demand (Windows Projected File System)"
 
 
-class PlanNames:
-    """``_OutputNames`` for a plan: the same names, tags and collision report as a full extraction,
-    with the output drive's case-insensitive folding standing in for its file identities."""
-
-    def __init__(self, stats: dict[str, int], *, reserve_deleted_dir: bool = False) -> None:
-        from .e01_native import DELETED_SWEEP_DIR, _OutputEntry
-
-        self.stats = stats
-        self.root = _OutputEntry(self, None, "", None, "", "")  # type: ignore[arg-type]
-        self.root.path = 0  # type: ignore[assignment]
-        self.rows: list[_ROW] = [(0, None, "", "", 1, None, 0, None, None)]
-        self.report: list[dict[str, object]] = []
-        self._owners: dict[tuple[int, str], Any] = {}
-        self._relpaths: dict[int, str] = {0: ""}
-        self.deleted_dir = _OutputEntry(self, self.root, DELETED_SWEEP_DIR, None, DELETED_SWEEP_DIR, None)  # type: ignore[arg-type]
-        if reserve_deleted_dir:
-            self._owners[(0, DELETED_SWEEP_DIR.upper())] = self.deleted_dir
-
-    def _claim(self, entry: Any, parent_id: int, kind: str, segment: int | None, size: int, times: tuple[int, int] | None) -> int | None:
-        from .e01_native import _OUTPUT_NAME_ATTEMPTS, _tagged_name
-
-        for attempt in range(_OUTPUT_NAME_ATTEMPTS):
-            name = _tagged_name(entry.base, entry.segment, attempt)
-            if self._owners.setdefault((parent_id, name.upper()), entry) is not entry:
-                continue
-            entry_id = len(self.rows)
-            atime, mtime = times if times is not None else (None, None)
-            self.rows.append((entry_id, parent_id, name, name.upper(), 1 if kind == "directory" else 0, segment, size, atime, mtime))
-            entry.path = entry_id
-            parent_rel = self._relpaths[parent_id]
-            relpath = f"{parent_rel}/{name}" if parent_rel else name
-            if kind == "directory":
-                self._relpaths[entry_id] = relpath
-            if attempt:
-                self.stats["name_collision_renames"] = self.stats.get("name_collision_renames", 0) + 1
-                self._record(entry, kind, "renamed", relpath)
-            return entry_id
-        return None
-
-    def _record(self, entry: Any, kind: str, status: str, relpath: str | None) -> None:
-        from .e01_native import OUTPUT_NAME_COLLISION_REPORT_LIMIT
-
-        if len(self.report) < OUTPUT_NAME_COLLISION_REPORT_LIMIT:
-            self.report.append(
-                {
-                    "status": status,
-                    "kind": kind,
-                    "output_path": relpath,
-                    "source_name": entry.source_name,
-                    "source_path": entry.source_path,
-                    "mft_segment": entry.segment,
-                    "mft_sequence": entry.sequence,
-                }
-            )
-
-    def unresolved(self, entry: Any) -> None:
-        self.stats["name_collisions_unresolved"] = self.stats.get("name_collisions_unresolved", 0) + 1
-        self._record(entry, "file", "unresolved", None)
-
-    def directory(self, entry: Any) -> int | None:
-        if entry.parent is None:
-            return 0
-        if entry.path is not None:
-            return int(entry.path)
-        parent_id = self.directory(entry.parent)
-        if parent_id is None:
-            return None
-        return self._claim(entry, parent_id, "directory", entry.segment, 0, None)
-
-    def place_file(self, entry: Any, parent_id: int, size: int, times: tuple[int, int] | None) -> int | None:
-        return self._claim(entry, parent_id, "file", entry.segment, size, times)
+def _ticks_to_ns(ticks: int | None) -> int | None:
+    return None if ticks is None else (int(ticks) - _FILETIME_UNIX_EPOCH_TICKS) * 100
 
 
-def plan_ntfs_record(rec: Any, entry: Any, stats: dict[str, int], guard: Any = None) -> None:
-    """The plan counterpart of ``_dump_ntfs_record``: same checks and counters, no bytes copied."""
-    from .e01_native import _record_times_ns
+def catalog_sizes(catalog_path: Path) -> dict[str, int | None]:
+    """``{relative path: bytes a full extraction writes}`` from the catalog, ``None`` for a row
+    that reports a read error (a full extraction does not produce that file either). A record
+    whose runs end before its declared size yields only the bytes actually read."""
+    sizes: dict[str, int | None] = {}
+    with catalog_path.open(encoding="utf-8") as stream:
+        for line in stream:
+            row = json.loads(line)
+            sizes[str(row["path"])] = None if row.get("error") is not None else int(row["size"])
+    return sizes
 
-    del guard
-    try:
-        size = int(rec.size())
-    except Exception:
-        stats["errors"] += 1
-        return
-    names = entry.names
-    parent_id = names.directory(entry.parent)
-    if parent_id is None:
-        names.unresolved(entry)
-        stats["errors"] += 1
-        return
-    try:
-        rec.open()
-    except Exception:
-        stats["errors"] += 1
-        return
-    if names.place_file(entry, parent_id, size, _record_times_ns(rec)) is None:
-        names.unresolved(entry)
-        stats["errors"] += 1
-        return
-    stats["files"] += 1
-    stats["bytes"] += size
+
+def plan_rows(entries: Iterable[Sequence[Any]], sizes: Mapping[str, int | None]) -> list[_ROW]:
+    """Plan rows from ``CatalogImage.entries()`` (directories before their contents), with file
+    sizes from :func:`catalog_sizes`, leaving out unreadable files and creating any parent
+    directory the walk did not list."""
+    rows: list[_ROW] = [(0, None, "", "", 1, "", 0, None, None)]
+    ids: dict[str, int] = {"": 0}
+
+    def directory(relpath: str, atime: int | None = None, mtime: int | None = None) -> int:
+        known = ids.get(relpath)
+        if known is not None:
+            return known
+        parent = directory(posixpath.dirname(relpath))
+        name = posixpath.basename(relpath)
+        entry_id = len(rows)
+        rows.append((entry_id, parent, name, name.upper(), 1, relpath, 0, atime, mtime))
+        ids[relpath] = entry_id
+        return entry_id
+
+    for path, is_dir, size, modified_ticks, accessed_ticks in entries:
+        relpath = str(path)
+        atime, mtime = _ticks_to_ns(accessed_ticks), _ticks_to_ns(modified_ticks)
+        if is_dir:
+            directory(relpath, atime, mtime)
+            continue
+        produced = sizes.get(relpath, int(size))
+        if produced is None:
+            continue
+        parent = directory(posixpath.dirname(relpath))
+        name = posixpath.basename(relpath)
+        rows.append((len(rows), parent, name, name.upper(), 0, relpath, produced, atime, mtime))
+    return rows
 
 
 def write_plan(path: Path, rows: Sequence[_ROW], meta: Mapping[str, object]) -> None:
@@ -162,7 +125,7 @@ def write_plan(path: Path, rows: Sequence[_ROW], meta: Mapping[str, object]) -> 
         con.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
         con.execute(
             "CREATE TABLE entries (id INTEGER PRIMARY KEY, parent INTEGER, name TEXT NOT NULL, upper TEXT NOT NULL,"
-            " is_dir INTEGER NOT NULL, segment INTEGER, size INTEGER NOT NULL, atime_ns INTEGER, mtime_ns INTEGER)"
+            " is_dir INTEGER NOT NULL, relpath TEXT NOT NULL, size INTEGER NOT NULL, atime_ns INTEGER, mtime_ns INTEGER)"
         )
         con.executemany("INSERT INTO meta VALUES (?, ?)", [(key, json.dumps(value)) for key, value in meta.items()])
         con.executemany("INSERT INTO entries VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)", rows)
@@ -180,63 +143,30 @@ def read_plan_meta(path: Path) -> dict[str, Any]:
         con.close()
 
 
-class ImageRecordReader:
-    """Reads one MFT record's data from the image; dissect is not thread-safe, so one read at a time."""
-
-    def __init__(self, segments: Sequence[Path], byte_offset: int, size: int, *, media: str = "ewf") -> None:
-        self._segments = [Path(item) for item in segments]
-        self._media = media
-        self._byte_offset = int(byte_offset)
-        self._size = int(size)
-        self._lock = threading.Lock()
-        self._fs: Any = None
-        self._handle: Any = None
-        self._streams: OrderedDict[int, Any] = OrderedDict()
-
-    def _filesystem(self) -> Any:
-        if self._fs is None:
-            from dissect.ntfs import NTFS
-
-            from .e01_native import EwfSectorReader, RawMediaHandle, open_ewf_segments
-
-            self._handle = RawMediaHandle(self._segments[0]) if self._media == "raw" else open_ewf_segments(self._segments)
-            reader = EwfSectorReader(self._handle, base=self._byte_offset, size=self._size)
-            self._fs = NTFS(reader)
-        return self._fs
-
-    def read(self, segment: int, offset: int, length: int) -> bytes:
-        with self._lock:
-            stream = self._streams.pop(segment, None)
-            if stream is None:
-                stream = self._filesystem().mft.get(segment).open()
-            self._streams[segment] = stream
-            while len(self._streams) > _STREAM_CACHE:
-                self._streams.popitem(last=False)
-            stream.seek(offset)
-            return stream.read(length)
-
-    def close(self) -> None:
-        with self._lock:
-            self._streams.clear()
-            if self._handle is not None:
-                close = getattr(self._handle, "close", None)
-                if callable(close):
-                    close()
-            self._handle = self._fs = None
+def open_catalog_image(meta: Mapping[str, Any]) -> Any:
+    module, problem = load_extract_extension()
+    if module is None or not hasattr(module, "CatalogImage"):
+        raise OSError(f"the Rust E01 extension cannot read the image: {problem or 'no CatalogImage'}")
+    return module.CatalogImage(
+        [str(item) for item in meta["segments"]],
+        int(meta["byte_offset"]),
+        int(meta["partition_size"]),
+        include_deleted=bool(meta["include_deleted"]),
+    )
 
 
 class PlanTree:
-    def __init__(self, plan_path: Path, reader: ImageRecordReader) -> None:
+    def __init__(self, plan_path: Path, image: Any) -> None:
         self._con = sqlite3.connect(f"file:{plan_path.as_posix()}?mode=ro", uri=True, check_same_thread=False)
         self._lock = threading.Lock()
-        self._reader = reader
-        self._segments: dict[int, int | None] = {}
+        self._image = image
+        self._relpaths: dict[int, str] = {}
         self._lookups: dict[tuple[str, ...], TreeEntry | None] = {}
         self._root = TreeEntry(0, "", True, 0, None, None)
 
     def _entry(self, row: Sequence[Any]) -> TreeEntry:
-        entry_id, name, is_dir, segment, size, atime, mtime = row
-        self._segments[int(entry_id)] = segment
+        entry_id, name, is_dir, relpath, size, atime, mtime = row
+        self._relpaths[int(entry_id)] = str(relpath)
         return TreeEntry(int(entry_id), str(name), bool(is_dir), int(size), atime, mtime)
 
     def lookup(self, parts: Sequence[str]) -> TreeEntry | None:
@@ -248,7 +178,7 @@ class PlanTree:
             for part in key:
                 assert current is not None
                 row = self._con.execute(
-                    "SELECT id, name, is_dir, segment, size, atime_ns, mtime_ns FROM entries WHERE parent = ? AND upper = ?",
+                    "SELECT id, name, is_dir, relpath, size, atime_ns, mtime_ns FROM entries WHERE parent = ? AND upper = ?",
                     (current.entry_id, part),
                 ).fetchone()
                 if row is None:
@@ -261,16 +191,16 @@ class PlanTree:
     def children(self, entry: TreeEntry) -> list[TreeEntry]:
         with self._lock:
             rows = self._con.execute(
-                "SELECT id, name, is_dir, segment, size, atime_ns, mtime_ns FROM entries WHERE parent = ?", (entry.entry_id,)
+                "SELECT id, name, is_dir, relpath, size, atime_ns, mtime_ns FROM entries WHERE parent = ?", (entry.entry_id,)
             ).fetchall()
             return [self._entry(row) for row in rows]
 
     def read(self, entry: TreeEntry, offset: int, length: int) -> bytes:
         with self._lock:
-            segment = self._segments.get(entry.entry_id)
-        if segment is None:
-            raise OSError(f"no MFT record behind entry {entry.entry_id}")
-        return self._reader.read(int(segment), offset, length)
+            relpath = self._relpaths.get(entry.entry_id)
+        if relpath is None:
+            raise OSError(f"no image file behind entry {entry.entry_id}")
+        return bytes(self._image.read(relpath, int(offset), int(length)))
 
     def close(self) -> None:
         with self._lock:
@@ -304,37 +234,54 @@ def _start(extract_dir: Path) -> None:
     _SERVERS[os.fspath(extract_dir)] = process
 
 
-def project_planned_tree(
+def project_catalog_tree(
     extract_dir: Path,
-    names: PlanNames,
+    catalog_path: Path,
     *,
     segments: Sequence[Path],
     byte_offset: int,
     partition_size: int,
-    media: str = "ewf",
+    include_deleted: bool,
 ) -> dict[str, object]:
+    """Plan the on-demand tree from the image's own walk and the catalog written for it, mark
+    ``extract_dir`` as the virtualization root and start its provider process."""
+    from .e01_native import DELETED_SWEEP_DIR
+
     created_ns = time.time_ns()
     instance_id = new_instance_id()
-    meta = {
+    meta: dict[str, object] = {
         "version": PLAN_VERSION,
         "extract_dir": os.fspath(extract_dir),
         "segments": [os.fspath(item) for item in segments],
-        "media": media,
         "byte_offset": int(byte_offset),
         "partition_size": int(partition_size),
+        "include_deleted": bool(include_deleted),
         "created_ns": created_ns,
         "instance_id": instance_id.hex(),
-        "entries": len(names.rows),
     }
+    sizes = catalog_sizes(catalog_path)
+    rows = plan_rows(open_catalog_image(meta).entries(), sizes)
+    files = [row for row in rows if not row[4]]
+    meta["entries"] = len(rows)
     plan_path = plan_path_for(extract_dir)
-    write_plan(plan_path, names.rows, meta)
+    write_plan(plan_path, rows, meta)
     extract_dir.mkdir(parents=True, exist_ok=True)
     marked = mark_root(os.fspath(extract_dir), instance_id)
     if marked != 0:
         raise OSError(f"PrjMarkDirectoryAsPlaceholder failed (HRESULT 0x{marked & 0xFFFFFFFF:08X}) for {extract_dir}")
     with _SERVERS_LOCK:
         _start(extract_dir)
-    return {"mode": "lazy", "plan": os.fspath(plan_path), "entries": len(names.rows), "version": PLAN_VERSION}
+    deleted_prefix = DELETED_SWEEP_DIR + "/"
+    return {
+        "mode": "lazy",
+        "plan": os.fspath(plan_path),
+        "entries": len(rows),
+        "version": PLAN_VERSION,
+        "files": len(files),
+        "bytes": sum(row[6] for row in files),
+        "deleted_files": sum(1 for row in files if row[5].startswith(deleted_prefix)),
+        "unreadable_files": sum(1 for size in sizes.values() if size is None),
+    }
 
 
 def ensure_lazy_tree(extract_dir: Path) -> bool:
@@ -393,11 +340,9 @@ def _write_stats(extract_dir: Path, provider: ProjectedTree) -> None:
 
 def serve(extract_dir: Path) -> int:
     """Serve one planned tree until standard input closes (the parent stopped it or exited)."""
-    meta = read_plan_meta(plan_path_for(extract_dir))
-    reader = ImageRecordReader(
-        [Path(item) for item in meta["segments"]], int(meta["byte_offset"]), int(meta["partition_size"]), media=str(meta.get("media") or "ewf")
-    )
-    tree = PlanTree(plan_path_for(extract_dir), reader)
+    plan_path = plan_path_for(extract_dir)
+    meta = read_plan_meta(plan_path)
+    tree = PlanTree(plan_path, open_catalog_image(meta))
     provider = ProjectedTree(os.fspath(extract_dir), tree, created_ns=int(meta["created_ns"]))
     result = provider.start()
     if result != 0:
@@ -416,7 +361,6 @@ def serve(extract_dir: Path) -> int:
     provider.stop()
     _write_stats(extract_dir, provider)
     tree.close()
-    reader.close()
     return 0
 
 

@@ -2241,11 +2241,16 @@ def _extract_e01_native_fallback(
     # next to `extract_dir` (never inside it, so collectors never walk it); run_e01_catalog's own
     # flag check keeps it off by default, and a failure here is recorded, never failing the run.
     selected_partition = dict(result.get("selected_partition") or {})
-    catalog_status = run_e01_catalog(
-        segments=segments,
-        byte_offset=int(selected_partition.get("byte_offset") or 0),
-        size=int(selected_partition.get("size_bytes") or 0),
-        out_path=extract_dir.parent / E01_CATALOG_FILE_NAME,
+    materialization = dict(result.get("materialization") or {})
+    catalog_status = (
+        dict(materialization["catalog"])
+        if materialization.get("mode") == "lazy"
+        else run_e01_catalog(
+            segments=segments,
+            byte_offset=int(selected_partition.get("byte_offset") or 0),
+            size=int(selected_partition.get("size_bytes") or 0),
+            out_path=extract_dir.parent / E01_CATALOG_FILE_NAME,
+        )
     )
     # WHY: provenance for whether this run kept SELECTIVE_EXTRACT_SKIP_EXTENSIONS catalog-only
     # (the Rust engine's own skipped_files/skipped_bytes land in native_extraction_stats below);

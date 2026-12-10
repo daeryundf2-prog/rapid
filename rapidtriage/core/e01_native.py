@@ -26,16 +26,16 @@ from types import MappingProxyType
 from typing import Any
 
 from .e01_extract_engine import (
+    E01_CATALOG_FILE_NAME,
     SELECTIVE_EXTRACT_SKIP_EXTENSIONS,
     e01_extract_engine_status,
     e01_selective_enabled,
+    run_e01_catalog,
     run_rust_extraction,
 )
 from .e01_lazy import (
-    PlanNames,
     lazy_materialization_choice,
-    plan_ntfs_record,
-    project_planned_tree,
+    project_catalog_tree,
 )
 
 try:  # optional native decoders
@@ -1100,7 +1100,6 @@ def _walk_ntfs_dir(
     done: set[int] | None = None,
     guard: ExtractSpaceGuard | None = None,
     record_done: bool = False,
-    dump: Callable[..., None] | None = None,
 ) -> None:
     # ``done``: MFT segments the priority pass recovered; the full walk skips them. Only the
     # priority pass records into it (``record_done``): recording every file of the full walk
@@ -1138,7 +1137,7 @@ def _walk_ntfs_dir(
         target = out_dir.child(_safe_component(name), rec, name)
         try:
             if rec.is_dir():
-                _walk_ntfs_dir(rec, target, stats, depth + 1, limit, on_progress, done, guard, record_done, dump)
+                _walk_ntfs_dir(rec, target, stats, depth + 1, limit, on_progress, done, guard, record_done)
             elif rec.is_file():
                 if done is not None and segment is not None and segment in done:
                     continue  # already recovered by the priority pass
@@ -1146,7 +1145,7 @@ def _walk_ntfs_dir(
                     stats["truncated"] += 1
                     _notify_progress(on_progress, stats)  # the walk past the cap still takes minutes on a full volume
                     continue
-                (dump or _dump_ntfs_record)(rec, target, stats, guard)
+                _dump_ntfs_record(rec, target, stats, guard)
                 if record_done and done is not None and segment is not None:
                     done.add(segment)
                 _notify_progress(on_progress, stats)
@@ -1213,7 +1212,6 @@ def _recover_priority_paths(
     done: set[int],
     on_progress: ExtractProgress | None = None,
     guard: ExtractSpaceGuard | None = None,
-    dump: Callable[..., None] | None = None,
 ) -> None:
     """Recover PRIORITY_RECOVERY_PATHS first, at the same relative paths the full walk uses.
 
@@ -1229,21 +1227,13 @@ def _recover_priority_paths(
             try:
                 if rec.is_dir():
                     _walk_ntfs_dir(
-                        rec,
-                        target,
-                        stats,
-                        limit=sys.maxsize,
-                        on_progress=on_progress,
-                        done=done,
-                        guard=guard,
-                        record_done=True,
-                        dump=dump,
+                        rec, target, stats, limit=sys.maxsize, on_progress=on_progress, done=done, guard=guard, record_done=True
                     )
                 elif rec.is_file():
                     segment = getattr(rec, "segment", None)
                     if segment is not None and segment in done:
                         continue
-                    (dump or _dump_ntfs_record)(rec, target, stats, guard)
+                    _dump_ntfs_record(rec, target, stats, guard)
                     if segment is not None:
                         done.add(segment)
                     _notify_progress(on_progress, stats)
@@ -1275,7 +1265,6 @@ def _sweep_deleted_mft_records(
     limit: int | None = None,
     on_progress: ExtractProgress | None = None,
     guard: ExtractSpaceGuard | None = None,
-    dump: Callable[..., None] | None = None,
 ) -> None:
     """Best-effort recovery of MFT records whose in-use flag is cleared, into ``deleted_dir``
     (``_OutputNames.deleted_dir``) as ``<record>-<name>``."""
@@ -1306,7 +1295,7 @@ def _sweep_deleted_mft_records(
             continue
         target = deleted_dir.child(f"{index}-{_safe_component(filename)}", rec, filename)
         before_files, before_errors = stats["files"], stats["errors"]
-        (dump or _dump_ntfs_record)(rec, target, stats, guard)
+        _dump_ntfs_record(rec, target, stats, guard)
         if stats["files"] != before_files:
             stats["deleted_files"] += 1
         elif stats["errors"] != before_errors:
@@ -1398,32 +1387,36 @@ def extract_e01_native(
         lazy, lazy_reason = lazy_materialization_choice(extract_dir)
         materialization: dict[str, object] = {"mode": "full", "reason": lazy_reason}
         if lazy:
-            # WHY: on-demand files keep the full walk's names and counters (evidence parity) but
-            # copy only what a collector opens, read from the image at that moment.
-            plan_names = PlanNames(stats, reserve_deleted_dir=include_deleted)
-            plan_root = fs.mft.get(5)
-            planned: set[int] = set()
-            _recover_priority_paths(plan_root, plan_names.root, stats, done=planned, on_progress=on_progress, dump=plan_ntfs_record)
-            _walk_ntfs_dir(
-                plan_root, plan_names.root, stats, limit=stats["file_limit"], on_progress=on_progress, done=planned, dump=plan_ntfs_record
+            # WHY: the image is read once (the Rust catalog pass hashes every file and keeps its head
+            # bytes) and the tree lists exactly the files a full extraction writes; a file's evidence
+            # bytes are read from the image only when a collector opens it.
+            catalog = run_e01_catalog(
+                segments=segments,
+                byte_offset=byte_offset,
+                size=partition_size,
+                out_path=extract_dir.parent / E01_CATALOG_FILE_NAME,
+                include_deleted=include_deleted,
             )
-            if include_deleted:
-                _sweep_deleted_mft_records(
-                    fs, plan_names.deleted_dir, stats, limit=stats["file_limit"], on_progress=on_progress, dump=plan_ntfs_record
-                )
-            collisions = plan_names.report
-            materialization = {
-                **project_planned_tree(
+            if catalog["written"]:
+                planned = project_catalog_tree(
                     extract_dir,
-                    plan_names,
+                    extract_dir.parent / E01_CATALOG_FILE_NAME,
                     segments=segments,
                     byte_offset=byte_offset,
                     partition_size=partition_size,
-                    media="raw" if isinstance(handle, RawMediaHandle) else "ewf",
-                ),
-                "reason": lazy_reason,
-            }
-        elif not (
+                    include_deleted=include_deleted,
+                )
+                stats.update(
+                    files=int(planned["files"]),
+                    bytes=int(planned["bytes"]),
+                    deleted_files=int(planned["deleted_files"]),
+                    errors=stats["errors"] + int(catalog["errors"]),
+                )
+                materialization = {**planned, "reason": lazy_reason, "catalog": catalog}
+            else:
+                lazy = False
+                materialization = {"mode": "full", "reason": f"catalog unavailable: {catalog['reason']}"}
+        if not lazy and not (
             extract_engine["active"] == "rust"
             and run_rust_extraction(
                 extract_engine,

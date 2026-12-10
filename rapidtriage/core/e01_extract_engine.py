@@ -80,6 +80,7 @@ E01_CATALOG_FILE_NAME = "catalog.jsonl"
 # SELECTIVE_EXTRACT_SKIP_EXTENSIONS out of the NTFS tree extraction writes; unset (the default)
 # leaves extraction and collection_index exactly as before this stage (S2/S3) existed.
 E01_SELECTIVE_ENV = "RAPIDTRIAGE_E01_SELECTIVE"
+E01_MATERIALIZE_ENV = "RAPIDTRIAGE_E01_MATERIALIZE"
 # WHY: these are read only from the catalog (size/hashes/times/first 4096 bytes); collectors that
 # need a Windows system binary's full bytes (signature verification tooling, say) read it back
 # on demand through collection_index's cataloged-file helper instead of from fs/.
@@ -309,10 +310,16 @@ def e01_catalog_enabled() -> bool:
     catalog-only file's listing/content comes from the catalog row): the prepare stage also
     writes a catalog, and ``collection_index`` reads it instead of opening files it covers.
     Unset/any other value keeps today's behavior exactly (stage S1 opt-in flag)."""
-    return (os.environ.get(E01_CATALOG_ENV) or "").strip() == "1" or e01_selective_enabled()
+    return (
+        (os.environ.get(E01_CATALOG_ENV) or "").strip() == "1"
+        or e01_selective_enabled()
+        or (os.environ.get(E01_MATERIALIZE_ENV) or "").strip().lower() == "lazy"
+    )
 
 
-def run_e01_catalog(*, segments: list[Path], byte_offset: int, size: int, out_path: Path) -> dict[str, Any]:
+def run_e01_catalog(
+    *, segments: list[Path], byte_offset: int, size: int, out_path: Path, include_deleted: bool = False
+) -> dict[str, Any]:
     """Write the Rust physical-order catalog pass (``rapid_extract_native.catalog``) to
     ``out_path``, alongside the extraction ``run_rust_extraction`` already performed on the same
     segments/partition. Never raises: a catalog failure must never fail the run, so the caller
@@ -329,12 +336,14 @@ def run_e01_catalog(*, segments: list[Path], byte_offset: int, size: int, out_pa
     if module is None:
         return {"written": False, "reason": f"extension-unavailable: {problem}"}
     try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
         stats = module.catalog(
             segments=[str(path) for path in segments],
             partition_offset=int(byte_offset),
             partition_size=int(size),
             out_path=str(out_path),
             threads=e01_extract_threads(),
+            include_deleted=include_deleted,
         )
     except BaseException as exc:  # WHY: the Rust catalog pass reports every failure, including a panic, as one exception over the JSONL write
         if not _is_engine_failure(exc):

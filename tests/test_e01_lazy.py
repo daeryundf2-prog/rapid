@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import os
 import tempfile
 import threading
@@ -7,22 +8,16 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.core import e01_lazy, e01_native
+from rapidtriage.core import collection_index as collect
+from rapidtriage.core import e01_extract_engine, e01_lazy, e01_native
+from rapidtriage.core.e01_extract_engine import E01_MATERIALIZE_ENV
 from rapidtriage.core.e01_lazy import (
-    MATERIALIZE_ENV,
-    PlanNames,
     PlanTree,
     lazy_materialization_choice,
     lazy_tree_stats,
-    plan_ntfs_record,
+    plan_rows,
     stop_lazy_tree,
     write_plan,
-)
-from rapidtriage.core.e01_native import (
-    _OutputNames,
-    _recover_priority_paths,
-    _sweep_deleted_mft_records,
-    _walk_ntfs_dir,
 )
 from rapidtriage.core.projfs import (
     ProjectedTree,
@@ -31,192 +26,123 @@ from rapidtriage.core.projfs import (
     projfs_available,
 )
 from tests.ntfs_volume_gen import build_disk_image
-from tests.test_rapidtriage_e01 import _FakeNtfsRecord
+
+_TICKS_2020 = 132_223_104_000_000_000
+_NS_2020 = 1_577_836_800 * 10**9
 
 
-def _stats() -> dict[str, int]:
-    return {
-        "files": 0,
-        "bytes": 0,
-        "errors": 0,
-        "depth_skips": 0,
-        "truncated": 0,
-        "alias_skips": 0,
-        "deleted_files": 0,
-        "deleted_read_errors": 0,
-        "file_limit": 1000,
-    }
+def _entries() -> list[tuple[str, bool, int, int | None, int | None]]:
+    return [
+        ("Windows", True, 0, None, None),
+        ("Windows/System32/config/SYSTEM", False, 64, _TICKS_2020, _TICKS_2020),
+        ("Users/u1/notes.txt", False, 5, None, None),
+        ("Users/u1/broken.bin", False, 10, None, None),
+        ("a.bin", False, 16384, _TICKS_2020, None),
+    ]
 
 
-def _tree() -> _FakeNtfsRecord:
-    hive = _FakeNtfsRecord(40, b"regf" + b"\x00" * 60)
-    return _FakeNtfsRecord(5, children={
-        "Windows": _FakeNtfsRecord(31, children={
-            "System32": _FakeNtfsRecord(32, children={"config": _FakeNtfsRecord(33, children={"SYSTEM": hive})}),
-        }),
-        "Users": _FakeNtfsRecord(34, children={
-            "u1": _FakeNtfsRecord(35, children={"NTUSER.DAT": _FakeNtfsRecord(36, b"regf-user"), "notes.txt": _FakeNtfsRecord(37, b"hello")}),
-        }),
-        "a.bin": _FakeNtfsRecord(38, bytes(range(256)) * 64),
-        "empty.txt": _FakeNtfsRecord(39, b""),
-    })
+def _relpaths(rows: list) -> dict[str, tuple[int, int]]:
+    return {row[5]: (row[4], row[6]) for row in rows[1:]}
 
 
-class _FakeMft:
-    def __init__(self, records: dict[int, _FakeNtfsRecord]) -> None:
-        self._records = records
+class PlanRowsTests(unittest.TestCase):
+    def test_parents_are_created_and_unreadable_files_left_out(self) -> None:
+        rows = plan_rows(_entries(), {"Users/u1/broken.bin": None})
+        listed = _relpaths(rows)
+        self.assertNotIn("Users/u1/broken.bin", listed)
+        for directory in ("Windows", "Windows/System32", "Windows/System32/config", "Users", "Users/u1"):
+            self.assertEqual(listed[directory], (1, 0))
+        self.assertEqual(listed["Users/u1/notes.txt"], (0, 5))
+        by_id = {row[0]: row for row in rows}
+        system = next(row for row in rows if row[5] == "Windows/System32/config/SYSTEM")
+        self.assertEqual(by_id[system[1]][5], "Windows/System32/config")
 
-    def get(self, index: int) -> _FakeNtfsRecord:
-        if index not in self._records:
-            raise KeyError(index)
-        return self._records[index]
+    def test_catalog_size_replaces_the_declared_size_of_a_short_record(self) -> None:
+        listed = _relpaths(plan_rows(_entries(), {"a.bin": 0}))
+        self.assertEqual(listed["a.bin"], (0, 0))
 
-    class fh:
-        size = 0
-
-
-class _FakeFs:
-    def __init__(self, records: dict[int, _FakeNtfsRecord]) -> None:
-        self.mft = _FakeMft(records)
-
-
-def _records(root: _FakeNtfsRecord) -> dict[int, _FakeNtfsRecord]:
-    found = {root.segment: root}
-    for entry in root.iterdir():
-        child = entry.dereference()
-        found.update(_records(child) if child.is_dir() else {child.segment: child})
-    return found
-
-
-def _full_extraction(root: _FakeNtfsRecord, out: Path) -> dict[str, int]:
-    stats = _stats()
-    names = _OutputNames(out, stats, reserve_deleted_dir=True)
-    done: set[int] = set()
-    _recover_priority_paths(root, names.root, stats, done=done)
-    _walk_ntfs_dir(root, names.root, stats, limit=stats["file_limit"], done=done)
-    return {p.relative_to(out).as_posix(): p.stat().st_size for p in out.rglob("*") if p.is_file()}
-
-
-def _planned(root: _FakeNtfsRecord) -> tuple[PlanNames, dict[str, int]]:
-    stats = _stats()
-    names = PlanNames(stats, reserve_deleted_dir=True)
-    done: set[int] = set()
-    _recover_priority_paths(root, names.root, stats, done=done, dump=plan_ntfs_record)
-    _walk_ntfs_dir(root, names.root, stats, limit=stats["file_limit"], done=done, dump=plan_ntfs_record)
-    by_id = {row[0]: row for row in names.rows}
-
-    def relpath(row: tuple) -> str:
-        parts = []
-        while row[1] is not None:
-            parts.append(row[2])
-            row = by_id[row[1]]
-        return "/".join(reversed(parts))
-
-    return names, {relpath(row): row[6] for row in names.rows if row[4] == 0}
-
-
-class LazyPlanParityTests(unittest.TestCase):
-    def test_plan_lists_the_same_paths_and_sizes_as_a_full_extraction(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            full = _full_extraction(_tree(), Path(tmp) / "fs")
-        _names, planned = _planned(_tree())
-        self.assertEqual(planned, full)
-        self.assertIn("Windows/System32/config/SYSTEM", planned)
-
-    def test_plan_counts_files_and_bytes_like_the_full_walk(self) -> None:
-        names, planned = _planned(_tree())
-        self.assertEqual(names.stats["files"], len(planned))
-        self.assertEqual(names.stats["bytes"], sum(planned.values()))
-        self.assertEqual(names.stats["errors"], 0)
-
-    def test_names_that_differ_only_in_case_get_the_tagged_name(self) -> None:
-        root = _FakeNtfsRecord(5, children={"Report.txt": _FakeNtfsRecord(50, b"a"), "report.TXT": _FakeNtfsRecord(51, b"bb")})
-        names, planned = _planned(root)
-        self.assertEqual(sorted(planned), ["Report.txt", "report~mft51.TXT"])
-        self.assertEqual(names.stats["name_collision_renames"], 1)
-        self.assertEqual(names.report[0]["status"], "renamed")
-
-    def test_deleted_sweep_is_planned_under_the_deleted_folder(self) -> None:
-        deleted = _FakeNtfsRecord(70, b"gone")
-        deleted.header = mock.Mock(Flags=0)
-        deleted.filename = "old.doc"
-        stats = _stats()
-        names = PlanNames(stats, reserve_deleted_dir=True)
-        fs = _FakeFs({70: deleted})
-        with mock.patch("rapidtriage.core.e01_native._mft_record_count", return_value=71):
-            _sweep_deleted_mft_records(fs, names.deleted_dir, stats, limit=10, dump=plan_ntfs_record)
-        files = [row for row in names.rows if row[4] == 0]
-        self.assertEqual([(row[2], row[5], row[6]) for row in files], [("70-old.doc", 70, 4)])
-        self.assertEqual(stats["deleted_files"], 1)
+    def test_filetime_ticks_become_unix_nanoseconds(self) -> None:
+        system = next(row for row in plan_rows(_entries(), {}) if row[5] == "Windows/System32/config/SYSTEM")
+        self.assertEqual((system[7], system[8]), (_NS_2020, _NS_2020))
 
 
 class LazyChoiceTests(unittest.TestCase):
-    def test_full_when_requested(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {MATERIALIZE_ENV: "full"}):
-            self.assertEqual(lazy_materialization_choice(Path(tmp) / "fs"), (False, f"{MATERIALIZE_ENV}=full"))
+    def test_full_by_default(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: ""}):
+            lazy, reason = lazy_materialization_choice(Path(tmp) / "fs")
+        self.assertFalse(lazy)
+        self.assertIn("not lazy", reason)
 
     def test_full_when_projfs_is_unavailable(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {MATERIALIZE_ENV: "auto"}), mock.patch.object(
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "lazy"}), mock.patch.object(
             e01_lazy, "projfs_available", return_value=False
         ):
             lazy, reason = lazy_materialization_choice(Path(tmp) / "fs")
         self.assertFalse(lazy)
         self.assertIn("ProjFS", reason)
 
-    def test_full_when_the_output_folder_already_holds_files(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {MATERIALIZE_ENV: "auto"}), mock.patch.object(
+    def test_full_when_the_extension_cannot_serve_a_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "lazy"}), mock.patch.object(
             e01_lazy, "projfs_available", return_value=True
-        ):
+        ), mock.patch.object(e01_lazy, "load_extract_extension", return_value=(None, "missing")):
+            lazy, reason = lazy_materialization_choice(Path(tmp) / "fs")
+        self.assertFalse(lazy)
+        self.assertIn("missing", reason)
+
+    def test_full_when_the_output_folder_already_holds_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "lazy"}), mock.patch.object(
+            e01_lazy, "projfs_available", return_value=True
+        ), mock.patch.object(e01_lazy, "load_extract_extension", return_value=(mock.Mock(CatalogImage=object), "")):
             out = Path(tmp) / "fs"
             out.mkdir()
             (out / "left.txt").write_bytes(b"x")
             self.assertEqual(lazy_materialization_choice(out), (False, "the output folder is not empty"))
 
 
-class _RecordReader:
-    def __init__(self, records: dict[int, _FakeNtfsRecord]) -> None:
-        self.records = records
-        self.reads: list[int] = []
+class _FakeImage:
+    def __init__(self, files: dict[str, bytes]) -> None:
+        self.files = files
+        self.reads: list[str] = []
 
-    def read(self, segment: int, offset: int, length: int) -> bytes:
-        self.reads.append(segment)
-        stream = self.records[segment].open()
-        stream.seek(offset)
-        return stream.read(length)
+    def read(self, relpath: str, offset: int, length: int) -> bytes:
+        self.reads.append(relpath)
+        return self.files[relpath][offset : offset + length]
 
 
 @unittest.skipUnless(projfs_available(), "Windows Projected File System (Client-ProjFS) is not enabled")
 class ProjectedTreeTests(unittest.TestCase):
     def test_files_appear_with_their_sizes_and_only_opened_ones_are_read(self) -> None:
-        root_record = _tree()
-        names, planned = _planned(root_record)
-        reader = _RecordReader(_records(root_record))
+        contents = {
+            "Windows/System32/config/SYSTEM": b"regf" + bytes(60),
+            "Users/u1/notes.txt": b"hello",
+            "a.bin": bytes(range(256)) * 64,
+        }
+        image = _FakeImage(contents)
+        rows = plan_rows([(path, False, len(data), None, None) for path, data in contents.items()], {})
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp) / "fs"
             out.mkdir()
             plan = Path(tmp) / "plan.sqlite"
-            write_plan(plan, names.rows, {"version": "test"})
+            write_plan(plan, rows, {"version": "test"})
             self.assertEqual(mark_root(os.fspath(out), new_instance_id()), 0)
-            tree = PlanTree(plan, reader)  # type: ignore[arg-type]
+            tree = PlanTree(plan, image)
             provider = ProjectedTree(os.fspath(out), tree, created_ns=1_600_000_000 * 10**9)
             self.assertEqual(provider.start(), 0)
             try:
                 listed = {p.relative_to(out).as_posix(): p.stat().st_size for p in out.rglob("*") if p.is_file()}
-                self.assertEqual(listed, planned)
-                self.assertEqual(reader.reads, [])
+                self.assertEqual(listed, {path: len(data) for path, data in contents.items()})
+                self.assertEqual(image.reads, [])
                 self.assertEqual((out / "Users" / "u1" / "notes.txt").read_bytes(), b"hello")
-                self.assertEqual((out / "a.bin").read_bytes(), bytes(range(256)) * 64)
-                self.assertEqual(sorted(set(reader.reads)), [37, 38])
+                self.assertEqual((out / "a.bin").read_bytes(), contents["a.bin"])
+                self.assertEqual(sorted(set(image.reads)), ["Users/u1/notes.txt", "a.bin"])
                 self.assertEqual(provider.stats.files_read, 2)
             finally:
                 provider.stop()
                 tree.close()
 
 
-def _listing_and_contents(root: Path) -> dict[str, tuple[int, int, str]]:
-    import hashlib
-
-    found: dict[str, tuple[int, int, str]] = {}
+def _listing(root: Path) -> dict[str, tuple[int, int]]:
+    found: dict[str, tuple[int, int]] = {}
     pending = [root]
     while pending:
         current = pending.pop()
@@ -226,45 +152,94 @@ def _listing_and_contents(root: Path) -> dict[str, tuple[int, int, str]]:
                 pending.append(path)
             else:
                 status = path.stat()
-                found[path.relative_to(root).as_posix()] = (status.st_size, status.st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
+                found[path.relative_to(root).as_posix()] = (status.st_size, status.st_mtime_ns)
     return found
 
 
-@unittest.skipUnless(projfs_available(), "Windows Projected File System (Client-ProjFS) is not enabled")
+def _digests(root: Path, listed: dict[str, tuple[int, int]]) -> dict[str, str]:
+    return {relpath: hashlib.sha256((root / relpath).read_bytes()).hexdigest() for relpath in listed}
+
+
+def _serving_missing() -> str:
+    if not projfs_available():
+        return "Windows Projected File System (Client-ProjFS) is not enabled"
+    if e01_native.NTFS is None:
+        return "dissect.ntfs is not installed"
+    module, problem = e01_extract_engine.load_extract_extension()
+    if module is None or not hasattr(module, "CatalogImage"):
+        return f"rapid_extract_native cannot serve a tree: {problem}"
+    return ""
+
+
 class OnDemandExtractionTests(unittest.TestCase):
-    def test_on_demand_tree_matches_a_full_copy_and_lists_without_blocking_the_reader(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            image = Path(tmp) / "disk.raw"
-            build_disk_image(image, bulk_files=30, bulk_dirs=2, seed=4)
-            with mock.patch.object(e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])):
-                with mock.patch.dict(os.environ, {MATERIALIZE_ENV: "full"}):
-                    full = e01_native.extract_e01_native(image, [image], Path(tmp) / "full" / "fs")
-                with mock.patch.dict(os.environ, {MATERIALIZE_ENV: "auto"}):
-                    lazy = e01_native.extract_e01_native(image, [image], Path(tmp) / "lazy" / "fs")
-            lazy_root = Path(tmp) / "lazy" / "fs"
-            try:
-                self.assertEqual(lazy["materialization"]["mode"], "lazy")
-                self.assertEqual(lazy["stats"]["files"], full["stats"]["files"])
-                results: dict[str, dict[str, tuple[int, int, str]]] = {}
-                # WHY: listing evidence folders with os.listdir ends in FindClose under the interpreter lock; an in-process provider deadlocked there.
-                worker = threading.Thread(target=lambda: results.update(tree=_listing_and_contents(lazy_root)), daemon=True)
-                worker.start()
-                worker.join(timeout=60)
-                self.assertFalse(worker.is_alive(), "listing the on-demand evidence tree blocked")
-                listed = dict(results["tree"])
-                copied = _listing_and_contents(Path(tmp) / "full" / "fs")
-                truncated = "Users/alice/Documents/truncated.bin"
-                self.assertEqual(copied[truncated][0], 0)
-                self.assertEqual(listed.pop(truncated)[0], 12288)
-                copied.pop(truncated)
-                self.assertEqual(listed, copied)
-            finally:
-                stop_lazy_tree(lazy_root)
-            stats = lazy_tree_stats(lazy_root)
-            assert stats is not None
-            self.assertEqual(stats["read_errors"], 0)
-            self.assertGreater(stats["files_read"], 0)
-            self.assertEqual(stats["short_reads"], 1)
+    temp: tempfile.TemporaryDirectory
+    full_root: Path
+    lazy_root: Path
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        missing = _serving_missing()
+        if missing:
+            raise unittest.SkipTest(missing)
+        cls.temp = tempfile.TemporaryDirectory()
+        base = Path(cls.temp.name)
+        image = base / "disk.raw"
+        build_disk_image(image, bulk_files=30, bulk_dirs=2, seed=4)
+        cls.full_root = base / "full" / "fs"
+        cls.lazy_root = base / "lazy" / "fs"
+        rust = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
+        with mock.patch.object(e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])):
+            with mock.patch.dict(os.environ, {**rust, E01_MATERIALIZE_ENV: "full"}):
+                cls.full = e01_native.extract_e01_native(image, [image], cls.full_root, include_deleted=True)
+            with mock.patch.dict(os.environ, {**rust, E01_MATERIALIZE_ENV: "lazy"}):
+                cls.lazy = e01_native.extract_e01_native(image, [image], cls.lazy_root, include_deleted=True)
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        stop_lazy_tree(cls.lazy_root)
+        cls.temp.cleanup()
+
+    def test_the_tree_is_served_on_demand(self) -> None:
+        self.assertEqual(self.lazy["materialization"]["mode"], "lazy", self.lazy["materialization"])
+        self.assertTrue(self.lazy["materialization"]["catalog"]["written"])
+
+    def test_listing_matches_a_full_copy_without_blocking_the_reader(self) -> None:
+        results: dict[str, dict[str, tuple[int, int]]] = {}
+        # WHY: listing evidence folders with os.listdir ends in FindClose under the interpreter lock; an in-process provider deadlocked there.
+        worker = threading.Thread(target=lambda: results.update(tree=_listing(self.lazy_root)), daemon=True)
+        worker.start()
+        worker.join(timeout=60)
+        self.assertFalse(worker.is_alive(), "listing the on-demand evidence tree blocked")
+        full = _listing(self.full_root)
+        self.assertTrue(any(path.startswith(e01_native.DELETED_SWEEP_DIR + "/") for path in full))
+        self.assertEqual(results["tree"], full)
+        self.assertEqual(self.lazy["stats"]["files"], self.full["stats"]["files"])
+
+    def test_every_file_reads_the_bytes_a_full_copy_wrote(self) -> None:
+        full = _listing(self.full_root)
+        self.assertEqual(_digests(self.lazy_root, full), _digests(self.full_root, full))
+
+    def test_indexing_the_tree_hydrates_no_file(self) -> None:
+        stage = self.lazy_root.parent
+        before = (lazy_tree_stats(self.lazy_root) or {}).get("files_read", 0)
+        index = collect.CollectionIndex(stage)
+        self.addCleanup(index.close)
+        env = {E01_MATERIALIZE_ENV: "lazy", "RAPIDTRIAGE_COLLECT_ENGINE": "python"}
+        reads: list[str] = []
+        real_scan_file = collect._scan_file
+
+        def counting(job, native_reader=None):
+            reads.append(str(job[0]))
+            return real_scan_file(job, native_reader)
+
+        with mock.patch.dict(os.environ, env), mock.patch.object(collect, "_scan_file", counting):
+            index.build(
+                lambda _path: False, scan_root=stage, known_good_limit=-1, media_hashes=True,
+                files_enabled=True, scratch_dir=Path(self.temp.name),
+            )
+        self.assertEqual([path for path in reads if path.startswith(str(self.lazy_root))], [])
+        self.assertGreater(len([path for path in index.content if path.startswith(str(self.lazy_root))]), 0)
+        self.assertEqual((lazy_tree_stats(self.lazy_root) or {}).get("files_read", 0), before)
 
 
 if __name__ == "__main__":
