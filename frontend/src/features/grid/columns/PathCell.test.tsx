@@ -43,7 +43,7 @@ describe("evidence path (경로 열을 증거 기준으로)", () => {
       route: { runId: "r1", collection: "timeline" },
       runs: [{ run_id: "r1", status: "completed", request: { root: ROOT } } as RunWithProgress],
     });
-    const { container } = render(<>{pathCell(FULL)}</>);
+    const { container } = render(pathCell(FULL));
     const cell = container.querySelector(".mid-path") as HTMLElement;
     expect(cell.textContent).toBe("C:\\Users\\alice\\Documents\\report.docx");
     expect(cell.title).toBe(FULL);
@@ -53,7 +53,7 @@ describe("evidence path (경로 열을 증거 기준으로)", () => {
   });
 
   it("draws the path as written when no run is open", () => {
-    const { container } = render(<>{pathCell(FULL)}</>);
+    const { container } = render(pathCell(FULL));
     expect(container.querySelector(".mid-path")?.textContent).toBe(FULL);
   });
 });
