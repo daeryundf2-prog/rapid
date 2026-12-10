@@ -17,10 +17,8 @@ use std::path::{Path, PathBuf};
 /// child inside the directory being created (`MAX_PATH` 260, minus 12). Rust's std would not fail
 /// here itself (it writes through a `\\?\` path once a component crosses this length), so
 /// `OutputNames::directory` checks it explicitly to keep the two engines' output tree identical.
-#[cfg(windows)]
 const DIR_PATH_FLOOR: usize = 248;
 /// Equivalent floor for a file (`CreateFileW` / `os.open`): plain `MAX_PATH`.
-#[cfg(windows)]
 pub const FILE_PATH_FLOOR: usize = 260;
 
 /// Whether `path`, at or past `floor` characters, is a path Python's `mkdir`/`open` would refuse
