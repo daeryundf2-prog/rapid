@@ -266,7 +266,7 @@ impl<'a, M: Media> Walker<'a, M> {
             self.stats.errors += 1;
             return Ok(());
         };
-        check_output_path(&parent.join(self.names.base(entry))).map_err(Raised::Fatal)?;
+        check_output_path(&parent.join(self.names.base(entry))).map_err(|_| Raised::Counted)?;
         let stream = match self.ntfs.data_stream(record) {
             Ok(stream) => stream,
             Err(_) => {
@@ -612,35 +612,19 @@ fn restore_times(file: &fs::File, times: Option<RecordTimes>) -> bool {
         .is_some_and(|times| file.set_times(times).is_ok())
 }
 
-/// Fails the run (the Python engine then redoes the image) for an output path Python would not
-/// write the way Rust does: on Windows without the system-wide long-path opt-in, Python's
-/// `open`/`mkdir` fail from `MAX_PATH` (directories from 248 characters) where Rust's std
-/// silently writes through a `\\?\` path.
-#[cfg(windows)]
+/// Counts `_dump_ntfs_record`'s `open` failure like any other (`errors`, no file written, the
+/// walk goes on to the next entry): on Windows without the system-wide long-path opt-in, Python's
+/// `open` fails from `MAX_PATH` where Rust's std silently writes through a `\\?\` path. The
+/// directory side of the same gap (`mkdir` from 248 characters) is `OutputNames::directory`'s own
+/// check, so the output tree never gains a directory Python would not have created either.
 fn check_output_path(path: &Path) -> Result<(), String> {
-    use std::os::windows::ffi::OsStrExt;
-    // raw-dylib: no import library needed for this ntdll export (Windows 10 1607+).
-    #[link(name = "ntdll", kind = "raw-dylib")]
-    extern "system" {
-        fn RtlAreLongPathsEnabled() -> u8;
+    if crate::names::windows_long_path_blocked(path, crate::names::FILE_PATH_FLOOR) {
+        let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+        return Err(format!(
+            "windows-long-path: {} is longer than this system supports without long paths",
+            full.display()
+        ));
     }
-    const SHORTEST_UNSUPPORTED: usize = 248;
-    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
-    if full.as_os_str().encode_wide().count() < SHORTEST_UNSUPPORTED {
-        return Ok(());
-    }
-    // SAFETY: takes no arguments and only reads the process's long-path setting.
-    if unsafe { RtlAreLongPathsEnabled() } != 0 {
-        return Ok(());
-    }
-    Err(format!(
-        "windows-long-path: {} is longer than this system supports without long paths",
-        full.display()
-    ))
-}
-
-#[cfg(not(windows))]
-fn check_output_path(_path: &Path) -> Result<(), String> {
     Ok(())
 }
 
