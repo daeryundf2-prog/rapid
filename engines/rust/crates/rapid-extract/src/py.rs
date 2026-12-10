@@ -1,7 +1,7 @@
 // PyO3 0.22's `#[pyfunction]` expansion converts `PyErr` into itself (clippy::useless_conversion).
 #![allow(clippy::useless_conversion)]
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::File;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -433,6 +433,126 @@ fn read_cataloged(
     Ok(PyBytes::new_bound(py, &data).unbind())
 }
 
+/// One planned-once catalog image: opens the volume and runs [`extract::plan`] a single time
+/// (same plan [`catalog`]/[`read_cataloged`] compute per call), then serves `entries`/`read`
+/// straight from that plan -- no re-walk, no second open. Safe to call from any thread: every
+/// method locks `state` for its own duration (same pattern as [`NtfsImageIndex`] above) and
+/// releases the GIL while it holds the lock, so one slow read never blocks Python's other
+/// threads on the GIL, only on this image's own lock.
+#[pyclass]
+struct CatalogImage {
+    state: Mutex<CatalogState>,
+}
+
+/// `entries`'s own row: (relative forward-slash path, is_dir, size, modified_ticks, accessed_ticks).
+type CatalogEntry = (String, bool, u64, Option<i64>, Option<i64>);
+
+struct CatalogState {
+    ntfs: Ntfs<CatalogMedia>,
+    /// Every job (file), by its exact relative forward-slash path -- `entries`'s own list, keyed
+    /// for `read`'s O(1) lookup.
+    jobs: HashMap<String, crate::extract::Job>,
+    /// Every planned directory (the root's own entry left out: an empty relative path), then
+    /// every file, in plan order -- a file's own directory is always planned (and so listed)
+    /// before it ([`extract::plan`]'s doc comment).
+    entries: Vec<CatalogEntry>,
+}
+
+#[pymethods]
+impl CatalogImage {
+    #[new]
+    #[pyo3(signature = (segments, partition_offset, partition_size, include_deleted=false))]
+    fn new(
+        segments: Vec<PathBuf>,
+        partition_offset: u64,
+        partition_size: u64,
+        include_deleted: bool,
+    ) -> PyResult<Self> {
+        catch_panic(move || -> Result<Self, String> {
+            let volume = open_catalog_source(&segments, partition_offset, partition_size)?;
+            let ntfs = Ntfs::open(volume)?;
+            let options = Options {
+                extract_dir: PathBuf::new(),
+                limit: i128::MAX,
+                include_deleted,
+                priority_paths: Vec::new(),
+                progress: Box::new(|_| Ok(())),
+                progress_every: u64::MAX,
+                threads: 1,
+                space: None,
+                skip_extensions: HashSet::new(),
+            };
+            let (jobs, dirs, _stats, _collisions) = crate::extract::plan(&ntfs, &options)?;
+            let mut entries = Vec::with_capacity(dirs.len() + jobs.len());
+            for dir in &dirs {
+                let relative = dir.to_string_lossy().replace('\\', "/");
+                if relative.is_empty() {
+                    continue; // WHY: the extraction root itself, never one of its own listed entries.
+                }
+                entries.push((relative, true, 0u64, None, None));
+            }
+            let mut by_path = HashMap::with_capacity(jobs.len());
+            for job in jobs {
+                let relative = job.key.0.to_string_lossy().replace('\\', "/");
+                let times = job.times;
+                entries.push((
+                    relative.clone(),
+                    false,
+                    job.size.max(0) as u64,
+                    times.map(|t| t.modified as i64),
+                    times.map(|t| t.accessed as i64),
+                ));
+                by_path.insert(relative, job);
+            }
+            Ok(CatalogImage {
+                state: Mutex::new(CatalogState {
+                    ntfs,
+                    jobs: by_path,
+                    entries,
+                }),
+            })
+        })
+        .map_err(PyRuntimeError::new_err)
+    }
+
+    /// Every planned directory and file: (relative forward-slash path, is_dir, size,
+    /// modified_ticks, accessed_ticks), directories before their own contents.
+    fn entries(&self, py: Python<'_>) -> PyResult<Vec<CatalogEntry>> {
+        py.allow_threads(|| {
+            self.state
+                .lock()
+                .map(|state| state.entries.clone())
+                .map_err(|_| "catalog image lock poisoned".to_string())
+        })
+        .map_err(PyRuntimeError::new_err)
+    }
+
+    /// `length` bytes at `offset` of the file `relative_path` (`entries`'s own path spelling):
+    /// the same bytes [`read_cataloged`]/`extract::copy_into` would write, via this image's
+    /// already-planned job -- no re-walk, no second volume open.
+    fn read(
+        &self,
+        py: Python<'_>,
+        relative_path: &str,
+        offset: u64,
+        length: usize,
+    ) -> PyResult<Py<PyBytes>> {
+        let data = py
+            .allow_threads(|| -> Result<Vec<u8>, String> {
+                let state = self
+                    .state
+                    .lock()
+                    .map_err(|_| "catalog image lock poisoned".to_string())?;
+                let job = state.jobs.get(relative_path).ok_or_else(|| {
+                    format!("no cataloged file at relative path {relative_path:?}")
+                })?;
+                crate::catalog::read_job_bytes(&state.ntfs, job, offset.into(), length)
+            })
+            .map_err(PyRuntimeError::new_err)?;
+        Ok(PyBytes::new_bound(py, &data).unbind())
+    }
+}
+
 /// Read `length` media bytes at `offset` with the Rust EWF reader (tests compare it with pyewf;
 /// `threads` > 1 decodes the chunks of one read in parallel).
 #[pyfunction]
@@ -607,6 +727,7 @@ fn rapid_extract_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(extract_tree, m)?)?;
     m.add_function(wrap_pyfunction!(catalog, m)?)?;
     m.add_function(wrap_pyfunction!(read_cataloged, m)?)?;
+    m.add_class::<CatalogImage>()?;
     m.add_function(wrap_pyfunction!(ewf_read, m)?)?;
     #[cfg(windows)]
     m.add_function(wrap_pyfunction!(list_windows_directory, m)?)?;

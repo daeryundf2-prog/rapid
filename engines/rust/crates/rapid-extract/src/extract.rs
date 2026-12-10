@@ -1021,12 +1021,15 @@ fn walk_all<M: Media>(
 }
 
 /// The planning walk alone (no copies, no directories created): every file the full walk would
-/// write, as a [`Job`] (its output path, stream and size), in walk order. [`crate::catalog`]
-/// reuses this so its file list and paths are exactly `extract`'s, without writing anything.
-pub(crate) fn plan<'a, M: Media>(
-    ntfs: &'a Ntfs<M>,
-    options: &Options<'a>,
-) -> Result<(Vec<Job>, Stats, Vec<Collision>), String> {
+/// write, as a [`Job`] (its output path, stream and size), in walk order, plus every directory
+/// it would create ([`OutputNames::dirs`], the root first, each one before any file below it).
+/// [`crate::catalog`] reuses this so its file list, directory list and paths are exactly
+/// `extract`'s, without writing anything.
+/// [`plan`]'s result: every [`Job`], every planned directory ([`OutputNames::dirs`]), the
+/// walk's stats and its name-collision report.
+pub(crate) type Plan = (Vec<Job>, Vec<PathBuf>, Stats, Vec<Collision>);
+
+pub(crate) fn plan<'a, M: Media>(ntfs: &'a Ntfs<M>, options: &Options<'a>) -> Result<Plan, String> {
     let names = OutputNames::new(&options.extract_dir, options.include_deleted, true);
     let mut walker = new_walker(
         ntfs,
@@ -1041,7 +1044,7 @@ pub(crate) fn plan<'a, M: Media>(
     walker.check_paths = false;
     walk_all(&mut walker, ntfs, options)?;
     let jobs = walker.plan.take().unwrap_or_default();
-    Ok((jobs, walker.stats, walker.names.report))
+    Ok((jobs, walker.names.dirs, walker.stats, walker.names.report))
 }
 
 /// What one `extract` call did, besides the stats.

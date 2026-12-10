@@ -429,17 +429,37 @@ pub fn read_one<M: Media>(
     offset: i128,
     length: usize,
 ) -> Result<Vec<u8>, String> {
-    let (jobs, _walk_stats, _collisions) = extract::plan(ntfs, options)?;
+    let (jobs, _dirs, _walk_stats, _collisions) = extract::plan(ntfs, options)?;
     let job = jobs
         .iter()
         .find(|job| job.key.0.to_string_lossy().replace('\\', "/") == relative_path)
         .ok_or_else(|| format!("no cataloged file at relative path {relative_path:?}"))?;
-    let requested = (job.size - offset).clamp(0, length as i128);
+    read_job_bytes(ntfs, job, offset, length)
+}
+
+/// The bytes [`Stream::read`] returns for `job`, clamped to its declared size -- shared by
+/// [`read_one`] (which re-plans first) and `CatalogImage::read` (py.rs; looks `job` up in a
+/// plan already computed once by its constructor, no re-plan).
+pub(crate) fn read_job_bytes<M: Media>(
+    ntfs: &Ntfs<M>,
+    job: &Job,
+    offset: i128,
+    length: usize,
+) -> Result<Vec<u8>, String> {
+    let requested = clamp_request(job.size, offset, length);
     if requested <= 0 {
         return Ok(Vec::new());
     }
     job.stream
         .read(&mut *ntfs.vol.borrow_mut(), offset, requested)
+}
+
+/// How many bytes a `length`-byte read at `offset` of a `size`-byte file actually gets: 0 at or
+/// past the end, else the lesser of `length` and what is left -- Python's `data[offset:offset +
+/// length]` slicing, which both [`read_one`] and `CatalogImage::read` (py.rs) must match
+/// exactly since they serve the same bytes `extract::copy_into` would have written.
+fn clamp_request(size: i128, offset: i128, length: usize) -> i128 {
+    (size - offset).clamp(0, length as i128)
 }
 
 /// Runs the planning walk (the same file set and output paths [`extract::extract`] would
@@ -457,7 +477,7 @@ pub fn run<M: Media>(
     threads: usize,
 ) -> Result<Stats, String> {
     let started = Instant::now();
-    let (mut jobs, _walk_stats, _collisions) = extract::plan(ntfs, options)?;
+    let (mut jobs, _dirs, _walk_stats, _collisions) = extract::plan(ntfs, options)?;
     jobs.sort_by_key(|job| job.stream.first_lcn());
 
     let cluster = ntfs.cluster_size;
@@ -625,6 +645,20 @@ mod tests {
         // Media only large enough for the first run; the second run's clusters do not exist.
         let media: Vec<u8> = vec![7, 7, 7, 7];
         assert_matches_stream_read(vec![(Some(0), 1), (Some(1), 2)], 12, 4, media);
+    }
+
+    #[test]
+    fn clamp_request_matches_python_slice_semantics() {
+        // Fully inside the file.
+        assert_eq!(clamp_request(100, 10, 20), 20);
+        // Offset at or past the end: nothing to read.
+        assert_eq!(clamp_request(100, 100, 20), 0);
+        assert_eq!(clamp_request(100, 150, 20), 0);
+        // The request reaches past the end: clamped to what is left.
+        assert_eq!(clamp_request(100, 90, 20), 10);
+        // A zero-byte request, and a zero-byte file.
+        assert_eq!(clamp_request(100, 10, 0), 0);
+        assert_eq!(clamp_request(0, 0, 20), 0);
     }
 
     #[test]

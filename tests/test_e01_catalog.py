@@ -295,5 +295,106 @@ class PeHeadCatalogTests(unittest.TestCase):
         self.assertEqual(head, self._reference_head())
 
 
+class CatalogImageTests(unittest.TestCase):
+    """``rapid_extract_native.CatalogImage``: a single plan, reused across ``entries()``/``read()``
+    calls (no re-walk, no second volume open), matching `extract_e01_native`'s own output exactly."""
+
+    image: Path
+    temp: tempfile.TemporaryDirectory
+    partition_offset: int
+    partition_size: int
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        missing = _missing()
+        if missing and not REQUIRE:
+            raise unittest.SkipTest(missing)
+        cls.temp = tempfile.TemporaryDirectory(dir="C:/work")
+        cls.image = Path(cls.temp.name) / "disk.raw"
+        build_disk_image(cls.image, bulk_files=40, bulk_dirs=3, seed=29)
+        cls.partition_offset = PARTITION_SECTOR * SECTOR
+        cls.partition_size = (cls.image.stat().st_size) - cls.partition_offset
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.temp.cleanup()
+
+    def setUp(self) -> None:
+        missing = _missing()
+        if missing:
+            if REQUIRE:
+                self.fail(missing)
+            self.skipTest(missing)
+
+    def _extract_tree(self) -> dict[str, bytes]:
+        out = Path(self.temp.name) / hashlib.md5(self._testMethodName.encode()).hexdigest()[:6]
+        env = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
+        with patch.dict(os.environ, env):
+            with patch.object(
+                e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
+            ):
+                result = e01_native.extract_e01_native(
+                    self.image, [self.image], out, include_deleted=False,
+                )
+        self.assertEqual(result["extract_engine"]["active"], "rust")
+        tree: dict[str, bytes] = {}
+        self.dirs: set[str] = set()
+        for top, dirnames, filenames in os.walk(out):
+            for dirname in dirnames:
+                rel = (Path(top) / dirname).relative_to(out).as_posix()
+                self.dirs.add(rel)
+            for name in filenames:
+                path = Path(top) / name
+                rel = path.relative_to(out).as_posix()
+                tree[rel] = path.read_bytes()
+        return tree
+
+    def _catalog_image(self):
+        module, _problem = e01_extract_engine.load_extract_extension()
+        return module.CatalogImage(
+            segments=[str(self.image)],
+            partition_offset=self.partition_offset,
+            partition_size=self.partition_size,
+        )
+
+    def test_read_matches_extracted_bytes_whole_and_at_an_offset(self) -> None:
+        extracted = self._extract_tree()
+        image = self._catalog_image()
+        for rel, data in extracted.items():
+            whole = bytes(image.read(rel, 0, len(data)))
+            self.assertEqual(whole, data, rel)
+            if len(data) > 4:
+                offset = len(data) // 2
+                sliced = bytes(image.read(rel, offset, len(data) - offset))
+                self.assertEqual(sliced, data[offset:], rel)
+
+    def test_entries_list_every_extracted_file_and_directory(self) -> None:
+        extracted = self._extract_tree()
+        image = self._catalog_image()
+        entries = image.entries()
+        by_path = {path: (is_dir, size, modified, accessed) for path, is_dir, size, modified, accessed in entries}
+        self.assertEqual({path for path, (is_dir, *_r) in by_path.items() if is_dir}, self.dirs)
+        self.assertEqual({path for path, (is_dir, *_r) in by_path.items() if not is_dir}, set(extracted))
+        for rel, data in extracted.items():
+            is_dir, size, _modified, _accessed = by_path[rel]
+            self.assertFalse(is_dir, rel)
+            # WHY: `size` is the NTFS attribute's declared size (`Job::size`); a run that reaches
+            # past the volume's end (NTFS truncation) produces fewer bytes than that, exactly as
+            # `extract::copy_into` writes fewer bytes than the attribute declares.
+            self.assertGreaterEqual(size, len(data), rel)
+
+    def test_directories_are_listed_before_their_own_contents(self) -> None:
+        self._extract_tree()
+        image = self._catalog_image()
+        seen_dirs: set[str] = set()
+        for path, is_dir, _size, _modified, _accessed in image.entries():
+            if is_dir:
+                seen_dirs.add(path)
+                continue
+            parent = str(Path(path).parent.as_posix())
+            if parent != ".":
+                self.assertIn(parent, seen_dirs, path)
+
+
 if __name__ == "__main__":
     unittest.main()
