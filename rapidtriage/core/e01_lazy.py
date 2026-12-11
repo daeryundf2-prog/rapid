@@ -185,55 +185,49 @@ def open_catalog_image(meta: Mapping[str, Any]) -> Any:
 
 
 class PlanTree:
-    def __init__(self, plan_path: Path, image: Any) -> None:
-        self._con = sqlite3.connect(f"file:{plan_path.as_posix()}?mode=ro", uri=True, check_same_thread=False)
-        self._lock = threading.Lock()
-        self._image = image
-        self._relpaths: dict[int, str] = {}
-        self._lookups: dict[tuple[str, ...], TreeEntry | None] = {}
-        self._root = TreeEntry(0, "", True, 0, None, None)
+    """The planned tree, held in memory: the provider answers every Projected File System callback
+    (one per directory listing and per path first opened) from dictionaries, not plan queries."""
 
-    def _entry(self, row: Sequence[Any]) -> TreeEntry:
-        entry_id, name, is_dir, relpath, size, atime, mtime = row
-        self._relpaths[int(entry_id)] = str(relpath)
-        return TreeEntry(int(entry_id), str(name), bool(is_dir), int(size), atime, mtime)
+    def __init__(self, plan_path: Path, image: Any) -> None:
+        self._image = image
+        self._root = TreeEntry(0, "", True, 0, None, None)
+        self._relpaths: dict[int, str] = {0: ""}
+        self._by_name: dict[tuple[int, str], TreeEntry] = {}
+        self._children: dict[int, list[TreeEntry]] = {}
+        con = sqlite3.connect(f"file:{plan_path.as_posix()}?mode=ro", uri=True)
+        try:
+            rows = con.execute(
+                "SELECT id, parent, name, upper, is_dir, relpath, size, atime_ns, mtime_ns FROM entries WHERE parent IS NOT NULL"
+            ).fetchall()
+        finally:
+            con.close()
+        for entry_id, parent, name, upper, is_dir, relpath, size, atime, mtime in rows:
+            entry = TreeEntry(int(entry_id), str(name), bool(is_dir), int(size), atime, mtime)
+            self._relpaths[entry.entry_id] = str(relpath)
+            self._by_name[(int(parent), str(upper))] = entry
+            self._children.setdefault(int(parent), []).append(entry)
 
     def lookup(self, parts: Sequence[str]) -> TreeEntry | None:
-        key = tuple(part.upper() for part in parts)
-        with self._lock:
-            if key in self._lookups:
-                return self._lookups[key]
-            current: TreeEntry | None = self._root
-            for part in key:
-                assert current is not None
-                row = self._con.execute(
-                    "SELECT id, name, is_dir, relpath, size, atime_ns, mtime_ns FROM entries WHERE parent = ? AND upper = ?",
-                    (current.entry_id, part),
-                ).fetchone()
-                if row is None:
-                    current = None
-                    break
-                current = self._entry(row)
-            self._lookups[key] = current
-            return current
+        current: TreeEntry | None = self._root
+        for part in parts:
+            assert current is not None
+            current = self._by_name.get((current.entry_id, part.upper()))
+            if current is None:
+                return None
+        return current
 
     def children(self, entry: TreeEntry) -> list[TreeEntry]:
-        with self._lock:
-            rows = self._con.execute(
-                "SELECT id, name, is_dir, relpath, size, atime_ns, mtime_ns FROM entries WHERE parent = ?", (entry.entry_id,)
-            ).fetchall()
-            return [self._entry(row) for row in rows]
+        return list(self._children.get(entry.entry_id, ()))
 
     def read(self, entry: TreeEntry, offset: int, length: int) -> bytes:
-        with self._lock:
-            relpath = self._relpaths.get(entry.entry_id)
-        if relpath is None:
+        relpath = self._relpaths.get(entry.entry_id)
+        if relpath is None or entry.is_dir:
             raise OSError(f"no image file behind entry {entry.entry_id}")
         return bytes(self._image.read(relpath, int(offset), int(length)))
 
     def close(self) -> None:
-        with self._lock:
-            self._con.close()
+        self._by_name.clear()
+        self._children.clear()
 
 
 _SERVERS: dict[str, subprocess.Popen[bytes]] = {}
