@@ -28,6 +28,7 @@ from .e01_extract_engine import (
     e01_catalog_enabled,
     e01_selective_enabled,
 )
+from .e01_lazy import lazy_requested
 from .extraction_failures import E01_EXTRACT_DIR_NAME
 from .link_safe_walk import REPARSE_TAG_NAME_SURROGATE, info_is_link
 
@@ -247,6 +248,78 @@ def checked_open(path, expected, mode="rb", buffering=-1, encoding=None, errors=
 
     raw.close = checked_close
     return stream
+
+
+class _HeadFirstReader(io.RawIOBase):
+    """An unbuffered binary stream over one indexed file that answers reads inside the indexed head
+    from the index and opens the file itself only for a read past it (or for ``fileno``)."""
+
+    def __init__(self, name: str, head: bytes, size: int, open_file: Callable[[], BinaryIO]) -> None:
+        super().__init__()
+        self.name = name
+        self._head = head
+        self._size = size
+        self._open_file = open_file
+        self._file: BinaryIO | None = None
+        self._position = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def _opened(self) -> BinaryIO:
+        if self._file is None:
+            self._file = self._open_file()
+        return self._file
+
+    def fileno(self) -> int:
+        return self._opened().fileno()
+
+    def tell(self) -> int:
+        return self._position
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._position, io.SEEK_END: self._size}[whence]
+        if base + offset < 0:
+            raise ValueError("negative seek position")
+        self._position = base + offset
+        return self._position
+
+    def readinto(self, buffer) -> int:
+        view = memoryview(buffer).cast("B")
+        end = min(self._position + len(view), self._size)
+        if end <= self._position:
+            return 0
+        if end <= len(self._head):
+            count = end - self._position
+            view[:count] = self._head[self._position:end]
+        else:
+            handle = self._opened()
+            handle.seek(self._position)
+            count = handle.readinto(view) or 0
+        self._position += count
+        return count
+
+    def close(self) -> None:
+        if self._file is not None:
+            self._file.close()
+            self._file = None
+        super().close()
+
+
+def head_first_stream(path: Path, open_file: Callable[[], BinaryIO]) -> BinaryIO | None:
+    """A binary stream for ``path`` that reads its indexed head without opening the file, or None
+    when the index holds no usable head for it."""
+    index, record = _content(path)
+    if record is None or record.head_error is not None:
+        return None
+    validate_content(path)
+    head = index.prefix(record, record.length)
+    if head is None:
+        return None
+    return _HeadFirstReader(str(path), head, record.info.st_size, open_file)  # type: ignore[return-value]
 
 
 def native_file_handle(stream: BinaryIO) -> int:
@@ -1147,6 +1220,10 @@ def present(path: Path) -> bool:
     index = index_for(path)
     if index is not None and index.key(_absolute(path)) in index.catalog_only:
         return True  # WHY: catalog-only (no NTFS file ever written); an lstat below would wrongly report it absent.
+    if index is not None and lazy_requested() and index.entry_for(_absolute(path)) is not None:
+        # WHY: an on-demand EWF tree is read-only evidence that cannot change during the run,
+        # and each lstat there is a Projected File System round trip to the provider process.
+        return True
     try:
         os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):

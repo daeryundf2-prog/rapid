@@ -25,6 +25,7 @@ from typing import BinaryIO, NamedTuple
 from . import collection_index, hash_cache, textdup_engine
 from .approved_inputs import approve_path, approved_parent_fd, open_in_directory
 from .collection_scope import CollectionScope, current_scope, scopes
+from .e01_lazy import lazy_requested
 from .extraction_failures import (
     ADS_SOURCE_ID,
     FLS_LISTING_NAME,
@@ -557,6 +558,17 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
     __slots__ = ()
 
     def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+        if mode in ("rb", "br") and lazy_requested():
+            # WHY: on an on-demand E01 tree opening a file reads all of it from the image, while most
+            # collectors only sniff a few signature bytes the index already holds.
+            stream = collection_index.head_first_stream(
+                self, lambda: self._open_checked(mode, buffering, encoding, errors, newline)
+            )
+            if stream is not None:
+                return stream
+        return self._open_checked(mode, buffering, encoding, errors, newline)
+
+    def _open_checked(self, mode, buffering, encoding, errors, newline):
         if mode in ("r", "rb", "br", "rt", "tr"):
             # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real path to open; its
             # bytes come from the E01 image on demand instead.
