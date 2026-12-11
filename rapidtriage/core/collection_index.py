@@ -23,7 +23,11 @@ from typing import BinaryIO, NamedTuple
 
 from .collect_engine import ENGINE_ENV, selected_module
 from .collection_scope import current_scope
-from .e01_extract_engine import E01_CATALOG_FILE_NAME, e01_catalog_enabled
+from .e01_extract_engine import (
+    E01_CATALOG_FILE_NAME,
+    e01_catalog_enabled,
+    e01_selective_enabled,
+)
 from .extraction_failures import E01_EXTRACT_DIR_NAME
 from .link_safe_walk import REPARSE_TAG_NAME_SURROGATE, info_is_link
 
@@ -62,6 +66,7 @@ def _load_extract_module():
 
 BATCH_SIZE = 256
 MEMORY_HEAD_LIMIT = 8 * 1024 * 1024
+_CATALOG_LINE = "_catalog_line"
 SCRATCH_HEAD_LIMIT = 64 * 1024 * 1024
 DUPLICATE_HASH_LIMIT = 50 * 1024 * 1024
 FINGERPRINT_FILE_LIMIT = 5000
@@ -398,8 +403,15 @@ class _JunctionEntries:
             yield original._replace(path=os.path.join(self.directory, os.path.basename(original.path)))
 
 
+class CatalogHead(NamedTuple):
+    """A head kept in the E01 catalog JSONL itself: the row starts at ``offset`` of ``path``."""
+
+    path: str
+    offset: int
+
+
 class Content(NamedTuple):
-    head: bytes | int | None  # bytes in memory, or offset in the scratch file
+    head: bytes | int | CatalogHead | None  # WHY: head bytes live in memory, at a scratch-file offset, or in a catalog JSONL row
     length: int
     hashes: tuple[str, str, str] | None
     head_error: int | None
@@ -672,7 +684,10 @@ class CollectionIndex:
                 yield from deferred.values()
 
             catalog_rows = self._catalog_rows_for_run()
-            if catalog_rows:
+            if catalog_rows and e01_selective_enabled():
+                # WHY: only selective extraction leaves cataloged files out of fs/ on purpose; any
+                # other catalog row without a file is one the extraction could not write either
+                # (an NTFS long path, for example), and must stay absent as it is without a catalog.
                 self._register_catalog_only_files(catalog_rows, scratch_dir)
             stream = jobs()
             while batch := list(islice(stream, BATCH_SIZE)):
@@ -725,14 +740,17 @@ class CollectionIndex:
                 continue
             seen.add(catalog_path)
             try:
-                with open(catalog_path, encoding="utf-8") as handle:
+                with open(catalog_path, "rb") as handle:
+                    offset = 0
                     for line in handle:
+                        start, offset = offset, offset + len(line)
                         line = line.strip()
                         if not line:
                             continue
                         row = json.loads(line)
                         relative = row.get("path")
                         if relative:
+                            row[_CATALOG_LINE] = CatalogHead(catalog_path, start)
                             rows[os.path.join(directory, *relative.split("/"))] = row
             except OSError:
                 continue  # WHY: no catalog JSONL exists for this extraction root; its files keep the read path.
@@ -760,6 +778,11 @@ class CollectionIndex:
             return None
         hashes = (row["md5"], row["sha1"], row["sha256"]) if full else None
         location = self._store_head(head, scratch_dir)
+        if location is None:
+            # WHY: the head store is bounded (MEMORY_HEAD_LIMIT, SCRATCH_HEAD_LIMIT) and a volume's
+            # heads outgrow it; the catalog JSONL already holds every head byte on disk, and a
+            # head left unstored makes its reader open the file (on an on-demand tree, hydrate it).
+            location = row.get(_CATALOG_LINE)
         return Content(location, len(head), hashes, None, None, info)
 
     def _publish_content(self, path: Path, info: os.stat_result, record: Content,
@@ -920,6 +943,11 @@ class CollectionIndex:
     def prefix(self, record: Content, length: int):
         if isinstance(record.head, bytes):
             return record.head[:length]
+        if isinstance(record.head, CatalogHead):
+            with open(record.head.path, "rb") as handle:
+                handle.seek(record.head.offset)
+                row = json.loads(handle.readline())
+            return bytes.fromhex(row.get("head_hex") or "")[: min(record.length, length)]
         if record.head is not None:
             with self.lock:
                 if self.scratch is None:

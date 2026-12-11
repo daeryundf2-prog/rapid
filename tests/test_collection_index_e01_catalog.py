@@ -116,6 +116,28 @@ class CatalogBackedIndexTests(unittest.TestCase):
         without_catalog = self._build_index(catalog_flag=False)
         self.assertEqual(self._content_snapshot(with_catalog), self._content_snapshot(without_catalog))
 
+    def test_a_row_extraction_did_not_write_stays_absent_without_selective(self) -> None:
+        original = self.catalog_path.read_bytes()
+        self.addCleanup(self.catalog_path.write_bytes, original)
+        row = json.loads(original.splitlines()[0])
+        row["path"] = "never-written/too-long.bin"
+        self.catalog_path.write_bytes(original + json.dumps(row).encode() + b"\n")
+        index = self._build_index(catalog_flag=True)
+        self.assertIsNone(index.entry_for(str(self.extract_dir / "never-written" / "too-long.bin")))
+        self.assertEqual(index.catalog_only, {})
+
+    def test_heads_past_the_head_store_limit_come_from_the_catalog(self) -> None:
+        without_catalog = self._content_snapshot(self._build_index(catalog_flag=False))
+        with patch.object(collect, "MEMORY_HEAD_LIMIT", 0), patch.object(collect, "SCRATCH_HEAD_LIMIT", 0):
+            index = self._build_index(catalog_flag=True)
+            spilled = [
+                record for path, record in index.content.items()
+                if path.startswith(str(self.extract_dir)) and record.length
+            ]
+            self.assertTrue(spilled)
+            self.assertTrue(all(isinstance(record.head, collect.CatalogHead) for record in spilled))
+            self.assertEqual(self._content_snapshot(index), without_catalog)
+
     def test_catalog_covered_files_are_not_reread(self) -> None:
         reads_without: list[str] = []
         self._build_index(catalog_flag=False, count_reads=reads_without)
