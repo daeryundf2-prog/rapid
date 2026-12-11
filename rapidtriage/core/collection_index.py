@@ -697,7 +697,7 @@ class CollectionIndex:
                 # memory stays bounded the same.
                 pending = []
                 for path, full, info in batch:
-                    record = self._catalog_content(catalog_rows, path, full, info, scratch_dir)
+                    record = self._catalog_content(catalog_rows, path, info, scratch_dir)
                     if record is None:
                         pending.append((path, full, info))
                         continue
@@ -758,7 +758,7 @@ class CollectionIndex:
                 continue  # WHY: a malformed catalog JSONL row must fall back to reading, never break the build.
         return rows
 
-    def _catalog_content(self, catalog_rows: dict[str, dict], path: Path, full: bool, info: os.stat_result,
+    def _catalog_content(self, catalog_rows: dict[str, dict], path: Path, info: os.stat_result,
                           scratch_dir: Path | None) -> Content | None:
         """The file's ``Content`` from its catalog row, or None to keep the read path: a missing
         row, a reported error, a size mismatch (the row is stale), or an ``MZ`` head without
@@ -776,7 +776,9 @@ class CollectionIndex:
             return None
         if head.startswith(b"MZ") and row.get("pe_head") is not True:
             return None
-        hashes = (row["md5"], row["sha1"], row["sha256"]) if full else None
+        # WHY: the catalog pass already hashed every byte extraction writes; keeping its digests even
+        # where this build asked for none lets later readers (indexed_hashes) skip a full re-read.
+        hashes = (row["md5"], row["sha1"], row["sha256"])
         location = self._store_head(head, scratch_dir)
         if location is None:
             # WHY: the head store is bounded (MEMORY_HEAD_LIMIT, SCRATCH_HEAD_LIMIT) and a volume's
@@ -815,7 +817,7 @@ class CollectionIndex:
             parent_entries.add(name, Entry(absolute, info, None, True))
             key = self.key(absolute)
             self.catalog_only[key] = (relative, size)
-            record = self._catalog_content({absolute: row}, Path(absolute), True, info, scratch_dir)
+            record = self._catalog_content({absolute: row}, Path(absolute), info, scratch_dir)
             if record is not None:
                 self.content[absolute] = record
 

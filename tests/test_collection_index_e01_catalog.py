@@ -9,6 +9,7 @@ flag on and off and compares.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import tempfile
@@ -108,13 +109,32 @@ class CatalogBackedIndexTests(unittest.TestCase):
             if not str(Path(path)).startswith(str(self.extract_dir)):
                 continue
             head = index.prefix(record, record.length)
-            snapshot[path] = (record.length, record.hashes, record.head_error, record.hash_error, head)
+            snapshot[path] = (record.length, record.head_error, record.hash_error, head)
         return snapshot
 
     def test_catalog_present_matches_catalog_absent(self) -> None:
         with_catalog = self._build_index(catalog_flag=True)
         without_catalog = self._build_index(catalog_flag=False)
         self.assertEqual(self._content_snapshot(with_catalog), self._content_snapshot(without_catalog))
+        for path, record in without_catalog.content.items():
+            if record.hashes is not None and path in with_catalog.content:
+                self.assertEqual(with_catalog.content[path].hashes, record.hashes)
+
+    def test_catalog_records_carry_the_file_digests_even_unrequested(self) -> None:
+        index = self._build_index(catalog_flag=True)
+        records = {path: record for path, record in index.content.items() if path.startswith(str(self.extract_dir))}
+        self.assertTrue(records)
+        for path, record in records.items():
+            data = Path(path).read_bytes()
+            self.assertEqual(
+                record.hashes,
+                (
+                    hashlib.md5(data, usedforsecurity=False).hexdigest(),
+                    hashlib.sha1(data, usedforsecurity=False).hexdigest(),
+                    hashlib.sha256(data).hexdigest(),
+                ),
+                path,
+            )
 
     def test_a_row_extraction_did_not_write_stays_absent_without_selective(self) -> None:
         original = self.catalog_path.read_bytes()
