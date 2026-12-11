@@ -10,6 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core import collection_index as collect
+from rapidtriage.core import files
 from rapidtriage.core.native_engines import E01_MATERIALIZE_ENV
 
 DATA = bytes(range(256)) * 40
@@ -92,6 +93,39 @@ class OnDemandPresenceTests(unittest.TestCase):
                 with mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: ""}):
                     self.assertTrue(collect.present(root / "a.txt"))
                 self.assertEqual(len(calls), 1)
+
+
+class OnDemandScopeTests(unittest.TestCase):
+    def test_listing_and_resolve_ask_the_file_system_nothing_on_an_on_demand_tree(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "d").mkdir()
+            (root / "d" / "a.txt").write_bytes(b"x")
+            env = {E01_MATERIALIZE_ENV: "lazy"}
+            with mock.patch.dict(os.environ, env):
+                files.enable_evidence_path_cache(root, scan_root=root, prefetch_hashes=False)
+                self.addCleanup(files.disable_evidence_path_cache, root)
+                expected = files.sorted_evidence_files(root)
+                lstats: list[str] = []
+                realpaths: list[str] = []
+                real_lstat, real_realpath = os.lstat, os.path.realpath
+
+                def counting_lstat(path, *args, **kwargs):
+                    lstats.append(str(path))
+                    return real_lstat(path, *args, **kwargs)
+
+                def counting_realpath(path, *args, **kwargs):
+                    realpaths.append(str(path))
+                    return real_realpath(path, *args, **kwargs)
+
+                with mock.patch.object(collect.os, "lstat", counting_lstat), mock.patch(
+                    "os.path.realpath", counting_realpath
+                ):
+                    listed = files.sorted_evidence_files(root)
+                    resolved = [path.resolve() for path in listed]
+            self.assertEqual(listed, expected)
+            self.assertEqual([str(path) for path in resolved], [real_realpath(path) for path in listed])
+            self.assertEqual((lstats, realpaths), ([], []))
 
 
 if __name__ == "__main__":

@@ -268,7 +268,9 @@ def iter_evidence_paths(root: Path, pattern: str = "*") -> Iterable[Path]:
     if scope is not None and _evidence_pattern_is_cacheable(pattern):
         cached = _cached_evidence_paths(root, pattern)
         if cached is not None:
-            if scope.index is None:
+            if scope.index is None or lazy_requested():
+                # WHY: an on-demand EWF tree is read-only evidence: a file listed once stays present
+                # for the whole run, so the per-path presence re-check (millions of calls) is skipped.
                 yield from cached
             else:
                 yield from (path for path in cached if collection_index.present(path))
@@ -354,7 +356,7 @@ def sorted_evidence_files(root: Path) -> list[Path]:
         files = sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
         with scope.lock:
             cached = scope.sorted_files.setdefault(root_key, files) if scope.active else files
-    elif scope.index is not None:
+    elif scope.index is not None and not lazy_requested():
         return [path for path in cached if collection_index.present(path)]
     return list(cached)
 
@@ -656,9 +658,23 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
         key = (str(self), strict)
         cached = scope.resolves.get(key)
         if cached is None:
-            cached = str(super().resolve(strict=strict))
+            cached = _on_demand_tree_path(self) or str(super().resolve(strict=strict))
             scope.resolves[key] = cached
         return type(self)(cached)
+
+
+def _on_demand_tree_path(path: Path) -> str | None:
+    """The resolved spelling of an indexed path on an on-demand E01 tree, without asking the file
+    system: the image tree holds no links, so it is the index's real root joined to the path."""
+    if not lazy_requested():
+        return None
+    index = collection_index.index_for(path)
+    if index is None:
+        return None
+    absolute = os.path.abspath(path)
+    if index.entry_for(absolute) is None:
+        return None
+    return os.path.normpath(os.path.join(index.real_root, os.path.relpath(absolute, index.root_text)))
 
 
 def _evidence_pattern_is_cacheable(pattern: str) -> bool:
