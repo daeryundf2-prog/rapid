@@ -39,6 +39,10 @@ _STATS_INTERVAL_SECONDS = 5
 _STOP_WAIT_SECONDS = 60
 PLAN_VERSION = "e01-lazy-tree-v2"
 _FILETIME_UNIX_EPOCH_TICKS = 116_444_736_000_000_000
+# WHY: the same NTFS output floors as the Rust extraction (engines/rust/crates/rapid-extract/src/names.rs):
+# without the Windows long-path opt-in, mkdir fails from 248 characters and open from MAX_PATH.
+_DIR_PATH_FLOOR = 248
+_FILE_PATH_FLOOR = 260
 _ROW = tuple[int, int | None, str, str, int, str, int, int | None, int | None]
 _LOG = logging.getLogger(__name__)
 
@@ -84,12 +88,33 @@ def catalog_sizes(catalog_path: Path) -> dict[str, int | None]:
     return sizes
 
 
-def plan_rows(entries: Iterable[Sequence[Any]], sizes: Mapping[str, int | None]) -> list[_ROW]:
+def _long_paths_blocked() -> bool:
+    if os.name != "nt":
+        return False
+    import ctypes
+
+    return not ctypes.WinDLL("ntdll").RtlAreLongPathsEnabled()
+
+
+def _path_length(extract_dir: Path, relpath: str) -> int:
+    absolute = os.path.abspath(os.path.join(extract_dir, *relpath.split("/")))
+    return len(absolute.encode("utf-16-le")) // 2
+
+
+def plan_rows(
+    entries: Iterable[Sequence[Any]], sizes: Mapping[str, int | None], *, extract_dir: Path | None = None
+) -> list[_ROW]:
     """Plan rows from ``CatalogImage.entries()`` (directories before their contents), with file
     sizes from :func:`catalog_sizes`, leaving out unreadable files and creating any parent
-    directory the walk did not list."""
+    directory the walk did not list. Under ``extract_dir`` on Windows without the long-path
+    opt-in, a directory from 248 or a file from 260 characters (and everything below such a
+    directory) is left out too: a full extraction cannot create it either."""
     rows: list[_ROW] = [(0, None, "", "", 1, "", 0, None, None)]
     ids: dict[str, int] = {"": 0}
+    limited_root = extract_dir if extract_dir is not None and _long_paths_blocked() else None
+
+    def refused(relpath: str, floor: int) -> bool:
+        return limited_root is not None and _path_length(limited_root, relpath) >= floor
 
     def directory(relpath: str, atime: int | None = None, mtime: int | None = None) -> int:
         known = ids.get(relpath)
@@ -106,12 +131,16 @@ def plan_rows(entries: Iterable[Sequence[Any]], sizes: Mapping[str, int | None])
         relpath = str(path)
         atime, mtime = _ticks_to_ns(accessed_ticks), _ticks_to_ns(modified_ticks)
         if is_dir:
-            directory(relpath, atime, mtime)
+            if not refused(relpath, _DIR_PATH_FLOOR):
+                directory(relpath, atime, mtime)
             continue
         produced = sizes.get(relpath, int(size))
-        if produced is None:
+        parent_relpath = posixpath.dirname(relpath)
+        if produced is None or refused(relpath, _FILE_PATH_FLOOR):
             continue
-        parent = directory(posixpath.dirname(relpath))
+        if parent_relpath and refused(parent_relpath, _DIR_PATH_FLOOR):
+            continue
+        parent = directory(parent_relpath)
         name = posixpath.basename(relpath)
         rows.append((len(rows), parent, name, name.upper(), 0, relpath, produced, atime, mtime))
     return rows
@@ -260,7 +289,7 @@ def project_catalog_tree(
         "instance_id": instance_id.hex(),
     }
     sizes = catalog_sizes(catalog_path)
-    rows = plan_rows(open_catalog_image(meta).entries(), sizes)
+    rows = plan_rows(open_catalog_image(meta).entries(), sizes, extract_dir=extract_dir)
     files = [row for row in rows if not row[4]]
     meta["entries"] = len(rows)
     plan_path = plan_path_for(extract_dir)
