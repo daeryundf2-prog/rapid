@@ -44,6 +44,15 @@ _FILETIME_EPOCH_DELTA_TICKS = 116_444_736_000_000_000
 _E01_IMAGE_SOURCES: dict[str, tuple[list[str], int, int]] = {}
 
 
+def e01_image_sources() -> dict[str, tuple[list[str], int, int]]:
+    """Every registered E01 image source, for a collection worker process."""
+    return dict(_E01_IMAGE_SOURCES)
+
+
+def restore_e01_image_sources(sources: dict[str, tuple[list[str], int, int]]) -> None:
+    _E01_IMAGE_SOURCES.update(sources)
+
+
 def register_e01_image_source(root: Path, *, segments: list, partition_offset: int, partition_size: int) -> None:
     """Record where a catalog-only file under ``root`` (a run's stage directory, the parent of
     ``fs/``) reads its full bytes from on demand. A no-op to call when selective extraction never

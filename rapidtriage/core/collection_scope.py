@@ -70,6 +70,8 @@ class CollectionScope:
     media_scan_builds: dict[str, dict[str, object]] = field(default_factory=dict)
     media_scan_outcomes: set[tuple[str, str]] = field(default_factory=set)
     decoder_executions: DecoderCounts = field(default_factory=Counter)
+    # WHY: a collection worker process rebuilds the same scope (and its evidence index) from these.
+    build_options: dict[str, object] = field(default_factory=dict)
 
 
 # Some library callers nest enable/disable. A rootless scope masks an outer

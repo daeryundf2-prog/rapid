@@ -194,6 +194,18 @@ def unregister_run_output_dir(path: Path | str) -> None:
             _ACTIVE_RUN_OUTPUT_DIRS.pop(identity, None)
 
 
+def output_dir_registrations() -> tuple[dict[str, int], dict[str, int]]:
+    """This process's registered tool and run output folders, for a collection worker process."""
+    with _REGISTERED_OUTPUT_DIRS_LOCK:
+        return dict(_REGISTERED_OUTPUT_DIRS), dict(_ACTIVE_RUN_OUTPUT_DIRS)
+
+
+def restore_output_dir_registrations(tool_dirs: Mapping[str, int], run_dirs: Mapping[str, int]) -> None:
+    with _REGISTERED_OUTPUT_DIRS_LOCK:
+        _REGISTERED_OUTPUT_DIRS.update(tool_dirs)
+        _ACTIVE_RUN_OUTPUT_DIRS.update(run_dirs)
+
+
 def is_active_run_output_dir(path: Path | str) -> bool:
     try:
         return tool_output_dir_identity(path) in _ACTIVE_RUN_OUTPUT_DIRS
@@ -482,6 +494,11 @@ def enable_evidence_path_cache(
     """Start a collection for a run root. Rootless callers retain the lazy path-only cache."""
     root = root.absolute() if root is not None and root.is_dir() else None
     scope = CollectionScope(root, legacy=not collection_index_enabled())
+    scope.build_options = {
+        "scan_root": scan_root, "known_good_limit": known_good_limit, "media_hashes": media_hashes,
+        "files_enabled": files_enabled, "scratch_parent": scratch_parent, "categories": tuple(categories),
+        "path_contains": tuple(path_contains), "signature_scan": signature_scan, "prefetch_hashes": prefetch_hashes,
+    }
     scopes.set((*scopes.get(), scope))
     if root is None or scope.legacy:
         return

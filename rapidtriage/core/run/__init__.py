@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import json
 import mimetypes
+import multiprocessing
 import os
 import stat
 import sys
@@ -20,6 +21,7 @@ from collections.abc import (
 )
 from concurrent.futures import (
     FIRST_COMPLETED,
+    ProcessPoolExecutor,
     ThreadPoolExecutor,
     as_completed,
     wait,
@@ -176,6 +178,13 @@ from ..virtual_disk import (
 from ..vsc import build_vsc_image_workflow_handoff
 from ..wsl import warn_wsl_drive_paths
 from .approved_image import approved_image, check_approved_root
+from .artifact_processes import (
+    artifact_processes_enabled,
+    collect_in_worker,
+    merge_scope_records,
+)
+from .artifact_processes import init_worker as init_artifact_worker
+from .artifact_processes import worker_state as artifact_worker_state
 from .checkpoints import *
 from .constants import *
 from .feed_archive import (
@@ -2602,11 +2611,18 @@ def collect_artifact_stages(
         derive_child_input_root(input_root, delta.scope_root) if delta is not None and delta_pending else input_root
     )
 
+    # WHY: providers are CPU-bound Python sharing one interpreter lock on threads; a delta run keeps
+    # threads (its scope is the narrowed delta root, not the run's evidence index).
+    use_processes = artifact_processes_enabled() and not delta_pending
+
     def handle_completed(future: object, mode: str, kind: str, artifact_path: Path, previous: object) -> None:
         try:
             outcome = future.result()  # type: ignore[attr-defined]
             if outcome is None:
                 return  # the plan cancelled the task between submit and start
+            if use_processes:
+                outcome, scope_records = outcome
+                merge_scope_records(scope_records)
             payload, started_at, completed_at, duration_ms = outcome
             status = "completed"
         except Exception as exc:
@@ -2689,9 +2705,16 @@ def collect_artifact_stages(
         check_memory(kind)
 
     if pending or delta_pending:
-        executor = ThreadPoolExecutor(
-            max_workers=max_workers, thread_name_prefix="rapidtriage-artifact",
-            initializer=collection_scopes.set, initargs=(collection_scopes.get(),),
+        executor = (
+            ProcessPoolExecutor(
+                max_workers=max_workers, mp_context=multiprocessing.get_context("spawn"),
+                initializer=init_artifact_worker, initargs=(artifact_worker_state(),),
+            )
+            if use_processes
+            else ThreadPoolExecutor(
+                max_workers=max_workers, thread_name_prefix="rapidtriage-artifact",
+                initializer=collection_scopes.set, initargs=(collection_scopes.get(),),
+            )
         )
         try:
             futures: dict[object, tuple[str, str, Path, object]] = {}
@@ -2722,6 +2745,19 @@ def collect_artifact_stages(
                     mode, kind, artifact_path, previous = queue.pop(0)
                     if progress is not None and not progress.task_should_run(kind):
                         continue  # skipped/cancelled before it started: never submitted
+                    if use_processes:
+                        if progress is not None:
+                            progress.provider_running(kind)
+                        future = executor.submit(
+                            collect_in_worker,
+                            input_root,
+                            kind=kind,
+                            rule_set=rule_set,
+                            records_path=artifact_records_path(artifact_path),
+                            collector_options=dict(options_by_kind.get(kind) or {}) or None,
+                        )
+                        futures[future] = (mode, kind, artifact_path, previous)
+                        return True
                     future = executor.submit(
                         tracked_artifact_collection,
                         progress,
