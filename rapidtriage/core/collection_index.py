@@ -636,6 +636,13 @@ class CollectionIndex:
         def identity(path: str, info: os.stat_result):
             return (info.st_dev, info.st_ino) if info.st_ino else self.key(os.path.realpath(path))
 
+        scan_root_key = os.path.normcase(os.fspath(scan_root))
+
+        def in_scan_root(path: Path | str) -> bool:
+            # WHY: Path.is_relative_to per file was a third of a whole-volume NTFS index build; this
+            # string form folds case and separators the same way on Windows and is exact elsewhere.
+            return _below(os.path.normcase(os.fspath(path)), scan_root_key)
+
         with pool as executor:
             pending = deque([self.root])
             while pending:
@@ -699,7 +706,7 @@ class CollectionIndex:
                             elif (
                                 prefetch_hashes and files_enabled
                                 and stat.S_ISREG(info.st_mode)
-                                and path.is_relative_to(scan_root)
+                                and in_scan_root(path)
                             ):
                                 if hash_candidate is None or hash_candidate(path):
                                     sizes[info.st_size] += 1
@@ -711,7 +718,7 @@ class CollectionIndex:
                     if info is None or not original.visible or not stat.S_ISREG(info.st_mode):
                         continue
                     link_names.setdefault(identity(original.path, info), []).append(original.path)
-                    if prefetch_hashes and files_enabled and original.path not in link_files and Path(alias).is_relative_to(scan_root):
+                    if prefetch_hashes and files_enabled and original.path not in link_files and in_scan_root(alias):
                         if hash_candidate is None or hash_candidate(Path(alias)):
                             sizes[info.st_size] += 1
                     # Prefer the physical path for the one-open job for this file.
@@ -734,7 +741,7 @@ class CollectionIndex:
                         number += 1
                     path = Path(entry.path)
                     size = info.st_size
-                    in_scope = files_enabled and path.is_relative_to(scan_root)
+                    in_scope = files_enabled and in_scan_root(path)
                     full = prefetch_hashes and (
                         glob_match and number <= FINGERPRINT_FILE_LIMIT
                         and size <= FINGERPRINT_HASH_LIMIT
