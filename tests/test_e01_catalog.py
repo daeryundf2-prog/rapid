@@ -101,7 +101,7 @@ class CatalogParityTests(unittest.TestCase):
                 )
         return tree
 
-    def _catalog(self) -> dict[str, dict]:
+    def _catalog(self, **options: object) -> dict[str, dict]:
         """One JSON Lines row per file from ``catalog``, keyed by relative path."""
         module, _problem = e01_extract_engine.load_extract_extension()
         out_path = Path(self.temp.name) / f"{self._testMethodName}.jsonl"
@@ -111,6 +111,7 @@ class CatalogParityTests(unittest.TestCase):
             partition_size=self.partition_size,
             out_path=str(out_path),
             threads=4,
+            **options,
         )
         self.assertEqual(stats["errors"], 0)
         rows: dict[str, dict] = {}
@@ -131,6 +132,22 @@ class CatalogParityTests(unittest.TestCase):
             self.assertEqual(row["md5"], md5, rel)
             self.assertEqual(row["sha256"], sha256, rel)
             self.assertEqual(row["head_hex"], head.hex(), rel)
+
+    def test_files_past_the_hash_limit_keep_only_their_head(self) -> None:
+        extracted = self._extract_tree()
+        limit = sorted(size for size, *_ in extracted.values())[len(extracted) // 2]
+        cataloged = self._catalog(hash_limit=limit)
+        self.assertEqual(set(cataloged), set(extracted))
+        skipped = 0
+        for rel, (size, md5, _sha256, head) in extracted.items():
+            row = cataloged[rel]
+            self.assertEqual((row["size"], row["head_hex"]), (size, head.hex()), rel)
+            if size > limit:
+                skipped += 1
+                self.assertEqual((row.get("hash_skipped"), row["md5"], row["sha256"]), (True, "", ""), rel)
+            else:
+                self.assertEqual((row.get("hash_skipped"), row["md5"]), (None, md5), rel)
+        self.assertGreater(skipped, 0)
 
     def _extract_tree_with_deleted(self) -> dict[str, tuple[int, str]]:
         """Like ``_extract_tree`` but with `include_deleted=True`: relative path -> (size, sha256)."""

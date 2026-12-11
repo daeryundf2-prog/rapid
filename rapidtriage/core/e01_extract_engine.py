@@ -76,6 +76,10 @@ E01_CATALOG_ENV = "RAPIDTRIAGE_E01_CATALOG"
 # WHY: catalog.jsonl sits next to the extraction root (its parent), never inside the tree
 # collectors walk, so it is never mistaken for recovered evidence.
 E01_CATALOG_FILE_NAME = "catalog.jsonl"
+# WHY: the collection index hashes a file in full only up to its duplicate-digest limit (50 MiB,
+# collection_index.DUPLICATE_HASH_LIMIT); past it the catalog pass reads just the head bytes, which
+# halves the image read on a Windows volume whose bytes sit mostly in a few large files.
+E01_CATALOG_HASH_LIMIT = 50 * 1024 * 1024
 
 # WHY: RAPIDTRIAGE_E01_SELECTIVE (opt-in, implies E01_CATALOG_ENV) is the only switch that keeps
 # SELECTIVE_EXTRACT_SKIP_EXTENSIONS out of the NTFS tree extraction writes; unset (the default)
@@ -350,6 +354,7 @@ def run_e01_catalog(
             out_path=str(out_path),
             threads=e01_extract_threads(),
             include_deleted=include_deleted,
+            hash_limit=E01_CATALOG_HASH_LIMIT,
         )
     except BaseException as exc:  # WHY: the Rust catalog pass reports every failure, including a panic, as one exception over the JSONL write
         if not _is_engine_failure(exc):

@@ -44,6 +44,8 @@ pub struct Row {
     /// The times extraction would restore on the written file (`Job::times`): `None` where it
     /// would leave the copy's own times.
     pub times: Option<RecordTimes>,
+    /// The file is larger than the pass's hash limit: only its head was read, the digests are empty.
+    pub hash_skipped: bool,
 }
 
 impl Row {
@@ -67,6 +69,9 @@ impl Row {
         // once it sees this field, so a stale catalog JSONL (written before this PE extended-head
         // rule existed) keeps falling through to the read path for its MZ rows.
         out.push_str(",\"pe_head\":true");
+        if self.hash_skipped {
+            out.push_str(",\"hash_skipped\":true");
+        }
         out.push_str(",\"error\":");
         match &self.error {
             Some(message) => out.push_str(&json_string(message)),
@@ -359,8 +364,30 @@ enum Piece {
 /// reader can run ahead by.
 const QUEUE_PER_WORKER: usize = 8;
 
-fn finish_row(job: &Job, hashers: Hashers, produced: i128, outcome: Result<(), String>) -> Row {
+fn finish_row(
+    job: &Job,
+    hashers: Hashers,
+    produced: i128,
+    outcome: Result<(), String>,
+    skipped: bool,
+) -> Row {
     match outcome {
+        // A head read that stopped short read the record's every byte (its runs end there, past the
+        // volume): its digests are complete, so it is an ordinary row of the bytes produced.
+        Ok(()) if skipped && produced >= job.size.min(MAX_PE_HEAD as i128) => {
+            let (_md5, _sha1, _sha256, head_hex) = hashers.finish();
+            Row {
+                path: job.key.0.clone(),
+                size: job.size,
+                md5: String::new(),
+                sha1: String::new(),
+                sha256: String::new(),
+                head_hex,
+                error: None,
+                times: job.times,
+                hash_skipped: true,
+            }
+        }
         Ok(()) => {
             let (md5, sha1, sha256, head_hex) = hashers.finish();
             Row {
@@ -374,6 +401,7 @@ fn finish_row(job: &Job, hashers: Hashers, produced: i128, outcome: Result<(), S
                 head_hex,
                 error: None,
                 times: job.times,
+                hash_skipped: false,
             }
         }
         Err(message) => Row {
@@ -385,13 +413,25 @@ fn finish_row(job: &Job, hashers: Hashers, produced: i128, outcome: Result<(), S
             head_hex: String::new(),
             error: Some(message),
             times: job.times,
+            hash_skipped: false,
         },
     }
 }
 
+/// Whether `job` is past the pass's hash limit: the pass reads only its head (up to
+/// [`MAX_PE_HEAD`], enough for the PE extended-head rule) and leaves its digests empty.
+fn skips_hash(job: &Job, hash_limit: Option<i128>) -> bool {
+    hash_limit.is_some_and(|limit| job.size > limit)
+}
+
 /// A hashing worker: digests the pieces of the files routed to it and hands each finished row to
 /// the writer.
-fn hash_worker(jobs: &[Job], pieces: Receiver<Piece>, rows: SyncSender<Row>) {
+fn hash_worker(
+    jobs: &[Job],
+    pieces: Receiver<Piece>,
+    rows: SyncSender<Row>,
+    hash_limit: Option<i128>,
+) {
     let mut open: HashMap<usize, (Hashers, i128)> = HashMap::new();
     for piece in pieces {
         match piece {
@@ -404,7 +444,13 @@ fn hash_worker(jobs: &[Job], pieces: Receiver<Piece>, rows: SyncSender<Row>) {
                 let (hashers, produced) =
                     open.remove(&index).unwrap_or_else(|| (Hashers::new(), 0));
                 if rows
-                    .send(finish_row(&jobs[index], hashers, produced, outcome))
+                    .send(finish_row(
+                        &jobs[index],
+                        hashers,
+                        produced,
+                        outcome,
+                        skips_hash(&jobs[index], hash_limit),
+                    ))
                     .is_err()
                 {
                     return;
@@ -475,6 +521,7 @@ pub fn run<M: Media>(
     options: &Options<'_>,
     out_path: &Path,
     threads: usize,
+    hash_limit: Option<i128>,
 ) -> Result<Stats, String> {
     let started = Instant::now();
     let (mut jobs, _dirs, _walk_stats, _collisions) = extract::plan(ntfs, options)?;
@@ -510,7 +557,7 @@ pub fn run<M: Media>(
             .map(|_| {
                 let (tx, rx) = sync_channel::<Piece>(QUEUE_PER_WORKER);
                 let rows = row_tx.clone();
-                scope.spawn(move || hash_worker(jobs, rx, rows));
+                scope.spawn(move || hash_worker(jobs, rx, rows, hash_limit));
                 tx
             })
             .collect();
@@ -524,7 +571,12 @@ pub fn run<M: Media>(
         };
         for (index, job) in jobs.iter().enumerate() {
             let tx = &senders[index % workers];
-            let outcome = read_job(&job.stream, job.size, cluster, &mut reader, |chunk| {
+            let read_size = if skips_hash(job, hash_limit) {
+                job.size.min(MAX_PE_HEAD as i128)
+            } else {
+                job.size
+            };
+            let outcome = read_job(&job.stream, read_size, cluster, &mut reader, |chunk| {
                 // A closed worker only happens after the writer failed; its error is reported.
                 let _ = tx.send(Piece::Data(index, chunk.to_vec()));
             });

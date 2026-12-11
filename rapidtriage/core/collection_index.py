@@ -778,7 +778,7 @@ class CollectionIndex:
             return None
         # WHY: the catalog pass already hashed every byte extraction writes; keeping its digests even
         # where this build asked for none lets later readers (indexed_hashes) skip a full re-read.
-        hashes = (row["md5"], row["sha1"], row["sha256"])
+        hashes = None if row.get("hash_skipped") else (row["md5"], row["sha1"], row["sha256"])
         location = self._store_head(head, scratch_dir)
         if location is None:
             # WHY: the head store is bounded (MEMORY_HEAD_LIMIT, SCRATCH_HEAD_LIMIT) and a volume's

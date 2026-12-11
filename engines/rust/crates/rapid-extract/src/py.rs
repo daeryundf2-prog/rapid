@@ -351,7 +351,8 @@ impl Media for CatalogMedia {
 /// Writes one JSON Lines row per file to `out_path` and returns
 /// `{"files": int, "bytes": int, "errors": int, "seconds": float}`.
 #[pyfunction]
-#[pyo3(signature = (segments, partition_offset, partition_size, out_path, threads=8, include_deleted=false))]
+#[pyo3(signature = (segments, partition_offset, partition_size, out_path, threads=8, include_deleted=false, hash_limit=None))]
+#[allow(clippy::too_many_arguments)]
 fn catalog(
     py: Python<'_>,
     segments: Vec<PathBuf>,
@@ -360,6 +361,7 @@ fn catalog(
     out_path: PathBuf,
     threads: usize,
     include_deleted: bool,
+    hash_limit: Option<u64>,
 ) -> PyResult<Py<PyDict>> {
     let stats = py
         .allow_threads(move || {
@@ -380,7 +382,13 @@ fn catalog(
                     // listing/content for a path the extraction walk never writes.
                     skip_extensions: HashSet::new(),
                 };
-                crate::catalog::run(&ntfs, &options, &out_path, threads)
+                crate::catalog::run(
+                    &ntfs,
+                    &options,
+                    &out_path,
+                    threads,
+                    hash_limit.map(i128::from),
+                )
             })
         })
         .map_err(PyRuntimeError::new_err)?;
