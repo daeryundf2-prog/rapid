@@ -82,6 +82,29 @@ class PlanRowsTests(unittest.TestCase):
         self.assertEqual((system[7], system[8]), (_NS_2020, _NS_2020))
 
 
+class AuditInventoryTests(unittest.TestCase):
+    def test_an_on_demand_tree_is_left_out_of_the_output_inventory_but_its_catalog_stays(self) -> None:
+        from rapidtriage.core import run
+
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "out"
+            stage = output / "_e01"
+            tree = stage / "fs"
+            (tree / "Windows").mkdir(parents=True)
+            (tree / "Windows" / "a.dll").write_bytes(b"MZ")
+            (stage / "catalog.jsonl").write_text("{}\n", encoding="utf-8")
+            (output / "report.json").write_text("{}", encoding="utf-8")
+            full = {label for label, _path in run.audited_run_outputs(output, [], live_files=[])}
+            self.assertIn("output-file:_e01/fs/Windows/a.dll", full)
+            write_plan(e01_lazy.plan_path_for(tree), plan_rows([], {}), {"extract_dir": str(tree)})
+            lazy = {label for label, _path in run.audited_run_outputs(output, [], live_files=[])}
+        self.assertNotIn("output-file:_e01/fs/Windows/a.dll", lazy)
+        self.assertTrue(
+            {"output-file:_e01/catalog.jsonl", "output-file:report.json", "output-file:_e01/rapidtriage-lazy-tree.sqlite"}
+            <= lazy
+        )
+
+
 class LazyChoiceTests(unittest.TestCase):
     def test_an_on_demand_tree_turns_the_collection_index_on(self) -> None:
         with mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "lazy", "RAPIDTRIAGE_COLLECTION_INDEX": "0"}):

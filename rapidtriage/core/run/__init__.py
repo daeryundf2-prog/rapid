@@ -96,6 +96,8 @@ from ..e01_extract_engine import (
     E01_EXTRACT_METADATA_PREFIX,
     E01_PYTHON_EXTRACT_ENGINE_LABEL,
 )
+from ..e01_lazy import PLAN_FILE_NAME as LAZY_PLAN_FILE_NAME
+from ..e01_lazy import read_plan_meta
 from ..extract import (
     DEFAULT_EXTRACT_MANIFEST_NAME,
     SUPPORTED_DOC_KINDS,
@@ -2008,12 +2010,34 @@ def audited_run_outputs(
     """
     excluded = {path.resolve() for path in live_files}
     seen = {path.expanduser().resolve() for _label, path in listed}
+    on_demand = on_demand_tree_roots(output_dir)
+    candidates = _files_outside(output_dir, on_demand) if on_demand else output_dir.rglob("*")
     swept = [
         (f"output-file:{path.relative_to(output_dir).as_posix()}", path)
-        for path in sorted(output_dir.rglob("*"))
+        for path in sorted(candidates)
         if path.is_file() and not path.is_symlink() and path.resolve() not in excluded and path.resolve() not in seen
     ]
     return [*listed, *swept]
+
+
+def on_demand_tree_roots(output_dir: Path) -> set[str]:
+    """Extraction folders under ``output_dir`` served on demand from their E01 image: no bytes of
+    theirs were written by the run, and the catalog and plan beside each bind every file to it."""
+    roots: set[str] = set()
+    for plan in (*output_dir.glob(LAZY_PLAN_FILE_NAME), *output_dir.glob(f"*/{LAZY_PLAN_FILE_NAME}")):
+        roots.add(os.path.normcase(os.path.abspath(str(read_plan_meta(plan)["extract_dir"]))))
+    return roots
+
+
+def _files_outside(output_dir: Path, skipped_roots: set[str]) -> list[Path]:
+    found: list[Path] = []
+    for current, directories, names in os.walk(output_dir):
+        directories[:] = [
+            name for name in directories
+            if os.path.normcase(os.path.abspath(os.path.join(current, name))) not in skipped_roots
+        ]
+        found.extend(Path(current) / name for name in names)
+    return found
 
 
 AUDIT_OUTPUT_SNAPSHOT_NOTE = (
