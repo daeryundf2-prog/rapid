@@ -135,18 +135,22 @@ class CatalogParityTests(unittest.TestCase):
 
     def test_files_past_the_hash_limit_keep_only_their_head(self) -> None:
         extracted = self._extract_tree()
-        limit = sorted(size for size, *_ in extracted.values())[len(extracted) // 2]
+        # WHY: past the NTFS resident-data size, so every file over the limit has a runlist and qualifies.
+        limit = 4096
+        self.assertTrue(any(size > limit for size, *_ in extracted.values()))
         cataloged = self._catalog(hash_limit=limit)
         self.assertEqual(set(cataloged), set(extracted))
         skipped = 0
-        for rel, (size, md5, _sha256, head) in extracted.items():
+        for rel, (size, md5, sha256, head) in extracted.items():
             row = cataloged[rel]
             self.assertEqual((row["size"], row["head_hex"]), (size, head.hex()), rel)
-            if size > limit:
+            if size > limit and row.get("hash_skipped"):
                 skipped += 1
-                self.assertEqual((row.get("hash_skipped"), row["md5"], row["sha256"]), (True, "", ""), rel)
+                self.assertEqual((row["md5"], row["sha256"]), ("", ""), rel)
             else:
-                self.assertEqual((row.get("hash_skipped"), row["md5"]), (None, md5), rel)
+                # WHY: a file at or under the limit, or one whose NTFS data needs the whole read
+                # (compressed, resident, or runs past the volume), keeps its full digests.
+                self.assertEqual((row.get("hash_skipped"), row["md5"], row["sha256"]), (None, md5, sha256), rel)
         self.assertGreater(skipped, 0)
 
     def _extract_tree_with_deleted(self) -> dict[str, tuple[int, str]]:

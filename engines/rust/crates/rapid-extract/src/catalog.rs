@@ -419,9 +419,15 @@ fn finish_row(
 }
 
 /// Whether `job` is past the pass's hash limit: the pass reads only its head (up to
-/// [`MAX_PE_HEAD`], enough for the PE extended-head rule) and leaves its digests empty.
-fn skips_hash(job: &Job, hash_limit: Option<i128>) -> bool {
+/// [`MAX_PE_HEAD`], enough for the PE extended-head rule) and leaves its digests empty. Only a
+/// runlist file whose every run lies inside the volume qualifies: a run past the volume's end
+/// truncates what extraction writes, and only reading the whole file finds that length.
+fn skips_hash(job: &Job, hash_limit: Option<i128>, volume_clusters: i128) -> bool {
     hash_limit.is_some_and(|limit| job.size > limit)
+        && job.stream.runlist_runs().is_some_and(|runs| {
+            runs.iter()
+                .all(|&(lcn, count)| lcn.is_none_or(|lcn| lcn + count <= volume_clusters))
+        })
 }
 
 /// A hashing worker: digests the pieces of the files routed to it and hands each finished row to
@@ -431,6 +437,7 @@ fn hash_worker(
     pieces: Receiver<Piece>,
     rows: SyncSender<Row>,
     hash_limit: Option<i128>,
+    volume_clusters: i128,
 ) {
     let mut open: HashMap<usize, (Hashers, i128)> = HashMap::new();
     for piece in pieces {
@@ -449,7 +456,7 @@ fn hash_worker(
                         hashers,
                         produced,
                         outcome,
-                        skips_hash(&jobs[index], hash_limit),
+                        skips_hash(&jobs[index], hash_limit, volume_clusters),
                     ))
                     .is_err()
                 {
@@ -530,6 +537,7 @@ pub fn run<M: Media>(
     let cluster = ntfs.cluster_size;
     let vol = ntfs.vol.borrow();
     let direct = vol.direct();
+    let volume_clusters = vol.size() as i128 / cluster;
     let workers = threads.max(1);
     let file = File::create(out_path).map_err(|e| e.to_string())?;
 
@@ -557,7 +565,7 @@ pub fn run<M: Media>(
             .map(|_| {
                 let (tx, rx) = sync_channel::<Piece>(QUEUE_PER_WORKER);
                 let rows = row_tx.clone();
-                scope.spawn(move || hash_worker(jobs, rx, rows, hash_limit));
+                scope.spawn(move || hash_worker(jobs, rx, rows, hash_limit, volume_clusters));
                 tx
             })
             .collect();
@@ -571,7 +579,7 @@ pub fn run<M: Media>(
         };
         for (index, job) in jobs.iter().enumerate() {
             let tx = &senders[index % workers];
-            let read_size = if skips_hash(job, hash_limit) {
+            let read_size = if skips_hash(job, hash_limit, volume_clusters) {
                 job.size.min(MAX_PE_HEAD as i128)
             } else {
                 job.size
