@@ -559,6 +559,32 @@ impl CatalogImage {
             .map_err(PyRuntimeError::new_err)?;
         Ok(PyBytes::new_bound(py, &data).unbind())
     }
+
+    /// Write the volume's `$MFT` data stream (record 0) to `path`, as `_dump_ntfs_system_record`
+    /// does through dissect, stopping at the first short read; returns the bytes written.
+    fn write_mft(&self, py: Python<'_>, path: PathBuf) -> PyResult<u64> {
+        py.allow_threads(|| -> Result<u64, String> {
+            let state = self
+                .state
+                .lock()
+                .map_err(|_| "catalog image lock poisoned".to_string())?;
+            let ntfs = &state.ntfs;
+            let mut out = std::io::BufWriter::new(File::create(&path).map_err(|e| e.to_string())?);
+            let mut position: i128 = 0;
+            while position < ntfs.mft.size {
+                let want = (ntfs.mft.size - position).min(8 << 20);
+                let chunk = ntfs.mft.read(&mut *ntfs.vol.borrow_mut(), position, want)?;
+                if chunk.is_empty() {
+                    break;
+                }
+                std::io::Write::write_all(&mut out, &chunk).map_err(|e| e.to_string())?;
+                position += chunk.len() as i128;
+            }
+            std::io::Write::flush(&mut out).map_err(|e| e.to_string())?;
+            Ok(position as u64)
+        })
+        .map_err(PyRuntimeError::new_err)
+    }
 }
 
 /// Read `length` media bytes at `offset` with the Rust EWF reader (tests compare it with pyewf;

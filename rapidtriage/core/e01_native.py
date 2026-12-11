@@ -1405,6 +1405,7 @@ def extract_e01_native(
                     byte_offset=byte_offset,
                     partition_size=partition_size,
                     include_deleted=include_deleted,
+                    mft_path=system_dir / "MFT.bin" if system_dir is not None else None,
                 )
                 stats.update(
                     files=int(planned["files"]),
@@ -1458,7 +1459,11 @@ def extract_e01_native(
             try:
                 mft_rec = fs.mft.get(0)
                 mft_path = system_dir / "MFT.bin"
-                _dump_ntfs_system_record(mft_rec, mft_path, stats)
+                if materialization.get("mft_bytes") is not None:
+                    # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
+                    _restore_record_times(mft_rec, mft_path, stats)
+                else:
+                    _dump_ntfs_system_record(mft_rec, mft_path, stats)
                 system_artifacts["mft"] = str(mft_path)
             except Exception:
                 stats["errors"] += 1

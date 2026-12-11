@@ -265,6 +265,7 @@ def project_catalog_tree(
     byte_offset: int,
     partition_size: int,
     include_deleted: bool,
+    mft_path: Path | None = None,
 ) -> dict[str, object]:
     """Plan the on-demand tree from the image's own walk and the catalog written for it, mark
     ``extract_dir`` as the virtualization root and start its provider process."""
@@ -283,7 +284,13 @@ def project_catalog_tree(
         "instance_id": instance_id.hex(),
     }
     sizes = catalog_sizes(catalog_path)
-    rows = plan_rows(open_catalog_image(meta).entries(), sizes, extract_dir=extract_dir)
+    image = open_catalog_image(meta)
+    rows = plan_rows(image.entries(), sizes, extract_dir=extract_dir)
+    mft_bytes = None
+    if mft_path is not None:
+        mft_path.parent.mkdir(parents=True, exist_ok=True)
+        mft_bytes = int(image.write_mft(str(mft_path)))
+    del image
     files = [row for row in rows if not row[4]]
     meta["entries"] = len(rows)
     plan_path = plan_path_for(extract_dir)
@@ -304,6 +311,7 @@ def project_catalog_tree(
         "bytes": sum(row[6] for row in files),
         "deleted_files": sum(1 for row in files if row[5].startswith(deleted_prefix)),
         "unreadable_files": sum(1 for size in sizes.values() if size is None),
+        "mft_bytes": mft_bytes,
     }
 
 
