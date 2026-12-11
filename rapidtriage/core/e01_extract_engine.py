@@ -41,6 +41,7 @@ from typing import Any
 
 from .native_engines import (
     AUTO,
+    E01_MATERIALIZE_ENV,
     ENGINE_CHOICES,
     capture_native_import,
     requested_engine,
@@ -80,7 +81,6 @@ E01_CATALOG_FILE_NAME = "catalog.jsonl"
 # SELECTIVE_EXTRACT_SKIP_EXTENSIONS out of the NTFS tree extraction writes; unset (the default)
 # leaves extraction and collection_index exactly as before this stage (S2/S3) existed.
 E01_SELECTIVE_ENV = "RAPIDTRIAGE_E01_SELECTIVE"
-E01_MATERIALIZE_ENV = "RAPIDTRIAGE_E01_MATERIALIZE"
 # WHY: these are read only from the catalog (size/hashes/times/first 4096 bytes); collectors that
 # need a Windows system binary's full bytes (signature verification tooling, say) read it back
 # on demand through collection_index's cataloged-file helper instead of from fs/.

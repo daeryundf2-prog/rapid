@@ -9,7 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.core import collection_index as collect
-from rapidtriage.core import e01_extract_engine, e01_lazy, e01_native
+from rapidtriage.core import e01_extract_engine, e01_lazy, e01_native, native_engines
 from rapidtriage.core.e01_extract_engine import E01_MATERIALIZE_ENV
 from rapidtriage.core.e01_lazy import (
     PlanTree,
@@ -61,12 +61,34 @@ class PlanRowsTests(unittest.TestCase):
         listed = _relpaths(plan_rows(_entries(), {"a.bin": 0}))
         self.assertEqual(listed["a.bin"], (0, 0))
 
+    def test_paths_a_full_extraction_cannot_create_are_left_out(self) -> None:
+        root = Path(tempfile.gettempdir()) / ("r" * 200)
+        used = len(os.path.abspath(root)) + 1
+        short_dir, long_dir = "d" * 10, "e" * (248 - used)
+        entries = [
+            (f"{short_dir}/ok.txt", False, 1, None, None),
+            (f"{short_dir}/{'f' * (260 - used - len(short_dir) - 1)}", False, 1, None, None),
+            (long_dir, True, 0, None, None),
+            (f"{long_dir}/x", False, 1, None, None),
+        ]
+        with mock.patch.object(e01_lazy, "_long_paths_blocked", return_value=True):
+            listed = _relpaths(plan_rows(entries, {}, extract_dir=root))
+        self.assertEqual(sorted(listed), [short_dir, f"{short_dir}/ok.txt"])
+        with mock.patch.object(e01_lazy, "_long_paths_blocked", return_value=False):
+            self.assertEqual(len(_relpaths(plan_rows(entries, {}, extract_dir=root))), 5)
+
     def test_filetime_ticks_become_unix_nanoseconds(self) -> None:
         system = next(row for row in plan_rows(_entries(), {}) if row[5] == "Windows/System32/config/SYSTEM")
         self.assertEqual((system[7], system[8]), (_NS_2020, _NS_2020))
 
 
 class LazyChoiceTests(unittest.TestCase):
+    def test_an_on_demand_tree_turns_the_collection_index_on(self) -> None:
+        with mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "lazy", "RAPIDTRIAGE_COLLECTION_INDEX": "0"}):
+            self.assertTrue(native_engines.collection_index_enabled())
+        with mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "", "RAPIDTRIAGE_COLLECTION_INDEX": "0"}):
+            self.assertFalse(native_engines.collection_index_enabled())
+
     def test_full_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: ""}):
             lazy, reason = lazy_materialization_choice(Path(tmp) / "fs")

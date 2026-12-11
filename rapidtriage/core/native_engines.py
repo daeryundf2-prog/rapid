@@ -180,7 +180,15 @@ def capture_native_import(name: str) -> collections.abc.Iterator[None]:
                 pass
 
 
+E01_MATERIALIZE_ENV = "RAPIDTRIAGE_E01_MATERIALIZE"
+
+
 def collection_index_enabled() -> bool:
+    """``RAPIDTRIAGE_COLLECTION_INDEX=1``, or an on-demand E01 tree (``RAPIDTRIAGE_E01_MATERIALIZE=lazy``):
+    without the index every collector opens its files, and opening a Projected File System file
+    reads all of it from the image."""
+    if (os.environ.get(E01_MATERIALIZE_ENV) or "").strip().lower() == "lazy":
+        return True
     return os.environ.get("RAPIDTRIAGE_COLLECTION_INDEX", "0").strip() == "1"
 
 
