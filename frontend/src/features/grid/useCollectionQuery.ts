@@ -14,6 +14,7 @@ import {
   EMPTY_FILTERS,
   hasActiveFilters,
   partitionFilters,
+  TEXT_SERVER_COLLECTIONS,
 } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { useSearchTotal } from "../search/counts";
@@ -520,7 +521,7 @@ export function useCollectionQuery(
     backend: firstData?.backend ?? "",
     truncated: truncatedFlag,
     elapsedMs: firstData?.elapsedMs ?? 0,
-    textFilterIsClientSide: true,
+    textFilterIsClientSide: !TEXT_SERVER_COLLECTIONS.has(query.ref.id),
     canLoadMore,
     scanned: lastData?.scanned,
     patchRows,

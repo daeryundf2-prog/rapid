@@ -16,7 +16,8 @@ export const indicatorsCollection: CollectionDef = {
   id: "indicators",
   label: "IOC",
   source: "paged",
-  fetch: (runId, query, signal) => fetchIndicatorsPage(runId, query.offset, query.limit, signal),
+  fetch: (runId, query, signal) =>
+    fetchIndicatorsPage(runId, query.offset, query.limit, signal, query.text, query.artifactTypes),
   mapRow: (raw, index) =>
     makeRow(
       makeRef("indicators", `/indicators/${index}`),

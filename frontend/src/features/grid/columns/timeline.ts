@@ -235,7 +235,17 @@ export const timelineCollection: CollectionDef = {
   label: "타임라인",
   source: "paged",
   fetch: (runId, query, signal) =>
-    fetchTimelinePage(runId, query.offset, query.limit, signal, query.rowConditions, query.sort),
+    fetchTimelinePage(
+      runId,
+      query.offset,
+      query.limit,
+      signal,
+      query.rowConditions,
+      query.sort,
+      false,
+      query.text,
+      query.artifactTypes,
+    ),
   mapRow: (raw, position) => {
     // A condition-filtered page (r4 §2.3) numbers its events by `record_index` (position in `events`).
     const index =

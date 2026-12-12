@@ -35,6 +35,13 @@ from .helpers import server_actor
 from .jsonl_records import iter_artifact_records, iter_record_range
 from .pagination import paginate_artifact_output
 from .query_filters import strict_query_filters
+from .text_filter import (
+    combine_predicates,
+    nfc_fold,
+    parse_text_query_or_422,
+    parse_type_values_or_422,
+    row_matches_text,
+)
 from .triage_flags import (
     flag_rows_source,
     flags_join,
@@ -274,6 +281,8 @@ def build_analyses_router(store: RunJobStore, *, owner: object | None = None) ->
         signature_kind: list[str] = Query(default=[]),
         recovery_method: list[str] = Query(default=[]),
         in_use: str | None = Query(default=None),
+        artifact_type: list[str] = Query(default=[]),
+        q: str | None = Query(default=None),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
     ) -> dict[str, object]:
         """Result rows paged like an artifacts kind page; every row has ``record_index``.
@@ -322,8 +331,14 @@ def build_analyses_router(store: RunJobStore, *, owner: object | None = None) ->
         detail_filters = parse_detail_filters(source, signature_kind, recovery_method)
         filter_truncation: dict[str, bool] = {}
         in_use_filter = parse_in_use_filter(in_use)
-        row_filter = (
-            detail_row_filter(detail_filters, in_use_filter) if detail_filters or in_use_filter is not None else None
+        wanted_types = parse_type_values_or_422(artifact_type, param="artifact_type")
+        text_tokens = parse_text_query_or_422(q)
+        state_kind = str(state.get("kind") or "")
+        default_type = nfc_fold(f"{state_kind}-row") if state_kind else ""
+        row_filter = combine_predicates(
+            detail_row_filter(detail_filters, in_use_filter) if detail_filters or in_use_filter is not None else None,
+            (lambda row: (nfc_fold(row.get("artifact_type")) or default_type) in wanted_types) if wanted_types else None,
+            (lambda row: row_matches_text(row, text_tokens, collection="analysis")) if text_tokens else None,
         )
         ranged = source_range_rows(state, payload, payload_path, detail_filters, record_count)
         if not rows_path.is_file():
@@ -367,7 +382,14 @@ def build_analyses_router(store: RunJobStore, *, owner: object | None = None) ->
                             row_filter,
                             record_count,
                             ranged=ranged,
-                            cache_key=(str(rows_path), record_count, repr(sorted(detail_filters.items())), in_use_filter),
+                            cache_key=(
+                                str(rows_path),
+                                record_count,
+                                repr(sorted(detail_filters.items())),
+                                in_use_filter,
+                                tuple(sorted(wanted_types)) if wanted_types else None,
+                                text_tokens,
+                            ),
                             truncation=filter_truncation,
                         ),
                     )

@@ -61,6 +61,8 @@ export const docsCollection: CollectionDef = {
         : query.ref.category === DOCS_UNMATCHED
           ? "unmatched"
           : "all",
+      query.text,
+      query.artifactTypes,
     ),
   mapRow: (raw, position, ctx) => {
     const path = strOrNull(raw.path);

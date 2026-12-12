@@ -90,6 +90,7 @@ export interface TreeModelNode {
    * run). Groups and domains are hidden when every child is.
    */
   hiddenReason?: string;
+  checkedEmpty?: boolean;
 }
 
 export interface TreeModelInput {
@@ -984,6 +985,28 @@ export function domainBadgeCount(total: number, children: readonly Pick<TreeMode
   return largest;
 }
 
+export const CHECKED_EMPTY_LABEL = "검사함 · 없음";
+
+const CHECKED_EMPTY_DOMAINS: ReadonlySet<string> = new Set(["incident", "anti-forensics"]);
+
+function isCheckedEmptyDomainNode(
+  domainId: string,
+  target: DomainTarget,
+  input: TreeModelInput,
+  state: DomainCount,
+): boolean {
+  if (!CHECKED_EMPTY_DOMAINS.has(domainId)) return false;
+  if (state.count !== 0 || state.neverRan || state.live) return false;
+  if (state.disabledReason !== NO_DATA_REASON) return false;
+  if (target.collection === "artifacts") {
+    return Boolean(target.kind && mergedKindNode(input.tree, target.kind));
+  }
+  if (target.collection === "indicators") {
+    return input.summary?.summary?.counts?.indicators === 0;
+  }
+  return false;
+}
+
 function domainNodes(input: TreeModelInput): TreeModelNode[] {
   return DOMAINS.map<TreeModelNode>((domain) => {
     const flat: Array<{ def: DomainNodeDef; count: number | string | undefined }> = [];
@@ -1007,7 +1030,8 @@ function domainNodes(input: TreeModelInput): TreeModelNode[] {
           ? mergedKindNode(input.tree, target.kind)?.flag_counts
           : undefined;
       if (flagCounts && target.kind) domainFlags.set(target.kind, flagCounts);
-      const ownReason = emptyNodeReason(state);
+      const checkedEmpty = isCheckedEmptyDomainNode(domain.id, target, input, state);
+      const ownReason = checkedEmpty ? undefined : emptyNodeReason(state);
       const hiddenReason = children?.length
         ? children.every((child) => child.hiddenReason)
           ? (ownReason ?? children[0]?.hiddenReason)
@@ -1024,7 +1048,7 @@ function domainNodes(input: TreeModelInput): TreeModelNode[] {
         },
         target: route,
         selectKey: targetKey(target),
-        disabledReason: state.disabledReason,
+        disabledReason: checkedEmpty ? undefined : state.disabledReason,
         marker: state.marker,
         icon: state.icon ?? node.icon,
         ...(children?.length ? { children } : {}),
@@ -1035,6 +1059,7 @@ function domainNodes(input: TreeModelInput): TreeModelNode[] {
         ...(recordFieldsKey(target.fields) && !node.note ? { note: fieldsNote(target) } : {}),
         ...(flagCounts && Object.values(flagCounts).some((n) => (n ?? 0) > 0) ? { flagCounts } : {}),
         ...(hiddenReason ? { hiddenReason } : {}),
+        ...(checkedEmpty ? { checkedEmpty: true } : {}),
         ...(state.live ? { dimmed: true } : {}),
       };
     };
@@ -1053,6 +1078,8 @@ function domainNodes(input: TreeModelInput): TreeModelNode[] {
         count = Math.max(count ?? 0, candidates + files.inventory_count);
       }
     }
+    const domainCheckedEmpty =
+      CHECKED_EMPTY_DOMAINS.has(domain.id) && count === 0 && children.some((child) => child.checkedEmpty);
     return {
       id: `domain:${domain.id}`,
       label: domain.label,
@@ -1064,6 +1091,7 @@ function domainNodes(input: TreeModelInput): TreeModelNode[] {
       toggleOnly: true,
       children,
       ...(domainFlagCounts ? { flagCounts: domainFlagCounts } : {}),
+      ...(domainCheckedEmpty ? { checkedEmpty: true } : {}),
       ...(children.length && children.every((child) => child.hiddenReason)
         ? { hiddenReason: "이 계열의 노드가 모두 비어 있습니다" }
         : {}),
@@ -1255,9 +1283,7 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
           target,
           selectKey: flagSelectKey(target),
           ...(provisional ? { note: "검증 필요 지표 — 실제 이미지로 아직 검증되지 않았습니다" } : {}),
-          ...(entry.count === 0
-            ? { disabledReason: "이 지표에 해당하는 행이 없습니다", hiddenReason: "0건" }
-            : {}),
+          ...(entry.count === 0 ? { checkedEmpty: true } : {}),
         };
       });
     const target: DomainRoute = { collection: "artifacts", flagGrade: grade };
@@ -1270,7 +1296,7 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
       target,
       selectKey: flagSelectKey(target),
       ...(ruleNodes.length ? { children: ruleNodes } : {}),
-      ...(count === 0 ? { disabledReason: "이 등급 이상의 특이사항이 없습니다", hiddenReason: "0건" } : {}),
+      ...(count === 0 ? { checkedEmpty: true } : {}),
     };
   });
   return {
@@ -1279,7 +1305,7 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
     strongCount: true,
     children,
     ...(flagsPartialNotice(tree) ? { note: flagsPartialNotice(tree) } : {}),
-    ...(section.total === 0 ? { hiddenReason: "특이사항이 없습니다" } : {}),
+    ...(section.total === 0 ? { checkedEmpty: true } : {}),
   };
 }
 

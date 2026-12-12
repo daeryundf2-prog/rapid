@@ -103,6 +103,7 @@ from .fs_tree import (
 from .helpers import (
     allowed_source_roots,
     default_case_path,
+    direct_read_stats_payload,
     enrich_summary_counts,
     get_job,
     get_job_payload,
@@ -157,6 +158,15 @@ from .runops import (
     build_run_viewer_workflow_validation,
 )
 from .search_index_service import search_index_available
+from .text_filter import (
+    combine_predicates,
+    file_row_extension,
+    filter_indexed_rows,
+    nfc_fold,
+    parse_text_query_or_422,
+    parse_type_values_or_422,
+    row_matches_text,
+)
 from .timeline_hist import (
     MAX_FAMILY_ROWS,
     MAX_SOURCE_ROWS,
@@ -740,6 +750,9 @@ def build_runs_router(
                 # Compact live progress for the run card (full payload on
                 # GET /api/runs/{run_id}); finished runs skip the file read.
                 row["progress"] = compact_run_progress(run_progress_payload(job))
+            direct_read = direct_read_stats_payload(job)
+            if direct_read is not None:
+                row["direct_read"] = direct_read
             runs.append(row)
         return {"runs": runs}
 
@@ -753,6 +766,9 @@ def build_runs_router(
         payload["progress"] = run_progress_payload(job)
         payload.update(cross_case_eligibility(job))
         payload["search_index_available"] = search_index_available(job)
+        direct_read = direct_read_stats_payload(job)
+        if direct_read is not None:
+            payload["direct_read"] = direct_read
         return payload
 
 
@@ -942,6 +958,8 @@ def build_runs_router(
         content: list[str] = Query(default=[]),
         geo: str | None = Query(default=None),
         family: list[str] = Query(default=[]),
+        event_type: list[str] = Query(default=[]),
+        q: str | None = Query(default=None),
         histogram_rows: bool = Query(default=False),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
         view: str | None = Query(default=None),
@@ -995,6 +1013,17 @@ def build_runs_router(
             content=content,
             family=family,
         )
+        wanted_event_types = parse_type_values_or_422(event_type, param="event_type")
+        text_tokens = parse_text_query_or_422(q)
+        extra_filter = combine_predicates(
+            (lambda row: nfc_fold(row.get("event_type")) in wanted_event_types) if wanted_event_types else None,
+            (lambda row: row_matches_text(row, text_tokens, collection="timeline")) if text_tokens else None,
+        )
+        extra_key = (
+            (tuple(sorted(wanted_event_types)) if wanted_event_types else None, text_tokens)
+            if extra_filter is not None
+            else None
+        )
         sort_order = _timeline_sort_order(sort, order)
 
         def timeline_page(page: dict[str, object]) -> dict[str, object]:
@@ -1009,7 +1038,7 @@ def build_runs_router(
 
         if histogram_rows and limit <= 0:
             raise HTTPException(status_code=400, detail=FILTER_LIMIT_MESSAGE)
-        if conditions is None and sort_order is None:
+        if conditions is None and extra_filter is None and sort_order is None:
             indexed = _indexed_page(run_id, "timeline", "events", offset=offset, limit=limit, cursor=cursor)
             page = indexed[0] if indexed is not None else None
             if page is None:
@@ -1032,6 +1061,8 @@ def build_runs_router(
                     offset=offset,
                     limit=limit,
                     locate=locate,
+                    extra_filter=extra_filter,
+                    extra_key=extra_key,
                 )
             except StaleIndexError:
                 LOGGER.info("timeline of run %s changed while read through its row index; parsing it whole", run_id)
@@ -1041,7 +1072,18 @@ def build_runs_router(
             # Cache under the revision only when the payload read is that revision (not rewritten meanwhile).
             scope = ("timeline", run_id, stamp) if output_stamp(timeline_path) == stamp else None
             events = head.get("events") if isinstance(head.get("events"), list) else []
-            page = _timeline_rows_page(head, events, scope, conditions, sort_order, offset=offset, limit=limit, locate=locate)
+            page = _timeline_rows_page(
+                head,
+                events,
+                scope,
+                conditions,
+                sort_order,
+                offset=offset,
+                limit=limit,
+                locate=locate,
+                extra_filter=extra_filter,
+                extra_key=extra_key,
+            )
         return timeline_page(page)
 
 
@@ -1055,6 +1097,8 @@ def build_runs_router(
         offset: int,
         limit: int,
         locate: int | None,
+        extra_filter: Callable[[Mapping[str, object]], bool] | None = None,
+        extra_key: tuple[object, ...] | None = None,
     ) -> dict[str, object]:
         """Filtered and/or sorted timeline page over ``events``; ``scope`` (run + timeline revision)
         prefixes the ``MATCH_CACHE`` keys (``None``: nothing is cached)."""
@@ -1081,20 +1125,34 @@ def build_runs_router(
             )
 
         matched = match(conditions) if conditions is not None else None
+        if extra_filter is not None:
+            if matched is None:
+                matched = matched_indices(events, extra_filter, cache_key("extra", extra_key))
+            else:
+                base_key = conditions.cache_key() if conditions is not None else None
+                matched = MATCH_CACHE.get_or_compute(
+                    cache_key("extra", base_key, extra_key),
+                    lambda: (
+                        index
+                        for index, row in rows_at(events, matched)
+                        if isinstance(row, Mapping) and extra_filter(row)
+                    ),
+                )
+        is_filtered = conditions is not None or extra_filter is not None
         if sort_order is None:
             positions: Sequence[int] = matched if matched is not None else range(len(events))
         else:
             ordered = MATCH_CACHE.get_or_compute(cache_key("order", sort_order), lambda: timeline_order(events, sort_order))
-            if matched is None or conditions is None:
+            if matched is None or not is_filtered:
                 positions = ordered
             else:
                 keep = set(matched)
                 positions = MATCH_CACHE.get_or_compute(
-                    cache_key("order", sort_order, conditions.cache_key()),
+                    cache_key("order", sort_order, conditions.cache_key() if conditions is not None else None, extra_key),
                     lambda: (item for item in ordered if item in keep),
                 )
         rows, pagination = rows_page(
-            events, positions, collection="events", offset=offset, limit=limit, filtered=conditions is not None
+            events, positions, collection="events", offset=offset, limit=limit, filtered=is_filtered
         )
         if conditions is not None:
             pagination["conditions"] = conditions.describe()
@@ -1239,13 +1297,35 @@ def build_runs_router(
         offset: int = Query(0, ge=0),
         limit: int = Query(0, ge=0, le=1000),
         cursor: str | None = Query(default=None),
+        indicator_type: list[str] = Query(default=[], alias="type"),
+        q: str | None = Query(default=None),
         view: str | None = Query(default=None),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
     ) -> dict[str, object]:
-        """Paged indicators; no row filters (an undeclared query parameter is a Korean 422)."""
+        """Paged indicators with optional server-side ``type`` and ``q`` filters."""
         list_view = parse_view(view)
+        wanted_types = parse_type_values_or_422(indicator_type, param="type")
+        text_tokens = parse_text_query_or_422(q)
         payload = get_named_output(store, run_id, "indicators")
-        page = paginate_payload(payload, "indicators", offset=offset, limit=limit, cursor=cursor)
+        if wanted_types is None and text_tokens is None:
+            page = paginate_payload(payload, "indicators", offset=offset, limit=limit, cursor=cursor)
+            return with_applied_filters(project_page(page, "indicators") if list_view else page, applied_filters)
+        if limit <= 0:
+            raise HTTPException(status_code=400, detail=FILTER_LIMIT_MESSAGE)
+        predicate = combine_predicates(
+            (lambda row: nfc_fold(row.get("type")) in wanted_types) if wanted_types else None,
+            (lambda row: row_matches_text(row, text_tokens, collection="indicators")) if text_tokens else None,
+        )
+        assert predicate is not None
+        all_rows = payload.get("indicators") if isinstance(payload.get("indicators"), list) else []
+        rows, pagination = filter_indexed_rows(
+            all_rows, collection="indicators", predicate=predicate, offset=offset, limit=limit
+        )
+        page = {key: value for key, value in payload.items() if key != "indicators"}
+        page["indicators"] = rows
+        page["record_count"] = len(all_rows)
+        page["matched"] = pagination["matched"]
+        page["pagination"] = pagination
         return with_applied_filters(project_page(page, "indicators") if list_view else page, applied_filters)
 
 
@@ -1333,6 +1413,7 @@ def build_runs_router(
         partial: str | None = Query(default=None),
         content: list[str] = Query(default=[]),
         geo: str | None = Query(default=None),
+        q: str | None = Query(default=None),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
         view: str | None = Query(default=None),
     ) -> dict[str, object]:
@@ -1518,11 +1599,16 @@ def build_runs_router(
         )
         if catalog_family:
             conditions = replace(conditions or RowConditions(), catalog_family=FamilySelection.parse(catalog_family))
-        row_filter = conditions.predicate("artifacts") if conditions is not None else None
+        text_tokens = parse_text_query_or_422(q)
+        text_pred = (lambda row: row_matches_text(row, text_tokens, collection="artifacts")) if text_tokens else None
+        row_filter = combine_predicates(
+            conditions.predicate("artifacts") if conditions is not None else None,
+            text_pred,
+        )
         sort_key = sort.strip() if sort and sort.strip() else None
         flag_sort = is_flags_sort(sort_key)
         flag_query = parse_flag_query(flag, flag_grade, sort_flags=flag_sort)
-        if (wanted_types or wanted_channels or needle or flag_query.active or fields or conditions) and limit <= 0:
+        if (wanted_types or wanted_channels or needle or flag_query.active or fields or conditions or text_tokens) and limit <= 0:
             raise HTTPException(status_code=400, detail=FILTER_LIMIT_MESSAGE)
         if flag_sort:
             if len(wanted_kinds) != 1:
@@ -1540,7 +1626,7 @@ def build_runs_router(
             sort_order = sort_order or "asc"
             if sort_order not in SORT_ORDERS:
                 raise HTTPException(status_code=400, detail="order must be asc or desc")
-        if (wanted_types or wanted_channels or needle or flag_query.filtered or fields or conditions) and not sort_key and not flag_sort and len(wanted_kinds) != 1 and limit > 0:
+        if (wanted_types or wanted_channels or needle or flag_query.filtered or fields or conditions or text_tokens) and not sort_key and not flag_sort and len(wanted_kinds) != 1 and limit > 0:
             response = _artifacts_across_kinds(
                 run_id,
                 outputs,
@@ -1555,6 +1641,7 @@ def build_runs_router(
                 flag_query=flag_query,
                 fields=fields,
                 conditions=conditions,
+                row_filter=row_filter,
             )
             _attach_artifact_flags(response, join)
             if live is not None:
@@ -1581,8 +1668,16 @@ def build_runs_router(
                             field_path = get_output_path(store, run_id, name)
                             records_path = artifact_payload.get("records_path")
                             field_key = (
-                                ("artifacts-sort", run_id, name, output_stamp(field_path, records_path), repr(fields), conditions.cache_key())
-                                if conditions is not None
+                                (
+                                    "artifacts-sort",
+                                    run_id,
+                                    name,
+                                    output_stamp(field_path, records_path),
+                                    repr(fields),
+                                    conditions.cache_key() if conditions is not None else None,
+                                    text_tokens,
+                                )
+                                if conditions is not None or text_tokens is not None
                                 else None
                             )
                             by_field = set(
@@ -1643,12 +1738,12 @@ def build_runs_router(
                             kind_page,
                             flag_query,
                             record_count=payload_record_count(artifact_payload),
-                            other_filters=bool(needle or wanted_types or wanted_channels or fields or conditions),
+                            other_filters=bool(needle or wanted_types or wanted_channels or fields or conditions or text_tokens),
                         )
                         _echo_conditions(kind_page, conditions)
                         artifacts[name.removeprefix("artifacts_")] = kind_page
                         continue
-                    if (needle or wanted_types or wanted_channels or fields or conditions) and limit > 0:
+                    if (needle or wanted_types or wanted_channels or fields or conditions or text_tokens) and limit > 0:
                         filter_path = get_output_path(store, run_id, name)
                         artifacts[name.removeprefix("artifacts_")] = _echo_conditions(
                             filter_artifact_page(
@@ -1661,6 +1756,7 @@ def build_runs_router(
                                     repr(wanted_channels.describe()) if wanted_channels is not None else None,
                                     repr(fields),
                                     conditions.cache_key() if conditions is not None else None,
+                                    text_tokens,
                                 ),
                                 payload_path=filter_path,
                                 path_contains=needle,
@@ -1687,7 +1783,7 @@ def build_runs_router(
                     raise HTTPException(status_code=403, detail=str(exc))
                 except FileNotFoundError as exc:
                     raise HTTPException(status_code=404, detail=str(exc))
-        filtered_pages = bool(needle or wanted_types or wanted_channels or flag_query.filtered or fields or conditions) and limit > 0
+        filtered_pages = bool(needle or wanted_types or wanted_channels or flag_query.filtered or fields or conditions or text_tokens) and limit > 0
         for kind_name, page in artifacts.items():
             if isinstance(page, dict) and kind_name in kind_payloads:
                 annotate_page_counts(page, kind_payloads[kind_name], filtered=filtered_pages)
@@ -1730,6 +1826,7 @@ def build_runs_router(
         channels: ChannelFilter | None = None,
         fields: Mapping[str, frozenset[str]] | None = None,
         conditions: RowConditions | None = None,
+        row_filter: Callable[[Mapping[str, object]], bool] | None = None,
     ) -> dict[str, object]:
         available = [name.removeprefix("artifacts_") for name in sorted(outputs) if name.startswith("artifacts_")]
         ordered = [item for item in kinds if item in available] if kinds else available
@@ -1760,7 +1857,7 @@ def build_runs_router(
                 }
                 or None,
                 fields=fields,
-                row_filter=conditions.predicate("artifacts") if conditions is not None else None,
+                row_filter=row_filter if row_filter is not None else (conditions.predicate("artifacts") if conditions is not None else None),
             )
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc))
@@ -1947,6 +2044,8 @@ def build_runs_router(
         partial: str | None = Query(default=None),
         content: list[str] = Query(default=[]),
         geo: str | None = Query(default=None),
+        extension: list[str] = Query(default=[]),
+        q: str | None = Query(default=None),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
         view: str | None = Query(default=None),
     ) -> dict[str, object]:
@@ -2032,10 +2131,20 @@ def build_runs_router(
             partial=partial,
             content=content,
         )
+        wanted_ext = parse_type_values_or_422(extension, param="extension", normalize_ext=True)
+        text_tokens = parse_text_query_or_422(q)
         # Same errors as reading the output (404 / 409 / 403), without parsing it.
         get_output_path(store, run_id, "files")
         join = flags_join(_run_output_dir_or_none(get_job(store, run_id).summary))
-        unfiltered = not (flag_query.active or wanted or conditions is not None or path_prefix is not None or special is not None)
+        unfiltered = not (
+            flag_query.active
+            or wanted
+            or conditions is not None
+            or wanted_ext is not None
+            or text_tokens is not None
+            or path_prefix is not None
+            or special is not None
+        )
         indexed = (
             _indexed_page(
                 run_id,
@@ -2074,6 +2183,8 @@ def build_runs_router(
                 wanted=wanted,
                 flag_query=flag_query,
                 conditions=conditions,
+                wanted_ext=wanted_ext,
+                text_tokens=text_tokens,
                 path_prefix=path_prefix,
                 recursive=recursive,
                 special=special,
@@ -2100,6 +2211,8 @@ def build_runs_router(
         wanted: frozenset[str],
         flag_query: FlagQuery,
         conditions: RowConditions | None,
+        wanted_ext: frozenset[str] | None,
+        text_tokens: tuple[str, ...] | None,
         path_prefix: str | None,
         recursive: str | None,
         special: str | None,
@@ -2120,6 +2233,8 @@ def build_runs_router(
             if use_index
             and limit > 0
             and conditions is None
+            and wanted_ext is None
+            and text_tokens is None
             and not flag_query.active
             and (path_prefix is not None or special is not None)
             else None
@@ -2141,10 +2256,10 @@ def build_runs_router(
         if big is not None and (restrict is None or len(restrict) > PREFETCH_ROWS_MAX):
             big = None
             payload = get_named_output(store, run_id, "files")
-        if (flag_query.active or wanted or conditions is not None or restrict is not None) and limit <= 0:
+        if (flag_query.active or wanted or conditions is not None or wanted_ext is not None or text_tokens is not None or restrict is not None) and limit <= 0:
             raise HTTPException(status_code=400, detail=FILTER_LIMIT_MESSAGE)
         source_rows: list[object] | None = None
-        row_filter = None
+        cond_filter = None
         if conditions is not None:
             source_rows = payload.get(collection) if isinstance(payload.get(collection), list) else []
             ntfs_time = None
@@ -2156,7 +2271,12 @@ def build_runs_router(
                 except HTTPException:
                     time_scope = None
                 ntfs_time = ntfs_si_modified_resolver(time_scope, source_rows) if time_scope is not None else None
-            row_filter = conditions.predicate("files", ntfs_time)
+            cond_filter = conditions.predicate("files", ntfs_time)
+        row_filter = combine_predicates(
+            cond_filter,
+            (lambda row: file_row_extension(row) in wanted_ext) if wanted_ext else None,
+            (lambda row: row_matches_text(row, text_tokens, collection="files")) if text_tokens else None,
+        )
         if flag_query.active or restrict is not None:
             all_rows: Sequence[object] = (
                 source_rows
@@ -2183,12 +2303,12 @@ def build_runs_router(
             page["pagination"] = flag_pagination
             if flag_query.active:
                 mark_flag_page(
-                    page, flag_query, record_count=len(all_rows), other_filters=bool(wanted or conditions) or restrict is not None
+                    page, flag_query, record_count=len(all_rows), other_filters=bool(wanted or conditions or row_filter) or restrict is not None
                 )
             if path_filter is not None:
                 page["path_filter"] = path_filter
             _echo_conditions(page, conditions)
-        elif wanted or conditions is not None:
+        elif wanted or conditions is not None or row_filter is not None:
             page = _echo_conditions(
                 filter_files_by_category(
                     payload, wanted, offset=offset, limit=limit, collection=collection, row_filter=row_filter, rows=source_rows
@@ -2274,6 +2394,8 @@ def build_runs_router(
         cursor: str | None = Query(default=None),
         all_candidates: bool = Query(default=False, alias="all"),
         matched: bool | None = Query(default=None),
+        kind: list[str] = Query(default=[]),
+        q: str | None = Query(default=None),
         applied_filters: dict[str, list[str]] = Depends(strict_query_filters),
     ) -> dict[str, object]:
         """Paged document listing.
@@ -2290,11 +2412,35 @@ def build_runs_router(
         """
         if matched is False and not all_candidates:
             raise HTTPException(status_code=400, detail=DOCS_MATCHED_REQUIRES_ALL)
+        wanted_kinds = parse_type_values_or_422(kind, param="kind")
+        text_tokens = parse_text_query_or_422(q)
         payload = get_named_output(store, run_id, "docs")
-        return with_applied_filters(
-            docs_page(payload, all_candidates=all_candidates, matched=matched, offset=offset, limit=limit, cursor=cursor),
-            applied_filters,
+        if wanted_kinds is None and text_tokens is None:
+            return with_applied_filters(
+                docs_page(payload, all_candidates=all_candidates, matched=matched, offset=offset, limit=limit, cursor=cursor),
+                applied_filters,
+            )
+        if limit <= 0:
+            raise HTTPException(status_code=400, detail=FILTER_LIMIT_MESSAGE)
+        base = docs_page(payload, all_candidates=all_candidates, matched=matched, offset=0, limit=0)
+        collection = "candidates" if all_candidates else "results"
+        omitted = ("results", "manifest") if all_candidates else ("candidates", "manifest")
+        all_rows = base.get(collection) if isinstance(base.get(collection), list) else []
+        predicate = combine_predicates(
+            (lambda row: nfc_fold(row.get("kind")) in wanted_kinds) if wanted_kinds else None,
+            (lambda row: row_matches_text(row, text_tokens, collection="docs")) if text_tokens else None,
         )
+        assert predicate is not None
+        rows, pagination = filter_indexed_rows(
+            all_rows, collection=collection, predicate=predicate, offset=offset, limit=limit
+        )
+        page = {key: value for key, value in base.items() if key not in (*omitted, collection)}
+        page[collection] = rows
+        page["record_count"] = len(all_rows)
+        page["matched"] = pagination["matched"]
+        page["pagination"] = pagination
+        page["omitted_fields"] = list(omitted)
+        return with_applied_filters(page, applied_filters)
 
 
     @router.get("/api/runs/{run_id}/report", response_class=PlainTextResponse)

@@ -302,6 +302,8 @@ export const filesCollection: CollectionDef = {
       query.ref.category || undefined,
       { ids: query.flags, grade: query.flagGrade, conditions: query.rowConditions },
       { dir: query.ref.dir, recursive: query.ref.recursive, special: query.ref.special },
+      query.text,
+      [...(query.artifactTypes ?? []), ...(query.extension ?? [])],
     ),
   widthPriority: () => FILES_PRIORITY,
   mapRow: (raw, position, ctx) => {

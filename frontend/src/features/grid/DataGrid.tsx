@@ -88,7 +88,6 @@ import {
   matchesFilter,
   priorityHiddenColumns,
   resultSentence,
-  serverPathFilter,
   uniformColumns,
 } from "./gridUtils";
 import { RowMenu } from "./RowMenu";
@@ -508,7 +507,7 @@ export function DataGrid(props: DataGridProps = {}) {
   // Server order / server path filter changed: positions mean other records now. Re-resolve the
   // focused row from the route's `row=` (locate= under a server sort), else fall back to row 0.
   const orderKey = serverSorted
-    ? `${routeSort ? `${routeSort.key}:${routeSort.order}` : ""}|${serverPathFilter(q) ?? ""}`
+    ? `${routeSort ? `${routeSort.key}:${routeSort.order}` : ""}|${q.trim()}`
     : "";
   const lastOrderKey = useRef(orderKey);
   useEffect(() => {
@@ -543,12 +542,14 @@ export function DataGrid(props: DataGridProps = {}) {
   );
 
   const needle = q.trim();
+  const clientTextFilter = needle !== "" && cq.textFilterIsClientSide;
+  const serverTextFilter = needle !== "" && !cq.textFilterIsClientSide;
   const clientSorting = !serverSorted && sorting.length > 0;
-  const compactMode = needle !== "" || clientSorting;
+  const compactMode = clientTextFilter || clientSorting;
 
   const filtered = useMemo(
-    () => (needle ? cq.loadedRows.filter((row) => matchesFilter(row, needle)) : cq.loadedRows),
-    [cq.loadedRows, needle],
+    () => (clientTextFilter ? cq.loadedRows.filter((row) => matchesFilter(row, needle)) : cq.loadedRows),
+    [cq.loadedRows, needle, clientTextFilter],
   );
 
   // AXIOM preset: chip column first (pinned after the select cell), then the two-line title.
@@ -849,7 +850,7 @@ export function DataGrid(props: DataGridProps = {}) {
   // Server-sorted deep link: the locator is the JSONL record_index, not the display position;
   // ask the server where that record sits in the sorted order (`locate=` → `sort.position`).
   const sortReady = cq.sortState?.status === "ready";
-  const serverPath = serverSorted && !isTimeline ? serverPathFilter(q) : undefined;
+  const serverPath = serverSorted && !isTimeline && needle ? needle : undefined;
   const locateTarget =
     routeSort && artifactKind && route.rowRef?.collection === ref.id && route.rowRef.kind === rowKindOfGrid
       ? indexFromRef(route.rowRef)
@@ -1468,7 +1469,7 @@ export function DataGrid(props: DataGridProps = {}) {
           : filteredListing && (!isAnalysis || ref.analysisId)
             ? {
                 icon: "filter",
-                text: needle
+                text: clientTextFilter
                   ? "조건에 맞는 행이 없습니다. 불러온 행 안에서만 필터합니다."
                   : "조건에 맞는 행이 없습니다.",
                 filtered: true,
@@ -1484,7 +1485,7 @@ export function DataGrid(props: DataGridProps = {}) {
                 : { icon: "inbox", text: def.emptyText ?? "이 노드에는 표시할 행이 없습니다." };
 
   const serverFiltering =
-    cq.serverColumnFilters || storeTypes.length > 0 || Boolean(storePath) || Boolean(serverPathFilter(q));
+    cq.serverColumnFilters || storeTypes.length > 0 || Boolean(storePath) || serverTextFilter;
   const loadingMessage = serverFiltering
     ? "서버에서 조건에 맞는 행을 찾는 중입니다 … (큰 유형은 수 초 걸릴 수 있습니다)"
     : "목록을 불러오는 중입니다 …";
@@ -1898,10 +1899,10 @@ export function DataGrid(props: DataGridProps = {}) {
         elapsedMs={cq.elapsedMs}
         truncated={cq.truncated}
         filtering={needle !== ""}
+        serverTextFilter={serverTextFilter}
         sorting={clientSorting}
         loadedCount={cq.loadedCount}
         canLoadMore={compactMode && cq.canLoadMore}
-        serverPathFilter={ref.id === "artifacts" ? serverPathFilter(q) : undefined}
         scanned={cq.scanned}
         onLoadMore={loadMore}
         loading={cq.isFetching}

@@ -11,7 +11,12 @@ import { announce, DisabledReason } from "../../a11y";
 import { type AnalysisState, isAnalysisActive } from "../../api/analyses";
 import { ApiError } from "../../api/client";
 import { useRunPlan } from "../../api/runPlan";
-import { getRunSummary, normalizeRunStatus, RETRYABLE_RUN_STATUSES } from "../../api/runs";
+import {
+  type DirectReadStats,
+  getRunSummary,
+  normalizeRunStatus,
+  RETRYABLE_RUN_STATUSES,
+} from "../../api/runs";
 import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
@@ -42,6 +47,7 @@ import { useAnalyses } from "../analysis/store";
 import { DisclosuresCard } from "../dashboard/cards";
 import { disclosureDigest, disclosureItems, runWarnings } from "../dashboard/disclosures";
 import { formatCount } from "../grid/gridUtils";
+import { formatBytes } from "../tree/model";
 import { RunPlanTable } from "./RunPlanTable";
 import { stepNameLabel, stepStatusLabel, stepWarningLabel } from "./stepLabels";
 import { useNow } from "./useNow";
@@ -540,6 +546,14 @@ function AnalysisCard({
   );
 }
 
+function formatDirectReadSummary(stats: DirectReadStats): string {
+  const parts = [formatBytes(stats.bytes_read), `파일 ${formatCount(stats.files_read)}개 읽음`];
+  if (stats.placeholders > 0) parts.push(`가상 항목 ${formatCount(stats.placeholders)}개`);
+  if (stats.read_errors > 0) parts.push(`읽기 오류 ${formatCount(stats.read_errors)}건`);
+  if (stats.short_reads > 0) parts.push(`부분 읽기 ${formatCount(stats.short_reads)}건`);
+  return parts.join(" · ");
+}
+
 /** Centre of the 처리 stage. */
 export function ProcessPage() {
   const { route } = useRoute();
@@ -581,6 +595,14 @@ export function ProcessPage() {
             <dd>{runProgressText(run) || "—"}</dd>
             <dt>오류</dt>
             <dd>{run.progress?.error_count ?? 0}</dd>
+            {run.direct_read ? (
+              <>
+                <dt>읽기 방식</dt>
+                <dd data-testid="process-direct-read">직접 읽기 (꺼내지 않음)</dd>
+                <dt>이미지에서 읽은 양</dt>
+                <dd data-testid="process-direct-read-bytes">{formatDirectReadSummary(run.direct_read)}</dd>
+              </>
+            ) : null}
           </dl>
         ) : (
           <p className="analysis-desc">런 정보를 불러오는 중…</p>
