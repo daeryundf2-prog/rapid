@@ -6,7 +6,15 @@ import { mockFetch, renderWithQuery } from "../case/testUtils";
 import { getRegisteredCommands, registerCommand } from "./adapter";
 import { buildTreeCommands } from "./commands";
 import { EvidenceTree } from "./EvidenceTree";
-import { buildTreeModel, evidenceNode, filterEmptyNodes, flattenVisible, type TreeModelNode } from "./model";
+import {
+  buildTreeModel,
+  evidenceNode,
+  filterEmptyNodes,
+  findTreeNode,
+  flattenVisible,
+  TREE_QUESTIONS,
+  type TreeModelNode,
+} from "./model";
 import { resetTreePrefs, SHOW_EMPTY_KEY, useTreePrefs } from "./treePrefs";
 
 const counts = {
@@ -135,9 +143,17 @@ afterEach(() => {
   resetTreePrefs();
 });
 
+const FOLDED_GROUPS = ["전체 보기", "출처별로 보기", "고급"];
+
+async function openGroups() {
+  await screen.findByRole("treeitem", { name: /^출처별로 보기/ });
+  for (const group of FOLDED_GROUPS) fireEvent.click(item(group));
+  await screen.findByText("이벤트 로그");
+}
+
 async function renderTree() {
   renderWithQuery(<EvidenceTree runId="r1" />);
-  await screen.findByText("이벤트 로그");
+  await openGroups();
   await screen.findByText("case1.E01");
   await waitFor(() => expect(item("이벤트 로그").textContent).toContain("100"));
 }
@@ -145,25 +161,52 @@ async function renderTree() {
 const item = (name: string) =>
   screen.getByRole("treeitem", { name: new RegExp(`^${name.replace(/[()[\]{}.*+?^$|\\]/g, "\\$&")}`) });
 
+const questionItem = (id: string) => document.querySelector(`[data-node-id="question:${id}"]`);
+
 describe("EvidenceTree (탐색 domain tree)", () => {
-  it("renders 증거 소스, 전체 보기 and collapsed domains with levels and counts", async () => {
-    await renderTree();
+  it("opens on the eight questions; 전체 보기, the source domains and 고급 are folded", async () => {
+    renderWithQuery(<EvidenceTree runId="r1" />);
+    await screen.findByText("case1.E01");
     expect(screen.getByRole("tree", { name: "케이스 탐색 트리" })).toBeTruthy();
     expect(item("증거 소스").getAttribute("aria-level")).toBe("1");
-    expect(item("전체 보기").getAttribute("aria-expanded")).toBe("true");
+    for (const question of TREE_QUESTIONS) {
+      expect(questionItem(question.id)?.getAttribute("aria-level"), question.id).toBe("1");
+    }
+    for (const group of FOLDED_GROUPS) expect(item(group).getAttribute("aria-expanded")).toBe("false");
+    expect(item("출처별로 보기").getAttribute("aria-label")).toMatch(/^출처별로 보기 \(계열 \d+개\)$/);
+    expect(screen.queryByText("전체 파일")).toBeNull();
+    expect(screen.queryByText("이벤트 로그")).toBeNull();
+    expect(screen.queryByText("레지스트리 탐색기")).toBeNull();
+    await openGroups();
     expect(item("전체 파일").getAttribute("aria-level")).toBe("2");
     expect(item("전체 파일").textContent).toContain("30");
-    expect(item("이벤트 로그").getAttribute("aria-level")).toBe("1");
+    await waitFor(() => expect(item("이벤트 로그").textContent).toContain("100"));
+    expect(item("이벤트 로그").getAttribute("aria-level")).toBe("2");
     expect(item("이벤트 로그").getAttribute("aria-expanded")).toBe("false");
     expect(item("이벤트 로그").querySelector(".badge.strong")?.textContent).toBe("100");
+    expect(item("레지스트리 탐색기").getAttribute("aria-level")).toBe("2");
     expect(screen.queryByText("전체 이벤트 로그(EVTX·ETL)")).toBeNull();
     fireEvent.click(item("이벤트 로그").querySelector(".case-tree-twisty") as Element);
-    expect(item("전체 이벤트 로그(EVTX·ETL)").getAttribute("aria-level")).toBe("2");
+    expect(item("전체 이벤트 로그(EVTX·ETL)").getAttribute("aria-level")).toBe("3");
     // No workflow nodes: 접수 / 리뷰보드 / 산출물 / 분석 작업 are rail stages.
     for (const gone of ["접수", "리뷰보드", "산출물", "분석 작업"]) {
       expect(screen.queryByRole("treeitem", { name: new RegExp(`^${gone}`) })).toBeNull();
     }
     await screen.findByText("패스워드");
+  });
+
+  it("a question node opens its list on the first click; an empty one stays and says why", async () => {
+    await renderTree();
+    fireEvent.click(item("시간대"));
+    expect(window.location.hash).toBe("#/case/r1/explore/timeline");
+    await waitFor(() => expect(item("시간대").getAttribute("aria-selected")).toBe("true"));
+    fireEvent.click(item("로그인·계정"));
+    expect(window.location.hash).toBe("#/case/r1/explore/artifacts/eventlog?types=eventlog-logon-session");
+    const exec = questionItem("exec") as HTMLElement;
+    expect(exec.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(exec);
+    expect(window.location.hash).toBe("#/case/r1/explore/artifacts/eventlog?types=eventlog-logon-session");
+    expect(document.querySelector(".case-tree-reason")?.textContent).toBe("이 런에는 해당 데이터가 없습니다");
   });
 
   it("dims zero-count nodes (is-empty, no strong badge) — visual-polish B2 #6", async () => {
@@ -191,7 +234,7 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowDown" });
     expect(document.activeElement).toBe(item("전체 파일"));
     fireEvent.keyDown(document.activeElement as Element, { key: "End" });
-    expect(document.activeElement).toBe(item("위치·여행"));
+    expect(document.activeElement).toBe(item("패스워드"));
     fireEvent.keyDown(document.activeElement as Element, { key: "Home" });
     expect(document.activeElement).toBe(item("증거 소스"));
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowUp" });
@@ -354,7 +397,7 @@ describe("결과 없는 계열 숨김 (viewer-families U-F7)", () => {
 
   it("hides empty families by default; the toggle's n is the number of rows it reveals; state persists", async () => {
     renderWithQuery(<EvidenceTree runId="r1" />);
-    await screen.findByText("이벤트 로그");
+    await openGroups();
     await waitFor(() => expect(item("이벤트 로그").textContent).toContain("100"));
     // 위치·여행 has no data in this run: hidden.
     expect(screen.queryByRole("treeitem", { name: /^위치·여행/ })).toBeNull();
@@ -398,7 +441,7 @@ describe("결과 없는 계열 숨김 (viewer-families U-F7)", () => {
 
   it("tree search finds hidden nodes and shows them", async () => {
     renderWithQuery(<EvidenceTree runId="r1" />);
-    await screen.findByText("이벤트 로그");
+    await openGroups();
     await waitFor(() => expect(item("이벤트 로그").textContent).toContain("100"));
     expect(screen.queryByRole("treeitem", { name: /^위치·여행/ })).toBeNull();
     fireEvent.change(screen.getByRole("searchbox", { name: "왼쪽 패널에서 찾기" }), {
@@ -409,15 +452,16 @@ describe("결과 없는 계열 숨김 (viewer-families U-F7)", () => {
 
   it("a deep link to a hidden node reveals it (and its domain)", async () => {
     renderWithQuery(<EvidenceTree runId="r1" />);
-    await screen.findByText("이벤트 로그");
+    await openGroups();
     await waitFor(() => expect(item("이벤트 로그").textContent).toContain("100"));
     expect(screen.queryByRole("treeitem", { name: /^위치·여행/ })).toBeNull();
-    const hidden = buildTreeModel({
-      summary: { summary: { counts } },
-      tree: routes()["GET /api/runs/r1/tree"] as never,
-    })
-      .find((n) => n.label === "위치·여행")
-      ?.children?.find((c) => c.target);
+    const hidden = findTreeNode(
+      buildTreeModel({
+        summary: { summary: { counts } },
+        tree: routes()["GET /api/runs/r1/tree"] as never,
+      }),
+      "domain:location",
+    )?.children?.find((c) => c.target);
     expect(hidden?.hiddenReason).toBeTruthy();
     act(() => useAppStore.getState().navigate({ runId: "r1", ...(hidden?.target ?? {}) } as never));
     await waitFor(() => expect(item(hidden?.label ?? "").getAttribute("aria-selected")).toBe("true"));
@@ -438,7 +482,7 @@ describe("결과 없는 계열 숨김 (viewer-families U-F7)", () => {
     expect(command.shortcut).toBe("T");
     expect(command.disabledReason?.(ctx)).toBe(NO_TREE_REASON);
     renderWithQuery(<EvidenceTree runId="r1" />);
-    await screen.findByText("이벤트 로그");
+    await openGroups();
     expect(command.disabledReason?.(ctx)).toBeUndefined();
     await command.run(ctx);
     expect(useTreePrefs.getState().showEmpty).toBe(true);
@@ -460,7 +504,7 @@ describe("hidden-family count is final (review #7)", () => {
       return (inner as (i: RequestInfo | URL, n?: RequestInit) => Promise<Response>)(input, init);
     });
     renderWithQuery(<EvidenceTree runId="r1" />);
-    await screen.findByText("이벤트 로그");
+    await openGroups();
     // /tree answered, the summary has not: no count yet.
     await waitFor(() => expect(item("이벤트 로그").textContent).toContain("100"));
     expect(screen.queryByTestId("tree-empty-toggle")).toBeNull();

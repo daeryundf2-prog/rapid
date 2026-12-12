@@ -346,8 +346,8 @@ const overviewRoutes = {
   },
   "GET /api/runs/r1/problems": {
     run_id: "r1",
-    total: 4,
-    by_level: { warning: 3, notice: 1 },
+    total: 6,
+    by_level: { error: 2, warning: 3, notice: 1 },
     limit: 20,
     groups: [],
   },
@@ -364,38 +364,46 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     const expanded = (title: string) =>
       within(card(title)).getByRole("button", { name: title }).getAttribute("aria-expanded");
     // 시작할 곳 answers "what now?" — it is open before the examiner arranges anything.
-    for (const title of [
-      "사건 정보",
-      "증거 목록",
-      "처리 문제",
-      "처리 설정 스냅샷",
-      "케이스 메모",
-      "시작할 곳",
-    ])
+    for (const title of ["사건 정보", "증거 목록", "케이스 메모", "시작할 곳"])
       expect(expanded(title), title).toBe("true");
+    // WHY: processing quality is not evidence; 처리 문제 and 처리 설정 스냅샷 live on the 처리 stage.
+    for (const title of ["처리 문제", "처리 설정 스냅샷"])
+      expect(screen.queryByRole("heading", { name: title }), title).toBeNull();
     for (const title of ["증거 소스", "아티팩트 범주", "태그 및 리뷰 상태"])
       expect(expanded(title), title).toBe("false");
     // Nothing is written until the examiner changes something.
     expect(window.localStorage.getItem("rt.dashboard.layout.v1")).toBeNull();
   });
 
-  it("says each status with its subject", async () => {
+  it("says nothing about a finished run without errors and names errors only when there are some", async () => {
     await renderDashboard(overviewRoutes);
+    expect(screen.queryByTestId("dash-status")).toBeNull();
+    cleanup();
+    await renderDashboard({
+      ...overviewRoutes,
+      "GET /api/runs/r1": {
+        run_id: "r1",
+        status: "completed",
+        request: { root: "D:/ev/case1.E01", mode: "fraud" },
+        progress: { status: "completed", error_count: 3 },
+      },
+    });
     const status = screen.getByTestId("dash-status");
     const terms = within(status)
       .getAllByRole("term")
       .map((node) => node.textContent);
-    expect(terms).toEqual(["처리", "처리 오류"]);
-    expect(status.textContent).toContain("완료");
-    expect(status.textContent).toContain("0");
+    expect(terms).toEqual(["처리 오류"]);
+    expect(status.textContent).toContain("3");
   });
 
   it("lists 먼저 할 일 that apply and routes each to its screen", async () => {
     await renderDashboard(overviewRoutes);
     const todo = screen.getByTestId("dash-todo");
     await within(todo).findByText("판정하지 않은 지표 후보 1건");
-    expect(within(todo).getByText("처리 문제 3건 (오류와 경고)을 확인하세요")).toBeTruthy();
+    expect(within(todo).getByText("처리 오류 2건이 있습니다")).toBeTruthy();
     expect(within(todo).getByText("관련 있음 1건이 보고서에 포함되지 않았습니다")).toBeTruthy();
+    fireEvent.click(within(todo).getByRole("button", { name: "처리 화면에서 보기" }));
+    expect(useAppStore.getState().route.collection).toBe("process");
     fireEvent.click(within(todo).getByRole("button", { name: "지표 후보 열기" }));
     expect(window.location.hash).toBe("#/case/r1/explore/indicators");
     fireEvent.click(within(todo).getByRole("button", { name: "검토 보드에서 보기" }));
@@ -412,46 +420,96 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
       ...overviewRoutes,
       "GET /api/runs/r1/summary": { summary: { counts: { ...counts, indicators: 0 } } },
       "GET /api/runs/r1/review-map": { marks: [] },
-      "GET /api/runs/r1/problems": { run_id: "r1", total: 1, by_level: { notice: 1 }, limit: 20, groups: [] },
+      "GET /api/runs/r1/problems": {
+        run_id: "r1",
+        total: 4,
+        by_level: { warning: 3, notice: 1 },
+        limit: 20,
+        groups: [],
+      },
     });
     const todo = screen.getByTestId("dash-todo");
     await within(todo).findByText(/지금 먼저 할 일이 없습니다/);
     expect(within(todo).queryByRole("listitem")).toBeNull();
   });
 
-  it("shows key numbers with their populations and opens each collection", async () => {
+  it("shows one card per question and opens that question's list", async () => {
     await renderDashboard(overviewRoutes);
     const overview = screen.getByTestId("dash-overview");
-    const files = await within(overview).findByRole("button", { name: /^파일 후보 30건/ });
-    expect(files.textContent).toContain("처리 모드의 파일 범주에 걸린 후보 (검사한 파일 수가 아님)");
-    expect(within(overview).getByRole("button", { name: /^타임라인 이벤트 9건/ })).toBeTruthy();
-    expect(within(overview).getByRole("button", { name: /^아티팩트 125건/ })).toBeTruthy();
-    expect(within(overview).getByRole("button", { name: /^지표 후보 2건/ })).toBeTruthy();
+    await within(overview).findByRole("list", { name: "질문별 첫 답" });
+    const cards = within(overview).getAllByTestId("overview-figures.button.question");
+    expect(cards.map((c) => c.querySelector(".dash-figure-label")?.textContent)).toEqual([
+      "실행 흔적",
+      "USB·장치",
+      "로그인·계정",
+      "삭제·은닉 흔적",
+      "사진",
+      "문서",
+      "다운로드",
+    ]);
+    // WHY: Parser artifact row totals and the indicator count (already in 먼저 할 일) answer no question.
+    for (const gone of [/^아티팩트 /, /^지표 후보 /, /^타임라인 이벤트 /, /^파일 후보 /]) {
+      expect(within(overview).queryByRole("button", { name: gone })).toBeNull();
+    }
+    expect(screen.getByTestId("overview-totals").textContent).toContain("‘전체 보기’와 ‘고급’");
+    // WHY: No execution evidence in this run, and absence is an answer: the card stays, disabled, with its reason.
+    expect((cards[0] as HTMLButtonElement).disabled).toBe(true);
+    expect(cards[0]?.textContent).toContain("이 런에는 해당 데이터가 없습니다");
+    fireEvent.click(within(overview).getByRole("button", { name: /^로그인·계정 / }));
+    expect(window.location.hash).toBe("#/case/r1/explore/artifacts/eventlog?types=eventlog-logon-session");
+    const busiest = within(overview).getByTestId("overview-figures.button.busiest");
+    await waitFor(() => expect(busiest.textContent).toContain("01:00~01:59"));
+    expect(busiest.textContent).toContain("10-12 (월) · 6건 (전체 9건의 67%)");
+    fireEvent.click(busiest);
+    const route = useAppStore.getState().route;
+    expect([route.collection, route.from]).toEqual(["timeline", "2026-10-12T01:00:00.000Z"]);
     // 판정 3 = 관련 있음 2 + 제외 1, with the breakdown linking to the review board.
     expect(within(overview).getByRole("list", { name: "판정 내역" }).closest("li")?.textContent).toContain(
       "3판정",
     );
     fireEvent.click(within(overview).getByRole("button", { name: "제외 1건 검토 보드에서 열기" }));
     expect(window.location.hash).toBe("#/case/r1/review/board/excluded");
-    fireEvent.click(files);
-    expect(window.location.hash).toBe("#/case/r1/explore/files");
   });
 
-  it("draws activity by date with counts and opens the busiest day in the timeline", async () => {
+  it("leaves the verdict breakdown out until the first verdict", async () => {
+    await renderDashboard({
+      ...overviewRoutes,
+      "GET /api/runs/r1/review-counts": {
+        run_id: "r1",
+        database: "/o/case.db",
+        case_id: "run-r1",
+        exists: true,
+        by_status: { unreviewed: 3 },
+        include_in_report: 0,
+        case_json: { bookmarks: 0, include_in_report: 0 },
+        report_candidates: 0,
+      },
+    });
+    const overview = screen.getByTestId("dash-overview");
+    await within(overview).findByRole("list", { name: "질문별 첫 답" });
+    expect(within(overview).queryByRole("list", { name: "판정 내역" })).toBeNull();
+    expect(within(overview).queryByText("판정")).toBeNull();
+  });
+
+  it("draws activity by date busiest first, folds the empty days and opens the busiest day", async () => {
     await renderDashboard(overviewRoutes);
     const activity = screen.getByTestId("dash-activity");
-    const days = await within(activity).findByRole("list", { name: "날짜별 이벤트 수 (UTC)" });
-    expect(
-      within(days)
+    const days = await within(activity).findByRole("list", { name: "날짜별 이벤트 수, 많은 순 (UTC)" });
+    const labels = (list: HTMLElement) =>
+      within(list)
         .getAllByRole("button")
-        .map((b) => b.getAttribute("aria-label")),
-    ).toEqual([
+        .map((b) => b.getAttribute("aria-label"));
+    expect(labels(days)).toEqual(["10-12 (월) 7건, 타임라인 열기", "10-10 (토) 2건, 타임라인 열기"]);
+    expect(screen.getByTestId("activity-fold").textContent).toContain("0건 구간 1개 접힘");
+    // WHY: Folded evidence must stay reachable, so 펼치기 restores every day in date order, 0건 included.
+    fireEvent.click(within(activity).getByRole("button", { name: "펼치기" }));
+    expect(labels(within(activity).getByRole("list", { name: "날짜별 이벤트 수 (UTC)" }))).toEqual([
       "10-10 (토) 2건, 타임라인 열기",
       "10-11 (일) 0건, 타임라인 열기",
       "10-12 (월) 7건, 타임라인 열기",
     ]);
-    expect(activity.textContent).toContain("7건입니다 (전체 9건의 78%)");
-    expect(activity.textContent).toContain("01:00~01:59 (6건)");
+    fireEvent.click(within(activity).getByRole("button", { name: "접기" }));
+    expect(within(activity).getByRole("list", { name: "날짜별 이벤트 수, 많은 순 (UTC)" })).toBeTruthy();
     fireEvent.click(within(activity).getByRole("button", { name: "이 날 타임라인 열기" }));
     const route = useAppStore.getState().route;
     expect(route.collection).toBe("timeline");

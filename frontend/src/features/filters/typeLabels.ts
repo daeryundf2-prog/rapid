@@ -37,6 +37,7 @@ export const UNLISTED_TYPE_LABELS: Readonly<Record<string, string>> = {
   "amcache-entry": "Amcache 항목",
   "shimcache-entry": "ShimCache 항목",
   "bam-entry": "BAM 실행 기록",
+  "userassist-entry": "UserAssist 실행 기록",
   "srum-app-usage": "SRUM 앱 사용량",
   "srum-network-usage": "SRUM 네트워크 사용량",
   "shellbag-native-candidate": "ShellBags 후보",

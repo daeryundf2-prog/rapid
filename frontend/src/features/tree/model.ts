@@ -90,6 +90,8 @@ export interface TreeModelNode {
    * run). Groups and domains are hidden when every child is.
    */
   hiddenReason?: string;
+  /** WHY: Question nodes name the evidence list they open, so a count always says what it counts. */
+  opens?: string;
   checkedEmpty?: boolean;
 }
 
@@ -1324,10 +1326,6 @@ export function policyAbsences(
     }));
 }
 
-/**
- * 탐색 stage tree (console-ia §3–§4): 증거 소스, the "전체 보기" views, then the 15 forensic
- * domains. Workflow places (접수 · 처리 · 검토 · 보고) live on the stage rail, not here.
- */
 /** 레지스트리 탐색기 without key-tree rows. */
 export const NO_REGISTRY_TREE_REASON = "이 런에는 레지스트리 키 트리 행이 없습니다(레지스트리 하이브 미수집)";
 
@@ -1353,6 +1351,139 @@ function explorerViewNode(
   };
 }
 
+// WHY: Question nodes open evidence lists by `buildTreeModel` id: the first `open` candidate with rows is opened, `members` (a domain = its children) are listed under it.
+export const TREE_QUESTIONS: ReadonlyArray<{
+  id: string;
+  label: string;
+  icon: IconName;
+  open: readonly string[];
+  members: readonly string[];
+}> = [
+  {
+    id: "exec",
+    label: "실행",
+    icon: "play",
+    open: ["domain:execution:exec-all"],
+    members: ["domain:execution"],
+  },
+  {
+    id: "usb",
+    label: "USB·장치",
+    icon: "hard-drive",
+    open: ["domain:devices:dev-usb-registry", "domain:devices:dev-usb-mounted", "domain:devices:dev-usb"],
+    members: [
+      "domain:devices:dev-usb-registry",
+      "domain:devices:dev-usb-mounted",
+      "domain:devices:dev-usb",
+      "domain:devices:dev-amcache",
+    ],
+  },
+  {
+    id: "logon",
+    label: "로그인·계정",
+    icon: "user",
+    open: ["domain:eventlog:evt-logon", "domain:os:os-accounts", "domain:os:os-linux-sessions"],
+    members: [
+      "domain:eventlog:evt-logon",
+      "domain:os:os-accounts",
+      "domain:os:os-profiles",
+      "domain:os:os-linux-sessions",
+      "domain:os:os-linux-lastlog",
+      "domain:devices:dev-rdp",
+    ],
+  },
+  {
+    id: "hidden",
+    label: "삭제·은닉",
+    icon: "trash",
+    open: ["domain:filesystem:fs-indx", "domain:registry:reg-recovery", "domain:anti-forensics:af-ads"],
+    members: [
+      "domain:filesystem:fs-indx",
+      "domain:filesystem:fs-timestamp-mismatch-deleted",
+      "domain:registry:reg-recovery",
+      "domain:filesystem:fs-vss-shadow-copy",
+      "domain:anti-forensics",
+    ],
+  },
+  {
+    id: "photo",
+    label: "사진",
+    icon: "image",
+    open: ["domain:media:media-images"],
+    members: ["domain:media:media-images", "domain:media:media-images-carved"],
+  },
+  {
+    id: "docs",
+    label: "문서",
+    icon: "file-text",
+    open: ["domain:media:media-doc-risk", "docs"],
+    members: [
+      "domain:media:media-doc-risk",
+      "domain:media:media-doc-lock",
+      "domain:registry:reg-office-mru",
+      "domain:execution:exec-lnk",
+      "domain:execution:exec-jumplist-entries",
+      "docs",
+    ],
+  },
+  { id: "browser", label: "브라우저", icon: "globe", open: ["domain:web:web-all"], members: ["domain:web"] },
+  { id: "time", label: "시간대", icon: "clock", open: ["timeline"], members: [] },
+];
+
+export function findTreeNode(nodes: readonly TreeModelNode[], id: string): TreeModelNode | undefined {
+  for (const node of nodes) {
+    if (node.id === id) return node;
+    const hit = node.children ? findTreeNode(node.children, id) : undefined;
+    if (hit) return hit;
+  }
+  return undefined;
+}
+
+function cloneShown(node: TreeModelNode, prefix: string): TreeModelNode | undefined {
+  if (node.hiddenReason || node.note === NON_EVIDENCE_NOTE) return undefined;
+  const children = node.children?.flatMap((child) => cloneShown(child, prefix) ?? []);
+  return {
+    ...node,
+    id: `${prefix}${node.id}`,
+    children: children?.length ? children : undefined,
+  };
+}
+
+// WHY: Examiners ask the same eight questions of every evidence set; a top-level node per question opens its list in one click, while the source domains stay complete one level down.
+function questionNodes(pool: readonly TreeModelNode[]): TreeModelNode[] {
+  return TREE_QUESTIONS.map((question) => {
+    const candidates = question.open.flatMap((id) => findTreeNode(pool, id) ?? []);
+    const open =
+      candidates.find((node) => typeof node.count === "number" && node.count > 0 && !node.disabledReason) ??
+      candidates[0];
+    const prefix = `question:${question.id}:`;
+    const members = question.members
+      .flatMap((id) => {
+        const node = findTreeNode(pool, id);
+        return node?.toggleOnly ? (node.children ?? []) : node ? [node] : [];
+      })
+      .filter((node) => node.id !== open?.id)
+      .flatMap((node) => cloneShown(node, prefix) ?? []);
+    return {
+      id: `question:${question.id}`,
+      label: question.label,
+      icon: question.icon,
+      count: open?.count,
+      strongCount: true,
+      route: open?.route ?? { collection: "artifacts" },
+      ...(open?.target ? { target: open.target } : {}),
+      ...(open?.selectKey ? { selectKey: open.selectKey } : {}),
+      ...(open?.disabledReason ? { disabledReason: open.disabledReason } : {}),
+      ...(open?.marker ? { marker: open.marker } : {}),
+      ...(open?.dimmed ? { dimmed: true } : {}),
+      ...(open?.flagCounts ? { flagCounts: open.flagCounts } : {}),
+      note: open ? `누르면 ‘${open.label}’ 목록이 열립니다` : NO_DATA_REASON,
+      ...(open ? { opens: open.label } : {}),
+      ...(members.length ? { children: members } : {}),
+    };
+  });
+}
+
 export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
   const counts = input.summary?.summary?.counts;
   const loaded = Boolean(counts);
@@ -1364,6 +1495,38 @@ export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
     activate: () => input.onOpenSavedSearch?.(search),
   }));
 
+  // U-F7: empty 전체 보기 views are hidden by default too.
+  const hideEmpty = (children: TreeModelNode[]) =>
+    children.map((child) =>
+      child.count === 0 ? { ...child, hiddenReason: child.disabledReason ?? NO_DATA_REASON } : child,
+    );
+
+  const viewChildren = hideEmpty([
+    dataNode("files", "전체 파일", counts?.files, "이 런에는 파일 목록이 없습니다", loaded),
+    explorerViewNode(
+      "fs-explorer",
+      "파일 시스템",
+      { collection: "files", dir: "" },
+      counts?.files,
+      "이 런에는 파일 목록이 없습니다",
+      loaded,
+    ),
+    dataNode(
+      "timeline",
+      "전체 타임라인",
+      counts?.timeline_events,
+      "이 런에는 타임라인 산출물이 없습니다",
+      loaded,
+    ),
+    dataNode("docs", "문서/메일", docsCount(input), "docs-index 산출물이 없는 런입니다", loaded),
+    dataNode(
+      "indicators",
+      indicatorsLabel(input.tree, "IOC/위험"),
+      counts?.indicators,
+      "이 런에는 지표가 없습니다",
+      loaded,
+    ),
+  ]);
   const views: TreeModelNode = {
     id: "views",
     label: "전체 보기",
@@ -1371,54 +1534,56 @@ export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
     route: { collection: "files" },
     noSelect: true,
     toggleOnly: true,
-    children: [
-      dataNode("files", "전체 파일", counts?.files, "이 런에는 파일 목록이 없습니다", loaded),
-      explorerViewNode(
-        "fs-explorer",
-        "파일 시스템",
-        { collection: "files", dir: "" },
-        counts?.files,
-        "이 런에는 파일 목록이 없습니다",
-        loaded,
-      ),
-      explorerViewNode(
-        "registry-explorer",
-        "레지스트리 탐색기",
-        { collection: "registry" },
-        domainNodeCount({ collection: "registry" }, input).count,
-        NO_REGISTRY_TREE_REASON,
-        Boolean(input.tree),
-      ),
-      dataNode("artifacts", "전체 아티팩트", counts?.artifacts, "이 런에는 아티팩트가 없습니다", loaded),
-      dataNode(
-        "timeline",
-        "전체 타임라인",
-        counts?.timeline_events,
-        "이 런에는 타임라인 산출물이 없습니다",
-        loaded,
-      ),
-      dataNode("docs", "문서/메일", docsCount(input), "docs-index 산출물이 없는 런입니다", loaded),
-      {
-        id: "search",
-        label: "검색 결과",
-        route: { collection: "search" },
-        children: saved.length ? saved : undefined,
-      },
-      dataNode(
-        "indicators",
-        indicatorsLabel(input.tree, "IOC/위험"),
-        counts?.indicators,
-        "이 런에는 지표가 없습니다",
-        loaded,
-      ),
-    ],
+    children: viewChildren,
   };
-
-  // U-F7: empty 전체 보기 views are hidden by default too.
-  views.children = views.children?.map((child) =>
-    child.count === 0 ? { ...child, hiddenReason: child.disabledReason ?? NO_DATA_REASON } : child,
-  );
-  return [evidenceNode(input.evidence, counts), views, flagsSectionNode(input.tree), ...domainNodes(input)];
+  const advancedChildren = hideEmpty([
+    explorerViewNode(
+      "registry-explorer",
+      "레지스트리 탐색기",
+      { collection: "registry" },
+      domainNodeCount({ collection: "registry" }, input).count,
+      NO_REGISTRY_TREE_REASON,
+      Boolean(input.tree),
+    ),
+    dataNode("artifacts", "전체 아티팩트", counts?.artifacts, "이 런에는 아티팩트가 없습니다", loaded),
+    {
+      id: "search",
+      label: "검색 결과",
+      route: { collection: "search" },
+      children: saved.length ? saved : undefined,
+    },
+  ]);
+  const advanced: TreeModelNode = {
+    id: "advanced",
+    label: "고급",
+    icon: "settings",
+    route: { collection: "registry" },
+    noSelect: true,
+    toggleOnly: true,
+    marker: `${advancedChildren.length}개`,
+    note: "전문가용 보기: 레지스트리 키·값 탐색, 수집기가 해석한 기록 행 전체, 검색 결과",
+    children: advancedChildren,
+  };
+  const domains = domainNodes(input);
+  const sources: TreeModelNode = {
+    id: "sources",
+    label: "출처별로 보기",
+    icon: "layers",
+    route: domains[0]?.route ?? { collection: "artifacts" },
+    noSelect: true,
+    toggleOnly: true,
+    marker: `계열 ${domains.length}개`,
+    note: "수집 출처(계열)별로 나눈 전체 목록입니다. 질문 노드에 없는 기록도 모두 여기에 있습니다.",
+    children: domains,
+  };
+  return [
+    evidenceNode(input.evidence, counts),
+    ...questionNodes([...viewChildren, ...domains]),
+    flagsSectionNode(input.tree),
+    views,
+    sources,
+    advanced,
+  ];
 }
 
 export interface FlatNode {

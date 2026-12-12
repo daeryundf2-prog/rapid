@@ -1,5 +1,8 @@
 import type { ReactNode } from "react";
 import { MiddlePath } from "../../../components/MiddlePath";
+import { currentRun } from "../../../state/slices/runs";
+import { useAppStore } from "../../../state/store";
+import { evidencePath } from "../../../utils/pathDisplay";
 
 /**
  * 경로 cell (F28): the whole path with its end kept — the last two folders and the file name with
@@ -8,5 +11,6 @@ import { MiddlePath } from "../../../components/MiddlePath";
  */
 export function pathCell(path: string | null): ReactNode {
   if (!path) return null;
-  return <MiddlePath path={path} whole />;
+  const root = currentRun(useAppStore.getState())?.request?.root;
+  return <MiddlePath path={path} display={evidencePath(path, root)} whole />;
 }

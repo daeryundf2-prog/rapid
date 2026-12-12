@@ -5,7 +5,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { type ReactNode, useId } from "react";
+import { type ReactNode, useId, useState } from "react";
 import type { ReviewCounts } from "../../api/caseDb";
 import type { CaseDetail } from "../../api/cases";
 import type { BriefingLine, BriefingRoute, BriefingSeverity } from "../../api/dashboard";
@@ -19,14 +19,17 @@ import { formatTimestamp, zoneShort } from "../../utils/time";
 import { useRehash } from "../case/IntegritySeal";
 import type { Seal } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
+import { type TreeModelNode, UNKNOWN_COUNT } from "../tree/model";
 import { fetchTimelineHistogram } from "../views/HistogramView";
 import {
   activityBars,
-  type Figure,
+  activityList,
   inclusiveTo,
+  type QuestionCard,
   type TodoItem,
   todoNoneSentence,
   todoRehashTargets,
+  verdictCount,
 } from "./overviewModel";
 import type { RunDetail } from "./useDashboardData";
 
@@ -34,18 +37,22 @@ const n = (value: number) => value.toLocaleString("ko-KR");
 
 // --- 상태 (F9) -------------------------------------------------------------------
 
-/** "처리 완료", "오류 0", "사건 진행 중": every status names what it is the status of. */
+// WHY: every status names its subject; a finished run without errors answers no evidence question, so only 처리 오류 n (n > 0), a running or failed state, and 사건 show.
 export function DashStatus({ run, caseDetail }: { run: RunDetail; caseDetail: CaseDetail | undefined }) {
-  const errors = run.progress?.error_count;
+  const errors = run.progress?.error_count ?? 0;
+  const showStatus = normalizeRunStatus(run.status) !== "completed";
+  if (!showStatus && errors <= 0 && !caseDetail) return null;
   return (
     <dl className="dash-status" data-testid="dash-status">
-      <div>
-        <dt>처리</dt>
-        <dd>
-          <StatusBadge status={String(run.status)} />
-        </dd>
-      </div>
-      {typeof errors === "number" ? (
+      {showStatus ? (
+        <div>
+          <dt>처리</dt>
+          <dd>
+            <StatusBadge status={String(run.status)} />
+          </dd>
+        </div>
+      ) : null}
+      {errors > 0 ? (
         <div>
           <dt>처리 오류</dt>
           <dd className="num">{n(errors)}</dd>
@@ -186,27 +193,36 @@ const MARK_ROWS: ReadonlyArray<{ status: ReviewStatus; label: string }> = [
 
 export function OverviewFigures({
   run,
-  figures,
+  cards,
+  events,
   empty,
   review,
   error,
-  onOpen,
-  onShowProblems,
+  onOpenNode,
+  onOpenReview,
+  onOpenProcess,
 }: {
   run: RunDetail;
-  figures: Figure[];
+  cards: QuestionCard[] | undefined;
+  events: number | undefined;
   /** Completed but nothing collected. */
   empty: boolean;
   review: ReviewCounts | undefined;
   error: string | null;
-  onOpen: (figure: Figure["id"], status?: ReviewStatus) => void;
-  onShowProblems: () => void;
+  onOpenNode: (node: TreeModelNode) => void;
+  onOpenReview: (status?: ReviewStatus) => void;
+  onOpenProcess: () => void;
 }) {
   const headingId = useId();
   const { openCollection } = useRoute();
   const status = normalizeRunStatus(run.status);
   const failed = status === "failed" || status === "cancelled" || status === "interrupted";
   const active = status === "queued" || status === "running";
+  const { histogram, activity, openRange, clock } = useActivity(
+    run.run_id ?? "",
+    !failed && !active && Boolean(events),
+  );
+  const verdicts = verdictCount(review);
   let body: ReactNode;
   if (failed) {
     const reason = run.progress?.error?.message || run.error;
@@ -247,24 +263,89 @@ export function OverviewFigures({
           확인하세요.
         </p>
         <div className="dash-row">
-          <button type="button" className="button" onClick={onShowProblems}>
-            처리 문제 보기
+          <button type="button" className="button" onClick={onOpenProcess}>
+            처리 화면 보기
           </button>
           <CommandButton command="case.run.add" label="다른 설정으로 런 추가" showReason />
         </div>
       </div>
     );
-  } else if (!figures.length) {
+  } else if (!cards) {
     body = <p className="dash-note">사건 숫자를 불러오는 중입니다…</p>;
   } else {
+    const busiest = activity.busiest;
+    const busiestText = !events
+      ? { value: "없음", pop: "시각이 있는 이벤트가 없습니다" }
+      : histogram.isError
+        ? { value: "—", pop: "날짜별 활동을 불러오지 못했습니다" }
+        : !busiest
+          ? { value: "…", pop: "날짜별 활동을 불러오는 중입니다" }
+          : {
+              value: activity.busiestHour
+                ? `${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)}`
+                : busiest.label,
+              pop: `${busiest.label} · ${n(activity.busiestHour?.count ?? busiest.count)}건 (전체 ${n(activity.total)}건의 ${activity.total ? Math.round(((activity.busiestHour?.count ?? busiest.count) / activity.total) * 100) : 0}%)`,
+            };
     body = (
-      <ul className="dash-figures">
-        {figures.map((figure) =>
-          figure.id === "marks" ? (
-            <li key={figure.id} className="dash-figure is-marks">
-              <span className="dash-figure-value">{n(figure.value)}</span>
-              <span className="dash-figure-label">{figure.label}</span>
-              <span className="dash-figure-pop">{figure.population}</span>
+      <>
+        <ul className="dash-figures" aria-label="질문별 첫 답">
+          {cards.map((card) => {
+            const count =
+              card.count === undefined
+                ? "…"
+                : card.count === UNKNOWN_COUNT
+                  ? "건수 미상"
+                  : typeof card.count === "number"
+                    ? n(card.count)
+                    : card.count;
+            const reason = card.node.disabledReason;
+            // WHY: a disabled card tells assistive tech why through its visible line (no evidence of that kind in this run).
+            const reasonId = reason ? `${headingId}-${card.id}-reason` : undefined;
+            return (
+              <li key={card.id}>
+                <button
+                  data-testid="overview-figures.button.question"
+                  type="button"
+                  className="dash-figure"
+                  disabled={Boolean(reason)}
+                  onClick={() => onOpenNode(card.node)}
+                  aria-label={`${card.label} ${count}건 (${reason ?? card.population}) 열기`}
+                  aria-describedby={reasonId}
+                >
+                  <span className="dash-figure-value">{count}</span>
+                  <span className="dash-figure-label">{card.label}</span>
+                  <span className="dash-figure-pop" id={reasonId}>
+                    {reason ?? card.population}
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+          <li>
+            <button
+              data-testid="overview-figures.button.busiest"
+              type="button"
+              className="dash-figure"
+              disabled={!busiest}
+              onClick={() => {
+                const range = activity.busiestHour ?? busiest;
+                if (range) openRange(range.startMs, range.endMs);
+              }}
+              aria-label={`가장 붐빈 시각 ${busiestText.value} (${busiestText.pop}) 타임라인 열기`}
+              aria-describedby={busiest ? undefined : `${headingId}-busiest-reason`}
+            >
+              <span className="dash-figure-value is-time">{busiestText.value}</span>
+              <span className="dash-figure-label">가장 붐빈 시각</span>
+              <span className="dash-figure-pop" id={busiest ? undefined : `${headingId}-busiest-reason`}>
+                {busiestText.pop}
+              </span>
+            </button>
+          </li>
+          {verdicts > 0 ? (
+            <li className="dash-figure is-marks">
+              <span className="dash-figure-value">{n(verdicts)}</span>
+              <span className="dash-figure-label">판정</span>
+              <span className="dash-figure-pop">이 런에서 판정한 항목</span>
               <ul className="dash-figure-breakdown" aria-label="판정 내역">
                 {MARK_ROWS.map((row) => (
                   <li key={row.status}>
@@ -272,7 +353,7 @@ export function OverviewFigures({
                       data-testid="overview-figures.button.on-open"
                       type="button"
                       className="dash-link"
-                      onClick={() => onOpen("marks", row.status)}
+                      onClick={() => onOpenReview(row.status)}
                       aria-label={`${row.label} ${n(review?.by_status?.[row.status] ?? 0)}건 검토 보드에서 열기`}
                     >
                       {row.label} <span className="num">{n(review?.by_status?.[row.status] ?? 0)}</span>
@@ -284,7 +365,7 @@ export function OverviewFigures({
                     data-testid="overview-figures.button.on-open-2"
                     type="button"
                     className="dash-link"
-                    onClick={() => onOpen("marks", "include-in-report")}
+                    onClick={() => onOpenReview("include-in-report")}
                     aria-label={`보고서 포함 ${n(review?.report_candidates ?? 0)}건 검토 보드에서 열기`}
                   >
                     보고서 포함 <span className="num">{n(review?.report_candidates ?? 0)}</span>
@@ -292,23 +373,12 @@ export function OverviewFigures({
                 </li>
               </ul>
             </li>
-          ) : (
-            <li key={figure.id}>
-              <button
-                data-testid="overview-figures.button.on-open-3"
-                type="button"
-                className="dash-figure"
-                onClick={() => onOpen(figure.id)}
-                aria-label={`${figure.label} ${n(figure.value)}건 (${figure.population}) 열기`}
-              >
-                <span className="dash-figure-value">{n(figure.value)}</span>
-                <span className="dash-figure-label">{figure.label}</span>
-                <span className="dash-figure-pop">{figure.population}</span>
-              </button>
-            </li>
-          ),
-        )}
-      </ul>
+          ) : null}
+        </ul>
+        <p className="dash-note" data-testid="overview-totals">
+          전체 파일·아티팩트·타임라인·지표 후보의 전체 수는 왼쪽 트리의 ‘전체 보기’와 ‘고급’에 있습니다.
+        </p>
+      </>
     );
   }
   return (
@@ -324,18 +394,7 @@ export function OverviewFigures({
 /** Bars past this count scroll inside the section. */
 const ACTIVITY_SCROLL_FROM = 14;
 
-export function ActivityByDate({
-  runId,
-  completed,
-  events,
-}: {
-  runId: string;
-  completed: boolean;
-  /** The run's timeline event count (summary); 0 = nothing to draw, undefined = unknown yet. */
-  events: number | undefined;
-}) {
-  const enabled = completed && Boolean(events);
-  const headingId = useId();
+function useActivity(runId: string, enabled: boolean) {
   const { route, navigate } = useRoute();
   const { timezone } = useTimezone();
   // WHY: The chart and pivot must count the same population of timestamps with known zones.
@@ -347,8 +406,6 @@ export function ActivityByDate({
     retry: false,
   });
   const activity = activityBars(histogram.data, timezone);
-  const undetermined = histogram.data?.zone_undetermined_events ?? 0;
-  const zone = zoneShort(timezone, new Date(activity.busiest?.startMs ?? Date.now()));
   const openRange = (fromMs: number, toMs: number) =>
     navigate({
       runId,
@@ -358,6 +415,27 @@ export function ActivityByDate({
       ...(route.tz ? { tz: route.tz } : {}),
     });
   const clock = (ms: number) => formatTimestamp(new Date(ms), timezone, { precision: "minute" }).slice(11);
+  return { histogram, activity, openRange, clock, timezone };
+}
+
+export function ActivityByDate({
+  runId,
+  completed,
+  events,
+}: {
+  runId: string;
+  completed: boolean;
+  /** The run's timeline event count (summary); 0 = nothing to draw, undefined = unknown yet. */
+  events: number | undefined;
+}) {
+  const [unfolded, setUnfolded] = useState(false);
+  const headingId = useId();
+  const { histogram, activity, openRange, clock, timezone } = useActivity(
+    runId,
+    completed && Boolean(events),
+  );
+  const undetermined = histogram.data?.zone_undetermined_events ?? 0;
+  const zone = zoneShort(timezone, new Date(activity.busiest?.startMs ?? Date.now()));
 
   let body: ReactNode;
   if (!completed) body = <p className="dash-note">처리가 끝나면 날짜별 이벤트 수를 보여 줍니다.</p>;
@@ -369,6 +447,7 @@ export function ActivityByDate({
   else if (!activity.busiest) body = <p className="dash-note">시각이 있는 이벤트가 없습니다.</p>;
   else {
     const busiest = activity.busiest;
+    const list = activityList(activity, unfolded);
     const share = activity.total ? Math.round((busiest.count / activity.total) * 100) : 0;
     const unitWord = activity.unit === "day" ? "날" : activity.unit === "month" ? "달" : "구간";
     body = (
@@ -396,10 +475,10 @@ export function ActivityByDate({
           </button>
         </div>
         <ol
-          className={`dash-days${activity.bars.length > ACTIVITY_SCROLL_FROM ? " is-scroll" : ""}`}
-          aria-label={`${activity.unit === "day" ? "날짜별" : activity.unit === "month" ? "달별" : "집계 구간별"} 이벤트 수 (${zone})`}
+          className={`dash-days${list.bars.length > ACTIVITY_SCROLL_FROM ? " is-scroll" : ""}`}
+          aria-label={`${activity.unit === "day" ? "날짜별" : activity.unit === "month" ? "달별" : "집계 구간별"} 이벤트 수${unfolded ? "" : ", 많은 순"} (${zone})`}
         >
-          {activity.bars.map((bar) => (
+          {list.bars.map((bar) => (
             <li key={bar.startMs}>
               <button
                 data-testid="activity-by-date.button.open-range-2"
@@ -421,6 +500,22 @@ export function ActivityByDate({
             </li>
           ))}
         </ol>
+        {list.emptyTotal ? (
+          <p className="dash-note" data-testid="activity-fold">
+            {unfolded
+              ? `0건 구간 ${n(list.emptyTotal)}개를 포함해 날짜순으로 보는 중입니다. `
+              : `0건 구간 ${n(list.foldedEmpty)}개 접힘. `}
+            <button
+              data-testid="activity-by-date.button.fold"
+              type="button"
+              className="dash-link"
+              aria-expanded={unfolded}
+              onClick={() => setUnfolded((value) => !value)}
+            >
+              {unfolded ? "접기" : "펼치기"}
+            </button>
+          </p>
+        ) : null}
       </>
     );
   }

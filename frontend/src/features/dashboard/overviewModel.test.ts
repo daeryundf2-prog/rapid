@@ -1,19 +1,23 @@
 import { describe, expect, it } from "vitest";
 import type { ReviewMapMark } from "../../api/caseDb";
 import type { CaseEvidence, RunProblems } from "../../api/cases";
-import type { CanonicalCounts } from "../../api/runs";
+import type { CanonicalCounts, RunTree } from "../../api/runs";
 import { sealState } from "../case/integrity";
+import { buildTreeModel } from "../tree/model";
 import type { TimelineHistogramPayload } from "../views/histogram";
 import {
   activityBars,
+  activityList,
+  evidenceBriefing,
   isEmptyRun,
-  overviewFigures,
-  problemsNeedingAttention,
+  processingErrors,
+  questionCards,
   relevantNotInReport,
   todoItems,
   todoNoneSentence,
   todoRehashTargets,
   unreviewedIndicators,
+  verdictCount,
 } from "./overviewModel";
 
 function mark(overrides: Partial<ReviewMapMark>): ReviewMapMark {
@@ -78,7 +82,7 @@ describe("먼저 할 일 (F7)", () => {
   it("lists only what applies, in order: hash, problems, indicators, report gap", () => {
     const items = todoItems({
       seal: sealState([evidence("not-requested")]),
-      problems: problems({ warning: 26, notice: 11 }),
+      problems: problems({ error: 5, warning: 26, notice: 11 }),
       indicators: 39,
       marks: [
         mark({ citation_id: "1", status: "relevant" }),
@@ -89,9 +93,24 @@ describe("먼저 할 일 (F7)", () => {
     expect(items.map((item) => item.id)).toEqual(["hash", "problems", "indicators", "report-gap"]);
     expect(items[0]?.text).toBe("증거 1건의 해시를 검증하지 않았습니다");
     expect(items[0]?.action).toBe("검증");
-    expect(items[1]?.text).toContain("처리 문제 26건");
+    expect(items[1]?.text).toBe("처리 오류 5건이 있습니다");
+    expect(items[1]?.action).toBe("처리 화면에서 보기");
     expect(items[2]?.text).toBe("판정하지 않은 지표 후보 38건");
     expect(items[3]?.text).toBe("관련 있음 1건이 보고서에 포함되지 않았습니다");
+  });
+
+  it("drops briefing lines routed to 처리 (the one 처리 오류 to-do says it) and keeps evidence lines", () => {
+    const lines = evidenceBriefing([
+      { severity: "경고", text: "처리 오류 3건", route: { collection: "process" } },
+      {
+        severity: "주의",
+        text: "인코딩·난독화 PowerShell 230건",
+        route: { collection: "artifacts", flags: ["x"] },
+      },
+      { severity: "주의", text: "처리 경고 41건", route: { collection: "process" } },
+      { severity: "정상", text: "눈에 띄는 항목 없음", route: null },
+    ]);
+    expect(lines.map((line) => line.text)).toEqual(["인코딩·난독화 PowerShell 230건", "눈에 띄는 항목 없음"]);
   });
 
   it("says a broken seal as an error and names mismatch / failure counts", () => {
@@ -168,12 +187,12 @@ describe("먼저 할 일 (F7)", () => {
     expect(cancelled).toContain("지표 후보와 보고서 포함은 세지 않았습니다");
   });
 
-  it("is empty when nothing applies (hashing, matched, computed, no seal, notices only, all reviewed)", () => {
+  it("is empty when nothing applies (hashing, matched, computed, no seal, warnings and notices only, all reviewed)", () => {
     for (const status of ["hashing", "matched", "computed"]) {
       expect(
         todoItems({
           seal: sealState([evidence(status)]),
-          problems: problems({ notice: 4 }),
+          problems: problems({ warning: 26, notice: 4 }),
           indicators: 1,
           marks: [mark({ collection: "indicators", status: "excluded" })],
         }),
@@ -184,9 +203,10 @@ describe("먼저 할 일 (F7)", () => {
     );
   });
 
-  it("counts problems needing attention (error + warning) and verdict marks only", () => {
-    expect(problemsNeedingAttention(problems({ error: 2, warning: 3, notice: 9 }))).toBe(5);
-    expect(problemsNeedingAttention(undefined)).toBe(0);
+  it("counts processing errors only (warnings and notices stay on the 처리 stage) and verdict marks only", () => {
+    expect(processingErrors(problems({ error: 2, warning: 3, notice: 9 }))).toBe(2);
+    expect(processingErrors(problems({ warning: 3, notice: 9, failed: 3 }))).toBe(0);
+    expect(processingErrors(undefined)).toBe(0);
     // Groups win over by_level: the count matches the 처리 문제 card the action opens.
     const group = (level: string, count: number) => ({
       reason_id: level,
@@ -197,11 +217,11 @@ describe("먼저 할 일 (F7)", () => {
       items: [],
     });
     expect(
-      problemsNeedingAttention({
-        ...problems({ notice: 33, warning: 4 }),
-        groups: [group("warning", 23), group("notice", 6)],
+      processingErrors({
+        ...problems({ notice: 33, error: 4 }),
+        groups: [group("error", 3), group("error", 2), group("warning", 23), group("notice", 6)],
       }),
-    ).toBe(23);
+    ).toBe(5);
     expect(
       unreviewedIndicators(5, [
         mark({ collection: "indicators", status: "unreviewed" }),
@@ -218,34 +238,21 @@ describe("먼저 할 일 (F7)", () => {
 });
 
 describe("사건 숫자 (F6)", () => {
-  it("names the population of every number and sums verdict marks", () => {
-    const figures = overviewFigures(counts(), {
-      run_id: "r1",
-      database: "/db",
-      case_id: "c",
-      exists: true,
-      by_status: { relevant: 7, "needs-review": 3, excluded: 3, unreviewed: 2 },
-      include_in_report: 0,
-      case_json: { bookmarks: 0, include_in_report: 0 },
-      report_candidates: 0,
-    });
-    expect(figures.map((f) => [f.id, f.value])).toEqual([
-      ["timeline", 720],
-      ["files", 9],
-      ["artifacts", 16],
-      ["indicators", 39],
-      ["marks", 13],
-    ]);
-    for (const figure of figures) expect(figure.population.length).toBeGreaterThan(4);
-    // review #101 P2-3: `counts.files` is the candidates, never the files scanned.
-    const files = (scanned?: number) =>
-      overviewFigures(counts(), undefined, scanned).find((f) => f.id === "files")?.population ?? "";
-    expect(files(10_000)).toBe("처리 모드의 파일 범주에 걸린 후보 (검사한 파일 10,000개 중)");
-    expect(files()).toBe("처리 모드의 파일 범주에 걸린 후보 (검사한 파일 수가 아님)");
+  const review = (byStatus: Record<string, number>) => ({
+    run_id: "r1",
+    database: "/db",
+    case_id: "c",
+    exists: true,
+    by_status: byStatus,
+    include_in_report: 0,
+    case_json: { bookmarks: 0, include_in_report: 0 },
+    report_candidates: 0,
   });
 
-  it("leaves unknown counts out instead of showing 0", () => {
-    expect(overviewFigures(undefined, undefined)).toEqual([]);
+  it("counts verdict marks only; a case without verdicts counts 0 (no breakdown shown)", () => {
+    expect(verdictCount(review({ relevant: 7, "needs-review": 3, excluded: 3, unreviewed: 2 }))).toBe(13);
+    expect(verdictCount(review({ unreviewed: 4 }))).toBe(0);
+    expect(verdictCount(undefined)).toBe(0);
   });
 
   it("detects a run that collected nothing", () => {
@@ -254,6 +261,67 @@ describe("사건 숫자 (F6)", () => {
     );
     expect(isEmptyRun(counts())).toBe(false);
     expect(isEmptyRun(undefined)).toBe(false);
+  });
+});
+
+describe("질문 카드", () => {
+  const kind = (name: string, count: number, types?: Record<string, number>) => ({
+    id: `artifacts:${name}`,
+    label: name,
+    count,
+    collection: "artifacts" as const,
+    kind: name,
+    ...(types ? { artifact_type_counts: types } : {}),
+  });
+  const tree = (withGps: boolean): RunTree => ({
+    run_id: "r1",
+    root: {},
+    nodes: [
+      kind("windows-execution", 7),
+      kind("browser", 9, { "browser-download": 2, "browser-history": 7 }),
+      kind("media-image", 3, { "media-image": 3 }),
+    ],
+    ...(withGps
+      ? {
+          flags: {
+            total: 1,
+            by_grade: { A: 0, B: 0, C: 1 },
+            by_rule: [{ id: "media.gps_present", label: "GPS 좌표 포함", grade: "C", count: 1 }],
+          },
+        }
+      : {}),
+  });
+  const cards = (withGps: boolean) =>
+    questionCards(buildTreeModel({ summary: { summary: { counts: counts() } }, tree: tree(withGps) }));
+
+  it("gives one card per question, in question order, counting the list the card opens", () => {
+    const all = cards(true);
+    expect(all.map((c) => [c.id, c.label])).toEqual([
+      ["exec", "실행 흔적"],
+      ["usb", "USB·장치"],
+      ["logon", "로그인·계정"],
+      ["hidden", "삭제·은닉 흔적"],
+      ["photo", "GPS 사진"],
+      ["docs", "문서"],
+      ["download", "다운로드"],
+    ]);
+    const card = (id: string) => all.find((c) => c.id === id);
+    expect(card("exec")).toMatchObject({ count: 7, population: "‘실행 흔적 전체’ 목록" });
+    expect(card("exec")?.node.target).toMatchObject({ collection: "artifacts", kind: "windows-execution" });
+    expect(card("photo")).toMatchObject({ count: 1, population: "‘GPS 좌표 포함’ 목록" });
+    expect(card("download")).toMatchObject({ count: 2, population: "‘다운로드’ 목록" });
+    expect(card("download")?.node.target).toMatchObject({ kind: "browser", types: ["browser-download"] });
+    // WHY: An empty question is still a card: the absence of evidence is an answer, with its reason.
+    expect(card("usb")).toMatchObject({ count: 0 });
+    expect(card("usb")?.node.disabledReason).toBeTruthy();
+  });
+
+  it("counts every photo when the GPS rule was not counted", () => {
+    expect(cards(false).find((c) => c.id === "photo")).toMatchObject({
+      label: "사진",
+      count: 3,
+      population: "‘이미지’ 목록",
+    });
   });
 });
 
@@ -407,5 +475,48 @@ describe("날짜별 활동 (F6)", () => {
     const activity = activityBars(payload([["2021-10-28T21:00:00Z", 1]]), "Asia/Amman");
     expect(activity.total).toBe(1);
     expect(activity.bars.reduce((sum, bar) => sum + bar.count, 0)).toBe(1);
+  });
+});
+
+describe("날짜별 활동 접기", () => {
+  // WHY: The audit's synthetic corpus histogram: 122 weekly UTC buckets, 9 with timestamps, 600 events 73 weeks in.
+  const busyWeeks: Record<string, number> = {
+    "2023-12-28": 3,
+    "2024-02-01": 2,
+    "2024-02-29": 12,
+    "2024-03-14": 1,
+    "2024-03-28": 15,
+    "2025-05-22": 600,
+    "2025-05-29": 2,
+    "2026-04-02": 5,
+    "2026-04-23": 1,
+  };
+  const weeks: Array<[string, number]> = Array.from({ length: 122 }, (_, index) => {
+    const start = new Date(Date.parse("2023-12-28T00:00:00Z") + index * 604_800_000).toISOString();
+    return [start, busyWeeks[start.slice(0, 10)] ?? 0];
+  });
+  const activity = activityBars(payload(weeks, 604_800), "Asia/Seoul");
+
+  it("shows no empty bar by default and puts the busiest bar first", () => {
+    expect(activity.bars).toHaveLength(122);
+    expect(activity.bars.findIndex((bar) => bar === activity.busiest)).toBe(73);
+    const folded = activityList(activity, false);
+    expect(folded.bars.filter((bar) => bar.count === 0)).toHaveLength(0);
+    expect(folded.bars.map((bar) => bar.count)).toEqual([600, 15, 12, 5, 3, 2, 2, 1, 1]);
+    expect(folded.bars[0]).toBe(activity.busiest);
+    expect(folded.bars[5]?.startMs).toBeLessThan(folded.bars[6]?.startMs ?? 0);
+    expect([folded.foldedEmpty, folded.emptyTotal]).toEqual([113, 113]);
+  });
+
+  it("unfolds to every bar in date order without changing a count", () => {
+    const unfolded = activityList(activity, true);
+    expect(unfolded.bars).toEqual(activity.bars);
+    expect([unfolded.foldedEmpty, unfolded.emptyTotal]).toEqual([0, 113]);
+    expect(unfolded.bars.reduce((sum, bar) => sum + bar.count, 0)).toBe(641);
+  });
+
+  it("has nothing to fold when every bar has events", () => {
+    const dense = activityBars(payload([["2026-10-20T04:00:00Z", 4]]), "utc");
+    expect(activityList(dense, false)).toEqual({ bars: dense.bars, foldedEmpty: 0, emptyTotal: 0 });
   });
 });

@@ -217,7 +217,9 @@ describe("App shell", () => {
     const intake = screen.getByTestId("intake-pane");
     expect(intake.textContent).toContain("처리실행 중");
     expect(intake.textContent).toContain("케이스 처리 세부");
-    expect(intake.textContent).toContain("런이 완료되면 표시됩니다.");
+    // WHY: processing quality is not evidence; 처리 문제 and 처리 설정 스냅샷 live on the 처리 stage.
+    expect(within(intake).queryByRole("region", { name: "처리 문제" })).toBeNull();
+    expect(within(intake).queryByRole("region", { name: "처리 설정 스냅샷" })).toBeNull();
   });
 
   it("Ctrl K opens the palette and ? opens help through the single key map", async () => {

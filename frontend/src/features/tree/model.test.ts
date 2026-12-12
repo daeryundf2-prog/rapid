@@ -4,7 +4,15 @@ import type { EvidenceSource } from "../../api/dashboard";
 import type { RunSummary, RunTree } from "../../api/runs";
 import { formatRoute, parseRoute, sameRoute } from "./adapter";
 import { DOMAINS } from "./domains";
-import { artifactKindNodes, buildTreeModel, flattenVisible, NO_DATA_REASON, reviewCount } from "./model";
+import {
+  artifactKindNodes,
+  buildTreeModel,
+  findTreeNode,
+  flattenVisible,
+  NO_DATA_REASON,
+  reviewCount,
+  TREE_QUESTIONS,
+} from "./model";
 
 const summary = (over: Record<string, number> = {}): RunSummary => ({
   summary: {
@@ -123,16 +131,117 @@ describe("routes", () => {
   });
 });
 
+describe("질문 노드 (트리 첫 단계)", () => {
+  const kind = (name: string, count: number, types?: Record<string, number>) => ({
+    id: `artifacts:${name}`,
+    label: name,
+    count,
+    collection: "artifacts" as const,
+    kind: name,
+    ...(types ? { artifact_type_counts: types } : {}),
+  });
+  const questionTree: RunTree = {
+    run_id: "q",
+    root: {},
+    nodes: [
+      kind("windows-execution", 7),
+      kind("windows-registry", 6, { "windows-usb-device": 2, "registry-deleted-cell-candidate": 4 }),
+      kind("windows-os-account", 3, { "windows-sam-account": 3 }),
+      kind("eventlog", 50, { "eventlog-event": 50 }),
+      kind("browser", 9),
+    ],
+  };
+  const model = buildTreeModel({ summary: summary({ timeline_events: 40 }), tree: questionTree });
+  const question = (id: string) => model.find((n) => n.id === `question:${id}`);
+
+  it("puts the eight questions first, in the order examiners ask them", () => {
+    expect(model.slice(1, 9).map((n) => n.id)).toEqual(TREE_QUESTIONS.map((q) => `question:${q.id}`));
+    expect(TREE_QUESTIONS.map((q) => q.label)).toEqual([
+      "실행",
+      "USB·장치",
+      "로그인·계정",
+      "삭제·은닉",
+      "사진",
+      "문서",
+      "브라우저",
+      "시간대",
+    ]);
+  });
+
+  it("opens the first list with rows on click instead of only expanding", () => {
+    for (const q of TREE_QUESTIONS) expect(question(q.id)?.toggleOnly, q.id).toBeUndefined();
+    expect(question("exec")).toMatchObject({
+      count: 7,
+      target: { collection: "artifacts", kind: "windows-execution" },
+    });
+    expect(question("usb")).toMatchObject({
+      count: 2,
+      target: { kind: "windows-registry", types: ["windows-usb-device", "windows-mounted-device"] },
+    });
+    // WHY: No logon-session evidence rows here, so 로그인·계정 falls back to the SAM accounts.
+    expect(question("logon")).toMatchObject({
+      count: 3,
+      target: { kind: "windows-os-account" },
+      note: "누르면 ‘사용자·그룹(SAM)’ 목록이 열립니다",
+    });
+    expect(question("hidden")).toMatchObject({ count: 4, target: { kind: "windows-registry" } });
+    expect(question("hidden")?.target?.types).toContain("registry-deleted-cell-candidate");
+    expect(question("photo")).toMatchObject({ count: 0, disabledReason: NO_DATA_REASON });
+    expect(question("docs")).toMatchObject({ count: 4, route: { collection: "docs" } });
+    expect(question("browser")).toMatchObject({
+      count: 9,
+      target: { collection: "artifacts", kind: "browser" },
+    });
+    expect(question("time")).toMatchObject({ count: 40, route: { collection: "timeline" } });
+  });
+
+  it("lists the question's other non-empty sources under it; the source tree stays whole", () => {
+    const browser = question("browser")?.children ?? [];
+    expect(browser.length).toBeGreaterThan(0);
+    for (const child of browser) {
+      expect(child.id.startsWith("question:browser:domain:web:")).toBe(true);
+      expect(child.hiddenReason).toBeUndefined();
+    }
+    expect(browser.map((c) => c.id)).not.toContain("question:browser:domain:web:web-all");
+    expect(findTreeNode(model, "domain:web:web-all")).toMatchObject({ count: 9 });
+    expect(findTreeNode(model, "sources")?.children).toHaveLength(DOMAINS.length);
+  });
+
+  it("folds 전체 보기, the source domains and the expert views (고급) behind one line each", () => {
+    for (const id of ["views", "sources", "advanced"]) {
+      expect(model.find((n) => n.id === id)).toMatchObject({ toggleOnly: true, noSelect: true });
+    }
+    expect(findTreeNode(model, "sources")?.marker).toBe(`계열 ${DOMAINS.length}개`);
+    expect(findTreeNode(model, "advanced")?.children?.map((n) => n.id)).toEqual([
+      "registry-explorer",
+      "artifacts",
+      "search",
+    ]);
+  });
+});
+
 describe("tree model (탐색 domain tree, console-ia §4)", () => {
   it("lists 증거 소스, the 전체 보기 views, 통합 보기 and the 15 forensic domains", () => {
     const model = buildTreeModel({ summary: summary(), tree, review, saved: [] });
     // 특이사항 (U-F4) follows 전체 보기; with no flag set it is hidden by default (U-F7).
     expect(model.map((n) => n.label)).toEqual([
       "증거 소스",
-      "전체 보기",
+      "실행",
+      "USB·장치",
+      "로그인·계정",
+      "삭제·은닉",
+      "사진",
+      "문서",
+      "브라우저",
+      "시간대",
       "특이사항",
-      ...DOMAINS.map((d) => d.label),
+      "전체 보기",
+      "출처별로 보기",
+      "고급",
     ]);
+    expect(findTreeNode(model, "sources")?.children?.map((n) => n.label)).toEqual(
+      DOMAINS.map((d) => d.label),
+    );
     // WHY: 통합 보기, 사용자 행위 and 설치 프로그램 (artifact rows by user/action or registry/execution join) lead the 15 forensic domains.
     expect(DOMAINS).toHaveLength(18);
     expect(DOMAINS[0]?.label).toBe("통합 보기");
@@ -144,19 +253,20 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
       ["전체 파일", 30],
       // r4 §2.2 explorers: the file system view counts the files, the registry one its key-tree rows.
       ["파일 시스템", 30],
-      ["레지스트리 탐색기", 0],
-      ["전체 아티팩트", 120],
       ["전체 타임라인", 0],
       ["문서/메일", 4],
-      ["검색 결과", undefined],
       ["IOC/위험", 3],
+    ]);
+    expect(findTreeNode(model, "advanced")?.children?.map((c) => [c.label, c.count])).toEqual([
+      ["레지스트리 탐색기", 0],
+      ["전체 아티팩트", 120],
+      ["검색 결과", undefined],
     ]);
   });
 
   it("maps each node to its request (kind / artifact_type / ext / analysis) with /tree counts", () => {
     const model = buildTreeModel({ summary: summary(), tree });
-    const node = (id: string) =>
-      model.flatMap((n) => n.children ?? []).find((c) => c.id === id) as ReturnType<typeof model.find>;
+    const node = (id: string) => findTreeNode(model, id);
     expect(node("domain:eventlog:evt-all")).toMatchObject({
       count: 100,
       target: { collection: "artifacts", kind: "eventlog" },
@@ -214,7 +324,7 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
       ],
     };
     const model = buildTreeModel({ summary: summary(), tree: withTypes });
-    const node = (id: string) => model.flatMap((n) => n.children ?? []).find((c) => c.id === id);
+    const node = (id: string) => findTreeNode(model, id);
     expect(node("domain:incident:ir-weblog")).toMatchObject({ count: 5, disabledReason: undefined });
     expect(node("domain:incident:ir-webshell")).toMatchObject({
       count: 0,
@@ -245,7 +355,7 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
         job("ntfs-meta", "failed", 0),
       ] as never,
     });
-    const fs = model.find((n) => n.id === "domain:filesystem");
+    const fs = findTreeNode(model, "domain:filesystem");
     const carve = fs?.children?.find((c) => c.id === "domain:filesystem:fs-carve");
     expect(carve).toMatchObject({ count: 12, marker: "실행 중", disabledReason: undefined });
     const mft = fs?.children?.find((c) => c.id === "domain:filesystem:fs-mft");
@@ -271,8 +381,10 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
 
   it("flattens only expanded branches", () => {
     const model = buildTreeModel({ summary: summary(), tree, review });
-    expect(flattenVisible(model, new Set())).toHaveLength(21);
-    const open = flattenVisible(model, new Set(["domain:eventlog"]));
+    expect(flattenVisible(model, new Set())).toHaveLength(13);
+    const domains = findTreeNode(model, "sources")?.children ?? [];
+    expect(flattenVisible(domains, new Set())).toHaveLength(DOMAINS.length);
+    const open = flattenVisible(domains, new Set(["domain:eventlog"]));
     expect(open.filter((f) => f.level === 2).map((f) => f.node.label)).toEqual([
       "전체 이벤트 로그(EVTX·ETL)",
       "Linux 시스템 저널",
@@ -292,7 +404,7 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
       // 채널별 (R3 O2): one group; its channel nodes are level 3.
       "채널별",
     ]);
-    const channels = flattenVisible(model, new Set(["domain:eventlog", "domain:eventlog:evt-channels"]));
+    const channels = flattenVisible(domains, new Set(["domain:eventlog", "domain:eventlog:evt-channels"]));
     expect(channels.filter((f) => f.level === 3).map((f) => f.node.label)).toEqual([
       // R5 L2: NetworkProfile/WLAN/DHCP/DNS/BITS/VPN channels.
       "네트워크",

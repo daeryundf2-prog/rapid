@@ -50,7 +50,7 @@ import { ColumnFilterRow } from "./ColumnFilterRow";
 import { ColumnNote, columnNoteScope, type HiddenColumnNote } from "./ColumnNote";
 import { collectionDef, lockedColumnId, presetColumnIds } from "./columns";
 import { analysisFamily } from "./columns/analysis";
-import { artifactTypeFamily, resolveArtifactFamily } from "./columns/artifacts";
+import { artifactColumnTypes, artifactTypeFamily, resolveArtifactFamily } from "./columns/artifacts";
 import { isRecord, rowMark } from "./columns/common";
 import { auxColumnIds } from "./columns/families";
 import {
@@ -300,7 +300,10 @@ export function DataGrid(props: DataGridProps = {}) {
   const def = collectionDef(ref.id);
   // A 유형 filter of one artifact-type family (다운로드 · USB · SAM …) picks that family's columns.
   const filterTypes = useFilterStore((s) => s.filters.types);
-  const typeFamily = ref.id === "artifacts" ? (artifactTypeFamily(filterTypes) ?? "") : "";
+  const filterFlags = useFilterStore((s) => s.filters.flags);
+  const columnTypes =
+    ref.id === "artifacts" ? artifactColumnTypes(ref.kind, filterTypes, filterFlags) : filterTypes;
+  const typeFamily = ref.id === "artifacts" ? (artifactTypeFamily(columnTypes) ?? "") : "";
   // The catalogue (bundled fallback, then the server's) picks family layouts: a new one rebuilds them.
   const catalog = useCatalog();
   // Shared with the tree (same query key): the run's artifact types (exact server values) for the
@@ -356,7 +359,7 @@ export function DataGrid(props: DataGridProps = {}) {
   );
   const family =
     ref.id === "artifacts"
-      ? resolveArtifactFamily(ref.kind, filterTypes)
+      ? resolveArtifactFamily(ref.kind, columnTypes)
       : ref.id === "analysis" && ref.analysisId
         ? analysisFamily(ref.kind, routeColumnFilters, analysisRowTypes)
         : undefined;
@@ -365,7 +368,7 @@ export function DataGrid(props: DataGridProps = {}) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: columns only depend on the collection/kind/family
   const baseColumns = useMemo(
     () =>
-      def.columnsFor?.(ref, filterTypes, { columnFilters: routeColumnFilters, rowTypes: analysisRowTypes }) ??
+      def.columnsFor?.(ref, columnTypes, { columnFilters: routeColumnFilters, rowTypes: analysisRowTypes }) ??
       def.columns,
     [def, columnKey],
   );
@@ -565,7 +568,7 @@ export function DataGrid(props: DataGridProps = {}) {
   // loaded row goes (시각, 판정 … — review #9), so does one whose loaded rows all read the same
   // (X7: the column note above the table names that value), then the lowest-priority columns go
   // while their minimum widths exceed the grid width. 항목 (the first column) always stays.
-  const widthPriority = preset === "analysis" ? def.widthPriority?.(ref, filterTypes) : undefined;
+  const widthPriority = preset === "analysis" ? def.widthPriority?.(ref, columnTypes) : undefined;
   const loadedRows = cq.loadedRows;
   // Empty / uniform candidates: the priority list past 항목, else every shown column past the first.
   const autoCandidates = useMemo(() => {

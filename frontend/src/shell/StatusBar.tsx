@@ -152,15 +152,11 @@ function RunProgress({ run }: { run: RunWithProgress }) {
 
   const [staleHead, ...staleAge] = stale.split(" · ");
 
-  // "런 682636ce… · 완료 · 오류 0", then the run actions as their own group (visual-polish §0).
+  // WHY: the run ID and 오류 0 are processing details, not evidence; the ID stays in the tooltip and the 처리 stage, and 오류 n appears only when n > 0.
   // WHY: the bar folds lower-priority facts first (shell.css) so the run's 수집 status, 오류 n and its action stay on it at every width.
   return (
     <div className="status-run" data-testid="status-run">
-      <span className="status-group">
-        <span className="mono status-run-id" title={run.run_id}>
-          런 {run.run_id.slice(0, 8)}…
-        </span>
-        <StatusSep className="status-run-id" />
+      <span className="status-group" title={`런 ${run.run_id}`}>
         <StatusBadge status={String(run.status)} />
         {text ? (
           <span className="status-text status-plan" title={text}>
@@ -200,8 +196,12 @@ function RunProgress({ run }: { run: RunWithProgress }) {
             <span className="status-elapsed">{formatElapsed(now - started)} 경과</span>
           </>
         ) : null}
-        <StatusSep />
-        <span className={errors > 0 ? "status-errors" : undefined}>오류 {errors}</span>
+        {errors > 0 ? (
+          <>
+            <StatusSep />
+            <span className="status-errors">오류 {errors}</span>
+          </>
+        ) : null}
       </span>
       {/* Run actions only when they apply (review #8): 취소 while running, 재시도 after a failure;
           an interrupted or cancelled run resumes (R4 V1). */}

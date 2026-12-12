@@ -16,6 +16,7 @@ import {
   domainBadgeCount,
   domainNodeCount,
   domainTotal,
+  findTreeNode,
   mergedKindNode,
   NO_DATA_REASON,
   NO_INVENTORY_REASON,
@@ -678,7 +679,7 @@ describe("r2 tree: inventory, Amcache sub-nodes, stale records", () => {
     const files: TreeNode = { id: "files", label: "파일", count: 1, collection: "files" };
     if (count !== undefined) files.inventory_count = count;
     const tree: RunTree = { run_id: "empty-inventory", root: {}, nodes: [files] };
-    const filesystem = buildTreeModel({ tree }).find((node) => node.id === "domain:filesystem");
+    const filesystem = findTreeNode(buildTreeModel({ tree }), "domain:filesystem");
     const inventory = filesystem?.children?.find((node) => node.id === "domain:filesystem:fs-inventory");
     expect(inventory).toMatchObject({
       count: 0,
@@ -722,7 +723,7 @@ describe("r2 tree: inventory, Amcache sub-nodes, stale records", () => {
 
 describe("domain counts over the r1 tree (routed kind nodes, zero reasons)", () => {
   const model = buildTreeModel({ tree: routedTree });
-  const node = (id: string) => model.flatMap((n) => n.children ?? []).find((c) => c.id === id);
+  const node = (id: string) => findTreeNode(model, id);
 
   it("merges artifacts:<kind> and artifacts:<kind>@<domain> into one kind count", () => {
     const merged = mergedKindNode(routedTree, "windows-registry");
@@ -735,9 +736,9 @@ describe("domain counts over the r1 tree (routed kind nodes, zero reasons)", () 
   });
 
   it("domain totals leave out key tree, string candidates and prefetch references", () => {
-    expect(model.find((n) => n.id === "domain:registry")?.count).toBe(4);
+    expect(findTreeNode(model, "domain:registry")?.count).toBe(4);
     // Prefetch 2 + 손상 1 (참조 경로 3 excluded); recent-files etc. are absent from the run.
-    expect(model.find((n) => n.id === "domain:execution")?.count).toBe(3);
+    expect(findTreeNode(model, "domain:execution")?.count).toBe(3);
     const strings = node("domain:registry:reg-strings");
     expect(strings).toMatchObject({ count: 2, dimmed: true, note: NON_EVIDENCE_NOTE });
     expect(strings?.disabledReason).toBeUndefined();
@@ -943,7 +944,7 @@ describe("0-row families fold into 결과 없는 계열 (F24)", () => {
       { tree: emptyEventlog },
     );
     expect(stale.count).toBe(0);
-    const eventlog = buildTreeModel({ tree: emptyEventlog }).find((n) => n.id === "domain:eventlog");
+    const eventlog = findTreeNode(buildTreeModel({ tree: emptyEventlog }), "domain:eventlog");
     expect(eventlog?.count).toBe(0);
     expect(eventlog?.hiddenReason).toBeTruthy();
     expect(eventlog?.children?.every((child) => child.hiddenReason)).toBe(true);

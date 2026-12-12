@@ -6,7 +6,7 @@ import type { RunTree } from "../../api/runs";
 import { parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
 import { EvidenceTree } from "./EvidenceTree";
-import { buildTreeModel, filterEmptyNodes, flagsSectionNode } from "./model";
+import { buildTreeModel, filterEmptyNodes, findTreeNode, flagsSectionNode } from "./model";
 import { resetTreePrefs, SHOW_EMPTY_KEY } from "./treePrefs";
 
 function renderWithQuery(ui: ReactElement) {
@@ -92,7 +92,7 @@ describe("checked-empty 0-count categories (console gap #2)", () => {
       tree: joinedZeroFlagsTree,
     });
     const filtered = filterEmptyNodes(model, false);
-    const incident = filtered.nodes.find((n) => n.id === "domain:incident");
+    const incident = findTreeNode(filtered.nodes, "domain:incident");
     expect(incident).toBeTruthy();
     expect(incident?.hiddenReason).toBeUndefined();
     expect(incident?.checkedEmpty).toBe(true);
@@ -103,7 +103,7 @@ describe("checked-empty 0-count categories (console gap #2)", () => {
     expect(webshell?.disabledReason).toBeUndefined();
     expect(webshell?.checkedEmpty).toBe(true);
 
-    const location = filtered.nodes.find((n) => n.id === "domain:location");
+    const location = findTreeNode(filtered.nodes, "domain:location");
     expect(location).toBeUndefined();
   });
 

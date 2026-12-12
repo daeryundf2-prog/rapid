@@ -2096,16 +2096,16 @@
       "api": [],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
-    "OverviewFigures.button.처리 문제 보기": {
-      "label": "처리 문제 보기",
+    "OverviewFigures.button.처리 화면 보기": {
+      "label": "처리 화면 보기",
       "kind": "action",
       "selector": {
         "role": "button",
-        "name": "처리 문제 보기"
+        "name": "처리 화면 보기"
       },
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
-      "api": ["GET /api/runs/{runId}/problems"],
+      "api": [],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
     "PaletteDialog.combobox.명령 또는 검색어": {
@@ -3188,6 +3188,17 @@
       "api": ["POST /api/runs/{runId}/actions/select"],
       "context": "features/actions/ActionDialog.tsx#ActionDialog"
     },
+    "activity-by-date.button.fold": {
+      "label": "activity-by-date.button.fold",
+      "kind": "action",
+      "selector": {
+        "testId": "activity-by-date.button.fold"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/Overview.tsx#ActivityByDate"
+    },
     "activity-by-date.button.open-range": {
       "label": "activity-by-date.button.open-range",
       "kind": "action",
@@ -3204,6 +3215,17 @@
       "kind": "action",
       "selector": {
         "testId": "activity-by-date.button.open-range-2"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/Overview.tsx#ActivityByDate"
+    },
+    "activity-fold": {
+      "label": "activity-fold",
+      "kind": "panel",
+      "selector": {
+        "testId": "activity-fold"
       },
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
@@ -8635,6 +8657,17 @@
       "api": [],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
+    "overview-figures.button.busiest": {
+      "label": "가장 붐빈 시각 {value} ({pop}) 타임라인 열기",
+      "kind": "action",
+      "selector": {
+        "testId": "overview-figures.button.busiest"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/Overview.tsx#OverviewFigures"
+    },
     "overview-figures.button.case-retry": {
       "label": "다시 실행",
       "kind": "action",
@@ -8679,11 +8712,22 @@
       "api": [],
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
-    "overview-figures.button.on-open-3": {
-      "label": "{label} {value}건 ({population}) 열기",
+    "overview-figures.button.question": {
+      "label": "{label} {count}건 ({value}) 열기",
       "kind": "action",
       "selector": {
-        "testId": "overview-figures.button.on-open-3"
+        "testId": "overview-figures.button.question"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/Overview.tsx#OverviewFigures"
+    },
+    "overview-totals": {
+      "label": "overview-totals",
+      "kind": "panel",
+      "selector": {
+        "testId": "overview-totals"
       },
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
@@ -9020,6 +9064,17 @@
       "api": [],
       "context": "features/stages/ProcessStage.tsx#ProcessPanel"
     },
+    "process-problems": {
+      "label": "process-problems",
+      "kind": "panel",
+      "selector": {
+        "testId": "process-problems"
+      },
+      "route": "/v2/#/case/{runId}/process",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ProcessStage.tsx#ProcessingRecord"
+    },
     "process-restart": {
       "label": "처음부터 다시",
       "kind": "action",
@@ -9053,6 +9108,17 @@
       "api": [],
       "context": "features/stages/ProcessStage.tsx#ProcessPage"
     },
+    "process-run-id": {
+      "label": "process-run-id",
+      "kind": "panel",
+      "selector": {
+        "testId": "process-run-id"
+      },
+      "route": "/v2/#/case/{runId}/process",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ProcessStage.tsx#ProcessPage"
+    },
     "process-run-list": {
       "label": "process-run-list",
       "kind": "panel",
@@ -9074,6 +9140,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/stages/ProcessStage.tsx#ProcessPage"
+    },
+    "process-snapshot": {
+      "label": "process-snapshot",
+      "kind": "panel",
+      "selector": {
+        "testId": "process-snapshot"
+      },
+      "route": "/v2/#/case/{runId}/process",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ProcessStage.tsx#ProcessingRecord"
     },
     "processing-card.button.summary": {
       "label": "processing-card.button.summary",

@@ -15,7 +15,7 @@ import {
   EVENTLOG_PARTITION_GROUPS,
   targetKey,
 } from "./domains";
-import { buildTreeModel, NO_CHANNEL_COUNTS_REASON, type TreeModelNode } from "./model";
+import { buildTreeModel, findTreeNode, NO_CHANNEL_COUNTS_REASON, type TreeModelNode } from "./model";
 
 const BASE_FILTERS: FilterState = { statuses: [], types: [], tags: [], ext: [], path: "", columns: [] };
 
@@ -88,7 +88,7 @@ function runTree(withGroups: boolean): RunTree {
 }
 
 function eventlogDomain(tree: RunTree): TreeModelNode {
-  const domain = buildTreeModel({ tree }).find((node) => node.id === "domain:eventlog");
+  const domain = findTreeNode(buildTreeModel({ tree }), "domain:eventlog");
   if (!domain) throw new Error("no eventlog domain");
   return domain;
 }
