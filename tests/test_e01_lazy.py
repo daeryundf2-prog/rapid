@@ -62,7 +62,9 @@ class PlanRowsTests(unittest.TestCase):
         self.assertEqual(listed["a.bin"], (0, 0))
 
     def test_paths_a_full_extraction_cannot_create_are_left_out(self) -> None:
-        root = Path(tempfile.gettempdir()) / ("r" * 200)
+        # WHY: plan_rows only measures the NTFS path lengths, so the root need not exist; a fixed one
+        # below the drive root keeps every floor reachable whatever the temp folder's own length.
+        root = Path(os.path.abspath(os.sep)) / ("r" * 100)
         used = len(os.path.abspath(root)) + 1
         short_dir, long_dir = "d" * 10, "e" * (248 - used)
         entries = [
