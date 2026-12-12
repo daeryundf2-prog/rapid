@@ -29,6 +29,14 @@ export interface RunRequest {
   input_kind?: string;
 }
 
+export interface DirectReadStats {
+  placeholders: number;
+  files_read: number;
+  bytes_read: number;
+  read_errors: number;
+  short_reads: number;
+}
+
 export interface RunListItem {
   run_id: string;
   status: RunStatus | string;
@@ -39,6 +47,7 @@ export interface RunListItem {
   transition_log_profile?: { head_hash?: string };
   /** The run this one retries (이어서 실행 / 처음부터 다시), when it is a retry. */
   retry_of_run_id?: string | null;
+  direct_read?: DirectReadStats | null;
 }
 
 export interface RunJob extends RunListItem {

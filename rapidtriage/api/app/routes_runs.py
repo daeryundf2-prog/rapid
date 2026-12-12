@@ -103,6 +103,7 @@ from .fs_tree import (
 from .helpers import (
     allowed_source_roots,
     default_case_path,
+    direct_read_stats_payload,
     enrich_summary_counts,
     get_job,
     get_job_payload,
@@ -749,6 +750,9 @@ def build_runs_router(
                 # Compact live progress for the run card (full payload on
                 # GET /api/runs/{run_id}); finished runs skip the file read.
                 row["progress"] = compact_run_progress(run_progress_payload(job))
+            direct_read = direct_read_stats_payload(job)
+            if direct_read is not None:
+                row["direct_read"] = direct_read
             runs.append(row)
         return {"runs": runs}
 
@@ -762,6 +766,9 @@ def build_runs_router(
         payload["progress"] = run_progress_payload(job)
         payload.update(cross_case_eligibility(job))
         payload["search_index_available"] = search_index_available(job)
+        direct_read = direct_read_stats_payload(job)
+        if direct_read is not None:
+            payload["direct_read"] = direct_read
         return payload
 
 
