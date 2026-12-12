@@ -12,7 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .audit import compute_sha256
-from .e01_lazy import ensure_lazy_tree
+from .e01_extract_engine import E01_CATALOG_FILE_NAME
+from .e01_lazy import ensure_lazy_tree, lazy_requested
 from .e01_native import ExtractProgress, native_e01_available, partition_gap_facts
 from .extraction_failures import (
     E01_EXTRACT_DIR_NAME,
@@ -2585,6 +2586,23 @@ def _files_in_fixed_order(root: Path) -> Iterator[Path]:
             yield Path(top) / name
 
 
+def _catalog_digests(root: Path) -> dict[str, tuple[int, str]]:
+    """``{relative path: (size, sha256)}`` from the catalog pass beside an on-demand tree: the
+    digest of the bytes the tree serves, read once from the image, so the manifest need not read
+    each file back through the Projected File System."""
+    path = root.parent / E01_CATALOG_FILE_NAME
+    digests: dict[str, tuple[int, str]] = {}
+    try:
+        with path.open("rb") as stream:
+            for line in stream:
+                row = json.loads(line)
+                if row.get("error") is None and not row.get("hash_skipped") and row.get("sha256"):
+                    digests[str(row["path"])] = (int(row["size"]), str(row["sha256"]))
+    except (OSError, ValueError):
+        return {}
+    return digests
+
+
 def build_recovered_root_manifest(
     root: Path,
     *,
@@ -2592,6 +2610,7 @@ def build_recovered_root_manifest(
     max_hash_bytes: int = DIRECT_IMAGE_HASH_LIMIT_BYTES,
 ) -> dict[str, object]:
     entries: list[dict[str, object]] = []
+    cataloged = _catalog_digests(root) if lazy_requested() else {}
     total_size = 0
     visited_count = 0
     hashed_count = 0
@@ -2623,7 +2642,12 @@ def build_recovered_root_manifest(
             "size": stat.st_size,
             "mtime_ns": stat.st_mtime_ns,
         }
-        if stat.st_size <= max_hash_bytes:
+        cataloged_digest = cataloged.get(path.relative_to(root).as_posix())
+        if stat.st_size <= max_hash_bytes and cataloged_digest is not None and cataloged_digest[0] == stat.st_size:
+            row["sha256"] = cataloged_digest[1]
+            row["hash_status"] = "computed"
+            hashed_count += 1
+        elif stat.st_size <= max_hash_bytes:
             try:
                 row["sha256"] = compute_sha256(path)
                 row["hash_status"] = "computed"

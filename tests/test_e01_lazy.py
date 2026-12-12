@@ -82,6 +82,32 @@ class PlanRowsTests(unittest.TestCase):
         self.assertEqual((system[7], system[8]), (_NS_2020, _NS_2020))
 
 
+class RecoveredManifestTests(unittest.TestCase):
+    def test_an_on_demand_tree_takes_its_manifest_digests_from_the_catalog(self) -> None:
+        import json
+
+        from rapidtriage.core import e01
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "_e01" / "fs"
+            tree.mkdir(parents=True)
+            (tree / "a.txt").write_bytes(b"abc")
+            (tree / "b.txt").write_bytes(b"hello")
+            marker = "f" * 64
+            rows = [
+                {"path": "a.txt", "size": 3, "sha256": marker, "error": None},
+                {"path": "b.txt", "size": 99, "sha256": marker, "error": None},
+            ]
+            (tree.parent / "catalog.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            with mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: "lazy"}):
+                lazy = {row["relative_path"]: row["sha256"] for row in e01.build_recovered_root_manifest(tree)["files"]}
+            with mock.patch.dict(os.environ, {E01_MATERIALIZE_ENV: ""}):
+                full = {row["relative_path"]: row["sha256"] for row in e01.build_recovered_root_manifest(tree)["files"]}
+        self.assertEqual(lazy["a.txt"], marker)
+        self.assertEqual(lazy["b.txt"], full["b.txt"])
+        self.assertNotEqual(full["a.txt"], marker)
+
+
 class AuditInventoryTests(unittest.TestCase):
     def test_an_on_demand_tree_is_left_out_of_the_output_inventory_but_its_catalog_stays(self) -> None:
         from rapidtriage.core import run
