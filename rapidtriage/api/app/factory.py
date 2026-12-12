@@ -23,6 +23,7 @@ from starlette.datastructures import Headers
 from ...core import telemetry
 from ...core.case_db import open_case_database
 from ...core.crash import write_crash_report
+from ...core.e01_lazy import ensure_lazy_trees_below
 from ...core.jobs import RunJobStore, default_job_store
 from ...core.user_tokens import (
     TOKENS_FILE_ENV,
@@ -213,6 +214,11 @@ def create_app(
         # handler only schedules the release on this loop), so the server stops in seconds.
         loop = asyncio.get_running_loop()
         restore_signals = chain_stop_signals(lambda: loop.call_soon_threadsafe(run_waits.release_all))
+        # WHY: on-demand E01 trees read evidence from the image only while a provider serves them; restart one per earlier run.
+        for job in store.list():
+            output_dir = job.output_dir()
+            if output_dir is not None and output_dir.is_dir():
+                ensure_lazy_trees_below(output_dir)
         try:
             yield
         finally:

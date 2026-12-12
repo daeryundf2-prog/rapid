@@ -12,6 +12,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from .audit import compute_sha256
+from .e01_extract_engine import E01_CATALOG_FILE_NAME
+from .e01_lazy import ensure_lazy_tree, lazy_requested
 from .e01_native import ExtractProgress, native_e01_available, partition_gap_facts
 from .extraction_failures import (
     E01_EXTRACT_DIR_NAME,
@@ -1676,6 +1678,8 @@ def extract_e01_to_directory(
         requested_start_sector=partition_start_sector,
         extract_dir=extract_dir,
     ):
+        # WHY: a resumed run reads the planned tree's files again, so the image-backed evidence provider must be serving.
+        ensure_lazy_tree(extract_dir)
         partition_selection = dict(checkpoint.get("partition_selection") or {})
         partition_table = list(checkpoint.get("partition_table") or [])
         selected_start_sector = int(partition_selection.get("selected_start_sector") or 0)
@@ -2138,8 +2142,12 @@ def _extract_e01_native_fallback(
 ) -> E01ExtractionResult:
     """Recover files with pyewf + dissect.ntfs (in-process, no external tools)."""
     from .e01_extract_engine import (
+        E01_CATALOG_FILE_NAME,
         E01_PYTHON_EXTRACT_ENGINE_LABEL,
+        SELECTIVE_EXTRACT_SKIP_EXTENSIONS,
+        e01_selective_enabled,
         extract_engine_metadata,
+        run_e01_catalog,
     )
     from .e01_native import (
         MAX_NATIVE_EXTRACT_FILES,
@@ -2230,6 +2238,39 @@ def _extract_e01_native_fallback(
     # Present only when the Rust engine ran or a requested/attempted one fell back (e01_native).
     extract_engine = dict(result.get("extract_engine") or {})
     engine_label = "pyewf+rapid-extract(rust)" if extract_engine.get("active") == "rust" else E01_PYTHON_EXTRACT_ENGINE_LABEL
+    # WHY: the catalog JSONL pass runs over the same segments/partition extraction used, written
+    # next to `extract_dir` (never inside it, so collectors never walk it); run_e01_catalog's own
+    # flag check keeps it off by default, and a failure here is recorded, never failing the run.
+    selected_partition = dict(result.get("selected_partition") or {})
+    materialization = dict(result.get("materialization") or {})
+    catalog_status = (
+        dict(materialization["catalog"])
+        if materialization.get("mode") == "lazy"
+        else run_e01_catalog(
+            segments=segments,
+            byte_offset=int(selected_partition.get("byte_offset") or 0),
+            size=int(selected_partition.get("size_bytes") or 0),
+            out_path=extract_dir.parent / E01_CATALOG_FILE_NAME,
+        )
+    )
+    # WHY: provenance for whether this run kept SELECTIVE_EXTRACT_SKIP_EXTENSIONS catalog-only
+    # (the Rust engine's own skipped_files/skipped_bytes land in native_extraction_stats below);
+    # "active" is false on the Python fallback engine, which has no skip path (e01_native.py).
+    selective_status = {
+        "requested": e01_selective_enabled(),
+        "active": e01_selective_enabled() and extract_engine.get("active") == "rust",
+        "skip_extensions": sorted(SELECTIVE_EXTRACT_SKIP_EXTENSIONS),
+    }
+    if selective_status["active"]:
+        # WHY: collection_index reads a catalog-only file's full bytes back from this same
+        # image/partition on demand, since no real path for it exists under extract_dir.
+        from .collection_index import register_e01_image_source
+
+        register_e01_image_source(
+            extract_dir.parent, segments=segments,
+            partition_offset=int(selected_partition.get("byte_offset") or 0),
+            partition_size=int(selected_partition.get("size_bytes") or 0),
+        )
     recovered_manifest = build_recovered_root_manifest(extract_dir)
     recovered_manifest = {
         **recovered_manifest,
@@ -2242,6 +2283,10 @@ def _extract_e01_native_fallback(
         # Records whose output name another record already took: tagged name (or none), source
         # path and MFT segment/sequence of each (first 1,000; stats count all).
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
+        # WHY: e01_catalog records the catalog JSONL pass's stats (files/bytes/errors/seconds) when
+        # written, else {"written": False, "reason": ...}, for the recovered-root manifest's provenance.
+        "e01_catalog": catalog_status,
+        "e01_selective": selective_status,
     }
     command_history.append(
         {
@@ -2541,6 +2586,23 @@ def _files_in_fixed_order(root: Path) -> Iterator[Path]:
             yield Path(top) / name
 
 
+def _catalog_digests(root: Path) -> dict[str, tuple[int, str]]:
+    """``{relative path: (size, sha256)}`` from the catalog pass beside an on-demand tree: the
+    digest of the bytes the tree serves, read once from the image, so the manifest need not read
+    each file back through the Projected File System."""
+    path = root.parent / E01_CATALOG_FILE_NAME
+    digests: dict[str, tuple[int, str]] = {}
+    try:
+        with path.open("rb") as stream:
+            for line in stream:
+                row = json.loads(line)
+                if row.get("error") is None and not row.get("hash_skipped") and row.get("sha256"):
+                    digests[str(row["path"])] = (int(row["size"]), str(row["sha256"]))
+    except (OSError, ValueError):
+        return {}
+    return digests
+
+
 def build_recovered_root_manifest(
     root: Path,
     *,
@@ -2548,6 +2610,7 @@ def build_recovered_root_manifest(
     max_hash_bytes: int = DIRECT_IMAGE_HASH_LIMIT_BYTES,
 ) -> dict[str, object]:
     entries: list[dict[str, object]] = []
+    cataloged = _catalog_digests(root) if lazy_requested() else {}
     total_size = 0
     visited_count = 0
     hashed_count = 0
@@ -2579,7 +2642,12 @@ def build_recovered_root_manifest(
             "size": stat.st_size,
             "mtime_ns": stat.st_mtime_ns,
         }
-        if stat.st_size <= max_hash_bytes:
+        cataloged_digest = cataloged.get(path.relative_to(root).as_posix())
+        if stat.st_size <= max_hash_bytes and cataloged_digest is not None and cataloged_digest[0] == stat.st_size:
+            row["sha256"] = cataloged_digest[1]
+            row["hash_status"] = "computed"
+            hashed_count += 1
+        elif stat.st_size <= max_hash_bytes:
             try:
                 row["sha256"] = compute_sha256(path)
                 row["hash_status"] = "computed"

@@ -25,7 +25,19 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from .e01_extract_engine import e01_extract_engine_status, run_rust_extraction
+from .e01_extract_engine import (
+    E01_CATALOG_FILE_NAME,
+    SELECTIVE_EXTRACT_SKIP_EXTENSIONS,
+    e01_extract_engine_status,
+    e01_selective_enabled,
+    run_e01_catalog,
+    run_rust_extraction,
+)
+from .e01_lazy import (
+    lazy_materialization_choice,
+    prepare_catalog_tree,
+    project_catalog_tree,
+)
 
 try:  # optional native decoders
     import pyewf  # type: ignore[import-not-found]
@@ -1360,6 +1372,11 @@ def extract_e01_native(
             "name_collisions_unresolved": 0,
             "disk_space_skips": 0,
             "time_restore_skips": 0,
+            # WHY: the Python engine has no skip-extension path (RAPIDTRIAGE_E01_SELECTIVE only
+            # saves NTFS tree space through the Rust engine); both report these keys so
+            # tests/test_e01_extract_rust_parity.py compares identical stats shapes.
+            "skipped_files": 0,
+            "skipped_bytes": 0,
             "file_limit": native_extract_file_limit(mft_records),
             "file_limit_from_env": int(native_extract_file_limit_override() is not None),
             "mft_record_count": mft_records,
@@ -1368,7 +1385,44 @@ def extract_e01_native(
         }
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
-        if not (
+        lazy, lazy_reason = lazy_materialization_choice(extract_dir)
+        materialization: dict[str, object] = {"mode": "full", "reason": lazy_reason}
+        if lazy:
+            # WHY: the image is read once (the Rust catalog pass hashes every file and keeps its head
+            # bytes) and the tree lists exactly the files a full extraction writes; a file's evidence
+            # bytes are read from the image only when a collector opens it.
+            prepared = prepare_catalog_tree(
+                extract_dir,
+                segments=segments,
+                byte_offset=byte_offset,
+                partition_size=partition_size,
+                include_deleted=include_deleted,
+            )
+            catalog = run_e01_catalog(
+                segments=segments,
+                byte_offset=byte_offset,
+                size=partition_size,
+                out_path=extract_dir.parent / E01_CATALOG_FILE_NAME,
+                include_deleted=include_deleted,
+            )
+            if catalog["written"]:
+                planned = project_catalog_tree(
+                    prepared,
+                    extract_dir.parent / E01_CATALOG_FILE_NAME,
+                    mft_path=system_dir / "MFT.bin" if system_dir is not None else None,
+                )
+                stats.update(
+                    files=int(planned["files"]),
+                    bytes=int(planned["bytes"]),
+                    deleted_files=int(planned["deleted_files"]),
+                    errors=stats["errors"] + int(catalog["errors"]),
+                )
+                materialization = {**planned, "reason": lazy_reason, "catalog": catalog}
+            else:
+                prepared.abandon()
+                lazy = False
+                materialization = {"mode": "full", "reason": f"catalog unavailable: {catalog['reason']}"}
+        if not lazy and not (
             extract_engine["active"] == "rust"
             and run_rust_extraction(
                 extract_engine,
@@ -1385,6 +1439,10 @@ def extract_e01_native(
                 free_at_start=guard.free_at_start,
                 min_free_bytes=guard.reserve,
                 free_space_probe=guard._probe,
+                # WHY: only the Rust walk can skip an extension (extract.rs Walker.dump); the
+                # Python fallback below has no such path and always extracts every NTFS file, so
+                # RAPIDTRIAGE_E01_SELECTIVE saves output-tree space only when the Rust engine ran.
+                skip_extensions=SELECTIVE_EXTRACT_SKIP_EXTENSIONS if e01_selective_enabled() else frozenset(),
             )
         ):
             root = fs.mft.get(5)
@@ -1406,13 +1464,17 @@ def extract_e01_native(
             try:
                 mft_rec = fs.mft.get(0)
                 mft_path = system_dir / "MFT.bin"
-                _dump_ntfs_system_record(mft_rec, mft_path, stats)
+                if materialization.get("mft_bytes") is not None:
+                    # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
+                    _restore_record_times(mft_rec, mft_path, stats)
+                else:
+                    _dump_ntfs_system_record(mft_rec, mft_path, stats)
                 system_artifacts["mft"] = str(mft_path)
             except Exception:
                 stats["errors"] += 1
         # Recorded when the Rust engine ran or a requested/attempted one could not (auto without a
         # build runs Python as requested and leaves the result unchanged).
-        engine_ran_or_fell_back = extract_engine["active"] == "rust" or bool(extract_engine.get("notice_ko"))
+        engine_ran_or_fell_back = not lazy and (extract_engine["active"] == "rust" or bool(extract_engine.get("notice_ko")))
         engine_fields = {"extract_engine": extract_engine} if engine_ran_or_fell_back else {}
         return {
             **engine_fields,
@@ -1426,6 +1488,7 @@ def extract_e01_native(
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).
             "output_name_collisions": collisions,
             "system_artifacts": system_artifacts,
+            "materialization": materialization,
             "volume_name": getattr(fs, "volume_name", "") or "",
             "serial": getattr(fs, "serial", None),
         }

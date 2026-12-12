@@ -1024,7 +1024,10 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
             continue
         stats["mismatch_count"] += 1
         by_extension[actual_extension] = by_extension.get(actual_extension, 0) + 1
-        stat_result = path.stat()
+        # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real NTFS path a bare
+        # path.stat() could stat; collection_index.indexed_stat answers it from the catalog row
+        # instead, so a catalog-only mismatch no longer aborts the whole scan.
+        stat_result = collection_index.indexed_stat(path)
         expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
         mismatch_class = signature_mismatch_class(detected_kind, expected_kinds)
         record = ArtifactRecord(
@@ -6375,7 +6378,7 @@ def file_hashes(path: Path | _ImportSnapshot) -> dict[str, str]:
     digest = hashlib.sha256()
     try:
         if collection_index.index_for(path) is not None:
-            cached = collection_index.indexed_hashes(path, path.stat())
+            cached = collection_index.indexed_hashes(path, collection_index.indexed_stat(path))
             if cached is not None:
                 return {"sha256": cached["sha256"]}
         with collection_index.open_content(path) as handle:

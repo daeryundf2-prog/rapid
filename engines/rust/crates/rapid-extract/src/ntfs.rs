@@ -212,7 +212,7 @@ fn bisect_right(values: &[i128], x: i128) -> usize {
 }
 
 impl Stream {
-    fn resident(bytes: Vec<u8>, size: i128) -> Stream {
+    pub(crate) fn resident(bytes: Vec<u8>, size: i128) -> Stream {
         Stream {
             kind: Kind::Resident(Arc::new(bytes)),
             size,
@@ -222,7 +222,7 @@ impl Stream {
         }
     }
 
-    fn runlist(runs: Vec<Run>, size: i128, cluster: i128) -> Stream {
+    pub(crate) fn runlist(runs: Vec<Run>, size: i128, cluster: i128) -> Stream {
         let mut offsets = Vec::new();
         let mut offset: i128 = 0;
         for (_, count) in &runs {
@@ -279,6 +279,16 @@ impl Stream {
     pub fn for_metadata(mut self) -> Stream {
         self.metadata = true;
         self
+    }
+
+    /// This stream's own data runs (volume-relative LCN, cluster counts), when it is an
+    /// uncompressed, non-resident stream. [`crate::catalog`] merges a file's own adjacent runs
+    /// into bigger reads instead of one `Volume::read` per run.
+    pub(crate) fn runlist_runs(&self) -> Option<&[Run]> {
+        match &self.kind {
+            Kind::Runlist { runs, .. } => Some(runs),
+            _ => None,
+        }
     }
 
     fn volume_read<V: VolRead>(&self, vol: &mut V, offset: i128, len: i128) -> Res<Vec<u8>> {

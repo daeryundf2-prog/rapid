@@ -5,6 +5,7 @@ from __future__ import annotations
 import errno
 import hashlib
 import io
+import json
 import os
 import stat
 import sys
@@ -22,11 +23,60 @@ from typing import BinaryIO, NamedTuple
 
 from .collect_engine import ENGINE_ENV, selected_module
 from .collection_scope import current_scope
+from .e01_extract_engine import (
+    E01_CATALOG_FILE_NAME,
+    e01_catalog_enabled,
+    e01_selective_enabled,
+)
+from .e01_lazy import lazy_requested
+from .extraction_failures import E01_EXTRACT_DIR_NAME
 from .link_safe_walk import REPARSE_TAG_NAME_SURROGATE, info_is_link
 
 HEAD_BYTES = 4096
+# WHY: FILETIME ticks (100 ns units since 1601-01-01) are the catalog row's modified/accessed
+# timestamp encoding; engines/rust/crates/rapid-extract/src/image.rs's list_metadata uses the
+# same epoch conversion.
+_FILETIME_EPOCH_DELTA_TICKS = 116_444_736_000_000_000
+
+# WHY: a catalog-only file's bytes are read from the E01 image, not a real path under root, so
+# the run must record which image/partition offset to read: {realpath(CollectionIndex root):
+# (segments, partition_offset, partition_size)}, registered once per run by e01.py.
+_E01_IMAGE_SOURCES: dict[str, tuple[list[str], int, int]] = {}
+
+
+def e01_image_sources() -> dict[str, tuple[list[str], int, int]]:
+    """Every registered E01 image source, for a collection worker process."""
+    return dict(_E01_IMAGE_SOURCES)
+
+
+def restore_e01_image_sources(sources: dict[str, tuple[list[str], int, int]]) -> None:
+    _E01_IMAGE_SOURCES.update(sources)
+
+
+def register_e01_image_source(root: Path, *, segments: list, partition_offset: int, partition_size: int) -> None:
+    """Record where a catalog-only file under ``root`` (a run's stage directory, the parent of
+    ``fs/``) reads its full bytes from on demand. A no-op to call when selective extraction never
+    ran: nothing looks this registry up unless a catalog row has no real backing file."""
+    _E01_IMAGE_SOURCES[os.path.realpath(root)] = (
+        [str(path) for path in segments], int(partition_offset), int(partition_size),
+    )
+
+
+def _ticks_to_epoch(ticks: object) -> float:
+    if ticks is None:
+        return 0.0
+    return (int(ticks) - _FILETIME_EPOCH_DELTA_TICKS) / 10_000_000.0
+
+
+def _load_extract_module():
+    from .e01_extract_engine import load_extract_extension
+
+    return load_extract_extension()
+
+
 BATCH_SIZE = 256
 MEMORY_HEAD_LIMIT = 8 * 1024 * 1024
+_CATALOG_LINE = "_catalog_line"
 SCRATCH_HEAD_LIMIT = 64 * 1024 * 1024
 DUPLICATE_HASH_LIMIT = 50 * 1024 * 1024
 FINGERPRINT_FILE_LIMIT = 5000
@@ -209,6 +259,78 @@ def checked_open(path, expected, mode="rb", buffering=-1, encoding=None, errors=
     return stream
 
 
+class _HeadFirstReader(io.RawIOBase):
+    """An unbuffered binary stream over one indexed file that answers reads inside the indexed head
+    from the index and opens the file itself only for a read past it (or for ``fileno``)."""
+
+    def __init__(self, name: str, head: bytes, size: int, open_file: Callable[[], BinaryIO]) -> None:
+        super().__init__()
+        self.name = name
+        self._head = head
+        self._size = size
+        self._open_file = open_file
+        self._file: BinaryIO | None = None
+        self._position = 0
+
+    def readable(self) -> bool:
+        return True
+
+    def seekable(self) -> bool:
+        return True
+
+    def _opened(self) -> BinaryIO:
+        if self._file is None:
+            self._file = self._open_file()
+        return self._file
+
+    def fileno(self) -> int:
+        return self._opened().fileno()
+
+    def tell(self) -> int:
+        return self._position
+
+    def seek(self, offset: int, whence: int = io.SEEK_SET) -> int:
+        base = {io.SEEK_SET: 0, io.SEEK_CUR: self._position, io.SEEK_END: self._size}[whence]
+        if base + offset < 0:
+            raise ValueError("negative seek position")
+        self._position = base + offset
+        return self._position
+
+    def readinto(self, buffer) -> int:
+        view = memoryview(buffer).cast("B")
+        end = min(self._position + len(view), self._size)
+        if end <= self._position:
+            return 0
+        if end <= len(self._head):
+            count = end - self._position
+            view[:count] = self._head[self._position:end]
+        else:
+            handle = self._opened()
+            handle.seek(self._position)
+            count = handle.readinto(view) or 0
+        self._position += count
+        return count
+
+    def close(self) -> None:
+        if self._file is not None:
+            self._file.close()
+            self._file = None
+        super().close()
+
+
+def head_first_stream(path: Path, open_file: Callable[[], BinaryIO]) -> BinaryIO | None:
+    """A binary stream for ``path`` that reads its indexed head without opening the file, or None
+    when the index holds no usable head for it."""
+    index, record = _content(path)
+    if record is None or record.head_error is not None:
+        return None
+    validate_content(path)
+    head = index.prefix(record, record.length)
+    if head is None:
+        return None
+    return _HeadFirstReader(str(path), head, record.info.st_size, open_file)  # type: ignore[return-value]
+
+
 def native_file_handle(stream: BinaryIO) -> int:
     descriptor = stream.fileno()
     if os.name == "nt":
@@ -363,8 +485,15 @@ class _JunctionEntries:
             yield original._replace(path=os.path.join(self.directory, os.path.basename(original.path)))
 
 
+class CatalogHead(NamedTuple):
+    """A head kept in the E01 catalog JSONL itself: the row starts at ``offset`` of ``path``."""
+
+    path: str
+    offset: int
+
+
 class Content(NamedTuple):
-    head: bytes | int | None  # bytes in memory, or offset in the scratch file
+    head: bytes | int | CatalogHead | None  # WHY: head bytes live in memory, at a scratch-file offset, or in a catalog JSONL row
     length: int
     hashes: tuple[str, str, str] | None
     head_error: int | None
@@ -382,6 +511,20 @@ def _absolute(path: Path) -> str:
 def _below(path: str, root: str) -> bool:
     # Path equality on Windows folds case even inside a case-sensitive NTFS directory.
     return path == root or path.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _synthetic_stat_result(*, is_dir: bool, size: int, modified_ticks: object, accessed_ticks: object) -> os.stat_result:
+    """A fabricated ``os.stat_result`` for a path that exists only in a catalog row: not backed
+    by any real inode, so its device/inode are 0 (never aliased to a real file's identity)."""
+    mode = (stat.S_IFDIR | 0o755) if is_dir else (stat.S_IFREG | 0o644)
+    mtime = _ticks_to_epoch(modified_ticks)
+    atime = _ticks_to_epoch(accessed_ticks) if accessed_ticks is not None else mtime
+    base = (mode, 0, 0, 1, 0, 0, size, int(atime), int(mtime), int(mtime))
+    extra = {
+        "st_atime": atime, "st_mtime": mtime, "st_ctime": mtime,
+        "st_atime_ns": int(atime * 1e9), "st_mtime_ns": int(mtime * 1e9), "st_ctime_ns": int(mtime * 1e9),
+    }
+    return os.stat_result(base, extra)
 
 
 def _data_reparse_directory(info: os.stat_result) -> bool:
@@ -404,6 +547,11 @@ class CollectionIndex:
         self.spill_failed = False
         self.lock = threading.Lock()
         self.head_bytes = 0
+        # WHY: {key: (relative_path, size)} of every catalog JSONL row with no real file under
+        # ``root`` to back it (RAPIDTRIAGE_E01_SELECTIVE); its listing/content all come from the
+        # row, and a full read uses register_e01_image_source's image.
+        self.catalog_only: dict[str, tuple[str, int]] = {}
+        self.image_source = _E01_IMAGE_SOURCES.get(self.real_root)
 
     def key(self, path: str) -> str:
         # Providers use both the spelling supplied by the operator and resolved paths.
@@ -488,6 +636,13 @@ class CollectionIndex:
         def identity(path: str, info: os.stat_result):
             return (info.st_dev, info.st_ino) if info.st_ino else self.key(os.path.realpath(path))
 
+        scan_root_key = os.path.normcase(os.fspath(scan_root))
+
+        def in_scan_root(path: Path | str) -> bool:
+            # WHY: Path.is_relative_to per file was a third of a whole-volume NTFS index build; this
+            # string form folds case and separators the same way on Windows and is exact elsewhere.
+            return _below(os.path.normcase(os.fspath(path)), scan_root_key)
+
         with pool as executor:
             pending = deque([self.root])
             while pending:
@@ -551,7 +706,7 @@ class CollectionIndex:
                             elif (
                                 prefetch_hashes and files_enabled
                                 and stat.S_ISREG(info.st_mode)
-                                and path.is_relative_to(scan_root)
+                                and in_scan_root(path)
                             ):
                                 if hash_candidate is None or hash_candidate(path):
                                     sizes[info.st_size] += 1
@@ -563,7 +718,7 @@ class CollectionIndex:
                     if info is None or not original.visible or not stat.S_ISREG(info.st_mode):
                         continue
                     link_names.setdefault(identity(original.path, info), []).append(original.path)
-                    if prefetch_hashes and files_enabled and original.path not in link_files and Path(alias).is_relative_to(scan_root):
+                    if prefetch_hashes and files_enabled and original.path not in link_files and in_scan_root(alias):
                         if hash_candidate is None or hash_candidate(Path(alias)):
                             sizes[info.st_size] += 1
                     # Prefer the physical path for the one-open job for this file.
@@ -586,7 +741,7 @@ class CollectionIndex:
                         number += 1
                     path = Path(entry.path)
                     size = info.st_size
-                    in_scope = files_enabled and path.is_relative_to(scan_root)
+                    in_scope = files_enabled and in_scan_root(path)
                     full = prefetch_hashes and (
                         glob_match and number <= FINGERPRINT_FILE_LIMIT
                         and size <= FINGERPRINT_HASH_LIMIT
@@ -617,11 +772,30 @@ class CollectionIndex:
                     yield path, full, info
                 yield from deferred.values()
 
+            catalog_rows = self._catalog_rows_for_run()
+            if catalog_rows and e01_selective_enabled():
+                # WHY: only selective extraction leaves cataloged files out of fs/ on purpose; any
+                # other catalog row without a file is one the extraction could not write either
+                # (an NTFS long path, for example), and must stay absent as it is without a catalog.
+                self._register_catalog_only_files(catalog_rows, scratch_dir)
             stream = jobs()
             while batch := list(islice(stream, BATCH_SIZE)):
+                # WHY: a file a catalog JSONL row covers (same size, no error) skips the open/read
+                # pass below: its hashes and head come from that row's bytes instead
+                # (`_catalog_content`), for exactly the jobs the scan would otherwise make, so
+                # memory stays bounded the same.
+                pending = []
+                for path, full, info in batch:
+                    record = self._catalog_content(catalog_rows, path, info, scratch_dir)
+                    if record is None:
+                        pending.append((path, full, info))
+                        continue
+                    self._publish_content(path, info, record, link_names, identity)
+                if not pending:
+                    continue
                 requests = [
                     (Path(self.alias_targets.get(str(path), path)), full, info)
-                    for path, full, info in batch
+                    for path, full, info in pending
                 ]
                 rows = (
                     native_scan.scan_files(requests, workers)
@@ -629,16 +803,147 @@ class CollectionIndex:
                     else executor.map(_scan_file, requests)
                 )
                 for (path, _, info), (head, hashes, head_error, hash_error) in zip(
-                    batch, rows
+                    pending, rows
                 ):
                     location = self._store_head(head, scratch_dir)
                     record = Content(location, len(head), hashes, head_error, hash_error, info)
                     if head_error == CHANGED_DURING_COLLECTION:
                         self.changed_paths.add(str(path))
-                    self.content[str(path)] = record
-                    if link_names:
-                        for alias in link_names.get(identity(str(path), info), ()):
-                            self.content[alias] = record
+                    self._publish_content(path, info, record, link_names, identity)
+
+    def _catalog_rows_for_run(self) -> dict[str, dict]:
+        """``{absolute file path: catalog row}`` from every ``catalog.jsonl`` written next to an
+        extraction root (``E01_EXTRACT_DIR_NAME``) found under this index, when
+        ``e01_catalog_enabled()`` (the catalog, selective or on-demand flag). Empty by default: a
+        build that never looks for a catalog file behaves exactly as before the flags existed.
+        """
+        if not e01_catalog_enabled():
+            return {}
+        rows: dict[str, dict] = {}
+        seen: set[str] = set()
+        for directory in list(self.directories):
+            if os.path.basename(directory) != E01_EXTRACT_DIR_NAME:
+                continue
+            catalog_path = os.path.join(os.path.dirname(directory), E01_CATALOG_FILE_NAME)
+            if catalog_path in seen:
+                continue
+            seen.add(catalog_path)
+            try:
+                with open(catalog_path, "rb") as handle:
+                    offset = 0
+                    for line in handle:
+                        start, offset = offset, offset + len(line)
+                        line = line.strip()
+                        if not line:
+                            continue
+                        row = json.loads(line)
+                        relative = row.get("path")
+                        if relative:
+                            row[_CATALOG_LINE] = CatalogHead(catalog_path, start)
+                            rows[os.path.join(directory, *relative.split("/"))] = row
+            except OSError:
+                continue  # WHY: no catalog JSONL exists for this extraction root; its files keep the read path.
+            except ValueError:
+                continue  # WHY: a malformed catalog JSONL row must fall back to reading, never break the build.
+        return rows
+
+    def _catalog_content(self, catalog_rows: dict[str, dict], path: Path, info: os.stat_result,
+                          scratch_dir: Path | None) -> Content | None:
+        """The file's ``Content`` from its catalog row, or None to keep the read path: a missing
+        row, a reported error, a size mismatch (the row is stale), or an ``MZ`` head without
+        ``pe_head: true`` all fall through. ``pe_head`` marks a row written by a catalog pass that
+        applies the same PE extended-head rule as the read path (`_scan_file`: an MZ head is
+        extended past HEAD_BYTES to `e_lfanew + 4` when that end is in (HEAD_BYTES, 65540]); a row
+        from an older catalog JSONL has no such field and its MZ head is never trusted, so it keeps
+        falling through to the read path instead of serving a truncated head."""
+        row = catalog_rows.get(str(path))
+        if row is None or row.get("error") is not None or int(row.get("size", -1)) != info.st_size:
+            return None
+        try:
+            head = bytes.fromhex(row.get("head_hex") or "")
+        except ValueError:
+            return None
+        if head.startswith(b"MZ") and row.get("pe_head") is not True:
+            return None
+        # WHY: the catalog pass already hashed every byte extraction writes; keeping its digests even
+        # where this build asked for none lets later readers (indexed_hashes) skip a full re-read.
+        hashes = None if row.get("hash_skipped") else (row["md5"], row["sha1"], row["sha256"])
+        location = self._store_head(head, scratch_dir)
+        if location is None:
+            # WHY: the head store is bounded (MEMORY_HEAD_LIMIT, SCRATCH_HEAD_LIMIT) and a volume's
+            # heads outgrow it; the catalog JSONL already holds every head byte on disk, and a
+            # head left unstored makes its reader open the file (on an on-demand tree, hydrate it).
+            location = row.get(_CATALOG_LINE)
+        return Content(location, len(head), hashes, None, None, info)
+
+    def _publish_content(self, path: Path, info: os.stat_result, record: Content,
+                          link_names: dict[tuple[int, int] | str, list[str]], identity: Callable) -> None:
+        self.content[str(path)] = record
+        if link_names:
+            for alias in link_names.get(identity(str(path), info), ()):
+                self.content[alias] = record
+
+    def _register_catalog_only_files(self, catalog_rows: dict[str, dict], scratch_dir: Path | None) -> None:
+        """Give every catalog row with no real file under this index (selective extraction never
+        wrote it to ``fs/``) a synthetic directory entry and ``Content`` record, so listings,
+        hashes and heads see it exactly as a real file the walk found -- built from the row alone,
+        touching no filesystem path that does not exist."""
+        for absolute, row in catalog_rows.items():
+            if row.get("error") is not None or self.entry_for(absolute) is not None:
+                continue  # WHY: an error catalog JSONL row has nothing to synthesize; an existing entry was extracted
+            relative = row.get("path")
+            if not relative:
+                continue
+            size = int(row.get("size") or 0)
+            info = _synthetic_stat_result(
+                is_dir=False, size=size,
+                modified_ticks=row.get("modified_ticks"), accessed_ticks=row.get("accessed_ticks"),
+            )
+            parent_entries = self._ensure_synthetic_directory(os.path.dirname(absolute))
+            name = os.path.basename(absolute)
+            if parent_entries.get(name) is not None:
+                continue
+            parent_entries.add(name, Entry(absolute, info, None, True))
+            key = self.key(absolute)
+            self.catalog_only[key] = (relative, size)
+            record = self._catalog_content({absolute: row}, Path(absolute), info, scratch_dir)
+            if record is not None:
+                self.content[absolute] = record
+
+    def _ensure_synthetic_directory(self, path: str) -> _DirectoryEntries:
+        """The ``_DirectoryEntries`` at ``path``, creating it (and any missing ancestor, up to a
+        directory this index already has) as a synthetic, never-written directory."""
+        key = self.key(path)
+        existing = self.directories.get(key)
+        if existing is not None:
+            return existing[0]
+        entries = _DirectoryEntries(key)
+        self.directories[key] = (entries, None)
+        parent = os.path.dirname(key)
+        if parent and parent != key:
+            parent_entries = self._ensure_synthetic_directory(parent)
+            name = os.path.basename(key)
+            if parent_entries.get(name) is None:
+                parent_info = _synthetic_stat_result(is_dir=True, size=0, modified_ticks=None, accessed_ticks=None)
+                parent_entries.add(name, Entry(key, parent_info, None, True))
+        return entries
+
+    def read_catalog_only(self, key: str) -> bytes:
+        """Full bytes of the catalog-only file ``key``, read on demand from the E01 image
+        ``register_e01_image_source`` recorded for this index's root."""
+        relative, size = self.catalog_only[key]
+        if self.image_source is None:
+            raise OSError(errno.EIO, "no E01 image source registered for a catalog-only read", key)
+        segments, partition_offset, partition_size = self.image_source
+        module, problem = _load_extract_module()
+        if module is None:
+            raise OSError(errno.EIO, f"E01 extraction extension unavailable for a catalog-only read: {problem}", key)
+        return bytes(
+            module.read_cataloged(
+                segments=segments, partition_offset=partition_offset, partition_size=partition_size,
+                relative_path=relative, offset=0, length=size,
+            )
+        )
 
     def _junction_entries(self, targets: dict[str, str]):
         """Share physical directory listings under each acyclic, in-scope junction spelling."""
@@ -729,6 +1034,11 @@ class CollectionIndex:
     def prefix(self, record: Content, length: int):
         if isinstance(record.head, bytes):
             return record.head[:length]
+        if isinstance(record.head, CatalogHead):
+            with open(record.head.path, "rb") as handle:
+                handle.seek(record.head.offset)
+                row = json.loads(handle.readline())
+            return bytes.fromhex(row.get("head_hex") or "")[: min(record.length, length)]
         if record.head is not None:
             with self.lock:
                 if self.scratch is None:
@@ -852,9 +1162,28 @@ def read_expectation(path: Path) -> tuple[Path, os.stat_result | None]:
         raise
 
 
+def indexed_stat(path: Path) -> os.stat_result:
+    """``path.stat()`` that also answers for a catalog-only file (``RAPIDTRIAGE_E01_SELECTIVE``):
+    it has no real NTFS path to stat, so ``validate_content``'s catalog-row stat is the only
+    answer a bare ``path.stat()`` cannot give. Falls through to a real stat for every other path,
+    indexed or not, so a collector can call this unconditionally instead of guarding every stat
+    with its own catalog-only check (the mistake that let a catalog-only file's unguarded
+    ``path.stat()`` abort ``collect_signature_mismatch_artifacts`` partway through a scan)."""
+    try:
+        expected = validate_content(path)
+    except ChangedDuringCollectionError:
+        expected = None
+    if expected is not None:
+        return expected
+    return os.stat(path)
+
+
 def validate_content(path: Path) -> os.stat_result | None:
     physical, expected = read_expectation(path)
     if expected is not None:
+        index = index_for(path)
+        if index is not None and index.key(_absolute(path)) in index.catalog_only:
+            return expected  # WHY: catalog-only (no real NTFS file to lstat against); the catalog JSONL row is final.
         try:
             check_version(path, os.lstat(physical), expected)
         except ChangedDuringCollectionError:
@@ -865,6 +1194,11 @@ def validate_content(path: Path) -> os.stat_result | None:
 
 @contextmanager
 def open_content(path: Path):
+    data = catalog_only_bytes(path)
+    if data is not None:
+        with io.BytesIO(data) as stream:
+            yield stream
+        return
     physical, expected = read_expectation(path)
     if expected is None:
         with Path(physical).open("rb") as stream:
@@ -899,6 +1233,13 @@ def collection_error_for(path: Path) -> str | None:
 
 
 def present(path: Path) -> bool:
+    index = index_for(path)
+    if index is not None and index.key(_absolute(path)) in index.catalog_only:
+        return True  # WHY: catalog-only (no NTFS file ever written); an lstat below would wrongly report it absent.
+    if index is not None and lazy_requested() and index.entry_for(_absolute(path)) is not None:
+        # WHY: an on-demand EWF tree is read-only evidence that cannot change during the run,
+        # and each lstat there is a Projected File System round trip to the provider process.
+        return True
     try:
         os.lstat(path)
     except (FileNotFoundError, NotADirectoryError):
@@ -906,6 +1247,18 @@ def present(path: Path) -> bool:
     except OSError:
         pass  # Retain inaccessible entries and their original error semantics.
     return True
+
+
+def catalog_only_bytes(path: Path) -> bytes | None:
+    """Full bytes of ``path`` read on demand from its E01 image, or None when ``path`` is not a
+    catalog-only file (the ordinary read path serves it instead)."""
+    index = index_for(path)
+    if index is None:
+        return None
+    key = index.key(_absolute(path))
+    if key not in index.catalog_only:
+        return None
+    return index.read_catalog_only(key)
 
 
 def read_head(path: Path, size: int) -> bytes:
