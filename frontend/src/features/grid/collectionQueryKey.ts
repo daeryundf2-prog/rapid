@@ -1,6 +1,6 @@
 import { type CollectionQuery, recordFieldsKey } from "../../contracts/collection";
+import { TEXT_SERVER_COLLECTIONS, TYPE_SERVER_COLLECTIONS } from "../filters/filterModel";
 import { collectionDef } from "./columns";
-import { serverPathFilter } from "./gridUtils";
 
 /** The sort the server applies: artifacts of exactly one kind, one analysis job's rows, or the timeline. */
 export function serverSortOf(query: CollectionQuery): CollectionQuery["sort"] {
@@ -29,16 +29,15 @@ export function collectionQueryKey(
       ? (query.ref.category ?? "")
       : "",
     ownRequest ? (query.search ?? null) : null,
-    ownRequest ? (query.extension ?? null) : null,
+    ownRequest || query.ref.id === "files" ? (query.extension ?? null) : null,
     query.ref.id === "analysis" ? (query.ref.analysisId ?? "") : "",
     // 파일 시스템 탐색기 folder / special node (files only): another folder is another listing.
     query.ref.id === "files" && (query.ref.dir !== undefined || query.ref.special)
       ? `${query.ref.dir ?? ""}|${query.ref.recursive ? "r" : "d"}|${query.ref.special ?? ""}`
       : "",
-    query.ref.id === "artifacts" || query.ref.id === "analysis"
-      ? query.pathContains?.trim() || serverPathFilter(query.text) || ""
-      : "",
-    query.ref.id === "artifacts" ? (query.artifactTypes ?? []).join(",") : "",
+    query.ref.id === "artifacts" || query.ref.id === "analysis" ? query.pathContains?.trim() || "" : "",
+    TEXT_SERVER_COLLECTIONS.has(query.ref.id) ? query.text?.trim() || "" : "",
+    TYPE_SERVER_COLLECTIONS.has(query.ref.id) ? (query.artifactTypes ?? []).join(",") : "",
     serverSortOf(query) ? `${query.sort?.key}:${query.sort?.order}` : "",
     pageSize,
     // 특이사항 server filters (viewer-families §3.1); empty for every other listing.

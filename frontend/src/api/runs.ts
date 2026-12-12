@@ -453,6 +453,7 @@ export interface ArtifactsQuery {
   limit?: number;
   kind?: string[];
   path_contains?: string;
+  q?: string;
   sort?: string;
   order?: "asc" | "desc";
   /** With `sort`: report the sorted position of this record_index as `sort.position`. */
@@ -484,6 +485,7 @@ export function artifactsQueryString(query: ArtifactsQuery): string {
   if (query.limit) params.set("limit", String(query.limit));
   for (const kind of query.kind ?? []) params.append("kind", kind);
   if (query.path_contains?.trim()) params.set("path_contains", query.path_contains.trim());
+  if (query.q?.trim()) params.set("q", query.q.trim());
   for (const type of query.artifact_type ?? []) params.append("artifact_type", type);
   for (const flag of query.flag ?? []) params.append("flag", flag);
   if (query.flag_grade) params.set("flag_grade", query.flag_grade);

@@ -329,7 +329,7 @@ describe("useCollectionQuery paging", () => {
     await waitFor(() => expect(result.current.total).toBe(5));
   });
 
-  it("one artifact kind = one kind= request; text goes to path_contains and truncation/scan info is surfaced", async () => {
+  it("one artifact kind = one kind= request; text goes to q and truncation/scan info is surfaced", async () => {
     const calls = installFetch({
       "/artifacts": () =>
         jsonResponse({
@@ -353,7 +353,7 @@ describe("useCollectionQuery paging", () => {
     await waitFor(() => expect(result.current.loadedCount).toBe(1));
     const url = new URL(calls[0]?.url ?? "", "http://x");
     expect(url.searchParams.getAll("kind")).toEqual(["eventlog"]);
-    expect(url.searchParams.get("path_contains")).toBe("security");
+    expect(url.searchParams.get("q")).toBe("security");
     expect(result.current.total).toBeNull();
     expect(result.current.truncated).toBe(true);
     expect(result.current.scanned).toBe(2000000);

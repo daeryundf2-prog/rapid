@@ -445,16 +445,17 @@ describe("DataGrid keyboard", () => {
 });
 
 describe("DataGrid filter", () => {
-  it("filters the loaded rows client-side and says so in the footer", async () => {
-    await renderFiles(600);
+  it("sends the quick filter to the server over all rows and reports it in the footer", async () => {
+    const { calls } = await renderFiles(600);
     const input = screen.getByPlaceholderText(/이 목록에서 찾기/);
-    fireEvent.change(input, { target: { value: "file-12" } });
-    await waitFor(() => expect(screen.getByText(/서버 필터 미지원/)).toBeTruthy());
-    // file-12, file-120..129 (all in the first page of 250) = 11 rows.
-    await waitFor(() => expect(rows().length).toBe(11));
-    expect(screen.getByText(/불러온 [0-9]+행에서만/)).toBeTruthy();
+    fireEvent.change(input, { target: { value: "file-512" } });
+    await waitFor(() => expect(calls.some((c) => c.url.includes("q=file-512"))).toBe(true));
+    await waitFor(() => expect(screen.getByText(/전체 결과에서 검색/)).toBeTruthy());
+    await waitFor(() => expect(rows().length).toBe(1));
+    expect(screen.queryByText(/서버 필터 미지원/)).toBeNull();
+    expect(screen.queryByText(/불러온 [0-9]+행에서만/)).toBeNull();
     fireEvent.change(input, { target: { value: "" } });
-    await waitFor(() => expect(screen.queryByText(/서버 필터 미지원/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/전체 결과에서 검색/)).toBeNull());
   });
 
   it("shows an empty message when nothing matches", async () => {
