@@ -196,7 +196,7 @@ class ProjectedTreeTests(unittest.TestCase):
             plan = Path(tmp) / "plan.sqlite"
             write_plan(plan, rows, {"version": "test"})
             self.assertEqual(mark_root(os.fspath(out), new_instance_id()), 0)
-            tree = PlanTree(plan, image)
+            tree = PlanTree(plan, lambda: image)
             provider = ProjectedTree(os.fspath(out), tree, created_ns=1_600_000_000 * 10**9)
             self.assertEqual(provider.start(), 0)
             try:
@@ -210,6 +210,44 @@ class ProjectedTreeTests(unittest.TestCase):
             finally:
                 provider.stop()
                 tree.close()
+
+
+class PlanTreeImageTests(unittest.TestCase):
+    def _tree(self, opener) -> PlanTree:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        plan = Path(tmp.name) / "plan.sqlite"
+        write_plan(plan, plan_rows([("d/a.txt", False, 5, None, None)], {}), {"version": "test"})
+        return PlanTree(plan, opener)
+
+    def test_listing_does_not_wait_for_the_image_and_a_read_does(self) -> None:
+        release = threading.Event()
+        image = _FakeImage({"d/a.txt": b"hello"})
+
+        def slow_open():
+            release.wait(10)
+            return image
+
+        tree = self._tree(slow_open)
+        entry = tree.lookup(["D", "A.TXT"])
+        self.assertIsNotNone(entry)
+        self.assertEqual([child.name for child in tree.children(tree.lookup(["d"]))], ["a.txt"])
+        result: list[bytes] = []
+        reader = threading.Thread(target=lambda: result.append(tree.read(entry, 0, 5)))
+        reader.start()
+        reader.join(0.2)
+        self.assertTrue(reader.is_alive())
+        release.set()
+        reader.join(10)
+        self.assertEqual(result, [b"hello"])
+
+    def test_an_image_that_fails_to_open_fails_each_read(self) -> None:
+        def broken():
+            raise RuntimeError("no segments")
+
+        tree = self._tree(broken)
+        with self.assertRaises(OSError):
+            tree.read(tree.lookup(["d", "a.txt"]), 0, 5)
 
 
 def _listing(root: Path) -> dict[str, tuple[int, int]]:

@@ -19,7 +19,7 @@ import subprocess
 import sys
 import threading
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -186,10 +186,25 @@ def open_catalog_image(meta: Mapping[str, Any]) -> Any:
 
 class PlanTree:
     """The planned tree, held in memory: the provider answers every Projected File System callback
-    (one per directory listing and per path first opened) from dictionaries, not plan queries."""
+    (one per directory listing and per path first opened) from dictionaries, not plan queries.
+    The image behind file reads opens in the background: listings never wait for it."""
 
-    def __init__(self, plan_path: Path, image: Any) -> None:
-        self._image = image
+    def __init__(self, plan_path: Path, open_image: Callable[[], Any]) -> None:
+        self._image: Any = None
+        self._image_error: Exception | None = None
+        self._image_ready = threading.Event()
+
+        def opening() -> None:
+            try:
+                self._image = open_image()
+            except Exception as exc:
+                self._image_error = exc  # WHY: raised to every EWF reader below, as the OSError ProjFS reports
+            finally:
+                self._image_ready.set()
+
+        # WHY: opening the EWF image re-plans the whole NTFS volume (minutes on a real disk); only
+        # file reads need it, and the run lists and indexes the tree meanwhile.
+        threading.Thread(target=opening, name="rapidtriage-lazy-tree-image", daemon=True).start()
         self._root = TreeEntry(0, "", True, 0, None, None)
         self._relpaths: dict[int, str] = {0: ""}
         self._by_name: dict[tuple[int, str], TreeEntry] = {}
@@ -223,6 +238,9 @@ class PlanTree:
         relpath = self._relpaths.get(entry.entry_id)
         if relpath is None or entry.is_dir:
             raise OSError(f"no image file behind entry {entry.entry_id}")
+        self._image_ready.wait()
+        if self._image_error is not None:
+            raise OSError(f"the image behind the on-demand tree did not open: {self._image_error}")
         return bytes(self._image.read(relpath, int(offset), int(length)))
 
     def close(self) -> None:
@@ -373,7 +391,7 @@ def serve(extract_dir: Path) -> int:
     """Serve one planned tree until standard input closes (the parent stopped it or exited)."""
     plan_path = plan_path_for(extract_dir)
     meta = read_plan_meta(plan_path)
-    tree = PlanTree(plan_path, open_catalog_image(meta))
+    tree = PlanTree(plan_path, lambda: open_catalog_image(meta))
     provider = ProjectedTree(os.fspath(extract_dir), tree, created_ns=int(meta["created_ns"]))
     result = provider.start()
     if result != 0:
