@@ -53,7 +53,7 @@ import { PivotStrip } from "./PivotStrip";
 import { POPOUT_COMMAND_ID } from "./popout/host";
 import { RecordHead } from "./RecordHead";
 import { recordByteRange } from "./record";
-import { hasRecordHead, type RecordOpen, recordHeadModel } from "./recordHeadModel";
+import { type RecordOpen, recordHeadModel } from "./recordHeadModel";
 import { viewerSession } from "./session";
 import { useSourceRecord } from "./sourceRecord";
 import { errorText, useAsync } from "./useAsync";
@@ -443,7 +443,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   // 레코드 요약 (F18): decoded-record rows open on 대상 · 시각 의미 · 증거 · 원본 위치.
   const sourceRecord = useSourceRecord(row, target?.runId ?? null);
   const headModel =
-    target && row && hasRecordHead(row, target.runId)
+    target && row
       ? recordHeadModel(
           row,
           sourceRecord?.row ?? null,

@@ -10,7 +10,9 @@ import type { ViewerTarget } from "../../contracts/viewer";
 import type { Route } from "../../router";
 import { timestampKindLabel } from "../../utils/timeKinds";
 import { caseCitationParts } from "../case/caseLink";
+import { artifactTypeLabel } from "../filters/typeLabels";
 import { isRecord } from "../grid/columns/common";
+import { eventTypeLabel } from "../grid/columns/timeline";
 import { recordCitationParts, recordTime } from "./citation";
 import { layoutFields } from "./fieldSheets";
 import { formatOffset } from "./hex";
@@ -26,9 +28,11 @@ export type RecordOpen =
   | { kind: "route"; route: Route };
 
 export interface RecordHeadModel {
+  summary?: string;
   target: string | null;
   /** "마지막 방문 시각" + the evidence-format time. */
   time: { label: string; text: string } | null;
+  source?: string | null;
   /** 증거 번호 of the run's case, else null (the head names the run instead). */
   evidence: string | null;
   sourcePath: string | null;
@@ -47,6 +51,30 @@ export function hasRecordHead(row: GridRow | null, runId: string | null): boolea
 /** "Artifact event: browser-history https://…" → "https://…" (the list row's own summary). */
 export function plainTitle(title: string): string {
   return title.replace(/^Artifact event:\s*\S+\s+/, "").trim();
+}
+
+function collectionPrefix(row: GridRow, record: GridRow): string | null {
+  if (row.ref.collection === "files") return "파일";
+  if (row.ref.collection === "docs") return "문서";
+  if (row.ref.collection === "indicators") return "지표";
+  if (row.ref.collection === "search") return "검색 결과";
+  if (row.ref.collection === "timeline") {
+    const sourceType =
+      typeof row.fields.sourceArtifactType === "string" ? row.fields.sourceArtifactType : null;
+    const label = row.artifactType ? eventTypeLabel(row.artifactType, sourceType) : "";
+    return label || "타임라인";
+  }
+  const typeId = record.artifactType ?? row.artifactType;
+  return typeId ? (artifactTypeLabel(typeId) ?? null) : null;
+}
+
+function buildHumanSummary(row: GridRow, record: GridRow, targetText: string | null): string {
+  const subject = targetText ?? (plainTitle(row.title) || null);
+  const prefix = collectionPrefix(row, record);
+  if (prefix && subject) {
+    return subject.startsWith(prefix) ? subject : `${prefix} · ${subject}`;
+  }
+  return subject || prefix || "항목";
 }
 
 function timeLabel(kind: string): string {
@@ -99,11 +127,16 @@ export function recordHeadModel(
     open = { kind: "sqlite", table, ...(rowid !== undefined ? { rowid } : {}) };
   else if (source) open = { kind: "route", route: source.route };
 
+  const sourcePath = target.sourcePath ?? record.sourcePath ?? null;
+  const sourceLabel = sourcePath ?? evidence ?? record.provider ?? `런 ${target.runId}`;
+
   return {
+    summary: buildHumanSummary(row, record, targetText),
     target: targetText,
     time: timeLine,
+    source: sourceLabel,
     evidence,
-    sourcePath: target.sourcePath ?? record.sourcePath ?? null,
+    sourcePath,
     locator,
     open,
   };
