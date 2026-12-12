@@ -8899,6 +8899,28 @@
       "api": ["POST /api/runs/{runId}/plan/control"],
       "context": "features/stages/ProcessStage.tsx#ProcessPage"
     },
+    "process-direct-read": {
+      "label": "process-direct-read",
+      "kind": "panel",
+      "selector": {
+        "testId": "process-direct-read"
+      },
+      "route": "/v2/#/case/{runId}/process",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ProcessStage.tsx#ProcessPage"
+    },
+    "process-direct-read-bytes": {
+      "label": "process-direct-read-bytes",
+      "kind": "panel",
+      "selector": {
+        "testId": "process-direct-read-bytes"
+      },
+      "route": "/v2/#/case/{runId}/process",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ProcessStage.tsx#ProcessPage"
+    },
     "process-disclosures": {
       "label": "process-disclosures",
       "kind": "panel",
@@ -9201,6 +9223,39 @@
       "kind": "action",
       "selector": {
         "testId": "record-head-open"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecordHead.tsx#RecordHead"
+    },
+    "record-head-source": {
+      "label": "record-head-source",
+      "kind": "panel",
+      "selector": {
+        "testId": "record-head-source"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecordHead.tsx#RecordHead"
+    },
+    "record-head-summary": {
+      "label": "record-head-summary",
+      "kind": "panel",
+      "selector": {
+        "testId": "record-head-summary"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/RecordHead.tsx#RecordHead"
+    },
+    "record-head-time": {
+      "label": "record-head-time",
+      "kind": "panel",
+      "selector": {
+        "testId": "record-head-time"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
       "shortcut": null,
