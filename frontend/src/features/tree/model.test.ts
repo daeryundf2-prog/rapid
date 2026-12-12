@@ -216,7 +216,11 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
     const model = buildTreeModel({ summary: summary(), tree: withTypes });
     const node = (id: string) => model.flatMap((n) => n.children ?? []).find((c) => c.id === id);
     expect(node("domain:incident:ir-weblog")).toMatchObject({ count: 5, disabledReason: undefined });
-    expect(node("domain:incident:ir-webshell")).toMatchObject({ count: 0, disabledReason: NO_DATA_REASON });
+    expect(node("domain:incident:ir-webshell")).toMatchObject({
+      count: 0,
+      checkedEmpty: true,
+      disabledReason: undefined,
+    });
     expect(node("domain:os:os-wer")?.count).toBe(4);
     // A kind without per-type counts: unknown, not zero; a missing kind: no data.
     expect(node("domain:registry:reg-recovery")?.count).toBe("—");

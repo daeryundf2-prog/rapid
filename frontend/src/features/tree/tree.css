@@ -19,7 +19,8 @@
 }
 
 /* Zero-count nodes stay listed but dim (nothing to open there yet). */
-.case-tree-item.is-empty:not(.selected) {
+.case-tree-item.is-empty:not(.selected),
+.case-tree-item.is-checked-empty:not(.selected) {
   color: var(--text-muted);
 }
 
@@ -130,6 +131,12 @@
 
 .case-tree-item .badge.muted {
   background: var(--bg-raised);
+}
+
+.case-tree-item .badge.is-checked-empty {
+  color: var(--text-muted);
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-sm);
 }
 
 .case-tree > .wait-panel {
