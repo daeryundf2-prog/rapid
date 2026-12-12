@@ -82,6 +82,19 @@ class PlanRowsTests(unittest.TestCase):
         self.assertEqual((system[7], system[8]), (_NS_2020, _NS_2020))
 
 
+class PreparedTreeTests(unittest.TestCase):
+    def test_an_abandoned_tree_stops_its_waiting_provider_and_plans_nothing(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "_e01" / "fs"
+            prepared = e01_lazy.prepare_catalog_tree(
+                tree, segments=[Path(tmp) / "missing.E01"], byte_offset=0, partition_size=0, include_deleted=False
+            )
+            prepared.abandon()
+            self.assertEqual(prepared.server.returncode, 0)
+            self.assertFalse(e01_lazy.plan_path_for(tree).exists())
+            self.assertFalse(tree.exists())
+
+
 class RecoveredManifestTests(unittest.TestCase):
     def test_an_on_demand_tree_takes_its_manifest_digests_from_the_catalog(self) -> None:
         import json

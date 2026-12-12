@@ -35,6 +35,7 @@ from .e01_extract_engine import (
 )
 from .e01_lazy import (
     lazy_materialization_choice,
+    prepare_catalog_tree,
     project_catalog_tree,
 )
 
@@ -1390,6 +1391,13 @@ def extract_e01_native(
             # WHY: the image is read once (the Rust catalog pass hashes every file and keeps its head
             # bytes) and the tree lists exactly the files a full extraction writes; a file's evidence
             # bytes are read from the image only when a collector opens it.
+            prepared = prepare_catalog_tree(
+                extract_dir,
+                segments=segments,
+                byte_offset=byte_offset,
+                partition_size=partition_size,
+                include_deleted=include_deleted,
+            )
             catalog = run_e01_catalog(
                 segments=segments,
                 byte_offset=byte_offset,
@@ -1399,12 +1407,8 @@ def extract_e01_native(
             )
             if catalog["written"]:
                 planned = project_catalog_tree(
-                    extract_dir,
+                    prepared,
                     extract_dir.parent / E01_CATALOG_FILE_NAME,
-                    segments=segments,
-                    byte_offset=byte_offset,
-                    partition_size=partition_size,
-                    include_deleted=include_deleted,
                     mft_path=system_dir / "MFT.bin" if system_dir is not None else None,
                 )
                 stats.update(
@@ -1415,6 +1419,7 @@ def extract_e01_native(
                 )
                 materialization = {**planned, "reason": lazy_reason, "catalog": catalog}
             else:
+                prepared.abandon()
                 lazy = False
                 materialization = {"mode": "full", "reason": f"catalog unavailable: {catalog['reason']}"}
         if not lazy and not (

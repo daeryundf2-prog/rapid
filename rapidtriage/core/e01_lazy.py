@@ -20,6 +20,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
@@ -43,6 +44,8 @@ _FILETIME_UNIX_EPOCH_TICKS = 116_444_736_000_000_000
 # without the Windows long-path opt-in, mkdir fails from 248 characters and open from MAX_PATH.
 _DIR_PATH_FLOOR = 248
 _FILE_PATH_FLOOR = 260
+_EARLY_FLAG = "--early"
+_PLAN_LINE = b"PLAN\n"
 _ROW = tuple[int, int | None, str, str, int, str, int, int | None, int | None]
 _LOG = logging.getLogger(__name__)
 
@@ -252,20 +255,39 @@ _SERVERS: dict[str, subprocess.Popen[bytes]] = {}
 _SERVERS_LOCK = threading.Lock()
 
 
-def _start(extract_dir: Path) -> None:
+def _in_background(function: Callable[[], Any], name: str) -> Future:
+    future: Future = Future()
+
+    def run() -> None:
+        try:
+            future.set_result(function())
+        except Exception as exc:
+            future.set_exception(exc)  # WHY: the EWF open error is raised to whoever waits on the image
+
+    threading.Thread(target=run, name=name, daemon=True).start()
+    return future
+
+
+def _launch(extract_dir: Path, early_meta: Mapping[str, object] | None = None) -> subprocess.Popen[bytes]:
     # WHY: the evidence provider runs in its own process; in the collector process a Win32 call made while
     # holding the interpreter lock (os.listdir's FindClose) waits for a ProjFS callback that needs that lock.
     package_root = os.fspath(Path(__file__).resolve().parents[2])
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(filter(None, (package_root, os.environ.get("PYTHONPATH"))))}
+    command = [sys.executable, "-m", "rapidtriage.core.e01_lazy", os.fspath(extract_dir)]
+    if early_meta is not None:
+        command += [_EARLY_FLAG, json.dumps(dict(early_meta))]
     with (extract_dir.parent / SERVER_LOG_NAME).open("ab") as log:
-        process = subprocess.Popen(
-            [sys.executable, "-m", "rapidtriage.core.e01_lazy", os.fspath(extract_dir)],
+        return subprocess.Popen(
+            command,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=log,
             env=env,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
+
+
+def _await_ready(extract_dir: Path, process: subprocess.Popen[bytes]) -> None:
     assert process.stdout is not None
     answer = process.stdout.readline().decode("utf-8", "replace").strip()
     if answer != "READY":
@@ -275,50 +297,100 @@ def _start(extract_dir: Path) -> None:
     _SERVERS[os.fspath(extract_dir)] = process
 
 
-def project_catalog_tree(
+def _start(extract_dir: Path) -> None:
+    _await_ready(extract_dir, _launch(extract_dir))
+
+
+class PreparedTree:
+    """An on-demand tree whose image is already opening, in this process and in its provider
+    process, while the catalog pass reads the volume: each open re-plans the whole NTFS volume."""
+
+    def __init__(self, extract_dir: Path, meta: dict[str, object]) -> None:
+        self.extract_dir = extract_dir
+        self.meta = meta
+        self.image = _in_background(lambda: open_catalog_image(meta), "rapidtriage-lazy-tree-plan")
+        self.server = _launch(extract_dir, meta)
+
+    def abandon(self) -> None:
+        """Stop the provider process that was waiting for a plan."""
+        if self.server.poll() is None:
+            assert self.server.stdin is not None
+            self.server.stdin.close()
+            try:
+                self.server.wait(timeout=_STOP_WAIT_SECONDS)
+            except subprocess.TimeoutExpired:
+                self.server.kill()
+                self.server.wait()
+        if self.server.stdout is not None:
+            self.server.stdout.close()
+
+
+def prepare_catalog_tree(
     extract_dir: Path,
-    catalog_path: Path,
     *,
     segments: Sequence[Path],
     byte_offset: int,
     partition_size: int,
     include_deleted: bool,
+) -> PreparedTree:
+    """Start opening the image for an on-demand tree; call before the catalog pass so both opens
+    overlap it, then :func:`project_catalog_tree` (or ``abandon`` without a catalog)."""
+    extract_dir.parent.mkdir(parents=True, exist_ok=True)
+    return PreparedTree(
+        extract_dir,
+        {
+            "version": PLAN_VERSION,
+            "extract_dir": os.fspath(extract_dir),
+            "segments": [os.fspath(item) for item in segments],
+            "byte_offset": int(byte_offset),
+            "partition_size": int(partition_size),
+            "include_deleted": bool(include_deleted),
+        },
+    )
+
+
+def project_catalog_tree(
+    prepared: PreparedTree,
+    catalog_path: Path,
+    *,
     mft_path: Path | None = None,
 ) -> dict[str, object]:
     """Plan the on-demand tree from the image's own walk and the catalog written for it, mark
     ``extract_dir`` as the virtualization root and start its provider process."""
     from .e01_native import DELETED_SWEEP_DIR
 
-    created_ns = time.time_ns()
-    instance_id = new_instance_id()
-    meta: dict[str, object] = {
-        "version": PLAN_VERSION,
-        "extract_dir": os.fspath(extract_dir),
-        "segments": [os.fspath(item) for item in segments],
-        "byte_offset": int(byte_offset),
-        "partition_size": int(partition_size),
-        "include_deleted": bool(include_deleted),
-        "created_ns": created_ns,
-        "instance_id": instance_id.hex(),
-    }
-    sizes = catalog_sizes(catalog_path)
-    image = open_catalog_image(meta)
-    rows = plan_rows(image.entries(), sizes, extract_dir=extract_dir)
-    mft_bytes = None
-    if mft_path is not None:
-        mft_path.parent.mkdir(parents=True, exist_ok=True)
-        mft_bytes = int(image.write_mft(str(mft_path)))
-    del image
-    files = [row for row in rows if not row[4]]
-    meta["entries"] = len(rows)
-    plan_path = plan_path_for(extract_dir)
-    write_plan(plan_path, rows, meta)
-    extract_dir.mkdir(parents=True, exist_ok=True)
-    marked = mark_root(os.fspath(extract_dir), instance_id)
-    if marked != 0:
-        raise OSError(f"PrjMarkDirectoryAsPlaceholder failed (HRESULT 0x{marked & 0xFFFFFFFF:08X}) for {extract_dir}")
-    with _SERVERS_LOCK:
-        _start(extract_dir)
+    extract_dir = prepared.extract_dir
+    try:
+        instance_id = new_instance_id()
+        meta: dict[str, object] = {
+            **prepared.meta, "created_ns": time.time_ns(), "instance_id": instance_id.hex()
+        }
+        sizes = catalog_sizes(catalog_path)
+        image = prepared.image.result()
+        rows = plan_rows(image.entries(), sizes, extract_dir=extract_dir)
+        mft_bytes = None
+        if mft_path is not None:
+            mft_path.parent.mkdir(parents=True, exist_ok=True)
+            mft_bytes = int(image.write_mft(str(mft_path)))
+        del image
+        files = [row for row in rows if not row[4]]
+        meta["entries"] = len(rows)
+        plan_path = plan_path_for(extract_dir)
+        write_plan(plan_path, rows, meta)
+        extract_dir.mkdir(parents=True, exist_ok=True)
+        marked = mark_root(os.fspath(extract_dir), instance_id)
+        if marked != 0:
+            raise OSError(
+                f"PrjMarkDirectoryAsPlaceholder failed (HRESULT 0x{marked & 0xFFFFFFFF:08X}) for {extract_dir}"
+            )
+        assert prepared.server.stdin is not None
+        prepared.server.stdin.write(_PLAN_LINE)
+        prepared.server.stdin.flush()
+        with _SERVERS_LOCK:
+            _await_ready(extract_dir, prepared.server)
+    except BaseException:
+        prepared.abandon()
+        raise
     deleted_prefix = DELETED_SWEEP_DIR + "/"
     return {
         "mode": "lazy",
@@ -387,11 +459,22 @@ def _write_stats(extract_dir: Path, provider: ProjectedTree) -> None:
     os.replace(temporary, target)
 
 
-def serve(extract_dir: Path) -> int:
-    """Serve one planned tree until standard input closes (the parent stopped it or exited)."""
+def serve(extract_dir: Path, early_meta: Mapping[str, object] | None = None) -> int:
+    """Serve one planned tree until standard input closes (the parent stopped it or exited). With
+    ``early_meta`` the image opens at once and the tree waits for the parent's plan line."""
     plan_path = plan_path_for(extract_dir)
-    meta = read_plan_meta(plan_path)
-    tree = PlanTree(plan_path, lambda: open_catalog_image(meta))
+    if early_meta is not None:
+        image = _in_background(lambda: open_catalog_image(early_meta), "rapidtriage-lazy-tree-image")
+        if sys.stdin.buffer.readline() != _PLAN_LINE:
+            # WHY: the parent abandoned the tree; the EWF image may still be opening in Rust, so the
+            # process ends without waiting for that thread.
+            sys.stdout.flush()
+            os._exit(0)
+        meta = read_plan_meta(plan_path)
+    else:
+        meta = read_plan_meta(plan_path)
+        image = _in_background(lambda: open_catalog_image(meta), "rapidtriage-lazy-tree-image")
+    tree = PlanTree(plan_path, image.result)
     provider = ProjectedTree(os.fspath(extract_dir), tree, created_ns=int(meta["created_ns"]))
     result = provider.start()
     if result != 0:
@@ -414,4 +497,5 @@ def serve(extract_dir: Path) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(serve(Path(sys.argv[1])))
+    _early = json.loads(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[2] == _EARLY_FLAG else None
+    raise SystemExit(serve(Path(sys.argv[1]), _early))

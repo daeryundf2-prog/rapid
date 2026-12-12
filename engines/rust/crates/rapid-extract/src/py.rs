@@ -471,53 +471,58 @@ impl CatalogImage {
     #[new]
     #[pyo3(signature = (segments, partition_offset, partition_size, include_deleted=false))]
     fn new(
+        py: Python<'_>,
         segments: Vec<PathBuf>,
         partition_offset: u64,
         partition_size: u64,
         include_deleted: bool,
     ) -> PyResult<Self> {
-        catch_panic(move || -> Result<Self, String> {
-            let volume = open_catalog_source(&segments, partition_offset, partition_size)?;
-            let ntfs = Ntfs::open(volume)?;
-            let options = Options {
-                extract_dir: PathBuf::new(),
-                limit: i128::MAX,
-                include_deleted,
-                priority_paths: Vec::new(),
-                progress: Box::new(|_| Ok(())),
-                progress_every: u64::MAX,
-                threads: 1,
-                space: None,
-                skip_extensions: HashSet::new(),
-            };
-            let (jobs, dirs, _stats, _collisions) = crate::extract::plan(&ntfs, &options)?;
-            let mut entries = Vec::with_capacity(dirs.len() + jobs.len());
-            for dir in &dirs {
-                let relative = dir.to_string_lossy().replace('\\', "/");
-                if relative.is_empty() {
-                    continue; // WHY: the extraction root itself, never one of its own listed entries.
+        // WHY: planning walks the whole NTFS volume (minutes); other Python threads, such as the
+        // catalog pass this open overlaps, keep running meanwhile.
+        py.allow_threads(move || {
+            catch_panic(move || -> Result<Self, String> {
+                let volume = open_catalog_source(&segments, partition_offset, partition_size)?;
+                let ntfs = Ntfs::open(volume)?;
+                let options = Options {
+                    extract_dir: PathBuf::new(),
+                    limit: i128::MAX,
+                    include_deleted,
+                    priority_paths: Vec::new(),
+                    progress: Box::new(|_| Ok(())),
+                    progress_every: u64::MAX,
+                    threads: 1,
+                    space: None,
+                    skip_extensions: HashSet::new(),
+                };
+                let (jobs, dirs, _stats, _collisions) = crate::extract::plan(&ntfs, &options)?;
+                let mut entries = Vec::with_capacity(dirs.len() + jobs.len());
+                for dir in &dirs {
+                    let relative = dir.to_string_lossy().replace('\\', "/");
+                    if relative.is_empty() {
+                        continue; // WHY: the extraction root itself, never one of its own listed entries.
+                    }
+                    entries.push((relative, true, 0u64, None, None));
                 }
-                entries.push((relative, true, 0u64, None, None));
-            }
-            let mut by_path = HashMap::with_capacity(jobs.len());
-            for job in jobs {
-                let relative = job.key.0.to_string_lossy().replace('\\', "/");
-                let times = job.times;
-                entries.push((
-                    relative.clone(),
-                    false,
-                    job.size.max(0) as u64,
-                    times.map(|t| t.modified as i64),
-                    times.map(|t| t.accessed as i64),
-                ));
-                by_path.insert(relative, job);
-            }
-            Ok(CatalogImage {
-                state: Mutex::new(CatalogState {
-                    ntfs,
-                    jobs: by_path,
-                    entries,
-                }),
+                let mut by_path = HashMap::with_capacity(jobs.len());
+                for job in jobs {
+                    let relative = job.key.0.to_string_lossy().replace('\\', "/");
+                    let times = job.times;
+                    entries.push((
+                        relative.clone(),
+                        false,
+                        job.size.max(0) as u64,
+                        times.map(|t| t.modified as i64),
+                        times.map(|t| t.accessed as i64),
+                    ));
+                    by_path.insert(relative, job);
+                }
+                Ok(CatalogImage {
+                    state: Mutex::new(CatalogState {
+                        ntfs,
+                        jobs: by_path,
+                        entries,
+                    }),
+                })
             })
         })
         .map_err(PyRuntimeError::new_err)
