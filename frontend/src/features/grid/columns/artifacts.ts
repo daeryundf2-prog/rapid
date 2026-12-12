@@ -6,7 +6,6 @@ import { artifactTypeLabel } from "../../filters/typeLabels";
 import { type CatalogFamily, familyById, familyForKind, familyForTypes, ruleById } from "../../flags/catalog";
 import { parseFlags } from "../../flags/flags";
 import { kindsForCategory } from "../../tree/categories";
-import { serverPathFilter } from "../gridUtils";
 import type { CollectionDef, ColumnSpec } from "../types";
 import {
   AGENT_ROLE_KO,
@@ -934,7 +933,7 @@ export const artifactsCollection: CollectionDef = {
       query.offset,
       query.limit,
       signal,
-      query.pathContains?.trim() || serverPathFilter(query.text),
+      query.pathContains?.trim() || undefined,
       !query.ref.kind && query.ref.category
         ? (available) => kindsForCategory(query.ref.category as string, available)
         : undefined,
@@ -942,6 +941,7 @@ export const artifactsCollection: CollectionDef = {
       query.artifactTypes,
       { ids: query.flags, grade: query.flagGrade, fields: query.fields, conditions: query.rowConditions },
       { names: query.channels, groups: query.channelGroups },
+      query.text,
     ),
   mapRow: (raw, index, ctx) => {
     const details = isRecord(raw.details) ? raw.details : {};

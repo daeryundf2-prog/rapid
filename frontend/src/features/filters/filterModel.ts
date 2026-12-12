@@ -185,11 +185,27 @@ export function hasActiveFilters(filters: FilterState): boolean {
 
 // --- partitioning -----------------------------------------------------------
 
-/** Collections whose API applies the row conditions (r4 §2.3: time, clock, 부분 결과, 콘텐츠 유형). */
 export const CONDITION_SERVER_COLLECTIONS: ReadonlySet<string> = new Set(["artifacts", "files", "timeline"]);
 
-/** Collections whose API filters 특이사항 (`flag=` / `flag_grade=`, plan §3.1 조인). */
 export const FLAG_SERVER_COLLECTIONS: ReadonlySet<string> = new Set(["artifacts", "files", "analysis"]);
+
+export const TYPE_SERVER_COLLECTIONS: ReadonlySet<string> = new Set([
+  "artifacts",
+  "files",
+  "timeline",
+  "docs",
+  "indicators",
+  "analysis",
+]);
+
+export const TEXT_SERVER_COLLECTIONS: ReadonlySet<string> = new Set([
+  "artifacts",
+  "files",
+  "timeline",
+  "docs",
+  "indicators",
+  "analysis",
+]);
 
 export interface FilterPlan {
   server: {
@@ -311,13 +327,13 @@ export function partitionFilters(
     } else clientLabels.push(...names);
   }
   if (filters.types.length) {
-    if (ref.id === "artifacts") {
+    if (TYPE_SERVER_COLLECTIONS.has(ref.id)) {
       server.artifactTypes = [...filters.types];
       serverLabels.push("유형");
     } else clientLabels.push("유형");
   }
   if (filters.ext.length) {
-    if (ref.id === "search") {
+    if (ref.id === "search" || (ref.id === "files" && filters.types.length === 0)) {
       server.extension = [...filters.ext];
       serverLabels.push("확장자");
     } else clientLabels.push("확장자");

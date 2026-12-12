@@ -3,7 +3,7 @@
  * 값은 하나도 지우지 않되, 중복과 빈 줄은 접어 둔다 — 접힌 것은 키보드로 펼쳐 읽을 수 있어야 한다.
  */
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
@@ -55,14 +55,15 @@ function openLines(head: HTMLElement): string[] {
   return Array.from(lines.querySelectorAll("dt")).map((dt) => dt.textContent ?? "");
 }
 
-describe("레코드 요약: 두 줄만 펴 둔다 (F18)", () => {
-  it("대상·시각만 보이고 증거·원본·위치는 접힘 안에 있다", () => {
+describe("레코드 요약: 요약·시각·출처를 펴 두고 내부 값은 접는다 (F18)", () => {
+  it("요약·시각·출처가 순서대로 보이고 증거·원본·위치는 접힘 안에 있다", () => {
     render(<RecordHead model={MODEL} target={TARGET} row={recordRow()} onOpen={() => {}} />);
     const head = screen.getByTestId("record-head");
-    expect(openLines(head)).toEqual(["대상", "마지막 방문 시각"]);
+    expect(openLines(head)).toEqual(["요약", "마지막 방문 시각", "출처"]);
     const fold = screen.getByTestId("record-head-more") as HTMLDetailsElement;
     expect(fold.open).toBe(false);
-    expect(within(fold).getByText(RECORD_HEAD_MORE)).toBeTruthy();
+    expect(fold.querySelector("summary")?.textContent).toContain(RECORD_HEAD_MORE);
+    expect(fold.querySelector("summary")?.textContent).toMatch(/4개 숨김/);
     // 접혀 있어도 값은 DOM 에 그대로 있다 (지운 것이 아니라 접은 것).
     expect(Array.from(fold.querySelectorAll("dt")).map((dt) => dt.textContent)).toEqual([
       "증거",
@@ -74,7 +75,7 @@ describe("레코드 요약: 두 줄만 펴 둔다 (F18)", () => {
   it("요약 줄을 누르면 펼쳐지고, 펼침 상태는 다음 행에서도 유지된다", async () => {
     const view = render(<RecordHead model={MODEL} target={TARGET} row={recordRow()} onOpen={() => {}} />);
     const fold = screen.getByTestId("record-head-more") as HTMLDetailsElement;
-    fireEvent.click(within(fold).getByText(RECORD_HEAD_MORE));
+    fireEvent.click(fold.querySelector("summary") as HTMLElement);
     expect(fold.open).toBe(true);
     expect(screen.getByTestId("record-head-locator").textContent).toContain("레코드=3");
     // toggle 이벤트는 다음 태스크에 온다 (세션 기억은 그때 갱신된다).

@@ -7,7 +7,14 @@ import { useAppStore } from "../../state/store";
 import { navigate } from "./adapter";
 import { targetKey } from "./domains";
 import { LiveRunBanner } from "./LiveRunBanner";
-import { filterEmptyNodes, flagCountsText, flattenVisible, type TreeModelNode, UNKNOWN_COUNT } from "./model";
+import {
+  CHECKED_EMPTY_LABEL,
+  filterEmptyNodes,
+  flagCountsText,
+  flattenVisible,
+  type TreeModelNode,
+  UNKNOWN_COUNT,
+} from "./model";
 import { useTreePrefs } from "./treePrefs";
 import { useTreeState } from "./useTreeModel";
 import "../flags/flags.css";
@@ -19,6 +26,7 @@ const TYPE_AHEAD_RESET_MS = 600;
 function treeItemLabel(node: TreeModelNode): string {
   const label = node.marker ? `${node.label} (${node.marker})` : node.label;
   const flags = node.flagCounts ? `, ${flagCountsText(node.flagCounts)}` : "";
+  if (node.checkedEmpty) return `${label}, ${CHECKED_EMPTY_LABEL}${flags}`;
   if (node.count === undefined) return `${label}${flags}`;
   if (node.count === UNKNOWN_COUNT) return `${label}, 건수 미상${flags}`;
   return typeof node.count === "number"
@@ -322,8 +330,14 @@ export function EvidenceTree({ runId }: { runId: string }) {
                 emptyReason ? `결과 없음: ${emptyReason}` : node.id === "flags" ? node.note : undefined
               }
               data-hidden-empty={emptyReason ? "" : undefined}
-              title={node.disabledReason ?? (emptyReason ? `결과 없음: ${emptyReason}` : node.note)}
-              className={`case-tree-item${isSelected ? " selected" : ""}${node.disabledReason ? " disabled" : ""}${node.count === 0 ? " is-empty" : ""}${node.dimmed || emptyReason ? " is-dimmed" : ""}`}
+              data-checked-empty={node.checkedEmpty ? "" : undefined}
+              title={
+                node.disabledReason ??
+                (emptyReason
+                  ? `결과 없음: ${emptyReason}`
+                  : (node.note ?? (node.checkedEmpty ? CHECKED_EMPTY_LABEL : undefined)))
+              }
+              className={`case-tree-item${isSelected ? " selected" : ""}${node.disabledReason ? " disabled" : ""}${node.count === 0 ? " is-empty" : ""}${node.checkedEmpty ? " is-checked-empty" : ""}${node.dimmed || emptyReason ? " is-dimmed" : ""}`}
               style={{ paddingInlineStart: `calc(var(--space-2) + ${level - 1} * var(--space-4))` }}
               onFocus={() => setFocusedId(node.id)}
               onClick={(event) => {
@@ -372,13 +386,20 @@ export function EvidenceTree({ runId }: { runId: string }) {
                 ) : null;
               })()}
               {/* Counts stay hidden until the first load settles (review #11): no "—" flicker. */}
-              {node.count !== undefined && !loading && (
-                <span
-                  className={`badge muted${node.strongCount && node.count !== 0 ? " strong" : ""}`}
-                  aria-hidden="true"
-                >
-                  {typeof node.count === "number" ? node.count.toLocaleString("ko-KR") : node.count}
+              {node.checkedEmpty && !loading ? (
+                <span className="badge muted is-checked-empty" aria-hidden="true">
+                  {CHECKED_EMPTY_LABEL}
                 </span>
+              ) : (
+                node.count !== undefined &&
+                !loading && (
+                  <span
+                    className={`badge muted${node.strongCount && node.count !== 0 ? " strong" : ""}`}
+                    aria-hidden="true"
+                  >
+                    {typeof node.count === "number" ? node.count.toLocaleString("ko-KR") : node.count}
+                  </span>
+                )
               )}
             </li>
           );

@@ -37,21 +37,33 @@ export interface RecordHeadProps {
 export function RecordHead({ model, target, onOpen }: RecordHeadProps) {
   const open = model.open;
   const [expanded, setExpanded] = useState(headExpanded);
+  const summaryText = model.summary ?? model.target;
+  const hiddenCount = 1 + (model.sourcePath ? 1 : 0) + Math.max(1, model.locator.length);
   return (
     <section className="record-head" aria-label="레코드 요약" data-testid="record-head">
       <dl className="record-head-lines">
-        {model.target ? (
+        {summaryText ? (
           <>
-            <dt>대상</dt>
-            <dd className="record-head-target viewer-break">{model.target}</dd>
+            <dt>요약</dt>
+            <dd className="record-head-target viewer-break" data-testid="record-head-summary">
+              {summaryText}
+            </dd>
           </>
         ) : null}
         {model.time ? (
           <>
             <dt>{model.time.label}</dt>
-            <dd>{model.time.text}</dd>
+            <dd data-testid="record-head-time">{model.time.text}</dd>
           </>
         ) : null}
+        <dt>출처</dt>
+        <dd className="record-head-path" data-testid="record-head-source">
+          {model.sourcePath ? (
+            <MiddlePath path={model.sourcePath} whole />
+          ) : (
+            (model.source ?? model.evidence ?? `런 ${target.runId}`)
+          )}
+        </dd>
       </dl>
       <div className="record-head-row">
         <details
@@ -63,7 +75,7 @@ export function RecordHead({ model, target, onOpen }: RecordHeadProps) {
             setExpanded(headExpanded);
           }}
         >
-          <summary>{RECORD_HEAD_MORE}</summary>
+          <summary>{`${RECORD_HEAD_MORE} (${hiddenCount}개 숨김)`}</summary>
           <dl className="record-head-lines">
             <dt>증거</dt>
             <dd>{model.evidence ?? `런 ${target.runId}`}</dd>

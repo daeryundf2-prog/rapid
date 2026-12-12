@@ -84,12 +84,13 @@ describe("domain tree review fixes", () => {
     expect(findTreeNode(model, "domain:eventlog")?.count).toBe(100);
   });
 
-  it("침해사고 › 웹셸 exists, renders at 0건 dimmed with a reason, and carries kind + artifact_type (17)", () => {
+  it("침해사고 › 웹셸 exists, renders at 0건 as checked-empty, and carries kind + artifact_type (17)", () => {
     const model = buildTreeModel({ tree });
     const webshell = findTreeNode(model, "domain:incident")?.children?.find((c) => c.label === "웹셸");
     expect(webshell).toMatchObject({
       count: 0,
-      disabledReason: "이 런에는 해당 데이터가 없습니다",
+      checkedEmpty: true,
+      disabledReason: undefined,
       target: { collection: "artifacts", kind: "windows-system", types: ["webshell-source-candidate"] },
     });
     const weblog = findTreeNode(model, "domain:incident")?.children?.find((c) => c.label === "웹 서버 로그");
