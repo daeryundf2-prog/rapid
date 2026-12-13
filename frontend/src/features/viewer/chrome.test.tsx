@@ -87,6 +87,28 @@ describe("레코드 요약: 요약·시각·출처를 펴 두고 내부 값은 �
     expect((screen.getByTestId("record-head-more") as HTMLDetailsElement).open).toBe(true);
   });
 
+  it("펼친 상태에서는 요약 줄에 '숨김' 문구를 표시하지 않는다 (review #31)", async () => {
+    render(<RecordHead model={MODEL} target={TARGET} row={recordRow()} onOpen={() => {}} />);
+    const fold = screen.getByTestId("record-head-more") as HTMLDetailsElement;
+    const summary = fold.querySelector("summary") as HTMLElement;
+    expect(summary.textContent).toBe(`${RECORD_HEAD_MORE} (4개 숨김)`);
+
+    fireEvent.click(summary);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(fold.open).toBe(true);
+    expect(summary.textContent).not.toContain("숨김");
+    expect(summary.textContent).toBe(`${RECORD_HEAD_MORE} (접기)`);
+
+    fireEvent.click(summary);
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(fold.open).toBe(false);
+    expect(summary.textContent).toBe(`${RECORD_HEAD_MORE} (4개 숨김)`);
+  });
+
   it("인용 복사는 사라지고 원본 위치 열기 하나만 남는다", () => {
     const opened: unknown[] = [];
     render(<RecordHead model={MODEL} target={TARGET} row={recordRow()} onOpen={(o) => opened.push(o)} />);
