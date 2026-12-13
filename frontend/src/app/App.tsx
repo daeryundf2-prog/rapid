@@ -44,7 +44,7 @@ function DocumentTitleSync() {
   useEffect(() => {
     const run =
       route.runId && activeRunName ? { run_id: route.runId, request: { root: activeRunName } } : null;
-    document.title = unauthorized ? "연결 — RapidForensic" : routeDocumentTitle(route, run);
+    document.title = unauthorized ? "연결 — Rapid" : routeDocumentTitle(route, run);
   }, [unauthorized, route, activeRunName]);
 
   return null;
