@@ -76,20 +76,44 @@ export function clearAuthToken(): void {
   }
 }
 
-export function errorMessageFromDetail(detail: unknown): string {
-  if (typeof detail === "string") return detail;
+function fallbackErrorMessage(status?: number): string {
+  return typeof status === "number" && status > 0
+    ? `요청에 실패했습니다 (HTTP ${status})`
+    : "요청에 실패했습니다";
+}
+
+export function errorMessageFromDetail(detail: unknown, status?: number): string {
+  if (typeof detail === "string") {
+    return detail.trim() ? detail : fallbackErrorMessage(status);
+  }
   // FastAPI validation errors (422): a list of {msg} — show the messages, never "[object Object]".
   if (Array.isArray(detail)) {
     const messages = detail
-      .map((item) => (item && typeof item === "object" && "msg" in item ? String(item.msg) : String(item)))
+      .map((item) => {
+        if (typeof item === "string") return item.trim();
+        if (item && typeof item === "object") {
+          if ("msg" in item && typeof (item as { msg?: unknown }).msg === "string")
+            return String((item as { msg: string }).msg).trim();
+          if ("message" in item && typeof (item as { message?: unknown }).message === "string")
+            return String((item as { message: string }).message).trim();
+          return "";
+        }
+        return item == null ? "" : String(item).trim();
+      })
       .filter(Boolean);
     if (messages.length) return messages.join(" · ");
+    return fallbackErrorMessage(status);
   }
-  if (detail && typeof detail === "object" && "message" in detail) {
-    const message = (detail as { message?: unknown }).message;
-    if (typeof message === "string") return message;
+  if (detail && typeof detail === "object") {
+    const obj = detail as { message?: unknown; detail?: unknown; error?: unknown };
+    for (const candidate of [obj.message, obj.detail, obj.error]) {
+      if (typeof candidate === "string" && candidate.trim()) return candidate;
+    }
+    return fallbackErrorMessage(status);
   }
-  return String(detail || "Request failed");
+  if (detail == null) return fallbackErrorMessage(status);
+  const text = String(detail).trim();
+  return text || fallbackErrorMessage(status);
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -105,7 +129,7 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
   if (!response.ok) {
     const detail = await response.json().catch(() => ({ detail: response.statusText }));
     const raw = (detail as { detail?: unknown }).detail ?? detail;
-    throw new ApiError(errorMessageFromDetail(raw), response.status, raw);
+    throw new ApiError(errorMessageFromDetail(raw, response.status), response.status, raw);
   }
   const contentType = response.headers.get("content-type") || "";
   return (contentType.includes("application/json") ? response.json() : response.text()) as Promise<T>;
@@ -124,7 +148,7 @@ export async function apiResponse(path: string, init: { signal?: AbortSignal } =
   if (!response.ok) {
     const detail = await response.json().catch(() => ({ detail: response.statusText }));
     const raw = (detail as { detail?: unknown }).detail ?? detail;
-    throw new ApiError(errorMessageFromDetail(raw), response.status, raw);
+    throw new ApiError(errorMessageFromDetail(raw, response.status), response.status, raw);
   }
   return response;
 }
@@ -170,6 +194,6 @@ export async function downloadFile(path: string, fallbackName: string): Promise<
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
   return filename;
 }
