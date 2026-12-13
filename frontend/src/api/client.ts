@@ -35,6 +35,14 @@ export class ApiError extends Error {
   }
 }
 
+function safeDecodeToken(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export function captureFragmentToken(
   hash: string = window.location.hash,
   apply: (token: string) => void = setAuthToken,
@@ -42,7 +50,7 @@ export function captureFragmentToken(
 ): boolean {
   const match = hash.match(/[#&]token=([^&]+)/);
   if (!match?.[1]) return false;
-  apply(decodeURIComponent(match[1]));
+  apply(safeDecodeToken(match[1]));
   strip();
   return true;
 }
@@ -53,7 +61,15 @@ function stripFragment(): void {
 
 export function authToken(): string {
   try {
-    return window.sessionStorage.getItem(TOKEN_KEY) || window.localStorage.getItem(TOKEN_KEY) || "";
+    const current = window.sessionStorage.getItem(TOKEN_KEY);
+    if (current) return current;
+    const legacy = window.localStorage.getItem(TOKEN_KEY);
+    if (legacy) {
+      window.sessionStorage.setItem(TOKEN_KEY, legacy);
+      window.localStorage.removeItem(TOKEN_KEY);
+      return legacy;
+    }
+    return "";
   } catch {
     return "";
   }
@@ -62,6 +78,7 @@ export function authToken(): string {
 export function setAuthToken(token: string): void {
   try {
     window.sessionStorage.setItem(TOKEN_KEY, token);
+    window.localStorage.removeItem(TOKEN_KEY);
   } catch {
     // Storage may be disabled; the caller still sees 401s and can re-enter it.
   }
