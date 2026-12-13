@@ -3,9 +3,11 @@
 /** WHY: activity rows span several artifact kinds (core/user_activity.py ARTIFACT_ACTION_MAP), its own pane. */
 
 import { useQuery } from "@tanstack/react-query";
-import { useId } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
+import { useId, useRef } from "react";
 import { ApiError } from "../../api/client";
 import { useRoute, useTimezone } from "../../state/hooks";
+import { observeScrollRect } from "../derived/virtualRect";
 import {
   directInferredChipText,
   USER_ACTIVITY_COLUMNS,
@@ -19,12 +21,16 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : "사용자 행위를 불러오지 못했습니다";
 }
 
+const ROW_HEIGHT = 28;
+const GRID_TEMPLATE = USER_ACTIVITY_COLUMNS.map(() => "1fr").join(" ");
+
 export function UserActivityPane() {
   const { route, navigate } = useRoute();
   const runId = route.runId ?? "";
   const category = typeof route.kind === "string" ? route.kind : undefined;
   const headingId = useId();
   const { timezone } = useTimezone();
+  const scrollRef = useRef<HTMLDivElement>(null);
 
   const summary = useQuery({
     queryKey: userActivitySummaryKey(runId),
@@ -39,6 +45,17 @@ export function UserActivityPane() {
     enabled: Boolean(runId),
     retry: false,
   });
+
+  const rowList = rows.data?.rows ?? [];
+  const virtualizer = useVirtualizer({
+    count: rowList.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => ROW_HEIGHT,
+    overscan: 10,
+    observeElementRect: observeScrollRect,
+    initialRect: { width: 1000, height: 600 },
+  });
+  const virtualItems = virtualizer.getVirtualItems();
 
   if (!runId) return null;
 
@@ -73,47 +90,63 @@ export function UserActivityPane() {
           {errorText(summary.error)}
         </p>
       ) : null}
-      <div
-        role="table"
-        className="derived-grid"
-        aria-label="사용자 행위 표"
-        data-testid="user-activity-grid"
-        style={{ gridTemplateColumns: USER_ACTIVITY_COLUMNS.map(() => "1fr").join(" ") }}
-      >
-        <div role="row" className="derived-row derived-row-head">
-          {USER_ACTIVITY_COLUMNS.map((col) => (
-            <div key={col.id} role="columnheader" className="derived-cell derived-head-cell">
-              {col.header}
-            </div>
-          ))}
-        </div>
-        {(rows.data?.rows ?? []).map((row) => (
-          <div
-            key={`${row.time}:${row.user}:${row.action}:${row.target}:${row.basis}`}
-            role="row"
-            className="derived-row"
-          >
+      <div ref={scrollRef} className="derived-grid-wrap">
+        <div
+          role="table"
+          className="derived-grid"
+          aria-label="사용자 행위 표"
+          aria-rowcount={rowList.length + 1}
+          aria-colcount={USER_ACTIVITY_COLUMNS.length}
+          data-testid="user-activity-grid"
+          style={{ gridTemplateColumns: GRID_TEMPLATE }}
+        >
+          <div role="row" aria-rowindex={1} className="derived-row derived-row-head">
             {USER_ACTIVITY_COLUMNS.map((col) => (
-              <div
-                key={col.id}
-                role="cell"
-                className={`derived-cell${col.mono ? " derived-mono" : ""}`}
-                title={col.id === "user" ? userCellTooltip(row) : col.text(row, timezone)}
-              >
-                {col.text(row, timezone) || <span className="grid-cell-empty">—</span>}
+              <div key={col.id} role="columnheader" className="derived-cell derived-head-cell">
+                {col.header}
               </div>
             ))}
           </div>
-        ))}
+          <div role="rowgroup" className="derived-grid-body" style={{ height: virtualizer.getTotalSize() }}>
+            {virtualItems.map((item) => {
+              const row = rowList[item.index];
+              if (!row) return null;
+              return (
+                <div
+                  key={`${row.time}:${row.user}:${row.action}:${row.target}:${row.basis}:${item.index}`}
+                  role="row"
+                  aria-rowindex={item.index + 2}
+                  className="derived-row derived-row-virtual"
+                  style={{
+                    gridTemplateColumns: GRID_TEMPLATE,
+                    height: item.size,
+                    transform: `translateY(${item.start}px)`,
+                  }}
+                >
+                  {USER_ACTIVITY_COLUMNS.map((col) => (
+                    <div
+                      key={col.id}
+                      role="cell"
+                      className={`derived-cell${col.mono ? " derived-mono" : ""}`}
+                      title={col.id === "user" ? userCellTooltip(row) : col.text(row, timezone)}
+                    >
+                      {col.text(row, timezone) || <span className="grid-cell-empty">—</span>}
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        {rows.isError ? (
+          <p className="derived-notice" role="note">
+            {errorText(rows.error)}
+          </p>
+        ) : null}
+        {!rows.isPending && !rows.isError && rowList.length === 0 ? (
+          <p className="derived-hint">이 범주에는 행이 없습니다.</p>
+        ) : null}
       </div>
-      {rows.isError ? (
-        <p className="derived-notice" role="note">
-          {errorText(rows.error)}
-        </p>
-      ) : null}
-      {!rows.isPending && !rows.isError && (rows.data?.rows.length ?? 0) === 0 ? (
-        <p className="derived-hint">이 범주에는 행이 없습니다.</p>
-      ) : null}
     </section>
   );
 }
