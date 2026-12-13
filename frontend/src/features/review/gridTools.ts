@@ -163,6 +163,7 @@ export function propagateCommand(): Command {
 }
 
 export function csvReason(host: GridCommandHost): string | undefined {
+  if (host.reportDraft) return host.reportDraft.reason || undefined;
   if (!host.runId) return NO_CASE;
   const rows = host.getSelectedRows();
   if (rows.length === 0) {
@@ -196,6 +197,7 @@ export function csvExportNotice(loaded: number, selected: number, name: string):
 }
 
 export async function exportSelectionCsv(host: GridCommandHost): Promise<string> {
+  if (host.reportDraft) return host.reportDraft.download();
   const runId = host.runId;
   if (!runId) throw new Error(NO_CASE);
   const rows = host.getSelectedRows();

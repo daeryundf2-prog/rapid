@@ -39,13 +39,14 @@ from .fs_tree import (
     require_folder,
     special_counts,
     special_nodes,
+    stable_files_payload,
 )
 from .helpers import (
     get_job,
-    get_named_output,
     get_output_path,
     resolve_allowed_source_file,
 )
+from .json_rows import LazyRows, StaleIndexError, large_output_index
 from .media_similar import (
     load_media_index,
     media_groups,
@@ -116,9 +117,20 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
         wanted_scope = parse_scope(scope)
         page_limit = parse_limit(limit)
         cursor = decode_cursor(after)
-        payload = get_named_output(store, run_id, "files")
         files_path = get_output_path(store, run_id, "files")
-        index = FS_INDEX_CACHE.get(files_output_key(run_id, files_path), payload)
+        # Folder navigation needs the same index as /files, not a second full
+        # decode of the inventory on every click. Keep the full parser as fallback.
+        big = large_output_index(files_path)
+        if big is not None:
+            try:
+                payload = {k: big.value(k) for k in ("scan_scope_root", "root") if k in big.keys()}
+                payload.update({k: LazyRows(big, k) for k in SCOPES if big.count(k) is not None})
+                index = FS_INDEX_CACHE.get(files_output_key(run_id, files_path, big.revision), payload)
+            except StaleIndexError:
+                big = None
+        if big is None:
+            key, payload = stable_files_payload(store, run_id)
+            index = FS_INDEX_CACHE.get(key, payload)
         roots = files_roots(payload)
         parts = parse_folder_path(path, roots)
         node = require_folder(index, parts)

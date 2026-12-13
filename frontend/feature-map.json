@@ -396,6 +396,18 @@
       ],
       "context": "features/views/CardView.tsx#CardView"
     },
+    "CaseDashboard.button.계열별 원시 집계 펼치기": {
+      "label": "계열별 원시 집계 펼치기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "계열별 원시 집계 펼치기"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/CaseDashboard.tsx#CaseDashboard"
+    },
     "CaseEditDialog.button.저장": {
       "label": "저장",
       "kind": "action",
@@ -1369,6 +1381,18 @@
       "shortcut": null,
       "api": [],
       "context": "features/filters/FilterBar.tsx#FilterPopoverBody"
+    },
+    "FirstLook.region.먼저 볼 것": {
+      "label": "먼저 볼 것",
+      "kind": "panel",
+      "selector": {
+        "role": "region",
+        "name": "먼저 볼 것"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/FirstLook.tsx#FirstLook"
     },
     "FlagCell.dialog.특이사항 근거": {
       "label": "특이사항 근거",
@@ -2347,6 +2371,18 @@
       "shortcut": null,
       "api": [],
       "context": "features/stages/ReviewReportStage.tsx#ReportPage"
+    },
+    "ReportStrip.region.보고서 초안": {
+      "label": "보고서 초안",
+      "kind": "panel",
+      "selector": {
+        "role": "region",
+        "name": "보고서 초안"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/ReportStrip.tsx#ReportStrip"
     },
     "ResultSection.group.콘텐츠 유형": {
       "label": "콘텐츠 유형",
@@ -7304,6 +7340,83 @@
       "shortcut": "/",
       "api": ["GET /api/runs/{runId}/files"]
     },
+    "first-artifacts": {
+      "label": "first-artifacts",
+      "kind": "action",
+      "selector": {
+        "testId": "first-artifacts"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/FirstLook.tsx#FirstLook"
+    },
+    "first-carve": {
+      "label": "카빙 분석…",
+      "kind": "action",
+      "selector": {
+        "testId": "first-carve"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/FirstLook.tsx#FirstLook"
+    },
+    "first-docs": {
+      "label": "first-docs",
+      "kind": "action",
+      "selector": {
+        "testId": "first-docs"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/FirstLook.tsx#FirstLook"
+    },
+    "first-flag": {
+      "label": "first-flag",
+      "kind": "action",
+      "selector": {
+        "testId": "first-flag"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/FirstLook.tsx#FirstLook"
+    },
+    "first-indicators": {
+      "label": "first-indicators",
+      "kind": "action",
+      "selector": {
+        "testId": "first-indicators"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/FirstLook.tsx#FirstLook"
+    },
+    "first-review": {
+      "label": "first-review",
+      "kind": "action",
+      "selector": {
+        "testId": "first-review"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/FirstLook.tsx#FirstLook"
+    },
+    "first-timeline": {
+      "label": "first-timeline",
+      "kind": "action",
+      "selector": {
+        "testId": "first-timeline"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/FirstLook.tsx#FirstLook"
+    },
     "flag-banner.button.flag-banner-summary": {
       "label": "{value} — 근거 보기",
       "kind": "action",
@@ -9625,6 +9738,17 @@
       "api": [],
       "context": "features/case/ReportDialog.tsx#ReportDialog"
     },
+    "report-download": {
+      "label": "report-download",
+      "kind": "action",
+      "selector": {
+        "testId": "report-download"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/ReportStrip.tsx#ReportStrip"
+    },
     "report-export-primary": {
       "label": "보고서 내보내기…",
       "kind": "action",
@@ -9745,6 +9869,28 @@
       "shortcut": null,
       "api": ["GET /api/runs/{runId}/review-map", "GET /api/runs/{runId}/case"],
       "context": "features/stages/ReviewReportStage.tsx#ReportPage"
+    },
+    "report-strip.button.summary": {
+      "label": "summary",
+      "kind": "action",
+      "selector": {
+        "testId": "report-strip.button.summary"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/ReportStrip.tsx#ReportStrip"
+    },
+    "report-toggle": {
+      "label": "report-toggle",
+      "kind": "action",
+      "selector": {
+        "testId": "report-toggle"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/ReportStrip.tsx#ReportStrip"
     },
     "result-section.button.next-includes": {
       "label": "next.includes",

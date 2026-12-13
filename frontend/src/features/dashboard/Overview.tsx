@@ -4,7 +4,6 @@
  * in ./overview.ts; this file only renders and routes.
  */
 
-import { useQuery } from "@tanstack/react-query";
 import { type ReactNode, useId, useState } from "react";
 import type { ReviewCounts } from "../../api/caseDb";
 import type { CaseDetail } from "../../api/cases";
@@ -14,23 +13,21 @@ import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
 import type { ReviewStatus } from "../../contracts/collection";
 import { Icon, type IconName } from "../../icons";
-import { useRoute, useTimezone } from "../../state/hooks";
-import { formatTimestamp, zoneShort } from "../../utils/time";
+import { useRoute } from "../../state/hooks";
+import { zoneShort } from "../../utils/time";
 import { useRehash } from "../case/IntegritySeal";
 import type { Seal } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
 import { type TreeModelNode, UNKNOWN_COUNT } from "../tree/model";
-import { fetchTimelineHistogram } from "../views/HistogramView";
 import {
-  activityBars,
   activityList,
-  inclusiveTo,
   type QuestionCard,
   type TodoItem,
   todoNoneSentence,
   todoRehashTargets,
   verdictCount,
 } from "./overviewModel";
+import { useActivity } from "./useActivity";
 import type { RunDetail } from "./useDashboardData";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
@@ -393,30 +390,6 @@ export function OverviewFigures({
 
 /** Bars past this count scroll inside the section. */
 const ACTIVITY_SCROLL_FROM = 14;
-
-function useActivity(runId: string, enabled: boolean) {
-  const { route, navigate } = useRoute();
-  const { timezone } = useTimezone();
-  // WHY: The chart and pivot must count the same population of timestamps with known zones.
-  const histogram = useQuery({
-    queryKey: ["timeline-histogram", runId, "kind", "instants"],
-    queryFn: ({ signal }) => fetchTimelineHistogram(runId, signal, undefined, "kind", true),
-    enabled,
-    staleTime: 60_000,
-    retry: false,
-  });
-  const activity = activityBars(histogram.data, timezone);
-  const openRange = (fromMs: number, toMs: number) =>
-    navigate({
-      runId,
-      collection: "timeline",
-      from: new Date(fromMs).toISOString(),
-      to: inclusiveTo(toMs),
-      ...(route.tz ? { tz: route.tz } : {}),
-    });
-  const clock = (ms: number) => formatTimestamp(new Date(ms), timezone, { precision: "minute" }).slice(11);
-  return { histogram, activity, openRange, clock, timezone };
-}
 
 export function ActivityByDate({
   runId,

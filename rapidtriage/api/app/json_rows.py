@@ -18,7 +18,7 @@ missing comma), gets no index (:func:`large_output_index` returns ``None``) and 
 the full parse, so it fails the way it always did and no row is ever served at a shifted
 position. Line breaks may be LF or CRLF; the last line needs no line break.
 
-An index belongs to one file revision ``(st_dev, st_ino, st_size, st_mtime_ns)``. Every read
+An index belongs to one file revision ``(dev, inode, size, mtime_ns, ctime_ns)``. Every read
 re-opens the file and checks that revision first: a file rewritten or appended to after it was
 indexed raises :class:`StaleIndexError` (a :class:`JsonLayoutError`) instead of serving bytes
 at stale offsets, and the next :func:`large_output_index` call indexes the new revision. The
@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, overload
 
-from ...core.jobs import OUTPUT_JSON_CACHE_MAX_BYTES
+from ...core.jobs import OUTPUT_JSON_CACHE_MAX_BYTES, Revision, file_revision
 from .index_cache import SingleFlightIndexCache
 
 # A line break followed by exactly two or four spaces and the line's first character.
@@ -54,10 +54,8 @@ INDEX_CACHE_SIZE = 4
 SCAN_CHUNK_BYTES = 16 * 1024 * 1024
 # Raw JSON bytes of parsed top-level values one index keeps (larger values are parsed on use).
 VALUE_CACHE_MAX_BYTES = 16 * 1024 * 1024
-# Rows of a folder / special node read up front (a larger restriction parses the whole output).
+# Rows read up front (a whole folder when further filtering is required, otherwise one page).
 PREFETCH_ROWS_MAX = 20_000
-
-Revision = tuple[int, int, int, int]
 
 
 class JsonLayoutError(ValueError):
@@ -66,11 +64,6 @@ class JsonLayoutError(ValueError):
 
 class StaleIndexError(JsonLayoutError):
     """The file changed after it was indexed (or while it was being indexed)."""
-
-
-def file_revision(stat: os.stat_result) -> Revision:
-    """``(st_dev, st_ino, st_size, st_mtime_ns)``: a rewrite in place or an atomic replace changes it."""
-    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
 
 
 def _open_revision(path: Path, revision: Revision) -> IO[bytes]:
@@ -312,17 +305,25 @@ class JsonRowIndex:
 
     def rows(self, key: str, start: int, stop: int) -> list[object]:
         """Elements ``[start, stop)`` of top-level array ``key``, parsed from one read."""
-        starts, ends = self._rows[key]
+        starts, _ = self._rows[key]
         stop = min(stop, len(starts))
         if start >= stop:
             return []
-        base = starts[start]
+        return list(self.iter_positions(key, range(start, stop)))
+
+    def iter_positions(self, key: str, positions: Sequence[int]) -> Iterator[object]:
+        """Decode a bounded ascending window, without parsing gaps inside the read."""
+        if not positions:
+            return
+        starts, ends = self._rows[key]
+        base = starts[positions[0]]
         with self._open() as handle:
-            chunk = _read_at(handle, base, ends[stop - 1])
-        try:
-            return [json.loads(chunk[starts[i] - base : ends[i] - base]) for i in range(start, stop)]
-        except ValueError as exc:
-            raise JsonLayoutError(f"unreadable element of {key}") from exc
+            chunk = _read_at(handle, base, ends[positions[-1]])
+        for i in positions:
+            try:
+                yield json.loads(chunk[starts[i] - base : ends[i] - base])
+            except ValueError as exc:
+                raise JsonLayoutError(f"unreadable element of {key}") from exc
 
 
 _UNKEPT = object()
@@ -367,7 +368,9 @@ class LazyRows(Sequence[object]):
 
     def __iter__(self) -> Iterator[object]:
         for start in range(0, self._length, self.CHUNK):
-            yield from self._index.rows(self._key, start, start + self.CHUNK)
+            # Keep the bounded byte read, not a list of thousands of nested objects.
+            stop = min(self._length, start + self.CHUNK)
+            yield from self._index.iter_positions(self._key, range(start, stop))
 
     def __init__(self, index: JsonRowIndex, key: str) -> None:
         self._index = index
@@ -403,16 +406,20 @@ class PrefetchedRows(LazyRows):
     def __init__(self, index: JsonRowIndex, key: str, positions: Sequence[int]) -> None:
         super().__init__(index, key)
         self._rows: dict[int, object] = {}
-        run_start: int | None = None
-        previous = -1
-        for position in [*positions, -1]:
-            if run_start is not None and (position < 0 or position - previous > self.MAX_GAP or position - run_start >= self.CHUNK):
-                for offset, row in enumerate(index.rows(key, run_start, previous + 1)):
-                    self._rows[run_start + offset] = row
-                run_start = None
-            if position >= 0:
-                run_start = position if run_start is None else run_start
-                previous = position
+        if not positions:
+            # Even a page past the end must reject a stale count.
+            with index._open():
+                return
+        start = 0
+        for i in range(1, len(positions) + 1):
+            if (
+                i == len(positions)
+                or positions[i] - positions[i - 1] > self.MAX_GAP
+                or positions[i] - positions[start] >= self.CHUNK
+            ):
+                window = positions[start:i]
+                self._rows.update(zip(window, index.iter_positions(key, window), strict=True))
+                start = i
 
     def __getitem__(self, item):  # type: ignore[override]
         if isinstance(item, int) and item in self._rows:

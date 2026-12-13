@@ -99,6 +99,7 @@ from .fs_tree import (
     parse_folder_path,
     parse_special,
     special_restriction,
+    stable_files_payload,
 )
 from .helpers import (
     allowed_source_roots,
@@ -1991,7 +1992,7 @@ def build_runs_router(
     def _files_path_restriction(
         payload: Mapping[str, object],
         full_payload: Callable[[], Mapping[str, object]],
-        run_id: str,
+        key: tuple[object, ...] | None,
         collection: str,
         path_prefix: str | None,
         recursive: str | None,
@@ -2009,7 +2010,7 @@ def build_runs_router(
         deep = parse_bool(recursive, "recursive")
         restrict: Sequence[int] | None = None
         folder: str | None = None
-        key = files_output_key(run_id, get_output_path(store, run_id, "files"))
+        assert key is not None  # every scoped payload carries the revision used to read it
         index = FS_INDEX_CACHE.get_or_build(key, lambda: build_fs_index(key, full_payload()))
         if path_prefix is not None:
             parts = parse_folder_path(path_prefix, files_roots(payload))
@@ -2241,21 +2242,36 @@ def build_runs_router(
         )
         if big is not None and big.count(collection) is None:
             big = None
-        payload = big.payload_with_placeholders(FILES_COLLECTIONS) if big is not None else get_named_output(store, run_id, "files")
+        key = None
+        if big is not None:
+            payload = big.payload_with_placeholders(FILES_COLLECTIONS)
+            key = files_output_key(run_id, big.path, big.revision)
+        elif path_prefix is not None or special is not None:
+            key, payload = stable_files_payload(store, run_id)
+        else:
+            payload = get_named_output(store, run_id, "files")
         restrict, path_filter = _files_path_restriction(
             payload,
-            (lambda: {**payload, **{key: LazyRows(big, key) for key in FILES_COLLECTIONS if big.count(key) is not None}})
+            (lambda: {**payload, **{name: LazyRows(big, name) for name in FILES_COLLECTIONS if big.count(name) is not None}})
             if big is not None
-            else (lambda: get_named_output(store, run_id, "files")),
-            run_id,
+            else (lambda: payload),
+            key,
             collection,
             path_prefix,
             recursive,
             special,
         )
-        if big is not None and (restrict is None or len(restrict) > PREFETCH_ROWS_MAX):
+        # Without a category predicate the folder index is already the final order:
+        # only the requested page needs decoding. The other predicates excluded
+        # above and the category branch below still inspect their whole selection.
+        prefetch = restrict
+        if big is not None and restrict is not None and not wanted:
+            prefetch = restrict[offset : offset + limit]
+        if big is not None and (prefetch is None or len(prefetch) > PREFETCH_ROWS_MAX):
+            current, payload = stable_files_payload(store, run_id)
+            if current != key:
+                raise StaleIndexError("files changed while applying a folder filter")
             big = None
-            payload = get_named_output(store, run_id, "files")
         if (flag_query.active or wanted or conditions is not None or wanted_ext is not None or text_tokens is not None or restrict is not None) and limit <= 0:
             raise HTTPException(status_code=400, detail=FILTER_LIMIT_MESSAGE)
         source_rows: list[object] | None = None
@@ -2281,7 +2297,7 @@ def build_runs_router(
             all_rows: Sequence[object] = (
                 source_rows
                 if source_rows is not None
-                else PrefetchedRows(big, collection, restrict or ())
+                else PrefetchedRows(big, collection, prefetch or ())
                 if big is not None
                 else (payload.get(collection) if isinstance(payload.get(collection), list) else [])
             )

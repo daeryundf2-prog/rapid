@@ -973,6 +973,8 @@ export const artifactsCollection: CollectionDef = {
       },
       {
         kind,
+        // Keep parser-reported provenance separate from the clickable path and output row id.
+        reportSource: recordSource,
         detail: summary.detail,
         eventId: summary.eventId ?? "",
         channel: summary.channel ?? "",

@@ -112,6 +112,8 @@ export interface Route {
   kind?: string;
   /** Analysis job shown by the analysis node, URL `id=` (collection === "analysis"). */
   analysisId?: string;
+  /** Same collection/selection, projected as a report draft. */
+  report?: boolean;
   /** Review status filter (collection === "review"). */
   status?: ReviewStatus;
   /** Free-text query (search collection: FTS keywords; elsewhere: grid filter). */
@@ -370,6 +372,7 @@ export function parseHash(hash: string): Route {
     const key = eq >= 0 ? pair.slice(0, eq) : pair;
     const value = eq >= 0 ? pair.slice(eq + 1) : "";
     if (key === "q" && value) route.q = safeDecode(value);
+    else if (key === "report" && value === "1") route.report = true;
     else if (key === "row" && value) {
       const ref = decodeRowRef(value);
       if (ref) route.row = ref;
@@ -503,6 +506,7 @@ export function serializeRoute(route: Route): string {
     query.push(`category=${encodeURIComponent(route.category)}`);
   }
   if (collection === "analysis" && route.analysisId) query.push(`id=${encodeURIComponent(route.analysisId)}`);
+  if (route.report) query.push("report=1");
   if (route.q) query.push(`q=${encodeURIComponent(route.q)}`);
   if (route.row) query.push(`row=${encodeRowRef(route.row)}`);
   if (route.row && route.mode) query.push(`mode=${route.mode}`);

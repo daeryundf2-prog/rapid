@@ -596,7 +596,20 @@ export function FilterBar(props: FilterBarProps) {
             value={text}
             placeholder="이 목록에서 찾기 ( / )"
             aria-keyshortcuts="/"
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value;
+              setText(value);
+              // A completed paste has no pending keystrokes. Keep composition/typing debounced.
+              const input = event.nativeEvent as InputEvent;
+              if (
+                input.inputType === "insertFromPaste" &&
+                !input.isComposing &&
+                lastCommitted.current !== value
+              ) {
+                lastCommitted.current = value;
+                onQuery(value);
+              }
+            }}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.preventDefault();
