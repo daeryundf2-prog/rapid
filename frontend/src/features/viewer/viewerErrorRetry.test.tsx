@@ -21,7 +21,7 @@ describe("error alerts, retry buttons, and loading states (review #33)", () => {
         sourcePath: "C:/evidence/a.bin",
       },
       resolving: false,
-      highlight: null,
+      highlight: undefined,
       previewState: { status: "error" as const, data: null, error: "미리보기 실패" },
       metadata: null,
       metadataError: null,
