@@ -1955,7 +1955,7 @@ def ocr_engine_error(exc: BaseException) -> str:
     """Korean reason for an unusable OCR engine (no English library text in the message)."""
     if isinstance(exc, ModuleNotFoundError):
         module = exc.name or "pytesseract/opencv"
-        return f"OCR 모듈({module})이 설치되어 있지 않습니다. RapidTriage OCR 의존성(pytesseract, opencv-python)을 설치하세요."
+        return f"OCR 모듈({module})이 설치되어 있지 않습니다. Rapid OCR 의존성(pytesseract, opencv-python)을 설치하세요."
     text = f"{type(exc).__name__} {exc}".lower()
     if "notfound" in text or "not installed" in text or "not in your path" in text or isinstance(exc, FileNotFoundError):
         return OCR_ENGINE_MISSING_MESSAGE

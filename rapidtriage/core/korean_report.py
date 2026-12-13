@@ -143,7 +143,7 @@ def build_korean_expert_report(
         "",
         "## 3. 감정 방법 및 사용 도구",
         "",
-        "- 분석 도구: RapidTriage (로컬 우선 triage/아티팩트 분석 플랫폼)",
+        "- 분석 도구: Rapid (로컬 우선 triage/아티팩트 분석 플랫폼)",
         "- 처리 절차:",
     ]
     if steps:
