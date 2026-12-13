@@ -4,6 +4,7 @@ import {
   api,
   authToken,
   captureFragmentToken,
+  downloadFile,
   downloadNameFromDisposition,
   setAuthToken,
 } from "./client";
@@ -150,5 +151,56 @@ describe("downloadNameFromDisposition (원격 윈도우 다운로드)", () => {
     expect(downloadNameFromDisposition("attachment; filename*=utf-8''%E0%A4%A.txt", "fallback.json")).toBe(
       "%E0%A4%A.txt",
     );
+  });
+});
+
+describe("downloadFile blob MIME safety", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("forces application/octet-stream on blob: URLs for text/html and image/svg+xml responses", async () => {
+    const blobs: Blob[] = [];
+    const createObjectURL = vi.fn((blob: Blob) => {
+      blobs.push(blob);
+      return "blob:safe-download";
+    });
+    const revokeObjectURL = vi.fn();
+    vi.spyOn(URL, "createObjectURL").mockImplementation(createObjectURL as typeof URL.createObjectURL);
+    vi.spyOn(URL, "revokeObjectURL").mockImplementation(revokeObjectURL);
+    const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+    for (const [contentType, body, filename] of [
+      ["text/html; charset=utf-8", "<script>alert(1)</script>", "page.html"],
+      ["image/svg+xml", "<svg onload='alert(1)'/>", "icon.svg"],
+      ["text/plain", "hello", "note.txt"],
+    ] as const) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response(body, {
+            status: 200,
+            headers: {
+              "content-type": contentType,
+              "content-disposition": `attachment; filename="${filename}"`,
+            },
+          }),
+        ),
+      );
+      const saved = await downloadFile("/api/runs/r1/file", "fallback.bin");
+      expect(saved).toBe(filename);
+    }
+
+    expect(click).toHaveBeenCalledTimes(3);
+    expect(blobs).toHaveLength(3);
+    expect(blobs.map((b) => b.type)).toEqual([
+      "application/octet-stream",
+      "application/octet-stream",
+      "application/octet-stream",
+    ]);
+    expect(await blobs[0]?.text()).toBe("<script>alert(1)</script>");
+    expect(await blobs[1]?.text()).toBe("<svg onload='alert(1)'/>");
+    expect(await blobs[2]?.text()).toBe("hello");
   });
 });

@@ -162,7 +162,8 @@ export async function downloadFile(path: string, fallbackName: string): Promise<
   const disposition = response.headers.get("content-disposition") || "";
   const filename = downloadNameFromDisposition(disposition, fallbackName);
   const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
+  // Bytes only: a blob: URL shares the console's origin, so evidence HTML/SVG must never carry an active document MIME.
+  const url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream"));
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = filename;

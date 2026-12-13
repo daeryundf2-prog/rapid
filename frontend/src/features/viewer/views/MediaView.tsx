@@ -24,6 +24,22 @@ export function parseCueTime(value: string | undefined): number | null {
   return Number.isFinite(seconds) ? seconds : null;
 }
 
+/** Keep only audio/video MIME types on media blob: URLs; neutralize active types (HTML/SVG) to raw bytes. */
+function safeMediaBlob(blob: Blob): Blob {
+  const type = (blob.type.split(";")[0] ?? "").trim().toLowerCase();
+  return type.startsWith("audio/") || type.startsWith("video/")
+    ? blob
+    : blob.slice(0, blob.size, "application/octet-stream");
+}
+
+/** Keep only raster image MIME types on poster blob: URLs; never expose SVG or HTML as an active blob:. */
+function safePosterBlob(blob: Blob): Blob {
+  const type = (blob.type.split(";")[0] ?? "").trim().toLowerCase();
+  return type.startsWith("image/") && type !== "image/svg+xml"
+    ? blob
+    : blob.slice(0, blob.size, "application/octet-stream");
+}
+
 interface MediaViewProps {
   runId: string;
   preview: SourcePreview;
@@ -36,12 +52,12 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
   const mime = media.mime_type || preview.mime_type || "";
   const isVideo = mime.startsWith("video/");
   const inline = preview.size <= MEDIA_INLINE_MAX_BYTES;
-  const blob = useBlobUrl(inline ? `${runId}|${preview.path}` : null, (signal) =>
-    fetchSourceBlob(runId, preview.path, signal),
+  const blob = useBlobUrl(inline ? `${runId}|${preview.path}` : null, async (signal) =>
+    safeMediaBlob(await fetchSourceBlob(runId, preview.path, signal)),
   );
   // The poster frame: one small request that answers "what film is this" before the bytes arrive.
-  const posterBlob = useBlobUrl(isVideo ? `poster|${runId}|${preview.path}` : null, (signal) =>
-    fetchSourceThumbnailBlob(runId, preview.path, VIDEO_POSTER_SIZE, signal),
+  const posterBlob = useBlobUrl(isVideo ? `poster|${runId}|${preview.path}` : null, async (signal) =>
+    safePosterBlob(await fetchSourceThumbnailBlob(runId, preview.path, VIDEO_POSTER_SIZE, signal)),
   );
   const poster = posterBlob.url;
   const playerRef = useRef<HTMLMediaElement | null>(null);
