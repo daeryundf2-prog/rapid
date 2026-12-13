@@ -1,4 +1,4 @@
-# RapidTriage Release Checklist
+# Rapid Release Checklist
 
 ## Required Checks
 

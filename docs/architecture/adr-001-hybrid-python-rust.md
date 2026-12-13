@@ -1,5 +1,7 @@
 # ADR-001: Hybrid Python And Rust For Commercial-Scale Forensics
 
+> 현재 제품 이름은 Rapid입니다.
+
 ## Status
 
 Accepted for phased implementation.

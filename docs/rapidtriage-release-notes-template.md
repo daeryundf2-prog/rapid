@@ -1,4 +1,4 @@
-# RapidTriage Release Notes Template
+# Rapid Release Notes Template
 
 ## Version
 

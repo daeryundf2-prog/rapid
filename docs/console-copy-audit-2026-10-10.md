@@ -1,5 +1,7 @@
 # 콘솔 카피 감사 (2026-10-10, 읽기 전용)
 
+> 현재 제품 이름은 Rapid입니다.
+
 범위: `frontend/src/**/*.ts(x)` (테스트·스펙 파일 제외). 소스는 수정하지 않았다.
 방법: 사용자에게 보이는 문자열 리터럴과 JSX 텍스트를 스캔하고, `docs/console-glossary.md`의 금지 동의어를 검색했다.
 제외: 이벤트 키 이름(Escape, ArrowLeft 등), CSS 선택자, 명령 ID, 기술 약어(SHA-256, IOC, MFT, SQLite, HTML, PDF), 브랜드명(RapidForensic).

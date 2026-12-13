@@ -1,6 +1,6 @@
-# RapidTriage User Convenience Principles
+# Rapid User Convenience Principles
 
-RapidTriage should be designed for analysts who are tired, under time pressure, and handling large evidence sets.
+Rapid should be designed for analysts who are tired, under time pressure, and handling large evidence sets.
 
 ## UX Rules
 

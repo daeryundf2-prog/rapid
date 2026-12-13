@@ -6,7 +6,7 @@ Applies to: E01/Ex01 source evidence, extracted files, recovery candidates, carv
 
 ## Purpose
 
-Define an independently reviewable known-answer corpus that can measure RapidForensic and RapidTriage E01/Ex01 recovery accuracy, reproducibility, resilience, and report-defensible evidence handling.
+Define an independently reviewable known-answer corpus that can measure Rapid and Rapid E01/Ex01 recovery accuracy, reproducibility, resilience, and report-defensible evidence handling.
 
 The corpus must prove what was recovered, what was not recoverable, what was incorrectly recovered, and what limitations must appear in reports.
 
@@ -32,7 +32,7 @@ This plan separates internal MVP confidence from production or release evidence.
 - No release blocker is closed by documentation alone.
 - No deleted SSD recovery claim is allowed without acquisition and TRIM evidence.
 - No recovery engine, parser, API, UI, database, or test implementation is changed by this plan.
-- No claim is made that RapidForensic replaces commercial forensic tools.
+- No claim is made that Rapid replaces commercial forensic tools.
 - No production release is approved by this document.
 - No legal, operator, or methodology review is considered complete by this document.
 
@@ -83,13 +83,13 @@ This plan separates internal MVP confidence from production or release evidence.
 
 | Status | Meaning | Release effect |
 | --- | --- | --- |
-| `PASS` | RapidForensic result matches expected answer and trusted/reference output within declared tolerance. | May support only the matching scoped claim. |
-| `FAIL` | RapidForensic result differs materially from expected answer or trusted/reference output. | Blocks the matching scoped claim. |
+| `PASS` | Rapid result matches expected answer and trusted/reference output within declared tolerance. | May support only the matching scoped claim. |
+| `FAIL` | Rapid result differs materially from expected answer or trusted/reference output. | Blocks the matching scoped claim. |
 | `WARN` | Non-critical mismatch or limitation is reported and reviewed. | Does not support stronger claims; may be acceptable with reviewer signoff. |
 | `SKIP` | Case is intentionally not run in this environment. | Cannot support the scoped claim. |
 | `INCONCLUSIVE` | Evidence or tool outputs do not support a defensible conclusion. | Blocks until resolved or excluded from claim scope. |
 | `EXPECTED_UNSUPPORTED` | Feature is intentionally unsupported and reported as unsupported. | Does not block if the release claim excludes it. |
-| `EXPECTED_UNRECOVERABLE` | Item is known not to be recoverable and must not be claimed recovered. | Passes only if RapidForensic avoids overstating recovery. |
+| `EXPECTED_UNRECOVERABLE` | Item is known not to be recoverable and must not be claimed recovered. | Passes only if Rapid avoids overstating recovery. |
 
 ## Pass Criteria
 
@@ -107,8 +107,8 @@ This plan separates internal MVP confidence from production or release evidence.
 | No silent truncation | Partial or truncated output is explicitly reported. |
 | No unreported error | Every tool or parser error is surfaced in logs and result status. |
 | Reproducible run log | Rerun log is reproducible after approved dynamic fields are normalized. |
-| Tool version captured | RapidForensic and reference tool versions are recorded. |
-| Command line captured | RapidForensic and reference command lines or GUI workflow steps are recorded. |
+| Tool version captured | Rapid and reference tool versions are recorded. |
+| Command line captured | Rapid and reference command lines or GUI workflow steps are recorded. |
 
 ## Required Metrics
 
@@ -118,8 +118,8 @@ This plan separates internal MVP confidence from production or release evidence.
 | Recovery recall | `true_positive_count / (true_positive_count + false_negative_count)` |
 | Byte-exact match rate | Complete byte-exact matches divided by expected complete recoveries. |
 | Metadata match rate | Required metadata matches divided by required metadata comparisons. |
-| False positive count | RapidForensic outputs not present in truth or accepted reference. |
-| False-negative count | Expected recoverable items missing from RapidForensic output. |
+| False positive count | Rapid outputs not present in truth or accepted reference. |
+| False-negative count | Expected recoverable items missing from Rapid output. |
 | Expected unsupported count | Items intentionally outside current support scope. |
 | Expected unrecoverable count | Items known to be unrecoverable and expected not to be recovered. |
 | Complete file hash match | Count and percent of complete recoveries whose SHA256 matches expected SHA256. |
@@ -161,12 +161,12 @@ This plan separates internal MVP confidence from production or release evidence.
 - Record license and consent for every corpus source.
 - Store corpus binaries in controlled external storage with case ID, access log, retention rule, and SHA256 manifest.
 - Record source creation method, acquisition method, tool versions, operator, timestamps, and environment.
-- Record hash before and after transfer for the source image, each segment, each trusted export, each RapidForensic output, and each recovered complete file.
+- Record hash before and after transfer for the source image, each segment, each trusted export, each Rapid output, and each recovered complete file.
 - Maintain chain-of-custody metadata for creation, transfer, review, execution, and retirement.
 - Preserve read-only source handling and write all derived outputs to a separate analysis directory.
 - Keep evidence input directories and output directories separate.
 - Apply retention policy and access control to external evidence storage.
-- Keep RapidForensic expected answers independent from RapidForensic generated output.
+- Keep Rapid expected answers independent from Rapid generated output.
 - Require reviewer signoff for expected-answer manifests and every manual classification.
 - Redact or hash sensitive filenames in public summaries when necessary, while preserving full values in controlled evidence.
 - Treat legal suitability as blocked until technical, forensic methodology, operator, and legal review are complete.
@@ -239,7 +239,7 @@ This corpus is not release evidence until every required case has:
 
 1. Approved manifest.
 2. Source and segment hashes.
-3. RapidForensic output hashes.
+3. Rapid output hashes.
 4. Trusted tool or independent reference output.
 5. Pass/fail metrics.
 6. Reviewer signoff.

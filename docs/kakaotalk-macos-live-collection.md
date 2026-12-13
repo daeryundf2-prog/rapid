@@ -1,7 +1,7 @@
 # KakaoTalk macOS live memory collection — field procedure
 
 This page describes the authorized, consent-based procedure for collecting the
-running KakaoTalk process memory of a logged-in macOS user, and how RapidTriage
+running KakaoTalk process memory of a logged-in macOS user, and how Rapid
 analyzes the resulting dump. It covers the collector command
 `kakaotalk-collect-macos`, its preflight checks, the manifest it writes, and the
 macOS Mach-O core support added to the memory-carve analysis.
@@ -68,7 +68,7 @@ program in the meantime is skipped (`skipped-not-target`) and never attached.
 
 ### Requirements and limits
 
-macOS — not RapidTriage — decides whether the task port is granted. The preflight
+macOS — not Rapid — decides whether the task port is granted. The preflight
 reports each of these so the operator knows what to expect:
 
 - **Admin / sudo.** Reading another user's process requires root. Run the command

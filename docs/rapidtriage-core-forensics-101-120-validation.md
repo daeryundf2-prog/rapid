@@ -1,4 +1,4 @@
-# RapidTriage #101-#120 Internal Validation
+# Rapid #101-#120 Internal Validation
 
 This package records internal fixture evidence for deployment, operations, and commercialization items #101 through #120.
 

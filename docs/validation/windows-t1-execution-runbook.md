@@ -8,7 +8,7 @@ This runbook prepares the operator workflow for a future external Windows run. I
 
 ## Purpose
 
-Produce a minimal, synthetic, Windows-generated NTFS T1 corpus outside Git and collect enough artifacts to evaluate RapidForensic against independent trusted/reference results.
+Produce a minimal, synthetic, Windows-generated NTFS T1 corpus outside Git and collect enough artifacts to evaluate Rapid against independent trusted/reference results.
 
 ## Preconditions
 
@@ -46,7 +46,7 @@ Do not place this directory inside the Git repository.
 - Windows 10/11 or Windows Server host/VM.
 - NTFS volume available for the synthetic source tree.
 - Python 3.11 or newer.
-- RapidForensic checkout at the intended commit.
+- Rapid checkout at the intended commit.
 - Long path policy recorded.
 - Timezone recorded.
 - External trusted/reference tools installed only if approved.
@@ -56,7 +56,7 @@ Do not place this directory inside the Git repository.
 Record version and command output for:
 
 - Python.
-- RapidForensic / `rapidtriage` package.
+- Rapid / `rapidtriage` package.
 - Acquisition tool.
 - Ex01-capable tool, if used.
 - Trusted/reference tools.
@@ -138,9 +138,9 @@ python scripts/normalize-trusted-export.py --tool <tool> --input <trusted_export
 
 Placeholder normalizers are not sufficient for release evidence until the real parser is implemented and reviewed.
 
-## RapidForensic Run
+## Rapid Run
 
-Run RapidForensic against the external E01/Ex01 images only after operator approval. Export normalized observed results and logs to `<external_corpus_root>/rapid-results/` and `<external_corpus_root>/logs/`.
+Run Rapid against the external E01/Ex01 images only after operator approval. Export normalized observed results and logs to `<external_corpus_root>/rapid-results/` and `<external_corpus_root>/logs/`.
 
 ## Known-Answer QC
 

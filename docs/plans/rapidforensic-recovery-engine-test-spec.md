@@ -1,4 +1,4 @@
-# RapidForensic Recovery Engine Test Specification
+# Rapid Recovery Engine Test Specification
 
 > _Historical document — paths may reference pre-refactor layout._
 

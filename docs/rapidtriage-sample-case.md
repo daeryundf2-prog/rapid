@@ -1,6 +1,6 @@
-# RapidTriage Sample Case
+# Rapid Sample Case
 
-RapidTriage includes a synthetic sample case so new users can test the full workflow without real evidence.
+Rapid includes a synthetic sample case so new users can test the full workflow without real evidence.
 
 ## Create The Sample Evidence
 

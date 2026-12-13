@@ -1,6 +1,6 @@
 # EVTX Message Rendering Strategy
 
-RapidTriage separates EVTX record recovery from report-grade provider message rendering.
+Rapid separates EVTX record recovery from report-grade provider message rendering.
 
 ## Current Rust Worker Behavior
 
