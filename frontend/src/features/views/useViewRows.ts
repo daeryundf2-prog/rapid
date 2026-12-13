@@ -15,7 +15,7 @@ import { type CollectionQueryResult, PAGE_SIZE, useCollectionQuery } from "../gr
 export interface ViewRowsOptions {
   /** Keep only rows the view can draw (images, message rows…); must be a stable function. */
   predicate: (row: GridRow) => boolean;
-  /** Apply the grid's text filter `q` (server path filter + client text match). Chat only highlights. */
+  /** Apply the grid's text filter `q` (server filter when supported, else client text match). Chat only highlights. */
   textFilter: boolean;
   /** Server row conditions of the view itself (지도: `geo=` world box = located rows only); stable object. */
   rowConditions?: Record<string, string | string[]>;
@@ -57,9 +57,9 @@ export function useViewRows({ predicate, textFilter, rowConditions }: ViewRowsOp
         (row) =>
           predicate(row) &&
           rowMatchesFilters(row, clientFilters, timezone) &&
-          (!textFilter || isSearch || matchesFilter(row, q)),
+          (!textFilter || isSearch || !cq.textFilterIsClientSide || matchesFilter(row, q)),
       ),
-    [cq.loadedRows, predicate, clientFilters, timezone, textFilter, isSearch, q],
+    [cq.loadedRows, cq.textFilterIsClientSide, predicate, clientFilters, timezone, textFilter, isSearch, q],
   );
   return { cq, rows, runId: route.runId, q };
 }
