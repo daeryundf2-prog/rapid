@@ -145,11 +145,22 @@ export function EvidenceTree({ runId }: { runId: string }) {
     [fullModel, showEmpty, reveal],
   );
   const model = emptyView.nodes;
+  const [searchToggled, setSearchToggled] = useState<{ needle: string; closed: Set<string> }>({
+    needle: "",
+    closed: new Set(),
+  });
+  const searchClosed = searchToggled.needle === needle ? searchToggled.closed : null;
+  const isNodeOpen = useCallback(
+    (id: string) =>
+      searchView ? (expanded.has(id) || searchView.open.has(id)) && !searchClosed?.has(id) : expanded.has(id),
+    [expanded, searchView, searchClosed],
+  );
   const visible = useMemo(() => {
     if (!searchView) return flattenVisible(model, expanded);
     const shown = new Set([...expanded, ...searchView.open]);
+    if (searchClosed) for (const id of searchClosed) shown.delete(id);
     return flattenVisible(model, shown).filter((entry) => searchView.keep.has(entry.node.id));
-  }, [model, expanded, searchView]);
+  }, [model, expanded, searchView, searchClosed]);
   // The roving tab stop falls back to the first node when the focused one is not shown.
   const tabStopId = visible.some((entry) => entry.node.id === focusedId) ? focusedId : visible[0]?.node.id;
 
@@ -157,6 +168,30 @@ export function EvidenceTree({ runId }: { runId: string }) {
     setFocusedId(id);
     refs.current.get(id)?.focus();
   }, []);
+
+  const toggle = useCallback(
+    (id: string, open: boolean) => {
+      if (searchView) {
+        setSearchToggled((prev) => {
+          const next = new Set(prev.needle === needle ? prev.closed : undefined);
+          if (open) next.delete(id);
+          else next.add(id);
+          return { needle, closed: next };
+        });
+        if (open && !searchView.open.has(id)) {
+          setExpanded((prev) => (prev.has(id) ? prev : new Set([...prev, id])));
+        }
+        return;
+      }
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        if (open) next.add(id);
+        else next.delete(id);
+        return next;
+      });
+    },
+    [searchView, needle],
+  );
 
   const activate = useCallback(
     (node: TreeModelNode) => {
@@ -168,12 +203,7 @@ export function EvidenceTree({ runId }: { runId: string }) {
       setBlockedReason("");
       if (node.toggleOnly) {
         // Domain / group headers only open or close; they never navigate to a child.
-        setExpanded((prev) => {
-          const next = new Set(prev);
-          if (next.has(node.id)) next.delete(node.id);
-          else next.add(node.id);
-          return next;
-        });
+        toggle(node.id, !isNodeOpen(node.id));
         return;
       }
       if (node.activate) node.activate();
@@ -183,17 +213,8 @@ export function EvidenceTree({ runId }: { runId: string }) {
         focusGridWhenReady();
       } else navigate({ runId, ...node.route });
     },
-    [runId],
+    [runId, toggle, isNodeOpen],
   );
-
-  const toggle = useCallback((id: string, open: boolean) => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (open) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -202,7 +223,11 @@ export function EvidenceTree({ runId }: { runId: string }) {
     const current = visible[index];
     if (!current) return;
     const { node } = current;
-    const hasChildren = Boolean(node.children?.length);
+    const hasChildren = searchView
+      ? Boolean(node.children?.some((child) => searchView.keep.has(child.id)))
+      : Boolean(node.children?.length);
+    const isOpen = isNodeOpen(node.id);
+    const firstVisibleChild = visible[index + 1]?.parentId === node.id ? visible[index + 1] : undefined;
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
@@ -222,13 +247,15 @@ export function EvidenceTree({ runId }: { runId: string }) {
         return;
       case "ArrowRight":
         event.preventDefault();
-        if (hasChildren && !expanded.has(node.id)) toggle(node.id, true);
-        else if (hasChildren) focusNode(node.children?.[0]?.id as string);
+        if (hasChildren && !isOpen) toggle(node.id, true);
+        else if (firstVisibleChild) focusNode(firstVisibleChild.node.id);
         return;
       case "ArrowLeft":
         event.preventDefault();
-        if (hasChildren && expanded.has(node.id)) toggle(node.id, false);
-        else if (current.parentId) focusNode(current.parentId);
+        if (hasChildren && isOpen) toggle(node.id, false);
+        else if (current.parentId && visible.some((entry) => entry.node.id === current.parentId)) {
+          focusNode(current.parentId);
+        }
         return;
       case "Enter":
       case " ":
@@ -301,8 +328,10 @@ export function EvidenceTree({ runId }: { runId: string }) {
       {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: ul is the ARIA tree container */}
       <ul role="tree" aria-label="케이스 탐색 트리" onKeyDown={onKeyDown}>
         {visible.map(({ node, level }, position) => {
-          const hasChildren = Boolean(node.children?.length);
-          const isOpen = expanded.has(node.id) || Boolean(searchView?.open.has(node.id));
+          const hasChildren = searchView
+            ? Boolean(node.children?.some((child) => searchView.keep.has(child.id)))
+            : Boolean(node.children?.length);
+          const isOpen = isNodeOpen(node.id);
           const isSelected = selected(node);
           const emptyReason = emptyView.hiddenIds.has(node.id) ? node.hiddenReason : undefined;
           return (

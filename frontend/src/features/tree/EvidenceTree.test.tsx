@@ -323,6 +323,50 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     fireEvent.click(saved);
     expect(window.location.hash).toBe("#/case/r1/explore/search");
   });
+
+  it("navigates only visible children with ArrowRight/ArrowLeft during tree search", async () => {
+    renderWithQuery(<EvidenceTree runId="r1" />);
+    await screen.findByText("case1.E01");
+
+    const searchBox = screen.getByRole("searchbox", { name: "왼쪽 패널에서 찾기" });
+    fireEvent.change(searchBox, { target: { value: "웹 서버 로그" } });
+
+    const sources = item("출처별로 보기");
+    const incident = item("침해사고");
+    const webLog = item("웹 서버 로그");
+    expect(sources.getAttribute("aria-expanded")).toBe("true");
+    expect(incident.getAttribute("aria-expanded")).toBe("true");
+
+    sources.focus();
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(incident);
+
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(webLog);
+
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(incident);
+
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowLeft" });
+    expect(item("침해사고").getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("treeitem", { name: /^웹 서버 로그/ })).toBeNull();
+
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowLeft" });
+    expect(document.activeElement).toBe(sources);
+
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(item("침해사고"));
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
+    expect(item("침해사고").getAttribute("aria-expanded")).toBe("true");
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(item("웹 서버 로그"));
+
+    fireEvent.change(searchBox, { target: { value: "전체 보기" } });
+    const allView = item("전체 보기");
+    allView.focus();
+    fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
+    expect(document.activeElement).toBe(allView);
+  });
 });
 
 describe("tree commands", () => {

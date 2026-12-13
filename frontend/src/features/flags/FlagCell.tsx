@@ -77,14 +77,21 @@ export function FlagDetail({ flag, headingLevel = 3 }: { flag: RowFlag; headingL
       {rule?.sources.length ? (
         <p className="flag-detail-text flag-sources">
           <strong>출처:</strong>{" "}
-          {rule.sources.map((url, index) => (
-            <span key={url}>
-              {index ? " · " : ""}
-              <a href={url} target="_blank" rel="noreferrer noopener">
-                {sourceName(url)}
-              </a>
-            </span>
-          ))}
+          {rule.sources.map((url, index) => {
+            const href = safeSourceUrl(url);
+            return (
+              <span key={url}>
+                {index ? " · " : ""}
+                {href ? (
+                  <a href={href} target="_blank" rel="noreferrer noopener">
+                    {sourceName(href)}
+                  </a>
+                ) : (
+                  <span>{url}</span>
+                )}
+              </span>
+            );
+          })}
         </p>
       ) : null}
       <p className="flag-detail-text flag-muted mono" title="보고서 인용 형식(지표 id@버전 + 근거)">
@@ -92,6 +99,15 @@ export function FlagDetail({ flag, headingLevel = 3 }: { flag: RowFlag; headingL
       </p>
     </section>
   );
+}
+
+function safeSourceUrl(url: string): string | null {
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:" ? url.trim() : null;
+  } catch {
+    return null;
+  }
 }
 
 function sourceName(url: string): string {
