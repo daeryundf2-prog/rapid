@@ -170,7 +170,7 @@
   gap: var(--space-1);
   margin: var(--space-2) var(--space-2) 0;
   padding: 2px var(--space-2);
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-subtle);
