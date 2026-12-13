@@ -350,7 +350,12 @@ export function partitionFilters(
     if (contains && filter.col === "path" && pathOnServer && !server.path) {
       server.path = filter.value;
       serverColumns.push(filter);
-    } else if (contains && filter.col === "type" && ref.id === "artifacts") {
+    } else if (
+      contains &&
+      filter.col === "type" &&
+      TYPE_SERVER_COLLECTIONS.has(ref.id) &&
+      !(ref.id === "files" && filters.ext.length > 0)
+    ) {
       // 유형: the known types containing the text (or the exact type), AND-ed with the
       // filter-bar types (intersection).
       const bar = filters.types;
@@ -398,7 +403,12 @@ export function partitionFilters(
         server.details = { ...(server.details ?? {}), [key]: values };
         serverColumns.push(filter);
       } else clientColumns.push(filter);
-    } else if (contains && filter.col === "extension" && ref.id === "search") {
+    } else if (
+      contains &&
+      filter.col === "extension" &&
+      (ref.id === "search" ||
+        (ref.id === "files" && filters.types.length === 0 && !server.artifactTypes?.length))
+    ) {
       const ext = normalizeExt(filter.value);
       server.extension = [...new Set([...(server.extension ?? []), ext])];
       serverColumns.push(filter);
