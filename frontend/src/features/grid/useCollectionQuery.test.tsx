@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetArtifactCountsCache } from "../../api/collections";
 import type { CollectionQuery } from "../../contracts/collection";
 import { collectionQueryKey } from "./collectionQueryKey";
+import { optimisticPatch } from "./reviewActions";
+import { reviewMapKey } from "./reviewMap";
 import {
   filesHandler,
   installFetch,
@@ -488,5 +490,87 @@ describe("collectionQueryKey server filters", () => {
     expect(key({ ...ntfs, detailFilters: { source: ["timestamp-mismatch"], in_use: ["true"] } })).not.toBe(
       key({ ...ntfs, detailFilters: { source: ["timestamp-mismatch"], in_use: ["false"] } }),
     );
+  });
+});
+
+describe("useCollectionQuery optimistic overlay lifecycle", () => {
+  it("clears optimistic verdict patches when switching to another run with the same rowKey", async () => {
+    installFetch({ "/files": filesHandler(5) });
+    const { wrapper } = queryWrapper();
+    const { result, rerender } = renderHook(
+      ({ runId }: { runId: string }) => useCollectionQuery(filesQuery, { runId }),
+      { initialProps: { runId: "run-A" }, wrapper },
+    );
+
+    await waitFor(() => expect(result.current.getRow(0)?.rowKey).toBe("files:/candidates/0"));
+    expect(result.current.getRow(0)?.reviewStatus).toBeNull();
+
+    act(() => {
+      result.current.patchRows(["files:/candidates/0"], optimisticPatch("relevant"));
+    });
+    expect(result.current.getRow(0)?.reviewStatus).toBe("relevant");
+
+    rerender({ runId: "run-B" });
+    await waitFor(() => expect(result.current.getRow(0)?.rowKey).toBe("files:/candidates/0"));
+    expect(result.current.getRow(0)?.reviewStatus).toBeNull();
+    expect(result.current.loadedRows[0]?.reviewStatus).toBeNull();
+  });
+
+  it("drops stale optimistic overlay once a newer reviewMap arrives after save", async () => {
+    let serverMarks: Array<Record<string, unknown>> = [];
+    installFetch({
+      "/files": filesHandler(5),
+      "/review-map": () => jsonResponse({ marks: serverMarks, exists: true, truncated: false }),
+    });
+    const { client, wrapper } = queryWrapper();
+    const { result } = renderHook(() => useCollectionQuery(filesQuery, { runId: "run-A" }), { wrapper });
+
+    await waitFor(() => expect(result.current.getRow(0)?.rowKey).toBe("files:/candidates/0"));
+    await waitFor(() => expect(client.getQueryData(reviewMapKey("run-A"))).toBeDefined());
+
+    act(() => {
+      result.current.patchRows(["files:/candidates/0"], optimisticPatch("relevant"));
+    });
+    expect(result.current.getRow(0)?.reviewStatus).toBe("relevant");
+
+    serverMarks = [
+      {
+        collection: "files",
+        kind: "",
+        locator: "/candidates/0",
+        status: "excluded",
+        include_in_report: false,
+        tags: [],
+        version: 2,
+      },
+    ];
+    await act(async () => {
+      await client.invalidateQueries({ queryKey: reviewMapKey("run-A") });
+    });
+
+    await waitFor(() => expect(result.current.getRow(0)?.reviewStatus).toBe("excluded"));
+    expect(result.current.loadedRows[0]?.reviewStatus).toBe("excluded");
+  });
+
+  it("rolls back only its own patch token without wiping a concurrent patch on the same row", async () => {
+    installFetch({ "/files": filesHandler(5) });
+    const { wrapper } = queryWrapper();
+    const { result } = renderHook(() => useCollectionQuery(filesQuery, { runId: "run-A" }), { wrapper });
+
+    await waitFor(() => expect(result.current.getRow(0)?.rowKey).toBe("files:/candidates/0"));
+
+    let rollbackStatus: () => void = () => {};
+    act(() => {
+      rollbackStatus = result.current.patchRows(["files:/candidates/0"], optimisticPatch("relevant"));
+      result.current.patchRows(["files:/candidates/0"], optimisticPatch("tag", "긴급"));
+    });
+    expect(result.current.getRow(0)?.reviewStatus).toBe("relevant");
+    expect(result.current.getRow(0)?.tags).toContain("긴급");
+
+    act(() => {
+      rollbackStatus();
+    });
+    expect(result.current.getRow(0)?.reviewStatus).toBeNull();
+    expect(result.current.getRow(0)?.tags).toContain("긴급");
   });
 });

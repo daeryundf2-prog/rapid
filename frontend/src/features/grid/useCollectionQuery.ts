@@ -1,5 +1,5 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import type { RawPage } from "../../api/collections";
 import type { TreeNode } from "../../api/runs";
@@ -24,7 +24,7 @@ import { collectionQueryKey, serverSortOf } from "./collectionQueryKey";
 import { collectionDef } from "./columns";
 import { artifactColumnTypes } from "./columns/artifacts";
 import { promotedColumn } from "./columns/fieldColumns";
-import { overlayReview, useReviewMap } from "./reviewMap";
+import { overlayReview, type ReviewMap, useReviewMap } from "./reviewMap";
 import type { CollectionDef, ColumnSpec } from "./types";
 
 /** Server page size (plan: 250). */
@@ -175,6 +175,17 @@ const reportedLoads = new Set<string>();
 /** Pages auto-loaded while client-side filters are active (they only see loaded rows). */
 export const FILTER_AUTOLOAD_PAGES = 8;
 
+interface OverlayEntry {
+  id: symbol;
+  runId: string | null;
+  keys: ReadonlySet<string>;
+  patch: (row: GridRow) => GridRow;
+  baseReviewMap: ReviewMap | undefined;
+  baseSignature: string;
+}
+
+const EMPTY_OVERLAY: ReadonlyMap<string, (row: GridRow) => GridRow> = new Map();
+
 export function useCollectionQuery(
   rawQuery: CollectionQuery,
   options: CollectionQueryOptions = {},
@@ -307,7 +318,38 @@ export function useCollectionQuery(
     return map;
   }, [def, rawQuery.ref, signature, reviewMap]);
 
-  const [overlay, setOverlay] = useState<Map<string, (row: GridRow) => GridRow>>(new Map());
+  const [overlayEntries, setOverlayEntries] = useState<OverlayEntry[]>([]);
+  const overlayContextRef = useRef({ runId, reviewMap, signature });
+  overlayContextRef.current = { runId, reviewMap, signature };
+  const overlay = useMemo(() => {
+    const active = overlayEntries.filter(
+      (entry) =>
+        entry.runId === runId &&
+        entry.baseReviewMap === reviewMap &&
+        !(def.id === "review" && entry.baseSignature !== signature),
+    );
+    if (active.length === 0) return EMPTY_OVERLAY;
+    const map = new Map<string, (row: GridRow) => GridRow>();
+    for (const entry of active) {
+      for (const key of entry.keys) {
+        const before = map.get(key);
+        map.set(key, before ? (row) => entry.patch(before(row)) : entry.patch);
+      }
+    }
+    return map;
+  }, [overlayEntries, runId, reviewMap, def.id, signature]);
+  useEffect(() => {
+    setOverlayEntries((prev) => {
+      if (prev.length === 0) return prev;
+      const kept = prev.filter(
+        (entry) =>
+          entry.runId === runId &&
+          entry.baseReviewMap === reviewMap &&
+          !(def.id === "review" && entry.baseSignature !== signature),
+      );
+      return kept.length === prev.length ? prev : kept;
+    });
+  }, [runId, reviewMap, def.id, signature]);
   // Patched rows are memoised per (base row, patch) so row identity is stable across renders.
   const patched = useMemo(() => new WeakMap<GridRow, { fn: (row: GridRow) => GridRow; out: GridRow }>(), []);
   const applyOverlay = useCallback(
@@ -406,21 +448,18 @@ export function useCollectionQuery(
   }, [def.source, requestPages, highestLoaded, pageSize]);
 
   const patchRows = useCallback((keys: string[], patch: (row: GridRow) => GridRow) => {
-    const keySet = new Set(keys);
-    setOverlay((prev) => {
-      const next = new Map(prev);
-      for (const key of keySet) {
-        const before = prev.get(key);
-        next.set(key, (row) => patch(before ? before(row) : row));
-      }
-      return next;
-    });
-    return () =>
-      setOverlay((prev) => {
-        const next = new Map(prev);
-        for (const key of keySet) next.delete(key);
-        return next;
-      });
+    const id = Symbol("overlay");
+    const ctx = overlayContextRef.current;
+    const entry: OverlayEntry = {
+      id,
+      runId: ctx.runId,
+      keys: new Set(keys),
+      patch,
+      baseReviewMap: ctx.reviewMap,
+      baseSignature: ctx.signature,
+    };
+    setOverlayEntries((prev) => [...prev, entry]);
+    return () => setOverlayEntries((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   useEffect(() => {
@@ -518,7 +557,7 @@ export function useCollectionQuery(
     isFetching: results.some((r) => r.isFetching),
     error: firstError instanceof Error ? firstError : firstError ? new Error(String(firstError)) : null,
     refetch: () => {
-      setOverlay(new Map());
+      setOverlayEntries([]);
       for (const r of results) void r.refetch();
     },
     backend: firstData?.backend ?? "",
