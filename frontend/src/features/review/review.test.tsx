@@ -794,6 +794,28 @@ describe("selection CSV", () => {
     expect(csvCell("@SUM(1)")).toBe("'@SUM(1)");
     expect(csvCell("-cmd")).toBe("'-cmd");
   });
+
+  it("blocks -digit formulas and formulas after leading spaces/newlines while keeping pure negative numbers", () => {
+    expect(csvCell("-1+cmd|'/C calc'!A0")).toBe("'-1+cmd|'/C calc'!A0");
+    expect(csvCell("-1-2")).toBe("'-1-2");
+    expect(csvCell("-.5+1")).toBe("'-.5+1");
+    expect(csvCell(" =1+1")).toBe("' =1+1");
+    expect(csvCell("  +cmd|'/C calc'!A0")).toBe("'  +cmd|'/C calc'!A0");
+    expect(csvCell("  @SUM(A1)")).toBe("'  @SUM(A1)");
+    expect(csvCell("  -1+cmd")).toBe("'  -1+cmd");
+    expect(csvCell("\n=1+1")).toBe(`"'\n=1+1"`);
+    expect(csvCell("\n-1+cmd")).toBe(`"'\n-1+cmd"`);
+    expect(csvCell("\r\n+1")).toBe(`"'\r\n+1"`);
+    expect(csvCell("\tfoo")).toBe("'\tfoo");
+
+    // Normal values stay unprefixed.
+    expect(csvCell("-12.5")).toBe("-12.5");
+    expect(csvCell(-12.5)).toBe("-12.5");
+    expect(csvCell("-0.5")).toBe("-0.5");
+    expect(csvCell("-42")).toBe("-42");
+    expect(csvCell("  normal text")).toBe("  normal text");
+    expect(csvCell("line1\nline2")).toBe(`"line1\nline2"`);
+  });
 });
 
 describe("act wrapper sanity", () => {

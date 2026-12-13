@@ -5,8 +5,9 @@
  * and never gives an undetermined-zone wall clock a zone) · then seven fixed trailing columns every row carries —
  * 소스 · 위치 · 복구 방법 · 증거 번호 · 사건 번호 · 항목 ID · 파서 버전 — each filled or "없음".
  * UTF-8 with BOM and CRLF rows so Excel opens Korean text correctly. A cell that Excel would
- * run as a formula (=, +, @, a tab/CR, or "-" not followed by a number) gets a leading ' so
- * evidence text can never execute (CSV injection).
+ * run as a formula (=, +, -, @ after optional leading whitespace, or a leading tab/CR — except
+ * pure negative numeric literals like -12.5) gets a leading ' so evidence text can never execute
+ * (CSV injection).
  */
 
 import type { ExportContext } from "../../api/reviewTools";
@@ -30,12 +31,13 @@ export const CSV_BOM = "﻿";
 /** Rows per export (the selection is held in memory as one string). */
 export const CSV_MAX_ROWS = 10_000;
 
-const FORMULA_START = /^[=+@\t\r]|^-(?![\d.])/;
+const PURE_NEGATIVE_NUMBER = /^-\d+(?:\.\d+)?$/;
+const FORMULA_START = /^[\t\r]|^\s*[=+\-@]/;
 
 /** One CSV field: formula-guarded, quoted when it holds a comma, quote or line break. */
 export function csvCell(value: unknown): string {
   let text = value === null || value === undefined ? "" : typeof value === "string" ? value : str(value);
-  if (FORMULA_START.test(text)) text = `'${text}`;
+  if (FORMULA_START.test(text) && !PURE_NEGATIVE_NUMBER.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
