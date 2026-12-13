@@ -172,7 +172,26 @@ const REVIEW_OVERLAY_COLLECTIONS: ReadonlySet<string> = new Set([
 ]);
 
 /** Query keys whose first page was reported to local telemetry (once per key and page load). */
+export const MAX_REPORTED_LOADS = 500;
 const reportedLoads = new Set<string>();
+
+export function markReportedLoad(key: string): boolean {
+  if (reportedLoads.has(key)) return false;
+  if (reportedLoads.size >= MAX_REPORTED_LOADS) {
+    const oldest = reportedLoads.values().next().value;
+    if (oldest !== undefined) reportedLoads.delete(oldest);
+  }
+  reportedLoads.add(key);
+  return true;
+}
+
+export function reportedLoadsSize(): number {
+  return reportedLoads.size;
+}
+
+export function resetReportedLoads(): void {
+  reportedLoads.clear();
+}
 
 /** Pages auto-loaded while client-side filters are active (they only see loaded rows). */
 export const FILTER_AUTOLOAD_PAGES = 8;
@@ -245,8 +264,7 @@ export function useCollectionQuery(
           { ...query, offset: p * pageSize, limit: pageSize },
           signal,
         );
-        if (p === 0 && !passive && runId && !reportedLoads.has(keyString)) {
-          reportedLoads.add(keyString);
+        if (p === 0 && !passive && runId && markReportedLoad(keyString)) {
           emit(
             gridLoaded({
               runId,
