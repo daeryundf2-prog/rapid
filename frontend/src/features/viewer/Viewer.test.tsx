@@ -796,3 +796,115 @@ describe("특이사항 banner per row (review #11)", () => {
     );
   });
 });
+
+describe("Viewer — ensureSha256 stale response guard", () => {
+  it("aborts the previous file's hash request and ignores late resolve/reject responses for the current file", async () => {
+    const SHA_A = "1".repeat(64);
+    const SHA_C = "3".repeat(64);
+    let releaseA: ((value: Response) => void) | null = null;
+    const gateA = new Promise<Response>((resolve) => {
+      releaseA = resolve;
+    });
+    let rejectB: ((reason?: unknown) => void) | null = null;
+    const gateB = new Promise<Response>((_resolve, reject) => {
+      rejectB = reject;
+    });
+    let signalA: AbortSignal | undefined;
+    let hashACalled = false;
+    let hashBCalled = false;
+
+    installFetch({
+      "source-preview": (url) => {
+        const p = url.searchParams.get("path") || "";
+        return preview({
+          path: p,
+          name: p.split("/").pop() || "file.bin",
+          preview_type: "binary",
+          size: 64,
+        });
+      },
+      "source-metadata": (url, init) => {
+        const p = url.searchParams.get("path") || "";
+        if (!url.searchParams.get("hash")) return metadata(p, 64);
+        if (p.endsWith("a.bin")) {
+          hashACalled = true;
+          signalA = init?.signal ?? undefined;
+          return gateA;
+        }
+        if (p.endsWith("b.bin")) {
+          hashBCalled = true;
+          return gateB;
+        }
+        return metadata(p, 64, SHA_C);
+      },
+    });
+
+    render(
+      <>
+        <Viewer />
+        <LiveRegion />
+      </>,
+    );
+
+    act(() =>
+      setViewerTarget(
+        target({
+          ref: { collection: "files", locator: "/candidates/1" },
+          sourcePath: "C:/evidence/a.bin",
+          preferredMode: "meta",
+        }),
+      ),
+    );
+    await waitFor(() => expect(hashACalled).toBe(true));
+
+    // Switch quickly to c.bin whose hash finishes first, then resolve stale a.bin late.
+    act(() =>
+      setViewerTarget(
+        target({
+          ref: { collection: "files", locator: "/candidates/3" },
+          sourcePath: "C:/evidence/c.bin",
+          preferredMode: "meta",
+        }),
+      ),
+    );
+    expect(signalA?.aborted).toBe(true);
+    await waitFor(() => expect(screen.getByText(SHA_C)).toBeTruthy());
+
+    await act(async () => {
+      releaseA?.(jsonResponse(metadata("C:/evidence/a.bin", 64, SHA_A)));
+      await Promise.resolve();
+    });
+    expect(screen.getByText(SHA_C)).toBeTruthy();
+    expect(screen.queryByText(SHA_A)).toBeNull();
+
+    // Now start b.bin's hash, switch back to c.bin, and reject stale b.bin late.
+    act(() =>
+      setViewerTarget(
+        target({
+          ref: { collection: "files", locator: "/candidates/2" },
+          sourcePath: "C:/evidence/b.bin",
+          preferredMode: "meta",
+        }),
+      ),
+    );
+    await waitFor(() => expect(hashBCalled).toBe(true));
+
+    act(() =>
+      setViewerTarget(
+        target({
+          ref: { collection: "files", locator: "/candidates/3" },
+          sourcePath: "C:/evidence/c.bin",
+          preferredMode: "meta",
+        }),
+      ),
+    );
+    await waitFor(() => expect(screen.getByText(SHA_C)).toBeTruthy());
+
+    await act(async () => {
+      rejectB?.(new Error("late hash error"));
+      await Promise.resolve();
+    });
+    expect(screen.getByText(SHA_C)).toBeTruthy();
+    expect(screen.queryByText(/late hash error/)).toBeNull();
+  });
+});

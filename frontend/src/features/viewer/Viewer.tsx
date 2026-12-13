@@ -125,25 +125,48 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     metadata?.hashes?.sha256 ||
     null;
   const hashPromise = useRef<{ key: string; promise: Promise<string | null> } | null>(null);
+  const hashAbort = useRef<AbortController | null>(null);
+  const currentFileKey = useRef<string | null>(fileKey);
+  currentFileKey.current = fileKey;
+
+  useEffect(() => {
+    return () => {
+      hashAbort.current?.abort();
+      hashAbort.current = null;
+      if (hashPromise.current?.key === fileKey) hashPromise.current = null;
+    };
+  }, [fileKey]);
 
   const ensureSha256 = useCallback(async (): Promise<string | null> => {
     if (!fileKey || !path) return null;
     if (freeSha && !preview?.container_path) return freeSha;
     if (hashedForFile?.data?.hashes?.sha256) return hashedForFile.data.hashes.sha256;
     if (hashPromise.current?.key === fileKey) return hashPromise.current.promise;
-    setHashed({ key: fileKey, data: null, busy: true });
-    const promise = fetchSourceMetadata(runId, path, { hash: true }).then(
+    const reqKey = fileKey;
+    hashAbort.current?.abort();
+    const controller = new AbortController();
+    hashAbort.current = controller;
+    setHashed({ key: reqKey, data: null, busy: true });
+    const promise = fetchSourceMetadata(runId, path, { hash: true, signal: controller.signal }).then(
       (data) => {
-        setHashed({ key: fileKey, data, busy: false });
+        if (hashAbort.current === controller) hashAbort.current = null;
+        if (hashPromise.current?.promise === promise) hashPromise.current = null;
+        if (controller.signal.aborted || currentFileKey.current !== reqKey) {
+          return data.hashes?.sha256 ?? null;
+        }
+        setHashed({ key: reqKey, data, busy: false });
         return data.hashes?.sha256 ?? null;
       },
       (error: unknown) => {
-        setHashed({ key: fileKey, data: null, busy: false, error: errorText(error) });
-        hashPromise.current = null;
+        if (hashAbort.current === controller) hashAbort.current = null;
+        if (hashPromise.current?.promise === promise) hashPromise.current = null;
+        if (!controller.signal.aborted && currentFileKey.current === reqKey) {
+          setHashed({ key: reqKey, data: null, busy: false, error: errorText(error) });
+        }
         throw error;
       },
     );
-    hashPromise.current = { key: fileKey, promise };
+    hashPromise.current = { key: reqKey, promise };
     return promise;
   }, [fileKey, path, runId, freeSha, preview?.container_path, hashedForFile]);
 
