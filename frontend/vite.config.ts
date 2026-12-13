@@ -6,7 +6,7 @@ import react from "@vitejs/plugin-react";
 import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
-import { withFeatureSelectors } from "./src/featureMap/elements";
+import { withFeatureSelectors } from "./src/featureMap/elements.ts";
 
 const here = fileURLToPath(new URL(".", import.meta.url));
 
