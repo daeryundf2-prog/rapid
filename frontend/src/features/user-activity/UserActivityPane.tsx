@@ -74,7 +74,7 @@ export function UserActivityPane() {
         </p>
       ) : null}
       <div
-        role="grid"
+        role="table"
         className="derived-grid"
         aria-label="사용자 행위 표"
         data-testid="user-activity-grid"
@@ -96,7 +96,7 @@ export function UserActivityPane() {
             {USER_ACTIVITY_COLUMNS.map((col) => (
               <div
                 key={col.id}
-                role="gridcell"
+                role="cell"
                 className={`derived-cell${col.mono ? " derived-mono" : ""}`}
                 title={col.id === "user" ? userCellTooltip(row) : col.text(row, timezone)}
               >

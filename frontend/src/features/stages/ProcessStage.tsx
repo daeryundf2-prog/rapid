@@ -18,6 +18,7 @@ import {
   normalizeRunStatus,
   RETRYABLE_RUN_STATUSES,
 } from "../../api/runs";
+import { RUNS_QUERY_KEY } from "../../api/runsProgress";
 import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
@@ -52,6 +53,7 @@ import { PROBLEM_PREVIEW, ProblemsCard, SnapshotCard } from "../dashboard/caseCa
 import { disclosureDigest, disclosureItems, runWarnings } from "../dashboard/disclosures";
 import { formatCount } from "../grid/gridUtils";
 import { formatBytes } from "../tree/model";
+import { ErrorState } from "../views/ViewState";
 import { RunPlanTable } from "./RunPlanTable";
 import { stepNameLabel, stepStatusLabel, stepWarningLabel } from "./stepLabels";
 import { useNow } from "./useNow";
@@ -609,7 +611,8 @@ function formatDirectReadSummary(stats: DirectReadStats): string {
 /** Centre of the 처리 stage. */
 export function ProcessPage() {
   const { route } = useRoute();
-  const { currentRun } = useRuns();
+  const { currentRun, runsStatus } = useRuns();
+  const queryClient = useQueryClient();
   const { timezone } = useTimezone();
   const runId = route.runId;
   const { analyses, unavailable } = useAnalyses(runId);
@@ -660,6 +663,17 @@ export function ProcessPage() {
               </>
             ) : null}
           </dl>
+        ) : runsStatus === "error" ? (
+          <div data-testid="process-run-error">
+            <ErrorState
+              message="런 목록을 불러오지 못했습니다."
+              onRetry={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })}
+            />
+          </div>
+        ) : runsStatus === "ok" ? (
+          <div data-testid="process-run-missing">
+            <ErrorState message={`런을 찾을 수 없습니다 (${runId}).`} />
+          </div>
         ) : (
           <p className="analysis-desc">런 정보를 불러오는 중…</p>
         )}

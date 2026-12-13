@@ -16,6 +16,7 @@ import { installPopoutHost, popoutCommands } from "../features/viewer/popout/hos
 import { Layout } from "../shell/Layout";
 import { useShortcuts } from "../shortcuts";
 import { useRoute } from "../state/hooks";
+import { routeDocumentTitle } from "./documentTitle";
 import { TokenGate } from "./TokenGate";
 
 /** Shell root: commands, key map, runs poller, token gate, layout. */
@@ -44,6 +45,14 @@ export function App() {
 
   const unauthorized =
     runsQuery.isError && runsQuery.error instanceof ApiError && runsQuery.error.status === 401;
+
+  const activeRun = useMemo(
+    () => (route.runId ? ((runs ?? []).find((item) => item.run_id === route.runId) ?? null) : null),
+    [route.runId, runs],
+  );
+  useEffect(() => {
+    document.title = unauthorized ? "연결 — RapidForensic" : routeDocumentTitle(route, activeRun);
+  }, [unauthorized, route, activeRun]);
 
   if (unauthorized) {
     return (

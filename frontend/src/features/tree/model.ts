@@ -1590,14 +1590,18 @@ export interface FlatNode {
   node: TreeModelNode;
   level: number;
   parentId: string | null;
+  posInSet: number;
+  setSize: number;
 }
 
 /** Visible nodes in DOM order, honoring which parents are expanded. */
 export function flattenVisible(nodes: TreeModelNode[], expanded: ReadonlySet<string>): FlatNode[] {
   const out: FlatNode[] = [];
   const walk = (list: TreeModelNode[], level: number, parentId: string | null) => {
-    for (const node of list) {
-      out.push({ node, level, parentId });
+    const setSize = list.length;
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i] as TreeModelNode;
+      out.push({ node, level, parentId, posInSet: i + 1, setSize });
       if (node.children?.length && expanded.has(node.id)) walk(node.children, level + 1, node.id);
     }
   };

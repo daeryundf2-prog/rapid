@@ -8011,6 +8011,28 @@
       "api": ["GET /api/cases", "GET /api/runs"],
       "context": "features/case/Landing.tsx#Landing"
     },
+    "landing-recent-error": {
+      "label": "landing-recent-error",
+      "kind": "panel",
+      "selector": {
+        "testId": "landing-recent-error"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/Landing.tsx#RecentCases"
+    },
+    "landing-recent-loading": {
+      "label": "landing-recent-loading",
+      "kind": "panel",
+      "selector": {
+        "testId": "landing-recent-loading"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/Landing.tsx#RecentCases"
+    },
     "landing-run": {
       "label": "케이스 없이 빠른 런",
       "kind": "action",
@@ -9108,6 +9130,17 @@
       "api": [],
       "context": "features/stages/ProcessStage.tsx#ProcessPage"
     },
+    "process-run-error": {
+      "label": "process-run-error",
+      "kind": "panel",
+      "selector": {
+        "testId": "process-run-error"
+      },
+      "route": "/v2/#/case/{runId}/process",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ProcessStage.tsx#ProcessPage"
+    },
     "process-run-id": {
       "label": "process-run-id",
       "kind": "panel",
@@ -9129,6 +9162,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/stages/ProcessStage.tsx#ProcessPanel"
+    },
+    "process-run-missing": {
+      "label": "process-run-missing",
+      "kind": "panel",
+      "selector": {
+        "testId": "process-run-missing"
+      },
+      "route": "/v2/#/case/{runId}/process",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ProcessStage.tsx#ProcessPage"
     },
     "process-run-status": {
       "label": "process-run-status",
@@ -11809,6 +11853,17 @@
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
       "shortcut": "T",
+      "api": [],
+      "context": "features/tree/EvidenceTree.tsx#EvidenceTree"
+    },
+    "tree-error": {
+      "label": "tree-error",
+      "kind": "panel",
+      "selector": {
+        "testId": "tree-error"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
       "api": [],
       "context": "features/tree/EvidenceTree.tsx#EvidenceTree"
     },

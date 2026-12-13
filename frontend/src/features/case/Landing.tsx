@@ -5,11 +5,11 @@
  * path last. Without an API token the same panel asks for the token instead.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { type CaseDetail, listCases } from "../../api/cases";
 import { setAuthToken } from "../../api/client";
-import type { RunWithProgress } from "../../api/runsProgress";
+import { RUNS_QUERY_KEY, type RunWithProgress } from "../../api/runsProgress";
 import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
@@ -20,6 +20,7 @@ import { BrandMark } from "../../shell/BrandMark";
 import { keyLabel } from "../../shortcuts";
 import { useRuns, useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
+import { ErrorState } from "../views/ViewState";
 import { runDeleteBlockedReason } from "./CasePicker";
 import { useCaseDialogs } from "./dialogs";
 import "./case.css";
@@ -121,7 +122,8 @@ export function recentCaseRow(
 }
 
 function RecentCases() {
-  const { runs } = useRuns();
+  const { runs, runsStatus } = useRuns();
+  const queryClient = useQueryClient();
   const { timezone } = useTimezone();
   const confirmDelete = useCaseDialogs((s) => s.confirmDelete);
   const cases = useQuery({ queryKey: ["cases"], queryFn: listCases, retry: false });
@@ -136,9 +138,22 @@ function RecentCases() {
         최근 케이스
       </h2>
       {recent.length === 0 ? (
-        <p className="landing-note">
-          아직 케이스가 없습니다. 케이스를 만들거나 케이스 없이 빠른 런·샘플로 시작하세요.
-        </p>
+        runsStatus === "error" ? (
+          <div data-testid="landing-recent-error">
+            <ErrorState
+              message="최근 케이스 목록을 불러오지 못했습니다."
+              onRetry={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })}
+            />
+          </div>
+        ) : runsStatus === "loading" ? (
+          <p className="landing-note" aria-busy="true" data-testid="landing-recent-loading">
+            최근 케이스를 불러오는 중…
+          </p>
+        ) : (
+          <p className="landing-note">
+            아직 케이스가 없습니다. 케이스를 만들거나 케이스 없이 빠른 런·샘플로 시작하세요.
+          </p>
+        )
       ) : (
         <ul className="landing-cases">
           {recent.map(({ run, row }) => {

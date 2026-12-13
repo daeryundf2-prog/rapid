@@ -4,6 +4,7 @@ import { focusGridWhenReady } from "../../commands/builtin";
 import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
 import { useAppStore } from "../../state/store";
+import { ErrorState } from "../views/ViewState";
 import { navigate } from "./adapter";
 import { targetKey } from "./domains";
 import { LiveRunBanner } from "./LiveRunBanner";
@@ -54,7 +55,7 @@ function pathTo(nodes: readonly TreeModelNode[], id: string, trail: string[] = [
 }
 
 export function EvidenceTree({ runId }: { runId: string }) {
-  const { model: fullModel, loading, treeSettled, liveTree } = useTreeState(runId);
+  const { model: fullModel, loading, treeSettled, liveTree, error, refetch } = useTreeState(runId);
   // U-F7: empty families are hidden unless "결과 없는 계열 표시" (T) is on; the T command needs a
   // mounted tree.
   const showEmpty = useTreePrefs((s) => s.showEmpty);
@@ -159,7 +160,15 @@ export function EvidenceTree({ runId }: { runId: string }) {
     if (!searchView) return flattenVisible(model, expanded);
     const shown = new Set([...expanded, ...searchView.open]);
     if (searchClosed) for (const id of searchClosed) shown.delete(id);
-    return flattenVisible(model, shown).filter((entry) => searchView.keep.has(entry.node.id));
+    const filtered = flattenVisible(model, shown).filter((entry) => searchView.keep.has(entry.node.id));
+    const counts = new Map<string | null, number>();
+    for (const entry of filtered) counts.set(entry.parentId, (counts.get(entry.parentId) ?? 0) + 1);
+    const seen = new Map<string | null, number>();
+    return filtered.map((entry) => {
+      const posInSet = (seen.get(entry.parentId) ?? 0) + 1;
+      seen.set(entry.parentId, posInSet);
+      return { ...entry, posInSet, setSize: counts.get(entry.parentId) ?? 1 };
+    });
   }, [model, expanded, searchView, searchClosed]);
   // The roving tab stop falls back to the first node when the focused one is not shown.
   const tabStopId = visible.some((entry) => entry.node.id === focusedId) ? focusedId : visible[0]?.node.id;
@@ -322,12 +331,17 @@ export function EvidenceTree({ runId }: { runId: string }) {
           }
         }}
       />
+      {error ? (
+        <div className="case-tree-error" data-testid="tree-error">
+          <ErrorState message={`트리를 불러오지 못했습니다: ${error.message}`} onRetry={refetch} />
+        </div>
+      ) : null}
       {searchView && visible.length === 0 ? (
         <p className="case-tree-reason">일치하는 노드가 없습니다.</p>
       ) : null}
       {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: ul is the ARIA tree container */}
       <ul role="tree" aria-label="케이스 탐색 트리" onKeyDown={onKeyDown}>
-        {visible.map(({ node, level }, position) => {
+        {visible.map(({ node, level, posInSet, setSize }) => {
           const hasChildren = searchView
             ? Boolean(node.children?.some((child) => searchView.keep.has(child.id)))
             : Boolean(node.children?.length);
@@ -348,8 +362,8 @@ export function EvidenceTree({ runId }: { runId: string }) {
               tabIndex={tabStopId === node.id ? 0 : -1}
               aria-label={treeItemLabel(node)}
               aria-level={level}
-              aria-posinset={position + 1}
-              aria-setsize={visible.length}
+              aria-posinset={posInSet}
+              aria-setsize={setSize}
               aria-expanded={hasChildren ? isOpen : undefined}
               aria-selected={isSelected}
               aria-current={isSelected ? "page" : undefined}

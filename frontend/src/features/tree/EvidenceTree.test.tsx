@@ -577,3 +577,43 @@ describe("tree wait panel", () => {
     await waitFor(() => expect(screen.queryByTestId("tree-wait")).toBeNull());
   });
 });
+
+describe("tree load error and retry", () => {
+  it("shows role=alert with a retry button when /tree fails and recovers on retry", async () => {
+    const { fetchMock } = mockFetch(routes());
+    let failTree = true;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (failTree && String(input).split("?")[0]?.endsWith("/tree")) {
+        return new Response(JSON.stringify({ detail: "트리 조회 실패" }), {
+          status: 500,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return fetchMock(input, init);
+    });
+    renderWithQuery(<EvidenceTree runId="r1" />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("트리 조회 실패");
+    failTree = false;
+    fireEvent.click(screen.getByRole("button", { name: "다시 불러오기" }));
+    await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+    await openGroups();
+    await waitFor(() => expect(item("이벤트 로그").textContent).toContain("100"));
+  });
+
+  it("also surfaces /summary failures in the tree alert", async () => {
+    const { fetchMock } = mockFetch(routes());
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).split("?")[0]?.endsWith("/summary")) {
+        return new Response(JSON.stringify({ detail: "요약 조회 실패" }), {
+          status: 503,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return fetchMock(input, init);
+    });
+    renderWithQuery(<EvidenceTree runId="r1" />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("요약 조회 실패");
+  });
+});

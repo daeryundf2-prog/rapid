@@ -62,7 +62,7 @@ export function InstalledProgramsPane() {
         onToggle={() => setIncludeSystem((value) => !value)}
       />
       <div
-        role="grid"
+        role="table"
         className="derived-grid"
         aria-label="설치 프로그램 표"
         data-testid="installed-programs-grid"
@@ -80,7 +80,7 @@ export function InstalledProgramsPane() {
             {INSTALLED_PROGRAMS_COLUMNS.map((col) => (
               <div
                 key={col.id}
-                role="gridcell"
+                role="cell"
                 className={`derived-cell${col.mono ? " derived-mono" : ""}`}
                 title={col.text(row, timezone)}
               >

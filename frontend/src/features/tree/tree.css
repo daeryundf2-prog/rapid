@@ -154,6 +154,15 @@
   font-size: var(--fs-body);
 }
 
+.case-tree-error {
+  margin: 0 var(--space-2) var(--space-2);
+}
+
+.case-tree-error .view-state {
+  min-height: auto;
+  padding: var(--space-2);
+}
+
 /* U-F7: "결과 없는 계열 n개 표시/숨김" at the foot of the tree. */
 .case-tree-empty-toggle {
   display: inline-flex;
