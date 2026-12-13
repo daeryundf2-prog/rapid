@@ -531,9 +531,11 @@ export function serializeRoute(route: Route): string {
     const cf = serializeColumnFilters(route.cf);
     if (cf) query.push(`cf=${cf}`);
   }
-  if (hasKindSort({ collection, kind: route.kind })) {
-    if (route.sort) query.push(`sort=${encodeURIComponent(route.sort.key)}:${route.sort.order}`);
-    if (route.cols?.length) query.push(`cols=${route.cols.map(encodeURIComponent).join(",")}`);
+  if (hasServerSort({ collection, kind: route.kind }) && route.sort) {
+    query.push(`sort=${encodeURIComponent(route.sort.key)}:${route.sort.order}`);
+  }
+  if (hasKindSort({ collection, kind: route.kind }) && route.cols?.length) {
+    query.push(`cols=${route.cols.map(encodeURIComponent).join(",")}`);
   }
   return query.length ? `${path}?${query.join("&")}` : path;
 }

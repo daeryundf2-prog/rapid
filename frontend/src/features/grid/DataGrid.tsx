@@ -336,7 +336,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const fieldScope = artifactKind ? (isAnalysis ? `analysis:${artifactKind}` : artifactKind) : undefined;
   /** RowRef.kind of this grid's rows: the artifact kind, or the analysis job id. */
   const rowKindOfGrid = isAnalysis ? ref.analysisId : ref.kind;
-  const routeSort = artifactKind ? route.sort : undefined;
+  const routeSort = artifactKind || isTimeline ? route.sort : undefined;
   // Promoted record-field columns (URL `cols=`, else the kind's stored set); kept across presets.
   const promotedCols = useMemo(() => effectiveFieldCols(route.cols, fieldScope), [route.cols, fieldScope]);
   const promotedKeys = useMemo(() => colsToKeys(promotedCols), [promotedCols]);

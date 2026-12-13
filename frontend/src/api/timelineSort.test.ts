@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installFetch, jsonResponse } from "../features/grid/testSupport";
-import { parseHash } from "../router";
+import { parseHash, serializeRoute } from "../router";
 import { fetchTimelinePage } from "./collections";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -26,10 +26,14 @@ describe("timeline server sort", () => {
     expect(page.sort).toMatchObject({ key: "timestamp", order: "desc", status: "ready" });
   });
 
-  it("keeps sort= on a timeline route", () => {
-    expect(parseHash("#/case/r1/explore/timeline?sort=timestamp:desc").sort).toEqual({
+  it("round-trips sort= on a timeline route", () => {
+    const hash = "#/case/r1/explore/timeline?sort=timestamp:desc";
+    const parsed = parseHash(hash);
+    expect(parsed.sort).toEqual({
       key: "timestamp",
       order: "desc",
     });
+    expect(serializeRoute(parsed)).toBe(hash);
+    expect(parseHash(serializeRoute(parsed))).toEqual(parsed);
   });
 });
