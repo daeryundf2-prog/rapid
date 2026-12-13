@@ -22,8 +22,8 @@ import { useRuns, useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
 import { FirstLook } from "../dashboard/FirstLook";
 import { ErrorState } from "../views/ViewState";
-import { runDeleteBlockedReason } from "./CasePicker";
 import { useCaseDialogs } from "./dialogs";
+import { runDeleteBlockedReason } from "./runDeleteRule";
 import "./case.css";
 
 /** Recent cases listed on the landing (latest activity first). */

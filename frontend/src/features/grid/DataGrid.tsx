@@ -47,6 +47,7 @@ import { noteKindTypeCounts, useCatalog } from "../flags/catalog";
 import { downloadCsv } from "../review/csv";
 import { csvFileName } from "../review/gridTools";
 import { flagsPartialNotice, flagsUnavailableReason, mergedKindNode, policyAbsences } from "../tree/model";
+import { ErrorState } from "../views/ViewState";
 import { useDensity, useGridLocalStore, useRoute, useSelection, useToast, useViewerTarget } from "./adapter";
 import { BatchBar, batchBarState } from "./BatchBar";
 import { ColumnFilterRow } from "./ColumnFilterRow";
@@ -339,9 +340,16 @@ export function DataGrid(props: DataGridProps = {}) {
     retry: false,
     staleTime: 30_000,
   });
-  if (ref.id === "artifacts" && ref.kind) {
-    noteKindTypeCounts(ref.kind, mergedKindNode(runTree.data, ref.kind)?.artifact_type_counts);
-  }
+  const kindTypeCounts =
+    ref.id === "artifacts" && ref.kind
+      ? mergedKindNode(runTree.data, ref.kind)?.artifact_type_counts
+      : undefined;
+  const [kindCountsRev, setKindCountsRev] = useState(0);
+  useEffect(() => {
+    if (ref.id === "artifacts" && ref.kind && noteKindTypeCounts(ref.kind, kindTypeCounts)) {
+      setKindCountsRev((n) => n + 1);
+    }
+  }, [ref.id, ref.kind, kindTypeCounts]);
   // Analysis rows (R3 §3.3): the node's `f:source` server filter (타임스탬프 불일치, $LogFile), the
   // carve job, or the loaded rows' one artifact-type family picks catalogue columns too.
   const routeColumnFilters = useFilterStore((s) => s.filters.columns);
@@ -386,7 +394,7 @@ export function DataGrid(props: DataGridProps = {}) {
         ? analysisFamily(ref.kind, routeColumnFilters, analysisRowTypes)
         : undefined;
   const familyId = family?.id ?? "";
-  const columnKey = `${ref.id}:${ref.kind ?? ""}:${ref.analysisId ?? ""}:${typeFamily}:${familyId}:${catalog.version}`;
+  const columnKey = `${ref.id}:${ref.kind ?? ""}:${ref.analysisId ?? ""}:${typeFamily}:${familyId}:${catalog.version}:${kindCountsRev}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: columns only depend on the collection/kind/family
   const baseColumns = useMemo(
     () =>
@@ -1727,6 +1735,15 @@ export function DataGrid(props: DataGridProps = {}) {
           {notice.text}
         </p>
       ))}
+
+      {cq.reviewMapError ? (
+        <div className="grid-review-error" data-testid="grid-review-map-error">
+          <ErrorState
+            message={`검토 판정 상태를 불러오지 못했습니다. 판정 표시가 비어 있을 수 있습니다. (${cq.reviewMapError.message})`}
+            onRetry={cq.refetchReviewMap}
+          />
+        </div>
+      ) : null}
 
       {cq.error && displayCount > 0 ? (
         <div className="grid-error" role="alert">

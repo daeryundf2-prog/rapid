@@ -493,15 +493,35 @@ interface ArtifactPagingCache {
   cursors: Map<string, Map<number, string>>;
 }
 
+export const MAX_ARTIFACT_PAGING_CACHES = 20;
+export const MAX_CURSOR_QUERIES_PER_RUN = 50;
+export const MAX_CURSORS_PER_QUERY = 200;
+
 const artifactPagingCaches = new Map<string, ArtifactPagingCache>();
 
 function artifactPagingCache(runId: string): ArtifactPagingCache {
   const revision = artifactRunRevision(useAppStore.getState(), runId);
   const cached = artifactPagingCaches.get(runId);
-  if (cached && cached.revision === revision) return cached;
+  if (cached && cached.revision === revision) {
+    artifactPagingCaches.delete(runId);
+    artifactPagingCaches.set(runId, cached);
+    return cached;
+  }
+  if (cached) {
+    artifactPagingCaches.delete(runId);
+  } else if (artifactPagingCaches.size >= MAX_ARTIFACT_PAGING_CACHES) {
+    const oldest = artifactPagingCaches.keys().next().value;
+    if (oldest !== undefined) artifactPagingCaches.delete(oldest);
+  }
   const cache: ArtifactPagingCache = { revision, cursors: new Map() };
   artifactPagingCaches.set(runId, cache);
   return cache;
+}
+
+export function artifactPagingCacheStats(): { runs: number; cursorQueries: number } {
+  let cursorQueries = 0;
+  for (const cache of artifactPagingCaches.values()) cursorQueries += cache.cursors.size;
+  return { runs: artifactPagingCaches.size, cursorQueries };
 }
 
 export function resetCrossKindCursors(): void {
@@ -578,8 +598,20 @@ async function fetchCrossKindPage(
   }
   const crossKindCursors = artifactPagingCache(runId).cursors;
   const key = JSON.stringify([kinds ?? null, filter ?? "", [...types].sort(), fl]);
-  const cursors = crossKindCursors.get(key) ?? new Map<number, string>();
-  crossKindCursors.set(key, cursors);
+  const existingCursors = crossKindCursors.get(key);
+  let cursors: Map<number, string>;
+  if (existingCursors) {
+    crossKindCursors.delete(key);
+    crossKindCursors.set(key, existingCursors);
+    cursors = existingCursors;
+  } else {
+    if (crossKindCursors.size >= MAX_CURSOR_QUERIES_PER_RUN) {
+      const oldestKey = crossKindCursors.keys().next().value;
+      if (oldestKey !== undefined) crossKindCursors.delete(oldestKey);
+    }
+    cursors = new Map<number, string>();
+    crossKindCursors.set(key, cursors);
+  }
   let pos = 0;
   let after: string | undefined;
   for (const [known, cursor] of cursors) {
@@ -623,7 +655,13 @@ async function fetchCrossKindPage(
     truncated = cross.truncated === true;
     const nextAfter = typeof cross.next_after === "string" && cross.next_after ? cross.next_after : null;
     const nextPos = (nextAfter ? cursorPosition(nextAfter) : null) ?? pos + order.length;
-    if (nextAfter) cursors.set(nextPos, nextAfter);
+    if (nextAfter) {
+      if (!cursors.has(nextPos) && cursors.size >= MAX_CURSORS_PER_QUERY) {
+        const oldestPos = cursors.keys().next().value;
+        if (oldestPos !== undefined) cursors.delete(oldestPos);
+      }
+      cursors.set(nextPos, nextAfter);
+    }
     pos = nextPos;
     after = nextAfter ?? undefined;
     if (!nextAfter) {

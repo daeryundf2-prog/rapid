@@ -90,6 +90,8 @@ export interface CollectionQueryResult {
   isFetching: boolean;
   error: Error | null;
   refetch: () => void;
+  reviewMapError: Error | null;
+  refetchReviewMap: () => void;
   backend: string;
   truncated: boolean;
   elapsedMs: number;
@@ -170,7 +172,26 @@ const REVIEW_OVERLAY_COLLECTIONS: ReadonlySet<string> = new Set([
 ]);
 
 /** Query keys whose first page was reported to local telemetry (once per key and page load). */
+export const MAX_REPORTED_LOADS = 500;
 const reportedLoads = new Set<string>();
+
+export function markReportedLoad(key: string): boolean {
+  if (reportedLoads.has(key)) return false;
+  if (reportedLoads.size >= MAX_REPORTED_LOADS) {
+    const oldest = reportedLoads.values().next().value;
+    if (oldest !== undefined) reportedLoads.delete(oldest);
+  }
+  reportedLoads.add(key);
+  return true;
+}
+
+export function reportedLoadsSize(): number {
+  return reportedLoads.size;
+}
+
+export function resetReportedLoads(): void {
+  reportedLoads.clear();
+}
 
 /** Pages auto-loaded while client-side filters are active (they only see loaded rows). */
 export const FILTER_AUTOLOAD_PAGES = 8;
@@ -201,31 +222,9 @@ export function useCollectionQuery(
   // The run's known artifact types (`/tree`): a 유형 column text selects those containing it.
   const serverTypes = options.typeOptions ?? NO_TYPES;
   // Server-capable filters (path_contains, kind=, extension) fold into the query; the rest stay client-side.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: rawQuery fields are listed individually
   const query = useMemo(
     () => applyFiltersToQuery(rawQuery, filters, serverTypes, timezone),
-    [
-      rawQuery.ref.id,
-      rawQuery.ref.kind,
-      rawQuery.ref.status,
-      rawQuery.ref.category,
-      rawQuery.ref.analysisId,
-      // 파일 시스템 탐색기 folder / subtree / special node (files): another listing.
-      rawQuery.ref.dir,
-      rawQuery.ref.recursive,
-      rawQuery.ref.special,
-      rawQuery.text,
-      rawQuery.search,
-      rawQuery.extension,
-      rawQuery.limit,
-      rawQuery.offset,
-      rawQuery.sort?.key,
-      rawQuery.sort?.order,
-      rawQuery.rowConditions,
-      filters,
-      serverTypes,
-      timezone,
-    ],
+    [rawQuery, filters, serverTypes, timezone],
   );
   const plan = useMemo(
     () => partitionFilters(rawQuery.ref, filters, serverTypes, timezone),
@@ -265,8 +264,7 @@ export function useCollectionQuery(
           { ...query, offset: p * pageSize, limit: pageSize },
           signal,
         );
-        if (p === 0 && !passive && runId && !reportedLoads.has(keyString)) {
-          reportedLoads.add(keyString);
+        if (p === 0 && !passive && runId && markReportedLoad(keyString)) {
           emit(
             gridLoaded({
               runId,
@@ -303,7 +301,11 @@ export function useCollectionQuery(
   const signature = `${firstPass.join(",")}|${results.map((r) => r.dataUpdatedAt).join(",")}`;
 
   // Stored review state (case DB) overlays rows by run-output locator; the review board is the map itself.
-  const reviewMap = useReviewMap(runId, REVIEW_OVERLAY_COLLECTIONS.has(query.ref.id));
+  const {
+    map: reviewMap,
+    error: reviewMapError,
+    refetch: refetchReviewMap,
+  } = useReviewMap(runId, REVIEW_OVERLAY_COLLECTIONS.has(query.ref.id));
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` tracks every page update
   const mappedByPage = useMemo(() => {
@@ -560,6 +562,8 @@ export function useCollectionQuery(
       setOverlayEntries([]);
       for (const r of results) void r.refetch();
     },
+    reviewMapError,
+    refetchReviewMap,
     backend: firstData?.backend ?? "",
     truncated: truncatedFlag,
     elapsedMs: firstData?.elapsedMs ?? 0,

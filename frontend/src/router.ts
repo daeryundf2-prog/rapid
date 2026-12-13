@@ -529,7 +529,8 @@ export function serializeRoute(route: Route): string {
   if (route.offhours) query.push("offhours=1");
   if (route.partial) query.push("partial=1");
   if (route.content?.length) query.push(`content=${route.content.map(encodeURIComponent).join(",")}`);
-  if (route.geo) query.push(`geo=${route.geo}`);
+  if (collection === "artifacts" && route.geo)
+    query.push(`geo=${route.geo.split(",").map(encodeURIComponent).join(",")}`);
   if (collection === "timeline" && route.family?.length)
     query.push(`family=${route.family.map(encodeURIComponent).join(",")}`);
   if (route.flagGrade) query.push(`flag_grade=${route.flagGrade}`);
