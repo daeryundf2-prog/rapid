@@ -320,9 +320,16 @@ export function DataGrid(props: DataGridProps = {}) {
     retry: false,
     staleTime: 30_000,
   });
-  if (ref.id === "artifacts" && ref.kind) {
-    noteKindTypeCounts(ref.kind, mergedKindNode(runTree.data, ref.kind)?.artifact_type_counts);
-  }
+  const kindTypeCounts =
+    ref.id === "artifacts" && ref.kind
+      ? mergedKindNode(runTree.data, ref.kind)?.artifact_type_counts
+      : undefined;
+  const [kindCountsRev, setKindCountsRev] = useState(0);
+  useEffect(() => {
+    if (ref.id === "artifacts" && ref.kind && noteKindTypeCounts(ref.kind, kindTypeCounts)) {
+      setKindCountsRev((n) => n + 1);
+    }
+  }, [ref.id, ref.kind, kindTypeCounts]);
   // Analysis rows (R3 §3.3): the node's `f:source` server filter (타임스탬프 불일치, $LogFile), the
   // carve job, or the loaded rows' one artifact-type family picks catalogue columns too.
   const routeColumnFilters = useFilterStore((s) => s.filters.columns);
@@ -367,7 +374,7 @@ export function DataGrid(props: DataGridProps = {}) {
         ? analysisFamily(ref.kind, routeColumnFilters, analysisRowTypes)
         : undefined;
   const familyId = family?.id ?? "";
-  const columnKey = `${ref.id}:${ref.kind ?? ""}:${ref.analysisId ?? ""}:${typeFamily}:${familyId}:${catalog.version}`;
+  const columnKey = `${ref.id}:${ref.kind ?? ""}:${ref.analysisId ?? ""}:${typeFamily}:${familyId}:${catalog.version}:${kindCountsRev}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: columns only depend on the collection/kind/family
   const baseColumns = useMemo(
     () =>

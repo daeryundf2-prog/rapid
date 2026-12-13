@@ -39,6 +39,25 @@ describe("captureFragmentToken", () => {
     window.localStorage.setItem("rapidtriage.authToken", "legacy-token");
     expect(authToken()).toBe("legacy-token");
   });
+
+  it("handles malformed percent encoding in token fragment without throwing (review #34)", () => {
+    expect(() => captureFragmentToken("#token=bad%E0%A4%A")).not.toThrow();
+    expect(authToken()).toBe("bad%E0%A4%A");
+    expect(window.location.hash).toBe("");
+  });
+
+  it("clears legacy localStorage token on setAuthToken and migrates on read (review #34)", () => {
+    window.localStorage.setItem("rapidtriage.authToken", "dummy-v1");
+    setAuthToken("dummy-v2");
+    expect(window.sessionStorage.getItem("rapidtriage.authToken")).toBe("dummy-v2");
+    expect(window.localStorage.getItem("rapidtriage.authToken")).toBeNull();
+
+    window.sessionStorage.clear();
+    window.localStorage.setItem("rapidtriage.authToken", "dummy-v1");
+    expect(authToken()).toBe("dummy-v1");
+    expect(window.sessionStorage.getItem("rapidtriage.authToken")).toBe("dummy-v1");
+    expect(window.localStorage.getItem("rapidtriage.authToken")).toBeNull();
+  });
 });
 
 describe("api", () => {

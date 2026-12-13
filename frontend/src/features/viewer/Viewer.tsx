@@ -101,11 +101,13 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   // Directory rows have no content to preview: request nothing (older servers 404 on them).
   const fileKey = target && path && !target.isDirectory ? `${runId}|${path}` : null;
   const key = target ? targetKey(target) : null;
+  const [reloadSeq, setReloadSeq] = useState(0);
+  const fetchKey = fileKey ? `${fileKey}|${reloadSeq}` : null;
 
-  const previewState = useAsync<SourcePreview>(fileKey, (signal) =>
+  const previewState = useAsync<SourcePreview>(fetchKey, (signal) =>
     fetchSourcePreview(runId, path as string, signal),
   );
-  const metaState = useAsync<SourceMetadata>(fileKey, (signal) =>
+  const metaState = useAsync<SourceMetadata>(fetchKey, (signal) =>
     fetchSourceMetadata(runId, path as string, { signal }),
   );
   const preview = previewState.status === "ok" ? previewState.data : null;
@@ -639,6 +641,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             onOpenPath={openGalleryPath}
             onCopy={copyAndAnnounce}
             onOpenOriginal={() => runCommand(byId(VIEWER_COMMAND_IDS.openOriginal))}
+            onRetry={() => setReloadSeq((n) => n + 1)}
           />
         )}
       </div>

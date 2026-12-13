@@ -75,7 +75,9 @@ export function RecordHead({ model, target, onOpen }: RecordHeadProps) {
             setExpanded(headExpanded);
           }}
         >
-          <summary>{`${RECORD_HEAD_MORE} (${hiddenCount}개 숨김)`}</summary>
+          <summary>
+            {expanded ? `${RECORD_HEAD_MORE} (접기)` : `${RECORD_HEAD_MORE} (${hiddenCount}개 숨김)`}
+          </summary>
           <dl className="record-head-lines">
             <dt>증거</dt>
             <dd>{model.evidence ?? `런 ${target.runId}`}</dd>

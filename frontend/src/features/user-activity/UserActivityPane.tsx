@@ -13,6 +13,7 @@ import {
   USER_ACTIVITY_COLUMNS,
   userCellTooltip,
 } from "../grid/columns/userActivityColumns";
+import { ErrorState } from "../views/ViewState";
 import { fetchUserActivityRows, fetchUserActivitySummary, userActivitySummaryKey } from "./api";
 import "../derived/derived.css";
 
@@ -61,6 +62,14 @@ export function UserActivityPane() {
 
   const categories = summary.data?.categories ?? [];
   const activeCategory = categories.find((item) => item.id === category);
+  const errorMessages = [
+    summary.isError ? errorText(summary.error) : null,
+    rows.isError ? errorText(rows.error) : null,
+  ].filter((msg): msg is string => Boolean(msg));
+  const retryErrors = () => {
+    if (summary.isError) void summary.refetch();
+    if (rows.isError) void rows.refetch();
+  };
 
   return (
     <section className="derived-pane" aria-labelledby={headingId} data-testid="user-activity-pane">
@@ -85,10 +94,10 @@ export function UserActivityPane() {
           ))}
         </nav>
       </div>
-      {summary.isError ? (
-        <p className="derived-notice" role="note">
-          {errorText(summary.error)}
-        </p>
+      {errorMessages.length > 0 ? (
+        <div className="derived-error-banner" data-testid="user-activity-error">
+          <ErrorState message={errorMessages.join(" · ")} onRetry={retryErrors} />
+        </div>
       ) : null}
       <div ref={scrollRef} className="derived-grid-wrap">
         <div
@@ -97,6 +106,7 @@ export function UserActivityPane() {
           aria-label="사용자 행위 표"
           aria-rowcount={rowList.length + 1}
           aria-colcount={USER_ACTIVITY_COLUMNS.length}
+          aria-busy={rows.isFetching}
           data-testid="user-activity-grid"
           style={{ gridTemplateColumns: GRID_TEMPLATE }}
         >
@@ -138,9 +148,9 @@ export function UserActivityPane() {
             })}
           </div>
         </div>
-        {rows.isError ? (
-          <p className="derived-notice" role="note">
-            {errorText(rows.error)}
+        {rows.isPending ? (
+          <p className="derived-hint" aria-busy="true" data-testid="user-activity-loading">
+            사용자 행위를 불러오는 중…
           </p>
         ) : null}
         {!rows.isPending && !rows.isError && rowList.length === 0 ? (

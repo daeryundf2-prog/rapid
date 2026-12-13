@@ -7912,11 +7912,33 @@
       "api": [],
       "context": "features/filters/ConditionSections.tsx#IncidentRange"
     },
+    "installed-programs-error": {
+      "label": "installed-programs-error",
+      "kind": "panel",
+      "selector": {
+        "testId": "installed-programs-error"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/installed-programs/InstalledProgramsPane.tsx#InstalledProgramsPane"
+    },
     "installed-programs-grid": {
       "label": "설치 프로그램 표",
       "kind": "panel",
       "selector": {
         "testId": "installed-programs-grid"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/installed-programs/InstalledProgramsPane.tsx#InstalledProgramsPane"
+    },
+    "installed-programs-loading": {
+      "label": "installed-programs-loading",
+      "kind": "panel",
+      "selector": {
+        "testId": "installed-programs-loading"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
       "shortcut": null,
@@ -11977,11 +11999,33 @@
       "api": [],
       "context": "features/dashboard/caseCards.tsx#UnanalyzedCard"
     },
+    "user-activity-error": {
+      "label": "user-activity-error",
+      "kind": "panel",
+      "selector": {
+        "testId": "user-activity-error"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
+    },
     "user-activity-grid": {
       "label": "사용자 행위 표",
       "kind": "panel",
       "selector": {
         "testId": "user-activity-grid"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/user-activity/UserActivityPane.tsx#UserActivityPane"
+    },
+    "user-activity-loading": {
+      "label": "user-activity-loading",
+      "kind": "panel",
+      "selector": {
+        "testId": "user-activity-loading"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
       "shortcut": null,
@@ -12229,6 +12273,17 @@
       "shortcut": "Control+Shift+v",
       "api": [],
       "context": "shell/Layout.tsx#PopoutRail"
+    },
+    "viewer-preview-error": {
+      "label": "viewer-preview-error",
+      "kind": "panel",
+      "selector": {
+        "testId": "viewer-preview-error"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/ViewerBody.tsx#ViewerBody"
     },
     "viewer-rail": {
       "label": "viewer-rail",
