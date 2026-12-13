@@ -27,6 +27,10 @@ const COLLECTIONS = [
   // 통합 보기 (axiom-adoption §3.2, Q-X12).
   "explore/derived/people",
   "explore/derived/paths",
+  "explore/user-activity",
+  "explore/installed-programs",
+  "explore/registry",
+  "files?dir=/",
 ] as const;
 
 let runId = "";

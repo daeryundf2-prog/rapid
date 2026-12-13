@@ -44,6 +44,7 @@ import { hasActiveFilters } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { noteKindTypeCounts, useCatalog } from "../flags/catalog";
 import { flagsPartialNotice, flagsUnavailableReason, mergedKindNode, policyAbsences } from "../tree/model";
+import { ErrorState } from "../views/ViewState";
 import { useDensity, useGridLocalStore, useRoute, useSelection, useToast, useViewerTarget } from "./adapter";
 import { BatchBar, batchBarState } from "./BatchBar";
 import { ColumnFilterRow } from "./ColumnFilterRow";
@@ -1661,6 +1662,15 @@ export function DataGrid(props: DataGridProps = {}) {
           {notice.text}
         </p>
       ))}
+
+      {cq.reviewMapError ? (
+        <div className="grid-review-error" data-testid="grid-review-map-error">
+          <ErrorState
+            message={`검토 판정 상태를 불러오지 못했습니다. 판정 표시가 비어 있을 수 있습니다. (${cq.reviewMapError.message})`}
+            onRetry={cq.refetchReviewMap}
+          />
+        </div>
+      ) : null}
 
       {cq.error && displayCount > 0 ? (
         <div className="grid-error" role="alert">

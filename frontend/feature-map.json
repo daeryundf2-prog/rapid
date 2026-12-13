@@ -7678,6 +7678,17 @@
       "api": [],
       "context": "features/grid/DataGrid.tsx#DataGrid"
     },
+    "grid-review-map-error": {
+      "label": "grid-review-map-error",
+      "kind": "panel",
+      "selector": {
+        "testId": "grid-review-map-error"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/DataGrid.tsx#DataGrid"
+    },
     "grid-sort-status": {
       "label": "grid-sort-status",
       "kind": "panel",

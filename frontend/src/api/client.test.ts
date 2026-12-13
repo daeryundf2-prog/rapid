@@ -2,10 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ApiError,
   api,
+  apiResponse,
   authToken,
   captureFragmentToken,
   downloadFile,
   downloadNameFromDisposition,
+  errorMessageFromDetail,
   setAuthToken,
 } from "./client";
 
@@ -202,5 +204,71 @@ describe("downloadFile blob MIME safety", () => {
     expect(await blobs[0]?.text()).toBe("<script>alert(1)</script>");
     expect(await blobs[1]?.text()).toBe("<svg onload='alert(1)'/>");
     expect(await blobs[2]?.text()).toBe("hello");
+  });
+
+  it("defers URL.revokeObjectURL instead of revoking synchronously right after click (review #17)", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:delayed-download");
+      const revokeObjectURL = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValue(
+          new Response("payload", {
+            status: 200,
+            headers: { "content-disposition": 'attachment; filename="evidence.bin"' },
+          }),
+        ),
+      );
+
+      await downloadFile("/api/runs/r1/file", "fallback.bin");
+      expect(revokeObjectURL).not.toHaveBeenCalled();
+
+      vi.advanceTimersByTime(60_000);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:delayed-download");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe("errorMessageFromDetail Korean fallback (review #17)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("never returns English Request failed or [object Object] for empty or message-less details", () => {
+    expect(errorMessageFromDetail("")).toBe("요청에 실패했습니다");
+    expect(errorMessageFromDetail("", 502)).toBe("요청에 실패했습니다 (HTTP 502)");
+    expect(errorMessageFromDetail(undefined, 503)).toBe("요청에 실패했습니다 (HTTP 503)");
+    expect(errorMessageFromDetail({ code: "ERR_DB" }, 500)).toBe("요청에 실패했습니다 (HTTP 500)");
+    expect(errorMessageFromDetail({ code: "ERR_DB" })).toBe("요청에 실패했습니다");
+    expect(errorMessageFromDetail([{ code: "X" }], 422)).toBe("요청에 실패했습니다 (HTTP 422)");
+  });
+
+  it("includes Korean status fallback on non-JSON empty statusText and object detail without message", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(new Response("<html>502</html>", { status: 502, statusText: "" })),
+    );
+    await expect(api("/api/runs")).rejects.toMatchObject({
+      status: 502,
+      message: "요청에 실패했습니다 (HTTP 502)",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockResolvedValue(
+        new Response(JSON.stringify({ detail: { code: "NO_MSG" } }), {
+          status: 500,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    );
+    await expect(apiResponse("/api/runs/r1/file")).rejects.toMatchObject({
+      status: 500,
+      message: "요청에 실패했습니다 (HTTP 500)",
+    });
   });
 });
