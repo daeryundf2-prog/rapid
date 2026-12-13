@@ -24,7 +24,7 @@ export function parseCueTime(value: string | undefined): number | null {
   return Number.isFinite(seconds) ? seconds : null;
 }
 
-/** Keep only audio/video MIME types on media blob: URLs; neutralize active types (HTML/SVG) to raw bytes. */
+// WHY: evidence media blob: URLs must only keep audio/video MIME types so HTML/SVG bytes cannot run as active documents.
 function safeMediaBlob(blob: Blob): Blob {
   const type = (blob.type.split(";")[0] ?? "").trim().toLowerCase();
   return type.startsWith("audio/") || type.startsWith("video/")
@@ -32,7 +32,7 @@ function safeMediaBlob(blob: Blob): Blob {
     : blob.slice(0, blob.size, "application/octet-stream");
 }
 
-/** Keep only raster image MIME types on poster blob: URLs; never expose SVG or HTML as an active blob:. */
+// WHY: evidence poster blob: URLs must only keep raster image MIME types so SVG/HTML bytes cannot run as active documents.
 function safePosterBlob(blob: Blob): Blob {
   const type = (blob.type.split(";")[0] ?? "").trim().toLowerCase();
   return type.startsWith("image/") && type !== "image/svg+xml"

@@ -857,7 +857,6 @@ describe("Viewer — ensureSha256 stale response guard", () => {
     );
     await waitFor(() => expect(hashACalled).toBe(true));
 
-    // Switch quickly to c.bin whose hash finishes first, then resolve stale a.bin late.
     act(() =>
       setViewerTarget(
         target({
@@ -877,7 +876,6 @@ describe("Viewer — ensureSha256 stale response guard", () => {
     expect(screen.getByText(SHA_C)).toBeTruthy();
     expect(screen.queryByText(SHA_A)).toBeNull();
 
-    // Now start b.bin's hash, switch back to c.bin, and reject stale b.bin late.
     act(() =>
       setViewerTarget(
         target({

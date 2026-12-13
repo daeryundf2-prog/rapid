@@ -5,9 +5,8 @@
  * and never gives an undetermined-zone wall clock a zone) · then seven fixed trailing columns every row carries —
  * 소스 · 위치 · 복구 방법 · 증거 번호 · 사건 번호 · 항목 ID · 파서 버전 — each filled or "없음".
  * UTF-8 with BOM and CRLF rows so Excel opens Korean text correctly. A cell that Excel would
- * run as a formula (=, +, -, @ after optional leading whitespace, or a leading tab/CR — except
- * pure negative numeric literals like -12.5) gets a leading ' so evidence text can never execute
- * (CSV injection).
+ * run as a formula (=, +, @, a tab/CR, or "-" not followed by a number) gets a leading ' so
+ * evidence text can never execute (CSV injection).
  */
 
 import type { ExportContext } from "../../api/reviewTools";

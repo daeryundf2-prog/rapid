@@ -217,7 +217,9 @@ describe("CardView", () => {
     render(<CardView />, { wrapper: queryWrapper().wrapper });
     await waitFor(() => expect(calls.some((call) => call.url.includes("q=nested-needle"))).toBe(true));
     await waitFor(() =>
-      expect(screen.queryByRole("list", { name: /행 카드 목록/ }) ?? screen.queryByText(/행이 없습니다/)).toBeTruthy(),
+      expect(
+        screen.queryByRole("list", { name: /행 카드 목록/ }) ?? screen.queryByText(/행이 없습니다/),
+      ).toBeTruthy(),
     );
     const list = screen.getByRole("list", { name: /행 카드 목록, 1건/ });
     expect(within(list).getAllByRole("listitem")).toHaveLength(1);

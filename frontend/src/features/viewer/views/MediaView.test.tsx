@@ -103,11 +103,11 @@ describe("media evidence preview", () => {
     });
     URL.revokeObjectURL = vi.fn();
 
-    // Dangerous HTML returned as media source -> must be neutralized to application/octet-stream.
     installFetch({
-      "source-file": () => new Response("<html><script>alert(1)</script></html>", {
-        headers: { "content-type": "text/html; charset=utf-8" },
-      }),
+      "source-file": () =>
+        new Response("<html><script>alert(1)</script></html>", {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
     });
     showMedia();
     await screen.findByLabelText("tone.wav 재생");
@@ -116,7 +116,6 @@ describe("media evidence preview", () => {
     cleanup();
     created.length = 0;
 
-    // Dangerous SVG returned as video source and poster -> both neutralized to application/octet-stream.
     installFetch({
       "source-file": () => new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }),
       "source-thumbnail": () => new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }),
@@ -140,7 +139,6 @@ describe("media evidence preview", () => {
     cleanup();
     created.length = 0;
 
-    // Normal video + raster poster keep their native video/mp4 and image/jpeg MIME types.
     installFetch({
       "source-file": () => new Response("mp4-bytes", { headers: { "content-type": "video/mp4" } }),
       "source-thumbnail": () => new Response("jpg-bytes", { headers: { "content-type": "image/jpeg" } }),

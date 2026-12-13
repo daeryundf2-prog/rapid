@@ -328,7 +328,6 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     renderWithQuery(<EvidenceTree runId="r1" />);
     await screen.findByText("case1.E01");
 
-    // Search for a non-first descendant inside a collapsed group (출처별로 보기 › 침해사고 › 웹 서버 로그).
     const searchBox = screen.getByRole("searchbox", { name: "왼쪽 패널에서 찾기" });
     fireEvent.change(searchBox, { target: { value: "웹 서버 로그" } });
 
@@ -338,7 +337,6 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     expect(sources.getAttribute("aria-expanded")).toBe("true");
     expect(incident.getAttribute("aria-expanded")).toBe("true");
 
-    // Already open via search: ArrowRight moves directly to the first visible child, not a hidden sibling.
     sources.focus();
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
     expect(document.activeElement).toBe(incident);
@@ -346,7 +344,6 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
     expect(document.activeElement).toBe(webLog);
 
-    // ArrowLeft moves back to parent, collapses the open search parent, then walks up to its parent.
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowLeft" });
     expect(document.activeElement).toBe(incident);
 
@@ -357,7 +354,6 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowLeft" });
     expect(document.activeElement).toBe(sources);
 
-    // Re-expanding with ArrowRight restores the visible matching child.
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
     expect(document.activeElement).toBe(item("침해사고"));
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
@@ -365,7 +361,6 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     fireEvent.keyDown(document.activeElement as Element, { key: "ArrowRight" });
     expect(document.activeElement).toBe(item("웹 서버 로그"));
 
-    // A node that matches by its own label with all children filtered out never focuses a hidden child.
     fireEvent.change(searchBox, { target: { value: "전체 보기" } });
     const allView = item("전체 보기");
     allView.focus();

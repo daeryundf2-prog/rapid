@@ -295,12 +295,14 @@ describe("특이사항 (U-F4)", () => {
       rules: [
         {
           id: "test.source_schemes",
+          family: "test",
           version: 1,
           grade: "A",
           status: "verified",
           label_ko: "출처 스킴 시험",
           rationale_ko: "스킴 검증",
           false_positive_ko: "",
+          params: {},
           sources: [
             "https://learn.microsoft.com/en-us/security",
             "http://example.com/ref",
@@ -326,7 +328,6 @@ describe("특이사항 (U-F4)", () => {
     expect(links[0]?.textContent).toBe("learn.microsoft.com");
     expect(links[0]?.rel).toContain("noopener");
     expect(links[1]?.textContent).toBe("example.com");
-    // Unsafe schemes are kept as plain text instead of clickable links.
     expect(screen.getByText("javascript:alert(1)").closest("a")).toBeNull();
   });
 

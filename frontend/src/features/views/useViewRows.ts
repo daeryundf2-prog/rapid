@@ -15,7 +15,7 @@ import { type CollectionQueryResult, PAGE_SIZE, useCollectionQuery } from "../gr
 export interface ViewRowsOptions {
   /** Keep only rows the view can draw (images, message rows…); must be a stable function. */
   predicate: (row: GridRow) => boolean;
-  /** Apply the grid's text filter `q` (server filter when supported, else client text match). Chat only highlights. */
+  /** Apply the grid's text filter `q` (server path filter + client text match). Chat only highlights. */
   textFilter: boolean;
   /** Server row conditions of the view itself (지도: `geo=` world box = located rows only); stable object. */
   rowConditions?: Record<string, string | string[]>;

@@ -152,9 +152,7 @@ export function EvidenceTree({ runId }: { runId: string }) {
   const searchClosed = searchToggled.needle === needle ? searchToggled.closed : null;
   const isNodeOpen = useCallback(
     (id: string) =>
-      searchView
-        ? (expanded.has(id) || searchView.open.has(id)) && !searchClosed?.has(id)
-        : expanded.has(id),
+      searchView ? (expanded.has(id) || searchView.open.has(id)) && !searchClosed?.has(id) : expanded.has(id),
     [expanded, searchView, searchClosed],
   );
   const visible = useMemo(() => {

@@ -808,7 +808,6 @@ describe("selection CSV", () => {
     expect(csvCell("\r\n+1")).toBe(`"'\r\n+1"`);
     expect(csvCell("\tfoo")).toBe("'\tfoo");
 
-    // Normal values stay unprefixed.
     expect(csvCell("-12.5")).toBe("-12.5");
     expect(csvCell(-12.5)).toBe("-12.5");
     expect(csvCell("-0.5")).toBe("-0.5");
