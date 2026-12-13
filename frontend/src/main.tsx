@@ -13,6 +13,7 @@ import "./assets/fonts/fonts.css";
 import "./tokens/tokens.css";
 import "./app/shell.css";
 import "./tokens/controls.css";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { lazyFeature } from "./components/lazyFeature";
 
 const PopoutApp = lazyFeature(() => import("./features/viewer/popout/PopoutApp").then((m) => m.PopoutApp));
@@ -52,6 +53,8 @@ if (!container) throw new Error("missing #root container");
 
 createRoot(container).render(
   <StrictMode>
-    <QueryClientProvider client={queryClient}>{popout ? <PopoutApp /> : <App />}</QueryClientProvider>
+    <ErrorBoundary label="화면">
+      <QueryClientProvider client={queryClient}>{popout ? <PopoutApp /> : <App />}</QueryClientProvider>
+    </ErrorBoundary>
   </StrictMode>,
 );
