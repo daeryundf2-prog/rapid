@@ -602,7 +602,7 @@ export function DataGrid(props: DataGridProps = {}) {
     return [...lead, ...columns.filter((c) => !lead.includes(c))];
   }, [columns, preset]);
 
-  // Preserve the raw columns as hidden sort keys. A draft must not alter the analyst's filter or order.
+  // WHY: Keeping raw columns as hidden sort keys lets the draft preserve the analyst's filter and evidence order.
   const orderedColumns = useMemo(
     () => (reporting ? [...normalColumns, ...reportColumns] : normalColumns),
     [reporting, normalColumns, reportColumns],

@@ -112,7 +112,7 @@ export interface Route {
   kind?: string;
   /** Analysis job shown by the analysis node, URL `id=` (collection === "analysis"). */
   analysisId?: string;
-  /** Same collection/selection, projected as a report draft. */
+  // WHY: Switching to the draft must preserve row identity so the same collection and selection stay active.
   report?: boolean;
   /** Review status filter (collection === "review"). */
   status?: ReviewStatus;

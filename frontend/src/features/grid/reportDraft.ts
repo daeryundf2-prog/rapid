@@ -36,8 +36,7 @@ const usage = {
   who: "user_name user user_sid",
   what: "executable_path program_name run_counter focus_count total_focus_time_ms",
 };
-// Family ids and keys come from the same run catalogue as the raw grid. Subtypes of the
-// mixed 'mobile' family need different evidence, not a union of every phone field.
+// WHY: Mobile subtypes in the raw grid's run catalogue need different evidence fields, so each gets its own profile.
 const profiles: Record<string, Profile> = {
   messenger: message,
   "phone-link-message": { ...message, name: "휴대폰 메시지" },
@@ -213,8 +212,7 @@ function join(...parts: string[]) {
 function field(family: CatalogFamily | undefined, key: string) {
   return family?.core_columns.find((c) => c.key === key) ?? family?.aux_columns.find((c) => c.key === key);
 }
-// A compact raw grid may substitute a hint (even another kind of fact) for an empty cell.
-// A draft must not label an AppID as a path, a partial byte count as a total, or text as a duration.
+// WHY: Reusing compact grid hints in a draft could label an AppID as a path, a partial byte count as a total or text as a duration.
 const reportAliases: Record<string, readonly string[]> = {
   timestamp: ["msg_time", "sent_at", "visit_time"],
   key_last_written_at: ["last_written_at"],
@@ -242,7 +240,7 @@ const reportAliases: Record<string, readonly string[]> = {
 function reportValue(d: Fields, family: CatalogFamily | undefined, key: string, omitted?: unknown) {
   const c = field(family, key);
   if (c?.semantic === "credential") return null;
-  // Unclear recovery/deletion states require review in the original viewer, not body export.
+  // WHY: If recovery or deletion status is unclear, omit the message body so reviewers can check the source record in the viewer.
   if (
     key === "message_text_preview" &&
     ["recovery", "recovered", "recovery_method", "deleted", "deleted_state", "is_deleted"].some((field) => {
@@ -276,7 +274,7 @@ function sourceTime(row: GridRow, d: Fields, family: CatalogFamily | undefined, 
   const reading = profile ? reportValue(d, family, profile.time) : null;
   const raw = scalar(reading?.value);
   const time = reading && raw ? preciseTimeOf(d, reading.from, raw) : profile ? "" : scalar(row.timestamp);
-  // Keep the catalogue's copy/source qualifier; the generic “modified” label drops it.
+  // WHY: A generic “modified” label hides whether the timestamp belongs to the source or a copy.
   const kind =
     col && reading && profile?.time !== "source_file_mtime" ? cellTsKind(col, d, reading.from) : undefined;
   const label = profile
@@ -319,8 +317,7 @@ function originalLocator(d: Fields, f: Fields, source: Fields) {
 function hashes(row: GridRow, d: Fields, source: Fields) {
   const reported = sha256Of(d.source_sha256, isRecord(d.source_hashes) ? d.source_hashes.sha256 : null);
   const normalized = sha256Of(isRecord(source.hashes) ? source.hashes.sha256 : null);
-  // artifact_store.normalized_hashes can fold file and source fields into one key.
-  // Neither it nor the digest of a recovered slice proves a full-source rehash.
+  // WHY: artifact_store.normalized_hashes can merge file and source hashes, so neither that value nor a recovered slice's digest proves a full-source rehash.
   const digest = sha256Of(row.sha256);
   const scope = row.fields.kind === "carve" ? "카빙 결과" : row.ref.collection === "files" ? "파일" : "목록";
   return join(
@@ -379,7 +376,7 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
       who = scalar(f.targetTitle) || row.title;
       what = scalar(f.summary);
     } else {
-      // Artifact timeline text can repeat a recovered body outside its approved projection.
+      // WHY: Artifact timeline text can repeat a recovered body excluded from the approved report fields.
       who = scalar(f.sourceArtifactType);
       what = join(pair("이벤트", type), pair("시각 구분", f.timeKinds));
     }
@@ -401,7 +398,7 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
     who = row.title;
     what = join(pair("분류", f.classification), pair("건수", f.count), pair("출처 수", f.sourceCount));
   } else if (!profile) {
-    // Raw grid titles can contain recovered messages. Do not export unclassified free text.
+    // WHY: Without a report profile, exporting free text from an artifact title could expose a recovered message.
     what = join(pair("신뢰도", f.confidence), "전용 요약 없음 · 원문 대조");
   }
   const reportedPath = scalar(source.source_path) || scalar(d.source_path);
@@ -463,7 +460,7 @@ export function draftColumns(
   context: ExportContext | undefined,
   catalog: FamilyCatalog,
 ): ColumnSpec[] {
-  // Reuse computed fields only within the same run, export context and catalogue snapshot.
+  // WHY: A row's provenance depends on the run and export context, and its output fields include the catalogue version.
   const cache = new WeakMap<GridRow, ReturnType<typeof draftRow>>();
   return columns.map(([id, header, width]) => ({
     id: `report:${id}`,
@@ -494,7 +491,7 @@ export function draftCsv(rows: readonly GridRow[], specs: readonly ColumnSpec[])
   const line = (values: unknown[]) =>
     values
       .map((value) => {
-        // Neutralize a formula even behind additional ASCII controls that a spreadsheet may strip.
+        // WHY: Spreadsheets may strip leading control characters on CSV import and interpret evidence text as a formula.
         const unsafe = typeof value === "string" && /^[\s\p{Cc}\p{Cf}]*[=+\-@]/u.test(value);
         return csvCell(unsafe ? `'${value}` : value);
       })

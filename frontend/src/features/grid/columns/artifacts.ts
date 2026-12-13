@@ -973,7 +973,7 @@ export const artifactsCollection: CollectionDef = {
       },
       {
         kind,
-        // Keep parser-reported provenance separate from the clickable path and output row id.
+        // WHY: The clickable path and output row ID can differ from the provenance reported by the parser.
         reportSource: recordSource,
         detail: summary.detail,
         eventId: summary.eventId ?? "",

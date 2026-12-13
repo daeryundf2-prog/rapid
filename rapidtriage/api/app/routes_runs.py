@@ -2022,7 +2022,7 @@ def build_runs_router(
         deep = parse_bool(recursive, "recursive")
         restrict: Sequence[int] | None = None
         folder: str | None = None
-        assert key is not None  # every scoped payload carries the revision used to read it
+        assert key is not None  # WHY: Folder row identity depends on the output revision in the scoped payload's key.
         index = FS_INDEX_CACHE.get_or_build(key, lambda: build_fs_index(key, full_payload()))
         if path_prefix is not None:
             parts = parse_folder_path(path_prefix, files_roots(payload))
@@ -2273,9 +2273,7 @@ def build_runs_router(
             recursive,
             special,
         )
-        # Without a category predicate the folder index is already the final order:
-        # only the requested page needs decoding. The other predicates excluded
-        # above and the category branch below still inspect their whole selection.
+        # WHY: The page offset applies directly to the ordered folder index only when no category or other filter needs to scan the selection.
         prefetch = restrict
         if big is not None and restrict is not None and not wanted:
             prefetch = restrict[offset : offset + limit]

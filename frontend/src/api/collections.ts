@@ -1145,8 +1145,7 @@ export function isClearedReviewMark(raw: RawRow): boolean {
   return !(typeof raw.note === "string" && raw.note.trim());
 }
 
-// Only collapse duplicate tags at an exact run-output address; two messages in the
-// same file or two same-hash files must never collapse. Keep the legacy note/verdict.
+// WHY: A shared file or hash cannot establish row identity. Deduplicate only tags at the same run-output address and preserve the legacy note and verdict.
 function reviewAddress(row: RawRow) {
   const ref = row.reference as RawRow | undefined;
   const snapshot = row.snapshot as RawRow | undefined;

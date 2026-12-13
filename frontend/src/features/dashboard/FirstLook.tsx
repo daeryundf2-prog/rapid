@@ -11,7 +11,7 @@ import "./FirstLook.css";
 
 const n = (value?: number) => (value == null ? "미확인" : `${value.toLocaleString("ko-KR")}건`);
 
-/** Read-only pivots. Never create a review DB or equate a machine match with an examiner finding. */
+// WHY: Machine matches alone cannot establish an examiner's verdict, so these links stay read-only and never create a review DB.
 export function FirstLook({
   runId,
   name,

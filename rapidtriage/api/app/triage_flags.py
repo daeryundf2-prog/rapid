@@ -521,7 +521,7 @@ def filter_files_rows(
     if query.filtered:
         eligible = set(join.require_index().matching(kind, query.rule_ids, query.grade))
     if restrict is not None and not query.active and not categories and row_filter is None:
-        # Do not materialize every row just to copy an existing ascending index.
+        # WHY: The index is already in ascending order, so applying the page offset directly avoids loading every row.
         order: Sequence[int] = restrict
     else:
         matches: list[int] = []

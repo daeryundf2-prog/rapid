@@ -599,7 +599,7 @@ export function FilterBar(props: FilterBarProps) {
             onChange={(event) => {
               const value = event.target.value;
               setText(value);
-              // A completed paste has no pending keystrokes. Keep composition/typing debounced.
+              // WHY: A completed paste can filter evidence immediately because no keystrokes are pending for that paste.
               const input = event.nativeEvent as InputEvent;
               if (
                 input.inputType === "insertFromPaste" &&

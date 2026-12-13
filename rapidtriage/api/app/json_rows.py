@@ -54,7 +54,6 @@ INDEX_CACHE_SIZE = 4
 SCAN_CHUNK_BYTES = 16 * 1024 * 1024
 # Raw JSON bytes of parsed top-level values one index keeps (larger values are parsed on use).
 VALUE_CACHE_MAX_BYTES = 16 * 1024 * 1024
-# Rows read up front (a whole folder when further filtering is required, otherwise one page).
 PREFETCH_ROWS_MAX = 20_000
 
 
@@ -368,7 +367,7 @@ class LazyRows(Sequence[object]):
 
     def __iter__(self) -> Iterator[object]:
         for start in range(0, self._length, self.CHUNK):
-            # Keep the bounded byte read, not a list of thousands of nested objects.
+            # WHY: Decoding rows from a byte buffer one at a time avoids retaining thousands of nested objects.
             stop = min(self._length, start + self.CHUNK)
             yield from self._index.iter_positions(self._key, range(start, stop))
 
@@ -407,7 +406,7 @@ class PrefetchedRows(LazyRows):
         super().__init__(index, key)
         self._rows: dict[int, object] = {}
         if not positions:
-            # Even a page past the end must reject a stale count.
+            # WHY: An empty page skips the byte read that would otherwise detect a stale row count.
             with index._open():
                 return
         start = 0

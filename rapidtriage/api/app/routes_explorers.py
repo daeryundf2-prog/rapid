@@ -118,8 +118,7 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
         page_limit = parse_limit(limit)
         cursor = decode_cursor(after)
         files_path = get_output_path(store, run_id, "files")
-        # Folder navigation needs the same index as /files, not a second full
-        # decode of the inventory on every click. Keep the full parser as fallback.
+        # WHY: Sharing the /files byte index avoids decoding the whole inventory on each click when the index is usable.
         big = large_output_index(files_path)
         if big is not None:
             try:

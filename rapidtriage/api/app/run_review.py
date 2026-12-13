@@ -241,8 +241,7 @@ def hidden_mark_versions(
     return entries, len(rows) > limit
 
 
-# Only fields consumed by the six tagged-report views. Never ship an arbitrary details
-# object (including credentials or recovered bodies) to the board or its ambient overlays.
+# WHY: Sending full artifact details to the board or its overlays could expose credentials or recovered bodies beyond what the six tagged-report views need.
 _MESSAGE = "service message_kind direction sender recipient counterpart conversation_title message_id deleted_state read_state"
 _TAG_FIELDS = {
     "chat-message": _MESSAGE,
@@ -277,8 +276,7 @@ def _tag_report(data: Mapping[str, object], profiles: Mapping) -> dict[str, obje
             return {}
         return {k: obj[k] for k in keys.split() if isinstance(obj.get(k), (str, int, float, bool))}
 
-    # Hoisted constants (image dimensions, messenger service, etc.) belong to this
-    # case DB row only if the expanded row still has its import-time digest.
+    # WHY: Only a matching import-time digest ties shared profile values such as image dimensions to this case DB row.
     locator = data.get("source_locator")
     if data.get("profile_ref") and profiles:
         compact = dict(data)

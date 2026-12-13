@@ -265,8 +265,7 @@ export async function getExportContext(runId: string, tagged = false): Promise<E
     tagged ? getProcessingSnapshot(runId).catch(() => null) : null,
   ]);
   if (local.run_id && local.run_id !== runId) throw new Error("런이 일치하지 않습니다.");
-  // A later intake link does not rewrite the run-local DB. Do not borrow a forced
-  // or unrelated link, and keep the run's own database key separate.
+  // WHY: Later intake links leave the run's DB key unchanged, so only a matching, unforced link can supply case and evidence numbers.
   if (
     link?.source !== "case-db" ||
     link.run_id !== runId ||
