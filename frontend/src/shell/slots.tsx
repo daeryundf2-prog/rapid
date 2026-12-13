@@ -13,6 +13,7 @@
  */
 
 import { type ComponentType, type ReactNode, useSyncExternalStore } from "react";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 
 export interface SlotProps {
   tree: Record<never, never>;
@@ -79,10 +80,24 @@ export function useSlotComponent<N extends SlotName>(name: N): ComponentType<Slo
 
 type SlotElementProps<N extends SlotName> = { name: N; fallback?: ReactNode } & SlotProps[N];
 
+const SLOT_LABELS: Record<SlotName, string> = {
+  tree: "탐색 트리",
+  grid: "목록",
+  viewer: "원본 뷰어",
+  "run-dialog": "실행 대화상자",
+  "case-picker": "케이스 선택",
+  "integrity-seal": "무결성 표시",
+  "status-extra": "상태 표시",
+};
+
 /** Render whatever is registered for `name` (or `fallback`). */
 export function Slot<N extends SlotName>(props: SlotElementProps<N>) {
   const { name, fallback = null, ...rest } = props;
   const Component = useSlotComponent(name) as ComponentType<Record<string, unknown>> | undefined;
   if (!Component) return <>{fallback}</>;
-  return <Component {...(rest as Record<string, unknown>)} />;
+  return (
+    <ErrorBoundary label={SLOT_LABELS[name]} resetKey={Component}>
+      <Component {...(rest as Record<string, unknown>)} />
+    </ErrorBoundary>
+  );
 }
