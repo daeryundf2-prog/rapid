@@ -628,9 +628,12 @@
 }
 
 .grid-review-error .view-state {
+  display: flex;
   flex-direction: row;
   justify-content: space-between;
   align-items: center;
+  margin: 0;
+  max-width: none;
   min-height: 0;
   padding: var(--space-2) var(--space-3);
   border: 0;
@@ -642,6 +645,11 @@
 .grid-review-error .view-state-title {
   margin: 0;
   font-size: var(--fs-table-aux);
+}
+
+.grid-review-error .view-link {
+  flex-shrink: 0;
+  white-space: nowrap;
 }
 
 /* Footer ---------------------------------------------------------------- */
