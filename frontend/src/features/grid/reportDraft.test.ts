@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { parseHash, serializeRoute } from "../../router";
-import { FALLBACK_CATALOG, setCatalog } from "../flags/catalog";
+import { setCatalog } from "../flags/catalog";
+import { FALLBACK_CATALOG } from "../flags/fallbackCatalog";
 import { CSV_BOM, CSV_MAX_ROWS, csvCell } from "../review/csv";
 import { analysisCollection } from "./columns/analysis";
 import { artifactsCollection } from "./columns/artifacts";
