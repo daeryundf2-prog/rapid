@@ -301,8 +301,10 @@ export function DataGrid(props: DataGridProps = {}) {
   // A 유형 filter of one artifact-type family (다운로드 · USB · SAM …) picks that family's columns.
   const filterTypes = useFilterStore((s) => s.filters.types);
   const filterFlags = useFilterStore((s) => s.filters.flags);
-  const columnTypes =
-    ref.id === "artifacts" ? artifactColumnTypes(ref.kind, filterTypes, filterFlags) : filterTypes;
+  const columnTypes = useMemo(
+    () => (ref.id === "artifacts" ? artifactColumnTypes(ref.kind, filterTypes, filterFlags) : filterTypes),
+    [ref.id, ref.kind, filterTypes, filterFlags],
+  );
   const typeFamily = ref.id === "artifacts" ? (artifactTypeFamily(columnTypes) ?? "") : "";
   // The catalogue (bundled fallback, then the server's) picks family layouts: a new one rebuilds them.
   const catalog = useCatalog();
@@ -568,7 +570,10 @@ export function DataGrid(props: DataGridProps = {}) {
   // loaded row goes (시각, 판정 … — review #9), so does one whose loaded rows all read the same
   // (X7: the column note above the table names that value), then the lowest-priority columns go
   // while their minimum widths exceed the grid width. 항목 (the first column) always stays.
-  const widthPriority = preset === "analysis" ? def.widthPriority?.(ref, columnTypes) : undefined;
+  const widthPriority = useMemo(
+    () => (preset === "analysis" ? def.widthPriority?.(ref, columnTypes) : undefined),
+    [preset, def, ref, columnTypes],
+  );
   const loadedRows = cq.loadedRows;
   // Empty / uniform candidates: the priority list past 항목, else every shown column past the first.
   const autoCandidates = useMemo(() => {
@@ -689,29 +694,34 @@ export function DataGrid(props: DataGridProps = {}) {
     }
     return out;
   }, [columns, loadedRows]);
-  const specs = visibleColumns.map((c) => specById.get(c.id)).filter((c): c is ColumnSpec => !!c);
+  const specs = useMemo(
+    () => visibleColumns.map((c) => specById.get(c.id)).filter((c): c is ColumnSpec => !!c),
+    [visibleColumns, specById],
+  );
   // 항목 flexes into the pane width. Too wide (분석 기본 preset): default-width columns give back
   // width down to their minimum, lowest priority first, before anything is cut at the pane edge;
   // a narrower grid hides default columns by priority (see autoHidden). Widths the user dragged
   // stay as dragged.
-  const shrink = widthPriority
-    ? [...widthPriority]
-        .reverse()
-        .map((id) => ({ index: visibleColumns.findIndex((c) => c.id === id), spec: specById.get(id) }))
-        .filter(
-          ({ index, spec }) =>
-            index >= 0 && spec?.minWidth !== undefined && columnSizing[spec.id] === undefined,
-        )
-        .map(({ index, spec }) => ({ index, min: spec?.minWidth ?? 0 }))
-    : [];
-  const widths = fitColumnWidths(
-    visibleColumns.map((c) => c.getSize()),
-    {
-      grow: columnSizing.title === undefined ? specs.findIndex((s) => s.id === "title") : -1,
-      available: paneWidth - SELECT_COL_WIDTH - HEAD_TOOLS_WIDTH,
-      shrink,
-    },
-  );
+  const widths = useMemo(() => {
+    const shrink = widthPriority
+      ? [...widthPriority]
+          .reverse()
+          .map((id) => ({ index: visibleColumns.findIndex((c) => c.id === id), spec: specById.get(id) }))
+          .filter(
+            ({ index, spec }) =>
+              index >= 0 && spec?.minWidth !== undefined && columnSizing[spec.id] === undefined,
+          )
+          .map(({ index, spec }) => ({ index, min: spec?.minWidth ?? 0 }))
+      : [];
+    return fitColumnWidths(
+      visibleColumns.map((c) => c.getSize()),
+      {
+        grow: columnSizing.title === undefined ? specs.findIndex((s) => s.id === "title") : -1,
+        available: paneWidth - SELECT_COL_WIDTH - HEAD_TOOLS_WIDTH,
+        shrink,
+      },
+    );
+  }, [visibleColumns, widthPriority, specById, columnSizing, specs, paneWidth]);
   // Publish the shown column ids (the meta tab's "기본 열에 이미 표시됩니다" checks them).
   const visibleSig = specs.map((s) => s.id).join("\n");
   useEffect(() => {
@@ -723,15 +733,22 @@ export function DataGrid(props: DataGridProps = {}) {
   const totalWidth = SELECT_COL_WIDTH + widths.reduce((sum, w) => sum + w, 0) + HEAD_TOOLS_WIDTH;
   // Sticky columns: the first data column, plus the title after a pinned AXIOM chip column.
   const stickyCount = preset === "axiom" && specs[0]?.id === AXIOM_PINNED && specs.length > 1 ? 2 : 1;
-  const lefts: (number | undefined)[] = [];
-  let stickyLeft = SELECT_COL_WIDTH;
-  widths.forEach((w, i) => {
-    lefts.push(i < stickyCount ? stickyLeft : undefined);
-    stickyLeft += w;
-  });
+  const lefts = useMemo(() => {
+    const out: (number | undefined)[] = [];
+    let stickyLeft = SELECT_COL_WIDTH;
+    widths.forEach((w, i) => {
+      out.push(i < stickyCount ? stickyLeft : undefined);
+      stickyLeft += w;
+    });
+    return out;
+  }, [widths, stickyCount]);
   const stickyWidth = widths.slice(0, stickyCount).reduce((sum, w) => sum + w, 0);
 
-  const displayRows = compactMode ? table.getRowModel().rows.map((r) => r.original) : EMPTY_ROWS;
+  const tableRowModel = compactMode ? table.getRowModel() : null;
+  const displayRows = useMemo(
+    () => (tableRowModel ? tableRowModel.rows.map((r) => r.original) : EMPTY_ROWS),
+    [tableRowModel],
+  );
   const sortState = cq.sortState;
   const sortBuilding = sortState?.status === "building";
   // While the server builds the sort index there are no rows to show (only the status line).
