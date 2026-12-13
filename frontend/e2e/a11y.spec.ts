@@ -197,6 +197,39 @@ for (const collection of COLLECTIONS) {
   });
 }
 
+test("document.title updates when navigating across landing and case collections", async ({ page }) => {
+  await page.goto(`/v2/#token=${TOKEN}`);
+  await expect(page.locator("main, [role=main]").first()).toBeVisible();
+  await expect(page).toHaveTitle("RapidForensic");
+
+  const expectedLabels: ReadonlyArray<readonly [string, string]> = [
+    ["intake", "접수"],
+    ["files", "파일/미디어"],
+    ["artifacts", "아티팩트"],
+    ["explore/user-activity", "사용자 행위"],
+    ["explore/installed-programs", "설치 프로그램"],
+    ["review", "검토 보드"],
+  ];
+
+  const seenTitles = new Set<string>();
+  for (const [col, label] of expectedLabels) {
+    await page.evaluate(
+      ([run, target]) => {
+        window.location.hash = `#/case/${run}/${target}`;
+      },
+      [runId, col] as const,
+    );
+    await expect(page).toHaveTitle(new RegExp(`${label}.*RapidForensic`));
+    seenTitles.add(await page.title());
+  }
+  expect(seenTitles.size).toBe(expectedLabels.length);
+
+  await page.evaluate(() => {
+    window.location.hash = "#/";
+  });
+  await expect(page).toHaveTitle("RapidForensic");
+});
+
 test("focus is visible after Tab on every route", async ({ page }) => {
   for (const collection of COLLECTIONS) {
     await openRoute(page, collection);
