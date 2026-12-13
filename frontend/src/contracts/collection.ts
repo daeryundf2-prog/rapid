@@ -115,6 +115,8 @@ export function recordFieldsKey(fields: RecordFieldFilters | undefined): string 
 
 /** Server-side query the grid sends; the hook maps it to the collection's API. */
 export interface CollectionQuery {
+  /** Only the review grid in report mode asks for the tagged evidence projection. */
+  reviewReport?: boolean;
   ref: CollectionRef;
   offset: number;
   limit: number;

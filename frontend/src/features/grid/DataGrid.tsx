@@ -316,11 +316,11 @@ export function DataGrid(props: DataGridProps = {}) {
   const catalog = useCatalog();
   const shell = useShellRoute();
   const reportable =
-    runId && ["artifacts", "analysis", "files", "timeline", "docs", "indicators"].includes(ref.id);
+    runId && ["artifacts", "analysis", "files", "timeline", "docs", "indicators", "review"].includes(ref.id);
   const reporting = Boolean(reportable && shell.route.report);
   const draftContext = useQuery({
-    queryKey: ["export-context", runId],
-    queryFn: () => getExportContext(runId as string),
+    queryKey: ["export-context", runId, ref.id === "review"],
+    queryFn: () => getExportContext(runId as string, ref.id === "review"),
     enabled: reporting,
     retry: false,
   });
@@ -376,7 +376,15 @@ export function DataGrid(props: DataGridProps = {}) {
     [ref.id, ref.kind, runTree.data],
   );
   const cq = useCollectionQuery(
-    { ref, offset: 0, limit: PAGE_SIZE, text: q || undefined, search: route.search, sort: routeSort },
+    {
+      ref,
+      offset: 0,
+      limit: PAGE_SIZE,
+      text: q || undefined,
+      search: route.search,
+      sort: routeSort,
+      reviewReport: reporting && ref.id === "review",
+    },
     { runId, typeOptions: treeTypes },
   );
   const analysisRowTypesSig =
@@ -1273,12 +1281,12 @@ export function DataGrid(props: DataGridProps = {}) {
 
   const visibleForDraft = compactMode ? displayRows : loadedRows;
   const draft = useMemo(
-    () => (reporting ? draftSelection(visibleForDraft, selectedKeys) : null),
-    [reporting, visibleForDraft, selectedKeys],
+    () => (reporting || ref.id === "review" ? draftSelection(visibleForDraft, selectedKeys) : null),
+    [reporting, ref.id, visibleForDraft, selectedKeys],
   );
   const draftReason = cq.error
     ? "목록 오류 · 다시 불러오세요"
-    : cq.isLoading || sortBuilding || draftContext.isFetching
+    : cq.isLoading || (ref.id === "review" && cq.isFetching) || sortBuilding || draftContext.isFetching
       ? "불러오는 중"
       : (draft?.reason ?? "");
   const exportDraft = () => {
@@ -1291,6 +1299,7 @@ export function DataGrid(props: DataGridProps = {}) {
 
   const host: GridCommandHost = {
     reportDraft: reporting ? { reason: draftReason, download: exportDraft } : undefined,
+    exportIssue: ref.id === "review" && selectedKeys.size ? draftReason : undefined,
     runId,
     collection: ref,
     getFocusedRow: () => focusedRow,
@@ -1674,6 +1683,12 @@ export function DataGrid(props: DataGridProps = {}) {
           : undefined
       }
     >
+      {ref.id === "review" && (
+        <div className="grid-colnote">
+          원본 추출은 파일 전체를 복사합니다. 태그하지 않은 기록도 포함될 수 있습니다. 선택 행만 필요하면
+          CSV를 사용하세요.
+        </div>
+      )}
       {reportable && runId && (
         <ReportStrip
           runId={runId}

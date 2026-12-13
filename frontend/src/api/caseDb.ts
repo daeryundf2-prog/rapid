@@ -127,8 +127,18 @@ export interface ReviewMapPayload {
 }
 
 /** Read-only; never creates the case DB. */
-export function getReviewMap(runId: string, signal?: AbortSignal): Promise<ReviewMapPayload> {
-  return api<ReviewMapPayload>(`/api/runs/${encodeURIComponent(runId)}/review-map`, { signal });
+export async function getReviewMap(
+  runId: string,
+  signal?: AbortSignal,
+  report = false,
+): Promise<ReviewMapPayload> {
+  const query = report ? "limit=50000&report=1" : "limit=50000";
+  const map = await api<ReviewMapPayload & { error?: string }>(
+    `/api/runs/${encodeURIComponent(runId)}/review-map?${query}`,
+    { signal },
+  );
+  if (map.error || (map.run_id && map.run_id !== runId)) throw new Error("검토 목록을 확인할 수 없습니다.");
+  return map;
 }
 
 /** One write to a mark after the version the console sent: who, when, which fields (review P3-4). */

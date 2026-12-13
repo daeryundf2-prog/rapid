@@ -27,6 +27,7 @@ from ...core import telemetry
 from ...core.approved_inputs import FileIdentity, approve_path, same_directory
 from ...core.artifact_profiles import payload_record_count
 from ...core.browse import foreign_path_message
+from ...core.case_db.run_locator import canonical_run_case
 from ...core.case_db.search import case_search_hit_type
 from ...core.columnar_store import query_columnar_artifact_records
 from ...core.eventlog_channels import ChannelFilter
@@ -1871,6 +1872,9 @@ def build_runs_router(
             raise HTTPException(status_code=409, detail=run_not_finished_message(job))
         roots = allowed_source_roots(job.summary)
         items: list[dict[str, object]] = []
+        requested: dict[str, list[dict[str, str]]] = {}
+        if sum(len(row.requested_records) for row in request.rows) > 10000:
+            raise HTTPException(status_code=422, detail="선택 행은 한 번에 10,000개까지 가능합니다.")
         for row in request.rows:
             try:
                 resolved = Path(row.path).expanduser().resolve()
@@ -1882,6 +1886,8 @@ def build_runs_router(
                     detail=f"path is outside the run's allowed source roots: {row.path}",
                 )
             item: dict[str, object] = {"path": str(resolved)}
+            if row.requested_records:
+                requested.setdefault(str(resolved), []).extend(r.model_dump() for r in row.requested_records)
             if row.locator:
                 item["locator"] = row.locator
             items.append(item)
@@ -1909,6 +1915,12 @@ def build_runs_router(
             raise HTTPException(status_code=400, detail=str(exc))
         except OSError as exc:
             raise HTTPException(status_code=500, detail=str(exc))
+        if requested:
+            manifest["run_id"] = run_id
+            manifest["case_id"] = canonical_run_case(job.summary, run_id)[1]
+            manifest["requested_records_basis"] = "client selection, not verified source offsets; whole files"
+            for entry in [*manifest["entries"], *manifest["skipped"]]:
+                entry["requested_records"] = requested.get(entry["original_path"], [])
         # Who exported originals (the server's actor; GAP-5); the manifest is the export's record.
         manifest["requested_by"] = server_actor() or "local-user"
         (target / DEFAULT_EXTRACT_MANIFEST_NAME).write_text(

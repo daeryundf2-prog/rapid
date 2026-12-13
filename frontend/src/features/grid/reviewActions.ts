@@ -11,7 +11,7 @@ import {
   type ReviewBatchTarget,
   type ReviewMarkBody,
 } from "../../api/collections";
-import { extractRows, type RunExtractResult } from "../../api/extract";
+import { extractRows, type RunExtractBody, type RunExtractResult } from "../../api/extract";
 import type { GridRow, ReviewStatus } from "../../contracts/collection";
 import type { MarkAction } from "../../contracts/viewer";
 import { useAppStore } from "../../state/store";
@@ -320,13 +320,26 @@ export async function applyReviewAction(
   options: ApplyOptions & { tag?: string; surface?: TagSurface } = {},
 ): Promise<ApplyResult> {
   if (action === "extract") {
-    const seen = new Set<string>();
-    const items: { path: string; locator: string }[] = [];
+    const files = new Map<string, RunExtractBody["rows"][number]>();
     for (const row of rows) {
-      if (!row.sourcePath || seen.has(row.sourcePath)) continue;
-      seen.add(row.sourcePath);
-      items.push({ path: row.sourcePath, locator: row.ref.locator });
+      const path = row.sourcePath;
+      if (!path) {
+        if (row.ref.collection === "review")
+          throw new Error("원본 경로가 없는 검토 행이 있어 추출을 중단했습니다.");
+        continue;
+      }
+      const file: RunExtractBody["rows"][number] = files.get(path) ?? { path, locator: row.ref.locator };
+      if (row.ref.collection === "review") {
+        file.requested_records ??= [];
+        file.requested_records.push({
+          item_id: row.rowKey,
+          source: str(row.fields.sourceCommand),
+          locator: str(row.fields.pointer),
+        });
+      }
+      files.set(path, file);
     }
+    const items = [...files.values()];
     if (items.length === 0) throw new Error("원본 경로가 있는 행이 없습니다.");
     if (items.length > EXTRACT_LIMIT) throw new Error(`한 번에 ${EXTRACT_LIMIT}건까지 추출할 수 있습니다.`);
     const extract = await extractRows(runId, { rows: items });

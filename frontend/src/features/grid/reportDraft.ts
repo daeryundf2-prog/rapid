@@ -283,7 +283,8 @@ function sourceTime(row: GridRow, d: Fields, family: CatalogFamily | undefined, 
     ? kind
       ? tsKindLabel(kind)
       : col?.label || (profile.time === "timestamp" ? "기록" : profile.time)
-    : scalar(f.timeKinds) || (row.ref.collection === "files" ? "수정" : "기록");
+    : scalar(f.timeKinds) ||
+      (f.timeKind === "file-mtime" ? "파일 사본 수정" : row.ref.collection === "files" ? "수정" : "기록");
   if (!time) return `${label}: ${unknown}`;
   const zone =
     rowTimeZone(row) ||
@@ -307,7 +308,8 @@ function originalLocator(d: Fields, f: Fields, source: Fields) {
     pair("셀", d.cell_offset),
     pair("키", d.key_path ?? d.source_key_path),
     pair("테이블", d.source_table ?? d.table_name),
-    pair("행", d.source_row_id ?? d.rowid),
+    pair("행", d.source_row_id ?? d.rowid ?? d.source_row),
+    f.store === "case-db" ? pair("파서의 출처 인덱스", d.source_index) : "",
     pair("레코드", d.record_id ?? d.record_number ?? ntfs.record_number),
     pair("시퀀스", d.sequence_number ?? ntfs.sequence_number),
     pair("메시지 ID", d.message_id),
@@ -333,7 +335,13 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
   const f = row.fields;
   const d = isRecord(f.details) ? f.details : {};
   const source = isRecord(f.reportSource) ? f.reportSource : {};
-  const collection = row.ref.collection;
+  const board = row.ref.collection === "review";
+  const collection =
+    board && f.targetType === "artifact"
+      ? "artifacts"
+      : board && f.targetType === "file_record"
+        ? "files"
+        : row.ref.collection;
   const type = row.artifactType ?? "";
   const family = collection === "artifacts" || collection === "analysis" ? familyForType(type) : undefined;
   const profile = family
@@ -350,6 +358,7 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
       (isProvisional(flag) ? " (검증 필요)" : ""),
   );
   const review = join(
+    board ? pair("태그", row.tags) : "",
     row.reviewStatus ? `검토자: ${REVIEW_LABELS[row.reviewStatus]}` : "",
     ...flags,
     pair("일치어", f.keywords),
@@ -358,7 +367,7 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
   );
   let name = profile?.name ?? family?.label ?? collection;
   if (
-    (family?.id === "messenger" || family?.id === "phone-link-message") &&
+    (family?.id === "messenger" || family?.id === "phone-link-message" || type === "mobile-message") &&
     [d.service, d.message_kind].some((v) => /^(?:sms|mms)$/i.test(scalar(v)))
   )
     name = "문자";
@@ -402,7 +411,11 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
     type: join(name, type, scalar(f.sourceArtifactType)),
     time: sourceTime(row, d, family, profile),
     who: who || unknown,
-    summary: join(what || unknown, f.detailsOmitted ? "목록 일부 생략 · 원문 확인" : ""),
+    summary: join(
+      what || unknown,
+      f.profileUnverified ? "공통 필드 검증 불가 · 원문 확인" : "",
+      f.detailsOmitted ? "목록 일부 생략 · 원문 확인" : "",
+    ),
     review: review || unknown,
     host:
       scalar(d.computer) ||
@@ -415,13 +428,15 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
     location: locator || unknown,
     digest: hashes(row, d, source),
     provenance: join(
-      `사건: ${context?.case_number || unknown}`,
+      `${context?.linked ? "연결 사건" : "사건"}: ${context?.case_number || unknown}`,
       `증거: ${context?.evidence_number || unknown}`,
+      board ? pair("사건 DB", context?.case_id) : "",
       `런: ${runId}`,
       pair("소스 ID", source.source_id),
     ),
     output: join(
       itemIdOf(row),
+      board ? pair("산출물 위치", join(scalar(f.sourceCommand), scalar(f.pointer))) : "",
       pair("원행 산출물", sourceRecord.output),
       pair("원행 번호", sourceRecord.row_index),
       pair("목록 경로", row.sourcePath !== path ? row.sourcePath : null),

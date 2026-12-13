@@ -68,6 +68,43 @@ function ctx(): CommandContext {
   };
 }
 
+it("does not export stale tagged rows while a review refresh is pending", async () => {
+  const previous = useAppStore.getState().route;
+  useAppStore.setState({ route: { ...previous, report: false } });
+  let pending = false;
+  let resolve!: (response: Response) => void;
+  const refresh = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  const marks = [{ target_type: "file_record", target_id: "1", path: "/synthetic/a", tags: ["A"] }];
+  const calls = installFetch({
+    "/review-map": () => (pending ? refresh : jsonResponse({ marks })),
+    "/case": () => jsonResponse({ exists: false, case: null }),
+    "/export-context": () => jsonResponse({}),
+  });
+  try {
+    const { client } = renderWithClient(<DataGrid collection={{ id: "review" }} />);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.keyDown(rowAt(0), { key: "a", ctrlKey: true });
+    act(() => useAppStore.setState({ route: { ...previous, report: true } }));
+    const button = screen.getByTestId("report-download") as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(calls.some((call) => call.url.includes("report=1"))).toBe(true);
+    pending = true;
+    const invalidated = client.invalidateQueries({ queryKey: ["collection", "run-1", "review"] });
+    await waitFor(() => expect(button.disabled).toBe(true));
+    await act(async () => {
+      resolve(jsonResponse({ marks: [] }));
+      await invalidated;
+    });
+    await waitFor(() => expect(rows()).toHaveLength(0));
+    expect(button.disabled).toBe(true);
+  } finally {
+    resolve(jsonResponse({ marks: [] }));
+    useAppStore.setState({ route: previous });
+  }
+});
+
 describe("DataGrid ARIA", () => {
   it("exposes grid/row/gridcell with total rowcount, rowindex, selected state and one tab stop", async () => {
     await renderFiles(600);
