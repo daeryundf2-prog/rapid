@@ -10464,6 +10464,16 @@
       "shortcut": null,
       "api": ["GET /api/runs/{runId}/indicators"]
     },
+    "screen.installed-programs": {
+      "label": "설치 프로그램",
+      "kind": "screen",
+      "route": "/v2/#/case/{runId}/explore/installed-programs",
+      "selector": {
+        "testId": "installed-programs-pane"
+      },
+      "shortcut": null,
+      "api": ["GET /api/runs/{runId}/installed-programs", "GET /api/runs/{runId}/installed-programs/rows"]
+    },
     "screen.intake": {
       "label": "접수",
       "kind": "screen",
@@ -10573,6 +10583,16 @@
       },
       "shortcut": null,
       "api": ["GET /api/runs"]
+    },
+    "screen.user-activity": {
+      "label": "사용자 행위",
+      "kind": "screen",
+      "route": "/v2/#/case/{runId}/explore/user-activity",
+      "selector": {
+        "testId": "user-activity-pane"
+      },
+      "shortcut": null,
+      "api": ["GET /api/runs/{runId}/user-activity", "GET /api/runs/{runId}/user-activity/rows"]
     },
     "screen.viewer-window": {
       "label": "뷰어 창",

@@ -62,6 +62,8 @@ export const EXPLORE_VIEWS: readonly CollectionId[] = [
   "search",
   "analysis",
   "derived",
+  "user-activity",
+  "installed-programs",
   "registry",
 ];
 
@@ -281,6 +283,8 @@ export const COLLECTION_IDS: readonly CollectionId[] = [
   "analysis",
   "process",
   "derived",
+  "user-activity",
+  "installed-programs",
   "registry",
 ];
 
@@ -355,6 +359,7 @@ export function parseHash(hash: string): Route {
   if (sub && route.collection === "derived") route.kind = sub;
   // 레지스트리 탐색기: `{sub}` is the hive id.
   if (sub && route.collection === "registry") route.kind = sub;
+  if (sub && route.collection === "user-activity") route.kind = sub;
   if (sub && route.collection === "review" && (REVIEW_STATUSES as readonly string[]).includes(sub)) {
     route.status = sub as ReviewStatus;
   }
@@ -483,7 +488,10 @@ export function serializeRoute(route: Route): string {
       if ((collection === "artifacts" || collection === "analysis") && route.kind) {
         path += `/${encodeURIComponent(route.kind)}`;
       }
-      if ((collection === "derived" || collection === "registry") && route.kind) {
+      if (
+        (collection === "derived" || collection === "registry" || collection === "user-activity") &&
+        route.kind
+      ) {
         path += `/${encodeURIComponent(route.kind)}`;
       }
   }
@@ -531,9 +539,11 @@ export function serializeRoute(route: Route): string {
     const cf = serializeColumnFilters(route.cf);
     if (cf) query.push(`cf=${cf}`);
   }
-  if (hasKindSort({ collection, kind: route.kind })) {
-    if (route.sort) query.push(`sort=${encodeURIComponent(route.sort.key)}:${route.sort.order}`);
-    if (route.cols?.length) query.push(`cols=${route.cols.map(encodeURIComponent).join(",")}`);
+  if (hasServerSort({ collection, kind: route.kind }) && route.sort) {
+    query.push(`sort=${encodeURIComponent(route.sort.key)}:${route.sort.order}`);
+  }
+  if (hasKindSort({ collection, kind: route.kind }) && route.cols?.length) {
+    query.push(`cols=${route.cols.map(encodeURIComponent).join(",")}`);
   }
   return query.length ? `${path}?${query.join("&")}` : path;
 }
