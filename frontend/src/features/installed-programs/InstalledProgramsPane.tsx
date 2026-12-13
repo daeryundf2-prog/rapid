@@ -9,6 +9,7 @@ import { useRoute, useTimezone } from "../../state/hooks";
 import { observeScrollRect } from "../derived/virtualRect";
 import { InstalledProgramsSystemToggle } from "../grid/columns/InstalledProgramsSystemToggle";
 import { INSTALLED_PROGRAMS_COLUMNS } from "../grid/columns/installedProgramsColumns";
+import { ErrorState } from "../views/ViewState";
 import {
   fetchInstalledProgramsRows,
   fetchInstalledProgramsSummary,
@@ -60,6 +61,14 @@ export function InstalledProgramsPane() {
   if (!runId) return null;
 
   const hiddenCount = summary.data?.hidden_system_component_count ?? 0;
+  const errorMessages = [
+    summary.isError ? errorText(summary.error) : null,
+    rows.isError ? errorText(rows.error) : null,
+  ].filter((msg): msg is string => Boolean(msg));
+  const retryErrors = () => {
+    if (summary.isError) void summary.refetch();
+    if (rows.isError) void rows.refetch();
+  };
 
   return (
     <section className="derived-pane" aria-labelledby={headingId} data-testid="installed-programs-pane">
@@ -68,10 +77,10 @@ export function InstalledProgramsPane() {
           설치 프로그램
         </h2>
       </div>
-      {summary.isError ? (
-        <p className="derived-notice" role="note">
-          {errorText(summary.error)}
-        </p>
+      {errorMessages.length > 0 ? (
+        <div className="derived-error-banner" data-testid="installed-programs-error">
+          <ErrorState message={errorMessages.join(" · ")} onRetry={retryErrors} />
+        </div>
       ) : null}
       <InstalledProgramsSystemToggle
         hiddenCount={hiddenCount}
@@ -85,6 +94,7 @@ export function InstalledProgramsPane() {
           aria-label="설치 프로그램 표"
           aria-rowcount={rowList.length + 1}
           aria-colcount={INSTALLED_PROGRAMS_COLUMNS.length}
+          aria-busy={rows.isFetching}
           data-testid="installed-programs-grid"
           style={{ gridTemplateColumns: GRID_TEMPLATE }}
         >
@@ -126,9 +136,9 @@ export function InstalledProgramsPane() {
             })}
           </div>
         </div>
-        {rows.isError ? (
-          <p className="derived-notice" role="note">
-            {errorText(rows.error)}
+        {rows.isPending ? (
+          <p className="derived-hint" aria-busy="true" data-testid="installed-programs-loading">
+            설치 프로그램을 불러오는 중…
           </p>
         ) : null}
         {!rows.isPending && !rows.isError && rowList.length === 0 ? (
