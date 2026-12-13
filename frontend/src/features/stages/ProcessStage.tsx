@@ -18,6 +18,7 @@ import {
   normalizeRunStatus,
   RETRYABLE_RUN_STATUSES,
 } from "../../api/runs";
+import { RUNS_QUERY_KEY } from "../../api/runsProgress";
 import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
@@ -609,7 +610,8 @@ function formatDirectReadSummary(stats: DirectReadStats): string {
 /** Centre of the 처리 stage. */
 export function ProcessPage() {
   const { route } = useRoute();
-  const { currentRun } = useRuns();
+  const { currentRun, runsStatus } = useRuns();
+  const queryClient = useQueryClient();
   const { timezone } = useTimezone();
   const runId = route.runId;
   const { analyses, unavailable } = useAnalyses(runId);
@@ -660,8 +662,25 @@ export function ProcessPage() {
               </>
             ) : null}
           </dl>
+        ) : runsStatus === "error" ? (
+          <div className="analysis-desc" role="alert" data-testid="process-run-error">
+            <p>런 목록을 불러오지 못했습니다.</p>
+            <button
+              type="button"
+              className="button ghost"
+              onClick={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })}
+            >
+              다시 시도
+            </button>
+          </div>
+        ) : runsStatus === "ok" ? (
+          <p className="analysis-desc" role="alert" data-testid="process-run-missing">
+            런을 찾을 수 없습니다 ({runId}).
+          </p>
         ) : (
-          <p className="analysis-desc">런 정보를 불러오는 중…</p>
+          <p className="analysis-desc" role="status">
+            런 정보를 불러오는 중…
+          </p>
         )}
         {/* Run controls (R4 V1): 모두 취소 / 마치기 while it runs; 이어서 실행 (completed tasks
             reused) / 처음부터 다시 after a failure, a cancel or a server restart. */}

@@ -484,3 +484,35 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(await screen.findByTestId("grid-stub")).toBeTruthy();
   });
 });
+
+describe("ProcessPage run load states", () => {
+  it("distinguishes loading, error, and missing runId instead of spinning on loading forever", () => {
+    installFetch({
+      "/runs/missing-run": () => jsonResponse({ detail: "not found" }, 404),
+      "/runs/missing-run/plan": () => jsonResponse({ detail: "not found" }, 404),
+      "/runs/missing-run/problems": () => jsonResponse({ problems: [] }),
+    });
+    setRoute("#/case/missing-run/process");
+
+    useAppStore.setState({ runs: [], runsStatus: "loading" });
+    renderWithClient(<ProcessPage />);
+    expect(screen.getByText("런 정보를 불러오는 중…")).toBeTruthy();
+    cleanup();
+
+    useAppStore.setState({ runs: [], runsStatus: "error" });
+    renderWithClient(<ProcessPage />);
+    const errorAlert = screen.getByTestId("process-run-error");
+    expect(errorAlert.getAttribute("role")).toBe("alert");
+    expect(errorAlert.textContent).toContain("불러오지 못했습니다");
+    expect(within(errorAlert).getByRole("button", { name: "다시 시도" })).toBeTruthy();
+    expect(screen.queryByText("런 정보를 불러오는 중…")).toBeNull();
+    cleanup();
+
+    useAppStore.setState({ runs: [], runsStatus: "ok" });
+    renderWithClient(<ProcessPage />);
+    const missingAlert = screen.getByTestId("process-run-missing");
+    expect(missingAlert.getAttribute("role")).toBe("alert");
+    expect(missingAlert.textContent).toContain("찾을 수 없습니다");
+    expect(screen.queryByText("런 정보를 불러오는 중…")).toBeNull();
+  });
+});
