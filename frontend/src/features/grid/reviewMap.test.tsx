@@ -1,10 +1,19 @@
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReviewMapMark } from "../../api/caseDb";
 import type { CollectionQuery } from "../../contracts/collection";
+import { useAppStore } from "../../state/store";
 import { COLLECTIONS } from "./columns";
-import { buildReviewMap, overlayReview, rowReviewKey } from "./reviewMap";
-import { filesHandler, installFetch, jsonResponse, queryWrapper, resetGridStore } from "./testSupport";
+import { DataGrid } from "./DataGrid";
+import { buildReviewMap, overlayReview, rowReviewKey, useReviewMap } from "./reviewMap";
+import {
+  filesHandler,
+  installFetch,
+  jsonResponse,
+  queryWrapper,
+  renderWithClient,
+  resetGridStore,
+} from "./testSupport";
 import { PAGE_SIZE, useCollectionQuery } from "./useCollectionQuery";
 
 const mark = (extra: Partial<ReviewMapMark>): ReviewMapMark => ({
@@ -23,7 +32,10 @@ const mark = (extra: Partial<ReviewMapMark>): ReviewMapMark => ({
 });
 
 beforeEach(() => resetGridStore());
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
 
 describe("review map overlay", () => {
   it("matches grid rows and search hits by collection | kind | locator", () => {
@@ -115,5 +127,48 @@ describe("review map overlay", () => {
     });
     expect(second?.fields).toMatchObject({ targetType: "artifact", sourceCommand: "artifacts:eventlog" });
     expect(third).toMatchObject({ rowKey: "review:bookmark:b1", reviewStatus: "excluded" });
+  });
+
+  it("exposes review-map errors from useReviewMap and recovers on refetch (review #14)", async () => {
+    let fail = true;
+    installFetch({
+      "/review-map": () =>
+        fail
+          ? jsonResponse({ detail: "검토 DB 열기 실패" }, 500)
+          : jsonResponse({ marks: [mark({ locator: "/candidates/1", status: "relevant" })] }),
+    });
+    const { wrapper } = queryWrapper();
+    const { result } = renderHook(() => useReviewMap("run-1"), { wrapper });
+    await waitFor(() => expect(result.current.error?.message).toContain("검토 DB 열기 실패"));
+    expect(result.current.map).toBeUndefined();
+
+    fail = false;
+    act(() => {
+      result.current.refetch();
+    });
+    await waitFor(() => expect(result.current.error).toBeNull());
+    expect(result.current.map?.get("files||/candidates/1")?.status).toBe("relevant");
+  });
+
+  it("renders a warning banner with retry above DataGrid when /review-map fails (review #14)", async () => {
+    let fail = true;
+    installFetch({
+      "/files": filesHandler(3),
+      "/review-map": () =>
+        fail
+          ? jsonResponse({ detail: "검토 DB 오류" }, 500)
+          : jsonResponse({ marks: [mark({ locator: "/candidates/0", status: "relevant" })] }),
+    });
+    useAppStore.getState().navigate({ runId: "run-1", collection: "files" });
+    renderWithClient(<DataGrid />);
+
+    const banner = await screen.findByTestId("grid-review-map-error");
+    expect(banner.textContent).toContain("검토 DB 오류");
+    const retry = banner.querySelector("button");
+    expect(retry).not.toBeNull();
+
+    fail = false;
+    fireEvent.click(retry as HTMLButtonElement);
+    await waitFor(() => expect(screen.queryByTestId("grid-review-map-error")).toBeNull());
   });
 });

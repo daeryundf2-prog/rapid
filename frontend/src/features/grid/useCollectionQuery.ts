@@ -90,6 +90,8 @@ export interface CollectionQueryResult {
   isFetching: boolean;
   error: Error | null;
   refetch: () => void;
+  reviewMapError: Error | null;
+  refetchReviewMap: () => void;
   backend: string;
   truncated: boolean;
   elapsedMs: number;
@@ -281,7 +283,11 @@ export function useCollectionQuery(
   const signature = `${firstPass.join(",")}|${results.map((r) => r.dataUpdatedAt).join(",")}`;
 
   // Stored review state (case DB) overlays rows by run-output locator; the review board is the map itself.
-  const reviewMap = useReviewMap(runId, REVIEW_OVERLAY_COLLECTIONS.has(query.ref.id));
+  const {
+    map: reviewMap,
+    error: reviewMapError,
+    refetch: refetchReviewMap,
+  } = useReviewMap(runId, REVIEW_OVERLAY_COLLECTIONS.has(query.ref.id));
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` tracks every page update
   const mappedByPage = useMemo(() => {
@@ -538,6 +544,8 @@ export function useCollectionQuery(
       setOverlayEntries([]);
       for (const r of results) void r.refetch();
     },
+    reviewMapError,
+    refetchReviewMap,
     backend: firstData?.backend ?? "",
     truncated: truncatedFlag,
     elapsedMs: firstData?.elapsedMs ?? 0,

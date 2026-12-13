@@ -78,7 +78,7 @@ export function ReviewPanel() {
   const { route } = useRoute();
   const runId = route.runId;
   const counts = useReviewCounts(runId);
-  const map = useReviewMap(runId);
+  const { map } = useReviewMap(runId);
   const board = useReviewBoardRows(runId);
   // 특이사항 shortcuts (U-F4): the same `/tree` summary the 탐색 tree shows (shared query key).
   const tree = useQuery({
