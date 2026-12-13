@@ -155,21 +155,12 @@
 }
 
 .case-tree-error {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: var(--space-1);
   margin: 0 var(--space-2) var(--space-2);
-  padding: var(--space-2);
-  border: 1px solid var(--danger);
-  border-radius: var(--radius-sm);
-  background: var(--badge-danger-bg);
-  color: var(--danger);
-  font-size: var(--fs-aux);
 }
 
-.case-tree-error p {
-  margin: 0;
+.case-tree-error .view-state {
+  min-height: auto;
+  padding: var(--space-2);
 }
 
 /* U-F7: "결과 없는 계열 n개 표시/숨김" at the foot of the tree. */
