@@ -245,4 +245,37 @@ describe("App shell", () => {
     fireEvent.submit(input);
     expect(window.location.hash).toBe("#/case/run-aaaaaaaa/explore/search?q=powershell");
   });
+
+  it("updates document.title as the route changes across landing, cases, and collections", async () => {
+    document.title = "RapidForensic";
+    renderApp();
+    expect(document.title).toBe("RapidForensic");
+    await waitFor(() => expect(useAppStore.getState().runs).toHaveLength(1));
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "intake" }));
+    await waitFor(() => expect(document.title).toContain("접수"));
+    expect(document.title).toContain("case1.E01");
+    expect(document.title).toContain("RapidForensic");
+    const intakeTitle = document.title;
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
+    await waitFor(() => expect(document.title).not.toBe(intakeTitle));
+    expect(document.title).toContain("파일/미디어");
+    expect(document.title).toContain("case1.E01");
+
+    act(() =>
+      useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "artifacts", kind: "eventlog" }),
+    );
+    await waitFor(() => expect(document.title).toContain("eventlog"));
+    expect(document.title).toContain("아티팩트");
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "user-activity" }));
+    await waitFor(() => expect(document.title).toContain("사용자 행위"));
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "installed-programs" }));
+    await waitFor(() => expect(document.title).toContain("설치 프로그램"));
+
+    act(() => useAppStore.getState().navigate({ runId: null, collection: null }));
+    await waitFor(() => expect(document.title).toBe("RapidForensic"));
+  });
 });
