@@ -501,18 +501,16 @@ describe("ProcessPage run load states", () => {
 
     useAppStore.setState({ runs: [], runsStatus: "error" });
     renderWithClient(<ProcessPage />);
-    const errorAlert = screen.getByTestId("process-run-error");
-    expect(errorAlert.getAttribute("role")).toBe("alert");
-    expect(errorAlert.textContent).toContain("불러오지 못했습니다");
-    expect(within(errorAlert).getByRole("button", { name: "다시 시도" })).toBeTruthy();
+    const errorBox = screen.getByTestId("process-run-error");
+    expect(within(errorBox).getByRole("alert").textContent).toContain("불러오지 못했습니다");
+    expect(within(errorBox).getByRole("button", { name: "다시 불러오기" })).toBeTruthy();
     expect(screen.queryByText("런 정보를 불러오는 중…")).toBeNull();
     cleanup();
 
     useAppStore.setState({ runs: [], runsStatus: "ok" });
     renderWithClient(<ProcessPage />);
-    const missingAlert = screen.getByTestId("process-run-missing");
-    expect(missingAlert.getAttribute("role")).toBe("alert");
-    expect(missingAlert.textContent).toContain("찾을 수 없습니다");
+    const missingBox = screen.getByTestId("process-run-missing");
+    expect(within(missingBox).getByRole("alert").textContent).toContain("찾을 수 없습니다");
     expect(screen.queryByText("런 정보를 불러오는 중…")).toBeNull();
   });
 });

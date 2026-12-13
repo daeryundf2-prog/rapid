@@ -53,6 +53,7 @@ import { PROBLEM_PREVIEW, ProblemsCard, SnapshotCard } from "../dashboard/caseCa
 import { disclosureDigest, disclosureItems, runWarnings } from "../dashboard/disclosures";
 import { formatCount } from "../grid/gridUtils";
 import { formatBytes } from "../tree/model";
+import { ErrorState } from "../views/ViewState";
 import { RunPlanTable } from "./RunPlanTable";
 import { stepNameLabel, stepStatusLabel, stepWarningLabel } from "./stepLabels";
 import { useNow } from "./useNow";
@@ -663,24 +664,18 @@ export function ProcessPage() {
             ) : null}
           </dl>
         ) : runsStatus === "error" ? (
-          <div className="analysis-desc" role="alert" data-testid="process-run-error">
-            <p>런 목록을 불러오지 못했습니다.</p>
-            <button
-              type="button"
-              className="button ghost"
-              onClick={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })}
-            >
-              다시 시도
-            </button>
+          <div data-testid="process-run-error">
+            <ErrorState
+              message="런 목록을 불러오지 못했습니다."
+              onRetry={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })}
+            />
           </div>
         ) : runsStatus === "ok" ? (
-          <p className="analysis-desc" role="alert" data-testid="process-run-missing">
-            런을 찾을 수 없습니다 ({runId}).
-          </p>
+          <div data-testid="process-run-missing">
+            <ErrorState message={`런을 찾을 수 없습니다 (${runId}).`} />
+          </div>
         ) : (
-          <p className="analysis-desc" role="status">
-            런 정보를 불러오는 중…
-          </p>
+          <p className="analysis-desc">런 정보를 불러오는 중…</p>
         )}
         {/* Run controls (R4 V1): 모두 취소 / 마치기 while it runs; 이어서 실행 (completed tasks
             reused) / 처음부터 다시 after a failure, a cancel or a server restart. */}

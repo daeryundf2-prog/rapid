@@ -4,6 +4,7 @@ import { focusGridWhenReady } from "../../commands/builtin";
 import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
 import { useAppStore } from "../../state/store";
+import { ErrorState } from "../views/ViewState";
 import { navigate } from "./adapter";
 import { targetKey } from "./domains";
 import { LiveRunBanner } from "./LiveRunBanner";
@@ -331,11 +332,8 @@ export function EvidenceTree({ runId }: { runId: string }) {
         }}
       />
       {error ? (
-        <div className="case-tree-error" role="alert" data-testid="tree-error">
-          <p>트리를 불러오지 못했습니다: {error.message}</p>
-          <button type="button" className="button ghost" onClick={refetch}>
-            다시 시도
-          </button>
+        <div className="case-tree-error" data-testid="tree-error">
+          <ErrorState message={`트리를 불러오지 못했습니다: ${error.message}`} onRetry={refetch} />
         </div>
       ) : null}
       {searchView && visible.length === 0 ? (

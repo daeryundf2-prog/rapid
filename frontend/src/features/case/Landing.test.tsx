@@ -157,14 +157,14 @@ describe("landing card (visual-polish S10)", () => {
   it("distinguishes loading and error states from an empty case list", () => {
     useAppStore.setState({ runs: [], runsStatus: "loading" });
     renderWithQuery(<Landing />);
-    expect(screen.getByRole("status").textContent).toContain("불러오는 중");
+    expect(screen.getByTestId("landing-recent-loading").textContent).toContain("불러오는 중");
     expect(screen.queryByText(/아직 케이스가 없습니다/)).toBeNull();
     cleanup();
 
     useAppStore.setState({ runs: [], runsStatus: "error" });
     renderWithQuery(<Landing />);
     expect(screen.getByRole("alert").textContent).toContain("불러오지 못했습니다");
-    expect(screen.getByRole("button", { name: "다시 시도" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "다시 불러오기" })).toBeTruthy();
     expect(screen.queryByText(/아직 케이스가 없습니다/)).toBeNull();
   });
 

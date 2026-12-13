@@ -20,6 +20,7 @@ import { BrandMark } from "../../shell/BrandMark";
 import { keyLabel } from "../../shortcuts";
 import { useRuns, useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
+import { ErrorState } from "../views/ViewState";
 import { runDeleteBlockedReason } from "./CasePicker";
 import { useCaseDialogs } from "./dialogs";
 import "./case.css";
@@ -138,18 +139,14 @@ function RecentCases() {
       </h2>
       {recent.length === 0 ? (
         runsStatus === "error" ? (
-          <div className="landing-note" role="alert" data-testid="landing-recent-error">
-            <p>최근 케이스 목록을 불러오지 못했습니다.</p>
-            <button
-              type="button"
-              className="button ghost"
-              onClick={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })}
-            >
-              다시 시도
-            </button>
+          <div data-testid="landing-recent-error">
+            <ErrorState
+              message="최근 케이스 목록을 불러오지 못했습니다."
+              onRetry={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })}
+            />
           </div>
         ) : runsStatus === "loading" ? (
-          <p className="landing-note" role="status" data-testid="landing-recent-loading">
+          <p className="landing-note" aria-busy="true" data-testid="landing-recent-loading">
             최근 케이스를 불러오는 중…
           </p>
         ) : (

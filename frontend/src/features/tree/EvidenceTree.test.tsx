@@ -595,7 +595,7 @@ describe("tree load error and retry", () => {
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("트리 조회 실패");
     failTree = false;
-    fireEvent.click(screen.getByRole("button", { name: "다시 시도" }));
+    fireEvent.click(screen.getByRole("button", { name: "다시 불러오기" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     await openGroups();
     await waitFor(() => expect(item("이벤트 로그").textContent).toContain("100"));
