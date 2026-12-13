@@ -20,6 +20,7 @@ import { fetchOutputRows } from "../../api/collections";
 import { getRunTree } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
+import { lazyFeature } from "../../components/lazyFeature";
 import type { GridRow } from "../../contracts/collection";
 import { serializeRoute } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
@@ -29,7 +30,6 @@ import { EXPORT_ACTIONS, useExportHistory } from "../case/exports";
 import { ReasonButton } from "../case/ReasonButton";
 import { REVIEW_LABELS, rowTimeZone } from "../grid/columns/common";
 import { hasVerdict } from "../grid/columns/review";
-import { DataGrid } from "../grid/DataGrid";
 import { applyReviewAction } from "../grid/reviewActions";
 import { useReviewMap } from "../grid/reviewMap";
 import {
@@ -55,6 +55,7 @@ import {
 import "./stages.css";
 
 const BOOKMARK_TAG = "북마크";
+const DataGrid = lazyFeature(() => import("../grid/DataGrid").then((m) => m.DataGrid));
 
 /** One line per 특이사항 grade link: what the grade means (the rule catalogue's grading). */
 export const FLAG_GRADE_HELP = {
