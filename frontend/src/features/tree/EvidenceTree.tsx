@@ -54,7 +54,7 @@ function pathTo(nodes: readonly TreeModelNode[], id: string, trail: string[] = [
 }
 
 export function EvidenceTree({ runId }: { runId: string }) {
-  const { model: fullModel, loading, treeSettled, liveTree } = useTreeState(runId);
+  const { model: fullModel, loading, treeSettled, liveTree, error, refetch } = useTreeState(runId);
   // U-F7: empty families are hidden unless "결과 없는 계열 표시" (T) is on; the T command needs a
   // mounted tree.
   const showEmpty = useTreePrefs((s) => s.showEmpty);
@@ -322,6 +322,14 @@ export function EvidenceTree({ runId }: { runId: string }) {
           }
         }}
       />
+      {error ? (
+        <div className="case-tree-error" role="alert" data-testid="tree-error">
+          <p>트리를 불러오지 못했습니다: {error.message}</p>
+          <button type="button" className="button ghost" onClick={refetch}>
+            다시 시도
+          </button>
+        </div>
+      ) : null}
       {searchView && visible.length === 0 ? (
         <p className="case-tree-reason">일치하는 노드가 없습니다.</p>
       ) : null}
