@@ -1,4 +1,4 @@
-# RapidForensic / RapidTriage
+# Rapid
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=flat-square&logo=fastapi)](https://fastapi.tiangolo.com/)
@@ -9,7 +9,7 @@
 > **Local-First Digital Forensic Triage Workbench & Evidentiary Analysis Pipeline**  
 > High-speed forensic triage, automated artifact collection across 50+ targets, case indexing, timeline reconstruction, and verifiable reporting via Python CLI (`rapidtriage`) and Local Web UI.
 
-RapidForensic(실행명 `rapidtriage`)은 로컬 우선(local-first) 디지털 포렌식 triage 작업대입니다. Python CLI와 경량 로컬 웹 UI(FastAPI)로 구성되어 있습니다.
+Rapid(실행명 `rapidtriage`)는 로컬 우선(local-first) 디지털 포렌식 triage 작업대입니다. Python CLI와 경량 로컬 웹 UI(FastAPI)로 구성되어 있습니다.
 
 E01/Ex01 워크플로우 산출물, 마운트된 이미지, RAW/가상 디스크 export, 폴더, 아카이브, DB, 로그, 문서 묶음 등 다양한 형태의 디지털 증거를 신속히 수집·색인하고, 원본 근거 기반의 타임라인 및 지표 분석을 거쳐 법적 검토용 보고서 후보를 생성하는 오픈소스 DFIR 워크벤치입니다.
 
@@ -25,7 +25,7 @@ E01/Ex01 워크플로우 산출물, 마운트된 이미지, RAW/가상 디스크
 
 ## 현재 상태
 
-RapidForensic은 현재 로컬 triage, 샘플 케이스, 마운트/추출된 증거 폴더,
+Rapid는 현재 로컬 triage, 샘플 케이스, 마운트/추출된 증거 폴더,
 문서 검색, 브라우저/AI 사용 흔적, Windows 아티팩트 중심 수집 workflow,
 리뷰 상태, 보고서 후보 생성까지는 사용할 수 있습니다.
 
@@ -51,7 +51,7 @@ notarization, 대용량 실장비 스트레스 증거가 아직 필요합니다.
 
 ## 누구를 위한 도구인가
 
-RapidForensic은 아래 질문을 빠르게 답해야 하는 분석관을 기준으로 설계합니다.
+Rapid는 아래 질문을 빠르게 답해야 하는 분석관을 기준으로 설계합니다.
 
 - 사용자가 무엇을 열고, 검색하고, 다운로드하고, 복사하고, 삭제하고,
   실행했는가?
