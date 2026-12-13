@@ -10469,11 +10469,10 @@
       "kind": "screen",
       "route": "/v2/#/case/{runId}/explore/installed-programs",
       "selector": {
-        "role": "grid",
-        "name": "설치 프로그램 목록"
+        "testId": "installed-programs-pane"
       },
       "shortcut": null,
-      "api": ["GET /api/runs/{runId}/installed-programs"]
+      "api": ["GET /api/runs/{runId}/installed-programs", "GET /api/runs/{runId}/installed-programs/rows"]
     },
     "screen.intake": {
       "label": "접수",
@@ -10590,11 +10589,10 @@
       "kind": "screen",
       "route": "/v2/#/case/{runId}/explore/user-activity",
       "selector": {
-        "role": "grid",
-        "name": "사용자 행위 목록"
+        "testId": "user-activity-pane"
       },
       "shortcut": null,
-      "api": ["GET /api/runs/{runId}/user-activity"]
+      "api": ["GET /api/runs/{runId}/user-activity", "GET /api/runs/{runId}/user-activity/rows"]
     },
     "screen.viewer-window": {
       "label": "뷰어 창",
