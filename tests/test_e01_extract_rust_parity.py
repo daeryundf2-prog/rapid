@@ -223,9 +223,10 @@ class RustEngineParityTests(EngineParityBase):
                     size = int(handle.get_media_size())
                     for offset, length in ((0, size), (size - 700, 4096), (12345, 70_000)):
                         handle.seek(offset)
-                        expected = handle.read(length)
-                        actual = module.ewf_read([str(s) for s in segments], offset, length)
-                        self.assertEqual(hashlib.sha256(actual).hexdigest(), hashlib.sha256(expected).hexdigest())
+                        expected = hashlib.sha256(handle.read(length)).hexdigest()
+                        for threads in (1, 8):
+                            actual = module.ewf_read([str(s) for s in segments], offset, length, threads)
+                            self.assertEqual(hashlib.sha256(actual).hexdigest(), expected, (offset, length, threads))
                 finally:
                     handle.close()
 

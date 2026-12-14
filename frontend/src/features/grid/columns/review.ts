@@ -94,6 +94,8 @@ function mapCaseDbMark(raw: RawRow, index: number) {
   const fileTime = targetType === "file_record" ? strOrNull(raw.file_modified_at) : null;
   const timeKind: BoardTimeKind = eventTime ? "event" : fileTime ? "file-mtime" : "none";
   const targetKind = strOrNull(raw.target_kind);
+  const report = isRecord(raw.report) ? raw.report : {};
+  const record = isRecord(report.record) ? report.record : {};
   const reviewStatus = toReviewStatus(raw.status, raw.include_in_report);
   // A verdict to attribute (see hasVerdict): a note / tag / report-only mark has none.
   const decided = reviewStatus !== null && reviewStatus !== "include-in-report";
@@ -115,6 +117,11 @@ function mapCaseDbMark(raw: RawRow, index: number) {
     },
     {
       targetType,
+      details: report.details,
+      profileUnverified: report.profile_unverified,
+      reportSource: report.source,
+      sourceRecord: { output: record.output_name, row_index: record.row_index },
+      size: report.size,
       pointer: locator,
       sourceCommand: kind ? `artifacts:${kind}` : collection,
       note: str(raw.note),
@@ -263,7 +270,7 @@ export const reviewCollection: CollectionDef = {
   id: "review",
   label: "검토 보드",
   source: "whole",
-  fetch: (runId, _query, signal) => fetchReviewRows(runId, signal),
+  fetch: (runId, query, signal) => fetchReviewRows(runId, signal, query.reviewReport),
   mapRow: (raw, index) => (raw._store === "case-db" ? mapCaseDbMark(raw, index) : mapBookmark(raw, index)),
   columns: [
     { ...col.review(), header: "판정" },

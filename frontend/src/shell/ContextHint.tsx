@@ -7,7 +7,7 @@
  */
 
 import { useEffect, useState } from "react";
-import { COLLECTION_NODES } from "../app/collections";
+import { COLLECTION_LABEL } from "../app/collections";
 import { disabledReasonOf, getCommand, useCommandContext, useCommands } from "../commands/registry";
 import { focusInViewer, reviewScope } from "../commands/verdict";
 import type { CommandContext } from "../contracts/command";
@@ -63,8 +63,8 @@ export function usableHints(ctx: CommandContext, inViewer: boolean): HintKeys[] 
 export function whereText(collection: string | null): string {
   if (!collection) return "";
   const stage = STAGE_DEFS[stageOf({ collection: collection as never })];
-  const node = COLLECTION_NODES.find((n) => n.id === collection);
-  const name = collection === "review" ? "검토 보드" : (node?.label ?? collection);
+  const label = (COLLECTION_LABEL as Record<string, string>)[collection];
+  const name = collection === "review" ? "검토 보드" : (label ?? collection);
   return stage.label === name ? name : `${stage.label} › ${name}`;
 }
 

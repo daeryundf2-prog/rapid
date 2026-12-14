@@ -490,6 +490,14 @@ export function AnalysisDialog({
       const store = useAppStore.getState();
       const node = nodeOfKind(kind)?.id ?? kind;
       if (store.route.collection === "process") store.navigate({ runId, collection: "process", kind: node });
+      else if (store.route.collection === "intake" && store.route.runId === runId)
+        store.navigate({
+          runId,
+          collection: "analysis",
+          kind: node,
+          analysisId: created.analysis_id,
+          report: true,
+        });
       else openAnalysis(runId, kind, created.analysis_id);
       onClose();
     },

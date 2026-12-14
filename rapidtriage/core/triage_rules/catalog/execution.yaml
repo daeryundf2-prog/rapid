@@ -25,9 +25,18 @@ families:
     - shortcut_path
     - path
     format: path
-  - key: device_path
-    label: 장치 경로
-    format: mono
+  # 누가·몇 번 실행했나가 실행 질문의 답이다(사용자·실행 횟수는 보조 열이라 기본 화면에 없었다).
+  # 장치 경로(\Device\HarddiskVolume3\…)는 실행 파일 경로와 같은 파일을 한 번 더 적은 값이라 보조 열로.
+  - key: user_name
+    semantic: account
+    label: 사용자
+    aliases:
+    - user
+  - key: run_counter
+    label: 실행 횟수
+    aliases:
+    - run_count
+    format: number
   - key: program_name
     label: 프로그램
     aliases:
@@ -61,11 +70,9 @@ families:
     - size
     format: bytes
   aux_columns:
-  - key: run_counter
-    label: 실행 횟수
-    aliases:
-    - run_count
-    format: number
+  - key: device_path
+    label: 장치 경로
+    format: mono
   - key: focus_count
     label: 포커스 횟수
     format: number
@@ -86,11 +93,6 @@ families:
     aliases:
     - sid
     format: sid
-  - key: user_name
-    semantic: account
-    label: 사용자
-    aliases:
-    - user
   - key: section
     label: 섹션
     aliases:

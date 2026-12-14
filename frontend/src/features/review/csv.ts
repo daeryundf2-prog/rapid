@@ -30,12 +30,13 @@ export const CSV_BOM = "﻿";
 /** Rows per export (the selection is held in memory as one string). */
 export const CSV_MAX_ROWS = 10_000;
 
-const FORMULA_START = /^[=+@\t\r]|^-(?![\d.])/;
+const PURE_NEGATIVE_NUMBER = /^-\d+(?:\.\d+)?$/;
+const FORMULA_START = /^[\t\r]|^[\s\p{Cc}\p{Cf}]*[=+\-@]/u;
 
 /** One CSV field: formula-guarded, quoted when it holds a comma, quote or line break. */
 export function csvCell(value: unknown): string {
   let text = value === null || value === undefined ? "" : typeof value === "string" ? value : str(value);
-  if (FORMULA_START.test(text)) text = `'${text}`;
+  if (FORMULA_START.test(text) && !PURE_NEGATIVE_NUMBER.test(text)) text = `'${text}`;
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

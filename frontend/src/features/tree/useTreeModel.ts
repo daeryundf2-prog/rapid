@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { getReviewCounts, listSavedSearches } from "../../api/caseDb";
 import { getRunDashboard } from "../../api/dashboard";
 import { getRunSummary, getRunTree, type RunTreeLive } from "../../api/runs";
@@ -79,6 +79,14 @@ export function useTreeData(runId: string | null) {
     if (!runId || before.runId !== runId || !before.active || live.active) return;
     for (const key of RUN_FINISH_QUERY_KEYS) void queryClient.invalidateQueries({ queryKey: [key, runId] });
   }, [runId, live.active, queryClient]);
+  const rawError = tree.error ?? summary.error ?? null;
+  const error = rawError instanceof Error ? rawError : rawError ? new Error(String(rawError)) : null;
+  const refetchTree = tree.refetch;
+  const refetchSummary = summary.refetch;
+  const refetch = useCallback(() => {
+    void refetchTree();
+    void refetchSummary();
+  }, [refetchTree, refetchSummary]);
   return {
     live,
     analyses: analyses.unavailable || analyses.loading ? undefined : analyses.analyses,
@@ -87,6 +95,8 @@ export function useTreeData(runId: string | null) {
     review: review.data,
     saved: saved.data,
     evidence: dashboard.data?.evidence_source,
+    error,
+    refetch,
     /** First load of the counts/tree (X18 loading card); false once either settles. */
     loading: enabled && summary.isPending && tree.isPending,
     /**
@@ -106,6 +116,8 @@ export function useTreeState(runId: string | null): {
   model: TreeModelNode[];
   loading: boolean;
   treeSettled: boolean;
+  error: Error | null;
+  refetch: () => void;
   /** `/tree` `live` block while the run has no summary yet (R4 V1 LiveRunBanner). */
   liveTree: RunTreeLive | null;
 } {
@@ -143,6 +155,8 @@ export function useTreeState(runId: string | null): {
     model,
     loading: data.loading,
     treeSettled: data.treeSettled,
+    error: data.error,
+    refetch: data.refetch,
     liveTree: data.tree?.live ?? null,
   };
 }

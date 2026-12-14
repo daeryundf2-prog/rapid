@@ -81,9 +81,15 @@ export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow
   };
 }
 
+export interface ReviewMapState {
+  map: ReviewMap | undefined;
+  error: Error | null;
+  refetch: () => void;
+}
+
 /** The run's review map (cached; invalidated after every applied mark). Each load also records the
  * marks' versions, which the next write sends back (F14). */
-export function useReviewMap(runId: string | null, enabled = true): ReviewMap | undefined {
+export function useReviewMap(runId: string | null, enabled = true): ReviewMapState {
   const query = useQuery({
     queryKey: reviewMapKey(runId),
     queryFn: async ({ signal }) => {
@@ -99,7 +105,15 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMap | 
     staleTime: 30_000,
     retry: false,
   });
-  return query.data;
+  const error =
+    query.error instanceof Error ? query.error : query.error ? new Error(String(query.error)) : null;
+  return {
+    map: query.data,
+    error,
+    refetch: () => {
+      void query.refetch();
+    },
+  };
 }
 
 export function invalidateReviewQueries(queryClient: QueryClient, runId: string): Promise<void> {

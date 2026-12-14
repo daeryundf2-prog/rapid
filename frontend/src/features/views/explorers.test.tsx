@@ -20,7 +20,13 @@ import { keyAncestorIds, RegistryExplorer } from "../explorers/RegistryExplorer"
 import { collectionQueryKey } from "../grid/collectionQueryKey";
 import { installFetch, jsonResponse, renderWithClient, resetGridStore } from "../grid/testSupport";
 import { targetKey } from "../tree/domains";
-import { buildTreeModel, domainNodeCount, domainRoute, NO_REGISTRY_TREE_REASON } from "../tree/model";
+import {
+  buildTreeModel,
+  domainNodeCount,
+  domainRoute,
+  findTreeNode,
+  NO_REGISTRY_TREE_REASON,
+} from "../tree/model";
 import { narrowedActiveIndex } from "./ThumbnailView";
 
 configure({ asyncUtilTimeout: 5000 });
@@ -129,12 +135,12 @@ describe("explorer routes", () => {
     });
     expect(domainRoute({ collection: "files", dir: "" })).toEqual({ collection: "files", dir: "" });
     const model = buildTreeModel(input);
-    const fsDomain = model.find((node) => node.id === "domain:filesystem");
+    const fsDomain = findTreeNode(model, "domain:filesystem");
     expect(fsDomain?.children?.[0]).toMatchObject({
       label: "폴더 탐색기",
       target: { collection: "files", dir: "" },
     });
-    const regDomain = model.find((node) => node.id === "domain:registry");
+    const regDomain = findTreeNode(model, "domain:registry");
     expect(regDomain?.children?.[0]).toMatchObject({ label: "레지스트리 탐색기(키·값)", count: 4 });
 
     registerCommands(explorerCommands());

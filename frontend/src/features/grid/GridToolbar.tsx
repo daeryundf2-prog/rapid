@@ -332,8 +332,8 @@ export interface GridFooterProps {
   backend: string;
   elapsedMs: number;
   truncated: boolean;
-  /** Text filter is active (applied to loaded rows only). */
   filtering: boolean;
+  serverTextFilter?: boolean;
   /** Path text sent to the server (artifacts `path_contains`); other columns still filter the loaded rows. */
   serverPathFilter?: string;
   scanned?: number;
@@ -381,9 +381,11 @@ export function GridFooter(props: GridFooterProps) {
       {props.filtering ? (
         <span className="grid-note">
           필터 결과 {formatCount(props.shown)}건 ·{" "}
-          {props.serverPathFilter
-            ? `경로는 서버에서 검색${props.scanned ? `(${formatCount(props.scanned)}행 스캔)` : ""}하고, 다른 열은 불러온 ${formatCount(props.loadedCount)}행에서만 찾습니다.`
-            : `서버 필터 미지원: 불러온 ${formatCount(props.loadedCount)}행에서만 찾습니다.`}
+          {props.serverTextFilter
+            ? `전체 결과에서 검색${props.scanned ? `(${formatCount(props.scanned)}행 스캔)` : ""}`
+            : props.serverPathFilter
+              ? `경로는 서버에서 검색${props.scanned ? `(${formatCount(props.scanned)}행 스캔)` : ""}하고, 다른 열은 불러온 ${formatCount(props.loadedCount)}행에서만 찾습니다.`
+              : `서버 필터 미지원: 불러온 ${formatCount(props.loadedCount)}행에서만 찾습니다.`}
         </span>
       ) : null}
       {props.sorting ? (

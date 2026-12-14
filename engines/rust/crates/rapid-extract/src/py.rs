@@ -284,6 +284,101 @@ fn extract_tree(
     }
 }
 
+/// Opens `segments` the same way [`extract_tree`] does, with no Python-handle fallback: the
+/// Rust EWF reader (or the raw file) must understand the container, else this raises.
+fn open_catalog_source(
+    segments: &[PathBuf],
+    base: u64,
+    size: u64,
+) -> Result<crate::ntfs::Volume<CatalogMedia>, String> {
+    let media = match EwfImage::open(segments, 1) {
+        Ok(image) if image.media_size() == base + size || image.media_size() >= base + size => {
+            CatalogMedia::Ewf(image)
+        }
+        _ => {
+            let [path] = segments else {
+                return Err(
+                    "catalog: segments must resolve to a single raw file or an EWF set".into(),
+                );
+            };
+            let file = File::open(path).map_err(|e| e.to_string())?;
+            CatalogMedia::Raw(file)
+        }
+    };
+    Ok(crate::ntfs::Volume::new(media, base, size))
+}
+
+enum CatalogMedia {
+    Ewf(EwfImage),
+    Raw(File),
+}
+
+impl Media for CatalogMedia {
+    fn read_at(&self, offset: u64, len: usize) -> Res<Vec<u8>> {
+        match self {
+            CatalogMedia::Ewf(image) => image.read_at(offset, len),
+            CatalogMedia::Raw(file) => {
+                let mut buf = vec![0u8; len];
+                let mut done = 0;
+                while done < len {
+                    match pread(file, offset + done as u64, &mut buf[done..]) {
+                        Ok(0) => break,
+                        Ok(n) => done += n,
+                        Err(e) => return Err(e.to_string()),
+                    }
+                }
+                buf.truncate(done);
+                Ok(buf)
+            }
+        }
+    }
+}
+
+/// The single physical-order catalog pass (step R1,
+/// `engines/rust/crates/rapid-extract/src/catalog.rs`): opens the NTFS volume at
+/// `partition_offset` (`partition_size` bytes) of the media described by `segments` (the Rust EWF
+/// reader, or a raw file when the segments are not an EWF set), walks it exactly as
+/// [`extract_tree`] would, and for every file it would write, reads it once -- in physical image
+/// order, on `threads` worker threads -- to compute its MD5/SHA-1/SHA-256 and the first 4096
+/// bytes, without writing any file content to disk. Writes one JSON Lines row per file to
+/// `out_path` and returns `{"files": int, "bytes": int, "errors": int, "seconds": float}`.
+#[pyfunction]
+#[pyo3(signature = (segments, partition_offset, partition_size, out_path, threads=8))]
+fn catalog(
+    py: Python<'_>,
+    segments: Vec<PathBuf>,
+    partition_offset: u64,
+    partition_size: u64,
+    out_path: PathBuf,
+    threads: usize,
+) -> PyResult<Py<PyDict>> {
+    let stats = py
+        .allow_threads(move || {
+            catch_panic(move || {
+                let volume = open_catalog_source(&segments, partition_offset, partition_size)?;
+                let ntfs = Ntfs::open(volume)?;
+                let options = Options {
+                    extract_dir: PathBuf::new(),
+                    limit: i128::MAX,
+                    include_deleted: false,
+                    priority_paths: Vec::new(),
+                    progress: Box::new(|_| Ok(())),
+                    progress_every: u64::MAX,
+                    threads: 1,
+                    space: None,
+                };
+                crate::catalog::run(&ntfs, &options, &out_path, threads)
+            })
+        })
+        .map_err(PyRuntimeError::new_err)?;
+    let dict = PyDict::new_bound(py);
+    dict.set_item("files", i64::try_from(stats.files).unwrap_or(i64::MAX))?;
+    dict.set_item("bytes", i64::try_from(stats.bytes).unwrap_or(i64::MAX))?;
+    dict.set_item("errors", i64::try_from(stats.errors).unwrap_or(i64::MAX))?;
+    dict.set_item("seconds", stats.seconds)?;
+    Ok(dict.unbind())
+}
+
 /// Read `length` media bytes at `offset` with the Rust EWF reader (tests compare it with pyewf;
 /// `threads` > 1 decodes the chunks of one read in parallel).
 #[pyfunction]
@@ -456,6 +551,7 @@ fn rapid_extract_native(m: &Bound<'_, PyModule>) -> PyResult<()> {
     )?;
     m.add_function(wrap_pyfunction!(engine_version, m)?)?;
     m.add_function(wrap_pyfunction!(extract_tree, m)?)?;
+    m.add_function(wrap_pyfunction!(catalog, m)?)?;
     m.add_function(wrap_pyfunction!(ewf_read, m)?)?;
     #[cfg(windows)]
     m.add_function(wrap_pyfunction!(list_windows_directory, m)?)?;

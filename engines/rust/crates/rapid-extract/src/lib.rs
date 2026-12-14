@@ -4,6 +4,7 @@
 //! reads the media itself where it understands the container (EWF v1, raw) and falls back to the
 //! Python handle otherwise, walks NTFS, and writes the recovered tree in one call per image.
 
+pub mod catalog;
 pub mod ewf;
 pub mod extract;
 pub mod image;
