@@ -13,6 +13,7 @@ import {
 } from "../contracts/collection";
 import { artifactRunRevision } from "../state/slices/runs";
 import { useAppStore } from "../state/store";
+import { getReviewMap } from "./caseDb";
 import { ApiError, api } from "./client";
 import { type ArtifactsQuery, artifactsQueryString } from "./runs";
 
@@ -1144,26 +1145,51 @@ export function isClearedReviewMark(raw: RawRow): boolean {
   return !(typeof raw.note === "string" && raw.note.trim());
 }
 
-export async function fetchReviewRows(runId: string, signal?: AbortSignal): Promise<RawPage> {
+// WHY: A shared file or hash cannot establish row identity. Deduplicate only tags at the same run-output address and preserve the legacy note and verdict.
+function reviewAddress(row: RawRow) {
+  const ref = row.reference as RawRow | undefined;
+  const snapshot = row.snapshot as RawRow | undefined;
+  const collection = ref?.command ?? row.collection;
+  const kind =
+    ref && collection === "artifacts"
+      ? /(?:^|[/\\])(?:rapidtriage-)?artifacts[-_]([a-zA-Z0-9_-]+)\.json$/.exec(String(ref.file))?.[1]
+      : row.kind;
+  const pointer = ref?.pointer ?? row.locator;
+  const path = snapshot?.path ?? row.path;
+  return collection && (collection !== "artifacts" || kind) && pointer && path
+    ? JSON.stringify([collection, kind || "", pointer, path])
+    : "";
+}
+
+export async function fetchReviewRows(runId: string, signal?: AbortSignal, report = false): Promise<RawPage> {
   const started = now();
   const [map, casePayload] = await Promise.all([
-    api<{ marks?: unknown; truncated?: unknown }>(`/api/runs/${enc(runId)}/review-map`, { signal }),
+    getReviewMap(runId, signal, report),
     api<{ exists?: boolean; case?: { bookmarks?: unknown } | null }>(`/api/runs/${enc(runId)}/case`, {
       signal,
-    }).catch(() => ({ case: null })),
+    }),
   ]);
+  if (map.truncated) throw new Error("검토 표시 50,000건 초과 · 일부만 내보낼 수 없습니다.");
+  const marks = asRows(map.marks).filter((row) => !isClearedReviewMark(row));
+  const tags = new Map(marks.map((row) => [reviewAddress(row), Array.isArray(row.tags) ? row.tags : []]));
   const rows = [
-    ...asRows(map.marks)
-      .filter((row) => !isClearedReviewMark(row))
-      .map((row) => ({ ...row, _store: "case-db" })),
-    ...asRows(casePayload.case?.bookmarks).map((row) => ({ ...row, _store: "bookmarks" })),
+    ...marks.map((row) => ({ ...row, _store: "case-db" })),
+    ...asRows(casePayload.case?.bookmarks).map((row) => {
+      const address = reviewAddress(row);
+      const current = address ? tags.get(address) : undefined;
+      return {
+        ...row,
+        _store: "bookmarks",
+        tags: current && Array.isArray(row.tags) ? row.tags.filter((t) => !current.includes(t)) : row.tags,
+      };
+    }),
   ];
   return {
     rows,
     total: rows.length,
     offset: 0,
     backend: "case-db",
-    truncated: map.truncated === true,
+    truncated: false,
     elapsedMs: Math.round(now() - started),
   };
 }

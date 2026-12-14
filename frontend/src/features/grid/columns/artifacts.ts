@@ -973,6 +973,8 @@ export const artifactsCollection: CollectionDef = {
       },
       {
         kind,
+        // WHY: The clickable path and output row ID can differ from the provenance reported by the parser.
+        reportSource: recordSource,
         detail: summary.detail,
         eventId: summary.eventId ?? "",
         channel: summary.channel ?? "",

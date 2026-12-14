@@ -43,6 +43,7 @@ import {
 } from "./caseCards";
 import { disclosureItems, runWarnings } from "./disclosures";
 import { FamilyOverview } from "./FamilyOverview";
+import { FirstLook } from "./FirstLook";
 import { emptyFamilies } from "./familyModel";
 import { categoryBars, keywordRows, reviewSummary, stageRows } from "./model";
 import { ActivityByDate, Briefing, DashStatus, OverviewFigures, TodoList } from "./Overview";
@@ -253,6 +254,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
         ) : null}
       </div>
 
+      {completed && <FirstLook runId={runId} />}
       <TodoList
         items={todo}
         ready={todoReady}
@@ -263,6 +265,18 @@ export function CaseDashboard({ runId }: { runId: string }) {
         onAction={onTodo}
       />
 
+      <Briefing
+        lines={evidenceBriefing(briefing.data?.lines ?? [])}
+        ready={runFinished && briefing.data !== undefined}
+        onOpen={(route) =>
+          navigate({
+            runId,
+            collection: route.collection as CollectionId,
+            kind: route.kind,
+            flags: route.flags,
+          })
+        }
+      />
       <div className="dash-top">
         <OverviewFigures
           run={run}
@@ -278,28 +292,19 @@ export function CaseDashboard({ runId }: { runId: string }) {
         <ActivityByDate runId={runId} completed={completed} events={counts?.timeline_events} />
       </div>
 
-      <Briefing
-        lines={evidenceBriefing(briefing.data?.lines ?? [])}
-        ready={runFinished && briefing.data !== undefined}
-        onOpen={(route) =>
-          navigate({
-            runId,
-            collection: route.collection as CollectionId,
-            kind: route.kind,
-            flags: route.flags,
-          })
-        }
-      />
+      <details className="dash-raw">
+        <summary>계열별 원시 집계 펼치기</summary>
 
-      <FamilyOverview
-        runId={runId}
-        completed={completed}
-        events={counts?.timeline_events}
-        tree={tree.data}
-        review={marks.data}
-        reviewFailed={marks.isError}
-        empty={empty}
-      />
+        <FamilyOverview
+          runId={runId}
+          completed={completed}
+          events={counts?.timeline_events}
+          tree={tree.data}
+          review={marks.data}
+          reviewFailed={marks.isError}
+          empty={empty}
+        />
+      </details>
 
       <div className="dash-grid">
         {visible("case-info") ? (

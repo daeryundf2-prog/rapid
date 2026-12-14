@@ -54,5 +54,6 @@ export function collectionQueryKey(
     // Row conditions (r4 §2.3: time, 요일·시간대, 부분 결과, 콘텐츠 유형, 위치), artifacts · files · timeline.
     query.rowConditions ? JSON.stringify(query.rowConditions) : "",
     ...(revision ? [revision] : []),
+    ...(query.reviewReport ? ["review-report"] : []),
   ] as const;
 }

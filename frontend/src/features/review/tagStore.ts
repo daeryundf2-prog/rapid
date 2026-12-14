@@ -69,7 +69,7 @@ export function loadCaseTags(runId: string, options: { force?: boolean } = {}): 
   const state = useCaseTagStore.getState();
   if (!options.force && state.runId === runId && state.status === "ready") return Promise.resolve(state.tags);
   const inflight = pending.get(runId);
-  if (inflight && !options.force) return inflight;
+  if (inflight && state.runId === runId && !options.force) return inflight;
   if (state.runId !== runId) useCaseTagStore.setState({ ...INITIAL, runId, status: "loading" }, true);
   else useCaseTagStore.setState({ status: "loading", error: null });
   const job = (async () => {
@@ -159,6 +159,7 @@ onReviewApplied((runId) => {
   if (useCaseTagStore.getState().runId !== runId) return;
   if (refreshTimer) clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
+    if (useCaseTagStore.getState().runId !== runId) return;
     loadCaseTags(runId, { force: true }).catch(() => undefined);
   }, 250);
 });

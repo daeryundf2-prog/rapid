@@ -20,6 +20,7 @@ import { BrandMark } from "../../shell/BrandMark";
 import { keyLabel } from "../../shortcuts";
 import { useRuns, useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
+import { FirstLook } from "../dashboard/FirstLook";
 import { ErrorState } from "../views/ViewState";
 import { useCaseDialogs } from "./dialogs";
 import { runDeleteBlockedReason } from "./runDeleteRule";
@@ -137,6 +138,9 @@ function RecentCases() {
       <h2 id="landing-recent-title" className="landing-section-title">
         최근 케이스
       </h2>
+      {recent[0]?.run.status === "completed" ? (
+        <FirstLook runId={recent[0].run.run_id} name={recent[0].row.name} />
+      ) : null}
       {recent.length === 0 ? (
         runsStatus === "error" ? (
           <div data-testid="landing-recent-error">

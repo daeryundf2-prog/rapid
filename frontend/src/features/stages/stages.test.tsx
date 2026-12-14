@@ -322,6 +322,7 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
           case_json: { bookmarks: 4, include_in_report: 0 },
           report_candidates: 1,
         }),
+      "/case": () => jsonResponse({ exists: false, case: null }),
       "/review-map": () =>
         jsonResponse({
           marks: [
@@ -414,6 +415,7 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
           case_json: { bookmarks: 0, include_in_report: 0 },
           report_candidates: 1,
         }),
+      "/case": () => jsonResponse({ exists: false, case: null }),
       "/review-map": () =>
         jsonResponse({
           marks: [

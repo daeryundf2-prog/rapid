@@ -2,7 +2,11 @@ import { api } from "./client";
 
 /** `POST /api/runs/{id}/extract` body — `RunExtractRequest` (max 500 rows). */
 export interface RunExtractBody {
-  rows: Array<{ path: string; locator?: string | null }>;
+  rows: Array<{
+    path: string;
+    locator?: string | null;
+    requested_records?: Array<{ item_id: string; source: string; locator: string }>;
+  }>;
   /** Letters, digits, '.', '_', '-' (max 64); a timestamp is always appended. */
   output_name?: string | null;
 }
