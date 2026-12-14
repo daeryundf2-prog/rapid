@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { authToken } from "./api/client";
+import type { CollectionId } from "./contracts/collection";
 import {
+  COLLECTION_IDS,
   captureLaunchToken,
   collectionChanged,
   parseHash,
@@ -50,6 +52,50 @@ describe("parseHash / serializeRoute", () => {
       expect(back.runId).toBe(route.runId);
       expect(back.collection).toBe(route.runId ? route.collection : null);
     }
+  });
+
+  it("round-trips every CollectionId and preserves user-activity kind", () => {
+    const byCollection: Record<CollectionId, Route> = {
+      intake: { runId: "r", collection: "intake" },
+      search: { runId: "r", collection: "search", q: "needle" },
+      files: { runId: "r", collection: "files" },
+      docs: { runId: "r", collection: "docs" },
+      artifacts: { runId: "r", collection: "artifacts", kind: "eventlog" },
+      timeline: { runId: "r", collection: "timeline" },
+      indicators: { runId: "r", collection: "indicators" },
+      review: { runId: "r", collection: "review", status: "relevant" },
+      outputs: { runId: "r", collection: "outputs" },
+      analysis: { runId: "r", collection: "analysis", kind: "carve", analysisId: "job-1" },
+      process: { runId: "r", collection: "process", kind: "runs" },
+      derived: { runId: "r", collection: "derived", kind: "people" },
+      "user-activity": { runId: "r", collection: "user-activity", kind: "document-open" },
+      "installed-programs": { runId: "r", collection: "installed-programs" },
+      registry: { runId: "r", collection: "registry", kind: "software" },
+    };
+    expect(new Set(COLLECTION_IDS)).toEqual(new Set(Object.keys(byCollection)));
+    for (const [id, route] of Object.entries(byCollection)) {
+      const hash = serializeRoute(route);
+      const back = parseHash(hash);
+      expect(back.collection, id).toBe(id);
+      expect(back.kind, id).toBe(route.kind);
+      expect(serializeRoute(back), id).toBe(hash);
+    }
+    expect(serializeRoute({ runId: "r", collection: "user-activity", kind: "web-visit" })).toBe(
+      "#/case/r/explore/user-activity/web-visit",
+    );
+    expect(parseHash("#/case/r/explore/user-activity")).toEqual({
+      runId: "r",
+      collection: "user-activity",
+    });
+    expect(parseHash("#/case/r/user-activity/web-visit")).toEqual({
+      runId: "r",
+      collection: "user-activity",
+      kind: "web-visit",
+    });
+    expect(parseHash("#/case/r/installed-programs")).toEqual({
+      runId: "r",
+      collection: "installed-programs",
+    });
   });
 
   it("defaults and ignores what does not belong", () => {

@@ -92,6 +92,7 @@ async function openIntake(
     },
     `#/case/${run}/intake?tz=${encodeURIComponent(tz)}`,
   );
+  await page.getByText("계열별 원시 집계 펼치기").click();
   const section = page.getByTestId("dash-families");
   await expect(section.getByTestId("dash-family").first()).toBeVisible();
   if (wide) await expect(section.getByTestId("dash-family")).toHaveCount(3);

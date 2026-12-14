@@ -77,4 +77,14 @@ describe("설치 프로그램 view: 시스템 구성요소 default-hide (pane ->
     await waitFor(() => expect(screen.getAllByRole("row").length).toBe(5));
     expect(screen.getByTestId("installed-programs-system-toggle").textContent).toBe("시스템 구성요소 숨기기");
   });
+
+  it("exposes role=table and role=cell instead of interactive role=grid on the read-only summary table", async () => {
+    mockEndpoints();
+    renderWithClient(<InstalledProgramsPane />);
+    await waitFor(() => expect(screen.getAllByRole("row").length).toBe(3));
+    expect(screen.getByRole("table", { name: "설치 프로그램 표" })).toBeTruthy();
+    expect(screen.queryByRole("grid")).toBeNull();
+    expect(screen.getAllByRole("cell").length).toBeGreaterThan(0);
+    expect(screen.queryAllByRole("gridcell")).toHaveLength(0);
+  });
 });

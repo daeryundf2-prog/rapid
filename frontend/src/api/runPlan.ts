@@ -176,7 +176,7 @@ export async function getRunPlan(runId: string): Promise<RunPlan> {
   if (!response.ok) {
     const detail = await response.json().catch(() => ({ detail: response.statusText }));
     const raw = (detail as { detail?: unknown }).detail ?? detail;
-    throw new ApiError(errorMessageFromDetail(raw), response.status, raw);
+    throw new ApiError(errorMessageFromDetail(raw, response.status), response.status, raw);
   }
   const plan = normalizePlan((await response.json()) as RunPlan);
   const etag = response.headers?.get?.("etag");

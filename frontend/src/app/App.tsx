@@ -1,7 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo } from "react";
 import { LiveRegion } from "../a11y";
-import { ApiError } from "../api/client";
 import { RUNS_QUERY_KEY, useRunsPoll } from "../api/runsProgress";
 import { caseOpenCommands, registerBuiltinCommands } from "../commands/builtin";
 import { registerCommands } from "../commands/registry";
@@ -16,16 +15,47 @@ import { installPopoutHost, popoutCommands } from "../features/viewer/popout/hos
 import { Layout } from "../shell/Layout";
 import { useShortcuts } from "../shortcuts";
 import { useRoute } from "../state/hooks";
+import { useAppStore } from "../state/store";
+import { runDisplayName } from "./collections";
+import { routeDocumentTitle } from "./documentTitle";
 import { TokenGate } from "./TokenGate";
+
+function RunsPoller() {
+  const runsQuery = useRunsPoll();
+  useFamilyCatalogLoader(!runsQuery.isError);
+  const runs = runsQuery.data;
+  const runKey = (runs ?? []).map((r) => `${r.run_id}:${r.request?.root ?? ""}`).join("|");
+  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on run ids/names, not poll identity
+  const caseCommands = useMemo(() => caseOpenCommands(runs ?? []), [runKey]);
+  useEffect(() => registerCommands(caseCommands), [caseCommands]);
+  return null;
+}
+
+function DocumentTitleSync() {
+  const { route } = useRoute();
+  const unauthorized = useAppStore((s) => s.runsUnauthorized);
+  const activeRunName = useAppStore((s) => {
+    const runId = s.route.runId;
+    if (!runId) return null;
+    const run = s.runs.find((item) => item.run_id === runId);
+    return run ? runDisplayName(run) : null;
+  });
+
+  useEffect(() => {
+    const run =
+      route.runId && activeRunName ? { run_id: route.runId, request: { root: activeRunName } } : null;
+    document.title = unauthorized ? "연결 — RapidForensic" : routeDocumentTitle(route, run);
+  }, [unauthorized, route, activeRunName]);
+
+  return null;
+}
 
 /** Shell root: commands, key map, runs poller, token gate, layout. */
 export function App() {
   const queryClient = useQueryClient();
-  const runsQuery = useRunsPoll();
   const { route } = useRoute();
+  const unauthorized = useAppStore((s) => s.runsUnauthorized);
   useShortcuts();
-  // Family catalogue (U-F3/U-F4): the bundled fallback until the server's loads.
-  useFamilyCatalogLoader(!runsQuery.isError);
   useReviewInvalidation();
 
   useEffect(() => registerBuiltinCommands(queryClient), [queryClient]);
@@ -35,32 +65,24 @@ export function App() {
   useEffect(() => registerCommands(explorerCommands()), []);
   useEffect(() => installPopoutHost(queryClient), [queryClient]);
 
-  // One "case.open.{id}" palette entry per run; re-register only when the run list changes.
-  const runs = runsQuery.data;
-  const runKey = (runs ?? []).map((r) => `${r.run_id}:${r.request?.root ?? ""}`).join("|");
-  // biome-ignore lint/correctness/useExhaustiveDependencies: keyed on run ids/names, not poll identity
-  const caseCommands = useMemo(() => caseOpenCommands(runs ?? []), [runKey]);
-  useEffect(() => registerCommands(caseCommands), [caseCommands]);
-
-  const unauthorized =
-    runsQuery.isError && runsQuery.error instanceof ApiError && runsQuery.error.status === 401;
-
-  if (unauthorized) {
-    return (
-      <div className="shell" data-testid="workbench-shell">
-        <TokenGate onSaved={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })} />
-        <LiveRegion />
-      </div>
-    );
-  }
-
   return (
     <>
-      <Layout />
-      <CaseFeature runId={route.runId} />
-      <AnalysisFeature runId={route.runId} />
-      <DerivedFeature runId={route.runId} />
-      <LiveRegion />
+      <RunsPoller />
+      <DocumentTitleSync />
+      {unauthorized ? (
+        <div className="shell" data-testid="workbench-shell">
+          <TokenGate onSaved={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })} />
+          <LiveRegion />
+        </div>
+      ) : (
+        <>
+          <Layout />
+          <CaseFeature runId={route.runId} />
+          <AnalysisFeature runId={route.runId} />
+          <DerivedFeature runId={route.runId} />
+          <LiveRegion />
+        </>
+      )}
     </>
   );
 }

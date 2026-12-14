@@ -55,9 +55,17 @@ class RunPlanControlRequest(BaseModel):
     targets: list[RunPlanControlTarget] = Field(default_factory=list, max_length=128)
 
 
+class RequestedRecord(BaseModel):
+    """UI selection provenance only; these labels never authorize an evidence path."""
+    item_id: str = Field(min_length=1, max_length=512)
+    source: str = Field(max_length=128)
+    locator: str = Field(max_length=1024)
+
+
 class RunExtractRow(BaseModel):
     path: str = Field(..., min_length=1)
     locator: str | None = None
+    requested_records: list[RequestedRecord] = Field(default_factory=list, max_length=10000)
 
 
 class RunExtractRequest(BaseModel):

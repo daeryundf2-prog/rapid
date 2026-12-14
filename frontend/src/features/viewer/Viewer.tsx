@@ -53,7 +53,7 @@ import { PivotStrip } from "./PivotStrip";
 import { POPOUT_COMMAND_ID } from "./popout/host";
 import { RecordHead } from "./RecordHead";
 import { recordByteRange } from "./record";
-import { hasRecordHead, type RecordOpen, recordHeadModel } from "./recordHeadModel";
+import { type RecordOpen, recordHeadModel } from "./recordHeadModel";
 import { viewerSession } from "./session";
 import { useSourceRecord } from "./sourceRecord";
 import { errorText, useAsync } from "./useAsync";
@@ -101,11 +101,13 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   // Directory rows have no content to preview: request nothing (older servers 404 on them).
   const fileKey = target && path && !target.isDirectory ? `${runId}|${path}` : null;
   const key = target ? targetKey(target) : null;
+  const [reloadSeq, setReloadSeq] = useState(0);
+  const fetchKey = fileKey ? `${fileKey}|${reloadSeq}` : null;
 
-  const previewState = useAsync<SourcePreview>(fileKey, (signal) =>
+  const previewState = useAsync<SourcePreview>(fetchKey, (signal) =>
     fetchSourcePreview(runId, path as string, signal),
   );
-  const metaState = useAsync<SourceMetadata>(fileKey, (signal) =>
+  const metaState = useAsync<SourceMetadata>(fetchKey, (signal) =>
     fetchSourceMetadata(runId, path as string, { signal }),
   );
   const preview = previewState.status === "ok" ? previewState.data : null;
@@ -125,25 +127,48 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     metadata?.hashes?.sha256 ||
     null;
   const hashPromise = useRef<{ key: string; promise: Promise<string | null> } | null>(null);
+  const hashAbort = useRef<AbortController | null>(null);
+  const currentFileKey = useRef<string | null>(fileKey);
+  currentFileKey.current = fileKey;
+
+  useEffect(() => {
+    return () => {
+      hashAbort.current?.abort();
+      hashAbort.current = null;
+      if (hashPromise.current?.key === fileKey) hashPromise.current = null;
+    };
+  }, [fileKey]);
 
   const ensureSha256 = useCallback(async (): Promise<string | null> => {
     if (!fileKey || !path) return null;
     if (freeSha && !preview?.container_path) return freeSha;
     if (hashedForFile?.data?.hashes?.sha256) return hashedForFile.data.hashes.sha256;
     if (hashPromise.current?.key === fileKey) return hashPromise.current.promise;
-    setHashed({ key: fileKey, data: null, busy: true });
-    const promise = fetchSourceMetadata(runId, path, { hash: true }).then(
+    const reqKey = fileKey;
+    hashAbort.current?.abort();
+    const controller = new AbortController();
+    hashAbort.current = controller;
+    setHashed({ key: reqKey, data: null, busy: true });
+    const promise = fetchSourceMetadata(runId, path, { hash: true, signal: controller.signal }).then(
       (data) => {
-        setHashed({ key: fileKey, data, busy: false });
+        if (hashAbort.current === controller) hashAbort.current = null;
+        if (hashPromise.current?.promise === promise) hashPromise.current = null;
+        if (controller.signal.aborted || currentFileKey.current !== reqKey) {
+          return data.hashes?.sha256 ?? null;
+        }
+        setHashed({ key: reqKey, data, busy: false });
         return data.hashes?.sha256 ?? null;
       },
       (error: unknown) => {
-        setHashed({ key: fileKey, data: null, busy: false, error: errorText(error) });
-        hashPromise.current = null;
+        if (hashAbort.current === controller) hashAbort.current = null;
+        if (hashPromise.current?.promise === promise) hashPromise.current = null;
+        if (!controller.signal.aborted && currentFileKey.current === reqKey) {
+          setHashed({ key: reqKey, data: null, busy: false, error: errorText(error) });
+        }
         throw error;
       },
     );
-    hashPromise.current = { key: fileKey, promise };
+    hashPromise.current = { key: reqKey, promise };
     return promise;
   }, [fileKey, path, runId, freeSha, preview?.container_path, hashedForFile]);
 
@@ -443,7 +468,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   // 레코드 요약 (F18): decoded-record rows open on 대상 · 시각 의미 · 증거 · 원본 위치.
   const sourceRecord = useSourceRecord(row, target?.runId ?? null);
   const headModel =
-    target && row && hasRecordHead(row, target.runId)
+    target && row
       ? recordHeadModel(
           row,
           sourceRecord?.row ?? null,
@@ -616,6 +641,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             onOpenPath={openGalleryPath}
             onCopy={copyAndAnnounce}
             onOpenOriginal={() => runCommand(byId(VIEWER_COMMAND_IDS.openOriginal))}
+            onRetry={() => setReloadSeq((n) => n + 1)}
           />
         )}
       </div>

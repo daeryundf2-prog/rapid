@@ -7,7 +7,8 @@
  */
 import { cleanup, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { FALLBACK_CATALOG, familyById, setCatalog } from "../flags/catalog";
+import { familyById, setCatalog } from "../flags/catalog";
+import { FALLBACK_CATALOG } from "../flags/fallbackCatalog";
 import { useGridLocalStore } from "./adapter";
 import { artifactColumnsForKind, artifactWidthPriority } from "./columns/artifacts";
 import { familyColumnId } from "./columns/families";

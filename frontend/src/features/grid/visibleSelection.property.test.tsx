@@ -29,6 +29,7 @@ it("limits the displayed selection and batch verdict to rows surviving the grid 
               const q = { all: "", one: "file-2.txt", none: "no-such-file" }[step];
               act(() => useGridLocalStore.getState().setRoute({ q }));
               visible = step === "all" ? allKeys : step === "one" ? allKeys.slice(2, 3) : [];
+              await waitFor(() => expect(domRows().map((row) => row.dataset.rowKey)).toEqual(visible));
             } else {
               const row = domRows()[0];
               if (row) {

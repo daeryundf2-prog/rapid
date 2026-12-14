@@ -1,5 +1,6 @@
 // Case intake E2E (AXIOM adoption E1, plan §4 Q-X1 / Q-X2 / Q-X12): 케이스 만들기 3단계 → 실행 → 접수
-// 5 cards → reload keeps them; a run without a case keeps working and links to a case.
+// WHY: 접수 keeps the case and evidence cards across a reload; 처리 설정 스냅샷·처리 문제 sit on 처리.
+// WHY: a run without a case keeps its evidence readable and links to a case later.
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,7 +57,10 @@ async function quickAudit(page: Page): Promise<string[]> {
   });
 }
 
-test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 5 cards, kept after reload", async ({ page, request }) => {
+test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 cards + 처리 기록, kept after reload", async ({
+  page,
+  request,
+}) => {
   test.setTimeout(180_000);
   const folder = evidenceFolder();
   const caseNumber = `E2E-${Date.now()}`;
@@ -143,11 +147,6 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 5 cards, kept afte
     const evidence = await cardOf(page, "증거 목록");
     await expect(evidence.getByRole("rowheader", { name: "E-01" })).toBeVisible();
     await expect(evidence.getByText("해당 없음 (폴더)")).toBeVisible();
-    const snapshot = await cardOf(page, "처리 설정 스냅샷");
-    await expect(snapshot.getByText("런 시작 시 케이스에 고정된 처리 옵션입니다.")).toBeVisible();
-    await expect(snapshot.getByText("문서·부정 조사 (fraud)")).toBeVisible();
-    const problems = await cardOf(page, "처리 문제");
-    await expect(problems.locator(".dash-problems, .dash-empty").first()).toBeVisible({ timeout: 30_000 });
     const memo = await cardOf(page, "케이스 메모");
     await expect(memo.getByLabel("새 메모")).toBeVisible();
     await expect(page.getByTestId("case-crumb")).toContainText(`${caseNumber} › E-01`);
@@ -166,6 +165,19 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 5 cards, kept afte
   await page.reload();
   await checkCards();
   await expect((await cardOf(page, "케이스 메모")).getByText("압수 목록 확인").first()).toBeVisible();
+
+  // WHY: 처리 설정 스냅샷 and 처리 문제 are processing records, not evidence, so they live on the 처리 screen.
+  await page.evaluate((run) => {
+    window.location.hash = `#/case/${run}/process`;
+  }, runId);
+  const snapshot = page.getByTestId("process-snapshot");
+  await expect(snapshot.getByText("런 시작 시 케이스에 고정된 처리 옵션입니다.")).toBeVisible();
+  await expect(snapshot.getByText("문서·부정 조사 (fraud)")).toBeVisible();
+  await expect(
+    page.getByTestId("process-problems").locator(".dash-problems, .dash-empty").first(),
+  ).toBeVisible({
+    timeout: 30_000,
+  });
 
   // The switcher shows 케이스 › 증거 › 런.
   await page.keyboard.press("Escape");
@@ -250,8 +262,14 @@ test("Q-X2: a run without a case keeps working and offers 케이스에 연결", 
   await expect(info.getByTestId("no-case")).toBeVisible();
   // Existing cards still render for the caseless run.
   await expect(page.getByRole("heading", { name: "케이스 요약 노트" })).toBeVisible();
-  await expect((await cardOf(page, "처리 설정 스냅샷")).getByText(/케이스 없이 실행된 런/)).toBeVisible();
   expect(await quickAudit(page)).toEqual([]);
+  await page.evaluate((run) => {
+    window.location.hash = `#/case/${run}/process`;
+  }, runId);
+  await expect(page.getByTestId("process-snapshot").getByText(/케이스 없이 실행된 런/)).toBeVisible();
+  await page.evaluate((run) => {
+    window.location.hash = `#/case/${run}/intake`;
+  }, runId);
 
   const linkButton = info.getByRole("button", { name: "케이스에 연결" });
   await linkButton.click();

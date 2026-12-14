@@ -375,7 +375,7 @@ def build_case_db_router(
 
 
     @router.get("/api/runs/{run_id}/review-map")
-    def run_review_map(run_id: str, limit: int = Query(5000, ge=1, le=50000)) -> dict[str, object]:
+    def run_review_map(run_id: str, limit: int = Query(5000, ge=1, le=50000), report: bool = False) -> dict[str, object]:
         """Every review mark of the run's canonical case with its run-output locator.
 
         Read-only (never creates the DB). The console overlays ``status``/
@@ -409,7 +409,7 @@ def build_case_db_router(
                 located_outputs = outputs if isinstance(outputs, dict) else {}
                 output_dir = _summary_output_dir(job.summary)
                 marks, truncated = review_map_entries(
-                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir
+                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir, report=report
                 )
                 hidden, hidden_truncated = hidden_mark_versions(
                     connection, case_id, located_outputs, limit=limit, output_dir=output_dir

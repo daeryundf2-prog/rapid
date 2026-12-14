@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import type { RunTree } from "../../api/runs";
 import { DOMAINS, USER_ACTIVITY_CATEGORY_NODES } from "./domains";
-import { buildTreeModel, NO_USER_ACTIVITY_REASON, type TreeModelNode } from "./model";
+import { buildTreeModel, findTreeNode, NO_USER_ACTIVITY_REASON, type TreeModelNode } from "./model";
 
 function runTree(withNode: boolean): RunTree {
   return {
@@ -81,7 +81,7 @@ function runTree(withNode: boolean): RunTree {
 }
 
 function userActivityDomain(tree: RunTree): TreeModelNode {
-  const domain = buildTreeModel({ tree }).find((node) => node.id === "domain:user-activity");
+  const domain = findTreeNode(buildTreeModel({ tree }), "domain:user-activity");
   if (!domain) throw new Error("no user-activity domain");
   return domain;
 }

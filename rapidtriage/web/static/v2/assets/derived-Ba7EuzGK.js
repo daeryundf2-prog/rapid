@@ -1,0 +1,1 @@
+import{r as e}from"./esm-DQTPCh59.js";function t(t,n){return e(t,e=>{(e.height>0||e.width>0)&&n(e)})}export{t};

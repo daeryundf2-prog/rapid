@@ -115,6 +115,8 @@ export function recordFieldsKey(fields: RecordFieldFilters | undefined): string 
 
 /** Server-side query the grid sends; the hook maps it to the collection's API. */
 export interface CollectionQuery {
+  // WHY: Only the review grid in report mode needs the extra fields for tagged evidence.
+  reviewReport?: boolean;
   ref: CollectionRef;
   offset: number;
   limit: number;

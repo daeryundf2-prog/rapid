@@ -58,6 +58,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ...core.filetime import FILETIME_EPOCH, LOCAL_TIMEZONE_LABELS
+from ...core.jobs import file_revision
 from .artifact_sort import TIME_KEYS
 
 if TYPE_CHECKING:
@@ -880,17 +881,16 @@ MATCH_CACHE = MatchedIndexCache()
 
 
 def output_stamp(*paths: object) -> tuple[object, ...]:
-    """``(path, size, mtime_ns, inode)`` per path (``None`` skipped): the list revision of a cache key
-    (the inode tells an atomically replaced file of the same size and mtime apart)."""
+    """Use the parsed output's revision for any cached row positions (``None`` skipped)."""
     stamp: list[object] = []
     for raw in paths:
         if not raw:
             continue
         try:
             stat = Path(str(raw)).stat()
-            stamp.append((str(raw), stat.st_size, stat.st_mtime_ns, stat.st_ino))
+            stamp.append((str(raw), file_revision(stat)))
         except OSError:
-            stamp.append((str(raw), -1, -1, -1))
+            stamp.append((str(raw), None))
     return tuple(stamp)
 
 

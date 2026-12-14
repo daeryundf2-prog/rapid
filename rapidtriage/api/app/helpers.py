@@ -145,6 +145,58 @@ def job_output_dir(job: RunJob) -> Path | None:
     return job.output_dir()
 
 
+LAZY_TREE_STATS_FILE_NAME = "rapidtriage-lazy-tree-stats.json"
+LAZY_TREE_STATS_FIELDS = ("placeholders", "files_read", "bytes_read", "read_errors", "short_reads")
+_MAX_STATS_FILE_BYTES = 65_536
+
+
+def _non_bool_int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value >= 0 else None
+
+
+def direct_read_stats_payload(job: RunJob) -> dict[str, int] | None:
+    """Aggregated on-demand image read statistics for a run, or ``None`` when absent."""
+    output_dir = job_output_dir(job)
+    if output_dir is None or not output_dir.is_dir():
+        return None
+    candidates: list[Path] = []
+    direct = output_dir / LAZY_TREE_STATS_FILE_NAME
+    if direct.is_file():
+        candidates.append(direct)
+    try:
+        children = sorted(output_dir.iterdir(), key=lambda p: p.name)
+    except OSError:
+        children = []
+    for child in children:
+        if child.is_dir():
+            nested = child / LAZY_TREE_STATS_FILE_NAME
+            if nested.is_file():
+                candidates.append(nested)
+    if not candidates:
+        return None
+    totals = {field: 0 for field in LAZY_TREE_STATS_FIELDS}
+    parsed_any = False
+    for path in candidates:
+        try:
+            if path.stat().st_size > _MAX_STATS_FILE_BYTES:
+                continue
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        file_values = {field: _non_bool_int(raw.get(field)) for field in LAZY_TREE_STATS_FIELDS}
+        if not any(v is not None for v in file_values.values()):
+            continue
+        parsed_any = True
+        for field, val in file_values.items():
+            if val is not None:
+                totals[field] += val
+    return totals if parsed_any else None
+
+
 def run_progress_payload(job: RunJob) -> dict[str, object] | None:
     """``rapidtriage-run-progress.json`` of ``job`` as served (or ``None``).
 

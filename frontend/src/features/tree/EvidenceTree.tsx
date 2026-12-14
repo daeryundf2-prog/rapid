@@ -4,21 +4,30 @@ import { focusGridWhenReady } from "../../commands/builtin";
 import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
 import { useAppStore } from "../../state/store";
+import { ErrorState } from "../views/ViewState";
 import { navigate } from "./adapter";
 import { targetKey } from "./domains";
 import { LiveRunBanner } from "./LiveRunBanner";
-import { filterEmptyNodes, flagCountsText, flattenVisible, type TreeModelNode, UNKNOWN_COUNT } from "./model";
+import {
+  CHECKED_EMPTY_LABEL,
+  filterEmptyNodes,
+  flagCountsText,
+  flattenVisible,
+  type TreeModelNode,
+  UNKNOWN_COUNT,
+} from "./model";
 import { useTreePrefs } from "./treePrefs";
 import { useTreeState } from "./useTreeModel";
 import "../flags/flags.css";
 import "./tree.css";
 
-const DEFAULT_EXPANDED = ["evidence", "views", "search"];
+const DEFAULT_EXPANDED = ["evidence", "search"];
 const TYPE_AHEAD_RESET_MS = 600;
 
 function treeItemLabel(node: TreeModelNode): string {
   const label = node.marker ? `${node.label} (${node.marker})` : node.label;
   const flags = node.flagCounts ? `, ${flagCountsText(node.flagCounts)}` : "";
+  if (node.checkedEmpty) return `${label}, ${CHECKED_EMPTY_LABEL}${flags}`;
   if (node.count === undefined) return `${label}${flags}`;
   if (node.count === UNKNOWN_COUNT) return `${label}, 건수 미상${flags}`;
   return typeof node.count === "number"
@@ -46,7 +55,7 @@ function pathTo(nodes: readonly TreeModelNode[], id: string, trail: string[] = [
 }
 
 export function EvidenceTree({ runId }: { runId: string }) {
-  const { model: fullModel, loading, treeSettled, liveTree } = useTreeState(runId);
+  const { model: fullModel, loading, treeSettled, liveTree, error, refetch } = useTreeState(runId);
   // U-F7: empty families are hidden unless "결과 없는 계열 표시" (T) is on; the T command needs a
   // mounted tree.
   const showEmpty = useTreePrefs((s) => s.showEmpty);
@@ -56,7 +65,7 @@ export function EvidenceTree({ runId }: { runId: string }) {
     return () => useTreePrefs.setState((s) => ({ mounted: Math.max(0, s.mounted - 1) }));
   }, []);
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(DEFAULT_EXPANDED));
-  const [focusedId, setFocusedId] = useState<string>("views");
+  const [focusedId, setFocusedId] = useState<string>("question:exec");
   const [blockedReason, setBlockedReason] = useState("");
   const refs = useRef(new Map<string, HTMLLIElement>());
   const typeAhead = useRef({ buffer: "", timer: 0 });
@@ -137,11 +146,30 @@ export function EvidenceTree({ runId }: { runId: string }) {
     [fullModel, showEmpty, reveal],
   );
   const model = emptyView.nodes;
+  const [searchToggled, setSearchToggled] = useState<{ needle: string; closed: Set<string> }>({
+    needle: "",
+    closed: new Set(),
+  });
+  const searchClosed = searchToggled.needle === needle ? searchToggled.closed : null;
+  const isNodeOpen = useCallback(
+    (id: string) =>
+      searchView ? (expanded.has(id) || searchView.open.has(id)) && !searchClosed?.has(id) : expanded.has(id),
+    [expanded, searchView, searchClosed],
+  );
   const visible = useMemo(() => {
     if (!searchView) return flattenVisible(model, expanded);
     const shown = new Set([...expanded, ...searchView.open]);
-    return flattenVisible(model, shown).filter((entry) => searchView.keep.has(entry.node.id));
-  }, [model, expanded, searchView]);
+    if (searchClosed) for (const id of searchClosed) shown.delete(id);
+    const filtered = flattenVisible(model, shown).filter((entry) => searchView.keep.has(entry.node.id));
+    const counts = new Map<string | null, number>();
+    for (const entry of filtered) counts.set(entry.parentId, (counts.get(entry.parentId) ?? 0) + 1);
+    const seen = new Map<string | null, number>();
+    return filtered.map((entry) => {
+      const posInSet = (seen.get(entry.parentId) ?? 0) + 1;
+      seen.set(entry.parentId, posInSet);
+      return { ...entry, posInSet, setSize: counts.get(entry.parentId) ?? 1 };
+    });
+  }, [model, expanded, searchView, searchClosed]);
   // The roving tab stop falls back to the first node when the focused one is not shown.
   const tabStopId = visible.some((entry) => entry.node.id === focusedId) ? focusedId : visible[0]?.node.id;
 
@@ -149,6 +177,30 @@ export function EvidenceTree({ runId }: { runId: string }) {
     setFocusedId(id);
     refs.current.get(id)?.focus();
   }, []);
+
+  const toggle = useCallback(
+    (id: string, open: boolean) => {
+      if (searchView) {
+        setSearchToggled((prev) => {
+          const next = new Set(prev.needle === needle ? prev.closed : undefined);
+          if (open) next.delete(id);
+          else next.add(id);
+          return { needle, closed: next };
+        });
+        if (open && !searchView.open.has(id)) {
+          setExpanded((prev) => (prev.has(id) ? prev : new Set([...prev, id])));
+        }
+        return;
+      }
+      setExpanded((prev) => {
+        const next = new Set(prev);
+        if (open) next.add(id);
+        else next.delete(id);
+        return next;
+      });
+    },
+    [searchView, needle],
+  );
 
   const activate = useCallback(
     (node: TreeModelNode) => {
@@ -160,12 +212,7 @@ export function EvidenceTree({ runId }: { runId: string }) {
       setBlockedReason("");
       if (node.toggleOnly) {
         // Domain / group headers only open or close; they never navigate to a child.
-        setExpanded((prev) => {
-          const next = new Set(prev);
-          if (next.has(node.id)) next.delete(node.id);
-          else next.add(node.id);
-          return next;
-        });
+        toggle(node.id, !isNodeOpen(node.id));
         return;
       }
       if (node.activate) node.activate();
@@ -175,17 +222,8 @@ export function EvidenceTree({ runId }: { runId: string }) {
         focusGridWhenReady();
       } else navigate({ runId, ...node.route });
     },
-    [runId],
+    [runId, toggle, isNodeOpen],
   );
-
-  const toggle = useCallback((id: string, open: boolean) => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (open) next.add(id);
-      else next.delete(id);
-      return next;
-    });
-  }, []);
 
   const onKeyDown = (event: KeyboardEvent<HTMLUListElement>) => {
     if (event.ctrlKey || event.metaKey || event.altKey) return;
@@ -194,7 +232,11 @@ export function EvidenceTree({ runId }: { runId: string }) {
     const current = visible[index];
     if (!current) return;
     const { node } = current;
-    const hasChildren = Boolean(node.children?.length);
+    const hasChildren = searchView
+      ? Boolean(node.children?.some((child) => searchView.keep.has(child.id)))
+      : Boolean(node.children?.length);
+    const isOpen = isNodeOpen(node.id);
+    const firstVisibleChild = visible[index + 1]?.parentId === node.id ? visible[index + 1] : undefined;
     switch (event.key) {
       case "ArrowDown":
         event.preventDefault();
@@ -214,13 +256,15 @@ export function EvidenceTree({ runId }: { runId: string }) {
         return;
       case "ArrowRight":
         event.preventDefault();
-        if (hasChildren && !expanded.has(node.id)) toggle(node.id, true);
-        else if (hasChildren) focusNode(node.children?.[0]?.id as string);
+        if (hasChildren && !isOpen) toggle(node.id, true);
+        else if (firstVisibleChild) focusNode(firstVisibleChild.node.id);
         return;
       case "ArrowLeft":
         event.preventDefault();
-        if (hasChildren && expanded.has(node.id)) toggle(node.id, false);
-        else if (current.parentId) focusNode(current.parentId);
+        if (hasChildren && isOpen) toggle(node.id, false);
+        else if (current.parentId && visible.some((entry) => entry.node.id === current.parentId)) {
+          focusNode(current.parentId);
+        }
         return;
       case "Enter":
       case " ":
@@ -287,14 +331,21 @@ export function EvidenceTree({ runId }: { runId: string }) {
           }
         }}
       />
+      {error ? (
+        <div className="case-tree-error" data-testid="tree-error">
+          <ErrorState message={`트리를 불러오지 못했습니다: ${error.message}`} onRetry={refetch} />
+        </div>
+      ) : null}
       {searchView && visible.length === 0 ? (
         <p className="case-tree-reason">일치하는 노드가 없습니다.</p>
       ) : null}
       {/* biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: ul is the ARIA tree container */}
       <ul role="tree" aria-label="케이스 탐색 트리" onKeyDown={onKeyDown}>
-        {visible.map(({ node, level }, position) => {
-          const hasChildren = Boolean(node.children?.length);
-          const isOpen = expanded.has(node.id) || Boolean(searchView?.open.has(node.id));
+        {visible.map(({ node, level, posInSet, setSize }) => {
+          const hasChildren = searchView
+            ? Boolean(node.children?.some((child) => searchView.keep.has(child.id)))
+            : Boolean(node.children?.length);
+          const isOpen = isNodeOpen(node.id);
           const isSelected = selected(node);
           const emptyReason = emptyView.hiddenIds.has(node.id) ? node.hiddenReason : undefined;
           return (
@@ -311,8 +362,8 @@ export function EvidenceTree({ runId }: { runId: string }) {
               tabIndex={tabStopId === node.id ? 0 : -1}
               aria-label={treeItemLabel(node)}
               aria-level={level}
-              aria-posinset={position + 1}
-              aria-setsize={visible.length}
+              aria-posinset={posInSet}
+              aria-setsize={setSize}
               aria-expanded={hasChildren ? isOpen : undefined}
               aria-selected={isSelected}
               aria-current={isSelected ? "page" : undefined}
@@ -322,8 +373,14 @@ export function EvidenceTree({ runId }: { runId: string }) {
                 emptyReason ? `결과 없음: ${emptyReason}` : node.id === "flags" ? node.note : undefined
               }
               data-hidden-empty={emptyReason ? "" : undefined}
-              title={node.disabledReason ?? (emptyReason ? `결과 없음: ${emptyReason}` : node.note)}
-              className={`case-tree-item${isSelected ? " selected" : ""}${node.disabledReason ? " disabled" : ""}${node.count === 0 ? " is-empty" : ""}${node.dimmed || emptyReason ? " is-dimmed" : ""}`}
+              data-checked-empty={node.checkedEmpty ? "" : undefined}
+              title={
+                node.disabledReason ??
+                (emptyReason
+                  ? `결과 없음: ${emptyReason}`
+                  : (node.note ?? (node.checkedEmpty ? CHECKED_EMPTY_LABEL : undefined)))
+              }
+              className={`case-tree-item${isSelected ? " selected" : ""}${node.disabledReason ? " disabled" : ""}${node.count === 0 ? " is-empty" : ""}${node.checkedEmpty ? " is-checked-empty" : ""}${node.dimmed || emptyReason ? " is-dimmed" : ""}`}
               style={{ paddingInlineStart: `calc(var(--space-2) + ${level - 1} * var(--space-4))` }}
               onFocus={() => setFocusedId(node.id)}
               onClick={(event) => {
@@ -372,13 +429,20 @@ export function EvidenceTree({ runId }: { runId: string }) {
                 ) : null;
               })()}
               {/* Counts stay hidden until the first load settles (review #11): no "—" flicker. */}
-              {node.count !== undefined && !loading && (
-                <span
-                  className={`badge muted${node.strongCount && node.count !== 0 ? " strong" : ""}`}
-                  aria-hidden="true"
-                >
-                  {typeof node.count === "number" ? node.count.toLocaleString("ko-KR") : node.count}
+              {node.checkedEmpty && !loading ? (
+                <span className="badge muted is-checked-empty" aria-hidden="true">
+                  {CHECKED_EMPTY_LABEL}
                 </span>
+              ) : (
+                node.count !== undefined &&
+                !loading && (
+                  <span
+                    className={`badge muted${node.strongCount && node.count !== 0 ? " strong" : ""}`}
+                    aria-hidden="true"
+                  >
+                    {typeof node.count === "number" ? node.count.toLocaleString("ko-KR") : node.count}
+                  </span>
+                )
               )}
             </li>
           );

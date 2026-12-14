@@ -149,11 +149,45 @@ export function filesHandler(total: number): Handler {
   return (url) => {
     const offset = Number(url.searchParams.get("offset") ?? 0);
     const limit = Number(url.searchParams.get("limit") ?? 0);
+    const q = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+    const exts = url.searchParams
+      .getAll("extension")
+      .map((e) => e.trim().replace(/^\.+/, "").toLowerCase())
+      .filter(Boolean);
+    if (!q && exts.length === 0) {
+      return jsonResponse({
+        candidates: fileCandidates(offset, Math.min(offset + limit, total)),
+        total,
+        offset,
+        limit,
+      });
+    }
+    const tokens = q ? q.split(/\s+/).filter(Boolean) : [];
+    const all = fileCandidates(0, total).map((row, idx) => ({ ...row, record_index: idx }));
+    const matched = all.filter((row) => {
+      if (exts.length > 0 && !exts.includes(row.extension.replace(/^\.+/, "").toLowerCase())) return false;
+      if (tokens.length > 0) {
+        const hay = `${row.name}\n${row.path}\n${row.extension}\n${row.categories.join(" ")}`.toLowerCase();
+        if (!tokens.every((tok) => hay.includes(tok))) return false;
+      }
+      return true;
+    });
+    const pageRows = matched.slice(offset, offset + limit);
     return jsonResponse({
-      candidates: fileCandidates(offset, Math.min(offset + limit, total)),
-      total,
-      offset,
-      limit,
+      candidates: pageRows,
+      record_count: total,
+      matched: matched.length,
+      pagination: {
+        offset,
+        limit,
+        returned: pageRows.length,
+        total: matched.length,
+        matched: matched.length,
+        has_more: offset + pageRows.length < matched.length,
+        filtered: true,
+        scanned: total,
+        truncated: false,
+      },
     });
   };
 }

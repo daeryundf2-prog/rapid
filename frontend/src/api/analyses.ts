@@ -139,6 +139,8 @@ export interface AnalysisRowsQuery {
   sort?: ServerSort;
   locate?: number;
   pathContains?: string;
+  q?: string;
+  artifactTypes?: string[];
   /** 특이사항 filters (`flag=` repeated, `flag_grade=`). */
   flags?: string[];
   flagGrade?: string;
@@ -178,6 +180,8 @@ export function analysisRowsUrl(runId: string, id: string, query: AnalysisRowsQu
   if (query.offset) params.set("offset", String(query.offset));
   params.set("limit", String(query.limit));
   if (query.pathContains?.trim()) params.set("path_contains", query.pathContains.trim());
+  if (query.q?.trim()) params.set("q", query.q.trim());
+  for (const type of query.artifactTypes ?? []) params.append("artifact_type", type);
   for (const flag of query.flags ?? []) params.append("flag", flag);
   if (query.flagGrade) params.set("flag_grade", query.flagGrade);
   for (const [key, values] of Object.entries(query.detailFilters ?? {})) {
