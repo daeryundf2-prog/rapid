@@ -123,6 +123,34 @@ class RecoveredManifestTests(unittest.TestCase):
         self.assertNotEqual(full["a.txt"], marker)
 
 
+class ImportedRunServingTests(unittest.TestCase):
+    def test_importing_a_finished_run_serves_its_on_demand_trees(self) -> None:
+        from tests.test_d26_submission import HAS_FASTAPI, run_cli
+
+        if not HAS_FASTAPI:
+            self.skipTest("fastapi is required for RapidTriage API tests")
+        from rapidtriage.api.app import routes_runs
+        from rapidtriage.core.jobs import RunJobStore
+        from tests.test_rapidtriage_api import api_test_client
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            selection = base / "selection"
+            selection.mkdir()
+            (selection / "sample.txt").write_text("synthetic", encoding="utf-8")
+            output = base / "run"
+            self.assertEqual(
+                run_cli(str(selection), "--output-dir", str(output), "--mode", "fraud",
+                        "--skip-group", "messaging", "--skip-group", "mobile"),
+                0,
+            )
+            client = api_test_client(RunJobStore(), case_db_roots=[str(base)])
+            self.addCleanup(client.close)
+            with mock.patch.object(routes_runs, "ensure_lazy_trees_below") as serve:
+                client.post("/api/runs/import", json={"output_dir": str(output)}).raise_for_status()
+            serve.assert_called_once_with(output)
+
+
 class AuditInventoryTests(unittest.TestCase):
     def test_an_on_demand_tree_is_left_out_of_the_output_inventory_but_its_catalog_stays(self) -> None:
         from rapidtriage.core import run
