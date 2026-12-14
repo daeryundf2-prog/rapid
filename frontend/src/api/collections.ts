@@ -13,6 +13,7 @@ import {
 } from "../contracts/collection";
 import { artifactRunRevision } from "../state/slices/runs";
 import { useAppStore } from "../state/store";
+import { getReviewMap } from "./caseDb";
 import { ApiError, api } from "./client";
 import { type ArtifactsQuery, artifactsQueryString } from "./runs";
 
@@ -238,9 +239,20 @@ export const fetchFilesPage = (
   category?: string,
   flags?: FlagFilter,
   path?: FilesPathFilter,
+  textQuery?: string,
+  extensions?: readonly string[],
 ) => {
   const route = parseFilesCategory(category);
   const pathQuery = filesPathQueryString(path);
+  const extraParams = new URLSearchParams();
+  const q = textQuery?.trim();
+  if (q) extraParams.set("q", q);
+  for (const ext of extensions ?? []) {
+    const clean = ext.trim().replace(/^\.+/, "").toLowerCase();
+    if (clean) extraParams.append("extension", clean);
+  }
+  const extraText = extraParams.toString();
+  const suffix = extraText ? `&${extraText}` : "";
   return jsonPaged(
     runId,
     "files",
@@ -250,9 +262,12 @@ export const fetchFilesPage = (
     signal,
     route.category,
     route.scope,
-    flagQueryString(flags) + pathQuery,
+    flagQueryString(flags) + pathQuery + suffix,
     // Folder, 특이사항 and row-condition pages count matches (`matched`, null past the scan cap).
-    Boolean(pathQuery) || Boolean(flags?.ids?.length || flags?.grade) || hasConditions(flags),
+    Boolean(pathQuery) ||
+      Boolean(flags?.ids?.length || flags?.grade) ||
+      hasConditions(flags) ||
+      Boolean(suffix),
   );
 };
 
@@ -327,10 +342,21 @@ export async function fetchDocsPage(
   limit: number,
   signal?: AbortSignal,
   view: DocsView = "all",
+  textQuery?: string,
+  kinds?: readonly string[],
 ): Promise<RawPage> {
   const started = now();
+  const extraParams = new URLSearchParams();
+  const q = textQuery?.trim();
+  if (q) extraParams.set("q", q);
+  for (const kind of kinds ?? []) {
+    const clean = kind.trim();
+    if (clean) extraParams.append("kind", clean);
+  }
+  const extraText = extraParams.toString();
+  const extra = extraText ? `&${extraText}` : "";
   const payload = await api<Record<string, unknown>>(
-    `/api/runs/${enc(runId)}/docs?offset=${offset}&limit=${limit}${docsViewQuery(view)}`,
+    `/api/runs/${enc(runId)}/docs?offset=${offset}&limit=${limit}${docsViewQuery(view)}${extra}`,
     { signal },
   );
   const pagination =
@@ -339,17 +365,20 @@ export async function fetchDocsPage(
       : {};
   const key = docsRowsKey(payload, pagination);
   const rows = asRows(payload[key]);
-  const total =
-    (view === "matched"
-      ? (asNumber(payload.matched_count) ?? asNumber(payload.matched) ?? asNumber(pagination.matched))
-      : null) ??
-    asNumber(pagination.total) ??
-    asNumber(payload.total) ??
-    asNumber(payload.record_count);
+  const serverFiltered = Boolean(extra) || pagination.filtered === true;
+  const total = serverFiltered
+    ? (asNumber(payload.matched) ?? asNumber(pagination.matched) ?? asNumber(pagination.total))
+    : ((view === "matched"
+        ? (asNumber(payload.matched_count) ?? asNumber(payload.matched) ?? asNumber(pagination.matched))
+        : null) ??
+      asNumber(pagination.total) ??
+      asNumber(payload.total) ??
+      asNumber(payload.record_count));
   const hasMore =
     pagination.has_more === true ||
     payload.has_more === true ||
     (total !== null ? offset + rows.length < total : rows.length >= limit);
+  const scanned = asNumber(pagination.scanned);
   return {
     rows,
     offset,
@@ -358,7 +387,8 @@ export async function fetchDocsPage(
     total: total ?? (hasMore ? null : offset + rows.length),
     truncated: pagination.truncated === true,
     hasMore,
-    meta: { docs_rows: key },
+    ...(scanned !== null ? { scanned } : {}),
+    meta: { docs_rows: key, ...(serverFiltered ? { matched: total } : {}) },
   };
 }
 export const fetchTimelinePage = (
@@ -369,8 +399,19 @@ export const fetchTimelinePage = (
   conditions?: Record<string, string | string[]>,
   sort?: ServerSort,
   histogramRows = false,
-) =>
-  jsonPaged(
+  textQuery?: string,
+  eventTypes?: readonly string[],
+) => {
+  const extraParams = new URLSearchParams();
+  const q = textQuery?.trim();
+  if (q) extraParams.set("q", q);
+  for (const type of eventTypes ?? []) {
+    const clean = type.trim();
+    if (clean) extraParams.append("event_type", clean);
+  }
+  const extraText = extraParams.toString();
+  const extra = extraText ? `&${extraText}` : "";
+  return jsonPaged(
     runId,
     "timeline",
     "events",
@@ -379,12 +420,41 @@ export const fetchTimelinePage = (
     signal,
     undefined,
     undefined,
-    flagQueryString({ conditions }) + (histogramRows ? "&histogram_rows=1" : ""),
-    Object.keys(conditions ?? {}).length > 0,
+    flagQueryString({ conditions }) + extra + (histogramRows ? "&histogram_rows=1" : ""),
+    Object.keys(conditions ?? {}).length > 0 || Boolean(extra),
     sort,
   );
-export const fetchIndicatorsPage = (runId: string, offset: number, limit: number, signal?: AbortSignal) =>
-  jsonPaged(runId, "indicators", "indicators", offset, limit, signal);
+};
+export const fetchIndicatorsPage = (
+  runId: string,
+  offset: number,
+  limit: number,
+  signal?: AbortSignal,
+  textQuery?: string,
+  types?: readonly string[],
+) => {
+  const extraParams = new URLSearchParams();
+  const q = textQuery?.trim();
+  if (q) extraParams.set("q", q);
+  for (const type of types ?? []) {
+    const clean = type.trim();
+    if (clean) extraParams.append("type", clean);
+  }
+  const extraText = extraParams.toString();
+  const extra = extraText ? `&${extraText}` : "";
+  return jsonPaged(
+    runId,
+    "indicators",
+    "indicators",
+    offset,
+    limit,
+    signal,
+    undefined,
+    undefined,
+    extra,
+    Boolean(extra),
+  );
+};
 
 interface ArtifactKindPage {
   artifacts?: unknown;
@@ -424,15 +494,35 @@ interface ArtifactPagingCache {
   cursors: Map<string, Map<number, string>>;
 }
 
+export const MAX_ARTIFACT_PAGING_CACHES = 20;
+export const MAX_CURSOR_QUERIES_PER_RUN = 50;
+export const MAX_CURSORS_PER_QUERY = 200;
+
 const artifactPagingCaches = new Map<string, ArtifactPagingCache>();
 
 function artifactPagingCache(runId: string): ArtifactPagingCache {
   const revision = artifactRunRevision(useAppStore.getState(), runId);
   const cached = artifactPagingCaches.get(runId);
-  if (cached && cached.revision === revision) return cached;
+  if (cached && cached.revision === revision) {
+    artifactPagingCaches.delete(runId);
+    artifactPagingCaches.set(runId, cached);
+    return cached;
+  }
+  if (cached) {
+    artifactPagingCaches.delete(runId);
+  } else if (artifactPagingCaches.size >= MAX_ARTIFACT_PAGING_CACHES) {
+    const oldest = artifactPagingCaches.keys().next().value;
+    if (oldest !== undefined) artifactPagingCaches.delete(oldest);
+  }
   const cache: ArtifactPagingCache = { revision, cursors: new Map() };
   artifactPagingCaches.set(runId, cache);
   return cache;
+}
+
+export function artifactPagingCacheStats(): { runs: number; cursorQueries: number } {
+  let cursorQueries = 0;
+  for (const cache of artifactPagingCaches.values()) cursorQueries += cache.cursors.size;
+  return { runs: artifactPagingCaches.size, cursorQueries };
 }
 
 export function resetCrossKindCursors(): void {
@@ -484,8 +574,10 @@ async function fetchCrossKindPage(
   started: number,
   flags?: FlagFilter,
   channels?: ChannelQuery,
+  textQuery?: string,
 ): Promise<RawPage> {
-  const fl = { ...flagQuery(flags), ...channelParams(channels) };
+  const q = textQuery?.trim() || undefined;
+  const fl = { ...flagQuery(flags), ...channelParams(channels), ...(q ? { q } : {}) };
   if (kinds?.length === 1) {
     // One kind: the ordinary kind page (offset paging, `matched`).
     const kind = kinds[0] as string;
@@ -507,8 +599,20 @@ async function fetchCrossKindPage(
   }
   const crossKindCursors = artifactPagingCache(runId).cursors;
   const key = JSON.stringify([kinds ?? null, filter ?? "", [...types].sort(), fl]);
-  const cursors = crossKindCursors.get(key) ?? new Map<number, string>();
-  crossKindCursors.set(key, cursors);
+  const existingCursors = crossKindCursors.get(key);
+  let cursors: Map<number, string>;
+  if (existingCursors) {
+    crossKindCursors.delete(key);
+    crossKindCursors.set(key, existingCursors);
+    cursors = existingCursors;
+  } else {
+    if (crossKindCursors.size >= MAX_CURSOR_QUERIES_PER_RUN) {
+      const oldestKey = crossKindCursors.keys().next().value;
+      if (oldestKey !== undefined) crossKindCursors.delete(oldestKey);
+    }
+    cursors = new Map<number, string>();
+    crossKindCursors.set(key, cursors);
+  }
   let pos = 0;
   let after: string | undefined;
   for (const [known, cursor] of cursors) {
@@ -552,7 +656,13 @@ async function fetchCrossKindPage(
     truncated = cross.truncated === true;
     const nextAfter = typeof cross.next_after === "string" && cross.next_after ? cross.next_after : null;
     const nextPos = (nextAfter ? cursorPosition(nextAfter) : null) ?? pos + order.length;
-    if (nextAfter) cursors.set(nextPos, nextAfter);
+    if (nextAfter) {
+      if (!cursors.has(nextPos) && cursors.size >= MAX_CURSORS_PER_QUERY) {
+        const oldestPos = cursors.keys().next().value;
+        if (oldestPos !== undefined) cursors.delete(oldestPos);
+      }
+      cursors.set(nextPos, nextAfter);
+    }
     pos = nextPos;
     after = nextAfter ?? undefined;
     if (!nextAfter) {
@@ -771,12 +881,14 @@ export async function fetchArtifactsPage(
   artifactTypes?: readonly string[],
   flags?: FlagFilter,
   channelQuery?: ChannelQuery,
+  textQuery?: string,
 ): Promise<RawPage> {
   const started = now();
   const filter = pathContains?.trim() || undefined;
+  const q = textQuery?.trim() || undefined;
   const types = artifactTypes?.length ? [...artifactTypes] : undefined;
   const channels = hasChannelQuery(channelQuery) ? channelQuery : undefined;
-  const fl = { ...flagQuery(flags), ...channelParams(channels) };
+  const fl = { ...flagQuery(flags), ...channelParams(channels), ...(q ? { q } : {}) };
   if (!kind && restrictKinds) {
     return fetchArtifactKindsPage(
       runId,
@@ -789,6 +901,7 @@ export async function fetchArtifactsPage(
       types,
       flags,
       channels,
+      q,
     );
   }
   if (kind) {
@@ -824,7 +937,7 @@ export async function fetchArtifactsPage(
     };
   }
   // Types, channels or 특이사항 over every kind: one cross-kind listing (cursor paging).
-  if (types || channels || hasFlagFilter(flags)) {
+  if (types || channels || hasFlagFilter(flags) || q) {
     return fetchCrossKindPage(
       runId,
       undefined,
@@ -836,6 +949,7 @@ export async function fetchArtifactsPage(
       started,
       flags,
       channels,
+      q,
     );
   }
   if (filter) {
@@ -905,6 +1019,7 @@ async function fetchArtifactKindsPage(
   types?: string[],
   flags?: FlagFilter,
   channels?: ChannelQuery,
+  textQuery?: string,
 ): Promise<RawPage> {
   const all = await artifactKindCounts(runId, signal);
   const allowed = new Set(restrict(all.map(([k]) => k)));
@@ -913,7 +1028,7 @@ async function fetchArtifactKindsPage(
   if (kinds.length === 0) {
     return { rows: [], total: 0, offset, backend: "file", truncated: false, elapsedMs: 0, kinds };
   }
-  if (types || channels || hasFlagFilter(flags)) {
+  if (types || channels || hasFlagFilter(flags) || textQuery) {
     return fetchCrossKindPage(
       runId,
       kinds,
@@ -925,6 +1040,7 @@ async function fetchArtifactKindsPage(
       started,
       flags,
       channels,
+      textQuery,
     );
   }
   if (filter) {
@@ -1029,26 +1145,51 @@ export function isClearedReviewMark(raw: RawRow): boolean {
   return !(typeof raw.note === "string" && raw.note.trim());
 }
 
-export async function fetchReviewRows(runId: string, signal?: AbortSignal): Promise<RawPage> {
+// WHY: A shared file or hash cannot establish row identity. Deduplicate only tags at the same run-output address and preserve the legacy note and verdict.
+function reviewAddress(row: RawRow) {
+  const ref = row.reference as RawRow | undefined;
+  const snapshot = row.snapshot as RawRow | undefined;
+  const collection = ref?.command ?? row.collection;
+  const kind =
+    ref && collection === "artifacts"
+      ? /(?:^|[/\\])(?:rapidtriage-)?artifacts[-_]([a-zA-Z0-9_-]+)\.json$/.exec(String(ref.file))?.[1]
+      : row.kind;
+  const pointer = ref?.pointer ?? row.locator;
+  const path = snapshot?.path ?? row.path;
+  return collection && (collection !== "artifacts" || kind) && pointer && path
+    ? JSON.stringify([collection, kind || "", pointer, path])
+    : "";
+}
+
+export async function fetchReviewRows(runId: string, signal?: AbortSignal, report = false): Promise<RawPage> {
   const started = now();
   const [map, casePayload] = await Promise.all([
-    api<{ marks?: unknown; truncated?: unknown }>(`/api/runs/${enc(runId)}/review-map`, { signal }),
+    getReviewMap(runId, signal, report),
     api<{ exists?: boolean; case?: { bookmarks?: unknown } | null }>(`/api/runs/${enc(runId)}/case`, {
       signal,
-    }).catch(() => ({ case: null })),
+    }),
   ]);
+  if (map.truncated) throw new Error("검토 표시 50,000건 초과 · 일부만 내보낼 수 없습니다.");
+  const marks = asRows(map.marks).filter((row) => !isClearedReviewMark(row));
+  const tags = new Map(marks.map((row) => [reviewAddress(row), Array.isArray(row.tags) ? row.tags : []]));
   const rows = [
-    ...asRows(map.marks)
-      .filter((row) => !isClearedReviewMark(row))
-      .map((row) => ({ ...row, _store: "case-db" })),
-    ...asRows(casePayload.case?.bookmarks).map((row) => ({ ...row, _store: "bookmarks" })),
+    ...marks.map((row) => ({ ...row, _store: "case-db" })),
+    ...asRows(casePayload.case?.bookmarks).map((row) => {
+      const address = reviewAddress(row);
+      const current = address ? tags.get(address) : undefined;
+      return {
+        ...row,
+        _store: "bookmarks",
+        tags: current && Array.isArray(row.tags) ? row.tags.filter((t) => !current.includes(t)) : row.tags,
+      };
+    }),
   ];
   return {
     rows,
     total: rows.length,
     offset: 0,
     backend: "case-db",
-    truncated: map.truncated === true,
+    truncated: false,
     elapsedMs: Math.round(now() - started),
   };
 }

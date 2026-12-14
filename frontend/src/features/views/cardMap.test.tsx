@@ -180,6 +180,75 @@ describe("CardView", () => {
       "[files:/candidates/299]",
     );
   });
+
+  it("keeps server-filtered q= rows matched in nested details instead of re-filtering client-side", async () => {
+    useGridLocalStore.setState({
+      route: {
+        runId: "run-1",
+        collection: { id: "artifacts", kind: "eventlog" },
+        q: "nested-needle",
+        rowRef: null,
+      },
+    });
+    const calls = installFetch({
+      "/artifacts": () =>
+        jsonResponse({
+          artifacts: {
+            eventlog: {
+              record_count: 10,
+              matched: 1,
+              pagination: { filtered: true, has_more: false, matched: 1 },
+              artifacts: [
+                {
+                  artifact_type: "eventlog-event",
+                  title: "Security 4624",
+                  path: "C:/Windows/System32/winevt/Logs/Security.evtx",
+                  record_index: 0,
+                  details: {
+                    event_id: "4624",
+                    event_data: { TargetUserName: "nested-needle" },
+                  },
+                },
+              ],
+            },
+          },
+        }),
+    });
+    render(<CardView />, { wrapper: queryWrapper().wrapper });
+    await waitFor(() => expect(calls.some((call) => call.url.includes("q=nested-needle"))).toBe(true));
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("list", { name: /행 카드 목록/ }) ?? screen.queryByText(/행이 없습니다/),
+      ).toBeTruthy(),
+    );
+    const list = screen.getByRole("list", { name: /행 카드 목록, 1건/ });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(list).getByText("4624")).toBeTruthy();
+  });
+
+  it("still filters client-side when the collection does not support server text filtering", async () => {
+    useGridLocalStore.setState({
+      route: {
+        runId: "run-1",
+        collection: { id: "outputs" },
+        q: "summary",
+        rowRef: null,
+      },
+    });
+    installFetch({
+      "/output-files": () =>
+        jsonResponse({
+          files: [
+            { name: "summary.json", path: "outputs/summary.json", size: 120 },
+            { name: "other.log", path: "outputs/other.log", size: 40 },
+          ],
+        }),
+    });
+    render(<CardView />, { wrapper: queryWrapper().wrapper });
+    const list = await screen.findByRole("list", { name: /행 카드 목록, 1건/ });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(1);
+    expect(within(list).getByText("summary.json")).toBeTruthy();
+  });
 });
 
 describe("geo model", () => {

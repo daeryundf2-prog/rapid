@@ -160,7 +160,7 @@ for (const actor of ACTORS) {
       for (const width of [390, 721, 768, 1280]) {
         await page.setViewportSize({ width, height: 844 });
         await expect(bar.getByTestId("status-connection")).toHaveText("연결됨");
-        await expect(bar.getByText("오류 0")).toBeVisible();
+        await expect(bar.getByText("오류 0")).toHaveCount(0);
         await expect(bar.getByTestId(width > 720 ? "status-actor" : "status-actor-trigger")).toBeVisible();
         expect(await barProblems(bar, width)).toEqual([]);
       }
@@ -265,7 +265,8 @@ for (const state of RUN_STATES) {
       cancelled: "run-resume",
       failed: "run-retry",
     }[base];
-    const errors = { running: "오류 12", stale: "오류 12", failed: "오류 3" }[base] ?? "오류 0";
+    const errors = { running: "오류 12", stale: "오류 12", failed: "오류 3" }[base];
+    const errorText = errors ? bar.getByText(errors, { exact: true }) : bar.getByText(/^오류 \d+$/);
     const badge = {
       running: "실행 중",
       stale: "실행 중",
@@ -274,7 +275,7 @@ for (const state of RUN_STATES) {
       cancelled: "취소됨",
       failed: "실패",
     }[base];
-    await expect(bar.getByText(errors, { exact: true })).toBeVisible();
+    await (errors ? expect(errorText).toBeVisible() : expect(errorText).toHaveCount(0));
     if (state.endsWith("analysis")) await expect(bar.getByTestId("analysis-progress-chip")).toBeVisible();
     if (base === "offline") {
       offline = true;
@@ -286,7 +287,7 @@ for (const state of RUN_STATES) {
       if (action) await expect(bar.getByTestId(action)).toBeVisible();
       if (badge) await expect(bar.getByTestId("status-run")).toContainText(badge);
       if (base === "stale") await expect(bar.getByTestId("status-stale")).toBeVisible();
-      await expect(bar.getByText(errors, { exact: true })).toBeVisible();
+      await (errors ? expect(errorText).toBeVisible() : expect(errorText).toHaveCount(0));
       if (state.endsWith("analysis")) {
         await expect(bar.getByTestId("analysis-chip-open")).toBeVisible();
         // WHY: phones keep only 분석 보기's spinner so the run's 수집 facts keep their room; 분석 취소 stays in the palette and the 처리 card (#121 review round 2 N1).

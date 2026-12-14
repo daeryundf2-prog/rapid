@@ -6,6 +6,7 @@
 
 import type { ReviewCounts, ReviewMapMark } from "../../api/caseDb";
 import type { RunProblems } from "../../api/cases";
+import type { BriefingLine } from "../../api/dashboard";
 import type { CanonicalCounts } from "../../api/runs";
 import {
   formatTimestamp,
@@ -15,6 +16,7 @@ import {
   zoneName,
 } from "../../utils/time";
 import { associationSentence, canRehash, type Seal, unhashableSentence } from "../case/integrity";
+import { findTreeNode, type TreeModelNode } from "../tree/model";
 import type { TimelineHistogramPayload } from "../views/histogram";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
@@ -42,7 +44,6 @@ export interface TodoItem {
 
 export interface TodoInput {
   seal: Seal | null;
-  /** Run problems (warning + error levels count; notices do not need anyone). */
   problems: RunProblems | undefined;
   /** Indicator candidates of the run (`summary.counts.indicators`). */
   indicators: number | undefined;
@@ -52,17 +53,17 @@ export interface TodoInput {
   marksTruncated?: boolean;
 }
 
-/**
- * Problems an examiner has to look at: errors and warnings (notices are informational). Counted by
- * reason group, as the 처리 문제 card lists them (a group's level can differ from its items' levels);
- * `by_level` only when the server sent no groups.
- */
-export function problemsNeedingAttention(problems: RunProblems | undefined): number {
+// WHY: processing warnings and notices are not evidence questions; only error groups (as the 처리 문제 list labels them) reach the first screen.
+export function processingErrors(problems: RunProblems | undefined): number {
   if (!problems) return 0;
-  const serious = (level: string) => level === "error" || level === "warning";
   if (problems.groups.length)
-    return problems.groups.reduce((sum, group) => (serious(group.level) ? sum + group.count : sum), 0);
-  return (problems.by_level.error ?? 0) + (problems.by_level.warning ?? 0);
+    return problems.groups.reduce((sum, group) => (group.level === "error" ? sum + group.count : sum), 0);
+  return problems.by_level.error ?? 0;
+}
+
+// WHY: briefing lines routed to 처리 repeat the processing state that 먼저 할 일 already reports once; evidence lines stay.
+export function evidenceBriefing(lines: readonly BriefingLine[]): BriefingLine[] {
+  return lines.filter((line) => line.route?.collection !== "process");
 }
 
 /** A mark that states a verdict (an explicit "unreviewed" / empty status is a cleared mark). */
@@ -123,12 +124,12 @@ export function todoItems(input: TodoInput): TodoItem[] {
       severity: "warn",
     });
   }
-  const problems = problemsNeedingAttention(input.problems);
-  if (problems > 0) {
+  const errors = processingErrors(input.problems);
+  if (errors > 0) {
     items.push({
       id: "problems",
-      text: `처리 문제 ${n(problems)}건 (오류와 경고)을 확인하세요`,
-      action: "처리 문제 보기",
+      text: `처리 오류 ${n(errors)}건이 있습니다`,
+      action: "처리 화면에서 보기",
       severity: "warn",
     });
   }
@@ -179,46 +180,50 @@ export function todoNoneSentence(seal: Seal | null, completed: boolean): string 
 
 // --- 사건 숫자 ----------------------------------------------------------------
 
-export type FigureId = "timeline" | "files" | "artifacts" | "indicators" | "marks";
-
-export interface Figure {
-  id: FigureId;
-  label: string;
-  value: number;
-  /** The population the number counts (never a bare number). */
-  population: string;
+// WHY: A fresh case has no verdicts; five zeros answer no question, so the review breakdown waits for the first one.
+export function verdictCount(review: ReviewCounts | undefined): number {
+  return Object.entries(review?.by_status ?? {}).reduce(
+    (sum, [status, value]) => (status === "unreviewed" ? sum : sum + value),
+    0,
+  );
 }
 
-/** Key numbers of a completed run; `undefined` counts are left out instead of shown as 0. */
-export function overviewFigures(
-  counts: CanonicalCounts | undefined,
-  review: ReviewCounts | undefined,
-  scannedFiles?: number,
-): Figure[] {
-  const figures: Figure[] = [];
-  const push = (id: FigureId, label: string, value: number | undefined, population: string) => {
-    if (typeof value === "number") figures.push({ id, label, value, population });
-  };
-  push("timeline", "타임라인 이벤트", counts?.timeline_events, "시각이 있는 이벤트 전체");
-  // `counts.files` is the candidate count (category match, known-good hidden), not the scanned files.
-  push(
-    "files",
-    "파일 후보",
-    counts?.files,
-    typeof scannedFiles === "number"
-      ? `처리 모드의 파일 범주에 걸린 후보 (검사한 파일 ${n(scannedFiles)}개 중)`
-      : "처리 모드의 파일 범주에 걸린 후보 (검사한 파일 수가 아님)",
-  );
-  push("artifacts", "아티팩트", counts?.artifacts, "수집기가 해석한 기록 행");
-  push("indicators", "지표 후보", counts?.indicators, "자동 탐지된 IOC와 위험 후보");
-  if (review) {
-    const marks = Object.entries(review.by_status ?? {}).reduce(
-      (sum, [status, value]) => (status === "unreviewed" ? sum : sum + value),
-      0,
-    );
-    push("marks", "판정", marks, "이 런에서 판정한 항목");
-  }
-  return figures;
+export interface QuestionCard {
+  id: string;
+  label: string;
+  count: number | string | undefined;
+  population: string;
+  node: TreeModelNode;
+}
+
+// WHY: Each card counts the same evidence list its tree question node opens (first candidate found), so the card and the list never disagree.
+const QUESTION_CARDS: ReadonlyArray<{ id: string; nodes: ReadonlyArray<[id: string, label: string]> }> = [
+  { id: "exec", nodes: [["question:exec", "실행 흔적"]] },
+  { id: "usb", nodes: [["question:usb", "USB·장치"]] },
+  { id: "logon", nodes: [["question:logon", "로그인·계정"]] },
+  { id: "hidden", nodes: [["question:hidden", "삭제·은닉 흔적"]] },
+  {
+    id: "photo",
+    nodes: [
+      ["flags:rule:media.gps_present", "GPS 사진"],
+      ["question:photo", "사진"],
+    ],
+  },
+  { id: "docs", nodes: [["question:docs", "문서"]] },
+  { id: "download", nodes: [["domain:web:web-downloads", "다운로드"]] },
+];
+
+export function questionCards(model: readonly TreeModelNode[]): QuestionCard[] {
+  return QUESTION_CARDS.flatMap((card) => {
+    for (const [id, label] of card.nodes) {
+      const node = findTreeNode(model, id);
+      if (node)
+        return [
+          { id: card.id, label, count: node.count, population: `‘${node.opens ?? node.label}’ 목록`, node },
+        ];
+    }
+    return [];
+  });
 }
 
 /** True when a completed run collected nothing at all (the numbers would read 0 0 0 0). */
@@ -394,4 +399,20 @@ export function activityBars(payload: TimelineHistogramPayload | undefined, tz: 
     }
   }
   return { unit, bars, total: events.reduce((sum, event) => sum + event.count, 0), busiest, busiestHour };
+}
+
+export interface ActivityList {
+  bars: ActivityBar[];
+  foldedEmpty: number;
+  emptyTotal: number;
+}
+
+// WHY: Sparse timestamps drew 113 empty weeks of 124 with the busiest 74th; folded keeps busy bars busiest first, unfolded restores date order.
+export function activityList(activity: Activity, unfolded: boolean): ActivityList {
+  const emptyTotal = activity.bars.filter((bar) => bar.count === 0).length;
+  if (unfolded) return { bars: activity.bars, foldedEmpty: 0, emptyTotal };
+  const bars = activity.bars
+    .filter((bar) => bar.count > 0)
+    .sort((a, b) => b.count - a.count || a.startMs - b.startMs);
+  return { bars, foldedEmpty: emptyTotal, emptyTotal };
 }

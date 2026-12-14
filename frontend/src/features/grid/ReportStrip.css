@@ -1,0 +1,36 @@
+.report-strip {
+  flex: 0 1 auto;
+  max-height: 42%;
+  min-height: var(--control-h);
+  overflow: auto;
+  padding: var(--space-1) var(--space-2);
+  border-block-end: 1px solid var(--line-subtle);
+}
+.report-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding-block: var(--space-1);
+}
+.report-actions span,
+.report-detail dt {
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
+.report-detail summary {
+  cursor: pointer;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.report-detail dl {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
+}
+.report-detail dd {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

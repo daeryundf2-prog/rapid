@@ -62,6 +62,8 @@ export const EXPLORE_VIEWS: readonly CollectionId[] = [
   "search",
   "analysis",
   "derived",
+  "user-activity",
+  "installed-programs",
   "registry",
 ];
 
@@ -110,6 +112,8 @@ export interface Route {
   kind?: string;
   /** Analysis job shown by the analysis node, URL `id=` (collection === "analysis"). */
   analysisId?: string;
+  // WHY: Switching to the draft must preserve row identity so the same collection and selection stay active.
+  report?: boolean;
   /** Review status filter (collection === "review"). */
   status?: ReviewStatus;
   /** Free-text query (search collection: FTS keywords; elsewhere: grid filter). */
@@ -281,6 +285,8 @@ export const COLLECTION_IDS: readonly CollectionId[] = [
   "analysis",
   "process",
   "derived",
+  "user-activity",
+  "installed-programs",
   "registry",
 ];
 
@@ -355,6 +361,7 @@ export function parseHash(hash: string): Route {
   if (sub && route.collection === "derived") route.kind = sub;
   // 레지스트리 탐색기: `{sub}` is the hive id.
   if (sub && route.collection === "registry") route.kind = sub;
+  if (sub && route.collection === "user-activity") route.kind = sub;
   if (sub && route.collection === "review" && (REVIEW_STATUSES as readonly string[]).includes(sub)) {
     route.status = sub as ReviewStatus;
   }
@@ -365,6 +372,7 @@ export function parseHash(hash: string): Route {
     const key = eq >= 0 ? pair.slice(0, eq) : pair;
     const value = eq >= 0 ? pair.slice(eq + 1) : "";
     if (key === "q" && value) route.q = safeDecode(value);
+    else if (key === "report" && value === "1") route.report = true;
     else if (key === "row" && value) {
       const ref = decodeRowRef(value);
       if (ref) route.row = ref;
@@ -483,7 +491,10 @@ export function serializeRoute(route: Route): string {
       if ((collection === "artifacts" || collection === "analysis") && route.kind) {
         path += `/${encodeURIComponent(route.kind)}`;
       }
-      if ((collection === "derived" || collection === "registry") && route.kind) {
+      if (
+        (collection === "derived" || collection === "registry" || collection === "user-activity") &&
+        route.kind
+      ) {
         path += `/${encodeURIComponent(route.kind)}`;
       }
   }
@@ -495,6 +506,7 @@ export function serializeRoute(route: Route): string {
     query.push(`category=${encodeURIComponent(route.category)}`);
   }
   if (collection === "analysis" && route.analysisId) query.push(`id=${encodeURIComponent(route.analysisId)}`);
+  if (route.report) query.push("report=1");
   if (route.q) query.push(`q=${encodeURIComponent(route.q)}`);
   if (route.row) query.push(`row=${encodeRowRef(route.row)}`);
   if (route.row && route.mode) query.push(`mode=${route.mode}`);
@@ -517,7 +529,8 @@ export function serializeRoute(route: Route): string {
   if (route.offhours) query.push("offhours=1");
   if (route.partial) query.push("partial=1");
   if (route.content?.length) query.push(`content=${route.content.map(encodeURIComponent).join(",")}`);
-  if (route.geo) query.push(`geo=${route.geo}`);
+  if (collection === "artifacts" && route.geo)
+    query.push(`geo=${route.geo.split(",").map(encodeURIComponent).join(",")}`);
   if (collection === "timeline" && route.family?.length)
     query.push(`family=${route.family.map(encodeURIComponent).join(",")}`);
   if (route.flagGrade) query.push(`flag_grade=${route.flagGrade}`);
@@ -531,9 +544,11 @@ export function serializeRoute(route: Route): string {
     const cf = serializeColumnFilters(route.cf);
     if (cf) query.push(`cf=${cf}`);
   }
-  if (hasKindSort({ collection, kind: route.kind })) {
-    if (route.sort) query.push(`sort=${encodeURIComponent(route.sort.key)}:${route.sort.order}`);
-    if (route.cols?.length) query.push(`cols=${route.cols.map(encodeURIComponent).join(",")}`);
+  if (hasServerSort({ collection, kind: route.kind }) && route.sort) {
+    query.push(`sort=${encodeURIComponent(route.sort.key)}:${route.sort.order}`);
+  }
+  if (hasKindSort({ collection, kind: route.kind }) && route.cols?.length) {
+    query.push(`cols=${route.cols.map(encodeURIComponent).join(",")}`);
   }
   return query.length ? `${path}?${query.join("&")}` : path;
 }

@@ -19,7 +19,8 @@
 }
 
 /* Zero-count nodes stay listed but dim (nothing to open there yet). */
-.case-tree-item.is-empty:not(.selected) {
+.case-tree-item.is-empty:not(.selected),
+.case-tree-item.is-checked-empty:not(.selected) {
   color: var(--text-muted);
 }
 
@@ -132,6 +133,12 @@
   background: var(--bg-raised);
 }
 
+.case-tree-item .badge.is-checked-empty {
+  color: var(--text-muted);
+  padding-inline: var(--space-1);
+  border-radius: var(--radius-sm);
+}
+
 .case-tree > .wait-panel {
   left: var(--space-2);
   bottom: var(--space-2);
@@ -147,6 +154,15 @@
   font-size: var(--fs-body);
 }
 
+.case-tree-error {
+  margin: 0 var(--space-2) var(--space-2);
+}
+
+.case-tree-error .view-state {
+  min-height: auto;
+  padding: var(--space-2);
+}
+
 /* U-F7: "결과 없는 계열 n개 표시/숨김" at the foot of the tree. */
 .case-tree-empty-toggle {
   display: inline-flex;
@@ -154,7 +170,7 @@
   gap: var(--space-1);
   margin: var(--space-2) var(--space-2) 0;
   padding: 2px var(--space-2);
-  border: 1px solid var(--border);
+  border: 1px solid var(--line);
   border-radius: var(--radius-sm);
   background: transparent;
   color: var(--text-subtle);

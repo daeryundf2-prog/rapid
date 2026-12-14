@@ -163,6 +163,8 @@ export function propagateCommand(): Command {
 }
 
 export function csvReason(host: GridCommandHost): string | undefined {
+  if (host.exportIssue) return host.exportIssue;
+  if (host.reportDraft) return host.reportDraft.reason || undefined;
   if (!host.runId) return NO_CASE;
   const rows = host.getSelectedRows();
   if (rows.length === 0) {
@@ -196,16 +198,21 @@ export function csvExportNotice(loaded: number, selected: number, name: string):
 }
 
 export async function exportSelectionCsv(host: GridCommandHost): Promise<string> {
+  if (host.exportIssue) throw new Error(host.exportIssue);
+  if (host.reportDraft) return host.reportDraft.download();
   const runId = host.runId;
   if (!runId) throw new Error(NO_CASE);
   const rows = host.getSelectedRows();
   let context: ExportContext | null = null;
   try {
-    context = await getExportContext(runId);
+    context = await getExportContext(runId, host.collection.id === "review");
   } catch {
     context = null; // 사건/증거 번호 cells say "없음"
   }
-  const csv = buildSelectionCsv(rows, host.getExportColumns?.() ?? [], context);
+  const columns = [...(host.getExportColumns?.() ?? [])];
+  if (host.collection.id === "review")
+    columns.push({ id: "run", header: "런 ID", width: 120, presets: [], value: () => runId });
+  const csv = buildSelectionCsv(rows, columns, context);
   const name = csvFileName(
     runId,
     [host.collection.id, host.collection.kind].filter(Boolean).join("-"),

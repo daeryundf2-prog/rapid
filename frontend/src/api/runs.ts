@@ -29,6 +29,14 @@ export interface RunRequest {
   input_kind?: string;
 }
 
+export interface DirectReadStats {
+  placeholders: number;
+  files_read: number;
+  bytes_read: number;
+  read_errors: number;
+  short_reads: number;
+}
+
 export interface RunListItem {
   run_id: string;
   status: RunStatus | string;
@@ -39,6 +47,7 @@ export interface RunListItem {
   transition_log_profile?: { head_hash?: string };
   /** The run this one retries (이어서 실행 / 처음부터 다시), when it is a retry. */
   retry_of_run_id?: string | null;
+  direct_read?: DirectReadStats | null;
 }
 
 export interface RunJob extends RunListItem {
@@ -453,6 +462,7 @@ export interface ArtifactsQuery {
   limit?: number;
   kind?: string[];
   path_contains?: string;
+  q?: string;
   sort?: string;
   order?: "asc" | "desc";
   /** With `sort`: report the sorted position of this record_index as `sort.position`. */
@@ -484,6 +494,7 @@ export function artifactsQueryString(query: ArtifactsQuery): string {
   if (query.limit) params.set("limit", String(query.limit));
   for (const kind of query.kind ?? []) params.append("kind", kind);
   if (query.path_contains?.trim()) params.set("path_contains", query.path_contains.trim());
+  if (query.q?.trim()) params.set("q", query.q.trim());
   for (const type of query.artifact_type ?? []) params.append("artifact_type", type);
   for (const flag of query.flag ?? []) params.append("flag", flag);
   if (query.flag_grade) params.set("flag_grade", query.flag_grade);

@@ -1,13 +1,14 @@
-// 접수 case cards (AXIOM adoption E1): 사건 정보 · 증거 목록 · 처리 설정 스냅샷 · 처리 문제 · 케이스 메모, and the
-// caseless-run fallback (Q-X2).
+// WHY: 접수 keeps the case and evidence cards (사건 정보 · 증거 목록 · 케이스 메모); 처리 설정 스냅샷 · 처리 문제 moved to the 처리 stage.
 
 import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RunWithProgress } from "../../api/runsProgress";
 import { resetAppStore } from "../../state/store";
 import { registerCaseCommands } from "../case/commands";
 import { useCaseDialogs } from "../case/dialogs";
 import { mockFetch, type RecordedCall, renderWithQuery } from "../case/testUtils";
-import { CaseDashboard, DEFAULT_COLLAPSED_CARDS } from "./CaseDashboard";
+import { ProcessPage } from "../stages/ProcessStage";
+import { CARD_IDS, CaseDashboard, DEFAULT_COLLAPSED_CARDS } from "./CaseDashboard";
 
 const run = {
   run_id: "r1",
@@ -198,6 +199,11 @@ configure({ asyncUtilTimeout: 5000 });
 const cardOf = (title: string) =>
   screen.getByRole("heading", { name: title }).closest("section") as HTMLElement;
 
+function renderProcess() {
+  resetAppStore({ route: { runId: "r1", collection: "process" }, runs: [run as RunWithProgress] });
+  renderWithQuery(<ProcessPage />);
+}
+
 let unregister: () => void = () => {};
 beforeEach(() => {
   unregister = registerCaseCommands({ reportCandidates: 0 });
@@ -215,7 +221,7 @@ afterEach(() => {
 });
 
 describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
-  it("fills 사건 정보 · 증거 목록 · 스냅샷 · 처리 문제 · 케이스 메모 for a case run", async () => {
+  it("fills 사건 정보 · 증거 목록 · 케이스 메모 for a case run", async () => {
     const { calls } = mockFetch(routes(true));
     renderWithQuery(<CaseDashboard runId="r1" />);
 
@@ -236,8 +242,30 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
       caseId: "case-1",
       evidenceCitationId: "2026-고단-1234-EVID-000002",
     });
+    for (const title of ["처리 설정 스냅샷", "처리 문제"])
+      expect(screen.queryByRole("heading", { name: title }), title).toBeNull();
 
-    const snapshot = cardOf("처리 설정 스냅샷");
+    const memo = cardOf("케이스 메모");
+    await waitFor(() => expect(within(memo).getByText("압수 목록 확인")).toBeTruthy());
+    expect(within(memo).getByText("홍길동")).toBeTruthy();
+    fireEvent.change(within(memo).getByLabelText("새 메모"), { target: { value: "USB 2개 확인" } });
+    expect((within(memo).getByLabelText("작성자") as HTMLInputElement).value).toBe("홍길동");
+    fireEvent.click(within(memo).getByRole("button", { name: "메모 추가" }));
+    await waitFor(() => expect(within(memo).getByText("USB 2개 확인")).toBeTruthy());
+    const post = calls.find((call) => call.method === "POST");
+    expect(post?.body).toEqual({ text: "USB 2개 확인", author: "홍길동" });
+  });
+
+  it("shows 처리 설정 스냅샷 · 처리 문제 and the run ID on the 처리 stage", async () => {
+    mockFetch(routes(true));
+    renderProcess();
+    expect(screen.getByTestId("process-run-id").textContent).toBe("r1");
+
+    const snapshot = await waitFor(() => {
+      const section = screen.getByTestId("process-snapshot");
+      expect(within(section).getByTestId("snapshot")).toBeTruthy();
+      return section;
+    });
     expect(within(snapshot).getByText("런 시작 시 케이스에 고정된 처리 옵션입니다.")).toBeTruthy();
     // One summary line; the 18-row table folds under 설정 전체 보기 (F6) and renders only when open.
     expect(within(snapshot).getByText(/^처리 모드 .+, 수집 계열 2종, 프로필 키워드 2개/)).toBeTruthy();
@@ -251,23 +279,14 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     expect(within(snapshot).getByText("500개")).toBeTruthy();
     expect(within(snapshot).getByText("송금, invoice")).toBeTruthy();
 
-    const problemCard = cardOf("처리 문제");
+    const problemCard = screen.getByTestId("process-problems");
     await waitFor(() => expect(within(problemCard).getByText("수집된 행 없음")).toBeTruthy());
+    expect(within(problemCard).getByText("23건")).toBeTruthy();
     const preview = within(problemCard).getByRole("list", { name: "수집된 행 없음 미리보기" });
     expect(within(preview).getAllByRole("listitem")).toHaveLength(20);
     expect(within(problemCard).getByText("미리보기 20건 / 전체 22건")).toBeTruthy();
     fireEvent.click(within(problemCard).getByRole("button", { name: "수집된 행 없음 전체 보기 (22건)" }));
     expect(useCaseDialogs.getState().target).toMatchObject({ runId: "r1", reasonId: "no-rows" });
-
-    const memo = cardOf("케이스 메모");
-    await waitFor(() => expect(within(memo).getByText("압수 목록 확인")).toBeTruthy());
-    expect(within(memo).getByText("홍길동")).toBeTruthy();
-    fireEvent.change(within(memo).getByLabelText("새 메모"), { target: { value: "USB 2개 확인" } });
-    expect((within(memo).getByLabelText("작성자") as HTMLInputElement).value).toBe("홍길동");
-    fireEvent.click(within(memo).getByRole("button", { name: "메모 추가" }));
-    await waitFor(() => expect(within(memo).getByText("USB 2개 확인")).toBeTruthy());
-    const post = calls.find((call) => call.method === "POST");
-    expect(post?.body).toEqual({ text: "USB 2개 확인", author: "홍길동" });
   });
 
   it("puts a broken seal first in 먼저 할 일, re-checks the mismatched evidence, and says 사건 with its status", async () => {
@@ -282,7 +301,8 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     const todo = await screen.findByTestId("dash-todo");
     const first = await within(todo).findByText("증거 무결성이 깨졌습니다: 기대값 불일치 1건");
     expect(first.closest("li")?.getAttribute("data-severity")).toBe("danger");
-    expect(within(todo).getByText("처리 문제 3건 (오류와 경고)을 확인하세요")).toBeTruthy();
+    // WHY: warnings alone are processing quality, not evidence: nothing about processing on the first screen.
+    expect(within(todo).queryByText(/처리 오류/)).toBeNull();
     // review #101 P3-2: [다시 검증] hashes the mismatched evidence itself.
     fireEvent.click(within(todo).getByRole("button", { name: "다시 검증" }));
     await waitFor(() =>
@@ -306,7 +326,7 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     mockFetch(routes(true));
     renderWithQuery(<CaseDashboard runId="r1" />);
     const todo = await screen.findByTestId("dash-todo");
-    await within(todo).findByText("처리 문제 3건 (오류와 경고)을 확인하세요");
+    await within(todo).findByText(/지금 먼저 할 일이 없습니다/);
     expect(within(todo).queryByText(/증거 무결성이 깨졌습니다/)).toBeNull();
   });
 
@@ -322,18 +342,28 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     expect(within(info).getByRole("button", { name: "케이스에 연결" })).toBeTruthy();
     expect(within(cardOf("증거 목록")).getByText(/케이스에 연결하면/)).toBeTruthy();
     expect(within(cardOf("케이스 메모")).getByText(/케이스에 연결하면/)).toBeTruthy();
-    expect(
-      within(cardOf("처리 설정 스냅샷")).getByText(
-        "케이스 없이 실행된 런 — 런 요청 기준입니다 (케이스에 고정되지 않음).",
-      ),
-    ).toBeTruthy();
-    await waitFor(() => expect(within(cardOf("처리 문제")).getByText("수집된 행 없음")).toBeTruthy());
     expect(screen.queryByTestId("case-crumb")).toBeNull();
   });
 
-  it("shows 분석 못 한 데이터 folded by default (unlike 처리 문제) and lists each reason with its missing piece", async () => {
+  it("a run without a case still shows its request-based settings and problems on the 처리 stage (Q-X2)", async () => {
+    mockFetch(routes(false));
+    renderProcess();
+    await waitFor(() =>
+      expect(
+        within(screen.getByTestId("process-snapshot")).getByText(
+          "케이스 없이 실행된 런 — 런 요청 기준입니다 (케이스에 고정되지 않음).",
+        ),
+      ).toBeTruthy(),
+    );
+    await waitFor(() =>
+      expect(within(screen.getByTestId("process-problems")).getByText("수집된 행 없음")).toBeTruthy(),
+    );
+  });
+
+  it("shows 분석 못 한 데이터 folded by default and lists each reason with its missing piece", async () => {
     expect(DEFAULT_COLLAPSED_CARDS).toContain("unanalyzed");
-    expect(DEFAULT_COLLAPSED_CARDS).not.toContain("problems");
+    // WHY: 처리 문제 is processing quality, not evidence: it is no longer a 접수 card.
+    expect(CARD_IDS as readonly string[]).not.toContain("problems");
     const { calls } = mockFetch(routes(true));
     renderWithQuery(<CaseDashboard runId="r1" />);
     const card = await waitFor(() => cardOf("분석 못 한 데이터"));

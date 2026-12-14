@@ -39,27 +39,23 @@ import {
   CaseInfoCard,
   CaseMemoCard,
   NoCaseLink,
-  ProblemsCard,
-  SnapshotCard,
   UnanalyzedCard,
   useCaseIntakeData,
 } from "./caseCards";
 import { disclosureItems, runWarnings } from "./disclosures";
 import { FamilyOverview } from "./FamilyOverview";
+import { FirstLook } from "./FirstLook";
 import { emptyFamilies } from "./familyModel";
 import { categoryBars, keywordRows, reviewSummary, stageRows } from "./model";
 import { ActivityByDate, Briefing, DashStatus, OverviewFigures, TodoList } from "./Overview";
-import { type FigureId, isEmptyRun, overviewFigures, type TodoItem, todoItems } from "./overviewModel";
+import { evidenceBriefing, isEmptyRun, questionCards, type TodoItem, todoItems } from "./overviewModel";
 import { useDashboardData } from "./useDashboardData";
 import "./dashboard.css";
 
 export const CARD_IDS = [
-  // Case intake (AXIOM adoption E1); the first five stay open on a first visit (case identity
-  // first: reviewers and report recipients check whose case this is before anything else).
+  // WHY: case identity and its evidence first (AXIOM adoption E1): the first three stay open on a first visit.
   "case-info",
   "case-evidence",
-  "snapshot",
-  "problems",
   "case-memo",
   "unanalyzed",
   "notes",
@@ -80,11 +76,10 @@ export type CardId = (typeof CARD_IDS)[number];
  * 시작할 곳 stays open: whoever opens a case for the first time must see what to do next without
  * hunting for it (console complexity review).
  */
-export const DEFAULT_COLLAPSED_CARDS: readonly CardId[] = CARD_IDS.slice(5).filter((id) => id !== "start");
+export const DEFAULT_COLLAPSED_CARDS: readonly CardId[] = CARD_IDS.slice(3).filter((id) => id !== "start");
 
 // WHY: this event's schema (approved-p0.json event:intake.card_opened) lists these card kinds; a CardId this table does not name still records "other" so no dashboard card is left uncounted.
 const CARD_KIND: Partial<Record<CardId, IntakeCard>> = {
-  problems: "problems",
   unanalyzed: "unanalyzed",
   evidence: "evidence_source",
 };
@@ -92,8 +87,6 @@ const CARD_KIND: Partial<Record<CardId, IntakeCard>> = {
 const CARD_META: Record<CardId, { title: string; icon: IconName }> = {
   "case-info": { title: "사건 정보", icon: "inbox" },
   "case-evidence": { title: "증거 목록", icon: "hard-drive" },
-  snapshot: { title: "처리 설정 스냅샷", icon: "settings" },
-  problems: { title: "처리 문제", icon: "alert" },
   "case-memo": { title: "케이스 메모", icon: "message" },
   unanalyzed: { title: "분석 못 한 데이터", icon: "alert" },
   notes: { title: "케이스 요약 노트", icon: "file-text" },
@@ -109,13 +102,6 @@ const CARD_META: Record<CardId, { title: string; icon: IconName }> = {
 };
 
 const WAIT_FOR_RUN = "런이 완료되면 표시됩니다.";
-
-const FIGURE_COLLECTION: Record<Exclude<FigureId, "marks">, CollectionId> = {
-  timeline: "timeline",
-  files: "files",
-  artifacts: "artifacts",
-  indicators: "indicators",
-};
 
 export function CaseDashboard({ runId }: { runId: string }) {
   const { openCollection, navigate } = useRoute();
@@ -169,10 +155,9 @@ export function CaseDashboard({ runId }: { runId: string }) {
       }),
     [seal, intake.problems.data, counts?.indicators, marks.data],
   );
-  const scanned = summary.data?.summary?.scanned_file_count;
-  const figures = useMemo(
-    () => overviewFigures(counts, review.data, typeof scanned === "number" ? scanned : undefined),
-    [counts, review.data, scanned],
+  const cards = useMemo(
+    () => (treeState.treeSettled ? questionCards(treeState.model) : undefined),
+    [treeState.treeSettled, treeState.model],
   );
 
   if (detail.isPending) {
@@ -253,7 +238,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
   };
   const onTodo = (item: TodoItem) => {
     if (item.id === "hash") reveal("case-evidence");
-    else if (item.id === "problems") reveal("problems");
+    else if (item.id === "problems") go("process");
     else if (item.id === "indicators") go("indicators");
     // 관련 있음 AND 보고서 미포함: the board's 보고서 column reads "포함" / "미포함" (columns/review.ts).
     else
@@ -290,20 +275,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
         ) : null}
       </div>
 
-      <Briefing
-        lines={briefing.data?.lines ?? []}
-        ready={runFinished && briefing.data !== undefined}
-        onOpen={(route) => {
-          emit(intakeCardOpened(runId, "briefing", "open"));
-          navigate({
-            runId,
-            collection: route.collection as CollectionId,
-            kind: route.kind,
-            flags: route.flags,
-          });
-        }}
-      />
-
+      {completed && <FirstLook runId={runId} />}
       <TodoList
         items={todo}
         ready={todoReady}
@@ -317,32 +289,56 @@ export function CaseDashboard({ runId }: { runId: string }) {
         }}
       />
 
+      <Briefing
+        lines={evidenceBriefing(briefing.data?.lines ?? [])}
+        ready={runFinished && briefing.data !== undefined}
+        onOpen={(route) => {
+          emit(intakeCardOpened(runId, "briefing", "open"));
+          navigate({
+            runId,
+            collection: route.collection as CollectionId,
+            kind: route.kind,
+            flags: route.flags,
+          });
+        }}
+      />
       <div className="dash-top">
         <OverviewFigures
           run={run}
-          figures={completed ? figures : []}
+          cards={completed ? cards : undefined}
+          events={counts?.timeline_events}
           empty={completed && isEmptyRun(counts)}
           review={review.data}
           error={summary.isError ? String(summary.error?.message ?? "") : null}
-          onOpen={(figure, status) => {
+          onOpenNode={(node) => {
             emit(intakeCardOpened(runId, "overview", "open"));
-            if (figure === "marks") go("review", status ? { status } : {});
-            else go(FIGURE_COLLECTION[figure]);
+            navigate({ runId, ...(node.target ?? node.route) });
           }}
-          onShowProblems={() => reveal("problems")}
+          onOpenReview={(status) => {
+            emit(intakeCardOpened(runId, "overview", "open"));
+            go("review", status ? { status } : {});
+          }}
+          onOpenProcess={() => {
+            emit(intakeCardOpened(runId, "overview", "open"));
+            go("process");
+          }}
         />
         <ActivityByDate runId={runId} completed={completed} events={counts?.timeline_events} />
       </div>
 
-      <FamilyOverview
-        runId={runId}
-        completed={completed}
-        events={counts?.timeline_events}
-        tree={tree.data}
-        review={marks.data}
-        reviewFailed={marks.isError}
-        empty={empty}
-      />
+      <details className="dash-raw">
+        <summary>계열별 원시 집계 펼치기</summary>
+
+        <FamilyOverview
+          runId={runId}
+          completed={completed}
+          events={counts?.timeline_events}
+          tree={tree.data}
+          review={marks.data}
+          reviewFailed={marks.isError}
+          empty={empty}
+        />
+      </details>
 
       <div className="dash-grid">
         {visible("case-info") ? (
@@ -384,37 +380,6 @@ export function CaseDashboard({ runId }: { runId: string }) {
               <CardError error={intake.detail.error} />
             ) : (
               <CaseEvidenceCard detail={caseDetail} currentRunId={runId} />
-            )}
-          </Card>
-        ) : null}
-
-        {visible("snapshot") ? (
-          <Card {...cardProps("snapshot", () => void snapshot.refetch())}>
-            {snapshot.isPending ? (
-              <CardLoading />
-            ) : snapshot.isError || !snapshot.data ? (
-              <CardError error={snapshot.error} />
-            ) : (
-              <SnapshotCard snapshot={snapshot.data} />
-            )}
-          </Card>
-        ) : null}
-
-        {visible("problems") ? (
-          <Card
-            {...cardProps("problems", () => void intake.problems.refetch())}
-            meta={
-              intake.problems.data ? `${intake.problems.data.total.toLocaleString("ko-KR")}건` : undefined
-            }
-          >
-            {!runFinished ? (
-              <CardEmpty title="처리 문제">{WAIT_FOR_RUN}</CardEmpty>
-            ) : intake.problems.isPending ? (
-              <CardLoading />
-            ) : intake.problems.isError || !intake.problems.data ? (
-              <CardError error={intake.problems.error} />
-            ) : (
-              <ProblemsCard runId={runId} problems={intake.problems.data} />
             )}
           </Card>
         ) : null}

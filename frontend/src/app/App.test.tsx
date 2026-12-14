@@ -217,7 +217,9 @@ describe("App shell", () => {
     const intake = screen.getByTestId("intake-pane");
     expect(intake.textContent).toContain("처리실행 중");
     expect(intake.textContent).toContain("케이스 처리 세부");
-    expect(intake.textContent).toContain("런이 완료되면 표시됩니다.");
+    // WHY: processing quality is not evidence; 처리 문제 and 처리 설정 스냅샷 live on the 처리 stage.
+    expect(within(intake).queryByRole("region", { name: "처리 문제" })).toBeNull();
+    expect(within(intake).queryByRole("region", { name: "처리 설정 스냅샷" })).toBeNull();
   });
 
   it("Ctrl K opens the palette and ? opens help through the single key map", async () => {
@@ -242,5 +244,38 @@ describe("App shell", () => {
     fireEvent.change(input, { target: { value: "powershell" } });
     fireEvent.submit(input);
     expect(window.location.hash).toBe("#/case/run-aaaaaaaa/explore/search?q=powershell");
+  });
+
+  it("updates document.title as the route changes across landing, cases, and collections", async () => {
+    document.title = "RapidForensic";
+    renderApp();
+    expect(document.title).toBe("RapidForensic");
+    await waitFor(() => expect(useAppStore.getState().runs).toHaveLength(1));
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "intake" }));
+    await waitFor(() => expect(document.title).toContain("접수"));
+    expect(document.title).toContain("case1.E01");
+    expect(document.title).toContain("RapidForensic");
+    const intakeTitle = document.title;
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
+    await waitFor(() => expect(document.title).not.toBe(intakeTitle));
+    expect(document.title).toContain("파일/미디어");
+    expect(document.title).toContain("case1.E01");
+
+    act(() =>
+      useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "artifacts", kind: "eventlog" }),
+    );
+    await waitFor(() => expect(document.title).toContain("eventlog"));
+    expect(document.title).toContain("아티팩트");
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "user-activity" }));
+    await waitFor(() => expect(document.title).toContain("사용자 행위"));
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "installed-programs" }));
+    await waitFor(() => expect(document.title).toContain("설치 프로그램"));
+
+    act(() => useAppStore.getState().navigate({ runId: null, collection: null }));
+    await waitFor(() => expect(document.title).toBe("RapidForensic"));
   });
 });

@@ -321,7 +321,7 @@ def read_output_key(path: Path, key: str) -> Any:
 
     The head window grows (up to ``SUMMARY_SCAN_MAX_BYTES``) while the value is cut by it;
     a key that is not a top-level member of the head falls back to the whole output. Head-scan
-    values are cached per file revision ``(path, dev, inode, size, mtime_ns, key)`` read from the
+    values are cached per file revision ``(path, dev, inode, size, mtime_ns, ctime_ns, key)`` read from the
     scanned handle itself (``KEY_CACHE_MAX_CHARS`` in all): they are shared, read-only.
     """
     try:
