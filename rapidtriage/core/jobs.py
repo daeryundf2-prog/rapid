@@ -396,6 +396,17 @@ def file_revision(stat: os.stat_result) -> Revision:
     return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
 
 
+def open_file_revision(path: os.PathLike[str] | str) -> Revision:
+    """:func:`file_revision` read through an open handle (``os.fstat``).
+
+    WHY: On Windows ``os.stat(path)`` and ``os.fstat`` of the same file can report different
+    device/inode fields, so a revision compared with one taken from an open handle (the byte
+    offsets of a row index) must come from a handle too.
+    """
+    with open(path, "rb") as handle:
+        return file_revision(os.fstat(handle.fileno()))
+
+
 class OutputJsonCache:
     """Small thread-safe LRU for parsed run-output JSON payloads.
 

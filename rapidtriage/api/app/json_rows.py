@@ -38,7 +38,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import IO, Any, overload
 
-from ...core.jobs import OUTPUT_JSON_CACHE_MAX_BYTES, Revision, file_revision
+from ...core.jobs import (
+    OUTPUT_JSON_CACHE_MAX_BYTES,
+    Revision,
+    file_revision,
+    open_file_revision,
+)
 from .index_cache import SingleFlightIndexCache
 
 # A line break followed by exactly two or four spaces and the line's first character.
@@ -439,10 +444,9 @@ def large_output_index(path: Path) -> JsonRowIndex | None:
     indexed. Indexes are cached per file revision; a rewritten output self-invalidates.
     """
     resolved = Path(path).expanduser().resolve()
-    stat = resolved.stat()
-    if stat.st_size <= OUTPUT_JSON_CACHE_MAX_BYTES:
+    revision = open_file_revision(resolved)
+    if revision[2] <= OUTPUT_JSON_CACHE_MAX_BYTES:
         return None
-    revision = file_revision(stat)
 
     def build() -> object:
         try:

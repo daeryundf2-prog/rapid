@@ -40,7 +40,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ...core.jobs import Revision, RunJobStore, file_revision
+from ...core.jobs import Revision, RunJobStore, open_file_revision
 from .helpers import get_named_output, get_output_path
 from .index_cache import SingleFlightIndexCache
 from .json_rows import StaleIndexError
@@ -315,7 +315,7 @@ def clear_fs_index_cache() -> None:
 def files_output_key(run_id: str, files_path: Path, expected: Revision | None = None) -> tuple[object, ...]:
     """Tie folder positions to the exact revision used to read the rows."""
     try:
-        revision = file_revision(files_path.stat())
+        revision = open_file_revision(files_path)
     except OSError:
         revision = None
     if expected is not None and revision != expected:
