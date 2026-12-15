@@ -1,8 +1,8 @@
-# RapidTriage Security Policy
+# Rapid Security Policy
 
 ## Supported Mode
 
-RapidTriage is safest as a local-only forensic workstation tool. The default web bind address is `127.0.0.1`.
+Rapid is safest as a local-only forensic workstation tool. The default web bind address is `127.0.0.1`.
 
 ## Remote Access
 
@@ -23,13 +23,13 @@ Do not expose the service directly to the public internet.
 
 ## Sensitive Data
 
-RapidTriage may serve source previews, downloaded evidence files, report drafts, and hash manifests. Treat all output directories and browser sessions as sensitive evidence handling environments.
+Rapid may serve source previews, downloaded evidence files, report drafts, and hash manifests. Treat all output directories and browser sessions as sensitive evidence handling environments.
 
 ## Reporting Issues
 
 For security-sensitive issues, include:
 
-- RapidTriage version or commit hash.
+- Rapid version or commit hash.
 - Operating system.
 - Exact command or API route.
 - Whether the web server was localhost-only or remotely bound.

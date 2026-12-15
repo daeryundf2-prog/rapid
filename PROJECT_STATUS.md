@@ -1,4 +1,4 @@
-# RapidForensic 프로젝트 상태
+# Rapid 프로젝트 상태
 
 기준: 2026-12-07, main `34f7ebe0` (#211 케이스 메모 merge 시점)
 

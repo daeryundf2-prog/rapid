@@ -1,6 +1,6 @@
-# RapidTriage Windows Quick Start
+# Rapid Windows Quick Start
 
-This guide is for running the local RapidTriage web UI from a source checkout on Windows 11.
+This guide is for running the local Rapid web UI from a source checkout on Windows 11.
 
 ## Requirements
 
@@ -32,7 +32,7 @@ scripts\windows\start-rapidtriage.bat
 The launcher will:
 
 1. Create `.venv` if it does not exist.
-2. Install RapidTriage with the web dependencies.
+2. Install Rapid with the web dependencies.
 3. Install the Rust acceleration engines (`scripts/install-native-engines.py`).
 4. Run `rapidtriage doctor`.
 5. Open `http://127.0.0.1:8765`.
@@ -167,7 +167,7 @@ python -m rapidtriage run 'C:\evidence' --mode fraud --read-only --output-dir 'D
 Recommended first workflow:
 
 1. Mount or extract the evidence image using your trusted forensic workflow.
-2. Point RapidTriage at the mounted/extracted folder.
+2. Point Rapid at the mounted/extracted folder.
 3. Use keyword search, source preview, review marks, submission hashes, and report draft features.
 
 Direct E01 input is supported only when the required external tools are available. On Windows, a Sleuth Kit build with EWF support can read E01/Ex01 directly; `rapidtriage evidence IMAGE.E01 --json` reports which path is available. If `rapidtriage doctor` warns that E01 tools are missing, install an EWF-capable Sleuth Kit build, use WSL2, or scan a mounted/extracted folder instead.

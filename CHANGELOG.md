@@ -350,6 +350,7 @@
 
 ### Changed
 
+- 제품 표기를 Rapid로 통일.
 - The API refuses a request with no `Host` header (403), the same as a host outside
   `RAPIDTRIAGE_ALLOWED_HOSTS`. A 500 response gives the `crash_id` only; the crash
   report's local path is no longer sent to the client (read it through

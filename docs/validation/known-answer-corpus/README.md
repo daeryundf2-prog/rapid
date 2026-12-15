@@ -4,7 +4,7 @@ Status: designed only
 Date: 2026-06-17
 Scope: E01/Ex01 recovery validation design for future external evidence runs
 
-This directory defines the known-answer corpus needed before RapidForensic can make report-defensible E01/Ex01 recovery claims.
+This directory defines the known-answer corpus needed before Rapid can make report-defensible E01/Ex01 recovery claims.
 
 It does not contain evidence images, recovered files, external tool exports, or executed validation results. Those artifacts must stay outside Git unless a future policy explicitly approves a tiny synthetic text fixture.
 
@@ -16,9 +16,9 @@ It does not contain evidence images, recovered files, external tool exports, or 
 | `truth-manifest-schema-v1.md` | Versioned schema for expected answers, evidence provenance, hashes, tool runs, and measurable outcomes. |
 | [truth-manifest-schema-v1.schema.json](truth-manifest-schema-v1.schema.json) | Machine-readable JSON Schema for the designed truth manifest contract. |
 | [validation-result-schema-v1.schema.json](validation-result-schema-v1.schema.json) | Machine-readable JSON Schema for `known-answer-qc --json` PASS, FAIL, and ERROR output. |
-| [observed-results-schema-v1.schema.json](observed-results-schema-v1.schema.json) | Normalized comparison input schema for RapidForensic, trusted/reference tools, manual review, or synthetic fixtures. |
+| [observed-results-schema-v1.schema.json](observed-results-schema-v1.schema.json) | Normalized comparison input schema for Rapid, trusted/reference tools, manual review, or synthetic fixtures. |
 | [trusted-diff-result-schema-v1.schema.json](trusted-diff-result-schema-v1.schema.json) | Machine-readable schema for `trusted-diff` PASS, FAIL, and ERROR output. |
-| `trusted-tool-diff-protocol.md` | Protocol for comparing RapidForensic results with libewf, Sleuth Kit, and vendor or manual review exports. |
+| `trusted-tool-diff-protocol.md` | Protocol for comparing Rapid results with libewf, Sleuth Kit, and vendor or manual review exports. |
 | `validation-matrix.md` | Pass/fail execution matrix for E01, Ex01, recovery, corruption, Unicode, SSD/TRIM, and scale cases. |
 | `t1-minimal-e01-ex01-corpus-procedure.md` | External T1 E01/Ex01 execution procedure; documented only, not executed. |
 | `templates/` | Schema-valid T1 manifest examples with dummy hashes; not release evidence. |
@@ -89,7 +89,7 @@ The `--json` output is a pure JSON object and must validate against `validation-
 
 ## Trusted Diff Usage
 
-Compare normalized synthetic RapidForensic and trusted/reference outputs:
+Compare normalized synthetic Rapid and trusted/reference outputs:
 
 ```bash
 python scripts/trusted-diff.py \

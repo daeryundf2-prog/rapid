@@ -1,4 +1,4 @@
-# RapidForensic Next Roadmap (Post-Engineering-Baseline)
+# Rapid Next Roadmap (Post-Engineering-Baseline)
 
 Created: 2026-09-08
 Last updated: 2026-09-09 (Track B complete)
@@ -47,7 +47,7 @@ signoffs. Order matters because later items reuse earlier corpora.
    and fill `docs/validation/windows-t1-operator-inputs.md`.
 2. Generate the synthetic source tree; acquire real E01 and Ex01 images;
    record hashes, tool versions, chain of custody.
-3. Run RapidForensic e01-smoke/e01-known-answer end-to-end; attach
+3. Run Rapid e01-smoke/e01-known-answer end-to-end; attach
    transcripts; export normalized results.
 4. Trusted-tool diffs in this order (each builds on the host setup):
    - EVTX vs EvtxECmd/Hayabusa — verify the BinXML EventRecordID join

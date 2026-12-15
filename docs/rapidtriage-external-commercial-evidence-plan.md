@@ -1,6 +1,6 @@
-# RapidTriage External Commercial Evidence Plan
+# Rapid External Commercial Evidence Plan
 
-This plan tracks the evidence that cannot be honestly produced by repository code alone. These items must be attached from real release hosts, independent reviewers, lab environments, or operator-owned support processes before RapidTriage can claim commercial-grade readiness.
+This plan tracks the evidence that cannot be honestly produced by repository code alone. These items must be attached from real release hosts, independent reviewers, lab environments, or operator-owned support processes before Rapid can claim commercial-grade readiness.
 
 ## Phase 1 - Release Artifact Evidence
 
@@ -196,4 +196,4 @@ Required item checks:
 
 ## Current Boundary
 
-RapidTriage can internally generate scripts, manifests, smoke outputs, and release evidence reports. It cannot honestly generate signing certificates, notarization tickets, clean-host smoke proof, independent lab signoff, real CI run URLs, malicious-corpus licenses, staffed support evidence, or legal admissibility by itself.
+Rapid can internally generate scripts, manifests, smoke outputs, and release evidence reports. It cannot honestly generate signing certificates, notarization tickets, clean-host smoke proof, independent lab signoff, real CI run URLs, malicious-corpus licenses, staffed support evidence, or legal admissibility by itself.

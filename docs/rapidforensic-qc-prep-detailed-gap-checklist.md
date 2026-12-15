@@ -1,4 +1,4 @@
-# RapidForensic QC-Prep Detailed Gap Checklist
+# Rapid QC-Prep Detailed Gap Checklist
 
 Last updated: 2026-05-11
 

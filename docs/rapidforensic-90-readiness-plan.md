@@ -1,4 +1,4 @@
-# RapidForensic 90-Point Readiness Plan
+# Rapid 90-Point Readiness Plan
 
 Last verified: 2026-05-11
 
@@ -124,7 +124,7 @@ Actions:
 1. Run `rapidtriage validation-diff-runners --output runner-matrix.json --json`.
 2. Generate trusted-tool exports with captured command lines and versions.
 3. Run `rapidtriage cross-tool-validate` with `--source-evidence`, `--tool-version`, `--tool-command`, `--independent-report`, and `--corpus-scope`.
-4. Triage mismatch dashboard rows into RapidForensic bug, trusted-tool difference, schema limitation, or human-review-required.
+4. Triage mismatch dashboard rows into Rapid bug, trusted-tool difference, schema limitation, or human-review-required.
 5. Re-run readiness with passing validation package evidence.
 
 Required evidence:

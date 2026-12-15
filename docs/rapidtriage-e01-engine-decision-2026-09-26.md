@@ -1,5 +1,7 @@
 # E01 Decoding Engine Decision — 2026-09-26
 
+> 현재 제품 이름은 Rapid입니다.
+
 Status: accepted (engineering-grade). Real-evidence sign-off remains a
 separate gate per the RapidForensic Validation Contract.
 
