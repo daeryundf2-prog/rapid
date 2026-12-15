@@ -23,8 +23,9 @@ _STATE = "shared_case_access"
 _LOG = logging.getLogger(__name__)
 _DENIED = "RapidTriage case access is not allowed"
 
-# Match resolved route templates, not request strings. A route with an unreviewed
-# secondary resource (for example a caller-chosen database or another run) is absent.
+# WHY: match resolved route templates, not request strings. A route with an unreviewed
+# secondary resource (for example a caller-chosen database or another run) is absent,
+# so a shared token cannot reach evidence outside the granted case.
 _WORKSPACE_READ = frozenset({
     "/api/cases/{case_id}", "/api/cases/{case_id}/evidence",
     "/api/cases/{case_id}/runs", "/api/cases/{case_id}/notes",

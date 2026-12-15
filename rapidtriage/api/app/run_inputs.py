@@ -55,7 +55,7 @@ def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str, read
     return None
 
 
-#: What a rule file may be named (``core.rules.detect_rule_format``: YARA-lite, JSON, YAML).
+# WHY: the rule formats ``core.rules.detect_rule_format`` reads: YARA-lite, JSON, YAML.
 RULE_FILE_SUFFIXES = frozenset({".json", ".yaml", ".yml", *YARA_RULE_EXTS})
 RUN_INPUT_FILE_SCOPE = f"런 증거 루트·출력 폴더 또는 서버 허용 루트({ANALYSIS_ROOTS_ENV}·{ANALYSIS_OUTPUT_ROOTS_ENV})"
 
@@ -72,7 +72,7 @@ def run_input_file_roots(
     API serves (``archive_known_good_feeds``) and a rule file is read and
     parsed, so an unconfined path hands server files to whoever holds a token.
     """
-    # Keep the approved canonical evidence path. Re-resolving it here could
+    # WHY: keep the approved canonical evidence path. Re-resolving it here could
     # add a different directory to the allowlist after capture_root checked it.
     outputs = extra_analysis_roots(ANALYSIS_OUTPUT_ROOTS_ENV)
     roots = [Path(root), *extra_analysis_roots(ANALYSIS_ROOTS_ENV), *outputs]
@@ -101,8 +101,8 @@ def checked_run_input_file(
     except HTTPException as exc:
         raise as_422(exc) from exc
     if approved_inputs is not None:
-        # Resolve the trusted root spelling only (e.g. /var on macOS).
-        # Every component below it, including the leaf, must be link-free.
+        # WHY: resolve the trusted root spelling only (e.g. /var on macOS). Every component
+        # below it, including the leaf, must be link-free so the approved evidence is what is read.
         base = max((p for p in roots if Path(lexical).is_relative_to(p)), key=lambda p: len(p.parts))
         path = base.resolve() / Path(lexical).relative_to(base)
         try:
@@ -173,16 +173,17 @@ def checked_run_inputs(
     under the run's own root/output folder or a configured root
     (``run_input_file_roots``), which also holds with neither list set.
     """
-    # A path from the other OS is named before the root list is consulted: "윈도우 경로입니다 …"
-    # tells the examiner what to type, where a confinement 422 only says it is outside the roots.
+    # WHY: a path from the other OS is named before the root list is consulted: "윈도우 경로입니다 …"
+    # tells the examiner what to type, where a confinement 422 only says the evidence path is
+    # outside the roots.
     foreign = foreign_path_message(root)
     if foreign:
         raise HTTPException(status_code=400, detail=foreign)
     checked_root = checked_local_path(root, label="런 증거", confine_to_analysis_roots=True)
     checked_output = checked_run_output_dir(output_dir, root=checked_root, mode=mode, read_only=read_only)
     try:
-        # Probing the root (is_file/resolve) raises EACCES on a folder the service account cannot
-        # traverse: that is the examiner's path, a 400, not a crash report.
+        # WHY: probing the evidence root (is_file/resolve) raises EACCES on a folder the service
+        # account cannot traverse: that is the examiner's path, a 400, not a crash report.
         own_output = checked_output or default_run_output_dir(
             Path(checked_root).resolve(), mode, read_only=read_only
         )
@@ -300,7 +301,7 @@ def check_retry_paths(job: RunJob, *, resume: bool, lookup: Callable[[str], RunJ
         for name in request.approved_inputs.keys() | approval.identities.keys():
             previous = request.approved_inputs.get(name)
             current = approval.identities.get(name)
-            # A folder (the evidence root, a feed folder) stays the same folder while entries
+            # WHY: a folder (the evidence root, a feed folder) stays the same folder while entries
             # come and go below it (run outputs, a .DS_Store); its members are captured anew.
             if previous and current and stat.S_ISDIR(previous[4]) and same_directory(previous, current):
                 continue

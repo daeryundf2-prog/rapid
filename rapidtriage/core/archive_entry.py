@@ -143,7 +143,7 @@ class _ZipMetadataReader:
         remaining = self.remaining
         if remaining is None:
             return self._stream.read(size)
-        # On some ZIP forms the stdlib reads the tail with no explicit size.
+        # WHY: on some ZIP forms the stdlib reads the tail with no explicit size.
         if size > remaining:
             raise self._too_large()
         data = self._stream.read(remaining + 1 if size < 0 else size)
@@ -247,7 +247,7 @@ def entry_kind(name: str, *, is_directory: bool) -> str:
         return "folder"
     leaf = name.rsplit("/", 1)[-1]
     if leaf in {"", "."}:
-        # POSIX normalises trailing separators and "/."; retain that edge-case behaviour.
+        # WHY: PurePosixPath normalises trailing separators and "/." in ZIP member names; keep that edge case.
         leaf = PurePosixPath(name).name
     stem, _, tail = leaf.rpartition(".")
     suffix = f".{tail.lower()}" if stem and tail else ""
@@ -279,7 +279,7 @@ def list_archive_entries(
     matched = 0
     encrypted_count = 0
     entries = []
-    # zipfile owns the directory list. Keep only the requested page and counters here,
+    # WHY: zipfile owns the ZIP directory list. Keep only the requested page and counters here,
     # not a second collection proportional to the number of archive members.
     for info in infos:
         own = entry_kind(info.filename, is_directory=info.is_dir())

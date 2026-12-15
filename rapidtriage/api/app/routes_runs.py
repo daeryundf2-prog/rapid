@@ -168,7 +168,6 @@ from .triage_flags import (
     parse_flag_query,
 )
 
-# Keep the original input-helper API for callers importing from this module.
 RULE_FILE_SUFFIXES = run_inputs.RULE_FILE_SUFFIXES
 RUN_INPUT_FILE_SCOPE = run_inputs.RUN_INPUT_FILE_SCOPE
 RunInputApproval = run_inputs.RunInputApproval

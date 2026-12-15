@@ -4,8 +4,8 @@ import { expect, type Locator, test } from "@playwright/test";
 
 const file = "invoice-wire-transfer.txt";
 
-// Both paths use real user controls after seeding the same synthetic case. The menu path
-// can run unchanged on the previous build, before the viewer gained its direct button.
+/* WHY: both paths use real user controls after seeding the same synthetic evidence case. The menu
+   path can run unchanged on the previous build, before the viewer gained its direct button. */
 for (const path of ["menu", "direct"] as const) {
   test(`case → original → report → CSV (${path})`, async ({ page, request }, info) => {
     const output = info.outputPath("sample");

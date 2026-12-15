@@ -10,7 +10,7 @@ from rapidtriage.core.archive_entry import list_archive_entries
 
 
 def test_page_allocations_are_bounded_after_zip_metadata_is_loaded():
-    # Preload the central-directory objects to isolate the page builder's extra memory.
+    # WHY: preload the ZIP central-directory objects to isolate the page builder's extra memory.
     repeated = zipfile.ZipInfo("folder/record.txt")
     infos = [repeated] * 50_000
 
@@ -43,7 +43,11 @@ def test_page_allocations_are_bounded_after_zip_metadata_is_loaded():
 def test_large_metadata_is_refused_without_disabling_large_member_preview(tmp_path):
     import pytest
 
-    from rapidtriage.core.archive_entry import ArchiveEntryError, open_source, resolve_archive_entry
+    from rapidtriage.core.archive_entry import (
+        ArchiveEntryError,
+        open_source,
+        resolve_archive_entry,
+    )
 
     many = tmp_path / "many.zip"
     with zipfile.ZipFile(many, "w") as archive:
@@ -68,7 +72,7 @@ def test_normal_member_names_need_no_full_path_normalization():
     from rapidtriage.core.archive_entry import entry_kind
 
     sample = [f"deep/folder/record-{i}.PDF" for i in range(50)]
-    # Keep expensive full path parsing out of the ordinary per-member classification loop.
+    # WHY: full path parsing stays out of the per-member loop that classifies every ZIP entry.
     with patch("rapidtriage.core.archive_entry.PurePosixPath", side_effect=AssertionError("full path parsing")):
         assert [entry_kind(name, is_directory=False) for name in sample] == ["document"] * len(sample)
 
@@ -76,7 +80,11 @@ def test_normal_member_names_need_no_full_path_normalization():
 def test_member_suffix_classification_matches_posix_rules_for_edge_cases():
     from pathlib import PurePosixPath
 
-    from rapidtriage.core.archive_entry import ENTRY_KIND_SUFFIXES, NESTED_ARCHIVE_SUFFIXES, entry_kind
+    from rapidtriage.core.archive_entry import (
+        ENTRY_KIND_SUFFIXES,
+        NESTED_ARCHIVE_SUFFIXES,
+        entry_kind,
+    )
 
     for name in (".txt", "..txt", "report.txt/.", "report.txt//", "report.txt/..", "file.", "", "x/.db", "book.tar.gz", "단계/보고서.PDF"):
         suffix = PurePosixPath(name).suffix.lower()

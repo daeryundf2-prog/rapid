@@ -62,7 +62,7 @@ def _write_verified_member(bundle: zipfile.ZipFile, folder: Path, name: str, siz
     path = folder / name
     try:
         with open_approved(path) as source:
-            # Preserve the exported file's ZIP metadata as ZipFile.write did.
+            # WHY: preserve the exported file's ZIP metadata as ZipFile.write did.
             info = zipfile.ZipInfo.from_file(path, name)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.file_size = size
@@ -96,7 +96,7 @@ def verified_extract_zip(folder: Path, *, max_bytes: int) -> Path:
     raw, members = _read_manifest(folder, max_bytes)
     generation = hashlib.sha256(folder.name.encode("utf-8") + bytes(1) + raw).hexdigest()
     prefix = f".extract-verified-v1-{generation}-"
-    # Permit ZIP headers and compression overhead beyond the original byte limit.
+    # WHY: permit ZIP headers and compression overhead beyond the original byte limit.
     maximum = max_bytes + _MANIFEST_LIMIT
     for candidate in sorted(folder.parent.glob(f"{prefix}*.zip")):
         expected = candidate.stem.removeprefix(prefix)

@@ -160,7 +160,7 @@ def run_extract(
             "original_path": str(source_path),
             "extracted_path": str(destination_path),
             "relative_path": destination_relative.as_posix(),
-            # This identifies the exported bytes, not a separate acquisition-time source hash.
+            # WHY: this identifies the exported bytes, not a separate acquisition-time source hash.
             "sha256": compute_sha256(destination_path),
             "modified_at": dt.datetime.fromtimestamp(source_stat.st_mtime, tz=dt.timezone.utc).isoformat(),
             "size": copied_size,

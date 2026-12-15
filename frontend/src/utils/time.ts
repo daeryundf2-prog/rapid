@@ -41,7 +41,7 @@ function validCalendarTime(
 
 function validIsoInput(value: string): boolean {
   const match = ISO_INPUT.exec(value);
-  if (!match) return true; // Keep the old fallback for non-ISO display inputs.
+  if (!match) return true; // WHY: non-ISO timestamp display inputs keep the old fallback.
   const [, year, month, day, h, m, s, offset] = match;
   return validCalendarTime(year, month, day, h, m, s, offset);
 }
