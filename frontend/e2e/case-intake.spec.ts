@@ -254,7 +254,7 @@ test("Q-X2: a run without a case keeps working and offers 케이스에 연결", 
       .getByRole("link")
       .filter({ hasText: runId.slice(0, 8) })
       .first(),
-  ).toContainText("케이스 없음");
+  ).toContainText("케이스 미지정");
   await page.evaluate((run) => {
     window.location.hash = `#/case/${run}/intake`;
   }, runId);

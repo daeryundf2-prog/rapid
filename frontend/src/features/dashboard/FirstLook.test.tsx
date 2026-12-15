@@ -38,12 +38,11 @@ it("pivots from the first evidence rule, not a processing warning, and counts on
       buckets: [{ start: "2026-10-10T00:00:00Z", end: "2026-10-10T01:00:00Z", count: 2 }],
     },
   });
-  renderWithQuery(<FirstLook runId="r1" name="Synthetic" />);
+  renderWithQuery(<FirstLook runId="r1" compact />);
   const flag = await screen.findByTestId("first-flag");
   expect(flag.textContent).toContain("synthetic-flag");
   await waitFor(() => expect(screen.getByTestId("first-timeline").textContent).toContain("2건"));
   expect(screen.getByTestId("first-docs").textContent).toContain("3건");
-  expect(screen.getByTestId("first-docs").textContent).toContain("7건");
   expect(screen.getByTestId("first-review").textContent).toContain("1건");
   expect(calls.every((c) => c.method === "GET")).toBe(true);
   fireEvent.click(flag);

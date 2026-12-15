@@ -102,7 +102,7 @@ describe("landing card (visual-polish S10)", () => {
     expect(first.querySelector(".landing-case-meta")?.textContent).toContain("문서·부정 조사");
     expect(first.querySelector(".landing-case-evidence")?.textContent).toContain("E-01");
     expect(screen.getAllByRole("link")[1]?.querySelector(".landing-case-title")?.textContent).toBe(
-      "케이스 없음b",
+      "케이스 미지정b",
     );
   });
 

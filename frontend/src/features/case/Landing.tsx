@@ -20,9 +20,9 @@ import { BrandMark } from "../../shell/BrandMark";
 import { keyLabel } from "../../shortcuts";
 import { useRuns, useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
-import { FirstLook } from "../dashboard/FirstLook";
 import { ErrorState } from "../views/ViewState";
 import { useCaseDialogs } from "./dialogs";
+import { ProcessingSummary } from "./ProcessingSummary";
 import { runDeleteBlockedReason } from "./runDeleteRule";
 import "./case.css";
 
@@ -30,7 +30,7 @@ import "./case.css";
 export const LANDING_RECENT_COUNT = 6;
 
 /** Text of the run without a case (quick runs, samples). */
-export const NO_CASE_LABEL = "케이스 없음";
+export const NO_CASE_LABEL = "케이스 미지정";
 
 function TokenForm({ onSaved }: { onSaved: () => void }) {
   const [value, setValue] = useState("");
@@ -139,7 +139,7 @@ function RecentCases() {
         최근 케이스
       </h2>
       {recent[0]?.run.status === "completed" ? (
-        <FirstLook runId={recent[0].run.run_id} name={recent[0].row.name} />
+        <ProcessingSummary runId={recent[0].run.run_id} name={recent[0].row.name} />
       ) : null}
       {recent.length === 0 ? (
         runsStatus === "error" ? (
@@ -178,7 +178,7 @@ function RecentCases() {
                   <span className="landing-case-meta">
                     {when ? <span>마지막 활동 {when}</span> : null}
                     {row.mode ? <span>{row.mode}</span> : null}
-                    <span className="mono">런 {run.run_id.slice(0, 8)}</span>
+                    <span className="mono">처리 ID {run.run_id.slice(0, 8)}</span>
                   </span>
                   {/* The evidence (number + root) last, the path cut in the middle (review #21). */}
                   {run.request?.root ? (

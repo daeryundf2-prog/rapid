@@ -75,6 +75,7 @@ export interface CanonicalCounts {
 
 export interface RunSummary {
   mode?: string;
+  generated_at?: string;
   root?: string;
   output_dir?: string;
   summary?: {
