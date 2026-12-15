@@ -604,11 +604,16 @@
 }
 
 .viewer-find-bar {
+  position: sticky;
+  top: calc(-1 * var(--space-3));
+  z-index: 1;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: var(--space-1) var(--space-2);
   margin-block-end: var(--space-2);
+  padding-block: var(--space-3) var(--space-1);
+  background: var(--bg-panel);
 }
 
 .viewer-find-bar label {
