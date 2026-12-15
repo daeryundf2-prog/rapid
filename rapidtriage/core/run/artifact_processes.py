@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import os
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -49,7 +49,17 @@ def worker_state() -> WorkerState:
     )
 
 
-def init_worker(state: WorkerState) -> None:
+_CANCEL_EVENTS: Mapping[str, Any] = {}
+
+
+def cancel_events(kinds: Iterable[str], context: Any) -> dict[str, Any]:
+    """One event per provider, made before the pool starts so its workers inherit them."""
+    return {kind: context.Event() for kind in kinds}
+
+
+def init_worker(state: WorkerState, cancel: Mapping[str, Any] | None = None) -> None:
+    global _CANCEL_EVENTS
+    _CANCEL_EVENTS = dict(cancel or {})
     files.restore_output_dir_registrations(state.tool_output_dirs, state.run_output_dirs)
     collection_index.restore_e01_image_sources(state.image_sources)
     if state.scope_root is not None:
@@ -83,8 +93,11 @@ def collect_in_worker(
     from . import timed_artifact_collection
 
     _take_scope_records()
+    event = _CANCEL_EVENTS.get(kind)
     outcome = timed_artifact_collection(
-        input_root, kind=kind, rule_set=rule_set, records_path=records_path, collector_options=collector_options
+        input_root, kind=kind, rule_set=rule_set, records_path=records_path, collector_options=collector_options,
+        # WHY: the run plan's cancel request lives in the parent; without it a cancelled provider ran to its end and its rows were stored as a complete artifact output.
+        check_cancel=event.is_set if event is not None else None,
     )
     return outcome, _take_scope_records()
 

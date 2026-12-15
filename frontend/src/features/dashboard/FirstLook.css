@@ -17,6 +17,7 @@
   overflow-wrap: anywhere;
 }
 .first-look-head span,
+.first-look-note,
 .first-look-links small {
   display: block;
   color: var(--text-muted);
@@ -27,7 +28,8 @@
   gap: var(--space-2);
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
 }
-.first-look-links button {
+.first-look-links button,
+.first-look-stat {
   padding: var(--space-2);
   min-height: var(--control-h);
   color: var(--text);
@@ -42,6 +44,9 @@
 .first-look-links button:focus-visible {
   background: var(--bg-hover);
   border-color: var(--accent);
+}
+.first-look-stat {
+  cursor: default;
 }
 .first-look-links b {
   color: var(--accent);

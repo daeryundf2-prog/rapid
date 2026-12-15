@@ -75,6 +75,15 @@ export interface CanonicalCounts {
 
 export interface RunSummary {
   mode?: string;
+  generated_at?: string;
+  scan_scope_root?: string;
+  source?: {
+    recovered_root_manifest?: {
+      native_extraction_stats?: { files?: number; deleted_files?: number; [key: string]: unknown };
+      [key: string]: unknown;
+    };
+    [key: string]: unknown;
+  };
   root?: string;
   output_dir?: string;
   summary?: {

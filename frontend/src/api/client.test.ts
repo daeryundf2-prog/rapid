@@ -58,6 +58,14 @@ describe("captureFragmentToken", () => {
     expect(window.sessionStorage.getItem("rapidtriage.authToken")).toBe("dummy-v1");
     expect(window.localStorage.getItem("rapidtriage.authToken")).toBeNull();
   });
+
+  it("leaves the shared legacy token to the main window in the viewer window", () => {
+    window.history.replaceState(null, "", "/v2/?popout=viewer");
+    window.localStorage.setItem("rapidtriage.authToken", "dummy-v1");
+    expect(authToken()).toBe("");
+    expect(window.localStorage.getItem("rapidtriage.authToken")).toBe("dummy-v1");
+    expect(window.sessionStorage.getItem("rapidtriage.authToken")).toBeNull();
+  });
 });
 
 describe("api", () => {

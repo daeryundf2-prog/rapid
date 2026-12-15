@@ -8180,6 +8180,17 @@
       "api": [],
       "context": "features/case/Landing.tsx#Landing"
     },
+    "landing-direct-read": {
+      "label": "landing-direct-read",
+      "kind": "panel",
+      "selector": {
+        "testId": "landing-direct-read"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/Landing.tsx#RecentCases"
+    },
     "landing-open": {
       "label": "케이스 열기",
       "kind": "action",
@@ -9397,6 +9408,17 @@
       "shortcut": null,
       "api": [],
       "context": "features/dashboard/cards.tsx#ProcessingCard"
+    },
+    "processing-summary": {
+      "label": "처리 현황",
+      "kind": "panel",
+      "selector": {
+        "testId": "processing-summary"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ProcessingSummary.tsx#ProcessingSummary"
     },
     "quick-undetermined": {
       "label": "quick-undetermined",
@@ -11644,6 +11666,72 @@
       "shortcut": null,
       "api": [],
       "context": "features/stages/ProcessStage.tsx#StepList"
+    },
+    "summary-collected": {
+      "label": "summary-collected",
+      "kind": "panel",
+      "selector": {
+        "testId": "summary-collected"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ProcessingSummary.tsx#ProcessingSummary"
+    },
+    "summary-exceptions": {
+      "label": "summary-exceptions",
+      "kind": "action",
+      "selector": {
+        "testId": "summary-exceptions"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ProcessingSummary.tsx#ProcessingSummary"
+    },
+    "summary-processed": {
+      "label": "summary-processed",
+      "kind": "panel",
+      "selector": {
+        "testId": "summary-processed"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ProcessingSummary.tsx#ProcessingSummary"
+    },
+    "summary-records": {
+      "label": "summary-records",
+      "kind": "action",
+      "selector": {
+        "testId": "summary-records"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ProcessingSummary.tsx#ProcessingSummary"
+    },
+    "summary-reviewable": {
+      "label": "summary-reviewable",
+      "kind": "action",
+      "selector": {
+        "testId": "summary-reviewable"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ProcessingSummary.tsx#ProcessingSummary"
+    },
+    "summary-timeline": {
+      "label": "summary-timeline",
+      "kind": "action",
+      "selector": {
+        "testId": "summary-timeline"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ProcessingSummary.tsx#ProcessingSummary"
     },
     "tag-manager": {
       "label": "tag-manager",

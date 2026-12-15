@@ -12,15 +12,7 @@ import "./FirstLook.css";
 const n = (value?: number) => (value == null ? "미확인" : `${value.toLocaleString("ko-KR")}건`);
 
 // WHY: Machine matches alone cannot establish an examiner's verdict, so these links stay read-only and never create a review DB.
-export function FirstLook({
-  runId,
-  name,
-  compact = false,
-}: {
-  runId: string;
-  name?: string;
-  compact?: boolean;
-}) {
+export function FirstLook({ runId, compact = false }: { runId: string; compact?: boolean }) {
   const { navigate } = useRoute();
   const summary = useQuery({
     queryKey: ["run-summary", runId],
@@ -57,14 +49,9 @@ export function FirstLook({
     <section className={compact ? "first-look first-look-compact" : "first-look"} aria-label="먼저 볼 것">
       <div className="first-look-head">
         <strong>먼저 볼 것</strong>
-        {name ? (
-          <span>
-            {name} · 런 {runId.slice(0, 8)}
-          </span>
-        ) : null}
         <span>의심 후보는 검토 순서일 뿐, 확정 소견이 아님</span>
       </div>
-      {(name !== undefined || compact) && first?.route && (
+      {compact && first?.route && (
         <button
           type="button"
           className="button"
@@ -133,9 +120,7 @@ export function FirstLook({
           >
             보고서용 보기 · 아티팩트 {n(c?.artifacts)}
           </button>
-          {name === undefined && (
-            <CommandButton testId="first-carve" command="analysis.run.carve" label="카빙 분석…" />
-          )}
+          <CommandButton testId="first-carve" command="analysis.run.carve" label="카빙 분석…" />
           {c?.validation_issues ? (
             <strong>검증 문제 {n(c.validation_issues)} · 접수에서 먼저 확인</strong>
           ) : null}
