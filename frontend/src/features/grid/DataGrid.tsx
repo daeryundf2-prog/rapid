@@ -1702,7 +1702,8 @@ export function DataGrid(props: DataGridProps = {}) {
           download={() => {
             void exportDraft().then(
               (notice) => toast.show(notice, "info"),
-              (error: unknown) => toast.show(error instanceof Error ? error.message : "초안 CSV 다운로드 실패", "error"),
+              (error: unknown) =>
+                toast.show(error instanceof Error ? error.message : "초안 CSV 다운로드 실패", "error"),
             );
           }}
         />
