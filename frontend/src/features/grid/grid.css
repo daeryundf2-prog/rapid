@@ -798,16 +798,38 @@
 /* Column note (X7 / F27): the values of auto-hidden uniform columns, the empty ones and how to
    fill them, one wrapping line above the table. Each column name re-shows its column. */
 .grid-colnote {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-1) var(--space-3);
   margin: 0;
-  padding: var(--space-1) var(--space-2);
+  padding: 0 var(--space-2);
   font-size: var(--fs-table-aux);
   color: var(--text-muted);
   background: var(--bg-panel);
   border-bottom: 1px solid var(--line-subtle);
+}
+
+.grid-colnote > summary {
+  width: fit-content;
+  min-height: 24px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius);
+  line-height: 24px;
+  cursor: pointer;
+}
+
+.grid-colnote > summary:hover {
+  color: var(--text);
+}
+
+.grid-colnote > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.grid-colnote-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding-block: var(--space-1);
 }
 
 .grid-colnote-part {
@@ -1057,7 +1079,8 @@
   color: var(--danger);
 }
 
-/* Catalogue time cells (viewer-families U-F3): the timestamp kind as a chip before the time. */
+/* Catalogue time cells (viewer-families U-F3): the time in full, then its kind as a chip that
+   yields first in a narrow column (the kind is also the cell's tooltip). */
 .ts-cell {
   display: inline-flex;
   align-items: center;
@@ -1066,8 +1089,16 @@
   max-width: 100%;
 }
 
-.ts-kind-chip {
+.ts-cell > .grid-cell-text {
   flex: none;
+}
+
+.ts-kind-chip {
+  order: 1;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 0 4px;
   border: 1px solid var(--line);
   border-radius: var(--radius-sm);

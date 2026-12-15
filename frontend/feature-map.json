@@ -4220,6 +4220,17 @@
       "api": [],
       "context": "features/grid/ColumnNote.tsx#ColumnNote"
     },
+    "column-note.button.summary": {
+      "label": "summary",
+      "kind": "action",
+      "selector": {
+        "testId": "column-note.button.summary"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/ColumnNote.tsx#ColumnNote"
+    },
     "command-disabled-reason": {
       "label": "command-disabled-reason",
       "kind": "panel",
