@@ -4,8 +4,10 @@ import {
   associationSentence,
   canRehash,
   comparedAlgorithm,
+  comparedReference,
   itemSeal,
   itemSealWord,
+  referenceLabel,
   runSeal,
   SEAL_META,
   sealSentence,
@@ -36,6 +38,54 @@ function evidence(overrides: Partial<CaseEvidence> = {}): CaseEvidence {
 }
 
 const SHA = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+
+describe("evidence hash reference label (E01 embedded vs entered value)", () => {
+  it("names the EWF's own embedded hash when no expected value was entered", () => {
+    const item = evidence({
+      source_type: "e01",
+      hash_status: "matched",
+      hash_reference: "ewf_embedded",
+      hash_compared_algorithm: "md5",
+      hashes: { md5: "a".repeat(32) },
+    });
+    expect(comparedReference(item)).toBe("ewf_embedded");
+    expect(referenceLabel(item)).toBe("E01 내장 MD5");
+    expect(itemSealWord(item)).toBe("대조 일치 · E01 내장 MD5");
+  });
+
+  it("names the examiner's entered value when that is what was compared", () => {
+    const item = evidence({
+      source_type: "e01",
+      hash_status: "matched",
+      hash_reference: "user_expected",
+      hash_compared_algorithm: "sha256",
+      hashes: { sha256: SHA },
+    });
+    expect(comparedReference(item)).toBe("user_expected");
+    expect(referenceLabel(item)).toBe("입력한 기대값");
+    expect(itemSealWord(item)).toBe("대조 일치 · 입력한 기대값");
+  });
+
+  it("defaults to the entered value for older payloads with no hash_reference", () => {
+    const item = evidence({
+      hash_status: "matched",
+      hash_compared_algorithm: "sha256",
+      hashes: { sha256: SHA },
+    });
+    expect(comparedReference(item)).toBe("user_expected");
+    expect(referenceLabel(item)).toBe("입력한 기대값");
+  });
+
+  it("stays plain on a mismatch: no reference suffix", () => {
+    const item = evidence({ hash_status: "mismatched", hash_reference: "ewf_embedded" });
+    expect(itemSealWord(item)).toBe("불일치");
+  });
+
+  it("has no reference before a hash finishes", () => {
+    expect(comparedReference(evidence({ hash_status: "computed" }))).toBeUndefined();
+    expect(referenceLabel(evidence({ hash_status: "computed" }))).toBe("");
+  });
+});
 
 describe("sealState (F8)", () => {
   it("is 깨짐 when any item mismatched or failed, whatever the others are", () => {
@@ -145,7 +195,7 @@ describe("sealState (F8)", () => {
       expect(seal.association).toBe("unresolved");
       expect(seal.items).toEqual([]);
       expect(seal.stampText).toBeUndefined();
-      expect(sealSentence(seal)).toBe("증거 무결성: 해시 미검증, 이 런의 증거를 특정할 수 없음");
+      expect(sealSentence(seal)).toBe("증거 무결성: 해시 미검증, 이 처리 작업의 증거를 특정할 수 없음");
       expect(associationSentence(seal)).toContain("특정할 수 없어");
     }
   });
@@ -168,8 +218,10 @@ describe("sealState (F8)", () => {
     expect(seal.stampText).toBeUndefined();
     expect(seal.items).toEqual([registered]);
     expect(itemSeal(registered)).toBe("matched");
-    expect(sealSentence(seal)).toBe("증거 무결성: 해시 미검증, 강제 연결된 증거 (런 입력과 경로가 다름)");
-    expect(associationSentence(seal)).toContain("런 입력 A.bin · 등록 증거 B.bin");
+    expect(sealSentence(seal)).toBe(
+      "증거 무결성: 해시 미검증, 강제 연결된 증거 (처리 작업 입력과 경로가 다름)",
+    );
+    expect(associationSentence(seal)).toContain("처리 작업 입력 A.bin · 등록 증거 B.bin");
     expect(sealSentence(seal)).not.toContain(SHA.slice(0, 8));
   });
 

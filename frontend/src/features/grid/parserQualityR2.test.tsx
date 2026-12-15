@@ -123,7 +123,7 @@ describe("timeline labels[] (parser-quality r2: one event per record and instant
   });
 });
 
-describe("files inventory scope (전체 파일(인벤토리), 기타 (스캔 제외))", () => {
+describe("files inventory scope", () => {
   it("maps route categories to scope=inventory requests", () => {
     expect(parseFilesCategory(undefined)).toEqual({ rowsKey: "candidates" });
     expect(parseFilesCategory("documents")).toEqual({ category: "documents", rowsKey: "candidates" });

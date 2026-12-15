@@ -30,6 +30,8 @@ import type { ColumnSpec } from "./types";
 
 /** Everything the grid commands need from the live grid; read through a ref so commands stay stable. */
 export interface GridCommandHost {
+  reportDraft?: { reason: string; download: () => string };
+  exportIssue?: string;
   runId: string | null;
   collection: CollectionRef;
   getFocusedRow: () => GridRow | undefined;
@@ -395,6 +397,7 @@ export function buildGridCommands(hostRef: { current: GridCommandHost }): Comman
           return verdictDisabledReason(action as MarkAction, gridScopeContext(h, ctx));
         }
         if (action === "extract") {
+          if (h.exportIssue) return h.exportIssue;
           const paths = new Set(rows.map((r) => r.sourcePath).filter(Boolean));
           if (paths.size === 0) return NO_PATH;
           if (paths.size > EXTRACT_LIMIT) return `한 번에 ${EXTRACT_LIMIT}건까지 추출할 수 있습니다.`;
@@ -586,8 +589,10 @@ export function buildRowExtractCommand(hostRef: { current: GridCommandHost }): C
       if (!h.runId) return "열린 케이스가 없습니다.";
       const rows = targets();
       if (rows.length === 0) return NO_ROW;
+      if (h.exportIssue) return h.exportIssue;
       if (!rows.some((r) => r.sourcePath)) return NO_PATH;
-      if (rows.length > EXTRACT_LIMIT) return `한 번에 ${EXTRACT_LIMIT}건까지 추출할 수 있습니다.`;
+      if (new Set(rows.map((r) => r.sourcePath).filter(Boolean)).size > EXTRACT_LIMIT)
+        return `한 번에 ${EXTRACT_LIMIT}건까지 추출할 수 있습니다.`;
       return undefined;
     },
     run: async () => {

@@ -6,9 +6,8 @@
 import { useCallback } from "react";
 import { useShallow } from "zustand/react/shallow";
 import type { CollectionId } from "../contracts/collection";
-import type { ViewerMode, ViewerTarget } from "../contracts/viewer";
 import type { ExplorerView, Route } from "../router";
-import { type Density, effectiveTheme, type PanelLayout, type SystemTheme, type Theme } from "./slices/prefs";
+import type { PanelLayout } from "./slices/prefs";
 import type { NavigateOptions, OpenCollectionOptions } from "./slices/route";
 import { artifactRunRevision, currentRun } from "./slices/runs";
 import { type AppState, useAppStore } from "./store";
@@ -31,96 +30,6 @@ export function useRoute(): RouteApi {
       navigate: s.navigate,
       patchRoute: s.patchRoute,
       openCollection: s.openCollection,
-    })),
-  );
-}
-
-export interface SelectionApi {
-  focusedRowKey: string | null;
-  selectedRowKeys: string[];
-  focusRow: (rowKey: string | null) => void;
-  setSelectedRows: (rowKeys: string[]) => void;
-  toggleRowSelected: (rowKey: string) => void;
-  clearSelection: () => void;
-}
-
-/** Grid focus + multi-selection; cleared automatically when the collection changes. */
-export function useSelection(): SelectionApi {
-  return useAppStore(
-    useShallow((s: AppState) => ({
-      focusedRowKey: s.focusedRowKey,
-      selectedRowKeys: s.selectedRowKeys,
-      focusRow: s.focusRow,
-      setSelectedRows: s.setSelectedRows,
-      toggleRowSelected: s.toggleRowSelected,
-      clearSelection: s.clearSelection,
-    })),
-  );
-}
-
-export interface ViewerTargetApi {
-  target: ViewerTarget | null;
-  setTarget: (target: ViewerTarget | null) => void;
-  /** Mode from the URL (`mode=`), undefined = let the viewer auto-select. */
-  mode: ViewerMode | undefined;
-  setMode: (mode: ViewerMode | undefined) => void;
-  /** True when the viewer is rendered as the < 1200 px overlay drawer. */
-  isDrawer: boolean;
-  drawerOpen: boolean;
-}
-
-/** The row the always-open viewer follows, mirrored into `row=` / `mode=`. */
-export function useViewerTarget(): ViewerTargetApi {
-  return useAppStore(
-    useShallow((s: AppState) => ({
-      target: s.viewerTarget,
-      setTarget: s.setViewerTarget,
-      mode: s.route.row ? s.route.mode : undefined,
-      setMode: s.setViewerMode,
-      isDrawer: s.viewerIsDrawer,
-      drawerOpen: s.viewerDrawerOpen,
-    })),
-  );
-}
-
-export interface DensityApi {
-  density: Density;
-  /** Row height in px for virtualisers (24 / 28 / 32). */
-  rowHeight: number;
-  setDensity: (density: Density) => void;
-  cycleDensity: () => void;
-}
-
-export const ROW_HEIGHT: Record<Density, number> = { compact: 24, default: 28, comfortable: 32 };
-
-export function useDensity(): DensityApi {
-  return useAppStore(
-    useShallow((s: AppState) => ({
-      density: s.density,
-      rowHeight: ROW_HEIGHT[s.density],
-      setDensity: s.setDensity,
-      cycleDensity: s.cycleDensity,
-    })),
-  );
-}
-
-export interface ThemeApi {
-  /** Explicit choice; null = following the OS. */
-  theme: Theme | null;
-  /** Mode actually shown. */
-  effectiveTheme: Theme;
-  /** OS light/dark preference (what "시스템 설정 따르기" shows). */
-  systemTheme: SystemTheme;
-  setTheme: (theme: Theme | null) => void;
-}
-
-export function useTheme(): ThemeApi {
-  return useAppStore(
-    useShallow((s: AppState) => ({
-      theme: s.theme,
-      effectiveTheme: effectiveTheme(s.theme, s.systemTheme),
-      systemTheme: s.systemTheme,
-      setTheme: s.setTheme,
     })),
   );
 }

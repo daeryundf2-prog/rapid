@@ -1,10 +1,6 @@
 /**
- * 시간 개요 띠 (fe-audit A1/A2/D1): a compact histogram above the timeline grid that keeps the
- * list in place. Without a range it shows the whole timeline; with one (filter bar `from`/`to`)
- * it shows that range at a finer unit. A bar click zooms to that bar, a drag to the dragged
- * bars; `[` / `]` move to the previous / next range of the same width, `-` zooms out, and a
- * typed time ("2026-04-18 14:30" or a date) opens the 30 minutes around it or that day.
- * It shares the histogram view's query (`["timeline-histogram", runId]`).
+ * WHY: Analysts need to narrow evidence timestamps without leaving the timeline grid.
+ * The strip shares the histogram scope and supports drag, keyboard range selection, pan and jump.
  */
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
@@ -44,7 +40,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
   const source = displayed.data;
   const extent = useMemo(() => {
     const whole = histogram.data ? extentOf(histogram.data) : null;
-    // An explicit bound can admit years excluded by the whole-run plausibility window.
+    // WHY: Explicit evidence timestamp bounds can admit events outside the whole-run plausibility window.
     const selected = hasRange && source ? extentOf(source) : null;
     if (!whole || !selected) return whole ?? selected;
     return { fromMs: Math.min(whole.fromMs, selected.fromMs), toMs: Math.max(whole.toMs, selected.toMs) };
@@ -125,19 +121,27 @@ export function TimelineStrip({ runId }: { runId: string }) {
     );
   }
   if (!source) return null;
+  const allFamilies = Boolean(
+    conditions?.family &&
+      (source.legacyScope || (!source.supports_histogram_rows && source.matched_events === undefined)),
+  );
+  const legacyScope = source.legacyScope ?? (allFamilies ? (hasRange ? "range" : "whole") : undefined);
+  const countText = displayed.isPlaceholderData
+    ? "현재 구간 집계 중…"
+    : `${histogramCounts(source, allFamilies ? "행 필터 미적용" : basis)}${allFamilies ? " (모든 계열)" : ""}`;
 
   const zoomTo = (a: number, b: number) => {
     const picked = rangeOf(buckets, a, b);
     if (!picked) return;
     const count = buckets.slice(Math.min(a, b), Math.max(a, b) + 1).reduce((sum, x) => sum + x.count, 0);
-    openRows(picked.from, picked.to, source.legacyScope);
+    openRows(picked.from, picked.to, legacyScope);
     announce(`시간 범위를 좁혔습니다: ${count.toLocaleString("ko-KR")}건`);
   };
 
   const closeKeyRange = (anchor: TimeBucket, end: TimeBucket) => {
     const fromMs = Math.min(anchor.startMs, end.startMs);
     const toMs = Math.max(anchor.endMs, end.endMs);
-    openRows(new Date(fromMs).toISOString(), new Date(toMs - 1).toISOString(), source.legacyScope);
+    openRows(new Date(fromMs).toISOString(), new Date(toMs - 1).toISOString(), legacyScope);
     announce("선택한 시간 구간의 행을 엽니다");
   };
 
@@ -180,8 +184,15 @@ export function TimelineStrip({ runId }: { runId: string }) {
           <span className="tl-strip-span">
             {range ? rangeText(range, tz) : `전체 기간 ${formatTimeRange(spanFrom, spanTo, tz)}`}
           </span>
-          <span className="tl-strip-count">
-            {displayed.isPlaceholderData ? "현재 구간 집계 중…" : histogramCounts(source, basis)} · {zone}
+          <span
+            className="tl-strip-count"
+            title={
+              allFamilies && !displayed.isPlaceholderData
+                ? "시간 개요는 계열 조건 없이 모든 계열의 이벤트를 셉니다"
+                : undefined
+            }
+          >
+            {countText} · {zone}
           </span>
         </span>
         <button
@@ -236,7 +247,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
           <TimelineJump tz={tz} />
         </span>
       </div>
-      {source.legacyScope ? (
+      {legacyScope && !displayed.isPlaceholderData ? (
         <p className="view-help">막대를 선택하면 기존 필터를 해제하고 해당 구간 전체를 엽니다.</p>
       ) : null}
       {!displayed.isPlaceholderData && changeNote ? <p className="view-help">{changeNote}</p> : null}

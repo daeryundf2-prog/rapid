@@ -60,50 +60,8 @@ def load_observed_results(path: Path) -> tuple[ObservedResults | None, list[Mani
     return ObservedResults(path=path, document=document, items=items), []
 
 
-def observed_result_document(
-    *,
-    source_name: str,
-    source_run_id: str,
-    items: list[ObservedItem],
-    generated_at_utc: str,
-) -> JsonObject:
-    return {
-        "schema_version": "rapidforensic-observed-results-v1",
-        "source_type": "synthetic_fixture",
-        "source_name": source_name,
-        "source_run_id": source_run_id,
-        "release_evidence_status": "engineering_check_only",
-        "generated_at_utc": generated_at_utc,
-        "items": [
-            {
-                "item_id": item.item_id,
-                "normalized_path": item.normalized_path,
-                "observed_status": item.observed_status,
-                "recovery_mode": item.recovery_mode,
-                "size_bytes": item.size_bytes,
-                "sha256": item.sha256,
-                "metadata": {},
-                "source_tool_run_id": source_run_id,
-                "notes": "Normalized export, not raw evidence.",
-            }
-            for item in items
-        ],
-        "summary": {
-            "item_count": len(items),
-            "recovered_count": sum(1 for item in items if item.observed_status == "recovered"),
-            "error_count": sum(1 for item in items if item.observed_status == "error"),
-            "inconclusive_count": sum(1 for item in items if item.observed_status == "inconclusive"),
-        },
-        "notes": "Normalized export, not raw evidence.",
-    }
-
-
 def index_by_path(items: list[ObservedItem]) -> dict[str, ObservedItem]:
     return {item.normalized_path: item for item in items}
-
-
-def duplicate_path_errors(items: list[ObservedItem]) -> list[ManifestValidationError]:
-    return _duplicate_path_errors(items)
 
 
 def _load_schema() -> tuple[JsonObject, ManifestValidationError | None]:

@@ -49,10 +49,8 @@ export function rowReviewKey(row: GridRow): string | null {
 }
 
 /**
- * Row with the stored status/tags/note and the mark's version (`fields.markVersion`, what a write
- * from this row expects; F14). A row whose mark the board leaves out (cleared / assignment-only)
- * gets that mark's version; a row without a mark in a complete map gets version 0 ("no mark");
- * otherwise rows without a mark are returned as-is.
+ * WHY: Verdict attribution needs the full mark; writes need its version even when the board hides
+ * a cleared or assignment-only mark. Only a complete map can establish version 0 for an absent mark.
  */
 export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow {
   if (!map) return row;
@@ -78,13 +76,20 @@ export function overlayReview(row: GridRow, map: ReviewMap | undefined): GridRow
       ...(mark.note ? { note: mark.note } : {}),
       includeInReport: mark.include_in_report,
       ...(typeof mark.version === "number" ? { markVersion: mark.version } : {}),
+      reviewMark: mark,
     },
   };
 }
 
+export interface ReviewMapState {
+  map: ReviewMap | undefined;
+  error: Error | null;
+  refetch: () => void;
+}
+
 /** The run's review map (cached; invalidated after every applied mark). Each load also records the
  * marks' versions, which the next write sends back (F14). */
-export function useReviewMap(runId: string | null, enabled = true): ReviewMap | undefined {
+export function useReviewMap(runId: string | null, enabled = true): ReviewMapState {
   const query = useQuery({
     queryKey: reviewMapKey(runId),
     queryFn: async ({ signal }) => {
@@ -100,7 +105,15 @@ export function useReviewMap(runId: string | null, enabled = true): ReviewMap | 
     staleTime: 30_000,
     retry: false,
   });
-  return query.data;
+  const error =
+    query.error instanceof Error ? query.error : query.error ? new Error(String(query.error)) : null;
+  return {
+    map: query.data,
+    error,
+    refetch: () => {
+      void query.refetch();
+    },
+  };
 }
 
 export function invalidateReviewQueries(queryClient: QueryClient, runId: string): Promise<void> {

@@ -1,6 +1,6 @@
-# RapidTriage macOS/Linux Quick Start
+# Rapid macOS/Linux Quick Start
 
-This guide is for running the local RapidTriage web UI from a source checkout on macOS or Linux.
+This guide is for running the local Rapid web UI from a source checkout on macOS or Linux.
 
 ## Requirements
 
@@ -24,7 +24,7 @@ sh scripts/start-rapidtriage.sh
 The launcher will:
 
 1. Create `.venv` if it does not exist.
-2. Install RapidTriage with web dependencies.
+2. Install Rapid with web dependencies.
 3. Run `rapidtriage doctor`.
 4. Open `http://127.0.0.1:8765` when possible.
 5. Start the local FastAPI web server.
@@ -159,12 +159,12 @@ rapidtriage evidence ./case.E01 --json
 
 Review the JSON fields before running extraction: `tool_preflight` shows libewf/Sleuth Kit availability and versions, `source_integrity` records bounded source hash metadata, and `fallback_guidance` explains the read-only mount/export path if direct tools are missing.
 
-If direct E01 tools are missing or fail, mount/export the image using your trusted forensic workflow and point RapidTriage at the resulting folder:
+If direct E01 tools are missing or fail, mount/export the image using your trusted forensic workflow and point Rapid at the resulting folder:
 
 ```bash
 rapidtriage run ./mounted-case-folder --mode fraud --read-only
 ```
 
-For AD1, AFF/AFF4, VHD/VHDX, VMDK, ISO, DMG, XVA, QCOW, mobile extraction packages, and memory dumps, RapidTriage currently provides preflight detection and guidance. Direct parsing/mounting is not yet the default workflow.
+For AD1, AFF/AFF4, VHD/VHDX, VMDK, ISO, DMG, XVA, QCOW, mobile extraction packages, and memory dumps, Rapid currently provides preflight detection and guidance. Direct parsing/mounting is not yet the default workflow.
 
 For raw/split images and qemu-convertible virtual disks, direct runs record split-part discovery, partition offsets, qemu-img/Sleuth Kit command history, hashes where bounded, and warnings in `rapidtriage-disk-image.json` or `rapidtriage-virtual-disk.json`. AD1/L01/Lx01/AFF/AFF4/AFF4-L and XVA remain export-first workflows; preserve original container hashes and vendor/export logs with the case.

@@ -13,7 +13,8 @@ import type { ViewerTarget } from "../../contracts/viewer";
 import { parseHash, serializeRoute } from "../../router";
 import { useAppStore } from "../../state/store";
 import { formatGridTime, headerZone } from "../../utils/time";
-import { FALLBACK_CATALOG, familyById, setCatalog } from "../flags/catalog";
+import { familyById, setCatalog } from "../flags/catalog";
+import { FALLBACK_CATALOG } from "../flags/fallbackCatalog";
 import { catalogColumn } from "../grid/columns/families";
 import { installFetch, jsonResponse, renderWithClient } from "../grid/testSupport";
 import type { DomainNodeDef } from "../tree/domains";
@@ -248,11 +249,13 @@ describe("RDP direction · EXIF state · auto logon", () => {
       expect(byKey.get("source_size")?.format).toBe("bytes");
       // 가로·세로가 한 칸에 합쳐져 있으면 숫자 필터를 걸 수 없다.
       expect(byKey.get("width")?.aliases ?? []).not.toContain("height");
-      // 좌표 두 칸과 긴 해시는 보조로 내렸고, 의미 태그는 거기서도 살아 있다.
+      // WHY: 사진 질문의 증거 답인 위도·경도는 기본 열(브리프 6단계), 긴 해시는 보조; 의미 태그는 그대로 산다.
       const mediaAux = familyById("media-image")?.aux_columns ?? [];
-      expect(mediaAux.find((c) => c.key === "gps_latitude")?.semantic).toBe("geo");
+      expect(byKey.get("gps_latitude")?.semantic).toBe("geo");
+      expect(byKey.has("gps_longitude")).toBe(true);
+      expect(mediaAux.some((c) => c.key === "gps_latitude")).toBe(false);
       expect(mediaAux.some((c) => c.key === "perceptual_hash")).toBe(true);
-      expect(mediaCore.length).toBe(11);
+      expect(mediaCore.length).toBe(13);
       // Every family of the backend catalogue was reviewed for semantic tags: 54 + r2 M1 (3) + M4 (1) + M2 (6) + M3 (2)
       // + console fix (cloud-sync split 2, messenger-error 1) + r3 O1 (10)
       // + r3 O3 (3: ntfs-timestamp-mismatch, ntfs-logfile-transaction, carved-file)
@@ -364,7 +367,7 @@ describe("route · citation · tree contracts", () => {
 
   it("cites a value as 통합:<표>/<정규화 값> and carries it into the viewer citation", () => {
     expect(derivedCitation("people", { normalized: "alice", count: 34 }, RUN)).toBe(
-      "통합:사람 식별자/alice; 건수=34; 런=run-1",
+      "통합:사람 식별자/alice; 건수=34; 처리 작업=run-1",
     );
     const ref = { collection: "artifacts" as const, kind: "eventlog", locator: "/artifacts/7" };
     useDerivedStore.getState().rememberOrigin(RUN, ref, { table: "people", normalized: "alice" });

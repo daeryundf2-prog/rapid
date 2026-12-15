@@ -1,5 +1,7 @@
 import { defineConfig } from "@playwright/test";
 
+const baseURL = `http://127.0.0.1:${process.env.RAPIDTRIAGE_E2E_PORT || "8791"}`;
+
 export default defineConfig({
   testDir: ".",
   testMatch: "*.spec.ts",
@@ -7,11 +9,11 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   webServer: {
     command: "node start-server.mjs",
-    url: "http://127.0.0.1:8791/v2/",
+    url: `${baseURL}/v2/`,
     reuseExistingServer: !process.env.CI,
     timeout: Number(process.env.PW_WEBSERVER_TIMEOUT_MS) || 60_000,
   },
   use: {
-    baseURL: "http://127.0.0.1:8791",
+    baseURL,
   },
 });

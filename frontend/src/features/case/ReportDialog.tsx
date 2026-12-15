@@ -1,6 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useId, useState } from "react";
 import { getReviewCounts } from "../../api/caseDb";
+import { pushToast } from "../../components/toastStore";
 import { caseLinkOf } from "./caseLink";
 import { ErrorText } from "./ErrorText";
 import {
@@ -52,7 +53,10 @@ export function ReportDialog({
   const exportMutation = useMutation({
     mutationFn: (chosen: ExportKind) =>
       performExport(chosen, runId as string, { format, meta: { title, caseNumber, investigator } }),
-    onSuccess: (name) => onNotice?.(`${name} 파일을 저장했습니다.`),
+    onSuccess: (name) => onNotice?.(`${name} 내려받기를 요청했습니다.`),
+    onError: (error) => {
+      pushToast(`내보내기 실패: ${error instanceof Error ? error.message : "알 수 없는 오류"}`, "error");
+    },
   });
   const reasonOf = (action: (typeof EXPORT_ACTIONS)[number]) =>
     exportDisabledReason(action, {
@@ -158,6 +162,12 @@ export function ReportDialog({
             />
           </div>
         </>
+      ) : null}
+      {exportMutation.isPending ? (
+        <div className="case-help" role="progressbar" aria-label="내보내기 진행 중">
+          파일을 준비하는 중입니다.
+          <span className="skeleton" aria-hidden="true" />
+        </div>
       ) : null}
       {exportMutation.error && (
         <ErrorText>

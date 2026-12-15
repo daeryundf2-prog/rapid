@@ -20,8 +20,8 @@ test.beforeAll(async ({ request }) => {
     data: { output_dir: outputDir, overwrite: true, read_only: true },
   });
   expect(response.status()).toBe(201);
-  const list = await request.get("/api/runs", { headers: HEADERS });
-  runId = ((await list.json()) as { runs: Array<{ run_id: string }> }).runs[0]?.run_id ?? "";
+  const body = (await response.json()) as { run?: { run_id?: string } };
+  runId = body.run?.run_id ?? "";
   expect(runId).not.toBe("");
 });
 
@@ -54,6 +54,19 @@ test("Q-F1: one 조건 line ≤32px; F opens the panel, Esc closes it and focus 
   await page.keyboard.press("Escape");
   await expect(panel).toHaveCount(0);
   await expect(page.getByTestId("filter-popover-button")).toBeFocused();
+});
+
+test("enter a case-local time by keyboard and reopen its UTC filter", async ({ page }) => {
+  await open(page, `#/case/${runId}/explore/files?tz=Asia%2FSeoul`);
+  const trigger = page.getByTestId("filter-popover-button");
+  await trigger.click();
+  const start = page.getByRole("textbox", { name: "시작 시각" });
+  await start.pressSequentially("2025-05-30 02:15");
+  await start.press("Tab");
+  await expect(page).toHaveURL(/from=2025-05-29T17%3A15Z/);
+  await page.keyboard.press("Escape");
+  await trigger.click();
+  await expect(start).toHaveValue("2025-05-30 02:15");
 });
 
 test("Q-F2: conditions survive a reload as chips (URL unchanged); chip × refetches at once", async ({
@@ -245,6 +258,8 @@ test("Q-F12: empty families are hidden; the toggle's n matches; the choice survi
   const n = Number(/(\d+)개/.exec((await toggle.textContent()) ?? "")?.[1]);
   expect(n).toBeGreaterThan(0);
   await expect(tree.locator("[data-hidden-empty]")).toHaveCount(0);
+  const sources = tree.getByRole("treeitem", { name: /^출처별로 보기/ });
+  if ((await sources.getAttribute("aria-expanded")) === "false") await sources.click();
   const before = await tree.getByRole("treeitem").count();
   await page.locator("body").press("t");
   await expect(toggle).toHaveAttribute("aria-pressed", "true");
@@ -411,7 +426,7 @@ test("opening the same artifact index after re-import shows the replacement reco
     await page.getByRole("combobox", { name: "명령 또는 검색어" }).fill("불러오기");
     await page.getByTestId("palette-case.import").click();
     const dialog = page.getByRole("dialog", { name: "불러오기" });
-    await dialog.getByLabel("완료된 런의 출력 폴더").fill(folder);
+    await dialog.getByLabel("완료된 처리 작업의 출력 폴더").fill(folder);
     await dialog.getByRole("button", { name: "불러오기" }).click();
     await expect(dialog).toBeHidden();
     if (count === 1) await page.getByRole("button", { name: "아티팩트 계열별 행 수", exact: true }).click();

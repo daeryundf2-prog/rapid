@@ -3,7 +3,7 @@
    1. Element defaults wrapped in :where() — zero specificity, so any feature
       class (.grid-select, .filter-field input, …) still wins without !important.
    2. Shared classes: .button (+ .primary / .secondary / .ghost / .danger / .roomy),
-      .icon-btn, .segmented, .chip, .status-dot, .status-chip, .progress-thin,
+      .icon-btn, .segmented, .chip, .status-dot, .status-chip,
       .toast-region / .toast, .popover, .num.
    Colours come only from tokens.css. Icons are inline data-URI SVG (Lucide
    geometry); masks take their colour from a token, so they follow the theme. */
@@ -252,8 +252,7 @@ input[type="radio"]:disabled:checked {
 
 /* --- progress ---------------------------------------------------------------- */
 
-:where(progress),
-.progress-thin {
+:where(progress) {
   appearance: none;
   display: inline-block;
   height: 4px;
@@ -281,34 +280,10 @@ input[type="radio"]:disabled:checked {
   border-radius: 2px;
 }
 
-/* <div class="progress-thin"><span style="width: 42%"></span></div> (or --value: 42%) */
-.progress-thin > span {
-  display: block;
-  width: var(--value, 0%);
-  height: 100%;
-  border-radius: inherit;
-  background: var(--accent);
-  transition: width var(--motion) var(--ease);
-}
-
-.progress-thin.indeterminate > span {
-  width: 30%;
-  animation: rt-progress-slide 1.2s ease-in-out infinite;
-}
-
 .progress-label {
   color: var(--text-muted);
   font-size: var(--fs-table-aux);
   font-variant-numeric: tabular-nums;
-}
-
-@keyframes rt-progress-slide {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(340%);
-  }
 }
 
 /* --- buttons ------------------------------------------------------------------ */
@@ -841,6 +816,9 @@ button.chip:hover {
   align-items: flex-end;
   gap: var(--space-2);
   max-width: min(400px, calc(100vw - 2 * var(--space-4)));
+  max-height: min(40dvh, 20rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   pointer-events: none;
 }
 
@@ -848,8 +826,9 @@ button.chip:hover {
   display: flex;
   align-items: flex-start;
   gap: var(--space-2);
-  min-width: 240px;
-  max-width: 400px;
+  min-width: min(240px, 100%);
+  max-width: 100%;
+  flex: none;
   padding: 10px var(--space-3);
   border: 1px solid var(--line-subtle);
   border-radius: var(--radius);
@@ -859,7 +838,18 @@ button.chip:hover {
   font-size: var(--fs-body);
   line-height: var(--lh);
   pointer-events: auto;
-  animation: rt-pop-in var(--motion) var(--ease);
+  animation: rt-toast-rise var(--motion) var(--ease);
+}
+
+@keyframes rt-toast-rise {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 .toast > .status-dot {

@@ -1,7 +1,13 @@
 # RapidTriage 프런트엔드 방향 결정 — 점진적 공존 (2026-09-26)
 
+> 현재 제품 이름은 Rapid입니다.
+
 R3-2 로드맵의 조건부 게이트("R3-2 완료 후 React 전면 전환 비용 재측정")에 대한
 측정 결과와 결정.
+
+## 지금 상태
+
+이 문서는 2026-09-26 시점의 결정을 남긴 기록이다. 이후 2026-12-07(`931e4d0b`, PR #216)에 기존 v1 바닐라 콘솔이 제거되었고, 현재는 `frontend/`(React 19 + TypeScript + Vite)에서 빌드해 `rapidtriage/web/static/v2/`에 커밋한 v2 콘솔이 유일한 웹 콘솔이다. 서버(`rapidtriage/api/app/factory.py`)는 `/v2` 정적 마운트와 함께 `/` 요청에도 `rapidtriage/web/static/v2/index.html`을 직접 서빙한다. 아래 본문은 당시 판단 근거로 보존한다.
 
 ## 실측
 

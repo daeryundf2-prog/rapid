@@ -14,7 +14,8 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ...core.case_db.helpers import parse_json_object
+from ...core.artifact_profiles import expand_profile, read_artifact_output_head
+from ...core.case_db.helpers import parse_json_object, stable_payload_sha256
 from ...core.case_db.review import load_review_target_match
 from ...core.case_db.review_conflict import (
     ACTIVE_MARK_SQL,
@@ -27,6 +28,7 @@ from ...core.case_db.run_locator import (
     RunLocatorIndex,
 )
 from ...core.case_db.schema import artifact_data_select_sql, artifact_row_data_json
+from .case_workspace import checked_output_path
 
 
 def split_batch_targets(
@@ -103,6 +105,7 @@ def review_map_entries(
     *,
     limit: int,
     output_dir: Path | None = None,
+    report: bool = False,
 ) -> tuple[list[dict[str, object]], bool]:
     """Every review mark of the case with its run-output locator (when known).
 
@@ -124,6 +127,7 @@ def review_map_entries(
     entries: list[dict[str, object]] = []
     analysis_entries: list[dict[str, object]] = []
     artifact_columns: str | None = None
+    templates = {}
     for row in rows[:limit]:
         try:
             tags = json.loads(str(row[4] or "[]"))
@@ -169,13 +173,26 @@ def review_map_entries(
             entry["timestamp"] = str(match.get("timestamp") or "")
             entry["target_kind"] = str(match.get("kind") or "")
             metadata = match.get("metadata")
+            project = report and bool(entry["tags"])
             if target_type == "file_record" and isinstance(metadata, Mapping):
+                if project:
+                    entry["report"] = {"size": metadata.get("size_bytes"), "source": {"hashes": metadata.get("source_hashes")}}
                 # A file has no event time; the board shows the copy's mtime as such (F12).
                 entry["file_modified_at"] = str(metadata.get("modified_at") or "")
-            elif target_type == "artifact" and not entry["timestamp"]:
+            elif target_type == "artifact" and target_id.isdigit() and (project or not entry["timestamp"]):
                 if artifact_columns is None:
                     artifact_columns = artifact_data_select_sql(connection)
-                entry["timestamp"] = _artifact_record_time(connection, artifact_columns, target_id)
+                record = connection.execute(
+                    f"SELECT {artifact_columns} FROM artifact WHERE case_id = ? AND id = ?", (case_id, int(target_id))
+                ).fetchone()
+                if record is not None:
+                    data = parse_json_object(artifact_row_data_json(record))
+                    entry["timestamp"] = entry["timestamp"] or str(data.get("timestamp") or "")
+                    if project:
+                        name = "artifacts_" + str(entry["kind"])
+                        if data.get("profile_ref") and name not in templates:
+                            templates[name] = _report_templates(output_dir, outputs.get(name))
+                        entry["report"] = _tag_report(data, templates.get(name, {}))
         entries.append(entry)
     if analysis_entries:
         labels = analysis_row_entries(output_dir, [str(entry["target_id"]) for entry in analysis_entries])
@@ -224,12 +241,69 @@ def hidden_mark_versions(
     return entries, len(rows) > limit
 
 
-def _artifact_record_time(connection: sqlite3.Connection, columns: str, target_id: str) -> str:
-    """The artifact record's own ``timestamp`` (its event time), "" when it has none."""
-    if not target_id.isdigit():
-        return ""
-    row = connection.execute(f"SELECT {columns} FROM artifact WHERE id = ?", (int(target_id),)).fetchone()
-    if row is None:
-        return ""
-    data = parse_json_object(artifact_row_data_json(row))
-    return str(data.get("timestamp") or "")
+# WHY: Sending full artifact details to the board or its overlays could expose credentials or recovered bodies beyond what the six tagged-report views need.
+_MESSAGE = "service message_kind direction sender recipient counterpart conversation_title message_id deleted_state read_state"
+_TAG_FIELDS = {
+    "chat-message": _MESSAGE,
+    "kakaotalk-message": _MESSAGE,
+    "phone-link-message": _MESSAGE,
+    "mobile-message": _MESSAGE,
+    "mobile-call": "contact_name phone_number call_type duration_seconds deleted_state",
+    "phone-link-call": "contact_name phone_number call_type duration_seconds deleted_state",
+    "browser-history": "user profile url title domain browser visit_count",
+    "browser-visit": "user profile url title domain browser visit_count",
+    "media-image": "exif_make exif_model exif_datetime_original exif_status gps_latitude gps_longitude gps_timestamp width height",
+}
+
+
+def _report_templates(output_dir: Path | None, path: object) -> Mapping:
+    """Once per kind, read only the template in the authorized run output tree."""
+    if output_dir and path:
+        try:
+            resolved = Path(checked_output_path(str(path), label="검토 목록")).resolve()
+            if resolved.suffix == ".json" and resolved.is_relative_to(output_dir.resolve()) and resolved.is_file():
+                profiles = read_artifact_output_head(resolved).get("artifact_type_profiles")
+                if isinstance(profiles, Mapping):
+                    return profiles
+        except (OSError, ValueError, RuntimeError, HTTPException):
+            pass
+    return {}
+
+
+def _tag_report(data: Mapping[str, object], profiles: Mapping) -> dict[str, object]:
+    def scalars(obj: object, keys: str) -> dict[str, object]:
+        if not isinstance(obj, Mapping):
+            return {}
+        return {k: obj[k] for k in keys.split() if isinstance(obj.get(k), (str, int, float, bool))}
+
+    # WHY: Only a matching import-time digest ties shared profile values such as image dimensions to this case DB row.
+    locator = data.get("source_locator")
+    if data.get("profile_ref") and profiles:
+        compact = dict(data)
+        digest = compact.pop("indexed_row_sha256", None)
+        compact.pop("source_locator", None)
+        try:
+            expanded = expand_profile(compact, profiles, copy_templates=False)
+            if stable_payload_sha256(expanded) == digest:
+                data = expanded
+        except (IndexError, TypeError, ValueError):
+            pass
+    kind = str(data.get("artifact_type") or "")
+    fields = _TAG_FIELDS.get(kind, "")
+    details = data.get("details")
+    d = details if isinstance(details, Mapping) else {}
+    record = data.get("artifact_record")
+    origin = record.get("source") if isinstance(record, Mapping) else None
+    source = scalars(origin, "source_id source_path offset length")
+    if isinstance(origin, Mapping):
+        source["hashes"] = scalars(origin.get("hashes"), "sha256")
+    summary = scalars(d, fields + " timestamp timestamp_timezone source_table source_row source_row_id source_index "
+                      "source_path source_sha256 device_name device_id source_host parser parser_version offset_basis")
+    summary["source_hashes"] = scalars(d.get("hashes" if kind == "media-image" else "source_hashes"), "sha256")
+    if fields == _MESSAGE and not data.get("profile_ref") and not data.get("details_omitted") and all(
+        d.get(key) in (None, False, 0, "", "active", "not-deleted")
+        for key in ("recovery", "recovered", "recovery_method", "deleted", "deleted_state", "is_deleted")
+    ):
+        summary.update(scalars(d, "message_text_preview"))
+    return {"details": summary, "source": source, "record": scalars(locator, "output_name row_index"),
+            "profile_unverified": bool(data.get("profile_ref"))}

@@ -1,8 +1,8 @@
-# RapidForensic 핵심 흐름 Windows 기능 검토 체크리스트
+# Rapid 핵심 흐름 Windows 기능 검토 체크리스트
 
 작성일: 2026-05-14
 
-이 문서는 RapidForensic의 세 가지 핵심 흐름을 실제 Windows 환경에서 검증하기 위한 기능별 체크리스트다.
+이 문서는 Rapid의 세 가지 핵심 흐름을 실제 Windows 환경에서 검증하기 위한 기능별 체크리스트다.
 
 핵심 질문은 아래 3개다.
 
@@ -258,7 +258,7 @@ Windows 테스트:
 
 Windows 테스트:
 
-- [ ] macOS export folder를 Windows RapidForensic에 넣고 macOS-system artifact가 유지되는지 확인한다.
+- [ ] macOS export folder를 Windows Rapid에 넣고 macOS-system artifact가 유지되는지 확인한다.
 - [ ] macOS KakaoTalk export/DB 샘플의 message/attachment metadata가 UI에서 깨지지 않는지 확인한다.
 - [ ] Spotlight/Unified Log 등 미지원 항목이 “누락 없이 지원”처럼 보이지 않고 limitation으로 남는지 확인한다.
 
@@ -536,7 +536,7 @@ py -m rapidtriage e01-smoke C:\Cases\Win11.E01 --output-dir C:\Cases\Win11-smoke
 
 확인:
 
-- [ ] RapidForensic row count와 trusted tool row count 차이를 기록한다.
+- [ ] Rapid row count와 trusted tool row count 차이를 기록한다.
 - [ ] 누락 row, 추가 row, field mismatch를 CSV/JSON으로 남긴다.
 - [ ] 불일치 artifact는 report-grade가 아닌 triage pivot으로 표시되는지 확인한다.
 

@@ -506,3 +506,20 @@ describe("bookmarkTarget", () => {
     expect(bookmarkTarget(map("outputs", { name: "x" }))).toBeNull();
   });
 });
+
+it("keeps an unverified legacy header in the event message cell", () => {
+  const text = "provider=sample | channel=System | body";
+  const column = COLLECTIONS.artifacts
+    .columnsFor?.({ id: "artifacts", kind: "eventlog" })
+    ?.find((item) => item.id === "detail");
+  const cell = (details: Record<string, unknown>) =>
+    column?.value(map("artifacts", { artifact_type: "eventlog-event", details }, 0, "eventlog"));
+  expect(cell({ event_message: text })).toBe(text);
+  expect(
+    cell({
+      event_message: text,
+      message_rendering: { message_source: "binxml-rendered-preview" },
+      native_indicators: { provider_name: "sample", channel: "System" },
+    }),
+  ).toBe("body");
+});

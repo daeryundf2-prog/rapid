@@ -1,4 +1,4 @@
-# RapidTriage #51-#60 Internal Validation
+# Rapid #51-#60 Internal Validation
 
 This package records internal fixture evidence for review workflow, compare/viewer UX, media/OCR review, and search deduplication items #51 through #60.
 

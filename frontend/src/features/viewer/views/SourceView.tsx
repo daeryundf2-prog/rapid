@@ -1,9 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { announce } from "../../../a11y/announcer";
 import { fetchSourceText, type SourcePreview, type SourceText } from "../../../api/viewer";
 import { bytesLabel } from "../fieldFormat";
 import { isTextPrefixPreview } from "../modes";
 import { errorText, useAsync } from "../useAsync";
-import { countHits, highlight, keywordPattern } from "./Highlight";
+import { ViewerSkeleton } from "../ViewerSkeleton";
+import { countHits, findPattern, highlightFound, keywordPattern } from "./Highlight";
 import { RedactionNote } from "./RedactionNote";
 
 /** What the text views read past the preview: the server's source-text cap (SOURCE_TEXT_MAX_BYTES). */
@@ -16,40 +18,123 @@ interface TextLinesProps {
   label: string;
 }
 
+function lineOfFindMatch(before: readonly number[], place: number): number {
+  let low = 0;
+  let high = before.length - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if ((before[middle] ?? 0) <= place) low = middle;
+    else high = middle - 1;
+  }
+  return low;
+}
+
 /** Line-numbered text with windowed rendering ("더 보기" adds LINE_WINDOW lines). */
 export function TextLines({ text, terms, label }: TextLinesProps) {
   const lines = useMemo(() => text.split(/\r?\n/), [text]);
   const pattern = useMemo(() => keywordPattern(terms), [terms]);
   const [shown, setShown] = useState(LINE_WINDOW);
-  const visible = lines.slice(0, shown);
+  const [query, setQuery] = useState("");
+  const [current, setCurrent] = useState(0);
+  const linesRef = useRef<HTMLPreElement | null>(null);
+  const find = useMemo(() => findPattern(query), [query]);
+  const found = useMemo(() => {
+    const before: number[] = [];
+    let total = 0;
+    for (const line of lines) {
+      before.push(total);
+      total += countHits(line, find);
+    }
+    return { before, total };
+  }, [lines, find]);
+  const matchLine = found.total ? lineOfFindMatch(found.before, current) : -1;
+  const limit = Math.max(shown, Math.ceil((matchLine + 1) / LINE_WINDOW) * LINE_WINDOW);
+  const visible = lines.slice(0, limit);
   const digits = String(lines.length).length;
   const hits = useMemo(() => countHits(text, pattern), [text, pattern]);
+  const step = (direction: 1 | -1) => {
+    if (!found.total) return;
+    const next = (current + direction + found.total) % found.total;
+    setCurrent(next);
+    announce(`일치 ${found.total}건 중 ${next + 1}번째`);
+  };
+  useEffect(() => {
+    if (matchLine < 0) return;
+    linesRef.current?.querySelector(`[data-find="${current}"]`)?.scrollIntoView({ block: "center" });
+  }, [current, matchLine]);
   return (
     <div className="viewer-text">
+      <search className="viewer-find-bar">
+        <label>
+          본문에서 찾기
+          <input
+            type="search"
+            data-testid="text-find"
+            value={query}
+            placeholder="Enter 다음 · Shift+Enter 이전"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setCurrent(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") step(event.shiftKey ? -1 : 1);
+              else if (event.key === "Escape" && query) {
+                setQuery("");
+                setCurrent(0);
+              } else return;
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+          />
+        </label>
+        <span className="viewer-find-count" data-testid="text-find-count">
+          {query
+            ? found.total
+              ? `${(current + 1).toLocaleString("ko-KR")} / ${found.total.toLocaleString("ko-KR")}`
+              : "일치 없음"
+            : ""}
+        </span>
+        <button
+          type="button"
+          className="viewer-button"
+          data-testid="text-find-prev"
+          disabled={!found.total}
+          onClick={() => step(-1)}
+        >
+          이전
+        </button>
+        <button
+          type="button"
+          className="viewer-button"
+          data-testid="text-find-next"
+          disabled={!found.total}
+          onClick={() => step(1)}
+        >
+          다음
+        </button>
+      </search>
       {pattern ? (
         <p className="viewer-note">
           검색어 강조 {hits.toLocaleString("ko-KR")}건 ({terms.join(", ")})
         </p>
       ) : null}
-      <pre className="viewer-lines" title={label}>
+      <pre className="viewer-lines" title={label} ref={linesRef}>
         {visible.map((line, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: line number is the identity
           <span className="viewer-line" key={index}>
             <span className="viewer-ln" aria-hidden="true">
               {String(index + 1).padStart(digits, " ")}
             </span>
-            <span className="viewer-lt">{highlight(line, pattern)}</span>
+            <span className="viewer-lt">
+              {highlightFound(line, pattern, find, found.before[index] ?? 0, current)}
+            </span>
             {"\n"}
           </span>
         ))}
       </pre>
-      {lines.length > shown ? (
-        <button
-          type="button"
-          className="viewer-button"
-          onClick={() => setShown((value) => value + LINE_WINDOW)}
-        >
-          더 보기 ({Math.min(LINE_WINDOW, lines.length - shown).toLocaleString("ko-KR")}줄 더 · 전체{" "}
+      {lines.length > limit ? (
+        <button type="button" className="viewer-button" onClick={() => setShown(limit + LINE_WINDOW)}>
+          더 보기 ({Math.min(LINE_WINDOW, lines.length - limit).toLocaleString("ko-KR")}줄 더 · 전체{" "}
           {lines.length.toLocaleString("ko-KR")}줄)
         </button>
       ) : null}
@@ -78,6 +163,9 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
   const text = full?.text ?? head?.text ?? preview.text ?? "";
   // The text shown is the loaded one, else the preview's: each says whether the server masked it.
   const redacted = (full ?? head ?? preview).redacted === true;
+  const plist = preview.viewer_metadata?.strategy === "bounded-plist-parse";
+  const jsonl = [".jsonl", ".ndjson"].includes(preview.extension.toLowerCase());
+  const lineInfo = jsonl ? preview.json?.line_info : undefined;
 
   const loadMore = async () => {
     setLoadState({ busy: true, error: null });
@@ -91,11 +179,35 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
 
   return (
     <div className="viewer-source">
+      {plist ? (
+        <p className="viewer-note">Property list의 키 경로와 값입니다. 이진 값은 크기만 표시합니다.</p>
+      ) : null}
+      {preview.viewer_metadata?.strategy === "redacted-jsonl-text" ? (
+        <p className="viewer-note">일부 내용을 가려 미리보기의 줄 번호가 원본과 다를 수 있습니다.</p>
+      ) : null}
       {preview.preview_type === "json" && preview.json ? (
         <p className="viewer-note">
-          JSON 항목 {preview.json.item_count ?? 0}개
+          {jsonl ? "미리보기에서 해석한 레코드" : "JSON 항목"} {preview.json.item_count ?? 0}개
           {preview.json.truncated ? " · 구조 요약이 제한되었습니다" : ""}
         </p>
+      ) : null}
+      {lineInfo?.invalid_count ? (
+        <p className="viewer-note">
+          해석하지 못한 줄 {lineInfo.invalid_count}개
+          {lineInfo.invalid_lines?.length ? ` (줄 ${lineInfo.invalid_lines.join(", ")})` : ""}
+        </p>
+      ) : null}
+      {lineInfo?.records?.length ? (
+        <details className="viewer-details">
+          <summary>JSONL 레코드와 키</summary>
+          <ul className="viewer-outline">
+            {lineInfo.records.map(({ line, keys }) => (
+              <li className="viewer-break" key={line}>
+                <strong>{line}줄</strong> · {keys.length ? keys.join(", ") : "표시할 키 없음"}
+              </li>
+            ))}
+          </ul>
+        </details>
       ) : null}
       {preview.preview_type === "xml" && preview.xml ? (
         <details className="viewer-details">
@@ -119,7 +231,7 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
       ) : null}
       {redacted ? <RedactionNote /> : null}
       {prefix.status === "loading" ? (
-        <p className="viewer-note">텍스트 불러오는 중…</p>
+        <ViewerSkeleton label="텍스트 불러오는 중…" />
       ) : prefix.status === "error" ? (
         <p className="viewer-error">텍스트를 불러오지 못했습니다: {prefix.error}</p>
       ) : text ? (
@@ -127,7 +239,12 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
       ) : (
         <p className="viewer-empty">표시할 텍스트가 없습니다.</p>
       )}
-      {preview.truncated && !full ? (
+      {preview.truncated && (plist || jsonl) ? (
+        <p className="viewer-note">
+          범위와 크기를 제한한 미리보기입니다. 전체 파일은 원본 열기로 확인하세요.
+        </p>
+      ) : null}
+      {preview.truncated && !full && !plist && !jsonl ? (
         <div className="viewer-more">
           <p className="viewer-note">
             미리보기는 처음 {(preview.text ?? "").length.toLocaleString("ko-KR")}자만 표시합니다.

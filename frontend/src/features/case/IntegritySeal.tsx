@@ -167,7 +167,7 @@ export function SealDetails({ caseId, seal }: { caseId: string; seal: Seal }) {
       <ul
         className="seal-list"
         aria-label={
-          seal.association === "forced" ? "등록 증거별 해시 (이 런 입력의 대조 아님)" : "증거별 해시"
+          seal.association === "forced" ? "등록 증거별 해시 (이 처리 작업 입력의 대조 아님)" : "증거별 해시"
         }
       >
         {[...seal.items, ...seal.unhashable].map((item) => (

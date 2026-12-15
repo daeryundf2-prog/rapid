@@ -25,6 +25,7 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -71,7 +72,13 @@ def say(text: str) -> None:
 
 def run(label: str, args: list[str], cwd: Path) -> None:
     say(f"  {label} …")
-    done = subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=False)
+    # WHY: on Windows npm is npm.cmd, which CreateProcess cannot find by its bare name; the run died right after staging the conflicts, leaving stale build artifacts that looked resolved.
+    program = shutil.which(args[0])
+    if program is None:
+        raise SystemExit(f"{label} 실패: {args[0]} 을 PATH 에서 찾지 못했다.")
+    done = subprocess.run(
+        [program, *args[1:]], cwd=cwd, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False
+    )
     if done.returncode != 0:
         tail = (done.stderr or done.stdout).strip().splitlines()[-6:]
         raise SystemExit(f"{label} 실패:\n" + "\n".join(tail))

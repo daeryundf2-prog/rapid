@@ -7,6 +7,7 @@ import difflib
 import fnmatch
 import glob
 import hashlib
+import io
 import json
 import os
 import re
@@ -21,9 +22,10 @@ from itertools import chain
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, NamedTuple
 
-from . import collection_index, textdup_engine
+from . import collection_index, hash_cache, textdup_engine
 from .approved_inputs import approve_path, approved_parent_fd, open_in_directory
 from .collection_scope import CollectionScope, current_scope, scopes
+from .e01_lazy import lazy_requested
 from .extraction_failures import (
     ADS_SOURCE_ID,
     FLS_LISTING_NAME,
@@ -40,10 +42,12 @@ from .extraction_failures import (
 from .filetime import unix_ns_to_iso
 from .forensic_accuracy import build_accuracy_gate
 from .hash_cache import (
+    HASH_ALGORITHMS,
     HASH_CACHE_GAP_ID,
     build_hash_cache_manifest,
     compute_hashes_cached,
     hash_cache_assessment,
+    store_hashes,
 )
 from .input_root import InputRoot, resolve_input_root
 from .link_safe_walk import RootLinkGuard, info_is_link, iter_files_no_links
@@ -190,6 +194,18 @@ def unregister_run_output_dir(path: Path | str) -> None:
             _ACTIVE_RUN_OUTPUT_DIRS.pop(identity, None)
 
 
+def output_dir_registrations() -> tuple[dict[str, int], dict[str, int]]:
+    """This process's registered tool and run output folders, for a collection worker process."""
+    with _REGISTERED_OUTPUT_DIRS_LOCK:
+        return dict(_REGISTERED_OUTPUT_DIRS), dict(_ACTIVE_RUN_OUTPUT_DIRS)
+
+
+def restore_output_dir_registrations(tool_dirs: Mapping[str, int], run_dirs: Mapping[str, int]) -> None:
+    with _REGISTERED_OUTPUT_DIRS_LOCK:
+        _REGISTERED_OUTPUT_DIRS.update(tool_dirs)
+        _ACTIVE_RUN_OUTPUT_DIRS.update(run_dirs)
+
+
 def is_active_run_output_dir(path: Path | str) -> bool:
     try:
         return tool_output_dir_identity(path) in _ACTIVE_RUN_OUTPUT_DIRS
@@ -264,7 +280,9 @@ def iter_evidence_paths(root: Path, pattern: str = "*") -> Iterable[Path]:
     if scope is not None and _evidence_pattern_is_cacheable(pattern):
         cached = _cached_evidence_paths(root, pattern)
         if cached is not None:
-            if scope.index is None:
+            if scope.index is None or lazy_requested():
+                # WHY: an on-demand EWF tree is read-only evidence: a file listed once stays present
+                # for the whole run, so the per-path presence re-check (millions of calls) is skipped.
                 yield from cached
             else:
                 yield from (path for path in cached if collection_index.present(path))
@@ -273,29 +291,18 @@ def iter_evidence_paths(root: Path, pattern: str = "*") -> Iterable[Path]:
         yield path
 
 
-def iter_evidence_files(root: Path) -> Iterable[Path]:
-    """Files below ``root`` (run-output folders pruned) **without a stat per path**.
+def evidence_file_link_filter(root: Path) -> Callable[[Path], bool]:
+    """The in-root file-alias policy of :func:`iter_evidence_files`, for any listing of ``root``.
 
-    ``iter_evidence_paths(root, "*")`` yields every path and callers then ask each one
-    ``is_file()``. On a mounted volume that is one stat per entry: over WSL's drvfs the same
-    subtree took 2.56 s that way and 0.16 s through a directory walk (16x), and a C: drive has
-    millions of entries. ``iter_files_no_links`` already knows which names are files.
-
-    A file link (``sample.zip`` -> ``bytes.bin``) is listed under its own name when its target
-    is a regular file inside ``root`` and outside the pruned run-output folders, as the
-    ``rglob`` + :class:`RootLinkGuard` walk did; links that lead out of ``root``, to a
-    directory, or nowhere are skipped.
+    True for a file link (``sample.zip`` -> ``bytes.bin``) whose target is a regular file inside
+    ``root`` and outside the pruned run-output folders, as the ``rglob`` + :class:`RootLinkGuard`
+    walk did; false for links that lead out of ``root``, to a directory, or nowhere. The run
+    fingerprint's native Windows listing applies the same rule, so both backends list the same
+    aliases (with their target's metadata).
     """
     root_path = Path(root)
     guard = RootLinkGuard(root_path)
     real_root = Path(os.path.realpath(root_path))
-
-    def prune(path: Path) -> bool:
-        try:
-            relative_parts = path.relative_to(root_path).parts
-        except ValueError:
-            relative_parts = path.parts
-        return _relative_has_tool_output_dir(root_path, relative_parts)
 
     def keep_file_link(path: Path) -> bool:
         if not guard.allows(path):
@@ -308,11 +315,34 @@ def iter_evidence_files(root: Path) -> Iterable[Path]:
         except (OSError, ValueError):
             return False
 
+    return keep_file_link
+
+
+def iter_evidence_files(root: Path) -> Iterable[Path]:
+    """Files below ``root`` (run-output folders pruned) **without a stat per path**.
+
+    ``iter_evidence_paths(root, "*")`` yields every path and callers then ask each one
+    ``is_file()``. On a mounted volume that is one stat per entry: over WSL's drvfs the same
+    subtree took 2.56 s that way and 0.16 s through a directory walk (16x), and a C: drive has
+    millions of entries. ``iter_files_no_links`` already knows which names are files.
+
+    A file link is listed under its own name when :func:`evidence_file_link_filter` keeps it
+    (target a regular file inside ``root``, outside the pruned run-output folders).
+    """
+    root_path = Path(root)
+
+    def prune(path: Path) -> bool:
+        try:
+            relative_parts = path.relative_to(root_path).parts
+        except ValueError:
+            relative_parts = path.parts
+        return _relative_has_tool_output_dir(root_path, relative_parts)
+
     indexed = collection_index.index_for(root_path) is not None
     paths = iter_files_no_links(
         root_path,
         prune_dir=prune,
-        keep_file_link=keep_file_link,
+        keep_file_link=evidence_file_link_filter(root_path),
         scandir=collection_index.scandir if indexed else None,
     )
     if indexed:
@@ -338,7 +368,7 @@ def sorted_evidence_files(root: Path) -> list[Path]:
         files = sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
         with scope.lock:
             cached = scope.sorted_files.setdefault(root_key, files) if scope.active else files
-    elif scope.index is not None:
+    elif scope.index is not None and not lazy_requested():
         return [path for path in cached if collection_index.present(path)]
     return list(cached)
 
@@ -464,6 +494,11 @@ def enable_evidence_path_cache(
     """Start a collection for a run root. Rootless callers retain the lazy path-only cache."""
     root = root.absolute() if root is not None and root.is_dir() else None
     scope = CollectionScope(root, legacy=not collection_index_enabled())
+    scope.build_options = {
+        "scan_root": scan_root, "known_good_limit": known_good_limit, "media_hashes": media_hashes,
+        "files_enabled": files_enabled, "scratch_parent": scratch_parent, "categories": tuple(categories),
+        "path_contains": tuple(path_contains), "signature_scan": signature_scan, "prefetch_hashes": prefetch_hashes,
+    }
     scopes.set((*scopes.get(), scope))
     if root is None or scope.legacy:
         return
@@ -542,7 +577,26 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
     __slots__ = ()
 
     def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+        if mode in ("rb", "br") and lazy_requested():
+            # WHY: on an on-demand E01 tree opening a file reads all of it from the image, while most
+            # collectors only sniff a few signature bytes the index already holds.
+            stream = collection_index.head_first_stream(
+                self, lambda: self._open_checked(mode, buffering, encoding, errors, newline)
+            )
+            if stream is not None:
+                return stream
+        return self._open_checked(mode, buffering, encoding, errors, newline)
+
+    def _open_checked(self, mode, buffering, encoding, errors, newline):
         if mode in ("r", "rb", "br", "rt", "tr"):
+            # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real path to open; its
+            # bytes come from the E01 image on demand instead.
+            data = collection_index.catalog_only_bytes(self)
+            if data is not None:
+                stream = io.BytesIO(data)
+                if mode in ("rb", "br"):
+                    return stream
+                return io.TextIOWrapper(stream, encoding=encoding, errors=errors, newline=newline)
             actual, expected = collection_index.read_expectation(self)
             if expected is not None:
                 return collection_index.checked_open(
@@ -560,9 +614,11 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
             entry = scope.index.entry_for(path)
             if entry is not None and entry.visible and entry.info is not None:
                 if not follow_symlinks or not info_is_link(entry.info):
-                    # A path retained by a provider before unlink must report
-                    # ENOENT even if its original directory entry is cached.
-                    if stat_module.S_ISREG(entry.info.st_mode):
+                    # WHY: a path retained by a provider before unlink must report ENOENT even
+                    # if its original directory entry is cached. A catalog-only file
+                    # (RAPIDTRIAGE_E01_SELECTIVE) has no real NTFS path to lstat against; its
+                    # catalog JSONL row is the final answer.
+                    if stat_module.S_ISREG(entry.info.st_mode) and scope.index.key(path) not in scope.index.catalog_only:
                         live = os.lstat(self)
                         try:
                             collection_index.check_version(self, live, entry.info)
@@ -619,9 +675,23 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
         key = (str(self), strict)
         cached = scope.resolves.get(key)
         if cached is None:
-            cached = str(super().resolve(strict=strict))
+            cached = _on_demand_tree_path(self) or str(super().resolve(strict=strict))
             scope.resolves[key] = cached
         return type(self)(cached)
+
+
+def _on_demand_tree_path(path: Path) -> str | None:
+    """The resolved spelling of an indexed path on an on-demand E01 tree, without asking the file
+    system: the image tree holds no links, so it is the index's real root joined to the path."""
+    if not lazy_requested():
+        return None
+    index = collection_index.index_for(path)
+    if index is None:
+        return None
+    absolute = os.path.abspath(path)
+    if index.entry_for(absolute) is None:
+        return None
+    return os.path.normpath(os.path.join(index.real_root, os.path.relpath(absolute, index.root_text)))
 
 
 def _evidence_pattern_is_cacheable(pattern: str) -> bool:
@@ -710,7 +780,23 @@ def _literal_matches_like_pathlib(root: Path, candidates: Iterable[Path], patter
     for path in candidates:
         parent = path.parent
         directories.setdefault(str(parent), parent)
-    return [directory / pattern for directory in directories.values() if (directory / pattern).exists()]
+    guard = RootLinkGuard(root)
+    matches: list[Path] = []
+    for directory in directories.values():
+        match = directory / pattern
+        if not match.exists():
+            continue
+        # WHY: the uncached rglob walk drops a path that leaves the evidence root through
+        # a link and any path under a run-output folder; the cached literal answer must
+        # drop the same rows or the two agree only on link-free trees (review P3-2).
+        try:
+            relative_parts = match.relative_to(root).parts
+        except ValueError:
+            relative_parts = match.parts
+        if _relative_has_tool_output_dir(root, relative_parts) or not guard.allows(match):
+            continue
+        matches.append(match)
+    return matches
 
 
 def _literal_pattern_uses_pattern_casing() -> bool:
@@ -1027,6 +1113,18 @@ def run_files_scan(
     time_origin = file_time_origin_for_input_kind(input_root.kind)
     exclusions: dict[str, object] = {}
     inventory: list[dict[str, object]] | None = [] if inventory_all_files else None
+    # WHY: one open per file: with no collection index and no known-good feed (which
+    # hashes every candidate through the ordinary cached path), the head bytes the
+    # category magic probe reads also settle the signature check for the ambiguous or
+    # unknown extensions that reach the probe; a known extension keeps base's
+    # signature-only read (review P2-2). A feed argument alone keeps the read-per-file
+    # code, so a configured feed never sees a changed pass.
+    single_open_scan = (
+        collection_index.index_for(input_root.root_path) is None
+        and not known_good_hash_feeds
+        and not known_good_feed_records
+    )
+    signature_sink: dict[str, SignatureScan] | None = {} if single_open_scan else None
     candidates, scanned_files = scan_file_candidates(
         input_root.root_path,
         categories=selected_categories,
@@ -1039,6 +1137,7 @@ def run_files_scan(
         time_origin=time_origin,
         exclusions=exclusions,
         inventory=inventory,
+        signature_sink=signature_sink,
     )
 
     known_good_index = load_known_good_hash_feeds(known_good_hash_feeds or [], archived=known_good_feed_records)
@@ -1051,7 +1150,24 @@ def run_files_scan(
     visible_candidates = known_good_result["visible_candidates"]
     candidate_payloads = known_good_result["candidate_payloads"]
     known_good_profile = known_good_result["profile"]
-    signature_result = apply_file_signature_profile(visible_candidates, candidate_payloads, inventory=inventory or ())
+    # WHY: one open per file: with no collection index and no known-good feed already
+    # hashing every candidate, the signature pass reads each byte of the files duplicate
+    # detection would hash and records those digests, so the second open disappears.
+    combined_hashes = (
+        collection_index.index_for(input_root.root_path) is None
+        and not known_good_profile.get("configured")
+    )
+    computed_hashes: dict[str, dict[str, str]] = {}
+    computed_stats: dict[str, os.stat_result] = {}
+    signature_result = apply_file_signature_profile(
+        visible_candidates,
+        candidate_payloads,
+        inventory=inventory or (),
+        hash_targets=duplicate_hash_targets(visible_candidates) if combined_hashes else None,
+        hashes_out=computed_hashes if combined_hashes else None,
+        hash_stats_out=computed_stats if combined_hashes else None,
+        precomputed=signature_sink,
+    )
     signature_profile = signature_result["profile"]
 
     category_counts = {category: 0 for category in selected_categories}
@@ -1068,6 +1184,8 @@ def run_files_scan(
     hashes_by_path: dict[str, dict[str, str]] = {}
     duplicate_groups = build_duplicate_content_groups(
         visible_candidates, stats=duplicate_stats, hashes_by_path=hashes_by_path, report_root=duplicate_report_root,
+        precomputed_hashes=computed_hashes if combined_hashes else None,
+        precomputed_stats=computed_stats if combined_hashes else None,
     )
     # Hashes computed for duplicate detection are recorded on the candidate
     # (case DB file_record/hash_record use them; nothing is hashed twice).
@@ -1253,6 +1371,7 @@ def scan_file_candidates(
     time_origin: str = TIME_ORIGIN_ACQUISITION_COPY,
     exclusions: dict[str, object] | None = None,
     inventory: list[dict[str, object]] | None = None,
+    signature_sink: dict[str, SignatureScan] | None = None,
 ) -> tuple[list[FileCandidate], int]:
     """Walk ``root`` and return profile-matched candidates plus the scanned count.
 
@@ -1262,6 +1381,10 @@ def scan_file_candidates(
     ``inventory`` (optional list, filled in place) receives a lightweight
     record (path, size, times, all categories incl. ``other``, attributes,
     deletion state) for every scanned file that is not a candidate.
+    ``signature_sink`` (optional dict, filled in place) receives the
+    :class:`SignatureScan` :func:`scan_file_head` settled for every candidate and
+    inventory row whose extension needs the category probe, so the signature pass
+    does not read that head again.
     """
     candidates: list[FileCandidate] = []
     scanned_files = 0
@@ -1294,7 +1417,10 @@ def scan_file_candidates(
             return "modified-filter"
         return None
 
-    def add_inventory(path: Path, entry_stat: os.stat_result, classification, reason: str, relative_key: str) -> None:
+    def add_inventory(
+        path: Path, entry_stat: os.stat_result, classification, reason: str, relative_key: str,
+        scan: SignatureScan | None = None,
+    ) -> None:
         if inventory is None:
             return
         record = build_file_candidate(
@@ -1312,10 +1438,28 @@ def scan_file_candidates(
             listing = listing_times.get(inode) if inode is not None else None
             if listing:
                 apply_listing_times(record, listing)
+        if signature_sink is not None and scan is not None:
+            signature_sink[record.path] = scan
         inventory.append(file_inventory_record(record, reason=reason))
 
     def classify_and_build(path: Path, entry_stat: os.stat_result, relative_key: str = "") -> FileCandidate | None:
-        classification = classify_file_categories(path, root=root)
+        magic_id: str | None = None
+        scan: SignatureScan | None = None
+        extension = path.suffix.lower()
+        probe_needed = extension in MAGIC_PROBE_EXTENSIONS or extension not in _KNOWN_CATEGORY_EXTENSIONS
+        # WHY: the walk reads a head only where the category probe needs one. A known
+        # extension keeps base's opens -- the signature pass reads it as before -- so an
+        # inventory-off run never opens a file base left closed, and a duplicate hash
+        # target is not opened once in the walk and once for its digests (review P2-2).
+        if signature_sink is not None and probe_needed:
+            magic_id, scan = scan_file_head(path, path.name, extension)
+        classification = classify_file_categories(
+            path,
+            root=root,
+            magic_probe=(
+                (lambda _path, _extension: magic_id) if signature_sink is not None and probe_needed else None
+            ),
+        )
         candidate = build_file_candidate(
             path,
             entry_stat,
@@ -1329,9 +1473,11 @@ def scan_file_candidates(
             for category in classification[0]:
                 if category not in selected:
                     not_selected_counts[category] += 1
-            add_inventory(path, entry_stat, classification, EXCLUSION_CATEGORY_NOT_SELECTED, relative_key)
+            add_inventory(path, entry_stat, classification, EXCLUSION_CATEGORY_NOT_SELECTED, relative_key, scan)
         else:
             candidate_classification[candidate.path] = classification
+            if signature_sink is not None and scan is not None:
+                signature_sink[candidate.path] = scan
         return candidate
 
     candidate_classification: dict[str, object] = {}
@@ -1384,7 +1530,8 @@ def scan_file_candidates(
                         reason_counts[reason] += 1
                         classification = candidate_classification.pop(candidate.path, None)
                         if classification is not None:
-                            add_inventory(Path(entry.path), entry_stat, classification, reason, relative_key)
+                            scan = signature_sink.get(candidate.path) if signature_sink is not None else None
+                            add_inventory(Path(entry.path), entry_stat, classification, reason, relative_key, scan)
                         continue
                     candidate_classification.pop(candidate.path, None)
                     if inode_index:
@@ -1751,11 +1898,6 @@ def build_known_good_index_payload(paths: Sequence[str | Path]) -> dict[str, obj
     return {**core, "manifest_hash": hashlib.sha256(json.dumps(core, sort_keys=True).encode("utf-8")).hexdigest()}
 
 
-def extract_hash_feed_tokens(path: Path) -> list[str]:
-    parsed = parse_known_good_hash_feed(path)
-    return [str(record.get("token") or "") for record in parsed["records"] if isinstance(record, Mapping)]
-
-
 def parse_known_good_hash_feed(path: Path) -> dict[str, object]:
     with path.open("rb") as stream:
         return _parse_known_good_stream(path, stream)
@@ -2004,19 +2146,6 @@ def parse_known_good_csv_text(path: Path, text: str, *, archive_member: str | No
     }
 
 
-def collect_hash_tokens_from_json(value: object, tokens: list[str]) -> None:
-    if isinstance(value, str):
-        tokens.extend(HASH_TOKEN_RE.findall(value))
-        return
-    if isinstance(value, Mapping):
-        for item in value.values():
-            collect_hash_tokens_from_json(item, tokens)
-        return
-    if isinstance(value, list):
-        for item in value:
-            collect_hash_tokens_from_json(item, tokens)
-
-
 def collect_hash_records_from_json(value: object, records: list[dict[str, object]], *, source: Mapping[str, object]) -> None:
     if isinstance(value, str):
         for token in HASH_TOKEN_RE.findall(value):
@@ -2029,21 +2158,6 @@ def collect_hash_records_from_json(value: object, records: list[dict[str, object
     if isinstance(value, list):
         for item in value:
             collect_hash_records_from_json(item, records, source=source)
-
-
-def guess_known_good_feed_format(path: Path) -> str:
-    if path.suffix.lower() == ".csv":
-        try:
-            text = path.read_text(encoding="utf-8-sig", errors="replace")
-            header = next(csv.reader(text.splitlines()), [])
-        except (OSError, StopIteration, csv.Error):
-            header = []
-        if is_nsrl_rds_csv_headers(header):
-            return "nsrl-rds-csv"
-    suffix = path.suffix.lower()
-    if suffix in {".json", ".csv"}:
-        return suffix[1:]
-    return "text"
 
 
 def normalize_known_good_csv_header(value: object) -> str:
@@ -2300,11 +2414,145 @@ def first_known_good_hash_match(
     return None
 
 
+class SignatureScan(NamedTuple):
+    """One file's signature check: its payload dict plus what the profile tallies."""
+
+    signature: dict[str, object]
+    checked: bool = False
+    skipped: str = ""
+    empty: bool = False
+    read_error: bool = False
+    mismatch_direction: str = ""
+    unrecognized: bool = False
+
+
+def signature_scan_from_head(name: str, extension: str, header: bytes, *, read_error: str = "") -> SignatureScan:
+    """The signature outcome for one file from header bytes already read.
+
+    Same rules, same skip list and same branch order as the check inside
+    :func:`apply_file_signature_profile`, so a scan taken while the file inventory
+    reads its head is the scan that pass would have made for the same bytes.
+    ``read_error`` names the error class when the header could not be read at all.
+    """
+    rules = _shared_signature_rules_full()
+    expected = sorted(rules["expected"].get(extension, set()))
+    signature: dict[str, object] = {
+        "status": "not-applicable",
+        "detected": None,
+        "expected": expected,
+        "mismatch": False,
+        "risk_flags": [],
+    }
+    skipped = _signature_skip_reason(name, extension)
+    if skipped:
+        return SignatureScan(signature, skipped=skipped)
+    if not expected and rules["sniff"] is None:
+        return SignatureScan(signature)
+    if read_error:
+        return SignatureScan({**signature, "status": "read-error", "error": read_error}, read_error=True)
+    if not header:
+        return SignatureScan(signature, empty=True)
+    detected, basis = _sniff_signature_with_basis(header, rules["sniff"])
+    direction = ""
+    checked = False
+    if expected:
+        checked = True
+        if detected not in expected:
+            direction = "magic-not-expected-for-extension" if basis == "magic" else "extension-expected-signature-missing"
+    elif basis == "magic" and detected in rules["strict"]:
+        checked = True
+        if extension not in rules["tolerated"].get(detected, frozenset()):
+            direction = "magic-not-expected-for-extension"
+    else:
+        return SignatureScan(signature)
+    if not direction:
+        return SignatureScan({**signature, "status": "signature-matches-extension", "detected": detected}, checked=checked)
+    risk_flags = ["extension-signature-mismatch", f"signature-mismatch:{direction}"]
+    return SignatureScan(
+        {
+            **signature,
+            "status": "extension-signature-mismatch",
+            "detected": detected,
+            "mismatch": True,
+            "mismatch_direction": direction,
+            "risk_flags": risk_flags,
+        },
+        checked=checked,
+        mismatch_direction=direction,
+        unrecognized=direction == "extension-expected-signature-missing",
+    )
+
+
+def signature_head_bytes(name: str, extension: str) -> int:
+    """Header bytes the signature scan reads for this file (0 when it reads none).
+
+    Mirrors the passes above: a skip reason reads nothing, an extension with no
+    expected signature reads nothing when no sniffer is installed, and otherwise the
+    sniffer's window (``SHARED_SIGNATURE_SCAN_BYTES``) is read.
+    """
+    if _signature_skip_reason(name, extension):
+        return 0
+    rules = _shared_signature_rules_full()
+    if not rules["expected"].get(extension) and rules["sniff"] is None:
+        return 0
+    return SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
+
+
+def scan_file_head(path: Path, name: str, extension: str) -> tuple[str | None, SignatureScan]:
+    """Read one file head and settle both the category magic and the signature.
+
+    The inventory needs a header for an ambiguous extension and the signature pass
+    reads one for every file it does not skip; both are computed from one prefix
+    read, so a file is opened once instead of twice. A 4 KiB head per corpus file
+    would be 377 MB, so only the outcome is kept, never the bytes.
+    """
+    signature_bytes = signature_head_bytes(name, extension)
+    magic_window = extension in MAGIC_PROBE_EXTENSIONS or extension not in _KNOWN_CATEGORY_EXTENSIONS
+    read_bytes = signature_bytes or (CATEGORY_MAGIC_HEADER_BYTES if magic_window else 0)
+    if read_bytes == 0:
+        return None, signature_scan_from_head(name, extension, b"")
+    opened = False
+    try:
+        # WHY: one open serves the category probe, its PE ``e_lfanew`` seek and the
+        # signature head, so the seek never reopens the file for the same evidence bytes
+        # (the review's P3-3: an ``e_lfanew`` past the read window must not add an open).
+        with collection_index.open_content(path) as handle:
+            opened = True
+            header = handle.read(read_bytes)
+            magic_id = None
+            if magic_window and header:
+                try:
+                    magic_id = category_magic_from_head(header, extension, handle=handle)
+                except OSError:
+                    # WHY: the ``e_lfanew`` seek is the read step after the head bytes, so a
+                    # media error there leaves those bytes valid; the signature outcome stays
+                    # the one they give and only the magic is lost, exactly as base's probe
+                    # lost its own magic on that seek (re-review P1-1 case B).
+                    magic_id = None
+    except OSError as exc:
+        # WHY: base read the probe's 16 bytes and the signature head in separate opens, so a
+        # media error in this merged read must not lose the probe's own magic (re-review P1-1
+        # case A); after an open that did succeed the probe re-reads the bytes here exactly as
+        # base's did, and the signature outcome is the read error base's signature open
+        # produced, with the profile counters base kept. An open that failed outright needs no
+        # probe re-read: base's probe would have failed the same way and returned its silent
+        # ``None``, so one failed attempt stays base's count instead of two (review P2-2).
+        magic_id = probe_category_magic(path, extension) if opened and magic_window else None
+        if signature_bytes == 0:
+            return magic_id, signature_scan_from_head(name, extension, b"")
+        return magic_id, signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
+    return magic_id, signature_scan_from_head(name, extension, header if signature_bytes else b"")
+
+
 def apply_file_signature_profile(
     candidates: Sequence[FileCandidate],
     candidate_payloads: Sequence[dict[str, object]],
     *,
     inventory: Sequence[dict[str, object]] = (),
+    hash_targets: set[str] | None = None,
+    hashes_out: dict[str, dict[str, str]] | None = None,
+    hash_stats_out: dict[str, os.stat_result] | None = None,
+    precomputed: Mapping[str, SignatureScan] | None = None,
 ) -> dict[str, object]:
     """Extension/header signature check shared with ``windows-filesystem``.
 
@@ -2314,6 +2562,19 @@ def apply_file_signature_profile(
     signature missing, strong magic behind an extension without a rule), and
     inventory rows (non-candidate files) are checked too, so both counts
     agree on the same scan root. ``population`` discloses what was checked.
+
+    ``hash_targets`` names the paths a later :func:`build_duplicate_content_groups`
+    hashes. A file this pass opens anyway is read once instead of twice, and its
+    whole-file digests plus the stat of that same open are recorded in
+    ``hashes_out``/``hash_stats_out``. A path this pass never opens (a signature
+    skip, or an extension expected to have no signature) is left out of both, so
+    the duplicate pass hashes it through the ordinary cached path: the counts,
+    the cache events and the failure behaviour stay those of the base code.
+
+    ``precomputed`` is what :func:`scan_file_head` already settled while the file
+    inventory read the same head: those paths are not read again (only a hash
+    target is, for its digests). The tallies below are the same for the same
+    outcome, so the profile is the one the read-per-file code would have built.
     """
     checked_count = 0
     mismatch_candidates: list[dict[str, object]] = []
@@ -2325,8 +2586,27 @@ def apply_file_signature_profile(
     rules = _shared_signature_rules_full()
     expected_by_extension = rules["expected"]
 
-    def check(path_text: str, name: str, extension: str) -> dict[str, object] | None:
+    def tally(outcome: SignatureScan) -> dict[str, object]:
         nonlocal checked_count, unrecognized_known_extension_count, read_error_count
+        if outcome.skipped:
+            skip_counts[outcome.skipped] += 1
+        if outcome.empty:
+            skip_counts["empty"] += 1
+        if outcome.checked:
+            checked_count += 1
+        if outcome.read_error:
+            read_error_count += 1
+        if outcome.unrecognized:
+            unrecognized_known_extension_count += 1
+        if outcome.mismatch_direction:
+            direction_counts[outcome.mismatch_direction] += 1
+        return outcome.signature
+
+    def check(path_text: str, name: str, extension: str) -> dict[str, object] | None:
+        if precomputed is not None and (hash_targets is None or path_text not in hash_targets):
+            outcome = precomputed.get(path_text)
+            if outcome is not None:
+                return tally(outcome)
         expected = sorted(expected_by_extension.get(extension, set()))
         signature: dict[str, object] = {
             "status": "not-applicable",
@@ -2337,46 +2617,24 @@ def apply_file_signature_profile(
         }
         skip = _signature_skip_reason(name, extension)
         if skip:
-            skip_counts[skip] += 1
-            return signature
+            return tally(SignatureScan(signature, skipped=skip))
         if not expected and rules["sniff"] is None:
-            return signature
+            return tally(SignatureScan(signature))
+        head_bytes = SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
+        wants_hashes = hash_targets is not None and path_text in hash_targets
         try:
-            header = collection_index.read_current_head(
-                Path(path_text), SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
-            )
+            if wants_hashes:
+                header, file_hashes, read_stat = hash_cache.read_head_and_hashes(Path(path_text), head_bytes)
+                if file_hashes is not None:
+                    if hashes_out is not None:
+                        hashes_out[path_text] = file_hashes
+                    if hash_stats_out is not None:
+                        hash_stats_out[path_text] = read_stat
+            else:
+                header = collection_index.read_current_head(Path(path_text), head_bytes)
         except OSError as exc:
-            read_error_count += 1
-            return {**signature, "status": "read-error", "error": exc.__class__.__name__}
-        if not header:
-            skip_counts["empty"] += 1
-            return signature
-        detected, basis = _sniff_signature_with_basis(header, rules["sniff"])
-        direction = ""
-        if expected:
-            checked_count += 1
-            if detected not in expected:
-                direction = "magic-not-expected-for-extension" if basis == "magic" else "extension-expected-signature-missing"
-        elif basis == "magic" and detected in rules["strict"]:
-            checked_count += 1
-            if extension not in rules["tolerated"].get(detected, frozenset()):
-                direction = "magic-not-expected-for-extension"
-        else:
-            return signature
-        if not direction:
-            return {**signature, "status": "signature-matches-extension", "detected": detected}
-        if direction == "extension-expected-signature-missing":
-            unrecognized_known_extension_count += 1
-        direction_counts[direction] += 1
-        risk_flags = ["extension-signature-mismatch", f"signature-mismatch:{direction}"]
-        return {
-            **signature,
-            "status": "extension-signature-mismatch",
-            "detected": detected,
-            "mismatch": True,
-            "mismatch_direction": direction,
-            "risk_flags": risk_flags,
-        }
+            return tally(SignatureScan({**signature, "status": "read-error", "error": exc.__class__.__name__}, read_error=True))
+        return tally(signature_scan_from_head(name, extension, header))
 
     def record_mismatch(path_text: str, name: str, extension: str, size: object, modified_at: object, signature: Mapping[str, object]) -> None:
         mismatch_candidates.append(
@@ -2593,34 +2851,44 @@ def detect_category_magic(header: bytes, extension: str) -> str | None:
     return None
 
 
-def probe_category_magic(path: Path, extension: str) -> str | None:
-    """Content magic of ``path`` for category membership (``None`` when unknown).
+def category_magic_from_head(header: bytes, extension: str, *, handle: object | None = None) -> str | None:
+    """Content magic of an already-read header, for category membership.
 
-    ``MZ`` alone is two bytes (V8 code-cache and random blobs start with it),
-    so a PE needs ``e_lfanew`` pointing at a ``PE`` signature header.
+    ``MZ`` alone is two bytes (V8 code-cache and random blobs start with it), so a PE
+    needs ``e_lfanew`` pointing at a ``PE`` signature header. When the header stops
+    short of ``e_lfanew`` those four bytes are read again from the ``handle`` the probe
+    still holds open; without one, a header too short for the check is not a PE.
     """
+    magic_id = detect_category_magic(header[:CATEGORY_MAGIC_HEADER_BYTES], extension)
+    if magic_id != "windows-pe":
+        return magic_id
+    if len(header) >= 64:
+        offset = int.from_bytes(header[60:64], "little")
+    elif handle is not None:
+        handle.seek(0x3C)  # type: ignore[attr-defined]
+        raw = handle.read(4)  # type: ignore[attr-defined]
+        offset = int.from_bytes(raw, "little") if len(raw) == 4 else 0
+    else:
+        return None
+    if not 0x40 <= offset <= 0x10000:
+        return None
+    if len(header) >= offset + 4:
+        return magic_id if header[offset : offset + 4] == b"PE\x00\x00" else None
+    if handle is None:
+        return None
+    handle.seek(offset)  # type: ignore[attr-defined]
+    return magic_id if handle.read(4) == b"PE\x00\x00" else None  # type: ignore[attr-defined]
+
+
+def probe_category_magic(path: Path, extension: str) -> str | None:
+    """Content magic of ``path`` for category membership (``None`` when unknown)."""
     try:
         head = collection_index.magic_head(path)
         if head is not None:
-            magic_id = detect_category_magic(head[:CATEGORY_MAGIC_HEADER_BYTES], extension)
-            if magic_id == "windows-pe":
-                offset = int.from_bytes(head[60:64], "little")
-                if not 0x40 <= offset <= 0x10000 or head[offset:offset + 4] != b"PE\x00\x00":
-                    return None
-            return magic_id
+            return category_magic_from_head(head, extension)
         with collection_index.open_content(path) as handle:
             header = handle.read(CATEGORY_MAGIC_HEADER_BYTES)
-            magic_id = detect_category_magic(header, extension) if header else None
-            if magic_id == "windows-pe":
-                handle.seek(0x3C)
-                raw = handle.read(4)
-                lfanew = int.from_bytes(raw, "little") if len(raw) == 4 else 0
-                if lfanew < 0x40 or lfanew > 0x10000:
-                    return None
-                handle.seek(lfanew)
-                if handle.read(4) != b"PE\x00\x00":
-                    return None
-            return magic_id
+            return category_magic_from_head(header, extension, handle=handle) if header else None
     except OSError:
         return None
 
@@ -2872,23 +3140,38 @@ def normalized_path_mismatch(path: str, filters: Sequence[str]) -> bool:
     return any(fragment not in lowered for fragment in filters)
 
 
-def first_contains(text: str, values: Iterable[str]) -> str | None:
-    """Return the first of ``values`` found in ``text``.
-
-    ``text`` is ``normalize_search_text`` output; ``values`` must already be in
-    that form (CATEGORY_RULES keywords are lowercase ASCII).
-    """
-    for value in values:
-        if value in text:
-            return value
-    return None
-
-
 def _duplicate_report_path(candidate: FileCandidate, report_root: Path | None) -> str:
     """Identify a delta-scope file by its path in the evidence for reporting and hashing group membership."""
     if report_root is None:
         return candidate.path
     return str(report_root / candidate.relative_path)
+
+
+def duplicate_hash_targets(
+    candidates: Sequence[FileCandidate],
+    *,
+    max_hash_bytes: int = collection_index.DUPLICATE_HASH_LIMIT,
+) -> set[str]:
+    """Candidate paths :func:`build_duplicate_content_groups` hashes, without the size cap.
+
+    The same grouping rule as that function (same-size buckets of two or more
+    non-empty files within ``max_hash_bytes``) lets a caller that already opens
+    these files for another reason hash them from that stream. Only the
+    uncapped call is covered: a ``max_files_to_hash`` prefix counts successful
+    hashes, which is not known before reading.
+    """
+    size_buckets: dict[int, int] = {}
+    for candidate in candidates:
+        size = int(candidate.size)
+        if size > 0:
+            size_buckets[size] = size_buckets.get(size, 0) + 1
+    return {
+        candidate.path
+        for candidate in candidates
+        if int(candidate.size) > 0
+        and size_buckets[int(candidate.size)] >= 2
+        and int(candidate.size) <= max_hash_bytes
+    }
 
 
 def build_duplicate_content_groups(
@@ -2900,21 +3183,32 @@ def build_duplicate_content_groups(
     stats: dict[str, object] | None = None,
     hashes_by_path: dict[str, dict[str, str]] | None = None,
     report_root: Path | None = None,
+    precomputed_hashes: Mapping[str, dict[str, str]] | None = None,
+    precomputed_stats: Mapping[str, os.stat_result] | None = None,
 ) -> list[dict[str, object]]:
     """Hash-identical groups among same-size candidates.
 
-    ``hashes_by_path`` (optional) receives ``{md5, sha1, sha256}`` of every
-    file hashed here.
+    ``hashes_by_path`` receives the file scan's full digest set when requested.
+    Grouping alone requires only SHA-256.
 
     ``max_files_to_hash``/``max_groups`` default to 0 (no cap); files larger
     than ``max_hash_bytes`` are not hashed. Every skip is disclosed through
     ``stats`` (``truncated``, ``skipped_large_file_count``, ...).
+
+    ``precomputed_hashes`` holds digests a caller already read for these paths
+    (:func:`apply_file_signature_profile` with ``hash_targets``), keyed to
+    ``precomputed_stats``, the stat of the read that produced them. Each is
+    stored through :func:`store_hashes`, which accounts the one cache lookup and
+    drops the digest when the file changed since that read; a changed or absent
+    pair falls back to :func:`compute_hashes_cached`. The counters, the cache
+    events and the miss order therefore stay those of an ordinary hashing pass.
     """
     size_buckets: dict[int, list[FileCandidate]] = {}
     for candidate in candidates:
         if int(candidate.size) <= 0:
             continue  # empty files are all "identical"; not a useful group
         size_buckets.setdefault(int(candidate.size), []).append(candidate)
+    algorithms = HASH_ALGORITHMS if hashes_by_path is not None else ("sha256",)
     hash_buckets: dict[str, list[FileCandidate]] = {}
     hashed_count = 0
     skipped_large = 0
@@ -2930,18 +3224,28 @@ def build_duplicate_content_groups(
             if max_files_to_hash and hashed_count >= max_files_to_hash:
                 skipped_cap += 1
                 continue
+            precomputed = None if precomputed_hashes is None else precomputed_hashes.get(candidate.path)
+            read_stat = None if precomputed_stats is None else precomputed_stats.get(candidate.path)
+            if precomputed_hashes is not None:
+                # WHY: one-shot handoff: the digest is stored just below, so dropping the
+                # reader's copy here bounds peak memory instead of holding every file's.
+                precomputed_hashes.pop(candidate.path, None)
+            if precomputed_stats is not None:
+                precomputed_stats.pop(candidate.path, None)
             try:
-                computed = compute_hashes_cached(Path(candidate.path))
-                sha256 = computed["sha256"]
-                if hashes_by_path is not None:
-                    hashes_by_path[candidate.path] = {
-                        algorithm: str(computed[algorithm])
-                        for algorithm in ("md5", "sha1", "sha256")
-                        if computed.get(algorithm)
-                    }
+                computed = (
+                    store_hashes(Path(candidate.path), precomputed, stat_result=read_stat)
+                    if precomputed is not None and read_stat is not None
+                    else None
+                )
+                if computed is None:
+                    computed = compute_hashes_cached(Path(candidate.path), algorithms=algorithms)
             except OSError:
                 hash_errors += 1
                 continue
+            sha256 = computed["sha256"]
+            if hashes_by_path is not None:
+                hashes_by_path[candidate.path] = {name: computed[name] for name in algorithms}
             hash_buckets.setdefault(sha256, []).append(candidate)
             hashed_count += 1
     groups = []

@@ -1,4 +1,4 @@
-//! rapid-memscan: the residue-memory scan of RapidTriage's KakaoTalk memory analyses in Rust.
+//! rapid-memscan: the residue-memory scan of Rapid's KakaoTalk memory analyses in Rust.
 //!
 //! Mirrors the Python reference in `rapidtriage/core/kakaotalk_residue_memory.py` and the
 //! pattern searches of `rapidtriage/core/kakaotalk.py`:

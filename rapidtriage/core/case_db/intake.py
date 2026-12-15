@@ -38,6 +38,8 @@ __all__ = [
     "same_local_path",
 ]
 
+EVIDENCE_HASH_LENGTHS = {32: "md5", 40: "sha1", 64: "sha256"}
+
 CASE_INTAKE_COLUMNS = (
     ("case_record", "case_number", "TEXT NOT NULL DEFAULT ''"),
     ("case_record", "case_type", "TEXT NOT NULL DEFAULT ''"),
@@ -51,10 +53,10 @@ EVIDENCE_INTAKE_COLUMNS = (
     ("evidence_source", "hash_message", "TEXT NOT NULL DEFAULT ''"),
     # The algorithm the expected value was compared with (md5 / sha1 / sha256; "" = no comparison).
     ("evidence_source", "hash_algorithm", "TEXT NOT NULL DEFAULT ''"),
+    # WHY: which value the digest was compared against (ewf_embedded = the EWF acquisition hash,
+    # user_expected = the examiner's entered value; "" = no comparison was made).
+    ("evidence_source", "hash_reference", "TEXT NOT NULL DEFAULT ''"),
 )
-# Expected-value length → algorithm, the rule the hash worker compares by.
-EXPECTED_HASH_ALGORITHMS = {32: "md5", 40: "sha1", 64: "sha256"}
-
 # One statement per blank-line-separated block (apply_intake_schema executes them one by one).
 INTAKE_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS case_note (
@@ -444,12 +446,11 @@ class CaseIntake:
         data = _row_dict(row)
         status = str(data.get("hash_status") or "not-requested")
         expected = str(data.get("hash_expected") or "")
-        # Only a finished comparison has one; a row hashed before the column existed was compared
-        # by the same expected-length rule.
+        # WHY: Evidence rows from before the algorithm column used the same expected digest length rule.
         compared = (
-            str(data.get("hash_algorithm") or "") or EXPECTED_HASH_ALGORITHMS.get(len(expected), "")
+            str(data.get("hash_algorithm") or "") or EVIDENCE_HASH_LENGTHS.get(len(expected)) or None
             if status in ("matched", "mismatched")
-            else ""
+            else None
         )
         return {
             "citation_id": data["citation_id"],
@@ -464,9 +465,14 @@ class CaseIntake:
             "hash_status": status,
             "hash_status_label": HASH_STATUS_LABELS.get(status, status),
             "hash_message": data.get("hash_message") or "",
-            # The algorithm the expected value was compared with ("" = no comparison was made):
+            # WHY: Report the digest algorithm actually used (None if no comparison was made):
             # the seal labels a match with this one, not with SHA-256 (audit 2026-11-29 #9).
             "hash_compared_algorithm": compared,
+            # WHY: which value the match/mismatch compared against: the EWF's own acquisition
+            # hash or the examiner's entered value (None if no comparison was made).
+            "hash_reference": (str(data.get("hash_reference") or "") or "user_expected")
+            if status in ("matched", "mismatched")
+            else None,
             "hashes": {
                 key: data.get(f"hash_{key}")
                 for key in ("md5", "sha1", "sha256")
@@ -571,8 +577,17 @@ class CaseIntake:
         message: str = "",
         digests: Mapping[str, str] | None = None,
         algorithm: str = "",
+        reference: str = "",
+        container_digests: Mapping[str, str] | None = None,
     ) -> None:
-        """Store a hash outcome; ``algorithm`` names the digest compared with the expected value."""
+        """Store a hash outcome; ``algorithm`` names the digest compared with the expected value.
+
+        ``reference`` ("ewf_embedded" / "user_expected") names what was compared against.
+        ``container_digests``, when given, is kept in the audit trail only (evidence columns keep
+        the digest scope that was actually compared: the decoded media for EWF, the file bytes
+        otherwise) -- WHY: the container-byte digest is still evidence even when it is not the one
+        the match compares.
+        """
         digests = digests or {}
         with self.connect() as connection:
             row = connection.execute(
@@ -583,7 +598,7 @@ class CaseIntake:
             connection.execute(
                 """
                 UPDATE evidence_source
-                SET hash_status = ?, hash_message = ?, hash_algorithm = ?,
+                SET hash_status = ?, hash_message = ?, hash_algorithm = ?, hash_reference = ?,
                     hash_md5 = COALESCE(?, hash_md5), hash_sha1 = COALESCE(?, hash_sha1),
                     hash_sha256 = COALESCE(?, hash_sha256)
                 WHERE citation_id = ?
@@ -592,6 +607,7 @@ class CaseIntake:
                     status,
                     message,
                     algorithm,
+                    reference,
                     digests.get("md5"),
                     digests.get("sha1"),
                     digests.get("sha256"),
@@ -602,6 +618,10 @@ class CaseIntake:
                 params: dict[str, object] = {"status": status, "message": message, **dict(digests)}
                 if algorithm:
                     params["compared_algorithm"] = algorithm
+                if reference:
+                    params["reference"] = reference
+                if container_digests:
+                    params["container_digests"] = dict(container_digests)
                 _audit(
                     connection, str(row[0]), "evidence.hash", target_type="evidence_source", target_id=citation_id,
                     actor="rapidtriage", params=params,
@@ -674,7 +694,7 @@ class CaseIntake:
                 "SELECT case_id FROM processing_snapshot WHERE run_id = ?", (run_id,)
             ).fetchone()
             if existing is not None:
-                raise CaseConflictError("이미 케이스에 연결된 런입니다")
+                raise CaseConflictError("이미 케이스에 연결된 처리 작업입니다")
             connection.execute(
                 "INSERT INTO processing_snapshot (run_id, case_id, evidence_citation_id, captured_at, snapshot_json) "
                 "VALUES (?, ?, ?, ?, ?)",

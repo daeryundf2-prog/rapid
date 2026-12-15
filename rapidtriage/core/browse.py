@@ -16,6 +16,7 @@ import os
 import re
 from pathlib import Path
 
+from .e01 import ewf_segment_number
 from .evidence import ADAPTERS
 
 BROWSE_ENTRY_LIMIT = 400
@@ -29,9 +30,6 @@ EVIDENCE_FILE_SUFFIXES = frozenset(
     # Common analyst-visible evidence containers beyond adapter suffixes.
     ".zip", ".7z", ".tar", ".gz", ".sqlite", ".db", ".sqlite3",
 })
-
-_EXTRA_EWF_FAMILY = frozenset({".e02", ".e03", ".e04", ".e05", ".ex02", ".ex03", ".ex04", ".ex05"})
-
 
 class BrowseError(ValueError):
     """Raised when a browse path cannot be listed."""
@@ -92,7 +90,8 @@ def list_roots() -> list[str]:
 
 def _is_evidence_candidate(path: Path) -> bool:
     suffix = path.suffix.lower()
-    return suffix in EVIDENCE_FILE_SUFFIXES or suffix in _EXTRA_EWF_FAMILY
+    # WHY: every segment of a split EWF set (.E02 .. .E99, .Ex02 ..) is evidence like its .E01.
+    return suffix in EVIDENCE_FILE_SUFFIXES or ewf_segment_number(path) is not None
 
 
 def browse_directory(

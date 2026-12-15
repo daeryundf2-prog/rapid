@@ -412,6 +412,10 @@
   :root[data-theme] {
     color-scheme: light;
     --focus-width: 2px;
+    /* 저조도 lightens these tints on screen; paper takes the default ones (review #109
+       follow-up: every token a mode block sets is set here too, so none reaches print). */
+    --hit-bg: color-mix(in srgb, var(--warn) 35%, transparent);
+    --selection-bg: color-mix(in srgb, var(--accent) 35%, transparent);
     --surface-0: #ffffff;
     --surface-1: #ffffff;
     --surface-2: #eaeef3;
@@ -474,12 +478,15 @@
   --hl-row-bg: color-mix(in srgb, var(--accent) 22%, transparent);
   /* Text selection (::selection) under body text (저조도: 20%). */
   --selection-bg: color-mix(in srgb, var(--accent) 35%, transparent);
-  /* Status badges (.badge.ok/warn/danger/info): the semantic colour as text on its own 12% tint
-     (16–18% put high-contrast and light/print badges under their text minimum, review #109). */
-  --badge-ok-bg: color-mix(in srgb, var(--ok) 12%, transparent);
-  --badge-warn-bg: color-mix(in srgb, var(--warn) 12%, transparent);
-  --badge-danger-bg: color-mix(in srgb, var(--danger) 12%, transparent);
-  --badge-info-bg: color-mix(in srgb, var(--info) 12%, transparent);
+  /* Status badges (.badge.ok/warn/danger/info): the semantic colour as text on its own 12% tint,
+     mixed over the panel surface so the chip is opaque: on a hovered (surface-2), selected or
+     surface-0/3 background it keeps the contrast it has on a panel (review #109 + follow-up: a
+     transparent tint fell under the text minimum on hovered rows in light, 저조도 and both high
+     contrast modes). */
+  --badge-ok-bg: color-mix(in srgb, var(--ok) 12%, var(--surface-1));
+  --badge-warn-bg: color-mix(in srgb, var(--warn) 12%, var(--surface-1));
+  --badge-danger-bg: color-mix(in srgb, var(--danger) 12%, var(--surface-1));
+  --badge-info-bg: color-mix(in srgb, var(--info) 12%, var(--surface-1));
   --bg: var(--surface-0);
   --bg-panel: var(--surface-1);
   --bg-raised: var(--surface-2);

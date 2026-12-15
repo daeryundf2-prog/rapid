@@ -40,6 +40,8 @@ const screenApis: Record<string, string[]> = {
   process: get("plan", "analyses"),
   analysis: get("analyses"),
   derived: get("derived", "derived/{table}"),
+  "user-activity": get("user-activity", "user-activity/rows"),
+  "installed-programs": get("installed-programs", "installed-programs/rows"),
   registry: get("registry-tree", "registry-values"),
   search: [...get("search"), post("search/query"), post("search/count")],
   review: get("review-map", "case", "review-counts"),
@@ -52,6 +54,8 @@ const screenSelectors: Record<string, Selector> = {
   outputs: { testId: "report-page" },
   registry: { testId: "registry-explorer" },
   derived: { testId: "derived-pane" },
+  "user-activity": { testId: "user-activity-pane" },
+  "installed-programs": { testId: "installed-programs-pane" },
   analysis: { role: "region", name: "분석 결과" },
 };
 

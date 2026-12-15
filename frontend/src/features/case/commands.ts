@@ -6,9 +6,9 @@ import { useCaseDialogs } from "./dialogs";
 import { EXPORT_ACTIONS, exportDisabledReason, performExport } from "./exports";
 import { draftKeywordsFor, useSearchState } from "./searchState";
 
-export const RUN_ACTIVE_REASON = "실행 중 런이 있습니다";
+export const RUN_ACTIVE_REASON = "실행 중 처리 작업이 있습니다";
 const NO_CASE = "열린 케이스가 없습니다";
-export const NOT_LINKED_REASON = "케이스에 연결되지 않은 런입니다";
+export const NOT_LINKED_REASON = "케이스에 연결되지 않은 처리 작업입니다";
 const CASE_LINK_LOADING = "케이스 정보를 불러오는 중입니다";
 
 /** Reason a case-scoped command cannot run for the open run (undefined = linked to a case). */
@@ -58,7 +58,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
         if (!ctx.runId) return NO_CASE;
         const link = caseLinkOf(ctx.runId);
         if (link === undefined) return CASE_LINK_LOADING;
-        return link ? `이미 케이스 ${link.caseNumber}에 연결된 런입니다` : undefined;
+        return link ? `이미 케이스 ${link.caseNumber}에 연결된 처리 작업입니다` : undefined;
       },
       run: (ctx) => {
         if (ctx.runId) dialogs().openDialog("link", { runId: ctx.runId });
@@ -86,7 +86,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
     },
     {
       id: "case.run.add",
-      label: "런 추가…",
+      label: "처리 작업 추가…",
       group: "case",
       disabledReason: (ctx) => (ctx.runIsActive ? RUN_ACTIVE_REASON : caseOfRunReason(ctx.runId)),
       run: (ctx) => {
@@ -100,7 +100,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
     },
     {
       id: "case.run",
-      label: "케이스 없이 빠른 런…",
+      label: "케이스 없이 빠른 처리 작업…",
       group: "case",
       icon: "play",
       disabledReason: (ctx) => (ctx.runIsActive ? RUN_ACTIVE_REASON : undefined),
@@ -142,7 +142,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
       label: "현재 케이스 삭제…",
       group: "case",
       disabledReason: (ctx) =>
-        !ctx.runId ? NO_CASE : ctx.runIsActive ? "실행 중인 런은 먼저 취소해야 합니다" : undefined,
+        !ctx.runId ? NO_CASE : ctx.runIsActive ? "실행 중인 처리 작업은 먼저 취소해야 합니다" : undefined,
       run: (ctx) => {
         if (ctx.runId) dialogs().confirmDelete(ctx.runId);
       },
@@ -189,7 +189,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
         if (!ctx.runId) return;
         try {
           const name = await performExport(action.kind, ctx.runId);
-          notify(`${name} 파일을 저장했습니다.`);
+          notify(`${name} 내려받기를 요청했습니다.`);
         } catch (error) {
           fail(error);
         }

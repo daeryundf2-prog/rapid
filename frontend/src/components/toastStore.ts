@@ -14,7 +14,6 @@ export interface ToastItem {
   tone: ToastTone;
 }
 
-/** At most this many toasts are stacked; the oldest goes first. */
 export const TOAST_MAX = 3;
 /** Non-error toasts close themselves after this long (errors stay until closed). */
 export const TOAST_MS = 6000;
@@ -34,10 +33,14 @@ export const useToastStore = create<ToastState>((set) => ({
     const id = ++seq;
     const clean = text.trim();
     if (!clean) return id;
-    set((s) => ({
-      // The same sentence again replaces the old toast instead of stacking a copy.
-      toasts: [...s.toasts.filter((t) => t.text !== clean), { id, text: clean, tone }].slice(-TOAST_MAX),
-    }));
+    set((s) => {
+      const next = [
+        ...s.toasts.filter((t) => t.text !== clean || t.tone !== tone),
+        { id, text: clean, tone },
+      ];
+      const oldestTransient = next.filter((t) => t.tone !== "error").at(-TOAST_MAX)?.id ?? 0;
+      return { toasts: next.filter((t) => t.tone === "error" || t.id >= oldestTransient) };
+    });
     return id;
   },
   dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),

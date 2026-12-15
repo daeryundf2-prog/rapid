@@ -32,10 +32,6 @@ export const ANALYSIS_KINDS: readonly AnalysisKind[] = [
   "url-carve",
 ];
 
-export function isAnalysisKind(value: unknown): value is AnalysisKind {
-  return typeof value === "string" && (ANALYSIS_KINDS as readonly string[]).includes(value);
-}
-
 export type AnalysisStatus = "queued" | "running" | "completed" | "failed" | "cancelled";
 
 export interface AnalysisProgress {
@@ -111,13 +107,6 @@ export async function listAnalyses(runId: string, signal?: AbortSignal): Promise
   return list.map(normalizeAnalysis).filter((a): a is AnalysisState => a !== null);
 }
 
-export async function getAnalysis(runId: string, id: string, signal?: AbortSignal): Promise<AnalysisState> {
-  const raw = await api<unknown>(`/api/runs/${enc(runId)}/analyses/${enc(id)}`, { signal });
-  const state = normalizeAnalysis(raw);
-  if (!state) throw new Error("분석 상태를 읽을 수 없습니다");
-  return state;
-}
-
 export interface AnalysisCreated {
   analysis_id: string;
   kind: string;
@@ -150,6 +139,8 @@ export interface AnalysisRowsQuery {
   sort?: ServerSort;
   locate?: number;
   pathContains?: string;
+  q?: string;
+  artifactTypes?: string[];
   /** 특이사항 filters (`flag=` repeated, `flag_grade=`). */
   flags?: string[];
   flagGrade?: string;
@@ -190,6 +181,8 @@ export function analysisRowsUrl(runId: string, id: string, query: AnalysisRowsQu
   if (query.offset) params.set("offset", String(query.offset));
   params.set("limit", String(query.limit));
   if (query.pathContains?.trim()) params.set("path_contains", query.pathContains.trim());
+  if (query.q?.trim()) params.set("q", query.q.trim());
+  for (const type of query.artifactTypes ?? []) params.append("artifact_type", type);
   for (const flag of query.flags ?? []) params.append("flag", flag);
   if (query.flagGrade) params.set("flag_grade", query.flagGrade);
   for (const [key, values] of Object.entries(query.detailFilters ?? {})) {

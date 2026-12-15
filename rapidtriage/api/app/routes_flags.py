@@ -53,7 +53,7 @@ def build_flags_router(store: RunJobStore) -> APIRouter:
         record_index_value = int(index_text)
         kind = kind.strip()
         if kind not in _known_kinds(scope):
-            raise HTTPException(status_code=422, detail="이 런에 없는 행 종류(kind)입니다. 아티팩트 kind, files:candidates, files:inventory, analysis:<분석 id> 중 하나여야 합니다")
+            raise HTTPException(status_code=422, detail="이 처리 작업에 없는 행 종류(kind)입니다. 아티팩트 kind, files:candidates, files:inventory, analysis:<분석 id> 중 하나여야 합니다")
         join = flags_join(scope.output_dir)
         row = _read_row(scope, kind, record_index_value) if join.index is not None else None
         return {

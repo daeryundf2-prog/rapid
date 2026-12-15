@@ -8,8 +8,10 @@ export interface RunsSlice {
   /** Latest GET /api/runs payload (kept fresh by `useRunsPoll`). */
   runs: RunWithProgress[];
   runsStatus: "loading" | "ok" | "error";
+  runsUnauthorized: boolean;
   setRuns: (runs: RunWithProgress[]) => void;
   setRunsStatus: (status: RunsSlice["runsStatus"]) => void;
+  setRunsUnauthorized: (unauthorized: boolean) => void;
   /** Run whose 이어서 실행 / 처음부터 다시 request is in flight (one at a time). */
   retryPendingRunId: string | null;
   setRetryPendingRunId: (runId: string | null) => void;
@@ -18,8 +20,10 @@ export interface RunsSlice {
 export const createRunsSlice: StateCreator<AppState, [], [], RunsSlice> = (set) => ({
   runs: [],
   runsStatus: "loading",
-  setRuns: (runs) => set({ runs, runsStatus: "ok" }),
+  runsUnauthorized: false,
+  setRuns: (runs) => set({ runs, runsStatus: "ok", runsUnauthorized: false }),
   setRunsStatus: (runsStatus) => set({ runsStatus }),
+  setRunsUnauthorized: (runsUnauthorized) => set({ runsUnauthorized }),
   retryPendingRunId: null,
   setRetryPendingRunId: (retryPendingRunId) => set({ retryPendingRunId }),
 });

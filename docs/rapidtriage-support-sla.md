@@ -1,6 +1,6 @@
-# RapidTriage Support SLA Template
+# Rapid Support SLA Template
 
-This document is a template for an operator or vendor that distributes RapidTriage to analysts. It does not create a staffed support obligation by itself.
+This document is a template for an operator or vendor that distributes Rapid to analysts. It does not create a staffed support obligation by itself.
 
 ## Severity Levels
 

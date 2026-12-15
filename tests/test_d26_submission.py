@@ -29,7 +29,7 @@ import tempfile
 import unittest
 import unittest.mock
 import zipfile
-from contextlib import closing, redirect_stderr, redirect_stdout
+from contextlib import closing, nullcontext, redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -602,6 +602,320 @@ class ReplayHandOffTests(unittest.TestCase):
         self.assertEqual(rows.identity(row), rows.identity(other_engine))
         other_value = {**row, "details": {**row["details"], "data": {"native_evtx_engine_mode": "off"}}}
         self.assertNotEqual(rows.identity(row), rows.identity(other_value))
+
+    def test_carry_match_tolerates_event_provenance_keys_only_when_the_original_lacks_them(self) -> None:
+        rows = review_carryover._Rows(Path("/out"), "/out", "/root")
+        before = {"artifact_type": "eventlog-event", "details": {"event_id": "4624", "timestamp": "2025-05-27T01:51:29+00:00"}}
+        after = {**before, "details": {**before["details"], "timestamp_source": "System/TimeCreated"}}
+        self.assertEqual(rows.identity(after, like=before), rows.identity(before))
+        # WHY: A recorded timestamp source is part of row identity when both rows supply it.
+        self.assertNotEqual(rows.identity({**before, "details": {**before["details"], "timestamp_source": "record-header"}}, like=after),
+                            rows.identity(after))
+        # WHY: Only the known provenance additions may be ignored when matching older row identities.
+        other = {**before, "details": {**before["details"], "logon_type": "10"}}
+        self.assertNotEqual(rows.identity(other, like=before), rows.identity(before))
+
+    def test_carry_match_tolerates_added_evtx_header_time_keys_for_triage_and_detection_rows(self) -> None:
+        rows = review_carryover._Rows(Path("/out"), "/out", "/root")
+        ticks = 133927842890000000
+        shared = {"timestamp": "2025-05-27T01:51:29+00:00", "timestamp_source": "record-header", "evtx_record_offset": 4096}
+        event_before = {"artifact_type": "eventlog-event", "details": {**shared, "timestamp_filetime": ticks}}
+        event_after = {**event_before, "details": {**event_before["details"], "record_header_filetime": ticks}}
+        detection_before = {"artifact_type": "eventlog-detection", "details": dict(shared)}
+        detection_after = {
+            **detection_before, "details": {**shared, "timestamp_filetime": ticks, "record_header_filetime": ticks},
+        }
+        for before, after in ((event_before, event_after), (detection_before, detection_after)):
+            self.assertEqual(rows.identity(after, like=before), rows.identity(before))
+            # WHY: A header timestamp recorded by both runs is row identity and must still agree.
+            recorded = {**before, "details": {**before["details"], "record_header_filetime": ticks}}
+            changed = {**after, "details": {**after["details"], "record_header_filetime": ticks + 1}}
+            self.assertNotEqual(rows.identity(changed, like=recorded), rows.identity(recorded))
+
+    def test_replay_of_an_audit_written_before_the_event_provenance_keys_carries_review_decisions(self) -> None:
+        # WHY: Recreate the pre-provenance audit schema to verify that adding EVTX System fields
+        # does not invalidate earlier review decisions for unchanged evidence.
+        from rapidtriage.artifacts.windows import eventlog
+
+        build_detection = eventlog.build_builtin_detection_record
+
+        def detection_before(record, rule):
+            built = build_detection(record, rule)
+            for key in review_carryover.ADDED_PROVENANCE_DETAIL_KEYS:
+                built.details.pop(key, None)
+            return built
+
+        def eventlog_rows(output: Path) -> list[dict[str, object]]:
+            # WHY: Expand the type profiles so row identity sees the constant fields that replay sees.
+            rows = review_carryover._Rows(output, str(output), "")
+            return [row for _index, row in rows.iter_rows(output / "artifacts" / "rapidtriage-artifacts-eventlog.json", "artifacts")]
+
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            write_selection(base / "selected")
+            original = base / "run"
+            with unittest.mock.patch.object(
+                eventlog, "EVENTLOG_TRIAGE_IDENTITY_KEYS",
+                tuple(key for key in eventlog.EVENTLOG_TRIAGE_IDENTITY_KEYS if key != "timestamp_source"),
+            ), unittest.mock.patch.object(eventlog, "build_builtin_detection_record", detection_before):
+                self.assertEqual(run_cli(str(base / "selected"), "--output-dir", str(original), *RUN_ARGS), 0)
+            client = api_test_client(RunJobStore(), case_db_roots=[temp])
+            with client:
+                import_and_mark(client, original)
+            replay = base / "replay"
+            self.assertEqual(
+                run_cli(str(base / "selected"), "--replay-audit", str(original / "rapidtriage-run-audit.json"),
+                        "--output-dir", str(replay)),
+                0,
+            )
+            for _kind, index, _note in (note for note in NOTES if note[0] == "eventlog"):
+                self.assertNotIn("timestamp_source", eventlog_rows(original)[index]["details"])
+                self.assertIn("timestamp_source", eventlog_rows(replay)[index]["details"])
+            carryover = json.loads((replay / "rapidtriage-review-carryover.json").read_text(encoding="utf-8"))
+            self.assertEqual(
+                carryover["summary"]["case_db_marks"], {"found": 10, "carried": 10, "not_carried": 0}, carryover["case_db_marks"]
+            )
+
+    def test_replay_carries_same_partial_evtx_after_display_time_correction(self) -> None:
+        self._assert_replay_carries_same_partial_evtx_after_display_time_correction("triage")
+
+    def test_replay_carries_full_detail_partial_evtx_after_display_time_correction(self) -> None:
+        self._assert_replay_carries_same_partial_evtx_after_display_time_correction("full")
+
+    def test_replay_carries_decoded_evtx_after_header_provenance_correction(self) -> None:
+        self._assert_replay_carries_same_partial_evtx_after_display_time_correction("full", header_only=True)
+
+    def _assert_replay_carries_same_partial_evtx_after_display_time_correction(
+        self, detail: str, *, header_only: bool = False,
+    ) -> None:
+        from rapidtriage.artifacts.windows import eventlog
+        from tests import test_parser_quality_eventlog as fixture
+
+        normalize = eventlog.normalize_event_details
+        build_detection = eventlog.build_builtin_detection_record
+        build_record = eventlog.event_record
+        system_tree = fixture.system_tree
+        replay_time = _when(2).isoformat()
+        legacy_time = replay_time if header_only else _when(1).isoformat()
+
+        def no_system_time(event_data):
+            tree = system_tree(event_data)
+            system = tree.children[0]
+            system.children = [child for child in system.children if child.name != "TimeCreated"]
+            return tree
+
+        def record_with_legacy_provenance(path, kind, details):
+            if header_only and kind == "eventlog-event":
+                self.assertEqual(details["timestamp_source"], "record-header")
+                details = {**details, "timestamp_source": "System/TimeCreated"}
+            return build_record(path, kind, details)
+
+        def normalize_legacy_event(**kwargs):
+            if header_only:
+                return normalize(**kwargs)
+            # WHY: Before #215 the partial decode displayed the recovered BinXML timestamp,
+            # but FILETIME, ordering ticks, and validation still came from the record header.
+            recovered = kwargs["data"]["binxml_system_fields"]["TimeCreated"]
+            self.assertEqual(eventlog.normalize_timestamp(recovered), legacy_time)
+            return normalize(**{**kwargs, "event_created_at": recovered})
+
+        def detection_before(record, rule):
+            built = build_detection(record, rule)
+            if not header_only:
+                for key in review_carryover.ADDED_PROVENANCE_DETAIL_KEYS:
+                    built.details.pop(key, None)
+            return built
+
+        with (
+            tempfile.TemporaryDirectory() as temp,
+            unittest.mock.patch.dict(os.environ, {"RAPIDTRIAGE_EVTX_ENGINE": "python"}),
+            unittest.mock.patch.object(
+                eventlog.EvtxChunkDecoder, "decode_record", side_effect=eventlog.EvtxDecodeError("fixture partial decode"),
+            ) if not header_only else nullcontext(),
+        ):
+            base = Path(temp)
+            selected = base / "selected"
+            source = selected / "Windows/System32/winevt/Logs/Security.evtx"
+            source.parent.mkdir(parents=True)
+            event = _event(83, 1)
+            event.header_filetime = filetime(_when(2))
+
+            def write_event() -> None:
+                writer = EvtxWriter()
+                with unittest.mock.patch.object(fixture, "system_tree", no_system_time) if header_only else nullcontext():
+                    writer.build_chunk([event])
+                source.write_bytes(writer.file_bytes())
+
+            def event_rows(output: Path) -> dict[str, tuple[int, dict[str, object]]]:
+                rows = review_carryover._Rows(output, str(output), str(selected))
+                return {
+                    row["artifact_type"]: (index, row)
+                    for index, row in rows.iter_rows(output / "artifacts/rapidtriage-artifacts-eventlog.json", "artifacts")
+                    if row["artifact_type"] in {"eventlog-event", "eventlog-detection"}
+                }
+
+            write_event()
+            original = base / "original"
+            with (
+                unittest.mock.patch.object(eventlog, "normalize_event_details", normalize_legacy_event),
+                unittest.mock.patch.object(eventlog, "event_record", record_with_legacy_provenance),
+                unittest.mock.patch.object(eventlog, "build_builtin_detection_record", detection_before),
+                unittest.mock.patch.object(
+                    eventlog, "EVENTLOG_TRIAGE_IDENTITY_KEYS",
+                    tuple(
+                        key for key in eventlog.EVENTLOG_TRIAGE_IDENTITY_KEYS
+                        if header_only or key not in {"timestamp_source", "evtx_legacy_display_timestamp"}
+                    ),
+                ),
+            ):
+                self.assertEqual(run_cli(
+                    str(selected), "--output-dir", str(original), *RUN_ARGS, "--eventlog-record-detail", detail,
+                ), 0)
+            old_rows = event_rows(original)
+            self.assertEqual(set(old_rows), {"eventlog-event", "eventlog-detection"})
+            with api_test_client(RunJobStore(), case_db_roots=[temp]) as client:
+                response = client.post("/api/runs/import", json={"output_dir": str(original)})
+                self.assertEqual(response.status_code, 201, response.text)
+                run_id = response.json().get("run_id") or response.json()["run"]["run_id"]
+                counts = client.get(f"/api/runs/{run_id}/review-counts").json()
+                for kind, (index, row) in old_rows.items():
+                    self.assertEqual(row["details"]["timestamp"], legacy_time)
+                    if header_only:
+                        self.assertEqual(row["details"]["timestamp_source"], "System/TimeCreated")
+                    if detail == "full" and kind == "eventlog-event":
+                        manifest = row["details"]["evtx_report_citation_manifest"]
+                        self.assertEqual(manifest["row_identity"]["timestamp"], legacy_time)
+                        fields = row["details"]["event_semantics_profile"]["source_field_values"]
+                        self.assertEqual(fields["event_created_at"], legacy_time)
+                    pointer = f"/artifacts/{index}"
+                    mark = client.post("/api/case-db/review-batch", json={
+                        "database": counts["database"], "case_id": counts["case_id"], "run_id": run_id,
+                        "targets": [{"collection": "artifacts", "kind": "eventlog", "locator": pointer}],
+                        "status": "relevant", "note": kind, "include_in_report": True,
+                    })
+                    self.assertEqual(mark.json().get("updated_count"), 1, mark.text)
+                    bookmark = client.post(f"/api/runs/{run_id}/bookmarks", json={
+                        "source": "artifacts:eventlog", "pointer": pointer, "note": kind, "include_in_report": True,
+                    })
+                    self.assertEqual(bookmark.status_code, 200, bookmark.text)
+
+            for unchanged in (True, False):
+                with self.subTest(unchanged=unchanged):
+                    replay = base / ("same" if unchanged else "changed")
+                    if not unchanged:
+                        event.computer = "OTHER-SYNTHETIC-HOST"
+                        write_event()
+                    self.assertEqual(run_cli(
+                        str(selected), "--replay-audit", str(original / "rapidtriage-run-audit.json"),
+                        "--output-dir", str(replay),
+                    ), 0)
+                    new_rows = event_rows(replay)
+                    for kind, (_, new_row) in new_rows.items():
+                        self.assertEqual(new_row["details"]["timestamp"], replay_time)
+                        self.assertEqual(new_row["details"]["timestamp_source"], "record-header")
+                        if header_only:
+                            self.assertEqual(new_row["details"]["evtx_binxml_status"], "decoded")
+                        if detail == "full" and kind == "eventlog-event":
+                            manifest = new_row["details"]["evtx_report_citation_manifest"]
+                            self.assertEqual(manifest["row_identity"]["timestamp"], replay_time)
+                            fields = new_row["details"]["event_semantics_profile"]["source_field_values"]
+                            self.assertEqual(fields["event_created_at"], replay_time)
+                        before = old_rows[kind][1]["details"]
+                        after = new_row["details"]
+                        digest = "evtx_record_sha256" if kind == "eventlog-event" else "source_hashes"
+                        self.assertEqual(after[digest] == before[digest], unchanged)
+                    receipt = json.loads((replay / "rapidtriage-review-carryover.json").read_bytes())
+                    for key in ("case_db_marks", "case_bookmarks"):
+                        with self.subTest(kind=key):
+                            self.assertEqual({entry["note"] for entry in receipt[key]}, set(old_rows))
+                            for entry in receipt[key]:
+                                self.assertEqual(entry["carried"], unchanged, entry)
+                                self.assertTrue(entry["include_in_report"])
+                                if unchanged:
+                                    self.assertEqual(
+                                        entry["match"],
+                                        "same-evtx-record-provenance-corrected" if header_only
+                                        else "same-evtx-record-display-time-corrected",
+                                    )
+                    if unchanged:
+                        with closing(sqlite3.connect(replay / CASE_DB_FILE_NAME)) as connection:
+                            notes = connection.execute("SELECT note FROM review_mark WHERE include_in_report = 1")
+                            self.assertEqual({note for (note,) in notes}, set(old_rows))
+                        case = json.loads((replay / "rapidtriage-case.json").read_bytes())
+                        included = {item["note"] for item in case["bookmarks"] if item["review"]["include_in_report"]}
+                        self.assertEqual(included, set(old_rows))
+
+    def test_replay_carries_report_mark_and_bookmark_for_unchanged_legacy_poster(self) -> None:
+        from PIL import Image
+
+        from rapidtriage.artifacts import media
+
+        profile = media.preview_image_profile
+
+        def legacy_profile(path, *, capped=True):
+            fields = profile(path, capped=capped)
+            fields.pop("reason", None)  # WHY: The older audit schema kept the pixel limit but not its reason.
+            return fields
+
+        with tempfile.TemporaryDirectory() as temp, unittest.mock.patch.object(media, "IMAGE_MAX_PIXELS", 10):
+            base = Path(temp)
+            selected = base / "selected"
+            selected.mkdir()
+            (selected / "clip.mp4").write_bytes(b"synthetic video")
+            Image.new("RGB", (4, 3)).save(selected / "clip.png")
+            original = base / "original"
+            with unittest.mock.patch.object(media, "preview_image_profile", legacy_profile):
+                self.assertEqual(run_cli(str(selected), "--output-dir", str(original), *RUN_ARGS,
+                                         "--media-hash-profile", "full"), 0)
+            rows = review_carryover._Rows(original, str(original), str(selected))
+            index, video = next(
+                (index, row) for index, row in rows.iter_rows(
+                    original / "artifacts/rapidtriage-artifacts-media-image.json", "artifacts"
+                ) if row["artifact_type"] == "media-video"
+            )
+            self.assertEqual(video["details"]["preview_sidecars"][0]["image_profile"]["parse_status"], "pixel-limit")
+            pointer = f"/artifacts/{index}"
+            with api_test_client(RunJobStore(), case_db_roots=[temp]) as client:
+                response = client.post("/api/runs/import", json={"output_dir": str(original)})
+                self.assertEqual(response.status_code, 201, response.text)
+                run_id = response.json().get("run_id") or response.json()["run"]["run_id"]
+                counts = client.get(f"/api/runs/{run_id}/review-counts").json()
+                mark = client.post("/api/case-db/review-batch", json={
+                    "database": counts["database"], "case_id": counts["case_id"], "run_id": run_id,
+                    "targets": [{"collection": "artifacts", "kind": "media-image", "locator": pointer}],
+                    "status": "relevant", "note": "Reviewed clip", "include_in_report": True,
+                })
+                self.assertEqual(mark.json().get("updated_count"), 1, mark.text)
+                bookmark = client.post(f"/api/runs/{run_id}/bookmarks", json={
+                    "source": "artifacts:media-image", "pointer": pointer,
+                    "note": "Bookmarked clip", "include_in_report": True,
+                })
+                self.assertEqual(bookmark.status_code, 200, bookmark.text)
+
+            for unchanged in (True, False):
+                with self.subTest(unchanged=unchanged):
+                    replay = base / ("same" if unchanged else "changed")
+                    if not unchanged:
+                        Image.new("RGB", (4, 3), "red").save(selected / "clip.png")
+                    self.assertEqual(run_cli(
+                        str(selected), "--replay-audit", str(original / "rapidtriage-run-audit.json"),
+                        "--output-dir", str(replay),
+                    ), 0)
+                    receipt = json.loads((replay / "rapidtriage-review-carryover.json").read_bytes())
+                    for key in ("case_db_marks", "case_bookmarks"):
+                        with self.subTest(kind=key):
+                            entry, = receipt[key]
+                            self.assertEqual(entry["carried"], unchanged, entry)
+                            self.assertTrue(entry["include_in_report"])
+                    if unchanged:
+                        with closing(sqlite3.connect(replay / CASE_DB_FILE_NAME)) as connection:
+                            self.assertEqual(connection.execute(
+                                "SELECT note FROM review_mark WHERE include_in_report = 1"
+                            ).fetchall(), [("Reviewed clip",)])
+                        case = json.loads((replay / "rapidtriage-case.json").read_bytes())
+                        bookmark, = case["bookmarks"]
+                        self.assertEqual(bookmark["note"], "Bookmarked clip")
+                        self.assertTrue(bookmark["review"]["include_in_report"])
 
     def test_stale_bookmark_is_not_carried(self) -> None:
         # The output was rewritten after the bookmark was saved: the row at its pointer is no

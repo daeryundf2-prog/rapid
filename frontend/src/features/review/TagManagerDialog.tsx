@@ -194,7 +194,7 @@ export function TagManagerDialog({ runId, onClose }: { runId: string; onClose: (
           <ErrorText>태그를 불러오지 못했습니다. {state.error}</ErrorText>
         ) : !state.exists ? (
           <p className="case-help">
-            이 런에는 아직 케이스 DB가 없습니다. 새 태그를 만들면 케이스 DB를 준비한 뒤 저장합니다.
+            이 처리 작업에는 아직 케이스 DB가 없습니다. 새 태그를 만들면 케이스 DB를 준비한 뒤 저장합니다.
           </p>
         ) : null}
         <table className="tag-table" aria-label="케이스 태그">

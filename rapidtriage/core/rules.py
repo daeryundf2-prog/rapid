@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from xml.etree import ElementTree as ET
 
 from .approved_inputs import FileIdentity, input_record, open_approved
+from .artifact_store import evidence_details
 from .safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .textnorm import normalize_search_term, normalize_search_text
 
@@ -714,7 +715,7 @@ def context_from_doc_result(
 
 def context_from_artifact(artifact: Mapping[str, object]) -> RecordContext:
     path = str(artifact.get("path", ""))
-    details = artifact.get("details", {})
+    details = evidence_details(artifact)
     strings = [path, str(artifact.get("provider", "")), str(artifact.get("artifact_type", ""))]
     strings.extend(iter_scalar_strings(details))
     return build_context(

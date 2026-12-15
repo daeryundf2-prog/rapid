@@ -1,4 +1,4 @@
-# RapidTriage Training Curriculum
+# Rapid Training Curriculum
 
 ## Analyst Quickstart Lab
 

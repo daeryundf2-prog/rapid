@@ -58,7 +58,7 @@ Fill this file before a real Windows T1 E01/Ex01 execution. Do not enter secrets
 - Rapid outputs in `rapid-results/`, reference exports in `trusted-exports/`,
   diff reports and `recovery-accuracy.json` in `diffs/`.
 - Findings: LNK field-level trusted diff PASS (234/234); JumpList entry-level
-  rows not emitted by RapidForensic (gap documented); EVTX record identity
+  rows not emitted by Rapid (gap documented); EVTX record identity
   mismatch (physical header id vs BinXML EventRecordID) blocks record-level
   diff — BinXML EventRecordID surfacing is the next required parser fix.
 - Registry/MFT/USN/SRUM/Prefetch/Amcache diffs pending an elevated host.
@@ -71,7 +71,7 @@ Fill this file before a real Windows T1 E01/Ex01 execution. Do not enter secrets
 - [ ] E01 acquisition command approved.
 - [ ] Ex01 acquisition command approved or explicitly skipped.
 - [ ] Trusted/reference export command approved.
-- [x] RapidForensic actual run approved. (smoke run + folder-baseline QC only)
+- [x] Rapid actual run approved. (smoke run + folder-baseline QC only)
 - [x] No Git storage for binary evidence confirmed.
 - [ ] Technical review owner assigned.
 - [ ] Methodology review owner assigned.
@@ -80,4 +80,4 @@ Fill this file before a real Windows T1 E01/Ex01 execution. Do not enter secrets
 
 ## Not Evidence
 
-This document is an input form. It is not proof that E01/Ex01, trusted export, RapidForensic execution against a real E01/Ex01, or review has been completed. The folder-baseline known-answer QC and the smoke run do not substitute for trusted-tool diffs or independent validation.
+This document is an input form. It is not proof that E01/Ex01, trusted export, Rapid execution against a real E01/Ex01, or review has been completed. The folder-baseline known-answer QC and the smoke run do not substitute for trusted-tool diffs or independent validation.

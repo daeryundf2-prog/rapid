@@ -133,7 +133,7 @@ fn validate_mft_update_sequence(record: &[u8]) -> SequenceValidation {
 }
 
 /// `apply_mft_update_sequence_fixup` without the two `record_sha256_*` keys.
-fn apply_mft_update_sequence_fixup(record: &[u8]) -> (Cow<'_, [u8]>, bool, Value) {
+pub(crate) fn apply_mft_update_sequence_fixup(record: &[u8]) -> (Cow<'_, [u8]>, bool, Value) {
     let usa_offset = u16_at(record, 0x04);
     let usa_count = u16_at(record, 0x06);
     let sector_count = record.len() / SECTOR_SIZE;

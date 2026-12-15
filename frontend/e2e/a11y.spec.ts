@@ -27,6 +27,10 @@ const COLLECTIONS = [
   // 통합 보기 (axiom-adoption §3.2, Q-X12).
   "explore/derived/people",
   "explore/derived/paths",
+  "explore/user-activity",
+  "explore/installed-programs",
+  "explore/registry",
+  "files?dir=/",
 ] as const;
 
 let runId = "";
@@ -38,9 +42,12 @@ test.beforeAll(async ({ request }) => {
     data: { output_dir: outputDir, overwrite: true, read_only: true },
   });
   expect(created.status()).toBe(201);
-  const list = await request.get("/api/runs", { headers: HEADERS });
-  const body = (await list.json()) as { runs: Array<{ run_id: string }> };
-  runId = body.runs[0]?.run_id ?? "";
+  /*
+   * WHY: GET /api/runs lists the newest run first, which may be another worker's; Q-A1 and Q-A3 write
+   * verdicts and bookmarks, so each worker works on the run it created.
+   */
+  const body = (await created.json()) as { run?: { run_id?: string } };
+  runId = body.run?.run_id ?? "";
   expect(runId).not.toBe("");
 });
 
@@ -190,6 +197,39 @@ for (const collection of COLLECTIONS) {
   });
 }
 
+test("document.title updates when navigating across landing and case collections", async ({ page }) => {
+  await page.goto(`/v2/#token=${TOKEN}`);
+  await expect(page.locator("main, [role=main]").first()).toBeVisible();
+  await expect(page).toHaveTitle("RapidForensic");
+
+  const expectedLabels: ReadonlyArray<readonly [string, string]> = [
+    ["intake", "접수"],
+    ["files", "파일/미디어"],
+    ["artifacts", "아티팩트"],
+    ["explore/user-activity", "사용자 행위"],
+    ["explore/installed-programs", "설치 프로그램"],
+    ["review", "검토 보드"],
+  ];
+
+  const seenTitles = new Set<string>();
+  for (const [col, label] of expectedLabels) {
+    await page.evaluate(
+      ([run, target]) => {
+        window.location.hash = `#/case/${run}/${target}`;
+      },
+      [runId, col] as const,
+    );
+    await expect(page).toHaveTitle(new RegExp(`${label}.*RapidForensic`));
+    seenTitles.add(await page.title());
+  }
+  expect(seenTitles.size).toBe(expectedLabels.length);
+
+  await page.evaluate(() => {
+    window.location.hash = "#/";
+  });
+  await expect(page).toHaveTitle("RapidForensic");
+});
+
 test("focus is visible after Tab on every route", async ({ page }) => {
   for (const collection of COLLECTIONS) {
     await openRoute(page, collection);
@@ -318,13 +358,19 @@ test("Q-A1: keyboard-only loop (palette search, J x3, Enter, hex mode, R, review
   await page.keyboard.type("powershell");
   await page.keyboard.press("Enter");
 
-  await expect(page.getByRole("grid").first()).toBeVisible();
+  /*
+   * WHY: The files route's grid is still on screen when the palette closes, and J pressed before the
+   * 검색 결과 rows arrive reaches no row: the row R gives a verdict on would depend on timing.
+   */
+  const results = page.getByRole("grid", { name: "검색 결과 목록" });
+  await expect(results.locator('[role="row"][tabindex="0"]')).toBeVisible();
   for (let i = 0; i < 3; i++) await page.keyboard.press("j");
   // J moves keyboard focus (roving tabindex, .is-focused); it does not change the
   // checkbox selection, so aria-selected is not the signal here.
   const focusedRow = page.locator('[role="row"][tabindex="0"]');
   await expect(focusedRow).toHaveCount(1);
   await expect(focusedRow).toBeFocused();
+  await expect(focusedRow).toHaveAttribute("data-index", "3");
 
   await page.keyboard.press("Enter");
   const viewer = page.getByRole("region", { name: "원본 뷰어" });

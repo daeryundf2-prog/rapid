@@ -16,6 +16,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
+import threading
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,8 @@ from fastapi import HTTPException
 from ...core.case_report import case_report_export_paths
 from ...core.jobs import RunJob, RunJobStore, read_output_json, run_output_dir
 from ...core.run.profiles import RUN_PROFILES
+from ...core.triage_rules import load_catalog
+from ...core.triage_rules.catalog import Catalog
 from .helpers import (
     default_case_report_path,
     default_reviewer_bundle_dir_path,
@@ -33,6 +36,8 @@ from .helpers import (
     get_output_path,
     job_output_dir,
 )
+from .tree import build_run_issues
+from .triage_flags import tree_flags_section
 
 CASE_NOTES_FILE_NAME = "rapidtriage-case-notes.json"
 CASE_NOTES_PROFILE = "rapidtriage-case-notes-v1"
@@ -167,6 +172,45 @@ def _normalize_partitions(payload: Mapping[str, Any]) -> list[dict[str, Any]]:
     return partitions
 
 
+# WHY: a run analysed before the partition-gap feature landed has no stored report; the computed
+# lines are cached in-process per (run_id, output file mtime) so a repeat dashboard read never
+# re-reads the image (N21 evidence: the E3-era run summaries this backfills).
+_PARTITION_GAP_CACHE: dict[tuple[str, float], list[str]] = {}
+_PARTITION_GAP_CACHE_LOCK = threading.Lock()
+
+
+def _partition_gap_lines(payload: Mapping[str, Any], *, run_id: str, output_path: Path | None) -> list[str]:
+    # WHY: unpartitioned sectors can hold evidence bytes a partition-only view never reads.
+    report = payload.get("partition_gap_report")
+    if isinstance(report, Mapping) and isinstance(report.get("lines"), list):
+        return [str(line) for line in report["lines"] if str(line)]
+    table = payload.get("partition_table")
+    source_path = payload.get("source_path")
+    if not isinstance(table, list) or not table or output_path is None or not isinstance(source_path, str) or not source_path:
+        return []
+    try:
+        mtime = output_path.stat().st_mtime
+    except OSError:
+        return []
+    cache_key = (run_id, mtime)
+    with _PARTITION_GAP_CACHE_LOCK:
+        cached = _PARTITION_GAP_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+    image = Path(source_path).expanduser()
+    if not image.is_file():
+        # WHY: an image file unreachable from this server (N21 evidence) must never fail the dashboard read.
+        return []
+    from ...core.e01_native import partition_gap_facts
+
+    rows = [row for row in table if isinstance(row, Mapping)]
+    facts = partition_gap_facts(image, rows)
+    lines = [str(line) for line in facts.get("lines") or [] if str(line)]
+    with _PARTITION_GAP_CACHE_LOCK:
+        _PARTITION_GAP_CACHE[cache_key] = lines
+    return lines
+
+
 def build_evidence_source(store: RunJobStore, run_id: str, job: RunJob) -> dict[str, Any]:
     request = job.request
     root = str(getattr(request, "root", "") or "")
@@ -178,6 +222,7 @@ def build_evidence_source(store: RunJobStore, run_id: str, job: RunJob) -> dict[
         "size_bytes": None,
         "partitions": [],
         "selected_partition": None,
+        "partition_gap_lines": [],
     }
     try:
         root_path = Path(root).expanduser()
@@ -193,7 +238,8 @@ def build_evidence_source(store: RunJobStore, run_id: str, job: RunJob) -> dict[
         if name not in outputs:
             continue
         try:
-            payload = read_output_json(get_output_path(store, run_id, name))
+            output_path = get_output_path(store, run_id, name)
+            payload = read_output_json(output_path)
         except (HTTPException, OSError, json.JSONDecodeError):
             continue
         if not isinstance(payload, Mapping):
@@ -211,6 +257,7 @@ def build_evidence_source(store: RunJobStore, run_id: str, job: RunJob) -> dict[
         source["selected_partition"] = next(
             (partition["number"] for partition in partitions if partition["selected"]), None
         )
+        source["partition_gap_lines"] = _partition_gap_lines(payload, run_id=run_id, output_path=output_path)
         break
     return source
 
@@ -308,6 +355,75 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
             )
     entries.sort(key=lambda entry: entry.get("created_at") or "", reverse=True)
     return entries[:EXPORT_HISTORY_MAX]
+
+
+BRIEFING_MAX_LINES = 20
+GRADE_SEVERITY = {"A": "경고", "B": "주의", "C": "정보"}
+SEVERITY_RANK = {"경고": 0, "주의": 1, "정보": 2, "정상": 3}
+NO_ISSUES_TEXT = "분석 완료 — 오류 없음"
+
+
+def _family_kind(catalog: Catalog, family_id: str | None) -> str | None:
+    if not family_id:
+        return None
+    for family in catalog.families:
+        if family.get("id") != family_id:
+            continue
+        kinds = family.get("kinds")
+        if isinstance(kinds, (list, tuple)) and kinds:
+            return str(kinds[0])
+    return None
+
+
+def _rule_route(catalog: Catalog, rule_id: str) -> dict[str, Any]:
+    """Where a click on a briefing line should open: the rule's kind (artifacts) or, lacking
+    one, the files listing -- both already accept ``flags=`` (plan viewer-families §3.1)."""
+    spec = catalog.specs.get(rule_id)
+    kind = _family_kind(catalog, spec.family if spec else None)
+    if kind:
+        return {"collection": "artifacts", "kind": kind, "flags": [rule_id]}
+    return {"collection": "files", "flags": [rule_id]}
+
+
+def build_run_briefing(store: RunJobStore, run_id: str, job: RunJob) -> dict[str, Any]:
+    """접수 화면 상단 브리핑: 이미 계산된 특이사항 집계·처리 문제를 한국어 한 줄로 센다(새 파싱 없음).
+
+    Each line is ``{severity: 경고/주의/정보/정상, text, route}``; ``route`` (``None`` on the
+    "정상" line) opens the rows the line counts: ``{collection, kind?, flags: [rule id]}`` for a
+    특이사항 rule, ``{collection: "process"}`` for a run problem count.
+    """
+    if job.summary is None:
+        return {"run_id": run_id, "completed": False, "lines": []}
+    output_dir = job_output_dir(job)
+    lines: list[dict[str, Any]] = []
+    catalog = load_catalog()
+    section, _ = tree_flags_section(output_dir)
+    if section is not None:
+        for rule in section["by_rule"]:
+            # WHY: each line counts evidence rows the triage-flags summary already flagged.
+            count = int(rule.get("count") or 0)
+            if count <= 0:
+                continue
+            severity = GRADE_SEVERITY.get(str(rule.get("grade")), "정보")
+            lines.append(
+                {
+                    "severity": severity,
+                    "text": f"{rule['label']} {count}건",
+                    "route": _rule_route(catalog, str(rule["id"])),
+                }
+            )
+    issues = build_run_issues(store, run_id)["issues"]
+    # WHY: level distinguishes parser evidence errors (already counted rows) from step warnings.
+    error_count = sum(1 for row in issues if row.get("level") == "error")
+    warning_count = len(issues) - error_count
+    if error_count:
+        lines.append({"severity": "경고", "text": f"처리 오류 {error_count}건", "route": {"collection": "process"}})
+    if warning_count:
+        lines.append({"severity": "주의", "text": f"처리 경고 {warning_count}건", "route": {"collection": "process"}})
+    if not lines:
+        lines.append({"severity": "정상", "text": NO_ISSUES_TEXT, "route": None})
+    lines.sort(key=lambda item: SEVERITY_RANK.get(str(item["severity"]), len(SEVERITY_RANK)))
+    return {"run_id": run_id, "completed": True, "lines": lines[:BRIEFING_MAX_LINES]}
 
 
 # --- aggregate --------------------------------------------------------------

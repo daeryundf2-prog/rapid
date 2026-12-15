@@ -7,6 +7,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from itertools import islice
 from pathlib import Path
 
+from .._shared import read_prefix
+
 ESE_HEADER_READ_SIZE = 8192
 ESE_SCAN_READ_SIZE = 8 * 1024 * 1024
 ESE_SIGNATURE = bytes.fromhex("efcdab89")
@@ -246,14 +248,6 @@ def is_page_content_candidate(
 
 def first_regex_match(value: str, pattern: re.Pattern[str]) -> bool:
     return bool(pattern.search(value))
-
-
-def read_prefix(path: Path, limit: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return b""
 
 
 def int_from(blob: bytes, offset: int) -> int:

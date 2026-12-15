@@ -10,7 +10,6 @@ analysis rows by their line in ``rows.jsonl`` (only the flushed
 
 from __future__ import annotations
 
-import json
 from collections.abc import Iterator, Mapping
 from pathlib import Path
 
@@ -21,24 +20,7 @@ from ..artifact_profiles import (
     payload_row_kernels,
     resolve_records_path,
 )
-
-
-def iter_jsonl_rows(path: Path, *, limit: int | None = None) -> Iterator[tuple[int, dict[str, object] | None]]:
-    """``(record_index, row | None)`` of a JSONL stream (``api.app.jsonl_records`` numbering)."""
-    index = 0
-    with open(path, "rb") as handle:
-        for line in handle:
-            stripped = line.strip()
-            if not stripped.startswith(b"{"):
-                continue
-            if limit is not None and index >= limit:
-                return
-            try:
-                row = json.loads(stripped)
-            except ValueError:
-                row = None
-            yield index, row if isinstance(row, dict) else None
-            index += 1
+from ..search_index.build import iter_jsonl_rows
 
 
 def iter_artifact_rows(payload: Mapping[str, object], payload_path: Path | None) -> Iterator[tuple[int, dict[str, object]]]:

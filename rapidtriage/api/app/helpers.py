@@ -23,6 +23,7 @@ from ...core.case import (
     load_case_payload,
 )
 from ...core.case_catalog import default_case_catalog_path
+from ...core.compare import stable_payload_sha256  # noqa: F401 - re-exported
 from ...core.disk_image import is_raw_image_path, missing_raw_image_tools
 from ...core.e01 import (
     is_e01_path,
@@ -57,11 +58,6 @@ from .constants import (
     SQLITE_HEADER,
     SQLITE_PREVIEW_EXTS,
 )
-
-
-def stable_payload_sha256(payload: Mapping[str, object] | Sequence[Mapping[str, object]]) -> str:
-    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def truthy_env(name: str) -> bool:
@@ -141,12 +137,64 @@ def get_job(store: RunJobStore, run_id: str):
     try:
         return store.get(run_id)
     except KeyError:
-        raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+        raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
 
 
 def job_output_dir(job: RunJob) -> Path | None:
     """Output directory a job writes to, also while it is still running."""
     return job.output_dir()
+
+
+LAZY_TREE_STATS_FILE_NAME = "rapidtriage-lazy-tree-stats.json"
+LAZY_TREE_STATS_FIELDS = ("placeholders", "files_read", "bytes_read", "read_errors", "short_reads")
+_MAX_STATS_FILE_BYTES = 65_536
+
+
+def _non_bool_int(value: object) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if value >= 0 else None
+
+
+def direct_read_stats_payload(job: RunJob) -> dict[str, int] | None:
+    """Aggregated on-demand image read statistics for a run, or ``None`` when absent."""
+    output_dir = job_output_dir(job)
+    if output_dir is None or not output_dir.is_dir():
+        return None
+    candidates: list[Path] = []
+    direct = output_dir / LAZY_TREE_STATS_FILE_NAME
+    if direct.is_file():
+        candidates.append(direct)
+    try:
+        children = sorted(output_dir.iterdir(), key=lambda p: p.name)
+    except OSError:
+        children = []
+    for child in children:
+        if child.is_dir():
+            nested = child / LAZY_TREE_STATS_FILE_NAME
+            if nested.is_file():
+                candidates.append(nested)
+    if not candidates:
+        return None
+    totals = {field: 0 for field in LAZY_TREE_STATS_FIELDS}
+    parsed_any = False
+    for path in candidates:
+        try:
+            if path.stat().st_size > _MAX_STATS_FILE_BYTES:
+                continue
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError, UnicodeDecodeError):
+            continue
+        if not isinstance(raw, dict):
+            continue
+        file_values = {field: _non_bool_int(raw.get(field)) for field in LAZY_TREE_STATS_FIELDS}
+        if not any(v is not None for v in file_values.values()):
+            continue
+        parsed_any = True
+        for field, val in file_values.items():
+            if val is not None:
+                totals[field] += val
+    return totals if parsed_any else None
 
 
 def run_progress_payload(job: RunJob) -> dict[str, object] | None:
@@ -162,12 +210,12 @@ def run_progress_payload(job: RunJob) -> dict[str, object] | None:
 def run_not_finished_message(job: RunJob) -> str:
     """409 detail of an output that needs a finished run (P2 §3.4 라이브 열람)."""
     if job.status not in {"queued", "running"}:
-        return "완료된 런이 아닙니다"
+        return "완료된 처리 작업이 아닙니다"
     progress = run_progress_payload(job)
     brief = plan_counts_brief(progress.get("plan") if isinstance(progress, Mapping) else None)
     if not brief:
-        return "런 마무리 후 사용할 수 있습니다"
-    return f"런 마무리 후 사용할 수 있습니다 (진행: 그룹 {brief['groups_done']}/{brief['groups']})"
+        return "처리 작업 마무리 후 사용할 수 있습니다"
+    return f"처리 작업 마무리 후 사용할 수 있습니다 (진행: 그룹 {brief['groups_done']}/{brief['groups']})"
 
 
 def _approved_image_blocker(path: Path, identities: Mapping[str, FileIdentity]) -> str:
@@ -289,7 +337,7 @@ def get_named_output(store: RunJobStore, run_id: str, output_name: str) -> dict[
     try:
         return store.read_output(run_id, output_name)
     except KeyError:
-        raise HTTPException(status_code=404, detail="런 출력을 찾을 수 없습니다")
+        raise HTTPException(status_code=404, detail="처리 작업 출력을 찾을 수 없습니다")
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except PermissionError as exc:
@@ -325,7 +373,7 @@ def get_output_path(store: RunJobStore, run_id: str, output_name: str) -> Path:
     try:
         return store.output_path(run_id, output_name)
     except KeyError:
-        raise HTTPException(status_code=404, detail="런 출력을 찾을 수 없습니다")
+        raise HTTPException(status_code=404, detail="처리 작업 출력을 찾을 수 없습니다")
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except PermissionError as exc:
@@ -581,6 +629,10 @@ def default_case_report_path(store: RunJobStore, run_id: str) -> Path:
 
 def default_reviewer_bundle_dir_path(store: RunJobStore, run_id: str) -> Path:
     return default_case_path(store, run_id).with_name("rapidtriage-reviewer-bundle")
+
+
+def default_artifact_export_path(store: RunJobStore, run_id: str) -> Path:
+    return default_case_path(store, run_id).with_name("rapidtriage-artifact-export.xlsx")
 
 
 def extract_tool_preflight(summary: Mapping[str, object]) -> list[object]:

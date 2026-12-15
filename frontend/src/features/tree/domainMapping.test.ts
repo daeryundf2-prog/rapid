@@ -16,7 +16,7 @@ import {
   domainBadgeCount,
   domainNodeCount,
   domainTotal,
-  inventoryTotal,
+  findTreeNode,
   mergedKindNode,
   NO_DATA_REASON,
   NO_INVENTORY_REASON,
@@ -346,12 +346,12 @@ describe("domain mapping table (parser-quality r1)", () => {
     expect(devices.some((n) => n.target.types?.includes("windows-network-interface"))).toBe(false);
   });
 
-  it("파일시스템 lists the inventory (전체 파일(인벤토리), 기타 (스캔 제외)) as scope=inventory routes", () => {
+  it("파일시스템 lists the inventory (후보 외 파일(인벤토리), 기타 (스캔 제외)) as scope=inventory routes", () => {
     const fs = DOMAINS.find((d) => d.id === "filesystem")?.nodes ?? [];
     const inv = fs.find((n) => n.id === "fs-inventory");
     const other = fs.find((n) => n.id === "fs-other");
     expect(inv).toMatchObject({
-      label: "전체 파일(인벤토리)",
+      label: "후보 외 파일(인벤토리)",
       target: { collection: "files", fileScope: "inventory" },
     });
     expect(other).toMatchObject({
@@ -649,7 +649,7 @@ describe("r2 tree: inventory, Amcache sub-nodes, stale records", () => {
     return visit(model);
   };
 
-  it("기타 (스캔 제외) counts the inventory node and opens scope=inventory", () => {
+  it("counts only inventory rows on inventory routes without changing the filesystem badge", () => {
     expect(find("domain:filesystem:fs-other")).toMatchObject({
       label: "기타 (스캔 제외)",
       count: 70,
@@ -657,9 +657,10 @@ describe("r2 tree: inventory, Amcache sub-nodes, stale records", () => {
       selectKey: "files|inventory:other|||",
     });
     expect(find("domain:filesystem:fs-inventory")).toMatchObject({
-      count: 100,
+      count: 90,
       route: { collection: "files", category: "inventory" },
     });
+    expect(find("domain:filesystem")?.count).toBe(100);
     // A selected-category node whose server node is inventory-only opens the inventory too.
     expect(find("domain:filesystem:fs-images")?.route).toEqual({
       collection: "files",
@@ -669,8 +670,22 @@ describe("r2 tree: inventory, Amcache sub-nodes, stale records", () => {
       collection: "files",
       category: "documents",
     });
-    // Old outputs (no inventory): dimmed with a reason.
-    expect(inventoryTotal({ tree: routedTree })).toEqual({ count: 0, disabledReason: NO_INVENTORY_REASON });
+  });
+
+  it.each([
+    { name: "recorded empty inventory", count: 0, reason: "이 처리 작업에 기록된 후보 외 파일이 없습니다" },
+    { name: "no recorded inventory", count: undefined, reason: NO_INVENTORY_REASON },
+  ])("explains $name even when the run has candidates", ({ count, reason }) => {
+    const files: TreeNode = { id: "files", label: "파일", count: 1, collection: "files" };
+    if (count !== undefined) files.inventory_count = count;
+    const tree: RunTree = { run_id: "empty-inventory", root: {}, nodes: [files] };
+    const filesystem = findTreeNode(buildTreeModel({ tree }), "domain:filesystem");
+    const inventory = filesystem?.children?.find((node) => node.id === "domain:filesystem:fs-inventory");
+    expect(inventory).toMatchObject({
+      count: 0,
+      disabledReason: reason,
+      hiddenReason: reason,
+    });
   });
 
   it("Amcache group counts its evidence leaves; sub-nodes count their types", () => {
@@ -708,7 +723,7 @@ describe("r2 tree: inventory, Amcache sub-nodes, stale records", () => {
 
 describe("domain counts over the r1 tree (routed kind nodes, zero reasons)", () => {
   const model = buildTreeModel({ tree: routedTree });
-  const node = (id: string) => model.flatMap((n) => n.children ?? []).find((c) => c.id === id);
+  const node = (id: string) => findTreeNode(model, id);
 
   it("merges artifacts:<kind> and artifacts:<kind>@<domain> into one kind count", () => {
     const merged = mergedKindNode(routedTree, "windows-registry");
@@ -721,9 +736,9 @@ describe("domain counts over the r1 tree (routed kind nodes, zero reasons)", () 
   });
 
   it("domain totals leave out key tree, string candidates and prefetch references", () => {
-    expect(model.find((n) => n.id === "domain:registry")?.count).toBe(4);
+    expect(findTreeNode(model, "domain:registry")?.count).toBe(4);
     // Prefetch 2 + 손상 1 (참조 경로 3 excluded); recent-files etc. are absent from the run.
-    expect(model.find((n) => n.id === "domain:execution")?.count).toBe(3);
+    expect(findTreeNode(model, "domain:execution")?.count).toBe(3);
     const strings = node("domain:registry:reg-strings");
     expect(strings).toMatchObject({ count: 2, dimmed: true, note: NON_EVIDENCE_NOTE });
     expect(strings?.disabledReason).toBeUndefined();
@@ -929,7 +944,7 @@ describe("0-row families fold into 결과 없는 계열 (F24)", () => {
       { tree: emptyEventlog },
     );
     expect(stale.count).toBe(0);
-    const eventlog = buildTreeModel({ tree: emptyEventlog }).find((n) => n.id === "domain:eventlog");
+    const eventlog = findTreeNode(buildTreeModel({ tree: emptyEventlog }), "domain:eventlog");
     expect(eventlog?.count).toBe(0);
     expect(eventlog?.hiddenReason).toBeTruthy();
     expect(eventlog?.children?.every((child) => child.hiddenReason)).toBe(true);
@@ -944,4 +959,13 @@ describe("0-row families fold into 결과 없는 계열 (F24)", () => {
 
 it("labels thumbcache diagnostic and decoded rows without asserting image recovery", () => {
   expect(artifactTypeLabel("thumbcache-entry")).toBe("썸네일 캐시 항목");
+});
+
+describe("설치 프로그램 (installed-programs view) tree node", () => {
+  it("lists its own domain, targeting the API-derived installed-programs collection", () => {
+    const domain = DOMAINS.find((d) => d.id === "installed-programs");
+    const node = domain?.nodes.find((n) => n.id === "installed-programs");
+    expect(node?.label).toBe("설치 프로그램");
+    expect(node?.target).toEqual({ collection: "installed-programs" });
+  });
 });

@@ -343,15 +343,15 @@ it("announces the cached folder's total after sorting a different folder", async
   }
 });
 
-it("stays silent when a local text filter has seen only the first page", async () => {
-  useGridLocalStore.getState().setRoute({ q: "not-in-the-first-page" });
+it("announces the server's exact total for a list text filter", async () => {
+  useGridLocalStore.getState().setRoute({ q: "not-in-any-page" });
   installFetch({ "/files": filesHandler(900) });
   const { messages, stop } = recordPoliteMessages();
   try {
     renderWithClient(filesView());
     await settleAnnouncement();
     expect(screen.getByTestId("filter-result-count").textContent).toBe("0건");
-    expect(messages).toEqual([]);
+    expect(messages).toEqual([expect.stringMatching(/^0건/)]);
   } finally {
     stop();
   }
@@ -643,7 +643,13 @@ it("announces the new filtered result after a rejected sort", async () => {
     collection: { id: "artifacts", kind: "windows-prefetch" },
     sort: { key: "details.run_count", order: "asc" },
   });
-  installFetch({ "/artifacts": sortedArtifactsHandler({ total: 12, unsupported: ["details.run_count"] }) });
+  const sorted = sortedArtifactsHandler({ total: 12, unsupported: ["details.run_count"] });
+  installFetch({
+    "/artifacts": (url, init) =>
+      url.searchParams.get("q")
+        ? jsonResponse({ artifacts: { "windows-prefetch": { artifacts: [], total: 0 } } })
+        : sorted(url, init),
+  });
   renderWithClient(view());
   await settleAnnouncement();
   expect(screen.getByTestId("grid-sort-status").textContent).toMatch(/전체 정렬을 할 수 없습니다/);

@@ -4,7 +4,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { useAppStore } from "../state/store";
-import { api } from "./client";
+import { ApiError, api } from "./client";
 import type { RunListItem } from "./runs";
 
 export interface RunProgressCompact {
@@ -77,12 +77,16 @@ export function useRunsPoll() {
     queryFn: listRunsWithProgress,
     refetchInterval: (q) => runsPollInterval(q.state.data),
   });
-  const { data, isError } = query;
+  const { data, isError, error } = query;
+  const unauthorized = isError && error instanceof ApiError && error.status === 401;
   useEffect(() => {
     if (data) useAppStore.getState().setRuns(data);
   }, [data]);
   useEffect(() => {
     if (isError) useAppStore.getState().setRunsStatus("error");
   }, [isError]);
+  useEffect(() => {
+    useAppStore.getState().setRunsUnauthorized(unauthorized);
+  }, [unauthorized]);
   return query;
 }

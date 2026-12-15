@@ -139,47 +139,25 @@ class KnownAnswerManifestValidationTests(unittest.TestCase):
         self.assertEqual(result.file_skipped_count, 0)
         self.assertTrue(any(check.relative_path == "zero-byte/empty.txt" for check in result.file_checks))
 
-    def test_tier0_file_check_reports_hash_mismatch(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            manifest = _mutated_manifest(
-                Path(temp_dir),
-                '"fixture_relative_path": "hello.txt"',
-                '"fixture_relative_path": "same-content-a.txt"',
-            )
+    def test_tier0_file_check_reports_bad_fixture_paths(self) -> None:
+        cases = [
+            ("hash mismatch", "same-content-a.txt", "sha256 mismatch"),
+            ("missing file", "no-such-file.txt", "file does not exist"),
+            ("path traversal", "../outside.txt", "safe relative path"),
+        ]
+        for name, relative_path, message in cases:
+            with self.subTest(name), tempfile.TemporaryDirectory() as temp_dir:
+                manifest = _mutated_manifest(
+                    Path(temp_dir),
+                    '"fixture_relative_path": "hello.txt"',
+                    f'"fixture_relative_path": "{relative_path}"',
+                )
 
-            result = validate_manifest(manifest, check_files=True, fixture_root=TIER0_FILES_ROOT)
+                result = validate_manifest(manifest, check_files=True, fixture_root=TIER0_FILES_ROOT)
 
-        self.assertFalse(result.ok)
-        self.assertEqual(result.file_error_count, 1)
-        self.assertTrue(any("sha256 mismatch" in check.message for check in result.file_checks))
-
-    def test_tier0_file_check_reports_missing_file(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            manifest = _mutated_manifest(
-                Path(temp_dir),
-                '"fixture_relative_path": "hello.txt"',
-                '"fixture_relative_path": "no-such-file.txt"',
-            )
-
-            result = validate_manifest(manifest, check_files=True, fixture_root=TIER0_FILES_ROOT)
-
-        self.assertFalse(result.ok)
-        self.assertEqual(result.file_error_count, 1)
-        self.assertTrue(any("file does not exist" in check.message for check in result.file_checks))
-
-    def test_tier0_file_check_blocks_path_traversal(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            manifest = _mutated_manifest(
-                Path(temp_dir),
-                '"fixture_relative_path": "hello.txt"',
-                '"fixture_relative_path": "../outside.txt"',
-            )
-
-            result = validate_manifest(manifest, check_files=True, fixture_root=TIER0_FILES_ROOT)
-
-        self.assertFalse(result.ok)
-        self.assertEqual(result.file_error_count, 1)
-        self.assertTrue(any("safe relative path" in check.message for check in result.file_checks))
+                self.assertFalse(result.ok)
+                self.assertEqual(result.file_error_count, 1)
+                self.assertTrue(any(message in check.message for check in result.file_checks))
 
     def test_tier0_file_check_blocks_absolute_path(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

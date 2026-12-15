@@ -10,7 +10,6 @@ import type { ColumnFilter } from "../../../contracts/collection";
 import { artifactTypeLabel } from "../../filters/typeLabels";
 import { type CatalogFamily, familyById, familyForTypes } from "../../flags/catalog";
 import { parseFlags } from "../../flags/flags";
-import { serverPathFilter } from "../gridUtils";
 import type { CollectionDef, ColumnSpec } from "../types";
 import { type KindColumnDef, kindColumn } from "./artifacts";
 import { crossCaseCasesCell } from "./CrossCaseCell";
@@ -361,7 +360,9 @@ export const analysisCollection: CollectionDef = {
         offset: query.offset,
         limit: query.limit,
         sort: query.sort,
-        pathContains: query.pathContains?.trim() || serverPathFilter(query.text),
+        pathContains: query.pathContains?.trim() || undefined,
+        ...(query.text?.trim() ? { q: query.text.trim() } : {}),
+        ...(query.artifactTypes?.length ? { artifactTypes: query.artifactTypes } : {}),
         ...(query.flags?.length ? { flags: query.flags } : {}),
         ...(query.flagGrade ? { flagGrade: query.flagGrade } : {}),
         ...(query.detailFilters ? { detailFilters: query.detailFilters } : {}),

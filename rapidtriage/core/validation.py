@@ -3953,7 +3953,7 @@ def build_recommended_commands() -> list[dict[str, str]]:
     return [
         {"name": "unit-tests", "command": "python -m unittest discover -s tests"},
         {"name": "compile", "command": "python -m compileall -q rapidtriage"},
-        {"name": "web-js-syntax", "command": "node --check rapidtriage/web/static/app.js"},
+        {"name": "web-console-build", "command": "cd frontend && npm ci && npm run build"},
         {"name": "build", "command": "python -m build --wheel --sdist"},
         {"name": "release-zip", "command": "python scripts/build-release.py --output-dir release"},
         {"name": "windows-signature-verify", "command": "Get-AuthenticodeSignature .\\release\\*.exe | Format-List"},

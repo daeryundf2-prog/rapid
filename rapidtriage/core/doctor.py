@@ -213,7 +213,7 @@ def check_thumbnail_support() -> DoctorCheck:
 
 
 def check_static_assets(static_dir: Path) -> DoctorCheck:
-    required = ("index.html", "app_workbench_config.js", "app_state.js", "app.js", "styles.css")
+    required = ("v2/index.html", "favicon.svg")
     missing = [name for name in required if not (static_dir / name).is_file()]
     if missing:
         return DoctorCheck(
@@ -354,13 +354,13 @@ def check_email_tools(tool_resolver: ToolResolver) -> DoctorCheck:
             status=WARN,
             summary="PST/OST 도구 없음: pffexport·readpst가 없어 Outlook 메일함은 컨테이너 인벤토리만 만듭니다.",
             details=details,
-            remediation="libpff(pffexport) 또는 libpst(readpst)를 설치해 PATH에 두고 RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1로 런을 실행하면 PST/OST를 메일·일정·연락처·첨부 행으로 변환합니다.",
+            remediation="libpff(pffexport) 또는 libpst(readpst)를 설치해 PATH에 두고 RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1로 처리 작업을 실행하면 PST/OST를 메일·일정·연락처·첨부 행으로 변환합니다.",
         )
     return DoctorCheck(
         name="tools:email-pst",
         category="email",
         status=OK,
-        summary=f"{', '.join(available)} 있음 — 런에서는 RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1일 때만 사용",
+        summary=f"{', '.join(available)} 있음 — 처리 작업에서는 RAPIDTRIAGE_EMAIL_EXTERNAL_TOOLS=1일 때만 사용",
         details=details,
     )
 

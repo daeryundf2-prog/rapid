@@ -43,7 +43,7 @@ export function extentOf(payload: TimelineHistogramPayload): MsRange | null {
   return first && last ? { fromMs: first.startMs, toMs: last.endMs - 1 } : null;
 }
 
-/** The route's `from`/`to` as a range; an open bound takes the extent's edge. */
+/** WHY: An open timestamp bound takes the edge of the measured evidence extent. */
 export function rangeFromBounds(
   from: string | undefined,
   to: string | undefined,
@@ -55,8 +55,7 @@ export function rangeFromBounds(
   return fromMs === undefined || toMs === undefined || toMs < fromMs ? null : { fromMs, toMs };
 }
 
-/** Counts were computed inside this window. Pad/rebucket for display, then clip its edge bars
- * so a click cannot widen the query and pick up additional rows. */
+/** WHY: Padded bars can exceed the timestamp scope of their counts; clip before opening rows. */
 export function clipBuckets(buckets: TimeBucket[], range: MsRange | null): TimeBucket[] {
   if (!range) return buckets;
   return buckets
@@ -72,7 +71,7 @@ export function clipToPlot(buckets: TimeBucket[], data: TimelineHistogramPayload
   const start = parseMs(data.plot_start);
   const end = parseMs(data.plot_end);
   if (start === null || end === null) return buckets;
-  // A fractional last millisecond can still contain a row. The route retains its exact bounds.
+  // WHY: A fractional last millisecond can contain a timestamp; drilldown retains the exact edge.
   const toMs = fractionDigits(data.plot_end).length > 3 ? end : end - 1;
   return clipBuckets(buckets, { fromMs: start, toMs });
 }
@@ -139,7 +138,10 @@ export function windowAround(ms: number, halfMs: number = AROUND_HALF_MS): MsRan
 }
 
 export function toIsoBounds(range: MsRange): { from: string; to: string } {
-  return { from: new Date(range.fromMs).toISOString(), to: new Date(range.toMs).toISOString() };
+  const from = new Date(range.fromMs).toISOString();
+  const to = new Date(range.toMs).toISOString();
+  // WHY: Numeric ranges include their last millisecond; other fractional timestamps are exact on the wire.
+  return { from, to: to.endsWith(".999Z") && from !== to ? to : to.replace(/Z$/, "999Z") };
 }
 
 export interface JumpTime {

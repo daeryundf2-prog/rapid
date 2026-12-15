@@ -228,12 +228,16 @@ describe("grid presets per family (§7)", () => {
     expect(artifactTypeFamily(["browser-download"])).toBe("browser-download");
     expect(artifactTypeFamily(["browser-download", "browser-visit"])).toBeUndefined();
     expect(visible("browser", ["browser-download"])).toEqual(["URL", "대상 경로", "크기", "상태"]);
-    expect(visible("windows-registry", ["windows-usb-device"])).toEqual([
-      "장치명",
-      "시리얼",
-      "VID/PID",
-      "마지막 연결",
-    ]);
+    // WHY: USB 질문의 증거 열(제조사·제품·시리얼·처음/마지막 연결·드라이브)이 기본, VID/PID·키 경로·파서는 열 선택으로.
+    const usb = ["장치명", "제조사", "제품", "시리얼", "최초 설치", "마지막 연결", "마지막 분리", "드라이브"];
+    expect(visible("windows-registry", ["windows-usb-device"])).toEqual(usb);
+    expect(visible("windows-registry", ["windows-usb-device", "windows-mounted-device"])).toEqual(usb);
+    const all = artifactColumnsForKind("windows-registry", ["windows-usb-device", "windows-mounted-device"]);
+    for (const header of ["VID/PID", "키 경로", "파서", "시각"]) {
+      const column = all.find((c) => c.header === header);
+      expect(column, header).toBeTruthy();
+      expect(column?.presets.includes("analysis"), header).toBe(false);
+    }
     expect(visible("windows-os-account", ["windows-sam-account"])).toEqual([
       "계정",
       "RID",
@@ -265,7 +269,7 @@ describe("citation (§8)", () => {
     expect(text).toContain("컨테이너 sha256=abc");
     expect(text).toContain("레코드=EventRecordID 1001");
     expect(text).toContain("시각=생성 시각: 2024-04-01 21:34:56 (KST+09:00) · UTC 12:34:56");
-    expect(text.indexOf("레코드=")).toBeLessThan(text.indexOf("런=r1"));
+    expect(text.indexOf("레코드=")).toBeLessThan(text.indexOf("처리 작업=r1"));
   });
   it("grid citation too", () => {
     const text = citationText({ ...row, sha256: "abc" });

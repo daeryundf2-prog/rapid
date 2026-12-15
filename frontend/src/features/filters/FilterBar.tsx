@@ -13,10 +13,13 @@ import { VerdictShape } from "../../components/VerdictGlyph";
 import type { ReviewStatus } from "../../contracts/collection";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
-import { toZonedInput, zonedInputToBound, zoneShort } from "../../utils/time";
+import { useAppStore } from "../../state/store";
+import { emit, filterApplied } from "../../telemetry/telemetry";
+import { zoneName } from "../../utils/time";
 import { type Grade, useCatalog } from "../flags/catalog";
 import { REVIEW_LABELS } from "../grid/columns/common";
 import { DEFAULT_PRESET, DENSITY_LABELS, type Density, type GridPreset, PRESET_LABELS } from "../grid/types";
+import { CaseQuickRanges } from "./CaseQuickRanges";
 import { ClockSection, IncidentRange, ResultSection } from "./ConditionSections";
 import {
   recentRanges,
@@ -28,18 +31,9 @@ import {
   type TimeRange,
 } from "./conditionMemory";
 import { useConditionPanel } from "./conditionPanel";
-import {
-  activeChips,
-  activePreset,
-  type FilterChip,
-  hasActiveFilters,
-  presetRange,
-  removeChip,
-  TIME_PRESET_LABELS,
-  type TimePreset,
-  timeRangeText,
-} from "./filterModel";
-import { type FilterReport, useFilterStore } from "./filterStore";
+import { FilterDateTime } from "./FilterDateTime";
+import { activeChips, type FilterChip, hasActiveFilters, removeChip, timeRangeText } from "./filterModel";
+import { type FilterReport, filterReportCount, filterReportScope, useFilterStore } from "./filterStore";
 import { orderedRange } from "./rowConditions";
 import "./filters.css";
 import { typeOptionsFor } from "./typeLabels";
@@ -47,6 +41,7 @@ import { typeOptionsFor } from "./typeLabels";
 const STATUS_ORDER: ReviewStatus[] = ["relevant", "needs-review", "excluded", "include-in-report"];
 const COMMIT_DEBOUNCE_MS = 250;
 const SEARCH_DEBOUNCE_MS = 200;
+const REVERSED_RANGE_MESSAGE = "시작이 종료보다 늦어 두 시각을 바꿔 적용합니다.";
 
 /** Toolbar of a stage (visual-polish S2): 탐색 = full filter popover, 검토 / 보고 = their own controls. */
 export type FilterBarVariant = "explore" | "review" | "report";
@@ -145,62 +140,47 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
   const tagOptions = useFilterStore((s) => s.tagOptions);
   const patch = useFilterStore((s) => s.patchFilters);
   const typeCounts = useFilterStore((s) => s.typeCounts);
+  const report = useFilterStore((s) => s.report);
+  const onConditionApplied = () =>
+    emit(filterApplied("condition", filterReportScope(report), filterReportCount(report)));
   const [typeQuery, setTypeQuery] = useState("");
   const { timezone } = useTimezone();
-  const preset = activePreset(filters, timezone);
+  const { reversed } = orderedRange(filters.from, filters.to);
+  useEffect(() => {
+    if (reversed) announce(REVERSED_RANGE_MESSAGE);
+  }, [reversed]);
   const types = [...new Set([...typeOptions, ...filters.types])].sort((a, b) => a.localeCompare(b, "ko"));
   const shownTypes = typeOptionsFor(types, typeCounts, typeQuery);
   return (
     <>
       <fieldset className="popover-section" aria-label="시간 범위">
         {/* The inputs read and show the display zone, like the grid's 시각 column. */}
-        <legend className="popover-title">시간 범위 ({zoneShort(timezone, new Date())})</legend>
-        <div className="segmented filter-segment">
-          {(Object.keys(TIME_PRESET_LABELS) as TimePreset[]).map((id) => (
-            <button
-              key={id}
-              type="button"
-              aria-pressed={preset === id}
-              onClick={() =>
-                preset === id ? patch({ from: undefined, to: undefined }) : patch(presetRange(id, timezone))
-              }
-            >
-              {TIME_PRESET_LABELS[id]}
-            </button>
-          ))}
-        </div>
+        <legend className="popover-title">시간 범위 ({zoneName(timezone)})</legend>
+        <CaseQuickRanges />
         <IncidentRange />
         <RecentRanges onPick={(range) => patch({ from: range.from, to: range.to })} />
         {/* One column (review #10): a datetime field needs the popover's full width. */}
         <div className="filter-range">
-          <label className="filter-field is-stacked">
-            <span className="filter-range-label">시작</span>
-            <input
-              data-testid="filter-popover-body.input.patch"
-              type="datetime-local"
-              aria-label="시작 시각"
-              value={toZonedInput(filters.from, timezone)}
-              max={toZonedInput(filters.to, timezone) || undefined}
-              onChange={(event) => patch({ from: zonedInputToBound(event.target.value, timezone) })}
-            />
-          </label>
-          <label className="filter-field is-stacked">
-            <span className="filter-range-label">종료</span>
-            <input
-              data-testid="filter-popover-body.input.patch-2"
-              type="datetime-local"
-              aria-label="종료 시각"
-              value={toZonedInput(filters.to, timezone)}
-              min={toZonedInput(filters.from, timezone) || undefined}
-              onChange={(event) => patch({ to: zonedInputToBound(event.target.value, timezone) })}
-            />
-          </label>
+          <FilterDateTime
+            caption="시작"
+            data-testid="filter-popover-body.input.patch"
+            label="시작 시각"
+            value={filters.from}
+            timezone={timezone}
+            max={filters.to}
+            onChange={(from) => patch({ from })}
+          />
+          <FilterDateTime
+            caption="종료"
+            data-testid="filter-popover-body.input.patch-2"
+            label="종료 시각"
+            value={filters.to}
+            timezone={timezone}
+            min={filters.from}
+            onChange={(to) => patch({ to })}
+          />
         </div>
-        {orderedRange(filters.from, filters.to).reversed ? (
-          <p className="filter-empty" role="status">
-            시작이 종료보다 늦어 두 시각을 바꿔 적용합니다(종료 시각은 그 분의 끝까지 포함).
-          </p>
-        ) : null}
+        {reversed ? <p className="filter-empty">{REVERSED_RANGE_MESSAGE}</p> : null}
       </fieldset>
 
       <ClockSection />
@@ -229,7 +209,10 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
               <input
                 type="checkbox"
                 checked={filters.types.includes(type.id)}
-                onChange={() => patch({ types: toggle(filters.types, type.id) })}
+                onChange={() => {
+                  patch({ types: toggle(filters.types, type.id) });
+                  onConditionApplied();
+                }}
               />
               <span className="filter-type-text">
                 {type.label ? <span className="filter-type-label">{type.label}</span> : null}
@@ -275,7 +258,10 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
           list={tagListId}
           placeholder="태그 추가 (Enter)"
           onCommit={(value) => {
-            if (value && !filters.tags.includes(value)) patch({ tags: [...filters.tags, value] });
+            if (value && !filters.tags.includes(value)) {
+              patch({ tags: [...filters.tags, value] });
+              onConditionApplied();
+            }
           }}
         />
         <datalist id={tagListId}>
@@ -291,7 +277,10 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
           placeholder="docx (Enter)"
           onCommit={(value) => {
             const ext = value.trim().replace(/^\.+/, "").toLowerCase();
-            if (ext && !filters.ext.includes(ext)) patch({ ext: [...filters.ext, ext] });
+            if (ext && !filters.ext.includes(ext)) {
+              patch({ ext: [...filters.ext, ext] });
+              onConditionApplied();
+            }
           }}
         />
         <CommitInput
@@ -300,7 +289,10 @@ function FilterPopoverBody({ tagListId }: { tagListId: string }) {
           stacked
           className="filter-wide"
           placeholder="경로 일부"
-          onCommit={(value) => patch({ path: value.trim() })}
+          onCommit={(value) => {
+            patch({ path: value.trim() });
+            onConditionApplied();
+          }}
         />
       </div>
     </>
@@ -326,6 +318,9 @@ const GRADE_CHOICES: Array<{ value: Grade | undefined; label: string }> = [
 function FlagConditions() {
   const filters = useFilterStore((s) => s.filters);
   const patch = useFilterStore((s) => s.patchFilters);
+  const report = useFilterStore((s) => s.report);
+  const onFlagApplied = () =>
+    emit(filterApplied("flag", filterReportScope(report), filterReportCount(report)));
   const catalog = useCatalog();
   const [query, setQuery] = useState("");
   const selected = filters.flags ?? [];
@@ -346,7 +341,10 @@ function FlagConditions() {
             key={choice.label}
             type="button"
             aria-pressed={filters.flagGrade === choice.value}
-            onClick={() => patch({ flagGrade: choice.value })}
+            onClick={() => {
+              patch({ flagGrade: choice.value });
+              onFlagApplied();
+            }}
           >
             {choice.label}
           </button>
@@ -369,13 +367,14 @@ function FlagConditions() {
             <input
               type="checkbox"
               checked={selected.includes(rule.id)}
-              onChange={() =>
+              onChange={() => {
                 patch({
                   flags: selected.includes(rule.id)
                     ? selected.filter((id) => id !== rule.id)
                     : [...selected, rule.id],
-                })
-              }
+                });
+                onFlagApplied();
+              }}
             />
             <span className="filter-type-text">
               <span className="filter-type-label">
@@ -419,6 +418,8 @@ function RecentRanges({ onPick }: { onPick: (range: TimeRange) => void }) {
 /** Saved condition sets (U-F8 "조건 저장"): apply one, or delete it. */
 function SavedConditions({ onApply }: { onApply: (saved: SavedCondition) => void }) {
   const [list, setList] = useState(savedConditions);
+  const onTimeline = useAppStore((s) => s.route.collection === "timeline");
+  const noteId = useId();
   useEffect(() => {
     const refresh = () => setList(savedConditions());
     window.addEventListener("rapidtriage:conditions-saved", refresh);
@@ -429,27 +430,43 @@ function SavedConditions({ onApply }: { onApply: (saved: SavedCondition) => void
     <fieldset className="popover-section" aria-label="저장한 조건">
       <legend className="popover-title">저장한 조건</legend>
       <ul className="filter-saved">
-        {list.map((saved) => (
-          <li key={saved.name} className="filter-saved-item">
-            <button type="button" className="grid-btn grid-btn-quiet" onClick={() => onApply(saved)}>
-              {saved.name}
-            </button>
-            <button
-              type="button"
-              className="chip-remove"
-              aria-label={`${saved.name} 저장한 조건 삭제`}
-              onClick={() => setList(removeSavedCondition(saved.name))}
-            >
-              <Icon name="close" />
-            </button>
-          </li>
-        ))}
+        {list.map((saved, index) => {
+          const familyOff = !onTimeline && Boolean(saved.filters.family?.length);
+          return (
+            <li key={saved.name} className="filter-saved-item">
+              <button
+                type="button"
+                className="grid-btn grid-btn-quiet"
+                aria-describedby={familyOff ? `${noteId}-${index}` : undefined}
+                onClick={() => onApply(saved)}
+              >
+                {saved.name}
+              </button>
+              {familyOff ? (
+                <span id={`${noteId}-${index}`} className="filter-empty">
+                  계열 조건은 타임라인에서만 적용됩니다
+                </span>
+              ) : null}
+              <button
+                type="button"
+                className="chip-remove"
+                aria-label={`${saved.name} 저장한 조건 삭제`}
+                onClick={() => setList(removeSavedCondition(saved.name))}
+              >
+                <Icon name="close" />
+              </button>
+            </li>
+          );
+        })}
       </ul>
     </fieldset>
   );
 }
 
 function DisplaySection({ display }: { display: DisplaySettings }) {
+  const report = useFilterStore((s) => s.report);
+  const onDisplayApplied = () =>
+    emit(filterApplied("display", filterReportScope(report), filterReportCount(report)));
   return (
     <fieldset className="popover-section filter-display" aria-label="표시">
       <legend className="popover-title">표시</legend>
@@ -458,7 +475,10 @@ function DisplaySection({ display }: { display: DisplaySettings }) {
           <span>열 구성</span>
           <select
             value={display.preset}
-            onChange={(event) => display.onPreset(event.target.value as GridPreset)}
+            onChange={(event) => {
+              display.onPreset(event.target.value as GridPreset);
+              onDisplayApplied();
+            }}
           >
             {(Object.keys(PRESET_LABELS) as GridPreset[]).map((id) => (
               <option key={id} value={id}>
@@ -471,7 +491,10 @@ function DisplaySection({ display }: { display: DisplaySettings }) {
           <span>밀도</span>
           <select
             value={display.density}
-            onChange={(event) => display.onDensity(event.target.value as Density)}
+            onChange={(event) => {
+              display.onDensity(event.target.value as Density);
+              onDisplayApplied();
+            }}
           >
             {(Object.keys(DENSITY_LABELS) as Density[]).map((id) => (
               <option key={id} value={id}>
@@ -605,7 +628,20 @@ export function FilterBar(props: FilterBarProps) {
             value={text}
             placeholder="이 목록에서 찾기 ( / )"
             aria-keyshortcuts="/"
-            onChange={(event) => setText(event.target.value)}
+            onChange={(event) => {
+              const value = event.target.value;
+              setText(value);
+              // WHY: A completed paste can filter evidence immediately because no keystrokes are pending for that paste.
+              const input = event.nativeEvent as InputEvent;
+              if (
+                input.inputType === "insertFromPaste" &&
+                !input.isComposing &&
+                lastCommitted.current !== value
+              ) {
+                lastCommitted.current = value;
+                onQuery(value);
+              }
+            }}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.preventDefault();
@@ -724,7 +760,6 @@ export function FilterBar(props: FilterBarProps) {
             // Opens leftwards from the button: the grid pane clips anything past its right edge.
             align="start"
             className="filter-popover"
-            // Opening lands on the heading, not on "오늘" (review #10): one Tab reaches the presets.
             initialFocus=".filter-popover-title"
           >
             <h2 className="filter-popover-title" tabIndex={-1}>
@@ -735,8 +770,17 @@ export function FilterBar(props: FilterBarProps) {
             {variant === "explore" ? (
               <SavedConditions
                 onApply={(saved) => {
-                  setFilters({ ...saved.filters, columns: filters.columns });
-                  announce(`저장한 조건을 적용했습니다: ${saved.name}`);
+                  // WHY: Only the timeline listing schema supports `family`; retaining it elsewhere would show an unapplied filter.
+                  const offTimeline = useAppStore.getState().route.collection !== "timeline";
+                  const dropFamily = offTimeline && Boolean(saved.filters.family?.length);
+                  setFilters({
+                    ...saved.filters,
+                    columns: filters.columns,
+                    ...(dropFamily ? { family: undefined } : {}),
+                  });
+                  announce(
+                    `저장한 조건을 적용했습니다: ${saved.name}${dropFamily ? " (계열 조건은 타임라인에서만 적용됩니다)" : ""}`,
+                  );
                 }}
               />
             ) : null}
@@ -749,7 +793,7 @@ export function FilterBar(props: FilterBarProps) {
                 <button
                   type="button"
                   className="button ghost"
-                  onClick={() =>
+                  onClick={() => {
                     setFilters({
                       ...filters,
                       from: undefined,
@@ -767,8 +811,9 @@ export function FilterBar(props: FilterBarProps) {
                       partial: undefined,
                       content: undefined,
                       geo: undefined,
-                    })
-                  }
+                    });
+                    emit(filterApplied("clear", filterReportScope(report), 0));
+                  }}
                 >
                   초기화
                 </button>
@@ -868,6 +913,7 @@ export function FilterBar(props: FilterBarProps) {
               setText("");
               lastCommitted.current = "";
               onQuery("");
+              emit(filterApplied("clear", filterReportScope(report), 0));
             }}
           >
             조건 지우기

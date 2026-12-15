@@ -6,14 +6,9 @@ import { useCaseDialogs } from "./dialogs";
 import { ErrorText } from "./ErrorText";
 import { Modal } from "./Modal";
 import { ReasonButton } from "./ReasonButton";
+import { runDeleteBlockedReason } from "./runDeleteRule";
 
-/**
- * Queued/running runs are not offered for deletion: cancel first, delete when done. The UI blocks
- * it; the API-side refusal (409) is a separate backend fix (PR #163) and is not assumed here.
- */
-export function runDeleteBlockedReason(status: string): string | undefined {
-  return status === "queued" || status === "running" ? "실행 중인 런은 먼저 취소해야 합니다" : undefined;
-}
+export { runDeleteBlockedReason };
 
 const STATUS_LABEL: Record<string, string> = {
   queued: "대기",
@@ -89,20 +84,20 @@ export function CasePicker({ currentRunId, onClose }: { currentRunId: string | n
   return (
     <Modal title="케이스 전환" onClose={onClose} wide>
       {loading && <p aria-busy="true">케이스 목록을 불러오는 중…</p>}
-      {runs.isError && <ErrorText>런 목록을 불러오지 못했습니다.</ErrorText>}
+      {runs.isError && <ErrorText>처리 작업 목록을 불러오지 못했습니다.</ErrorText>}
       {cases.isError && <ErrorText>케이스 목록을 불러오지 못했습니다.</ErrorText>}
       {!loading && sortedCases.length === 0 && loose.length === 0 && (
-        <p>열린 케이스가 없습니다. 케이스 만들기 또는 케이스 없이 빠른 런으로 시작하세요.</p>
+        <p>열린 케이스가 없습니다. 케이스 만들기 또는 케이스 없이 빠른 처리 작업으로 시작하세요.</p>
       )}
       {sortedCases.length > 0 && (
-        <ul className="case-tree" aria-label="케이스 › 증거 › 런">
+        <ul className="case-tree" aria-label="케이스 › 증거 › 처리 작업">
           {sortedCases.map((item) => (
             <li key={item.case_id}>
               <p className="case-tree-case">
                 <strong>{item.case_number}</strong> {item.name !== item.case_number ? item.name : ""}
                 <span className="case-reason">
                   {" "}
-                  · 증거 {item.evidence_count} · 런 {item.run_count}
+                  · 증거 {item.evidence_count} · 처리 작업 {item.run_count}
                 </span>
               </p>
               {item.evidence.length === 0 ? (
@@ -117,15 +112,15 @@ export function CasePicker({ currentRunId, onClose }: { currentRunId: string | n
                           증거 {evidence.evidence_number} · {evidence.display_name}
                         </p>
                         {evidence.runs.length === 0 ? (
-                          <p className="case-reason case-tree-empty">런이 없습니다.</p>
+                          <p className="case-reason case-tree-empty">처리 작업이 없습니다.</p>
                         ) : (
-                          <ul aria-label={`증거 ${evidence.evidence_number} 런`}>
+                          <ul aria-label={`증거 ${evidence.evidence_number} 처리 작업`}>
                             {evidence.runs.map((brief) => {
                               const run = byId.get(brief.run_id);
                               if (!run) {
                                 return (
                                   <li key={brief.run_id} className="case-reason">
-                                    {brief.run_id} · 목록에서 제거된 런
+                                    {brief.run_id} · 목록에서 제거된 처리 작업
                                   </li>
                                 );
                               }
@@ -152,9 +147,9 @@ export function CasePicker({ currentRunId, onClose }: { currentRunId: string | n
       {loose.length > 0 && (
         <section aria-labelledby="case-tree-loose">
           <h3 id="case-tree-loose" className="case-tree-heading">
-            케이스 없는 런
+            케이스 없는 처리 작업
           </h3>
-          <ul className="case-check-list" aria-label="케이스 없는 런 목록">
+          <ul className="case-check-list" aria-label="케이스 없는 처리 작업 목록">
             {loose.map((run) => (
               <RunRow
                 key={run.run_id}

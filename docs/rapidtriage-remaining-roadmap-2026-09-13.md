@@ -1,5 +1,7 @@
 # RapidTriage Remaining Roadmap (2026-09-13)
 
+> 현재 제품 이름은 Rapid입니다.
+
 > Post-`main`-branch status document. Everything implementable in code is
 > done; what remains is blocked on external assets, operator decisions, or
 > external processes. Supersedes the open items in

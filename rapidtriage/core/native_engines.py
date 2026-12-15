@@ -35,6 +35,7 @@ import importlib.util
 import inspect
 import logging
 import os
+import platform
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -43,6 +44,8 @@ from pathlib import Path
 from sys import modules
 from threading import RLock
 from types import ModuleType
+
+from .. import __version__
 
 AUTO = "auto"
 PYTHON = "python"
@@ -65,8 +68,8 @@ NATIVE_DIR = Path(__file__).resolve().parents[1] / "native"
 SOURCE_DIGEST_ENV = "RAPID_NATIVE_SOURCE_DIGEST"
 # Why a loaded rapid-ntfs build does not decode the rows of a run, and where it does run.
 NTFS_RUN_NOTE = (
-    "런의 $MFT·$UsnJrnl 수집기는 Rust 레코드에 없는 필드(Python 전용)를 읽어 항상 Python 파서로 처리합니다. "
-    "Rust NTFS 엔진은 웹 콘솔의 NTFS 메타 분석, 그리고 런에서는 파일 서명 검사의 바이트 통계"
+    "처리 작업의 $MFT·$UsnJrnl 수집기는 Rust 레코드에 없는 필드(Python 전용)를 읽어 항상 Python 파서로 처리합니다. "
+    "Rust NTFS 엔진은 웹 콘솔의 NTFS 메타 분석, 그리고 처리 작업에서는 파일 서명 검사의 바이트 통계"
     "(엔트로피 히스토그램·텍스트 판정)에만 씁니다. 그 통계 값은 두 엔진이 비트 단위로 같습니다."
 )
 
@@ -84,17 +87,47 @@ class EngineSpec:
 
 ENGINES = (
     EngineSpec("evtx", "EVTX", "rapidcore", "rapidcore_native", "RAPIDTRIAGE_EVTX_ENGINE"),
+    EngineSpec("row-pipeline", "행 인코딩·프로필", "rapidcore", "rapidcore_native", "RAPIDTRIAGE_ROW_ENGINE"),
     EngineSpec("registry", "레지스트리", "rapid-registry", "rapid_registry_native", "RAPIDTRIAGE_REGISTRY_ENGINE"),
     EngineSpec("ntfs", "NTFS", "rapid-ntfs", "rapid_ntfs_native", "RAPIDTRIAGE_NTFS_ENGINE", run_note=NTFS_RUN_NOTE),
     EngineSpec("e01-extract", "E01 추출", "rapid-extract", "rapid_extract_native", "RAPIDTRIAGE_E01_EXTRACT_ENGINE"),
     EngineSpec("memscan", "메모리 잔재 스캔", "rapid-memscan", "rapid_memscan_native", "RAPIDTRIAGE_MEMSCAN_ENGINE"),
     EngineSpec("collect", "파일 수집", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_COLLECT_ENGINE"),
     EngineSpec("textdup", "근사 중복 텍스트", "rapid-textdup", "rapid_textdup_native", "RAPIDTRIAGE_TEXTDUP_ENGINE"),
+    EngineSpec("mediascan", "미디어 바이트 스캔", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_MEDIASCAN_ENGINE"),
 )
 
 
 _IMPORT_LOCK = RLock()
 _loaded_sha256: dict[ModuleType, str] = {}
+
+
+@cache
+def package_source_identity() -> dict[str, object]:
+    """Version and source digest of the rapidtriage package.
+
+    The digest covers every ``.py``/``.yaml``/``.yml`` file of the package
+    (relative path and bytes), so two runs with the same version string but
+    different code are told apart."""
+    package_root = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    count = 0
+    for path in sorted(package_root.rglob("*")):
+        if path.suffix not in {".py", ".yaml", ".yml"} or not path.is_file():
+            continue
+        digest.update(path.relative_to(package_root).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+        count += 1
+    return {
+        "name": "rapidtriage",
+        "version": __version__,
+        "python_version": platform.python_version(),
+        "package_source_sha256": digest.hexdigest(),
+        "package_source_file_count": count,
+        "hash_scope": "relative path + bytes of every .py/.yaml/.yml file in the rapidtriage package",
+    }
 
 
 def loaded_build_sha256(module: ModuleType | None) -> str | None:
@@ -147,7 +180,15 @@ def capture_native_import(name: str) -> collections.abc.Iterator[None]:
                 pass
 
 
+E01_MATERIALIZE_ENV = "RAPIDTRIAGE_E01_MATERIALIZE"
+
+
 def collection_index_enabled() -> bool:
+    """``RAPIDTRIAGE_COLLECTION_INDEX=1``, or an on-demand E01 tree (``RAPIDTRIAGE_E01_MATERIALIZE=lazy``):
+    without the index every collector opens its files, and opening a Projected File System file
+    reads all of it from the image."""
+    if (os.environ.get(E01_MATERIALIZE_ENV) or "").strip().lower() == "lazy":
+        return True
     return os.environ.get("RAPIDTRIAGE_COLLECTION_INDEX", "0").strip() == "1"
 
 
@@ -177,19 +218,24 @@ def warn_fallback_notice(notice: str) -> None:
 def crate_source_digest(crate: str, workspace: Path = RUST_WORKSPACE) -> str | None:
     """sha256 of the sources ``cargo build -p crate`` compiles; ``None`` without them (installed wheel).
 
-    Covers the workspace ``Cargo.toml`` and ``Cargo.lock``, the crate's ``Cargo.toml`` and
-    ``build.rs`` and every non-hidden file under its ``src/``: relative path, length and bytes, CRLF
+    Covers the workspace manifests and the manifests, build scripts and sources of the crate
+    and its local Rust dependencies: relative path, length and bytes, CRLF
     read as LF so that a Windows checkout gives the digest of the CI build it installs.
     """
     crate_dir = workspace / "crates" / crate
     if not (crate_dir / "Cargo.toml").is_file():
         return None
-    files = [workspace / "Cargo.toml", workspace / "Cargo.lock", crate_dir / "Cargo.toml", crate_dir / "build.rs"]
-    files += [
-        path
-        for path in (crate_dir / "src").rglob("*")
-        if path.is_file() and not any(part.startswith(".") for part in path.relative_to(crate_dir).parts)
-    ]
+    files = [workspace / "Cargo.toml", workspace / "Cargo.lock"]
+    source_dirs = [crate_dir]
+    if crate == "rapid-extract":
+        source_dirs.append(workspace / "crates" / "rapid-ntfs")
+    for directory in source_dirs:
+        files.extend([directory / "Cargo.toml", directory / "build.rs"])
+        files.extend(
+            path
+            for path in (directory / "src").rglob("*")
+            if path.is_file() and not any(part.startswith(".") for part in path.relative_to(directory).parts)
+        )
     digest = hashlib.sha256()
     for relative, path in sorted((path.relative_to(workspace).as_posix(), path) for path in files if path.is_file()):
         data = path.read_bytes().replace(b"\r\n", b"\n")
@@ -272,6 +318,10 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
         from ..artifacts.windows.evtx_engine import load_native_evtx_decoder
 
         return load_native_evtx_decoder()
+    if key == "row-pipeline":
+        from .native_accel import load_row_kernels
+
+        return load_row_kernels()
     if key == "registry":
         from ..artifacts.windows.registry_engine import load_registry_extension
 
@@ -296,6 +346,10 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
         from .textdup_engine import load_textdup_extension
 
         return load_textdup_extension()
+    if key == "mediascan":
+        from .mediascan_engine import load_mediascan_extension
+
+        return load_mediascan_extension()
     raise ValueError(f"unknown native engine: {key}")
 
 
@@ -323,7 +377,7 @@ def _describe_build(
 ) -> None:
     # A loader can reject an imported module (stale sources or ABI). Keep its metadata
     # visible in doctor while preserving the loader's verdict and the audit schema.
-    import_name = f"rapidtriage.native.{spec.module}" if spec.key in ("textdup", "collect") else spec.module
+    import_name = f"rapidtriage.native.{spec.module}" if spec.key in ("textdup", "collect", "mediascan") else spec.module
     candidate = module or sys.modules.get(import_name)
     path = getattr(candidate, "__file__", None)
     if candidate is not None:

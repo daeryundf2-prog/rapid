@@ -56,6 +56,9 @@
       "get": "list_baselines_api_cases__case_id__histogram_baselines_get",
       "post": "create_baseline_api_cases__case_id__histogram_baselines_post"
     },
+    "/api/cases/{case_id}/memory": {
+      "get": "case_memory_api_cases__case_id__memory_get"
+    },
     "/api/cases/{case_id}/notes": {
       "get": "list_notes_api_cases__case_id__notes_get",
       "post": "add_note_api_cases__case_id__notes_post"
@@ -167,6 +170,18 @@
     "/api/runs/{run_id}/analyses/{analysis_id}/rows": {
       "get": "get_analysis_rows_api_runs__run_id__analyses__analysis_id__rows_get"
     },
+    "/api/runs/{run_id}/artifact-export": {
+      "post": "create_artifact_export_api_runs__run_id__artifact_export_post"
+    },
+    "/api/runs/{run_id}/artifact-export/file": {
+      "get": "download_artifact_export_api_runs__run_id__artifact_export_file_get"
+    },
+    "/api/runs/{run_id}/artifact-export/manifest": {
+      "get": "download_artifact_export_manifest_api_runs__run_id__artifact_export_manifest_get"
+    },
+    "/api/runs/{run_id}/artifact-export/status": {
+      "get": "get_artifact_export_status_api_runs__run_id__artifact_export_status_get"
+    },
     "/api/runs/{run_id}/artifact-family-counts": {
       "get": "get_artifact_family_counts_api_runs__run_id__artifact_family_counts_get"
     },
@@ -175,6 +190,9 @@
     },
     "/api/runs/{run_id}/bookmarks": {
       "post": "create_run_bookmark_api_runs__run_id__bookmarks_post"
+    },
+    "/api/runs/{run_id}/briefing": {
+      "get": "get_run_briefing_api_runs__run_id__briefing_get"
     },
     "/api/runs/{run_id}/cancel": {
       "post": "cancel_run_api_runs__run_id__cancel_post"
@@ -255,6 +273,12 @@
     "/api/runs/{run_id}/indicators/ti-enrichment": {
       "get": "get_run_indicator_ti_enrichment_api_runs__run_id__indicators_ti_enrichment_get"
     },
+    "/api/runs/{run_id}/installed-programs": {
+      "get": "get_installed_programs_api_runs__run_id__installed_programs_get"
+    },
+    "/api/runs/{run_id}/installed-programs/rows": {
+      "get": "get_installed_programs_rows_api_runs__run_id__installed_programs_rows_get"
+    },
     "/api/runs/{run_id}/issues": {
       "get": "get_run_issues_api_runs__run_id__issues_get"
     },
@@ -263,6 +287,25 @@
     },
     "/api/runs/{run_id}/media/similar": {
       "get": "get_media_similar_api_runs__run_id__media_similar_get"
+    },
+    "/api/runs/{run_id}/memory": {
+      "get": "memory_search_api_runs__run_id__memory_get",
+      "post": "memory_write_api_runs__run_id__memory_post"
+    },
+    "/api/runs/{run_id}/memory/brief": {
+      "get": "memory_brief_api_runs__run_id__memory_brief_get"
+    },
+    "/api/runs/{run_id}/memory/{citation_id}": {
+      "get": "memory_get_api_runs__run_id__memory__citation_id__get"
+    },
+    "/api/runs/{run_id}/memory/{citation_id}/done": {
+      "post": "memory_done_api_runs__run_id__memory__citation_id__done_post"
+    },
+    "/api/runs/{run_id}/memory/{citation_id}/reopen": {
+      "post": "memory_reopen_api_runs__run_id__memory__citation_id__reopen_post"
+    },
+    "/api/runs/{run_id}/memory/{citation_id}/withdraw": {
+      "post": "memory_withdraw_api_runs__run_id__memory__citation_id__withdraw_post"
     },
     "/api/runs/{run_id}/output-files": {
       "get": "get_run_output_files_api_runs__run_id__output_files_get"
@@ -410,6 +453,12 @@
     },
     "/api/runs/{run_id}/tree": {
       "get": "get_run_tree_api_runs__run_id__tree_get"
+    },
+    "/api/runs/{run_id}/user-activity": {
+      "get": "get_user_activity_api_runs__run_id__user_activity_get"
+    },
+    "/api/runs/{run_id}/user-activity/rows": {
+      "get": "get_user_activity_rows_api_runs__run_id__user_activity_rows_get"
     },
     "/api/runs/{run_id}/validation-package": {
       "get": "get_run_validation_package_api_runs__run_id__validation_package_get"

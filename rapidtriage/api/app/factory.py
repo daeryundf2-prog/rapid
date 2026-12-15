@@ -4,10 +4,12 @@ import asyncio
 import functools
 import gzip
 import hashlib
+import itertools
 import mimetypes
 import os
 import re
 import secrets
+import time
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,6 +25,7 @@ from starlette.datastructures import Headers
 from ...core import telemetry
 from ...core.case_db import open_case_database
 from ...core.crash import write_crash_report
+from ...core.e01_lazy import ensure_lazy_trees_below
 from ...core.jobs import RunJobStore, default_job_store
 from ...core.user_tokens import (
     TOKENS_FILE_ENV,
@@ -50,8 +53,10 @@ from .routes_cases import CASE_FIELD_LABELS, build_cases_router
 from .routes_derived import build_derived_router
 from .routes_explorers import build_explorers_router
 from .routes_flags import build_flags_router
+from .routes_installed_programs import build_installed_programs_router
 from .routes_ioc import build_ioc_router
 from .routes_media import build_media_router
+from .routes_memory import build_memory_router
 from .routes_meta import build_meta_router
 from .routes_reports import build_reports_router
 from .routes_review_tools import build_review_tools_router
@@ -60,6 +65,7 @@ from .routes_runs import build_runs_router
 from .routes_search import build_search_router
 from .routes_search_index import build_search_index_router
 from .routes_telemetry import build_telemetry_router
+from .routes_user_activity import build_user_activity_router
 from .run_wait import RunWaits, chain_stop_signals
 from .search_index_service import (
     auto_build_on_completion,
@@ -138,6 +144,35 @@ class ConsoleStaticFiles(StaticFiles):
         return Response(body, status_code=status_code, headers=headers)
 
 
+# WHY: event:api.latency's schema (approved-p0.json, H-B6) wants a route_group, not the request
+# path; this is a coarse grouping of the route files under rapidtriage/api/app/routes_*.py --
+# approximate on purpose (the proposal's own route_group list is itself a rough bucketing).
+# "telemetry" is excluded entirely below to avoid a feedback loop (telemetry recording its own
+# write latency).
+_ROUTE_GROUP_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"/api/runs/[^/]+/analyses(/.*)?|/api/analyses(/.*)?"), "analyses"),
+    (re.compile(r"/api/(search|search-index)(/.*)?"), "search"),
+    (re.compile(r"/api/(case-db|media|ioc|installed-programs|explorers|memory)(/.*)?"), "source"),
+    (re.compile(r"/api/reports(/.*)?"), "reports"),
+    (re.compile(r"/api/(review-tools|flags|user-activity)(/.*)?"), "review"),
+    (re.compile(r"/api/cases(/.*)?"), "cases"),
+    (re.compile(r"/api/runs(/.*)?"), "runs"),
+)
+# WHY: a grid scroll fires many /api requests a second; the proposal asks for a sampled/rate-
+# limited record rather than one row per request, not a change to this event's schema. A fixed
+# 1-in-N counter (not randomness) keeps the first request of every app instance always recorded
+# and the choice reproducible in tests; N=5 keeps the local log small while still giving every
+# route_group samples within a session.
+API_LATENCY_SAMPLE_EVERY = 5
+
+
+def _route_group(path: str) -> str:
+    for pattern, group in _ROUTE_GROUP_PATTERNS:
+        if pattern.fullmatch(path):
+            return group
+    return "other"
+
+
 ANALYSIS_POST_PATH = re.compile(r"/api/runs/[^/]+/analyses")
 # Review-tool bodies (AXIOM E3) also get Korean 422 messages, the tag batch included.
 REVIEW_TOOL_BODY_PATH = re.compile(r"/api/cases/[^/]+/(tags(/[^/]+)?|histogram-baselines)|/api/case-db/review-batch")
@@ -145,7 +180,7 @@ REVIEW_BATCH_FIELD_LABELS = {
     "database": "케이스 DB(database)",
     "case_id": "케이스(case_id)",
     "targets": "대상(targets)",
-    "run_id": "런(run_id)",
+    "run_id": "처리 작업(run_id)",
     "tag_ids": "태그(tag_ids)",
     "remove_tag_ids": "뺄 태그(remove_tag_ids)",
     "propagate_by_hash": "같은 해시 전파(propagate_by_hash)",
@@ -210,6 +245,11 @@ def create_app(
         # handler only schedules the release on this loop), so the server stops in seconds.
         loop = asyncio.get_running_loop()
         restore_signals = chain_stop_signals(lambda: loop.call_soon_threadsafe(run_waits.release_all))
+        # WHY: on-demand E01 trees read evidence from the image only while a provider serves them; restart one per earlier run.
+        for job in store.list():
+            output_dir = job.output_dir()
+            if output_dir is not None and output_dir.is_dir():
+                ensure_lazy_trees_below(output_dir)
         try:
             yield
         finally:
@@ -270,6 +310,10 @@ def create_app(
     expected_token = "" if auth_disabled or user_tokens is not None else configured_token or secrets.token_urlsafe(32)
     api.state.auth_required = bool(expected_token) or user_tokens is not None
     api.state.auth_token = expected_token
+    # WHY: api_latency's sampling counter (its schema stays untouched by this) must not leak
+    # across apps, so it is per-app-instance; otherwise two apps in one test process, or a
+    # restarted app, would share a counter.
+    api.state.api_latency_sample_counter = itertools.count()
     # Header values arrive as latin-1 text: ``encode("latin-1")`` gives back the bytes sent, so a
     # non-ASCII header is a 401, not a TypeError in compare_digest (audit GAP-7). Fixed-length
     # digests, as for per-user tokens.
@@ -313,6 +357,27 @@ def create_app(
         return await call_next(request)
 
     @api.middleware("http")
+    async def record_api_latency(request: Request, call_next):
+        """``api_latency`` for a sampled fraction of ``/api/*`` requests (never ``/api/telemetry/*``,
+        never the request path itself): route group, latency bucket, status class (H-B6)."""
+        path = request.url.path
+        if not path.startswith("/api") or path.startswith("/api/telemetry"):
+            return await call_next(request)
+        if next(api.state.api_latency_sample_counter) % API_LATENCY_SAMPLE_EVERY != 0:
+            return await call_next(request)
+        started = time.monotonic()
+        response = await call_next(request)
+        telemetry.record(
+            "api_latency",
+            {
+                "route_group": _route_group(path),
+                "latency_bucket": telemetry.latency_bucket((time.monotonic() - started) * 1000),
+                "status_class": f"{response.status_code // 100}xx",
+            },
+        )
+        return response
+
+    @api.middleware("http")
     async def require_auth_token(request: Request, call_next):
         # Console session of this request: the telemetry events it records carry it (F2 funnel).
         telemetry.SESSION_ID.set(request.headers.get("X-RapidTriage-Session"))
@@ -320,7 +385,7 @@ def create_app(
             if request.url.path.startswith("/api"):
                 host = request_host(request.headers.get("host"))
                 allowed_hosts = allowed_api_hosts()
-                if host and host not in allowed_hosts:
+                if host not in allowed_hosts:
                     return JSONResponse(status_code=403, content={"detail": "RapidTriage API host is not allowed"})
                 origin = request.headers.get("origin")
                 if origin and request.method.upper() in MUTATING_METHODS:
@@ -367,7 +432,6 @@ def create_app(
                 content={
                     "detail": "internal RapidTriage error; local crash report written",
                     "crash_id": report["crash_id"],
-                    "crash_report": report["path"],
                 },
             )
 
@@ -379,18 +443,21 @@ def create_app(
     case_db_router = build_case_db_router(store, open_request_case_database, resolve_request_catalog_path)
     api.include_router(case_db_router)
     api.include_router(build_actions_router(store, case_db_router))
+    api.include_router(build_memory_router(store, case_db_router, case_workspace))
     api.include_router(build_runs_router(store, run_waits))
     api.include_router(build_run_plan_router(store))
     api.include_router(build_cases_router(store, case_workspace, run_waits))
     api.include_router(build_flags_router(store))
     api.include_router(build_derived_router(store))
+    api.include_router(build_user_activity_router(store))
+    api.include_router(build_installed_programs_router(store))
     api.include_router(build_explorers_router(store))
     api.include_router(build_analyses_router(store, owner=analysis_owner))
     api.include_router(build_ioc_router(store))
     api.include_router(build_media_router(store))
     api.include_router(build_search_router(store))
     api.include_router(build_search_index_router(store, owner=analysis_owner))
-    api.include_router(build_reports_router(store))
+    api.include_router(build_reports_router(store, owner=analysis_owner))
     api.include_router(build_telemetry_router(store))
     api.include_router(
         build_review_tools_router(
@@ -411,27 +478,13 @@ def create_app(
         source = "token" if token_actor() else "env" if actor else None
         return {"actor": actor, "source": source, "per_user_tokens": user_tokens is not None}
 
-    if static_dir.is_dir():
-        api.mount("/assets", ConsoleStaticFiles(directory=static_dir), name="rapidtriage-assets")
-
-        v2_dir = static_dir / "v2"
-        if v2_dir.is_dir():
-            api.mount("/v2", ConsoleStaticFiles(directory=v2_dir, html=True), name="rapidtriage-v2")
-
-        # RAPIDTRIAGE_CONSOLE=v2 (default): v2 bundle at "/", v1 console kept at "/legacy" for one release.
-        # RAPIDTRIAGE_CONSOLE=v1: legacy v1 console at "/", v2 bundle at "/v2".
-        console_mode = (os.environ.get("RAPIDTRIAGE_CONSOLE") or "v2").strip().lower()
-        if console_mode not in {"v1", "v2"}:
-            raise RuntimeError(f"RAPIDTRIAGE_CONSOLE must be 'v1' or 'v2', got {console_mode!r}")
-        if console_mode == "v2" and v2_dir.is_dir():
-            api.mount("/legacy", ConsoleStaticFiles(directory=static_dir, html=True), name="rapidtriage-legacy")
-            root_index = v2_dir / "index.html"
-        else:
-            root_index = static_dir / "index.html"
+    v2_dir = static_dir / "v2"
+    if v2_dir.is_dir():
+        api.mount("/v2", ConsoleStaticFiles(directory=v2_dir, html=True), name="rapidtriage-v2")
 
         @api.get("/", include_in_schema=False)
         def index() -> FileResponse:
-            return FileResponse(root_index, headers={"Cache-Control": HTML_CACHE_CONTROL})
+            return FileResponse(v2_dir / "index.html", headers={"Cache-Control": HTML_CACHE_CONTROL})
 
         @api.get("/favicon.ico", include_in_schema=False)
         def favicon() -> FileResponse:
