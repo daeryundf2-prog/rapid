@@ -7,6 +7,7 @@ import {
 } from "../../../api/viewer";
 import { errorText, useBlobUrl } from "../useAsync";
 import { ViewerSkeleton } from "../ViewerSkeleton";
+import { MediaControls, mediaKey } from "./MediaControls";
 import { Unavailable } from "./Unavailable";
 
 /** Media is loaded as a blob (auth header); larger files are opened externally. */
@@ -66,6 +67,15 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
   // False once the element reports an error: a codec or container this browser does not play.
   const [playable, setPlayable] = useState(true);
   const [mediaReady, setMediaReady] = useState(false);
+  const [rate, setRate] = useState(1);
+  const applyRate = (next: number) => {
+    setRate(next);
+    if (playerRef.current) playerRef.current.playbackRate = next;
+  };
+  const ready = (player: HTMLMediaElement) => {
+    player.playbackRate = rate;
+    setMediaReady(true);
+  };
   const sidecars = media.transcript_sidecars || [];
   const metadata = media.metadata || {};
 
@@ -99,7 +109,11 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
   };
 
   return (
-    <div className="media-view">
+    // biome-ignore lint/a11y/noStaticElementInteractions: keys reach here from the focused player or its controls
+    <div
+      className="media-view"
+      onKeyDown={(event) => mediaKey(event, playerRef.current, rate, applyRate, isVideo)}
+    >
       {!inline ? (
         <Unavailable onOpenOriginal={onOpenOriginal}>
           {(preview.size / 1024 / 1024).toFixed(0)} MB 파일은 뷰어에서 재생하지 않습니다. 원본 열기로
@@ -137,7 +151,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           controls
           preload="metadata"
           aria-label={`${preview.name} 재생`}
-          onLoadedMetadata={() => setMediaReady(true)}
+          onLoadedMetadata={(event) => ready(event.currentTarget)}
           onError={() => setPlayable(false)}
         />
       ) : (
@@ -151,10 +165,19 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           controls
           preload="metadata"
           aria-label={`${preview.name} 재생`}
-          onLoadedMetadata={() => setMediaReady(true)}
+          onLoadedMetadata={(event) => ready(event.currentTarget)}
           onError={() => setPlayable(false)}
         />
       )}
+      {inline && playable && blob.url ? (
+        <MediaControls
+          playerRef={playerRef}
+          isVideo={isVideo}
+          rate={rate}
+          onRate={applyRate}
+          disabled={!mediaReady}
+        />
+      ) : null}
       <p className="viewer-note">
         {mime || "미디어"} · 길이{" "}
         {metadata.duration_seconds == null ? "알 수 없음" : `${metadata.duration_seconds}초`}
