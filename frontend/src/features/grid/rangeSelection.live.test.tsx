@@ -75,6 +75,8 @@ it.each([
       release();
     }
   },
+  // WHY: each wait below may take WAIT_FOR (5 s) for the announcer's source record of the range; the default 5 s test limit ended the test before any of them could report what was missing.
+  20_000,
 );
 
 const cappedRange = "범위가 커서 5,000행까지 불러와 선택합니다";
