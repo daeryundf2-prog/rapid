@@ -30,6 +30,12 @@ const SPACE_MARGIN: i128 = SPACE_CHECK_EVERY_BYTES;
 const SPACE_BLOCK: i128 = 4096;
 /// Prefix of the error returned when the output drive nears its free-space reserve.
 pub const SPACE_RESERVE_ERROR: &str = "free-space-reserve";
+/// Files `Options::skip_extensions` never withholds, whatever their extension: the disk-backed
+/// memory files that `rapidtriage.artifacts.memory`, `kakaotalk_residue_memory` and the
+/// indicators/media collectors scan by walking the extracted output tree directly (not through
+/// `collection_index`'s catalog-aware reads), so a catalog-only (unwritten) copy is invisible to
+/// them. Keep in sync with `rapidtriage/core/e01_extract_engine.py:SELECTIVE_EXTRACT_NEVER_SKIP_NAMES`.
+const NEVER_SKIP_NAMES: [&str; 3] = ["pagefile.sys", "hiberfil.sys", "swapfile.sys"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
@@ -45,10 +51,14 @@ pub struct Stats {
     pub name_collisions_unresolved: i128,
     pub time_restore_skips: i128,
     pub file_limit: i128,
+    /// Files `Options::skip_extensions` kept out of the output tree (never written, never
+    /// counted as an error): selective extraction's catalog-only files.
+    pub skipped_files: i128,
+    pub skipped_bytes: i128,
 }
 
 impl Stats {
-    pub fn pairs(&self) -> [(&'static str, i128); 12] {
+    pub fn pairs(&self) -> [(&'static str, i128); 14] {
         [
             ("files", self.files),
             ("bytes", self.bytes),
@@ -65,6 +75,8 @@ impl Stats {
             ),
             ("time_restore_skips", self.time_restore_skips),
             ("file_limit", self.file_limit),
+            ("skipped_files", self.skipped_files),
+            ("skipped_bytes", self.skipped_bytes),
         ]
     }
 }
@@ -105,6 +117,12 @@ pub struct Options<'a> {
     /// Worker threads for copying file data; 1 copies inline during the walk (no speculation).
     pub threads: usize,
     pub space: Option<SpaceReserve>,
+    /// Selective extraction (empty by default = identical behavior to before this field existed):
+    /// lowercase extensions, without the leading dot, whose files are never written to the output
+    /// tree and never counted as errors (`Stats::skipped_files`/`skipped_bytes` instead). A row for
+    /// every file, skipped or not, still comes from the separate catalog pass ([`crate::catalog]),
+    /// whose own `Options` never sets this field.
+    pub skip_extensions: HashSet<String>,
 }
 
 /// A deferred file copy of the planning walk (`_dump_ntfs_record` past its checks), keyed by
@@ -194,6 +212,7 @@ pub struct Walker<'a, M: Media> {
     /// Whether an output path Python could not write fails the walk; off for the catalog,
     /// which never writes the paths it computes.
     check_paths: bool,
+    skip_extensions: HashSet<String>,
 }
 
 impl<'a, M: Media> Walker<'a, M> {
@@ -255,6 +274,19 @@ impl<'a, M: Media> Walker<'a, M> {
                 return Ok(());
             }
         };
+        if !self.skip_extensions.is_empty() {
+            let base_name = self.names.base(entry).to_lowercase();
+            let extension = Path::new(&base_name)
+                .extension()
+                .map(|ext| ext.to_string_lossy().into_owned());
+            if !NEVER_SKIP_NAMES.contains(&base_name.as_str())
+                && extension.is_some_and(|ext| self.skip_extensions.contains(&ext))
+            {
+                self.stats.skipped_files += 1;
+                self.stats.skipped_bytes += size;
+                return Ok(());
+            }
+        }
         self.reserve_space(size).map_err(Raised::Fatal)?;
         let parent = self
             .names
@@ -942,6 +974,7 @@ fn discard_new_paths(dir: &Path, before: &HashSet<PathBuf>) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn new_walker<'a, M: Media>(
     ntfs: &'a Ntfs<M>,
     progress: ProgressFn<'a>,
@@ -950,6 +983,7 @@ fn new_walker<'a, M: Media>(
     every: u64,
     space: Option<&SpaceReserve>,
     names: OutputNames,
+    skip_extensions: HashSet<String>,
 ) -> Walker<'a, M> {
     Walker {
         ntfs,
@@ -973,6 +1007,7 @@ fn new_walker<'a, M: Media>(
             }),
         names,
         check_paths: true,
+        skip_extensions,
     }
 }
 
@@ -995,12 +1030,15 @@ fn walk_all<M: Media>(
 }
 
 /// The planning walk alone (no copies, no directories created): every file the full walk would
-/// write, as a [`Job`] (its output path, stream and size), in walk order. [`crate::catalog`]
-/// reuses this so its file list and paths are exactly `extract`'s, without writing anything.
-pub(crate) fn plan<'a, M: Media>(
-    ntfs: &'a Ntfs<M>,
-    options: &Options<'a>,
-) -> Result<(Vec<Job>, Stats, Vec<Collision>), String> {
+/// write, as a [`Job`] (its output path, stream and size), in walk order, plus every directory
+/// it would create ([`OutputNames::dirs`], the root first, each one before any file below it).
+/// [`crate::catalog`] reuses this so its file list, directory list and paths are exactly
+/// `extract`'s, without writing anything.
+/// [`plan`]'s result: every [`Job`], every planned directory ([`OutputNames::dirs`]), the
+/// walk's stats and its name-collision report.
+pub(crate) type Plan = (Vec<Job>, Vec<PathBuf>, Stats, Vec<Collision>);
+
+pub(crate) fn plan<'a, M: Media>(ntfs: &'a Ntfs<M>, options: &Options<'a>) -> Result<Plan, String> {
     let names = OutputNames::new(&options.extract_dir, options.include_deleted, true);
     let mut walker = new_walker(
         ntfs,
@@ -1010,11 +1048,12 @@ pub(crate) fn plan<'a, M: Media>(
         options.progress_every,
         options.space.as_ref(),
         names,
+        options.skip_extensions.clone(),
     );
     walker.check_paths = false;
     walk_all(&mut walker, ntfs, options)?;
     let jobs = walker.plan.take().unwrap_or_default();
-    Ok((jobs, walker.stats, walker.names.report))
+    Ok((jobs, walker.names.dirs, walker.stats, walker.names.report))
 }
 
 /// What one `extract` call did, besides the stats.
@@ -1046,6 +1085,7 @@ pub fn extract<'a, M: Media>(
     let (options_limit, options_every) = (options.limit, options.progress_every);
     let space = options.space.clone();
     let (extract_dir, include_deleted) = (options.extract_dir.clone(), options.include_deleted);
+    let skip_extensions = options.skip_extensions.clone();
     let fresh = |progress: ProgressFn<'a>, planning: bool, known: HashMap<JobKey, JobOutcome>| {
         let mut walker = new_walker(
             ntfs,
@@ -1055,6 +1095,7 @@ pub fn extract<'a, M: Media>(
             options_every,
             space.as_ref(),
             OutputNames::new(&extract_dir, include_deleted, planning),
+            skip_extensions.clone(),
         );
         walker.known = known;
         walker

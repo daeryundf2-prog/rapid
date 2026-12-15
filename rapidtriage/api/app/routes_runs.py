@@ -30,6 +30,7 @@ from ...core.browse import foreign_path_message
 from ...core.case_db.run_locator import canonical_run_case
 from ...core.case_db.search import case_search_hit_type
 from ...core.columnar_store import query_columnar_artifact_records
+from ...core.e01_lazy import ensure_lazy_trees_below
 from ...core.eventlog_channels import ChannelFilter
 from ...core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extract
 from ...core.files import KNOWN_GOOD_FEED_FILE_SUFFIXES
@@ -739,6 +740,11 @@ def build_runs_router(
             job = store.import_completed_run(summary_path, owner=server_actor())
         except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+        # WHY: an imported run's on-demand E01 tree reads its evidence from the image only while a
+        # provider serves it; server startup starts one per stored run, an import starts its own.
+        output_dir = job.output_dir()
+        if output_dir is not None and output_dir.is_dir():
+            ensure_lazy_trees_below(output_dir)
         return job.to_dict(include_summary=True)
 
 

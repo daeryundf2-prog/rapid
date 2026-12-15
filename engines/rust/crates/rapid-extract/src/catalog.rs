@@ -26,8 +26,11 @@ pub const MAX_MERGE: i128 = 64 << 20;
 /// Chunk size [`stream_chunks`] reads at a time (matches [`extract::copy_into`]'s `CHUNK`), so a
 /// huge file streams through the hashers instead of sitting in memory at once.
 const STREAM_CHUNK: i128 = 8 << 20;
-/// Bytes of each file kept for `head_hex`.
+/// Bytes of each file kept for `head_hex`, before the PE extended-head rule may grow it.
 const HEAD_BYTES: usize = 4096;
+/// Largest `head_hex` the PE extended-head rule will grow to (`collection_index.py`'s
+/// `_scan_file` read path: `e_lfanew + 4` capped the same way).
+const MAX_PE_HEAD: usize = 65540;
 
 /// One row of the output JSON Lines file.
 pub struct Row {
@@ -41,6 +44,8 @@ pub struct Row {
     /// The times extraction would restore on the written file (`Job::times`): `None` where it
     /// would leave the copy's own times.
     pub times: Option<RecordTimes>,
+    /// The file is larger than the pass's hash limit: only its head was read, the digests are empty.
+    pub hash_skipped: bool,
 }
 
 impl Row {
@@ -60,6 +65,13 @@ impl Row {
         out.push_str(&json_string(&self.sha256));
         out.push_str(",\"head_hex\":");
         out.push_str(&json_string(&self.head_hex));
+        // A version marker: collection_index.py's `_catalog_content` trusts an MZ row's head only
+        // once it sees this field, so a stale catalog JSONL (written before this PE extended-head
+        // rule existed) keeps falling through to the read path for its MZ rows.
+        out.push_str(",\"pe_head\":true");
+        if self.hash_skipped {
+            out.push_str(",\"hash_skipped\":true");
+        }
         out.push_str(",\"error\":");
         match &self.error {
             Some(message) => out.push_str(&json_string(message)),
@@ -112,13 +124,20 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
-/// The three digests plus the first [`HEAD_BYTES`] bytes, fed incrementally so a large file never
-/// needs to be held whole in memory.
+/// The three digests plus a leading slice of the file's bytes, fed incrementally so a large
+/// file never needs to be held whole in memory: [`HEAD_BYTES`] by default, grown once (as soon
+/// as that many bytes are in hand) to the PE extended-head rule's `e_lfanew + 4` when the file
+/// starts with the MZ signature and that end lands in (HEAD_BYTES, [`MAX_PE_HEAD`]] -- exactly
+/// `collection_index.py`'s `_scan_file` read-path rule, so a catalog row's `head_hex` matches it
+/// byte for byte.
 struct Hashers {
     md5: Md5,
     sha1: Sha1,
     sha256: Sha256,
     head: Vec<u8>,
+    head_cap: usize,
+    /// Whether the PE extended-head check has run (once `head` first reaches [`HEAD_BYTES`]).
+    cap_decided: bool,
 }
 
 impl Hashers {
@@ -128,6 +147,8 @@ impl Hashers {
             sha1: Sha1::new(),
             sha256: Sha256::new(),
             head: Vec::with_capacity(HEAD_BYTES),
+            head_cap: HEAD_BYTES,
+            cap_decided: false,
         }
     }
 
@@ -138,9 +159,24 @@ impl Hashers {
         self.md5.update(bytes);
         self.sha1.update(bytes);
         self.sha256.update(bytes);
-        if self.head.len() < HEAD_BYTES {
-            let take = (HEAD_BYTES - self.head.len()).min(bytes.len());
-            self.head.extend_from_slice(&bytes[..take]);
+        let mut taken = 0;
+        if self.head.len() < self.head_cap {
+            taken = (self.head_cap - self.head.len()).min(bytes.len());
+            self.head.extend_from_slice(&bytes[..taken]);
+        }
+        if !self.cap_decided && self.head.len() >= HEAD_BYTES {
+            self.cap_decided = true;
+            if self.head.starts_with(b"MZ") {
+                let e_lfanew = u32::from_le_bytes(self.head[60..64].try_into().unwrap());
+                let end = e_lfanew as usize + 4;
+                if end > HEAD_BYTES && end <= MAX_PE_HEAD {
+                    self.head_cap = end;
+                }
+            }
+            if self.head.len() < self.head_cap {
+                let more = (self.head_cap - self.head.len()).min(bytes.len() - taken);
+                self.head.extend_from_slice(&bytes[taken..taken + more]);
+            }
         }
     }
 
@@ -328,8 +364,30 @@ enum Piece {
 /// reader can run ahead by.
 const QUEUE_PER_WORKER: usize = 8;
 
-fn finish_row(job: &Job, hashers: Hashers, produced: i128, outcome: Result<(), String>) -> Row {
+fn finish_row(
+    job: &Job,
+    hashers: Hashers,
+    produced: i128,
+    outcome: Result<(), String>,
+    skipped: bool,
+) -> Row {
     match outcome {
+        // A head read that stopped short read the record's every byte (its runs end there, past the
+        // volume): its digests are complete, so it is an ordinary row of the bytes produced.
+        Ok(()) if skipped && produced >= job.size.min(MAX_PE_HEAD as i128) => {
+            let (_md5, _sha1, _sha256, head_hex) = hashers.finish();
+            Row {
+                path: job.key.0.clone(),
+                size: job.size,
+                md5: String::new(),
+                sha1: String::new(),
+                sha256: String::new(),
+                head_hex,
+                error: None,
+                times: job.times,
+                hash_skipped: true,
+            }
+        }
         Ok(()) => {
             let (md5, sha1, sha256, head_hex) = hashers.finish();
             Row {
@@ -343,6 +401,7 @@ fn finish_row(job: &Job, hashers: Hashers, produced: i128, outcome: Result<(), S
                 head_hex,
                 error: None,
                 times: job.times,
+                hash_skipped: false,
             }
         }
         Err(message) => Row {
@@ -354,13 +413,32 @@ fn finish_row(job: &Job, hashers: Hashers, produced: i128, outcome: Result<(), S
             head_hex: String::new(),
             error: Some(message),
             times: job.times,
+            hash_skipped: false,
         },
     }
 }
 
+/// Whether `job` is past the pass's hash limit: the pass reads only its head (up to
+/// [`MAX_PE_HEAD`], enough for the PE extended-head rule) and leaves its digests empty. Only a
+/// runlist file whose every run lies inside the volume qualifies: a run past the volume's end
+/// truncates what extraction writes, and only reading the whole file finds that length.
+fn skips_hash(job: &Job, hash_limit: Option<i128>, volume_clusters: i128) -> bool {
+    hash_limit.is_some_and(|limit| job.size > limit)
+        && job.stream.runlist_runs().is_some_and(|runs| {
+            runs.iter()
+                .all(|&(lcn, count)| lcn.is_none_or(|lcn| lcn + count <= volume_clusters))
+        })
+}
+
 /// A hashing worker: digests the pieces of the files routed to it and hands each finished row to
 /// the writer.
-fn hash_worker(jobs: &[Job], pieces: Receiver<Piece>, rows: SyncSender<Row>) {
+fn hash_worker(
+    jobs: &[Job],
+    pieces: Receiver<Piece>,
+    rows: SyncSender<Row>,
+    hash_limit: Option<i128>,
+    volume_clusters: i128,
+) {
     let mut open: HashMap<usize, (Hashers, i128)> = HashMap::new();
     for piece in pieces {
         match piece {
@@ -373,7 +451,13 @@ fn hash_worker(jobs: &[Job], pieces: Receiver<Piece>, rows: SyncSender<Row>) {
                 let (hashers, produced) =
                     open.remove(&index).unwrap_or_else(|| (Hashers::new(), 0));
                 if rows
-                    .send(finish_row(&jobs[index], hashers, produced, outcome))
+                    .send(finish_row(
+                        &jobs[index],
+                        hashers,
+                        produced,
+                        outcome,
+                        skips_hash(&jobs[index], hash_limit, volume_clusters),
+                    ))
                     .is_err()
                 {
                     return;
@@ -381,6 +465,54 @@ fn hash_worker(jobs: &[Job], pieces: Receiver<Piece>, rows: SyncSender<Row>) {
             }
         }
     }
+}
+
+/// A bounded slice of one cataloged file's bytes, located by the exact relative path a catalog
+/// JSONL row carries (`Row::to_json`'s `path`, forward-slash separated): reuses
+/// [`extract::plan`] for the file set/paths (identical to [`run`]'s and to `extract`'s own), then
+/// [`Stream::read`] for the actual bytes -- the same call [`extract::copy_into`] makes, so a
+/// catalog-only file (selective extraction skipped it) reads back exactly what full extraction
+/// would have written. `options.extract_dir` must be empty (as the `catalog` Python binding's own
+/// `Options` already is), so `plan`'s job keys are already the relative paths catalog rows use.
+/// Returns an error when no job matches `relative_path` (not a file this image's catalog covers).
+pub fn read_one<M: Media>(
+    ntfs: &Ntfs<M>,
+    options: &Options<'_>,
+    relative_path: &str,
+    offset: i128,
+    length: usize,
+) -> Result<Vec<u8>, String> {
+    let (jobs, _dirs, _walk_stats, _collisions) = extract::plan(ntfs, options)?;
+    let job = jobs
+        .iter()
+        .find(|job| job.key.0.to_string_lossy().replace('\\', "/") == relative_path)
+        .ok_or_else(|| format!("no cataloged file at relative path {relative_path:?}"))?;
+    read_job_bytes(ntfs, job, offset, length)
+}
+
+/// The bytes [`Stream::read`] returns for `job`, clamped to its declared size -- shared by
+/// [`read_one`] (which re-plans first) and `CatalogImage::read` (py.rs; looks `job` up in a
+/// plan already computed once by its constructor, no re-plan).
+pub(crate) fn read_job_bytes<M: Media>(
+    ntfs: &Ntfs<M>,
+    job: &Job,
+    offset: i128,
+    length: usize,
+) -> Result<Vec<u8>, String> {
+    let requested = clamp_request(job.size, offset, length);
+    if requested <= 0 {
+        return Ok(Vec::new());
+    }
+    job.stream
+        .read(&mut *ntfs.vol.borrow_mut(), offset, requested)
+}
+
+/// How many bytes a `length`-byte read at `offset` of a `size`-byte file actually gets: 0 at or
+/// past the end, else the lesser of `length` and what is left -- Python's `data[offset:offset +
+/// length]` slicing, which both [`read_one`] and `CatalogImage::read` (py.rs) must match
+/// exactly since they serve the same bytes `extract::copy_into` would have written.
+fn clamp_request(size: i128, offset: i128, length: usize) -> i128 {
+    (size - offset).clamp(0, length as i128)
 }
 
 /// Runs the planning walk (the same file set and output paths [`extract::extract`] would
@@ -396,14 +528,16 @@ pub fn run<M: Media>(
     options: &Options<'_>,
     out_path: &Path,
     threads: usize,
+    hash_limit: Option<i128>,
 ) -> Result<Stats, String> {
     let started = Instant::now();
-    let (mut jobs, _walk_stats, _collisions) = extract::plan(ntfs, options)?;
+    let (mut jobs, _dirs, _walk_stats, _collisions) = extract::plan(ntfs, options)?;
     jobs.sort_by_key(|job| job.stream.first_lcn());
 
     let cluster = ntfs.cluster_size;
     let vol = ntfs.vol.borrow();
     let direct = vol.direct();
+    let volume_clusters = vol.size() as i128 / cluster;
     let workers = threads.max(1);
     let file = File::create(out_path).map_err(|e| e.to_string())?;
 
@@ -431,7 +565,7 @@ pub fn run<M: Media>(
             .map(|_| {
                 let (tx, rx) = sync_channel::<Piece>(QUEUE_PER_WORKER);
                 let rows = row_tx.clone();
-                scope.spawn(move || hash_worker(jobs, rx, rows));
+                scope.spawn(move || hash_worker(jobs, rx, rows, hash_limit, volume_clusters));
                 tx
             })
             .collect();
@@ -445,7 +579,12 @@ pub fn run<M: Media>(
         };
         for (index, job) in jobs.iter().enumerate() {
             let tx = &senders[index % workers];
-            let outcome = read_job(&job.stream, job.size, cluster, &mut reader, |chunk| {
+            let read_size = if skips_hash(job, hash_limit, volume_clusters) {
+                job.size.min(MAX_PE_HEAD as i128)
+            } else {
+                job.size
+            };
+            let outcome = read_job(&job.stream, read_size, cluster, &mut reader, |chunk| {
                 // A closed worker only happens after the writer failed; its error is reported.
                 let _ = tx.send(Piece::Data(index, chunk.to_vec()));
             });
@@ -569,9 +708,52 @@ mod tests {
     }
 
     #[test]
+    fn clamp_request_matches_python_slice_semantics() {
+        // Fully inside the file.
+        assert_eq!(clamp_request(100, 10, 20), 20);
+        // Offset at or past the end: nothing to read.
+        assert_eq!(clamp_request(100, 100, 20), 0);
+        assert_eq!(clamp_request(100, 150, 20), 0);
+        // The request reaches past the end: clamped to what is left.
+        assert_eq!(clamp_request(100, 90, 20), 10);
+        // A zero-byte request, and a zero-byte file.
+        assert_eq!(clamp_request(100, 10, 0), 0);
+        assert_eq!(clamp_request(0, 0, 20), 0);
+    }
+
+    #[test]
     fn resident_and_compressed_streams_skip_the_merged_path() {
         let resident = Stream::resident(vec![1, 2, 3], 3);
         assert!(resident.runlist_runs().is_none());
+    }
+
+    #[test]
+    fn hashers_grow_the_head_for_an_mz_file_whose_e_lfanew_reaches_past_4096_bytes() {
+        let mut head = vec![0u8; 5004];
+        head[0..2].copy_from_slice(b"MZ");
+        head[60..64].copy_from_slice(&5000u32.to_le_bytes());
+        for (index, byte) in head.iter_mut().enumerate().skip(64) {
+            *byte = (index % 251) as u8;
+        }
+        let mut hashers = Hashers::new();
+        hashers.feed(&head);
+        let (.., head_hex) = hashers.finish();
+        assert_eq!(head_hex, hex(&head));
+    }
+
+    #[test]
+    fn hashers_keep_the_plain_4096_byte_head_for_a_short_mz_file() {
+        // MZ, but the file ends before the extended head's 4096-byte precondition is met.
+        let data = {
+            let mut data = vec![0u8; 100];
+            data[0..2].copy_from_slice(b"MZ");
+            data[60..64].copy_from_slice(&5000u32.to_le_bytes());
+            data
+        };
+        let mut hashers = Hashers::new();
+        hashers.feed(&data);
+        let (.., head_hex) = hashers.finish();
+        assert_eq!(head_hex, hex(&data));
     }
 
     #[test]

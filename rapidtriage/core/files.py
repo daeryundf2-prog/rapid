@@ -7,6 +7,7 @@ import difflib
 import fnmatch
 import glob
 import hashlib
+import io
 import json
 import os
 import re
@@ -24,6 +25,7 @@ from typing import BinaryIO, NamedTuple
 from . import collection_index, hash_cache, textdup_engine
 from .approved_inputs import approve_path, approved_parent_fd, open_in_directory
 from .collection_scope import CollectionScope, current_scope, scopes
+from .e01_lazy import lazy_requested
 from .extraction_failures import (
     ADS_SOURCE_ID,
     FLS_LISTING_NAME,
@@ -192,6 +194,18 @@ def unregister_run_output_dir(path: Path | str) -> None:
             _ACTIVE_RUN_OUTPUT_DIRS.pop(identity, None)
 
 
+def output_dir_registrations() -> tuple[dict[str, int], dict[str, int]]:
+    """This process's registered tool and run output folders, for a collection worker process."""
+    with _REGISTERED_OUTPUT_DIRS_LOCK:
+        return dict(_REGISTERED_OUTPUT_DIRS), dict(_ACTIVE_RUN_OUTPUT_DIRS)
+
+
+def restore_output_dir_registrations(tool_dirs: Mapping[str, int], run_dirs: Mapping[str, int]) -> None:
+    with _REGISTERED_OUTPUT_DIRS_LOCK:
+        _REGISTERED_OUTPUT_DIRS.update(tool_dirs)
+        _ACTIVE_RUN_OUTPUT_DIRS.update(run_dirs)
+
+
 def is_active_run_output_dir(path: Path | str) -> bool:
     try:
         return tool_output_dir_identity(path) in _ACTIVE_RUN_OUTPUT_DIRS
@@ -266,7 +280,9 @@ def iter_evidence_paths(root: Path, pattern: str = "*") -> Iterable[Path]:
     if scope is not None and _evidence_pattern_is_cacheable(pattern):
         cached = _cached_evidence_paths(root, pattern)
         if cached is not None:
-            if scope.index is None:
+            if scope.index is None or lazy_requested():
+                # WHY: an on-demand EWF tree is read-only evidence: a file listed once stays present
+                # for the whole run, so the per-path presence re-check (millions of calls) is skipped.
                 yield from cached
             else:
                 yield from (path for path in cached if collection_index.present(path))
@@ -352,7 +368,7 @@ def sorted_evidence_files(root: Path) -> list[Path]:
         files = sorted(iter_evidence_files(root), key=lambda item: str(item).lower())
         with scope.lock:
             cached = scope.sorted_files.setdefault(root_key, files) if scope.active else files
-    elif scope.index is not None:
+    elif scope.index is not None and not lazy_requested():
         return [path for path in cached if collection_index.present(path)]
     return list(cached)
 
@@ -478,6 +494,11 @@ def enable_evidence_path_cache(
     """Start a collection for a run root. Rootless callers retain the lazy path-only cache."""
     root = root.absolute() if root is not None and root.is_dir() else None
     scope = CollectionScope(root, legacy=not collection_index_enabled())
+    scope.build_options = {
+        "scan_root": scan_root, "known_good_limit": known_good_limit, "media_hashes": media_hashes,
+        "files_enabled": files_enabled, "scratch_parent": scratch_parent, "categories": tuple(categories),
+        "path_contains": tuple(path_contains), "signature_scan": signature_scan, "prefetch_hashes": prefetch_hashes,
+    }
     scopes.set((*scopes.get(), scope))
     if root is None or scope.legacy:
         return
@@ -556,7 +577,26 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
     __slots__ = ()
 
     def open(self, mode="r", buffering=-1, encoding=None, errors=None, newline=None):
+        if mode in ("rb", "br") and lazy_requested():
+            # WHY: on an on-demand E01 tree opening a file reads all of it from the image, while most
+            # collectors only sniff a few signature bytes the index already holds.
+            stream = collection_index.head_first_stream(
+                self, lambda: self._open_checked(mode, buffering, encoding, errors, newline)
+            )
+            if stream is not None:
+                return stream
+        return self._open_checked(mode, buffering, encoding, errors, newline)
+
+    def _open_checked(self, mode, buffering, encoding, errors, newline):
         if mode in ("r", "rb", "br", "rt", "tr"):
+            # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real path to open; its
+            # bytes come from the E01 image on demand instead.
+            data = collection_index.catalog_only_bytes(self)
+            if data is not None:
+                stream = io.BytesIO(data)
+                if mode in ("rb", "br"):
+                    return stream
+                return io.TextIOWrapper(stream, encoding=encoding, errors=errors, newline=newline)
             actual, expected = collection_index.read_expectation(self)
             if expected is not None:
                 return collection_index.checked_open(
@@ -574,9 +614,11 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
             entry = scope.index.entry_for(path)
             if entry is not None and entry.visible and entry.info is not None:
                 if not follow_symlinks or not info_is_link(entry.info):
-                    # A path retained by a provider before unlink must report
-                    # ENOENT even if its original directory entry is cached.
-                    if stat_module.S_ISREG(entry.info.st_mode):
+                    # WHY: a path retained by a provider before unlink must report ENOENT even
+                    # if its original directory entry is cached. A catalog-only file
+                    # (RAPIDTRIAGE_E01_SELECTIVE) has no real NTFS path to lstat against; its
+                    # catalog JSONL row is the final answer.
+                    if stat_module.S_ISREG(entry.info.st_mode) and scope.index.key(path) not in scope.index.catalog_only:
                         live = os.lstat(self)
                         try:
                             collection_index.check_version(self, live, entry.info)
@@ -633,9 +675,23 @@ class _SnapshotPath(type(Path())):  # type: ignore[misc]
         key = (str(self), strict)
         cached = scope.resolves.get(key)
         if cached is None:
-            cached = str(super().resolve(strict=strict))
+            cached = _on_demand_tree_path(self) or str(super().resolve(strict=strict))
             scope.resolves[key] = cached
         return type(self)(cached)
+
+
+def _on_demand_tree_path(path: Path) -> str | None:
+    """The resolved spelling of an indexed path on an on-demand E01 tree, without asking the file
+    system: the image tree holds no links, so it is the index's real root joined to the path."""
+    if not lazy_requested():
+        return None
+    index = collection_index.index_for(path)
+    if index is None:
+        return None
+    absolute = os.path.abspath(path)
+    if index.entry_for(absolute) is None:
+        return None
+    return os.path.normpath(os.path.join(index.real_root, os.path.relpath(absolute, index.root_text)))
 
 
 def _evidence_pattern_is_cacheable(pattern: str) -> bool:
