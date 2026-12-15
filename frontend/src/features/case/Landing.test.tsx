@@ -78,6 +78,7 @@ describe("landing card (visual-polish S10)", () => {
           status: "completed",
           created_at: "2026-10-02T00:00:00Z",
           request: { root: "C:/a", mode: "fraud" },
+          direct_read: { placeholders: 3, files_read: 1, bytes_read: 10, read_errors: 0, short_reads: 0 },
         },
         {
           run_id: "run-loose001",
@@ -101,8 +102,12 @@ describe("landing card (visual-polish S10)", () => {
     expect(first.querySelector(".landing-case-meta")?.textContent).toContain("마지막 활동");
     expect(first.querySelector(".landing-case-meta")?.textContent).toContain("문서·부정 조사");
     expect(first.querySelector(".landing-case-evidence")?.textContent).toContain("E-01");
+    expect(first.querySelector(".landing-case-meta")?.textContent).toContain("직접 읽기");
+    expect(screen.getAllByRole("link")[1]?.querySelector(".landing-case-meta")?.textContent).not.toContain(
+      "직접 읽기",
+    );
     expect(screen.getAllByRole("link")[1]?.querySelector(".landing-case-title")?.textContent).toBe(
-      "케이스 없음b",
+      "케이스 미지정b",
     );
   });
 
