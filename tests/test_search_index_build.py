@@ -248,7 +248,7 @@ class SearchIndexMutationTests(unittest.TestCase):
         reasons = stale_reasons(meta, self.summary, self.run_dir)
         self.assertEqual(reasons, ["색인한 뒤 바뀐 출력 파일이 있습니다(1개)"])
         changed = {**self.summary, "outputs": {**self.summary["outputs"], "extra": "x"}}
-        self.assertIn("런 출력 목록이 바뀌었습니다", stale_reasons(meta, changed, self.run_dir))
+        self.assertIn("처리 작업 출력 목록이 바뀌었습니다", stale_reasons(meta, changed, self.run_dir))
 
     def test_legacy_office_body_requires_a_full_rebuild_under_current_extractor(self) -> None:
         source = self.fixture["evidence"] / "revisions.docx"
@@ -351,7 +351,7 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(result["skipped"].get("doc-body-legacy-office-text-unextracted"), 1)
         self.assertNotIn("doc-body-legacy-office-text", result["skipped"])
         self.assertEqual(stale_reasons(index_meta(self.index), self.summary, self.run_dir), [
-            "원본에서 다시 추출하지 못한 Office 문서 1개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 런 뒤에 바뀌었을 수 있음)",
+            "원본에서 다시 추출하지 못한 Office 문서 1개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 처리 작업 뒤에 바뀌었을 수 있음)",
         ])
 
     def test_cancel_removes_building_file_and_keeps_old_index(self) -> None:

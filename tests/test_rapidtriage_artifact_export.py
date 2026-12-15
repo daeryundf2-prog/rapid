@@ -90,7 +90,7 @@ class ArtifactExportTests(unittest.TestCase):
 
             cover_sheet = workbook["표지"]
             cover_rows = {row[0]: row[1] for row in cover_sheet.iter_rows(values_only=True) if len(row) > 1}
-            self.assertEqual(cover_rows["사건/런"], "CASE-0001")
+            self.assertEqual(cover_rows["사건/처리 작업"], "CASE-0001")
             self.assertEqual(cover_rows["내보낸 사람"], "examiner-kim")
             self.assertIn(str(len(korean_rows) + len(long_type_rows)), cover_rows["범위"])
         finally:

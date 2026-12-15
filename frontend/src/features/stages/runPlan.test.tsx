@@ -380,7 +380,7 @@ describe("처리 계획표 (RunPlanTable)", () => {
       "웹 브라우저 그룹 건너뛰기",
     ]) {
       expect(screen.getByRole("button", { name }).getAttribute("data-disabled-reason")).toBe(
-        "실행 중인 런이 아닙니다",
+        "실행 중인 처리 작업이 아닙니다",
       );
     }
     expect(calls).toHaveLength(2);
@@ -459,7 +459,7 @@ describe("처리 page with a plan", () => {
     const calls = installFetch({
       "/plan": () => jsonResponse(fixture({ run_status: "interrupted", outcome: "interrupted" })),
       "/retry": () => jsonResponse({ run_id: "run-2", status: "queued", retry_mode: "resume" }),
-      "/summary": () => jsonResponse({ detail: "런 마무리 후 사용할 수 있습니다" }, 409),
+      "/summary": () => jsonResponse({ detail: "처리 작업 마무리 후 사용할 수 있습니다" }, 409),
       "/analyses": () => jsonResponse({ analyses: [] }),
       "/api/runs": () => jsonResponse({ runs: [] }),
     });

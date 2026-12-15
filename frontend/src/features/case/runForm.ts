@@ -40,7 +40,7 @@ export const DEFAULT_RUN_FORM: RunForm = {
 
 export const RUN_MODES: Array<{ id: string; label: string }> = [
   { id: "fraud", label: "문서·부정 조사" },
-  { id: "seizure", label: "전수 수집" },
+  { id: "seizure", label: "전체 처리" },
   { id: "hacking", label: "침해사고" },
   { id: "recovery", label: "복구" },
 ];

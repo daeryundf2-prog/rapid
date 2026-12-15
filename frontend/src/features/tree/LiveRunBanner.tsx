@@ -9,14 +9,15 @@ import { normalizeRunStatus } from "../../api/runs";
 import { Icon } from "../../icons";
 
 /** Fallback sentence when the server sends no `message`. */
-export const LIVE_BANNER_FALLBACK = "런 진행 중 · 완료된 그룹만 표시 · 검색/타임라인은 마무리 후";
+export const LIVE_BANNER_FALLBACK = "처리 작업 진행 중 · 완료된 그룹만 표시 · 검색/타임라인은 마무리 후";
 
 export function liveBannerText(live: RunTreeLive): string {
   const message = live.message?.trim();
   if (message) return message;
   const status = normalizeRunStatus(live.run_status);
-  if (status === "interrupted") return "런 중단됨 · 완료된 그룹만 표시 · 이어서 실행하면 나머지를 처리합니다";
-  if (status === "cancelled") return "런 취소됨 · 완료된 그룹만 표시";
+  if (status === "interrupted")
+    return "처리 작업 중단됨 · 완료된 그룹만 표시 · 이어서 실행하면 나머지를 처리합니다";
+  if (status === "cancelled") return "처리 작업 취소됨 · 완료된 그룹만 표시";
   return LIVE_BANNER_FALLBACK;
 }
 

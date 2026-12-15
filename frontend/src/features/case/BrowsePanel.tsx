@@ -84,7 +84,7 @@ export function BrowsePanel({
       </div>
       {atRoots && data.entries.length === 0 ? (
         <p className="case-reason">
-          {scope ? "이 런에 허용된 루트가 없습니다." : "서버에 허용된 루트가 없습니다."}
+          {scope ? "이 처리 작업에 허용된 루트가 없습니다." : "서버에 허용된 루트가 없습니다."}
         </p>
       ) : null}
       <ul

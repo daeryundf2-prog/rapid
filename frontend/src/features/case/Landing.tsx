@@ -155,7 +155,7 @@ function RecentCases() {
           </p>
         ) : (
           <p className="landing-note">
-            아직 케이스가 없습니다. 케이스를 만들거나 케이스 없이 빠른 런·샘플로 시작하세요.
+            아직 케이스가 없습니다. 케이스를 만들거나 케이스 없이 빠른 처리 작업·샘플로 시작하세요.
           </p>
         )
       ) : (
@@ -262,7 +262,7 @@ export function Landing({
                 />
                 <CommandButton
                   command="case.run"
-                  label="케이스 없이 빠른 런"
+                  label="케이스 없이 빠른 처리 작업"
                   variant="ghost"
                   className="roomy"
                   testId="landing-run"

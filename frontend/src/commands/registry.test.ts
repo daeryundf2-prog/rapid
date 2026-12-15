@@ -139,7 +139,7 @@ describe("built-in commands", () => {
     expect(await runCommand("case.cancel")).toEqual({ ok: false, reason: NO_RUN_REASON });
     useAppStore.getState().navigate({ runId: "r1", collection: "intake" });
     useAppStore.getState().setRuns([{ run_id: "r1", status: "completed" }]);
-    expect(await runCommand("case.cancel")).toEqual({ ok: false, reason: "실행 중인 런이 아닙니다" });
+    expect(await runCommand("case.cancel")).toEqual({ ok: false, reason: "실행 중인 처리 작업이 아닙니다" });
     expect(await runCommand("navigate.review")).toEqual({ ok: true });
     // 검토 has a viewer; 보고 (two columns) does not: viewer.open says so (review B2-2).
     expect(await runCommand("viewer.open")).toEqual({ ok: false, reason: "선택된 행이 없습니다" });

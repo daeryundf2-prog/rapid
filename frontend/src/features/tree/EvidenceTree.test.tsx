@@ -206,7 +206,9 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     expect(exec.getAttribute("aria-disabled")).toBe("true");
     fireEvent.click(exec);
     expect(window.location.hash).toBe("#/case/r1/explore/artifacts/eventlog?types=eventlog-logon-session");
-    expect(document.querySelector(".case-tree-reason")?.textContent).toBe("이 런에는 해당 데이터가 없습니다");
+    expect(document.querySelector(".case-tree-reason")?.textContent).toBe(
+      "이 처리 작업에는 해당 데이터가 없습니다",
+    );
   });
 
   it("dims zero-count nodes (is-empty, no strong badge) — visual-polish B2 #6", async () => {
@@ -292,7 +294,7 @@ describe("EvidenceTree (탐색 domain tree)", () => {
     fireEvent.click(item("문서/메일"));
     expect(window.location.hash).toBe("#/case/r1/explore/files");
     expect(document.querySelector(".case-tree-reason")?.textContent).toBe(
-      "docs-index 산출물이 없는 런입니다",
+      "docs-index 산출물이 없는 처리 작업입니다",
     );
     fireEvent.click(item("파일시스템").querySelector(".case-tree-twisty") as Element);
     // Analysis result nodes always open their pane (never-ran state shown there).
@@ -417,7 +419,7 @@ describe("tree commands", () => {
       runIsActive: false,
     };
     expect(commands.find((c) => c.id === "tree.goto.docs")?.disabledReason?.(ctx)).toBe(
-      "docs-index 산출물이 없는 런입니다",
+      "docs-index 산출물이 없는 처리 작업입니다",
     );
     expect(commands.find((c) => c.id === "tree.goto.files")?.disabledReason?.({ ...ctx, runId: null })).toBe(
       "열린 케이스가 없습니다",

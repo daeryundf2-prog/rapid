@@ -24,7 +24,7 @@ import { isRecord } from "../grid/columns/common";
 import { kindLabel, nodeOfKind } from "./kinds";
 import { ANALYSES_UNAVAILABLE_REASON, analysesFor, analysesQueryKey, useAnalysisStore } from "./store";
 
-export const RUN_NOT_FINISHED_REASON = "런이 끝난(완료·실패) 뒤에만 분석을 실행할 수 있습니다";
+export const RUN_NOT_FINISHED_REASON = "처리 작업이 끝난(완료·실패) 뒤에만 분석을 실행할 수 있습니다";
 export const ALREADY_RUNNING_REASON = "이미 실행 중인 분석이 있습니다";
 export const NEEDS_DISCOVER_REASON = "먼저 볼륨 섀도우 탐색을 완료하세요";
 export const NOTHING_RUNNING_REASON = "실행 중인 분석이 없습니다";

@@ -143,9 +143,9 @@ def run_output_write_problem(output_dir: str | Path) -> str | None:
     if not extra_analysis_roots(ANALYSIS_OUTPUT_ROOTS_ENV):
         return None
     if not under_configured_roots(output_dir, ANALYSIS_OUTPUT_ROOTS_ENV):
-        return f"런 출력 폴더가 출력 루트({ANALYSIS_OUTPUT_ROOTS_ENV}) 밖에 있어 쓸 수 없습니다: {output_dir}"
+        return f"처리 작업 출력 폴더가 출력 루트({ANALYSIS_OUTPUT_ROOTS_ENV}) 밖에 있어 쓸 수 없습니다: {output_dir}"
     if output_inside_evidence_roots(output_dir):
-        return f"런 출력 폴더가 증거 루트({ANALYSIS_ROOTS_ENV}) 안에 있어 쓸 수 없습니다: {output_dir}"
+        return f"처리 작업 출력 폴더가 증거 루트({ANALYSIS_ROOTS_ENV}) 안에 있어 쓸 수 없습니다: {output_dir}"
     return None
 
 

@@ -316,7 +316,7 @@ export function RunPlanTable({
       </div>
       {plan.stale ? (
         <p className="run-plan-stale" data-testid="run-plan-stale">
-          응답 없음 · 런 프로세스의 신호가 90초 넘게 없습니다
+          응답 없음 · 처리 작업 프로세스의 신호가 90초 넘게 없습니다
         </p>
       ) : null}
       {controls ? (

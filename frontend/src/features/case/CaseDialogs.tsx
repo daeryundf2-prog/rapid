@@ -95,9 +95,9 @@ export function LinkCaseDialog({
     : !evidenceId && !evidenceNumber.trim()
       ? "기존 증거를 고르거나 새 증거 번호를 입력하세요"
       : evidenceId && run.isPending
-        ? "런 정보를 불러오는 중입니다"
+        ? "처리 작업 정보를 불러오는 중입니다"
         : pathDiffers && !forceReason.trim()
-          ? "런 경로가 증거 경로와 다릅니다. 그래도 연결하려면 사유를 입력하세요"
+          ? "처리 작업 경로가 증거 경로와 다릅니다. 그래도 연결하려면 사유를 입력하세요"
           : undefined;
   const link = useMutation({
     mutationFn: () =>
@@ -109,7 +109,7 @@ export function LinkCaseDialog({
       }),
     onSuccess: () => {
       invalidateCase(queryClient, caseId, runId);
-      onNotice?.(`런을 케이스 ${chosen?.case_number ?? ""}에 연결했습니다.`);
+      onNotice?.(`처리 작업을 케이스 ${chosen?.case_number ?? ""}에 연결했습니다.`);
       onClose();
     },
   });
@@ -132,7 +132,9 @@ export function LinkCaseDialog({
         </div>
       }
     >
-      <p className="case-reason">이 런의 처리 옵션을 케이스에 스냅숏으로 남기고 증거 번호를 붙입니다.</p>
+      <p className="case-reason">
+        이 처리 작업의 처리 옵션을 케이스에 스냅숏으로 남기고 증거 번호를 붙입니다.
+      </p>
       {cases.isPending ? <p aria-busy="true">케이스 목록을 불러오는 중…</p> : null}
       {cases.isError ? <ErrorText>케이스 목록을 불러오지 못했습니다.</ErrorText> : null}
       {cases.data && sorted.length === 0 ? (
@@ -166,7 +168,7 @@ export function LinkCaseDialog({
               disabled={!caseId}
               onChange={(e) => setEvidenceId(e.target.value)}
             >
-              <option value="">새 증거로 추가 (런의 증거 경로)</option>
+              <option value="">새 증거로 추가 (처리 작업의 증거 경로)</option>
               {evidence.map((item) => (
                 <option key={item.citation_id} value={item.citation_id}>
                   {item.evidence_number} · {item.display_name}
@@ -177,7 +179,7 @@ export function LinkCaseDialog({
           {pathDiffers && chosenEvidence ? (
             <div className="case-field" data-testid="link-force">
               <p className="case-error">
-                런 경로가 증거 경로와 다릅니다 — 런:{" "}
+                처리 작업 경로가 증거 경로와 다릅니다 — 처리 작업:{" "}
                 <span className="mono break-all">{runRoot || "(없음)"}</span> · 증거{" "}
                 {chosenEvidence.evidence_number}:{" "}
                 <span className="mono break-all">{chosenEvidence.path}</span>
@@ -456,7 +458,7 @@ export function AddRunDialog({
   const body = caseRunBody(form, evidenceId);
   const summary = summarizeRunRequest(body as unknown as Record<string, unknown>);
   const reason = runIsActive
-    ? "실행 중 런이 있습니다"
+    ? "실행 중 처리 작업이 있습니다"
     : !evidenceId
       ? "증거를 고르세요"
       : caseRunFormReason(form);
@@ -465,7 +467,7 @@ export function AddRunDialog({
     onSuccess: (result) => {
       invalidateCase(queryClient, caseId);
       void queryClient.invalidateQueries({ queryKey: ["runs"] });
-      onNotice?.(`증거 ${chosen?.evidence_number ?? ""} 런을 시작했습니다.`);
+      onNotice?.(`증거 ${chosen?.evidence_number ?? ""} 처리 작업을 시작했습니다.`);
       onClose();
       navigate({ runId: result.run.run_id, collection: "intake" });
     },
@@ -474,7 +476,7 @@ export function AddRunDialog({
     setForm((f) => ({ ...f, [key]: value }));
   return (
     <Modal
-      title="런 추가"
+      title="처리 작업 추가"
       onClose={onClose}
       wide
       footer={
@@ -506,7 +508,7 @@ export function AddRunDialog({
       </div>
       {blocked.length ? (
         <div className="case-reason" data-testid="run-add-blocked">
-          <p>런을 시작할 수 없는 증거 (등록만):</p>
+          <p>처리 작업을 시작할 수 없는 증거 (등록만):</p>
           <ul>
             {blocked.map((item) => (
               <li key={item.citation_id}>

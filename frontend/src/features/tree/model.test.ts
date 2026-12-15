@@ -379,7 +379,7 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
     const model = buildTreeModel({ summary: summary(), tree });
     const views = model.find((n) => n.id === "views");
     expect(views?.children?.find((n) => n.id === "timeline")?.disabledReason).toBe(
-      "이 런에는 타임라인 산출물이 없습니다",
+      "이 처리 작업에는 타임라인 산출물이 없습니다",
     );
     expect(views?.children?.find((n) => n.id === "files")?.disabledReason).toBeUndefined();
     const before = buildTreeModel({});

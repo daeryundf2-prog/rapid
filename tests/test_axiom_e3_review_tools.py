@@ -345,7 +345,7 @@ class ReviewToolsRegressionTests(unittest.TestCase):
                     propagate_by_hash=True,
                 )
             self.assertEqual(refused.exception.status, 422)
-            self.assertIn("어느 런", str(refused.exception))
+            self.assertIn("어느 처리 작업", str(refused.exception))
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM review_mark").fetchone()[0], 0)
             # With an explicit evidence source the same request is scoped to that run.
             scoped = apply_tag_ids(

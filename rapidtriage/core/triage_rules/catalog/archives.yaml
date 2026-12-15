@@ -22,6 +22,10 @@ families:
   - key: encrypted_entry_count
     label: 암호화 항목
     format: number
+  - key: source_size
+    label: 크기
+    format: bytes
+  aux_columns:
   - key: compression_ratio
     label: 압축 비율
     format: number
@@ -34,10 +38,6 @@ families:
   - key: path_traversal_entry_count
     label: 경로 이탈 항목
     format: number
-  - key: source_size
-    label: 크기
-    format: bytes
-  aux_columns:
   - key: risk_flags
     label: 위험 표시
   rules:

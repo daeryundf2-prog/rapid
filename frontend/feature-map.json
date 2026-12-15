@@ -114,16 +114,16 @@
       "api": [],
       "context": "features/case/CaseDialogs.tsx#AddRunDialog"
     },
-    "AddRunDialog.dialog.런 추가": {
-      "label": "런 추가",
+    "AddRunDialog.dialog.처리 작업 추가": {
+      "label": "처리 작업 추가",
       "kind": "dialog",
       "selector": {
         "role": "dialog",
-        "name": "런 추가"
+        "name": "처리 작업 추가"
       },
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
-      "api": ["GET /api/cases/{caseId}", "GET /api/run-plan/preview"],
+      "api": [],
       "context": "features/case/CaseDialogs.tsx#AddRunDialog"
     },
     "AddRunDialog.table.처리 옵션 요약": {
@@ -1454,12 +1454,12 @@
       "api": [],
       "context": "shell/TopBar.tsx#GlobalSearch"
     },
-    "GlobalSearch.searchbox.이 런 전체에서 검색": {
-      "label": "이 런 전체에서 검색",
+    "GlobalSearch.searchbox.이 처리 작업 전체에서 검색": {
+      "label": "이 처리 작업 전체에서 검색",
       "kind": "action",
       "selector": {
         "role": "searchbox",
-        "name": "이 런 전체에서 검색"
+        "name": "이 처리 작업 전체에서 검색"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
       "shortcut": null,
@@ -2504,16 +2504,16 @@
       "api": [],
       "context": "features/case/RunDialog.tsx#RunDialog"
     },
-    "RunDialog.dialog.케이스 없이 빠른 런": {
-      "label": "케이스 없이 빠른 런",
+    "RunDialog.dialog.케이스 없이 빠른 처리 작업": {
+      "label": "케이스 없이 빠른 처리 작업",
       "kind": "dialog",
       "selector": {
         "role": "dialog",
-        "name": "케이스 없이 빠른 런"
+        "name": "케이스 없이 빠른 처리 작업"
       },
       "route": "/v2/",
       "shortcut": null,
-      "api": ["GET /api/collect/profiles", "GET /api/run-plan/preview"],
+      "api": [],
       "context": "features/case/RunDialog.tsx#RunDialog"
     },
     "RunDialogPlaceholder.button.닫기": {
@@ -3880,7 +3880,7 @@
       "context": "features/dashboard/caseCards.tsx#CaseEvidenceCard"
     },
     "case-evidence-card.button.open-dialog": {
-      "label": "증거 {evidence_number} 런 추가",
+      "label": "증거 {evidence_number} 처리 작업 추가",
       "kind": "action",
       "selector": {
         "testId": "case-evidence-card.button.open-dialog"
@@ -3891,7 +3891,7 @@
       "context": "features/dashboard/caseCards.tsx#CaseEvidenceCard"
     },
     "case-evidence-card.link.dash-link": {
-      "label": "증거 {evidence_number} 런 {value} 열기",
+      "label": "증거 {evidence_number} 처리 작업 {value} 열기",
       "kind": "action",
       "selector": {
         "testId": "case-evidence-card.link.dash-link"
@@ -4585,7 +4585,7 @@
     },
     "command.case.cancel": {
       "kind": "action",
-      "label": "런 취소",
+      "label": "처리 작업 취소",
       "selector": {
         "testId": "palette-case.cancel"
       },
@@ -4684,7 +4684,7 @@
     },
     "command.case.retry": {
       "kind": "action",
-      "label": "런 다시 실행",
+      "label": "처리 작업 다시 실행",
       "selector": {
         "testId": "palette-case.retry"
       },
@@ -4695,7 +4695,7 @@
     },
     "command.case.run": {
       "kind": "action",
-      "label": "케이스 없이 빠른 런…",
+      "label": "케이스 없이 빠른 처리 작업…",
       "selector": {
         "testId": "palette-case.run"
       },
@@ -4717,7 +4717,7 @@
     },
     "command.case.run.add": {
       "kind": "action",
-      "label": "런 추가…",
+      "label": "처리 작업 추가…",
       "selector": {
         "testId": "palette-case.run.add"
       },
@@ -8335,7 +8335,7 @@
       "context": "features/case/Landing.tsx#RecentCases"
     },
     "landing-run": {
-      "label": "케이스 없이 빠른 런",
+      "label": "케이스 없이 빠른 처리 작업",
       "kind": "action",
       "selector": {
         "testId": "landing-run"
@@ -9058,7 +9058,7 @@
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
     "overview-figures.button.case-run-add": {
-      "label": "다른 설정으로 런 추가",
+      "label": "다른 설정으로 처리 작업 추가",
       "kind": "action",
       "selector": {
         "testId": "overview-figures.button.case-run-add"
@@ -10393,7 +10393,7 @@
       "context": "shell/StatusBar.tsx#RunProgress"
     },
     "run-dialog-button": {
-      "label": "새 런 시작…",
+      "label": "새 처리 작업 시작…",
       "kind": "action",
       "selector": {
         "testId": "run-dialog-button"

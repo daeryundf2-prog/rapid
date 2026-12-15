@@ -47,14 +47,14 @@ describe("landing card (visual-polish S10)", () => {
     expect(links[0]?.getAttribute("href")).toBe(`#/case/run-${LANDING_RECENT_COUNT + 1}aaaaaaa/intake`);
   });
 
-  it("start actions: 케이스 만들기 first, the quick run labelled 케이스 없이 빠른 런 (E1)", () => {
+  it("start actions: 케이스 만들기 first, the quick run labelled 케이스 없이 빠른 처리 작업 (E1)", () => {
     const unregister = registerCaseCommands({ reportCandidates: undefined });
     renderWithQuery(<Landing />);
     const names = screen
       .getAllByRole("button")
       .map((button) => button.textContent?.trim())
       .filter(Boolean);
-    expect(names.slice(0, 4)).toEqual(["케이스 만들기", "케이스 열기", "케이스 없이 빠른 런", "샘플"]);
+    expect(names.slice(0, 4)).toEqual(["케이스 만들기", "케이스 열기", "케이스 없이 빠른 처리 작업", "샘플"]);
     unregister();
   });
 
@@ -140,7 +140,7 @@ describe("landing card (visual-polish S10)", () => {
     expect(recentCaseRow({ run_id: "r9", request: { root: "/x/y" } }, index).number).toBe(NO_CASE_LABEL);
   });
 
-  it("one primary start; 열기 · 빠른 런 · 샘플 are one quieter group", () => {
+  it("one primary start; 열기 · 빠른 처리 작업 · 샘플 are one quieter group", () => {
     const unregister = registerCaseCommands({ reportCandidates: undefined });
     renderWithQuery(<Landing />);
     expect(screen.getByTestId("landing-create").className).toContain("primary");
@@ -221,8 +221,8 @@ describe("landing card (visual-polish S10)", () => {
     renderWithQuery(<Landing />);
     const remove = screen.getByRole("button", { name: /목록에서 지우기$/ });
     expect(remove.getAttribute("aria-disabled")).toBe("true");
-    expect(remove.getAttribute("title")).toBe("실행 중인 런은 먼저 취소해야 합니다");
-    expect(screen.getByText("실행 중인 런은 먼저 취소해야 합니다").className).toBe("visually-hidden");
+    expect(remove.getAttribute("title")).toBe("실행 중인 처리 작업은 먼저 취소해야 합니다");
+    expect(screen.getByText("실행 중인 처리 작업은 먼저 취소해야 합니다").className).toBe("visually-hidden");
     fireEvent.click(remove);
     expect(useCaseDialogs.getState()).toMatchObject({ open: null, deleteRunId: null });
   });

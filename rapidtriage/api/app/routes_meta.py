@@ -148,7 +148,7 @@ def build_meta_router(store: RunJobStore | None = None) -> APIRouter:
         scope: str | None = Query(
             default=None,
             max_length=32,
-            description="analysis-input | analysis-output: 분석 대화상자용 — run_id 런의 허용 입력/출력 루트 안만 나열 (없으면 서버 허용 루트 안만, 루트 설정이 없으면 전체 파일 시스템)",
+            description="analysis-input | analysis-output: 분석 대화상자용 — run_id 처리 작업의 허용 입력/출력 루트 안만 나열 (없으면 서버 허용 루트 안만, 루트 설정이 없으면 전체 파일 시스템)",
         ),
         run_id: str | None = Query(default=None, max_length=128),
     ) -> dict[str, object]:
