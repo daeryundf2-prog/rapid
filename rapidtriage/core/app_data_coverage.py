@@ -1,0 +1,79 @@
+"""App-data stores (SQLite/LevelDB/ESE) under ``Users/*/AppData`` no provider claims (N11).
+
+Every built-in provider's covered paths are declared in ``collect_plan.WINDOWS_TARGETS``
+(glob patterns such as ``Users/*/AppData/Local/*/*/User Data/*/History``); this walks
+``Users/*/AppData`` once, bounded by depth and entry count, and counts files whose
+extension marks a structured store (SQLite/LevelDB/ESE) but whose path matches none of
+those declared patterns, so a new scan never double-counts a path a provider already
+parses.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import os
+from pathlib import Path
+
+from .collect_plan import WINDOWS_TARGETS
+
+__all__ = ["scan_unclaimed_app_data"]
+
+STORE_EXTENSIONS = frozenset({".sqlite", ".sqlite3", ".db", ".ldb", ".edb"})
+MAX_SCAN_ENTRIES = 20000
+MAX_SCAN_DEPTH = 10
+
+# WHY: evidence of what a provider already claims is collect_plan's own declared glob targets.
+_DECLARED_APPDATA_GLOBS: tuple[str, ...] = tuple(
+    target.relative_path for target in WINDOWS_TARGETS if target.kind == "glob" and "AppData" in target.relative_path
+)
+
+
+def _is_claimed(rel_posix: str) -> bool:
+    return any(fnmatch.fnmatch(rel_posix, pattern) for pattern in _DECLARED_APPDATA_GLOBS)
+
+
+def _app_folder(parts: tuple[str, ...]) -> str | None:
+    """The vendor/app directory right under ``AppData/Local|Roaming|LocalLow``."""
+    try:
+        index = parts.index("AppData")
+    except ValueError:
+        return None
+    if len(parts) <= index + 2:
+        return None
+    return parts[index + 2]
+
+
+def scan_unclaimed_app_data(
+    root: Path, *, max_entries: int = MAX_SCAN_ENTRIES, max_depth: int = MAX_SCAN_DEPTH
+) -> dict[str, int]:
+    """``{app folder: unclaimed store count}`` under ``root/Users/*/AppData``.
+
+    Bounded: stops once ``max_entries`` files have been looked at, and does not
+    descend past ``max_depth`` path segments below ``root``. ``{}`` when
+    ``root/Users`` does not exist.
+    """
+    users_root = Path(root) / "Users"
+    counts: dict[str, int] = {}
+    if not users_root.is_dir():
+        return counts
+    scanned = 0
+    for dirpath, dirnames, filenames in os.walk(users_root):
+        rel_dir = Path(dirpath).relative_to(root)
+        if len(rel_dir.parts) >= max_depth:
+            dirnames[:] = []
+            continue
+        for name in filenames:
+            if scanned >= max_entries:
+                return counts
+            scanned += 1
+            ext = os.path.splitext(name)[1].lower()
+            if ext not in STORE_EXTENSIONS:
+                continue
+            rel = rel_dir / name
+            if _is_claimed(rel.as_posix()):
+                continue
+            app = _app_folder(rel.parts)
+            if not app:
+                continue
+            counts[app] = counts.get(app, 0) + 1
+    return counts

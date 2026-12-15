@@ -99,6 +99,9 @@ BITLOCKER_RECOVERY_KEY_RE = re.compile(rb"\b(?:\d{6}-){7}\d{6}\b")
 BITLOCKER_RECOVERY_KEY_TEXT_RE = re.compile(r"\b(?:\d{6}-){7}\d{6}\b")
 URL_RE = re.compile(rb"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,240}")
 URL_TEXT_RE = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,240}")
+# WHY: an address in pagefile/hiberfil/swapfile residue is evidence of mail client or webmail activity.
+EMAIL_RE = re.compile(rb"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}")
+EMAIL_TEXT_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}")
 IP_RE = re.compile(rb"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 IP_TEXT_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 PROCESS_NAME_TEXT_RE = re.compile(r"\b[A-Za-z0-9_.-]{1,64}\.exe\b", re.IGNORECASE)
@@ -671,6 +674,19 @@ def collect_memory_pivots(
                 evidence_strength=strength,
                 sensitive=False,
             )
+    for match in EMAIL_RE.finditer(data):
+        value = match.group(0).decode("ascii", errors="ignore")
+        context = byte_context_preview(data, match.start(), match.end())
+        add_memory_pivot(
+            pivots,
+            seen,
+            pivot_type="email",
+            value=value,
+            offset=data_offset + match.start(),
+            evidence_strength="triage",
+            sensitive=True,
+            context_preview=context,
+        )
     collect_utf16_memory_pivots(data, data_offset, pivots, seen)
 
 
@@ -739,6 +755,18 @@ def collect_utf16_memory_pivots(
                 evidence_strength=strength,
                 sensitive=False,
             )
+    for match in EMAIL_TEXT_RE.finditer(text):
+        context = text_context_preview(text, match.start(), match.end())
+        add_memory_pivot(
+            pivots,
+            seen,
+            pivot_type="email",
+            value=match.group(0),
+            offset=base + (match.start() * 2),
+            evidence_strength="triage",
+            sensitive=True,
+            context_preview=context,
+        )
 
 
 def add_memory_pivot(

@@ -107,6 +107,26 @@ export async function performExport(
   return fileName;
 }
 
+const ARTIFACT_EXPORT_POLL_MS = 400;
+const ARTIFACT_EXPORT_POLL_TIMEOUT_MS = 10 * 60 * 1000;
+
+// WHY: polls the artifact-export job status (N18 evidence: the export now runs in the background) until it is done.
+async function waitForArtifactExport(
+  runId: string,
+  getArtifactExportStatus: (runId: string) => Promise<{ status: string; error?: string | null }>,
+): Promise<void> {
+  const deadline = Date.now() + ARTIFACT_EXPORT_POLL_TIMEOUT_MS;
+  for (;;) {
+    const status = await getArtifactExportStatus(runId);
+    if (status.status === "completed") return;
+    if (status.status === "failed" || status.status === "cancelled") {
+      throw new Error(status.error || "아티팩트 내보내기가 실패했습니다");
+    }
+    if (Date.now() > deadline) throw new Error("아티팩트 내보내기가 시간 초과되었습니다");
+    await new Promise((resolve) => setTimeout(resolve, ARTIFACT_EXPORT_POLL_MS));
+  }
+}
+
 async function runExport(
   kind: ExportKind,
   runId: string,
@@ -119,6 +139,7 @@ async function runExport(
     createCaseReport,
     createReviewerBundle,
     downloadFile,
+    getArtifactExportStatus,
     getSubmissionManifest,
     getValidationPackage,
     reviewerBundleFile,
@@ -150,6 +171,7 @@ async function runExport(
       return downloadFile(validationPackageFile(runId), "validation-package.json");
     case "artifact-export":
       await createArtifactExport(runId);
+      await waitForArtifactExport(runId, getArtifactExportStatus);
       return downloadFile(artifactExportFile(runId), "artifact-export.xlsx");
   }
 }

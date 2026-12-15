@@ -1,0 +1,151 @@
+"""POST /api/runs/{run_id}/artifact-export as a background job (N18).
+
+A ~1M-row workbook used to block the request for minutes; the route now submits the
+``artifact-export`` analysis kind (analysis_kinds.py), returns at once, and serves the
+file only once the background job's status is ``completed``.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import threading
+import time
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+HAS_FASTAPI = True
+try:
+    from fastapi.testclient import TestClient
+except ModuleNotFoundError as exc:
+    if exc.name == "fastapi":
+        HAS_FASTAPI = False
+    else:
+        raise
+
+if HAS_FASTAPI:
+    from rapidtriage.api.app import create_app
+
+from rapidtriage.core.jobs import RunJobStore
+from tests.test_rapidtriage_run import build_run_fixture
+
+TEST_API_TOKEN = "artifact-export-job-test-token"
+POLL_TIMEOUT_SECONDS = 15.0
+
+
+def _client(store: RunJobStore) -> TestClient:
+    return TestClient(
+        create_app(store, auth_token=TEST_API_TOKEN),
+        headers={"X-RapidTriage-Token": TEST_API_TOKEN},
+    )
+
+
+def _completed_run(client: TestClient, tmp_dir: str) -> str:
+    root = Path(tmp_dir) / "case-root"
+    output_dir = Path(tmp_dir) / "run-out"
+    root.mkdir(parents=True, exist_ok=True)
+    build_run_fixture(root)
+    response = client.post(
+        "/api/runs",
+        json={
+            "root": str(root),
+            "mode": "fraud",
+            "output_dir": str(output_dir),
+            "read_only": True,
+            "wait": True,
+        },
+    )
+    assert response.status_code == 202, response.text
+    return response.json()["run_id"]
+
+
+def _poll_status(client: TestClient, run_id: str, *, until: set[str]) -> dict[str, object]:
+    deadline = time.monotonic() + POLL_TIMEOUT_SECONDS
+    status: dict[str, object] = {}
+    while time.monotonic() < deadline:
+        status = client.get(f"/api/runs/{run_id}/artifact-export/status").json()
+        if status.get("status") in until:
+            return status
+        time.sleep(0.05)
+    return status
+
+
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
+class ArtifactExportJobTests(unittest.TestCase):
+    def test_post_returns_before_slow_export_finishes_then_status_and_file_follow(self) -> None:
+        import rapidtriage.core.artifact_export as artifact_export_module
+
+        original_writer = artifact_export_module.build_artifact_export_workbook
+        proceed = threading.Event()
+        entered = threading.Event()
+
+        def slow_writer(output_path, *, cover, type_sources, progress=None):
+            entered.set()
+            # WHY: a synthetic slow writer stands in for the real ~1M-row workbook stream (N18 evidence).
+            proceed.wait(timeout=POLL_TIMEOUT_SECONDS)
+            return original_writer(output_path, cover=cover, type_sources=type_sources, progress=progress)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            client = _client(RunJobStore())
+            run_id = _completed_run(client, tmp_dir)
+
+            with patch.object(artifact_export_module, "build_artifact_export_workbook", slow_writer):
+                started = time.monotonic()
+                response = client.post(f"/api/runs/{run_id}/artifact-export")
+                elapsed = time.monotonic() - started
+                self.assertEqual(response.status_code, 202, response.text)
+                self.assertLess(elapsed, 5.0, "POST must return before the export finishes")
+                body = response.json()
+                self.assertIn(body["status"], {"queued", "running"})
+
+                self.assertTrue(entered.wait(timeout=POLL_TIMEOUT_SECONDS), "the writer never started")
+                still_building = client.get(f"/api/runs/{run_id}/artifact-export/status").json()
+                self.assertIn(still_building["status"], {"queued", "running"})
+
+                not_ready = client.get(f"/api/runs/{run_id}/artifact-export/file")
+                self.assertEqual(not_ready.status_code, 409, not_ready.text)
+                not_ready_manifest = client.get(f"/api/runs/{run_id}/artifact-export/manifest")
+                self.assertEqual(not_ready_manifest.status_code, 409, not_ready_manifest.text)
+
+                proceed.set()
+                final_status = _poll_status(client, run_id, until={"completed", "failed"})
+                self.assertEqual(final_status.get("status"), "completed", final_status)
+
+            done = client.get(f"/api/runs/{run_id}/artifact-export/file")
+            self.assertEqual(done.status_code, 200, done.text)
+            self.assertGreater(len(done.content), 0)
+            manifest = client.get(f"/api/runs/{run_id}/artifact-export/manifest")
+            self.assertEqual(manifest.status_code, 200, manifest.text)
+            self.assertGreater(len(manifest.content), 0)
+
+    def test_status_is_none_before_any_export_job(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            client = _client(RunJobStore())
+            run_id = _completed_run(client, tmp_dir)
+            status = client.get(f"/api/runs/{run_id}/artifact-export/status").json()
+            self.assertEqual(status["status"], "none")
+
+    def test_second_post_while_running_is_rejected(self) -> None:
+        import rapidtriage.core.artifact_export as artifact_export_module
+
+        original_writer = artifact_export_module.build_artifact_export_workbook
+        proceed = threading.Event()
+
+        def slow_writer(output_path, *, cover, type_sources, progress=None):
+            proceed.wait(timeout=POLL_TIMEOUT_SECONDS)
+            return original_writer(output_path, cover=cover, type_sources=type_sources, progress=progress)
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            client = _client(RunJobStore())
+            run_id = _completed_run(client, tmp_dir)
+            with patch.object(artifact_export_module, "build_artifact_export_workbook", slow_writer):
+                first = client.post(f"/api/runs/{run_id}/artifact-export")
+                self.assertEqual(first.status_code, 202, first.text)
+                second = client.post(f"/api/runs/{run_id}/artifact-export")
+                self.assertEqual(second.status_code, 409, second.text)
+                proceed.set()
+                _poll_status(client, run_id, until={"completed", "failed"})
+
+
+if __name__ == "__main__":
+    unittest.main()
