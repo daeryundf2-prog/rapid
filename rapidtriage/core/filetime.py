@@ -185,12 +185,28 @@ def iso_utc(moment: dt.datetime) -> str:
     return moment.astimezone(dt.timezone.utc).isoformat()
 
 
+_ISO_ZONE_SUFFIX = re.compile(r"(?P<zone>[+-]\d{2}:?\d{2})$")
+
+
+def _iso_offset_seconds(zone: str) -> int | None:
+    if not zone or zone.upper() == "Z":
+        return 0
+    digits = zone[1:].replace(":", "")
+    hours, minutes = int(digits[:2]), int(digits[2:])
+    if hours > 23 or minutes > 59:
+        return None
+    return (hours * 3600 + minutes * 60) * (-1 if zone[0] == "-" else 1)
+
+
 def parse_iso_utc(value: object) -> dt.datetime | None:
     """ISO text (``Z``/offset/naive=UTC, up to 7 fractional digits) -> aware UTC."""
     if not isinstance(value, str):
         return None
     text = value.strip()
     if not text:
+        return None
+    offset = _ISO_ZONE_SUFFIX.search(text)
+    if offset and _iso_offset_seconds(offset.group("zone")) is None:
         return None
     if text.endswith(("Z", "z")):
         text = text[:-1] + "+00:00"
@@ -217,6 +233,16 @@ _EVENT_TIMESTAMP_RE = re.compile(
 _FILETIME_EPOCH_NAIVE = dt.datetime(1601, 1, 1)
 
 
+def filetime_ticks_at_offset(base: dt.datetime, fraction: str, zone: str) -> int | None:
+    """FILETIME ticks for a naive civil clock and an explicit or assumed UTC offset."""
+    offset_seconds = _iso_offset_seconds(zone)
+    if offset_seconds is None:
+        return None
+    delta = base - _FILETIME_EPOCH_NAIVE
+    seconds = delta.days * 86400 + delta.seconds - offset_seconds
+    return seconds * FILETIME_TICKS_PER_SECOND + int(fraction[:7].ljust(7, "0"))
+
+
 def event_timestamp_utc_ticks(value: object) -> tuple[int | None, str]:
     """``(UTC FILETIME ticks, basis)`` of an ISO-8601 event time, with integer 100 ns arithmetic.
 
@@ -233,14 +259,8 @@ def event_timestamp_utc_ticks(value: object) -> tuple[int | None, str]:
     except ValueError:
         return None, "unparsed"
     zone = match.group("zone") or ""
-    offset_seconds = 0
-    if zone and zone.upper() != "Z":
-        digits = zone[1:].replace(":", "")
-        offset_seconds = (int(digits[:2]) * 3600 + int(digits[2:]) * 60) * (-1 if zone[0] == "-" else 1)
-    delta = base - _FILETIME_EPOCH_NAIVE
-    seconds = delta.days * 86400 + delta.seconds - offset_seconds
-    ticks = seconds * FILETIME_TICKS_PER_SECOND + int((match.group("fraction") or "")[:7].ljust(7, "0"))
-    if ticks <= 0:
+    ticks = filetime_ticks_at_offset(base, match.group("fraction") or "", zone)
+    if ticks is None or ticks <= 0:
         return None, "unparsed"
     return ticks, ("iso-offset" if zone else "iso-no-offset-assumed-utc")
 

@@ -16,6 +16,36 @@ export function isValidTimezone(tz: string): boolean {
   }
 }
 
+const ISO_INPUT =
+  /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:[.,]\d+)?)?\s*(Z|[+-]\d{2}:?\d{2})?)?$/i;
+
+function validCalendarTime(
+  yearText = "",
+  monthText = "",
+  dayText = "",
+  hour = "0",
+  minute = "0",
+  second = "0",
+  offset = "",
+): boolean {
+  const year = Number(yearText);
+  const month = Number(monthText);
+  const day = Number(dayText);
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const monthDays = month === 2 ? (leap ? 29 : 28) : [4, 6, 9, 11].includes(month) ? 30 : 31;
+  if (year < 1 || month < 1 || month > 12 || day < 1 || day > monthDays) return false;
+  if (Number(hour) > 23 || Number(minute) > 59 || Number(second) > 59) return false;
+  if (!offset || offset.toUpperCase() === "Z") return true;
+  return Number(offset.slice(1, 3)) <= 23 && Number(offset.slice(-2)) <= 59;
+}
+
+function validIsoInput(value: string): boolean {
+  const match = ISO_INPUT.exec(value);
+  if (!match) return true; // Keep the old fallback for non-ISO display inputs.
+  const [, year, month, day, h, m, s, offset] = match;
+  return validCalendarTime(year, month, day, h, m, s, offset);
+}
+
 /** Parse ISO text (naive text counts as UTC), epoch seconds or a Date; null when invalid. */
 export function parseInstant(value: string | number | Date | null | undefined): Date | null {
   if (value === null || value === undefined || value === "") return null;
@@ -24,6 +54,7 @@ export function parseInstant(value: string | number | Date | null | undefined): 
   else if (typeof value === "number") date = new Date(value * 1000);
   else {
     const text = value.trim();
+    if (!validIsoInput(text)) return null;
     const hasZone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(text);
     const naive = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(text) && !hasZone;
     // 7-digit FILETIME fractions ("…56.1234567Z"): Date keeps milliseconds only.
@@ -291,8 +322,9 @@ function exactSourceFiletime(raw: string | number | null | undefined): string | 
 /** The wall clock of naive text labelled with an undetermined zone, else null. */
 function wallClockOf(value: unknown, sourceZone: string | null | undefined): string | null {
   if (typeof value !== "string" || !sourceZone || !Object.hasOwn(WALL_CLOCK_ZONES, sourceZone)) return null;
-  const match = WALL_CLOCK_RE.exec(value.trim());
-  if (!match) return null;
+  const text = value.trim();
+  const match = WALL_CLOCK_RE.exec(text);
+  if (!match || !validIsoInput(text)) return null;
   return `${match[1]} ${match[2]}${match[3] ? `.${match[3]}` : ""}`;
 }
 
@@ -361,6 +393,7 @@ export function utcTicksOf(value: unknown): UtcTicks | null {
   const match = TICK_TEXT_RE.exec(value.trim());
   if (!match) return null;
   const [, y, mo, d, h, mi, s, fraction = "", zone = ""] = match;
+  if (!validCalendarTime(y, mo, d, h, mi, s, zone)) return null;
   const date = new Date(0);
   date.setUTCFullYear(Number(y), Number(mo) - 1, Number(d));
   date.setUTCHours(Number(h), Number(mi), Number(s), 0);

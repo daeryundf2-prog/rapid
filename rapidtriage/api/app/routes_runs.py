@@ -9,7 +9,6 @@ import logging
 import re
 import stat
 import time
-import zipfile
 from array import array
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
@@ -33,6 +32,7 @@ from ...core.columnar_store import query_columnar_artifact_records
 from ...core.e01_lazy import ensure_lazy_trees_below
 from ...core.eventlog_channels import ChannelFilter
 from ...core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extract
+from ...core.extract_zip import ExtractZipError, verified_extract_zip
 from ...core.files import KNOWN_GOOD_FEED_FILE_SUFFIXES
 from ...core.indicators import (
     IndicatorSummaryError,
@@ -1951,15 +1951,11 @@ def build_runs_router(
         # Only an extract folder directly under ``<output>/extract`` (never the run output itself).
         if not folder.is_dir() or folder.is_symlink() or folder.resolve().parent != base.resolve():
             raise HTTPException(status_code=404, detail="extract not found")
-        files = [p for p in sorted(folder.rglob("*")) if p.is_file() and not p.is_symlink()]
-        if sum(p.stat().st_size for p in files) > EXTRACT_ZIP_MAX_BYTES:
-            raise HTTPException(status_code=413, detail="extract is larger than the 2 GB zip limit")
-        archive = base / f"{name}.zip"
-        if not archive.is_file():
-            with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
-                for path in files:
-                    bundle.write(path, path.relative_to(folder).as_posix())
-        return FileResponse(archive, filename=archive.name, media_type="application/zip")
+        try:
+            archive = verified_extract_zip(folder, max_bytes=EXTRACT_ZIP_MAX_BYTES)
+        except ExtractZipError as exc:
+            raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
+        return FileResponse(archive, filename=f"{name}.zip", media_type="application/zip")
 
 
     @router.get("/api/runs/{run_id}/columnar-artifacts")
