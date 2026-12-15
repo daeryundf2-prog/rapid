@@ -235,8 +235,10 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     // The hash state reads as shape + word from the integrity seal (F8), the server label as tooltip.
     expect(within(rows[1] as HTMLElement).getByText("불일치")).toBeTruthy();
     expect(within(rows[0] as HTMLElement).getByText(/^대조 일치/)).toBeTruthy();
-    expect(within(rows[0] as HTMLElement).getByRole("link", { name: "증거 E-2 런 r1 열기" })).toBeTruthy();
-    fireEvent.click(within(evidence).getByRole("button", { name: "증거 E-10 런 추가" }));
+    expect(
+      within(rows[0] as HTMLElement).getByRole("link", { name: "증거 E-2 처리 작업 r1 열기" }),
+    ).toBeTruthy();
+    fireEvent.click(within(evidence).getByRole("button", { name: "증거 E-10 처리 작업 추가" }));
     expect(useCaseDialogs.getState().open).toBe("run-add");
     expect(useCaseDialogs.getState().target).toEqual({
       caseId: "case-1",
@@ -266,7 +268,7 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
       expect(within(section).getByTestId("snapshot")).toBeTruthy();
       return section;
     });
-    expect(within(snapshot).getByText("런 시작 시 케이스에 고정된 처리 옵션입니다.")).toBeTruthy();
+    expect(within(snapshot).getByText("처리 작업 시작 시 케이스에 고정된 처리 옵션입니다.")).toBeTruthy();
     // One summary line; the 18-row table folds under 설정 전체 보기 (F6) and renders only when open.
     expect(within(snapshot).getByText(/^처리 모드 .+, 수집 계열 2종, 프로필 키워드 2개/)).toBeTruthy();
     const details = within(snapshot)
@@ -351,7 +353,7 @@ describe("접수 case cards (Q-X1/Q-X3/Q-X4)", () => {
     await waitFor(() =>
       expect(
         within(screen.getByTestId("process-snapshot")).getByText(
-          "케이스 없이 실행된 런 — 런 요청 기준입니다 (케이스에 고정되지 않음).",
+          "케이스 없이 실행된 처리 작업 — 처리 작업 요청 기준입니다 (케이스에 고정되지 않음).",
         ),
       ).toBeTruthy(),
     );

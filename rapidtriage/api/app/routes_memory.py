@@ -309,7 +309,7 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
             except KeyError:
                 job = None
             if job is None or job.summary is None:
-                run["error"] = "런을 찾을 수 없거나 아직 끝나지 않았습니다"
+                run["error"] = "처리 작업을 찾을 수 없거나 아직 끝나지 않았습니다"
                 continue
             database_path, run_case = canonical_run_case(job.summary, run_id)
             run["run_case_id"] = run_case

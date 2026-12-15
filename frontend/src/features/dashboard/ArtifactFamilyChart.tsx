@@ -61,7 +61,7 @@ export function ArtifactFamilyChart({ runId }: { runId: string }) {
 
   return (
     <div className="family-chart">
-      <p className="family-chart-scope">전체 런 기준 · 아티팩트 {n(total)}행</p>
+      <p className="family-chart-scope">전체 처리 작업 기준 · 아티팩트 {n(total)}행</p>
       {total === 0 ? (
         <p className="dash-note">집계할 아티팩트 행이 없습니다.</p>
       ) : (
@@ -98,7 +98,7 @@ export function ArtifactFamilyChart({ runId }: { runId: string }) {
           <details>
             <summary>{remaining.length ? "계열별 표와 기타 내역" : "계열별 표"}</summary>
             <table className="data-table dash-table">
-              <caption className="visually-hidden">전체 런의 계열별 아티팩트 행 수</caption>
+              <caption className="visually-hidden">전체 처리 작업의 계열별 아티팩트 행 수</caption>
               <thead>
                 <tr>
                   <th scope="col">계열</th>

@@ -202,7 +202,7 @@ describe("처리 stage (Q-IA-3)", () => {
       </>,
     );
     const panel = screen.getByTestId("process-panel");
-    const runs = within(panel).getByRole("list", { name: "런" });
+    const runs = within(panel).getByRole("list", { name: "처리 작업" });
     expect(within(runs).getAllByRole("link")).toHaveLength(2);
     expect(within(runs).getByRole("link", { current: "page" }).textContent).toContain("case1");
     expect(within(runs).getAllByRole("link")[1]?.textContent).toContain("오류 2");
@@ -291,7 +291,7 @@ describe("처리 stage (Q-IA-3)", () => {
     const order = within(panel)
       .getAllByRole("heading")
       .map((h) => h.textContent);
-    expect(order).toEqual(["추가 분석", "런"]);
+    expect(order).toEqual(["추가 분석", "처리 작업"]);
     fireEvent.click(within(card).getByRole("button", { name: "카빙 실행" }));
     await waitFor(() => expect(useAnalysisStore.getState().dialog?.kind).toBe("carve"));
 
@@ -498,7 +498,7 @@ describe("ProcessPage run load states", () => {
 
     useAppStore.setState({ runs: [], runsStatus: "loading" });
     renderWithClient(<ProcessPage />);
-    expect(screen.getByText("런 정보를 불러오는 중…")).toBeTruthy();
+    expect(screen.getByText("처리 작업 정보를 불러오는 중…")).toBeTruthy();
     cleanup();
 
     useAppStore.setState({ runs: [], runsStatus: "error" });
@@ -506,13 +506,13 @@ describe("ProcessPage run load states", () => {
     const errorBox = screen.getByTestId("process-run-error");
     expect(within(errorBox).getByRole("alert").textContent).toContain("불러오지 못했습니다");
     expect(within(errorBox).getByRole("button", { name: "다시 불러오기" })).toBeTruthy();
-    expect(screen.queryByText("런 정보를 불러오는 중…")).toBeNull();
+    expect(screen.queryByText("처리 작업 정보를 불러오는 중…")).toBeNull();
     cleanup();
 
     useAppStore.setState({ runs: [], runsStatus: "ok" });
     renderWithClient(<ProcessPage />);
     const missingBox = screen.getByTestId("process-run-missing");
     expect(within(missingBox).getByRole("alert").textContent).toContain("찾을 수 없습니다");
-    expect(screen.queryByText("런 정보를 불러오는 중…")).toBeNull();
+    expect(screen.queryByText("처리 작업 정보를 불러오는 중…")).toBeNull();
   });
 });

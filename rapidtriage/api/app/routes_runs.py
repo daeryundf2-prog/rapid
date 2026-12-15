@@ -400,7 +400,7 @@ def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str, read
 
 #: What a rule file may be named (``core.rules.detect_rule_format``: YARA-lite, JSON, YAML).
 RULE_FILE_SUFFIXES = frozenset({".json", ".yaml", ".yml", *YARA_RULE_EXTS})
-RUN_INPUT_FILE_SCOPE = f"런 증거 루트·출력 폴더 또는 서버 허용 루트({ANALYSIS_ROOTS_ENV}·{ANALYSIS_OUTPUT_ROOTS_ENV})"
+RUN_INPUT_FILE_SCOPE = f"처리 작업 증거 루트·출력 폴더 또는 서버 허용 루트({ANALYSIS_ROOTS_ENV}·{ANALYSIS_OUTPUT_ROOTS_ENV})"
 
 
 def run_input_file_roots(
@@ -477,7 +477,7 @@ class RunInputApproval:
     def capture_root(self, checked_root: str) -> None:
         roots = extra_analysis_roots(ANALYSIS_ROOTS_ENV)
         try:
-            path = (confine_path(checked_root, roots, label="런 증거", scope=ANALYSIS_ROOTS_ENV)
+            path = (confine_path(checked_root, roots, label="처리 작업 증거", scope=ANALYSIS_ROOTS_ENV)
                     if roots else Path(checked_root).resolve())
             identity = approve_path(path)
             members = image_input_paths(path) if stat.S_ISREG(identity[4]) else [path]
@@ -485,7 +485,7 @@ class RunInputApproval:
             self.identities[self.root] = identity
             for member in members[1:]:
                 if roots:
-                    confine_path(str(member), roots, label="런 증거", scope=ANALYSIS_ROOTS_ENV)
+                    confine_path(str(member), roots, label="처리 작업 증거", scope=ANALYSIS_ROOTS_ENV)
                 segment = approve_path(member)
                 if not stat.S_ISREG(segment[4]):
                     raise OSError(f"Expected regular image segment: {member}")
@@ -521,7 +521,7 @@ def checked_run_inputs(
     foreign = foreign_path_message(root)
     if foreign:
         raise HTTPException(status_code=400, detail=foreign)
-    checked_root = checked_local_path(root, label="런 증거", confine_to_analysis_roots=True)
+    checked_root = checked_local_path(root, label="처리 작업 증거", confine_to_analysis_roots=True)
     checked_output = checked_run_output_dir(output_dir, root=checked_root, mode=mode, read_only=read_only)
     try:
         # Probing the root (is_file/resolve) raises EACCES on a folder the service account cannot
@@ -735,7 +735,7 @@ def build_runs_router(
         # Output roots only: an imported run's folder is written to (extract,
         # notes, reports, analyses), so it may never be an evidence folder. The
         # summary file inside it is checked too and read bounded (audit 1129 #4).
-        summary_path = checked_run_summary_path(request.output_dir, label="가져올 런 출력 폴더")
+        summary_path = checked_run_summary_path(request.output_dir, label="가져올 처리 작업 출력 폴더")
         try:
             job = store.import_completed_run(summary_path, owner=server_actor())
         except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as exc:
@@ -790,7 +790,7 @@ def build_runs_router(
         try:
             store.remove(run_id, actor=server_actor())
         except KeyError:
-            raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except RunControlConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc))
 
@@ -801,7 +801,7 @@ def build_runs_router(
         try:
             payload = store.cancel(run_id, by=server_actor()).to_dict(include_summary=True)
         except KeyError:
-            raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except RunControlConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         payload["plan"] = store.plan_view(run_id)
@@ -823,7 +823,7 @@ def build_runs_router(
         try:
             payload = store.retry(run_id, resume=resume, owner=server_actor(), checked_request=checked_request).to_dict(include_summary=True)
         except KeyError:
-            raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         payload["retry_mode"] = "resume" if resume else "fresh"
@@ -876,7 +876,7 @@ def build_runs_router(
         try:
             return store.read_output(run_id, output_name)
         except KeyError:
-            raise HTTPException(status_code=404, detail="런 출력을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업 출력을 찾을 수 없습니다")
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         except PermissionError as exc:
@@ -896,7 +896,7 @@ def build_runs_router(
         try:
             return {"files": store.output_files(run_id)}
         except KeyError:
-            raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         except PermissionError as exc:
@@ -1380,7 +1380,7 @@ def build_runs_router(
             raise HTTPException(status_code=409, detail=run_not_finished_message(job))
         outputs = job.summary.get("outputs")
         if not isinstance(outputs, dict):
-            raise HTTPException(status_code=409, detail="런의 출력 목록을 찾을 수 없습니다")
+            raise HTTPException(status_code=409, detail="처리 작업의 출력 목록을 찾을 수 없습니다")
         conditions = row_conditions_or_422(
             time_from=time_from, time_to=time_to, weekday=weekday, hours=hours,
             offhours=offhours, tz=tz, partial=partial, content=content, geo=geo,
@@ -2404,7 +2404,7 @@ def build_runs_router(
         page["inventory_count"] = len(inventory) if inventory is not None else None
         if inventory is None:
             page["inventory_note"] = (
-                "이 런의 files 출력에 inventory가 없습니다(parser-quality r2 이전 런이거나 inventory 기록 비활성). "
+                "이 처리 작업의 files 출력에 inventory가 없습니다(parser-quality r2 이전 처리 작업이거나 inventory 기록 비활성). "
                 "선택 범주 밖 파일(기타 포함)은 후보 목록에 없습니다."
             )
         try:

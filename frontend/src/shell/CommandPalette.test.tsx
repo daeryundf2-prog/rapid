@@ -24,10 +24,10 @@ function setup() {
   registerCommand({ id: "app.theme.toggle", label: "테마 전환", group: "app", run: theme });
   registerCommand({
     id: "case.cancel",
-    label: "런 취소",
+    label: "처리 작업 취소",
     group: "case",
     run: vi.fn(),
-    disabledReason: () => "실행 중인 런이 아닙니다",
+    disabledReason: () => "실행 중인 처리 작업이 아닙니다",
   });
   render(<CommandPalette />);
   act(() => useAppStore.getState().setOverlay("palette", true));
@@ -125,10 +125,10 @@ describe("CommandPalette", () => {
 
   it("keeps disabled commands visible with their reason and does not run them", () => {
     setup();
-    fireEvent.change(input(), { target: { value: "런 취소" } });
+    fireEvent.change(input(), { target: { value: "처리 작업 취소" } });
     const option = options()[0];
     expect(option?.getAttribute("aria-disabled")).toBe("true");
-    expect(option?.textContent).toContain("실행 중인 런이 아닙니다");
+    expect(option?.textContent).toContain("실행 중인 처리 작업이 아닙니다");
     fireEvent.keyDown(input(), { key: "Enter" });
     expect(useAppStore.getState().paletteOpen).toBe(true);
   });
@@ -159,7 +159,7 @@ describe("CommandPalette", () => {
     setup();
     registerCommand({ id: "case.open.a", label: "하 케이스 열기", group: "case", run: vi.fn() });
     fireEvent.change(input(), { target: { value: " " } });
-    const caseOptions = options().filter((o) => /케이스 열기|런 취소/.test(o.textContent ?? ""));
+    const caseOptions = options().filter((o) => /케이스 열기|처리 작업 취소/.test(o.textContent ?? ""));
     expect(caseOptions.map((o) => o.getAttribute("aria-disabled"))).toEqual([null, "true"]);
   });
 

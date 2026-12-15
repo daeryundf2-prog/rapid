@@ -95,8 +95,11 @@ describe("run plan API (R4 V1)", () => {
   });
 
   it("GET /plan throws the Korean detail on 404", async () => {
-    stubFetch(() => json({ detail: "런을 찾을 수 없습니다" }, 404));
-    await expect(getRunPlan("x")).rejects.toMatchObject({ status: 404, message: "런을 찾을 수 없습니다" });
+    stubFetch(() => json({ detail: "처리 작업을 찾을 수 없습니다" }, 404));
+    await expect(getRunPlan("x")).rejects.toMatchObject({
+      status: 404,
+      message: "처리 작업을 찾을 수 없습니다",
+    });
   });
 
   it("POST /plan/control sends the action and targets only when given", async () => {

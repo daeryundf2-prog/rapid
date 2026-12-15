@@ -76,7 +76,7 @@ it.each(["import", "poll"] as const)(
 
     count = 2;
     if (change === "import") {
-      fireEvent.change(screen.getByLabelText("완료된 런의 출력 폴더"), {
+      fireEvent.change(screen.getByLabelText("완료된 처리 작업의 출력 폴더"), {
         target: { value: "/synthetic/run" },
       });
       fireEvent.click(screen.getByRole("button", { name: "불러오기" }));

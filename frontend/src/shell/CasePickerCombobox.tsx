@@ -123,7 +123,7 @@ export function CasePickerCombobox() {
           aria-controls={listId}
           aria-autocomplete="list"
           aria-activedescendant={activeOption ? `${optionPrefix}-${activeOption.runId}` : undefined}
-          placeholder="케이스 이름·모드·런 ID"
+          placeholder="케이스 이름·모드·처리 ID"
           value={query}
           onChange={(event) => {
             setQuery(event.target.value);

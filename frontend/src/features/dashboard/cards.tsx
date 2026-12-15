@@ -167,7 +167,7 @@ export function ProcessingCard({
         <dd>
           <StatusBadge status={String(run.status)} />
         </dd>
-        <dt>런 ID</dt>
+        <dt>처리 ID</dt>
         <dd className="mono">{run.run_id}</dd>
         <dt>모드</dt>
         <dd>{RUN_MODE_LABEL[run.request?.mode ?? ""] ?? run.request?.mode ?? "—"}</dd>
@@ -209,7 +209,9 @@ export function ProcessingCard({
           </tbody>
         </table>
       ) : (
-        <p className="dash-note">진행 기록이 없습니다 (가져온 런이거나 진행 파일이 없는 런입니다).</p>
+        <p className="dash-note">
+          진행 기록이 없습니다 (가져온 처리 작업이거나 진행 파일이 없는 처리 작업입니다).
+        </p>
       )}
       {providers.length ? (
         <details className="dash-details">
@@ -257,7 +259,7 @@ export function ProcessingCard({
         className="button"
         onClick={onOpenOutputs}
         aria-disabled={completed ? undefined : true}
-        title={completed ? undefined : "런이 완료되면 산출물을 볼 수 있습니다"}
+        title={completed ? undefined : "처리 작업이 완료되면 산출물을 볼 수 있습니다"}
       >
         <Icon name="report" /> 스캔 요약 보기
       </button>
@@ -296,7 +298,7 @@ export function EvidenceCard({
         <dd>
           {items !== undefined
             ? `${n(items)} (파일 ${n(counts?.files ?? 0)} + 아티팩트 ${n(counts?.artifacts ?? 0)})`
-            : "런이 완료되면 표시됩니다"}
+            : "처리 작업이 완료되면 표시됩니다"}
         </dd>
         <dt>선택 파티션</dt>
         <dd>{selected ? partitionLabel(selected) : source.partitions.length ? "선택 기록 없음" : "—"}</dd>
@@ -384,7 +386,7 @@ export function CategoryCard({
       </div>
       {bars.length === 0 ? (
         <CardEmpty title="아티팩트가 없습니다">
-          이 런의 수집 모드에서 아티팩트 수집기가 결과를 내지 않았습니다. 파일·문서 노드에서 항목을
+          이 처리 작업의 수집 모드에서 아티팩트 수집기가 결과를 내지 않았습니다. 파일·문서 노드에서 항목을
           확인하세요.
         </CardEmpty>
       ) : (
@@ -504,8 +506,8 @@ export function KeywordCard({
   if (rows.length === 0) {
     return (
       <CardEmpty title="키워드가 없습니다">
-        런 모드에 기본 키워드가 없고 저장한 검색도 없습니다. 검색 노드에서 검색한 뒤 저장하면 여기에 건수가
-        표시됩니다.
+        처리 작업 모드에 기본 키워드가 없고 저장한 검색도 없습니다. 검색 노드에서 검색한 뒤 저장하면 여기에
+        건수가 표시됩니다.
       </CardEmpty>
     );
   }
@@ -543,7 +545,7 @@ export function KeywordCard({
                   {row.label}
                 </button>
               </td>
-              <td className="dash-note">{row.source === "profile" ? "런 모드" : "저장 검색"}</td>
+              <td className="dash-note">{row.source === "profile" ? "처리 작업 모드" : "저장 검색"}</td>
               <td className="num" title={result?.isError ? String(result.error?.message ?? "") : undefined}>
                 {count ?? (
                   <span className="dash-pending" title="불러오는 중">
@@ -677,7 +679,7 @@ export function DisclosuresCard({ items, warnings }: { items: DisclosureItem[]; 
   if (!items.length && !warnings.length) {
     return (
       <CardEmpty title="공개 사항">
-        이 런의 요약에는 공개 사항이 없습니다 (이전 버전에서 처리한 런일 수 있습니다).
+        이 처리 작업의 요약에는 공개 사항이 없습니다 (이전 버전에서 처리한 처리 작업일 수 있습니다).
       </CardEmpty>
     );
   }

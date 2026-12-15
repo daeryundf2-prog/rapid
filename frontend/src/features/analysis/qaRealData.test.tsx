@@ -86,7 +86,7 @@ describe("cross-case dialog: failed runs and runs without a case DB (Q-P1-11)", 
   it("lists them disabled with the reason, after the eligible run", () => {
     expect(crossCaseChoice({ run_id: "a", status: "failed" })).toEqual({
       eligible: false,
-      reason: "실패한 런이라 비교할 수 없습니다",
+      reason: "실패한 처리 작업이라 비교할 수 없습니다",
     });
     expect(crossCaseChoice({ run_id: "a", status: "completed", case_db_available: false }).eligible).toBe(
       false,
@@ -107,11 +107,11 @@ describe("cross-case dialog: failed runs and runs without a case DB (Q-P1-11)", 
     renderWithClient(<AnalysisDialog kind="cross-case" runId={RUN} onClose={() => {}} />);
     const group = within(screen.getByRole("dialog")).getByRole("group", { name: "비교할 케이스" });
     // Ineligible runs fold behind a disclosure (round 2, item 8).
-    fireEvent.click(within(group).getByRole("button", { name: "사용할 수 없는 런 2개 보기" }));
+    fireEvent.click(within(group).getByRole("button", { name: "사용할 수 없는 처리 작업 2개 보기" }));
     const boxes = within(group).getAllByRole("checkbox") as HTMLInputElement[];
     expect(boxes.map((b) => b.disabled)).toEqual([false, true, true]);
     expect(boxes[0]?.parentElement?.textContent).toContain("case2");
-    expect(boxes[1]?.parentElement?.textContent).toContain("실패한 런이라 비교할 수 없습니다");
+    expect(boxes[1]?.parentElement?.textContent).toContain("실패한 처리 작업이라 비교할 수 없습니다");
     expect(boxes[2]?.parentElement?.textContent).toContain("케이스 DB가 없어");
   });
 });
@@ -159,7 +159,7 @@ describe("ntfs-meta image picker selects files; $MFT input (Q-P1-6)", () => {
   });
 
   it("a 403 path refusal is shown under the field it names", () => {
-    const message = "추출 출력 경로가 허용 범위(런 출력 디렉터리 또는 …) 밖에 있습니다: D:/x";
+    const message = "추출 출력 경로가 허용 범위(처리 작업 출력 디렉터리 또는 …) 밖에 있습니다: D:/x";
     const error = new ApiError(message, 403, message);
     expect(pathFieldErrors(error)).toEqual({ output_dir: error.message });
   });
@@ -324,8 +324,8 @@ describe("처리 left panel (8, 9)", () => {
     const headings = within(panel)
       .getAllByRole("heading")
       .map((h) => h.textContent);
-    expect(headings).toEqual(["추가 분석", "런"]);
-    const runs = within(panel).getByRole("list", { name: "런" });
+    expect(headings).toEqual(["추가 분석", "처리 작업"]);
+    const runs = within(panel).getByRole("list", { name: "처리 작업" });
     // 5 recent (visual-polish S8) + the routed run (index 30).
     expect(within(runs).getAllByRole("link")).toHaveLength(6);
     const names = within(runs)

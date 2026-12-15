@@ -673,7 +673,7 @@ describe("r2 tree: inventory, Amcache sub-nodes, stale records", () => {
   });
 
   it.each([
-    { name: "recorded empty inventory", count: 0, reason: "이 런에 기록된 후보 외 파일이 없습니다" },
+    { name: "recorded empty inventory", count: 0, reason: "이 처리 작업에 기록된 후보 외 파일이 없습니다" },
     { name: "no recorded inventory", count: undefined, reason: NO_INVENTORY_REASON },
   ])("explains $name even when the run has candidates", ({ count, reason }) => {
     const files: TreeNode = { id: "files", label: "파일", count: 1, collection: "files" };

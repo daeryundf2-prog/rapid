@@ -48,7 +48,7 @@ export const EXPORT_ACTIONS: ExportAction[] = [
     commandId: "export.validation-package",
     label: "검증 패키지",
     needsCandidates: false,
-    audience: "처리 검증용: 이 런의 처리 과정·도구·해시 기록 (JSON), 보고 항목이 없어도 만듭니다",
+    audience: "처리 검증용: 이 처리 작업의 처리 과정·도구·해시 기록 (JSON), 보고 항목이 없어도 만듭니다",
   },
   {
     kind: "artifact-export",
@@ -56,7 +56,7 @@ export const EXPORT_ACTIONS: ExportAction[] = [
     label: "전체 아티팩트",
     needsCandidates: false,
     audience:
-      "제출·검토용: 이 런의 모든 아티팩트를 유형별 시트의 엑셀 하나로 (xlsx), 해시 매니페스트(CSV) 함께",
+      "제출·검토용: 이 처리 작업의 모든 아티팩트를 유형별 시트의 엑셀 하나로 (xlsx), 해시 매니페스트(CSV) 함께",
   },
 ];
 

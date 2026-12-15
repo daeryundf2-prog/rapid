@@ -101,7 +101,7 @@ const CARD_META: Record<CardId, { title: string; icon: IconName }> = {
   start: { title: "시작할 곳", icon: "arrow-right" },
 };
 
-const WAIT_FOR_RUN = "런이 완료되면 표시됩니다.";
+const WAIT_FOR_RUN = "처리 작업이 완료되면 표시됩니다.";
 
 export function CaseDashboard({ runId }: { runId: string }) {
   const { openCollection, navigate } = useRoute();
@@ -264,7 +264,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
         <DashStatus run={run} caseDetail={caseDetail} />
         {caseDetail ? (
           <p className="dash-crumb" data-testid="case-crumb">
-            <span className="visually-hidden">케이스 › 증거 › 런: </span>
+            <span className="visually-hidden">케이스 › 증거 › 처리 작업: </span>
             {caseDetail.case_number} › {intake.evidenceNumber || "—"} › {runId.slice(0, 8)}
           </p>
         ) : null}
@@ -367,14 +367,16 @@ export function CaseDashboard({ runId }: { runId: string }) {
           <Card
             {...cardProps("case-evidence", () => void intake.detail.refetch())}
             meta={
-              caseDetail ? `증거 ${caseDetail.evidence_count}건, 런 ${caseDetail.run_count}개` : undefined
+              caseDetail
+                ? `증거 ${caseDetail.evidence_count}건, 처리 작업 ${caseDetail.run_count}개`
+                : undefined
             }
           >
             {snapshot.isPending || (intake.caseId && intake.detail.isPending) ? (
               <CardLoading />
             ) : !intake.caseId ? (
               <CardEmpty title="증거 목록">
-                케이스에 연결하면 케이스의 증거와 증거별 런이 표시됩니다.
+                케이스에 연결하면 케이스의 증거와 증거별 처리 작업이 표시됩니다.
               </CardEmpty>
             ) : intake.detail.isError || !caseDetail ? (
               <CardError error={intake.detail.error} />
@@ -483,7 +485,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
             {completed ? (
               <ArtifactFamilyChart runId={runId} />
             ) : (
-              <p className="dash-note">완료된 런에서 계열별 행 수를 볼 수 있습니다.</p>
+              <p className="dash-note">완료된 처리 작업에서 계열별 행 수를 볼 수 있습니다.</p>
             )}
           </Card>
         ) : null}

@@ -1357,7 +1357,7 @@ describe("HistogramView (timeline)", () => {
         ),
     });
     renderQ(<HistogramView />);
-    expect(await screen.findByText(/전체 런 기준 · 이벤트 9건 중 막대 9건/)).toBeTruthy();
+    expect(await screen.findByText(/전체 처리 작업 기준 · 이벤트 9건 중 막대 9건/)).toBeTruthy();
     act(() => useAppStore.getState().patchRoute({ from, partial: true, weekdays: ["thu", "fri"] }));
     expect(
       await screen.findByText(/현재 필터 기준 · 이벤트 1건 중 막대 1건 · 집계 대상 중 부분 결과 1건/),
@@ -1436,7 +1436,7 @@ describe("HistogramView (timeline)", () => {
     });
     const calls = installFetch({ "/timeline-histogram": () => jsonResponse(timeline) });
     renderQ(<HistogramView />);
-    expect(await screen.findByText(/전체 런 기준 \(행 필터 미적용\) · 이벤트 9건/)).toBeTruthy();
+    expect(await screen.findByText(/전체 처리 작업 기준 \(행 필터 미적용\) · 이벤트 9건/)).toBeTruthy();
     expect(calls[0]?.url).toBe("/api/runs/run-1/timeline-histogram");
     fireEvent.click(screen.getByRole("button", { name: /6건$/ }));
     const route = useAppStore.getState().route;

@@ -102,7 +102,7 @@ export function buildCitation(
     `${row && isArtifact ? "컨테이너 sha256" : "sha256"}=${sha256 || "미계산"}`,
     `위치=${locatorText(target)}`,
     ...recordCitationParts(row, tz),
-    `런=${target.runId}`,
+    `처리 작업=${target.runId}`,
   ];
   // 통합 보기 (axiom-adoption §3.2): the row was opened from a derived table value.
   const origin = derivedOriginOf(target.runId, target.ref);

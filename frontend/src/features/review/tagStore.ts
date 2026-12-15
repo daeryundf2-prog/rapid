@@ -120,7 +120,7 @@ export function tagForShortcut(runId: string, digit: number): CaseTag | undefine
 /** The run's case DB handle for a tag edit (creates the DB once; Korean error when it cannot). */
 export async function tagHandle(runId: string): Promise<CaseDbHandle> {
   const handle = await ensureRunCaseDb(runId);
-  if (!handle) throw new Error("이 런에는 케이스 DB를 만들 수 없어 태그를 쓸 수 없습니다.");
+  if (!handle) throw new Error("이 처리 작업에는 케이스 DB를 만들 수 없어 태그를 쓸 수 없습니다.");
   return handle;
 }
 

@@ -1725,10 +1725,10 @@ def stale_reasons(meta: Mapping[str, object], summary: Mapping[str, object], out
     unextracted_bodies = _legacy_office_bodies(meta, LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP)
     if unextracted_bodies:
         reasons.append(
-            f"원본에서 다시 추출하지 못한 Office 문서 {unextracted_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 런 뒤에 바뀌었을 수 있음)"
+            f"원본에서 다시 추출하지 못한 Office 문서 {unextracted_bodies:,}개는 이전 형식 본문(추적 삭제·공유 문자열 구분 없음)으로 색인했습니다(원본이 손상되었거나 처리 작업 뒤에 바뀌었을 수 있음)"
         )
     if meta.get("source_summary_sha256") != summary_sha256(summary):
-        reasons.append("런 출력 목록이 바뀌었습니다")
+        reasons.append("처리 작업 출력 목록이 바뀌었습니다")
     sources = meta.get("sources") if isinstance(meta.get("sources"), Mapping) else {}
     changed = [name for name, signature in sources.items() if source_signature(Path(name)) != signature]
     if changed:

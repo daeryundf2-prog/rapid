@@ -59,7 +59,7 @@ SPECIAL_IDS = ("orphan", "unallocated", "slack")
 SPECIAL_LABELS = {"orphan": "고아 파일", "unallocated": "미할당 공간", "slack": "슬랙"}
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
-OUTSIDE_ROOT_MESSAGE = "런의 증거 루트 밖 경로입니다"
+OUTSIDE_ROOT_MESSAGE = "처리 작업의 증거 루트 밖 경로입니다"
 
 
 def _fold(text: str) -> str:

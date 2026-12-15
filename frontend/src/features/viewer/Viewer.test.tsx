@@ -457,7 +457,9 @@ describe("Viewer — toolbar actions", () => {
     const calls = await show({ preview_type: "text", extension: ".txt", text: "hi" });
     fireEvent.click(tool("viewer.cite"));
     await waitFor(() => expect(clipboard).toHaveLength(1));
-    expect(clipboard[0]).toBe(`원본=C:/evidence/file.bin; sha256=${SHA}; 위치=files:/candidates/7; 런=run-1`);
+    expect(clipboard[0]).toBe(
+      `원본=C:/evidence/file.bin; sha256=${SHA}; 위치=files:/candidates/7; 처리 작업=run-1`,
+    );
     expect(
       calls.some((c) => c.url.pathname.endsWith("source-metadata") && c.url.searchParams.get("hash")),
     ).toBe(true);

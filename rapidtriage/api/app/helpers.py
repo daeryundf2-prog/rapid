@@ -137,7 +137,7 @@ def get_job(store: RunJobStore, run_id: str):
     try:
         return store.get(run_id)
     except KeyError:
-        raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+        raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
 
 
 def job_output_dir(job: RunJob) -> Path | None:
@@ -210,12 +210,12 @@ def run_progress_payload(job: RunJob) -> dict[str, object] | None:
 def run_not_finished_message(job: RunJob) -> str:
     """409 detail of an output that needs a finished run (P2 §3.4 라이브 열람)."""
     if job.status not in {"queued", "running"}:
-        return "완료된 런이 아닙니다"
+        return "완료된 처리 작업이 아닙니다"
     progress = run_progress_payload(job)
     brief = plan_counts_brief(progress.get("plan") if isinstance(progress, Mapping) else None)
     if not brief:
-        return "런 마무리 후 사용할 수 있습니다"
-    return f"런 마무리 후 사용할 수 있습니다 (진행: 그룹 {brief['groups_done']}/{brief['groups']})"
+        return "처리 작업 마무리 후 사용할 수 있습니다"
+    return f"처리 작업 마무리 후 사용할 수 있습니다 (진행: 그룹 {brief['groups_done']}/{brief['groups']})"
 
 
 def _approved_image_blocker(path: Path, identities: Mapping[str, FileIdentity]) -> str:
@@ -337,7 +337,7 @@ def get_named_output(store: RunJobStore, run_id: str, output_name: str) -> dict[
     try:
         return store.read_output(run_id, output_name)
     except KeyError:
-        raise HTTPException(status_code=404, detail="런 출력을 찾을 수 없습니다")
+        raise HTTPException(status_code=404, detail="처리 작업 출력을 찾을 수 없습니다")
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except PermissionError as exc:
@@ -373,7 +373,7 @@ def get_output_path(store: RunJobStore, run_id: str, output_name: str) -> Path:
     try:
         return store.output_path(run_id, output_name)
     except KeyError:
-        raise HTTPException(status_code=404, detail="런 출력을 찾을 수 없습니다")
+        raise HTTPException(status_code=404, detail="처리 작업 출력을 찾을 수 없습니다")
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     except PermissionError as exc:

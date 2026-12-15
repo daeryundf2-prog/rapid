@@ -367,7 +367,7 @@ describe("route · citation · tree contracts", () => {
 
   it("cites a value as 통합:<표>/<정규화 값> and carries it into the viewer citation", () => {
     expect(derivedCitation("people", { normalized: "alice", count: 34 }, RUN)).toBe(
-      "통합:사람 식별자/alice; 건수=34; 런=run-1",
+      "통합:사람 식별자/alice; 건수=34; 처리 작업=run-1",
     );
     const ref = { collection: "artifacts" as const, kind: "eventlog", locator: "/artifacts/7" };
     useDerivedStore.getState().rememberOrigin(RUN, ref, { table: "people", normalized: "alice" });

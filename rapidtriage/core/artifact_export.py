@@ -142,7 +142,7 @@ def build_cover_fields(
     ).hexdigest()[:12].upper()
     return {
         "문서번호": document_number,
-        "사건/런": case_id or run_id,
+        "사건/처리 작업": case_id or run_id,
         "내보낸 시각": generated_at,
         "내보낸 사람": generated_by or "미기재",
         "범위": f"전체 아티팩트 ({total_rows}건)",

@@ -448,14 +448,14 @@ class CaseMemoryApiTests(unittest.TestCase):
                 for number, run_id in enumerate(runs, start=1):
                     linked = client.post(f"/api/cases/{case_id}/runs/link", json={"run_id": run_id, "evidence_number": f"E-0{number}"})
                     self.assertEqual(linked.status_code, 201, linked.text)
-                    written = client.post(f"/api/runs/{run_id}/memory", json={"entries": [{"kind": "open_item", "text": f"런 {number} 남은 일"}]})
+                    written = client.post(f"/api/runs/{run_id}/memory", json={"entries": [{"kind": "open_item", "text": f"처리 작업 {number} 남은 일"}]})
                     self.assertEqual(written.status_code, 200, written.text)
                 merged = client.get(f"/api/cases/{case_id}/memory")
                 self.assertEqual(merged.status_code, 200, merged.text)
                 body = merged.json()
                 self.assertTrue(body["read_only"])
                 self.assertEqual({entry["run_id"] for entry in body["entries"]}, set(runs))
-                self.assertEqual(sorted(entry["text"] for entry in body["entries"]), ["런 1 남은 일", "런 2 남은 일"])
+                self.assertEqual(sorted(entry["text"] for entry in body["entries"]), ["처리 작업 1 남은 일", "처리 작업 2 남은 일"])
                 self.assertEqual([run["entry_count"] for run in body["runs"]], [1, 1])
                 path, _ = canonical_run_case(store.get(runs[1]).summary, runs[1])
                 for leftover in (path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
@@ -464,7 +464,7 @@ class CaseMemoryApiTests(unittest.TestCase):
                 damaged = client.get(f"/api/cases/{case_id}/memory")
                 self.assertEqual(damaged.status_code, 200, damaged.text)
                 body = damaged.json()
-                self.assertEqual([entry["text"] for entry in body["entries"]], ["런 1 남은 일"])
+                self.assertEqual([entry["text"] for entry in body["entries"]], ["처리 작업 1 남은 일"])
                 errors = {run["run_id"]: run.get("error") for run in body["runs"]}
                 self.assertIsNone(errors[runs[0]])
                 self.assertIn("케이스 DB", errors[runs[1]])

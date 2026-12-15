@@ -38,7 +38,7 @@ export const ANALYSIS_NODES: readonly AnalysisNodeDef[] = [
     id: "carve",
     label: "카빙",
     description:
-      "런의 파일에서 알려진 파일 서명(JPEG·PNG·PDF·ZIP·오디오·동영상·Office·HWP·EML·PE·EVTX 등)을 찾아 위치와 해시를 기록합니다.",
+      "처리 작업의 파일에서 알려진 파일 서명(JPEG·PNG·PDF·ZIP·오디오·동영상·Office·HWP·EML·PE·EVTX 등)을 찾아 위치와 해시를 기록합니다.",
     kinds: ["carve"],
   },
   {
@@ -121,13 +121,13 @@ export function kindLabel(kind: string): string {
 /** Dialog notes: expected scope and cautions ("예상 범위·주의"). */
 export const KIND_CAUTION: Record<AnalysisKind, string> = {
   carve:
-    "소스 파일마다 최대 스캔 바이트까지 읽습니다. 파일이 많으면 수 분 이상 걸릴 수 있고, 추출을 켜면 런 출력 폴더에 파일을 씁니다.",
+    "소스 파일마다 최대 스캔 바이트까지 읽습니다. 파일이 많으면 수 분 이상 걸릴 수 있고, 추출을 켜면 처리 작업 출력 폴더에 파일을 씁니다.",
   "vsc-discover":
-    "런 루트 아래 폴더를 최대 깊이까지 훑어 스냅샷처럼 보이는 폴더를 찾습니다. 파일 내용은 읽지 않습니다.",
+    "처리 작업 루트 아래 폴더를 최대 깊이까지 훑어 스냅샷처럼 보이는 폴더를 찾습니다. 파일 내용은 읽지 않습니다.",
   "vsc-compare":
     "선택한 스냅샷과 현재 파일 인덱스를 비교합니다. 해시를 켜면 파일 내용을 모두 읽으므로 오래 걸립니다.",
   "vsc-extract":
-    "비교 결과 중 선택한 상태의 파일을 런 출력 폴더로 복사합니다. 허용 루트 밖으로는 쓸 수 없습니다.",
+    "비교 결과 중 선택한 상태의 파일을 처리 작업 출력 폴더로 복사합니다. 허용 루트 밖으로는 쓸 수 없습니다.",
   "ntfs-meta":
     "Sleuth Kit으로 $MFT(와 선택 시 USN 저널 전체)를 추출해 파싱합니다. 큰 볼륨은 수십 분 걸릴 수 있습니다. 증거 이미지는 읽기만 합니다.",
   "ocr-batch":
