@@ -1900,6 +1900,18 @@
       "api": ["GET /api/runs/{runId}/artifacts"],
       "context": "features/views/MapView.tsx#MapView"
     },
+    "MediaControls.group.재생 조작": {
+      "label": "재생 조작",
+      "kind": "panel",
+      "selector": {
+        "role": "group",
+        "name": "재생 조작"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaControls.tsx#MediaControls"
+    },
     "MediaExplorerPanel.region.같은 해시": {
       "label": "같은 해시",
       "kind": "panel",
@@ -7981,6 +7993,72 @@
       "api": [],
       "context": "features/analysis/AnalysisPane.tsx#History"
     },
+    "image-fit": {
+      "label": "화면에 맞춤",
+      "kind": "action",
+      "selector": {
+        "testId": "image-fit"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-rotate": {
+      "label": "90° 회전",
+      "kind": "action",
+      "selector": {
+        "testId": "image-rotate"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-stage": {
+      "label": "image-stage",
+      "kind": "panel",
+      "selector": {
+        "testId": "image-stage"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-stage.region.image-stage-frame": {
+      "label": "{label} · 확대 {percent}",
+      "kind": "panel",
+      "selector": {
+        "testId": "image-stage.region.image-stage-frame"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-stage.toolbar.image-stage-tools": {
+      "label": "{label} 보기 조작",
+      "kind": "panel",
+      "selector": {
+        "testId": "image-stage.toolbar.image-stage-tools"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-turned": {
+      "label": "image-turned",
+      "kind": "panel",
+      "selector": {
+        "testId": "image-turned"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
     "image-view.button.button": {
       "label": "button",
       "kind": "action",
@@ -8002,6 +8080,39 @@
       "shortcut": null,
       "api": ["GET /api/runs/{runId}/source-ocr-queue"],
       "context": "features/viewer/views/ImageView.tsx#ImageView"
+    },
+    "image-zoom": {
+      "label": "image-zoom",
+      "kind": "panel",
+      "selector": {
+        "testId": "image-zoom"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-zoom-in": {
+      "label": "확대",
+      "kind": "action",
+      "selector": {
+        "testId": "image-zoom-in"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-zoom-out": {
+      "label": "축소",
+      "kind": "action",
+      "selector": {
+        "testId": "image-zoom-out"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
     },
     "import-dialog.textbox.import-dir": {
       "label": "import-dir",
@@ -8443,6 +8554,28 @@
       "api": ["GET /api/runs/{runId}/media/groups"],
       "context": "features/explorers/MediaExplorerPanel.tsx#MediaExplorerPanel"
     },
+    "media-frame-back": {
+      "label": "이전 프레임",
+      "kind": "action",
+      "selector": {
+        "testId": "media-frame-back"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaControls.tsx#MediaControls"
+    },
+    "media-frame-forward": {
+      "label": "다음 프레임",
+      "kind": "action",
+      "selector": {
+        "testId": "media-frame-forward"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaControls.tsx#MediaControls"
+    },
     "media-narrow": {
       "label": "media-narrow",
       "kind": "panel",
@@ -8490,6 +8623,39 @@
       "shortcut": null,
       "api": [],
       "context": "features/views/ThumbnailView.tsx#ThumbnailView"
+    },
+    "media-rate": {
+      "label": "media-rate",
+      "kind": "action",
+      "selector": {
+        "testId": "media-rate"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaControls.tsx#MediaControls"
+    },
+    "media-seek-back": {
+      "label": "media-seek-back",
+      "kind": "action",
+      "selector": {
+        "testId": "media-seek-back"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaControls.tsx#MediaControls"
+    },
+    "media-seek-forward": {
+      "label": "media-seek-forward",
+      "kind": "action",
+      "selector": {
+        "testId": "media-seek-forward"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaControls.tsx#MediaControls"
     },
     "media-view.button.copy-cue": {
       "label": "{start} 구간 인용 복사",
@@ -11847,6 +12013,50 @@
         "GET /api/cases/{caseId}/tags"
       ],
       "context": "features/review/TagManagerDialog.tsx#TagManagerDialog"
+    },
+    "text-find": {
+      "label": "text-find",
+      "kind": "action",
+      "selector": {
+        "testId": "text-find"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/SourceView.tsx#TextLines"
+    },
+    "text-find-count": {
+      "label": "text-find-count",
+      "kind": "panel",
+      "selector": {
+        "testId": "text-find-count"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/SourceView.tsx#TextLines"
+    },
+    "text-find-next": {
+      "label": "다음",
+      "kind": "action",
+      "selector": {
+        "testId": "text-find-next"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/SourceView.tsx#TextLines"
+    },
+    "text-find-prev": {
+      "label": "이전",
+      "kind": "action",
+      "selector": {
+        "testId": "text-find-prev"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/SourceView.tsx#TextLines"
     },
     "text-lines.button.set-shown": {
       "label": "setShown",

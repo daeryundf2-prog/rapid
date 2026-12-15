@@ -33,7 +33,7 @@ function lineOfFindMatch(before: readonly number[], place: number): number {
 export function TextLines({ text, terms, label }: TextLinesProps) {
   const lines = useMemo(() => text.split(/\r?\n/), [text]);
   const pattern = useMemo(() => keywordPattern(terms), [terms]);
-  const [more, setMore] = useState(LINE_WINDOW);
+  const [shown, setShown] = useState(LINE_WINDOW);
   const [query, setQuery] = useState("");
   const [current, setCurrent] = useState(0);
   const linesRef = useRef<HTMLPreElement | null>(null);
@@ -48,8 +48,8 @@ export function TextLines({ text, terms, label }: TextLinesProps) {
     return { before, total };
   }, [lines, find]);
   const matchLine = found.total ? lineOfFindMatch(found.before, current) : -1;
-  const shown = Math.max(more, Math.ceil((matchLine + 1) / LINE_WINDOW) * LINE_WINDOW);
-  const visible = lines.slice(0, shown);
+  const limit = Math.max(shown, Math.ceil((matchLine + 1) / LINE_WINDOW) * LINE_WINDOW);
+  const visible = lines.slice(0, limit);
   const digits = String(lines.length).length;
   const hits = useMemo(() => countHits(text, pattern), [text, pattern]);
   const step = (direction: 1 | -1) => {
@@ -132,9 +132,9 @@ export function TextLines({ text, terms, label }: TextLinesProps) {
           </span>
         ))}
       </pre>
-      {lines.length > shown ? (
-        <button type="button" className="viewer-button" onClick={() => setMore(shown + LINE_WINDOW)}>
-          더 보기 ({Math.min(LINE_WINDOW, lines.length - shown).toLocaleString("ko-KR")}줄 더 · 전체{" "}
+      {lines.length > limit ? (
+        <button type="button" className="viewer-button" onClick={() => setShown(limit + LINE_WINDOW)}>
+          더 보기 ({Math.min(LINE_WINDOW, lines.length - limit).toLocaleString("ko-KR")}줄 더 · 전체{" "}
           {lines.length.toLocaleString("ko-KR")}줄)
         </button>
       ) : null}
