@@ -13,7 +13,7 @@ from .recorder import (
     telemetry_dir,
     write_settings,
 )
-from .schema import count_bucket, size_bucket
+from .schema import count_bucket, latency_bucket, size_bucket
 
 __all__ = [
     "SESSION_ID",
@@ -22,6 +22,7 @@ __all__ = [
     "disabled_reason",
     "is_recording",
     "iter_events",
+    "latency_bucket",
     "link_run_case",
     "record",
     "size_bucket",

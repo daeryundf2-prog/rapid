@@ -95,6 +95,7 @@ from ..e01 import (
 from ..e01_extract_engine import (
     E01_EXTRACT_METADATA_PREFIX,
     E01_PYTHON_EXTRACT_ENGINE_LABEL,
+    e01_extract_finished_props,
 )
 from ..extract import (
     DEFAULT_EXTRACT_MANIFEST_NAME,
@@ -156,6 +157,7 @@ from ..rules import (
     RuleSet,
     summarize_payload_annotations,
 )
+from ..run_resources import collect_run_resources
 from ..run_workflow import build_run_workflow_contract
 from ..silent_failure import build_silent_failure_report
 from ..timeline import (
@@ -651,6 +653,14 @@ def run_triage_mode(
         },
         run_id=progress.run_id,
     )
+    # WHY: event:run.resources' schema (approved-p0.json, H-B1) wants this once per run, from the
+    # run's own input and output paths -- no need to wait for input-root resolution, both are
+    # already this call's own arguments.
+    telemetry.record(
+        "run_resources",
+        collect_run_resources(Path(root.root_path) if isinstance(root, InputRoot) else Path(root), output_dir),
+        run_id=progress.run_id,
+    )
     control_watcher.start()
     progress.control_watcher = control_watcher
 
@@ -672,6 +682,7 @@ def run_triage_mode(
             input_root, image_result = prepare_run_input_root(
                 root,
                 input_kind=input_kind,
+                run_id=progress.run_id,
                 output_dir=output_dir,
                 e01_partition_start_sector=e01_partition_start_sector,
                 on_extract_progress=extract_reporter,
@@ -2905,6 +2916,7 @@ def prepare_run_input_root(
     e01_partition_start_sector: int | None = None,
     approved_inputs: Mapping[str, FileIdentity] | None = None,
     on_extract_progress: Callable[[Mapping[str, int]], None] | None = None,
+    run_id: str | None = None,
 ) -> tuple[
     InputRoot,
     E01ExtractionResult | DiskImageExtractionResult | ArchiveImageExtractionResult | VirtualDiskExtractionResult | None,
@@ -2926,6 +2938,7 @@ def prepare_run_input_root(
             prepared, result = prepare_run_input_root(
                 image_path, input_kind=input_kind, output_dir=output_dir,
                 e01_partition_start_sector=e01_partition_start_sector, on_extract_progress=on_extract_progress,
+                run_id=run_id,
             )
             if result is None:
                 raise RunModeError(f"Approved file has no image reader: {root_path}")
@@ -2935,6 +2948,7 @@ def prepare_run_input_root(
 
     root_path = root_path.resolve()
     if is_e01_path(root_path):
+        extraction_started = time.monotonic()
         try:
             result = extract_e01_to_directory(
                 root_path,
@@ -2949,6 +2963,16 @@ def prepare_run_input_root(
                 f"{guidance['title']}: {guidance['analyst_message']} "
                 f"Category={guidance['category']}. Next actions: {next_actions}. Raw error: {exc}"
             ) from exc
+        # WHY: event:e01.extract_finished's schema (approved-p0.json, H-B1) records engine/
+        # fallback/duration of one extraction, tied to the run through ``run_id`` so TTR can split
+        # by source_disk x engine.
+        telemetry.record(
+            "e01_extract_finished",
+            e01_extract_finished_props(
+                result.recovered_root_manifest, duration_ms=(time.monotonic() - extraction_started) * 1000
+            ),
+            run_id=run_id,
+        )
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="e01-derived"), result
     if is_raw_image_path(root_path):
         try:
