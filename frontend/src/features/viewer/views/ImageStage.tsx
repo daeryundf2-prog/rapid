@@ -4,6 +4,8 @@ import { announce } from "../../../a11y/announcer";
 export const IMAGE_ZOOM_MIN = 1;
 export const IMAGE_ZOOM_MAX = 8;
 const ZOOM_STEP = 1.25;
+// WHY: the frame's CSS max-height (viewer.css .image-stage-frame); a turned evidence image fits inside it at 100%.
+const FRAME_MAX_VH = 60;
 
 export function nextImageZoom(zoom: number, direction: 1 | -1): number {
   const next = direction > 0 ? zoom * ZOOM_STEP : zoom / ZOOM_STEP;
@@ -45,7 +47,11 @@ export function ImageStage({ width, height, label, children }: ImageStageProps) 
 
   const fitted = zoom === 1 && turns === 0;
   const canvas: CSSProperties = fitted ? {} : { width: `${zoom * 100}%` };
-  if (turns && known) canvas.aspectRatio = String(sideways ? 1 / ratio : ratio);
+  if (turns && known) {
+    const aspect = sideways ? 1 / ratio : ratio;
+    canvas.aspectRatio = String(aspect);
+    canvas.width = `calc(min(100%, ${FRAME_MAX_VH}vh * ${aspect}) * ${zoom})`;
+  }
   const turned: CSSProperties | undefined = !turns
     ? undefined
     : known
