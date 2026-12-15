@@ -17,7 +17,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 
 from ...core import telemetry
@@ -26,6 +26,7 @@ from ...core.case_db.intake import CaseConflictError, CaseNotFoundError, same_lo
 from ...core.jobs import ACTIVE_JOB_STATUSES, RunJobStore, RunOutputDirBusy
 from ...core.run.profiles import RUN_PROFILES
 from ...core.telemetry.derive import evidence_input_kind
+from .case_access import request_case_access
 from .case_workspace import (
     SNAPSHOT_FILE_NAME,
     CaseWorkspace,
@@ -149,9 +150,13 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
             _raise(exc)
             raise  # pragma: no cover - _raise always raises
 
-    def evidence_with_runs(case_id: str) -> list[dict[str, object]]:
-        evidence = [workspace.present_evidence(item) for item in intake().list_evidence(case_id)]
+    def visible_snapshots(case_id: str, visible_runs: frozenset[str] | None) -> list[dict[str, object]]:
         snapshots = intake().list_snapshots(case_id)
+        return snapshots if visible_runs is None else [snap for snap in snapshots if snap["run_id"] in visible_runs]
+
+    def evidence_with_runs(case_id: str, visible_runs: frozenset[str] | None = None) -> list[dict[str, object]]:
+        evidence = [workspace.present_evidence(item) for item in intake().list_evidence(case_id)]
+        snapshots = visible_snapshots(case_id, visible_runs)
         for item in evidence:
             item["runs"] = [
                 {**run_brief(store, str(snap["run_id"])), "captured_at": snap["captured_at"]}
@@ -160,10 +165,12 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
             ]
         return evidence
 
-    def case_detail(case: dict[str, object]) -> dict[str, object]:
+    def case_detail(case: dict[str, object], visible_runs: frozenset[str] | None = None) -> dict[str, object]:
         case_id = str(case["case_id"])
-        evidence = evidence_with_runs(case_id)
+        evidence = evidence_with_runs(case_id, visible_runs)
         counts = intake().case_counts([case_id])[case_id]
+        if visible_runs is not None:
+            counts["run_count"] = len(visible_snapshots(case_id, visible_runs))
         return {**case, **counts, "evidence": evidence}
 
     # --- cases -------------------------------------------------------------------
@@ -196,13 +203,18 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
         return {"command": "case.create", "case": detail}
 
     @router.get("/api/cases")
-    def list_cases() -> dict[str, Any]:
+    def list_cases(request: Request) -> dict[str, Any]:
         cases = intake().list_cases()
-        return {"command": "case.list", "cases": [case_detail(case) for case in cases], "count": len(cases)}
+        access = request_case_access(request)
+        if access is not None:
+            cases = [case for case in cases if case["case_id"] in access.readable_cases]
+        visible = access.listed_runs if access is not None else None
+        return {"command": "case.list", "cases": [case_detail(case, visible) for case in cases], "count": len(cases)}
 
     @router.get("/api/cases/{case_id}")
-    def get_case(case_id: str) -> dict[str, Any]:
-        return {"command": "case.get", "case": case_detail(case_or_404(case_id))}
+    def get_case(case_id: str, request: Request) -> dict[str, Any]:
+        access = request_case_access(request)
+        return {"command": "case.get", "case": case_detail(case_or_404(case_id), access.listed_runs if access else None)}
 
     @router.patch("/api/cases/{case_id}")
     def patch_case(case_id: str, request: CasePatchRequest) -> dict[str, Any]:
@@ -333,9 +345,10 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
                 "source_type": infer_source_type(path), "runnable": runnable, "run_blocked_reason": reason}
 
     @router.get("/api/cases/{case_id}/evidence")
-    def list_evidence(case_id: str) -> dict[str, Any]:
+    def list_evidence(case_id: str, request: Request) -> dict[str, Any]:
         case_or_404(case_id)
-        evidence = evidence_with_runs(case_id)
+        access = request_case_access(request)
+        evidence = evidence_with_runs(case_id, access.listed_runs if access else None)
         return {"command": "case.evidence.list", "case_id": case_id, "evidence": evidence, "count": len(evidence)}
 
     # --- runs --------------------------------------------------------------------
@@ -503,11 +516,12 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
                 "snapshot_file": file_path, "snapshot_file_error": file_error}
 
     @router.get("/api/cases/{case_id}/runs")
-    def list_case_runs(case_id: str) -> dict[str, Any]:
+    def list_case_runs(case_id: str, request: Request) -> dict[str, Any]:
         case_or_404(case_id)
+        access = request_case_access(request)
         evidence = {str(item["citation_id"]): item for item in intake().list_evidence(case_id)}
         runs = []
-        for snap in intake().list_snapshots(case_id):
+        for snap in visible_snapshots(case_id, access.listed_runs if access else None):
             item = evidence.get(str(snap["evidence_citation_id"]), {})
             runs.append({
                 **run_brief(store, str(snap["run_id"])),

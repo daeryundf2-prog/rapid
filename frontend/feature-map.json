@@ -3166,6 +3166,18 @@
       "api": [],
       "context": "shell/Layout.tsx#ViewerRail"
     },
+    "ViewerToolbar.button.원본 받기": {
+      "label": "원본 받기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "원본 받기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/ViewerToolbar.tsx#ViewerToolbar"
+    },
     "WidePanes.separator.뷰어 너비 조절": {
       "label": "뷰어 너비 조절",
       "kind": "action",

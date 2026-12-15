@@ -292,7 +292,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
         anchor.click();
         anchor.remove();
         setTimeout(() => URL.revokeObjectURL(url), 60_000);
-        announce(`원본을 내려받았습니다: ${anchor.download}`);
+        announce(`원본 다운로드 요청: ${anchor.download}`);
       } catch (error) {
         announce(`원본 열기 실패: ${errorText(error)}`);
       }

@@ -868,3 +868,44 @@ it("drags a file column by its mapped resize selector", async () => {
   fireEvent.mouseUp(document);
   expect(parseFloat(header.style.width)).toBe(width + 30);
 });
+
+it.each([false, true])("checks current CSV permission before creating a report download (%s)", async (allowed) => {
+  const previous = useAppStore.getState().route;
+  const createObjectURL = vi.fn(() => "blob:synthetic-report");
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal("URL", class extends URL {
+    static createObjectURL = createObjectURL;
+    static revokeObjectURL = revokeObjectURL;
+  });
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  try {
+    useAppStore.setState({ route: { ...previous, report: false } });
+    const marks = [{ target_type: "file_record", target_id: "1", path: "/synthetic/a", tags: ["A"] }];
+    const calls = installFetch({
+      "/review-map": () => jsonResponse({ marks }),
+      "/case": () => jsonResponse({ exists: false, case: null }),
+      "/export-context": () => jsonResponse({}),
+      "/export-permission": () =>
+        allowed ? new Response(null, { status: 204 }) : jsonResponse({ detail: "not allowed" }, 403),
+    });
+    renderWithClient(<DataGrid collection={{ id: "review" }} />);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.keyDown(rowAt(0), { key: "a", ctrlKey: true });
+    act(() => useAppStore.setState({ route: { ...previous, report: true } }));
+    const button = screen.getByTestId("report-download") as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    await act(async () => {
+      fireEvent.click(button);
+    });
+    expect(calls.some((call) => call.url === "/api/runs/run-1/export-permission")).toBe(true);
+    if (allowed) {
+      await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    } else {
+      expect(createObjectURL).not.toHaveBeenCalled();
+      expect(click).not.toHaveBeenCalled();
+    }
+  } finally {
+    click.mockRestore();
+    useAppStore.setState({ route: previous });
+  }
+});

@@ -14,7 +14,7 @@ from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
@@ -23,6 +23,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import Headers
 
 from ...core import telemetry
+from ...core.case_access_policy import CASE_ACCESS_ENV
 from ...core.case_db import open_case_database
 from ...core.crash import write_crash_report
 from ...core.e01_lazy import ensure_lazy_trees_below
@@ -34,6 +35,7 @@ from ...core.user_tokens import (
 )
 from .analyses import ANALYSIS_RUNNER, COMPLETION_HOOKS
 from .body_limit import HASH_SET_UPLOAD_MAX_BYTES, RequestBodyLimit, max_body_bytes
+from .case_access import case_access_dependency
 from .case_workspace import CaseWorkspace, run_output_write_problem
 from .constants import MUTATING_METHODS
 from .helpers import (
@@ -307,6 +309,11 @@ def create_app(
             f"conflicting authentication settings: {TOKENS_FILE_ENV} cannot be combined with a single "
             "auth token or RAPIDTRIAGE_DISABLE_AUTH; use one per-user token per person"
         )
+    case_access_path = os.environ.get(CASE_ACCESS_ENV)
+    if case_access_path and user_tokens is None:
+        raise RuntimeError(f"{CASE_ACCESS_ENV} requires per-user tokens")
+    if case_access_path:
+        api.router.dependencies.append(Depends(case_access_dependency(Path(case_access_path).expanduser(), case_workspace, store)))
     expected_token = "" if auth_disabled or user_tokens is not None else configured_token or secrets.token_urlsafe(32)
     api.state.auth_required = bool(expected_token) or user_tokens is not None
     api.state.auth_token = expected_token
@@ -415,7 +422,11 @@ def create_app(
             actor_reset = REQUEST_TOKEN_ACTOR.set(token_name)
             try:
                 request.state.actor = server_actor()
-                return await call_next(request)
+                request.state.token_actor = token_name
+                response = await call_next(request)
+                if case_access_path and path.startswith("/api/"):
+                    response.headers["Cache-Control"] = "private, no-store"
+                return response
             finally:
                 REQUEST_TOKEN_ACTOR.reset(actor_reset)
         except Exception as exc:
