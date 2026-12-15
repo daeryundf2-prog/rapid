@@ -48,7 +48,7 @@ export const REVIEW_STATUS_LABEL: Record<ReviewStatus, string> = {
 
 export const RUN_MODE_LABEL: Record<string, string> = {
   fraud: "문서·부정 조사",
-  seizure: "전수 수집",
+  seizure: "전체 처리",
   hacking: "침해사고",
   recovery: "복구",
 };
