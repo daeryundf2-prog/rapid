@@ -8168,6 +8168,17 @@
       "api": [],
       "context": "features/case/Landing.tsx#Landing"
     },
+    "landing-direct-read": {
+      "label": "landing-direct-read",
+      "kind": "panel",
+      "selector": {
+        "testId": "landing-direct-read"
+      },
+      "route": "/v2/",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/Landing.tsx#RecentCases"
+    },
     "landing-open": {
       "label": "케이스 열기",
       "kind": "action",
@@ -11644,6 +11655,17 @@
       "api": [],
       "context": "features/stages/ProcessStage.tsx#StepList"
     },
+    "summary-collected": {
+      "label": "summary-collected",
+      "kind": "panel",
+      "selector": {
+        "testId": "summary-collected"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ProcessingSummary.tsx#ProcessingSummary"
+    },
     "summary-exceptions": {
       "label": "summary-exceptions",
       "kind": "action",
@@ -11671,6 +11693,17 @@
       "kind": "action",
       "selector": {
         "testId": "summary-records"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/case/ProcessingSummary.tsx#ProcessingSummary"
+    },
+    "summary-reviewable": {
+      "label": "summary-reviewable",
+      "kind": "action",
+      "selector": {
+        "testId": "summary-reviewable"
       },
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,

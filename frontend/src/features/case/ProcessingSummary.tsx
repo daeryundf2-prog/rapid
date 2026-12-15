@@ -20,6 +20,14 @@ export const FILE_CATEGORY_LABEL: ReadonlyArray<readonly [string, string]> = [
 const count = (value: unknown, unit: string) =>
   typeof value === "number" ? `${value.toLocaleString("ko-KR")}${unit}` : "—";
 
+function scanScope(root?: string, scopeRoot?: string): string {
+  if (!root || !scopeRoot) return "";
+  if (scopeRoot === root) return "전체 폴더";
+  if (!scopeRoot.startsWith(root)) return "";
+  const inside = scopeRoot.slice(root.length).replace(/^[\\/]+/, "");
+  return inside ? `${inside} 폴더` : "전체 폴더";
+}
+
 // WHY: a first-time examiner cannot read rule hits as anything but a verdict, so the landing shows only processing counts; rule, search-term and indicator hits stay on the case's 접수 screen.
 export function ProcessingSummary({ runId, name }: { runId: string; name: string }) {
   const { navigate } = useRoute();
@@ -38,6 +46,8 @@ export function ProcessingSummary({ runId, name }: { runId: string; name: string
     const value = categories[key];
     return typeof value === "number" && value > 0 ? [`${label} ${value.toLocaleString("ko-KR")}`] : [];
   });
+  const image = data?.source?.recovered_root_manifest?.native_extraction_stats;
+  const scope = scanScope(data?.root, data?.scan_scope_root);
   const finished = data?.generated_at
     ? formatTimestamp(data.generated_at, timezone, { precision: "minute" })
     : "";
@@ -51,10 +61,29 @@ export function ProcessingSummary({ runId, name }: { runId: string; name: string
         </span>
       </div>
       <div className="first-look-links">
+        {typeof image?.files === "number" ? (
+          <div className="first-look-stat" data-testid="summary-collected">
+            수집 파일 <b>{count(image.files, "개")}</b>
+            <small>
+              이미지 전체
+              {typeof image.deleted_files === "number" && image.deleted_files > 0
+                ? ` · 삭제 파일 ${image.deleted_files.toLocaleString("ko-KR")}개 포함`
+                : ""}
+            </small>
+          </div>
+        ) : null}
         <div className="first-look-stat" data-testid="summary-processed">
-          처리 파일 <b>{count(body?.scanned_file_count, "개")}</b>
-          {byType.length ? <small>{byType.join(" · ")}</small> : null}
+          처리 범위 파일 <b>{count(body?.scanned_file_count, "개")}</b>
+          {scope ? <small>범위 {scope}</small> : null}
         </div>
+        <button
+          type="button"
+          data-testid="summary-reviewable"
+          onClick={() => navigate({ runId, collection: "files" })}
+        >
+          검토 대상 파일 <b>{count(body?.file_candidate_count, "개")}</b>
+          {byType.length ? <small>{byType.join(" · ")}</small> : null}
+        </button>
         <button
           type="button"
           data-testid="summary-records"
