@@ -1,4 +1,4 @@
-# RapidTriage #41-#50 Internal Validation
+# Rapid #41-#50 Internal Validation
 
 This package records internal fixture evidence for credential handling, browser secret handling, mobile correlation/schema management, and search-analysis UX items #41 through #50.
 
@@ -35,13 +35,13 @@ The #41 through #45 rows now emit explicit reportability decisions and trusted-d
 
 Trusted diff helpers added for this batch:
 
-- `build_cloud_credential_trusted_diff` compares RapidTriage credential handling rows against provider OAuth consent, native audit, enterprise vault, security signoff, or legal authority records.
+- `build_cloud_credential_trusted_diff` compares Rapid credential handling rows against provider OAuth consent, native audit, enterprise vault, security signoff, or legal authority records.
 - `build_browser_secret_trusted_diff` compares browser sensitive-store inventory rows against browser-native store inventory, DPAPI/keychain known-answer, legal authority, or audit-log exports.
 - `build_mobile_correlation_trusted_diff` compares mobile correlation, actor, and schema rows against vendor/native known-answer or schema migration fixture rows before #43, #44, or #45 can satisfy their trusted checks.
 
 The #46 through #50 rows also emit reportability decisions and trusted-diff blockers. Their allowed use is `bounded-search-analysis-triage-pivot`, not a reviewed finding. #46 clusters now emit `cluster_citation_manifest` with representative source viewer locators and match-level citations so reviewers can open source rows from a high-volume cluster before promoting or suppressing it. #47 entities now emit `entity_citation_manifest` with hash-only entity values, match-level citations, entity source viewer locators, and merge/split blockers. #48 graphs now emit `graph_citation_manifest` with bounded edge citation entries, edge source viewer locators, and explicit server-side paging/saved-layout blockers. #49 timelines now emit `timeline_citation_manifest` with event source viewer locators, source-anchored timestamp keys, timezone labels, and clock-skew/cursor/full-case blockers. #50 workbooks now emit `workbook_citation_manifest` with hypothesis source locators, evidence cluster refs, and explicit editable-workbook/version-history blockers. Clusters, entities, graph edges, timeline events, and workbook hypotheses are blocked from report-ready claims until analyst review state, entity merge/split decisions, full-case graph/timeline joins, timezone/parser-confidence validation, source-row citations, and trusted review diffs are attached.
 
-`build_analysis_trusted_diff` compares RapidTriage rows against hand-labeled or analyst-reviewed rows for cluster membership, entity resolution, graph source citations, timeline order, and workbook hypotheses. A passing diff can satisfy the corresponding #46~#50 trusted check, but it still does not replace independent validation or full-case review evidence.
+`build_analysis_trusted_diff` compares Rapid rows against hand-labeled or analyst-reviewed rows for cluster membership, entity resolution, graph source citations, timeline order, and workbook hypotheses. A passing diff can satisfy the corresponding #46~#50 trusted check, but it still does not replace independent validation or full-case review evidence.
 
 ## Interpretation
 

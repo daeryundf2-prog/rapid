@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
-from .metrics import NOT_COLLECTED, compute_metrics
+from .metrics import NOT_COLLECTED, compute_hypotheses, compute_metrics
 from .stats import Event, by_name, case_key, prop, ratio, run_cases, ts_of
 
 F1_STEPS = (
@@ -19,6 +19,25 @@ F1_STEPS = (
 )
 F1_WINDOW = dt.timedelta(days=14)
 F2_WINDOW = dt.timedelta(minutes=10)
+
+# WHY: funnel:F1b's schema (approved-p0.json) extends F1 with the intake-card confirm step and
+# the report actually downloaded. explore_view_opened in the proposal is not an approved event;
+# this funnel uses review_stage_entered(stage=explore) for the "explore screen opened" step
+# instead (docs/telemetry.md).
+F1B_STEPS = (
+    "case_created",
+    "run_finished",
+    "intake_card_opened",
+    "review_stage_entered",
+    "review_tag_applied",
+    "case_report_created",
+    "output_downloaded",
+)
+F1B_STEP_FILTERS: dict[str, Callable[[Event], bool]] = {
+    "case_report_created": lambda e: prop(e, "status") == "ok",
+    "review_stage_entered": lambda e: prop(e, "stage") == "explore",
+    "output_downloaded": lambda e: prop(e, "source") == "report",
+}
 
 
 def funnel_case_to_report(events: Sequence[Event]) -> dict[str, object]:
@@ -39,6 +58,32 @@ def funnel_case_to_report(events: Sequence[Event]) -> dict[str, object]:
         "window_days": F1_WINDOW.days,
         "steps": [
             {"event": step, "cases": reached[step], "conversion": ratio(reached[step], len(started))} for step in F1_STEPS
+        ],
+    }
+
+
+def funnel_case_to_report_taken(events: Sequence[Event]) -> dict[str, object]:
+    """F1b: F1's steps plus the intake-card confirm, the explore screen and the report actually
+    downloaded, each counted once per case within 14 days of ``case_created``."""
+    cases = run_cases(events)
+    first: dict[tuple[object, object], dict[str, dt.datetime]] = defaultdict(dict)
+    for event in by_name(events, *F1B_STEPS):
+        key = case_key(event, cases)
+        name = str(event["event"])
+        guard = F1B_STEP_FILTERS.get(name)
+        if key is None or (guard is not None and not guard(event)):
+            continue
+        first[key].setdefault(name, ts_of(event))
+    started = {key: steps for key, steps in first.items() if "case_created" in steps}
+    reached = {
+        step: sum(1 for steps in started.values() if step in steps and steps[step] <= steps["case_created"] + F1_WINDOW)
+        for step in F1B_STEPS
+    }
+    return {
+        "window_days": F1_WINDOW.days,
+        "steps": [
+            {"event": step, "cases": reached[step], "conversion": ratio(reached[step], len(started))}
+            for step in F1B_STEPS
         ],
     }
 
@@ -67,10 +112,17 @@ def funnel_search_to_tag(events: Sequence[Event]) -> dict[str, object]:
 
 
 def build_report(events: Sequence[Event]) -> dict[str, object]:
-    """Metrics + funnels of ``events`` (any order; sorted by time here)."""
+    """Metrics + funnels + hypotheses of ``events`` (any order; sorted by time here)."""
     ordered = sorted(events, key=ts_of)
+    metrics = compute_metrics(ordered)
+    cases = run_cases(ordered)
     return {
         "event_count": len(ordered),
-        "metrics": compute_metrics(ordered),
-        "funnels": {"F1": funnel_case_to_report(ordered), "F2": funnel_search_to_tag(ordered)},
+        "metrics": metrics,
+        "funnels": {
+            "F1": funnel_case_to_report(ordered),
+            "F2": funnel_search_to_tag(ordered),
+            "F1b": funnel_case_to_report_taken(ordered),
+        },
+        "hypotheses": compute_hypotheses(ordered, cases, metrics["ttr"]),
     }

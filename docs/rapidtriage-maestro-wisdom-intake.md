@@ -1,6 +1,6 @@
-# RapidTriage Competitive Intake: Maestro WISDOM Notes
+# Rapid Competitive Intake: Maestro WISDOM Notes
 
-This document converts user-provided Maestro WISDOM notes into RapidTriage product requirements. The claims below are treated as competitive/product input, not independently verified benchmark facts.
+This document converts user-provided Maestro WISDOM notes into Rapid product requirements. The claims below are treated as competitive/product input, not independently verified benchmark facts.
 
 ## Product Lessons To Absorb
 
@@ -12,7 +12,7 @@ Maestro WISDOM appears to compete less by copying every foreign-suite workflow a
 - Invest heavily in Windows artifact breadth, integrated viewers, and timeline correlation.
 - Make support loops short: users value quick feature/error response when evidence deadlines are tight.
 
-RapidTriage should absorb this as a product principle:
+Rapid should absorb this as a product principle:
 
 - Default mode should be fast, bounded, and safe.
 - Deep indexing/carving/OCR should be explicit queued jobs with progress and resume.
@@ -20,7 +20,7 @@ RapidTriage should absorb this as a product principle:
 
 ## Competitive Capability Targets
 
-| Area | Maestro-style capability to absorb | RapidTriage status | Target direction |
+| Area | Maestro-style capability to absorb | Rapid status | Target direction |
 | --- | --- | --- | --- |
 | Processing strategy | Skip full carving/heavy indexing by default, run later if needed. | Partial | Keep `run` bounded by default; add queued deep processing profiles. |
 | Windows artifacts | Hundreds of categorized artifacts, OS/account metadata, last boot time, admin status. | Early | Expand normalized Windows parsers with fixture-backed coverage. |
@@ -44,7 +44,7 @@ RapidTriage should absorb this as a product principle:
 | Deepfake/similar images | Media classification, visual similarity grouping. | Partial+ | Image dimensions/hash/perceptual-hash/similarity-bucket triage, bounded thumbnail previews, and rule-based visual classification hints exist; ML classifier/deepfake detection remains planned. |
 | Chromebook | ChromeOS dump analysis. | Deferred | Track as separate evidence profile after Linux/browser coverage improves. |
 
-## RapidTriage Backlog Additions
+## Rapid Backlog Additions
 
 High priority:
 
@@ -78,7 +78,7 @@ Deferred:
 
 ## Design Implications
 
-RapidTriage should not blindly chase a "500 artifact" number. The better target is:
+Rapid should not blindly chase a "500 artifact" number. The better target is:
 
 - Each parser has a stable ID, version, fixture, expected output, confidence field, and known limitations.
 - Each UI viewer reduces analyst context switching.

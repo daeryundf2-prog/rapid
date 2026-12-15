@@ -1082,6 +1082,18 @@ function domainNodes(input: TreeModelInput): TreeModelNode[] {
     }
     const domainCheckedEmpty =
       CHECKED_EMPTY_DOMAINS.has(domain.id) && count === 0 && children.some((child) => child.checkedEmpty);
+    const [onlyChild] = children;
+    // WHY: a domain with exactly one node (N19 evidence: the duplicate installed-programs label forced two clicks) opens its collection on one click.
+    if (domain.nodes.length === 1 && onlyChild) {
+      return {
+        ...onlyChild,
+        id: `domain:${domain.id}`,
+        label: domain.label,
+        icon: onlyChild.icon ?? domain.icon,
+        strongCount: true,
+        ...(domainFlagCounts ? { flagCounts: domainFlagCounts } : {}),
+      };
+    }
     return {
       id: `domain:${domain.id}`,
       label: domain.label,

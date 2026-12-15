@@ -1,4 +1,4 @@
-# RapidForensic 한글 QC 체크리스트
+# Rapid 한글 QC 체크리스트
 
 최신화 기준: 2026-05-15  
 목적: Windows/macOS 실제 테스트에서 “이미지 입력, 추출, 분석, 키워드 검색, 리뷰, 보고서”가 끊기지 않는지 확인한다.
@@ -21,7 +21,7 @@
 | CPU/RAM | |
 | 디스크 종류/여유공간 | |
 | Python 버전 | |
-| RapidForensic commit | |
+| Rapid commit | |
 | 브랜치 | |
 | 설치 명령 | |
 | GUI 주소 | |

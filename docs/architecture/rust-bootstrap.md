@@ -1,6 +1,6 @@
 # Rust Worker Bootstrap
 
-RapidTriage uses Python for product orchestration and Rust for high-volume worker engines. The initial Rust workspace lives at `engines/rust` and builds the `rapid-worker` binary.
+Rapid uses Python for product orchestration and Rust for high-volume worker engines. The initial Rust workspace lives at `engines/rust` and builds the `rapid-worker` binary.
 
 ## Requirements
 

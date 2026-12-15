@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { KEY_MAP } from "../../contracts/command";
 import { keyLabel } from "../../shortcuts";
+import { emit, type OutputFormat, type OutputSource, outputDownloaded } from "../../telemetry/telemetry";
 
 export type ExportKind =
   | "case-report"
@@ -96,6 +97,22 @@ export const useExportHistory = create<{ records: ExportRecord[]; add: (record: 
 );
 
 /** Run one export and download its file; resolves with the saved file name (recorded in the history). */
+// WHY: this event's schema (approved-p0.json event:output.downloaded) takes format/source, not the ExportKind/file name this feature uses internally, so these two map one to the other.
+const OUTPUT_FORMAT_OF: Record<ExportKind, (format?: ReportFormat) => OutputFormat> = {
+  "case-report": (format) => format ?? "html",
+  "reviewer-bundle": () => "zip",
+  "submission-manifest": () => "other",
+  "validation-package": () => "other",
+  "artifact-export": () => "xlsx",
+};
+const OUTPUT_SOURCE_OF: Record<ExportKind, OutputSource> = {
+  "case-report": "report",
+  "reviewer-bundle": "export",
+  "submission-manifest": "export",
+  "validation-package": "export",
+  "artifact-export": "artifact_export",
+};
+
 export async function performExport(
   kind: ExportKind,
   runId: string,
@@ -104,7 +121,28 @@ export async function performExport(
   const fileName = await runExport(kind, runId, options);
   const label = EXPORT_ACTIONS.find((action) => action.kind === kind)?.label ?? kind;
   useExportHistory.getState().add({ runId, kind, label, fileName, at: new Date().toISOString() });
+  emit(outputDownloaded(OUTPUT_FORMAT_OF[kind](options.format), OUTPUT_SOURCE_OF[kind], runId));
   return fileName;
+}
+
+const ARTIFACT_EXPORT_POLL_MS = 400;
+const ARTIFACT_EXPORT_POLL_TIMEOUT_MS = 10 * 60 * 1000;
+
+// WHY: polls the artifact-export job status (N18 evidence: the export now runs in the background) until it is done.
+async function waitForArtifactExport(
+  runId: string,
+  getArtifactExportStatus: (runId: string) => Promise<{ status: string; error?: string | null }>,
+): Promise<void> {
+  const deadline = Date.now() + ARTIFACT_EXPORT_POLL_TIMEOUT_MS;
+  for (;;) {
+    const status = await getArtifactExportStatus(runId);
+    if (status.status === "completed") return;
+    if (status.status === "failed" || status.status === "cancelled") {
+      throw new Error(status.error || "아티팩트 내보내기가 실패했습니다");
+    }
+    if (Date.now() > deadline) throw new Error("아티팩트 내보내기가 시간 초과되었습니다");
+    await new Promise((resolve) => setTimeout(resolve, ARTIFACT_EXPORT_POLL_MS));
+  }
 }
 
 async function runExport(
@@ -119,6 +157,7 @@ async function runExport(
     createCaseReport,
     createReviewerBundle,
     downloadFile,
+    getArtifactExportStatus,
     getSubmissionManifest,
     getValidationPackage,
     reviewerBundleFile,
@@ -150,6 +189,7 @@ async function runExport(
       return downloadFile(validationPackageFile(runId), "validation-package.json");
     case "artifact-export":
       await createArtifactExport(runId);
+      await waitForArtifactExport(runId, getArtifactExportStatus);
       return downloadFile(artifactExportFile(runId), "artifact-export.xlsx");
   }
 }

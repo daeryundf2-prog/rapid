@@ -65,7 +65,7 @@ Verification evidence:
 | Actual T1 Ex01 corpus | designed | External Ex01 image, hashes, truth manifest, logs | blocked external |
 | Windows-generated NTFS proof | designed | Windows host record and NTFS source procedure logs | blocked external |
 | Real trusted/reference export | implemented skeleton | Normalized trusted output plus raw export custody record | blocked external |
-| RapidForensic real E01/Ex01 run | not executed | Rapid observed results and logs | blocked external |
+| Rapid real E01/Ex01 run | not executed | Rapid observed results and logs | blocked external |
 | SSD/TRIM truth-set | designed only | Controlled SSD/TRIM corpus and expected outcomes | blocked external |
 | Scale validation | not executed | Large dataset run log, runtime, memory, completion evidence | blocked external |
 | SBOM/advisory/checksum evidence | checklist only | SBOM, dependency audit, release checksums | blocked external |
@@ -81,7 +81,7 @@ Verification evidence:
 3. Acquire E01 and Ex01 outside Git.
 4. Record SHA-256, tool versions, and chain-of-custody.
 5. Run engineering scripts and capture JSON outputs.
-6. Run RapidForensic and trusted/reference tools.
+6. Run Rapid and trusted/reference tools.
 7. Build release evidence bundle manifest.
 
 ## Required Trusted Tool Work
@@ -120,7 +120,7 @@ The repository can claim in-repo engineering validation plumbing only after veri
 9. Capture hashes and chain-of-custody.
 10. Generate trusted/reference exports.
 11. Normalize trusted/reference exports.
-12. Run RapidForensic and export normalized results.
+12. Run Rapid and export normalized results.
 13. Run known-answer QC.
 14. Run trusted diff.
 15. Build release evidence bundle manifest.

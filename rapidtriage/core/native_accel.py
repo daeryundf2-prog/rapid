@@ -1,4 +1,4 @@
-"""Native acceleration bridge for RapidTriage (R4-1).
+"""Native acceleration bridge for Rapid (R4-1).
 
 Resolution order for :func:`scan_evtx`:
 

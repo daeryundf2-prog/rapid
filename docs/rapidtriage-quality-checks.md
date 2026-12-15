@@ -1,4 +1,4 @@
-# RapidTriage Quality Checks
+# Rapid Quality Checks
 
 Local quality infrastructure that complements the test suite and static
 analysis gates. All commands assume an environment with the `test` extra

@@ -1,5 +1,7 @@
 # Magnet AXIOM Examine 9.11 (Korean UI) - UI Reference from Screenshots
 
+> 현재 제품 이름은 Rapid입니다.
+
 Date: 2026-10-11. Source: `axiom-10.png` to `axiom-55.png` (46 frames, 1920x1080) in the agent scratchpad. Read-only; nothing was run, clicked or captured.
 
 Scope note: the scratchpad also holds `axiom-1.png` to `axiom-3.png`. They are outside the requested range and are not covered here.

@@ -18,12 +18,15 @@ from .base import (
     base_name,
     clean_ip,
     evidence,
+    host_matches,
     hour_of,
     is_public_ip,
     register,
+    select,
     split_windows_path,
     suspicious_command,
     under_system_dir,
+    url_host,
     window_groups,
 )
 
@@ -501,3 +504,154 @@ class AuditGap(Rule):
                     evidence(channel=channel, channel_events=self.counts[channel], missing_event_id=expected),
                     note=f"{channel} 이벤트 {self.counts[channel]:,}건 중 {expected} 없음: 감사 정책 미설정 가능(부재 ≠ 미발생)",
                 )
+
+
+def is_defender(row: RowView) -> bool:
+    return "defender" in row.provider()
+
+
+# WHY: path marker for a Defender exclusion add/change; matched against 5007 NewValue and
+# registry-key evidence, giving both sources one shared definition of "exclusion path".
+_DEFENDER_EXCLUSION_MARKER = "\\exclusions\\"
+_DEFENDER_EXCLUSION_KEY_MARKER = "windows defender\\exclusions"
+
+
+@register("eventlog.defender_exclusion_added")
+class DefenderExclusionAdded(Rule):
+    """Defender 5007 config change whose NewValue is an Exclusions path, or a registry row under
+    ``...\\Windows Defender\\Exclusions``: an exclusion was added so malware there goes unscanned."""
+
+    selector = select(types={"eventlog-event", "eventlog-detection", "registry-key"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if row.type == "registry-key":
+            key_path = row.text("key_path", "key")
+            if _DEFENDER_EXCLUSION_KEY_MARKER not in key_path.lower():
+                return None
+            return RuleResult(
+                evidence(key_path=key_path, value_name=row.text("value_name", "name"), value=row.text("value_data", "data"))
+            )
+        if row.event_id() != "5007" or not is_defender(row):
+            return None
+        new_value = row.ev_text("NewValue") or row.ev_text("SettingName")
+        if _DEFENDER_EXCLUSION_MARKER not in new_value.lower():
+            return None
+        return RuleResult(
+            evidence(event_id="5007", new_value=new_value, old_value=row.ev_text("OldValue"), user=row.ev_text("User", "SubjectUserName"))
+        )
+
+
+@register("eventlog.system_time_changed")
+class SystemTimeChanged(Rule):
+    """4616 system time changed; excluded only when ProcessName names the Windows Time Service,
+    otherwise every 4616 is flagged and the note says the time-service origin could not be told."""
+
+    selector = EVENTLOG
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if row.event_id() != "4616":
+            return None
+        process = row.ev_text("ProcessName") or row.text("process_name")
+        if process and "w32time" in process.lower():
+            return None
+        note = None if process else "시간 변경 프로세스 필드 없음: 시간 동기화 서비스(w32time) 변경인지 확인 불가, 전체 집계"
+        return RuleResult(
+            evidence(
+                event_id="4616",
+                process_name=process,
+                subject_user_name=row.text("subject_user_name") or row.ev_text("SubjectUserName"),
+                previous_time=row.ev_text("PreviousTime"),
+                new_time=row.ev_text("NewTime"),
+            ),
+            note=note,
+        )
+
+
+# WHY: a small, explicit allow-list keeps the host evidence auditable instead of guessing at CDN domains.
+MICROSOFT_BITS_HOST_ALLOWLIST = (
+    "microsoft.com",
+    "windowsupdate.com",
+    "windows.net",
+    "update.microsoft.com",
+    "msedge.net",
+)
+
+
+@register("eventlog.bits_non_microsoft_transfer")
+class BitsNonMicrosoftTransfer(Rule):
+    """Microsoft-Windows-Bits-Client/Operational transfer whose URL host isn't a Microsoft/Windows
+    Update domain: BITS is a common LOLBin for pulling payloads from attacker infrastructure."""
+
+    selector = select(kinds={"eventlog"})
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if "bits-client" not in row.provider() and "bits-client" not in row.channel():
+            return None
+        url = row.text("url") or row.ev_text("Url", "URL", "RemoteName")
+        if not url:
+            return None
+        host = url_host(url)
+        if not host or host_matches(host, MICROSOFT_BITS_HOST_ALLOWLIST):
+            return None
+        return RuleResult(
+            evidence(event_id=row.event_id(), url=url, host=host, job_owner=row.ev_text("Owner") or row.text("job_owner"))
+        )
+
+
+_IEX_URL = re.compile(r"(?:\biex\b|invoke-expression|downloadstring|invoke-webrequest).{0,200}https?://", re.IGNORECASE | re.DOTALL)
+_NONINTERACTIVE_HIDDEN = re.compile(
+    r"-noninteractive\b.{0,200}-w(?:indowstyle)?\s+hidden|-w(?:indowstyle)?\s+hidden\b.{0,200}-noninteractive\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+@register("eventlog.suspicious_powershell")
+class SuspiciousPowerShell(Rule):
+    """4103/400/800 PowerShell engine/module logging (plus 4104 cases eventlog.encoded_powershell
+    doesn't already cover) with -EncodedCommand/-enc, NonInteractive + a hidden window, or
+    IEX/Invoke-Expression/DownloadString/Invoke-WebRequest fetching a URL."""
+
+    selector = EVENTLOG
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        event_id = row.event_id()
+        if event_id not in {"4103", "4104", "400", "800"}:
+            return None
+        text = (
+            row.text("script_block_text", "command_line", "payload")
+            or row.ev_text("ScriptBlockText", "CommandLine", "Payload", "HostApplication")
+        )
+        if not text:
+            return None
+        reasons = []
+        if ENCODED_POWERSHELL.search(text) and re.search(r"-e(?:nc(?:odedcommand)?)?\s+[A-Za-z0-9+/=]{16,}", text, re.IGNORECASE):
+            reasons.append("-EncodedCommand/-enc")
+        if _NONINTERACTIVE_HIDDEN.search(text):
+            reasons.append("NonInteractive + 숨김 창(-w hidden)")
+        if _IEX_URL.search(text):
+            reasons.append("IEX/DownloadString/Invoke-WebRequest + URL")
+        if not reasons:
+            return None
+        if event_id == "4104" and reasons == ["-EncodedCommand/-enc"]:
+            # WHY: eventlog.encoded_powershell already flags this evidence from the same 4104 row; skip to avoid double-counting.
+            return None
+        return RuleResult(evidence(event_id=event_id, reasons=reasons, command=text))
+
+
+@register("eventlog.account_deleted")
+class AccountDeleted(Rule):
+    """4726: a local account was deleted (who deleted it, and which account)."""
+
+    selector = EVENTLOG
+
+    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
+        if row.event_id() != "4726":
+            return None
+        return RuleResult(
+            evidence(
+                event_id="4726",
+                target_user_name=target_user(row),
+                target_sid=row.ev_text("TargetSid"),
+                subject_user_name=row.text("subject_user_name") or row.ev_text("SubjectUserName"),
+            )
+        )

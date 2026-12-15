@@ -354,6 +354,7 @@ path: string
 kind: string
 matched_keywords: string[]
 preview: string
+generic_match?: boolean
 }[]
 recent_file_candidates: {
 path: string

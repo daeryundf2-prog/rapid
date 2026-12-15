@@ -94,6 +94,7 @@ const tree: RunTree = {
         },
       ],
     },
+    { id: "installed-programs", label: "설치 프로그램", count: 7, collection: "installed-programs" },
   ],
 };
 
@@ -262,6 +263,17 @@ describe("tree model (탐색 domain tree, console-ia §4)", () => {
       ["전체 아티팩트", 120],
       ["검색 결과", undefined],
     ]);
+  });
+
+  it("opens 설치 프로그램 on one click: the single-node domain is selectable, not a toggle-only parent", () => {
+    const model = buildTreeModel({ summary: summary(), tree });
+    const domain = findTreeNode(model, "domain:installed-programs");
+    expect(domain?.label).toBe("설치 프로그램");
+    expect(domain?.toggleOnly).toBeUndefined();
+    expect(domain?.noSelect).toBeUndefined();
+    expect(domain?.target).toEqual({ collection: "installed-programs" });
+    expect(domain?.count).toBe(7);
+    expect(domain?.children).toBeUndefined();
   });
 
   it("maps each node to its request (kind / artifact_type / ext / analysis) with /tree counts", () => {

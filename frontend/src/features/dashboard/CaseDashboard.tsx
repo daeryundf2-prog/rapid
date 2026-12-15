@@ -15,6 +15,7 @@ import type { CollectionId, ReviewStatus } from "../../contracts/collection";
 import type { IconName } from "../../icons";
 import { useRoute } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
+import { emit, type IntakeCard, intakeCardOpened } from "../../telemetry/telemetry";
 import { useRunCaseLink } from "../case/caseLink";
 import { runSeal } from "../case/integrity";
 import { useSearchState } from "../case/searchState";
@@ -76,6 +77,12 @@ export type CardId = (typeof CARD_IDS)[number];
  * hunting for it (console complexity review).
  */
 export const DEFAULT_COLLAPSED_CARDS: readonly CardId[] = CARD_IDS.slice(3).filter((id) => id !== "start");
+
+// WHY: this event's schema (approved-p0.json event:intake.card_opened) lists these card kinds; a CardId this table does not name still records "other" so no dashboard card is left uncounted.
+const CARD_KIND: Partial<Record<CardId, IntakeCard>> = {
+  unanalyzed: "unanalyzed",
+  evidence: "evidence_source",
+};
 
 const CARD_META: Record<CardId, { title: string; icon: IconName }> = {
   "case-info": { title: "사건 정보", icon: "inbox" },
@@ -194,15 +201,29 @@ export function CaseDashboard({ runId }: { runId: string }) {
     options: { kind?: string; status?: ReviewStatus; category?: string; q?: string } = {},
   ) => openCollection(collection, options);
 
-  const cardProps = (id: CardId, refresh?: () => void) => ({
-    id,
-    title: CARD_META[id].title,
-    icon: CARD_META[id].icon,
-    collapsed: layout.collapsed.includes(id),
-    onCollapsedChange: (value: boolean) => setCollapsed(id, value),
-    onHide: () => setHidden(id, true),
-    onRefresh: refresh,
-  });
+  const cardProps = (id: CardId, refresh?: () => void) => {
+    const kind = CARD_KIND[id] ?? "other";
+    return {
+      id,
+      title: CARD_META[id].title,
+      icon: CARD_META[id].icon,
+      collapsed: layout.collapsed.includes(id),
+      onCollapsedChange: (value: boolean) => {
+        setCollapsed(id, value);
+        if (!value) emit(intakeCardOpened(runId, kind, "open"));
+      },
+      onHide: () => {
+        setHidden(id, true);
+        emit(intakeCardOpened(runId, kind, "hide"));
+      },
+      onRefresh: refresh
+        ? () => {
+            refresh();
+            emit(intakeCardOpened(runId, kind, "refresh"));
+          }
+        : undefined,
+    };
+  };
   const visible = (id: CardId) => !layout.hidden.includes(id);
   const hiddenCount = CARD_IDS.filter((id) => layout.hidden.includes(id)).length;
   /** Opens (and un-hides) a card, scrolls to it and puts focus on its toggle. */
@@ -262,20 +283,24 @@ export function CaseDashboard({ runId }: { runId: string }) {
         completed={completed}
         seal={seal}
         caseId={intake.caseId}
-        onAction={onTodo}
+        onAction={(item) => {
+          emit(intakeCardOpened(runId, "first_todo", "open"));
+          onTodo(item);
+        }}
       />
 
       <Briefing
         lines={evidenceBriefing(briefing.data?.lines ?? [])}
         ready={runFinished && briefing.data !== undefined}
-        onOpen={(route) =>
+        onOpen={(route) => {
+          emit(intakeCardOpened(runId, "briefing", "open"));
           navigate({
             runId,
             collection: route.collection as CollectionId,
             kind: route.kind,
             flags: route.flags,
-          })
-        }
+          });
+        }}
       />
       <div className="dash-top">
         <OverviewFigures
@@ -285,9 +310,18 @@ export function CaseDashboard({ runId }: { runId: string }) {
           empty={completed && isEmptyRun(counts)}
           review={review.data}
           error={summary.isError ? String(summary.error?.message ?? "") : null}
-          onOpenNode={(node) => navigate({ runId, ...(node.target ?? node.route) })}
-          onOpenReview={(status) => go("review", status ? { status } : {})}
-          onOpenProcess={() => go("process")}
+          onOpenNode={(node) => {
+            emit(intakeCardOpened(runId, "overview", "open"));
+            navigate({ runId, ...(node.target ?? node.route) });
+          }}
+          onOpenReview={(status) => {
+            emit(intakeCardOpened(runId, "overview", "open"));
+            go("review", status ? { status } : {});
+          }}
+          onOpenProcess={() => {
+            emit(intakeCardOpened(runId, "overview", "open"));
+            go("process");
+          }}
         />
         <ActivityByDate runId={runId} completed={completed} events={counts?.timeline_events} />
       </div>
