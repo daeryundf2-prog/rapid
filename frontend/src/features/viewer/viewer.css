@@ -603,6 +603,36 @@
   color: var(--text);
 }
 
+.viewer-find-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+  margin-block-end: var(--space-2);
+}
+
+.viewer-find-bar label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.viewer-find-count {
+  min-width: 5em;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.viewer-find {
+  background: var(--hit-bg);
+  color: var(--text);
+  outline: 1px solid var(--line);
+}
+
+.viewer-find[aria-current="true"] {
+  outline: 2px solid var(--accent);
+}
+
 .viewer-hit {
   background: var(--hit-bg);
   color: var(--text);

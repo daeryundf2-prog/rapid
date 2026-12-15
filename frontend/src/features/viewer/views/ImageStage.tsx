@@ -1,4 +1,5 @@
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from "react";
+import { announce } from "../../../a11y/announcer";
 
 export const IMAGE_ZOOM_MIN = 1;
 export const IMAGE_ZOOM_MAX = 8;
@@ -21,6 +22,10 @@ export function ImageStage({ width, height, label, children }: ImageStageProps) 
   const [zoom, setZoom] = useState(1);
   const [turns, setTurns] = useState(0);
   const frameRef = useRef<HTMLElement | null>(null);
+  const zoomTo = (next: number) => {
+    setZoom(next);
+    announce(`확대 ${Math.round(next * 100)}%`);
+  };
   const sideways = turns % 2 === 1;
   const known = Boolean(width && height);
   const ratio = known ? (width as number) / (height as number) : 1;
@@ -61,20 +66,20 @@ export function ImageStage({ width, height, label, children }: ImageStageProps) 
           type="button"
           className="viewer-button"
           data-testid="image-zoom-out"
-          onClick={() => setZoom((value) => nextImageZoom(value, -1))}
+          onClick={() => zoomTo(nextImageZoom(zoom, -1))}
           disabled={zoom <= IMAGE_ZOOM_MIN}
           title="축소 (-)"
         >
           축소
         </button>
-        <output className="image-stage-zoom" aria-live="polite" data-testid="image-zoom">
+        <span className="image-stage-zoom" data-testid="image-zoom">
           {percent}
-        </output>
+        </span>
         <button
           type="button"
           className="viewer-button"
           data-testid="image-zoom-in"
-          onClick={() => setZoom((value) => nextImageZoom(value, 1))}
+          onClick={() => zoomTo(nextImageZoom(zoom, 1))}
           disabled={zoom >= IMAGE_ZOOM_MAX}
           title="확대 (+, Ctrl+휠)"
         >
@@ -84,7 +89,7 @@ export function ImageStage({ width, height, label, children }: ImageStageProps) 
           type="button"
           className="viewer-button"
           data-testid="image-fit"
-          onClick={() => setZoom(1)}
+          onClick={() => zoomTo(1)}
           disabled={zoom === 1}
         >
           화면에 맞춤
@@ -112,8 +117,8 @@ export function ImageStage({ width, height, label, children }: ImageStageProps) 
         tabIndex={0}
         onKeyDown={(event) => {
           if (event.ctrlKey || event.metaKey || event.altKey) return;
-          if (event.key === "+" || event.key === "=") setZoom((value) => nextImageZoom(value, 1));
-          else if (event.key === "-") setZoom((value) => nextImageZoom(value, -1));
+          if (event.key === "+" || event.key === "=") zoomTo(nextImageZoom(zoom, 1));
+          else if (event.key === "-") zoomTo(nextImageZoom(zoom, -1));
           else return;
           event.preventDefault();
           event.stopPropagation();
