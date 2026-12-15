@@ -22,6 +22,7 @@ import { useRuns, useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
 import { ErrorState } from "../views/ViewState";
 import { useCaseDialogs } from "./dialogs";
+import { ProcessingSummary } from "./ProcessingSummary";
 import { runDeleteBlockedReason } from "./runDeleteRule";
 import "./case.css";
 
@@ -29,7 +30,7 @@ import "./case.css";
 export const LANDING_RECENT_COUNT = 6;
 
 /** Text of the run without a case (quick runs, samples). */
-export const NO_CASE_LABEL = "케이스 없음";
+export const NO_CASE_LABEL = "케이스 미지정";
 
 function TokenForm({ onSaved }: { onSaved: () => void }) {
   const [value, setValue] = useState("");
@@ -137,6 +138,9 @@ function RecentCases() {
       <h2 id="landing-recent-title" className="landing-section-title">
         최근 케이스
       </h2>
+      {recent[0]?.run.status === "completed" ? (
+        <ProcessingSummary runId={recent[0].run.run_id} name={recent[0].row.name} />
+      ) : null}
       {recent.length === 0 ? (
         runsStatus === "error" ? (
           <div data-testid="landing-recent-error">
@@ -151,7 +155,7 @@ function RecentCases() {
           </p>
         ) : (
           <p className="landing-note">
-            아직 케이스가 없습니다. 케이스를 만들거나 케이스 없이 빠른 런·샘플로 시작하세요.
+            아직 케이스가 없습니다. 케이스를 만들거나 케이스 없이 빠른 처리 작업·샘플로 시작하세요.
           </p>
         )
       ) : (
@@ -174,7 +178,8 @@ function RecentCases() {
                   <span className="landing-case-meta">
                     {when ? <span>마지막 활동 {when}</span> : null}
                     {row.mode ? <span>{row.mode}</span> : null}
-                    <span className="mono">런 {run.run_id.slice(0, 8)}</span>
+                    {run.direct_read ? <span data-testid="landing-direct-read">직접 읽기</span> : null}
+                    <span className="mono">처리 ID {run.run_id.slice(0, 8)}</span>
                   </span>
                   {/* The evidence (number + root) last, the path cut in the middle (review #21). */}
                   {run.request?.root ? (
@@ -257,7 +262,7 @@ export function Landing({
                 />
                 <CommandButton
                   command="case.run"
-                  label="케이스 없이 빠른 런"
+                  label="케이스 없이 빠른 처리 작업"
                   variant="ghost"
                   className="roomy"
                   testId="landing-run"

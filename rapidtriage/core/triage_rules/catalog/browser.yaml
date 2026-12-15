@@ -21,6 +21,11 @@ families:
   - key: visit_count
     label: 방문 수
     format: number
+  - key: visit_duration_seconds
+    label: 머문 시간
+    aliases:
+    - visit_duration_micros
+  aux_columns:
   - key: typed_count
     label: 직접 입력 수
     format: number
@@ -38,11 +43,6 @@ families:
     semantic: url
     label: 외부 참조 URL
     format: url
-  - key: visit_duration_seconds
-    label: 머문 시간
-    aliases:
-    - visit_duration_micros
-  aux_columns:
   - key: visit_time_raw
     label: 방문 시각(원문 WebKit)
     format: mono
@@ -77,17 +77,6 @@ families:
     aliases:
     - url
     format: url
-  - key: tab_url
-    semantic: url
-    label: 탭 URL
-    format: url
-  - key: referrer
-    semantic: url
-    label: 참조 URL
-    aliases:
-    - tab_referrer_url
-    - site_url
-    format: url
   - key: target_path
     semantic: path
     label: 대상 경로
@@ -107,11 +96,22 @@ families:
     label: 위험 판정
     aliases:
     - danger_type
+  aux_columns:
+  - key: tab_url
+    semantic: url
+    label: 탭 URL
+    format: url
+  - key: referrer
+    semantic: url
+    label: 참조 URL
+    aliases:
+    - tab_referrer_url
+    - site_url
+    format: url
   - key: interrupt_reason
     label: 중단 사유
   - key: opened
     label: 열림
-  aux_columns:
   - key: mime_type
     label: 파일 형식 (MIME)
     aliases:

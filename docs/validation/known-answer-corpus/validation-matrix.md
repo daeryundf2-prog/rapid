@@ -3,7 +3,7 @@
 Status: designed only
 Date: 2026-06-17
 
-This matrix turns the corpus design into independently executable pass/fail rows. Each row requires a populated truth manifest, RapidForensic outputs, trusted reference outputs, and reviewer status before it can be marked pass.
+This matrix turns the corpus design into independently executable pass/fail rows. Each row requires a populated truth manifest, Rapid outputs, trusted reference outputs, and reviewer status before it can be marked pass.
 
 ## Matrix
 

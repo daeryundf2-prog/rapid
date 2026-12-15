@@ -656,7 +656,7 @@ def extract_doc_text(path: Path) -> DocumentText:
     if text is None:
         text = "\n".join(_utf16_runs(word[0x200:]))
         method = "doc-text-runs"
-        warnings.append("piece table 해석 실패: UTF-16 텍스트 런으로 대체")
+        warnings.append("piece table 해석 실패: UTF-16 텍스트 처리 작업으로 대체")
     return finalize(_clean_word_text(text), method=method, warnings=warnings)
 
 

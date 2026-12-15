@@ -27,8 +27,10 @@ from ...core import telemetry
 from ...core.approved_inputs import FileIdentity, approve_path, same_directory
 from ...core.artifact_profiles import payload_record_count
 from ...core.browse import foreign_path_message
+from ...core.case_db.run_locator import canonical_run_case
 from ...core.case_db.search import case_search_hit_type
 from ...core.columnar_store import query_columnar_artifact_records
+from ...core.e01_lazy import ensure_lazy_trees_below
 from ...core.eventlog_channels import ChannelFilter
 from ...core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extract
 from ...core.files import KNOWN_GOOD_FEED_FILE_SUFFIXES
@@ -99,6 +101,7 @@ from .fs_tree import (
     parse_folder_path,
     parse_special,
     special_restriction,
+    stable_files_payload,
 )
 from .helpers import (
     allowed_source_roots,
@@ -369,7 +372,9 @@ def record_timeline_entered(run_id: str, page: Mapping[str, object], latency_ms:
         events = page.get("events")
         count = len(events) if isinstance(events, list) else None
     telemetry.record(
-        "timeline_entered", {"event_count_bucket": telemetry.count_bucket(count), "latency_ms": latency_ms}, run_id=run_id
+        "timeline_entered",
+        {"event_count_bucket": telemetry.count_bucket(count), "latency_bucket": telemetry.latency_bucket(latency_ms)},
+        run_id=run_id,
     )
 def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str, read_only: bool) -> str | None:
     """A run output folder inside ``RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS`` and outside the evidence roots (422 otherwise; R1·R10).
@@ -395,7 +400,7 @@ def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str, read
 
 #: What a rule file may be named (``core.rules.detect_rule_format``: YARA-lite, JSON, YAML).
 RULE_FILE_SUFFIXES = frozenset({".json", ".yaml", ".yml", *YARA_RULE_EXTS})
-RUN_INPUT_FILE_SCOPE = f"런 증거 루트·출력 폴더 또는 서버 허용 루트({ANALYSIS_ROOTS_ENV}·{ANALYSIS_OUTPUT_ROOTS_ENV})"
+RUN_INPUT_FILE_SCOPE = f"처리 작업 증거 루트·출력 폴더 또는 서버 허용 루트({ANALYSIS_ROOTS_ENV}·{ANALYSIS_OUTPUT_ROOTS_ENV})"
 
 
 def run_input_file_roots(
@@ -472,7 +477,7 @@ class RunInputApproval:
     def capture_root(self, checked_root: str) -> None:
         roots = extra_analysis_roots(ANALYSIS_ROOTS_ENV)
         try:
-            path = (confine_path(checked_root, roots, label="런 증거", scope=ANALYSIS_ROOTS_ENV)
+            path = (confine_path(checked_root, roots, label="처리 작업 증거", scope=ANALYSIS_ROOTS_ENV)
                     if roots else Path(checked_root).resolve())
             identity = approve_path(path)
             members = image_input_paths(path) if stat.S_ISREG(identity[4]) else [path]
@@ -480,7 +485,7 @@ class RunInputApproval:
             self.identities[self.root] = identity
             for member in members[1:]:
                 if roots:
-                    confine_path(str(member), roots, label="런 증거", scope=ANALYSIS_ROOTS_ENV)
+                    confine_path(str(member), roots, label="처리 작업 증거", scope=ANALYSIS_ROOTS_ENV)
                 segment = approve_path(member)
                 if not stat.S_ISREG(segment[4]):
                     raise OSError(f"Expected regular image segment: {member}")
@@ -516,7 +521,7 @@ def checked_run_inputs(
     foreign = foreign_path_message(root)
     if foreign:
         raise HTTPException(status_code=400, detail=foreign)
-    checked_root = checked_local_path(root, label="런 증거", confine_to_analysis_roots=True)
+    checked_root = checked_local_path(root, label="처리 작업 증거", confine_to_analysis_roots=True)
     checked_output = checked_run_output_dir(output_dir, root=checked_root, mode=mode, read_only=read_only)
     try:
         # Probing the root (is_file/resolve) raises EACCES on a folder the service account cannot
@@ -730,11 +735,16 @@ def build_runs_router(
         # Output roots only: an imported run's folder is written to (extract,
         # notes, reports, analyses), so it may never be an evidence folder. The
         # summary file inside it is checked too and read bounded (audit 1129 #4).
-        summary_path = checked_run_summary_path(request.output_dir, label="가져올 런 출력 폴더")
+        summary_path = checked_run_summary_path(request.output_dir, label="가져올 처리 작업 출력 폴더")
         try:
             job = store.import_completed_run(summary_path, owner=server_actor())
         except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
+        # WHY: an imported run's on-demand E01 tree reads its evidence from the image only while a
+        # provider serves it; server startup starts one per stored run, an import starts its own.
+        output_dir = job.output_dir()
+        if output_dir is not None and output_dir.is_dir():
+            ensure_lazy_trees_below(output_dir)
         return job.to_dict(include_summary=True)
 
 
@@ -780,7 +790,7 @@ def build_runs_router(
         try:
             store.remove(run_id, actor=server_actor())
         except KeyError:
-            raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except RunControlConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc))
 
@@ -791,7 +801,7 @@ def build_runs_router(
         try:
             payload = store.cancel(run_id, by=server_actor()).to_dict(include_summary=True)
         except KeyError:
-            raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except RunControlConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         payload["plan"] = store.plan_view(run_id)
@@ -813,7 +823,7 @@ def build_runs_router(
         try:
             payload = store.retry(run_id, resume=resume, owner=server_actor(), checked_request=checked_request).to_dict(include_summary=True)
         except KeyError:
-            raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         payload["retry_mode"] = "resume" if resume else "fresh"
@@ -866,7 +876,7 @@ def build_runs_router(
         try:
             return store.read_output(run_id, output_name)
         except KeyError:
-            raise HTTPException(status_code=404, detail="런 출력을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업 출력을 찾을 수 없습니다")
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         except PermissionError as exc:
@@ -886,7 +896,7 @@ def build_runs_router(
         try:
             return {"files": store.output_files(run_id)}
         except KeyError:
-            raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         except PermissionError as exc:
@@ -1370,7 +1380,7 @@ def build_runs_router(
             raise HTTPException(status_code=409, detail=run_not_finished_message(job))
         outputs = job.summary.get("outputs")
         if not isinstance(outputs, dict):
-            raise HTTPException(status_code=409, detail="런의 출력 목록을 찾을 수 없습니다")
+            raise HTTPException(status_code=409, detail="처리 작업의 출력 목록을 찾을 수 없습니다")
         conditions = row_conditions_or_422(
             time_from=time_from, time_to=time_to, weekday=weekday, hours=hours,
             offhours=offhours, tz=tz, partial=partial, content=content, geo=geo,
@@ -1870,6 +1880,9 @@ def build_runs_router(
             raise HTTPException(status_code=409, detail=run_not_finished_message(job))
         roots = allowed_source_roots(job.summary)
         items: list[dict[str, object]] = []
+        requested: dict[str, list[dict[str, str]]] = {}
+        if sum(len(row.requested_records) for row in request.rows) > 10000:
+            raise HTTPException(status_code=422, detail="선택 행은 한 번에 10,000개까지 가능합니다.")
         for row in request.rows:
             try:
                 resolved = Path(row.path).expanduser().resolve()
@@ -1881,6 +1894,8 @@ def build_runs_router(
                     detail=f"path is outside the run's allowed source roots: {row.path}",
                 )
             item: dict[str, object] = {"path": str(resolved)}
+            if row.requested_records:
+                requested.setdefault(str(resolved), []).extend(r.model_dump() for r in row.requested_records)
             if row.locator:
                 item["locator"] = row.locator
             items.append(item)
@@ -1908,6 +1923,12 @@ def build_runs_router(
             raise HTTPException(status_code=400, detail=str(exc))
         except OSError as exc:
             raise HTTPException(status_code=500, detail=str(exc))
+        if requested:
+            manifest["run_id"] = run_id
+            manifest["case_id"] = canonical_run_case(job.summary, run_id)[1]
+            manifest["requested_records_basis"] = "client selection, not verified source offsets; whole files"
+            for entry in [*manifest["entries"], *manifest["skipped"]]:
+                entry["requested_records"] = requested.get(entry["original_path"], [])
         # Who exported originals (the server's actor; GAP-5); the manifest is the export's record.
         manifest["requested_by"] = server_actor() or "local-user"
         (target / DEFAULT_EXTRACT_MANIFEST_NAME).write_text(
@@ -1991,7 +2012,7 @@ def build_runs_router(
     def _files_path_restriction(
         payload: Mapping[str, object],
         full_payload: Callable[[], Mapping[str, object]],
-        run_id: str,
+        key: tuple[object, ...] | None,
         collection: str,
         path_prefix: str | None,
         recursive: str | None,
@@ -2009,7 +2030,7 @@ def build_runs_router(
         deep = parse_bool(recursive, "recursive")
         restrict: Sequence[int] | None = None
         folder: str | None = None
-        key = files_output_key(run_id, get_output_path(store, run_id, "files"))
+        assert key is not None  # WHY: Folder row identity depends on the output revision in the scoped payload's key.
         index = FS_INDEX_CACHE.get_or_build(key, lambda: build_fs_index(key, full_payload()))
         if path_prefix is not None:
             parts = parse_folder_path(path_prefix, files_roots(payload))
@@ -2241,21 +2262,34 @@ def build_runs_router(
         )
         if big is not None and big.count(collection) is None:
             big = None
-        payload = big.payload_with_placeholders(FILES_COLLECTIONS) if big is not None else get_named_output(store, run_id, "files")
+        key = None
+        if big is not None:
+            payload = big.payload_with_placeholders(FILES_COLLECTIONS)
+            key = files_output_key(run_id, big.path, big.revision)
+        elif path_prefix is not None or special is not None:
+            key, payload = stable_files_payload(store, run_id)
+        else:
+            payload = get_named_output(store, run_id, "files")
         restrict, path_filter = _files_path_restriction(
             payload,
-            (lambda: {**payload, **{key: LazyRows(big, key) for key in FILES_COLLECTIONS if big.count(key) is not None}})
+            (lambda: {**payload, **{name: LazyRows(big, name) for name in FILES_COLLECTIONS if big.count(name) is not None}})
             if big is not None
-            else (lambda: get_named_output(store, run_id, "files")),
-            run_id,
+            else (lambda: payload),
+            key,
             collection,
             path_prefix,
             recursive,
             special,
         )
-        if big is not None and (restrict is None or len(restrict) > PREFETCH_ROWS_MAX):
+        # WHY: The page offset applies directly to the ordered folder index only when no category or other filter needs to scan the selection.
+        prefetch = restrict
+        if big is not None and restrict is not None and not wanted:
+            prefetch = restrict[offset : offset + limit]
+        if big is not None and (prefetch is None or len(prefetch) > PREFETCH_ROWS_MAX):
+            current, payload = stable_files_payload(store, run_id)
+            if current != key:
+                raise StaleIndexError("files changed while applying a folder filter")
             big = None
-            payload = get_named_output(store, run_id, "files")
         if (flag_query.active or wanted or conditions is not None or wanted_ext is not None or text_tokens is not None or restrict is not None) and limit <= 0:
             raise HTTPException(status_code=400, detail=FILTER_LIMIT_MESSAGE)
         source_rows: list[object] | None = None
@@ -2281,7 +2315,7 @@ def build_runs_router(
             all_rows: Sequence[object] = (
                 source_rows
                 if source_rows is not None
-                else PrefetchedRows(big, collection, restrict or ())
+                else PrefetchedRows(big, collection, prefetch or ())
                 if big is not None
                 else (payload.get(collection) if isinstance(payload.get(collection), list) else [])
             )
@@ -2370,7 +2404,7 @@ def build_runs_router(
         page["inventory_count"] = len(inventory) if inventory is not None else None
         if inventory is None:
             page["inventory_note"] = (
-                "이 런의 files 출력에 inventory가 없습니다(parser-quality r2 이전 런이거나 inventory 기록 비활성). "
+                "이 처리 작업의 files 출력에 inventory가 없습니다(parser-quality r2 이전 처리 작업이거나 inventory 기록 비활성). "
                 "선택 범주 밖 파일(기타 포함)은 후보 목록에 없습니다."
             )
         try:

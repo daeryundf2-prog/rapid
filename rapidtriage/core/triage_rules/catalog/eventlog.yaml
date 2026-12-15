@@ -744,3 +744,61 @@ rules:
   status: verified
   params:
     min_channel_events: 100
+- id: eventlog.defender_exclusion_added
+  family: eventlog-event
+  grade: A
+  label_ko: Defender 제외 목록 추가
+  rationale_ko: 'Defender 5007 설정 변경의 NewValue 또는 레지스트리 집이 Exclusions 경로: 해당 경로가 실시간 보호 검사 대상에서 제외됨(악성코드 은닉 목적).'
+  false_positive_ko: 정책상 배포 도구가 빌드/리포지토리 폴더를 제외하는 정상 운영 설정.
+  sources:
+  - https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus
+  version: 1
+  status: provisional
+  params: {}
+- id: eventlog.system_time_changed
+  family: eventlog-event
+  grade: B
+  label_ko: 시스템 시간 변경(4616)
+  rationale_ko: '4616 시스템 시간 변경: 타임스탬프 위조, 로그 순서 교란에 쓰임. ProcessName이 w32time이면 시간 동기화로 보고 제외, 그 외에는 모두 집계하고 확인 불가를 밝힌다.'
+  false_positive_ko: 정상적인 시간 동기화(w32time)로 ProcessName이 남지 않는 환경.
+  sources:
+  - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4616
+  - https://attack.mitre.org/techniques/T1070/006/
+  version: 1
+  status: provisional
+  params: {}
+- id: eventlog.bits_non_microsoft_transfer
+  family: eventlog-event
+  grade: B
+  label_ko: BITS 전송(비-Microsoft 대상)
+  rationale_ko: 'Microsoft-Windows-Bits-Client/Operational 전송 URL의 호스트가 Microsoft/Windows Update 도메인이 아님: BITS는 방화벽 우회용 페이로드 다운로더로 자주 쓰임.'
+  false_positive_ko: 내부 배포 서버, 허용 목록에 없는 정상 업데이트 CDN.
+  sources:
+  - https://attack.mitre.org/techniques/T1197/
+  version: 1
+  status: provisional
+  params: {}
+- id: eventlog.suspicious_powershell
+  family: eventlog-event
+  grade: B
+  label_ko: 의심스러운 PowerShell(4103/4104/400/800)
+  rationale_ko: 'PowerShell 엔진/모듈 로깅에 -EncodedCommand/-enc, NonInteractive+숨김 창, 또는 IEX/DownloadString/Invoke-WebRequest와 URL 조합: 은닉 실행.'
+  false_positive_ko: 관리 스크립트, 배포 도구.
+  sources:
+  - https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows
+  - https://attack.mitre.org/techniques/T1059/001/
+  version: 1
+  status: provisional
+  params: {}
+- id: eventlog.account_deleted
+  family: eventlog-event
+  grade: B
+  label_ko: 로컬 계정 삭제(4726)
+  rationale_ko: '4726 로컬 계정 삭제: 흔적 은닉, 계정 정리를 가장한 공격자의 후적 제거 시도에서 흔히 보임.'
+  false_positive_ko: 정상적인 계정 정리(퇴사자/임시 계정).
+  sources:
+  - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4726
+  - https://attack.mitre.org/techniques/T1531/
+  version: 1
+  status: provisional
+  params: {}

@@ -1,4 +1,4 @@
-# RapidForensic Recovery Engine PRD
+# Rapid Recovery Engine PRD
 
 Status: approved for engineering implementation
 Date: 2026-05-31

@@ -1,6 +1,6 @@
-# RapidForensic Forensic Artifact Omission Audit
+# Rapid Forensic Artifact Omission Audit
 
-This audit is intentionally strict. It compares the current RapidForensic implementation against a Maestro/WISDOM-style
+This audit is intentionally strict. It compares the current Rapid implementation against a Maestro/WISDOM-style
 single-case forensic workbench expectation and marks items that are absent, shallow, or not yet independently validated.
 
 ## Current Implementation Evidence
@@ -118,7 +118,7 @@ the following exist:
 4. Tests cover normal, corrupt, deleted/slack, and large-case behavior where applicable.
 5. At least one known-answer or trusted-tool diff validates the parser output.
 
-RapidForensic now includes a machine-readable taxonomy guardrail:
+Rapid now includes a machine-readable taxonomy guardrail:
 
 ```bash
 rapidtriage taxonomy-audit --output rapidtriage-taxonomy-audit.json

@@ -1,5 +1,7 @@
 # AXIOM 카테고리 ↔ RapidTriage 아티팩트 커버리지 비교 (2026-10-06)
 
+> 현재 제품 이름은 Rapid입니다.
+
 기준: `D:\윤제호` AXIOM보내기 139개 카테고리 (xlsx 1개 = 1카테고리).
 우리 측 기준: `rapidtriage` 코드베이스에 정의된 `artifact_type` 리터럴 202개
 (`discover_artifact_type_literals` 실측).

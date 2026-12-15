@@ -27,6 +27,7 @@ import { DisabledReason } from "../../a11y/primitives";
 import { ApiError, downloadFile } from "../../api/client";
 import { DOCS_MATCHED } from "../../api/collections";
 import type { RunExtractResult } from "../../api/extract";
+import { getExportContext } from "../../api/reviewTools";
 import { getRunTree } from "../../api/runs";
 import { VerdictShape } from "../../components/VerdictGlyph";
 import { WaitPanel } from "../../components/WaitPanel";
@@ -34,7 +35,7 @@ import { ZoneTime } from "../../components/ZoneTime";
 import type { CollectionRef, GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { Icon } from "../../icons";
-import { useTimezone } from "../../state/hooks";
+import { useRoute as useShellRoute, useTimezone } from "../../state/hooks";
 import { emit, gridSorted, surfaceOf } from "../../telemetry/telemetry";
 import { headerZone } from "../../utils/time";
 import { runCommandId } from "../analysis/commands";
@@ -43,6 +44,8 @@ import type { FilterBarVariant } from "../filters/FilterBar";
 import { hasActiveFilters } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { noteKindTypeCounts, useCatalog } from "../flags/catalog";
+import { downloadCsv } from "../review/csv";
+import { csvFileName } from "../review/gridTools";
 import { flagsPartialNotice, flagsUnavailableReason, mergedKindNode, policyAbsences } from "../tree/model";
 import { ErrorState } from "../views/ViewState";
 import { useDensity, useGridLocalStore, useRoute, useSelection, useToast, useViewerTarget } from "./adapter";
@@ -91,7 +94,9 @@ import {
   resultSentence,
   uniformColumns,
 } from "./gridUtils";
+import { ReportStrip } from "./ReportStrip";
 import { RowMenu } from "./RowMenu";
+import { draftColumns, draftCsv, draftSelection } from "./reportDraft";
 import {
   type CellValue,
   type ColumnSpec,
@@ -309,6 +314,21 @@ export function DataGrid(props: DataGridProps = {}) {
   const typeFamily = ref.id === "artifacts" ? (artifactTypeFamily(columnTypes) ?? "") : "";
   // The catalogue (bundled fallback, then the server's) picks family layouts: a new one rebuilds them.
   const catalog = useCatalog();
+  const shell = useShellRoute();
+  const reportable =
+    runId && ["artifacts", "analysis", "files", "timeline", "docs", "indicators", "review"].includes(ref.id);
+  const reporting = Boolean(reportable && shell.route.report);
+  const draftContext = useQuery({
+    queryKey: ["export-context", runId, ref.id === "review"],
+    queryFn: () => getExportContext(runId as string, ref.id === "review"),
+    enabled: reporting,
+    retry: false,
+  });
+  const exportContext = draftContext.isError ? undefined : draftContext.data;
+  const reportColumns = useMemo(
+    () => (reporting && runId ? draftColumns(runId, exportContext, catalog) : []),
+    [reporting, runId, exportContext, catalog],
+  );
   // Shared with the tree (same query key): the run's artifact types (exact server values) for the
   // 유형 menu and the 유형(정확히) suggestions — loaded rows alone shrink once a 유형 filter applies.
   // Its per-kind type counts also give a kind the catalogue reaches only through its types (or a
@@ -356,7 +376,15 @@ export function DataGrid(props: DataGridProps = {}) {
     [ref.id, ref.kind, runTree.data],
   );
   const cq = useCollectionQuery(
-    { ref, offset: 0, limit: PAGE_SIZE, text: q || undefined, search: route.search, sort: routeSort },
+    {
+      ref,
+      offset: 0,
+      limit: PAGE_SIZE,
+      text: q || undefined,
+      search: route.search,
+      sort: routeSort,
+      reviewReport: reporting && ref.id === "review",
+    },
     { runId, typeOptions: treeTypes },
   );
   const analysisRowTypesSig =
@@ -432,7 +460,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const filtersActive = useFilterStore((s) => hasActiveFilters(s.filters));
   const patchFilters = useFilterStore((s) => s.patchFilters);
   const [filterRowOpen, setFilterRowOpen] = useState(() => (columnFilters?.length ?? 0) > 0);
-  const filterRowShown = filterRowOpen && ref.id !== "intake";
+  const filterRowShown = !reporting && filterRowOpen && ref.id !== "intake";
   const onColumnFilter = useCallback(
     (col: string, op: "<" | ">" | ":", value: string) => {
       const current = useFilterStore.getState().filters.columns ?? [];
@@ -566,7 +594,7 @@ export function DataGrid(props: DataGridProps = {}) {
   );
 
   // AXIOM preset: chip column first (pinned after the select cell), then the two-line title.
-  const orderedColumns = useMemo(() => {
+  const normalColumns = useMemo(() => {
     if (preset !== "axiom") return columns;
     const pinned = columns.find((c) => c.id === AXIOM_PINNED);
     const title = columns.find((c) => c.id === "title");
@@ -574,24 +602,30 @@ export function DataGrid(props: DataGridProps = {}) {
     return [...lead, ...columns.filter((c) => !lead.includes(c))];
   }, [columns, preset]);
 
+  // WHY: Keeping raw columns as hidden sort keys lets the draft preserve the analyst's filter and evidence order.
+  const orderedColumns = useMemo(
+    () => (reporting ? [...normalColumns, ...reportColumns] : normalColumns),
+    [reporting, normalColumns, reportColumns],
+  );
+
   // Responsive default layout (분석 기본 preset only): a default column with no value in any
   // loaded row goes (시각, 판정 … — review #9), so does one whose loaded rows all read the same
   // (X7: the column note above the table names that value), then the lowest-priority columns go
   // while their minimum widths exceed the grid width. 항목 (the first column) always stays.
   const widthPriority = useMemo(
-    () => (preset === "analysis" ? def.widthPriority?.(ref, columnTypes) : undefined),
-    [preset, def, ref, columnTypes],
+    () => (!reporting && preset === "analysis" ? def.widthPriority?.(ref, columnTypes) : undefined),
+    [preset, def, ref, columnTypes, reporting],
   );
   const loadedRows = cq.loadedRows;
   // Empty / uniform candidates: the priority list past 항목, else every shown column past the first.
   const autoCandidates = useMemo(() => {
-    if (preset !== "analysis") return [];
+    if (reporting || preset !== "analysis") return [];
     if (widthPriority) return widthPriority.slice(1);
     return orderedColumns
       .slice(1)
       .filter((c) => visibility[c.id] !== false)
       .map((c) => c.id);
-  }, [preset, widthPriority, orderedColumns, visibility]);
+  }, [preset, widthPriority, orderedColumns, visibility, reporting]);
   // A column the user filters or sorts by stays (review P2-2), like one shown explicitly.
   const autoKeep = useMemo(
     () =>
@@ -636,11 +670,12 @@ export function DataGrid(props: DataGridProps = {}) {
     paneWidth,
   ]);
   const tableVisibility = useMemo(() => {
+    if (reporting) return Object.fromEntries(orderedColumns.map((c) => [c.id, c.id.startsWith("report:")]));
     if (autoHidden.size === 0) return visibility;
     const next = { ...visibility };
     for (const id of autoHidden.keys()) next[id] = false;
     return next;
-  }, [visibility, autoHidden]);
+  }, [visibility, autoHidden, reporting, orderedColumns]);
   // AXIOM's two-line titles need at least the roomy 32px row, and a shown label-over-value column
   // the stacked row; both are properties of the columns on screen, not a change of the global
   // density preference (review nit).
@@ -693,7 +728,7 @@ export function DataGrid(props: DataGridProps = {}) {
   });
 
   const visibleColumns = table.getVisibleLeafColumns();
-  const specById = useMemo(() => new Map(columns.map((c) => [c.id, c])), [columns]);
+  const specById = useMemo(() => new Map(orderedColumns.map((c) => [c.id, c])), [orderedColumns]);
   const headerNotes = useMemo(() => {
     const out = new Map<string, string>();
     for (const spec of columns) {
@@ -1244,7 +1279,27 @@ export function DataGrid(props: DataGridProps = {}) {
     tagPromptOpen,
   );
 
+  const visibleForDraft = compactMode ? displayRows : loadedRows;
+  const draft = useMemo(
+    () => (reporting || ref.id === "review" ? draftSelection(visibleForDraft, selectedKeys) : null),
+    [reporting, ref.id, visibleForDraft, selectedKeys],
+  );
+  const draftReason = cq.error
+    ? "목록 오류 · 다시 불러오세요"
+    : cq.isLoading || (ref.id === "review" && cq.isFetching) || sortBuilding || draftContext.isFetching
+      ? "불러오는 중"
+      : (draft?.reason ?? "");
+  const exportDraft = () => {
+    if (!runId || !draft || draftReason) return draftReason || "선택을 확인하세요";
+    if (pendingRange.current && !pendingRange.current.complete) return "범위 선택을 마친 뒤 다시 시도하세요";
+    const name = csvFileName(runId, "report-draft", draft.rows.length);
+    downloadCsv(name, draftCsv(draft.rows, reportColumns));
+    return `초안 CSV 다운로드 요청: ${name}`;
+  };
+
   const host: GridCommandHost = {
+    reportDraft: reporting ? { reason: draftReason, download: exportDraft } : undefined,
+    exportIssue: ref.id === "review" && selectedKeys.size ? draftReason : undefined,
     runId,
     collection: ref,
     getFocusedRow: () => focusedRow,
@@ -1332,6 +1387,7 @@ export function DataGrid(props: DataGridProps = {}) {
     return s ? (s.desc ? "descending" : "ascending") : "none";
   };
   const sortReason = (spec: ColumnSpec): string | null => {
+    if (reporting) return "원시 목록에서 정렬 순서를 바꿀 수 있습니다";
     if (!serverSorted) return null;
     if (!artifactKind && !isTimeline) return isAnalysis ? SORT_ANALYSIS_REASON : SORT_KIND_REASON;
     return spec.sortKey ? null : (spec.unsortableReason ?? SORT_COLUMN_REASON);
@@ -1352,6 +1408,7 @@ export function DataGrid(props: DataGridProps = {}) {
     );
   };
   const cycleSort = (spec: ColumnSpec) => {
+    if (reporting) return;
     const current = sortOf(spec);
     if (serverSorted && (sortReason(spec) || !spec.sortKey)) return;
     // The third click clears the sort: only an applied order is reported.
@@ -1626,6 +1683,30 @@ export function DataGrid(props: DataGridProps = {}) {
           : undefined
       }
     >
+      {ref.id === "review" && (
+        <div className="grid-colnote">
+          원본 추출은 파일 전체를 복사합니다. 태그하지 않은 기록도 포함될 수 있습니다. 선택 행만 필요하면
+          CSV를 사용하세요.
+        </div>
+      )}
+      {reportable && runId && (
+        <ReportStrip
+          runId={runId}
+          columns={reportColumns}
+          focused={focusedRow}
+          selection={selectedKeys.size}
+          reason={draftReason}
+          filters={columnFilters?.length ?? 0}
+          toggle={() => shell.patchRoute({ report: reporting ? undefined : true }, { replace: true })}
+          download={() => {
+            try {
+              toast.show(exportDraft(), "info");
+            } catch {
+              toast.show("초안 CSV 다운로드 실패", "error");
+            }
+          }}
+        />
+      )}
       <GridToolbar
         filterRef={filterRef}
         query={q}
@@ -1635,9 +1716,9 @@ export function DataGrid(props: DataGridProps = {}) {
         reviewStatus={ref.id === "review" ? ref.status : undefined}
         onReviewStatus={(status) => route.navigate({ id: "review", ...(status ? { status } : {}) }, q)}
         kindOptions={kindOptions}
-        display={{ preset, onPreset: choosePreset, density, onDensity: setDensity }}
+        display={reporting ? undefined : { preset, onPreset: choosePreset, density, onDensity: setDensity }}
         resultCount={runId ? { count: cq.isLoading ? null : resultCount, loading: cq.isLoading } : undefined}
-        trailing={columnMenu}
+        trailing={reporting ? undefined : columnMenu}
         channelGroupLabels={channelGroupLabels}
         extra={
           ref.id === "docs" ? (

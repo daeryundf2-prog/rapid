@@ -170,7 +170,7 @@ describe("App shell", () => {
     expect(screen.queryByRole("navigation", { name: "탐색 트리" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "뷰어 패널" })).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "Rapid" })).toBeTruthy();
-    for (const name of ["케이스 만들기", "케이스 열기", "케이스 없이 빠른 런", "샘플"])
+    for (const name of ["케이스 만들기", "케이스 열기", "케이스 없이 빠른 처리 작업", "샘플"])
       expect(screen.getByRole("button", { name })).toBeTruthy();
     const recent = await screen.findByRole("link", { name: /case1\.E01/ });
     expect(recent.getAttribute("href")).toBe("#/case/run-aaaaaaaa/intake");
@@ -241,7 +241,7 @@ describe("App shell", () => {
   it("global search routes to the search collection", async () => {
     renderApp();
     act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
-    const input = screen.getByLabelText("이 런 전체에서 검색");
+    const input = screen.getByLabelText("이 처리 작업 전체에서 검색");
     fireEvent.change(input, { target: { value: "powershell" } });
     fireEvent.submit(input);
     expect(window.location.hash).toBe("#/case/run-aaaaaaaa/explore/search?q=powershell");

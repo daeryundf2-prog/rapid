@@ -11,6 +11,7 @@ import "../../review/review.css";
 import { useViewPrefs } from "../../review/viewPrefs";
 import { errorText, useAsync } from "../useAsync";
 import { EvidenceImage } from "./EvidenceImage";
+import { ImageStage } from "./ImageStage";
 import { classificationText, ocrEmptyNote } from "./imageLabels";
 import { latestOcrFailure } from "./ocrFailure";
 import { Unavailable } from "./Unavailable";
@@ -75,6 +76,11 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
       <div className="image-main">
         <figure className="image-figure">
           <EvidenceImage
+            frame={(element) => (
+              <ImageStage width={image.width} height={image.height} label={preview.name}>
+                {element}
+              </ImageStage>
+            )}
             runId={runId}
             path={preview.path}
             alt={preview.name}

@@ -1,5 +1,5 @@
 {
- "version": "8647d43ef1f3121f",
+ "version": "0a5e476906fd82c9",
  "families": [
   {
    "id": "sam-account",
@@ -25,10 +25,6 @@
      ]
     },
     {
-     "key": "well_known_account_ko",
-     "label": "기본 계정"
-    },
-    {
      "key": "full_name",
      "semantic": "person",
      "label": "전체 이름"
@@ -40,6 +36,26 @@
       "rid_decimal"
      ],
      "format": "number"
+    },
+    {
+     "key": "logon_count",
+     "label": "로그온 수",
+     "format": "number"
+    },
+    {
+     "key": "account_disabled",
+     "label": "사용 안 함"
+    },
+    {
+     "key": "auto_logon",
+     "label": "자동 로그온",
+     "derive": "auto_logon"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "well_known_account_ko",
+     "label": "기본 계정"
     },
     {
      "key": "rid_hex",
@@ -54,11 +70,6 @@
       "user_sid"
      ],
      "format": "sid"
-    },
-    {
-     "key": "logon_count",
-     "label": "로그온 수",
-     "format": "number"
     },
     {
      "key": "failed_logon_count",
@@ -76,22 +87,11 @@
      ]
     },
     {
-     "key": "account_disabled",
-     "label": "사용 안 함"
-    },
-    {
      "key": "last_failed_logon_at",
      "label": "마지막 로그온 실패",
      "format": "time",
      "ts_kind": "last-failed-logon"
     },
-    {
-     "key": "auto_logon",
-     "label": "자동 로그온",
-     "derive": "auto_logon"
-    }
-   ],
-   "aux_columns": [
     {
      "key": "account_locked",
      "label": "잠김"
@@ -291,6 +291,30 @@
      "format": "path"
     },
     {
+     "key": "command_line",
+     "label": "명령줄",
+     "aliases": [
+      "action_preview"
+     ],
+     "format": "mono"
+    },
+    {
+     "key": "author",
+     "semantic": "account",
+     "label": "작성자"
+    },
+    {
+     "key": "user_id",
+     "semantic": "account",
+     "label": "실행 계정(UserId)"
+    },
+    {
+     "key": "run_level",
+     "label": "실행 수준"
+    }
+   ],
+   "aux_columns": [
+    {
      "key": "command",
      "semantic": "path",
      "label": "명령",
@@ -305,39 +329,15 @@
      "format": "mono"
     },
     {
-     "key": "command_line",
-     "label": "명령줄",
-     "aliases": [
-      "action_preview"
-     ],
-     "format": "mono"
-    },
-    {
      "key": "working_directory",
      "semantic": "path",
      "label": "작업 폴더",
      "format": "path"
     },
     {
-     "key": "author",
-     "semantic": "account",
-     "label": "작성자"
-    },
-    {
-     "key": "user_id",
-     "semantic": "account",
-     "label": "실행 계정(UserId)"
-    },
-    {
      "key": "logon_type",
      "label": "로그온 방식"
     },
-    {
-     "key": "run_level",
-     "label": "실행 수준"
-    }
-   ],
-   "aux_columns": [
     {
      "key": "trigger_types",
      "label": "트리거"
@@ -1133,6 +1133,13 @@
      "format": "number"
     },
     {
+     "key": "source_size",
+     "label": "크기",
+     "format": "bytes"
+    }
+   ],
+   "aux_columns": [
+    {
      "key": "compression_ratio",
      "label": "압축 비율",
      "format": "number"
@@ -1152,13 +1159,6 @@
      "label": "경로 이탈 항목",
      "format": "number"
     },
-    {
-     "key": "source_size",
-     "label": "크기",
-     "format": "bytes"
-    }
-   ],
-   "aux_columns": [
     {
      "key": "risk_flags",
      "label": "위험 표시"
@@ -1208,6 +1208,15 @@
      "format": "number"
     },
     {
+     "key": "visit_duration_seconds",
+     "label": "머문 시간",
+     "aliases": [
+      "visit_duration_micros"
+     ]
+    }
+   ],
+   "aux_columns": [
+    {
      "key": "typed_count",
      "label": "직접 입력 수",
      "format": "number"
@@ -1235,15 +1244,6 @@
      "label": "외부 참조 URL",
      "format": "url"
     },
-    {
-     "key": "visit_duration_seconds",
-     "label": "머문 시간",
-     "aliases": [
-      "visit_duration_micros"
-     ]
-    }
-   ],
-   "aux_columns": [
     {
      "key": "visit_time_raw",
      "label": "방문 시각(원문 WebKit)",
@@ -1300,22 +1300,6 @@
      "format": "url"
     },
     {
-     "key": "tab_url",
-     "semantic": "url",
-     "label": "탭 URL",
-     "format": "url"
-    },
-    {
-     "key": "referrer",
-     "semantic": "url",
-     "label": "참조 URL",
-     "aliases": [
-      "tab_referrer_url",
-      "site_url"
-     ],
-     "format": "url"
-    },
-    {
      "key": "target_path",
      "semantic": "path",
      "label": "대상 경로",
@@ -1345,6 +1329,24 @@
      "aliases": [
       "danger_type"
      ]
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "tab_url",
+     "semantic": "url",
+     "label": "탭 URL",
+     "format": "url"
+    },
+    {
+     "key": "referrer",
+     "semantic": "url",
+     "label": "참조 URL",
+     "aliases": [
+      "tab_referrer_url",
+      "site_url"
+     ],
+     "format": "url"
     },
     {
      "key": "interrupt_reason",
@@ -1353,9 +1355,7 @@
     {
      "key": "opened",
      "label": "열림"
-    }
-   ],
-   "aux_columns": [
+    },
     {
      "key": "mime_type",
      "label": "파일 형식 (MIME)",
@@ -3960,10 +3960,6 @@
      "label": "제목"
     },
     {
-     "key": "subject",
-     "label": "주제"
-    },
-    {
      "key": "author",
      "semantic": "person",
      "label": "작성자",
@@ -3975,6 +3971,22 @@
      "key": "last_modified_by",
      "semantic": "person",
      "label": "마지막 수정자"
+    },
+    {
+     "key": "page_count",
+     "label": "쪽 수",
+     "format": "number"
+    },
+    {
+     "key": "word_count",
+     "label": "단어 수",
+     "format": "number"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "subject",
+     "label": "주제"
     },
     {
      "key": "lock_owner",
@@ -3993,18 +4005,6 @@
      "key": "company",
      "label": "회사"
     },
-    {
-     "key": "page_count",
-     "label": "쪽 수",
-     "format": "number"
-    },
-    {
-     "key": "word_count",
-     "label": "단어 수",
-     "format": "number"
-    }
-   ],
-   "aux_columns": [
     {
      "key": "manager",
      "semantic": "person",
@@ -5912,16 +5912,18 @@
      ]
     },
     {
-     "key": "product_name",
-     "label": "제품"
-    },
-    {
      "key": "publisher",
      "label": "게시자",
      "aliases": [
       "driver_company",
       "manufacturer"
      ]
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "product_name",
+     "label": "제품"
     },
     {
      "key": "version",
@@ -5951,9 +5953,7 @@
       "size"
      ],
      "format": "bytes"
-    }
-   ],
-   "aux_columns": [
+    },
     {
      "key": "device_path",
      "label": "장치 경로",
@@ -15893,6 +15893,27 @@
      "format": "mono"
     },
     {
+     "key": "last_arrival_at",
+     "label": "마지막 연결",
+     "format": "time",
+     "ts_kind": "last-connected"
+    },
+    {
+     "key": "last_removal_at",
+     "label": "마지막 분리",
+     "format": "time",
+     "ts_kind": "last-removal"
+    },
+    {
+     "key": "drive_letters",
+     "label": "드라이브 문자",
+     "aliases": [
+      "drive_letter"
+     ]
+    }
+   ],
+   "aux_columns": [
+    {
      "key": "serial_is_os_generated",
      "label": "OS가 만든 시리얼"
     },
@@ -15925,27 +15946,6 @@
       "device_class_id"
      ]
     },
-    {
-     "key": "last_arrival_at",
-     "label": "마지막 연결",
-     "format": "time",
-     "ts_kind": "last-connected"
-    },
-    {
-     "key": "last_removal_at",
-     "label": "마지막 분리",
-     "format": "time",
-     "ts_kind": "last-removal"
-    },
-    {
-     "key": "drive_letters",
-     "label": "드라이브 문자",
-     "aliases": [
-      "drive_letter"
-     ]
-    }
-   ],
-   "aux_columns": [
     {
      "key": "volume_guids",
      "semantic": "device",
@@ -19850,6 +19850,79 @@
    "params": {
     "min_channel_events": 100
    }
+  },
+  {
+   "id": "eventlog.defender_exclusion_added",
+   "family": "eventlog-event",
+   "grade": "A",
+   "label_ko": "Defender 제외 목록 추가",
+   "rationale_ko": "Defender 5007 설정 변경의 NewValue 또는 레지스트리 집이 Exclusions 경로: 해당 경로가 실시간 보호 검사 대상에서 제외됨(악성코드 은닉 목적).",
+   "false_positive_ko": "정책상 배포 도구가 빌드/리포지토리 폴더를 제외하는 정상 운영 설정.",
+   "sources": [
+    "https://learn.microsoft.com/en-us/defender-endpoint/troubleshoot-microsoft-defender-antivirus"
+   ],
+   "version": 1,
+   "status": "provisional",
+   "params": {}
+  },
+  {
+   "id": "eventlog.system_time_changed",
+   "family": "eventlog-event",
+   "grade": "B",
+   "label_ko": "시스템 시간 변경(4616)",
+   "rationale_ko": "4616 시스템 시간 변경: 타임스탬프 위조, 로그 순서 교란에 쓰임. ProcessName이 w32time이면 시간 동기화로 보고 제외, 그 외에는 모두 집계하고 확인 불가를 밝힌다.",
+   "false_positive_ko": "정상적인 시간 동기화(w32time)로 ProcessName이 남지 않는 환경.",
+   "sources": [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4616",
+    "https://attack.mitre.org/techniques/T1070/006/"
+   ],
+   "version": 1,
+   "status": "provisional",
+   "params": {}
+  },
+  {
+   "id": "eventlog.bits_non_microsoft_transfer",
+   "family": "eventlog-event",
+   "grade": "B",
+   "label_ko": "BITS 전송(비-Microsoft 대상)",
+   "rationale_ko": "Microsoft-Windows-Bits-Client/Operational 전송 URL의 호스트가 Microsoft/Windows Update 도메인이 아님: BITS는 방화벽 우회용 페이로드 다운로더로 자주 쓰임.",
+   "false_positive_ko": "내부 배포 서버, 허용 목록에 없는 정상 업데이트 CDN.",
+   "sources": [
+    "https://attack.mitre.org/techniques/T1197/"
+   ],
+   "version": 1,
+   "status": "provisional",
+   "params": {}
+  },
+  {
+   "id": "eventlog.suspicious_powershell",
+   "family": "eventlog-event",
+   "grade": "B",
+   "label_ko": "의심스러운 PowerShell(4103/4104/400/800)",
+   "rationale_ko": "PowerShell 엔진/모듈 로깅에 -EncodedCommand/-enc, NonInteractive+숨김 창, 또는 IEX/DownloadString/Invoke-WebRequest와 URL 조합: 은닉 실행.",
+   "false_positive_ko": "관리 스크립트, 배포 도구.",
+   "sources": [
+    "https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_logging_windows",
+    "https://attack.mitre.org/techniques/T1059/001/"
+   ],
+   "version": 1,
+   "status": "provisional",
+   "params": {}
+  },
+  {
+   "id": "eventlog.account_deleted",
+   "family": "eventlog-event",
+   "grade": "B",
+   "label_ko": "로컬 계정 삭제(4726)",
+   "rationale_ko": "4726 로컬 계정 삭제: 흔적 은닉, 계정 정리를 가장한 공격자의 후적 제거 시도에서 흔히 보임.",
+   "false_positive_ko": "정상적인 계정 정리(퇴사자/임시 계정).",
+   "sources": [
+    "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4726",
+    "https://attack.mitre.org/techniques/T1531/"
+   ],
+   "version": 1,
+   "status": "provisional",
+   "params": {}
   },
   {
    "id": "execution.suspicious_path",

@@ -1,4 +1,4 @@
-# RapidTriage LTS And Hotfix Policy
+# Rapid LTS And Hotfix Policy
 
 ## Branching
 

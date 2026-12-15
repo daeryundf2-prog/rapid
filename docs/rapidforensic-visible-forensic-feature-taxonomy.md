@@ -1,4 +1,4 @@
-# RapidForensic 사용자 노출 포렌식 기능 세분화
+# Rapid 사용자 노출 포렌식 기능 세분화
 
 최신화 기준: 2026-05-15, branch `codex/rapidforensic-complete`, remote `origin/codex/rapidforensic-complete`.
 
@@ -1157,7 +1157,7 @@ GUI 노출 계약:
 
 중요한 제한:
 
-1. FDE unlock 자체는 아직 외부 workflow다. RapidTriage는 키를 보관하거나 on-the-fly decryption을 수행하지 않는다.
+1. FDE unlock 자체는 아직 외부 workflow다. Rapid는 키를 보관하거나 on-the-fly decryption을 수행하지 않는다.
 2. Snapshot 후보는 mounted/exported folder 기준이며, E01 내부 VSS/APFS snapshot을 직접 mount하는 기능은 아직 아니다.
 3. Carving은 bounded signature 후보 탐지이며 전체 비할당 영역 구조 분석이나 SQLite deleted-row 복원과 동일하지 않다.
 
@@ -1187,7 +1187,7 @@ EVTX provider message rendering, EVTX corrupt/deleted recovery, Registry deleted
 
 ## 37. 2026-05-14 구현 반영: proprietary container/mailbox workflow 노출 정정
 
-AD1/L01/Lx01/AFF/AFF4/XVA와 PST/OST/MSG는 "외부 도구 없이는 완전 네이티브 파싱 불가"라는 이유로 GUI에서 외부필요처럼 보였지만, 실제로는 RapidTriage가 source hash, export-first workflow, sidecar manifest, bounded candidate inventory, citation manifest를 이미 만든다. 따라서 사용자는 기능 카드에서 이 결과를 찾아야 하며, 상태는 `외부 자료 필요`가 아니라 `부분 구현`이 정확하다.
+AD1/L01/Lx01/AFF/AFF4/XVA와 PST/OST/MSG는 "외부 도구 없이는 완전 네이티브 파싱 불가"라는 이유로 GUI에서 외부필요처럼 보였지만, 실제로는 Rapid가 source hash, export-first workflow, sidecar manifest, bounded candidate inventory, citation manifest를 이미 만든다. 따라서 사용자는 기능 카드에서 이 결과를 찾아야 하며, 상태는 `외부 자료 필요`가 아니라 `부분 구현`이 정확하다.
 
 부분 구현으로 승격한 capability:
 
@@ -1210,7 +1210,7 @@ AD1/L01/Lx01/AFF/AFF4/XVA와 PST/OST/MSG는 "외부 도구 없이는 완전 네�
 
 ## 38. 2026-05-14 구현 반영: FDE unlock operator runbook
 
-BitLocker, FileVault, LUKS는 포렌식 입력 단계에서 매우 중요하지만 RapidTriage가 임의로 키를 추출하거나 암호화 볼륨을 on-the-fly로 해제하는 기능은 아직 없다. 이번 라운드에서는 이 항목을 `외부 자료 필요`로 정직하게 유지하되, 분석자가 GUI/API preflight에서 바로 다음 행동을 알 수 있도록 `fde_operator_runbook`을 `recovery_unlock_profile.fde_unlock_workflow`에 추가했다.
+BitLocker, FileVault, LUKS는 포렌식 입력 단계에서 매우 중요하지만 Rapid가 임의로 키를 추출하거나 암호화 볼륨을 on-the-fly로 해제하는 기능은 아직 없다. 이번 라운드에서는 이 항목을 `외부 자료 필요`로 정직하게 유지하되, 분석자가 GUI/API preflight에서 바로 다음 행동을 알 수 있도록 `fde_operator_runbook`을 `recovery_unlock_profile.fde_unlock_workflow`에 추가했다.
 
 추가된 산출물:
 
@@ -1218,7 +1218,7 @@ BitLocker, FileVault, LUKS는 포렌식 입력 단계에서 매우 중요하지�
 | --- | --- |
 | `fde_operator_runbook.profile_version` | runbook schema version. 현재 `fde-operator-runbook-v1`이다. |
 | `fde_operator_runbook.product_hints` | bounded prefix scan에서 탐지한 BitLocker/FileVault/LUKS 후보. |
-| `fde_operator_runbook.accepted_inputs` | RapidTriage가 후속 분석에 받을 수 있는 decrypted mounted folder, decrypted raw/export image, vendor/tool manifest, authority note/unlock log 목록. |
+| `fde_operator_runbook.accepted_inputs` | Rapid가 후속 분석에 받을 수 있는 decrypted mounted folder, decrypted raw/export image, vendor/tool manifest, authority note/unlock log 목록. |
 | `fde_operator_runbook.unlock_tracks` | BitLocker/FileVault/LUKS별 필요한 자료, operator tool 예시, 보고서에 붙일 proof checklist. |
 | `fde_operator_runbook.qc_checklist` | source hash, authority note, unlock log, decrypted export hash, decrypted root 재분석 여부를 확인하는 QC 항목. |
 | `fde_operator_runbook.report_blockers` | 법정 제출 전 반드시 해소해야 할 blocker. |
@@ -1232,7 +1232,7 @@ BitLocker, FileVault, LUKS는 포렌식 입력 단계에서 매우 중요하지�
 중요한 제한:
 
 1. 이 변경은 FDE unlock 자체를 구현한 것이 아니다. 키/패스워드/복구키, 외부 unlock log, decrypted export는 운영자가 제공해야 한다.
-2. RapidTriage는 현재 키 vault, BitLocker protector decode, FileVault/APFS encrypted volume direct unlock, LUKS header deep unlock을 수행하지 않는다.
+2. Rapid는 현재 키 vault, BitLocker protector decode, FileVault/APFS encrypted volume direct unlock, LUKS header deep unlock을 수행하지 않는다.
 3. 상용급으로 올리려면 실제 BitLocker/FileVault/LUKS fixture, lawful key workflow, 외부 도구 버전/명령 로그, source/decrypted hash chain, decrypted root 재분석 결과가 필요하다.
 
 ## 39. 2026-05-14 구현 반영: EventLog USB/WLAN/Print/BITS provider 피벗

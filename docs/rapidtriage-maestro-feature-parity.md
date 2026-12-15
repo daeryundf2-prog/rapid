@@ -1,6 +1,6 @@
-# RapidForensic Maestro-Style Practical Feature Parity
+# Rapid Maestro-Style Practical Feature Parity
 
-This document maps the Maestro-style forensic workbench screenshot into practical RapidForensic feature goals.
+This document maps the Maestro-style forensic workbench screenshot into practical Rapid feature goals.
 The goal is not to copy the UI pixel-for-pixel. The goal is that a single Windows 11 E01 case can be ingested,
 analyzed, searched, reviewed, and reported with the same practical forensic coverage expected by an analyst.
 
@@ -100,7 +100,7 @@ Status legend:
 
 ## Current Honest Summary
 
-RapidForensic currently has enough practical pieces for CLI-based triage: run, artifact extraction, timeline, search,
+Rapid currently has enough practical pieces for CLI-based triage: run, artifact extraction, timeline, search,
 Case DB review, report candidate export, E01 preflight, Registry/ShellBags exposure, Windows artifact pivots, and
 default run coverage for email, cloud exports, mobile/chat exports, KakaoTalk Windows inventory, Android APKs,
 media/image metadata, and memory-dump inventory.

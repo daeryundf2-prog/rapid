@@ -559,6 +559,46 @@ class CaseTwinTests(EngineParityBase):
                     self.assertIsNone(rerun)
 
 
+class LongDirectoryPathTests(EngineParityBase):
+    """D#: a directory path Windows refuses to create at all without the long-path opt-in
+    (``CreateDirectoryW``/``mkdir`` fail from 248 characters, even through a ``parents=True``
+    chain) must come out identically from both engines. Python's own ``mkdir`` raises there, so
+    the directory is never created and the file below it is never written, counted only in
+    ``errors`` (``_OutputNames.directory`` raises past ``_dump_ntfs_record``'s own try/except into
+    ``_walk_ntfs_dir``'s). Rust's std would otherwise write through a ``\\\\?\\`` path Python never
+    takes, which used to abort the whole Rust run instead (``windows-long-path``, D#1); this
+    fixture's path is deep enough to cross that length under any tempfile root, so a regression
+    back to that abort, or to Rust leaving a directory on disk that Python never created, fails
+    ``assert_same``'s tree/stats comparison.
+    """
+
+    DEEP_LEVELS = 6
+    DEEP_NAME = "d" * 60
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.image = Path(cls.temp.name) / "deep-path.raw"
+        builder = ntfs_volume_gen.VolumeBuilder(13)
+        parts = tuple(f"level{i}-{cls.DEEP_NAME}" for i in range(cls.DEEP_LEVELS))
+        deep = builder.makedirs(*parts)
+        builder.add_file(deep, "victim.bin", b"deep file body")
+        build_disk_image(cls.image, bulk_files=0, bulk_dirs=1, seed=13, builder=builder)
+        assert len("/".join(parts)) > 248, "fixture must cross the directory long-path floor"
+
+    def setUp(self) -> None:
+        missing = _missing()
+        if missing:
+            if REQUIRE:
+                self.fail(missing)
+            self.skipTest(missing)
+
+    def test_rust_matches_python_when_the_directory_path_is_too_long(self) -> None:
+        python = self.run_engine("python")
+        rust = self.run_engine("rust")
+        self.assert_same(python, rust)
+
+
 class _OversizedBuilder(ntfs_volume_gen.VolumeBuilder):
     """Adds ``Edge/victim.bin`` whose $STANDARD_INFORMATION and $DATA come from ``attrs(times)``."""
 

@@ -142,7 +142,7 @@ export function InstalledProgramsPane() {
           </p>
         ) : null}
         {!rows.isPending && !rows.isError && rowList.length === 0 ? (
-          <p className="derived-hint">이 런에는 설치 프로그램 증거 행이 없습니다.</p>
+          <p className="derived-hint">이 처리 작업에는 설치 프로그램 증거 행이 없습니다.</p>
         ) : null}
       </div>
     </section>

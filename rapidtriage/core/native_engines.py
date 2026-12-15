@@ -68,8 +68,8 @@ NATIVE_DIR = Path(__file__).resolve().parents[1] / "native"
 SOURCE_DIGEST_ENV = "RAPID_NATIVE_SOURCE_DIGEST"
 # Why a loaded rapid-ntfs build does not decode the rows of a run, and where it does run.
 NTFS_RUN_NOTE = (
-    "런의 $MFT·$UsnJrnl 수집기는 Rust 레코드에 없는 필드(Python 전용)를 읽어 항상 Python 파서로 처리합니다. "
-    "Rust NTFS 엔진은 웹 콘솔의 NTFS 메타 분석, 그리고 런에서는 파일 서명 검사의 바이트 통계"
+    "처리 작업의 $MFT·$UsnJrnl 수집기는 Rust 레코드에 없는 필드(Python 전용)를 읽어 항상 Python 파서로 처리합니다. "
+    "Rust NTFS 엔진은 웹 콘솔의 NTFS 메타 분석, 그리고 처리 작업에서는 파일 서명 검사의 바이트 통계"
     "(엔트로피 히스토그램·텍스트 판정)에만 씁니다. 그 통계 값은 두 엔진이 비트 단위로 같습니다."
 )
 
@@ -180,7 +180,15 @@ def capture_native_import(name: str) -> collections.abc.Iterator[None]:
                 pass
 
 
+E01_MATERIALIZE_ENV = "RAPIDTRIAGE_E01_MATERIALIZE"
+
+
 def collection_index_enabled() -> bool:
+    """``RAPIDTRIAGE_COLLECTION_INDEX=1``, or an on-demand E01 tree (``RAPIDTRIAGE_E01_MATERIALIZE=lazy``):
+    without the index every collector opens its files, and opening a Projected File System file
+    reads all of it from the image."""
+    if (os.environ.get(E01_MATERIALIZE_ENV) or "").strip().lower() == "lazy":
+        return True
     return os.environ.get("RAPIDTRIAGE_COLLECTION_INDEX", "0").strip() == "1"
 
 

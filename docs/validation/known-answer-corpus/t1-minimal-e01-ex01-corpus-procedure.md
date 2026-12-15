@@ -113,9 +113,9 @@ macOS/Linux folder fixtures are allowed for plumbing checks only. They cannot pr
 4. Store raw restricted exports outside public Git when license terms require it.
 5. Store normalized comparison JSON in the evidence bundle when policy allows.
 
-## RapidForensic Run
+## Rapid Run
 
-1. Run RapidForensic against the external E01/Ex01 image.
+1. Run Rapid against the external E01/Ex01 image.
 2. Export normalized observed results.
 3. Capture logs, tool versions, host details, and exit code.
 4. Do not edit observed results except through documented normalization.

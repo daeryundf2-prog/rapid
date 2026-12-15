@@ -31,7 +31,7 @@ export const CSV_BOM = "﻿";
 export const CSV_MAX_ROWS = 10_000;
 
 const PURE_NEGATIVE_NUMBER = /^-\d+(?:\.\d+)?$/;
-const FORMULA_START = /^[\t\r]|^\s*[=+\-@]/;
+const FORMULA_START = /^[\t\r]|^[\s\p{Cc}\p{Cf}]*[=+\-@]/u;
 
 /** One CSV field: formula-guarded, quoted when it holds a comma, quote or line break. */
 export function csvCell(value: unknown): string {

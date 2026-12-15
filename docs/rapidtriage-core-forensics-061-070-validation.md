@@ -1,4 +1,4 @@
-# RapidTriage #61-#70 Internal Validation
+# Rapid #61-#70 Internal Validation
 
 This package records internal fixture evidence for advanced search, keyword packs, IOC/TI enrichment, report citation/version history, benchmarking, stress planning, incremental indexing, job queues, and checkpoint/resume items #61 through #70.
 

@@ -21,7 +21,10 @@ export interface TelemetryEvent {
     | "grid_loaded"
     | "grid_sorted"
     | "review_stage_entered"
-    | "review_tag_applied";
+    | "review_tag_applied"
+    | "intake_card_opened"
+    | "filter_applied"
+    | "output_downloaded";
   props: Record<string, string | number | boolean>;
   run_id?: string;
   tag?: string;
@@ -115,6 +118,35 @@ export function gridSorted(sort: GridSort): TelemetryEvent {
 
 export function stageEntered(runId: string, stage: Stage): TelemetryEvent {
   return { event: "review_stage_entered", run_id: runId, props: { stage } };
+}
+
+// WHY: this event's schema (docs/telemetry.md event:intake.card_opened) lists dashboard sections with their own open/hide/refresh interaction; anything else maps to "other".
+export type IntakeCard =
+  | "briefing"
+  | "first_todo"
+  | "evidence_source"
+  | "unanalyzed"
+  | "problems"
+  | "overview"
+  | "other";
+export type IntakeCardAction = "open" | "expand" | "hide" | "refresh" | "retry";
+
+export function intakeCardOpened(runId: string, card: IntakeCard, action: IntakeCardAction): TelemetryEvent {
+  return { event: "intake_card_opened", run_id: runId, props: { card, action } };
+}
+
+export type FilterKind = "quick_range" | "clock" | "flag" | "condition" | "display" | "clear";
+export type FilterScope = "server" | "loaded";
+
+export function filterApplied(kind: FilterKind, scope: FilterScope, count: number): TelemetryEvent {
+  return { event: "filter_applied", props: { kind, scope, count_bucket: countBucket(count) } };
+}
+
+export type OutputFormat = "md" | "html" | "docx" | "pdf" | "xlsx" | "csv" | "zip" | "other";
+export type OutputSource = "report" | "export" | "artifact_export" | "other";
+
+export function outputDownloaded(format: OutputFormat, source: OutputSource, runId?: string): TelemetryEvent {
+  return { event: "output_downloaded", ...(runId ? { run_id: runId } : {}), props: { format, source } };
 }
 
 export interface TagApplied {

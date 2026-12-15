@@ -79,7 +79,7 @@ CASE_FIELD_LABELS = {
     "verify_hash": "해시 검증",
     "expected_hash": "기대 해시",
     "evidence_citation_id": "증거 인용 ID",
-    "run_id": "런 ID",
+    "run_id": "처리 ID",
     "text": "메모 내용",
     "author": "작성자",
     "actor": "작업자",
@@ -351,7 +351,7 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
             raise HTTPException(status_code=422, detail=f"알 수 없는 처리 모드입니다: {request.mode}")
         evidence_path = str(evidence["path"])
         if request.root.strip() and not same_local_path(request.root.strip(), evidence_path):
-            raise HTTPException(status_code=422, detail="런 경로가 증거 경로와 다릅니다")
+            raise HTTPException(status_code=422, detail="처리 작업 경로가 증거 경로와 다릅니다")
         root = checked_local_path(evidence_path, label="증거", confine_to_analysis_roots=True)
         if not Path(root).exists():
             raise HTTPException(status_code=422, detail=f"증거 경로가 없습니다: {root}")
@@ -375,7 +375,7 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
         run_request = run_request_from_body(request, root=root, output_dir=output_dir)
         processed_root = run_request.approved_root or root
         if not same_local_path(processed_root, evidence_path):
-            raise HTTPException(status_code=422, detail="런 경로가 증거 경로와 다릅니다")
+            raise HTTPException(status_code=422, detail="처리 작업 경로가 증거 경로와 다릅니다")
         try:
             validate_run_evidence_source(processed_root, run_request.approved_inputs)
         except HTTPException as exc:
@@ -387,7 +387,7 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
                 if busy:
                     raise HTTPException(
                         status_code=409,
-                        detail=f"같은 출력 폴더를 쓰는 런({busy})이 대기·실행 중입니다. 출력 폴더를 비우거나 다른 폴더를 지정하세요",
+                        detail=f"같은 출력 폴더를 쓰는 처리 작업({busy})이 대기·실행 중입니다. 출력 폴더를 비우거나 다른 폴더를 지정하세요",
                     )
             try:
                 job = store.submit(run_request, owner=server_actor())
@@ -426,11 +426,11 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
         case = case_or_404(case_id)
         job = get_job(store, request.run_id)
         if job.status in ("queued", "running"):
-            raise HTTPException(status_code=409, detail="실행 중인 런은 끝난 뒤 케이스에 연결할 수 있습니다")
+            raise HTTPException(status_code=409, detail="실행 중인 처리 작업은 끝난 뒤 케이스에 연결할 수 있습니다")
         existing = intake().get_snapshot(job.run_id)
         if existing is not None:
             linked = case_or_404(str(existing["case_id"])) if existing["case_id"] != case_id else case
-            raise HTTPException(status_code=409, detail=f"이미 케이스 {linked['case_number']}에 연결된 런입니다")
+            raise HTTPException(status_code=409, detail=f"이미 케이스 {linked['case_number']}에 연결된 처리 작업입니다")
         actor = _actor(request.actor, str(case["examiner"]))
         force_reason = request.force_reason.strip()
         if request.force and not force_reason:
@@ -443,23 +443,23 @@ def build_cases_router(store: RunJobStore, workspace: CaseWorkspace, run_waits: 
                 # The citation's 증거 번호 must name the evidence the run actually processed.
                 if not run_root or not same_local_path(run_root, str(evidence["path"])):
                     if not request.force:
-                        raise HTTPException(status_code=422, detail="런 경로가 증거 경로와 다릅니다")
+                        raise HTTPException(status_code=422, detail="처리 작업 경로가 증거 경로와 다릅니다")
                     forced = True
             else:
                 root = (
-                    checked_local_path(run_root, label="런 증거", confine_to_analysis_roots=True)
+                    checked_local_path(run_root, label="처리 작업 증거", confine_to_analysis_roots=True)
                     if run_root
                     else ""
                 )
                 if root != run_root and not same_local_path(root, run_root):
-                    raise HTTPException(status_code=422, detail="런 경로가 증거 경로와 다릅니다")
+                    raise HTTPException(status_code=422, detail="처리 작업 경로가 증거 경로와 다릅니다")
                 evidence = intake().find_evidence_by_path(case_id, root) if root else None
                 if evidence is None:
                     number = (request.evidence_number or "").strip()
                     if not number:
                         raise HTTPException(status_code=422, detail="증거 번호 값이 필요합니다")
                     if not root:
-                        raise HTTPException(status_code=422, detail="런에 증거 경로가 없어 증거를 만들 수 없습니다")
+                        raise HTTPException(status_code=422, detail="처리 작업에 증거 경로가 없어 증거를 만들 수 없습니다")
                     path = Path(root)
                     evidence = intake().add_evidence(
                         case_id,

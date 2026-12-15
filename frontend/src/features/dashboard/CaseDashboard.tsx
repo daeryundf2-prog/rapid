@@ -15,6 +15,7 @@ import type { CollectionId, ReviewStatus } from "../../contracts/collection";
 import type { IconName } from "../../icons";
 import { useRoute } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
+import { emit, type IntakeCard, intakeCardOpened } from "../../telemetry/telemetry";
 import { useRunCaseLink } from "../case/caseLink";
 import { runSeal } from "../case/integrity";
 import { useSearchState } from "../case/searchState";
@@ -43,6 +44,7 @@ import {
 } from "./caseCards";
 import { disclosureItems, runWarnings } from "./disclosures";
 import { FamilyOverview } from "./FamilyOverview";
+import { FirstLook } from "./FirstLook";
 import { emptyFamilies } from "./familyModel";
 import { categoryBars, keywordRows, reviewSummary, stageRows } from "./model";
 import { ActivityByDate, Briefing, DashStatus, OverviewFigures, TodoList } from "./Overview";
@@ -76,6 +78,12 @@ export type CardId = (typeof CARD_IDS)[number];
  */
 export const DEFAULT_COLLAPSED_CARDS: readonly CardId[] = CARD_IDS.slice(3).filter((id) => id !== "start");
 
+// WHY: this event's schema (approved-p0.json event:intake.card_opened) lists these card kinds; a CardId this table does not name still records "other" so no dashboard card is left uncounted.
+const CARD_KIND: Partial<Record<CardId, IntakeCard>> = {
+  unanalyzed: "unanalyzed",
+  evidence: "evidence_source",
+};
+
 const CARD_META: Record<CardId, { title: string; icon: IconName }> = {
   "case-info": { title: "사건 정보", icon: "inbox" },
   "case-evidence": { title: "증거 목록", icon: "hard-drive" },
@@ -93,7 +101,7 @@ const CARD_META: Record<CardId, { title: string; icon: IconName }> = {
   start: { title: "시작할 곳", icon: "arrow-right" },
 };
 
-const WAIT_FOR_RUN = "런이 완료되면 표시됩니다.";
+const WAIT_FOR_RUN = "처리 작업이 완료되면 표시됩니다.";
 
 export function CaseDashboard({ runId }: { runId: string }) {
   const { openCollection, navigate } = useRoute();
@@ -193,15 +201,29 @@ export function CaseDashboard({ runId }: { runId: string }) {
     options: { kind?: string; status?: ReviewStatus; category?: string; q?: string } = {},
   ) => openCollection(collection, options);
 
-  const cardProps = (id: CardId, refresh?: () => void) => ({
-    id,
-    title: CARD_META[id].title,
-    icon: CARD_META[id].icon,
-    collapsed: layout.collapsed.includes(id),
-    onCollapsedChange: (value: boolean) => setCollapsed(id, value),
-    onHide: () => setHidden(id, true),
-    onRefresh: refresh,
-  });
+  const cardProps = (id: CardId, refresh?: () => void) => {
+    const kind = CARD_KIND[id] ?? "other";
+    return {
+      id,
+      title: CARD_META[id].title,
+      icon: CARD_META[id].icon,
+      collapsed: layout.collapsed.includes(id),
+      onCollapsedChange: (value: boolean) => {
+        setCollapsed(id, value);
+        if (!value) emit(intakeCardOpened(runId, kind, "open"));
+      },
+      onHide: () => {
+        setHidden(id, true);
+        emit(intakeCardOpened(runId, kind, "hide"));
+      },
+      onRefresh: refresh
+        ? () => {
+            refresh();
+            emit(intakeCardOpened(runId, kind, "refresh"));
+          }
+        : undefined,
+    };
+  };
   const visible = (id: CardId) => !layout.hidden.includes(id);
   const hiddenCount = CARD_IDS.filter((id) => layout.hidden.includes(id)).length;
   /** Opens (and un-hides) a card, scrolls to it and puts focus on its toggle. */
@@ -242,7 +264,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
         <DashStatus run={run} caseDetail={caseDetail} />
         {caseDetail ? (
           <p className="dash-crumb" data-testid="case-crumb">
-            <span className="visually-hidden">케이스 › 증거 › 런: </span>
+            <span className="visually-hidden">케이스 › 증거 › 처리 작업: </span>
             {caseDetail.case_number} › {intake.evidenceNumber || "—"} › {runId.slice(0, 8)}
           </p>
         ) : null}
@@ -253,6 +275,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
         ) : null}
       </div>
 
+      {completed && <FirstLook runId={runId} />}
       <TodoList
         items={todo}
         ready={todoReady}
@@ -260,9 +283,25 @@ export function CaseDashboard({ runId }: { runId: string }) {
         completed={completed}
         seal={seal}
         caseId={intake.caseId}
-        onAction={onTodo}
+        onAction={(item) => {
+          emit(intakeCardOpened(runId, "first_todo", "open"));
+          onTodo(item);
+        }}
       />
 
+      <Briefing
+        lines={evidenceBriefing(briefing.data?.lines ?? [])}
+        ready={runFinished && briefing.data !== undefined}
+        onOpen={(route) => {
+          emit(intakeCardOpened(runId, "briefing", "open"));
+          navigate({
+            runId,
+            collection: route.collection as CollectionId,
+            kind: route.kind,
+            flags: route.flags,
+          });
+        }}
+      />
       <div className="dash-top">
         <OverviewFigures
           run={run}
@@ -271,35 +310,35 @@ export function CaseDashboard({ runId }: { runId: string }) {
           empty={completed && isEmptyRun(counts)}
           review={review.data}
           error={summary.isError ? String(summary.error?.message ?? "") : null}
-          onOpenNode={(node) => navigate({ runId, ...(node.target ?? node.route) })}
-          onOpenReview={(status) => go("review", status ? { status } : {})}
-          onOpenProcess={() => go("process")}
+          onOpenNode={(node) => {
+            emit(intakeCardOpened(runId, "overview", "open"));
+            navigate({ runId, ...(node.target ?? node.route) });
+          }}
+          onOpenReview={(status) => {
+            emit(intakeCardOpened(runId, "overview", "open"));
+            go("review", status ? { status } : {});
+          }}
+          onOpenProcess={() => {
+            emit(intakeCardOpened(runId, "overview", "open"));
+            go("process");
+          }}
         />
         <ActivityByDate runId={runId} completed={completed} events={counts?.timeline_events} />
       </div>
 
-      <Briefing
-        lines={evidenceBriefing(briefing.data?.lines ?? [])}
-        ready={runFinished && briefing.data !== undefined}
-        onOpen={(route) =>
-          navigate({
-            runId,
-            collection: route.collection as CollectionId,
-            kind: route.kind,
-            flags: route.flags,
-          })
-        }
-      />
+      <details className="dash-raw">
+        <summary>계열별 원시 집계 펼치기</summary>
 
-      <FamilyOverview
-        runId={runId}
-        completed={completed}
-        events={counts?.timeline_events}
-        tree={tree.data}
-        review={marks.data}
-        reviewFailed={marks.isError}
-        empty={empty}
-      />
+        <FamilyOverview
+          runId={runId}
+          completed={completed}
+          events={counts?.timeline_events}
+          tree={tree.data}
+          review={marks.data}
+          reviewFailed={marks.isError}
+          empty={empty}
+        />
+      </details>
 
       <div className="dash-grid">
         {visible("case-info") ? (
@@ -328,14 +367,16 @@ export function CaseDashboard({ runId }: { runId: string }) {
           <Card
             {...cardProps("case-evidence", () => void intake.detail.refetch())}
             meta={
-              caseDetail ? `증거 ${caseDetail.evidence_count}건, 런 ${caseDetail.run_count}개` : undefined
+              caseDetail
+                ? `증거 ${caseDetail.evidence_count}건, 처리 작업 ${caseDetail.run_count}개`
+                : undefined
             }
           >
             {snapshot.isPending || (intake.caseId && intake.detail.isPending) ? (
               <CardLoading />
             ) : !intake.caseId ? (
               <CardEmpty title="증거 목록">
-                케이스에 연결하면 케이스의 증거와 증거별 런이 표시됩니다.
+                케이스에 연결하면 케이스의 증거와 증거별 처리 작업이 표시됩니다.
               </CardEmpty>
             ) : intake.detail.isError || !caseDetail ? (
               <CardError error={intake.detail.error} />
@@ -444,7 +485,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
             {completed ? (
               <ArtifactFamilyChart runId={runId} />
             ) : (
-              <p className="dash-note">완료된 런에서 계열별 행 수를 볼 수 있습니다.</p>
+              <p className="dash-note">완료된 처리 작업에서 계열별 행 수를 볼 수 있습니다.</p>
             )}
           </Card>
         ) : null}

@@ -1,4 +1,4 @@
-# RapidTriage #81-#90 Internal Validation
+# Rapid #81-#90 Internal Validation
 
 This package records internal fixture evidence for known-answer validation, parser fixture/FP-FN documentation, independent validation report intake, validation package automation, chain of custody, acquisition hashes, immutable audit, report reproducibility, and source provenance items #81 through #90.
 

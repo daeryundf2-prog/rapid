@@ -208,7 +208,7 @@ describe("5. 처리 run list names", () => {
     setRoute(`#/case/${runs[0]?.run_id}/process`);
     installFetch({ "/analyses": () => jsonResponse({ analyses: [] }) });
     renderWithClient(<ProcessPanel />);
-    const list = within(screen.getByTestId("process-panel")).getByRole("list", { name: "런" });
+    const list = within(screen.getByTestId("process-panel")).getByRole("list", { name: "처리 작업" });
     const first = within(list).getAllByRole("link")[0] as HTMLElement;
     // (Rendered in the analyst's timezone.)
     expect(first.getAttribute("title")).toMatch(/^bsh-subset · 2026-10-1\d \d\d:26 · 2a942078-aaaa$/);
@@ -274,14 +274,14 @@ describe("8. cross-case dialog groups the runs", () => {
     const group = within(screen.getByRole("dialog")).getByRole("group", { name: "비교할 케이스" });
     expect(within(group).getByTestId("cross-case-current").textContent).toMatch(/현재 케이스.*case1/);
     expect(within(group).getAllByRole("checkbox")).toHaveLength(1);
-    const more = within(group).getByRole("button", { name: "사용할 수 없는 런 5개 보기" });
+    const more = within(group).getByRole("button", { name: "사용할 수 없는 처리 작업 5개 보기" });
     expect(more.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(more);
     const hidden = within(group).getByTestId("cross-case-ineligible");
     const boxes = within(hidden).getAllByRole("checkbox") as HTMLInputElement[];
     expect(boxes).toHaveLength(5);
     expect(boxes.every((b) => b.disabled)).toBe(true);
-    expect(hidden.textContent).toContain("실패한 런이라 비교할 수 없습니다");
+    expect(hidden.textContent).toContain("실패한 처리 작업이라 비교할 수 없습니다");
   });
 });
 
@@ -412,7 +412,7 @@ describe("10. analysis file picker starts at the run's allowed roots", () => {
     });
     renderWithClient(<AnalysisDialog kind="vsc-extract" runId={RUN} onClose={() => {}} />);
     fireEvent.click(screen.getByRole("button", { name: "찾아보기" }));
-    await screen.findByText("이 런에 허용된 루트가 없습니다.");
+    await screen.findByText("이 처리 작업에 허용된 루트가 없습니다.");
     const browse = calls.find((c) => c.url.startsWith("/api/browse")) as { url: string };
     expect(new URL(browse.url, "http://x").searchParams.get("scope")).toBe("analysis-output");
   });

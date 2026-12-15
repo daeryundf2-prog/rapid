@@ -1,5 +1,7 @@
 # RapidTriage 성능·구조 리뷰 — BSH.E01 (135.6 GB) 런 8c821ed6a78d
 
+> 현재 제품 이름은 Rapid입니다.
+
 날짜: 2026-10-09 · 대상 커밋: `b8376b1` · 장비: i7-11700 (8C/16T), 128 GB RAM, C: NVMe SSD 2 TB, **D: 7200rpm HDD 10 TB**
 
 ## 0. 결론 먼저

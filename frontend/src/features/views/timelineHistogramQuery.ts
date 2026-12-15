@@ -82,7 +82,7 @@ export function useTimelineHistogramScope() {
         }
       : undefined;
   const conditions = plan.server.conditions;
-  const basis = clientFilters || conditions ? "현재 필터 기준" : "전체 런 기준";
+  const basis = clientFilters || conditions ? "현재 필터 기준" : "전체 처리 작업 기준";
 
   function openRows(from: string, to: string, legacyScope?: TimelineHistogramPayload["legacyScope"]) {
     // Bars are drawn at millisecond resolution. Keep a more precise grid constraint at either edge.
@@ -108,7 +108,7 @@ export function histogramCounts(data: TimelineHistogramPayload, basis: string) {
   const n = (value: number) => value.toLocaleString("ko-KR");
   const counts = [
     data.legacyScope === "whole"
-      ? "전체 런 기준 (행 필터 미적용)"
+      ? "전체 처리 작업 기준 (행 필터 미적용)"
       : data.legacyScope === "range"
         ? "선택 기간 기준 (행 필터 미적용)"
         : basis,

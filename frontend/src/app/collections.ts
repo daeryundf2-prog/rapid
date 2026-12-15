@@ -15,6 +15,9 @@ export const COLLECTION_NODES: ReadonlyArray<{ id: CollectionId; label: string; 
   { id: "process", label: "처리", icon: "cpu" },
   { id: "derived", label: "통합 보기", icon: "link" },
   { id: "registry", label: "레지스트리 탐색기", icon: "database" },
+  // WHY: the status bar's "지금 어디" line fell back to the raw collection id (N20 evidence: installed-programs/user-activity had no label here).
+  { id: "user-activity", label: "사용자 행위", icon: "link" },
+  { id: "installed-programs", label: "설치 프로그램", icon: "link" },
 ];
 
 export const COLLECTION_LABEL: Record<CollectionId, string> = {
@@ -45,7 +48,7 @@ export const REVIEW_STATUS_LABEL: Record<ReviewStatus, string> = {
 
 export const RUN_MODE_LABEL: Record<string, string> = {
   fraud: "문서·부정 조사",
-  seizure: "전수 수집",
+  seizure: "전체 처리",
   hacking: "침해사고",
   recovery: "복구",
 };

@@ -53,7 +53,7 @@ MEDIA_GROUP_MAX_PATHS = 2000
 MEDIA_GROUP_SAMPLE_PATHS = 3
 NO_CAMERA_LABEL = "카메라 정보 없음"
 NO_DATE_LABEL = "촬영일 없음"
-NO_MEDIA_REASON = "이 런에는 이미지 아티팩트(media-image) 출력이 없습니다"
+NO_MEDIA_REASON = "이 처리 작업에는 이미지 아티팩트(media-image) 출력이 없습니다"
 
 
 def path_key(value: str) -> str:

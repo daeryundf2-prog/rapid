@@ -1,6 +1,6 @@
 """CASE/UCO JSON-LD export for case database contents.
 
-R-7a: RapidTriage does not bundle a CASE/UCO library, so this module emits
+R-7a: Rapid does not bundle a CASE/UCO library, so this module emits
 spec-shaped JSON-LD by hand. The document follows the CASE/UCO namespace
 conventions (``uco-core``, ``uco-observable``, ``case-investigation``) so a
 downstream CASE-aware consumer can map it onto real ontology classes.

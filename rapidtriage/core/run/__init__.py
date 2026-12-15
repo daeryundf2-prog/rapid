@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import json
 import mimetypes
+import multiprocessing
 import os
 import stat
 import sys
@@ -20,6 +21,7 @@ from collections.abc import (
 )
 from concurrent.futures import (
     FIRST_COMPLETED,
+    ProcessPoolExecutor,
     ThreadPoolExecutor,
     as_completed,
     wait,
@@ -95,7 +97,10 @@ from ..e01 import (
 from ..e01_extract_engine import (
     E01_EXTRACT_METADATA_PREFIX,
     E01_PYTHON_EXTRACT_ENGINE_LABEL,
+    e01_extract_finished_props,
 )
+from ..e01_lazy import PLAN_FILE_NAME as LAZY_PLAN_FILE_NAME
+from ..e01_lazy import read_plan_meta
 from ..extract import (
     DEFAULT_EXTRACT_MANIFEST_NAME,
     SUPPORTED_DOC_KINDS,
@@ -156,6 +161,7 @@ from ..rules import (
     RuleSet,
     summarize_payload_annotations,
 )
+from ..run_resources import collect_run_resources
 from ..run_workflow import build_run_workflow_contract
 from ..silent_failure import build_silent_failure_report
 from ..timeline import (
@@ -174,6 +180,14 @@ from ..virtual_disk import (
 from ..vsc import build_vsc_image_workflow_handoff
 from ..wsl import warn_wsl_drive_paths
 from .approved_image import approved_image, check_approved_root
+from .artifact_processes import (
+    artifact_processes_enabled,
+    collect_in_worker,
+    merge_scope_records,
+)
+from .artifact_processes import cancel_events as artifact_cancel_events
+from .artifact_processes import init_worker as init_artifact_worker
+from .artifact_processes import worker_state as artifact_worker_state
 from .checkpoints import *
 from .constants import *
 from .feed_archive import (
@@ -651,6 +665,14 @@ def run_triage_mode(
         },
         run_id=progress.run_id,
     )
+    # WHY: event:run.resources' schema (approved-p0.json, H-B1) wants this once per run, from the
+    # run's own input and output paths -- no need to wait for input-root resolution, both are
+    # already this call's own arguments.
+    telemetry.record(
+        "run_resources",
+        collect_run_resources(Path(root.root_path) if isinstance(root, InputRoot) else Path(root), output_dir),
+        run_id=progress.run_id,
+    )
     control_watcher.start()
     progress.control_watcher = control_watcher
 
@@ -672,6 +694,7 @@ def run_triage_mode(
             input_root, image_result = prepare_run_input_root(
                 root,
                 input_kind=input_kind,
+                run_id=progress.run_id,
                 output_dir=output_dir,
                 e01_partition_start_sector=e01_partition_start_sector,
                 on_extract_progress=extract_reporter,
@@ -2008,12 +2031,34 @@ def audited_run_outputs(
     """
     excluded = {path.resolve() for path in live_files}
     seen = {path.expanduser().resolve() for _label, path in listed}
+    on_demand = on_demand_tree_roots(output_dir)
+    candidates = _files_outside(output_dir, on_demand) if on_demand else output_dir.rglob("*")
     swept = [
         (f"output-file:{path.relative_to(output_dir).as_posix()}", path)
-        for path in sorted(output_dir.rglob("*"))
+        for path in sorted(candidates)
         if path.is_file() and not path.is_symlink() and path.resolve() not in excluded and path.resolve() not in seen
     ]
     return [*listed, *swept]
+
+
+def on_demand_tree_roots(output_dir: Path) -> set[str]:
+    """Extraction folders under ``output_dir`` served on demand from their E01 image: no bytes of
+    theirs were written by the run, and the catalog and plan beside each bind every file to it."""
+    roots: set[str] = set()
+    for plan in (*output_dir.glob(LAZY_PLAN_FILE_NAME), *output_dir.glob(f"*/{LAZY_PLAN_FILE_NAME}")):
+        roots.add(os.path.normcase(os.path.abspath(str(read_plan_meta(plan)["extract_dir"]))))
+    return roots
+
+
+def _files_outside(output_dir: Path, skipped_roots: set[str]) -> list[Path]:
+    found: list[Path] = []
+    for current, directories, names in os.walk(output_dir):
+        directories[:] = [
+            name for name in directories
+            if os.path.normcase(os.path.abspath(os.path.join(current, name))) not in skipped_roots
+        ]
+        found.extend(Path(current) / name for name in names)
+    return found
 
 
 AUDIT_OUTPUT_SNAPSHOT_NOTE = (
@@ -2118,7 +2163,7 @@ def short_read_audit_notes(artifact_payloads: Mapping[str, Mapping[str, object]]
 
 
 def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
-    """Korean audit notes: one per skipped/cancelled/partial plan task ("부분 런: ...")."""
+    """Korean audit notes: one per skipped/cancelled/partial plan task ("부분 처리 작업: ...")."""
     if not isinstance(plan, Mapping):
         return []
     notes: list[str] = []
@@ -2138,15 +2183,15 @@ def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
             if status == "partial" and not requested and task.get("parser_error_count"):
                 label = "일부 완료(읽기 오류)"
             notes.append(
-                f"부분 런: 그룹 {group.get('label')} · 태스크 {task.get('label')} {label} ({who}) — {task.get('reason') or ''}"
+                f"부분 처리 작업: 그룹 {group.get('label')} · 태스크 {task.get('label')} {label} ({who}) — {task.get('reason') or ''}"
             )
     if plan.get("outcome") in {"partial", "cancelled"}:
-        notes.append(f"런 결과: {plan.get('outcome')}")
+        notes.append(f"처리 작업 결과: {plan.get('outcome')}")
     resumed = plan.get("resumed_from") if isinstance(plan.get("resumed_from"), Mapping) else None
     if resumed:
         requests = resumed.get("control_requests") or []
         notes.append(
-            f"이어서 실행: 이전 런 결과 {resumed.get('outcome') or resumed.get('status')}, 이전 제어 요청 {len(requests)}건"
+            f"이어서 실행: 이전 처리 작업 결과 {resumed.get('outcome') or resumed.get('status')}, 이전 제어 요청 {len(requests)}건"
             " (plan.resumed_from)"
         )
     return notes
@@ -2578,11 +2623,18 @@ def collect_artifact_stages(
         derive_child_input_root(input_root, delta.scope_root) if delta is not None and delta_pending else input_root
     )
 
+    # WHY: providers are CPU-bound Python sharing one interpreter lock on threads; a delta run keeps
+    # threads (its scope is the narrowed delta root, not the run's evidence index).
+    use_processes = artifact_processes_enabled() and not delta_pending
+
     def handle_completed(future: object, mode: str, kind: str, artifact_path: Path, previous: object) -> None:
         try:
             outcome = future.result()  # type: ignore[attr-defined]
             if outcome is None:
                 return  # the plan cancelled the task between submit and start
+            if use_processes:
+                outcome, scope_records = outcome
+                merge_scope_records(scope_records)
             payload, started_at, completed_at, duration_ms = outcome
             status = "completed"
         except Exception as exc:
@@ -2665,9 +2717,22 @@ def collect_artifact_stages(
         check_memory(kind)
 
     if pending or delta_pending:
-        executor = ThreadPoolExecutor(
-            max_workers=max_workers, thread_name_prefix="rapidtriage-artifact",
-            initializer=collection_scopes.set, initargs=(collection_scopes.get(),),
+        spawn = multiprocessing.get_context("spawn")
+        cancel_events = (
+            artifact_cancel_events((kind for kind, _path in pending), spawn)
+            if use_processes and progress is not None
+            else {}
+        )
+        executor = (
+            ProcessPoolExecutor(
+                max_workers=max_workers, mp_context=spawn,
+                initializer=init_artifact_worker, initargs=(artifact_worker_state(), cancel_events),
+            )
+            if use_processes
+            else ThreadPoolExecutor(
+                max_workers=max_workers, thread_name_prefix="rapidtriage-artifact",
+                initializer=collection_scopes.set, initargs=(collection_scopes.get(),),
+            )
         )
         try:
             futures: dict[object, tuple[str, str, Path, object]] = {}
@@ -2698,6 +2763,19 @@ def collect_artifact_stages(
                     mode, kind, artifact_path, previous = queue.pop(0)
                     if progress is not None and not progress.task_should_run(kind):
                         continue  # skipped/cancelled before it started: never submitted
+                    if use_processes:
+                        if progress is not None:
+                            progress.provider_running(kind)
+                        future = executor.submit(
+                            collect_in_worker,
+                            input_root,
+                            kind=kind,
+                            rule_set=rule_set,
+                            records_path=artifact_records_path(artifact_path),
+                            collector_options=dict(options_by_kind.get(kind) or {}) or None,
+                        )
+                        futures[future] = (mode, kind, artifact_path, previous)
+                        return True
                     future = executor.submit(
                         tracked_artifact_collection,
                         progress,
@@ -2717,6 +2795,10 @@ def collect_artifact_stages(
             while futures:
                 # A 1 s timeout keeps the main thread responsive to Ctrl+C on Windows.
                 done, _not_done = wait(list(futures), timeout=1.0, return_when=FIRST_COMPLETED)
+                for _mode, running_kind, _path, _previous in futures.values():
+                    event = cancel_events.get(running_kind)
+                    if event is not None and progress is not None and progress.task_cancel_requested(running_kind):
+                        event.set()
                 for future in done:
                     mode, kind, artifact_path, previous = futures.pop(future)
                     handle_completed(future, mode, kind, artifact_path, previous)
@@ -2905,6 +2987,7 @@ def prepare_run_input_root(
     e01_partition_start_sector: int | None = None,
     approved_inputs: Mapping[str, FileIdentity] | None = None,
     on_extract_progress: Callable[[Mapping[str, int]], None] | None = None,
+    run_id: str | None = None,
 ) -> tuple[
     InputRoot,
     E01ExtractionResult | DiskImageExtractionResult | ArchiveImageExtractionResult | VirtualDiskExtractionResult | None,
@@ -2926,6 +3009,7 @@ def prepare_run_input_root(
             prepared, result = prepare_run_input_root(
                 image_path, input_kind=input_kind, output_dir=output_dir,
                 e01_partition_start_sector=e01_partition_start_sector, on_extract_progress=on_extract_progress,
+                run_id=run_id,
             )
             if result is None:
                 raise RunModeError(f"Approved file has no image reader: {root_path}")
@@ -2935,6 +3019,7 @@ def prepare_run_input_root(
 
     root_path = root_path.resolve()
     if is_e01_path(root_path):
+        extraction_started = time.monotonic()
         try:
             result = extract_e01_to_directory(
                 root_path,
@@ -2949,6 +3034,16 @@ def prepare_run_input_root(
                 f"{guidance['title']}: {guidance['analyst_message']} "
                 f"Category={guidance['category']}. Next actions: {next_actions}. Raw error: {exc}"
             ) from exc
+        # WHY: event:e01.extract_finished's schema (approved-p0.json, H-B1) records engine/
+        # fallback/duration of one extraction, tied to the run through ``run_id`` so TTR can split
+        # by source_disk x engine.
+        telemetry.record(
+            "e01_extract_finished",
+            e01_extract_finished_props(
+                result.recovered_root_manifest, duration_ms=(time.monotonic() - extraction_started) * 1000
+            ),
+            run_id=run_id,
+        )
         return InputRoot(source_path=str(root_path), root_path=result.extract_dir, kind="e01-derived"), result
     if is_raw_image_path(root_path):
         try:

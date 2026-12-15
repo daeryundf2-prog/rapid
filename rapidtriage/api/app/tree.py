@@ -321,7 +321,7 @@ def read_output_key(path: Path, key: str) -> Any:
 
     The head window grows (up to ``SUMMARY_SCAN_MAX_BYTES``) while the value is cut by it;
     a key that is not a top-level member of the head falls back to the whole output. Head-scan
-    values are cached per file revision ``(path, dev, inode, size, mtime_ns, key)`` read from the
+    values are cached per file revision ``(path, dev, inode, size, mtime_ns, ctime_ns, key)`` read from the
     scanned handle itself (``KEY_CACHE_MAX_CHARS`` in all): they are shared, read-only.
     """
     try:
@@ -386,8 +386,8 @@ def _case_bookmark_count(store: RunJobStore, run_id: str) -> int:
     return len(bookmarks) if isinstance(bookmarks, list) else 0
 
 
-LIVE_MESSAGE = "런 진행 중 · 완료된 그룹만 표시 · 검색/타임라인은 마무리 후"
-LIVE_STOPPED_MESSAGE = "런이 끝나지 않았습니다 · 완료된 그룹만 표시 · 이어서 실행하면 나머지를 처리합니다"
+LIVE_MESSAGE = "처리 작업 진행 중 · 완료된 그룹만 표시 · 검색/타임라인은 마무리 후"
+LIVE_STOPPED_MESSAGE = "처리 작업이 끝나지 않았습니다 · 완료된 그룹만 표시 · 이어서 실행하면 나머지를 처리합니다"
 LIVE_READABLE_TASK_STATUSES = frozenset({"completed", "partial"})
 TASK_STATE_REASONS = {
     "skipped": "건너뜀",
@@ -406,7 +406,7 @@ def _plan_task_reason(task: Mapping[str, Any], group: Mapping[str, Any], queue_p
         position = f", 대기 {queue_position}번째" if queue_position else ""
         return f"대기 중 (그룹 {group.get('label')}{position})"
     if status in {"completed", "partial"}:
-        return "매니페스트 단계 공급자 · 런 마무리 후 열립니다"
+        return "매니페스트 단계 공급자 · 처리 작업 마무리 후 열립니다"
     label = TASK_STATE_REASONS.get(status, status)
     return f"{label} · {reason}" if reason else label
 
@@ -512,7 +512,7 @@ def build_live_run_tree(store: RunJobStore, run_id: str, job: Any) -> dict[str, 
         nodes.append(_node("files", "파일", 0, collection="files", state="pending", disabled=True, reason="파일 인벤토리 단계 후 열립니다"))
     nodes.append(_node("artifacts", "아티팩트", total, children=groups, collection="artifacts"))
     for node_id, label in (("docs", "문서"), ("timeline", "타임라인"), ("indicators", "지표 후보")):
-        nodes.append(_node(node_id, label, 0, collection=node_id, state="pending", disabled=True, reason="런 마무리 후 사용할 수 있습니다"))
+        nodes.append(_node(node_id, label, 0, collection=node_id, state="pending", disabled=True, reason="처리 작업 마무리 후 사용할 수 있습니다"))
     request = job.request
     return {
         "run_id": run_id,

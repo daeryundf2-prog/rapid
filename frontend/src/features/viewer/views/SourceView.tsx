@@ -1,10 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { announce } from "../../../a11y/announcer";
 import { fetchSourceText, type SourcePreview, type SourceText } from "../../../api/viewer";
 import { bytesLabel } from "../fieldFormat";
 import { isTextPrefixPreview } from "../modes";
 import { errorText, useAsync } from "../useAsync";
 import { ViewerSkeleton } from "../ViewerSkeleton";
-import { countHits, highlight, keywordPattern } from "./Highlight";
+import { countHits, findPattern, highlightFound, keywordPattern } from "./Highlight";
 import { RedactionNote } from "./RedactionNote";
 
 /** What the text views read past the preview: the server's source-text cap (SOURCE_TEXT_MAX_BYTES). */
@@ -17,40 +18,123 @@ interface TextLinesProps {
   label: string;
 }
 
+function lineOfFindMatch(before: readonly number[], place: number): number {
+  let low = 0;
+  let high = before.length - 1;
+  while (low < high) {
+    const middle = (low + high + 1) >> 1;
+    if ((before[middle] ?? 0) <= place) low = middle;
+    else high = middle - 1;
+  }
+  return low;
+}
+
 /** Line-numbered text with windowed rendering ("더 보기" adds LINE_WINDOW lines). */
 export function TextLines({ text, terms, label }: TextLinesProps) {
   const lines = useMemo(() => text.split(/\r?\n/), [text]);
   const pattern = useMemo(() => keywordPattern(terms), [terms]);
   const [shown, setShown] = useState(LINE_WINDOW);
-  const visible = lines.slice(0, shown);
+  const [query, setQuery] = useState("");
+  const [current, setCurrent] = useState(0);
+  const linesRef = useRef<HTMLPreElement | null>(null);
+  const find = useMemo(() => findPattern(query), [query]);
+  const found = useMemo(() => {
+    const before: number[] = [];
+    let total = 0;
+    for (const line of lines) {
+      before.push(total);
+      total += countHits(line, find);
+    }
+    return { before, total };
+  }, [lines, find]);
+  const matchLine = found.total ? lineOfFindMatch(found.before, current) : -1;
+  const limit = Math.max(shown, Math.ceil((matchLine + 1) / LINE_WINDOW) * LINE_WINDOW);
+  const visible = lines.slice(0, limit);
   const digits = String(lines.length).length;
   const hits = useMemo(() => countHits(text, pattern), [text, pattern]);
+  const step = (direction: 1 | -1) => {
+    if (!found.total) return;
+    const next = (current + direction + found.total) % found.total;
+    setCurrent(next);
+    announce(`일치 ${found.total}건 중 ${next + 1}번째`);
+  };
+  useEffect(() => {
+    if (matchLine < 0) return;
+    linesRef.current?.querySelector(`[data-find="${current}"]`)?.scrollIntoView({ block: "center" });
+  }, [current, matchLine]);
   return (
     <div className="viewer-text">
+      <search className="viewer-find-bar">
+        <label>
+          본문에서 찾기
+          <input
+            type="search"
+            data-testid="text-find"
+            value={query}
+            placeholder="Enter 다음 · Shift+Enter 이전"
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setCurrent(0);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === "Enter") step(event.shiftKey ? -1 : 1);
+              else if (event.key === "Escape" && query) {
+                setQuery("");
+                setCurrent(0);
+              } else return;
+              event.preventDefault();
+              event.stopPropagation();
+            }}
+          />
+        </label>
+        <span className="viewer-find-count" data-testid="text-find-count">
+          {query
+            ? found.total
+              ? `${(current + 1).toLocaleString("ko-KR")} / ${found.total.toLocaleString("ko-KR")}`
+              : "일치 없음"
+            : ""}
+        </span>
+        <button
+          type="button"
+          className="viewer-button"
+          data-testid="text-find-prev"
+          disabled={!found.total}
+          onClick={() => step(-1)}
+        >
+          이전
+        </button>
+        <button
+          type="button"
+          className="viewer-button"
+          data-testid="text-find-next"
+          disabled={!found.total}
+          onClick={() => step(1)}
+        >
+          다음
+        </button>
+      </search>
       {pattern ? (
         <p className="viewer-note">
           검색어 강조 {hits.toLocaleString("ko-KR")}건 ({terms.join(", ")})
         </p>
       ) : null}
-      <pre className="viewer-lines" title={label}>
+      <pre className="viewer-lines" title={label} ref={linesRef}>
         {visible.map((line, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: line number is the identity
           <span className="viewer-line" key={index}>
             <span className="viewer-ln" aria-hidden="true">
               {String(index + 1).padStart(digits, " ")}
             </span>
-            <span className="viewer-lt">{highlight(line, pattern)}</span>
+            <span className="viewer-lt">
+              {highlightFound(line, pattern, find, found.before[index] ?? 0, current)}
+            </span>
             {"\n"}
           </span>
         ))}
       </pre>
-      {lines.length > shown ? (
-        <button
-          type="button"
-          className="viewer-button"
-          onClick={() => setShown((value) => value + LINE_WINDOW)}
-        >
-          더 보기 ({Math.min(LINE_WINDOW, lines.length - shown).toLocaleString("ko-KR")}줄 더 · 전체{" "}
+      {lines.length > limit ? (
+        <button type="button" className="viewer-button" onClick={() => setShown(limit + LINE_WINDOW)}>
+          더 보기 ({Math.min(LINE_WINDOW, lines.length - limit).toLocaleString("ko-KR")}줄 더 · 전체{" "}
           {lines.length.toLocaleString("ko-KR")}줄)
         </button>
       ) : null}

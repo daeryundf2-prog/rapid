@@ -1,14 +1,14 @@
-# RapidTriage E01/Ex01 Workflow
+# Rapid E01/Ex01 Workflow
 
-RapidTriage can identify E01/Ex01 files and can run direct extraction only when external forensic tools are available.
+Rapid can identify E01/Ex01 files and can run direct extraction only when external forensic tools are available.
 
 ## What Happens Today
 
 When you select an E01/Ex01 directly:
 
-1. RapidTriage checks for `ewfmount`, `mmls`, and `tsk_recover`.
+1. Rapid checks for `ewfmount`, `mmls`, and `tsk_recover`.
    The preflight output records each tool's role, resolved path, version command attempts, version result, package/install hint, Windows/WSL2 guidance, and a structured remediation summary.
-2. If the tools exist, RapidTriage mounts/exposes the image through `ewfmount`.
+2. If the tools exist, Rapid mounts/exposes the image through `ewfmount`.
 3. It uses `mmls` to enumerate partitions and chooses the largest supported filesystem partition by default.
    Analysts can override this with an explicit start sector when a case requires a different partition.
 4. It uses `tsk_recover` to recover files into the run output staging directory.
@@ -57,7 +57,7 @@ Recommended steps:
 
 1. Mount or export the E01/Ex01 using your trusted forensic toolchain.
 2. Verify the mounted/exported folder is read-only or copied to a safe analysis location.
-3. Start RapidTriage.
+3. Start Rapid.
 4. Use `Check evidence support` on the folder or source image.
 5. Run `Fast first pass` against the mounted/exported folder.
 
@@ -158,7 +158,7 @@ This is the stable #22 single-case contract that the GUI, API, and reports can r
 - `review-workflow`: source-viewer and Case DB review requirements.
 - `report-export`: summary/report output keys, source-hash requirement, and trusted-tool diff requirement.
 
-The manifest carries `profile_version=e01-ex01-integrated-workflow-manifest-v1`, `gap_id=#22`, `item_number=22`, large-data controls, a reportability decision, explicit commercial blockers, and a stable `manifest_sha256`. It should be treated as workflow evidence and UI state, not proof that RapidTriage has a complete native EWF parser.
+The manifest carries `profile_version=e01-ex01-integrated-workflow-manifest-v1`, `gap_id=#22`, `item_number=22`, large-data controls, a reportability decision, explicit commercial blockers, and a stable `manifest_sha256`. It should be treated as workflow evidence and UI state, not proof that Rapid has a complete native EWF parser.
 
 `image_stress_workflow_profile` carries `profile_version=image-stress-known-answer-workflow-v1` and a stable `manifest_sha256`. Treat it as the compact analyst-facing gate for E01/RAW/VM/container image readiness: it is useful for routing work, warning about large/deferred hashes, and blocking overclaiming, but it does not replace source acquisition hashes, trusted-tool diffs, or external corrupt/encrypted corpus validation.
 
@@ -193,4 +193,4 @@ rapidtriage run ./mounted-case-folder --mode fraud --output-dir ./case-run --rea
 
 ## Analyst Rule
 
-For report-worthy evidence, verify source paths and hashes from the mounted/exported evidence or the original forensic workflow. RapidTriage is currently a triage/review assistant, not the sole authoritative acquisition tool.
+For report-worthy evidence, verify source paths and hashes from the mounted/exported evidence or the original forensic workflow. Rapid is currently a triage/review assistant, not the sole authoritative acquisition tool.

@@ -321,7 +321,7 @@ function serverAnalysisState(tree: RunTree | undefined, nodeId: string): Analysi
     : null;
 }
 
-export const NO_DATA_REASON = "이 런에는 해당 데이터가 없습니다";
+export const NO_DATA_REASON = "이 처리 작업에는 해당 데이터가 없습니다";
 
 /**
  * 문서/메일 count: every document candidate (the docs view lists all of them; "일치만" narrows to
@@ -372,7 +372,7 @@ export const LIVE_KIND_STATE_LABEL: Record<string, string> = {
 };
 
 /** Fallback reason of a live kind node the server sent without one. */
-export const LIVE_PENDING_REASON = "런이 아직 이 그룹을 처리하지 않았습니다";
+export const LIVE_PENDING_REASON = "처리 작업이 아직 이 그룹을 처리하지 않았습니다";
 
 /** Live-run state of a kind node: disabled with the server reason, or a marker on a partial kind. */
 export function liveKindState(kindNode: TreeNode): DomainCount | undefined {
@@ -396,8 +396,8 @@ export const NO_DERIVED_REASON =
   "통합 보기 결과가 없습니다 — 명령 팔레트의 '통합 보기 다시 만들기'로 만드세요";
 
 /** WHY: reason shown when a category node has no matching artifact rows in this run. */
-export const NO_USER_ACTIVITY_REASON = "이 런에 해당 행위 범주의 아티팩트 행이 없습니다";
-export const NO_INSTALLED_PROGRAMS_REASON = "이 런에 설치 프로그램 증거 행이 없습니다";
+export const NO_USER_ACTIVITY_REASON = "이 처리 작업에 해당 행위 범주의 아티팩트 행이 없습니다";
+export const NO_INSTALLED_PROGRAMS_REASON = "이 처리 작업에 설치 프로그램 증거 행이 없습니다";
 
 /** U-F7 reason of an analysis node that never ran. */
 export const NEVER_RAN_REASON = "분석 안 됨 — 처리 단계에서 실행하면 결과가 여기에 나타납니다";
@@ -638,7 +638,7 @@ export function domainNodeCount(target: DomainTarget, input: TreeModelInput): Do
     if (!tree) return { count: undefined };
     const count = findServerNode(tree, "files")?.inventory_count;
     return typeof count === "number"
-      ? known(count, true, "이 런에 기록된 후보 외 파일이 없습니다")
+      ? known(count, true, "이 처리 작업에 기록된 후보 외 파일이 없습니다")
       : { count: 0, disabledReason: NO_INVENTORY_REASON };
   }
   if (target.collection === "files" && !target.fileCategory) return known(counts?.files, Boolean(counts));
@@ -781,11 +781,11 @@ export function inventoryReason(
 }
 /** Why the 이벤트 로그 channel nodes are empty on an output written before the channel counts (R3). */
 export const NO_CHANNEL_COUNTS_REASON =
-  "이 런의 이벤트 로그 출력에는 채널별 건수가 없습니다 — 이벤트 로그를 다시 수집하면 나타납니다";
+  "이 처리 작업의 이벤트 로그 출력에는 채널별 건수가 없습니다 — 이벤트 로그를 다시 수집하면 나타납니다";
 
 /** WHY: shown when the run's files output recorded no inventory (docs/rapidtriage-output-schemas.md). */
 export const NO_INVENTORY_REASON =
-  "이 런의 파일 출력에는 인벤토리가 없습니다 — 선택한 범주의 후보만 기록되었습니다";
+  "이 처리 작업의 파일 출력에는 인벤토리가 없습니다 — 선택한 범주의 후보만 기록되었습니다";
 
 const SKIP_STATUS_LABEL: Record<string, string> = {
   skipped: "제공자 건너뜀",
@@ -1082,6 +1082,18 @@ function domainNodes(input: TreeModelInput): TreeModelNode[] {
     }
     const domainCheckedEmpty =
       CHECKED_EMPTY_DOMAINS.has(domain.id) && count === 0 && children.some((child) => child.checkedEmpty);
+    const [onlyChild] = children;
+    // WHY: a domain with exactly one node (N19 evidence: the duplicate installed-programs label forced two clicks) opens its collection on one click.
+    if (domain.nodes.length === 1 && onlyChild) {
+      return {
+        ...onlyChild,
+        id: `domain:${domain.id}`,
+        label: domain.label,
+        icon: onlyChild.icon ?? domain.icon,
+        strongCount: true,
+        ...(domainFlagCounts ? { flagCounts: domainFlagCounts } : {}),
+      };
+    }
     return {
       id: `domain:${domain.id}`,
       label: domain.label,
@@ -1218,7 +1230,7 @@ export const FLAGS_STATUS_REASONS: Record<string, string> = {
   no_source: NO_FLAGS_REASON,
   too_large:
     "특이사항 결과 파일이 너무 커서 색인하지 않았습니다(256 MB 초과) — 행·트리에 특이사항을 붙일 수 없습니다",
-  skipped: "특이사항 결합을 건너뛰었습니다 — 이 런의 출력 위치를 읽을 수 없습니다",
+  skipped: "특이사항 결합을 건너뛰었습니다 — 이 처리 작업의 출력 위치를 읽을 수 없습니다",
 };
 
 /**
@@ -1327,7 +1339,8 @@ export function policyAbsences(
 }
 
 /** 레지스트리 탐색기 without key-tree rows. */
-export const NO_REGISTRY_TREE_REASON = "이 런에는 레지스트리 키 트리 행이 없습니다(레지스트리 하이브 미수집)";
+export const NO_REGISTRY_TREE_REASON =
+  "이 처리 작업에는 레지스트리 키 트리 행이 없습니다(레지스트리 하이브 미수집)";
 
 /** 전체 보기 node of an explorer (파일 시스템 · 레지스트리): navigates with its own route target. */
 function explorerViewNode(
@@ -1502,28 +1515,28 @@ export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
     );
 
   const viewChildren = hideEmpty([
-    dataNode("files", "전체 파일", counts?.files, "이 런에는 파일 목록이 없습니다", loaded),
+    dataNode("files", "전체 파일", counts?.files, "이 처리 작업에는 파일 목록이 없습니다", loaded),
     explorerViewNode(
       "fs-explorer",
       "파일 시스템",
       { collection: "files", dir: "" },
       counts?.files,
-      "이 런에는 파일 목록이 없습니다",
+      "이 처리 작업에는 파일 목록이 없습니다",
       loaded,
     ),
     dataNode(
       "timeline",
       "전체 타임라인",
       counts?.timeline_events,
-      "이 런에는 타임라인 산출물이 없습니다",
+      "이 처리 작업에는 타임라인 산출물이 없습니다",
       loaded,
     ),
-    dataNode("docs", "문서/메일", docsCount(input), "docs-index 산출물이 없는 런입니다", loaded),
+    dataNode("docs", "문서/메일", docsCount(input), "docs-index 산출물이 없는 처리 작업입니다", loaded),
     dataNode(
       "indicators",
       indicatorsLabel(input.tree, "IOC/위험"),
       counts?.indicators,
-      "이 런에는 지표가 없습니다",
+      "이 처리 작업에는 지표가 없습니다",
       loaded,
     ),
   ]);
@@ -1545,7 +1558,7 @@ export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
       NO_REGISTRY_TREE_REASON,
       Boolean(input.tree),
     ),
-    dataNode("artifacts", "전체 아티팩트", counts?.artifacts, "이 런에는 아티팩트가 없습니다", loaded),
+    dataNode("artifacts", "전체 아티팩트", counts?.artifacts, "이 처리 작업에는 아티팩트가 없습니다", loaded),
     {
       id: "search",
       label: "검색 결과",

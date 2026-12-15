@@ -4,6 +4,7 @@
  * Server: rapidtriage/api/app/routes_review_tools.py.
  */
 
+import { getProcessingSnapshot } from "./cases";
 import { api } from "./client";
 import type { CaseDbHandle, ReviewBatchTarget } from "./collections";
 
@@ -251,12 +252,35 @@ export function getRelatedMedia(runId: string, path: string, signal?: AbortSigna
 }
 
 export interface ExportContext {
+  linked?: boolean;
   case_id: string;
   case_number: string | null;
   evidence_number: string | null;
   evidence_name: string | null;
 }
 
-export function getExportContext(runId: string): Promise<ExportContext> {
-  return api<ExportContext>(`/api/runs/${enc(runId)}/export-context`);
+export async function getExportContext(runId: string, tagged = false): Promise<ExportContext> {
+  const [local, link] = await Promise.all([
+    api<ExportContext & { run_id?: string }>(`/api/runs/${enc(runId)}/export-context`),
+    tagged ? getProcessingSnapshot(runId).catch(() => null) : null,
+  ]);
+  if (local.run_id && local.run_id !== runId) throw new Error("처리 작업이 일치하지 않습니다.");
+  // WHY: Later intake links leave the run's DB key unchanged, so only a matching, unforced link can supply case and evidence numbers.
+  if (
+    link?.source !== "case-db" ||
+    link.run_id !== runId ||
+    link.snapshot.forced_link ||
+    !link.case_id ||
+    link.case?.case_id !== link.case_id ||
+    !link.evidence_citation_id ||
+    link.evidence?.case_id !== link.case_id ||
+    link.evidence.citation_id !== link.evidence_citation_id
+  )
+    return local;
+  return {
+    ...local,
+    linked: true,
+    case_number: link.case.case_number || null,
+    evidence_number: link.evidence.evidence_number || null,
+  };
 }

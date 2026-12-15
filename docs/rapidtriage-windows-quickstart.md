@@ -1,6 +1,6 @@
-# RapidTriage Windows Quick Start
+# Rapid Windows Quick Start
 
-This guide is for running the local RapidTriage web UI from a source checkout on Windows 11.
+This guide is for running the local Rapid web UI from a source checkout on Windows 11.
 
 ## Requirements
 
@@ -32,7 +32,7 @@ scripts\windows\start-rapidtriage.bat
 The launcher will:
 
 1. Create `.venv` if it does not exist.
-2. Install RapidTriage with the web dependencies.
+2. Install Rapid with the web dependencies.
 3. Install the Rust acceleration engines (`scripts/install-native-engines.py`).
 4. Run `rapidtriage doctor`.
 5. Open `http://127.0.0.1:8765`.
@@ -167,7 +167,7 @@ python -m rapidtriage run 'C:\evidence' --mode fraud --read-only --output-dir 'D
 Recommended first workflow:
 
 1. Mount or extract the evidence image using your trusted forensic workflow.
-2. Point RapidTriage at the mounted/extracted folder.
+2. Point Rapid at the mounted/extracted folder.
 3. Use keyword search, source preview, review marks, submission hashes, and report draft features.
 
 Direct E01 input is supported only when the required external tools are available. On Windows, a Sleuth Kit build with EWF support can read E01/Ex01 directly; `rapidtriage evidence IMAGE.E01 --json` reports which path is available. If `rapidtriage doctor` warns that E01 tools are missing, install an EWF-capable Sleuth Kit build, use WSL2, or scan a mounted/extracted folder instead.
@@ -185,6 +185,10 @@ rapidtriage run D:\samples --mode fraud --output-dir E:\results --live-fingerpri
 The default walk hashes eligible files for resume. With this switch, the fingerprint records relative paths, logical sizes in bytes and last-write times in Unix nanoseconds. Each content hash is empty and has status `disabled`. Resume rebuilds stages because metadata alone cannot establish content identity. The switch applies only to the fingerprint stage.
 
 Experimental: `RAPIDTRIAGE_E01_CATALOG=1` makes the native E01 extraction stage also run the Rust engine's one-pass catalog (`rapid_extract_native.catalog`) over the same segments/partition, writing `catalog.jsonl` next to the extraction root (`fs`), and makes the run's collection index read a file's hash and first 4 KiB from that catalog instead of opening it when the catalog's row matches (no error, same size). Off by default (no behavior change); a catalog failure is recorded and never fails the run.
+
+Experimental: `RAPIDTRIAGE_E01_SELECTIVE=1` (implies `RAPIDTRIAGE_E01_CATALOG=1`) additionally keeps Windows system binaries (`.exe .dll .sys .mui .cat .mum .manifest .winmd .pyc`) out of the extracted `fs` tree: the Rust engine still catalogs them (hash, first 4 KiB, times) but never writes their content, saving output-drive space on a typical Windows volume. Collectors still see every file at its usual path: the run's collection index lists a catalog-only file with the catalog row's size and times, and reads its full content back from the E01 image on demand (`rapid_extract_native.read_cataloged`) the first time something opens it. Off by default (no behavior change); the Python extraction engine has no skip path, so selective extraction only saves space when the Rust engine ran.
+
+Experimental: `RAPIDTRIAGE_E01_MATERIALIZE=lazy` (implies `RAPIDTRIAGE_E01_CATALOG=1`, Windows with Client-ProjFS only) copies no file at all. The prepare stage reads the image once with the catalog pass (deleted records included), then serves the extraction folder `fs` as a Projected File System root: every path, size and time a full extraction would write is visible at once, and a file's content is read from the image (`rapid_extract_native.CatalogImage`) only when something opens it. The collection index takes hashes and heads from the catalog, so listing and hashing open nothing; `rapidtriage-lazy-tree-stats.json` next to `fs` counts the files and bytes actually read. Without ProjFS, the Rust extension, or an empty output folder the run falls back to a full extraction and records why. Off by default.
 
 On Windows, the staged rapid-extract engine calls `FindFirstFileExW` with `FIND_FIRST_EX_LARGE_FETCH`. It uses directory permissions for ordinary and elevated accounts. This preserves the operator’s visible namespace and needs no raw volume handle. The listing follows the default walk’s sorted, depth-first order, skips file links and reparse directories, and prunes the same output directories. Both paths use one file of lookahead to detect truncation. The native listing skips child directories that deny access or disappear before enumeration and records their count in `listing.unreadable_dirs`. If the root cannot be enumerated or another native query fails, the fingerprint restarts with the metadata-only walk. The fingerprint’s `listing` object and the run audit’s `provenance.options.fingerprint_listing` record the request, backend and selection reason.
 

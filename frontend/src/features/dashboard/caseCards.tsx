@@ -79,7 +79,8 @@ export function NoCaseLink() {
     <div className="dash-empty" data-testid="no-case">
       <p className="dash-empty-title">케이스 없음</p>
       <p className="dash-empty-text">
-        이 런은 케이스 없이 실행되었습니다. 케이스에 연결하면 사건 번호·증거 번호가 인용과 보고서에 붙습니다.
+        이 처리 작업은 케이스 없이 실행되었습니다. 케이스에 연결하면 사건 번호·증거 번호가 인용과 보고서에
+        붙습니다.
       </p>
       <CommandButton command="case.link" label="케이스에 연결" variant="primary" showReason />
     </div>
@@ -130,7 +131,9 @@ export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail;
   return (
     <div className="dash-case-evidence" data-testid="case-evidence">
       {evidence.length === 0 ? (
-        <CardEmpty title="증거가 없습니다">증거를 추가하면 증거마다 런을 시작할 수 있습니다.</CardEmpty>
+        <CardEmpty title="증거가 없습니다">
+          증거를 추가하면 증거마다 처리 작업을 시작할 수 있습니다.
+        </CardEmpty>
       ) : (
         <table className="data-table dash-table" aria-label="증거 목록">
           <thead>
@@ -138,7 +141,7 @@ export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail;
               <th scope="col">번호</th>
               <th scope="col">증거</th>
               <th scope="col">해시</th>
-              <th scope="col">런</th>
+              <th scope="col">처리 작업</th>
               <th scope="col">
                 <span className="visually-hidden">동작</span>
               </th>
@@ -164,16 +167,16 @@ export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail;
                 </td>
                 <td>
                   {item.runs.length === 0 ? (
-                    <span className="dash-note">런 없음</span>
+                    <span className="dash-note">처리 작업 없음</span>
                   ) : (
-                    <ul className="dash-run-list" aria-label={`증거 ${item.evidence_number} 런`}>
+                    <ul className="dash-run-list" aria-label={`증거 ${item.evidence_number} 처리 작업`}>
                       {item.runs.map((run) => (
                         <li key={run.run_id}>
                           <a
                             className="dash-link"
                             href={serializeRoute({ runId: run.run_id, collection: "intake" })}
                             aria-current={run.run_id === currentRunId ? "page" : undefined}
-                            aria-label={`증거 ${item.evidence_number} 런 ${run.run_id.slice(0, 8)} 열기`}
+                            aria-label={`증거 ${item.evidence_number} 처리 작업 ${run.run_id.slice(0, 8)} 열기`}
                           >
                             {run.run_id.slice(0, 8)}
                           </a>{" "}
@@ -195,7 +198,7 @@ export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail;
                   ) : null}
                   <ReasonButton
                     className="button ghost"
-                    aria-label={`증거 ${item.evidence_number} 런 추가`}
+                    aria-label={`증거 ${item.evidence_number} 처리 작업 추가`}
                     reason={
                       item.runnable === false
                         ? item.run_blocked_reason || "바로 처리할 수 없는 증거입니다"
@@ -205,7 +208,7 @@ export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail;
                       openDialog("run-add", { caseId: detail.case_id, evidenceCitationId: item.citation_id })
                     }
                   >
-                    런 추가
+                    처리 작업 추가
                   </ReasonButton>
                 </td>
               </tr>
@@ -223,9 +226,9 @@ export function CaseEvidenceCard({ detail, currentRunId }: { detail: CaseDetail;
 // --- 처리 설정 스냅샷 ------------------------------------------------------------
 
 const ORIGIN_NOTE: Record<string, string> = {
-  "case-run": "런 시작 시 케이스에 고정된 처리 옵션입니다.",
-  "linked-run": "케이스에 연결할 때 런 기록에서 옮긴 처리 옵션입니다.",
-  "run-request": "케이스 없이 실행된 런 — 런 요청 기준입니다 (케이스에 고정되지 않음).",
+  "case-run": "처리 작업 시작 시 케이스에 고정된 처리 옵션입니다.",
+  "linked-run": "케이스에 연결할 때 처리 작업 기록에서 옮긴 처리 옵션입니다.",
+  "run-request": "케이스 없이 실행된 처리 작업 — 처리 작업 요청 기준입니다 (케이스에 고정되지 않음).",
 };
 
 /** One-line reading of the snapshot (the full table folds under 설정 전체 보기). */
@@ -371,6 +374,13 @@ export function UnanalyzedCard({ unanalyzed }: { unanalyzed: UnanalyzedSummary }
           <span className="dash-problem-label">{group.label_ko}</span>{" "}
           <span className="badge muted">{n(group.count)}건</span>{" "}
           <span className="dash-note">없는 것: {group.missing_ko}</span>
+          {group.detail_ko?.length ? (
+            <ul className="dash-unanalyzed-detail" aria-label={`${group.label_ko} 세부`}>
+              {group.detail_ko.map((line) => (
+                <li key={line}>{line}</li>
+              ))}
+            </ul>
+          ) : null}
         </li>
       ))}
     </ul>

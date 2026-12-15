@@ -102,9 +102,14 @@ def build_case_report_markdown(
         for step in run_summary.get("steps", []):
             if not isinstance(step, Mapping):
                 continue
+            # WHY: evidence (N4) of each step's own duration is its plan-derived duration_ms, reused as-is.
+            duration_ms = step.get("duration_ms")
+            duration_suffix = (
+                f", 소요={int(duration_ms) / 1000:.1f}s" if isinstance(duration_ms, int) else ""
+            )
             lines.append(
                 f"- {markdown_code(step.get('name'))}: {markdown_text(step.get('status'))} "
-                f"(output={markdown_code(step.get('output', ''))})"
+                f"(output={markdown_code(step.get('output', ''))}{duration_suffix})"
             )
         if not any(line.startswith("- `") for line in lines[-20:]):
             lines.append("- 절차 정보 없음")
