@@ -215,7 +215,7 @@ ACTION_CATALOG: dict[str, object] = {
             "method": "GET",
             "path": "/api/cases/{case_id}/memory",
             "query": "state=active, kind?",
-            "summary": "워크스페이스 케이스에 연결된 런들의 메모를 런별 출처와 함께 합쳐 보여 준다(읽기 전용).",
+            "summary": "워크스페이스 케이스에 연결된 처리 작업들의 메모를 처리 작업별 출처와 함께 합쳐 보여 준다(읽기 전용).",
         },
     ],
 }

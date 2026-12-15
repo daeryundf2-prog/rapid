@@ -61,7 +61,7 @@ export function RecordHead({ model, target, onOpen }: RecordHeadProps) {
           {model.sourcePath ? (
             <MiddlePath path={model.sourcePath} whole />
           ) : (
-            (model.source ?? model.evidence ?? `런 ${target.runId}`)
+            (model.source ?? model.evidence ?? `처리 작업 ${target.runId}`)
           )}
         </dd>
       </dl>
@@ -80,7 +80,7 @@ export function RecordHead({ model, target, onOpen }: RecordHeadProps) {
           </summary>
           <dl className="record-head-lines">
             <dt>증거</dt>
-            <dd>{model.evidence ?? `런 ${target.runId}`}</dd>
+            <dd>{model.evidence ?? `처리 작업 ${target.runId}`}</dd>
             {model.sourcePath ? (
               <>
                 <dt>원본</dt>

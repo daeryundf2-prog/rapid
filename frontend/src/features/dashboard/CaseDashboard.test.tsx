@@ -309,8 +309,8 @@ describe("CaseDashboard (접수)", () => {
         exports: [],
       },
     });
-    expect(card("아티팩트 범주").textContent).toContain("런이 완료되면 표시됩니다.");
-    expect(card("키워드 일치").textContent).toContain("런이 완료되면 표시됩니다.");
+    expect(card("아티팩트 범주").textContent).toContain("처리 작업이 완료되면 표시됩니다.");
+    expect(card("키워드 일치").textContent).toContain("처리 작업이 완료되면 표시됩니다.");
     expect(card("케이스 처리 세부").textContent).toContain("진행 중");
     const scan = screen.getByRole("button", { name: /스캔 요약 보기/ });
     expect(scan.getAttribute("aria-disabled")).toBe("true");
@@ -454,7 +454,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     expect(screen.getByTestId("overview-totals").textContent).toContain("‘전체 보기’와 ‘고급’");
     // WHY: No execution evidence in this run, and absence is an answer: the card stays, disabled, with its reason.
     expect((cards[0] as HTMLButtonElement).disabled).toBe(true);
-    expect(cards[0]?.textContent).toContain("이 런에는 해당 데이터가 없습니다");
+    expect(cards[0]?.textContent).toContain("이 처리 작업에는 해당 데이터가 없습니다");
     fireEvent.click(within(overview).getByRole("button", { name: /^로그인·계정 / }));
     expect(window.location.hash).toBe("#/case/r1/explore/artifacts/eventlog?types=eventlog-logon-session");
     const busiest = within(overview).getByTestId("overview-figures.button.busiest");
@@ -548,7 +548,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
       },
     });
     const empty = await screen.findByTestId("overview-empty");
-    expect(empty.textContent).toContain("이 런에서 수집된 항목이 없습니다");
+    expect(empty.textContent).toContain("이 처리 작업에서 수집된 항목이 없습니다");
     expect(screen.getByTestId("dash-activity").textContent).toContain("시각이 있는 이벤트가 없습니다");
   });
 });

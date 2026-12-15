@@ -34,7 +34,7 @@ export function RunDialog({
 
   const errors = validateRunForm(form);
   const invalidReason = firstRunFormError(errors);
-  const submitReason = runIsActive ? "실행 중 런이 있습니다" : invalidReason;
+  const submitReason = runIsActive ? "실행 중 처리 작업이 있습니다" : invalidReason;
 
   const profiles = useQuery({
     queryKey: ["collect-profiles"],
@@ -52,7 +52,7 @@ export function RunDialog({
 
   const start = useMutation({
     mutationFn: () => createRun(buildRunBody(form)),
-    onSuccess: (job) => afterStart(job.run_id, "런을 시작했습니다."),
+    onSuccess: (job) => afterStart(job.run_id, "처리 작업을 시작했습니다."),
   });
   const sample = useMutation({
     mutationFn: () => runSampleCase({}),
@@ -76,7 +76,7 @@ export function RunDialog({
       : undefined;
 
   return (
-    <Modal title="케이스 없이 빠른 런" onClose={onClose} wide>
+    <Modal title="케이스 없이 빠른 처리 작업" onClose={onClose} wide>
       <form
         className="case-modal-body"
         style={{ padding: 0 }}
@@ -159,7 +159,7 @@ export function RunDialog({
         {submitError && <ErrorText>{submitError}</ErrorText>}
         <div className="case-actions">
           <ReasonButton
-            reason={runIsActive ? "실행 중 런이 있습니다" : undefined}
+            reason={runIsActive ? "실행 중 처리 작업이 있습니다" : undefined}
             onClick={() => sample.mutate()}
           >
             샘플 실행

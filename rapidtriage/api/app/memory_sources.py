@@ -106,7 +106,7 @@ def memory_sources(rows: RunRows, targets: Iterable[Mapping[str, object]]) -> li
         locator = str(target.get("locator") or "")
         row = rows.read(collection, kind, locator)
         if row is None:
-            raise HTTPException(status_code=400, detail=f"근거 행을 런 출력에서 읽을 수 없습니다: {collection}:{kind}:{locator}")
+            raise HTTPException(status_code=400, detail=f"근거 행을 처리 작업 출력에서 읽을 수 없습니다: {collection}:{kind}:{locator}")
         described = describe_row(row, locator)
         sources.append(
             MemorySource(

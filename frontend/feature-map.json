@@ -114,16 +114,16 @@
       "api": [],
       "context": "features/case/CaseDialogs.tsx#AddRunDialog"
     },
-    "AddRunDialog.dialog.런 추가": {
-      "label": "런 추가",
+    "AddRunDialog.dialog.처리 작업 추가": {
+      "label": "처리 작업 추가",
       "kind": "dialog",
       "selector": {
         "role": "dialog",
-        "name": "런 추가"
+        "name": "처리 작업 추가"
       },
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
-      "api": ["GET /api/cases/{caseId}", "GET /api/run-plan/preview"],
+      "api": [],
       "context": "features/case/CaseDialogs.tsx#AddRunDialog"
     },
     "AddRunDialog.table.처리 옵션 요약": {
@@ -1454,12 +1454,12 @@
       "api": [],
       "context": "shell/TopBar.tsx#GlobalSearch"
     },
-    "GlobalSearch.searchbox.이 런 전체에서 검색": {
-      "label": "이 런 전체에서 검색",
+    "GlobalSearch.searchbox.이 처리 작업 전체에서 검색": {
+      "label": "이 처리 작업 전체에서 검색",
       "kind": "action",
       "selector": {
         "role": "searchbox",
-        "name": "이 런 전체에서 검색"
+        "name": "이 처리 작업 전체에서 검색"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
       "shortcut": null,
@@ -1899,6 +1899,18 @@
       "shortcut": null,
       "api": ["GET /api/runs/{runId}/artifacts"],
       "context": "features/views/MapView.tsx#MapView"
+    },
+    "MediaControls.group.재생 조작": {
+      "label": "재생 조작",
+      "kind": "panel",
+      "selector": {
+        "role": "group",
+        "name": "재생 조작"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaControls.tsx#MediaControls"
     },
     "MediaExplorerPanel.region.같은 해시": {
       "label": "같은 해시",
@@ -2492,16 +2504,16 @@
       "api": [],
       "context": "features/case/RunDialog.tsx#RunDialog"
     },
-    "RunDialog.dialog.케이스 없이 빠른 런": {
-      "label": "케이스 없이 빠른 런",
+    "RunDialog.dialog.케이스 없이 빠른 처리 작업": {
+      "label": "케이스 없이 빠른 처리 작업",
       "kind": "dialog",
       "selector": {
         "role": "dialog",
-        "name": "케이스 없이 빠른 런"
+        "name": "케이스 없이 빠른 처리 작업"
       },
       "route": "/v2/",
       "shortcut": null,
-      "api": ["GET /api/collect/profiles", "GET /api/run-plan/preview"],
+      "api": [],
       "context": "features/case/RunDialog.tsx#RunDialog"
     },
     "RunDialogPlaceholder.button.닫기": {
@@ -3880,7 +3892,7 @@
       "context": "features/dashboard/caseCards.tsx#CaseEvidenceCard"
     },
     "case-evidence-card.button.open-dialog": {
-      "label": "증거 {evidence_number} 런 추가",
+      "label": "증거 {evidence_number} 처리 작업 추가",
       "kind": "action",
       "selector": {
         "testId": "case-evidence-card.button.open-dialog"
@@ -3891,7 +3903,7 @@
       "context": "features/dashboard/caseCards.tsx#CaseEvidenceCard"
     },
     "case-evidence-card.link.dash-link": {
-      "label": "증거 {evidence_number} 런 {value} 열기",
+      "label": "증거 {evidence_number} 처리 작업 {value} 열기",
       "kind": "action",
       "selector": {
         "testId": "case-evidence-card.link.dash-link"
@@ -4214,6 +4226,17 @@
       "kind": "action",
       "selector": {
         "testId": "column-note.button.on-show"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts",
+      "shortcut": null,
+      "api": [],
+      "context": "features/grid/ColumnNote.tsx#ColumnNote"
+    },
+    "column-note.button.summary": {
+      "label": "summary",
+      "kind": "action",
+      "selector": {
+        "testId": "column-note.button.summary"
       },
       "route": "/v2/#/case/{runId}/explore/artifacts",
       "shortcut": null,
@@ -4574,7 +4597,7 @@
     },
     "command.case.cancel": {
       "kind": "action",
-      "label": "런 취소",
+      "label": "처리 작업 취소",
       "selector": {
         "testId": "palette-case.cancel"
       },
@@ -4673,7 +4696,7 @@
     },
     "command.case.retry": {
       "kind": "action",
-      "label": "런 다시 실행",
+      "label": "처리 작업 다시 실행",
       "selector": {
         "testId": "palette-case.retry"
       },
@@ -4684,7 +4707,7 @@
     },
     "command.case.run": {
       "kind": "action",
-      "label": "케이스 없이 빠른 런…",
+      "label": "케이스 없이 빠른 처리 작업…",
       "selector": {
         "testId": "palette-case.run"
       },
@@ -4706,7 +4729,7 @@
     },
     "command.case.run.add": {
       "kind": "action",
-      "label": "런 추가…",
+      "label": "처리 작업 추가…",
       "selector": {
         "testId": "palette-case.run.add"
       },
@@ -7993,6 +8016,72 @@
       "api": [],
       "context": "features/analysis/AnalysisPane.tsx#History"
     },
+    "image-fit": {
+      "label": "화면에 맞춤",
+      "kind": "action",
+      "selector": {
+        "testId": "image-fit"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-rotate": {
+      "label": "90° 회전",
+      "kind": "action",
+      "selector": {
+        "testId": "image-rotate"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-stage": {
+      "label": "image-stage",
+      "kind": "panel",
+      "selector": {
+        "testId": "image-stage"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-stage.region.image-stage-frame": {
+      "label": "{label} · 확대 {percent}",
+      "kind": "panel",
+      "selector": {
+        "testId": "image-stage.region.image-stage-frame"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-stage.toolbar.image-stage-tools": {
+      "label": "{label} 보기 조작",
+      "kind": "panel",
+      "selector": {
+        "testId": "image-stage.toolbar.image-stage-tools"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-turned": {
+      "label": "image-turned",
+      "kind": "panel",
+      "selector": {
+        "testId": "image-turned"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
     "image-view.button.button": {
       "label": "button",
       "kind": "action",
@@ -8014,6 +8103,39 @@
       "shortcut": null,
       "api": ["GET /api/runs/{runId}/source-ocr-queue"],
       "context": "features/viewer/views/ImageView.tsx#ImageView"
+    },
+    "image-zoom": {
+      "label": "image-zoom",
+      "kind": "panel",
+      "selector": {
+        "testId": "image-zoom"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-zoom-in": {
+      "label": "확대",
+      "kind": "action",
+      "selector": {
+        "testId": "image-zoom-in"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
+    },
+    "image-zoom-out": {
+      "label": "축소",
+      "kind": "action",
+      "selector": {
+        "testId": "image-zoom-out"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageStage.tsx#ImageStage"
     },
     "import-dialog.textbox.import-dir": {
       "label": "import-dir",
@@ -8225,7 +8347,7 @@
       "context": "features/case/Landing.tsx#RecentCases"
     },
     "landing-run": {
-      "label": "케이스 없이 빠른 런",
+      "label": "케이스 없이 빠른 처리 작업",
       "kind": "action",
       "selector": {
         "testId": "landing-run"
@@ -8455,6 +8577,28 @@
       "api": ["GET /api/runs/{runId}/media/groups"],
       "context": "features/explorers/MediaExplorerPanel.tsx#MediaExplorerPanel"
     },
+    "media-frame-back": {
+      "label": "이전 프레임",
+      "kind": "action",
+      "selector": {
+        "testId": "media-frame-back"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaControls.tsx#MediaControls"
+    },
+    "media-frame-forward": {
+      "label": "다음 프레임",
+      "kind": "action",
+      "selector": {
+        "testId": "media-frame-forward"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaControls.tsx#MediaControls"
+    },
     "media-narrow": {
       "label": "media-narrow",
       "kind": "panel",
@@ -8502,6 +8646,39 @@
       "shortcut": null,
       "api": [],
       "context": "features/views/ThumbnailView.tsx#ThumbnailView"
+    },
+    "media-rate": {
+      "label": "media-rate",
+      "kind": "action",
+      "selector": {
+        "testId": "media-rate"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaControls.tsx#MediaControls"
+    },
+    "media-seek-back": {
+      "label": "media-seek-back",
+      "kind": "action",
+      "selector": {
+        "testId": "media-seek-back"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaControls.tsx#MediaControls"
+    },
+    "media-seek-forward": {
+      "label": "media-seek-forward",
+      "kind": "action",
+      "selector": {
+        "testId": "media-seek-forward"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaControls.tsx#MediaControls"
     },
     "media-view.button.copy-cue": {
       "label": "{start} 구간 인용 복사",
@@ -8893,7 +9070,7 @@
       "context": "features/dashboard/Overview.tsx#OverviewFigures"
     },
     "overview-figures.button.case-run-add": {
-      "label": "다른 설정으로 런 추가",
+      "label": "다른 설정으로 처리 작업 추가",
       "kind": "action",
       "selector": {
         "testId": "overview-figures.button.case-run-add"
@@ -10228,7 +10405,7 @@
       "context": "shell/StatusBar.tsx#RunProgress"
     },
     "run-dialog-button": {
-      "label": "새 런 시작…",
+      "label": "새 처리 작업 시작…",
       "kind": "action",
       "selector": {
         "testId": "run-dialog-button"
@@ -11859,6 +12036,50 @@
         "GET /api/cases/{caseId}/tags"
       ],
       "context": "features/review/TagManagerDialog.tsx#TagManagerDialog"
+    },
+    "text-find": {
+      "label": "text-find",
+      "kind": "action",
+      "selector": {
+        "testId": "text-find"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/SourceView.tsx#TextLines"
+    },
+    "text-find-count": {
+      "label": "text-find-count",
+      "kind": "panel",
+      "selector": {
+        "testId": "text-find-count"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/SourceView.tsx#TextLines"
+    },
+    "text-find-next": {
+      "label": "다음",
+      "kind": "action",
+      "selector": {
+        "testId": "text-find-next"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/SourceView.tsx#TextLines"
+    },
+    "text-find-prev": {
+      "label": "이전",
+      "kind": "action",
+      "selector": {
+        "testId": "text-find-prev"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/SourceView.tsx#TextLines"
     },
     "text-lines.button.set-shown": {
       "label": "setShown",

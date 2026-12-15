@@ -14,6 +14,7 @@ interface EvidenceImageProps {
   renditionNote?: ReactNode;
   /** Shown when neither the browser nor the server can decode the image. */
   children?: ReactNode;
+  frame?: (image: ReactNode) => ReactNode;
 }
 
 /**
@@ -21,7 +22,7 @@ interface EvidenceImageProps {
  * is replaced by the server's JPEG of it, and by `children` when the server cannot decode it either.
  */
 export function EvidenceImage(props: EvidenceImageProps) {
-  const { runId, path, alt, className } = props;
+  const { runId, path, alt, className, frame = (image) => image } = props;
   const [decodable, setDecodable] = useState(true);
   const original = useBlobUrl(decodable ? `${runId}|${path}` : null, (signal) =>
     fetchSourceImage(runId, path, signal),
@@ -30,11 +31,22 @@ export function EvidenceImage(props: EvidenceImageProps) {
   if (original.status === "error")
     return <span className="viewer-error">이미지를 불러오지 못했습니다: {original.error}</span>;
   if (!original.url) return <ViewerSkeleton label={alt ? "이미지 불러오는 중…" : ""} shape="media" />;
-  return <img src={original.url} alt={alt} className={className} onError={() => setDecodable(false)} />;
+  return frame(
+    <img src={original.url} alt={alt} className={className} onError={() => setDecodable(false)} />,
+  );
 }
 
 function ServerRendition(props: EvidenceImageProps) {
-  const { runId, path, alt, className, renditionSize, renditionNote, children } = props;
+  const {
+    runId,
+    path,
+    alt,
+    className,
+    renditionSize,
+    renditionNote,
+    children,
+    frame = (image) => image,
+  } = props;
   const [decodable, setDecodable] = useState(true);
   const rendition = useBlobUrl(`${runId}|${path}|${renditionSize}`, (signal) =>
     fetchSourceThumbnailBlob(runId, path, renditionSize, signal),
@@ -43,7 +55,7 @@ function ServerRendition(props: EvidenceImageProps) {
   if (!rendition.url) return <ViewerSkeleton label={alt ? "이미지 불러오는 중…" : ""} shape="media" />;
   return (
     <>
-      <img src={rendition.url} alt={alt} className={className} onError={() => setDecodable(false)} />
+      {frame(<img src={rendition.url} alt={alt} className={className} onError={() => setDecodable(false)} />)}
       {renditionNote}
     </>
   );

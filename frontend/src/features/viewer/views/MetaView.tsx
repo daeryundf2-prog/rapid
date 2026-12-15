@@ -471,7 +471,7 @@ function SidValue({ sid, runId }: { sid: string; runId: string }) {
       {name ? (
         <span
           className="meta-sid-name"
-          title={name.source === "sam" ? "이 런의 SAM 계정 행에서 확인" : "잘 알려진 SID"}
+          title={name.source === "sam" ? "이 처리 작업의 SAM 계정 행에서 확인" : "잘 알려진 SID"}
         >
           {" "}
           ({name.name})
@@ -1137,7 +1137,7 @@ export function MetaView({
       <section aria-label="출처">
         <h3 className="viewer-subtitle">출처</h3>
         <dl className="viewer-dl">
-          <dt>런</dt>
+          <dt>처리 작업</dt>
           <dd className="mono">{target.runId}</dd>
           <dt>위치(locator)</dt>
           <dd className="mono viewer-break">{locatorText(target)}</dd>

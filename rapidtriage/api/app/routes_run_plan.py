@@ -146,7 +146,7 @@ def build_run_plan_router(store: RunJobStore) -> APIRouter:
         try:
             result = store.control(run_id, body.action, targets, by=server_actor())
         except KeyError:
-            raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except RunControlConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         except PlanTargetError as exc:

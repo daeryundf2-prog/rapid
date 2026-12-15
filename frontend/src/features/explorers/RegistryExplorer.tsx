@@ -339,7 +339,9 @@ export function RegistryExplorer() {
     );
   } else if (hiveList.length === 0) {
     tree = (
-      <p className="explorer-note">{hives.data?.reason ?? "이 런에는 레지스트리 키 트리 행이 없습니다"}</p>
+      <p className="explorer-note">
+        {hives.data?.reason ?? "이 처리 작업에는 레지스트리 키 트리 행이 없습니다"}
+      </p>
     );
   } else {
     tree = (
@@ -371,7 +373,7 @@ export function RegistryExplorer() {
         {runId && hive ? (
           <KeyDetails key={`${runId}|${hive.id}|${keyPath}`} runId={runId} hive={hive} keyPath={keyPath} />
         ) : route.kind && hives.data && !hive ? (
-          <p className="explorer-note">이 런에 없는 하이브입니다. 왼쪽 트리에서 하이브를 고르세요.</p>
+          <p className="explorer-note">이 처리 작업에 없는 하이브입니다. 왼쪽 트리에서 하이브를 고르세요.</p>
         ) : (
           <p className="explorer-note explorer-empty">
             왼쪽 트리에서 하이브와 키를 고르면 값 표와 이 키에서 나온 아티팩트 행이 여기에 표시됩니다.

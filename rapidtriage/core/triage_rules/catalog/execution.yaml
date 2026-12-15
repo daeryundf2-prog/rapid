@@ -44,13 +44,14 @@ families:
     - device_model
     - original_file_name
     - name
-  - key: product_name
-    label: 제품
   - key: publisher
     label: 게시자
     aliases:
     - driver_company
     - manufacturer
+  aux_columns:
+  - key: product_name
+    label: 제품
   - key: version
     label: 버전
     aliases:
@@ -69,7 +70,6 @@ families:
     aliases:
     - size
     format: bytes
-  aux_columns:
   - key: device_path
     label: 장치 경로
     format: mono

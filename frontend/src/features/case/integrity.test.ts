@@ -195,7 +195,7 @@ describe("sealState (F8)", () => {
       expect(seal.association).toBe("unresolved");
       expect(seal.items).toEqual([]);
       expect(seal.stampText).toBeUndefined();
-      expect(sealSentence(seal)).toBe("증거 무결성: 해시 미검증, 이 런의 증거를 특정할 수 없음");
+      expect(sealSentence(seal)).toBe("증거 무결성: 해시 미검증, 이 처리 작업의 증거를 특정할 수 없음");
       expect(associationSentence(seal)).toContain("특정할 수 없어");
     }
   });
@@ -218,8 +218,10 @@ describe("sealState (F8)", () => {
     expect(seal.stampText).toBeUndefined();
     expect(seal.items).toEqual([registered]);
     expect(itemSeal(registered)).toBe("matched");
-    expect(sealSentence(seal)).toBe("증거 무결성: 해시 미검증, 강제 연결된 증거 (런 입력과 경로가 다름)");
-    expect(associationSentence(seal)).toContain("런 입력 A.bin · 등록 증거 B.bin");
+    expect(sealSentence(seal)).toBe(
+      "증거 무결성: 해시 미검증, 강제 연결된 증거 (처리 작업 입력과 경로가 다름)",
+    );
+    expect(associationSentence(seal)).toContain("처리 작업 입력 A.bin · 등록 증거 B.bin");
     expect(sealSentence(seal)).not.toContain(SHA.slice(0, 8));
   });
 

@@ -254,7 +254,7 @@ export function OverviewFigures({
   } else if (empty) {
     body = (
       <div className="dash-state" data-testid="overview-empty">
-        <p className="dash-state-title">이 런에서 수집된 항목이 없습니다</p>
+        <p className="dash-state-title">이 처리 작업에서 수집된 항목이 없습니다</p>
         <p className="dash-note">
           타임라인, 파일 후보, 아티팩트, 지표 후보가 모두 0건입니다. 처리 문제와 처리 설정의 수집 계열을
           확인하세요.
@@ -263,7 +263,7 @@ export function OverviewFigures({
           <button type="button" className="button" onClick={onOpenProcess}>
             처리 화면 보기
           </button>
-          <CommandButton command="case.run.add" label="다른 설정으로 런 추가" showReason />
+          <CommandButton command="case.run.add" label="다른 설정으로 처리 작업 추가" showReason />
         </div>
       </div>
     );
@@ -342,7 +342,7 @@ export function OverviewFigures({
             <li className="dash-figure is-marks">
               <span className="dash-figure-value">{n(verdicts)}</span>
               <span className="dash-figure-label">판정</span>
-              <span className="dash-figure-pop">이 런에서 판정한 항목</span>
+              <span className="dash-figure-pop">이 처리 작업에서 판정한 항목</span>
               <ul className="dash-figure-breakdown" aria-label="판정 내역">
                 {MARK_ROWS.map((row) => (
                   <li key={row.status}>

@@ -1061,7 +1061,7 @@ export const DOMAINS: readonly DomainDef[] = [
       },
       {
         id: "fs-ntfs-records",
-        label: "NTFS 레코드(런)",
+        label: "NTFS 레코드(처리 작업)",
         target: a("windows-filesystem", ["mft-record", "usn-record", "ntfs-logfile-transaction-candidate"]),
         typeLabels: {
           "mft-record": "MFT 레코드",

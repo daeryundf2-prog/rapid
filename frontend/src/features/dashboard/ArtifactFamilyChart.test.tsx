@@ -37,7 +37,7 @@ describe("아티팩트 계열별 행 수", () => {
       route: { runId: "sample", collection: "intake", q: "이전 검색", from: "2025-01-01", partial: true },
     });
     renderWithQuery(<ArtifactFamilyChart runId="sample" />);
-    await screen.findByText("전체 런 기준 · 아티팩트 42행");
+    await screen.findByText("전체 처리 작업 기준 · 아티팩트 42행");
     expect(calls.map(({ url }) => url)).toEqual(["/api/runs/sample/artifact-family-counts"]);
     const bars = within(screen.getByRole("list", { name: "계열별 아티팩트 행 수" })).getAllByRole("button");
     expect(bars).toHaveLength(6);
@@ -58,7 +58,7 @@ describe("아티팩트 계열별 행 수", () => {
     expect(useAppStore.getState().route).toEqual(rowRoute("archive|registry|system"));
 
     fireEvent.click(screen.getByText("계열별 표와 기타 내역"));
-    const table = within(screen.getByRole("table", { name: "전체 런의 계열별 아티팩트 행 수" }));
+    const table = within(screen.getByRole("table", { name: "전체 처리 작업의 계열별 아티팩트 행 수" }));
     const rows = table.getAllByRole("row");
     expect(rows).toHaveLength(families.length + 2);
     expect(rows.slice(1, -1).map((row) => Number(within(row).getAllByRole("cell")[0]?.textContent))).toEqual(
@@ -78,7 +78,7 @@ describe("아티팩트 계열별 행 수", () => {
   it("shows an explicit zero and no drilldown when there are no rows", async () => {
     mockFetch({ [endpoint]: { total_rows: 0, families: [], unclassified_types: [] } });
     renderWithQuery(<ArtifactFamilyChart runId="sample" />);
-    await screen.findByText("전체 런 기준 · 아티팩트 0행");
+    await screen.findByText("전체 처리 작업 기준 · 아티팩트 0행");
     expect(screen.queryAllByRole("button")).toHaveLength(0);
   });
 

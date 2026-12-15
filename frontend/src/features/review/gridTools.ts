@@ -212,7 +212,7 @@ export async function exportSelectionCsv(host: GridCommandHost): Promise<string>
   }
   const columns = [...(host.getExportColumns?.() ?? [])];
   if (host.collection.id === "review")
-    columns.push({ id: "run", header: "런 ID", width: 120, presets: [], value: () => runId });
+    columns.push({ id: "run", header: "처리 ID", width: 120, presets: [], value: () => runId });
   const csv = buildSelectionCsv(rows, columns, context);
   const name = csvFileName(
     runId,

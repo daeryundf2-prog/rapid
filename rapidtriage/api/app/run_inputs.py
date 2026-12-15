@@ -57,7 +57,7 @@ def checked_run_output_dir(output_dir: str | None, *, root: str, mode: str, read
 
 # WHY: the rule formats ``core.rules.detect_rule_format`` reads: YARA-lite, JSON, YAML.
 RULE_FILE_SUFFIXES = frozenset({".json", ".yaml", ".yml", *YARA_RULE_EXTS})
-RUN_INPUT_FILE_SCOPE = f"런 증거 루트·출력 폴더 또는 서버 허용 루트({ANALYSIS_ROOTS_ENV}·{ANALYSIS_OUTPUT_ROOTS_ENV})"
+RUN_INPUT_FILE_SCOPE = f"처리 작업 증거 루트·출력 폴더 또는 서버 허용 루트({ANALYSIS_ROOTS_ENV}·{ANALYSIS_OUTPUT_ROOTS_ENV})"
 
 
 def run_input_file_roots(
@@ -134,7 +134,7 @@ class RunInputApproval:
     def capture_root(self, checked_root: str) -> None:
         roots = extra_analysis_roots(ANALYSIS_ROOTS_ENV)
         try:
-            path = (confine_path(checked_root, roots, label="런 증거", scope=ANALYSIS_ROOTS_ENV)
+            path = (confine_path(checked_root, roots, label="처리 작업 증거", scope=ANALYSIS_ROOTS_ENV)
                     if roots else Path(checked_root).resolve())
             identity = approve_path(path)
             members = image_input_paths(path) if stat.S_ISREG(identity[4]) else [path]
@@ -142,7 +142,7 @@ class RunInputApproval:
             self.identities[self.root] = identity
             for member in members[1:]:
                 if roots:
-                    confine_path(str(member), roots, label="런 증거", scope=ANALYSIS_ROOTS_ENV)
+                    confine_path(str(member), roots, label="처리 작업 증거", scope=ANALYSIS_ROOTS_ENV)
                 segment = approve_path(member)
                 if not stat.S_ISREG(segment[4]):
                     raise OSError(f"Expected regular image segment: {member}")
@@ -179,7 +179,7 @@ def checked_run_inputs(
     foreign = foreign_path_message(root)
     if foreign:
         raise HTTPException(status_code=400, detail=foreign)
-    checked_root = checked_local_path(root, label="런 증거", confine_to_analysis_roots=True)
+    checked_root = checked_local_path(root, label="처리 작업 증거", confine_to_analysis_roots=True)
     checked_output = checked_run_output_dir(output_dir, root=checked_root, mode=mode, read_only=read_only)
     try:
         # WHY: probing the evidence root (is_file/resolve) raises EACCES on a folder the service

@@ -12,7 +12,7 @@ import { buildTreeModel, filterEmptyNodes, type TreeModelNode } from "./model";
 
 configure({ asyncUtilTimeout: 5000 });
 
-const LIVE_MESSAGE = "런 진행 중 · 완료된 그룹만 표시 · 검색/타임라인은 마무리 후";
+const LIVE_MESSAGE = "처리 작업 진행 중 · 완료된 그룹만 표시 · 검색/타임라인은 마무리 후";
 
 const tree: RunTree = {
   run_id: "r1",
@@ -80,8 +80,8 @@ describe("live tree model", () => {
   it("banner text falls back by run state", () => {
     expect(liveBannerText({ message: LIVE_MESSAGE })).toBe(LIVE_MESSAGE);
     expect(liveBannerText({ run_status: "running" })).toBe(LIVE_BANNER_FALLBACK);
-    expect(liveBannerText({ run_status: "interrupted" })).toContain("런 중단됨");
-    expect(liveBannerText({ run_status: "canceled" })).toContain("런 취소됨");
+    expect(liveBannerText({ run_status: "interrupted" })).toContain("처리 작업 중단됨");
+    expect(liveBannerText({ run_status: "canceled" })).toContain("처리 작업 취소됨");
   });
 });
 
@@ -90,7 +90,7 @@ describe("EvidenceTree on a running run", () => {
     mockFetch({
       "GET /api/runs": { runs: [{ run_id: "r1", status: "running" }] },
       "GET /api/runs/r1/summary": new Response(
-        JSON.stringify({ detail: "런 마무리 후 사용할 수 있습니다" }),
+        JSON.stringify({ detail: "처리 작업 마무리 후 사용할 수 있습니다" }),
         {
           status: 409,
         },

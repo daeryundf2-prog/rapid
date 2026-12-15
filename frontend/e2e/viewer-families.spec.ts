@@ -426,7 +426,7 @@ test("opening the same artifact index after re-import shows the replacement reco
     await page.getByRole("combobox", { name: "명령 또는 검색어" }).fill("불러오기");
     await page.getByTestId("palette-case.import").click();
     const dialog = page.getByRole("dialog", { name: "불러오기" });
-    await dialog.getByLabel("완료된 런의 출력 폴더").fill(folder);
+    await dialog.getByLabel("완료된 처리 작업의 출력 폴더").fill(folder);
     await dialog.getByRole("button", { name: "불러오기" }).click();
     await expect(dialog).toBeHidden();
     if (count === 1) await page.getByRole("button", { name: "아티팩트 계열별 행 수", exact: true }).click();

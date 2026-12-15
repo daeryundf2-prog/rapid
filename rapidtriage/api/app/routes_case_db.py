@@ -78,7 +78,7 @@ from .run_review import (
 
 RUN_OUTPUT_REFUSED = (
     f"run_output 경로를 쓸 수 없습니다: 출력 루트({ANALYSIS_OUTPUT_ROOTS_ENV}) 안, 증거 루트 밖에 있는 "
-    "런 출력 폴더(rapidtriage-run-summary.json)를 지정하세요"
+    "처리 작업 출력 폴더(rapidtriage-run-summary.json)를 지정하세요"
 )
 
 
@@ -92,7 +92,7 @@ def confined_run_summary(raw: str) -> tuple[dict[str, object], Callable[[str], b
     so the answer never tells whether a server path exists.
     """
     try:
-        summary = load_run_summary(checked_run_summary_path(raw, label="런 출력(run_output)"))
+        summary = load_run_summary(checked_run_summary_path(raw, label="처리 작업 출력(run_output)"))
         if not isinstance(summary, Mapping):
             raise ValueError("run summary is not a JSON object")
         allowed = run_source_filter(summary)
@@ -134,7 +134,7 @@ def resolve_run_locator_targets(
     if unresolved:
         raise HTTPException(
             status_code=400,
-            detail=f"케이스 DB에 이 런 로케이터에 해당하는 행이 없습니다: {', '.join(unresolved[:10])}",
+            detail=f"케이스 DB에 이 처리 작업 로케이터에 해당하는 행이 없습니다: {', '.join(unresolved[:10])}",
         )
     return resolved
 

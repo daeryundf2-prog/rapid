@@ -54,7 +54,7 @@ class RustStringExtractionParityTests(unittest.TestCase):
                 self.assertEqual(extract_utf16_strings(blob), _extract_utf16_strings_python(blob))
 
     def test_edge_inputs_match(self) -> None:
-        """빈 입력, 1바이트, 끝에서 끊긴 런, 최소 길이 경계."""
+        """빈 입력, 1바이트, 끝에서 끊긴 처리 작업, 최소 길이 경계."""
         cases = [
             b"",
             b"\x00",

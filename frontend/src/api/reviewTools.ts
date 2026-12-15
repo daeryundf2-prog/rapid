@@ -275,7 +275,7 @@ export async function getExportContext(runId: string, tagged = false): Promise<E
     api<ExportContext & { run_id?: string }>(`/api/runs/${enc(runId)}/export-context`),
     tagged ? getProcessingSnapshot(runId).catch(() => null) : null,
   ]);
-  if (local.run_id && local.run_id !== runId) throw new Error("런이 일치하지 않습니다.");
+  if (local.run_id && local.run_id !== runId) throw new Error("처리 작업이 일치하지 않습니다.");
   // WHY: Later intake links leave the run's DB key unchanged, so only a matching, unforced link can supply case and evidence numbers.
   if (
     link?.source !== "case-db" ||

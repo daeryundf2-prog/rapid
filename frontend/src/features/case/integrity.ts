@@ -282,12 +282,12 @@ export function unhashableSentence(seal: Seal): string {
 export function associationSentence(seal: Seal): string {
   if (seal.association === "forced") {
     const paths = seal.forced
-      ? ` (런 입력 ${seal.forced.run_root} · 등록 증거 ${seal.forced.evidence_path})`
+      ? ` (처리 작업 입력 ${seal.forced.run_root} · 등록 증거 ${seal.forced.evidence_path})`
       : "";
-    return `이 런은 경로가 다른 증거에 강제 연결됐습니다${paths}. 등록 증거의 해시 검증은 이 런이 처리한 입력을 대조한 것이 아닙니다.`;
+    return `이 처리 작업은 경로가 다른 증거에 강제 연결됐습니다${paths}. 등록 증거의 해시 검증은 이 처리 작업이 처리한 입력을 대조한 것이 아닙니다.`;
   }
   if (seal.association === "unresolved")
-    return "이 런이 처리한 증거를 케이스에서 특정할 수 없어 어떤 해시 대조도 이 런에 적용하지 않습니다.";
+    return "이 처리 작업이 처리한 증거를 케이스에서 특정할 수 없어 어떤 해시 대조도 이 처리 작업에 적용하지 않습니다.";
   return "";
 }
 
@@ -297,8 +297,8 @@ export function sealSentence(seal: Seal): string {
   const meta = SEAL_META[seal.kind];
   const parts = [`증거 무결성: ${meta.label}`];
   if (seal.stampText) parts.push(seal.stampText);
-  if (seal.association === "forced") parts.push("강제 연결된 증거 (런 입력과 경로가 다름)");
-  if (seal.association === "unresolved") parts.push("이 런의 증거를 특정할 수 없음");
+  if (seal.association === "forced") parts.push("강제 연결된 증거 (처리 작업 입력과 경로가 다름)");
+  if (seal.association === "unresolved") parts.push("이 처리 작업의 증거를 특정할 수 없음");
   if (seal.unhashable.length) parts.push(`폴더 증거 ${seal.unhashable.length}건 해시 없음`);
   if (seal.items.length > 1) parts.push(`증거 ${seal.items.length}건`);
   return parts.join(", ");

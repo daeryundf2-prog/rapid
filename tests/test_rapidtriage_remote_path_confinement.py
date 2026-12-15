@@ -328,7 +328,7 @@ class RemotePathConfinementTests(unittest.TestCase):
             cancel = self.client.post(f"/api/runs/{run_id}/cancel")
         for response in (extract, notes, report, bookmark):
             self.assertEqual(response.status_code, 403, response.text)
-            self.assertIn("런 출력 폴더", response.json()["detail"])
+            self.assertIn("처리 작업 출력 폴더", response.json()["detail"])
         self.assertNotEqual(cancel.status_code, 403, cancel.text)
         self.assertEqual(files_under(self.evidence), before)
 
@@ -583,7 +583,7 @@ class OutsideLinkRepointTests(unittest.TestCase):
 
         approved = self.approve_then_repoint(
             self.writable / "lnk", self.allowed,
-            lambda raw: checked_local_path(raw, label="런 증거", confine_to_analysis_roots=True), self.secret,
+            lambda raw: checked_local_path(raw, label="처리 작업 증거", confine_to_analysis_roots=True), self.secret,
         )
         if approved is not None:
             self.assertNotIn(SECRET, (Path(approved) / "f.txt").read_text(encoding="utf-8"))

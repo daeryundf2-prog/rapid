@@ -29,6 +29,43 @@ export function highlight(text: string, pattern: RegExp | null): ReactNode {
   );
 }
 
+export function findPattern(query: string): RegExp | null {
+  return query ? new RegExp(escapeRegExp(query), "gi") : null;
+}
+
+export function highlightFound(
+  text: string,
+  pattern: RegExp | null,
+  find: RegExp | null,
+  findMatchesBefore: number,
+  currentFindMatch: number,
+): ReactNode {
+  if (!find) return highlight(text, pattern);
+  const nodes: ReactNode[] = [];
+  let at = 0;
+  let place = findMatchesBefore;
+  for (const match of text.matchAll(find)) {
+    const start = match.index;
+    if (start > at)
+      nodes.push(<Fragment key={`t${at}`}>{highlight(text.slice(at, start), pattern)}</Fragment>);
+    nodes.push(
+      <mark
+        key={`f${start}`}
+        className="viewer-find"
+        data-find={place}
+        aria-current={place === currentFindMatch ? "true" : undefined}
+      >
+        {match[0]}
+      </mark>,
+    );
+    place += 1;
+    at = start + match[0].length;
+  }
+  if (at === 0) return highlight(text, pattern);
+  nodes.push(<Fragment key={`t${at}`}>{highlight(text.slice(at), pattern)}</Fragment>);
+  return nodes;
+}
+
 export function countHits(text: string, pattern: RegExp | null): number {
   if (!pattern || !text) return 0;
   return (text.match(pattern) || []).length;

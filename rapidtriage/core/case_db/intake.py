@@ -694,7 +694,7 @@ class CaseIntake:
                 "SELECT case_id FROM processing_snapshot WHERE run_id = ?", (run_id,)
             ).fetchone()
             if existing is not None:
-                raise CaseConflictError("이미 케이스에 연결된 런입니다")
+                raise CaseConflictError("이미 케이스에 연결된 처리 작업입니다")
             connection.execute(
                 "INSERT INTO processing_snapshot (run_id, case_id, evidence_citation_id, captured_at, snapshot_json) "
                 "VALUES (?, ?, ?, ?, ?)",

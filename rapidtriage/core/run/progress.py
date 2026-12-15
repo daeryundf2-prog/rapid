@@ -602,7 +602,7 @@ class RunProgress:
                 artifact_count=int(artifact_count),
                 output=output,
                 reused=True,
-                message="이전 런 출력 재사용",
+                message="이전 처리 작업 출력 재사용",
             )
             self._refresh_counts_locked()
             self._write_locked()
@@ -617,7 +617,7 @@ class RunProgress:
                 entry["status"] = "reused"
                 entry["completed_at"] = now
                 entry["duration_ms"] = 0
-                self._task_finished_locked(kind, status="completed", reused=True, message="이전 런 출력 재사용")
+                self._task_finished_locked(kind, status="completed", reused=True, message="이전 처리 작업 출력 재사용")
             self._refresh_counts_locked()
             self._write_locked()
 

@@ -259,7 +259,7 @@ SKIP_REASON_LABELS = {
     "no-source-path": "원본 파일 경로가 없음",
     "outside-allowed-roots": "허용된 증거 루트 밖",
     "missing-or-not-file": "원본이 파일이 아니거나 없음",
-    "review-mark-row-not-found": "검토 표시의 행을 이 런 산출물에서 찾을 수 없음",
+    "review-mark-row-not-found": "검토 표시의 행을 이 처리 작업 산출물에서 찾을 수 없음",
     "review-mark-not-citable": "분석 결과 행은 제출 항목으로 인용할 수 없음",
     "review-mark-source-unreadable": "검토 표시가 가리키는 산출물을 읽을 수 없음",
 }

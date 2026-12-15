@@ -1834,7 +1834,7 @@ def _run_query(
     warnings = ctx.warnings
     missing_hash_counts = index.hash_coverage(ctx.hash_algorithms, warnings)
     if stale:
-        warnings.append("색인이 런 출력보다 오래되었습니다. 결과가 최신이 아닐 수 있습니다")
+        warnings.append("색인이 처리 작업 출력보다 오래되었습니다. 결과가 최신이 아닐 수 있습니다")
     truncated_reason: str | None = None
     try:
         index.run_regex_jobs(prepared)

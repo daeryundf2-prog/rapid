@@ -428,7 +428,7 @@ export function draftRow(row: GridRow, runId: string, context?: ExportContext, c
       `${context?.linked ? "연결 사건" : "사건"}: ${context?.case_number || unknown}`,
       `증거: ${context?.evidence_number || unknown}`,
       board ? pair("사건 DB", context?.case_id) : "",
-      `런: ${runId}`,
+      `처리 작업: ${runId}`,
       pair("소스 ID", source.source_id),
     ),
     output: join(
@@ -452,7 +452,7 @@ const columns = [
   ["path", "출처 경로(기록값)", 360],
   ["location", "원본 위치(기록값)", 290],
   ["digest", "SHA-256(기록값)", 360],
-  ["provenance", "사건·증거·런", 270],
+  ["provenance", "사건·증거·처리 작업", 270],
   ["output", "산출물 행·파서", 310],
 ] as const;
 export function draftColumns(

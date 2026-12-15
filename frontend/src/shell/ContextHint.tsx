@@ -39,10 +39,13 @@ export const HINT_GROUPS: readonly HintGroup[] = [
   { ids: ["app.help"], label: "모든 키" },
 ];
 
+const HELP_COMMAND = "app.help";
+
 export interface HintKeys {
   label: string;
   keys: string[];
   title?: string;
+  help: boolean;
 }
 
 /** The groups whose commands are registered and can run now, each with its keys. */
@@ -54,7 +57,14 @@ export function usableHints(ctx: CommandContext, inViewer: boolean): HintKeys[] 
       .map((id) => getCommand(id))
       .filter((command) => command?.shortcut && !disabledReasonOf(command, ctx))
       .map((command) => command?.shortcut as string);
-    if (keys.length) out.push({ label: group.label, keys, ...(group.title ? { title: group.title } : {}) });
+    if (keys.length) {
+      out.push({
+        label: group.label,
+        keys,
+        help: group.ids.includes(HELP_COMMAND),
+        ...(group.title ? { title: group.title } : {}),
+      });
+    }
   }
   return out;
 }
@@ -93,6 +103,11 @@ export function ContextHint() {
   const where = whereText(ctx.collection);
   const scope = reviewScope(ctx);
   const hints = usableHints(ctx, inViewer);
+  const help = hints.find((hint) => hint.help);
+  const usableNow = hints
+    .filter((hint) => !hint.help)
+    .map((hint) => hint.title ?? `${hint.keys.map((key) => keyLabel(key)).join(" ")}: ${hint.label}`)
+    .join("\n");
   return (
     <div className="status-hint" data-testid="status-hint">
       {where ? <span className="status-hint-where">{where}</span> : null}
@@ -101,16 +116,17 @@ export function ContextHint() {
           판정 대상 <strong>{scope.label}</strong>
         </span>
       ) : null}
-      {hints.length ? (
+      {help ? (
         <span className="status-hint-keys">
-          {hints.map((hint) => (
-            <span key={hint.label} className="status-hint-key" title={hint.title}>
-              {hint.keys.map((key) => (
-                <kbd key={key}>{keyLabel(key)}</kbd>
-              ))}
-              <span>{hint.label}</span>
-            </span>
-          ))}
+          <span
+            className="status-hint-key"
+            title={usableNow ? `지금 쓸 수 있는 키\n${usableNow}` : undefined}
+          >
+            {help.keys.map((key) => (
+              <kbd key={key}>{keyLabel(key)}</kbd>
+            ))}
+            <span>{help.label}</span>
+          </span>
         </span>
       ) : null}
     </div>

@@ -128,7 +128,7 @@ export function recordHeadModel(
   else if (source) open = { kind: "route", route: source.route };
 
   const sourcePath = target.sourcePath ?? record.sourcePath ?? null;
-  const sourceLabel = sourcePath ?? evidence ?? record.provider ?? `런 ${target.runId}`;
+  const sourceLabel = sourcePath ?? evidence ?? record.provider ?? `처리 작업 ${target.runId}`;
 
   return {
     summary: buildHumanSummary(row, record, targetText),

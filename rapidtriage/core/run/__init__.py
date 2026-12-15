@@ -2163,7 +2163,7 @@ def short_read_audit_notes(artifact_payloads: Mapping[str, Mapping[str, object]]
 
 
 def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
-    """Korean audit notes: one per skipped/cancelled/partial plan task ("부분 런: ...")."""
+    """Korean audit notes: one per skipped/cancelled/partial plan task ("부분 처리 작업: ...")."""
     if not isinstance(plan, Mapping):
         return []
     notes: list[str] = []
@@ -2183,15 +2183,15 @@ def plan_audit_notes(plan: Mapping[str, object] | None) -> list[str]:
             if status == "partial" and not requested and task.get("parser_error_count"):
                 label = "일부 완료(읽기 오류)"
             notes.append(
-                f"부분 런: 그룹 {group.get('label')} · 태스크 {task.get('label')} {label} ({who}) — {task.get('reason') or ''}"
+                f"부분 처리 작업: 그룹 {group.get('label')} · 태스크 {task.get('label')} {label} ({who}) — {task.get('reason') or ''}"
             )
     if plan.get("outcome") in {"partial", "cancelled"}:
-        notes.append(f"런 결과: {plan.get('outcome')}")
+        notes.append(f"처리 작업 결과: {plan.get('outcome')}")
     resumed = plan.get("resumed_from") if isinstance(plan.get("resumed_from"), Mapping) else None
     if resumed:
         requests = resumed.get("control_requests") or []
         notes.append(
-            f"이어서 실행: 이전 런 결과 {resumed.get('outcome') or resumed.get('status')}, 이전 제어 요청 {len(requests)}건"
+            f"이어서 실행: 이전 처리 작업 결과 {resumed.get('outcome') or resumed.get('status')}, 이전 제어 요청 {len(requests)}건"
             " (plan.resumed_from)"
         )
     return notes

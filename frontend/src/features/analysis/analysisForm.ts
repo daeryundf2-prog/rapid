@@ -136,7 +136,7 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       key: "extract",
       type: "bool",
       label: "후보 파일 추출",
-      help: "켜면 잘라 낸 바이트를 런 출력 폴더 analyses/ 아래에 씁니다.",
+      help: "켜면 잘라 낸 바이트를 처리 작업 출력 폴더 analyses/ 아래에 씁니다.",
     },
     {
       key: "include_rejected",
@@ -216,7 +216,7 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       roots: "output",
       optional: true,
       label: "추출 폴더",
-      help: "비우면 런 출력 폴더의 analyses/ 아래에 씁니다. 런 출력 폴더나 서버 출력 허용 루트(RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS) 밖이면 거부됩니다(403). 입력 허용 루트(RAPIDTRIAGE_ANALYSIS_ROOTS)·증거 경로에는 쓸 수 없습니다.",
+      help: "비우면 처리 작업 출력 폴더의 analyses/ 아래에 씁니다. 처리 작업 출력 폴더나 서버 출력 허용 루트(RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS) 밖이면 거부됩니다(403). 입력 허용 루트(RAPIDTRIAGE_ANALYSIS_ROOTS)·증거 경로에는 쓸 수 없습니다.",
     },
     {
       key: "overwrite",
@@ -232,7 +232,7 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       pick: "file",
       optional: true,
       label: "증거 이미지 또는 $MFT 파일",
-      help: "E01/raw 디스크 이미지나 이미 추출한 $MFT 파일을 고릅니다. 폴더로 실행한 런은 지정해야 하고, 비우면 런의 소스 이미지를 씁니다(입력 허용 루트 아래).",
+      help: "E01/raw 디스크 이미지나 이미 추출한 $MFT 파일을 고릅니다. 폴더로 실행한 처리 작업은 지정해야 하고, 비우면 처리 작업의 소스 이미지를 씁니다(입력 허용 루트 아래).",
     },
     {
       key: "source",
@@ -251,7 +251,7 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       min: 0,
       optional: true,
       label: "파티션 시작 섹터",
-      help: "비우면 런이 쓴 파티션을 자동으로 고릅니다.",
+      help: "비우면 처리 작업이 쓴 파티션을 자동으로 고릅니다.",
     },
     {
       key: "full_journal",
@@ -299,7 +299,7 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       minCount: 1,
       maxCount: 20,
       label: "비교할 케이스",
-      help: "현재 케이스와 비교할 다른 케이스를 1~20개 고르세요. 현재 케이스는 항상 포함됩니다(런 ID로 보냅니다).",
+      help: "현재 케이스와 비교할 다른 케이스를 1~20개 고르세요. 현재 케이스는 항상 포함됩니다(처리 ID로 보냅니다).",
     },
     {
       key: "max_shared",
@@ -330,7 +330,7 @@ export const ANALYSIS_FIELDS: Record<AnalysisKind, FieldSpec[]> = {
       pick: "file",
       optional: true,
       label: "디스크 이미지",
-      help: "'이미지 미할당 영역'을 고를 때만 씁니다. E01/raw 이미지를 고르고, 비우면 런의 소스 이미지를 씁니다($Bitmap 기준 미할당 클러스터만 읽음).",
+      help: "'이미지 미할당 영역'을 고를 때만 씁니다. E01/raw 이미지를 고르고, 비우면 처리 작업의 소스 이미지를 씁니다($Bitmap 기준 미할당 클러스터만 읽음).",
     },
     {
       key: "partition_start_sector",

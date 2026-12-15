@@ -426,7 +426,7 @@ def build_runs_router(
         # Output roots only: an imported run's folder is written to (extract,
         # notes, reports, analyses), so it may never be an evidence folder. The
         # summary file inside it is checked too and read bounded (audit 1129 #4).
-        summary_path = checked_run_summary_path(request.output_dir, label="가져올 런 출력 폴더")
+        summary_path = checked_run_summary_path(request.output_dir, label="가져올 처리 작업 출력 폴더")
         try:
             job = store.import_completed_run(summary_path, owner=server_actor())
         except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as exc:
@@ -484,7 +484,7 @@ def build_runs_router(
         try:
             store.remove(run_id, actor=server_actor())
         except KeyError:
-            raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except RunControlConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc))
 
@@ -495,7 +495,7 @@ def build_runs_router(
         try:
             payload = store.cancel(run_id, by=server_actor()).to_dict(include_summary=True)
         except KeyError:
-            raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except RunControlConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         payload["plan"] = store.plan_view(run_id)
@@ -517,7 +517,7 @@ def build_runs_router(
         try:
             payload = store.retry(run_id, resume=resume, owner=server_actor(), checked_request=checked_request).to_dict(include_summary=True)
         except KeyError:
-            raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except ValueError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         payload["retry_mode"] = "resume" if resume else "fresh"
@@ -570,7 +570,7 @@ def build_runs_router(
         try:
             return store.read_output(run_id, output_name)
         except KeyError:
-            raise HTTPException(status_code=404, detail="런 출력을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업 출력을 찾을 수 없습니다")
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         except PermissionError as exc:
@@ -590,7 +590,7 @@ def build_runs_router(
         try:
             return {"files": store.output_files(run_id)}
         except KeyError:
-            raise HTTPException(status_code=404, detail="런을 찾을 수 없습니다")
+            raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
         except RuntimeError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
         except PermissionError as exc:
@@ -1074,7 +1074,7 @@ def build_runs_router(
             raise HTTPException(status_code=409, detail=run_not_finished_message(job))
         outputs = job.summary.get("outputs")
         if not isinstance(outputs, dict):
-            raise HTTPException(status_code=409, detail="런의 출력 목록을 찾을 수 없습니다")
+            raise HTTPException(status_code=409, detail="처리 작업의 출력 목록을 찾을 수 없습니다")
         conditions = row_conditions_or_422(
             time_from=time_from, time_to=time_to, weekday=weekday, hours=hours,
             offhours=offhours, tz=tz, partial=partial, content=content, geo=geo,
@@ -2094,7 +2094,7 @@ def build_runs_router(
         page["inventory_count"] = len(inventory) if inventory is not None else None
         if inventory is None:
             page["inventory_note"] = (
-                "이 런의 files 출력에 inventory가 없습니다(parser-quality r2 이전 런이거나 inventory 기록 비활성). "
+                "이 처리 작업의 files 출력에 inventory가 없습니다(parser-quality r2 이전 처리 작업이거나 inventory 기록 비활성). "
                 "선택 범주 밖 파일(기타 포함)은 후보 목록에 없습니다."
             )
         try:

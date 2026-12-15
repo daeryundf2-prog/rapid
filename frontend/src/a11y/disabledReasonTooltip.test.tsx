@@ -26,7 +26,7 @@ describe("DisabledReason tooltip viewport & overflow clamping", () => {
   it("portals out of overflow-clipped containers and wraps long reasons", () => {
     render(
       <div data-testid="clip-box" style={{ overflow: "hidden", width: 80 }}>
-        <DisabledReason reason="이 작업은 완료된 런에서만 실행할 수 있습니다. 처리가 끝난 뒤 다시 시도하세요.">
+        <DisabledReason reason="이 작업은 완료된 처리 작업에서만 실행할 수 있습니다. 처리가 끝난 뒤 다시 시도하세요.">
           <button type="button">실행</button>
         </DisabledReason>
       </div>,

@@ -208,7 +208,7 @@ export function ProcessPanel() {
             })
           : null}
       </ul>
-      <h2 id="process-runs-title">런</h2>
+      <h2 id="process-runs-title">처리 작업</h2>
       <ul id="process-run-list" aria-labelledby="process-runs-title" data-testid="process-run-list">
         {shown.map((run) => {
           const current = run.run_id === runId;
@@ -262,7 +262,7 @@ export function ProcessPanel() {
           aria-controls="process-run-list"
           onClick={() => setShowAll((open) => !open)}
         >
-          {showAll ? "최근 런만 보기" : `더 보기 (${formatCount(hidden)}개 더)`}
+          {showAll ? "최근 처리 작업만 보기" : `더 보기 (${formatCount(hidden)}개 더)`}
         </button>
       ) : null}
     </div>
@@ -573,7 +573,7 @@ function ProcessingRecord({ runId, finished }: { runId: string; finished: boolea
           {problems.data ? <span className="badge muted">{formatCount(problems.data.total)}건</span> : null}
         </h3>
         {!finished ? (
-          <p className="analysis-desc">런이 완료되면 표시됩니다.</p>
+          <p className="analysis-desc">처리 작업이 완료되면 표시됩니다.</p>
         ) : problems.isPending ? (
           <CardLoading />
         ) : problems.isError || !problems.data ? (
@@ -627,10 +627,10 @@ export function ProcessPage() {
     <section className="stage-page" aria-labelledby="process-title" data-testid="process-page">
       <h2 id="process-title">처리</h2>
       <section className="stage-section" aria-labelledby="process-run-title">
-        <h3 id="process-run-title">런 {run ? runDisplayName(run) : runId.slice(0, 8)}</h3>
+        <h3 id="process-run-title">처리 작업 {run ? runDisplayName(run) : runId.slice(0, 8)}</h3>
         {run ? (
           <dl className="stage-dl">
-            <dt>런 ID</dt>
+            <dt>처리 ID</dt>
             <dd className="mono" data-testid="process-run-id">
               {run.run_id}
             </dd>
@@ -666,16 +666,16 @@ export function ProcessPage() {
         ) : runsStatus === "error" ? (
           <div data-testid="process-run-error">
             <ErrorState
-              message="런 목록을 불러오지 못했습니다."
+              message="처리 작업 목록을 불러오지 못했습니다."
               onRetry={() => void queryClient.invalidateQueries({ queryKey: RUNS_QUERY_KEY })}
             />
           </div>
         ) : runsStatus === "ok" ? (
           <div data-testid="process-run-missing">
-            <ErrorState message={`런을 찾을 수 없습니다 (${runId}).`} />
+            <ErrorState message={`처리 작업을 찾을 수 없습니다 (${runId}).`} />
           </div>
         ) : (
-          <p className="analysis-desc">런 정보를 불러오는 중…</p>
+          <p className="analysis-desc">처리 작업 정보를 불러오는 중…</p>
         )}
         {/* Run controls (R4 V1): 모두 취소 / 마치기 while it runs; 이어서 실행 (completed tasks
             reused) / 처음부터 다시 after a failure, a cancel or a server restart. */}

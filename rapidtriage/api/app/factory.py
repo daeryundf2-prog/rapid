@@ -182,7 +182,7 @@ REVIEW_BATCH_FIELD_LABELS = {
     "database": "케이스 DB(database)",
     "case_id": "케이스(case_id)",
     "targets": "대상(targets)",
-    "run_id": "런(run_id)",
+    "run_id": "처리 작업(run_id)",
     "tag_ids": "태그(tag_ids)",
     "remove_tag_ids": "뺄 태그(remove_tag_ids)",
     "propagate_by_hash": "같은 해시 전파(propagate_by_hash)",

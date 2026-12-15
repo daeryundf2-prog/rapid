@@ -413,7 +413,7 @@ def _join_context(
     prefix: str | None = None
     if scope is None:
         join["status"] = "skipped"
-        join["reason"] = "런 출력 디렉터리를 확인할 수 없어 NTFS 조인을 건너뜁니다"
+        join["reason"] = "처리 작업 출력 디렉터리를 확인할 수 없어 NTFS 조인을 건너뜁니다"
     else:
         if str(scope.source.get("type") or "") not in {"", "folder", "directory"}:
             value = scope.source.get("source_path")
