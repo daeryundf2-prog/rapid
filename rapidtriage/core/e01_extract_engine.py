@@ -42,6 +42,7 @@ from typing import Any
 
 from .native_engines import (
     AUTO,
+    E01_MATERIALIZE_ENV,
     ENGINE_CHOICES,
     capture_native_import,
     requested_engine,
@@ -77,6 +78,28 @@ E01_CATALOG_ENV = "RAPIDTRIAGE_E01_CATALOG"
 # WHY: catalog.jsonl sits next to the extraction root (its parent), never inside the tree
 # collectors walk, so it is never mistaken for recovered evidence.
 E01_CATALOG_FILE_NAME = "catalog.jsonl"
+# WHY: a run reads a file's digest up to the fingerprint limit (16 MiB, collection_index
+# FINGERPRINT_HASH_LIMIT) for most files; past it the catalog pass reads just the head bytes, which
+# skips most of the image read on a Windows volume whose bytes sit mostly in a few large files.
+# A larger file a collector does hash (a size-duplicate, a video) is read on demand instead.
+E01_CATALOG_HASH_LIMIT = 16 * 1024 * 1024
+
+# WHY: RAPIDTRIAGE_E01_SELECTIVE (opt-in, implies E01_CATALOG_ENV) is the only switch that keeps
+# SELECTIVE_EXTRACT_SKIP_EXTENSIONS out of the NTFS tree extraction writes; unset (the default)
+# leaves extraction and collection_index exactly as before this stage (S2/S3) existed.
+E01_SELECTIVE_ENV = "RAPIDTRIAGE_E01_SELECTIVE"
+# WHY: these are read only from the catalog (size/hashes/times/first 4096 bytes); collectors that
+# need a Windows system binary's full bytes (signature verification tooling, say) read it back
+# on demand through collection_index's cataloged-file helper instead of from fs/.
+SELECTIVE_EXTRACT_SKIP_EXTENSIONS: frozenset[str] = frozenset(
+    {".exe", ".dll", ".sys", ".mui", ".cat", ".mum", ".manifest", ".winmd", ".pyc"}
+)
+# WHY: disk-backed memory files that rapidtriage.artifacts.memory, kakaotalk_memory and the
+# indicator/media collectors scan by walking fs/ directly (not through collection_index's
+# catalog-aware reads), so a catalog-only copy is invisible to them; extract.rs's Walker never
+# withholds these names regardless of SELECTIVE_EXTRACT_SKIP_EXTENSIONS. Keep in sync with
+# engines/rust/crates/rapid-extract/src/extract.rs:NEVER_SKIP_NAMES.
+SELECTIVE_EXTRACT_NEVER_SKIP_NAMES: frozenset[str] = frozenset({"pagefile.sys", "hiberfil.sys", "swapfile.sys"})
 
 _extension: tuple[ModuleType | None, str] | None = None
 
@@ -272,6 +295,7 @@ def run_rust_extraction(
     free_at_start: int = -1,
     min_free_bytes: int = 0,
     free_space_probe: Callable[[], int] | None = None,
+    skip_extensions: frozenset[str] = frozenset(),
 ) -> bool:
     """Run the Rust walk into ``stats`` and ``collisions`` (``output_name_collisions``); False
     (``status`` switched to the Python fallback, any files it wrote removed, ``stats`` and
@@ -308,6 +332,7 @@ def run_rust_extraction(
             free_at_start=int(free_at_start),
             min_free_bytes=int(min_free_bytes),
             free_space=free_space_probe,
+            skip_extensions=sorted(skip_extensions),
         )
     except BaseException as exc:  # the Rust engine reports every failure as one exception
         if not _is_engine_failure(exc):
@@ -372,14 +397,28 @@ def _fallback(requested: str, notice: str, reason: str) -> dict[str, str]:
     return {"requested": requested, "active": "python", "notice_ko": notice, "fallback_reason": reason}
 
 
+def e01_selective_enabled() -> bool:
+    """``RAPIDTRIAGE_E01_SELECTIVE=1``: ``SELECTIVE_EXTRACT_SKIP_EXTENSIONS`` files are never
+    written to ``fs/`` (catalog-only). Unset/any other value keeps today's behavior exactly
+    (stage S2/S3 opt-in flag)."""
+    return (os.environ.get(E01_SELECTIVE_ENV) or "").strip() == "1"
+
+
 def e01_catalog_enabled() -> bool:
-    """``RAPIDTRIAGE_E01_CATALOG=1``: the prepare stage also writes a catalog, and
-    ``collection_index`` reads it instead of opening files it covers. Unset/any other value keeps
-    today's behavior exactly (stage S1 opt-in flag)."""
-    return (os.environ.get(E01_CATALOG_ENV) or "").strip() == "1"
+    """``RAPIDTRIAGE_E01_CATALOG=1`` (or ``RAPIDTRIAGE_E01_SELECTIVE=1``, which implies it: a
+    catalog-only file's listing/content comes from the catalog row): the prepare stage also
+    writes a catalog, and ``collection_index`` reads it instead of opening files it covers.
+    Unset/any other value keeps today's behavior exactly (stage S1 opt-in flag)."""
+    return (
+        (os.environ.get(E01_CATALOG_ENV) or "").strip() == "1"
+        or e01_selective_enabled()
+        or (os.environ.get(E01_MATERIALIZE_ENV) or "").strip().lower() == "lazy"
+    )
 
 
-def run_e01_catalog(*, segments: list[Path], byte_offset: int, size: int, out_path: Path) -> dict[str, Any]:
+def run_e01_catalog(
+    *, segments: list[Path], byte_offset: int, size: int, out_path: Path, include_deleted: bool = False
+) -> dict[str, Any]:
     """Write the Rust physical-order catalog pass (``rapid_extract_native.catalog``) to
     ``out_path``, alongside the extraction ``run_rust_extraction`` already performed on the same
     segments/partition. Never raises: a catalog failure must never fail the run, so the caller
@@ -396,12 +435,15 @@ def run_e01_catalog(*, segments: list[Path], byte_offset: int, size: int, out_pa
     if module is None:
         return {"written": False, "reason": f"extension-unavailable: {problem}"}
     try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
         stats = module.catalog(
             segments=[str(path) for path in segments],
             partition_offset=int(byte_offset),
             partition_size=int(size),
             out_path=str(out_path),
             threads=e01_extract_threads(),
+            include_deleted=include_deleted,
+            hash_limit=E01_CATALOG_HASH_LIMIT,
         )
     except BaseException as exc:  # WHY: the Rust catalog pass reports every failure, including a panic, as one exception over the JSONL write
         if not _is_engine_failure(exc):

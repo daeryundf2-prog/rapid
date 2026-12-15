@@ -142,6 +142,38 @@ class GeneratedFilesAreMarkedTests(unittest.TestCase):
         finally:
             sys.stdout = original
 
+    def test_the_resolver_runs_a_tool_named_without_its_extension(self) -> None:
+        """Windows 에서 npm 은 ``npm.cmd`` 다. 이름만 넘겨도 찾아서 돌려야 한다.
+
+        못 찾으면 충돌을 스테이징한 직후 생성기 앞에서 죽는다 — 산출물은 옛 것인데 풀린
+        것처럼 보인다. 2026-12-14 에 PR 두 개를 그렇게 손으로 다시 풀었다.
+        """
+        import os
+        import stat
+        import tempfile
+
+        resolver = REPO_ROOT / "scripts" / "resolve-generated-conflicts.py"
+        namespace: dict[str, object] = {"__name__": "resolver_under_test", "__file__": str(resolver)}
+        exec(compile(resolver.read_text(encoding="utf-8"), str(resolver), "exec"), namespace)  # noqa: S102
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            if os.name == "nt":
+                (folder / "fake-generator.cmd").write_text("@echo off\r\necho done> ran.txt\r\n", encoding="utf-8")
+            else:
+                tool = folder / "fake-generator"
+                tool.write_text("#!/bin/sh\necho done > ran.txt\n", encoding="utf-8")
+                tool.chmod(tool.stat().st_mode | stat.S_IXUSR)
+            original_path = os.environ["PATH"]
+            os.environ["PATH"] = str(folder) + os.pathsep + original_path
+            try:
+                namespace["run"]("가짜 생성기", ["fake-generator"], folder)  # type: ignore[operator]
+                with self.assertRaises(SystemExit) as missing:
+                    namespace["run"]("없는 생성기", ["no-such-generator-tool"], folder)  # type: ignore[operator]
+            finally:
+                os.environ["PATH"] = original_path
+            self.assertTrue((folder / "ran.txt").is_file(), "이름만 준 도구가 실행되지 않았다")
+            self.assertIn("no-such-generator-tool", str(missing.exception))
+
 
 if __name__ == "__main__":
     unittest.main()
