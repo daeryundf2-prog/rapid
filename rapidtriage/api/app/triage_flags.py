@@ -339,7 +339,7 @@ def flags_join(output_dir: Path | None, *, build_index: bool = True) -> FlagsJoi
     ``build_index=False`` only resolves the source and its summary (the tree needs no row index).
     """
     if output_dir is None:
-        return FlagsJoin(None, {"status": "skipped", "reason": "런 출력 디렉터리를 확인할 수 없어 특이사항을 붙이지 않습니다"})
+        return FlagsJoin(None, {"status": "skipped", "reason": "처리 작업 출력 디렉터리를 확인할 수 없어 특이사항을 붙이지 않습니다"})
     sources = flag_sources(Path(output_dir))
     if not sources:
         return FlagsJoin(None, {"status": "no_source", "reason": NO_SOURCE_REASON})

@@ -412,7 +412,7 @@ class TriageFlagsApiTests(unittest.TestCase):
         for kind in ("../../x", "../../etc/passwd", "..\\analyses\\flags-1", "files:../x", "analysis:../flags-1", "nope", ""):
             response = self.client.get(f"/api/runs/{self.run_id}/flags/row", params={"kind": kind, "record_index": 1})
             self.assertEqual(response.status_code, 422, kind)
-            self.assertIn("이 런에 없는 행 종류", response.json()["detail"])
+            self.assertIn("이 처리 작업에 없는 행 종류", response.json()["detail"])
             self.assertNotIn("..", response.json()["detail"])  # the request value is not echoed
         self.assertEqual(self.get("/flags/row", kind="analysis:flags-1", record_index=0)["citations"], [])
         summary = self.get("/flags")

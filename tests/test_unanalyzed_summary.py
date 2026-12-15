@@ -80,10 +80,10 @@ class BuildUnanalyzedSummaryTests(unittest.TestCase):
         self.assertEqual(result, {"total": 0, "groups": []})
 
     def test_process_notices_are_not_unanalyzed_data(self) -> None:
-        """건너뛴 단계/런 취소 같은 절차적 사유는 "읽지 못함"이 아니므로 빠진다."""
+        """건너뛴 단계/처리 작업 취소 같은 절차적 사유는 "읽지 못함"이 아니므로 빠진다."""
         groups = [
             group("step-skipped", "건너뛴 단계", 4),
-            group("run-cancelled", "런 취소됨", 1),
+            group("run-cancelled", "처리 작업 취소됨", 1),
             group("other-notice", "기타 알림", 9),
         ]
         result = build_unanalyzed_summary(groups, run_summary=None)

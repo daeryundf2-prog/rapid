@@ -217,7 +217,7 @@ export function ReviewPanel() {
             </ul>
           ) : (
             <p className="stage-note" data-testid="review-flags-none">
-              이 런에서 A·B 등급 특이사항에 걸린 행이 없습니다.
+              이 처리 작업에서 A·B 등급 특이사항에 걸린 행이 없습니다.
             </p>
           )}
         </>
@@ -469,7 +469,7 @@ export function ReportPage() {
                     ? caseQuery.isError
                       ? "케이스 증거 정보를 읽지 못했습니다."
                       : "확인 중…"
-                    : "케이스에 연결되지 않은 런이라 증거 해시 정보가 없습니다."}
+                    : "케이스에 연결되지 않은 처리 작업이라 증거 해시 정보가 없습니다."}
                 </span>
               )}
             </li>
@@ -613,7 +613,7 @@ export function ReportPage() {
       >
         <summary>처리 결과 파일{outputCount !== undefined ? ` (${n(outputCount)})` : ""}</summary>
         <p className="analysis-desc">
-          이 런이 만든 산출 파일(아티팩트 JSON·보고 원본 등)입니다. 보고서가 아닙니다.
+          이 처리 작업이 만든 산출 파일(아티팩트 JSON·보고 원본 등)입니다. 보고서가 아닙니다.
         </p>
         {outputsOpen ? (
           <div className="stage-report-grid">

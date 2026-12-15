@@ -227,7 +227,7 @@ def build_review_tools_router(
                 raise HTTPException(status_code=409, detail=run_not_finished_message(job))
             path, canonical = canonical_run_case(job.summary, run_id)
             if case_id != canonical:
-                raise HTTPException(status_code=404, detail=f"이 런의 케이스가 아닙니다: {case_id} (런의 케이스: {canonical})")
+                raise HTTPException(status_code=404, detail=f"이 처리 작업의 케이스가 아닙니다: {case_id} (처리 작업의 케이스: {canonical})")
             if not path.is_file():
                 if must_exist:
                     raise HTTPException(
@@ -370,7 +370,7 @@ def build_review_tools_router(
         """Saves the counts of ``request.run_id`` (default: the ``run_id`` query) as computed by the server."""
         source_run = request.run_id or run_id
         if not source_run:
-            raise HTTPException(status_code=422, detail="기준선으로 저장할 런(run_id)이 필요합니다")
+            raise HTTPException(status_code=422, detail="기준선으로 저장할 처리 작업(run_id)이 필요합니다")
         opened = _case_database(case_id, run_id or (None if database else source_run), database)
         assert opened is not None
         counts = _run_histogram(source_run)

@@ -145,9 +145,9 @@ describe("RunDialog", () => {
     renderWithQuery(<RunDialog runIsActive onClose={() => undefined} />);
     const submit = screen.getByRole("button", { name: "실행" });
     expect(submit.getAttribute("aria-disabled")).toBe("true");
-    expect(submit.getAttribute("title")).toBe("실행 중 런이 있습니다");
+    expect(submit.getAttribute("title")).toBe("실행 중 처리 작업이 있습니다");
     expect(screen.getByRole("button", { name: "샘플 실행" }).getAttribute("title")).toBe(
-      "실행 중 런이 있습니다",
+      "실행 중 처리 작업이 있습니다",
     );
   });
 
@@ -334,7 +334,7 @@ describe("case / search commands", () => {
 
   it("run/import/sample are disabled while a run is active", () => {
     for (const id of ["case.run", "case.import", "case.sample"]) {
-      expect(find(id)?.disabledReason?.({ ...ctx, runIsActive: true })).toBe("실행 중 런이 있습니다");
+      expect(find(id)?.disabledReason?.({ ...ctx, runIsActive: true })).toBe("실행 중 처리 작업이 있습니다");
       expect(find(id)?.disabledReason?.(ctx)).toBeUndefined();
     }
   });

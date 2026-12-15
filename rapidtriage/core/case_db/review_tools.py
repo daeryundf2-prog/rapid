@@ -696,8 +696,8 @@ def hash_propagation_targets(
         )
         if distinct > 1:
             raise ReviewToolError(
-                "선택한 행이 어느 런(증거)에 속하는지 알 수 없어 같은 해시 전파를 하지 않았습니다. "
-                "런(run_id)을 지정하거나 런에 속한 행을 고르세요.",
+                "선택한 행이 어느 처리 작업(증거)에 속하는지 알 수 없어 같은 해시 전파를 하지 않았습니다. "
+                "처리 작업(run_id)을 지정하거나 처리 작업에 속한 행을 고르세요.",
                 status=422,
             )
     clauses: list[str] = []

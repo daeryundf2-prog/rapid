@@ -164,7 +164,7 @@ describe("TimelineStrip", () => {
         }),
     });
     renderStrip();
-    const counts = await screen.findByText(/전체 런 기준 · 이벤트 2건 중 막대 0건/);
+    const counts = await screen.findByText(/전체 처리 작업 기준 · 이벤트 2건 중 막대 0건/);
     expect(counts.textContent).toContain("시간대 미확정 현지 시각 2건 제외");
     expect(counts.textContent).toContain("부분 수집 출처: eventlog");
     expect(await bars()).toHaveLength(0);

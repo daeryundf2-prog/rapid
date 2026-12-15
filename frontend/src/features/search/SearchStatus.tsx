@@ -98,7 +98,7 @@ function indexNotice(index: SearchIndexStatus): { text: string; action: string; 
       };
     case "stale":
       return {
-        text: `검색 색인이 런 출력보다 오래되어 결과가 최신이 아닐 수 있습니다${why}.`,
+        text: `검색 색인이 처리 작업 출력보다 오래되어 결과가 최신이 아닐 수 있습니다${why}.`,
         action: "색인 다시 만들기",
         primary: false,
       };

@@ -144,7 +144,7 @@ function RunProgress({ run }: { run: RunWithProgress }) {
   const retryable = RETRYABLE_RUN_STATUSES.has(status);
   const announced = useRef<string | null>(null);
   useEffect(() => {
-    const sentence = `런 ${name}: ${stage || statusLabel(status)}`;
+    const sentence = `처리 작업 ${name}: ${stage || statusLabel(status)}`;
     // Skip the first render (opening a case is not news); announce transitions only.
     if (announced.current !== null && announced.current !== sentence) announce(sentence);
     announced.current = sentence;
@@ -156,7 +156,7 @@ function RunProgress({ run }: { run: RunWithProgress }) {
   // WHY: the bar folds lower-priority facts first (shell.css) so the run's 수집 status, 오류 n and its action stay on it at every width.
   return (
     <div className="status-run" data-testid="status-run">
-      <span className="status-group" title={`런 ${run.run_id}`}>
+      <span className="status-group" title={`처리 작업 ${run.run_id}`}>
         <StatusBadge status={String(run.status)} />
         {text ? (
           <span className="status-text status-plan" title={text}>
@@ -312,7 +312,7 @@ export function StatusBar() {
         <span data-testid="status-run-count">케이스 {runs.length}건</span>
       )}
       {activeCount > 0 && (!currentRun || !isRunActive(currentRun)) ? (
-        <span>실행 중 런 {activeCount}건</span>
+        <span>실행 중 처리 작업 {activeCount}건</span>
       ) : null}
       <Slot name="status-extra" />
       {/* 지금 어디 · 판정 대상 · 쓸 수 있는 키 (F15); it yields first when the bar is narrow. */}

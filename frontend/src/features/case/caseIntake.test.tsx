@@ -208,7 +208,7 @@ describe("CaseWizard (Q-X1)", () => {
     expect(posts[1]?.body).toMatchObject({ case_number: "2026-고단-1234", examiner: "홍길동" });
     expect(posts[2]?.body).toMatchObject({ evidence_number: "E-01", source_type: "e01", verify_hash: true });
     expect(posts[3]?.body).toEqual(caseRunBody(DEFAULT_RUN_FORM, "C-EVID-000001"));
-    expect(onNotice).toHaveBeenCalledWith("케이스 2026-고단-1234를 만들고 런 1개를 시작했습니다.");
+    expect(onNotice).toHaveBeenCalledWith("케이스 2026-고단-1234를 만들고 처리 작업 1개를 시작했습니다.");
     expect(window.location.hash).toBe("#/case/run-new01/intake");
   });
 
@@ -247,11 +247,11 @@ describe("CaseWizard (Q-X1)", () => {
     fireEvent.click(screen.getByTestId("wizard-next"));
     await screen.findByTestId("wizard-step-options");
     expect(screen.getByTestId("wizard-submit").getAttribute("aria-disabled")).toBe("true");
-    expect(screen.getAllByText("실행 중 런이 있습니다").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("실행 중 처리 작업이 있습니다").length).toBeGreaterThan(0);
   });
 });
 
-describe("case switcher (케이스 › 증거 › 런)", () => {
+describe("case switcher (케이스 › 증거 › 처리 작업)", () => {
   it("groups runs under case and evidence in Korean order, then runs without a case", async () => {
     mockFetch({
       "GET /api/runs": {
@@ -288,7 +288,7 @@ describe("case switcher (케이스 › 증거 › 런)", () => {
       },
     });
     renderWithQuery(<CasePicker currentRunId="run-a" onClose={vi.fn()} />);
-    const tree = await screen.findByRole("list", { name: "케이스 › 증거 › 런" });
+    const tree = await screen.findByRole("list", { name: "케이스 › 증거 › 처리 작업" });
     const caseLines = [...tree.querySelectorAll(".case-tree-case")].map((p) => p.textContent);
     expect(caseLines[0]).toContain("가-1");
     expect(caseLines[1]).toContain("나-2");
@@ -298,7 +298,7 @@ describe("case switcher (케이스 › 증거 › 런)", () => {
     expect(evidence).toEqual(["증거 E-2 · a", "증거 E-10 · z"]);
     const current = screen.getByRole("button", { name: "가-1 › E-2 › a.E01 · 실행 중" });
     expect(current.getAttribute("aria-current")).toBe("true");
-    const loose = screen.getByRole("list", { name: "케이스 없는 런 목록" });
+    const loose = screen.getByRole("list", { name: "케이스 없는 처리 작업 목록" });
     expect(within(loose).getByRole("button", { name: "old · 완료" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "나-2 › E-01 › b.E01 · 완료" }));
     expect(window.location.hash).toContain("run-b");
@@ -310,10 +310,10 @@ describe("case link: commands and citation prefix", () => {
     const commands = buildCaseCommands({ reportCandidates: 0 });
     const find = (id: string) => commands.find((c) => c.id === id);
     expect(find("case.create")?.disabledReason?.(ctx)).toBeUndefined();
-    expect(find("case.run")?.label).toBe("케이스 없이 빠른 런…");
+    expect(find("case.run")?.label).toBe("케이스 없이 빠른 처리 작업…");
     expect(find("case.edit")?.disabledReason?.(ctx)).toBe("케이스 정보를 불러오는 중입니다");
     useCaseLinks.getState().setLink("r1", null);
-    expect(find("case.edit")?.disabledReason?.(ctx)).toBe("케이스에 연결되지 않은 런입니다");
+    expect(find("case.edit")?.disabledReason?.(ctx)).toBe("케이스에 연결되지 않은 처리 작업입니다");
     expect(find("case.link")?.disabledReason?.(ctx)).toBeUndefined();
     expect(find("case.link")?.disabledReason?.({ ...ctx, runId: null })).toBe("열린 케이스가 없습니다");
     useCaseLinks.getState().setLink("r1", {
@@ -324,9 +324,9 @@ describe("case link: commands and citation prefix", () => {
       examiner: "",
     });
     expect(find("case.edit")?.disabledReason?.(ctx)).toBeUndefined();
-    expect(find("case.link")?.disabledReason?.(ctx)).toBe("이미 케이스 2026-1에 연결된 런입니다");
+    expect(find("case.link")?.disabledReason?.(ctx)).toBe("이미 케이스 2026-1에 연결된 처리 작업입니다");
     expect(find("case.run.add")?.disabledReason?.({ ...ctx, runIsActive: true })).toBe(
-      "실행 중 런이 있습니다",
+      "실행 중 처리 작업이 있습니다",
     );
   });
 

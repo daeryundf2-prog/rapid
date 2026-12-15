@@ -1533,7 +1533,7 @@ def case_memory_report(
 _WARNING_TEXT = {
     "verdict-changed": "근거 행의 판정이 메모 작성 뒤 바뀜",
     "hash-mismatch": "근거 행 내용이 메모 작성 당시와 다름(행 해시 불일치)",
-    "row-missing": "근거 행을 런 출력에서 찾지 못함",
+    "row-missing": "근거 행을 처리 작업 출력에서 찾지 못함",
     "unresolved": "재처리 뒤 근거 행을 다시 잇지 못함",
     "audit-mismatch": "메모 내용·작성자·근거가 작성 당시 감사 기록과 다름(케이스 DB를 직접 고친 흔적)",
     "state-unrecorded": "메모 상태가 기록된 변경 이력과 맞지 않음(케이스 DB를 직접 고친 흔적)",
@@ -1550,8 +1550,8 @@ def case_memory_markdown(report: Mapping[str, object]) -> str:
         "",
         "이 부록은 분석 과정의 작업 기록(분석 메모)이며 증거가 아니다. 행의 판정은 검토 표시가 정본이다.",
         "메모상 사실은 근거 행 로케이터와 작성 당시 행 SHA-256에 묶여 있다. "
-        + ("보고서를 만들 때 근거 행을 런 출력에서 다시 읽어 해시와 현재 판정을 확인했다." if report.get("rows_rechecked")
-           else "근거 행의 현재 판정을 확인했다(행 해시 재확인은 런 보고서에서 한다)."),
+        + ("보고서를 만들 때 근거 행을 처리 작업 출력에서 다시 읽어 해시와 현재 판정을 확인했다." if report.get("rows_rechecked")
+           else "근거 행의 현재 판정을 확인했다(행 해시 재확인은 처리 작업 보고서에서 한다)."),
         "작성자는 기록된 그대로 적는다. 에이전트가 쓴 항목은 `agent:<이름>`(사람이 돌린 에이전트는 `agent:<이름>@<사람>`)이다. 시각은 UTC다.",
         f"대체된 항목 {int(closed.get('superseded') or 0)}건과 철회된 항목 {int(closed.get('withdrawn') or 0)}건은 싣지 않았다"  # type: ignore[union-attr]
         "(감사 기록에는 남아 있다).",

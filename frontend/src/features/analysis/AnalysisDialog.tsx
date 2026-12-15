@@ -68,17 +68,17 @@ export function crossCaseChoice(run: {
     const reason =
       typeof run.cross_case_ineligible_reason === "string" && run.cross_case_ineligible_reason
         ? run.cross_case_ineligible_reason
-        : "교차 케이스 비교에 쓸 수 없는 런입니다";
+        : "교차 케이스 비교에 쓸 수 없는 처리 작업입니다";
     return { eligible: false, reason };
   }
   // Older servers: completed runs only, and not when the case DB is known to be missing.
   if (run.status !== "completed") {
     const label =
       run.status === "failed"
-        ? "실패한 런"
+        ? "실패한 처리 작업"
         : run.status === "running" || run.status === "queued"
-          ? "아직 처리 중인 런"
-          : "완료되지 않은 런";
+          ? "아직 처리 중인 처리 작업"
+          : "완료되지 않은 처리 작업";
     return { eligible: false, reason: `${label}이라 비교할 수 없습니다` };
   }
   const nested =
@@ -273,7 +273,7 @@ function Field({ field, value, error, showError, onChange, onTouch, runId }: Fie
         <div className="analysis-choices">
           {open.length === 0 ? (
             <span className="analysis-help">
-              {hidden.length ? "비교에 쓸 수 있는 다른 런이 없습니다." : "고를 항목이 없습니다."}
+              {hidden.length ? "비교에 쓸 수 있는 다른 처리 작업이 없습니다." : "고를 항목이 없습니다."}
             </span>
           ) : null}
           {open.map(renderChoice)}
@@ -288,8 +288,8 @@ function Field({ field, value, error, showError, onChange, onTouch, runId }: Fie
               onClick={() => setShowIneligible((v) => !v)}
             >
               {showIneligible
-                ? `사용할 수 없는 런 ${hidden.length.toLocaleString("ko-KR")}개 숨기기`
-                : `사용할 수 없는 런 ${hidden.length.toLocaleString("ko-KR")}개 보기`}
+                ? `사용할 수 없는 처리 작업 ${hidden.length.toLocaleString("ko-KR")}개 숨기기`
+                : `사용할 수 없는 처리 작업 ${hidden.length.toLocaleString("ko-KR")}개 보기`}
             </button>
             {showIneligible ? (
               <div className="analysis-choices" id={hiddenId} data-testid="cross-case-ineligible">
@@ -552,7 +552,7 @@ export function AnalysisDialog({
             대상:{" "}
             {locatorCount
               ? `선택한 이미지 ${locatorCount.toLocaleString("ko-KR")}장`
-              : "런의 미디어 이미지 전체"}
+              : "처리 작업의 미디어 이미지 전체"}
           </p>
         ) : null}
         {kind === "ocr-batch" && errors.locators ? (

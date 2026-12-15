@@ -425,7 +425,7 @@ def prepare_url_carve(options: UrlCarveOptions, scope: RunScope) -> dict[str, ob
                 status_code=400,
                 detail=(
                     "이미지 미할당 영역 URL 카빙에는 디스크 이미지(E01/raw)가 필요합니다. "
-                    f"이 런의 소스는 파일이 아닙니다: {image}. image_path 옵션으로 이미지를 지정하세요"
+                    f"이 처리 작업의 소스는 파일이 아닙니다: {image}. image_path 옵션으로 이미지를 지정하세요"
                 ),
             )
     if raw_mft_record_size(image) is not None:
@@ -1074,7 +1074,7 @@ def prepare_ntfs_meta(options: NtfsMetaOptions, scope: RunScope) -> dict[str, ob
                 status_code=400,
                 detail=(
                     "NTFS 메타 분석에는 디스크 이미지(E01/raw) 또는 추출한 $MFT 파일이 필요합니다. "
-                    f"이 런의 소스는 파일이 아닙니다: {image}. image_path 옵션으로 파일을 지정하세요"
+                    f"이 처리 작업의 소스는 파일이 아닙니다: {image}. image_path 옵션으로 파일을 지정하세요"
                 ),
             )
     detected = raw_mft_record_size(image) is not None
@@ -1880,7 +1880,7 @@ def _locator_path(scope: RunScope, locator: str) -> str:
         if kind is not None:
             loaded = _artifact_payload(scope, kind)
             if loaded is None:
-                raise HTTPException(status_code=400, detail="이 런에는 미디어 이미지 결과가 없습니다")
+                raise HTTPException(status_code=400, detail="이 처리 작업에는 미디어 이미지 결과가 없습니다")
             payload, payload_path = loaded
             for _record_index, row in iter_artifact_records(payload, payload_path=payload_path, start=index, limit=1):
                 return str(row.get("path") or "")
@@ -1888,7 +1888,7 @@ def _locator_path(scope: RunScope, locator: str) -> str:
         try:
             files = scope.store.read_output(scope.run_id, "files")
         except (KeyError, RuntimeError, PermissionError, FileNotFoundError, OSError) as exc:
-            raise HTTPException(status_code=400, detail="이 런에는 파일 목록이 없습니다") from exc
+            raise HTTPException(status_code=400, detail="이 처리 작업에는 파일 목록이 없습니다") from exc
         candidates = files.get("candidates") if isinstance(files.get("candidates"), list) else []
         if index >= len(candidates) or not isinstance(candidates[index], Mapping):
             raise HTTPException(status_code=400, detail=f"로케이터에 해당하는 행이 없습니다: {locator}")
@@ -1915,7 +1915,7 @@ def _media_image_paths(scope: RunScope, limit: int) -> list[Path]:
 
     loaded = _artifact_payload(scope, "media-image")
     if loaded is None:
-        raise AnalysisFailure("이 런에는 미디어 이미지(media-image) 결과가 없습니다")
+        raise AnalysisFailure("이 처리 작업에는 미디어 이미지(media-image) 결과가 없습니다")
     payload, payload_path = loaded
     roots = scope.input_roots()
     seen: set[str] = set()
@@ -2303,12 +2303,12 @@ def cross_case_eligibility(job) -> dict[str, object]:
     available = False
     reason: str | None = None
     if job.summary is None:
-        reason = "런 요약이 없어 비교할 수 없습니다"
+        reason = "처리 작업 요약이 없어 비교할 수 없습니다"
     else:
         try:
             output_dir = run_output_dir(job.summary)
         except RuntimeError:
-            reason = "런 요약에 출력 디렉터리가 없어 비교할 수 없습니다"
+            reason = "처리 작업 요약에 출력 디렉터리가 없어 비교할 수 없습니다"
         else:
             try:
                 available = (Path(output_dir).expanduser() / CASE_DB_FILE_NAME).is_file()
@@ -2317,7 +2317,7 @@ def cross_case_eligibility(job) -> dict[str, object]:
             if not available:
                 reason = "케이스 DB(rapidtriage-case.db)가 없어 비교할 수 없습니다"
     if job.status not in RUN_READY_STATUSES:
-        reason = "완료되거나 실패한 런만 비교할 수 있습니다"
+        reason = "완료되거나 실패한 처리 작업만 비교할 수 있습니다"
     return {
         "case_db_available": available,
         "cross_case_eligible": reason is None,
@@ -2332,8 +2332,8 @@ def _run_case_database(store, run_id: str) -> Path:
         scope = run_scope(store, run_id)
     except HTTPException as exc:
         if exc.status_code == 404:
-            raise HTTPException(status_code=400, detail=f"케이스(런)를 찾을 수 없습니다: {run_id}") from exc
-        raise HTTPException(status_code=400, detail=f"케이스(런)가 완료되지 않았습니다: {run_id}") from exc
+            raise HTTPException(status_code=400, detail=f"케이스(처리 작업)를 찾을 수 없습니다: {run_id}") from exc
+        raise HTTPException(status_code=400, detail=f"케이스(처리 작업)가 완료되지 않았습니다: {run_id}") from exc
     database, _case_id = canonical_run_case(scope.summary, run_id)
     if not database.is_file():
         raise HTTPException(status_code=400, detail=f"케이스 DB가 없습니다: {run_id} ({database})")

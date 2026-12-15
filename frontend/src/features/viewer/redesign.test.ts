@@ -269,7 +269,7 @@ describe("citation (§8)", () => {
     expect(text).toContain("컨테이너 sha256=abc");
     expect(text).toContain("레코드=EventRecordID 1001");
     expect(text).toContain("시각=생성 시각: 2024-04-01 21:34:56 (KST+09:00) · UTC 12:34:56");
-    expect(text.indexOf("레코드=")).toBeLessThan(text.indexOf("런=r1"));
+    expect(text.indexOf("레코드=")).toBeLessThan(text.indexOf("처리 작업=r1"));
   });
   it("grid citation too", () => {
     const text = citationText({ ...row, sha256: "abc" });

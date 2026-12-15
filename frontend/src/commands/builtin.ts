@@ -432,13 +432,14 @@ export function navigateCommands(): Command[] {
 }
 
 /** Korean disabled reasons of the run-plan controls (R4 V1, plan run-model-p2 §3.7). */
-export const NOT_RUNNING_REASON = "실행 중인 런이 아닙니다";
+export const NOT_RUNNING_REASON = "실행 중인 처리 작업이 아닙니다";
 export const NO_QUEUED_REASON = "대기 중인 태스크가 없습니다";
 export const FINISHED_TASK_REASON = "이미 끝난 태스크입니다";
-export const RETRY_REASON = "실패·취소·중단된 런만 다시 실행할 수 있습니다";
-export const RESUME_REASON = "실패·취소·중단된 런만 이어서 실행할 수 있습니다";
-export const RETRY_IN_FLIGHT_REASON = "이 런의 다시 실행이 이미 진행 중입니다";
-export const RETRY_CONFLICT_MESSAGE = "이 런은 이미 다시 실행되고 있습니다. 새 런으로 이동해 확인하세요";
+export const RETRY_REASON = "실패·취소·중단된 처리 작업만 다시 실행할 수 있습니다";
+export const RESUME_REASON = "실패·취소·중단된 처리 작업만 이어서 실행할 수 있습니다";
+export const RETRY_IN_FLIGHT_REASON = "이 처리 작업의 다시 실행이 이미 진행 중입니다";
+export const RETRY_CONFLICT_MESSAGE =
+  "이 처리 작업은 이미 다시 실행되고 있습니다. 새 처리 작업으로 이동해 확인하세요";
 
 /** Queued tasks of a run from the runs-list `plan_counts`; null when the server sent none. */
 export function queuedTaskCount(counts: RunPlanCountsCompact | null | undefined): number | null {
@@ -499,13 +500,13 @@ export function caseCommands(queryClient: QueryClient): Command[] {
       label: "실행/불러오기",
       group: "case",
       icon: "play",
-      disabledReason: () => (anyRunActive(store()) ? "실행 중 런이 있습니다" : undefined),
+      disabledReason: () => (anyRunActive(store()) ? "실행 중 처리 작업이 있습니다" : undefined),
       run: () => store().setOverlay("runDialog", true),
     },
     {
       id: "case.cancel",
       pendingTarget: (ctx) => ctx.runId,
-      label: "런 취소",
+      label: "처리 작업 취소",
       group: "case",
       icon: "stop",
       disabledReason: (ctx) => needsRun(ctx) ?? (ctx.runIsActive ? undefined : NOT_RUNNING_REASON),
@@ -513,20 +514,20 @@ export function caseCommands(queryClient: QueryClient): Command[] {
         if (!ctx.runId) return;
         if (!confirmAction(CANCEL_RUN_CONFIRM)) return;
         await cancelRun(ctx.runId);
-        announce("런 취소를 요청했습니다");
+        announce("처리 작업 취소를 요청했습니다");
         await refresh();
       },
     },
     {
       id: "case.retry",
-      label: "런 다시 실행",
+      label: "처리 작업 다시 실행",
       group: "case",
       icon: "refresh",
       disabledReason: (ctx) =>
         needsRun(ctx) ?? retryInFlightReason(ctx) ?? retryReason(store(), RETRY_REASON),
       run: async (ctx) => {
         if (!ctx.runId) return;
-        await submitRetry(ctx.runId, false, "런을 처음부터 다시 실행합니다");
+        await submitRetry(ctx.runId, false, "처리 작업을 처음부터 다시 실행합니다");
       },
     },
     {
@@ -538,7 +539,7 @@ export function caseCommands(queryClient: QueryClient): Command[] {
         needsRun(ctx) ?? retryInFlightReason(ctx) ?? retryReason(store(), RESUME_REASON),
       run: async (ctx) => {
         if (!ctx.runId) return;
-        await submitRetry(ctx.runId, true, "런을 이어서 실행합니다 · 완료된 태스크는 재사용합니다");
+        await submitRetry(ctx.runId, true, "처리 작업을 이어서 실행합니다 · 완료된 태스크는 재사용합니다");
       },
     },
     {

@@ -164,7 +164,7 @@ export function CaseWizard({
   const submitReason = busy
     ? "처리 중입니다"
     : runIsActive && toRun.length > 0
-      ? "실행 중 런이 있습니다"
+      ? "실행 중 처리 작업이 있습니다"
       : (infoReason ??
         evidenceReason ??
         uncheckedReason ??
@@ -225,7 +225,7 @@ export function CaseWizard({
       }
       for (const draft of toRun) {
         if (state.runs[draft.key]) continue;
-        stage = `증거 ${draft.evidenceNumber.trim()} 런 시작`;
+        stage = `증거 ${draft.evidenceNumber.trim()} 처리 작업 시작`;
         const result = await createCaseRun(caseId, caseRunBody(runForm, state.evidence[draft.key] as string));
         state.runs[draft.key] = result.run.run_id;
         setProgress({ ...state, runs: { ...state.runs } });
@@ -235,11 +235,11 @@ export function CaseWizard({
       const runIds = toRun.map((draft) => state.runs[draft.key]).filter(Boolean) as string[];
       const skipped = registerOnly.map((draft) => draft.evidenceNumber.trim()).join(", ");
       const skippedNote = registerOnly.length
-        ? ` 등록만 한 증거 ${registerOnly.length}개(${skipped})는 바로 처리할 수 없는 형식이라 런을 시작하지 않았습니다.`
+        ? ` 등록만 한 증거 ${registerOnly.length}개(${skipped})는 바로 처리할 수 없는 형식이라 처리 작업을 시작하지 않았습니다.`
         : "";
       onNotice?.(
         runIds.length
-          ? `케이스 ${state.caseNumber}를 만들고 런 ${runIds.length}개를 시작했습니다.${skippedNote}`
+          ? `케이스 ${state.caseNumber}를 만들고 처리 작업 ${runIds.length}개를 시작했습니다.${skippedNote}`
           : `케이스 ${state.caseNumber}를 만들었습니다.${skippedNote}`,
       );
       onClose();
@@ -322,7 +322,11 @@ export function CaseWizard({
             onClick={() => void submit()}
             data-testid="wizard-submit"
           >
-            {busy ? "실행 중…" : toRun.length ? `실행 (런 ${toRun.length}개)` : "케이스만 만들기 (런 없음)"}
+            {busy
+              ? "실행 중…"
+              : toRun.length
+                ? `실행 (처리 작업 ${toRun.length}개)`
+                : "케이스만 만들기 (처리 작업 없음)"}
           </ReasonButton>
         )}
       </div>
@@ -447,7 +451,7 @@ export function CaseWizard({
               />
               <p id={`${baseId}-root-hint`} className={infoErrors.caseRoot ? "case-error" : "case-reason"}>
                 {infoErrors.caseRoot ??
-                  "지정하면 런 출력이 이 폴더 아래 증거 번호별로 만들어집니다. 비우면 증거가 있는 폴더(E01 파일의 폴더, 폴더 증거는 그 상위 폴더)에 rapidtriage-case-<사건 번호> 폴더를 만들고 그 안에 둡니다 (그 위치에 쓸 수 있어야 합니다)."}
+                  "지정하면 처리 작업 출력이 이 폴더 아래 증거 번호별로 만들어집니다. 비우면 증거가 있는 폴더(E01 파일의 폴더, 폴더 증거는 그 상위 폴더)에 rapidtriage-case-<사건 번호> 폴더를 만들고 그 안에 둡니다 (그 위치에 쓸 수 있어야 합니다)."}
               </p>
             </div>
           </section>
@@ -455,7 +459,7 @@ export function CaseWizard({
 
         {step === 1 ? (
           <section aria-labelledby={stepTitleId} className="wizard-panel" data-testid="wizard-step-evidence">
-            <p className="case-reason">증거 {drafts.length}개 · 증거마다 런 1개를 시작합니다.</p>
+            <p className="case-reason">증거 {drafts.length}개 · 증거마다 처리 작업 1개를 시작합니다.</p>
             {drafts.map((draft, index) => {
               const saved = progress.evidence[draft.key];
               const label = draft.evidenceNumber.trim() || `${index + 1}번째`;
@@ -538,7 +542,7 @@ export function CaseWizard({
               <p className="case-reason" data-testid="wizard-skipped">
                 등록만 하는 증거 {registerOnly.length}개 (
                 {registerOnly.map((draft) => draft.evidenceNumber.trim()).join(", ")}) — 케이스에 저장하지만
-                런은 시작하지 않습니다.
+                처리 작업은 시작하지 않습니다.
               </p>
             ) : null}
             <h4 className="wizard-summary-title">요약</h4>
@@ -567,7 +571,7 @@ export function CaseWizard({
                   <th scope="col">종류</th>
                   <th scope="col">경로</th>
                   <th scope="col">해시 검증</th>
-                  <th scope="col">런</th>
+                  <th scope="col">처리 작업</th>
                 </tr>
               </thead>
               <tbody>

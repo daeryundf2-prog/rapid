@@ -391,7 +391,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         other_root = self.client.post(url, json={"evidence_citation_id": evidence["citation_id"], "mode": "fraud",
                                                  "root": str(self.temp)})
         self.assertEqual(other_root.status_code, 422)
-        self.assertEqual(other_root.json()["detail"], "런 경로가 증거 경로와 다릅니다")
+        self.assertEqual(other_root.json()["detail"], "처리 작업 경로가 증거 경로와 다릅니다")
         missing = self.client.post(url, json={"mode": "fraud"})
         self.assertEqual(missing.json()["detail"][0]["msg"], "증거 인용 ID 값이 필요합니다")
         bad_out = self.client.post(url, json={"evidence_citation_id": evidence["citation_id"], "mode": "fraud",
@@ -520,7 +520,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.store._jobs[active.run_id] = active
         response = self.client.get("/api/runs/active01/problems")
         self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json()["detail"], "런이 아직 끝나지 않았습니다")
+        self.assertEqual(response.json()["detail"], "처리 작업이 아직 끝나지 않았습니다")
 
     def test_link_rules_review_followups(self) -> None:
         case = self.create_case()
@@ -534,7 +534,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         link_url = f"/api/cases/{case['case_id']}/runs/link"
         busy = self.client.post(link_url, json={"run_id": "active02", "evidence_number": "E-01"})
         self.assertEqual(busy.status_code, 409)
-        self.assertIn("실행 중인 런", busy.json()["detail"])
+        self.assertIn("실행 중인 처리 작업", busy.json()["detail"])
         # Evidence registered with backslashes is found for a run whose root uses forward slashes.
         evidence = self.client.post(f"/api/cases/{case['case_id']}/evidence", json={
             "evidence_number": "E-01", "source_type": "folder", "path": str(self.evidence_dir)}).json()["evidence"]
@@ -586,7 +586,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         clash = self.client.post(url, json={"evidence_citation_id": second["citation_id"], "mode": "fraud",
                                             "output_dir": spelled})
         self.assertEqual(clash.status_code, 409, clash.text)
-        self.assertIn("같은 출력 폴더를 쓰는 런(busy0001)", clash.json()["detail"])
+        self.assertIn("같은 출력 폴더를 쓰는 처리 작업(busy0001)", clash.json()["detail"])
         # A finished run in that folder does not block (only queued/running ones do).
         busy.status = "completed"
         with patch("rapidtriage.core.jobs.execute_run_request", side_effect=fake_execute):
@@ -663,7 +663,7 @@ class CaseIntakeApiTests(unittest.TestCase):
                 "evidence_citation_id": verified["citation_id"], "mode": "fraud", "root": str(processed),
             })
             self.assertEqual(queued.status_code, 422, queued.text)
-            self.assertEqual(queued.json()["detail"], "런 경로가 증거 경로와 다릅니다")
+            self.assertEqual(queued.json()["detail"], "처리 작업 경로가 증거 경로와 다릅니다")
             wrong = self.client.post(f"{url}/runs/link", json={
                 "run_id": job.run_id, "evidence_citation_id": verified["citation_id"],
             })
@@ -718,7 +718,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         url = f"/api/cases/{case['case_id']}/runs/link"
         wrong = self.client.post(url, json={"run_id": job.run_id, "evidence_citation_id": evidence["citation_id"]})
         self.assertEqual(wrong.status_code, 422, wrong.text)
-        self.assertEqual(wrong.json()["detail"], "런 경로가 증거 경로와 다릅니다")
+        self.assertEqual(wrong.json()["detail"], "처리 작업 경로가 증거 경로와 다릅니다")
         no_reason = self.client.post(url, json={"run_id": job.run_id, "evidence_citation_id": evidence["citation_id"],
                                                 "force": True, "force_reason": "  "})
         self.assertEqual(no_reason.status_code, 422)

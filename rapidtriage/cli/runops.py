@@ -625,7 +625,7 @@ def handle_run_plan(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             print(json.dumps({**plan, "run_status": (progress or {}).get("status")}, ensure_ascii=False, indent=2))
             return 0
         status = (progress or {}).get("status")
-        print(f"런 상태: {status}" + (" · 응답 없음(심장박동 90초 넘게 없음)" if (progress or {}).get("stale") else ""))
+        print(f"처리 작업 상태: {status}" + (" · 응답 없음(심장박동 90초 넘게 없음)" if (progress or {}).get("stale") else ""))
         if (progress or {}).get("heartbeat_at"):
             print(f"마지막 신호: {progress['heartbeat_at']}")
         print(format_plan_table(plan))
@@ -646,7 +646,7 @@ def handle_run_control(args: argparse.Namespace, parser: argparse.ArgumentParser
         output_dir = Path(args.output_dir).expanduser().resolve()
         progress = load_run_progress_view(output_dir)
         if not isinstance(progress, Mapping) or progress.get("status") != "running":
-            print("실행 중인 런이 아닙니다", file=sys.stderr)
+            print("실행 중인 처리 작업이 아닙니다", file=sys.stderr)
             return 2
         try:
             targets = parse_control_targets(args.target)

@@ -16,8 +16,6 @@ families:
     aliases:
     - user_name_candidate
     - account_name
-  - key: well_known_account_ko
-    label: 기본 계정
   - key: full_name
     semantic: person
     label: 전체 이름
@@ -26,6 +24,17 @@ families:
     aliases:
     - rid_decimal
     format: number
+  - key: logon_count
+    label: 로그온 수
+    format: number
+  - key: account_disabled
+    label: 사용 안 함
+  - key: auto_logon
+    label: 자동 로그온
+    derive: auto_logon
+  aux_columns:
+  - key: well_known_account_ko
+    label: 기본 계정
   - key: rid_hex
     label: RID(16진)
     format: mono
@@ -35,9 +44,6 @@ families:
     aliases:
     - user_sid
     format: sid
-  - key: logon_count
-    label: 로그온 수
-    format: number
   - key: failed_logon_count
     label: 로그온 실패 수
     format: number
@@ -48,16 +54,10 @@ families:
     - acb_flags_hex
     - acb_flags
     - uac_flags
-  - key: account_disabled
-    label: 사용 안 함
   - key: last_failed_logon_at
     label: 마지막 로그온 실패
     format: time
     ts_kind: last-failed-logon
-  - key: auto_logon
-    label: 자동 로그온
-    derive: auto_logon
-  aux_columns:
   - key: account_locked
     label: 잠김
   - key: password_never_expires
@@ -181,6 +181,20 @@ families:
   - key: task_uri
     label: 작업 경로
     format: path
+  - key: command_line
+    label: 명령줄
+    aliases:
+    - action_preview
+    format: mono
+  - key: author
+    semantic: account
+    label: 작성자
+  - key: user_id
+    semantic: account
+    label: 실행 계정(UserId)
+  - key: run_level
+    label: 실행 수준
+  aux_columns:
   - key: command
     semantic: path
     label: 명령
@@ -190,26 +204,12 @@ families:
   - key: arguments
     label: 인수
     format: mono
-  - key: command_line
-    label: 명령줄
-    aliases:
-    - action_preview
-    format: mono
   - key: working_directory
     semantic: path
     label: 작업 폴더
     format: path
-  - key: author
-    semantic: account
-    label: 작성자
-  - key: user_id
-    semantic: account
-    label: 실행 계정(UserId)
   - key: logon_type
     label: 로그온 방식
-  - key: run_level
-    label: 실행 수준
-  aux_columns:
   - key: trigger_types
     label: 트리거
   - key: trigger_details
