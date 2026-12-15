@@ -84,6 +84,25 @@ class PlanRowsTests(unittest.TestCase):
         self.assertEqual((system[7], system[8]), (_NS_2020, _NS_2020))
 
 
+class StatsCarryTests(unittest.TestCase):
+    def test_a_restarted_provider_adds_to_the_recorded_totals(self) -> None:
+        from types import SimpleNamespace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tree = Path(tmp) / "_e01" / "fs"
+            tree.mkdir(parents=True)
+            fields = ("placeholders", "files_read", "bytes_read", "read_errors", "short_reads")
+            provider = SimpleNamespace(stats=SimpleNamespace(**dict.fromkeys(fields, 1)))
+            e01_lazy._write_stats(tree, provider)
+            recorded = e01_lazy.lazy_tree_stats(tree)
+            self.assertEqual(recorded, dict.fromkeys(fields, 1))
+            restarted = SimpleNamespace(stats=SimpleNamespace(**dict.fromkeys(fields, 0)))
+            e01_lazy._write_stats(tree, restarted, recorded)
+            self.assertEqual(e01_lazy.lazy_tree_stats(tree), dict.fromkeys(fields, 1))
+            e01_lazy._write_stats(tree, provider, recorded)
+            self.assertEqual(e01_lazy.lazy_tree_stats(tree), dict.fromkeys(fields, 2))
+
+
 class PreparedTreeTests(unittest.TestCase):
     def test_an_abandoned_tree_stops_its_waiting_provider_and_plans_nothing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

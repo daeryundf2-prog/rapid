@@ -450,9 +450,10 @@ def stop_lazy_tree(extract_dir: Path) -> None:
         process.stdout.close()
 
 
-def _write_stats(extract_dir: Path, provider: ProjectedTree) -> None:
+def _write_stats(extract_dir: Path, provider: ProjectedTree, base: Mapping[str, int] | None = None) -> None:
     stats = provider.stats
-    payload = {"placeholders": stats.placeholders, "files_read": stats.files_read, "bytes_read": stats.bytes_read, "read_errors": stats.read_errors, "short_reads": stats.short_reads}
+    counts = {"placeholders": stats.placeholders, "files_read": stats.files_read, "bytes_read": stats.bytes_read, "read_errors": stats.read_errors, "short_reads": stats.short_reads}
+    payload = {key: int((base or {}).get(key, 0)) + value for key, value in counts.items()}
     target = extract_dir.parent / STATS_FILE_NAME
     temporary = target.with_name(target.name + ".tmp")
     temporary.write_text(json.dumps(payload), encoding="utf-8")
@@ -482,16 +483,19 @@ def serve(extract_dir: Path, early_meta: Mapping[str, object] | None = None) -> 
         return 1
     print("READY", flush=True)
     stopping = threading.Event()
+    # WHY: a provider restarted for an earlier run (server restart, resume) starts its counters at 0;
+    # the run's evidence read totals in the stats file are carried on, never overwritten with 0.
+    base = None if early_meta is not None else lazy_tree_stats(extract_dir)
 
     def report() -> None:
         while not stopping.wait(_STATS_INTERVAL_SECONDS):
-            _write_stats(extract_dir, provider)
+            _write_stats(extract_dir, provider, base)
 
     threading.Thread(target=report, name="rapidtriage-lazy-tree-stats", daemon=True).start()
     sys.stdin.buffer.read()
     stopping.set()
     provider.stop()
-    _write_stats(extract_dir, provider)
+    _write_stats(extract_dir, provider, base)
     tree.close()
     return 0
 
