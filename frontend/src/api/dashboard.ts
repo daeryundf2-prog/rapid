@@ -31,6 +31,8 @@ export interface EvidenceSource {
   size_bytes: number | null;
   partitions: EvidencePartition[];
   selected_partition: number | null;
+  /** WHY: Korean lines from the partition-gap check, naming the evidence sectors outside every partition and whether each holds data. */
+  partition_gap_lines: string[];
 }
 
 export interface ExportEntry {
@@ -75,6 +77,7 @@ export function normalizeDashboard(
       size_bytes: typeof source.size_bytes === "number" ? source.size_bytes : null,
       partitions: Array.isArray(source.partitions) ? source.partitions : [],
       selected_partition: source.selected_partition ?? null,
+      partition_gap_lines: Array.isArray(source.partition_gap_lines) ? source.partition_gap_lines : [],
     },
     exports: Array.isArray(raw?.exports) ? raw.exports : [],
   };
@@ -82,6 +85,37 @@ export function normalizeDashboard(
 
 export async function getRunDashboard(runId: string): Promise<RunDashboard> {
   return normalizeDashboard(runId, await api<Partial<RunDashboard>>(`${run(runId)}/dashboard`));
+}
+
+export type BriefingSeverity = "경고" | "주의" | "정보" | "정상";
+
+// WHY: a route reopens the exact evidence rows the briefing line counted (flag filters, contracts/collection.ts).
+export interface BriefingRoute {
+  collection: string;
+  kind?: string;
+  flags?: string[];
+}
+
+export interface BriefingLine {
+  severity: BriefingSeverity;
+  text: string;
+  route: BriefingRoute | null;
+}
+
+export interface RunBriefing {
+  run_id: string;
+  completed: boolean;
+  lines: BriefingLine[];
+}
+
+// WHY: `GET /api/runs/{id}/briefing` counts evidence rows the run already produced, no new parsing.
+export async function getRunBriefing(runId: string): Promise<RunBriefing> {
+  const raw = await api<Partial<RunBriefing>>(`${run(runId)}/briefing`);
+  return {
+    run_id: raw?.run_id ?? runId,
+    completed: raw?.completed === true,
+    lines: Array.isArray(raw?.lines) ? raw.lines : [],
+  };
 }
 
 export interface CaseNotes {

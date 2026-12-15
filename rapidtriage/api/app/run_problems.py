@@ -20,6 +20,7 @@ from ...core.collector_errors import PARSER_ERROR_REASONS, REASON_LABELS_KO
 from ...core.jobs import RunJob, RunJobStore
 from .helpers import get_job, get_output_path
 from .tree import read_output_key
+from .unanalyzed import build_unanalyzed_summary
 
 PROBLEM_PREVIEW_LIMIT = 20
 PROBLEM_MAX_LIMIT = 5000
@@ -42,8 +43,8 @@ FIXED_REASONS = {
     "step-failed": "실패한 단계",
     "step-skipped": "건너뛴 단계",
     "silent-failure": "조용한 실패 위험",
-    "run-failed": "런 실패",
-    "run-cancelled": "런 취소됨",
+    "run-failed": "처리 작업 실패",
+    "run-cancelled": "처리 작업 취소됨",
     "other-warning": "기타 경고",
     "other-notice": "기타 알림",
 }
@@ -83,7 +84,7 @@ def collect_problem_items(store: RunJobStore, run_id: str, job: RunJob) -> list[
         if job.status in ("failed", "cancelled", "canceled"):
             reason = "run-failed" if job.status == "failed" else "run-cancelled"
             items.append({"reason_id": reason, "source": "run", "step": "", "level": "error",
-                          "message": job.error or ("런이 실패했습니다" if reason == "run-failed" else "런이 취소되었습니다")})
+                          "message": job.error or ("처리 작업이 실패했습니다" if reason == "run-failed" else "처리 작업이 취소되었습니다")})
         return items
     for warning in _warnings(summary):
         message = str(warning.get("message") or "")
@@ -176,7 +177,7 @@ def build_run_problems(store: RunJobStore, run_id: str, *, reason_id: str | None
                        limit: int = PROBLEM_PREVIEW_LIMIT) -> dict[str, Any]:
     job = get_job(store, run_id)
     if job.summary is None and job.status in ("queued", "running"):
-        raise HTTPException(status_code=409, detail="런이 아직 끝나지 않았습니다")
+        raise HTTPException(status_code=409, detail="처리 작업이 아직 끝나지 않았습니다")
     items = collect_problem_items(store, run_id, job)
     if reason_id:
         items = [item for item in items if item["reason_id"] == reason_id]
@@ -191,4 +192,6 @@ def build_run_problems(store: RunJobStore, run_id: str, *, reason_id: str | None
         "by_level": by_level,
         "limit": limit,
         "groups": groups,
+        # WHY: reshapes this same groups schema instead of adding a parallel classification.
+        "unanalyzed": build_unanalyzed_summary(groups, run_summary=job.summary),
     }

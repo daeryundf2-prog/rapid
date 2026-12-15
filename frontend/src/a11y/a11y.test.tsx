@@ -348,7 +348,7 @@ describe("DisabledReason", () => {
   it("keeps the control focusable with aria-disabled and a described tooltip", () => {
     const onClick = vi.fn();
     render(
-      <DisabledReason reason="docs-index 산출물이 없는 런입니다">
+      <DisabledReason reason="docs-index 산출물이 없는 처리 작업입니다">
         <button type="button" onClick={onClick}>
           문서
         </button>
@@ -359,7 +359,7 @@ describe("DisabledReason", () => {
     expect(btn.hasAttribute("disabled")).toBe(false);
     const id = btn.getAttribute("aria-describedby") ?? "";
     const description = document.getElementById(id);
-    expect(description?.textContent).toBe("docs-index 산출물이 없는 런입니다");
+    expect(description?.textContent).toBe("docs-index 산출물이 없는 처리 작업입니다");
     // Not part of the page text until shown.
     expect(description?.hasAttribute("hidden")).toBe(true);
     expect(document.querySelector('[role="tooltip"]')).toBeNull();

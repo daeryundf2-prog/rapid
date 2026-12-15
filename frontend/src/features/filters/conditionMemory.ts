@@ -86,6 +86,8 @@ export function normalizeFilters(raw: unknown): FilterState {
   const hours = normalizeHours(src.hours);
   const content = normalizeContent(stringList(src.content));
   const geo = text(src.geo);
+  // WHY: Saved timeline sets must retain their artifact-family filter within the server schema's MAX_FAMILIES limit.
+  const family = stringList(src.family).slice(0, 512);
   return {
     ...EMPTY_FILTERS,
     ...(text(src.from) ? { from: text(src.from) } : {}),
@@ -107,6 +109,7 @@ export function normalizeFilters(raw: unknown): FilterState {
     ...(src.partial === true ? { partial: true } : {}),
     ...(content.length ? { content } : {}),
     ...(geo && parseGeo(geo) ? { geo } : {}),
+    ...(family.length ? { family } : {}),
   };
 }
 

@@ -27,6 +27,7 @@ import { DisabledReason } from "../../a11y/primitives";
 import { ApiError, downloadFile } from "../../api/client";
 import { DOCS_MATCHED } from "../../api/collections";
 import type { RunExtractResult } from "../../api/extract";
+import { getExportContext } from "../../api/reviewTools";
 import { getRunTree } from "../../api/runs";
 import { VerdictShape } from "../../components/VerdictGlyph";
 import { WaitPanel } from "../../components/WaitPanel";
@@ -34,22 +35,26 @@ import { ZoneTime } from "../../components/ZoneTime";
 import type { CollectionRef, GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
 import { Icon } from "../../icons";
-import { useTimezone } from "../../state/hooks";
+import { useRoute as useShellRoute, useTimezone } from "../../state/hooks";
 import { emit, gridSorted, surfaceOf } from "../../telemetry/telemetry";
 import { headerZone } from "../../utils/time";
 import { runCommandId } from "../analysis/commands";
 import { setColumnFilter } from "../filters/columnFilters";
 import type { FilterBarVariant } from "../filters/FilterBar";
+import { hasActiveFilters } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
 import { noteKindTypeCounts, useCatalog } from "../flags/catalog";
+import { downloadCsv } from "../review/csv";
+import { csvFileName } from "../review/gridTools";
 import { flagsPartialNotice, flagsUnavailableReason, mergedKindNode, policyAbsences } from "../tree/model";
+import { ErrorState } from "../views/ViewState";
 import { useDensity, useGridLocalStore, useRoute, useSelection, useToast, useViewerTarget } from "./adapter";
 import { BatchBar, batchBarState } from "./BatchBar";
 import { ColumnFilterRow } from "./ColumnFilterRow";
 import { ColumnNote, columnNoteScope, type HiddenColumnNote } from "./ColumnNote";
 import { collectionDef, lockedColumnId, presetColumnIds } from "./columns";
 import { analysisFamily } from "./columns/analysis";
-import { artifactTypeFamily, resolveArtifactFamily } from "./columns/artifacts";
+import { artifactColumnTypes, artifactTypeFamily, resolveArtifactFamily } from "./columns/artifacts";
 import { isRecord, rowMark } from "./columns/common";
 import { auxColumnIds } from "./columns/families";
 import {
@@ -63,7 +68,7 @@ import {
   writeStoredFieldColumns,
 } from "./columns/fieldColumns";
 import { ntfsJoinOf } from "./columns/files";
-import { GridEmpty, type GridEmptyState } from "./GridEmpty";
+import { GridEmpty, GridEmptyFilters, type GridEmptyState } from "./GridEmpty";
 import { ColumnMenu, DocsMatchedToggle, GridFooter, GridToolbar } from "./GridToolbar";
 import {
   buildViewerTarget,
@@ -87,10 +92,11 @@ import {
   matchesFilter,
   priorityHiddenColumns,
   resultSentence,
-  serverPathFilter,
   uniformColumns,
 } from "./gridUtils";
+import { ReportStrip } from "./ReportStrip";
 import { RowMenu } from "./RowMenu";
+import { draftColumns, draftCsv, draftSelection } from "./reportDraft";
 import {
   type CellValue,
   type ColumnSpec,
@@ -300,9 +306,29 @@ export function DataGrid(props: DataGridProps = {}) {
   const def = collectionDef(ref.id);
   // A 유형 filter of one artifact-type family (다운로드 · USB · SAM …) picks that family's columns.
   const filterTypes = useFilterStore((s) => s.filters.types);
-  const typeFamily = ref.id === "artifacts" ? (artifactTypeFamily(filterTypes) ?? "") : "";
+  const filterFlags = useFilterStore((s) => s.filters.flags);
+  const columnTypes = useMemo(
+    () => (ref.id === "artifacts" ? artifactColumnTypes(ref.kind, filterTypes, filterFlags) : filterTypes),
+    [ref.id, ref.kind, filterTypes, filterFlags],
+  );
+  const typeFamily = ref.id === "artifacts" ? (artifactTypeFamily(columnTypes) ?? "") : "";
   // The catalogue (bundled fallback, then the server's) picks family layouts: a new one rebuilds them.
   const catalog = useCatalog();
+  const shell = useShellRoute();
+  const reportable =
+    runId && ["artifacts", "analysis", "files", "timeline", "docs", "indicators", "review"].includes(ref.id);
+  const reporting = Boolean(reportable && shell.route.report);
+  const draftContext = useQuery({
+    queryKey: ["export-context", runId, ref.id === "review"],
+    queryFn: () => getExportContext(runId as string, ref.id === "review"),
+    enabled: reporting,
+    retry: false,
+  });
+  const exportContext = draftContext.isError ? undefined : draftContext.data;
+  const reportColumns = useMemo(
+    () => (reporting && runId ? draftColumns(runId, exportContext, catalog) : []),
+    [reporting, runId, exportContext, catalog],
+  );
   // Shared with the tree (same query key): the run's artifact types (exact server values) for the
   // 유형 menu and the 유형(정확히) suggestions — loaded rows alone shrink once a 유형 filter applies.
   // Its per-kind type counts also give a kind the catalogue reaches only through its types (or a
@@ -314,9 +340,16 @@ export function DataGrid(props: DataGridProps = {}) {
     retry: false,
     staleTime: 30_000,
   });
-  if (ref.id === "artifacts" && ref.kind) {
-    noteKindTypeCounts(ref.kind, mergedKindNode(runTree.data, ref.kind)?.artifact_type_counts);
-  }
+  const kindTypeCounts =
+    ref.id === "artifacts" && ref.kind
+      ? mergedKindNode(runTree.data, ref.kind)?.artifact_type_counts
+      : undefined;
+  const [kindCountsRev, setKindCountsRev] = useState(0);
+  useEffect(() => {
+    if (ref.id === "artifacts" && ref.kind && noteKindTypeCounts(ref.kind, kindTypeCounts)) {
+      setKindCountsRev((n) => n + 1);
+    }
+  }, [ref.id, ref.kind, kindTypeCounts]);
   // Analysis rows (R3 §3.3): the node's `f:source` server filter (타임스탬프 불일치, $LogFile), the
   // carve job, or the loaded rows' one artifact-type family picks catalogue columns too.
   const routeColumnFilters = useFilterStore((s) => s.filters.columns);
@@ -333,7 +366,7 @@ export function DataGrid(props: DataGridProps = {}) {
   const fieldScope = artifactKind ? (isAnalysis ? `analysis:${artifactKind}` : artifactKind) : undefined;
   /** RowRef.kind of this grid's rows: the artifact kind, or the analysis job id. */
   const rowKindOfGrid = isAnalysis ? ref.analysisId : ref.kind;
-  const routeSort = artifactKind ? route.sort : undefined;
+  const routeSort = artifactKind || isTimeline ? route.sort : undefined;
   // Promoted record-field columns (URL `cols=`, else the kind's stored set); kept across presets.
   const promotedCols = useMemo(() => effectiveFieldCols(route.cols, fieldScope), [route.cols, fieldScope]);
   const promotedKeys = useMemo(() => colsToKeys(promotedCols), [promotedCols]);
@@ -343,7 +376,15 @@ export function DataGrid(props: DataGridProps = {}) {
     [ref.id, ref.kind, runTree.data],
   );
   const cq = useCollectionQuery(
-    { ref, offset: 0, limit: PAGE_SIZE, text: q || undefined, search: route.search, sort: routeSort },
+    {
+      ref,
+      offset: 0,
+      limit: PAGE_SIZE,
+      text: q || undefined,
+      search: route.search,
+      sort: routeSort,
+      reviewReport: reporting && ref.id === "review",
+    },
     { runId, typeOptions: treeTypes },
   );
   const analysisRowTypesSig =
@@ -356,16 +397,16 @@ export function DataGrid(props: DataGridProps = {}) {
   );
   const family =
     ref.id === "artifacts"
-      ? resolveArtifactFamily(ref.kind, filterTypes)
+      ? resolveArtifactFamily(ref.kind, columnTypes)
       : ref.id === "analysis" && ref.analysisId
         ? analysisFamily(ref.kind, routeColumnFilters, analysisRowTypes)
         : undefined;
   const familyId = family?.id ?? "";
-  const columnKey = `${ref.id}:${ref.kind ?? ""}:${ref.analysisId ?? ""}:${typeFamily}:${familyId}:${catalog.version}`;
+  const columnKey = `${ref.id}:${ref.kind ?? ""}:${ref.analysisId ?? ""}:${typeFamily}:${familyId}:${catalog.version}:${kindCountsRev}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: columns only depend on the collection/kind/family
   const baseColumns = useMemo(
     () =>
-      def.columnsFor?.(ref, filterTypes, { columnFilters: routeColumnFilters, rowTypes: analysisRowTypes }) ??
+      def.columnsFor?.(ref, columnTypes, { columnFilters: routeColumnFilters, rowTypes: analysisRowTypes }) ??
       def.columns,
     [def, columnKey],
   );
@@ -416,9 +457,10 @@ export function DataGrid(props: DataGridProps = {}) {
   const columnFilters = useFilterStore((s) => s.filters.columns);
   const storeTypes = useFilterStore((s) => s.filters.types);
   const storePath = useFilterStore((s) => s.filters.path);
+  const filtersActive = useFilterStore((s) => hasActiveFilters(s.filters));
   const patchFilters = useFilterStore((s) => s.patchFilters);
   const [filterRowOpen, setFilterRowOpen] = useState(() => (columnFilters?.length ?? 0) > 0);
-  const filterRowShown = filterRowOpen && ref.id !== "intake";
+  const filterRowShown = !reporting && filterRowOpen && ref.id !== "intake";
   const onColumnFilter = useCallback(
     (col: string, op: "<" | ">" | ":", value: string) => {
       const current = useFilterStore.getState().filters.columns ?? [];
@@ -506,7 +548,7 @@ export function DataGrid(props: DataGridProps = {}) {
   // Server order / server path filter changed: positions mean other records now. Re-resolve the
   // focused row from the route's `row=` (locate= under a server sort), else fall back to row 0.
   const orderKey = serverSorted
-    ? `${routeSort ? `${routeSort.key}:${routeSort.order}` : ""}|${serverPathFilter(q) ?? ""}`
+    ? `${routeSort ? `${routeSort.key}:${routeSort.order}` : ""}|${q.trim()}`
     : "";
   const lastOrderKey = useRef(orderKey);
   useEffect(() => {
@@ -541,16 +583,18 @@ export function DataGrid(props: DataGridProps = {}) {
   );
 
   const needle = q.trim();
+  const clientTextFilter = needle !== "" && cq.textFilterIsClientSide;
+  const serverTextFilter = needle !== "" && !cq.textFilterIsClientSide;
   const clientSorting = !serverSorted && sorting.length > 0;
-  const compactMode = needle !== "" || clientSorting;
+  const compactMode = clientTextFilter || clientSorting;
 
   const filtered = useMemo(
-    () => (needle ? cq.loadedRows.filter((row) => matchesFilter(row, needle)) : cq.loadedRows),
-    [cq.loadedRows, needle],
+    () => (clientTextFilter ? cq.loadedRows.filter((row) => matchesFilter(row, needle)) : cq.loadedRows),
+    [cq.loadedRows, needle, clientTextFilter],
   );
 
   // AXIOM preset: chip column first (pinned after the select cell), then the two-line title.
-  const orderedColumns = useMemo(() => {
+  const normalColumns = useMemo(() => {
     if (preset !== "axiom") return columns;
     const pinned = columns.find((c) => c.id === AXIOM_PINNED);
     const title = columns.find((c) => c.id === "title");
@@ -558,21 +602,30 @@ export function DataGrid(props: DataGridProps = {}) {
     return [...lead, ...columns.filter((c) => !lead.includes(c))];
   }, [columns, preset]);
 
+  // WHY: Keeping raw columns as hidden sort keys lets the draft preserve the analyst's filter and evidence order.
+  const orderedColumns = useMemo(
+    () => (reporting ? [...normalColumns, ...reportColumns] : normalColumns),
+    [reporting, normalColumns, reportColumns],
+  );
+
   // Responsive default layout (분석 기본 preset only): a default column with no value in any
   // loaded row goes (시각, 판정 … — review #9), so does one whose loaded rows all read the same
   // (X7: the column note above the table names that value), then the lowest-priority columns go
   // while their minimum widths exceed the grid width. 항목 (the first column) always stays.
-  const widthPriority = preset === "analysis" ? def.widthPriority?.(ref, filterTypes) : undefined;
+  const widthPriority = useMemo(
+    () => (!reporting && preset === "analysis" ? def.widthPriority?.(ref, columnTypes) : undefined),
+    [preset, def, ref, columnTypes, reporting],
+  );
   const loadedRows = cq.loadedRows;
   // Empty / uniform candidates: the priority list past 항목, else every shown column past the first.
   const autoCandidates = useMemo(() => {
-    if (preset !== "analysis") return [];
+    if (reporting || preset !== "analysis") return [];
     if (widthPriority) return widthPriority.slice(1);
     return orderedColumns
       .slice(1)
       .filter((c) => visibility[c.id] !== false)
       .map((c) => c.id);
-  }, [preset, widthPriority, orderedColumns, visibility]);
+  }, [preset, widthPriority, orderedColumns, visibility, reporting]);
   // A column the user filters or sorts by stays (review P2-2), like one shown explicitly.
   const autoKeep = useMemo(
     () =>
@@ -617,11 +670,12 @@ export function DataGrid(props: DataGridProps = {}) {
     paneWidth,
   ]);
   const tableVisibility = useMemo(() => {
+    if (reporting) return Object.fromEntries(orderedColumns.map((c) => [c.id, c.id.startsWith("report:")]));
     if (autoHidden.size === 0) return visibility;
     const next = { ...visibility };
     for (const id of autoHidden.keys()) next[id] = false;
     return next;
-  }, [visibility, autoHidden]);
+  }, [visibility, autoHidden, reporting, orderedColumns]);
   // AXIOM's two-line titles need at least the roomy 32px row, and a shown label-over-value column
   // the stacked row; both are properties of the columns on screen, not a change of the global
   // density preference (review nit).
@@ -674,7 +728,7 @@ export function DataGrid(props: DataGridProps = {}) {
   });
 
   const visibleColumns = table.getVisibleLeafColumns();
-  const specById = useMemo(() => new Map(columns.map((c) => [c.id, c])), [columns]);
+  const specById = useMemo(() => new Map(orderedColumns.map((c) => [c.id, c])), [orderedColumns]);
   const headerNotes = useMemo(() => {
     const out = new Map<string, string>();
     for (const spec of columns) {
@@ -683,29 +737,34 @@ export function DataGrid(props: DataGridProps = {}) {
     }
     return out;
   }, [columns, loadedRows]);
-  const specs = visibleColumns.map((c) => specById.get(c.id)).filter((c): c is ColumnSpec => !!c);
+  const specs = useMemo(
+    () => visibleColumns.map((c) => specById.get(c.id)).filter((c): c is ColumnSpec => !!c),
+    [visibleColumns, specById],
+  );
   // 항목 flexes into the pane width. Too wide (분석 기본 preset): default-width columns give back
   // width down to their minimum, lowest priority first, before anything is cut at the pane edge;
   // a narrower grid hides default columns by priority (see autoHidden). Widths the user dragged
   // stay as dragged.
-  const shrink = widthPriority
-    ? [...widthPriority]
-        .reverse()
-        .map((id) => ({ index: visibleColumns.findIndex((c) => c.id === id), spec: specById.get(id) }))
-        .filter(
-          ({ index, spec }) =>
-            index >= 0 && spec?.minWidth !== undefined && columnSizing[spec.id] === undefined,
-        )
-        .map(({ index, spec }) => ({ index, min: spec?.minWidth ?? 0 }))
-    : [];
-  const widths = fitColumnWidths(
-    visibleColumns.map((c) => c.getSize()),
-    {
-      grow: columnSizing.title === undefined ? specs.findIndex((s) => s.id === "title") : -1,
-      available: paneWidth - SELECT_COL_WIDTH - HEAD_TOOLS_WIDTH,
-      shrink,
-    },
-  );
+  const widths = useMemo(() => {
+    const shrink = widthPriority
+      ? [...widthPriority]
+          .reverse()
+          .map((id) => ({ index: visibleColumns.findIndex((c) => c.id === id), spec: specById.get(id) }))
+          .filter(
+            ({ index, spec }) =>
+              index >= 0 && spec?.minWidth !== undefined && columnSizing[spec.id] === undefined,
+          )
+          .map(({ index, spec }) => ({ index, min: spec?.minWidth ?? 0 }))
+      : [];
+    return fitColumnWidths(
+      visibleColumns.map((c) => c.getSize()),
+      {
+        grow: columnSizing.title === undefined ? specs.findIndex((s) => s.id === "title") : -1,
+        available: paneWidth - SELECT_COL_WIDTH - HEAD_TOOLS_WIDTH,
+        shrink,
+      },
+    );
+  }, [visibleColumns, widthPriority, specById, columnSizing, specs, paneWidth]);
   // Publish the shown column ids (the meta tab's "기본 열에 이미 표시됩니다" checks them).
   const visibleSig = specs.map((s) => s.id).join("\n");
   useEffect(() => {
@@ -717,15 +776,22 @@ export function DataGrid(props: DataGridProps = {}) {
   const totalWidth = SELECT_COL_WIDTH + widths.reduce((sum, w) => sum + w, 0) + HEAD_TOOLS_WIDTH;
   // Sticky columns: the first data column, plus the title after a pinned AXIOM chip column.
   const stickyCount = preset === "axiom" && specs[0]?.id === AXIOM_PINNED && specs.length > 1 ? 2 : 1;
-  const lefts: (number | undefined)[] = [];
-  let stickyLeft = SELECT_COL_WIDTH;
-  widths.forEach((w, i) => {
-    lefts.push(i < stickyCount ? stickyLeft : undefined);
-    stickyLeft += w;
-  });
+  const lefts = useMemo(() => {
+    const out: (number | undefined)[] = [];
+    let stickyLeft = SELECT_COL_WIDTH;
+    widths.forEach((w, i) => {
+      out.push(i < stickyCount ? stickyLeft : undefined);
+      stickyLeft += w;
+    });
+    return out;
+  }, [widths, stickyCount]);
   const stickyWidth = widths.slice(0, stickyCount).reduce((sum, w) => sum + w, 0);
 
-  const displayRows = compactMode ? table.getRowModel().rows.map((r) => r.original) : EMPTY_ROWS;
+  const tableRowModel = compactMode ? table.getRowModel() : null;
+  const displayRows = useMemo(
+    () => (tableRowModel ? tableRowModel.rows.map((r) => r.original) : EMPTY_ROWS),
+    [tableRowModel],
+  );
   const sortState = cq.sortState;
   const sortBuilding = sortState?.status === "building";
   // While the server builds the sort index there are no rows to show (only the status line).
@@ -831,11 +897,23 @@ export function DataGrid(props: DataGridProps = {}) {
     }
     if (lastPublished.current !== focusedRow) publishNow(focusedRow);
   }, [focusedRow, runId, setFocused, publishNow, publishFocusedRow]);
+  // WHY: A count over only the loaded source records is a lower bound, not the full filtered total.
+  const positionMore = compactMode ? cq.canLoadMore : cq.total === null || cq.capped;
+  useEffect(() => {
+    useGridLocalStore
+      .getState()
+      .setListPosition(
+        focusedRow && runId
+          ? { runId, rowKey: focusedRow.rowKey, index: clampedFocus, count: displayCount, more: positionMore }
+          : null,
+      );
+  }, [focusedRow, runId, clampedFocus, displayCount, positionMore]);
+  useEffect(() => () => useGridLocalStore.getState().setListPosition(null), []);
 
   // Server-sorted deep link: the locator is the JSONL record_index, not the display position;
   // ask the server where that record sits in the sorted order (`locate=` → `sort.position`).
   const sortReady = cq.sortState?.status === "ready";
-  const serverPath = serverSorted && !isTimeline ? serverPathFilter(q) : undefined;
+  const serverPath = serverSorted && !isTimeline && needle ? needle : undefined;
   const locateTarget =
     routeSort && artifactKind && route.rowRef?.collection === ref.id && route.rowRef.kind === rowKindOfGrid
       ? indexFromRef(route.rowRef)
@@ -1201,7 +1279,27 @@ export function DataGrid(props: DataGridProps = {}) {
     tagPromptOpen,
   );
 
+  const visibleForDraft = compactMode ? displayRows : loadedRows;
+  const draft = useMemo(
+    () => (reporting || ref.id === "review" ? draftSelection(visibleForDraft, selectedKeys) : null),
+    [reporting, ref.id, visibleForDraft, selectedKeys],
+  );
+  const draftReason = cq.error
+    ? "목록 오류 · 다시 불러오세요"
+    : cq.isLoading || (ref.id === "review" && cq.isFetching) || sortBuilding || draftContext.isFetching
+      ? "불러오는 중"
+      : (draft?.reason ?? "");
+  const exportDraft = () => {
+    if (!runId || !draft || draftReason) return draftReason || "선택을 확인하세요";
+    if (pendingRange.current && !pendingRange.current.complete) return "범위 선택을 마친 뒤 다시 시도하세요";
+    const name = csvFileName(runId, "report-draft", draft.rows.length);
+    downloadCsv(name, draftCsv(draft.rows, reportColumns));
+    return `초안 CSV 다운로드 요청: ${name}`;
+  };
+
   const host: GridCommandHost = {
+    reportDraft: reporting ? { reason: draftReason, download: exportDraft } : undefined,
+    exportIssue: ref.id === "review" && selectedKeys.size ? draftReason : undefined,
     runId,
     collection: ref,
     getFocusedRow: () => focusedRow,
@@ -1289,6 +1387,7 @@ export function DataGrid(props: DataGridProps = {}) {
     return s ? (s.desc ? "descending" : "ascending") : "none";
   };
   const sortReason = (spec: ColumnSpec): string | null => {
+    if (reporting) return "원시 목록에서 정렬 순서를 바꿀 수 있습니다";
     if (!serverSorted) return null;
     if (!artifactKind && !isTimeline) return isAnalysis ? SORT_ANALYSIS_REASON : SORT_KIND_REASON;
     return spec.sortKey ? null : (spec.unsortableReason ?? SORT_COLUMN_REASON);
@@ -1309,6 +1408,7 @@ export function DataGrid(props: DataGridProps = {}) {
     );
   };
   const cycleSort = (spec: ColumnSpec) => {
+    if (reporting) return;
     const current = sortOf(spec);
     if (serverSorted && (sortReason(spec) || !spec.sortKey)) return;
     // The third click clears the sort: only an applied order is reported.
@@ -1385,6 +1485,7 @@ export function DataGrid(props: DataGridProps = {}) {
   }, [ref.id, filterRowShown, treeTypes, cq.loadedRows]);
   /** Header row (+ the column filter row when shown) precede the data rows in aria-rowindex. */
   const headRows = filterRowShown ? 2 : 1;
+  const gridHeadHeight = HEADER_HEIGHT + (filterRowShown ? rowHeight + 4 : 0);
   const rowCountAria = (compactMode ? displayCount : (cq.total ?? cq.countedTotal ?? -1)) + headRows;
   // Files NTFS columns: until an NTFS-meta analysis is joined the column note offers running it.
   const ntfsJoin = ref.id === "files" ? ntfsJoinOf(cq.pageMeta) : null;
@@ -1431,6 +1532,12 @@ export function DataGrid(props: DataGridProps = {}) {
     });
   }
   const currentPage = Math.min(cq.pageCount ?? 1, Math.floor(firstVisible / cq.pageSize) + 1);
+  const filteredListing =
+    filtersActive ||
+    needle ||
+    (ref.id === "search" && route.search) ||
+    (ref.id === "review" && ref.status) ||
+    (ref.id === "docs" && ref.category === DOCS_MATCHED);
 
   const emptyState: GridEmptyState = !runId
     ? {
@@ -1444,8 +1551,14 @@ export function DataGrid(props: DataGridProps = {}) {
         ? { icon: "search", text: "검색어를 입력하면 결과가 여기에 표시됩니다." }
         : sortBuilding
           ? { icon: "clock", text: "전체 정렬 인덱스를 만드는 중입니다. 끝나면 정렬된 순서로 표시합니다." }
-          : compactMode && needle
-            ? { icon: "filter", text: "조건에 맞는 행이 없습니다. 불러온 행 안에서만 필터합니다." }
+          : filteredListing && (!isAnalysis || ref.analysisId)
+            ? {
+                icon: "filter",
+                text: clientTextFilter
+                  ? "조건에 맞는 행이 없습니다. 불러온 행 안에서만 필터합니다."
+                  : "조건에 맞는 행이 없습니다.",
+                filtered: true,
+              }
             : isAnalysis && ref.kind
               ? {
                   icon: "inbox",
@@ -1457,7 +1570,7 @@ export function DataGrid(props: DataGridProps = {}) {
                 : { icon: "inbox", text: def.emptyText ?? "이 노드에는 표시할 행이 없습니다." };
 
   const serverFiltering =
-    cq.serverColumnFilters || storeTypes.length > 0 || Boolean(storePath) || Boolean(serverPathFilter(q));
+    cq.serverColumnFilters || storeTypes.length > 0 || Boolean(storePath) || serverTextFilter;
   const loadingMessage = serverFiltering
     ? "서버에서 조건에 맞는 행을 찾는 중입니다 … (큰 유형은 수 초 걸릴 수 있습니다)"
     : "목록을 불러오는 중입니다 …";
@@ -1570,6 +1683,30 @@ export function DataGrid(props: DataGridProps = {}) {
           : undefined
       }
     >
+      {ref.id === "review" && (
+        <div className="grid-colnote">
+          원본 추출은 파일 전체를 복사합니다. 태그하지 않은 기록도 포함될 수 있습니다. 선택 행만 필요하면
+          CSV를 사용하세요.
+        </div>
+      )}
+      {reportable && runId && (
+        <ReportStrip
+          runId={runId}
+          columns={reportColumns}
+          focused={focusedRow}
+          selection={selectedKeys.size}
+          reason={draftReason}
+          filters={columnFilters?.length ?? 0}
+          toggle={() => shell.patchRoute({ report: reporting ? undefined : true }, { replace: true })}
+          download={() => {
+            try {
+              toast.show(exportDraft(), "info");
+            } catch {
+              toast.show("초안 CSV 다운로드 실패", "error");
+            }
+          }}
+        />
+      )}
       <GridToolbar
         filterRef={filterRef}
         query={q}
@@ -1579,9 +1716,9 @@ export function DataGrid(props: DataGridProps = {}) {
         reviewStatus={ref.id === "review" ? ref.status : undefined}
         onReviewStatus={(status) => route.navigate({ id: "review", ...(status ? { status } : {}) }, q)}
         kindOptions={kindOptions}
-        display={{ preset, onPreset: choosePreset, density, onDensity: setDensity }}
+        display={reporting ? undefined : { preset, onPreset: choosePreset, density, onDensity: setDensity }}
         resultCount={runId ? { count: cq.isLoading ? null : resultCount, loading: cq.isLoading } : undefined}
-        trailing={columnMenu}
+        trailing={reporting ? undefined : columnMenu}
         channelGroupLabels={channelGroupLabels}
         extra={
           ref.id === "docs" ? (
@@ -1596,6 +1733,9 @@ export function DataGrid(props: DataGridProps = {}) {
       {serverSorted ? (
         <p className="grid-sortstatus" data-testid="grid-sort-status" hidden={!sortStatusText}>
           {sortStatusText}
+          {sortBuilding && typeof sortState.progress === "number" ? (
+            <progress aria-label="전체 정렬 인덱스 생성 진행률" value={sortState.progress} max={1} />
+          ) : null}
         </p>
       ) : null}
 
@@ -1610,6 +1750,15 @@ export function DataGrid(props: DataGridProps = {}) {
           {notice.text}
         </p>
       ))}
+
+      {cq.reviewMapError ? (
+        <div className="grid-review-error" data-testid="grid-review-map-error">
+          <ErrorState
+            message={`검토 판정 상태를 불러오지 못했습니다. 판정 표시가 비어 있을 수 있습니다. (${cq.reviewMapError.message})`}
+            onRetry={cq.refetchReviewMap}
+          />
+        </div>
+      ) : null}
 
       {cq.error && displayCount > 0 ? (
         <div className="grid-error" role="alert">
@@ -1630,7 +1779,7 @@ export function DataGrid(props: DataGridProps = {}) {
         }}
       />
 
-      <div className="grid-frame">
+      <div className="grid-frame" style={{ "--grid-head-height": `${gridHeadHeight}px` } as CSSProperties}>
         <div
           ref={scrollRef}
           className="grid-scroll"
@@ -1644,7 +1793,7 @@ export function DataGrid(props: DataGridProps = {}) {
           // select + first columns, so nothing scrolled "into view" lands underneath them.
           style={{
             scrollPaddingLeft: SELECT_COL_WIDTH + stickyWidth,
-            scrollPaddingTop: HEADER_HEIGHT + (filterRowShown ? rowHeight + 4 : 0),
+            scrollPaddingTop: gridHeadHeight,
           }}
           onKeyDown={onKeyDown}
           onMouseDown={onRowMouseDown}
@@ -1794,24 +1943,23 @@ export function DataGrid(props: DataGridProps = {}) {
                 );
               })}
             </div>
+            {displayCount === 0 && cq.isLoading && runId ? (
+              <div className="grid-skeleton-rows" data-testid="grid-loading" aria-hidden="true">
+                {SKELETON_ROWS.map((n) => (
+                  <div key={n} className="grid-skeleton-row" style={{ height: rowHeight }}>
+                    <span className="grid-cell grid-cell-select" style={{ width: SELECT_COL_WIDTH }}>
+                      <span className="grid-skeleton" />
+                    </span>
+                    {specs.map((spec, index) => (
+                      <span className="grid-cell" key={spec.id} style={{ width: widths[index] }}>
+                        <span className="grid-skeleton" />
+                      </span>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            ) : null}
           </div>
-          {/* One state at a time (review #11): the error card replaces the empty state. */}
-          {displayCount === 0 && !cq.isLoading && !cq.error ? (
-            <GridEmpty state={emptyState} testId="grid-empty" />
-          ) : null}
-          {displayCount === 0 && cq.isLoading && runId ? (
-            // A typed / server-filtered page can scan for seconds: never a blank grid meanwhile —
-            // eight skeleton rows under the header; the sentence goes to the footer.
-            <div className="grid-skeleton-rows" data-testid="grid-loading" aria-hidden="true">
-              {SKELETON_ROWS.map((n) => (
-                <div key={n} className="grid-skeleton-row">
-                  <span className="grid-skeleton" style={{ width: "60%" }} />
-                  <span className="grid-skeleton" style={{ width: "30%" }} />
-                  <span className="grid-skeleton" style={{ width: "45%" }} />
-                </div>
-              ))}
-            </div>
-          ) : null}
           {cq.error && displayCount === 0 ? (
             <div className="grid-error-card" role="alert">
               <span className="grid-empty-icon" aria-hidden="true">
@@ -1824,6 +1972,19 @@ export function DataGrid(props: DataGridProps = {}) {
             </div>
           ) : null}
         </div>
+        {/* One state at a time (review #11): the error card replaces the empty state. */}
+        {displayCount === 0 && !cq.isLoading && !cq.error ? (
+          <GridEmpty state={emptyState} testId="grid-empty">
+            {emptyState.filtered ? (
+              <GridEmptyFilters
+                collection={ref}
+                columnLabel={(id) => specById.get(id)?.header ?? id}
+                channelGroupLabels={channelGroupLabels}
+                focusSearch={() => filterRef.current?.focus()}
+              />
+            ) : null}
+          </GridEmpty>
+        ) : null}
         {/* First page: what is loading and for how long, over the skeleton rows. */}
         {displayCount === 0 && cq.isLoading && runId && ref.id !== "search" ? (
           <WaitPanel
@@ -1856,10 +2017,10 @@ export function DataGrid(props: DataGridProps = {}) {
         elapsedMs={cq.elapsedMs}
         truncated={cq.truncated}
         filtering={needle !== ""}
+        serverTextFilter={serverTextFilter}
         sorting={clientSorting}
         loadedCount={cq.loadedCount}
         canLoadMore={compactMode && cq.canLoadMore}
-        serverPathFilter={ref.id === "artifacts" ? serverPathFilter(q) : undefined}
         scanned={cq.scanned}
         onLoadMore={loadMore}
         loading={cq.isFetching}

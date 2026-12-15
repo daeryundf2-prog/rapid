@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+import os
+from collections import Counter
+from collections.abc import Iterable, Mapping
+from concurrent.futures import Executor, Future
 from pathlib import Path
 
 from . import collection_index
@@ -57,7 +60,9 @@ def read_hashed_bytes(path: Path, *, max_bytes: int | None = None) -> tuple[byte
     return data, hashlib.sha256(data).hexdigest()
 
 
-def compute_hashes_fresh(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> dict[str, str]:
+def compute_hashes_fresh(
+    path: Path, *, chunk_size: int = 8 * 1024 * 1024, algorithms: tuple[str, ...] = HASH_ALGORITHMS
+) -> dict[str, str]:
     """Hash file bytes directly, bypassing the metadata-keyed cache.
 
     Use this for explicit integrity/submission verification paths where a
@@ -67,28 +72,51 @@ def compute_hashes_fresh(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> di
     """
     resolved = path.expanduser().resolve()
     with resolved.open("rb") as handle:
-        return _hash_stream(handle, chunk_size)
+        return _hash_stream(handle, chunk_size, algorithms)
 
 
-def _hash_stream(handle, chunk_size: int) -> dict[str, str]:
-    hashers = {
-        "md5": hashlib.md5(usedforsecurity=False),
-        "sha1": hashlib.sha1(usedforsecurity=False),
-        "sha256": hashlib.sha256(),
-    }
+def _hash_stream(handle, chunk_size: int, algorithms: tuple[str, ...] = HASH_ALGORITHMS) -> dict[str, str]:
+    hashers = {name: hashlib.new(name, usedforsecurity=name == "sha256") for name in algorithms}
     for chunk in iter(lambda: handle.read(chunk_size), b""):
         for hasher in hashers.values():
             hasher.update(chunk)
     return {name: hasher.hexdigest() for name, hasher in hashers.items()}
 
 
-def compute_hashes_cached(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> dict[str, str]:
-    collection_index.validate_content(path)
+HashCacheKey = tuple[str, int, int, int, int]
+PrefetchedHashes = tuple[HashCacheKey, Future[dict[str, str]]]
+
+
+def prefetch_hashes(path: Path, pool: Executor, algorithms: tuple[str, ...]) -> PrefetchedHashes | None:
+    """Start a cold digest read. The consumer records cache accesses in evidence order."""
+    # WHY: indexed evidence reads require the collection's checked descriptor, unavailable to the worker.
+    if collection_index.index_for(path) is not None:
+        return None
     resolved = path.expanduser().resolve()
-    stat_result = resolved.stat()
-    key = hash_cache_key(resolved, stat_result)
+    try:
+        key = hash_cache_key(resolved, resolved.stat())
+    except OSError:
+        return None  # WHY: the ordered consumer reports missing evidence at its original position.
+    if all(name in _HASH_CACHE.get(key, {}) for name in algorithms):
+        return None
+    return key, pool.submit(compute_hashes_fresh, resolved, algorithms=algorithms, chunk_size=1024 * 1024)
+
+
+def _account_cache_lookup(
+    resolved: Path,
+    key: HashCacheKey,
+    *,
+    algorithms: tuple[str, ...] = HASH_ALGORITHMS,
+    accept_cached_subset: bool = False,
+) -> dict[str, str] | None:
+    """Drop stale keys of ``resolved`` and account the lookup as a hit or a miss.
+
+    Every cached read goes through here, so a caller that computed the bytes for
+    another reason and stores them (:func:`store_hashes`) leaves behind exactly
+    the counters and events a regular hashing call would. An entry missing one of
+    ``algorithms`` is a miss unless ``accept_cached_subset``."""
     resolved_text = str(resolved)
-    indexed_keys = _HASH_CACHE_PATH_INDEX.get(resolved_text) or ()
+    indexed_keys = tuple(_HASH_CACHE_PATH_INDEX.get(resolved_text) or ())
     stale_keys = [existing for existing in indexed_keys if existing != key and existing in _HASH_CACHE]
     for stale_key in stale_keys:
         _HASH_CACHE.pop(stale_key, None)
@@ -99,22 +127,129 @@ def compute_hashes_cached(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> d
         _HASH_CACHE_STATS["invalidations"] += len(stale_keys)
         append_hash_cache_event("invalidated", resolved, key, cache_hit=False)
     cached = _HASH_CACHE.get(key)
-    if cached is not None:
+    if cached and (accept_cached_subset or all(name in cached for name in algorithms)):
         _HASH_CACHE_STATS["hits"] += 1
         append_hash_cache_event("hit", resolved, key, cache_hit=True)
-        return dict(cached)
+        return dict(cached) if accept_cached_subset else {name: cached[name] for name in algorithms}
     _HASH_CACHE_STATS["misses"] += 1
     append_hash_cache_event("miss", resolved, key, cache_hit=False)
-    hashes = collection_index.indexed_hashes(path, stat_result)
-    if hashes is None:
+    return None
+
+
+def compute_hashes_cached(
+    path: Path, *, chunk_size: int = 8 * 1024 * 1024, algorithms: tuple[str, ...] = HASH_ALGORITHMS,
+    prefetched: PrefetchedHashes | None = None, accept_cached_subset: bool = False,
+) -> dict[str, str]:
+    collection_index.validate_content(path)
+    resolved = path.expanduser().resolve()
+    # WHY: A prefetched digest describes the file only if the stat that keys it follows the read;
+    # a stat taken before the worker opened the file would accept the digest of the file it replaced.
+    prefetched_hashes: dict[str, str] = {}
+    if prefetched:
+        try:
+            prefetched_hashes = prefetched[1].result()
+        except OSError:
+            pass  # WHY: the stat or the fresh read below reports the failure at its evidence position.
+    stat_result = resolved.stat()
+    key = hash_cache_key(resolved, stat_result)
+    hit = _account_cache_lookup(resolved, key, algorithms=algorithms, accept_cached_subset=accept_cached_subset)
+    if hit is not None:
+        return hit
+    cached = _HASH_CACHE.get(key)
+    hashes = prefetched_hashes if prefetched and prefetched[0] == key else {}
+    if not all(name in hashes for name in algorithms):
+        hashes = collection_index.indexed_hashes(path, stat_result) or {}
+    if not all(name in hashes for name in algorithms):
         if collection_index.index_for(path) is None:
-            hashes = compute_hashes_fresh(resolved, chunk_size=chunk_size)
+            hashes = compute_hashes_fresh(resolved, chunk_size=chunk_size, algorithms=algorithms)
         else:
             with collection_index.open_content(path) as stream:
-                hashes = _hash_stream(stream, chunk_size)
-    _HASH_CACHE[key] = hashes
-    _HASH_CACHE_PATH_INDEX.setdefault(resolved_text, set()).add(key)
-    return dict(hashes)
+                hashes = _hash_stream(stream, chunk_size, algorithms)
+    _HASH_CACHE[key] = {**(cached or {}), **hashes}
+    _HASH_CACHE_PATH_INDEX.setdefault(str(resolved), set()).add(key)
+    return {name: hashes[name] for name in algorithms}
+
+
+def _stat_identity(stat_result) -> tuple[int, int, int, int]:
+    """The (size, mtime_ns, ino, dev) part of a cache key, for change checks."""
+    return (
+        int(stat_result.st_size),
+        int(stat_result.st_mtime_ns),
+        int(getattr(stat_result, "st_ino", 0) or 0),
+        int(getattr(stat_result, "st_dev", 0) or 0),
+    )
+
+
+def store_hashes(
+    path: Path,
+    hashes: Mapping[str, str],
+    *,
+    stat_result,
+) -> dict[str, str] | None:
+    """Record hashes a caller computed from one stream it already had open.
+
+    ``stat_result`` is the stat of that open descriptor, taken before the bytes
+    were read. The bookkeeping (stale invalidation, hit/miss counters, cache
+    event) is exactly what :func:`compute_hashes_cached` would produce for the
+    same path, minus the second open. Returns ``None`` without storing or
+    accounting when the file's current (size, mtime_ns, ino, dev) no longer
+    matches ``stat_result``, so a digest of replaced bytes can never be cached
+    under the new metadata; the caller must then re-hash. Use only outside a
+    collection index, where :func:`compute_hashes_cached` prefers the index's
+    verified snapshot over a caller-computed digest. ``hashes`` must hold every
+    algorithm in :data:`HASH_ALGORITHMS`; a cached entry holding only a profile's
+    subset is completed, not replaced.
+    """
+    collection_index.validate_content(path)
+    resolved = path.expanduser().resolve()
+    current_stat = resolved.stat()
+    if _stat_identity(stat_result) != _stat_identity(current_stat):
+        return None
+    key = hash_cache_key(resolved, current_stat)
+    hit = _account_cache_lookup(resolved, key)
+    if hit is not None:
+        return hit
+    stored = {name: str(hashes[name]) for name in HASH_ALGORITHMS}
+    _HASH_CACHE[key] = {**(_HASH_CACHE.get(key) or {}), **stored}
+    _HASH_CACHE_PATH_INDEX.setdefault(str(resolved), set()).add(key)
+    return dict(stored)
+
+
+def read_head_and_hashes(
+    path: Path, size: int, *, chunk_size: int = 8 * 1024 * 1024
+) -> tuple[bytes, dict[str, str] | None, os.stat_result]:
+    """One open for a file prefix and the whole-file md5/sha1/sha256.
+
+    Returns the prefix, the digests (or ``None``), and the stat of the open
+    descriptor taken before any byte was read, so that stat keys exactly these
+    bytes. When that key already caches all three digests the body is not read:
+    the cached digests come back with the same stat. No hit/miss is accounted
+    here, so the single lookup of the later :func:`store_hashes` still matches
+    the counters of :func:`compute_hashes_cached`. A read failure after the
+    prefix returns it with ``None`` hashes, and the caller leaves the file to the
+    ordinary hashing path, which records the failure itself.
+    """
+    resolved = path.expanduser().resolve()
+    with collection_index.open_content(path) as stream:
+        stat_result = os.fstat(stream.fileno())
+        head = stream.read(size)
+        cached = _HASH_CACHE.get(hash_cache_key(resolved, stat_result))
+        if cached is not None and all(name in cached for name in HASH_ALGORITHMS):
+            return head, {name: cached[name] for name in HASH_ALGORITHMS}, stat_result
+        hashers = {
+            "md5": hashlib.md5(usedforsecurity=False),
+            "sha1": hashlib.sha1(usedforsecurity=False),
+            "sha256": hashlib.sha256(),
+        }
+        for hasher in hashers.values():
+            hasher.update(head)
+        try:
+            for chunk in iter(lambda: stream.read(chunk_size), b""):
+                for hasher in hashers.values():
+                    hasher.update(chunk)
+        except OSError:
+            return head, None, stat_result
+    return head, {name: hasher.hexdigest() for name, hasher in hashers.items()}, stat_result
 
 
 def hash_cache_key(path: Path, stat_result) -> tuple[str, int, int, int, int]:
@@ -125,6 +260,24 @@ def hash_cache_key(path: Path, stat_result) -> tuple[str, int, int, int, int]:
         int(getattr(stat_result, "st_ino", 0) or 0),
         int(getattr(stat_result, "st_dev", 0) or 0),
     )
+
+
+def invalidate_hash_cache_paths(paths: Iterable[Path]) -> int:
+    """Drop every cached digest of ``paths`` so the next read hashes the current bytes.
+
+    The cache key cannot see an in-place rewrite that keeps the size, mtime,
+    inode and device; a caller whose fresh content fingerprint proved such a
+    path changed must drop it here before re-reading the path.
+    """
+    dropped = 0
+    for path in paths:
+        resolved = path.expanduser().resolve()
+        for key in tuple(_HASH_CACHE_PATH_INDEX.pop(str(resolved), ())):
+            if _HASH_CACHE.pop(key, None) is not None:
+                dropped += 1
+                append_hash_cache_event("invalidated", resolved, key, cache_hit=False)
+    _HASH_CACHE_STATS["invalidations"] += dropped
+    return dropped
 
 
 def append_hash_cache_event(action: str, path: Path, key: tuple[str, int, int, int, int], *, cache_hit: bool) -> None:
@@ -203,6 +356,10 @@ def build_hash_cache_manifest(*, max_entries: int = 100, max_events: int = 100) 
         "commercial_gap_ids": [HASH_CACHE_GAP_ID],
         "commercial_claim_allowed": False,
     }
+    cached_digests = list(_HASH_CACHE.values())
+    if any(len(hashes) < len(HASH_ALGORITHMS) for hashes in cached_digests):
+        counts = Counter(name for hashes in cached_digests for name in hashes)
+        manifest_core.update(algorithms=sorted(counts), algorithm_entry_counts=dict(counts))
     manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
@@ -312,10 +469,10 @@ def import_hash_cache_snapshot(path: Path) -> dict[str, object]:
             int(key_values[3]),
             int(key_values[4]),
         )
-        if not all(str(hashes.get(name) or "") for name in HASH_ALGORITHMS):
+        if not hashes.get("sha256") or not all(name in HASH_ALGORITHMS and value for name, value in hashes.items()):
             skipped += 1
             continue
-        _HASH_CACHE[key] = {name: str(hashes.get(name) or "") for name in HASH_ALGORITHMS}
+        _HASH_CACHE[key] = {name: str(value) for name, value in hashes.items()}
         _HASH_CACHE_PATH_INDEX.setdefault(key[0], set()).add(key)
         imported += 1
     return {
@@ -339,7 +496,7 @@ def hash_cache_assessment(
         trusted_diff=trusted_diff,
     )
     satisfied = [
-        "MD5/SHA1/SHA256 captured",
+        "digest algorithms recorded per entry" if "algorithm_entry_counts" in manifest else "MD5/SHA1/SHA256 captured",
         "path-size-mtime-inode cache key recorded",
         "hit/miss counters emitted",
         "hash cache assessment attached",
@@ -369,8 +526,8 @@ def hash_cache_assessment(
         "component": "file-hash-cache",
         "status": "in-process-path-size-mtime-cache-validation-plan-emitted",
         "commercial_gap_ids": [HASH_CACHE_GAP_ID],
-        "algorithm_count": len(HASH_ALGORITHMS),
-        "algorithms": list(HASH_ALGORITHMS),
+        "algorithm_count": len(manifest.get("algorithms", HASH_ALGORITHMS)),
+        "algorithms": list(manifest.get("algorithms", HASH_ALGORITHMS)),
         "cache_session_id": str(manifest.get("cache_session_id") or ""),
         "entry_count": len(_HASH_CACHE),
         "hit_count": _HASH_CACHE_STATS["hits"],

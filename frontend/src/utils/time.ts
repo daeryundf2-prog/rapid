@@ -527,14 +527,20 @@ export function formatShortMinute(ms: number, tz: TimezoneChoice): string {
 }
 
 /**
- * "2026-10-22 13:45 ~ 14:59 KST" — the end's date only when it differs from the start's
- * ("2026-10-22 00:00 ~ 2026-10-23 23:59 KST"); an open end reads "…".
+ * WHY: Timestamp ranges with sub-minute bounds display seconds so the label does not imply
+ * a whole minute. Repeat the date only when it changes; an open end reads "…".
  */
-export function formatTimeRange(fromMs: number | null, toMs: number | null, tz: TimezoneChoice): string {
+export function formatTimeRange(
+  fromMs: number | null,
+  toMs: number | null,
+  tz: TimezoneChoice,
+  options: { seconds?: boolean } = {},
+): string {
   if (fromMs === null && toMs === null) return "";
   const zoneAt = new Date(toMs ?? fromMs ?? 0);
-  const from = fromMs === null ? "…" : formatMinute(fromMs, tz, { zone: false });
-  let to = toMs === null ? "…" : formatMinute(toMs, tz, { zone: false });
+  const precision = options.seconds ? "second" : "minute";
+  const from = fromMs === null ? "…" : formatTimestamp(new Date(fromMs), tz, { precision });
+  let to = toMs === null ? "…" : formatTimestamp(new Date(toMs), tz, { precision });
   if (fromMs !== null && toMs !== null && from.slice(0, 10) === to.slice(0, 10)) to = to.slice(11);
   return `${from} ~ ${to} ${zoneShort(tz, zoneAt)}`;
 }
@@ -605,10 +611,17 @@ export function minuteBound(ms: number): string {
 }
 
 /** A filter bound from a `datetime-local` value read in the display zone; unreadable → undefined. */
-export function zonedInputToBound(value: string, tz: TimezoneChoice): string | undefined {
+export function zonedInputToBound(value: string, tz: TimezoneChoice, current?: string): string | undefined {
   const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
   if (!match) return undefined;
   const [y, mo, d, h, mi] = match.slice(1).map(Number) as [number, number, number, number, number];
+  const currentMs = current ? Date.parse(current) : NaN;
+  if (Number.isFinite(currentMs)) {
+    // WHY: A repeated minute has two readings. Keep the bound's offset if it still matches the wall clock.
+    const offset = tzOffsetMinutes(tz, new Date(currentMs));
+    const candidate = minuteBound(Date.UTC(y, mo - 1, d, h, mi) - offset * 60_000);
+    if (toZonedInput(candidate, tz) === value) return candidate;
+  }
   const ms = wallClockToMs(tz, y, mo, d, h, mi);
   return ms === null ? undefined : minuteBound(ms);
 }

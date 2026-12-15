@@ -6,6 +6,7 @@ import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from .artifact_store import sha256_file as file_sha256
 from .commercial_readiness import build_commercial_readiness_report, parse_item_range
 from .docs import write_result
 from .forensic_accuracy import accuracy_profile_for_item
@@ -1287,11 +1288,3 @@ def render_reference_commands_markdown(pack: Mapping[str, object]) -> str:
 
 def stable_plan_hash(payload: object) -> str:
     return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()

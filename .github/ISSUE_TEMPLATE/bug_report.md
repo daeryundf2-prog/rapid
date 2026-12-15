@@ -1,6 +1,6 @@
 ---
 name: Bug report
-about: Report a RapidTriage problem with redacted reproduction details
+about: Report a Rapid problem with redacted reproduction details
 title: "[Bug]: "
 labels: bug
 assignees: ""
@@ -13,7 +13,7 @@ assignees: ""
 
 - OS:
 - Python version:
-- RapidTriage version or commit:
+- Rapid version or commit:
 - Install method:
 
 ## Command Or Workflow

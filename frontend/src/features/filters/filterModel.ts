@@ -1,6 +1,6 @@
 /**
- * Filter model (X19): pure state, URL mapping, server/client partitioning and
- * the client-side row predicate. No React, no stores.
+ * WHY: This pure model keeps URL and client/server predicates aligned with the evidence listing schema.
+ * It has no React or store dependencies.
  *
  * Server-capable filters (checked against the API, console-redesign S8 and
  * analysis-workbench-p1 §4):
@@ -13,7 +13,8 @@
  *  - search:    `extension` (repeated param; 확장자 column filter too)
  *  - artifacts/files/timeline (r4 §2.3 row conditions): time range (`from`/`to`), 요일·시간대·업무
  *               외 시간 (`weekday`/`hours`/`offhours` + `tz`), 부분 결과 (`partial`), 콘텐츠 유형
- *               (`content`); artifacts also the map cluster box (`geo`)
+ *               (`content`); artifacts also the map cluster box (`geo`), timeline the event
+ *               families of the 계열 개요 (`family`)
  *  - docs/indicators/search/analysis: those row conditions run on the loaded rows
  * Everything else (review status, tags, other column filters) runs on the rows already
  * loaded; the filter status line says so.
@@ -34,14 +35,9 @@ import {
   recordFieldsKey,
 } from "../../contracts/collection";
 import type { Route } from "../../router";
-import {
-  formatTimeRange,
-  minuteBound,
-  parseInstant,
-  startOfDayMs,
-  type TimezoneChoice,
-} from "../../utils/time";
+import { formatTimeRange, parseInstant, type TimezoneChoice } from "../../utils/time";
 import { CARVE_KINDS } from "../analysis/analysisForm";
+import { kindLabel } from "../derived/tables";
 import { familyById, type Grade, isGrade } from "../flags/catalog";
 import { rowMatchesFlagFilter, ruleLabel } from "../flags/flags";
 import { FAMILY_FILTER_COLUMN, UNCLASSIFIED_FAMILY } from "../views/artifactFamilyRows";
@@ -89,6 +85,8 @@ export interface FilterState {
   content?: string[];
   /** Map cluster box `lat0,lon0,lat1,lon1` (URL `geo=`). */
   geo?: string;
+  /** WHY: The listing schema accepts repeated `family=` only for timeline event rows. */
+  family?: string[];
 }
 
 export const EMPTY_FILTERS: FilterState = Object.freeze({
@@ -124,6 +122,7 @@ export function filtersFromRoute(route: Route): FilterState {
     ...(route.partial ? { partial: true } : {}),
     ...(route.content?.length ? { content: route.content } : {}),
     ...(route.geo ? { geo: route.geo } : {}),
+    ...(route.family?.length ? { family: route.family } : {}),
   };
 }
 
@@ -148,6 +147,7 @@ export function filtersToRoutePatch(filters: FilterState): Partial<Route> {
     partial: filters.partial ? true : undefined,
     content: filters.content?.length ? filters.content : undefined,
     geo: filters.geo && parseGeo(filters.geo) ? filters.geo : undefined,
+    family: filters.family?.length ? filters.family : undefined,
   };
 }
 
@@ -174,7 +174,8 @@ export function filtersEqual(a: FilterState, b: FilterState): boolean {
     Boolean(a.offhours) === Boolean(b.offhours) &&
     Boolean(a.partial) === Boolean(b.partial) &&
     (a.content ?? []).join() === (b.content ?? []).join() &&
-    (a.geo ?? "") === (b.geo ?? "")
+    (a.geo ?? "") === (b.geo ?? "") &&
+    (a.family ?? []).join() === (b.family ?? []).join()
   );
 }
 
@@ -182,56 +183,29 @@ export function hasActiveFilters(filters: FilterState): boolean {
   return !filtersEqual(filters, EMPTY_FILTERS);
 }
 
-// --- time presets -----------------------------------------------------------
-
-/** Relative ranges (r4 §2.3): 오늘 and 최근 1 / 7 / 30일, ending now. */
-export type TimePreset = "today" | "1d" | "7d" | "30d";
-
-export const TIME_PRESET_LABELS: Record<TimePreset, string> = {
-  today: "오늘",
-  "1d": "최근 1일",
-  "7d": "최근 7일",
-  "30d": "최근 30일",
-};
-
-const PRESET_DAYS: Record<Exclude<TimePreset, "today">, number> = { "1d": 1, "7d": 7, "30d": 30 };
-
-/** 오늘 = from the display zone's midnight; 최근 n일 = the last n×24 h; both minute bounds ending now. */
-export function presetRange(
-  preset: TimePreset,
-  tz: TimezoneChoice,
-  now: Date = new Date(),
-): { from: string; to: string } {
-  const start =
-    preset === "today" ? startOfDayMs(now.getTime(), tz) : now.getTime() - PRESET_DAYS[preset] * 86_400_000;
-  return { from: minuteBound(start), to: minuteBound(now.getTime()) };
-}
-
-/** Which preset (if any) the current range equals, with a minute of slack. */
-export function activePreset(
-  filters: FilterState,
-  tz: TimezoneChoice,
-  now: Date = new Date(),
-): TimePreset | null {
-  if (!filters.from || !filters.to) return null;
-  for (const preset of ["today", "1d", "7d", "30d"] as const) {
-    const range = presetRange(preset, tz, now);
-    if (
-      Math.abs(Date.parse(range.from) - Date.parse(filters.from)) <= 60_000 &&
-      Math.abs(Date.parse(range.to) - Date.parse(filters.to)) <= 60_000
-    )
-      return preset;
-  }
-  return null;
-}
-
 // --- partitioning -----------------------------------------------------------
 
-/** Collections whose API applies the row conditions (r4 §2.3: time, clock, 부분 결과, 콘텐츠 유형). */
 export const CONDITION_SERVER_COLLECTIONS: ReadonlySet<string> = new Set(["artifacts", "files", "timeline"]);
 
-/** Collections whose API filters 특이사항 (`flag=` / `flag_grade=`, plan §3.1 조인). */
 export const FLAG_SERVER_COLLECTIONS: ReadonlySet<string> = new Set(["artifacts", "files", "analysis"]);
+
+export const TYPE_SERVER_COLLECTIONS: ReadonlySet<string> = new Set([
+  "artifacts",
+  "files",
+  "timeline",
+  "docs",
+  "indicators",
+  "analysis",
+]);
+
+export const TEXT_SERVER_COLLECTIONS: ReadonlySet<string> = new Set([
+  "artifacts",
+  "files",
+  "timeline",
+  "docs",
+  "indicators",
+  "analysis",
+]);
 
 export interface FilterPlan {
   server: {
@@ -316,15 +290,18 @@ export function partitionFilters(
   if (filters.partial) conditionLabels.push("부분 결과");
   if (filters.content?.length) conditionLabels.push("콘텐츠 유형");
   const geoOnServer = ref.id === "artifacts";
+  const familyOnServer = ref.id === "timeline";
   if (CONDITION_SERVER_COLLECTIONS.has(ref.id)) {
     const params = serverConditionParams(filters, tz, {
       time: true,
       geo: geoOnServer,
-      timeline: ref.id === "timeline",
+      timeline: familyOnServer,
     });
     if (Object.keys(params).length) server.conditions = params;
     serverLabels.push(...conditionLabels);
     if (parseGeo(filters.geo)) (geoOnServer ? serverLabels : clientLabels).push("위치");
+    // WHY: Only the timeline evidence endpoint applies the `family` predicate.
+    if (filters.family?.length && familyOnServer) serverLabels.push("계열");
   } else {
     clientLabels.push(...conditionLabels);
     if (parseGeo(filters.geo)) clientLabels.push("위치");
@@ -350,13 +327,13 @@ export function partitionFilters(
     } else clientLabels.push(...names);
   }
   if (filters.types.length) {
-    if (ref.id === "artifacts") {
+    if (TYPE_SERVER_COLLECTIONS.has(ref.id)) {
       server.artifactTypes = [...filters.types];
       serverLabels.push("유형");
     } else clientLabels.push("유형");
   }
   if (filters.ext.length) {
-    if (ref.id === "search") {
+    if (ref.id === "search" || (ref.id === "files" && filters.types.length === 0)) {
       server.extension = [...filters.ext];
       serverLabels.push("확장자");
     } else clientLabels.push("확장자");
@@ -373,7 +350,12 @@ export function partitionFilters(
     if (contains && filter.col === "path" && pathOnServer && !server.path) {
       server.path = filter.value;
       serverColumns.push(filter);
-    } else if (contains && filter.col === "type" && ref.id === "artifacts") {
+    } else if (
+      contains &&
+      filter.col === "type" &&
+      TYPE_SERVER_COLLECTIONS.has(ref.id) &&
+      !(ref.id === "files" && filters.ext.length > 0)
+    ) {
       // 유형: the known types containing the text (or the exact type), AND-ed with the
       // filter-bar types (intersection).
       const bar = filters.types;
@@ -421,7 +403,12 @@ export function partitionFilters(
         server.details = { ...(server.details ?? {}), [key]: values };
         serverColumns.push(filter);
       } else clientColumns.push(filter);
-    } else if (contains && filter.col === "extension" && ref.id === "search") {
+    } else if (
+      contains &&
+      filter.col === "extension" &&
+      (ref.id === "search" ||
+        (ref.id === "files" && filters.types.length === 0 && !server.artifactTypes?.length))
+    ) {
       const ext = normalizeExt(filter.value);
       server.extension = [...new Set([...(server.extension ?? []), ext])];
       serverColumns.push(filter);
@@ -464,6 +451,7 @@ export function clientOnlyFilters(filters: FilterState, plan: FilterPlan): Filte
           partial: undefined,
           content: undefined,
           geo: plan.server.conditions.geo ? undefined : filters.geo,
+          family: plan.server.conditions.family ? undefined : filters.family,
         }
       : {}),
   };
@@ -568,7 +556,8 @@ export type FilterKey =
   | "clock"
   | "partial"
   | "content"
-  | "geo";
+  | "geo"
+  | "family";
 
 export interface FilterChip {
   key: FilterKey;
@@ -626,6 +615,7 @@ export const HIDDEN_FILTER_COLUMNS: readonly string[] = [
 ];
 
 export interface ChipLabelOptions {
+  columnLabel?: (id: string) => string;
   /** Channel group id → Korean label (`/tree` `channel_groups[].label`); CHANNEL_GROUP_LABELS otherwise. */
   channelGroupLabels?: Readonly<Record<string, string>>;
   /** Display zone of the 시간 chip (the grid's zone); browser local when unset. */
@@ -633,9 +623,8 @@ export interface ChipLabelOptions {
 }
 
 /**
- * "2026-10-22 13:45 ~ 14:59 KST": a time range read in the display zone, like the grid, the
- * 시간 개요 띠 and the palette. A bound is read as the server reads it (`Date.parse`: ISO as
- * written, `YYYY-MM-DDTHH:mm` as browser local); an unreadable one is shown as written.
+ * WHY: A minute caption can imply timestamps the range omitted, e.g. a cursor span at 14:10:27.
+ * Show seconds for sub-minute boundaries in the display zone; keep unreadable bounds as written.
  */
 export function timeRangeText(
   from: string | undefined,
@@ -647,7 +636,10 @@ export function timeRangeText(
   const toMs = range.to ? Date.parse(range.to) : null;
   if (Number.isNaN(fromMs) || Number.isNaN(toMs))
     return `${range.from?.replace("T", " ") ?? "…"} ~ ${range.to?.replace("T", " ") ?? "…"}`;
-  return formatTimeRange(fromMs, toMs, tz);
+  const { until } = timeWindow(range.from, range.to);
+  const seconds = (fromMs !== null && fromMs % 60_000 !== 0) || (until !== null && until % 60_000 !== 0);
+  // WHY: The inclusive minute timestamp "14:16" includes seconds through 14:16:59.
+  return formatTimeRange(fromMs, seconds && until !== null ? until - 1 : toMs, tz, { seconds });
 }
 
 function listText(names: string[], unit: string): string {
@@ -728,8 +720,11 @@ export function activeChips(
     }
   }
   for (const filter of filters.columns ?? []) {
-    if (!HIDDEN_FILTER_COLUMNS.includes(filter.col)) continue;
-    const label = hiddenFilterLabel(filter, options);
+    let label = HIDDEN_FILTER_COLUMNS.includes(filter.col) ? hiddenFilterLabel(filter, options) : null;
+    if (!label && options.columnLabel) {
+      const op = filter.op === ">" ? " ≥ " : filter.op === "<" ? " ≤ " : " ";
+      label = `${options.columnLabel(filter.col)}${op}${filter.value}`;
+    }
     if (label) chips.push({ key: "column", value: columnFilterId(filter), label });
   }
   if (hasClock(filters)) chips.push({ key: "clock", label: clockLabel(filters) });
@@ -742,6 +737,7 @@ export function activeChips(
     const lon = ((box[1] + box[3]) / 2).toFixed(3);
     chips.push({ key: "geo", label: `위치 ${lat}, ${lon} 부근` });
   }
+  if (filters.family?.length) chips.push({ key: "family", label: familyChipLabel(filters.family) });
   return chips;
 }
 
@@ -789,5 +785,12 @@ export function removeChip(filters: FilterState, chip: FilterChip): FilterState 
     }
     case "geo":
       return { ...filters, geo: undefined };
+    case "family":
+      return { ...filters, family: undefined };
   }
+}
+
+export function familyChipLabel(family: readonly string[]): string {
+  const name = (key: string) => (key === "files" ? "파일" : key === "docs" ? "문서" : kindLabel(key));
+  return family.length <= 3 ? `계열 ${family.map(name).join(", ")}` : `계열 ${family.length}개`;
 }

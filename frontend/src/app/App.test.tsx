@@ -169,7 +169,7 @@ describe("App shell", () => {
     expect(screen.queryByRole("navigation", { name: "탐색 트리" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "뷰어 패널" })).toBeNull();
     expect(screen.getByRole("heading", { level: 1, name: "RapidForensic" })).toBeTruthy();
-    for (const name of ["케이스 만들기", "케이스 열기", "케이스 없이 빠른 런", "샘플"])
+    for (const name of ["케이스 만들기", "케이스 열기", "케이스 없이 빠른 처리 작업", "샘플"])
       expect(screen.getByRole("button", { name })).toBeTruthy();
     const recent = await screen.findByRole("link", { name: /case1\.E01/ });
     expect(recent.getAttribute("href")).toBe("#/case/run-aaaaaaaa/intake");
@@ -217,7 +217,9 @@ describe("App shell", () => {
     const intake = screen.getByTestId("intake-pane");
     expect(intake.textContent).toContain("처리실행 중");
     expect(intake.textContent).toContain("케이스 처리 세부");
-    expect(intake.textContent).toContain("런이 완료되면 표시됩니다.");
+    // WHY: processing quality is not evidence; 처리 문제 and 처리 설정 스냅샷 live on the 처리 stage.
+    expect(within(intake).queryByRole("region", { name: "처리 문제" })).toBeNull();
+    expect(within(intake).queryByRole("region", { name: "처리 설정 스냅샷" })).toBeNull();
   });
 
   it("Ctrl K opens the palette and ? opens help through the single key map", async () => {
@@ -238,9 +240,42 @@ describe("App shell", () => {
   it("global search routes to the search collection", async () => {
     renderApp();
     act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
-    const input = screen.getByLabelText("이 런 전체에서 검색");
+    const input = screen.getByLabelText("이 처리 작업 전체에서 검색");
     fireEvent.change(input, { target: { value: "powershell" } });
     fireEvent.submit(input);
     expect(window.location.hash).toBe("#/case/run-aaaaaaaa/explore/search?q=powershell");
+  });
+
+  it("updates document.title as the route changes across landing, cases, and collections", async () => {
+    document.title = "RapidForensic";
+    renderApp();
+    expect(document.title).toBe("RapidForensic");
+    await waitFor(() => expect(useAppStore.getState().runs).toHaveLength(1));
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "intake" }));
+    await waitFor(() => expect(document.title).toContain("접수"));
+    expect(document.title).toContain("case1.E01");
+    expect(document.title).toContain("RapidForensic");
+    const intakeTitle = document.title;
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
+    await waitFor(() => expect(document.title).not.toBe(intakeTitle));
+    expect(document.title).toContain("파일/미디어");
+    expect(document.title).toContain("case1.E01");
+
+    act(() =>
+      useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "artifacts", kind: "eventlog" }),
+    );
+    await waitFor(() => expect(document.title).toContain("eventlog"));
+    expect(document.title).toContain("아티팩트");
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "user-activity" }));
+    await waitFor(() => expect(document.title).toContain("사용자 행위"));
+
+    act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "installed-programs" }));
+    await waitFor(() => expect(document.title).toContain("설치 프로그램"));
+
+    act(() => useAppStore.getState().navigate({ runId: null, collection: null }));
+    await waitFor(() => expect(document.title).toBe("RapidForensic"));
   });
 });

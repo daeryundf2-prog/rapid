@@ -39,13 +39,14 @@ from .fs_tree import (
     require_folder,
     special_counts,
     special_nodes,
+    stable_files_payload,
 )
 from .helpers import (
     get_job,
-    get_named_output,
     get_output_path,
     resolve_allowed_source_file,
 )
+from .json_rows import LazyRows, StaleIndexError, large_output_index
 from .media_similar import (
     load_media_index,
     media_groups,
@@ -88,7 +89,7 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
     def _completed(run_id: str) -> None:
         job = get_job(store, run_id)
         if job.summary is None:
-            raise HTTPException(status_code=409, detail="완료된 런이 아닙니다")
+            raise HTTPException(status_code=409, detail="완료된 처리 작업이 아닙니다")
 
     @router.get("/api/runs/{run_id}/fs-tree")
     def get_fs_tree(
@@ -116,9 +117,19 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
         wanted_scope = parse_scope(scope)
         page_limit = parse_limit(limit)
         cursor = decode_cursor(after)
-        payload = get_named_output(store, run_id, "files")
         files_path = get_output_path(store, run_id, "files")
-        index = FS_INDEX_CACHE.get(files_output_key(run_id, files_path), payload)
+        # WHY: Sharing the /files byte index avoids decoding the whole inventory on each click when the index is usable.
+        big = large_output_index(files_path)
+        if big is not None:
+            try:
+                payload = {k: big.value(k) for k in ("scan_scope_root", "root") if k in big.keys()}
+                payload.update({k: LazyRows(big, k) for k in SCOPES if big.count(k) is not None})
+                index = FS_INDEX_CACHE.get(files_output_key(run_id, files_path, big.revision), payload)
+            except StaleIndexError:
+                big = None
+        if big is None:
+            key, payload = stable_files_payload(store, run_id)
+            index = FS_INDEX_CACHE.get(key, payload)
         roots = files_roots(payload)
         parts = parse_folder_path(path, roots)
         node = require_folder(index, parts)
@@ -254,7 +265,7 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
             hive_file = resolve_allowed_source_file(store, run_id, hive_info.path)
         except HTTPException:
             hive_file = None
-            reason = "하이브 원본 파일을 런의 증거 루트에서 찾을 수 없어 수집된 값 이름만 보여 줍니다"
+            reason = "하이브 원본 파일을 처리 작업의 증거 루트에서 찾을 수 없어 수집된 값 이름만 보여 줍니다"
         if hive_file is not None:
             try:
                 values, value_total, reason = read_key_values(index, hive_info, node, hive_file, limit=page_limit)

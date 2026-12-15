@@ -20,12 +20,24 @@ import shutil
 import struct
 import sys
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from .e01_extract_engine import e01_extract_engine_status, run_rust_extraction
+from .e01_extract_engine import (
+    E01_CATALOG_FILE_NAME,
+    SELECTIVE_EXTRACT_SKIP_EXTENSIONS,
+    e01_extract_engine_status,
+    e01_selective_enabled,
+    run_e01_catalog,
+    run_rust_extraction,
+)
+from .e01_lazy import (
+    lazy_materialization_choice,
+    prepare_catalog_tree,
+    project_catalog_tree,
+)
 
 try:  # optional native decoders
     import pyewf  # type: ignore[import-not-found]
@@ -563,6 +575,158 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
     return parts, sector_size
 
 
+GAP_SCAN_CHUNK_SECTORS = 2048  # WHY: bytes read per chunk while scanning a gap sector range for evidence data (1 MiB at 512-byte sectors).
+
+
+def _gpt_usable_lba_range(reader: EwfSectorReader, sector_size: int) -> tuple[int, int] | None:
+    """``(first_usable_lba, last_usable_lba)`` from the primary GPT header; None when sector 1
+    is not a GPT header (MBR or volume image)."""
+    reader.seek(sector_size)
+    header = reader.read(sector_size)
+    if len(header) < 56 or header[:8] != GPT_HEADER_SIGNATURE:
+        return None
+    first_usable_lba, last_usable_lba = struct.unpack_from("<QQ", header, 40)
+    return int(first_usable_lba), int(last_usable_lba)
+
+
+def _gap_data_scan(
+    reader: EwfSectorReader, start_sector: int, sector_count: int, sector_size: int, chunk_sectors: int
+) -> tuple[int, int | None, int | None]:
+    """``(nonzero_sector_count, first_nonzero_sector, last_nonzero_sector)`` over
+    ``[start_sector, start_sector + sector_count)``, read ``chunk_sectors`` at a time."""
+    nonzero_count = 0
+    first_nonzero: int | None = None
+    last_nonzero: int | None = None
+    sector = start_sector
+    remaining = sector_count
+    zero_sector = b"\x00" * sector_size
+    reader.seek(start_sector * sector_size)
+    while remaining > 0:
+        take = min(chunk_sectors, remaining)
+        data = reader.read(take * sector_size)
+        got = len(data) // sector_size
+        if got == 0:
+            break
+        for index in range(got):
+            if data[index * sector_size : (index + 1) * sector_size] != zero_sector:
+                nonzero_count += 1
+                if first_nonzero is None:
+                    first_nonzero = sector + index
+                last_nonzero = sector + index
+        sector += got
+        remaining -= got
+        if got < take:
+            break
+    return nonzero_count, first_nonzero, last_nonzero
+
+
+def compute_partition_gaps(
+    image: Path,
+    partitions: Sequence[Mapping[str, object]],
+    sector_size: int,
+    *,
+    chunk_sectors: int = GAP_SCAN_CHUNK_SECTORS,
+) -> list[dict[str, object]]:
+    """Sector ranges outside every partition of ``image`` (before the first, between, and
+    after the last), excluding the MBR/GPT table structures themselves.
+
+    # WHY: evidence bytes can sit in unpartitioned sectors a partition-only view never reads.
+    Each returned row reports ``start_sector``, ``sector_count``, ``size_bytes`` and whether the
+    range holds data (``has_data``, ``nonzero_sector_count``, ``first_nonzero_sector``,
+    ``last_nonzero_sector``). Returns ``[]`` when ``partitions`` is empty or is the single
+    ``whole_media`` row ``native_partition_table`` returns for a volume image (no table to have
+    gaps around).
+    """
+    rows = [row for row in partitions if not row.get("whole_media")]
+    if not rows:
+        return []
+    with open_image_media(Path(image)) as (handle, _media_kind):
+        reader = EwfSectorReader(handle)
+        media_sectors = int(handle.get_media_size()) // sector_size
+        bounds = _gpt_usable_lba_range(reader, sector_size)
+        lower, upper = bounds if bounds is not None else (1, media_sectors - 1)
+        ranges: list[tuple[int, int]] = []
+        cursor = lower
+        for row in sorted(rows, key=lambda item: int(item.get("start_sector") or 0)):
+            start = int(row.get("start_sector") or 0)
+            count = int(row.get("sector_count") or 0)
+            if start > cursor:
+                ranges.append((cursor, start - cursor))
+            cursor = max(cursor, start + count)
+        if cursor <= upper:
+            ranges.append((cursor, upper - cursor + 1))
+        results: list[dict[str, object]] = []
+        for gap_start, gap_count in ranges:
+            if gap_count <= 0:
+                continue
+            nonzero, first_nz, last_nz = _gap_data_scan(reader, gap_start, gap_count, sector_size, chunk_sectors)
+            results.append(
+                {
+                    "start_sector": gap_start,
+                    "sector_count": gap_count,
+                    "size_bytes": gap_count * sector_size,
+                    "has_data": nonzero > 0,
+                    "nonzero_sector_count": nonzero,
+                    "first_nonzero_sector": first_nz,
+                    "last_nonzero_sector": last_nz,
+                }
+            )
+        return results
+
+
+def _format_gap_range(gap: Mapping[str, object]) -> str:
+    start = int(gap["start_sector"])  # type: ignore[index]
+    end = start + int(gap["sector_count"]) - 1  # type: ignore[index]
+    return f"섹터 {start}\u2013{end}"
+
+
+def format_partition_gap_lines(gaps: Sequence[Mapping[str, object]]) -> list[str]:
+    """Korean console lines for ``compute_partition_gaps``' rows: one per range, except that an
+    all-empty result collapses into a single summary line (still that one line's wording when
+    there is only one range)."""
+    if not gaps:
+        return []
+    if all(not gap["has_data"] for gap in gaps):
+        if len(gaps) == 1:
+            gap = gaps[0]
+            size_kb = int(gap["size_bytes"]) / 1024
+            return [f"파티션 밖 영역 {_format_gap_range(gap)} ({size_kb:.1f} KB): 빈 영역 — 데이터 없음"]
+        ranges = ", ".join(_format_gap_range(gap) for gap in gaps)
+        return [f"파티션 밖 영역 {ranges}: 모두 빈 영역 — 데이터 없음"]
+    lines = []
+    for gap in gaps:
+        size_kb = int(gap["size_bytes"]) / 1024
+        if gap["has_data"]:
+            detail = f"데이터 있음 \u2014 0 아닌 섹터 {gap['nonzero_sector_count']}개"
+        else:
+            detail = "빈 영역 — 데이터 없음"
+        lines.append(f"파티션 밖 영역 {_format_gap_range(gap)} ({size_kb:.1f} KB): {detail}")
+    return lines
+
+
+def partition_gap_facts(image: Path, partition_table: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    """Run-output record of the disk areas outside every partition of ``image``: never raises
+    (a read failure yields an empty, explained result rather than breaking the run)."""
+    rows = [dict(row) for row in partition_table or [] if isinstance(row, Mapping)]
+    sector_size = next((int(row["sector_size_bytes"]) for row in rows if row.get("sector_size_bytes")), 512)
+    try:
+        gaps = compute_partition_gaps(Path(image), rows, sector_size)
+    except Exception as exc:  # pragma: no cover - defensive: a run must not fail on this extra check
+        return {
+            "profile_version": "partition-gap-report-v1",
+            "sector_size_bytes": sector_size,
+            "gaps": [],
+            "lines": [],
+            "error": str(exc),
+        }
+    return {
+        "profile_version": "partition-gap-report-v1",
+        "sector_size_bytes": sector_size,
+        "gaps": gaps,
+        "lines": format_partition_gap_lines(gaps),
+    }
+
+
 def _is_supported_partition(row: dict[str, object]) -> bool:
     description = str(row.get("description") or "").lower()
     if any(token in description for token in SWAP_DESCRIPTIONS):
@@ -620,11 +784,6 @@ def _safe_component(name: str) -> str:
     if os.name == "nt" and _is_windows_device_name(cleaned):
         cleaned = "_" + cleaned
     return cleaned[:180]
-
-
-def _record_sequence(rec: Any) -> int:
-    index = rec.index() if callable(getattr(rec, "index", None)) else getattr(rec, "index", 0)
-    return int(index or 0)
 
 
 # Output tree names (``_OutputNames``). Each recovered file or directory is one (output directory,
@@ -1213,6 +1372,11 @@ def extract_e01_native(
             "name_collisions_unresolved": 0,
             "disk_space_skips": 0,
             "time_restore_skips": 0,
+            # WHY: the Python engine has no skip-extension path (RAPIDTRIAGE_E01_SELECTIVE only
+            # saves NTFS tree space through the Rust engine); both report these keys so
+            # tests/test_e01_extract_rust_parity.py compares identical stats shapes.
+            "skipped_files": 0,
+            "skipped_bytes": 0,
             "file_limit": native_extract_file_limit(mft_records),
             "file_limit_from_env": int(native_extract_file_limit_override() is not None),
             "mft_record_count": mft_records,
@@ -1221,7 +1385,44 @@ def extract_e01_native(
         }
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
-        if not (
+        lazy, lazy_reason = lazy_materialization_choice(extract_dir)
+        materialization: dict[str, object] = {"mode": "full", "reason": lazy_reason}
+        if lazy:
+            # WHY: the image is read once (the Rust catalog pass hashes every file and keeps its head
+            # bytes) and the tree lists exactly the files a full extraction writes; a file's evidence
+            # bytes are read from the image only when a collector opens it.
+            prepared = prepare_catalog_tree(
+                extract_dir,
+                segments=segments,
+                byte_offset=byte_offset,
+                partition_size=partition_size,
+                include_deleted=include_deleted,
+            )
+            catalog = run_e01_catalog(
+                segments=segments,
+                byte_offset=byte_offset,
+                size=partition_size,
+                out_path=extract_dir.parent / E01_CATALOG_FILE_NAME,
+                include_deleted=include_deleted,
+            )
+            if catalog["written"]:
+                planned = project_catalog_tree(
+                    prepared,
+                    extract_dir.parent / E01_CATALOG_FILE_NAME,
+                    mft_path=system_dir / "MFT.bin" if system_dir is not None else None,
+                )
+                stats.update(
+                    files=int(planned["files"]),
+                    bytes=int(planned["bytes"]),
+                    deleted_files=int(planned["deleted_files"]),
+                    errors=stats["errors"] + int(catalog["errors"]),
+                )
+                materialization = {**planned, "reason": lazy_reason, "catalog": catalog}
+            else:
+                prepared.abandon()
+                lazy = False
+                materialization = {"mode": "full", "reason": f"catalog unavailable: {catalog['reason']}"}
+        if not lazy and not (
             extract_engine["active"] == "rust"
             and run_rust_extraction(
                 extract_engine,
@@ -1238,6 +1439,10 @@ def extract_e01_native(
                 free_at_start=guard.free_at_start,
                 min_free_bytes=guard.reserve,
                 free_space_probe=guard._probe,
+                # WHY: only the Rust walk can skip an extension (extract.rs Walker.dump); the
+                # Python fallback below has no such path and always extracts every NTFS file, so
+                # RAPIDTRIAGE_E01_SELECTIVE saves output-tree space only when the Rust engine ran.
+                skip_extensions=SELECTIVE_EXTRACT_SKIP_EXTENSIONS if e01_selective_enabled() else frozenset(),
             )
         ):
             root = fs.mft.get(5)
@@ -1259,13 +1464,17 @@ def extract_e01_native(
             try:
                 mft_rec = fs.mft.get(0)
                 mft_path = system_dir / "MFT.bin"
-                _dump_ntfs_system_record(mft_rec, mft_path, stats)
+                if materialization.get("mft_bytes") is not None:
+                    # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
+                    _restore_record_times(mft_rec, mft_path, stats)
+                else:
+                    _dump_ntfs_system_record(mft_rec, mft_path, stats)
                 system_artifacts["mft"] = str(mft_path)
             except Exception:
                 stats["errors"] += 1
         # Recorded when the Rust engine ran or a requested/attempted one could not (auto without a
         # build runs Python as requested and leaves the result unchanged).
-        engine_ran_or_fell_back = extract_engine["active"] == "rust" or bool(extract_engine.get("notice_ko"))
+        engine_ran_or_fell_back = not lazy and (extract_engine["active"] == "rust" or bool(extract_engine.get("notice_ko")))
         engine_fields = {"extract_engine": extract_engine} if engine_ran_or_fell_back else {}
         return {
             **engine_fields,
@@ -1279,6 +1488,7 @@ def extract_e01_native(
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).
             "output_name_collisions": collisions,
             "system_artifacts": system_artifacts,
+            "materialization": materialization,
             "volume_name": getattr(fs, "volume_name", "") or "",
             "serial": getattr(fs, "serial", None),
         }

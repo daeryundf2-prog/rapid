@@ -1,6 +1,6 @@
 # Re-Architecture Progress 1-12
 
-This note records the current 12-step engineering pass for moving RapidTriage from a Python-only prototype toward a hybrid Python/Rust forensic platform.
+This note records the current 12-step engineering pass for moving Rapid from a Python-only prototype toward a hybrid Python/Rust forensic platform.
 
 ## Status
 

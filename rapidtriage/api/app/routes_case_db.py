@@ -78,7 +78,7 @@ from .run_review import (
 
 RUN_OUTPUT_REFUSED = (
     f"run_output 경로를 쓸 수 없습니다: 출력 루트({ANALYSIS_OUTPUT_ROOTS_ENV}) 안, 증거 루트 밖에 있는 "
-    "런 출력 폴더(rapidtriage-run-summary.json)를 지정하세요"
+    "처리 작업 출력 폴더(rapidtriage-run-summary.json)를 지정하세요"
 )
 
 
@@ -92,7 +92,7 @@ def confined_run_summary(raw: str) -> tuple[dict[str, object], Callable[[str], b
     so the answer never tells whether a server path exists.
     """
     try:
-        summary = load_run_summary(checked_run_summary_path(raw, label="런 출력(run_output)"))
+        summary = load_run_summary(checked_run_summary_path(raw, label="처리 작업 출력(run_output)"))
         if not isinstance(summary, Mapping):
             raise ValueError("run summary is not a JSON object")
         allowed = run_source_filter(summary)
@@ -134,7 +134,7 @@ def resolve_run_locator_targets(
     if unresolved:
         raise HTTPException(
             status_code=400,
-            detail=f"케이스 DB에 이 런 로케이터에 해당하는 행이 없습니다: {', '.join(unresolved[:10])}",
+            detail=f"케이스 DB에 이 처리 작업 로케이터에 해당하는 행이 없습니다: {', '.join(unresolved[:10])}",
         )
     return resolved
 
@@ -273,7 +273,8 @@ def build_case_db_router(
             import_result = None
             if not already_imported:
                 import_result = database.import_run_output(
-                    output_dir, case_id=case_id, case_name=case_name, source_allowed=run_source_filter(job.summary),
+                    output_dir, case_id=case_id, case_name=case_name, api_run_id=run_id,
+                    source_allowed=run_source_filter(job.summary),
                     actor=resolve_request_reviewer(None) or "local-user",
                 )
                 storage = database.case_storage_summary(case_id)
@@ -374,7 +375,7 @@ def build_case_db_router(
 
 
     @router.get("/api/runs/{run_id}/review-map")
-    def run_review_map(run_id: str, limit: int = Query(5000, ge=1, le=50000)) -> dict[str, object]:
+    def run_review_map(run_id: str, limit: int = Query(5000, ge=1, le=50000), report: bool = False) -> dict[str, object]:
         """Every review mark of the run's canonical case with its run-output locator.
 
         Read-only (never creates the DB). The console overlays ``status``/
@@ -408,7 +409,7 @@ def build_case_db_router(
                 located_outputs = outputs if isinstance(outputs, dict) else {}
                 output_dir = _summary_output_dir(job.summary)
                 marks, truncated = review_map_entries(
-                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir
+                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir, report=report
                 )
                 hidden, hidden_truncated = hidden_mark_versions(
                     connection, case_id, located_outputs, limit=limit, output_dir=output_dir
@@ -507,6 +508,7 @@ def build_case_db_router(
                 case_id=request.case_id,
                 include_all=request.include_all,
                 max_items=request.max_items,
+                include_case_memory=request.include_case_memory,
             )
         except CaseDatabaseError as exc:
             raise HTTPException(status_code=400, detail=str(exc))

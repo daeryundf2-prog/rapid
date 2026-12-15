@@ -52,6 +52,8 @@ def resolve_pointer(summary: dict, match: dict) -> str | None:
         rows = list(iter_array_items(Path(outputs["timeline"]), "events"))
     elif source == "documents" and pointer.startswith("/results/"):
         rows = list(iter_array_items(Path(outputs["docs"]), "results"))
+    elif source == "documents" and pointer.startswith("/candidates/"):
+        rows = list(iter_array_items(Path(outputs["docs"]), "candidates"))
     elif source == "indicators" and pointer.startswith("/indicators/"):
         rows = list(iter_array_items(Path(outputs["indicators"]), "indicators"))
         sources = rows[index].get("sources") or [{}]
@@ -129,6 +131,29 @@ class SearchIndexRunTests(unittest.TestCase):
         for match in indexed["matches"]:
             if match["source"] in {"files", "timeline", "indicators"}:
                 self.assertIn((match["source"], match["pointer"]), scan_keys)
+
+    def test_every_document_hit_carries_a_pointer_the_case_db_resolves(self) -> None:
+        # WHY: A document the search finds but the run's own keywords did not (absent from docs.json
+        # results) used to carry pointer "" and could not take a verdict, though it is a docs candidate.
+        docs_path = Path(self.summary["outputs"]["docs"])
+        results = {str(row.get("path")) for row in iter_array_items(docs_path, "results")}
+        candidates = [str(row.get("path")) for row in iter_array_items(docs_path, "candidates")]
+        indexed = self.search(["powershell"], sources=["documents"], limit=200)
+        scanned = self.search(["powershell"], sources=["documents"], limit=200, use_case_db=False, scan_budget_seconds=0)
+        self.assertEqual((indexed["backend"], scanned["backend"]), ("fts", "scan"))
+        database = CaseDatabase(self.output_dir.resolve() / CASE_DB_FILE_NAME)
+        with database.connect() as db:
+            index = RunLocatorIndex(db, self.summary["case_db"]["case_id"], self.summary["outputs"])
+            for payload in (indexed, scanned):
+                self.assertTrue([m for m in payload["matches"] if m["path"] not in results], payload["backend"])
+                for match in payload["matches"]:
+                    pointer = match["pointer"]
+                    self.assertTrue(pointer, match["path"])
+                    self.assertEqual(resolve_pointer(self.summary, match), match["path"], pointer)
+                    target = index.resolve("docs", pointer)
+                    self.assertIsNotNone(target, pointer)
+                    location = index.locate(*target)
+                    self.assertEqual(candidates[int(location["locator"].rsplit("/", 1)[1])], match["path"], pointer)
 
     def test_nfc_and_nfd_queries_find_nfd_named_file(self) -> None:
         for form in ("NFC", "NFD"):

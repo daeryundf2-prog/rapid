@@ -15,6 +15,7 @@ from fastapi.responses import (
 )
 
 from ...core import telemetry
+from ...core.artifact_export import ARTIFACT_EXPORT_MANIFEST_NAME
 from ...core.audit import audit_path_for, keep_previous_version, write_audit_record
 from ...core.bundle import BundleError, build_submission_bundle
 from ...core.case import (
@@ -28,8 +29,11 @@ from ...core.case_report import (
     write_case_report_exports,
 )
 from ...core.jobs import RunJobStore
+from .analyses import ACTIVE_STATUSES, ANALYSIS_RUNNER, public_state, run_scope
+from .analysis_kinds import ARTIFACT_EXPORT_KIND
 from .helpers import (
     allowed_source_roots,
+    default_artifact_export_path,
     default_case_path,
     default_case_report_path,
     default_reviewer_bundle_dir_path,
@@ -74,6 +78,7 @@ _RUN_DELIVERABLE_LOCKS_GUARD = threading.Lock()
 #: Earlier deliverables are kept here (one ``<UTC time>/`` folder per replaced version).
 CASE_REPORT_HISTORY_DIR = "rapidtriage-case-report-history"
 REVIEWER_BUNDLE_HISTORY_DIR = "rapidtriage-reviewer-bundle-history"
+ARTIFACT_EXPORT_HISTORY_DIR = "rapidtriage-artifact-export-history"
 
 
 def recorded_actor() -> str:
@@ -103,6 +108,8 @@ def recorded_report_author(export_manifest: Path) -> str | None:
 
 def build_reports_router(
     store: RunJobStore,
+    *,
+    owner: object | None = None,
 ) -> APIRouter:
     router = APIRouter()
 
@@ -309,6 +316,63 @@ def build_reports_router(
             media_type="application/zip",
             headers={"Content-Disposition": f'attachment; filename="{archive.name}"'},
         )
+
+
+    @router.post("/api/runs/{run_id}/artifact-export", status_code=202)
+    def create_artifact_export(run_id: str) -> dict[str, object]:
+        """전체 아티팩트 내보내기를 백그라운드 작업으로 시작합니다(워크북 1부 + 해시 매니페스트 CSV, core/artifact_export.py).
+
+        # WHY: a ~1M-row workbook took minutes to stream and blocked the request (N18 evidence:
+        # the manual QA run that reported it); this now runs like the existing search-index job
+        # (analysis_kinds.ARTIFACT_EXPORT_KIND) and returns at once with a pollable status.
+        """
+        generated_by = recorded_actor()
+        with run_deliverable_lock(run_id):
+            scope = run_scope(store, run_id)
+            latest = ANALYSIS_RUNNER.latest(scope.output_dir, [ARTIFACT_EXPORT_KIND])
+            if latest is not None and latest.get("status") in ACTIVE_STATUSES:
+                raise HTTPException(status_code=409, detail="이미 아티팩트 내보내기를 만드는 중입니다")
+            output_path = default_artifact_export_path(store, run_id)
+            manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
+            previous = keep_previous_version(
+                [output_path, manifest_path, audit_path_for(output_path)],
+                output_path.with_name(ARTIFACT_EXPORT_HISTORY_DIR),
+            )
+            state = ANALYSIS_RUNNER.submit(scope, ARTIFACT_EXPORT_KIND, {}, owner=owner, requested_by=generated_by)
+        return {**public_state(state), "previous_version": str(previous) if previous else None}
+
+
+    @router.get("/api/runs/{run_id}/artifact-export/status")
+    def get_artifact_export_status(run_id: str) -> dict[str, object]:
+        """Progress/done of the background job the POST started (``status: "none"`` before any run)."""
+        scope = run_scope(store, run_id, require_ready=False)
+        latest = ANALYSIS_RUNNER.latest(scope.output_dir, [ARTIFACT_EXPORT_KIND])
+        if latest is None:
+            return {"run_id": run_id, "status": "none"}
+        return {"run_id": run_id, **public_state(latest)}
+
+
+    NOT_READY_MESSAGE = "아티팩트 내보내기가 아직 준비되지 않았습니다. POST로 작업을 시작하고 상태를 확인하세요"
+
+    @router.get("/api/runs/{run_id}/artifact-export/file")
+    def download_artifact_export(run_id: str) -> FileResponse:
+        output_path = default_artifact_export_path(store, run_id)
+        if not output_path.is_file():
+            raise HTTPException(status_code=409, detail=NOT_READY_MESSAGE)
+        return FileResponse(
+            output_path,
+            filename=output_path.name,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+
+    @router.get("/api/runs/{run_id}/artifact-export/manifest")
+    def download_artifact_export_manifest(run_id: str) -> FileResponse:
+        output_path = default_artifact_export_path(store, run_id)
+        manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
+        if not manifest_path.is_file():
+            raise HTTPException(status_code=409, detail=NOT_READY_MESSAGE)
+        return FileResponse(manifest_path, filename=manifest_path.name, media_type="text/csv")
 
 
     @router.post("/api/runs/{run_id}/bookmarks")

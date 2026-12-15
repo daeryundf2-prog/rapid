@@ -89,7 +89,7 @@ describe("review 1: one output folder never serves several runs", () => {
     fill("출력 폴더", "D:\\out");
     const submit = screen.getByTestId("wizard-submit");
     expect(submit.getAttribute("aria-disabled")).toBe("true");
-    expect(screen.getByTestId("wizard-output-dir-problem").textContent).toContain("런 1개만");
+    expect(screen.getByTestId("wizard-output-dir-problem").textContent).toContain("처리 작업 1개만");
     fill("출력 폴더", "");
     expect(screen.getByTestId("wizard-submit").getAttribute("aria-disabled")).toBeNull();
     expect(outputDirReason("D:\\out", 1)).toBeUndefined();
@@ -121,7 +121,7 @@ describe("review 2: register-only evidence", () => {
     expect(screen.getByRole("table", { name: "증거 요약" }).textContent).toContain(
       "등록만 — 바로 처리할 수 없는",
     );
-    expect(screen.getByTestId("wizard-submit").textContent).toBe("실행 (런 1개)");
+    expect(screen.getByTestId("wizard-submit").textContent).toBe("실행 (처리 작업 1개)");
     fireEvent.click(screen.getByTestId("wizard-submit"));
     await waitFor(() => expect(onNotice).toHaveBeenCalled());
     const runs = calls.filter((call) => call.url === "/api/cases/case-1/runs");
@@ -221,10 +221,9 @@ describe("review 3: forced link", () => {
 });
 
 describe("review 6: automatic output location text", () => {
-  it("says folder evidence gets its output inside the folder", () => {
+  it("names the case folder made beside the evidence", () => {
     const row = summarizeRunRequest({ output_dir: null }).find((r) => r.key === "output_dir");
-    expect(row?.value).toContain("폴더 증거는 그 폴더 안에");
-    expect(row?.value).toContain("파일 증거는 파일 옆에");
+    expect(row?.value).toContain("rapidtriage-case-<사건 번호>");
   });
 });
 

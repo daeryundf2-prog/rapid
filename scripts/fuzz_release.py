@@ -282,6 +282,13 @@ def main() -> int:
     parser.add_argument("--minutes", type=float, default=30.0)
     parser.add_argument("--seed", type=int, default=3301)
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=None,
+        # WHY: lets a test isolate its campaign's run-* folder from a shared .venv/fuzz-findings path (N22 evidence).
+        help="Where campaign directories (run-*) are written; defaults to .venv/fuzz-findings under the checkout",
+    )
     parser.add_argument("--replay", type=Path, metavar="TEST", help="Replay a generated regression against its recorded package")
     args = parser.parse_args()
     if args.replay:
@@ -291,7 +298,7 @@ def main() -> int:
             parser.exit(2, f"Cannot replay campaign finding: {exc}\n")
     if not math.isfinite(args.minutes * 60) or args.minutes <= 0:
         parser.error("--minutes must be finite and positive")
-    output = ROOT / ".venv" / "fuzz-findings"
+    output = args.output_dir.resolve() if args.output_dir is not None else ROOT / ".venv" / "fuzz-findings"
     if args.worker:
         folder = Path.cwd()
         if folder.parent != output or not folder.name.startswith("run-"):
@@ -299,12 +306,15 @@ def main() -> int:
         return campaign(args.minutes, args.seed, folder)
     output.mkdir(parents=True, exist_ok=True)
     folder = Path(mkdtemp(prefix="run-", dir=output))
-    print(f"Campaign directory {folder.relative_to(ROOT)}", flush=True)
+    label = folder.relative_to(ROOT) if folder.is_relative_to(ROOT) else folder
+    print(f"Campaign directory {label}", flush=True)
     try:
         cmd = [
             sys.executable,
             str(Path(__file__).resolve()),
             "--worker",
+            "--output-dir",
+            str(output),
             "--minutes",
             str(args.minutes),
             "--seed",

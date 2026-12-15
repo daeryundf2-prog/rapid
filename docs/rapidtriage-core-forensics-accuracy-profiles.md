@@ -1,4 +1,4 @@
-# RapidTriage #1-#120 Accuracy Profiles
+# Rapid #1-#120 Accuracy Profiles
 
 This document explains the validation and accuracy layer for commercial-parity backlog items #1 through #120.
 
@@ -21,7 +21,7 @@ For each #1-#120 item, attach evidence before report-grade wording:
 - Source file or export hash.
 - Tool/parser version and command.
 - Expected-answer manifest.
-- Observed RapidTriage output.
+- Observed Rapid output.
 - Record-level or row-level diff.
 - Reviewer sign-off and limitation note.
 

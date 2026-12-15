@@ -64,6 +64,68 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* --- 브리핑 --------------------------------------------------------------------- */
+
+.dash-briefing {
+  margin-block-end: var(--space-5);
+  min-width: 0;
+}
+
+.dash-briefing-list {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dash-briefing-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.dash-briefing-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  font-size: var(--fs-table-aux);
+  font-weight: 600;
+}
+
+.dash-briefing-chip[data-severity="경고"] {
+  color: var(--danger);
+}
+
+.dash-briefing-chip[data-severity="주의"] {
+  color: var(--warn);
+}
+
+.dash-briefing-chip[data-severity="정보"] {
+  color: var(--info);
+}
+
+.dash-briefing-chip[data-severity="정상"] {
+  color: var(--ok);
+}
+
+.dash-briefing-text {
+  flex: 1 1 16rem;
+  min-width: 0;
+  text-align: start;
+}
+
+button.dash-briefing-text {
+  background: none;
+  border: none;
+  padding: 0;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
 /* --- overview: 먼저 할 일 · 사건 개요 · 날짜별 활동 (F6/F7) --------------------------- */
 
 .dash-todo,
@@ -72,6 +134,7 @@
   min-width: 0;
 }
 
+.dash-briefing h2,
 .dash-todo h2,
 .dash-overview h2,
 .dash-activity h2 {
@@ -176,8 +239,13 @@ button.dash-figure {
   transition: border-color var(--motion) var(--ease);
 }
 
-button.dash-figure:hover {
+button.dash-figure:hover:not(:disabled) {
   border-color: var(--line);
+}
+
+button.dash-figure:disabled {
+  color: var(--text-muted);
+  cursor: default;
 }
 
 .dash-figure.is-marks {
@@ -189,6 +257,10 @@ button.dash-figure:hover {
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   line-height: 1.2;
+}
+
+.dash-figure-value.is-time {
+  font-size: var(--fs-panel-title);
 }
 
 .dash-figure-label {
@@ -468,29 +540,6 @@ button.dash-figure:hover {
   margin: 0;
   color: var(--text-muted);
   font-size: var(--fs-table-aux);
-}
-
-.dash-table {
-  inline-size: 100%;
-  table-layout: auto;
-}
-
-.dash-table .num {
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-}
-
-/* Dashboard tables wrap instead of clipping at the card edge (the shared .data-table is one-line
-   for the legacy panes): long settings values and hash words stay readable (F6). */
-.data-table.dash-table th,
-.data-table.dash-table td {
-  block-size: auto;
-  min-block-size: var(--row-h);
-  padding-block: var(--space-1);
-  overflow: visible;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  vertical-align: top;
 }
 
 .dash-table .seal-item {
@@ -792,4 +841,194 @@ textarea.dash-input {
   max-block-size: 200px;
   overflow: auto;
   font-size: var(--fs-table-aux);
+}
+
+/* --- 계열 개요 (craft-study S1): one small multiple per family on a common date axis ------- */
+
+.dash-families {
+  min-width: 0;
+  margin-block-end: var(--space-5);
+}
+
+.dash-families h2 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--fs-screen-title);
+  font-weight: 600;
+  text-wrap: balance;
+}
+
+.dash-family-axis {
+  margin: 0 0 var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-family-axis-labels {
+  display: flex;
+  justify-content: space-between;
+}
+
+.dash-family-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-block-start: 1px solid var(--line-subtle);
+}
+
+.dash-family {
+  padding: var(--space-2) 0;
+  border-block-end: 1px solid var(--line-subtle);
+}
+
+.dash-family-head {
+  display: grid;
+  /* The count fits "1,234,567건" on one line; the bars column may shrink (fitBars merges bars). */
+  grid-template-columns: 9rem 6rem minmax(6rem, 1fr) 10rem auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.dash-family-name {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-family-count {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.dash-family-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 1px;
+  min-inline-size: 0;
+  block-size: 28px;
+  padding-block-end: 1px;
+  overflow: hidden;
+  border-block-end: 1px solid var(--line-subtle);
+}
+
+/* Full accent (≥ 3:1 on every surface, WCAG 1.4.11); the busiest span is named in text. */
+.dash-family-bar {
+  flex: 1 1 0;
+  min-inline-size: 2px;
+  background: var(--accent);
+  border-radius: 1px 1px 0 0;
+}
+
+.dash-family-verdicts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--fs-table-aux);
+  font-variant-numeric: tabular-nums;
+}
+
+.dash-family-verdicts .verdict {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.dash-family-none {
+  color: var(--text-muted);
+}
+
+.dash-family-actions {
+  display: flex;
+  gap: var(--space-1);
+}
+
+.dash-family-busiest {
+  margin-block-start: var(--space-1);
+  padding: 2px var(--space-1);
+  color: var(--text-muted);
+  background: none;
+  border: 0;
+  border-radius: var(--radius);
+  font: inherit;
+  font-size: var(--fs-table-aux);
+  font-variant-numeric: tabular-nums;
+  text-align: start;
+  cursor: pointer;
+}
+
+.dash-family-busiest:hover {
+  color: var(--text);
+  background: var(--bg-hover);
+}
+
+.dash-family-busiest:focus-visible {
+  outline: var(--focus-width) solid var(--focus);
+  outline-offset: var(--focus-offset);
+}
+
+.dash-family-preview {
+  display: grid;
+  gap: 2px;
+  margin: var(--space-1) 0 0;
+  padding: 0 0 0 var(--space-2);
+  list-style: none;
+  border-inline-start: 2px solid var(--line-subtle);
+  font-size: var(--fs-table-aux);
+}
+
+.dash-family-preview li {
+  display: flex;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.dash-family-preview time {
+  flex: none;
+  color: var(--text-muted);
+}
+
+.dash-family-summary {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dash-family-empty {
+  margin-block-start: var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
+
+.dash-family-empty summary {
+  cursor: pointer;
+}
+
+.dash-family-empty p {
+  margin: var(--space-1) 0 0;
+}
+
+/* Narrow panes: name + count, then the bars, then verdicts and the two actions. */
+@container dash (max-width: 719px) {
+  .dash-family-axis > :not(.dash-family-axis-labels) {
+    display: none;
+  }
+
+  .dash-family-axis-labels {
+    grid-column: 1 / -1;
+  }
+
+  .dash-family-head {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .dash-family-bars,
+  .dash-family-verdicts,
+  .dash-family-actions {
+    grid-column: 1 / -1;
+  }
 }

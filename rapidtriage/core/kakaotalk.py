@@ -20,8 +20,13 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import TypeVar
 
+from ..artifacts.kakaotalk_windows import (
+    classify_user_id_shape,
+    decode_vk_value_at_name_offset,
+    looks_like_kakaotalk_user_id,
+    read_registry_export_lines,
+)
 from ..artifacts.windows.registry import (
-    parse_registry_vk_cell,
     registry_value_data_preview,
 )
 from .docs import write_result
@@ -5660,18 +5665,6 @@ def extract_deviceinfo_from_native_hive(path: Path) -> dict[str, str]:
     return values
 
 
-def decode_vk_value_at_name_offset(blob: bytes, name_offset: int) -> dict[str, object] | None:
-    signature_offset = name_offset - 20
-    cell_offset = signature_offset - 4
-    if cell_offset < 0 or blob[signature_offset : signature_offset + 2] != b"vk":
-        return None
-    cell_size_raw = int.from_bytes(blob[cell_offset:signature_offset], "little", signed=True)
-    cell_size = abs(cell_size_raw)
-    if cell_size <= 0 or cell_size > 4096:
-        return None
-    return parse_registry_vk_cell(blob, cell_offset, signature_offset, cell_size, cell_size_raw)
-
-
 def find_user_id_candidates_from_root(root: Path) -> list[dict[str, object]]:
     candidates: list[dict[str, object]] = []
     for reg_path in sorted(root.rglob("*.reg"), key=lambda item: str(item).lower()):
@@ -5934,15 +5927,6 @@ def extract_stored_pragma_candidates_from_native_hive(path: Path) -> list[dict[s
     return candidates
 
 
-def read_registry_export_lines(path: Path) -> list[str]:
-    for encoding in ("utf-16", "utf-8-sig", "utf-8"):
-        try:
-            return path.read_text(encoding=encoding).splitlines()
-        except (OSError, UnicodeError):
-            continue
-    return []
-
-
 def canonical_user_id_field_name(name: str) -> str:
     lowered = name.lower()
     for field in USER_ID_FIELD_NAMES:
@@ -5957,23 +5941,6 @@ def canonical_stored_pragma_field_name(name: str) -> str:
         if lowered == field.lower():
             return field
     return ""
-
-
-def looks_like_kakaotalk_user_id(value: str) -> bool:
-    stripped = value.strip().strip('"')
-    if not stripped or len(stripped) > 160:
-        return False
-    if stripped.lower().startswith("hex:"):
-        return False
-    if re.fullmatch(r"[0-9]{3,20}", stripped):
-        return True
-    if re.fullmatch(r"[A-Za-z0-9+/=_-]{8,128}", stripped):
-        return True
-    if re.fullmatch(r"[A-Za-z0-9+/=_.:-]{8,160}", stripped):
-        return True
-    if re.fullmatch(r"[0-9a-fA-F-]{32,36}", stripped):
-        return True
-    return False
 
 
 def looks_like_stored_pragma_material(value: str) -> bool:
@@ -6079,19 +6046,6 @@ def classify_stored_pragma_shape(value: str) -> str:
         return "stored-token-prefix"
     if re.fullmatch(r"[A-Za-z0-9+/=_-]{129,256}", stripped):
         return "long-stored-token"
-    return "unknown"
-
-
-def classify_user_id_shape(value: str) -> str:
-    stripped = value.strip().strip('"')
-    if re.fullmatch(r"[0-9]{3,20}", stripped):
-        return "numeric-id"
-    if re.fullmatch(r"[0-9a-fA-F-]{32,36}", stripped):
-        return "uuid-like"
-    if re.fullmatch(r"[A-Za-z0-9+/=_-]{8,128}", stripped):
-        return "opaque-token"
-    if re.fullmatch(r"[A-Za-z0-9+/=_.:-]{8,160}", stripped):
-        return "structured-token"
     return "unknown"
 
 

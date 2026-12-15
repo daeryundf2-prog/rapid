@@ -113,6 +113,11 @@ afterEach(() => {
 });
 
 describe("run form skip_groups", () => {
+  it("summarizes the saved evidence profile without inferring the algorithms of a past run", () => {
+    const [row] = summarizeRunRequest({ media_hash_profile: "evidence" });
+    expect(row?.value).toBe("증거 해시");
+  });
+
   it("sends skip_groups only when a group is unchecked (default body unchanged)", () => {
     expect(buildRunBody({ ...DEFAULT_RUN_FORM, root: "D:/e" })).not.toHaveProperty("skip_groups");
     expect(
@@ -129,6 +134,42 @@ describe("run form skip_groups", () => {
 });
 
 describe("RunDialog 처리 그룹", () => {
+  it("lets the examiner enable residue within the memory group", async () => {
+    const { calls } = mockFetch({
+      "GET /api/run-plan/preview": {
+        mode: "fraud",
+        groups: [
+          {
+            id: "memory",
+            label: "메모리",
+            skippable: true,
+            default_on: true,
+            tasks: [
+              { id: "memory-volatility", label: "덤프" },
+              { id: "kakaotalk-memory", label: "잔류 흔적 분석", default_on: false },
+            ],
+          },
+        ],
+      },
+      "POST /api/runs": { run_id: "synthetic", status: "queued" },
+    });
+    const onClose = vi.fn();
+    renderWithQuery(<RunDialog runIsActive={false} onClose={onClose} />);
+    const residue = (await screen.findByRole("checkbox", { name: "잔류 흔적 분석" })) as HTMLInputElement;
+    expect(residue.checked).toBe(false);
+    fireEvent.click(residue);
+    expect(residue.checked).toBe(true);
+    fireEvent.click(checkbox("메모리"));
+    expect(residue.disabled).toBe(true);
+    expect(residue.checked).toBe(false);
+    fireEvent.click(checkbox("메모리"));
+    expect(residue.checked).toBe(true);
+    fireEvent.change(screen.getByLabelText(/증거 경로/), { target: { value: "synthetic-tree" } });
+    fireEvent.click(screen.getByRole("button", { name: "실행" }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(calls.find((call) => call.method === "POST")?.body).toMatchObject({ memory_residue: true });
+  });
+
   it("checks the mode defaults, keeps required groups on, re-applies defaults on a mode change and posts skip_groups", async () => {
     const { calls } = mockFetch({
       "GET /api/run-plan/preview": previewRoute,

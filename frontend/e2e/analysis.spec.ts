@@ -166,13 +166,15 @@ test("Q-IA-1 / review 16–17: Alt+n switches stage with focus on the panel head
   if ((await showEmpty.getAttribute("aria-pressed")) === "false") {
     await showEmpty.click();
   }
+  const sources = page.getByRole("treeitem", { name: /^출처별로 보기/ });
+  if ((await sources.getAttribute("aria-expanded")) === "false") await sources.click();
   const incident = page.getByRole("treeitem", { name: /^침해사고/ });
   await incident.click();
   await expect(incident).toHaveAttribute("aria-expanded", "true");
   const webshell = page.getByRole("treeitem", { name: /^웹셸/ });
   await expect(webshell).toBeVisible();
   if ((await webshell.getAttribute("aria-disabled")) === "true") {
-    await expect(webshell).toHaveAttribute("title", "이 런에는 해당 데이터가 없습니다");
+    await expect(webshell).toHaveAttribute("title", "이 처리 작업에는 해당 데이터가 없습니다");
   } else {
     await webshell.click();
     await expect(page).toHaveURL(/explore\/artifacts\/windows-system\?types=webshell-source-candidate/);

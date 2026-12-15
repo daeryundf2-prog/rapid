@@ -1,4 +1,4 @@
-# RapidTriage Parallel Execution Tracker
+# Rapid Parallel Execution Tracker
 
 This tracker records the current parallel work lanes for the 120-item commercial-parity backlog. The gate remains strict: an item does not advance to `Done` unless implementation, fixtures, documentation, and validation support report-grade use without overstating evidence strength.
 

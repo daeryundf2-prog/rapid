@@ -200,7 +200,7 @@ export function runnableDrafts(drafts: EvidenceDraft[], checks: Record<string, D
  */
 export function outputDirReason(outputDir: string, runCount: number): string | undefined {
   if (!outputDir.trim() || runCount <= 1) return undefined;
-  return `출력 폴더를 지정하면 런 1개만 시작할 수 있습니다 (지금 ${runCount}개). 비우면 증거마다 따로 만듭니다.`;
+  return `출력 폴더를 지정하면 처리 작업 1개만 시작할 수 있습니다 (지금 ${runCount}개). 비우면 증거마다 따로 만듭니다.`;
 }
 
 /** Windows-style path identity for matching a saved evidence row (case and separator insensitive). */

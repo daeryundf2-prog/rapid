@@ -1,6 +1,6 @@
-# RapidTriage Provider Plugin SDK
+# Rapid Provider Plugin SDK
 
-RapidTriage artifact collection is provider-based: each provider owns a
+Rapid artifact collection is provider-based: each provider owns a
 `collector_kind` and turns a mounted evidence root into `ArtifactRecord` rows.
 Built-in providers are registered in `rapidtriage/artifacts/__init__.py` by
 `all_providers()`. Out-of-tree providers can be added without modifying the
@@ -8,7 +8,7 @@ package by dropping a `*_provider.py` file into a plugin directory.
 
 ## Plugin discovery
 
-At provider enumeration time RapidTriage scans, in order:
+At provider enumeration time Rapid scans, in order:
 
 1. Every directory listed in the `RAPIDTRIAGE_PLUGIN_DIRS` environment
    variable (separated by the platform path separator — `:` on POSIX, `;` on
@@ -82,7 +82,7 @@ raise.
 ## Security note
 
 Plugin files are executed as local Python code with the full privileges of the
-RapidTriage process. Only place plugin files in directories you control, and
+Rapid process. Only place plugin files in directories you control, and
 treat `RAPIDTRIAGE_PLUGIN_DIRS` entries as trusted paths. There is no sandbox;
 hostile-evidence parsing hardening still applies inside `collect()`.
 

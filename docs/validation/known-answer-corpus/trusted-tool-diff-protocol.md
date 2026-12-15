@@ -6,9 +6,9 @@ Applies to: E01/Ex01 source validation, extracted filesystem listings, recovered
 
 ## Purpose
 
-The trusted-tool diff protocol prevents RapidForensic from validating itself. Every report-defensible recovery claim must compare RapidForensic output with independently produced expected answers or trusted tool exports.
+The trusted-tool diff protocol prevents Rapid from validating itself. Every report-defensible recovery claim must compare Rapid output with independently produced expected answers or trusted tool exports.
 
-Trusted/reference tools are independent references, not absolute truth. A mismatch requires triage before either RapidForensic or the reference output is treated as wrong.
+Trusted/reference tools are independent references, not absolute truth. A mismatch requires triage before either Rapid or the reference output is treated as wrong.
 
 ## Trusted/Reference Tool Principles
 
@@ -36,7 +36,7 @@ Trusted/reference tools are independent references, not absolute truth. A mismat
 | `tsk_recover` | File recovery baseline. | Recovered path list, hashes, error log, and skipped item list. |
 | Windows GUI forensic tool | Separate manual review workflow when command-line normalized export is not available. | Tool name, version, operator, export settings, normalized CSV/JSON output, and review notes. |
 | Commercial forensic tool export | Independent GUI or commercial workflow comparison. | License, redistribution restriction, tool version, export settings, output hash, and review notes. |
-| Manual reviewer manifest | Expected answer review independent from RapidForensic output. | Reviewer identity, method, item IDs, decision, and signoff hash. |
+| Manual reviewer manifest | Expected answer review independent from Rapid output. | Reviewer identity, method, item IDs, decision, and signoff hash. |
 
 Vendor tool usage must respect licensing and must not place proprietary outputs in Git unless policy explicitly allows sanitized metadata.
 
@@ -66,15 +66,15 @@ Vendor tool usage must respect licensing and must not place proprietary outputs 
 
 | Category | Meaning | Release effect |
 | --- | --- | --- |
-| `MATCH` | RapidForensic and reference agree. | Supports the scoped claim. |
-| `RAPID_ONLY` | RapidForensic emitted an item not present in truth or reference. | Possible false positive; blocks if not justified. |
-| `TRUSTED_ONLY` | Reference has an expected item RapidForensic missed. | Possible false negative; blocks if item is in scope. |
+| `MATCH` | Rapid and reference agree. | Supports the scoped claim. |
+| `RAPID_ONLY` | Rapid emitted an item not present in truth or reference. | Possible false positive; blocks if not justified. |
+| `TRUSTED_ONLY` | Reference has an expected item Rapid missed. | Possible false negative; blocks if item is in scope. |
 | `HASH_MISMATCH` | Complete file hash differs. | Blocks complete recovery claim. |
 | `PATH_MISMATCH` | Original or normalized path differs. | Blocks path/provenance claim unless accepted variant applies. |
 | `METADATA_MISMATCH` | Required metadata differs. | Blocks until explained or fixed. |
 | `TIMESTAMP_TOLERANCE` | Timestamp differs but remains inside declared tolerance. | Warn or pass according to manifest rule. |
-| `EXPECTED_UNSUPPORTED` | Manifest says the feature is unsupported and RapidForensic reports unsupported. | Does not support stronger claim. |
-| `EXPECTED_UNRECOVERABLE` | Manifest says content must not be recovered and RapidForensic does not recover it. | Supports honest nonrecovery handling. |
+| `EXPECTED_UNSUPPORTED` | Manifest says the feature is unsupported and Rapid reports unsupported. | Does not support stronger claim. |
+| `EXPECTED_UNRECOVERABLE` | Manifest says content must not be recovered and Rapid does not recover it. | Supports honest nonrecovery handling. |
 | `INCONCLUSIVE` | Evidence does not support a defensible conclusion. | Blocks until reviewed or excluded from claim scope. |
 | `TOOL_LIMITATION` | Reference tool has a documented limitation or export gap. | Requires reviewer classification. |
 | `MANIFEST_ERROR` | Truth manifest is missing, inconsistent, or wrong. | Blocks until manifest is corrected and reviewed. |
@@ -86,7 +86,7 @@ Vendor tool usage must respect licensing and must not place proprietary outputs 
 3. Perform manual review for sampled and critical mismatches.
 4. Classify root cause.
 5. Correct the manifest if the truth set is wrong.
-6. File a RapidForensic bug if RapidForensic output is wrong.
+6. File a Rapid bug if Rapid output is wrong.
 7. Record a trusted tool limitation if the reference misses an item.
 8. Mark inconclusive if no defensible conclusion exists.
 
@@ -94,12 +94,12 @@ Vendor tool usage must respect licensing and must not place proprietary outputs 
 
 | File | Purpose |
 | --- | --- |
-| `rapid_results.json` | Normalized RapidForensic result rows. |
+| `rapid_results.json` | Normalized Rapid result rows. |
 | `trusted_results.json` | Normalized trusted/reference result rows. |
 | `diff.json` | Machine-readable diff rows and categories. |
 | `diff_summary.md` | Reviewer-readable summary, counts, blockers, and signoff state. |
-| `run_log.txt` | RapidForensic, reference tool, and normalization run log. |
-| `tool_versions.json` | RapidForensic and trusted/reference tool versions. |
+| `run_log.txt` | Rapid, reference tool, and normalization run log. |
+| `tool_versions.json` | Rapid and trusted/reference tool versions. |
 | `evidence_hashes.txt` | Source, segment, result, and report hashes. |
 
 ## Workflow
@@ -110,8 +110,8 @@ Vendor tool usage must respect licensing and must not place proprietary outputs 
 4. Mount or expose the image read-only using libewf or a controlled vendor workflow.
 5. Run `mmls` and confirm expected partition start sector.
 6. Run `fls`, `istat`, `icat`, and `tsk_recover` as appropriate for filesystem expectations.
-7. Run RapidForensic with read-only source handling and external output directory.
-8. Normalize RapidForensic and reference outputs.
+7. Run Rapid with read-only source handling and external output directory.
+8. Normalize Rapid and reference outputs.
 9. Run `rapidtriage image-workflow-validate` for source, segment, partition, and extraction workflow comparison.
 10. Run `rapidtriage cross-tool-validate` for row-level recovery and metadata comparison.
 11. Run `rapidtriage known-answer-qc` for manifest and reviewed expected-answer checks.
@@ -128,8 +128,8 @@ Vendor tool usage must respect licensing and must not place proprietary outputs 
 | Partition table export | yes |
 | Trusted file listing export | yes |
 | Trusted recovered file hash list | yes |
-| RapidForensic run output | yes |
-| RapidForensic report/export package | yes |
+| Rapid run output | yes |
+| Rapid report/export package | yes |
 | image-workflow-validate JSON | yes |
 | cross-tool-validate JSON | yes |
 | known-answer-qc JSON and Markdown | yes |
@@ -141,7 +141,7 @@ A case passes only when:
 
 1. Source and segment hashes match manifest values.
 2. Trusted tool outputs are approved and hashed.
-3. RapidForensic output satisfies every case threshold.
+3. Rapid output satisfies every case threshold.
 4. No unreviewed `rapid-extra`, `rapid-missing`, `hash-mismatch`, `locator-mismatch`, or `status-mismatch` rows remain.
 5. Report/export rows contain citation, source hash, output hash when materialized, limitation, validation status, and review state.
 

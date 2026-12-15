@@ -15,6 +15,7 @@ export interface RunForm {
   dryRun: boolean;
   overwrite: boolean;
   extract: boolean;
+  memoryResidue?: boolean;
   /** Skippable processing groups the examiner unchecked (R4 V1 "처리 그룹"; sent as `skip_groups`). */
   skipGroups: string[];
 }
@@ -39,7 +40,7 @@ export const DEFAULT_RUN_FORM: RunForm = {
 
 export const RUN_MODES: Array<{ id: string; label: string }> = [
   { id: "fraud", label: "문서·부정 조사" },
-  { id: "seizure", label: "전수 수집" },
+  { id: "seizure", label: "전체 처리" },
   { id: "hacking", label: "침해사고" },
   { id: "recovery", label: "복구" },
 ];
@@ -92,6 +93,7 @@ export function buildRunBody(form: RunForm): RunCreateBody {
   const skipGroups = [...new Set(form.skipGroups)];
   return {
     ...buildBaseRunBody(form),
+    ...(form.memoryResidue !== undefined ? { memory_residue: form.memoryResidue } : {}),
     ...(skipGroups.length ? { skip_groups: skipGroups } : {}),
   };
 }

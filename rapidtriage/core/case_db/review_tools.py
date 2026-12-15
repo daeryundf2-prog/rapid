@@ -17,6 +17,7 @@ from contextlib import contextmanager
 from .base import CaseDatabaseError, now_iso
 from .constants import REVIEW_TARGET_TABLES
 from .database import insert_review_history, next_citation_id_for_connection
+from .helpers import media_file_hashes, parse_json_object
 from .review import normalize_review_priority, review_mark_to_dict
 from .review_schema import (
     COLOR_TOKENS,
@@ -29,7 +30,7 @@ from .review_schema import (
     tag_names_for_ids,
 )
 from .review_undo import history_undo_select_sql
-from .schema import artifact_row_data_json
+from .schema import artifact_data_select_sql, artifact_row_data_json
 
 __all__ = [
     "HASH_COLUMNS",
@@ -605,23 +606,20 @@ def _normalize_hash(column: str, value: object) -> str:
 
 
 def _artifact_hashes(connection: sqlite3.Connection, artifact_id: str) -> tuple[int | None, dict[str, str]]:
-    columns = {str(row[1]) for row in connection.execute("PRAGMA table_info(artifact)")}
-    select = "file_record_id, data_json" + (", data_blob, data_codec" if {"data_blob", "data_codec"} <= columns else "")
-    row = connection.execute(f"SELECT {select} FROM artifact WHERE id = ?", (artifact_id,)).fetchone()
+    row = connection.execute(
+        f"SELECT file_record_id, {artifact_data_select_sql(connection)} FROM artifact WHERE id = ?", (artifact_id,)
+    ).fetchone()
     if row is None:
         return None, {}
     hashes: dict[str, str] = {}
-    try:
-        data = json.loads(artifact_row_data_json(row) or "{}")
-    except (json.JSONDecodeError, ValueError):
-        data = {}
-    if isinstance(data, Mapping):
-        scopes = [data] + [data[key] for key in ("details", "hashes") if isinstance(data.get(key), Mapping)]
-        for scope in scopes:
-            for key, column in _HASH_KEYS.items():
-                value = _normalize_hash(column, scope.get(key))
-                if value and column not in hashes:
-                    hashes[column] = value
+    data = parse_json_object(artifact_row_data_json(row))
+    scopes = [media_file_hashes(data), data]
+    scopes.extend(data[key] for key in ("details", "hashes") if isinstance(data.get(key), Mapping))
+    for scope in scopes:
+        for key, column in _HASH_KEYS.items():
+            value = _normalize_hash(column, scope.get(key))
+            if value:
+                hashes.setdefault(column, value)
     file_record_id = row["file_record_id"]
     return (int(file_record_id) if file_record_id is not None else None), hashes
 
@@ -698,8 +696,8 @@ def hash_propagation_targets(
         )
         if distinct > 1:
             raise ReviewToolError(
-                "선택한 행이 어느 런(증거)에 속하는지 알 수 없어 같은 해시 전파를 하지 않았습니다. "
-                "런(run_id)을 지정하거나 런에 속한 행을 고르세요.",
+                "선택한 행이 어느 처리 작업(증거)에 속하는지 알 수 없어 같은 해시 전파를 하지 않았습니다. "
+                "처리 작업(run_id)을 지정하거나 처리 작업에 속한 행을 고르세요.",
                 status=422,
             )
     clauses: list[str] = []

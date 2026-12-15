@@ -32,7 +32,9 @@ from pathlib import Path
 from typing import BinaryIO, Protocol
 
 from ..artifacts.windows import xpress_huffman, xpress_lz77
+from .collection_scope import held_decoder_executions, record_decoder_execution
 from .memscan import (
+    PYTHON,
     RUST,
     MemscanEngine,
     NativeMemscanError,
@@ -372,7 +374,8 @@ def run_residue_pass(
 
     Each such analysis gets the same ``statuses``. Returns the engine that produced the segments
     (None when nothing was read). When the Rust engine itself fails, the pass is redone from the
-    start on the Python engine (the returned engine records why).
+    start on the Python engine (the returned engine records why). The run audit then holds only the
+    Python pass, with the Rust failure as its fallback reason, as the rows do.
     """
     active = [analysis for analysis in analyses if analysis.wants_pass]
     if not sources or not active:
@@ -382,12 +385,15 @@ def run_residue_pass(
     for analysis in active:
         analysis.plan(plan)
     try:
-        statuses = _scan_sources(sources, active, plan, engine, segment_bytes)
+        with held_decoder_executions():
+            statuses = _scan_sources(sources, active, plan, engine, segment_bytes)
     except NativeMemscanError as exc:
         engine.fail(exc)
         for analysis in active:
             analysis.reset()
-        statuses = _scan_sources(sources, active, plan, python_engine(), segment_bytes)
+        with held_decoder_executions():
+            record_decoder_execution("memscan", PYTHON, engine.failure, operation="segment_scan")
+            statuses = _scan_sources(sources, active, plan, python_engine(), segment_bytes)
     for analysis in active:
         analysis.statuses = statuses
     return engine

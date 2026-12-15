@@ -8,7 +8,7 @@ This checklist is not execution evidence. It defines the records required before
 
 ## Purpose
 
-Verify RapidForensic engineering validation tooling and future E01/Ex01 workflows on a Windows host without using customer data or committing evidence binaries to Git.
+Verify Rapid engineering validation tooling and future E01/Ex01 workflows on a Windows host without using customer data or committing evidence binaries to Git.
 
 ## Pre-Flight
 
@@ -26,7 +26,7 @@ Record:
 - Timezone.
 - Long-path policy.
 - Python version.
-- RapidForensic commit hash.
+- Rapid commit hash.
 - Trusted/reference tool names and versions.
 - Operator name or controlled operator ID.
 
@@ -63,7 +63,7 @@ python scripts/build-evidence-bundle.py --root tests/fixtures/known_answer/tier0
 - Acquire E01 and Ex01 outside Git.
 - Record chain-of-custody, hashes, tool versions, and commands.
 - Normalize trusted/reference exports.
-- Run RapidForensic and collect normalized results.
+- Run Rapid and collect normalized results.
 - Run `trusted-diff`.
 - Build the release evidence bundle manifest.
 
@@ -74,14 +74,14 @@ python scripts/build-evidence-bundle.py --root tests/fixtures/known_answer/tier0
 | Unicode Korean path | Source hash, observed path, normalized path, reviewer note. |
 | Spaces in path | Source hash, observed path, normalized path. |
 | Long path | Windows policy record and observed path. |
-| Deleted recoverable file | Operation log, trusted/reference result, RapidForensic result. |
+| Deleted recoverable file | Operation log, trusted/reference result, Rapid result. |
 | Deleted unrecoverable file | Operation log, expected failure reason, diff result. |
 | E01 mount/read | Tool version, command, exit code, logs. |
 
 ## Artifacts To Collect
 
 - `known-answer-qc` JSON.
-- RapidForensic observed results JSON.
+- Rapid observed results JSON.
 - Trusted/reference observed results JSON.
 - `trusted-diff` JSON and summary.
 - Bundle manifest JSON and summary.

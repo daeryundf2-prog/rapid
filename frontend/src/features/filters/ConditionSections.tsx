@@ -6,14 +6,16 @@
  * applies them on the server where it can (artifacts · files · timeline).
  */
 
-import { useEffect, useId, useMemo, useState } from "react";
+import { useId, useMemo, useState } from "react";
 import { useTimezone } from "../../state/hooks";
 import { useAppStore } from "../../state/store";
-import { toZonedInput, zonedInputToBound, zoneLabel } from "../../utils/time";
+import { emit, filterApplied } from "../../telemetry/telemetry";
+import { zoneLabel } from "../../utils/time";
 import { useAnalysisStore } from "../analysis/store";
 import { WEEKDAY_IDS } from "./conditionValues";
 import { CONTENT_TYPE_IDS, CONTENT_TYPES } from "./contentTypes";
-import { useFilterStore } from "./filterStore";
+import { FilterDateTime } from "./FilterDateTime";
+import { filterReportCount, filterReportScope, useFilterStore } from "./filterStore";
 import {
   DEFAULT_OFFHOURS,
   hoursAfterPick,
@@ -38,41 +40,24 @@ export function IncidentRange() {
   // The analysis jobs the shell already polls (status-bar chip / tree): no request of our own.
   const analyses = useAnalysisStore((s) => (s.runId === runId ? s.analyses : null));
   const incident = useMemo(() => incidentFromAnalyses(analyses ?? []), [analyses]);
-  const [at, setAt] = useState("");
-  const [fromIncident, setFromIncident] = useState(false);
+  const [manual, setManual] = useState<string | null>(null);
+  const [valid, setValid] = useState(true);
   const [span, setSpan] = useState(6);
-  const atId = useId();
   const spanId = useId();
-  // Prefill from the run's incident time once it is known (the examiner can still edit it); the
-  // field reads and shows the display zone, like the range inputs and the grid.
-  useEffect(() => {
-    if (!incident) return;
-    setAt((current) => {
-      if (current) return current;
-      setFromIncident(true);
-      return toZonedInput(incident.start.toISOString(), timezone);
-    });
-  }, [incident, timezone]);
-  // An unedited prefill keeps the analysis' whole incident window (start … end) ± n hours.
-  const atBound = at ? zonedInputToBound(at, timezone) : undefined;
-  const range = atBound
-    ? incidentRange(atBound, span, fromIncident ? (incident?.end ?? undefined) : undefined)
-    : null;
+  const at = manual ?? incident?.start.toISOString();
+  const range =
+    valid && at ? incidentRange(at, span, manual === null ? (incident?.end ?? undefined) : undefined) : null;
   return (
     <div className="filter-incident" role="group" aria-label="사건 시각 기준 범위">
       <span className="filter-range-label">사건 시각 ±</span>
-      <label className="sr-only" htmlFor={atId}>
-        사건 시각
-      </label>
-      <input
-        id={atId}
-        type="datetime-local"
+      <FilterDateTime
+        data-testid="incident-range.input.at-id"
+        label="사건 시각"
+        title={manual === null && incident ? "특이사항 분석에 지정된 사건 시각" : "사건 시각을 입력하세요"}
+        timezone={timezone}
         value={at}
-        title={incident ? "특이사항 분석에 지정된 사건 시각" : "사건 시각을 입력하세요"}
-        onChange={(event) => {
-          setAt(event.target.value);
-          setFromIncident(false);
-        }}
+        onChange={(bound) => setManual(bound ?? "")}
+        onValidityChange={setValid}
       />
       <label className="sr-only" htmlFor={spanId}>
         앞뒤 시간
@@ -93,7 +78,7 @@ export function IncidentRange() {
       >
         적용
       </button>
-      {fromIncident && incident?.end ? (
+      {manual === null && incident?.end ? (
         <span className="filter-empty">특이사항 분석의 사건 구간(시작~종료) ± n시간</span>
       ) : null}
     </div>
@@ -104,14 +89,19 @@ export function IncidentRange() {
 export function ClockSection() {
   const filters = useFilterStore((s) => s.filters);
   const patch = useFilterStore((s) => s.patchFilters);
+  const report = useFilterStore((s) => s.report);
   const { timezone } = useTimezone();
+  const onClockApplied = () =>
+    emit(filterApplied("clock", filterReportScope(report), filterReportCount(report)));
   const weekdays = filters.weekdays ?? [];
   const window = parseHours(filters.hours);
   const [start, end] =
     window ?? (filters.offhours ? (parseHours(DEFAULT_OFFHOURS) as [number, number]) : [9, 18]);
   // A pick that would empty the window moves the other bound (hoursAfterPick); it never clears it.
-  const pickHour = (bound: "start" | "end", hour: number) =>
+  const pickHour = (bound: "start" | "end", hour: number) => {
     patch({ hours: hoursAfterPick([start, end], bound, hour) });
+    onClockApplied();
+  };
   const startId = useId();
   const endId = useId();
   return (
@@ -121,7 +111,10 @@ export function ClockSection() {
         <input
           type="checkbox"
           checked={Boolean(filters.offhours)}
-          onChange={(event) => patch({ offhours: event.target.checked || undefined })}
+          onChange={(event) => {
+            patch({ offhours: event.target.checked || undefined });
+            onClockApplied();
+          }}
         />
         <span className="filter-type-text">
           <span className="filter-type-label">업무 외 시간</span>
@@ -138,6 +131,7 @@ export function ClockSection() {
             onClick={() => {
               const next = toggle(weekdays, day);
               patch({ weekdays: next.length ? WEEKDAY_IDS.filter((id) => next.includes(id)) : undefined });
+              onClockApplied();
             }}
           >
             {WEEKDAY_LABELS[day]}

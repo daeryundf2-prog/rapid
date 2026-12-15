@@ -93,15 +93,21 @@ describe("run plan commands", () => {
       expect(await runCommand(id)).toEqual({ ok: false, reason: NO_RUN_REASON });
     }
     setRun({ status: "completed" });
-    expect(await runCommand("run.plan.cancelAll")).toEqual({ ok: false, reason: "실행 중인 런이 아닙니다" });
-    expect(await runCommand("run.plan.finish")).toEqual({ ok: false, reason: "실행 중인 런이 아닙니다" });
+    expect(await runCommand("run.plan.cancelAll")).toEqual({
+      ok: false,
+      reason: "실행 중인 처리 작업이 아닙니다",
+    });
+    expect(await runCommand("run.plan.finish")).toEqual({
+      ok: false,
+      reason: "실행 중인 처리 작업이 아닙니다",
+    });
     expect(await runCommand("run.resume")).toEqual({
       ok: false,
-      reason: "실패·취소·중단된 런만 이어서 실행할 수 있습니다",
+      reason: "실패·취소·중단된 처리 작업만 이어서 실행할 수 있습니다",
     });
     expect(await runCommand("case.retry")).toEqual({
       ok: false,
-      reason: "실패·취소·중단된 런만 다시 실행할 수 있습니다",
+      reason: "실패·취소·중단된 처리 작업만 다시 실행할 수 있습니다",
     });
     expect(calls).toHaveLength(0);
   });
@@ -158,6 +164,23 @@ describe("run plan commands", () => {
     expect(order).toEqual(expected);
   });
 
+  it("처리 작업 취소 asks first and posts cancel only after a yes", async () => {
+    setRun({ progress: { plan_counts: { tasks: 5, completed: 2, running: 2 } } });
+    vi.stubGlobal(
+      "confirm",
+      vi.fn(() => false),
+    );
+    expect(await runCommand("case.cancel")).toEqual({ ok: true });
+    expect(window.confirm).toHaveBeenCalledTimes(1);
+    expect(calls).toHaveLength(0);
+    vi.stubGlobal(
+      "confirm",
+      vi.fn(() => true),
+    );
+    expect(await runCommand("case.cancel")).toEqual({ ok: true });
+    expect(calls.map((call) => `${call.method} ${call.url}`)).toEqual(["POST /api/runs/r1/cancel"]);
+  });
+
   it("이어서 실행 moves to the new run and stays disabled while the request or the retry runs", async () => {
     setRun({ status: "interrupted" });
     let answer: (response: Response) => void = () => undefined;
@@ -196,7 +219,7 @@ describe("run plan commands", () => {
     setRun({ status: "failed" });
     retryAnswer = () => json({ detail: "already retrying" }, 409);
     const result = await runCommand("case.retry");
-    expect(result).toEqual({ ok: false, reason: `런 다시 실행 실패: ${RETRY_CONFLICT_MESSAGE}` });
+    expect(result).toEqual({ ok: false, reason: `처리 작업 다시 실행 실패: ${RETRY_CONFLICT_MESSAGE}` });
     expect(useAppStore.getState().notice?.text).toContain(RETRY_CONFLICT_MESSAGE);
     expect(useAppStore.getState().route.runId).toBe("r1");
     expect(useAppStore.getState().retryPendingRunId).toBeNull();

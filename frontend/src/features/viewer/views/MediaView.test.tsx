@@ -67,7 +67,11 @@ describe("media evidence preview", () => {
     Object.defineProperty(media, "duration", { value: 5 });
     if (details) details.open = true;
     expect(screen.getByText(/전체 구간이 아닐 수 있으며/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: /Valid fixture cue/ }));
+    const valid = screen.getByRole("button", { name: /Valid fixture cue/ }) as HTMLButtonElement;
+    expect(valid.disabled).toBe(true);
+    fireEvent.loadedMetadata(media);
+    expect(valid.disabled).toBe(false);
+    fireEvent.click(valid);
     expect(media.currentTime).toBe(1.5);
     expect(play).not.toHaveBeenCalled();
     expect((screen.getByRole("button", { name: /Invalid fixture cue/ }) as HTMLButtonElement).disabled).toBe(
@@ -89,5 +93,72 @@ describe("media evidence preview", () => {
     expect(await screen.findByText(/미디어를 불러오지 못했습니다/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "원본 열기" }));
     expect(onOpenOriginal).toHaveBeenCalledTimes(1);
+  });
+
+  it("forces application/octet-stream for dangerous MIME types (text/html, image/svg+xml) while keeping audio/video playback", async () => {
+    const created: Blob[] = [];
+    URL.createObjectURL = vi.fn((blob: Blob) => {
+      created.push(blob);
+      return `blob:media-${created.length}`;
+    });
+    URL.revokeObjectURL = vi.fn();
+
+    installFetch({
+      "source-file": () =>
+        new Response("<html><script>alert(1)</script></html>", {
+          headers: { "content-type": "text/html; charset=utf-8" },
+        }),
+    });
+    showMedia();
+    await screen.findByLabelText("tone.wav 재생");
+    expect(created).toHaveLength(1);
+    expect(created[0]?.type).toBe("application/octet-stream");
+    cleanup();
+    created.length = 0;
+
+    installFetch({
+      "source-file": () => new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }),
+      "source-thumbnail": () => new Response("<svg/>", { headers: { "content-type": "image/svg+xml" } }),
+    });
+    render(
+      <MediaView
+        runId="run-1"
+        preview={preview({
+          path: "C:/evidence/clip.mp4",
+          name: "clip.mp4",
+          mime_type: "video/mp4",
+          preview_type: "media",
+        })}
+        onCopy={vi.fn()}
+        onOpenOriginal={vi.fn()}
+      />,
+    );
+    await screen.findByLabelText("clip.mp4 재생");
+    await waitFor(() => expect(created.length).toBeGreaterThanOrEqual(2));
+    expect(created.every((blob) => blob.type === "application/octet-stream")).toBe(true);
+    cleanup();
+    created.length = 0;
+
+    installFetch({
+      "source-file": () => new Response("mp4-bytes", { headers: { "content-type": "video/mp4" } }),
+      "source-thumbnail": () => new Response("jpg-bytes", { headers: { "content-type": "image/jpeg" } }),
+    });
+    render(
+      <MediaView
+        runId="run-1"
+        preview={preview({
+          path: "C:/evidence/normal.mp4",
+          name: "normal.mp4",
+          mime_type: "video/mp4",
+          preview_type: "media",
+        })}
+        onCopy={vi.fn()}
+        onOpenOriginal={vi.fn()}
+      />,
+    );
+    const video = await screen.findByLabelText("normal.mp4 재생");
+    expect(video).toBeInstanceOf(HTMLVideoElement);
+    await waitFor(() => expect(created).toHaveLength(2));
+    expect(created.map((blob) => blob.type).sort()).toEqual(["image/jpeg", "video/mp4"]);
   });
 });

@@ -7,9 +7,49 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.cli import build_parser, main
+from rapidtriage.core import e01_hash
 from rapidtriage.core.e01_hash import run_e01_streaming_hash
+
+
+class _FakeEwfHandle:
+    """WHY: a fake pyewf handle stands in for libewf so the media-hash evidence path is testable."""
+
+    def __init__(self, media: bytes, hash_values: dict[str, str]) -> None:
+        self._media = media
+        self._hash_values = hash_values
+        self._pos = 0
+
+    def open(self, filenames: list[str]) -> None:
+        self._filenames = list(filenames)
+
+    def get_hash_values(self) -> dict[str, str]:
+        return dict(self._hash_values)
+
+    def get_media_size(self) -> int:
+        return len(self._media)
+
+    def read(self, size: int) -> bytes:
+        chunk = self._media[self._pos : self._pos + size]
+        self._pos += len(chunk)
+        return chunk
+
+    def close(self) -> None:
+        pass
+
+
+class _FakePyewf:
+    def __init__(self, media: bytes, hash_values: dict[str, str]) -> None:
+        self._media = media
+        self._hash_values = hash_values
+
+    def glob(self, filename: str) -> list[str]:
+        return [filename]
+
+    def handle(self) -> _FakeEwfHandle:
+        return _FakeEwfHandle(self._media, self._hash_values)
 
 
 class RapidTriageE01HashTests(unittest.TestCase):
@@ -70,6 +110,49 @@ class RapidTriageE01HashTests(unittest.TestCase):
 
         self.assertEqual(exit_code, 0)
         self.assertEqual(payload["digests"]["sha256"], hashlib.sha256(b"EVF-cli-hash").hexdigest())
+
+    def test_ewf_media_hash_matches_embedded_hash(self) -> None:
+        media = b"decoded evidence bytes" * 10
+        media_md5 = hashlib.md5(media).hexdigest()
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "case.E01"
+            source.write_bytes(b"EVF container bytes, not the media")
+            with patch.object(e01_hash, "pyewf", _FakePyewf(media, {"MD5": media_md5})):
+                payload = run_e01_streaming_hash(source_path=source, output_dir=root / "hash-out")
+        self.assertTrue(payload["media"]["available"])
+        self.assertEqual(payload["media"]["digests"]["md5"], media_md5)
+        self.assertEqual(payload["media"]["embedded_hashes"]["md5"], media_md5)
+
+    def test_ewf_media_hash_differs_from_embedded_hash(self) -> None:
+        media = b"decoded evidence bytes" * 10
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "case.E01"
+            source.write_bytes(b"EVF container bytes, not the media")
+            with patch.object(e01_hash, "pyewf", _FakePyewf(media, {"MD5": "0" * 32})):
+                payload = run_e01_streaming_hash(source_path=source, output_dir=root / "hash-out")
+        self.assertTrue(payload["media"]["available"])
+        self.assertNotEqual(payload["media"]["digests"]["md5"], payload["media"]["embedded_hashes"]["md5"])
+
+    def test_ewf_media_hash_unavailable_without_pyewf(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "case.E01"
+            source.write_bytes(b"EVF container bytes")
+            with patch.object(e01_hash, "pyewf", None):
+                payload = run_e01_streaming_hash(source_path=source, output_dir=root / "hash-out")
+        self.assertFalse(payload["media"]["available"])
+        self.assertEqual(payload["media"]["digests"], {})
+        self.assertEqual(payload["media"]["embedded_hashes"], {})
+
+    def test_ewf_media_hash_not_computed_for_non_e01_source(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source = root / "case.bin"
+            source.write_bytes(b"not an EWF image")
+            payload = run_e01_streaming_hash(source_path=source, output_dir=root / "hash-out")
+        self.assertFalse(payload["media"]["available"])
 
 
 if __name__ == "__main__":

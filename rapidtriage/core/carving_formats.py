@@ -348,12 +348,6 @@ def _inflate(data: bytes, method: int, size: int) -> bytes | None:
         return None
 
 
-def zip_members(probe: bytes) -> tuple[list[str], dict[str, bytes | None], bool]:
-    """Local-header walk: ``(member names, {interesting name: content}, walk complete)``."""
-    names, contents, complete, _end, _cd = _zip_walk(probe)
-    return names, contents, complete
-
-
 def _zip_walk(probe: bytes, limit: int = ZIP_MEMBER_LIMIT) -> tuple[list[str], dict[str, bytes | None], bool, int, int]:
     """``(names, contents, complete, end of the last whole member, central directory offset or -1)``."""
     names: list[str] = []

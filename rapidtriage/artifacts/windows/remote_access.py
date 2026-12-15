@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterable
 from pathlib import Path
 
+from ...core import collection_index
 from ...core.audit import compute_sha256
 from ...core.models import ArtifactRecord
 from .._walk import iter_evidence_paths, sorted_evidence_files
@@ -148,7 +149,9 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
         product = remote_control_product_for_path(path)
         if not product:
             continue
-        stat_result = path.stat()
+        # WHY: a catalog-only file (RAPIDTRIAGE_E01_SELECTIVE) has no real NTFS path a bare
+        # path.stat() could stat; collection_index.indexed_stat answers it from the catalog row.
+        stat_result = collection_index.indexed_stat(path)
         suffix = path.suffix.lower()
         lowered_parts = {part.lower() for part in path.parts}
         profile_template = bool(lowered_parts & TEMPLATE_PROFILE_PARTS) and "users" in lowered_parts

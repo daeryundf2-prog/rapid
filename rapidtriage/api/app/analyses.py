@@ -59,6 +59,7 @@ from ...core.local_paths import (
     configured_root_entries,
     local_path_problem,
 )
+from ...core.run.plan import boot_id, owner_record, pid_alive, utc_now
 from .helpers import allowed_source_roots, get_job
 
 LOGGER = logging.getLogger(__name__)
@@ -90,10 +91,6 @@ class AnalysisCancelled(Exception):
 
 class AnalysisFailure(Exception):
     """A kind runner's expected failure; ``str(exc)`` is the Korean error shown to the examiner."""
-
-
-def utc_now() -> str:
-    return dt.datetime.now(dt.timezone.utc).isoformat()
 
 
 def _state_text(payload: Mapping[str, object]) -> str:
@@ -150,43 +147,6 @@ def read_state_file(path: Path, *, attempts: int = REPLACE_ATTEMPTS) -> dict[str
 
 
 # --- process ownership ----------------------------------------------------------
-
-
-def boot_id() -> int:
-    """Approximate boot time (epoch seconds); changes across reboots."""
-    return int(time.time() - time.monotonic())
-
-
-def pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    if pid == os.getpid():
-        return True
-    if os.name == "nt":
-        import ctypes
-
-        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
-        handle = kernel32.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
-        if not handle:
-            return kernel32.GetLastError() == 5  # access denied: the process exists
-        try:
-            code = ctypes.c_ulong()
-            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-                return True
-            return code.value == 259  # STILL_ACTIVE
-        finally:
-            kernel32.CloseHandle(handle)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def owner_record() -> dict[str, object]:
-    return {"pid": os.getpid(), "boot_id": boot_id(), "heartbeat_at": time.time()}
 
 
 def orphan_reason(owner: object, *, now: float | None = None) -> str | None:
@@ -436,8 +396,8 @@ def confine_path(raw: str, roots: list[Path], *, label: str, scope: str) -> Path
 
 # --- run scope -------------------------------------------------------------
 
-INPUT_SCOPE = "런 소스/출력 디렉터리 또는 서버 허용 입력 루트"
-OUTPUT_SCOPE = f"런 출력 디렉터리 또는 서버 허용 출력 루트({ANALYSIS_OUTPUT_ROOTS_ENV})"
+INPUT_SCOPE = "처리 작업 소스/출력 디렉터리 또는 서버 허용 입력 루트"
+OUTPUT_SCOPE = f"처리 작업 출력 디렉터리 또는 서버 허용 출력 루트({ANALYSIS_OUTPUT_ROOTS_ENV})"
 
 
 @dataclass
@@ -463,7 +423,7 @@ class RunScope:
         for value in (self.summary.get("scan_scope_root"), self.source.get("analysis_root"), self.summary.get("root")):
             if isinstance(value, str) and value:
                 return Path(value).expanduser().resolve()
-        raise AnalysisFailure("런 요약에 스캔 루트가 없습니다")
+        raise AnalysisFailure("처리 작업 요약에 스캔 루트가 없습니다")
 
     def input_roots(self) -> list[Path]:
         run_inputs = [self.summary.get(key) for key in ("root", "scan_scope_root")]
@@ -499,13 +459,13 @@ class RunScope:
 def run_scope(store: RunJobStore, run_id: str, *, require_ready: bool = True) -> RunScope:
     job = get_job(store, run_id)
     if require_ready and job.status not in RUN_READY_STATUSES:
-        raise HTTPException(status_code=409, detail="완료되거나 실패한 런에서만 분석을 실행할 수 있습니다")
+        raise HTTPException(status_code=409, detail="완료되거나 실패한 처리 작업에서만 분석을 실행할 수 있습니다")
     if job.summary is None:
-        raise HTTPException(status_code=409, detail="런 요약이 없어 분석을 실행할 수 없습니다")
+        raise HTTPException(status_code=409, detail="처리 작업 요약이 없어 분석을 실행할 수 없습니다")
     try:
         output_dir = run_output_dir(job.summary)
     except RuntimeError as exc:
-        raise HTTPException(status_code=409, detail="런 요약에 출력 디렉터리가 없습니다") from exc
+        raise HTTPException(status_code=409, detail="처리 작업 요약에 출력 디렉터리가 없습니다") from exc
     return RunScope(store=store, run_id=run_id, job=job, summary=job.summary, output_dir=output_dir)
 
 

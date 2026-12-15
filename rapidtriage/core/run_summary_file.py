@@ -10,10 +10,16 @@ from __future__ import annotations
 
 import os
 import stat
+import uuid
 from pathlib import Path
 
 RUN_SUMMARY_NAME = "rapidtriage-run-summary.json"
 RUN_SUMMARY_MAX_BYTES = 64 * 1024 * 1024
+
+
+def imported_run_id(resolved_summary_path: str) -> str:
+    """Stable API job id for a completed run imported at this absolute path."""
+    return uuid.uuid5(uuid.NAMESPACE_URL, resolved_summary_path).hex[:12]
 
 
 class RunSummaryFileError(ValueError):

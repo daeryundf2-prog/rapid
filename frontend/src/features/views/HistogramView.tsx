@@ -38,12 +38,35 @@ import {
   rangeOf,
   rebucket,
 } from "./histogram";
-import { histogramCounts, histogramQuery, useTimelineHistogramScope } from "./timelineHistogramQuery";
+import {
+  fetchTimelineHistogram as fetchScopedTimelineHistogram,
+  histogramCounts,
+  histogramQuery,
+  useTimelineHistogramScope,
+} from "./timelineHistogramQuery";
 import { clipToPlot } from "./timelineRange";
 import { useAutoLoad, useViewRows } from "./useViewRows";
 import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
 
-export { fetchTimelineHistogram } from "./timelineHistogramQuery";
+/**
+ * WHY: Histogram bounds are inclusive evidence timestamps; `instantsOnly` excludes unconfirmed
+ * wall clocks as the grid does. `group: "kind"` groups the same events by family rather than source.
+ */
+export function fetchTimelineHistogram(
+  runId: string,
+  signal?: AbortSignal,
+  window?: { from: string; to: string },
+  group?: "kind",
+  instantsOnly = false,
+) {
+  return fetchScopedTimelineHistogram(
+    runId,
+    signal,
+    window || group || instantsOnly
+      ? { ...window, ...(group ? { group } : {}), ...(instantsOnly ? { instants: "1" } : {}) }
+      : undefined,
+  );
+}
 
 const CHART_HEIGHT = 160;
 
@@ -67,7 +90,7 @@ function TimelineHistogram({ runId }: { runId: string }) {
   const histogram = useQuery({
     ...query,
     enabled: !cancelled,
-    // Keep the outgoing keyboard/drag target mounted until navigation swaps in the grid.
+    // WHY: A time selection should not remove the focused timestamp bar before the grid takes over.
     placeholderData: route.view === "histogram" ? undefined : keepPreviousData,
   });
   const [choice, setChoice] = useState<GranularityChoice>("auto");
@@ -84,8 +107,16 @@ function TimelineHistogram({ runId }: { runId: string }) {
   const selectionRef = useRef(selection);
   selectionRef.current = selection;
   const barsRef = useRef<HTMLDivElement | null>(null);
+  const data = histogram.data;
   const hasFilter = Boolean(filters.from || filters.to);
   const period = timeWindow(filters.from, filters.to);
+  const allFamilies = Boolean(
+    conditions?.family &&
+      data &&
+      (data.legacyScope || (!data.supports_histogram_rows && data.matched_events === undefined)),
+  );
+  const legacyScope = data?.legacyScope ?? (allFamilies ? (hasFilter ? "range" : "whole") : undefined);
+  const countBasis = allFamilies ? "행 필터 미적용" : basis;
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the bars change
   useEffect(() => {
     setSelection(null);
@@ -95,7 +126,7 @@ function TimelineHistogram({ runId }: { runId: string }) {
   const apply = (a: number, b: number) => {
     const range = rangeOf(buckets, a, b);
     if (!range) return;
-    openRows(range.from, range.to, histogram.data?.legacyScope);
+    openRows(range.from, range.to, legacyScope);
     const lo = Math.min(a, b);
     const hi = Math.max(a, b);
     const count = buckets.slice(lo, hi + 1).reduce((sum, x) => sum + x.count, 0);
@@ -173,12 +204,11 @@ function TimelineHistogram({ runId }: { runId: string }) {
       />
     );
   }
-  const data = histogram.data;
   if (!data || data.parsed_events === 0 || buckets.length === 0) {
     return (
       <EmptyState
         title="플롯할 타임라인 데이터가 없습니다."
-        hint={data ? histogramCounts(data, basis) : "기간 또는 필터를 조정하세요."}
+        hint={data ? histogramCounts(data, countBasis) : "기간 또는 필터를 조정하세요."}
       />
     );
   }
@@ -192,7 +222,7 @@ function TimelineHistogram({ runId }: { runId: string }) {
     <div className="view-pane hist-view">
       <div className="view-toolbar">
         <span className="view-count">
-          {histogramCounts(data, basis)} · {zone}
+          {histogramCounts(data, countBasis)} · {zone}
         </span>
         <label className="view-field">
           단위
@@ -209,9 +239,14 @@ function TimelineHistogram({ runId }: { runId: string }) {
       <p className="view-help">
         막대를 누르거나 여러 막대를 끌어 해당 구간의 행을 엽니다. 구간은 시작 시각을 포함하고 끝 시각을
         제외합니다. Shift+화살표로 범위를 넓힙니다.
-        {data.legacyScope ? " 막대를 선택하면 기존 필터를 해제하고 해당 구간 전체를 엽니다." : ""}
+        {legacyScope ? " 막대를 선택하면 기존 필터를 해제하고 해당 구간 전체를 엽니다." : ""}
         {changeNote && ` ${changeNote}`}
       </p>
+      {allFamilies ? (
+        <p className="view-help hist-filter" role="note">
+          계열 조건을 적용할 수 없어 모든 계열의 이벤트를 표시합니다.
+        </p>
+      ) : null}
       <div
         ref={barsRef}
         className="hist-bars"

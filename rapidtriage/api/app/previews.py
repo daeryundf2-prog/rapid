@@ -1,9 +1,16 @@
 from __future__ import annotations
 
 import json
+import plistlib
+from collections.abc import Iterator
+from datetime import datetime, timezone
+from itertools import chain, islice
 from pathlib import Path
 from xml.etree import ElementTree as ET
+from xml.parsers.expat import ExpatError
 
+from ...artifacts.windows.system_extras import WITHHELD_TEXT, is_secret_store_path
+from ...core.doc_text import decode_text_bytes
 from ...core.docs import redact_document_text
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .constants import (
@@ -19,6 +26,171 @@ from .viewer_core import (
 def write_json_file(path: Path, payload: dict[str, object]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _plist_children(value: dict | list, *, keys_first: bool) -> Iterator[object]:
+    if isinstance(value, list):
+        return iter(value)
+    return chain.from_iterable(value.items()) if keys_first else chain(value.values(), value)
+
+
+def _plist_scalars(root: object, *, keys_first: bool, once: bool) -> Iterator[str]:
+    """Every string and integer scalar (and dictionary key) of a decoded property list in walk order.
+
+    ``keys_first`` reads each dictionary key before its value (the displayed ``key: value`` order),
+    otherwise a dictionary's values are read together, then its keys. ``once`` visits each object once."""
+    # WHY: a binary property list decodes a repeated object reference to the same Python object, so checking each
+    # object once bounds the evidence text by the file's own object table instead of its reference fan-out.
+    seen: set[int] = set()
+    pending: list[Iterator[object]] = [iter((root,))]
+    while pending:
+        try:
+            value = next(pending[-1])
+        except StopIteration:
+            pending.pop()
+            continue
+        if not isinstance(value, (dict, list, str, int)) or (once and id(value) in seen):
+            continue
+        seen.add(id(value))
+        if isinstance(value, (dict, list)):
+            pending.append(_plist_children(value, keys_first=keys_first))
+        elif isinstance(value, str):
+            yield value.strip()
+        else:
+            try:
+                yield str(value)
+            except ValueError:
+                continue
+
+
+def build_plist_preview(source_path: Path) -> dict[str, object]:
+    """Bounded key paths and typed values, never a rendered executable document."""
+    if is_secret_store_path(source_path):
+        return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+    try:
+        with source_path.open("rb") as handle:
+            raw = handle.read(STRUCTURED_PREVIEW_MAX_BYTES + 1)
+        if len(raw) > STRUCTURED_PREVIEW_MAX_BYTES:
+            return {
+                "preview_type": "binary",
+                "message": f"Property list preview exceeds {STRUCTURED_PREVIEW_MAX_BYTES} bytes.",
+            }
+        if not raw.startswith(b"bplist"):
+            original = decode_text_bytes(raw)
+            if redact_document_text(source_path, original) != original:
+                return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+        root = plistlib.loads(raw)
+    except (OSError, ValueError, LookupError, AttributeError, TypeError, OverflowError, RecursionError, ExpatError) as exc:
+        # WHY: plistlib quotes decoded evidence (a dangling key, an unparsable integer or real) in its error text,
+        # after comments and character references were resolved, so only the exception type is disclosed.
+        return {"preview_type": "binary", "message": f"Property list parse failed ({type(exc).__name__})."}
+
+    # WHY: Path labels can split a secret spanning multiple scalars in the property list evidence.
+    pending: list[tuple[int | None, Iterator[object]]] = [(None, iter((root,)))]
+    active: set[int] = set()
+    scalars: list[str] = []
+    chars = 0
+    remaining = STRUCTURED_PREVIEW_MAX_BYTES
+    stopped: str | None = None
+    while pending:
+        owner, children = pending[-1]
+        try:
+            value = next(children)
+        except StopIteration:
+            pending.pop()
+            if owner is not None:
+                active.remove(owner)
+            continue
+        remaining -= 1
+        if remaining < 0:
+            stopped = f"Property list preview expands beyond {STRUCTURED_PREVIEW_MAX_BYTES} values."
+            break
+        if isinstance(value, (dict, list)):
+            identity = id(value)
+            if identity in active:
+                stopped = stopped or "Property list preview stopped at a cyclic reference."
+                continue
+            active.add(identity)
+            # WHY: recheck shared evidence scalars in each context, without revisiting cycles; each dictionary
+            # key is read before its value, the order the evidence is displayed in (``key: value``).
+            pending.append((identity, _plist_children(value, keys_first=True)))
+        elif isinstance(value, (str, int)):
+            try:
+                scalar = str(value).strip()
+            except ValueError as exc:
+                stopped = f"Property list value cannot be formatted: {exc}"
+                break
+            chars += len(scalar) + 1
+            if chars > STRUCTURED_PREVIEW_MAX_BYTES:
+                stopped = f"Property list preview text expands beyond {STRUCTURED_PREVIEW_MAX_BYTES} bytes."
+                break
+            scalars.append(scalar)
+    # WHY: a secret split across a key and its value, or across two values of one dictionary, is adjacent in
+    # only one of the two reading orders of the property list evidence, so both are checked.
+    if stopped is not None:
+        # WHY: shared containers repeat scalars far beyond the file's bytes, so after a guard trips each scalar object is checked once, in walk order, and the hex fallback is withheld if any holds a secret.
+        checks = [" ".join(_plist_scalars(root, keys_first=keys_first, once=True)) for keys_first in (True, False)]
+    else:
+        checks = [" ".join(scalars), " ".join(_plist_scalars(root, keys_first=False, once=False))]
+    if any(redact_document_text(source_path, check) != check for check in checks):
+        return {"preview_type": "text", "text": WITHHELD_TEXT, "redacted": True}
+    if stopped is not None:
+        return {"preview_type": "binary", "message": stopped}
+
+    redacted = False
+    truncated = False
+    lines: list[str] = []
+
+    def text(value: str, cap: int) -> str:
+        nonlocal truncated, redacted
+        safe = redact_document_text(source_path, value)
+        redacted = redacted or safe != value
+        if len(safe) > cap:
+            truncated = True
+            safe = safe[:cap] + "…"
+        return json.dumps(safe, ensure_ascii=False)
+
+    def visit(value: object, path: str, depth: int) -> None:
+        nonlocal truncated
+        if len(lines) >= JSON_PREVIEW_ITEM_LIMIT:
+            truncated = True
+            return
+        if isinstance(value, dict):
+            lines.append(f"{path}: 사전 (키 {len(value)}개)")
+            if depth < 4:
+                for key, item in islice(value.items(), JSON_PREVIEW_ITEM_LIMIT):
+                    label = text(key, 80) if isinstance(key, str) else f"<{type(key).__name__} key>"
+                    visit(item, f"{path}[{label}]", depth + 1)
+            truncated = truncated or len(value) > JSON_PREVIEW_ITEM_LIMIT or (depth >= 4 and bool(value))
+        elif isinstance(value, list):
+            lines.append(f"{path}: 배열 (항목 {len(value)}개)")
+            if depth < 4:
+                for index, item in enumerate(value[:JSON_PREVIEW_ITEM_LIMIT]):
+                    visit(item, f"{path}[{index}]", depth + 1)
+            truncated = truncated or len(value) > JSON_PREVIEW_ITEM_LIMIT or (depth >= 4 and bool(value))
+        elif isinstance(value, bytes):
+            lines.append(f"{path}: 이진 데이터 ({len(value)}바이트)")
+        elif isinstance(value, datetime):
+            # WHY: A naive plistlib timestamp represents UTC, not local time.
+            moment = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value.astimezone(timezone.utc)
+            lines.append(f"{path}: 날짜 {moment.isoformat().replace('+00:00', 'Z')} (UTC)")
+        elif isinstance(value, plistlib.UID):
+            lines.append(f"{path}: UID {value.data}")
+        else:
+            lines.append(f"{path}: {text(value, 256) if isinstance(value, str) else repr(value)}")
+
+    try:
+        visit(root, "$", 0)
+    except ValueError as exc:
+        return {"preview_type": "binary", "message": f"Property list value cannot be formatted: {exc}"}
+    body = "\n".join(lines)
+    return {
+        "preview_type": "text",
+        "text": body[:20000],
+        "redacted": redacted,
+        "truncated": truncated or len(body) > 20000,
+        "viewer_metadata": structured_viewer_metadata("plist", "bounded-plist-parse", "available"),
+    }
 
 
 def build_json_preview(source_path: Path, suffix: str) -> dict[str, object]:
@@ -62,6 +234,9 @@ def build_json_preview_from_text(
     every parsed string, where ``\\u`` escapes and ``\\n`` in a PEM block are decoded."""
     masked = redact_document_text(path, text)
     redacted = masked != text
+    withhold_line_numbers = suffix != ".json" and redacted
+    summary_truncated = False
+    line_info: dict[str, object] = {}
     try:
         if suffix == ".json":
             parsed = json.loads(masked)
@@ -70,24 +245,39 @@ def build_json_preview_from_text(
             preview = summarize_json_value(data)
             formatted = json.dumps(data, ensure_ascii=False, indent=2)
             item_count = json_item_count(data)
+            summary_truncated = item_count > JSON_PREVIEW_ITEM_LIMIT
         else:
             rows = []
             errors = []
-            for line_number, line in enumerate(masked.splitlines(), start=1):
+            displayed = []
+            records = []
+            lines = masked.removesuffix("\n").split("\n", JSON_PREVIEW_ITEM_LIMIT)
+            for line_number, line in enumerate(lines, start=1):
+                if line_number > JSON_PREVIEW_ITEM_LIMIT:
+                    summary_truncated = True
+                    break
+                displayed.append(line)
                 if not line.strip():
                     continue
-                if len(rows) >= JSON_PREVIEW_ITEM_LIMIT:
-                    break
                 try:
                     parsed = json.loads(line)
                 except json.JSONDecodeError as exc:
                     errors.append({"line": line_number, "error": str(exc)})
                     continue
                 value = redact_json_value(path, parsed)
-                redacted = redacted or value != parsed
+                if value != parsed:
+                    redacted = True
+                    displayed[-1] = json.dumps(value, ensure_ascii=True)
                 rows.append({"line": line_number, "value": summarize_json_value(value)})
-            preview = {"type": "jsonl", "rows": rows, "errors": errors[:5]}
-            formatted = "\n".join(masked.splitlines()[:JSON_PREVIEW_ITEM_LIMIT])
+                keys = list(value)[:6] if isinstance(value, dict) else []
+                records.append({"line": line_number, "keys": [key[:80] for key in keys]})
+            preview = {"type": "jsonl", "rows": rows, "errors": errors[:5], "error_count": len(errors)}
+            line_info = {
+                "records": records,
+                "invalid_count": len(errors),
+                "invalid_lines": [error["line"] for error in errors[:5]],
+            }
+            formatted = "\n".join(displayed)
             item_count = len(rows)
     except json.JSONDecodeError as exc:
         return {
@@ -98,18 +288,31 @@ def build_json_preview_from_text(
             "redacted": redacted,
             "viewer_metadata": structured_viewer_metadata("json", "parse-fallback-text", "parse-failed"),
         }
+    if withhold_line_numbers:
+        # WHY: Masking can collapse lines, so JSONL preview numbers no longer identify
+        # source records or parse errors. Keep the redacted values without those numbers.
+        preview = {
+            "type": "jsonl",
+            "rows": [{"value": row["value"]} for row in rows],
+            "errors": [{"error": error["error"]} for error in errors[:5]],
+            "error_count": len(errors),
+        }
+        line_info = {"invalid_count": len(errors)}
+        strategy = "redacted-jsonl-text"
+        redacted = True
     return {
         "preview_type": "json",
         "message": message,
         "text": formatted[:20000],
-        "truncated": len(formatted) > 20000,
+        "truncated": len(formatted) > 20000 or (suffix != ".json" and summary_truncated),
         "redacted": redacted,
         "viewer_metadata": structured_viewer_metadata("json", strategy, "available"),
         "json": {
             "summary": preview,
             "item_count": item_count,
             "item_limit": JSON_PREVIEW_ITEM_LIMIT,
-            "truncated": item_count >= JSON_PREVIEW_ITEM_LIMIT,
+            "truncated": summary_truncated,
+            "line_info": line_info,
         },
     }
 

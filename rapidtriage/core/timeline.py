@@ -526,12 +526,6 @@ FILE_EVENT_FIELDS: tuple[tuple[str, str], ...] = (
     ("fs_accessed_at", "accessed"),
     ("fs_changed_at", "mft-changed"),
 )
-# Kept for compatibility with older imports; the generic walker is gone.
-TIMESTAMP_EVENT_NAMES: dict[str, str] = {
-    field.path.rsplit(".", 1)[-1].replace("[*]", "").replace("[]", ""): field.label
-    for fields in TIMELINE_FIELD_MAP.values()
-    for field in fields
-}
 
 
 # Bounded display previews (the full value stays in the source record):
@@ -2168,13 +2162,6 @@ def timestamp_to_epoch(value: str) -> float:
     if parsed is None:
         return float("-inf")
     return (parsed - dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)).total_seconds()
-
-
-def coerce_utc_timestamp(value: object, *, fallback: object = None) -> str | None:
-    if isinstance(value, (float, int)) and not isinstance(value, bool):
-        return dt.datetime.fromtimestamp(float(value), dt.timezone.utc).isoformat()
-    parsed = parse_iso_utc(fallback)
-    return parsed.isoformat() if parsed is not None else None
 
 
 def build_timeline_report(payload: Mapping[str, object]) -> str:

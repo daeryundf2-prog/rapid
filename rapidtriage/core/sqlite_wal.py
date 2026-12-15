@@ -13,6 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
+from .artifact_store import sha256_file as file_sha256
 from .docs import write_result
 
 SQLITE_WAL_PREVIEW_VERSION = "sqlite-wal-recovery-mvp-preview-v1"
@@ -1349,6 +1350,79 @@ def sqlite_table_columns(connection: sqlite3.Connection, table_name: str) -> lis
     ]
 
 
+SQLITE_DELETED_RECORD_ROW_CAP = 20
+SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION = "sqlite-freelist-deleted-record-scan-v1"
+
+
+def sqlite_freelist_deleted_table_rows(
+    database_path: Path, *, max_rows: int = SQLITE_DELETED_RECORD_ROW_CAP
+) -> list[dict[str, object]]:
+    """Recover readable table-leaf cells still sitting in this database's freelist pages.
+
+    WHY: freeing a page only unlinks it from the freelist/btree as evidence of allocator
+    bookkeeping; SQLite never zeroes the bytes, so a table-leaf page freed by a DELETE
+    without a VACUUM keeps its old cells readable until the page is reused.
+    """
+    header_profile = sqlite_database_header_profile(database_path)
+    freelist_profile = sqlite_freelist_profile(database_path, header_profile)
+    if freelist_profile.get("status") != "parsed":
+        return []
+    page_size = int(header_profile.get("page_size") or 0)
+    if page_size <= 0:
+        return []
+    try:
+        data = database_path.read_bytes()
+    except OSError:
+        return []
+    rootpage_map = sqlite_schema_rootpage_map(sqlite_schema_profile(database_path))
+    leaf_pages: list[int] = []
+    for trunk in freelist_profile.get("trunk_pages", []):
+        if isinstance(trunk, dict):
+            leaf_pages.extend(int(leaf) for leaf in trunk.get("leaf_pages_preview", []) or [])
+    rows: list[dict[str, object]] = []
+    for page_number in leaf_pages:
+        if len(rows) >= max_rows:
+            break
+        page_offset = (page_number - 1) * page_size
+        if page_offset < 0 or page_offset + page_size > len(data):
+            continue
+        page_bytes = data[page_offset : page_offset + page_size]
+        page_profile = sqlite_page_profile(page_number=page_number, page=page_bytes, page_size=page_size)
+        cell_profile = page_profile.get("cell_profile")
+        if page_profile.get("page_type") != "leaf-table-btree-page" or not isinstance(cell_profile, dict):
+            continue
+        table = rootpage_map.get(page_number)
+        for cell in cell_profile.get("cells", []):
+            if len(rows) >= max_rows:
+                break
+            if not isinstance(cell, dict) or cell.get("status") != "parsed":
+                continue
+            schema_mapping = sqlite_cell_schema_mapping(cell, table) if isinstance(table, dict) else {"status": "unavailable"}
+            record_profile = cell.get("record_profile")
+            values_preview = (
+                record_profile.get("values_preview", [])
+                if isinstance(record_profile, dict)
+                else []
+            )
+            rows.append(
+                {
+                    "page_number": page_number,
+                    "byte_offset": page_offset + int(cell.get("cell_offset") or 0),
+                    "rowid": cell.get("rowid"),
+                    "table_guess": table.get("name") if isinstance(table, dict) else "unknown",
+                    "table_guess_reason": (
+                        "schema-rootpage-still-matches-this-freed-page"
+                        if isinstance(table, dict)
+                        else "freed-page-no-longer-matches-any-table-rootpage"
+                    ),
+                    "schema_mapping": schema_mapping,
+                    "values_preview": values_preview,
+                    "payload_sha256": cell.get("payload_sha256"),
+                }
+            )
+    return rows
+
+
 def missing_file_row(path: Path) -> dict[str, object]:
     return {"path": str(path), "exists": False, "size_bytes": 0, "sha256": None}
 
@@ -1356,14 +1430,6 @@ def missing_file_row(path: Path) -> dict[str, object]:
 def file_row(path: Path) -> dict[str, object]:
     stat = path.stat()
     return {"path": str(path), "exists": True, "size_bytes": stat.st_size, "sha256": file_sha256(path)}
-
-
-def file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(chunk)
-    return digest.hexdigest()
 
 
 def stable_sqlite_wal_hash(payload: object) -> str:

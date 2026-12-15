@@ -243,6 +243,41 @@ class EvidencePathCacheTests(unittest.TestCase):
             sys.version_info < (3, 12),
         )
 
+    def test_cached_literal_pattern_drops_an_out_of_root_link(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            base = Path(tmp_dir)
+            root = base / "evidence"
+            (root / "Users/a").mkdir(parents=True)
+            (root / "Users/a/profile.dat").write_bytes(b"x" * 32)
+            outside = base / "outside"
+            outside.mkdir()
+            (outside / "profile.dat").write_bytes(b"o" * 32)
+            (root / "Users/c").mkdir(parents=True)
+            # WHY: a cached rglob literal probes only the directories the snapshot lists;
+            # without an ordinary in-root entry here the snapshot has no ``Users/c`` and base
+            # drops the link by accident, leaving the regression no evidence to fail on
+            # (re-review P3-2).
+            (root / "Users/c/notes.txt").write_bytes(b"n")
+            try:
+                os.symlink(outside / "profile.dat", root / "Users/c/profile.dat")
+            except (OSError, NotImplementedError):
+                self.skipTest("this platform cannot create a file symlink")
+            # WHY: a Python <3.12 rglob literal match probes each directory for the
+            # pattern's own bytes, so the mock forces that branch on 3.12.
+            with mock.patch.object(files_module, "_literal_pattern_uses_pattern_casing", return_value=True):
+                uncached = collect(root, "profile.dat")
+                enable_evidence_path_cache()
+                try:
+                    list(iter_evidence_paths(root, "*"))
+                    cached = collect(root, "profile.dat")
+                finally:
+                    disable_evidence_path_cache()
+        # WHY: the uncached walk drops a path whose link target leaves the evidence root, so
+        # the cached literal answer must drop that same row (review P3-2); the fixture keeps
+        # the outside target alive so only the guard can exclude the link.
+        self.assertEqual(uncached, [str(root / "Users" / "a" / "profile.dat")])
+        self.assertEqual(cached, uncached)
+
     def test_nested_enable_keeps_cache_until_last_disable(self) -> None:
         enable_evidence_path_cache()
         enable_evidence_path_cache()

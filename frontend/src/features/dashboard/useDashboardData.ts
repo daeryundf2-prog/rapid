@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { getReviewCounts, listSavedSearches } from "../../api/caseDb";
 import { ApiError, api } from "../../api/client";
-import { getCaseNotes, getRunDashboard } from "../../api/dashboard";
+import { getCaseNotes, getRunBriefing, getRunDashboard } from "../../api/dashboard";
 import {
   getRunIssues,
   getRunSummary,
@@ -88,7 +88,13 @@ export function useDashboardData(runId: string) {
     enabled: completed,
     retry: false,
   });
-  return { detail, completed, summary, tree, review, saved, dashboard, notes, issues };
+  const briefing = useQuery({
+    queryKey: ["run-briefing", runId],
+    queryFn: () => getRunBriefing(runId),
+    enabled: completed,
+    retry: false,
+  });
+  return { detail, completed, summary, tree, review, saved, dashboard, notes, issues, briefing };
 }
 
 export type DashboardData = ReturnType<typeof useDashboardData>;

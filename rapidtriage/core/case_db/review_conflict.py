@@ -32,6 +32,7 @@ __all__ = [
     "EXPECTATION_KEYS",
     "EXPECTED_UPDATED_AT_KEY",
     "EXPECTED_VERSION_KEY",
+    "HISTORY_VERSION_SQL",
     "ReviewConflictError",
     "mark_version",
     "review_conflicts",
@@ -55,7 +56,7 @@ EXPECTATION_KEYS = (EXPECTED_VERSION_KEY, EXPECTED_UPDATED_AT_KEY)
 _LOCATOR_KEYS = ("collection", "kind", "locator")
 # History versions a conflict lists (newest first).
 _CHANGES_LIMIT = 20
-_HISTORY_VERSION_SQL = (
+HISTORY_VERSION_SQL = (
     "(SELECT COALESCE(MAX(h.version), 0) FROM review_mark_history h WHERE h.case_id = review_mark.case_id "
     "AND h.target_type = review_mark.target_type AND h.target_id = review_mark.target_id)"
 )
@@ -87,7 +88,7 @@ def _expected_version(value: object) -> int:
 def _mark_row(connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str) -> sqlite3.Row | None:
     return connection.execute(
         "SELECT status, include_in_report, note, tags_json, reviewer, updated_at, "
-        f"{verdict_select_sql(connection)}, {_HISTORY_VERSION_SQL} AS history_version, "
+        f"{verdict_select_sql(connection)}, {HISTORY_VERSION_SQL} AS history_version, "
         f"{ACTIVE_MARK_SQL} AS active FROM review_mark "
         "WHERE case_id = ? AND target_type = ? AND target_id = ? LIMIT 1",
         (case_id, target_type, target_id),

@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from rapidtriage.api.app import artifact_sort
 from rapidtriage.core.native_accel import extension
+from rapidtriage.core.native_engines import warn_fallback_notice
 
 # The fixed seed and time/number/object/text mutations come from the slice d
 # prototype's fuzz_rowscan.py. The base rows and profiles below are synthetic.
@@ -169,6 +170,8 @@ class ViewerSortScanTests(unittest.TestCase):
         self.records = Path(temp.name) / "rows.jsonl"
 
     def test_unknown_setting_points_to_the_engine_on_a_ready_sort_page(self):
+        warn_fallback_notice.cache_clear()
+        self.addCleanup(warn_fallback_notice.cache_clear)
         self.records.write_bytes(b'{"details":{"level":1}}')
         with self.assertLogs("rapidtriage.core.native_engines", level="WARNING") as logs:
             index = build(self.records, "details.level", None, "typo")

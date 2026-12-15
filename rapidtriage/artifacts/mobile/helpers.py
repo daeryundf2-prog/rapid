@@ -9,6 +9,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
+from .._shared import sha256_text
 from .constants import (
     CHAT_APP_GAP_IDS,
 )
@@ -848,10 +849,6 @@ def unique_non_empty(values: Iterable[str]) -> list[str]:
         if value and value not in result:
             result.append(value)
     return result
-
-
-def sha256_text(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
 
 
 def optional_text(value: object) -> str:

@@ -1,4 +1,4 @@
-# RapidTriage Fresh Machine Smoke Test
+# Rapid Fresh Machine Smoke Test
 
 Use this checklist before claiming a release is usable by a normal Windows/macOS analyst.
 

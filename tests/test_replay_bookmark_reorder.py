@@ -76,7 +76,6 @@ class ReplayBookmarkReorderTests(unittest.TestCase):
         (decision,) = record["case_bookmarks"]
         return decision
 
-    @unittest.expectedFailure  # PR #221 resolves or rejects the moved bookmark by digest.
     def test_reordered_original_carries_the_unique_reviewed_row(self):
         self.bookmark("/artifacts/0")
         decision = self.replay_bookmark([1, 0], [0, 1])
@@ -95,14 +94,12 @@ class ReplayBookmarkReorderTests(unittest.TestCase):
             ("reviewed", "relevant", True),
         )
 
-    @unittest.expectedFailure  # PR #221 resolves or rejects the moved bookmark by digest.
     def test_moved_row_carries_after_its_original_index_disappears(self):
         self.bookmark("/artifacts/1")
         decision = self.replay_bookmark([1], [1, 0])
         self.assertTrue(decision["carried"], decision)
         self.assertEqual(decision["replay_pointer"], "/artifacts/0")
 
-    @unittest.expectedFailure  # PR #221 resolves or rejects the moved bookmark by digest.
     def test_original_duplicates_leave_the_moved_bookmark_ambiguous(self):
         self.bookmark("/artifacts/0")
         decision = self.replay_bookmark([1, 0, 0], [1, 0])
@@ -110,7 +107,6 @@ class ReplayBookmarkReorderTests(unittest.TestCase):
         self.assertEqual(decision["reason"], "original-row-ambiguous")
         self.assertFalse((self.replay / carry.CASE_JSON_FILE_NAME).exists())
 
-    @unittest.expectedFailure  # PR #221 resolves or rejects the moved bookmark by digest.
     def test_replay_duplicates_leave_the_moved_bookmark_ambiguous(self):
         self.bookmark("/artifacts/0")
         decision = self.replay_bookmark([1, 0], [1, 0, 0])

@@ -62,7 +62,13 @@ export function itemSeal(item: CaseEvidence): SealKind {
 
 export function itemSealWord(item: CaseEvidence): string {
   if (!isHashable(item)) return item.size_bytes === null ? "해당 없음 (폴더)" : "해당 없음";
-  return ITEM_WORD[item.hash_status] ?? item.hash_status_label ?? item.hash_status;
+  const word = ITEM_WORD[item.hash_status] ?? item.hash_status_label ?? item.hash_status;
+  // WHY: a match names the digest reference it was checked against; a mismatch stays plain.
+  if (item.hash_status === "matched") {
+    const reference = referenceLabel(item);
+    return reference ? `${word} · ${reference}` : word;
+  }
+  return word;
 }
 
 /**
@@ -99,6 +105,23 @@ export function comparedAlgorithm(item: CaseEvidence): "md5" | "sha1" | "sha256"
   if (item.hash_compared_algorithm) return item.hash_compared_algorithm;
   // Older or partial payloads may omit the expected value (or the digests).
   return EXPECTED_LENGTH[(item.hash_expected ?? "").length];
+}
+
+/** WHY: a match/mismatch names which digest reference it compared (the EWF's embedded hash or the examiner's entered value); undefined before a hash finishes, and older payloads default to "user_expected". */
+export function comparedReference(item: CaseEvidence): "ewf_embedded" | "user_expected" | undefined {
+  if (item.hash_status !== "matched" && item.hash_status !== "mismatched") return undefined;
+  return item.hash_reference ?? "user_expected";
+}
+
+/** WHY: plain Korean for the digest reference a match compared ("E01 내장 MD5" / "입력한 기대값"; "" when none). */
+export function referenceLabel(item: CaseEvidence): string {
+  const reference = comparedReference(item);
+  if (!reference) return "";
+  if (reference === "ewf_embedded") {
+    const algorithm = comparedAlgorithm(item);
+    return algorithm ? `E01 내장 ${digestLabel(algorithm)}` : "E01 내장 해시";
+  }
+  return "입력한 기대값";
 }
 
 /** First 8 hex characters of the digest the match compared (its computed value, else the expected one). */
@@ -259,12 +282,12 @@ export function unhashableSentence(seal: Seal): string {
 export function associationSentence(seal: Seal): string {
   if (seal.association === "forced") {
     const paths = seal.forced
-      ? ` (런 입력 ${seal.forced.run_root} · 등록 증거 ${seal.forced.evidence_path})`
+      ? ` (처리 작업 입력 ${seal.forced.run_root} · 등록 증거 ${seal.forced.evidence_path})`
       : "";
-    return `이 런은 경로가 다른 증거에 강제 연결됐습니다${paths}. 등록 증거의 해시 검증은 이 런이 처리한 입력을 대조한 것이 아닙니다.`;
+    return `이 처리 작업은 경로가 다른 증거에 강제 연결됐습니다${paths}. 등록 증거의 해시 검증은 이 처리 작업이 처리한 입력을 대조한 것이 아닙니다.`;
   }
   if (seal.association === "unresolved")
-    return "이 런이 처리한 증거를 케이스에서 특정할 수 없어 어떤 해시 대조도 이 런에 적용하지 않습니다.";
+    return "이 처리 작업이 처리한 증거를 케이스에서 특정할 수 없어 어떤 해시 대조도 이 처리 작업에 적용하지 않습니다.";
   return "";
 }
 
@@ -274,8 +297,8 @@ export function sealSentence(seal: Seal): string {
   const meta = SEAL_META[seal.kind];
   const parts = [`증거 무결성: ${meta.label}`];
   if (seal.stampText) parts.push(seal.stampText);
-  if (seal.association === "forced") parts.push("강제 연결된 증거 (런 입력과 경로가 다름)");
-  if (seal.association === "unresolved") parts.push("이 런의 증거를 특정할 수 없음");
+  if (seal.association === "forced") parts.push("강제 연결된 증거 (처리 작업 입력과 경로가 다름)");
+  if (seal.association === "unresolved") parts.push("이 처리 작업의 증거를 특정할 수 없음");
   if (seal.unhashable.length) parts.push(`폴더 증거 ${seal.unhashable.length}건 해시 없음`);
   if (seal.items.length > 1) parts.push(`증거 ${seal.items.length}건`);
   return parts.join(", ");

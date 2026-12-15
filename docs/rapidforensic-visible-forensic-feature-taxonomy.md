@@ -1,4 +1,4 @@
-# RapidForensic 사용자 노출 포렌식 기능 세분화
+# Rapid 사용자 노출 포렌식 기능 세분화
 
 최신화 기준: 2026-05-15, branch `codex/rapidforensic-complete`, remote `origin/codex/rapidforensic-complete`.
 
@@ -708,7 +708,7 @@ GUI 표시 권장:
 
 ## 22. 2026-05-14 구현 반영: GUI capability model 1차 연결
 
-이번 라운드에서 단순 문서 분류를 실제 GUI 설정으로 옮겼다. `rapidtriage/web/static/app_workbench_config.js`에 `VISIBLE_FORENSIC_CAPABILITY_GROUPS`와 `VISIBLE_CAPABILITY_STATUS_LABELS`를 추가했고, `rapidtriage/web/static/app.js`의 기능 지도 카드가 각 대분류 아래의 세부 기능 단계와 상태를 같이 보여주도록 연결했다.
+이번 라운드에서 단순 문서 분류를 실제 GUI 설정으로 옮겼다. 당시 v1 콘솔의 `app_workbench_config.js`에 `VISIBLE_FORENSIC_CAPABILITY_GROUPS`와 `VISIBLE_CAPABILITY_STATUS_LABELS`를 추가했고, v1 `app.js`의 기능 지도 카드가 각 대분류 아래의 세부 기능 단계와 상태를 같이 보여주도록 연결했다. (v1 콘솔은 이후 삭제됐다. 기능 목록 API는 `rapidtriage/core/visible_capabilities.py`에 남아 있다.)
 
 완료된 점:
 
@@ -735,7 +735,7 @@ GUI 표기 방식:
 4. 기능 지도의 통계에는 대분류 수, 기존 function 수, 새 visible step 수가 함께 나온다.
 5. capability chip에는 `data-capability-filter`와 `data-capability-tab`이 붙어, chip을 누르면 대분류 필터가 아니라 해당 세부 기능의 대표 키워드로 바로 이동한다.
 6. 완료된 run을 열 때 GUI가 `/api/runs/{run_id}/capabilities`를 읽어 capability별 `signal_count`를 chip에 표시한다. 신호가 있는 chip은 `has-signals` 스타일로 강조된다.
-7. Python API taxonomy와 JS GUI taxonomy가 어긋나지 않도록, 모든 Python capability id가 `app_workbench_config.js`에도 존재하는지 정적 테스트로 고정했다.
+7. Python API taxonomy와 JS GUI taxonomy가 어긋나지 않도록, 모든 Python capability id가 당시 v1 콘솔의 `app_workbench_config.js`에도 존재하는지 정적 테스트로 고정했다(v1 콘솔과 함께 이후 삭제됨).
 
 이번에 해결한 부족점:
 
@@ -808,7 +808,7 @@ GUI 표기 방식:
 
 구현 반영:
 
-1. `rapidtriage/web/static/app_workbench_config.js`에 위 capability group과 chip을 추가했다.
+1. 당시 v1 콘솔의 `app_workbench_config.js`(이후 삭제됨)에 위 capability group과 chip을 추가했다.
 2. `rapidtriage/core/visible_capabilities.py`에도 동일 capability를 추가해 `/api/forensic-capabilities`와 `/api/runs/{run_id}/capabilities`에서 같은 taxonomy가 보인다.
 3. 정적 테스트는 대표 capability ID가 GUI 설정에 반드시 노출되는지 확인한다.
 4. API 테스트는 AnyDesk, USBSTOR/setupapi, Print Spooler 같은 샘플 artifact row가 capability signal로 잡히는지 확인한다.
@@ -1157,7 +1157,7 @@ GUI 노출 계약:
 
 중요한 제한:
 
-1. FDE unlock 자체는 아직 외부 workflow다. RapidTriage는 키를 보관하거나 on-the-fly decryption을 수행하지 않는다.
+1. FDE unlock 자체는 아직 외부 workflow다. Rapid는 키를 보관하거나 on-the-fly decryption을 수행하지 않는다.
 2. Snapshot 후보는 mounted/exported folder 기준이며, E01 내부 VSS/APFS snapshot을 직접 mount하는 기능은 아직 아니다.
 3. Carving은 bounded signature 후보 탐지이며 전체 비할당 영역 구조 분석이나 SQLite deleted-row 복원과 동일하지 않다.
 
@@ -1176,7 +1176,7 @@ EVTX provider message rendering, EVTX corrupt/deleted recovery, Registry deleted
 검증 포인트:
 
 1. `tests/test_rapidtriage_web_static.py::test_visible_capability_registry_has_gui_contract_for_every_feature`가 세 capability의 상태를 `partial`로 확인하고 실제 artifact type을 검증한다.
-2. `tests/test_rapidtriage_web_static.py::test_hidden_forensic_capabilities_are_exposed_as_visible_steps`가 EVTX recovery manifest와 Registry recovery manifest term이 GUI 설정에 노출되는지 확인한다.
+2. `tests/test_rapidtriage_web_static.py::test_hidden_forensic_capabilities_are_exposed_as_visible_steps`가 EVTX recovery manifest와 Registry recovery manifest term이 GUI 설정에 노출되는지 확인했다(v1 콘솔 정적 테스트, 이후 삭제됨).
 3. `docs/rapidtriage-output-schemas.md`의 artifact type 목록에 `eventlog-record-candidate`를 명시해 source-search/review/report 쪽 산출물 계약과 맞췄다.
 
 중요한 제한:
@@ -1187,7 +1187,7 @@ EVTX provider message rendering, EVTX corrupt/deleted recovery, Registry deleted
 
 ## 37. 2026-05-14 구현 반영: proprietary container/mailbox workflow 노출 정정
 
-AD1/L01/Lx01/AFF/AFF4/XVA와 PST/OST/MSG는 "외부 도구 없이는 완전 네이티브 파싱 불가"라는 이유로 GUI에서 외부필요처럼 보였지만, 실제로는 RapidTriage가 source hash, export-first workflow, sidecar manifest, bounded candidate inventory, citation manifest를 이미 만든다. 따라서 사용자는 기능 카드에서 이 결과를 찾아야 하며, 상태는 `외부 자료 필요`가 아니라 `부분 구현`이 정확하다.
+AD1/L01/Lx01/AFF/AFF4/XVA와 PST/OST/MSG는 "외부 도구 없이는 완전 네이티브 파싱 불가"라는 이유로 GUI에서 외부필요처럼 보였지만, 실제로는 Rapid가 source hash, export-first workflow, sidecar manifest, bounded candidate inventory, citation manifest를 이미 만든다. 따라서 사용자는 기능 카드에서 이 결과를 찾아야 하며, 상태는 `외부 자료 필요`가 아니라 `부분 구현`이 정확하다.
 
 부분 구현으로 승격한 capability:
 
@@ -1210,7 +1210,7 @@ AD1/L01/Lx01/AFF/AFF4/XVA와 PST/OST/MSG는 "외부 도구 없이는 완전 네�
 
 ## 38. 2026-05-14 구현 반영: FDE unlock operator runbook
 
-BitLocker, FileVault, LUKS는 포렌식 입력 단계에서 매우 중요하지만 RapidTriage가 임의로 키를 추출하거나 암호화 볼륨을 on-the-fly로 해제하는 기능은 아직 없다. 이번 라운드에서는 이 항목을 `외부 자료 필요`로 정직하게 유지하되, 분석자가 GUI/API preflight에서 바로 다음 행동을 알 수 있도록 `fde_operator_runbook`을 `recovery_unlock_profile.fde_unlock_workflow`에 추가했다.
+BitLocker, FileVault, LUKS는 포렌식 입력 단계에서 매우 중요하지만 Rapid가 임의로 키를 추출하거나 암호화 볼륨을 on-the-fly로 해제하는 기능은 아직 없다. 이번 라운드에서는 이 항목을 `외부 자료 필요`로 정직하게 유지하되, 분석자가 GUI/API preflight에서 바로 다음 행동을 알 수 있도록 `fde_operator_runbook`을 `recovery_unlock_profile.fde_unlock_workflow`에 추가했다.
 
 추가된 산출물:
 
@@ -1218,7 +1218,7 @@ BitLocker, FileVault, LUKS는 포렌식 입력 단계에서 매우 중요하지�
 | --- | --- |
 | `fde_operator_runbook.profile_version` | runbook schema version. 현재 `fde-operator-runbook-v1`이다. |
 | `fde_operator_runbook.product_hints` | bounded prefix scan에서 탐지한 BitLocker/FileVault/LUKS 후보. |
-| `fde_operator_runbook.accepted_inputs` | RapidTriage가 후속 분석에 받을 수 있는 decrypted mounted folder, decrypted raw/export image, vendor/tool manifest, authority note/unlock log 목록. |
+| `fde_operator_runbook.accepted_inputs` | Rapid가 후속 분석에 받을 수 있는 decrypted mounted folder, decrypted raw/export image, vendor/tool manifest, authority note/unlock log 목록. |
 | `fde_operator_runbook.unlock_tracks` | BitLocker/FileVault/LUKS별 필요한 자료, operator tool 예시, 보고서에 붙일 proof checklist. |
 | `fde_operator_runbook.qc_checklist` | source hash, authority note, unlock log, decrypted export hash, decrypted root 재분석 여부를 확인하는 QC 항목. |
 | `fde_operator_runbook.report_blockers` | 법정 제출 전 반드시 해소해야 할 blocker. |
@@ -1232,7 +1232,7 @@ BitLocker, FileVault, LUKS는 포렌식 입력 단계에서 매우 중요하지�
 중요한 제한:
 
 1. 이 변경은 FDE unlock 자체를 구현한 것이 아니다. 키/패스워드/복구키, 외부 unlock log, decrypted export는 운영자가 제공해야 한다.
-2. RapidTriage는 현재 키 vault, BitLocker protector decode, FileVault/APFS encrypted volume direct unlock, LUKS header deep unlock을 수행하지 않는다.
+2. Rapid는 현재 키 vault, BitLocker protector decode, FileVault/APFS encrypted volume direct unlock, LUKS header deep unlock을 수행하지 않는다.
 3. 상용급으로 올리려면 실제 BitLocker/FileVault/LUKS fixture, lawful key workflow, 외부 도구 버전/명령 로그, source/decrypted hash chain, decrypted root 재분석 결과가 필요하다.
 
 ## 39. 2026-05-14 구현 반영: EventLog USB/WLAN/Print/BITS provider 피벗
@@ -1277,7 +1277,7 @@ SQLite 기반 아티팩트는 브라우저 History, 카카오톡, Sticky Notes, 
 
 1. `tests/test_rapidtriage_api.py::test_source_preview_sqlite_discloses_sidecar_review_state`가 SQLite source preview에서 SHM sidecar를 감지하고 `requires_wal_review`, manifest hash, GUI review feature가 노출되는지 검증한다.
 2. `tests/test_rapidtriage_api.py::test_sqlite_wal_sidecar_header_profile_counts_frames`가 WAL header magic/page size/estimated frame count parser를 검증한다.
-3. `tests/test_rapidtriage_web_static.py::test_workbench_review_queue_and_schema_visibility_contracts`가 `renderSqliteSidecarState`, `sqlite-sidecar-card`, `sqlite-wal-preview`, `/source-sqlite-wal-preview`, `estimated_frame_count`가 GUI 정적 계약에 포함되는지 확인한다.
+3. `tests/test_rapidtriage_web_static.py::test_workbench_review_queue_and_schema_visibility_contracts`가 `renderSqliteSidecarState`, `sqlite-sidecar-card`, `sqlite-wal-preview`, `/source-sqlite-wal-preview`, `estimated_frame_count`가 GUI 정적 계약에 포함되는지 확인했다(v1 콘솔 정적 테스트, 이후 삭제됨).
 4. `tests/test_rapidtriage_api.py::test_source_sqlite_wal_preview_endpoint_links_sidecar_review_to_gui`가 source viewer에서 같은 DB의 WAL preview API를 열고 frame/page/hash 후보를 반환하는지 확인한다.
 
 중요한 제한:
@@ -1306,7 +1306,7 @@ SQLite 기반 아티팩트는 브라우저 History, 카카오톡, Sticky Notes, 
 검증 포인트:
 
 1. `tests/test_rapidtriage_api.py::test_source_preview_mbox_discloses_bounded_parse_window`와 `test_source_preview_large_eml_limits_message_parse_size`가 API diagnostics를 검증한다.
-2. `tests/test_rapidtriage_web_static.py::test_workbench_review_queue_and_schema_visibility_contracts`가 `renderEmailParseDiagnostics`, `email-parse-diagnostics`, incomplete mailbox warning이 GUI에 남아 있는지 검증한다.
+2. `tests/test_rapidtriage_web_static.py::test_workbench_review_queue_and_schema_visibility_contracts`가 `renderEmailParseDiagnostics`, `email-parse-diagnostics`, incomplete mailbox warning이 GUI에 남아 있는지 검증했다(v1 콘솔 정적 테스트, 이후 삭제됨).
 
 중요한 제한:
 
@@ -1331,7 +1331,7 @@ SQLite 기반 아티팩트는 브라우저 History, 카카오톡, Sticky Notes, 
 1. `tests/test_rapidtriage_docs.py::test_docs_index_search_queries_sidecar_without_storing_full_text`가 sidecar 생성 후 재검색, source locator, matched term count, audit file, blocker를 검증한다.
 2. `tests/test_rapidtriage_search_analysis.py::test_search_backend_contract_exposes_default_and_candidate_engines`가 search backend contract에 sidecar query command와 runtime availability가 반영됐는지 확인한다.
 3. `tests/test_rapidtriage_api.py::RapidTriageApiTests::test_create_run_waits_and_exposes_outputs`가 run output의 docs-index를 API 검색 패널로 연결하고 source viewer/search URL을 반환하는지 검증한다.
-4. `tests/test_rapidtriage_web_static.py::RapidTriageWebStaticTests::test_workbench_review_queue_and_schema_visibility_contracts`와 `test_forensic_feature_catalog_makes_available_functions_discoverable`가 GUI 검색 패널과 기능 카탈로그에서 docs-index sidecar가 숨지 않는지 검증한다.
+4. `tests/test_rapidtriage_web_static.py::RapidTriageWebStaticTests::test_workbench_review_queue_and_schema_visibility_contracts`와 `test_forensic_feature_catalog_makes_available_functions_discoverable`가 GUI 검색 패널과 기능 카탈로그에서 docs-index sidecar가 숨지 않는지 검증했다(v1 콘솔 정적 테스트, 이후 삭제됨).
 5. docs-index API 결과는 `source_viewer_action_profile`과 keyword가 포함된 `source_search_url`을 반환하고, GUI의 `Search inside`는 같은 키워드를 current-file search form에 주입해 source hit context 검증으로 연결한다.
 6. docs-index API 결과는 `docs-index-review-note-citation-v1`을 반환하고, case report는 `Docs-index hit:`, `Matched terms:`, `Result hash:` review note line을 cited-hit evidence로 렌더링한다. direct `save-review`는 JSON pointer 불일치 오판을 막기 위해 disabled 상태로 남기고 `bookmark-source-mapping-required` blocker를 표시한다.
 
@@ -1355,8 +1355,8 @@ SQLite 기반 아티팩트는 브라우저 History, 카카오톡, Sticky Notes, 
 
 검증 포인트:
 
-1. `tests/test_rapidtriage_web_static.py::test_hidden_forensic_capabilities_are_exposed_as_visible_steps`가 새 capability id와 핵심 signal term이 정적 GUI catalog에 남아 있는지 검증한다.
-2. `tests/test_rapidtriage_web_static.py::test_visible_forensic_capability_ids_stay_synced_between_api_and_gui`가 Python API registry의 모든 capability id가 GUI fallback config에도 존재하는지 검증한다.
+1. `tests/test_rapidtriage_web_static.py::test_hidden_forensic_capabilities_are_exposed_as_visible_steps`가 새 capability id와 핵심 signal term이 정적 GUI catalog에 남아 있는지 검증했다(v1 콘솔 정적 테스트, 이후 삭제됨).
+2. `tests/test_rapidtriage_web_static.py::test_visible_forensic_capability_ids_stay_synced_between_api_and_gui`가 Python API registry의 모든 capability id가 GUI fallback config에도 존재하는지 검증했다(v1 콘솔 정적 테스트, 이후 삭제됨).
 3. 이 변경은 “기능 노출/탐색성” 보강이다. 검증 corpus나 trusted-tool diff 없이 상용급 완료로 주장하지 않는다.
 
 ## 45. 2026-05-14 구현 반영: GUI 상용급 readiness gate 직접 노출
@@ -1374,7 +1374,7 @@ SQLite 기반 아티팩트는 브라우저 History, 카카오톡, Sticky Notes, 
 
 1. `tests/test_rapidtriage_api.py::test_commercial_readiness_api_returns_compact_gui_gate`가 compact API가 claim allowed=false, gate counts, focused validated items를 반환하는지 검증한다.
 2. `tests/test_rapidtriage_api.py::test_commercial_readiness_api_can_attach_internal_validation_package`가 내부 1~120 known-answer package를 붙였을 때 validated 120/120과 commercial 0/120이 분리 표시되는지 검증한다.
-3. `tests/test_rapidtriage_api.py::test_web_console_exposes_maestro_style_artifact_workbench`가 GUI JS/CSS에 readiness panel과 internal validation API 호출이 남아 있는지 검증한다.
+3. `tests/test_rapidtriage_api.py::test_web_console_exposes_maestro_style_artifact_workbench`가 GUI JS/CSS에 readiness panel과 internal validation API 호출이 남아 있는지 검증했다(v1 콘솔 정적 테스트, 이후 삭제됨).
 4. 이 기능은 상용급 달성을 의미하지 않는다. 오히려 현재 상용급이 아님을 사용자가 GUI에서 빠르게 확인하도록 하는 안전장치다.
 
 ## 46. 2026-05-14 구현 반영: PDF compressed stream 대용량 방어
@@ -1427,13 +1427,9 @@ SQLite 기반 아티팩트는 브라우저 History, 카카오톡, Sticky Notes, 
   tests/test_rapidtriage_api.py \
   tests/test_rapidtriage_web_static.py
 
-node --check rapidtriage/web/static/app.js
-node --check rapidtriage/web/static/app_workbench_config.js
-
 .venv/bin/python -m unittest \
   tests.test_rapidtriage_api.RapidTriageApiTests.test_commercial_readiness_api_returns_compact_gui_gate \
   tests.test_rapidtriage_api.RapidTriageApiTests.test_commercial_readiness_api_can_attach_internal_validation_package \
-  tests.test_rapidtriage_api.RapidTriageApiTests.test_web_console_exposes_maestro_style_artifact_workbench \
   tests.test_rapidtriage_api.RapidTriageApiTests.test_source_search_rejects_oversized_docx_member_before_expanding \
   tests.test_rapidtriage_api.RapidTriageApiTests.test_source_search_rejects_pdf_stream_that_expands_past_limit \
   tests.test_rapidtriage_web_static

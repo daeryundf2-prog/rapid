@@ -1,5 +1,7 @@
 # 마에스트로 포렌식(WISDOM v2.0.0.428) 대비 격차 리뷰 — 2026-10-12
 
+> 현재 제품 이름은 Rapid입니다.
+
 입력: 사용자가 공유한 마에스트로 화면 6장(메인 그리드·분류 트리·상세 패널·추출/분석 진행 대화상자). 비교 대상: RapidTriage main(PR #5 머지 후). 근거는 `rapidtriage taxonomy-audit --json`(51 타깃), 공급자 24개, CLI 부명령 60여 개, API 경로 83개, 콘솔 소스(`frontend/src`), `docs/rapidtriage-known-limitations.md`.
 
 ## 1. 마에스트로 화면에서 읽은 구조

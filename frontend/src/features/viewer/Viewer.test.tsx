@@ -457,7 +457,9 @@ describe("Viewer — toolbar actions", () => {
     const calls = await show({ preview_type: "text", extension: ".txt", text: "hi" });
     fireEvent.click(tool("viewer.cite"));
     await waitFor(() => expect(clipboard).toHaveLength(1));
-    expect(clipboard[0]).toBe(`원본=C:/evidence/file.bin; sha256=${SHA}; 위치=files:/candidates/7; 런=run-1`);
+    expect(clipboard[0]).toBe(
+      `원본=C:/evidence/file.bin; sha256=${SHA}; 위치=files:/candidates/7; 처리 작업=run-1`,
+    );
     expect(
       calls.some((c) => c.url.pathname.endsWith("source-metadata") && c.url.searchParams.get("hash")),
     ).toBe(true);
@@ -672,12 +674,17 @@ describe("Viewer — decoded artifact rows (F2)", () => {
     expect(terms.slice(0, 4).map((dt) => dt.textContent)).toEqual(["이벤트 ID", "제공자", "채널", "컴퓨터"]);
     expect(terms[0]?.getAttribute("title")).toContain("event_id");
     expect(core.textContent).toContain("application");
-    const source = screen.getByRole("region", { name: "레코드 출처" });
+    const source = screen.getByTestId("record-provenance");
+    expect(source.hasAttribute("open")).toBe(false);
+    fireEvent.click(source.querySelector("summary") as HTMLElement);
+    expect(source.hasAttribute("open")).toBe(true);
     expect(source.textContent).toContain("EVTX 레코드 오프셋4608");
     expect(source.textContent).toContain("EVTX 레코드 SHA-256");
-    // No "검증" group above the evidence any more; unknown keys are visible, not folded.
     expect(screen.queryByRole("region", { name: "레코드 검증" })).toBeNull();
-    const other = screen.getByRole("region", { name: "레코드 기타 필드" });
+    const other = screen.getByTestId("record-other");
+    expect(other.hasAttribute("open")).toBe(false);
+    fireEvent.click(other.querySelector("summary") as HTMLElement);
+    expect(other.hasAttribute("open")).toBe(true);
     expect(other.textContent).toContain("이벤트 데이터");
   });
 
@@ -789,5 +796,115 @@ describe("특이사항 banner per row (review #11)", () => {
     await waitFor(() =>
       expect((screen.getByTestId("viewer-flag-banner") as HTMLDetailsElement).open).toBe(true),
     );
+  });
+});
+
+describe("Viewer — ensureSha256 stale response guard", () => {
+  it("aborts the previous file's hash request and ignores late resolve/reject responses for the current file", async () => {
+    const SHA_A = "1".repeat(64);
+    const SHA_C = "3".repeat(64);
+    let releaseA: ((value: Response) => void) | null = null;
+    const gateA = new Promise<Response>((resolve) => {
+      releaseA = resolve;
+    });
+    let rejectB: ((reason?: unknown) => void) | null = null;
+    const gateB = new Promise<Response>((_resolve, reject) => {
+      rejectB = reject;
+    });
+    let signalA: AbortSignal | undefined;
+    let hashACalled = false;
+    let hashBCalled = false;
+
+    installFetch({
+      "source-preview": (url) => {
+        const p = url.searchParams.get("path") || "";
+        return preview({
+          path: p,
+          name: p.split("/").pop() || "file.bin",
+          preview_type: "binary",
+          size: 64,
+        });
+      },
+      "source-metadata": (url, init) => {
+        const p = url.searchParams.get("path") || "";
+        if (!url.searchParams.get("hash")) return metadata(p, 64);
+        if (p.endsWith("a.bin")) {
+          hashACalled = true;
+          signalA = init?.signal ?? undefined;
+          return gateA;
+        }
+        if (p.endsWith("b.bin")) {
+          hashBCalled = true;
+          return gateB;
+        }
+        return metadata(p, 64, SHA_C);
+      },
+    });
+
+    render(
+      <>
+        <Viewer />
+        <LiveRegion />
+      </>,
+    );
+
+    act(() =>
+      setViewerTarget(
+        target({
+          ref: { collection: "files", locator: "/candidates/1" },
+          sourcePath: "C:/evidence/a.bin",
+          preferredMode: "meta",
+        }),
+      ),
+    );
+    await waitFor(() => expect(hashACalled).toBe(true));
+
+    act(() =>
+      setViewerTarget(
+        target({
+          ref: { collection: "files", locator: "/candidates/3" },
+          sourcePath: "C:/evidence/c.bin",
+          preferredMode: "meta",
+        }),
+      ),
+    );
+    expect(signalA?.aborted).toBe(true);
+    await waitFor(() => expect(screen.getByText(SHA_C)).toBeTruthy());
+
+    await act(async () => {
+      releaseA?.(jsonResponse(metadata("C:/evidence/a.bin", 64, SHA_A)));
+      await Promise.resolve();
+    });
+    expect(screen.getByText(SHA_C)).toBeTruthy();
+    expect(screen.queryByText(SHA_A)).toBeNull();
+
+    act(() =>
+      setViewerTarget(
+        target({
+          ref: { collection: "files", locator: "/candidates/2" },
+          sourcePath: "C:/evidence/b.bin",
+          preferredMode: "meta",
+        }),
+      ),
+    );
+    await waitFor(() => expect(hashBCalled).toBe(true));
+
+    act(() =>
+      setViewerTarget(
+        target({
+          ref: { collection: "files", locator: "/candidates/3" },
+          sourcePath: "C:/evidence/c.bin",
+          preferredMode: "meta",
+        }),
+      ),
+    );
+    await waitFor(() => expect(screen.getByText(SHA_C)).toBeTruthy());
+
+    await act(async () => {
+      rejectB?.(new Error("late hash error"));
+      await Promise.resolve();
+    });
+    expect(screen.getByText(SHA_C)).toBeTruthy();
+    expect(screen.queryByText(/late hash error/)).toBeNull();
   });
 });

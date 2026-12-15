@@ -7,10 +7,12 @@ import json
 from pathlib import Path
 
 from ..artifacts.email_external import (
-        EmailExternalParserError,
-        run_email_external_parse,
+    EmailExternalParserError,
+    run_email_external_parse,
 )
+from ..artifacts.media import MediaImageProvider
 from ..core.artifact_taxonomy import build_taxonomy_audit
+from ..core.artifacts import media_hash_audit_files
 from ..core.audit import audit_path_for, write_audit_record
 from ..core.compare import CompareError, compare_many_paths, compare_paths
 from ..core.docs import build_manifest, query_docs_index, run_docs_search, write_result
@@ -18,6 +20,14 @@ from ..core.extract import DEFAULT_EXTRACT_MANIFEST_NAME, ExtractError, run_extr
 from ..core.files import FileScanError, build_known_good_index_payload, run_files_scan
 from ..core.input_root import resolve_input_root
 from ..core.normalize import NormalizationError, build_normalized_case
+from ..core.textnorm import normalize_search_text
+
+
+def _manifest_media_audit(manifest):
+    for provider in manifest["providers"]:
+        if provider["name"] == MediaImageProvider.name:
+            return media_hash_audit_files(provider)
+    return []
 
 
 def handle_docs(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
@@ -25,6 +35,8 @@ def handle_docs(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
         input_root = resolve_input_root(root, kind=getattr(args, "input_kind", None))
         output = Path(args.output).expanduser().resolve()
         index_output = Path(args.index_output).expanduser().resolve() if args.index_output else None
+        profile = args.media_hash_profile or "evidence"
+        manifest = build_manifest(input_root, [normalize_search_text(k) for k in args.keyword], media_hash_profile=profile)
         payload = run_docs_search(
             root,
             args.keyword,
@@ -32,13 +44,16 @@ def handle_docs(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
             input_kind=args.input_kind,
             rule_set=rule_set,
             index_output=index_output,
+            manifest=manifest,
         )
         write_result(payload, output)
         audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,
             command="docs",
+            media_hash_files=_manifest_media_audit(manifest),
             options={
+                "media_hash_profile": profile,
                 "keywords": args.keyword,
                 "limit": args.limit,
                 "output": str(output),
@@ -103,13 +118,15 @@ def handle_manifest(args: argparse.Namespace, parser: argparse.ArgumentParser, r
         root = Path(args.root).expanduser().resolve()
         input_root = resolve_input_root(root, kind=getattr(args, "input_kind", None))
         output = Path(args.output).expanduser().resolve()
-        payload = build_manifest(root, [], input_kind=args.input_kind)
+        profile = args.media_hash_profile or "evidence"
+        payload = build_manifest(input_root, [], media_hash_profile=profile)
         write_result(payload, output)
         audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,
             command="manifest",
-            options={"keywords": [], "output": str(output), "input_kind": args.input_kind},
+            media_hash_files=_manifest_media_audit(payload),
+            options={"keywords": [], "output": str(output), "input_kind": args.input_kind, "media_hash_profile": profile},
             input_root=input_root,
             output_files=[("manifest-json", output)],
         )

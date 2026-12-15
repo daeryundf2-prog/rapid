@@ -87,6 +87,7 @@ extract?: boolean
 max_extract_size_bytes: number
 max_file_count: number
 memory_cap_bytes: number
+media_hash_profile?: ("evidence" | "full")
 memory_cap_source: string
 overwrite: boolean
 resume: boolean
@@ -95,6 +96,7 @@ resume_effective?: boolean
  * Run-plan groups skipped before the run started (r4 run plan).
  */
 skip_groups?: string[]
+memory_residue?: boolean
 /**
  * Run-plan tasks skipped before the run started (r4 run plan).
  */
@@ -352,6 +354,7 @@ path: string
 kind: string
 matched_keywords: string[]
 preview: string
+generic_match?: boolean
 }[]
 recent_file_candidates: {
 path: string

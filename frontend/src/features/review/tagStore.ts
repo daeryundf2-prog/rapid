@@ -69,7 +69,7 @@ export function loadCaseTags(runId: string, options: { force?: boolean } = {}): 
   const state = useCaseTagStore.getState();
   if (!options.force && state.runId === runId && state.status === "ready") return Promise.resolve(state.tags);
   const inflight = pending.get(runId);
-  if (inflight && !options.force) return inflight;
+  if (inflight && state.runId === runId && !options.force) return inflight;
   if (state.runId !== runId) useCaseTagStore.setState({ ...INITIAL, runId, status: "loading" }, true);
   else useCaseTagStore.setState({ status: "loading", error: null });
   const job = (async () => {
@@ -120,7 +120,7 @@ export function tagForShortcut(runId: string, digit: number): CaseTag | undefine
 /** The run's case DB handle for a tag edit (creates the DB once; Korean error when it cannot). */
 export async function tagHandle(runId: string): Promise<CaseDbHandle> {
   const handle = await ensureRunCaseDb(runId);
-  if (!handle) throw new Error("이 런에는 케이스 DB를 만들 수 없어 태그를 쓸 수 없습니다.");
+  if (!handle) throw new Error("이 처리 작업에는 케이스 DB를 만들 수 없어 태그를 쓸 수 없습니다.");
   return handle;
 }
 
@@ -159,6 +159,7 @@ onReviewApplied((runId) => {
   if (useCaseTagStore.getState().runId !== runId) return;
   if (refreshTimer) clearTimeout(refreshTimer);
   refreshTimer = setTimeout(() => {
+    if (useCaseTagStore.getState().runId !== runId) return;
     loadCaseTags(runId, { force: true }).catch(() => undefined);
   }, 250);
 });

@@ -339,7 +339,7 @@ def flags_join(output_dir: Path | None, *, build_index: bool = True) -> FlagsJoi
     ``build_index=False`` only resolves the source and its summary (the tree needs no row index).
     """
     if output_dir is None:
-        return FlagsJoin(None, {"status": "skipped", "reason": "런 출력 디렉터리를 확인할 수 없어 특이사항을 붙이지 않습니다"})
+        return FlagsJoin(None, {"status": "skipped", "reason": "처리 작업 출력 디렉터리를 확인할 수 없어 특이사항을 붙이지 않습니다"})
     sources = flag_sources(Path(output_dir))
     if not sources:
         return FlagsJoin(None, {"status": "no_source", "reason": NO_SOURCE_REASON})
@@ -520,21 +520,26 @@ def filter_files_rows(
     eligible: set[int] | None = None
     if query.filtered:
         eligible = set(join.require_index().matching(kind, query.rule_ids, query.grade))
-    order: list[int] = []
-    for record_index in restrict if restrict is not None else range(len(rows)):
-        row = rows[record_index]
-        if eligible is not None and record_index not in eligible:
-            continue
-        if categories:
-            values = file_row_categories(row, collection)
-            if not values or categories.isdisjoint(values):
+    if restrict is not None and not query.active and not categories and row_filter is None:
+        # WHY: The index is already in ascending order, so applying the page offset directly avoids loading every row.
+        order: Sequence[int] = restrict
+    else:
+        matches: list[int] = []
+        for record_index in restrict if restrict is not None else range(len(rows)):
+            row = rows[record_index]
+            if eligible is not None and record_index not in eligible:
                 continue
-        if row_filter is not None and not (isinstance(row, Mapping) and row_filter(row)):
-            continue
-        order.append(record_index)
-    if query.sort and join.index is not None:
-        index = join.index
-        order.sort(key=lambda item: (index.best_rank(kind, item), item))
+            if categories:
+                values = file_row_categories(row, collection)
+                if not values or categories.isdisjoint(values):
+                    continue
+            if row_filter is not None and not (isinstance(row, Mapping) and row_filter(row)):
+                continue
+            matches.append(record_index)
+        if query.sort and join.index is not None:
+            index = join.index
+            matches.sort(key=lambda item: (index.best_rank(kind, item), item))
+        order = matches
     window = order[offset : offset + limit] if limit > 0 else order[offset:]
     page_rows = [{**rows[item], "record_index": item} for item in window if isinstance(rows[item], dict)]
     has_more = limit > 0 and offset + len(window) < len(order)

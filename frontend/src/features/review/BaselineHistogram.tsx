@@ -84,7 +84,7 @@ export function CompareBars({
       <p className="hist-legend">
         <span>
           <span className="tag-swatch" style={{ background: "var(--tag-5)" }} aria-hidden="true" />
-          현재 런 {total.toLocaleString("ko-KR")}건
+          현재 처리 작업 {total.toLocaleString("ko-KR")}건
         </span>
         <span>
           <span className="tag-swatch" style={{ background: "var(--tag-8)" }} aria-hidden="true" />
