@@ -14,6 +14,7 @@ from rapidtriage.core.carving import (
 )
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.run.plan import find_group, find_task
+from tests.schema_validation import validate
 
 
 class RunCarveStatusTests(unittest.TestCase):
@@ -104,6 +105,14 @@ class RunCarvePermissionTests(unittest.TestCase):
         self.assertEqual(report["status"], "complete")
         self.assertEqual(sum(row["source_path"] == str(collection) for row in report["entries"]), 249)
         self.assertEqual(report["skipped"], [])
+
+    def test_carving_summary_validates_against_the_run_summary_schema(self):
+        self.assertEqual(self.run_carve(), 0)
+        summary = self.read("rapidtriage-run-summary.json")
+        self.assertEqual(summary["carving"]["status"], "complete")
+        validate(summary, json.loads(
+            (Path(__file__).resolve().parents[1] / "rapidtriage/schemas/run-summary.schema.json").read_text(encoding="utf-8")
+        ))
 
     def test_unlisted_directory_stays_pending_until_resume_can_enumerate_it(self):
         locked = self.root / "locked"
