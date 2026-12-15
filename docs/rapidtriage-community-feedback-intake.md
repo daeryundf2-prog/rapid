@@ -1,6 +1,6 @@
-# RapidTriage Community Feedback Intake
+# Rapid Community Feedback Intake
 
-This note captures public practitioner feedback from Reddit, Forensic Focus, and Stack Overflow-style performance discussions and turns it into product requirements for RapidTriage.
+This note captures public practitioner feedback from Reddit, Forensic Focus, and Stack Overflow-style performance discussions and turns it into product requirements for Rapid.
 
 ## Feedback Themes
 

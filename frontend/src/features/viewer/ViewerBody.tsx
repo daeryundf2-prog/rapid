@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import type { SourceMetadata, SourcePreview } from "../../api/viewer";
 import { lazyFeature } from "../../components/lazyFeature";
 import type { ViewerMode, ViewerTarget } from "../../contracts/viewer";
+import { ErrorState } from "../views/ViewState";
 import type { useViewerRowContext } from "./adapter";
 import { isRecordTarget, naturalMode, selectedEmailMessage } from "./modes";
 import type { AsyncState } from "./useAsync";
@@ -47,6 +48,7 @@ export interface ViewerBodyProps {
   onCopy: (text: string, sentence: string) => void;
   /** Download the original (the viewer's 원본 열기 command): the way out of a view that cannot show the file. */
   onOpenOriginal: () => void;
+  onRetry?: () => void;
 }
 
 /** The active mode's view of the target: loading and error states first, then one view per mode. */
@@ -88,9 +90,12 @@ export function ViewerBody(props: ViewerBodyProps) {
       // snapshot file), say so — never an endless "확인하는 중".
       if (props.metadataError) {
         return (
-          <p className="viewer-error" data-testid="viewer-hex-error">
-            원본을 불러오지 못했습니다: {previewState.error} · 파일 정보: {props.metadataError}
-          </p>
+          <div className="viewer-error" data-testid="viewer-hex-error">
+            <ErrorState
+              message={`원본을 불러오지 못했습니다: ${previewState.error} · 파일 정보: ${props.metadataError}`}
+              onRetry={props.onRetry}
+            />
+          </div>
         );
       }
       return <ViewerSkeleton label="파일 크기를 확인하는 중…" shape="table" />;
@@ -106,7 +111,11 @@ export function ViewerBody(props: ViewerBodyProps) {
     );
   }
   if (previewState.status === "error" || !preview) {
-    return <p className="viewer-error">원본을 불러오지 못했습니다: {previewState.error}</p>;
+    return (
+      <div className="viewer-error" data-testid="viewer-preview-error">
+        <ErrorState message={`원본을 불러오지 못했습니다: ${previewState.error}`} onRetry={props.onRetry} />
+      </div>
+    );
   }
   switch (mode) {
     case "source":

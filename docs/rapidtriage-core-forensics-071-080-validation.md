@@ -1,4 +1,4 @@
-# RapidTriage #71-#80 Internal Validation
+# Rapid #71-#80 Internal Validation
 
 This package records internal fixture evidence for parser crash isolation, memory caps, preview sandboxing, SQLite/FTS large-case handling, parser scheduling, hash caching, duplicate detection, cursor pagination, UI virtualization, and cancellation/retry items #71 through #80.
 

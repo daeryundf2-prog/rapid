@@ -5,9 +5,12 @@ import {
   type ReactElement,
   type ReactNode,
   useId,
+  useLayoutEffect,
+  useRef,
   useState,
   useSyncExternalStore,
 } from "react";
+import { createPortal } from "react-dom";
 import { getAnnouncerSnapshot, subscribeAnnouncer } from "./announcer";
 
 export const visuallyHiddenStyle: CSSProperties = {
@@ -101,6 +104,35 @@ export function SkipLink({
  * only while the control is hovered or focused. Without a reason the child is
  * returned untouched.
  */
+const TOOLTIP_MARGIN = 8;
+const TOOLTIP_GAP = 4;
+
+interface TooltipPosition {
+  top: number;
+  left: number;
+}
+
+function clampTooltipPosition(
+  anchor: Pick<DOMRect, "left" | "top" | "bottom">,
+  tip: Pick<DOMRect, "width" | "height">,
+  viewport: { width: number; height: number },
+): TooltipPosition {
+  const maxLeft = Math.max(TOOLTIP_MARGIN, viewport.width - TOOLTIP_MARGIN - tip.width);
+  const left = Math.min(Math.max(TOOLTIP_MARGIN, anchor.left), maxLeft);
+  const belowTop = anchor.bottom + TOOLTIP_GAP;
+  const aboveTop = anchor.top - TOOLTIP_GAP - tip.height;
+  let top = belowTop;
+  if (belowTop + tip.height > viewport.height - TOOLTIP_MARGIN) {
+    if (aboveTop >= TOOLTIP_MARGIN) {
+      top = aboveTop;
+    } else {
+      const maxTop = Math.max(TOOLTIP_MARGIN, viewport.height - TOOLTIP_MARGIN - tip.height);
+      top = Math.max(TOOLTIP_MARGIN, Math.min(belowTop, maxTop));
+    }
+  }
+  return { top, left };
+}
+
 export function DisabledReason({
   reason,
   children,
@@ -116,6 +148,32 @@ export function DisabledReason({
 }) {
   const descriptionId = useId();
   const [shown, setShown] = useState(false);
+  const anchorRef = useRef<HTMLSpanElement>(null);
+  const tipRef = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<TooltipPosition>({ top: TOOLTIP_MARGIN, left: TOOLTIP_MARGIN });
+  const visible = Boolean(reason && shown && tooltip);
+
+  useLayoutEffect(() => {
+    if (!visible || !reason) return;
+    const update = () => {
+      const anchor = anchorRef.current;
+      const tip = tipRef.current;
+      if (!anchor || !tip) return;
+      const next = clampTooltipPosition(anchor.getBoundingClientRect(), tip.getBoundingClientRect(), {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      });
+      setPos((prev) => (prev.top === next.top && prev.left === next.left ? prev : next));
+    };
+    update();
+    window.addEventListener("resize", update);
+    window.addEventListener("scroll", update, true);
+    return () => {
+      window.removeEventListener("resize", update);
+      window.removeEventListener("scroll", update, true);
+    };
+  }, [visible, reason]);
+
   if (!reason) return children;
   const existing = children.props["aria-describedby"];
   const describedBy =
@@ -132,6 +190,7 @@ export function DisabledReason({
   return (
     // biome-ignore lint/a11y/noStaticElementInteractions: wrapper only mirrors hover/focus of the focusable child to show the tooltip
     <span
+      ref={anchorRef}
       className="disabled-reason"
       style={{ position: "relative", display: "inline-flex" }}
       onMouseEnter={() => setShown(true)}
@@ -146,30 +205,35 @@ export function DisabledReason({
       <span id={descriptionId} hidden>
         {reason}
       </span>
-      {shown && tooltip ? (
-        // aria-hidden: the same sentence is already the control's description.
-        <span
-          role="tooltip"
-          aria-hidden="true"
-          data-shown="true"
-          style={{
-            position: "absolute",
-            top: "100%",
-            left: 0,
-            marginTop: 4,
-            zIndex: 900,
-            padding: "4px 8px",
-            background: "var(--bg-raised)",
-            color: "var(--text)",
-            border: "1px solid var(--line)",
-            borderRadius: 4,
-            fontSize: "var(--fs-table-aux)",
-            whiteSpace: "nowrap",
-          }}
-        >
-          {reason}
-        </span>
-      ) : null}
+      {visible && typeof document !== "undefined"
+        ? createPortal(
+            <span
+              ref={tipRef}
+              role="tooltip"
+              aria-hidden="true"
+              data-shown="true"
+              style={{
+                position: "fixed",
+                top: pos.top,
+                left: pos.left,
+                zIndex: 900,
+                maxWidth: "min(320px, calc(100vw - 16px))",
+                padding: "4px 8px",
+                background: "var(--bg-raised)",
+                color: "var(--text)",
+                border: "1px solid var(--line)",
+                borderRadius: 4,
+                fontSize: "var(--fs-table-aux)",
+                whiteSpace: "normal",
+                overflowWrap: "break-word",
+                pointerEvents: "none",
+              }}
+            >
+              {reason}
+            </span>,
+            document.body,
+          )
+        : null}
     </span>
   );
 }

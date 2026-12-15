@@ -1,5 +1,7 @@
 # RapidForensic Review Recovery Plan - 2026-05-30
 
+> 현재 제품 이름은 Rapid입니다.
+
 > _Historical document — paths may reference pre-refactor layout._
 
 ## Requirements Summary

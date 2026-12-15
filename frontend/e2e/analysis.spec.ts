@@ -166,6 +166,8 @@ test("Q-IA-1 / review 16–17: Alt+n switches stage with focus on the panel head
   if ((await showEmpty.getAttribute("aria-pressed")) === "false") {
     await showEmpty.click();
   }
+  const sources = page.getByRole("treeitem", { name: /^출처별로 보기/ });
+  if ((await sources.getAttribute("aria-expanded")) === "false") await sources.click();
   const incident = page.getByRole("treeitem", { name: /^침해사고/ });
   await incident.click();
   await expect(incident).toHaveAttribute("aria-expanded", "true");

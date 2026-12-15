@@ -1,4 +1,4 @@
-"""JSON fallback encoder shared by every RapidTriage output writer.
+"""JSON fallback encoder shared by every Rapid output writer.
 
 Provider outputs occasionally carry raw parser values (ESE ``bytes`` columns,
 ``datetime`` objects, ``Path`` instances, ``set`` collections). Writing them

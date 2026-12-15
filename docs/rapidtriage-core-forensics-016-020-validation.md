@@ -1,4 +1,4 @@
-# RapidTriage Core Forensics #16-#20 Validation
+# Rapid Core Forensics #16-#20 Validation
 
 This package records internal fixture validation for Prefetch, LNK, Windows system artifacts, browser storage, and unified browser timelines.
 
@@ -20,7 +20,7 @@ rapidtriage commercial-readiness \
 
 Passing this package means internal `implemented + usable + validated` maturity only. Commercial-grade claims still require trusted-tool diffs, broader OS/browser corpora, malformed/deleted/compressed cases, independent sign-off, and large-case repeatability evidence.
 
-This batch now includes explicit trusted-diff helper gates for #16~#20. The helpers only satisfy the new accuracy checks when RapidTriage output matches recognized reference-tool rows with no missing rows, no extra rows, no field mismatch, and a recognized tool name. Internal fixture parsing alone intentionally remains triage-grade.
+This batch now includes explicit trusted-diff helper gates for #16~#20. The helpers only satisfy the new accuracy checks when Rapid output matches recognized reference-tool rows with no missing rows, no extra rows, no field mismatch, and a recognized tool name. Internal fixture parsing alone intentionally remains triage-grade.
 
 The #16~#20 rows now carry reportability decisions in commercial-uplift evidence. Prefetch remains an execution triage pivot until PECmd/known-answer diffs and file-metrics/volume validation exist. LNK remains a shortcut target/metadata pivot until Shell Item, LinkInfo, tracker, and property-store semantics are validated. Windows system artifacts remain triage pivots until TaskCache, WMI, Defender, Firewall, and WER correlations are complete. Browser storage and timeline rows remain browser triage pivots with secrets redacted by default until cache/session/deleted-history/schema validation and audited legal opt-in handling are attached.
 

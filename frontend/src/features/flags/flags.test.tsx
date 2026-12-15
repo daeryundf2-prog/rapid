@@ -288,6 +288,49 @@ describe("특이사항 (U-F4)", () => {
     expect(screen.queryByRole("button")).toBeNull();
   });
 
+  it("renders links only for http/https rule sources and never links javascript:, data:, or file: schemes", () => {
+    setCatalog({
+      version: "test",
+      families: [],
+      rules: [
+        {
+          id: "test.source_schemes",
+          family: "test",
+          version: 1,
+          grade: "A",
+          status: "verified",
+          label_ko: "출처 스킴 시험",
+          rationale_ko: "스킴 검증",
+          false_positive_ko: "",
+          params: {},
+          sources: [
+            "https://learn.microsoft.com/en-us/security",
+            "http://example.com/ref",
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "file:///etc/passwd",
+          ],
+        },
+      ],
+    });
+    render(
+      <FlagBanner
+        row={row({
+          flags: [{ id: "test.source_schemes", grade: "A", label: "출처 스킴 시험" }],
+        })}
+      />,
+    );
+    const links = screen.getAllByRole("link") as HTMLAnchorElement[];
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "https://learn.microsoft.com/en-us/security",
+      "http://example.com/ref",
+    ]);
+    expect(links[0]?.textContent).toBe("learn.microsoft.com");
+    expect(links[0]?.rel).toContain("noopener");
+    expect(links[1]?.textContent).toBe("example.com");
+    expect(screen.getByText("javascript:alert(1)").closest("a")).toBeNull();
+  });
+
   it("viewer banner: open for an A flag, summary carries the accessible name", () => {
     render(<FlagBanner row={row({ flags: RAW_FLAGS })} />);
     const banner = screen.getByTestId("viewer-flag-banner") as HTMLDetailsElement;

@@ -15,12 +15,28 @@ export const COLLECTION_NODES: ReadonlyArray<{ id: CollectionId; label: string; 
   { id: "process", label: "처리", icon: "cpu" },
   { id: "derived", label: "통합 보기", icon: "link" },
   { id: "registry", label: "레지스트리 탐색기", icon: "database" },
+  // WHY: the status bar's "지금 어디" line fell back to the raw collection id (N20 evidence: installed-programs/user-activity had no label here).
+  { id: "user-activity", label: "사용자 행위", icon: "link" },
+  { id: "installed-programs", label: "설치 프로그램", icon: "link" },
 ];
 
-export const COLLECTION_LABEL = Object.fromEntries(COLLECTION_NODES.map((n) => [n.id, n.label])) as Record<
-  CollectionId,
-  string
->;
+export const COLLECTION_LABEL: Record<CollectionId, string> = {
+  intake: "접수",
+  search: "검색 결과",
+  files: "파일/미디어",
+  docs: "문서/메일",
+  artifacts: "아티팩트",
+  timeline: "타임라인",
+  indicators: "IOC/위험",
+  review: "검토 보드",
+  outputs: "산출물",
+  process: "처리",
+  derived: "통합 보기",
+  registry: "레지스트리 탐색기",
+  analysis: "추가 분석",
+  "user-activity": "사용자 행위",
+  "installed-programs": "설치 프로그램",
+};
 
 /** Review status names (glossary: "선별" is only the name of this set). */
 export const REVIEW_STATUS_LABEL: Record<ReviewStatus, string> = {

@@ -68,6 +68,43 @@ function ctx(): CommandContext {
   };
 }
 
+it("does not export stale tagged rows while a review refresh is pending", async () => {
+  const previous = useAppStore.getState().route;
+  useAppStore.setState({ route: { ...previous, report: false } });
+  let pending = false;
+  let resolve!: (response: Response) => void;
+  const refresh = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  const marks = [{ target_type: "file_record", target_id: "1", path: "/synthetic/a", tags: ["A"] }];
+  const calls = installFetch({
+    "/review-map": () => (pending ? refresh : jsonResponse({ marks })),
+    "/case": () => jsonResponse({ exists: false, case: null }),
+    "/export-context": () => jsonResponse({}),
+  });
+  try {
+    const { client } = renderWithClient(<DataGrid collection={{ id: "review" }} />);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.keyDown(rowAt(0), { key: "a", ctrlKey: true });
+    act(() => useAppStore.setState({ route: { ...previous, report: true } }));
+    const button = screen.getByTestId("report-download") as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(calls.some((call) => call.url.includes("report=1"))).toBe(true);
+    pending = true;
+    const invalidated = client.invalidateQueries({ queryKey: ["collection", "run-1", "review"] });
+    await waitFor(() => expect(button.disabled).toBe(true));
+    await act(async () => {
+      resolve(jsonResponse({ marks: [] }));
+      await invalidated;
+    });
+    await waitFor(() => expect(rows()).toHaveLength(0));
+    expect(button.disabled).toBe(true);
+  } finally {
+    resolve(jsonResponse({ marks: [] }));
+    useAppStore.setState({ route: previous });
+  }
+});
+
 describe("DataGrid ARIA", () => {
   it("exposes grid/row/gridcell with total rowcount, rowindex, selected state and one tab stop", async () => {
     await renderFiles(600);
@@ -445,16 +482,17 @@ describe("DataGrid keyboard", () => {
 });
 
 describe("DataGrid filter", () => {
-  it("filters the loaded rows client-side and says so in the footer", async () => {
-    await renderFiles(600);
+  it("sends the quick filter to the server over all rows and reports it in the footer", async () => {
+    const { calls } = await renderFiles(600);
     const input = screen.getByPlaceholderText(/이 목록에서 찾기/);
-    fireEvent.change(input, { target: { value: "file-12" } });
-    await waitFor(() => expect(screen.getByText(/서버 필터 미지원/)).toBeTruthy());
-    // file-12, file-120..129 (all in the first page of 250) = 11 rows.
-    await waitFor(() => expect(rows().length).toBe(11));
-    expect(screen.getByText(/불러온 [0-9]+행에서만/)).toBeTruthy();
+    fireEvent.change(input, { target: { value: "file-512" } });
+    await waitFor(() => expect(calls.some((c) => c.url.includes("q=file-512"))).toBe(true));
+    await waitFor(() => expect(screen.getByText(/전체 결과에서 검색/)).toBeTruthy());
+    await waitFor(() => expect(rows().length).toBe(1));
+    expect(screen.queryByText(/서버 필터 미지원/)).toBeNull();
+    expect(screen.queryByText(/불러온 [0-9]+행에서만/)).toBeNull();
     fireEvent.change(input, { target: { value: "" } });
-    await waitFor(() => expect(screen.queryByText(/서버 필터 미지원/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/전체 결과에서 검색/)).toBeNull());
   });
 
   it("shows an empty message when nothing matches", async () => {

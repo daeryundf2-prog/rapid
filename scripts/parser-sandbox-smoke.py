@@ -28,6 +28,8 @@ def run_probe(name: str, code: str, *, timeout: float = 1.0) -> dict[str, object
         result = subprocess.run(
             [sys.executable, "-c", code],
             text=True,
+            encoding="utf-8",
+            errors="replace",
             capture_output=True,
             timeout=timeout,
             check=False,

@@ -1081,7 +1081,7 @@
 .email-thread-people {
   display: block;
   font-size: var(--fs-table-aux);
-  color: var(--fg-muted);
+  color: var(--text-muted);
 }
 
 /* 공유 링크: the host first, so a Drive link is recognisable before the URL is read. */

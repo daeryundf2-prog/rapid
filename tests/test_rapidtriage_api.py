@@ -4977,6 +4977,71 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(page["pagination"]["scanned"], 4)
             self.assertIsNone(page["pagination"]["total"])
 
+    def test_tagged_profile_must_match_the_indexed_row_digest(self) -> None:
+        from rapidtriage.api.app.run_review import _tag_report
+        from rapidtriage.core.compare import stable_payload_sha256
+
+        compact = {"artifact_type": "media-image", "profile_ref": "media-image", "path": "/synthetic/img.png",
+                   "details": {"entry_name": "img.png"}}
+        profile = {"media-image": {"details": {"width": 641, "height": 480, "private_key": "not-in-report"}}}
+        full = {"artifact_type": "media-image", "path": compact["path"],
+                "details": {**compact["details"], **profile["media-image"]["details"]}}
+        compact["indexed_row_sha256"] = stable_payload_sha256(full)
+        details = _tag_report(compact, profile)["details"]
+        self.assertEqual(details["width"], 641)
+        self.assertNotIn("private_key", details)
+        profile["media-image"]["details"]["width"] = 999
+        self.assertNotIn("width", _tag_report(compact, profile)["details"])
+        for flag in ("recovered", "is_deleted", "deleted_state"):
+            row = {"artifact_type": "chat-message", "details": {flag: True, "message_text_preview": "private"}}
+            self.assertNotIn("message_text_preview", _tag_report(row, {})["details"])
+
+    def test_tagged_report_is_explicit_scoped_and_does_not_dump_unrelated_details(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "case-root"
+            root.mkdir()
+            build_run_fixture(root)
+            client = api_test_client(RunJobStore(), case_db_roots=[tmp])
+            body = {"root": str(root), "mode": "fraud", "output_dir": str(Path(tmp) / "out"), "read_only": True, "wait": True}
+            run_id = client.post("/api/runs", json=body).json()["run_id"]
+            url = f"/api/runs/{run_id}"
+            handle = client.post(url + "/case-db/ensure", json={}).json()
+            targets = [{"collection": "artifacts", "kind": "browser", "locator": "/artifacts/0"},
+                       {"collection": "files", "locator": "/candidates/0"}]
+            mark = {"database": handle["database"], "case_id": handle["case_id"], "run_id": run_id, "targets": targets}
+            self.assertEqual(client.post("/api/case-db/review-batch", json={**mark, "tags": ["orange"]}).status_code, 200)
+            self.assertFalse(any("report" in m for m in client.get(url + "/review-map").json()["marks"]))
+            marks = client.get(url + "/review-map?report=1").json()["marks"]
+            self.assertEqual(len(marks), 2)
+            report = {m["collection"]: m["report"] for m in marks}
+            self.assertIsInstance(report["files"]["size"], int)
+            self.assertIn("details", report["artifacts"])
+            self.assertNotIn("artifact_record", report["artifacts"])
+            self.assertEqual(client.post("/api/case-db/review-batch", json={**mark, "tags": [], "status": "relevant"}).status_code, 200)
+            self.assertFalse(any("report" in m for m in client.get(url + "/review-map?report=1").json()["marks"]))
+
+    def test_tagged_zip_preserves_whole_originals_and_client_record_mapping(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root, _, run, client = self._artifact_run_fixture(tmp)
+            rows = []
+            for i in (1, 2):
+                path = root / str(i) / "same.db"
+                path.parent.mkdir()
+                path.write_bytes(f"synthetic-{i}\x00".encode())
+                refs = [{"item_id": f"review:case-db:artifact:{i}-{n}", "source": "artifacts:browser",
+                         "locator": f"/artifacts/{n}"} for n in (0, 1)]
+                rows.append({"path": str(path), "requested_records": refs})
+            result = client.post(f"/api/runs/{run}/extract", json={"rows": rows}).json()
+            with zipfile.ZipFile(io.BytesIO(client.get(result["download_url"]).content)) as archive:
+                manifest = json.loads(archive.read("rapidtriage-extract-manifest.json"))
+                self.assertEqual(manifest["run_id"], run)
+                self.assertEqual(len(set(archive.namelist())), 3)
+                for item, expected in zip(manifest["entries"], rows, strict=True):
+                    self.assertEqual(item["requested_records"], expected["requested_records"])
+                    data = archive.read(item["relative_path"])
+                    self.assertEqual(data, Path(expected["path"]).read_bytes())
+                    self.assertEqual(hashlib.sha256(data).hexdigest(), item["sha256"])
+
     def test_run_extract_copies_rows_builds_zip_and_rejects_outside_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root, run_dir, run_id, client = self._artifact_run_fixture(temp)

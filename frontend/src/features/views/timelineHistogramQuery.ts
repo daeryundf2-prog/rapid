@@ -69,9 +69,17 @@ export function useTimelineHistogramScope() {
   const { timezone } = useTimezone();
   const plan = partitionFilters({ id: "timeline" }, filters, [], timezone);
   const text = route.q?.trim() ?? "";
+  const hasServerTypes = Boolean(plan.server.artifactTypes?.length);
   const clientFilters =
-    text || plan.clientLabels.length
-      ? { filters: clientOnlyFilters(filters, plan), text, timezone }
+    text || plan.clientLabels.length || hasServerTypes
+      ? {
+          filters: {
+            ...clientOnlyFilters(filters, plan),
+            ...(hasServerTypes ? { types: plan.server.artifactTypes as string[] } : {}),
+          },
+          text,
+          timezone,
+        }
       : undefined;
   const conditions = plan.server.conditions;
   const basis = clientFilters || conditions ? "현재 필터 기준" : "전체 런 기준";

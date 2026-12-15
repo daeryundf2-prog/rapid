@@ -14,7 +14,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useSyncExternalStore } from "react";
 import { api } from "../../api/client";
-import fallbackJson from "./families.fallback.json";
 
 export type Grade = "A" | "B" | "C";
 export const GRADES: readonly Grade[] = ["A", "B", "C"];
@@ -220,8 +219,6 @@ export function normalizeCatalog(raw: unknown): FamilyCatalog | null {
   };
 }
 
-export const FALLBACK_CATALOG: FamilyCatalog = normalizeCatalog(fallbackJson) as FamilyCatalog;
-
 export type CatalogSource = "fallback" | "server";
 
 /** A catalogue that claims no family (tests of the KIND_COLUMNS fallback). */
@@ -232,7 +229,9 @@ export const EMPTY_CATALOG_FOR_TESTS: FamilyCatalog = Object.freeze({
 });
 
 /** The catalogue `setCatalog(null)` returns to (tests pin it to the stable mock fixture). */
-let fallback: FamilyCatalog = FALLBACK_CATALOG;
+let fallback: FamilyCatalog = EMPTY_CATALOG_FOR_TESTS;
+let fallbackPinned = false;
+let fallbackLoadPromise: Promise<FamilyCatalog | null> | null = null;
 let active: FamilyCatalog = fallback;
 let source: CatalogSource = "fallback";
 const listeners = new Set<() => void>();
@@ -268,8 +267,18 @@ export function setCatalog(next: FamilyCatalog | null, from: CatalogSource = "se
  * mock) so unit tests do not drift with the backend YAML.
  */
 export function pinFallbackCatalogForTests(next: FamilyCatalog): void {
+  fallbackPinned = true;
   fallback = next;
   setCatalog(null);
+}
+
+export function loadFallbackCatalog(): Promise<FamilyCatalog | null> {
+  if (!fallbackLoadPromise) {
+    fallbackLoadPromise = import("./families.fallback.json")
+      .then((mod) => normalizeCatalog(mod.default ?? mod))
+      .catch(() => null);
+  }
+  return fallbackLoadPromise;
 }
 
 export function subscribeCatalog(listener: () => void): () => void {
@@ -386,8 +395,24 @@ export function useFamilyCatalogLoader(enabled = true): void {
     staleTime: Number.POSITIVE_INFINITY,
   });
   useEffect(() => {
-    if (!query.data) return;
-    const next = normalizeCatalog(query.data);
-    if (next) setCatalog(next, "server");
-  }, [query.data]);
+    if (!enabled) return;
+    if (query.data !== undefined) {
+      const next = normalizeCatalog(query.data);
+      if (next) {
+        setCatalog(next, "server");
+        return;
+      }
+    } else if (!query.isError) {
+      return;
+    }
+    let cancelled = false;
+    void loadFallbackCatalog().then((loaded) => {
+      if (cancelled || !loaded) return;
+      if (!fallbackPinned) fallback = loaded;
+      if (source !== "server") setCatalog(loaded, "fallback");
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, query.data, query.isError]);
 }

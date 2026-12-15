@@ -258,6 +258,8 @@ test("Q-F12: empty families are hidden; the toggle's n matches; the choice survi
   const n = Number(/(\d+)개/.exec((await toggle.textContent()) ?? "")?.[1]);
   expect(n).toBeGreaterThan(0);
   await expect(tree.locator("[data-hidden-empty]")).toHaveCount(0);
+  const sources = tree.getByRole("treeitem", { name: /^출처별로 보기/ });
+  if ((await sources.getAttribute("aria-expanded")) === "false") await sources.click();
   const before = await tree.getByRole("treeitem").count();
   await page.locator("body").press("t");
   await expect(toggle).toHaveAttribute("aria-pressed", "true");

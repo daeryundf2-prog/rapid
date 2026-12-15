@@ -91,7 +91,7 @@ Get-FileHash -Algorithm SHA256 <path> | Tee-Object -Append (Join-Path $ExternalC
 $Python scripts/normalize-trusted-export.py --tool <approved_tool_normalizer> --input <trusted_export_path> --out $TrustedResultsPath
 ```
 
-## RapidForensic Actual Run
+## Rapid Actual Run
 
 ```powershell
 # Operator approval required.
@@ -120,7 +120,7 @@ $Python scripts/build-evidence-bundle.py --root (Join-Path $ExternalCorpusRoot "
 
 - Actual E01/Ex01 generation.
 - Actual trusted export.
-- Actual RapidForensic recovery run.
+- Actual Rapid recovery run.
 - Technical/methodology/operator/legal review.
 
 Do not add binary evidence to Git.
