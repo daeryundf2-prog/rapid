@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import sqlite3
@@ -16,6 +17,20 @@ from rapidtriage.core import run
 from rapidtriage.core.run.artifact_processes import ARTIFACT_PROCESSES_ENV
 
 FIXTURES = Path(__file__).parent / "fixtures"
+CANCELLED_KIND = "eventlog"
+CANCEL_WAIT_SECONDS = 60
+
+
+def collect_once_cancel_arrives(input_root, *, kind, rule_set, records_path, collector_options):
+    """Worker entry of the cancel test: the cancelled provider starts only after the parent's
+    cancel request reached this process (bounded wait), every other provider at once."""
+    from rapidtriage.core.run import artifact_processes
+
+    if kind == CANCELLED_KIND:
+        artifact_processes._CANCEL_EVENTS[kind].wait(CANCEL_WAIT_SECONDS)
+    return artifact_processes.collect_in_worker(
+        input_root, kind=kind, rule_set=rule_set, records_path=records_path, collector_options=collector_options
+    )
 
 
 def artifact_rows(output: Path) -> Counter[tuple[str, str, str, str, bytes]]:
@@ -57,6 +72,27 @@ class ArtifactProcessTests(unittest.TestCase):
             processes = self.run_mode(work, "processes", processes=True)
         self.assertTrue(threads)
         self.assertEqual(processes, threads)
+
+    def test_a_cancel_request_reaches_the_provider_in_its_worker_process(self) -> None:
+        from rapidtriage.core.run.progress import RunProgress
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            shutil.copytree(FIXTURES, work / "evidence")
+            output = work / "out"
+            env = {"RAPIDTRIAGE_COLLECTION_INDEX": "1", ARTIFACT_PROCESSES_ENV: "1"}
+            with patch.dict(os.environ, env), patch.object(run, "artifact_scheduler_workers", lambda _kinds: 2), patch.object(
+                run, "collect_in_worker", collect_once_cancel_arrives
+            ), patch.object(RunProgress, "task_cancel_requested", lambda _self, task_id: task_id == CANCELLED_KIND):
+                run.run_triage_mode(work / "evidence", mode="fraud", output_dir=output, read_only=True, overwrite=True)
+            statuses = {
+                kind: json.loads((output / "artifacts" / f"rapidtriage-artifacts-{kind}.json").read_text(encoding="utf-8"))[
+                    "summary"
+                ].get("collection_status")
+                for kind in (CANCELLED_KIND, "windows-registry")
+            }
+        self.assertEqual(statuses[CANCELLED_KIND], "cancelled-partial")
+        self.assertNotEqual(statuses["windows-registry"], "cancelled-partial")
 
 
 if __name__ == "__main__":

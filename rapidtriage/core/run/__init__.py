@@ -185,6 +185,7 @@ from .artifact_processes import (
     collect_in_worker,
     merge_scope_records,
 )
+from .artifact_processes import cancel_events as artifact_cancel_events
 from .artifact_processes import init_worker as init_artifact_worker
 from .artifact_processes import worker_state as artifact_worker_state
 from .checkpoints import *
@@ -2716,10 +2717,16 @@ def collect_artifact_stages(
         check_memory(kind)
 
     if pending or delta_pending:
+        spawn = multiprocessing.get_context("spawn")
+        cancel_events = (
+            artifact_cancel_events((kind for kind, _path in pending), spawn)
+            if use_processes and progress is not None
+            else {}
+        )
         executor = (
             ProcessPoolExecutor(
-                max_workers=max_workers, mp_context=multiprocessing.get_context("spawn"),
-                initializer=init_artifact_worker, initargs=(artifact_worker_state(),),
+                max_workers=max_workers, mp_context=spawn,
+                initializer=init_artifact_worker, initargs=(artifact_worker_state(), cancel_events),
             )
             if use_processes
             else ThreadPoolExecutor(
@@ -2788,6 +2795,10 @@ def collect_artifact_stages(
             while futures:
                 # A 1 s timeout keeps the main thread responsive to Ctrl+C on Windows.
                 done, _not_done = wait(list(futures), timeout=1.0, return_when=FIRST_COMPLETED)
+                for _mode, running_kind, _path, _previous in futures.values():
+                    event = cancel_events.get(running_kind)
+                    if event is not None and progress is not None and progress.task_cancel_requested(running_kind):
+                        event.set()
                 for future in done:
                     mode, kind, artifact_path, previous = futures.pop(future)
                     handle_completed(future, mode, kind, artifact_path, previous)
