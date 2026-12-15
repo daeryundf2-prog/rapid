@@ -1,5 +1,7 @@
 # AXIOM Examine 기능 전수 대조표 — RapidTriage 현황 (2026-10-17)
 
+> 현재 제품 이름은 Rapid입니다.
+
 출처: 사용자 제공 AXIOM 9.x 케이스의 처리 설정에 기록된 검색 항목(Computer 플랫폼 199종; Mobile/Cloud는 이 케이스에서 꺼져 있어 미평가)과 Examine 실행 관찰(`axiom-case-model-2026-10-17.md` §7). 상태는 코드 판독 기준이며 실이미지 런으로 재확인이 필요하다. 고객 데이터는 포함하지 않는다.
 
 > **2026-10-18 R5 재판정**: Table A 199행의 최종 상태를 R1–R4와 R5 L1·L2·L3 병합 코드(브랜치 `feat/r5-residual`, 커밋 76d6b37) 기준으로 다시 매겼다. 모든 행이 있음 · 표 대체 · 공개 미지원 · 정책 제외 · 해당 없음 중 하나로 닫혔다(없음 0, 부분 0). 집계는 §3.0, 공개 미지원 사유와 정책 제외 범위는 `docs/rapidtriage-known-limitations.md`의 "공개 미지원 (AXIOM 대비)"·"정책 제외" 절, R4 후 행별 근거는 `docs/research/axiom-parity-reaudit-2026-10-18.md` §2. 판정은 코드 판독(새 artifact_type grep)과 각 갈래의 합성 픽스처·서브셋 실행 기록(`docs/plans/r5-residual-2026-10-18.md` §5)에 근거한다. 아래 §3.1–§4는 작성 시(2026-10-17) 기록으로 남겨 둔다.

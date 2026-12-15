@@ -1,6 +1,6 @@
-# RapidTriage Admin Deployment Guide
+# Rapid Admin Deployment Guide
 
-RapidTriage is local-first by default. Deploy it as a workstation tool unless a separately reviewed multi-user server is introduced.
+Rapid is local-first by default. Deploy it as a workstation tool unless a separately reviewed multi-user server is introduced.
 
 ## Deployment Checklist
 
@@ -33,7 +33,7 @@ RapidTriage is local-first by default. Deploy it as a workstation tool unless a 
 
 - Keep the web UI bound to `127.0.0.1` for single-user workstation review.
 - If remote access is unavoidable, bind only on an approved internal interface, require `--auth-token`, and record the operator, host, port, token owner, and expiry.
-- Do not expose RapidTriage directly to the internet.
+- Do not expose Rapid directly to the internet.
 - Raise the open-file limit before starting a LAN server (`ulimit -n 4096` in the terminal, or `LimitNOFILE=4096` for a systemd service). `rapidtriage web` raises the soft limit toward the hard limit itself (at most 8192) and prints the limit in effect; at 256, the macOS terminal default, about 245 idle connections from any LAN device stalled the server.
 - `rapidtriage web` caps concurrent connections at `RAPIDTRIAGE_LIMIT_CONCURRENCY` (default 1000, at most half the open-file limit; further requests get 503), closes idle keep-alive connections after 5 seconds, and gives in-flight requests 10 seconds on SIGTERM/Ctrl-C (waiting `wait: true` run requests answer at once; queued runs are marked `interrupted`).
 - Request bodies are capped at 8 MiB (`RAPIDTRIAGE_MAX_BODY_BYTES`; hash-set uploads 50 MB). For office use put a reverse proxy (Caddy, nginx) in front with TLS, the same body limit (nginx `client_max_body_size 51m` for hash-set uploads), header/body read timeouts (nginx `client_header_timeout 10s`, `client_body_timeout 30s`), and an allow list of examiner IPs in the firewall: uvicorn itself does not close a connection that never sends a complete request.
@@ -51,13 +51,13 @@ RapidTriage is local-first by default. Deploy it as a workstation tool unless a 
 ## Security Hardening
 
 - Do not expose the web UI to the internet.
-- Keep telemetry disabled; RapidTriage does not upload evidence or crash reports.
+- Keep telemetry disabled; Rapid does not upload evidence or crash reports.
 - Treat reviewer bundles as sensitive because they contain hashes, notes, selected evidence metadata, and reports.
 - Run `scripts/check-dependencies.py` during release preparation.
 
 ## Evidence Handling And Handoff
 
-- Preserve original evidence hashes outside RapidTriage and compare them with any source hash emitted by the tool.
+- Preserve original evidence hashes outside Rapid and compare them with any source hash emitted by the tool.
 - Keep generated reports, exhibit bundles, reviewer bundles, and case backups in a controlled output folder.
 - Before handoff, include `release-manifest.json`, `SHA256SUMS`, dependency inventory/SBOM, smoke summaries, validation report, and known limitations.
 - Mark any missing external evidence, such as Windows signing, macOS notarization, independent AppSec review, or fresh-machine deployment proof, as a release blocker rather than a completed commercial claim.

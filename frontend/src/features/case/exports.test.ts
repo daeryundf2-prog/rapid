@@ -21,7 +21,8 @@ describe("artifact export action", () => {
 
   it("creates then downloads the workbook, and records the export in history", async () => {
     const { calls } = mockFetch({
-      "POST /api/runs/run-1/artifact-export": { output: "artifact-export.xlsx" },
+      "POST /api/runs/run-1/artifact-export": { status: "queued" },
+      "GET /api/runs/run-1/artifact-export/status": { status: "completed" },
       "GET /api/runs/run-1/artifact-export/file": new Response(new Blob(["x"]), {
         status: 200,
         headers: { "content-disposition": 'attachment; filename="artifact-export.xlsx"' },
@@ -33,6 +34,9 @@ describe("artifact export action", () => {
 
     expect(fileName).toBe("artifact-export.xlsx");
     expect(calls.some((call) => call.method === "POST" && call.url.endsWith("/artifact-export"))).toBe(true);
+    expect(calls.some((call) => call.method === "GET" && call.url.endsWith("/artifact-export/status"))).toBe(
+      true,
+    );
     expect(calls.some((call) => call.method === "GET" && call.url.endsWith("/artifact-export/file"))).toBe(
       true,
     );
@@ -44,7 +48,8 @@ describe("artifact export action", () => {
 
   it("records output_downloaded with the xlsx format and artifact_export source, never a file name", async () => {
     const { calls } = mockFetch({
-      "POST /api/runs/run-1/artifact-export": { output: "artifact-export.xlsx" },
+      "POST /api/runs/run-1/artifact-export": { status: "queued" },
+      "GET /api/runs/run-1/artifact-export/status": { status: "completed" },
       "GET /api/runs/run-1/artifact-export/file": new Response(new Blob(["x"]), {
         status: 200,
         headers: { "content-disposition": 'attachment; filename="artifact-export.xlsx"' },
@@ -67,5 +72,15 @@ describe("artifact export action", () => {
       props: { format: "xlsx", source: "artifact_export" },
     });
     expect(JSON.stringify(telemetryCall?.body)).not.toMatch(/artifact-export\.xlsx/);
+  });
+
+  it("stops polling and rejects when the background job fails", async () => {
+    mockFetch({
+      "POST /api/runs/run-1/artifact-export": { status: "queued" },
+      "GET /api/runs/run-1/artifact-export/status": { status: "failed", error: "테스트 실패" },
+    });
+
+    const { performExport } = await import("./exports");
+    await expect(performExport("artifact-export", "run-1")).rejects.toThrow("테스트 실패");
   });
 });

@@ -1,5 +1,7 @@
 # R5 감사 — AXIOM Table A(Computer 199) 재검증 (2026-10-18)
 
+> 현재 제품 이름은 Rapid입니다.
+
 범위: 읽기 전용. 브랜치 `feat/r4-runplan-explorers-views`(R1–R4 포함, HEAD 325e111). 근거는 코드 판독(`rapidtriage/artifacts/**`, `core/artifact_domains.py`, `core/triage_rules/catalog/*.yaml`, `core/carving.py`, `core/eventlog_channels.py`, `core/derived/url_classes.yaml`, `frontend/src/features/tree/domains.ts`)이다. 실이미지 런 재확인은 하지 않았다. 원본 매트릭스 Table A는 R2–R4 이후 갱신되지 않았다(문서 커밋 3e1b89f, b143f2e는 UI 표 B만 수정).
 
 판정 규칙은 원 매트릭스와 같다. `있음`은 행 단위 kind/artifact_type이 나오는 경우(바운디드·후보·외부 도구 조건 포함, 비고에 표시)다. `표 대체`는 전용 파서 없이 기존 표(통합 보기 URL 분류, 캐시 항목 Content-Type, Volatility 정규화 등)가 같은 질문에 답하는 경우다. 원 매트릭스는 `표 대체`를 Table A에서 쓰지 않았다. 이번에는 R5 종료 범주로 이 값을 쓴다.

@@ -223,7 +223,7 @@ UX Audit:
   ux-researcher + information-architect + designer + product-analyst
 </team_compositions>
 
-## RapidForensic Validation Contract
+## Rapid Validation Contract
 
 - Keep recovery engine, parser implementation, core forensic logic, API behavior, Web UI, and DB schema untouched during validation-plumbing work unless the user explicitly authorizes that scope.
 - Do not add real E01, Ex01, dd, raw, img, VHD/VHDX, AFF, split-image, recovered evidence, customer data, PII, malware, secrets, or tokens to Git.
@@ -253,7 +253,7 @@ python scripts/fls-coverage-diff.py --files-json <rapidtriage-files.json> --fls 
 python scripts/carve-known-answer.py --output-dir <dir> --extract --json
 ```
 
-For Windows T1 work, use `docs/validation/windows-t1-execution-runbook.md`, `docs/validation/windows-t1-operator-inputs.md`, and `docs/validation/windows-t1-command-template.ps1.md`. These are preparation documents only; actual E01/Ex01 acquisition, trusted/reference export, and RapidForensic recovery execution require operator approval and external storage outside Git.
+For Windows T1 work, use `docs/validation/windows-t1-execution-runbook.md`, `docs/validation/windows-t1-operator-inputs.md`, and `docs/validation/windows-t1-command-template.ps1.md`. These are preparation documents only; actual E01/Ex01 acquisition, trusted/reference export, and Rapid recovery execution require operator approval and external storage outside Git.
 
 Report Engineering Baseline and Release Evidence separately. Release Evidence remains blocked until real external E01/Ex01, Windows, trusted/reference tool, scale, and review records exist.
 

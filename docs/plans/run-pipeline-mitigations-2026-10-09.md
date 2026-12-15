@@ -1,5 +1,7 @@
 # 런 파이프라인 1차 완주 계획 (run-pipeline-mitigations)
 
+> 현재 제품 이름은 Rapid입니다.
+
 날짜: 2026-10-09 · 브랜치: `perf/run-pipeline-mitigations` · 근거: `docs/perf-architecture-review-2026-10-09.md`
 
 ## 1. 최종 사용자

@@ -1,5 +1,7 @@
 # RapidTriage (daeryundf2-prog/rapid) 전체 리뷰
 
+> 현재 제품 이름은 Rapid입니다.
+
 - 대상: `b8376b1` (2026-10-08), Python ~218k LOC + React v2 UI + Rust 스캐너
 - 방법: 5개 관점(증거 무결성 / Windows 파서 / API·보안 / 아키텍처·테스트·문서 / 모바일·메신저·클라우드·분석)으로 코드 직독 + ruff/vulture/pip-audit 실행. 모든 High 이상 항목은 원본 라인을 직접 재확인했다.
 - 실제 증거물 테스트는 사용자가 진행 중이므로 본 리뷰는 **정적 코드 리뷰**다.

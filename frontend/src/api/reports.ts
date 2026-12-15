@@ -53,9 +53,19 @@ export function getValidationPackage(runId: string) {
 
 export const validationPackageFile = (runId: string) => `${run(runId)}/validation-package/file`;
 
-// WHY: mirrors the case-report/reviewer-bundle POST+file pair for the run's artifacts workbook (core/artifact_export.py).
+// WHY: the workbook export job runs in the background now (N18 evidence: a ~1M-row export blocked the request); poll with getArtifactExportStatus.
 export function createArtifactExport(runId: string) {
   return api<Record<string, unknown>>(`${run(runId)}/artifact-export`, { method: "POST" });
+}
+
+export interface ArtifactExportStatus {
+  status: "none" | "queued" | "running" | "completed" | "failed" | "cancelled" | string;
+  error?: string | null;
+  progress?: { done: number; total: number | null; unit: string; message: string; percent: number | null };
+}
+
+export function getArtifactExportStatus(runId: string) {
+  return api<ArtifactExportStatus>(`${run(runId)}/artifact-export/status`);
 }
 
 export const artifactExportFile = (runId: string) => `${run(runId)}/artifact-export/file`;

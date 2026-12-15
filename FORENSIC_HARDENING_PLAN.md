@@ -1,4 +1,4 @@
-# RapidForensic Hardening Plan
+# Rapid Hardening Plan
 
 Status: active execution record
 Date: 2026-05-31
@@ -116,7 +116,7 @@ Remaining open follow-ups (design-level, require separate review and representat
 
 ## Purpose
 
-This plan records the hardening work required to move RapidForensic/RapidTriage from a Mac-local engineering build toward a production release. It is governed by the canonical priority order:
+This plan records the hardening work required to move Rapid from a Mac-local engineering build toward a production release. It is governed by the canonical priority order:
 
 1. Security.
 2. Correctness.

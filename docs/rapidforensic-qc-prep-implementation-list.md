@@ -1,4 +1,4 @@
-# RapidForensic QC-Prep Implementation List
+# Rapid QC-Prep Implementation List
 
 Last updated: 2026-05-11
 
@@ -11,7 +11,7 @@ Last updated: 2026-05-11
 - Maturity gates: implemented `120/120`, usable `120/120`, validated `0/120`, commercial-grade `0/120`
 - Taxonomy audit: `51/51` targets covered, partial `0`, missing `0`, strict pass `true`, artifact type literals `191`
 
-Interpretation: RapidForensic has broad internal feature coverage and a usable single-case scaffold, but QC should not be treated as final acceptance yet. The next work must turn broad coverage into source-verifiable, large-case-tolerant, trusted-diff-ready workflows.
+Interpretation: Rapid has broad internal feature coverage and a usable single-case scaffold, but QC should not be treated as final acceptance yet. The next work must turn broad coverage into source-verifiable, large-case-tolerant, trusted-diff-ready workflows.
 
 ## QC-Prep Goal
 
@@ -120,11 +120,11 @@ Before formal QC, a Windows 11 E01 single-case workflow should let an analyst:
 ## Phase 7: Validation Corpus And QC Execution
 
 76. Connect NIST CFReDS/CFTT and other public forensic corpora where licensing permits. Current implementation emits `validation-diff-runner-matrix-v1` with a public corpus registry for NIST CFReDS/CFTT-style evidence, required source hashes, expected answers, trusted-tool output, row/field diff output, and reviewer signoff; remaining QC requires operator-confirmed downloads/licensing and real corpus manifests.
-77. Add EvtxECmd and Hayabusa diff runners for EVTX validation. Current implementation exposes EVTX runner definitions, binary preflight, command templates, RapidTriage output hints, and `cross-tool-validate` templates for EvtxECmd/Hayabusa; remaining QC requires installed tools and real EVTX corpus output.
-78. Add RECmd and Registry Explorer diff runners for Registry validation. Current implementation exposes Registry runner definitions, binary preflight, command templates, RapidTriage output hints, and `cross-tool-validate` templates for RECmd/Registry Explorer; remaining QC requires installed tools, transaction-log-aware source hives, and real trusted exports.
-79. Add MFTECmd, analyzeMFT, and UsnJrnl2Csv diff runners for NTFS validation. Current implementation exposes MFT/USN runner definitions, binary preflight, command templates, RapidTriage output hints, and `cross-tool-validate` templates for MFTECmd/analyzeMFT/UsnJrnl2Csv; remaining QC requires full-volume NTFS corpus and large journal replay output.
-80. Add SrumECmd, libesedb, and Windows Search export diff runners for ESE validation. Current implementation exposes SRUM/Windows.edb runner definitions, binary preflight, command templates, RapidTriage output hints, and `cross-tool-validate` templates for SrumECmd/libesedb/Windows Search DB Analyzer; remaining QC requires installed tools and real ESE table/page/deleted-state exports.
-81. Add PECmd, JLECmd, and ShellBagsExplorer diff runners for execution and user activity artifacts. Current implementation adds the `execution-user-activity` group to `validation-diff-runner-matrix-v1`, with PECmd, JLECmd, and ShellBagsExplorer/SBECmd binary preflight, command templates, RapidTriage output hints, and `cross-tool-validate` templates; remaining QC requires installed tools and real Prefetch/JumpList/ShellBags exports.
+77. Add EvtxECmd and Hayabusa diff runners for EVTX validation. Current implementation exposes EVTX runner definitions, binary preflight, command templates, Rapid output hints, and `cross-tool-validate` templates for EvtxECmd/Hayabusa; remaining QC requires installed tools and real EVTX corpus output.
+78. Add RECmd and Registry Explorer diff runners for Registry validation. Current implementation exposes Registry runner definitions, binary preflight, command templates, Rapid output hints, and `cross-tool-validate` templates for RECmd/Registry Explorer; remaining QC requires installed tools, transaction-log-aware source hives, and real trusted exports.
+79. Add MFTECmd, analyzeMFT, and UsnJrnl2Csv diff runners for NTFS validation. Current implementation exposes MFT/USN runner definitions, binary preflight, command templates, Rapid output hints, and `cross-tool-validate` templates for MFTECmd/analyzeMFT/UsnJrnl2Csv; remaining QC requires full-volume NTFS corpus and large journal replay output.
+80. Add SrumECmd, libesedb, and Windows Search export diff runners for ESE validation. Current implementation exposes SRUM/Windows.edb runner definitions, binary preflight, command templates, Rapid output hints, and `cross-tool-validate` templates for SrumECmd/libesedb/Windows Search DB Analyzer; remaining QC requires installed tools and real ESE table/page/deleted-state exports.
+81. Add PECmd, JLECmd, and ShellBagsExplorer diff runners for execution and user activity artifacts. Current implementation adds the `execution-user-activity` group to `validation-diff-runner-matrix-v1`, with PECmd, JLECmd, and ShellBagsExplorer/SBECmd binary preflight, command templates, Rapid output hints, and `cross-tool-validate` templates; remaining QC requires installed tools and real Prefetch/JumpList/ShellBags exports.
 82. Build or attach a real Windows 11 E01 known-answer case manifest. Current implementation exposes `rapidtriage e01-known-answer` and `final-qc-report` records a `windows11-e01-known-answer-qc-contract-v1` evidence contract; remaining QC requires a real Windows 11 E01 case, populated expected artifact assertions, trusted exports, diffs, and reviewer signoff.
 83. Build corrupt, deleted, slack, encrypted, and malformed fixture corpora. Current implementation emits `adverse-fixture-corpus-contract-v1` in the final QC report, defining fixture metadata for corrupt/deleted/slack/encrypted/malformed cases across EVTX, Registry, NTFS, ESE, browser, and messaging/cloud families; remaining QC requires actual fixture files and oracle results.
 84. Build large-case performance corpus and browser trace evidence. Current implementation emits `large-case-browser-trace-contract-v1`, listing required 100k/1M/10M-or-waiver performance scenarios, browser trace scenarios, and metrics; remaining QC requires real benchmark logs and browser traces.

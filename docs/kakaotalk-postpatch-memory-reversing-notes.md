@@ -1,12 +1,12 @@
 # KakaoTalk PC Post-Patch Memory Reversing Notes
 
-This note records the current RapidTriage strategy for authorized PC KakaoTalk
+This note records the current Rapid strategy for authorized PC KakaoTalk
 analysis when legacy `chatLogs_*.edb` page decryption no longer opens the
 database.
 
 ## Evidence Model
 
-RapidTriage keeps the old and new approaches separate:
+Rapid keeps the old and new approaches separate:
 
 1. `legacy-page-aes-cbc`: pre-patch `chatLogs_*.edb` page decryption using
    recovered KakaoTalk pragma/user-id material.
@@ -41,7 +41,7 @@ The process dump also contains implementation clues:
 - Key-store strings such as `talk_db_key_store`, `wrapped_dek_map`,
   `ikm-wrap`, `km-wrap`, `entropy-bound-kek`, and
   `Succeeded to loading the database key store`.
-- SQLCipher raw-key style literals in the form `x'<64-or-96-hex>'`; RapidTriage
+- SQLCipher raw-key style literals in the form `x'<64-or-96-hex>'`; Rapid
   records only offsets, lengths, hashes, salt length, and nearby context terms.
   Raw key bytes are intentionally not written to JSON output.
 
@@ -57,7 +57,7 @@ per-database DEKs.
 ## Current Limitation
 
 The observed SQLCipher key-like residues have not yet opened post-patch
-`chatLogs_*.edb` in RapidTriage. They may belong to auxiliary databases, export
+`chatLogs_*.edb` in Rapid. They may belong to auxiliary databases, export
 migration, cache databases, or transient attach/export operations rather than
 the final chat log database key.
 
@@ -66,20 +66,20 @@ database path or `TalkChatDB::_InternalOpen` call site. Useful evidence is a
 memory window where `chatLogs_<id>.edb`, key material, SQLCipher settings, and
 the open/export function occur close together.
 
-RapidTriage also provides `rapidtriage kakaotalk-sqlcipher-probe` for this
+Rapid also provides `rapidtriage kakaotalk-sqlcipher-probe` for this
 research path. It extracts SQLCipher key-literal residues from process memory,
 builds raw-key and key-plus-salt variants, and attempts to open
 `chatLogs_*.edb` only through temporary file copies. Current negative results
 are still useful: if key literals open cache or token databases but not
 `chatLogs_*.edb`, they should not be presented as chat DB keys.
 
-RapidTriage also provides `rapidtriage kakaotalk-key-store-inspect`. It parses
+Rapid also provides `rapidtriage kakaotalk-key-store-inspect`. It parses
 `appstate.dat`/backup, records `info_prefix`, salt length/hash, wrapped-DEK
 length/hash, chatLog-to-key-store matches, matched EDB hashes, and memory
 residency indicators. It does not export raw wrapped DEKs, unwrapped DEKs, or
 candidate KEKs.
 
-## RapidTriage Output Fields
+## Rapid Output Fields
 
 `rapidtriage kakaotalk-memory-carve` now reports:
 

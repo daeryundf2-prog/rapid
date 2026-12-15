@@ -60,6 +60,18 @@ def task_xml(command: str, arguments: str = "") -> str:
     return f"<Task><Actions><Exec><Command>{command}</Command>{args}</Exec></Actions></Task>"
 
 
+def defender_5007(new_value: str) -> dict[str, object]:
+    return event("5007", "Microsoft-Windows-Windows Defender/Operational", "Microsoft-Windows-Windows Defender", event_data={"NewValue": new_value})
+
+
+def bits_transfer(url: str) -> dict[str, object]:
+    return event("59", "Microsoft-Windows-Bits-Client/Operational", "Microsoft-Windows-Bits-Client", event_data={"Url": url})
+
+
+def security_data(event_id: str, **event_data: object) -> dict[str, object]:
+    return event(event_id, "Security", "Microsoft-Windows-Security-Auditing", event_data=event_data)
+
+
 DAY_HOURS = [9, 10, 11, 13, 14, 15, 16, 17]
 WORKDAY_LOGONS = [kst_logon(1 + index // len(DAY_HOURS), DAY_HOURS[index % len(DAY_HOURS)]) for index in range(40)]
 
@@ -189,5 +201,33 @@ CASES = {
         "positive": {"rows": [security("4634", timestamp=at(index)) for index in range(100)], "flagged": [0]},
         # Process-creation auditing on: the Security log holds 4688 records.
         "negative": {"rows": [*(security("4634", timestamp=at(index)) for index in range(99)), security("4688", command_line="notepad.exe")], "flagged": []},
+    },
+    "eventlog.defender_exclusion_added": {
+        "positive": {"rows": [defender_5007(r"HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths\C:\Users\user01\AppData\Local\Temp = 0x0")], "flagged": [0]},
+        # WHY: look-alike evidence: real-time protection switched back on, a Defender setting change that excludes nothing.
+        "negative": {"rows": [defender_5007(r"HKLM\SOFTWARE\Microsoft\Windows Defender\Real-Time Protection\DisableRealtimeMonitoring = 0x0")], "flagged": []},
+    },
+    "eventlog.system_time_changed": {
+        "positive": {"rows": [security_data("4616", ProcessName=r"C:\Users\user01\Desktop\clock.exe", SubjectUserName="user01")], "flagged": [0]},
+        # WHY: look-alike evidence: the Windows Time service correcting the clock.
+        "negative": {"rows": [security_data("4616", ProcessName=r"C:\Windows\System32\svchost.exe (w32time)", SubjectUserName="LOCAL SERVICE")], "flagged": []},
+    },
+    "eventlog.bits_non_microsoft_transfer": {
+        "positive": {"rows": [bits_transfer("https://files.example.net/stage/update.bin")], "flagged": [0]},
+        # WHY: look-alike evidence: Windows Update downloading through BITS.
+        "negative": {"rows": [bits_transfer("https://fe2.update.microsoft.com/v6/content/update.cab")], "flagged": []},
+    },
+    "eventlog.suspicious_powershell": {
+        "positive": {
+            "rows": [event("400", "Windows PowerShell", "PowerShell", event_data={"HostApplication": "powershell.exe -NonInteractive -w hidden -Command Get-Content x"})],
+            "flagged": [0],
+        },
+        # WHY: look-alike evidence: an interactive administrator session with no hiding or download.
+        "negative": {"rows": [event("400", "Windows PowerShell", "PowerShell", event_data={"HostApplication": "powershell.exe -NoLogo"})], "flagged": []},
+    },
+    "eventlog.account_deleted": {
+        "positive": {"rows": [security_data("4726", TargetUserName="temp01", SubjectUserName="admin01")], "flagged": [0]},
+        # WHY: look-alike evidence: the same account disabled (4725), not deleted.
+        "negative": {"rows": [security_data("4725", TargetUserName="temp01", SubjectUserName="admin01")], "flagged": []},
     },
 }

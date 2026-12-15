@@ -2,7 +2,7 @@
 
 Status: designed
 Date: 2026-06-17
-Scope: RapidForensic release evidence packaging contract
+Scope: Rapid release evidence packaging contract
 
 This document defines the directory structure for a future release evidence bundle. It is not a completed release bundle and does not approve production distribution.
 
@@ -47,13 +47,13 @@ release-evidence-bundle/
 | `manifests/` | Truth manifests and case manifests. | Yes |
 | `schemas/` | Frozen schema copies used for validation. | Yes |
 | `validation-results/` | `known-answer-qc` JSON and logs. | Yes |
-| `rapid-results/` | Normalized RapidForensic observed results. | Yes |
+| `rapid-results/` | Normalized Rapid observed results. | Yes |
 | `trusted-results/` | Normalized independent reference results. | Yes |
 | `diffs/` | `trusted-diff` machine-readable outputs. | Yes |
 | `summaries/` | Human-readable summaries. | Yes |
 | `logs/` | Execution logs with timestamps and host details. | Yes |
 | `hashes/` | SHA-256 checksum manifests for all bundle artifacts. | Yes |
-| `tool-versions/` | RapidForensic, Python, OS, dependency, and trusted tool versions. | Yes |
+| `tool-versions/` | Rapid, Python, OS, dependency, and trusted tool versions. | Yes |
 | `dependency/` | Dependency inventory and advisory outputs. | Yes |
 | `sbom/` | SBOM or package inventory artifacts. | Yes |
 | `windows-smoke/` | Windows host smoke evidence. | Yes |

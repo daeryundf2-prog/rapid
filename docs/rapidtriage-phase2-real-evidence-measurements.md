@@ -1,5 +1,7 @@
 # Phase 2 — Real-Evidence Accuracy Measurements
 
+> 현재 제품 이름은 Rapid입니다.
+
 Engineering evidence only. These measurements come from internal tooling
 against a real 232 GB E01 image on Windows 11. They are **not** release
 evidence: no recognized trusted commercial tool was used, no independent
