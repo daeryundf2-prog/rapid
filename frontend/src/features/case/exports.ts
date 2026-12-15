@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { KEY_MAP } from "../../contracts/command";
 import { keyLabel } from "../../shortcuts";
+import { emit, type OutputFormat, type OutputSource, outputDownloaded } from "../../telemetry/telemetry";
 
 export type ExportKind =
   | "case-report"
@@ -96,6 +97,22 @@ export const useExportHistory = create<{ records: ExportRecord[]; add: (record: 
 );
 
 /** Run one export and download its file; resolves with the saved file name (recorded in the history). */
+// WHY: this event's schema (approved-p0.json event:output.downloaded) takes format/source, not the ExportKind/file name this feature uses internally, so these two map one to the other.
+const OUTPUT_FORMAT_OF: Record<ExportKind, (format?: ReportFormat) => OutputFormat> = {
+  "case-report": (format) => format ?? "html",
+  "reviewer-bundle": () => "zip",
+  "submission-manifest": () => "other",
+  "validation-package": () => "other",
+  "artifact-export": () => "xlsx",
+};
+const OUTPUT_SOURCE_OF: Record<ExportKind, OutputSource> = {
+  "case-report": "report",
+  "reviewer-bundle": "export",
+  "submission-manifest": "export",
+  "validation-package": "export",
+  "artifact-export": "artifact_export",
+};
+
 export async function performExport(
   kind: ExportKind,
   runId: string,
@@ -104,6 +121,7 @@ export async function performExport(
   const fileName = await runExport(kind, runId, options);
   const label = EXPORT_ACTIONS.find((action) => action.kind === kind)?.label ?? kind;
   useExportHistory.getState().add({ runId, kind, label, fileName, at: new Date().toISOString() });
+  emit(outputDownloaded(OUTPUT_FORMAT_OF[kind](options.format), OUTPUT_SOURCE_OF[kind], runId));
   return fileName;
 }
 

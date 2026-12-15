@@ -8,6 +8,8 @@
 //      classic UI stores the token there, so a returning analyst stays signed
 //      in when opening /v2).
 
+import { isPopoutWindow } from "../features/viewer/popout/protocol";
+
 const TOKEN_KEY = "rapidtriage.authToken";
 
 /**
@@ -63,6 +65,10 @@ export function authToken(): string {
   try {
     const current = window.sessionStorage.getItem(TOKEN_KEY);
     if (current) return current;
+    /* WHY: the viewer window gets its token from the main window's postMessage only (#14); taking the
+       shared legacy key here moved it out of localStorage and left the main window signed out, so its
+       next verdict write failed with "missing or invalid RapidTriage auth token" (e2e Q-F3/Q-F4). */
+    if (isPopoutWindow()) return "";
     const legacy = window.localStorage.getItem(TOKEN_KEY);
     if (legacy) {
       window.sessionStorage.setItem(TOKEN_KEY, legacy);

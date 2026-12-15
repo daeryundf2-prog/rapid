@@ -4,10 +4,12 @@ import asyncio
 import functools
 import gzip
 import hashlib
+import itertools
 import mimetypes
 import os
 import re
 import secrets
+import time
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -139,6 +141,35 @@ class ConsoleStaticFiles(StaticFiles):
         headers["ETag"] = f'W/{response.headers["etag"]}'
         body = _gzipped(str(full_path), stat_result.st_mtime_ns, stat_result.st_size)
         return Response(body, status_code=status_code, headers=headers)
+
+
+# WHY: event:api.latency's schema (approved-p0.json, H-B6) wants a route_group, not the request
+# path; this is a coarse grouping of the route files under rapidtriage/api/app/routes_*.py --
+# approximate on purpose (the proposal's own route_group list is itself a rough bucketing).
+# "telemetry" is excluded entirely below to avoid a feedback loop (telemetry recording its own
+# write latency).
+_ROUTE_GROUP_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"/api/runs/[^/]+/analyses(/.*)?|/api/analyses(/.*)?"), "analyses"),
+    (re.compile(r"/api/(search|search-index)(/.*)?"), "search"),
+    (re.compile(r"/api/(case-db|media|ioc|installed-programs|explorers|memory)(/.*)?"), "source"),
+    (re.compile(r"/api/reports(/.*)?"), "reports"),
+    (re.compile(r"/api/(review-tools|flags|user-activity)(/.*)?"), "review"),
+    (re.compile(r"/api/cases(/.*)?"), "cases"),
+    (re.compile(r"/api/runs(/.*)?"), "runs"),
+)
+# WHY: a grid scroll fires many /api requests a second; the proposal asks for a sampled/rate-
+# limited record rather than one row per request, not a change to this event's schema. A fixed
+# 1-in-N counter (not randomness) keeps the first request of every app instance always recorded
+# and the choice reproducible in tests; N=5 keeps the local log small while still giving every
+# route_group samples within a session.
+API_LATENCY_SAMPLE_EVERY = 5
+
+
+def _route_group(path: str) -> str:
+    for pattern, group in _ROUTE_GROUP_PATTERNS:
+        if pattern.fullmatch(path):
+            return group
+    return "other"
 
 
 ANALYSIS_POST_PATH = re.compile(r"/api/runs/[^/]+/analyses")
@@ -273,6 +304,10 @@ def create_app(
     expected_token = "" if auth_disabled or user_tokens is not None else configured_token or secrets.token_urlsafe(32)
     api.state.auth_required = bool(expected_token) or user_tokens is not None
     api.state.auth_token = expected_token
+    # WHY: api_latency's sampling counter (its schema stays untouched by this) must not leak
+    # across apps, so it is per-app-instance; otherwise two apps in one test process, or a
+    # restarted app, would share a counter.
+    api.state.api_latency_sample_counter = itertools.count()
     # Header values arrive as latin-1 text: ``encode("latin-1")`` gives back the bytes sent, so a
     # non-ASCII header is a 401, not a TypeError in compare_digest (audit GAP-7). Fixed-length
     # digests, as for per-user tokens.
@@ -314,6 +349,27 @@ def create_app(
             if problem is not None:
                 return JSONResponse(status_code=403, content={"detail": problem})
         return await call_next(request)
+
+    @api.middleware("http")
+    async def record_api_latency(request: Request, call_next):
+        """``api_latency`` for a sampled fraction of ``/api/*`` requests (never ``/api/telemetry/*``,
+        never the request path itself): route group, latency bucket, status class (H-B6)."""
+        path = request.url.path
+        if not path.startswith("/api") or path.startswith("/api/telemetry"):
+            return await call_next(request)
+        if next(api.state.api_latency_sample_counter) % API_LATENCY_SAMPLE_EVERY != 0:
+            return await call_next(request)
+        started = time.monotonic()
+        response = await call_next(request)
+        telemetry.record(
+            "api_latency",
+            {
+                "route_group": _route_group(path),
+                "latency_bucket": telemetry.latency_bucket((time.monotonic() - started) * 1000),
+                "status_class": f"{response.status_code // 100}xx",
+            },
+        )
+        return response
 
     @api.middleware("http")
     async def require_auth_token(request: Request, call_next):
