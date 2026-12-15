@@ -1079,14 +1079,21 @@
   color: var(--danger);
 }
 
-/* Catalogue time cells (viewer-families U-F3): the time in full, then its kind as a chip that
-   yields first in a narrow column (the kind is also the cell's tooltip). */
+/* Catalogue time cells (viewer-families U-F3): the time in full, then its kind as a chip. A column too
+   narrow for both shows the time alone (the kind is also the cell's tooltip). */
 .ts-cell {
-  display: inline-flex;
+  display: flex;
   align-items: center;
   gap: 4px;
   min-width: 0;
-  max-width: 100%;
+  width: 100%;
+  container-type: inline-size;
+}
+
+@container (max-width: 190px) {
+  .ts-kind-chip {
+    display: none;
+  }
 }
 
 .ts-cell > .grid-cell-text {
