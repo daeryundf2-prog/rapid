@@ -1599,6 +1599,18 @@
       "api": [],
       "context": "features/analysis/AnalysisPane.tsx#History"
     },
+    "ImageView.button.검사 정보": {
+      "label": "검사 정보",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "검사 정보"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/ImageView.tsx#ImageView"
+    },
     "ImageView.button.다음 이미지": {
       "label": "다음 이미지",
       "kind": "action",
@@ -2262,6 +2274,18 @@
       "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
       "shortcut": null,
       "api": ["GET /api/runs/{runId}/artifacts"],
+      "context": "features/viewer/views/MetaView.tsx#RecordSection"
+    },
+    "RecordSection.button.자세히": {
+      "label": "자세히",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "자세히"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
       "context": "features/viewer/views/MetaView.tsx#RecordSection"
     },
     "RecordSection.region.레코드 핵심": {

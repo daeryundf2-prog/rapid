@@ -9,6 +9,7 @@ import { useAppStore } from "../../state/store";
 import { headerZone } from "../../utils/time";
 import { registerAnalysisCommands } from "../analysis/commands";
 import { useAnalysisStore } from "../analysis/store";
+import { artifactTypeLabel } from "../filters/typeLabels";
 import { useGridLocalStore } from "./adapter";
 import { COLUMN_FILTER_DEBOUNCE_MS } from "./ColumnFilterRow";
 import { NTFS_EMPTY_HINT } from "./columns/files";
@@ -270,7 +271,11 @@ describe("column header filters (plan analysis-workbench-p1 U-P1-4)", () => {
     // The chip reads the Korean type name; the exact artifact_type stays on the element / tooltip.
     expect(typeCell?.textContent).toBe("웹 서버 로그");
     expect(typeCell?.getAttribute("data-type")).toBe("web-server-log");
-    expect(screen.getByRole("button", { name: "유형 web-server-log 조건 제거" })).toBeTruthy();
+    expect(
+      screen.getByRole("button", {
+        name: `유형 ${artifactTypeLabel("web-server-log") ?? "web-server-log"} 조건 제거`,
+      }),
+    ).toBeTruthy();
   });
 
   it("analysis rows: 경로 column filter → path_contains on the rows request", async () => {

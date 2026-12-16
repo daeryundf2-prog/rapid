@@ -137,7 +137,10 @@ describe("view= route parameter", () => {
     expect(serializeRoute({ runId: "r", collection: "files", view: "columns" })).toBe(
       "#/case/r/explore/files",
     );
-    expect(parseHash("#/case/r/explore/files?view=columns").view).toBeUndefined();
+    expect(parseHash("#/case/r/explore/files?view=columns").view).toBe("columns");
+    const photos = { runId: "r", collection: "artifacts", kind: "media-image" } as const;
+    expect(serializeRoute({ ...photos, view: "thumbnails" })).toBe("#/case/r/explore/artifacts/media-image");
+    expect(serializeRoute({ ...photos, view: "columns" })).toContain("view=columns");
     expect(parseHash("#/case/r/explore/files?view=worldmap").view).toBeUndefined();
     const full = "#/case/r/explore/artifacts/mobile-export?q=%ED%9A%8C%EC%9D%98&view=chat";
     expect(serializeRoute(parseHash(full))).toBe(full);

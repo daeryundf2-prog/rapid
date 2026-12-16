@@ -251,7 +251,7 @@ export function parseSortParam(value: string): ServerSort | null {
   return { key, order: rawOrder };
 }
 
-/** Explorer views (S9 ViewSwitch). "columns" is the default DataGrid and is never written to the URL. */
+/** WHY: a node's default view (evidence pictures open as thumbnails, other rows as columns) is never written to the URL; any other choice is. */
 export type ExplorerView = "columns" | "thumbnails" | "chat" | "histogram" | "cards" | "map";
 export const EXPLORER_VIEWS: readonly ExplorerView[] = [
   "columns",
@@ -261,6 +261,17 @@ export const EXPLORER_VIEWS: readonly ExplorerView[] = [
   "cards",
   "map",
 ];
+
+export const THUMBNAIL_KINDS: readonly string[] = ["media-image", "synthetic-media"];
+
+export function defaultExplorerView(
+  collection: string | null | undefined,
+  kind: string | undefined,
+): ExplorerView {
+  return collection === "artifacts" && kind !== undefined && THUMBNAIL_KINDS.includes(kind)
+    ? "thumbnails"
+    : "columns";
+}
 
 /** Weekday ids of `wd=` (r4 §2.3; Monday first, like the server's `weekday=`). */
 export { WEEKDAY_IDS };
@@ -381,7 +392,7 @@ export function parseHash(hash: string): Route {
     } else if (key === "from" && value) route.from = safeDecode(value);
     else if (key === "to" && value) route.to = safeDecode(value);
     else if (key === "tz" && value) route.tz = safeDecode(value);
-    else if (key === "view" && value !== "columns" && (EXPLORER_VIEWS as readonly string[]).includes(value)) {
+    else if (key === "view" && (EXPLORER_VIEWS as readonly string[]).includes(value)) {
       route.view = value as ExplorerView;
     } else if (
       key === "category" &&
@@ -539,7 +550,8 @@ export function serializeRoute(route: Route): string {
     for (const item of route.fields?.[field] ?? []) query.push(`${field}=${encodeURIComponent(item)}`);
   }
   if (route.tz) query.push(`tz=${encodeURIComponent(route.tz)}`);
-  if (route.view && route.view !== "columns") query.push(`view=${route.view}`);
+  if (route.view && route.view !== defaultExplorerView(collection, route.kind))
+    query.push(`view=${route.view}`);
   if (route.cf?.length) {
     const cf = serializeColumnFilters(route.cf);
     if (cf) query.push(`cf=${cf}`);

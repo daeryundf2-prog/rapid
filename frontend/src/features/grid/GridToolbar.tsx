@@ -358,8 +358,11 @@ export function GridFooter(props: GridFooterProps) {
     <div className="grid-footer">
       {props.scope ? <span className="grid-scope">{props.scope}</span> : null}
       <span data-testid="grid-footer-total">
-        총{" "}
-        {props.total !== null ? `${formatCount(props.total)}건` : props.loading ? "세는 중…" : "알 수 없음"}
+        {props.total !== null
+          ? `총 ${formatCount(props.total)}건`
+          : props.loading
+            ? "총 세는 중…"
+            : `불러온 ${formatCount(props.loadedCount)}건`}
       </span>
       {props.loading ? (
         <span className="grid-note" data-testid="grid-footer-loading">

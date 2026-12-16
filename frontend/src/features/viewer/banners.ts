@@ -230,7 +230,7 @@ export function recordBanners(row: GridRow | null): RecordBanner[] {
       tone: "info",
       title: "파일 시각은 취득 사본 시각",
       detail:
-        "source_file_mtime·수정 시각은 증거를 복사한 시점일 수 있습니다(원본 파일 시스템 시각 아님). 레코드 안의 시각을 기준으로 보세요.",
+        "이 파일의 수정 시각은 증거를 복사한 시점일 수 있습니다(원본 파일 시스템 시각 아님). 레코드 안의 시각을 기준으로 보세요.",
       keys: ["source_file_mtime", "modified_at_origin", "time_origin"],
     });
   }
