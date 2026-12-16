@@ -532,7 +532,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             {title}
           </h2>
           {/* Parent folder, middle-ellipsized (review #6); the full path is the tooltip. */}
-          {target?.sourcePath ? (
+          {target?.sourcePath && !(row && headModel) ? (
             <p className="viewer-path">
               <MiddlePath path={target.sourcePath} />
             </p>
