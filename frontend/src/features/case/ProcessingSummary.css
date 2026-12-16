@@ -1,0 +1,144 @@
+.ps {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  margin-block-end: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg-panel);
+  min-width: 0;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
+.ps-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-3);
+}
+
+.ps-head span,
+.ps small,
+.ps-note {
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
+
+.ps-label {
+  color: var(--text);
+}
+
+.ps b {
+  display: block;
+  color: var(--accent);
+  font-size: 1.25em;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.ps small {
+  display: block;
+}
+
+.ps-flow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.ps-step {
+  position: relative;
+  min-width: 0;
+}
+
+.ps-step + .ps-step::before {
+  content: "→";
+  position: absolute;
+  inset-inline-start: calc(-1 * var(--space-4));
+  inset-block-start: 1.6em;
+  width: var(--space-4);
+  text-align: center;
+  color: var(--text-muted);
+}
+
+.ps-results {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+  padding-block-start: var(--space-3);
+  border-block-start: 1px solid var(--line-subtle);
+}
+
+.ps-link,
+.ps-problem {
+  display: block;
+  width: 100%;
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  margin-inline: calc(-1 * var(--space-2));
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.ps-step .ps-link {
+  padding-block: 0;
+}
+
+.ps-link:hover,
+.ps-problem:hover {
+  background: var(--bg-hover);
+}
+
+.ps-link:focus-visible,
+.ps-problem:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.ps-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1) var(--space-2);
+  width: auto;
+  padding-block: var(--space-2);
+  border-block-start: 1px solid var(--line-subtle);
+  border-radius: 0;
+}
+
+.ps-problem b {
+  display: inline;
+  color: var(--warn);
+  font-size: 1em;
+}
+
+.ps-problem small {
+  display: inline;
+}
+
+.ps-note {
+  margin: 0;
+}
+
+@media (max-width: 640px) {
+  .ps-flow,
+  .ps-results {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ps-step + .ps-step::before {
+    content: "↓";
+    inset-inline-start: 0;
+    inset-block-start: calc(-1 * var(--space-4));
+    width: auto;
+  }
+}
