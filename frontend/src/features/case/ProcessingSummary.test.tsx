@@ -29,9 +29,9 @@ it("shows processing counts and only the file types present, never a rule or sea
   });
   renderWithQuery(<ProcessingSummary runId="r1" name="Synthetic" />);
   await waitFor(() => expect(screen.getByTestId("summary-processed").textContent).toContain("1,234개"));
-  expect(screen.getByTestId("summary-processed").textContent).toContain("범위 Users 폴더");
+  expect(screen.getByTestId("summary-processed").textContent).toContain("Users 폴더만");
   expect(screen.getByTestId("summary-collected").textContent).toContain("98,765개");
-  expect(screen.getByTestId("summary-collected").textContent).toContain("삭제 파일 321개 포함");
+  expect(screen.getByTestId("summary-collected").textContent).toContain("지운 파일 321개 포함");
   expect(screen.getByTestId("summary-reviewable").textContent).toContain("16개");
   expect(screen.getByTestId("summary-reviewable").textContent).toContain("문서 12 · 이미지 3 · 이메일 1");
   expect(screen.getByTestId("summary-reviewable").textContent).not.toContain("동영상");
@@ -44,6 +44,23 @@ it("shows processing counts and only the file types present, never a rule or sea
   expect(useAppStore.getState().route).toMatchObject({ runId: "r1", collection: "artifacts", report: true });
   fireEvent.click(screen.getByTestId("summary-exceptions"));
   expect(useAppStore.getState().route).toMatchObject({ runId: "r1", collection: "intake" });
+});
+
+it("leaves out the problem line when processing reported none", async () => {
+  mockFetch({
+    "GET /api/runs/r3/summary": {
+      root: "C:/out/_e01/fs",
+      scan_scope_root: "C:/out/_e01/fs",
+      summary: {
+        scanned_file_count: 10,
+        file_candidate_count: 2,
+        counts: { artifacts: 5, validation_issues: 0 },
+      },
+    },
+  });
+  renderWithQuery(<ProcessingSummary runId="r3" name="Synthetic" />);
+  await waitFor(() => expect(screen.getByTestId("summary-processed").textContent).toContain("이미지 전체"));
+  expect(screen.queryByTestId("summary-exceptions")).toBeNull();
 });
 
 it("says the summary could not be read instead of showing zeros", async () => {
