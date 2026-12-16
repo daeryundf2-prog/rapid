@@ -70,8 +70,10 @@ function elapsedOf(
   const start = run.created_at ? Date.parse(run.created_at) : Number.NaN;
   if (!Number.isFinite(start)) return "—";
   const finished = run.finished_at ?? run.updated_at;
-  const end = isRunActive(run) ? now : finished ? Date.parse(finished) : Number.NaN;
-  return Number.isFinite(end) ? formatElapsed(end - start) : "—";
+  const active = isRunActive(run);
+  const end = active ? now : finished ? Date.parse(finished) : Number.NaN;
+  if (!Number.isFinite(end) || (!active && end - start < 1000)) return "—";
+  return formatElapsed(end - start);
 }
 
 export { useNow };
@@ -199,9 +201,11 @@ export function ProcessPanel() {
                     <span className="process-card-title">{node.label}</span>
                     <ToneChip tone={chipToneOf(failed ? "failed" : (last?.status ?? null))}>{state}</ToneChip>
                   </a>
-                  <span className="process-card-last">
-                    {lastRunShort(nodeJobs.find(isAnalysisActive) ?? last, timezone)}
-                  </span>
+                  {last ? (
+                    <span className="process-card-last">
+                      {lastRunShort(nodeJobs.find(isAnalysisActive) ?? last, timezone)}
+                    </span>
+                  ) : null}
                   <PanelRunButton kind={node.kinds[0] as string} label={node.label} />
                 </li>
               );
@@ -643,9 +647,7 @@ export function ProcessPage() {
             <dt>시작</dt>
             <dd>{run.created_at ? formatTimestamp(run.created_at, timezone) : "—"}</dd>
             <dt>소요</dt>
-            <dd>
-              {runStatus === "completed" && elapsedOf(run, now) === "00:00" ? "—" : elapsedOf(run, now)}
-            </dd>
+            <dd>{elapsedOf(run, now)}</dd>
             <dt>진행</dt>
             <dd>{runProgressText(run) || "—"}</dd>
             <dt>오류</dt>

@@ -284,9 +284,9 @@ describe("처리 stage (Q-IA-3)", () => {
     const card = await within(panel).findByTestId("process-analysis-carve");
     await waitFor(() => expect(within(card).getByRole("link").getAttribute("aria-label")).toBe("카빙, 완료"));
     expect(card.textContent).toContain("35건");
-    expect(within(panel).getByTestId("process-analysis-ocr-batch").textContent).toContain(
-      "아직 실행하지 않았습니다",
-    );
+    const idle = within(panel).getByTestId("process-analysis-ocr-batch");
+    expect(idle.textContent).toContain("미실행");
+    expect(idle.textContent).not.toContain("아직 실행하지 않았습니다");
     // Cards come before the run list, each with its own run button.
     const order = within(panel)
       .getAllByRole("heading")
