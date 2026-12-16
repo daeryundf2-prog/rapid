@@ -1,0 +1,99 @@
+> npm test -- src/features/grid/rangeSelectionAnnounce.test.tsx src/features/grid/responsiveColumns.test.tsx src/features/grid/DataGrid.test.tsx
+
+> rapidtriage-frontend@0.1.0 test
+> vitest run src/features/grid/rangeSelectionAnnounce.test.tsx src/features/grid/responsiveColumns.test.tsx src/features/grid/DataGrid.test.tsx
+
+
+[1m[30m[46m RUN [49m[39m[22m [36mv5.0.1 [39m[90m$QC/native-repo/frontend[39m
+
+[90mstderr[2m | src/features/grid/DataGrid.test.tsx[2m > [22m[2mDataGrid ARIA[2m > [22m[2mexposes grid/row/gridcell with total rowcount, rowindex, selected state and one tab stop
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [31m❯[39m src/features/grid/DataGrid.test.tsx [2m([22m[2m34 tests[22m[2m | [22m[31m1 failed[39m[2m)[22m[33m 100767[2mms[22m[39m
+   [32m✓[39m DataGrid ARIA [2m(3)[22m
+     [33m[2m✓[22m[39m exposes grid/row/gridcell with total rowcount, rowindex, selected state and one tab stop[33m 3429[2mms[22m[39m
+     [33m[2m✓[22m[39m announces one polite sentence through announce() and renders no live region of its own[33m 2046[2mms[22m[39m
+     [33m[2m✓[22m[39m header buttons set aria-sort and the footer says sorting uses the loaded rows[33m 4458[2mms[22m[39m
+   [31m❯[39m DataGrid keyboard [2m(15)[22m
+     [33m[2m✓[22m[39m J on the grid container (no row focused yet) moves the roving row and focuses it[33m 2686[2mms[22m[39m
+     [33m[2m✓[22m[39m ArrowDown/ArrowUp and J/K move the focused row and the tab stop[33m 4631[2mms[22m[39m
+     [33m[2m✓[22m[39m Home/End/PageDown jump; End loads the last server page[33m 4605[2mms[22m[39m
+     [33m[2m✓[22m[39m Space toggles selection of the focused row; Shift+Arrow extends a range[33m 4909[2mms[22m[39m
+[31m     [31m×[31m a click moves the cursor without ticking the box; Ctrl-click and Shift-click select (F3)[39m[33m 5076[2mms[22m[39m
+     [33m[2m✓[22m[39m opening the row's context menu does not tick its checkbox (F3)[33m 2999[2mms[22m[39m
+     [33m[2m✓[22m[39m the row menu's OCR targets the right-clicked row unless the ticked rows hold it (review #99 P2)[33m 4771[2mms[22m[39m
+     [33m[2m✓[22m[39m Enter publishes the ViewerTarget and requests viewer focus[33m 2976[2mms[22m[39m
+     [33m[2m✓[22m[39m keeps the viewer on the focused row after navigation[33m 2672[2mms[22m[39m
+     [33m[2m✓[22m[39m J then an immediate mark applies to the NEW row (identity is published synchronously)[33m 2386[2mms[22m[39m
+     [33m[2m✓[22m[39m / focuses the filter input (not while typing elsewhere)[33m 2224[2mms[22m[39m
+     [33m[2m✓[22m[39m Shift+F10 opens the row menu on 원본 보기 · 인용 복사 · 같은 출처 행 · the verdicts; Esc closes it[33m 3562[2mms[22m[39m
+     [32m✓[39m grid.css never hides the ⋯ row-menu button from hit-testing (transparent until hover/focus)[32m 26[2mms[22m[39m
+     [33m[2m✓[22m[39m a row-menu review item marks the menu's row (case-DB review-batch)[33m 3587[2mms[22m[39m
+     [33m[2m✓[22m[39m the ⋯ row-menu button is a real, always-rendered button that opens the menu on click[33m 4733[2mms[22m[39m
+   [32m✓[39m DataGrid filter [2m(2)[22m
+     [33m[2m✓[22m[39m filters the loaded rows client-side and says so in the footer[33m 3489[2mms[22m[39m
+     [33m[2m✓[22m[39m shows an empty message when nothing matches[33m 1451[2mms[22m[39m
+   [32m✓[39m grid chrome (visual-polish S3 / §0) [2m(3)[22m
+     [33m[2m✓[22m[39m column controls are one 열 설정 overflow at the end of the 조건 줄, outside the ARIA grid[33m 2445[2mms[22m[39m
+     [33m[2m✓[22m[39m the batch bar floats over the grid: selecting does not insert a row above the grid[33m 1587[2mms[22m[39m
+     [33m[2m✓[22m[39m the row menu trigger is an icon button (no text glyph)[33m 314[2mms[22m[39m
+   [32m✓[39m DataGrid batch commands [2m(6)[22m
+     [33m[2m✓[22m[39m hides the batch bar with 0 selection and every grid.batch.* command is disabled with a reason[33m 1821[2mms[22m[39m
+     [33m[2m✓[22m[39m with a selection the bar appears; 관련 posts one case-DB review-batch and updates optimistically[33m 4443[2mms[22m[39m
+     [33m[2m✓[22m[39m rolls the optimistic mark back and shows a Korean error toast when the API fails[33m 4610[2mms[22m[39m
+     [33m[2m✓[22m[39m 추출 is disabled (aria-disabled + reason) when the rows have no source path and clicking explains why[33m 418[2mms[22m[39m
+     [33m[2m✓[22m[39m 추출 shows the manifest summary with a ZIP download button[33m 913[2mms[22m[39m
+     [33m[2m✓[22m[39m 태그 opens a prompt and applies the typed tag to the selection[33m 5003[2mms[22m[39m
+   [32m✓[39m DataGrid notes and AXIOM preset [2m(2)[22m
+     [33m[2m✓[22m[39m 메모 appears for a multi-selection and saves one note on every selected row[33m 4466[2mms[22m[39m
+     [33m[2m✓[22m[39m the persisted AXIOM preset pins the chip column after the select cell and renders status chips[33m 2861[2mms[22m[39m
+   [32m✓[39m DataGrid row commands [2m(2)[22m
+     [32m✓[39m grid.* row commands report a reason when no row is focused[32m 181[2mms[22m[39m
+     [33m[2m✓[22m[39m 같은 출처 행 sets the filter to the row path; 헥스로 보기 publishes preferredMode hex[33m 2943[2mms[22m[39m
+   [32m✓[39m DataGrid scale [2m(1)[22m
+     [33m[2m✓[22m[39m renders a 281,595-row collection from the first page only and virtualizes the rows[33m 2035[2mms[22m[39m
+[90mstderr[2m | src/features/grid/rangeSelectionAnnounce.test.tsx[2m > [22m[2mgrid range selection across unloaded pages[2m > [22m[2mloads the pages a range spans and selects the whole range
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/grid/rangeSelectionAnnounce.test.tsx [2m([22m[2m4 tests[22m[2m)[22m[33m 16451[2mms[22m[39m
+   [32m✓[39m grid range selection across unloaded pages [2m(4)[22m
+     [33m[2m✓[22m[39m loads the pages a range spans and selects the whole range[33m 4691[2mms[22m[39m
+     [33m[2m✓[22m[39m does not re-select the range when Escape cleared it before the pages arrived[33m 3853[2mms[22m[39m
+     [33m[2m✓[22m[39m drops the pending range when the grid enters another listing[33m 3641[2mms[22m[39m
+     [33m[2m✓[22m[39m stops filling the range once a page of it failed[33m 4262[2mms[22m[39m
+[90mstderr[2m | src/features/grid/responsiveColumns.test.tsx[2m > [22m[2mresponsive default columns (files, 분석 기본)[2m > [22m[2mhides the lowest-priority columns on a narrow grid and lists them in the 열 menu
+[22m[39mThe tag <search> is unrecognized in this browser. If you meant to render a React component, start its name with an uppercase letter.
+
+ [32m✓[39m src/features/grid/responsiveColumns.test.tsx [2m([22m[2m5 tests[22m[2m)[22m[33m 5730[2mms[22m[39m
+   [32m✓[39m responsive default columns (files, 분석 기본) [2m(5)[22m
+     [33m[2m✓[22m[39m hides the lowest-priority columns on a narrow grid and lists them in the 열 menu[33m 1891[2mms[22m[39m
+     [33m[2m✓[22m[39m the verdict slot costs only its own width: select + 이름 · 수정 · 크기 widths keeps all three (review #99 P3)[33m 876[2mms[22m[39m
+     [33m[2m✓[22m[39m shows every default column with values when the grid is wide enough[33m 1266[2mms[22m[39m
+     [33m[2m✓[22m[39m hides 수정 when no loaded row has a time, with the same 열 menu hint[33m 759[2mms[22m[39m
+     [33m[2m✓[22m[39m leaves non-default presets alone[33m 934[2mms[22m[39m
+
+[31m⎯⎯⎯⎯⎯⎯⎯[39m[1m[41m Failed Tests 1 [49m[22m[31m⎯⎯⎯⎯⎯⎯⎯[39m
+
+[41m[1m FAIL [22m[49m src/features/grid/DataGrid.test.tsx[2m > [22mDataGrid keyboard[2m > [22ma click moves the cursor without ticking the box; Ctrl-click and Shift-click select (F3)
+[31m[1mError[22m: Test timed out in 5000ms.
+If this is a long-running test, pass a timeout value as the last argument or configure it globally with "testTimeout".[39m
+[36m [2m❯[22m src/features/grid/DataGrid.test.tsx:[2m177:3[22m[39m
+    [90m175|[39m   });
+    [90m176|[39m
+    [90m177|[39m   it("a click moves the cursor without ticking the box; Ctrl-click and…
+    [90m   |[39m   [31m^[39m
+    [90m178|[39m     await renderFiles();
+    [90m179|[39m     fireEvent.mouseDown(rowAt(2));
+
+[31m[2m⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯[22m[39m
+
+
+[2m Test Files [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m2 passed[39m[22m[90m (3)[39m
+[2m      Tests [22m [1m[31m1 failed[39m[22m[2m | [22m[1m[32m42 passed[39m[22m[90m (43)[39m
+[2m   Start at [22m 15:01:59
+[2m   Duration [22m 146.09s[2m (tests 85%, environment 7%, transform 4%, import 2%, setup 2%)[22m
+
+[2m    Isolate [22m [33m3 workers spawned[39m[2m · ~3.81s startup each (spawn + environment, per file)[22m
+[2m            [22m [2mat least ~7.61s faster with [22m[33misolate: false[39m[2m — reuses workers across files instead of one per file[22m
+
+[exit=1 elapsed=148.484s]
