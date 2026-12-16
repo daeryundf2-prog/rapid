@@ -220,6 +220,39 @@ class ReviewUndoHistoryTests(unittest.TestCase):
             entries, _ = review_map_entries(connection, CASE_ID, {}, limit=10)
         self.assertNotIn("undo_of", entries[0])
 
+    def test_undo_restores_the_tags_the_undone_version_changed(self) -> None:
+        """QC-by-horon #4: kim relevant + ["keep-me"] (v1), lee excluded + [] (v2), kim Z of v2."""
+        self.database.mark_reviews_batch(
+            case_id=CASE_ID, targets=[{"target_type": "file_record", "target_id": "1"}],
+            status="relevant", tags=["keep-me"], reviewer="kim",
+        )
+        self.database.mark_reviews_batch(
+            case_id=CASE_ID, targets=[{"target_type": "file_record", "target_id": "1"}],
+            status="excluded", tags=[], reviewer="lee",
+        )
+        undone = self.database.mark_reviews_batch(
+            case_id=CASE_ID, targets=[{"target_type": "file_record", "target_id": "1", "undo_of_version": 2}],
+            reviewer="kim",
+        )["marks"][0]
+        self.assertEqual((undone["status"], undone["tags"], undone["version"]), ("relevant", ["keep-me"], 3))
+        newest = self._entries()[0]
+        self.assertEqual((newest["kind"], newest["restored_version"]), ("undo", 1))
+        self.assertIn("tags", newest["changed_fields"])
+        # WHY: the console's keep_tags Z also restores them; a different explicit value would misstate the verdict.
+        self._batch({}, status="needs-review", tags=["other"], reviewer="lee")
+        before = _history_count(self.path)
+        with self.assertRaises(ReviewUndoVersionError):
+            self._batch({"undo_of_version": 4}, status="relevant", tags=["wrong"], reviewer="kim")
+        self.assertEqual(_history_count(self.path), before)
+        self.assertEqual(self._undo(4, "relevant")["marks"][0]["tags"], ["keep-me"])
+        # WHY: a verdict that left the tags alone keeps them through its undo, even without keep_tags.
+        self._batch({}, status="excluded", reviewer="lee")
+        kept = self.database.mark_reviews_batch(
+            case_id=CASE_ID, targets=[{"target_type": "file_record", "target_id": "1", "undo_of_version": 6}],
+            reviewer="kim",
+        )["marks"][0]
+        self.assertEqual((kept["status"], kept["tags"]), ("relevant", ["keep-me"]))
+
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
 class ReviewUndoApiTests(unittest.TestCase):

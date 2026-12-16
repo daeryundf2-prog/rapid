@@ -53,7 +53,7 @@ from .constants import (
     LEGAL_LIMITATION_GAP_ID,
     PARSER_CONFIDENCE_GAP_ID,
     REPORT_REPRODUCIBILITY_GAP_ID,
-    REVIEW_TARGET_TABLES,
+    REVIEW_TARGET_TYPES,
     SOURCE_PROVENANCE_GAP_ID,
     TIMEZONE_NORMALIZATION_GAP_ID,
     VALIDATION_WARNING_UX_GAP_ID,
@@ -117,9 +117,12 @@ from .review import (
     acquisition_metadata_to_dict,
     build_case_search_review_workflow_summary,
     normalize_review_priority,
+    normalize_review_status,
     normalize_source_citation_package,
     normalize_tags,
+    normalize_verification_status,
     review_mark_to_dict,
+    review_target_exists,
     saved_search_to_dict,
     source_citation_package_hash,
 )
@@ -277,6 +280,11 @@ def iter_output_member(outputs: Mapping[str, object], name: str, member: str) ->
         yield from iter_array_items(path, member)
     except (JsonStreamError, OSError):
         return
+
+
+def _keyword_list(keywords: Iterable[str] | str) -> list[str]:
+    """Stripped, non-blank search keywords; a bare string is one keyword, never its characters."""
+    return [keyword.strip() for keyword in ([keywords] if isinstance(keywords, str) else keywords) if keyword.strip()]
 
 
 class CaseDatabase:
@@ -763,7 +771,7 @@ class CaseDatabase:
         self,
         *,
         case_id: str,
-        keywords: Iterable[str],
+        keywords: Iterable[str] | str,
         limit: int = 100,
         cursor: str = "",
         sources: Iterable[str] | None = None,
@@ -771,7 +779,7 @@ class CaseDatabase:
         review_status: str | None = None,
         verification_status: str | None = None,
     ) -> dict[str, object]:
-        normalized_keywords = [keyword.strip() for keyword in keywords if keyword.strip()]
+        normalized_keywords = _keyword_list(keywords)
         if not normalized_keywords:
             raise CaseDatabaseError("at least one keyword is required")
         normalized_case_id = normalize_identifier(case_id, fallback="case")
@@ -970,7 +978,7 @@ class CaseDatabase:
         *,
         case_id: str,
         name: str,
-        keywords: Iterable[str],
+        keywords: Iterable[str] | str,
         sources: Iterable[str] | None = None,
         metadata_filters: Iterable[str] | None = None,
         review_status: str | None = None,
@@ -979,7 +987,7 @@ class CaseDatabase:
         created_by: str = "",
     ) -> dict[str, object]:
         normalized_case_id = normalize_identifier(case_id, fallback="case")
-        normalized_keywords = [keyword.strip() for keyword in keywords if keyword.strip()]
+        normalized_keywords = _keyword_list(keywords)
         if not normalized_keywords:
             raise CaseDatabaseError("at least one keyword is required")
         normalized_name = name.strip()
@@ -1160,14 +1168,22 @@ class CaseDatabase:
         due_at: str | None,
         source_citation_package: Mapping[str, object] | None = None,
         carry_origin: CarriedReviewOrigin | None = None,
+        clear_omitted_tags: bool = False,
     ) -> list[dict[str, object]]:
         """Every target's mark inside the caller's write transaction; all-or-nothing on a conflict.
 
         Every ``expected_updated_at`` is checked before the first write, so a conflict
-        on any target writes nothing (the transaction rolls back on the raise).
+        on any target writes nothing (the transaction rolls back on the raise). Omitted
+        ``tags`` keep each mark's tags, or clear them with ``clear_omitted_tags`` (never on
+        an undo target: it stores the tags it had before the undone version).
         """
         if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone() is None:
             raise CaseDatabaseError(f"case not found: {normalized_case_id}")
+        status = normalize_review_status(status) if status is not None else None
+        if verification_status is not None:
+            verification_status = normalize_verification_status(verification_status)
+        add_tags = normalize_tags(add_tags or [])
+        tags = normalize_tags(tags) if tags is not None else None
         conflicts = review_conflicts(connection, normalized_case_id, targets)
         if conflicts:
             raise ReviewConflictError(conflicts)
@@ -1183,20 +1199,20 @@ class CaseDatabase:
                 "include_in_report": include_in_report,
                 "verification_status": verification_status,
                 "note": note,
+                "tags": tags,
+                "add_tags": add_tags,
             },
         )
-        add_tags = list(add_tags or [])
-        tags = list(tags) if tags is not None else None
         marks: list[dict[str, object]] = []
         for target in targets:
             target_type = str(target["target_type"])
             target_id = str(target["target_id"])
             timestamp = now_iso()
-            target_missing = connection.execute(
-                f"SELECT 1 FROM {REVIEW_TARGET_TABLES[target_type]} WHERE id = ? LIMIT 1",
-                (target_id,),
-            ).fetchone() is None if target_type in REVIEW_TARGET_TABLES else False
-            if target_missing:
+            if target_type not in REVIEW_TARGET_TYPES:
+                raise CaseDatabaseError(
+                    f"unsupported review target type {target_type!r}; expected one of: {', '.join(REVIEW_TARGET_TYPES)}"
+                )
+            if not review_target_exists(connection, normalized_case_id, target_type, target_id):
                 raise CaseDatabaseError(
                     f"review target not found: {target_type}:{target_id} in case {normalized_case_id}; "
                     "run 'rapidtriage case-search' to find the exact target id before marking a review"
@@ -1211,6 +1227,7 @@ class CaseDatabase:
             ).fetchone()
             previous_review = review_mark_to_dict(existing) if existing is not None else {}
             previous_version = mark_version(connection, normalized_case_id, target_type, target_id)
+            is_undo = (target_type, target_id) in restores
             restore = restores.get((target_type, target_id), {})
             effective_status = str(
                 restore.get("status", status if status is not None else previous_review.get("status", "unreviewed"))
@@ -1223,9 +1240,15 @@ class CaseDatabase:
                     else previous_review.get("verification_status", "unverified"),
                 )
             )
-            effective_tags = normalize_tags(
-                [*(tags if tags is not None else previous_review.get("tags", [])), *(add_tags or [])]
-            )
+            if "tags" in restore:
+                base_tags = restore["tags"]
+            elif tags is not None:
+                base_tags = tags
+            elif clear_omitted_tags and not is_undo:
+                base_tags = []
+            else:
+                base_tags = previous_review.get("tags", [])
+            effective_tags = normalize_tags([*base_tags, *add_tags])
             effective_note = str(restore.get("note", note if note is not None else previous_review.get("note", "")))
             effective_include = bool(
                 restore.get(
@@ -1434,7 +1457,8 @@ class CaseDatabase:
         """One mark per target in one write transaction (all targets or none).
 
         Omitted ``tags`` clear the targets' tags unless ``keep_tags`` (the console keeps them and
-        merges ``add_tags``). A target may carry ``expected_version`` (or the older
+        merges ``add_tags``); an undo target (``undo_of_version``) always gets back the tags it had
+        before the undone version. A target may carry ``expected_version`` (or the older
         ``expected_updated_at``): when any stored mark changed since,
         :class:`ReviewConflictError` lists every conflict and nothing is written.
         """
@@ -1453,7 +1477,7 @@ class CaseDatabase:
                 checked,
                 status=status,
                 verification_status=verification_status,
-                tags=tags if tags is not None or keep_tags else [],
+                tags=tags,
                 add_tags=add_tags,
                 note=note,
                 include_in_report=include_in_report,
@@ -1461,6 +1485,7 @@ class CaseDatabase:
                 assignee=assignee,
                 priority=priority,
                 due_at=due_at,
+                clear_omitted_tags=not keep_tags,
             )
             # WHY: the action API's mark may carry a decision note: written in this SQLite transaction, so a
             # failed mark leaves no note and a failed note leaves no mark.
@@ -1475,6 +1500,7 @@ class CaseDatabase:
         }
 
     def get_review_mark(self, case_id: str, *, target_type: str, target_id: str) -> dict[str, object]:
+        normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.connect() as connection:
             row = connection.execute(
                 """
@@ -1482,7 +1508,7 @@ class CaseDatabase:
                 WHERE case_id = ? AND target_type = ? AND target_id = ?
                 LIMIT 1
                 """,
-                (case_id, target_type, target_id),
+                (normalized_case_id, target_type, target_id),
             ).fetchone()
         if row is None:
             raise CaseDatabaseError(f"review mark not found: {target_type}:{target_id}")

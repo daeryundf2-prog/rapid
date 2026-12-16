@@ -31,7 +31,6 @@ JSON pointer a case bookmark cites, so review marks reach the submission
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
@@ -39,13 +38,10 @@ from pathlib import Path
 from ..artifact_profiles import iter_artifact_output_row_views
 from ..json_stream import JsonStreamError, iter_array_items
 from ..run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
+from .constants import ANALYSIS_ID_RE, ANALYSIS_ROW_TARGET
 from .helpers import normalize_path_for_db
 
 ARTIFACT_LOCATOR_KEY = "source_locator"
-# Analysis-workbench result rows (plan P1 §3.3) are not imported into the case
-# DB; review marks address them as ``analysis_row`` + ``<analysis_id>/<record_index>``.
-ANALYSIS_ROW_TARGET = "analysis_row"
-ANALYSIS_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 INDICATOR_PARSER_NAME = "rapidtriage-indicators"
 SCANNER_COVERAGE = "local-rule-ioc-scanner"
 LOCATOR_COLLECTIONS = ("files", "docs", "timeline", "indicators", "artifacts")

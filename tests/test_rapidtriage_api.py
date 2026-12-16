@@ -4522,13 +4522,13 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(ensure.json()["case_id"], "run-out")
             self.assertFalse(ensure.json()["imported"])  # no second import of the same run
             database = ensure.json()["database"]
-            for target_id, status, include in (("a", "relevant", True), ("b", "relevant", False), ("c", "excluded", False)):
+            for target_id, status, include in (("x/0", "relevant", True), ("x/1", "relevant", False), ("x/2", "excluded", False)):
                 marked = client.post(
                     "/api/case-db/review",
                     json={
                         "database": database,
                         "case_id": "run-out",
-                        "target_type": "document",
+                        "target_type": "analysis_row",
                         "target_id": target_id,
                         "status": status,
                         "include_in_report": include,

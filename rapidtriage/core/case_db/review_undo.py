@@ -20,11 +20,12 @@ the newest history version of the mark at the write, else :class:`ReviewUndoVers
 that does not exist or was already superseded.
 
 The write puts back exactly the state before ``undo_of_version`` (audit 2026-11-29 #2): the
-status, report flag, verification and note that version changed are stored with their values
-from its ``previous_json`` (derived when the request omits them); a requested value that differs
-(``excluded`` for a stored ``not-relevant`` is the console's reading of the same verdict), or a
-target named twice, is refused with the same 422 before any target of the batch is written --
-the restored verdict the history names is the one the write stores.
+status, report flag, verification, tags and note that version changed are stored with their
+values from its ``previous_json`` (derived when the request omits them; an undo target's omitted
+tags are never cleared, whatever ``keep_tags`` says); a requested value that differs
+(``excluded`` for a stored ``not-relevant`` is the console's reading of the same verdict; tags
+compare as a set), or a target named twice, is refused with the same 422 before any target of
+the batch is written -- the restored verdict the history names is the one the write stores.
 
 Schema extension (idempotent): the columns are added to existing DBs; older rows keep the
 defaults (no backfill: an undo was not recorded before). A read-only DB not migrated yet
@@ -125,6 +126,7 @@ _RESTORED_DEFAULTS: Mapping[str, object] = {
     "include_in_report": False,
     "verification_status": "unverified",
     "note": "",
+    "tags": (),
 }
 # Stored statuses the console shows (and so sends back) as another one: ``not-relevant`` reads as
 # ``excluded`` (frontend ``toReviewStatus``). A console Z naming ``excluded`` for a stored
@@ -135,16 +137,36 @@ _STATUS_SHOWN_AS = {"not-relevant": "excluded"}
 def _same_value(field: str, asked: object, before: object) -> bool:
     if field == "status":
         return _STATUS_SHOWN_AS.get(str(asked), str(asked)) == _STATUS_SHOWN_AS.get(str(before), str(before))
+    if field == "tags":
+        return set(asked) == set(before)
     return asked == before
+
+
+def _review_field(field: str, value: object, default: object) -> object:
+    if field == "include_in_report":
+        return bool(value)
+    if field == "tags":
+        return [str(tag) for tag in value] if isinstance(value, list) else []
+    return str(value or default)
 
 
 def _review_fields(snapshot: object) -> dict[str, object]:
     """The undo-restored review fields of a history snapshot (defaults for a target without a mark)."""
     data = snapshot if isinstance(snapshot, dict) else {}
-    return {
-        field: (bool(data.get(field)) if field == "include_in_report" else str(data.get(field) or default))
-        for field, default in _RESTORED_DEFAULTS.items()
-    }
+    return {field: _review_field(field, data.get(field), default) for field, default in _RESTORED_DEFAULTS.items()}
+
+
+def _asked_value(requested: Mapping[str, object], field: str, before: object) -> object | None:
+    """The value the write sets for ``field`` (``None`` = left as stored); ``add_tags`` merge into the tags."""
+    if field == "tags":
+        tags, extra = requested.get("tags"), list(requested.get("add_tags") or ())
+        if tags is None and not extra:
+            return None
+        return [*(tags if tags is not None else before), *extra]
+    value = requested.get(field)
+    if value is None:
+        return None
+    return bool(value) if field == "include_in_report" else str(value)
 
 
 def _undone_state(
@@ -200,9 +222,8 @@ def check_undo_versions(
         prior, undone = _undone_state(connection, case_id, target_type, target_id, version)
         restore: dict[str, object] = {}
         for field, before in prior.items():
-            value = requested.get(field)
-            if value is not None:
-                asked = bool(value) if field == "include_in_report" else str(value)
+            asked = _asked_value(requested, field, before)
+            if asked is not None:
                 if not _same_value(field, asked, before):
                     raise ReviewUndoVersionError(
                         f"{target_type}:{target_id}의 v{version} 되돌리기는 {field}를 그 전 값 {before!r}(으)로 "

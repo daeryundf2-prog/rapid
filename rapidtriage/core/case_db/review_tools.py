@@ -15,10 +15,10 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 
 from .base import CaseDatabaseError, now_iso
-from .constants import REVIEW_TARGET_TABLES
+from .constants import REVIEW_TARGET_TYPES
 from .database import insert_review_history, next_citation_id_for_connection
 from .helpers import media_file_hashes, parse_json_object
-from .review import normalize_review_priority, review_mark_to_dict
+from .review import normalize_review_priority, review_mark_to_dict, review_target_exists
 from .review_schema import (
     COLOR_TOKENS,
     SYSTEM_TAGS,
@@ -481,7 +481,9 @@ def _apply_tag_changes(
     return {"changed_count": changed, "created_count": created}
 
 
-def _check_targets(connection: sqlite3.Connection, targets: Iterable[Mapping[str, object]]) -> list[dict[str, str]]:
+def _check_targets(
+    connection: sqlite3.Connection, case_id: str, targets: Iterable[Mapping[str, object]]
+) -> list[dict[str, str]]:
     out: list[dict[str, str]] = []
     seen: set[tuple[str, str]] = set()
     for target in targets:
@@ -491,8 +493,9 @@ def _check_targets(connection: sqlite3.Connection, targets: Iterable[Mapping[str
             raise ReviewToolError("모든 대상에 target_type과 target_id가 있어야 합니다.", status=422)
         if (target_type, target_id) in seen:
             continue
-        table = REVIEW_TARGET_TABLES.get(target_type)
-        if table and connection.execute(f"SELECT 1 FROM {table} WHERE id = ? LIMIT 1", (target_id,)).fetchone() is None:
+        if target_type not in REVIEW_TARGET_TYPES:
+            raise ReviewToolError(f"지원하지 않는 검토 대상 종류입니다: {target_type}", status=422)
+        if not review_target_exists(connection, case_id, target_type, target_id):
             raise ReviewToolError(f"검토 대상 행이 없습니다: {target_type}:{target_id}", status=404)
         seen.add((target_type, target_id))
         out.append({"target_type": target_type, "target_id": target_id})
@@ -528,7 +531,7 @@ def apply_tag_ids(
         raise ReviewToolError(
             f"한 번에 {cap:,}행까지 태그를 적용할 수 있습니다 (요청 {len(target_list):,}행). 선택을 줄이세요.", status=422
         )
-    checked = _check_targets(connection, target_list)
+    checked = _check_targets(connection, case_id, target_list)
     if not checked:
         raise ReviewToolError("태그를 적용할 행이 없습니다.", status=422)
     propagation: dict[str, object] | None = None

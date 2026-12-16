@@ -687,6 +687,12 @@
 
 ### Fixed
 
+- Case DB review marks refuse a target row of another case and an unsupported target type,
+  in single and batch marks and in tag batches. They refuse review and verification statuses
+  outside the supported lists, keep a bare-string tag or keyword as one term, and read marks
+  back with the same case-id normalization as writes. Undo restores the tags that the undone
+  version changed. `case-review --status` help lists the accepted statuses.
+
 - Security: `kakaotalk-sqlcipher-probe --export-opened-dir` no longer runs shell commands
   hidden in an evidence `.edb` file name. The database is copied to a fixed temporary name
   and opened by argument, sqlcipher runs with `-batch -bail`, and a malformed key or path
