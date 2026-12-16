@@ -64,7 +64,11 @@ reason?: string
 }
 carving?: {
 enabled: boolean
+status?: ("complete" | "partial")
 output: string
+skipped?: {
+[k: string]: unknown | undefined
+}[]
 summary: {
 [k: string]: unknown | undefined
 }

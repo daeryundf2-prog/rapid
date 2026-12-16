@@ -154,14 +154,16 @@ def run_extract(
             continue
 
         shutil.copy2(source_path, destination_path)
+        copied_size = destination_path.stat().st_size
 
         entry: dict[str, object] = {
             "original_path": str(source_path),
             "extracted_path": str(destination_path),
             "relative_path": destination_relative.as_posix(),
-            "sha256": compute_sha256(source_path),
+            # WHY: this identifies the exported bytes, not a separate acquisition-time source hash.
+            "sha256": compute_sha256(destination_path),
             "modified_at": dt.datetime.fromtimestamp(source_stat.st_mtime, tz=dt.timezone.utc).isoformat(),
-            "size": source_stat.st_size,
+            "size": copied_size,
         }
         if isinstance(item.get("recovery"), dict):
             entry["recovery"] = dict(item["recovery"])
@@ -173,7 +175,7 @@ def run_extract(
             if item.get("matched_keywords"):
                 entry["matched_keywords"] = list(item["matched_keywords"])
         extracted_entries.append(entry)
-        copied_bytes += source_stat.st_size
+        copied_bytes += copied_size
 
     return {
         "command": "extract",

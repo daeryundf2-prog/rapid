@@ -5042,6 +5042,107 @@ class RapidTriageApiTests(unittest.TestCase):
                     self.assertEqual(data, Path(expected["path"]).read_bytes())
                     self.assertEqual(hashlib.sha256(data).hexdigest(), item["sha256"])
 
+    def test_run_extract_hash_describes_copied_bytes_when_source_is_updated(self) -> None:
+        import shutil
+
+        with tempfile.TemporaryDirectory() as temp:
+            root, _, run_id, client = self._artifact_run_fixture(temp)
+            source = root / "sample.txt"
+            source.write_bytes(b"synthetic original")
+            copy2 = shutil.copy2
+
+            def copy_and_update(src: Path, dst: Path) -> None:
+                copy2(src, dst)
+                source.write_bytes(b"synthetic updated revision")
+
+            with patch("rapidtriage.core.extract.shutil.copy2", side_effect=copy_and_update):
+                response = client.post(f"/api/runs/{run_id}/extract", json={"rows": [{"path": str(source)}]})
+            self.assertEqual(response.status_code, 200, response.text)
+            entry = response.json()["entries"][0]
+            content = Path(entry["extracted_path"]).read_bytes()
+            self.assertEqual(content, b"synthetic original")
+            self.assertEqual(entry["sha256"], hashlib.sha256(content).hexdigest())
+            self.assertEqual(entry["size"], len(content))
+
+    def test_run_extract_zip_is_published_only_after_a_complete_write(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root, run_dir, run_id, client = self._artifact_run_fixture(temp)
+            source = root / "sample.txt"
+            source.write_bytes(b"synthetic original")
+            response = client.post(f"/api/runs/{run_id}/extract", json={"rows": [{"path": str(source)}]})
+            self.assertEqual(response.status_code, 200, response.text)
+            manifest = response.json()
+            archive = run_dir / "extract" / f"{manifest['name']}.zip"
+
+            with patch("rapidtriage.core.extract_zip.zipfile.ZipFile.open", side_effect=OSError("synthetic interruption")):
+                failed = client.get(manifest["download_url"])
+            self.assertEqual(failed.status_code, 500)
+            self.assertFalse(archive.exists())
+            self.assertEqual(list(archive.parent.rglob("*.zip")), [])
+            self.assertEqual(list(archive.parent.rglob("*.tmp")), [])
+            retried = client.get(manifest["download_url"])
+            self.assertEqual(retried.status_code, 200)
+            with zipfile.ZipFile(io.BytesIO(retried.content)) as zip_bundle:
+                self.assertIsNone(zip_bundle.testzip())
+                self.assertTrue(any(name.endswith("sample.txt") for name in zip_bundle.namelist()))
+
+    def test_export_rebuilds_legacy_zip_with_exact_recorded_members(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root, run_dir, run_id, client = self._artifact_run_fixture(temp)
+            source = root / "sample.txt"
+            source.write_bytes(b"synthetic original")
+            created = client.post(f"/api/runs/{run_id}/extract", json={"rows": [{"path": str(source)}]})
+            self.assertEqual(created.status_code, 200, created.text)
+            manifest = created.json()
+            legacy = run_dir / "extract" / f"{manifest['name']}.zip"
+            with zipfile.ZipFile(legacy, "w") as archive:
+                archive.writestr("unrelated-stale.txt", b"synthetic")
+            old_bytes = legacy.read_bytes()
+            Path(manifest["output_dir"], "unlisted.txt").write_bytes(b"synthetic unlisted sidecar")
+
+            downloaded = client.get(manifest["download_url"])
+            self.assertEqual(downloaded.status_code, 200, downloaded.text)
+            self.assertEqual(legacy.read_bytes(), old_bytes)
+            entry = manifest["entries"][0]
+            with zipfile.ZipFile(io.BytesIO(downloaded.content)) as archive:
+                self.assertCountEqual(archive.namelist(), ["rapidtriage-extract-manifest.json", entry["relative_path"]])
+                actual = archive.read(entry["relative_path"])
+                self.assertEqual(actual, source.read_bytes())
+                self.assertEqual(hashlib.sha256(actual).hexdigest(), entry["sha256"])
+
+    def test_export_rebuilds_a_damaged_current_cache(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root, run_dir, run_id, client = self._artifact_run_fixture(temp)
+            source = root / "sample.txt"
+            source.write_bytes(b"synthetic original")
+            created = client.post(f"/api/runs/{run_id}/extract", json={"rows": [{"path": str(source)}]})
+            self.assertEqual(created.status_code, 200, created.text)
+            export = created.json()
+            first = client.get(export["download_url"])
+            self.assertEqual(first.status_code, 200)
+            (cache,) = (run_dir / "extract").glob("*.zip")
+            cache.write_bytes(b"ordinary damaged cache")
+            rebuilt = client.get(export["download_url"])
+            self.assertEqual(rebuilt.status_code, 200)
+            with zipfile.ZipFile(io.BytesIO(rebuilt.content)) as archive:
+                entry = export["entries"][0]
+                self.assertCountEqual(archive.namelist(), ["rapidtriage-extract-manifest.json", entry["relative_path"]])
+                self.assertEqual(hashlib.sha256(archive.read(entry["relative_path"])).hexdigest(), entry["sha256"])
+
+    def test_export_refuses_changed_copy_without_publishing_a_zip(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root, run_dir, run_id, client = self._artifact_run_fixture(temp)
+            source = root / "sample.txt"
+            source.write_bytes(b"first")
+            created = client.post(f"/api/runs/{run_id}/extract", json={"rows": [{"path": str(source)}]})
+            self.assertEqual(created.status_code, 200, created.text)
+            manifest = created.json()
+            Path(manifest["entries"][0]["extracted_path"]).write_bytes(b"other")
+            download = client.get(manifest["download_url"])
+            self.assertEqual(download.status_code, 409)
+            self.assertEqual(list((run_dir / "extract").rglob("*.zip")), [])
+            self.assertEqual(list((run_dir / "extract").rglob("*.tmp")), [])
+
     def test_run_extract_copies_rows_builds_zip_and_rejects_outside_paths(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root, run_dir, run_id, client = self._artifact_run_fixture(temp)

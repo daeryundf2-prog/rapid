@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+XML_FILE_MAX_BYTES = 64 * 1024 * 1024
+
 
 class UnsafeXmlError(ValueError):
     """Raised when XML contains constructs RapidTriage does not parse."""
@@ -26,7 +28,9 @@ def safe_xml_fromstring(xml_data: bytes | str) -> ET.Element:
 
 
 def safe_xml_parse(source: str | Path) -> ET.ElementTree:
-    """Parse an XML file after rejecting DTD/entity declarations."""
-    data = Path(source).read_bytes()
-    reject_unsafe_xml_constructs(data)
-    return ET.ElementTree(ET.fromstring(data))
+    """Parse a bounded XML file without returning a partial event tree."""
+    with Path(source).open("rb") as stream:
+        data = stream.read(XML_FILE_MAX_BYTES + 1)
+    if len(data) > XML_FILE_MAX_BYTES:
+        raise UnsafeXmlError(f"XML file exceeds the {XML_FILE_MAX_BYTES:,}-byte limit")
+    return ET.ElementTree(safe_xml_fromstring(data))

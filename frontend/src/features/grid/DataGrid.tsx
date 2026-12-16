@@ -27,7 +27,7 @@ import { DisabledReason } from "../../a11y/primitives";
 import { ApiError, downloadFile } from "../../api/client";
 import { DOCS_MATCHED } from "../../api/collections";
 import type { RunExtractResult } from "../../api/extract";
-import { getExportContext } from "../../api/reviewTools";
+import { getExportContext, requireCsvExport } from "../../api/reviewTools";
 import { getRunTree } from "../../api/runs";
 import { VerdictShape } from "../../components/VerdictGlyph";
 import { WaitPanel } from "../../components/WaitPanel";
@@ -1289,10 +1289,11 @@ export function DataGrid(props: DataGridProps = {}) {
     : cq.isLoading || (ref.id === "review" && cq.isFetching) || sortBuilding || draftContext.isFetching
       ? "불러오는 중"
       : (draft?.reason ?? "");
-  const exportDraft = () => {
+  const exportDraft = async () => {
     if (!runId || !draft || draftReason) return draftReason || "선택을 확인하세요";
     if (pendingRange.current && !pendingRange.current.complete) return "범위 선택을 마친 뒤 다시 시도하세요";
     const name = csvFileName(runId, "report-draft", draft.rows.length);
+    await requireCsvExport(runId);
     downloadCsv(name, draftCsv(draft.rows, reportColumns));
     return `초안 CSV 다운로드 요청: ${name}`;
   };
@@ -1699,11 +1700,11 @@ export function DataGrid(props: DataGridProps = {}) {
           filters={columnFilters?.length ?? 0}
           toggle={() => shell.patchRoute({ report: reporting ? undefined : true }, { replace: true })}
           download={() => {
-            try {
-              toast.show(exportDraft(), "info");
-            } catch {
-              toast.show("초안 CSV 다운로드 실패", "error");
-            }
+            void exportDraft().then(
+              (notice) => toast.show(notice, "info"),
+              (error: unknown) =>
+                toast.show(error instanceof Error ? error.message : "초안 CSV 다운로드 실패", "error"),
+            );
           }}
         />
       )}

@@ -608,6 +608,8 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
             )
         if plan.get("outcome") == "cancelled":
             return EXIT_CANCELLED
+        if payload.get("carving", {}).get("status") == "partial":
+            return 1
         return 0 if memory_complete else 1
 
 

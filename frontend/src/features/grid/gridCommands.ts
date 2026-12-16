@@ -30,7 +30,7 @@ import type { ColumnSpec } from "./types";
 
 /** Everything the grid commands need from the live grid; read through a ref so commands stay stable. */
 export interface GridCommandHost {
-  reportDraft?: { reason: string; download: () => string };
+  reportDraft?: { reason: string; download: () => string | Promise<string> };
   exportIssue?: string;
   runId: string | null;
   collection: CollectionRef;

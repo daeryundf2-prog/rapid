@@ -414,7 +414,14 @@
   flex-wrap: nowrap;
   gap: var(--space-1);
   padding: var(--space-1) var(--space-3);
+  container-type: inline-size;
   border-bottom: 1px solid var(--line-subtle);
+}
+
+@container (max-width: 560px) {
+  .viewer-pivot > .keycap {
+    display: none;
+  }
 }
 
 .viewer-pivot {

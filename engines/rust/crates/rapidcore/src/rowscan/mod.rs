@@ -756,6 +756,10 @@ fn event_ticks(text: &str) -> Result<Option<(i64, bool)>, Defer> {
                     return Ok(None);
                 };
                 position += 2;
+                // `filetime._iso_offset_seconds`: an offset past 23:59 is "unparsed".
+                if hours > 23 || minutes > 59 {
+                    return Ok(None);
+                }
                 offset_seconds = (hours * 3600 + minutes * 60) * if sign == b'-' { -1 } else { 1 };
             }
             _ => return Ok(None),
@@ -792,7 +796,7 @@ mod tests {
     #[test]
     fn event_ticks_match_the_python_reader() {
         // Values printed by rapidtriage.core.filetime.event_timestamp_utc_ticks (CPython 3.12).
-        let cases: [(&str, Option<(i64, bool)>); 16] = [
+        let cases: [(&str, Option<(i64, bool)>); 19] = [
             (
                 "2024-01-01T00:00:00.050489+00:00",
                 Some((133_485_408_000_504_890, true)),
@@ -826,6 +830,9 @@ mod tests {
                 "9999-12-31T23:59:59.9999999-23:59",
                 Some((2_650_468_607_399_999_999, true)),
             ),
+            ("2024-01-01T00:00:00+24:00", None),
+            ("2024-01-01T00:00:00+09:60", None),
+            ("2024-01-01T24:00:00+24:00", None),
             (
                 "2024-01-01T00:00:00\u{1f}+0900",
                 Some((133_485_084_000_000_000, true)),

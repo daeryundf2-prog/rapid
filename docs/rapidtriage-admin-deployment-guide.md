@@ -61,3 +61,37 @@ Rapid is local-first by default. Deploy it as a workstation tool unless a separa
 - Keep generated reports, exhibit bundles, reviewer bundles, and case backups in a controlled output folder.
 - Before handoff, include `release-manifest.json`, `SHA256SUMS`, dependency inventory/SBOM, smoke summaries, validation report, and known limitations.
 - Mark any missing external evidence, such as Windows signing, macOS notarization, independent AppSec review, or fresh-machine deployment proof, as a release blocker rather than a completed commercial claim.
+
+### 제한형 공유 서버의 사건 권한
+
+단일 담당자의 작업공간과 공유 서버를 구분한다. 사용자별 토큰만 켜면 작업자 이름을
+기록하지만 사건을 격리하지 않는다. 조회와 내보내기를 사건별로 제한할 서버에서는
+`RAPIDTRIAGE_TOKENS_FILE`과 `RAPIDTRIAGE_CASE_ACCESS_FILE`을 **함께** 설정한다.
+권한 파일은 서버 관리자가 통제하며, 콘솔 사용자가 쓸 수 있는 원본·산출물 경로
+밖에 둔다. 권한 파일에 토큰이나 사건 내용을 넣지 않는다. 형식은 다음과 같다.
+
+```json
+{"cases":{"case-synthetic":{"reader":["read"],"examiner":["read","export"]}}}
+```
+
+- 키는 작업공간 사건 ID이며, 사용자 이름은 인증된 토큰 계정명과 정확히 일치해야 한다.
+  실행은 작업공간의 기존 사건 연결을 따르며 연결이 없는 실행은 공유 모드에서 거부한다.
+  사건·실행의 목록은 권한이 있는 항목만 반환한다.
+- 원본 파일·추출 ZIP·서버 생성 CSV와 보고서 다운로드 등은 `export`가 필요하다.
+  `export`에는 `read`도 필요하다. 파일이 미등록·손상·삭제된 경우 권한을 복원하지 않는다.
+  다운로드 시마다 현재 권한을 확인하지만, 이미 전달한 데이터를 회수할 수는 없다.
+- 초기 공유 모드는 명시된 조회와 내려받기만 지원한다. 등록·가져오기·미분류 API 및
+  다중 사건 조회는 공유 모드에서 거부한다. 신뢰된 운영자가 기존 단일 담당자 관리 환경에서
+  사건 등록과 실행 연결을 완료한다. 서로 다른 사건의 증거·산출물 경로는 겹치지 않게 운영한다.
+- 브라우저에 조회로 보낸 행은 복사·저장을 막을 수 없다. 클라이언트가 이미 수신한 행으로
+  만드는 비공식 복사까지 차단할 수는 없다. 콘솔의 공식 선택 행·보고서 초안 CSV 동작은
+  클릭할 때마다 서버의 현재 내보내기 권한을 확인한다. 권한 모드는 저장소 접근 통제를
+  대체하지 않으며, 별도 서비스가 같은 산출물을 직접 제공해서도 안 된다.
+
+CLI의 `--remote`와 비루프백 바인딩에서 사용자별 토큰을 쓰려면 유효한 사건 권한 파일이
+필수다. 설정하지 않았거나 파일이 잘못되면 실행을 시작하지 않는다. 루프백 뒤에
+역방향 프록시를 붙여 공유할 때도 운영자가 이 설정을 명시해야 한다.
+
+공유 조회는 기존 연결 레코드에 기록된 증거·런 입력 경로와 산출물 위치가 현재 런과
+일치할 때만 제공한다. 연결 정보가 불완전한 예전 기록은 표시·다운로드를 보류하고,
+신뢰된 운영자가 원본 기록을 검토한다. 경로 일치는 획득 당시 바이트 일치의 증거가 아니다.

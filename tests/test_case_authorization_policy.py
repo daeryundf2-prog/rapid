@@ -1,0 +1,183 @@
+"""Ordinary synthetic requests conform to a server-administered permissions matrix."""
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from rapidtriage.api.app import create_app
+from rapidtriage.api.app.case_workspace import build_processing_snapshot
+from rapidtriage.core.artifact_export import ARTIFACT_EXPORT_MANIFEST_NAME
+from rapidtriage.core.jobs import RunJobStore
+
+ENV = "RAPIDTRIAGE_CASE_ACCESS_FILE"
+OWN = "case-synthetic-a"
+OTHER = "case-synthetic-b"
+TOKENS = {k: f"synthetic-only-token-{k}-0123456789" for k in ("reader", "exporter", "unassigned")}
+
+
+@pytest.fixture
+def fixture(tmp_path, monkeypatch):
+    monkeypatch.delenv(ENV, raising=False)
+    local_token = "synthetic-local-administrator"
+    store = RunJobStore()
+    database = tmp_path / "workspace" / "cases.db"
+    app = create_app(store, auth_token=local_token, cases_db_path=database)
+    local = TestClient(app, headers={"X-RapidTriage-Token": local_token})
+    runs = {}
+    downloads = {}
+    raw = {}
+    for case_id in (OWN, OTHER):
+        root, output = tmp_path / f"{case_id}-input", tmp_path / f"{case_id}-output"
+        root.mkdir()
+        output.mkdir()
+        source = root / "fixture.txt"
+        source.write_text(f"synthetic contents: {case_id}", encoding="utf-8")
+        raw[case_id] = source
+        summary = output / "rapidtriage-run-summary.json"
+        summary.write_text(json.dumps({"mode": "fraud", "root": str(root), "output_dir": str(output),
+                                       "outputs": {"summary": str(summary)}}), encoding="utf-8")
+        (output / ARTIFACT_EXPORT_MANIFEST_NAME).write_text("synthetic\n", encoding="utf-8")
+        job = store.import_completed_run(output)
+        runs[case_id] = job.run_id
+        intake = app.state.case_workspace.intake
+        case = intake.create_case(
+            case_id=case_id, fields={"case_number": case_id}, case_root="", actor="fixture-admin",
+        )
+        evidence = intake.add_evidence(
+            case_id, evidence_number="1", display_name="synthetic", source_type="folder",
+            path=str(root), size_bytes=None, hash_verify=False, hash_expected="", hash_status="not-requested",
+            hash_message="", actor="fixture-admin",
+        )
+        intake.save_snapshot(run_id=job.run_id, case_id=case_id, evidence_citation_id=evidence["citation_id"],
+                             snapshot=build_processing_snapshot(run_request=job.request, case=case,
+                                                                evidence=evidence, origin="linked-run"),
+                             actor="fixture-admin")
+        response = local.post(f"/api/runs/{job.run_id}/extract", json={"rows": [{"path": str(source)}]})
+        assert response.status_code == 200, response.text
+        downloads[case_id] = response.json()["download_url"]
+        assert local.get(downloads[case_id]).status_code == 200
+
+    tokens = tmp_path / "tokens.txt"
+    tokens.write_text("".join(f"{name}={value}\n" for name, value in TOKENS.items()), encoding="utf-8")
+    tokens.chmod(0o600)
+    grants = tmp_path / "case-grants.json"
+    grants.write_text(json.dumps({"cases": {OWN: {"reader": ["read"], "exporter": ["read", "export"]}}}),
+                      encoding="utf-8")
+    monkeypatch.setenv(ENV, str(grants))
+    shared = create_app(store, tokens_file=tokens, cases_db_path=database)
+    return runs, raw, downloads, local, shared, grants
+
+
+def client_for(app, actor):
+    return TestClient(app, headers={"X-RapidTriage-Token": TOKENS[actor]})
+
+
+def test_case_and_run_lists_only_show_assigned_work(fixture):
+    runs, _, _, local, app, _ = fixture
+    reader = client_for(app, "reader")
+    assert local.get(f"/api/cases/{OTHER}").status_code == 200
+    assert reader.get(f"/api/cases/{OWN}").status_code == 200
+    assert {row["case_id"] for row in reader.get("/api/cases").json()["cases"]} == {OWN}
+    assert {row["run_id"] for row in reader.get("/api/runs").json()["runs"]} == {runs[OWN]}
+    assert reader.get(f"/api/runs/{runs[OWN]}/summary").status_code == 200
+
+
+def test_known_unassigned_and_unknown_objects_use_the_same_denial(fixture):
+    runs, _, _, _, app, _ = fixture
+    reader = client_for(app, "reader")
+    denied = [
+        reader.get(f"/api/cases/{OTHER}"),
+        reader.get("/api/cases/case-synthetic-unregistered"),
+        reader.get(f"/api/runs/{runs[OTHER]}/summary"),
+        reader.get("/api/runs/synthetic-unregistered/summary"),
+        client_for(app, "unassigned").get(f"/api/cases/{OWN}"),
+    ]
+    assert [reply.status_code for reply in denied] == [403] * 5
+    assert all(reply.json() == denied[0].json() for reply in denied)
+
+
+def test_preview_original_and_existing_download_follow_distinct_grants(fixture):
+    runs, raw, downloads, _, app, _ = fixture
+    reader, exporter = client_for(app, "reader"), client_for(app, "exporter")
+    run_path = f"/api/runs/{runs[OWN]}"
+    params = {"path": str(raw[OWN])}
+    assert reader.get(f"{run_path}/source-preview", params=params).status_code == 200
+    for response in (
+        reader.get(f"{run_path}/source-file", params=params),
+        reader.get(f"{run_path}/artifact-export/manifest"),
+        reader.get(downloads[OWN]),
+        exporter.get(downloads[OTHER]),
+    ):
+        assert response.status_code == 403
+    original = exporter.get(f"{run_path}/source-file", params=params)
+    assert original.status_code == 200 and original.content == raw[OWN].read_bytes()
+    manifest = exporter.get(f"{run_path}/artifact-export/manifest")
+    assert manifest.status_code == 200 and manifest.content == b"synthetic\n"
+    download = exporter.get(downloads[OWN])
+    assert download.status_code == 200
+    assert download.headers.get("cache-control") == "private, no-store"
+
+
+def test_removed_grant_and_unreadable_policy_denies_new_delivery(fixture):
+    _, _, downloads, _, app, grants = fixture
+    exporter = client_for(app, "exporter")
+    assert exporter.get(downloads[OWN]).status_code == 200
+    grants.write_text("{}", encoding="utf-8")
+    assert exporter.get(downloads[OWN]).status_code == 403
+    grants.unlink()
+    assert exporter.get(downloads[OWN]).status_code == 403
+
+
+def test_remote_per_user_server_requires_case_policy_before_start(tmp_path, monkeypatch):
+    import sys
+    import types
+
+    from rapidtriage.cli.web import run_web_server
+
+    tokens = tmp_path / "tokens.txt"
+    tokens.write_text(f"reader={TOKENS['reader']}\n", encoding="utf-8")
+    tokens.chmod(0o600)
+    monkeypatch.setenv("RAPIDTRIAGE_TOKENS_FILE", str(tokens))
+    monkeypatch.setenv("RAPIDTRIAGE_ANALYSIS_ROOTS", str(tmp_path / "inputs"))
+    monkeypatch.setenv("RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS", str(tmp_path / "outputs"))
+    monkeypatch.setenv("RAPIDTRIAGE_NO_BROWSER", "1")
+    for key in (ENV, "RAPIDTRIAGE_TOKEN", "RAPIDTRIAGE_AUTH_TOKEN", "RAPIDTRIAGE_DISABLE_AUTH"):
+        monkeypatch.delenv(key, raising=False)
+    starts = []
+    monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(run=lambda *a, **k: starts.append(k)))
+    with pytest.raises(RuntimeError, match=ENV):
+        run_web_server("0.0.0.0", 8899, remote=True)
+    grants = tmp_path / "case-grants.json"
+    grants.write_text('{"cases":[]}', encoding="utf-8")
+    monkeypatch.setenv(ENV, str(grants))
+    with pytest.raises(RuntimeError, match=ENV):
+        run_web_server("0.0.0.0", 8899, remote=True)
+    assert starts == []
+    grants.write_text('{"cases":{}}', encoding="utf-8")
+    assert run_web_server("0.0.0.0", 8899, remote=True) == 0
+    assert len(starts) == 1
+
+def test_historic_link_without_source_binding_cannot_deliver_run_outputs(fixture):
+    runs, raw, _, _, app, _ = fixture
+    run_id = runs[OWN]
+    with app.state.case_workspace.intake.connect() as connection:
+        connection.execute("UPDATE processing_snapshot SET snapshot_json = ? WHERE run_id = ?", ("{}", run_id))
+    reader = client_for(app, "reader")
+    exporter = client_for(app, "exporter")
+    assert reader.get(f"/api/cases/{OWN}").status_code == 200
+    assert reader.get(f"/api/cases/{OWN}/runs").json()["runs"] == []
+    assert reader.get(f"/api/cases/{OWN}/evidence").json()["evidence"][0]["runs"] == []
+    assert reader.get("/api/runs").json()["runs"] == []
+    assert reader.get(f"/api/runs/{run_id}/summary").status_code == 403
+    assert exporter.get(f"/api/runs/{run_id}/source-file", params={"path": str(raw[OWN])}).status_code == 403
+
+
+def test_official_csv_permission_is_checked_again_for_each_request(fixture):
+    runs, _, _, local, app, grants = fixture
+    path = f"/api/runs/{runs[OWN]}/export-permission"
+    assert local.get(path).status_code == 204
+    assert client_for(app, "reader").get(path).status_code == 403
+    exporter = client_for(app, "exporter")
+    assert exporter.get(path).status_code == 204
+    grants.write_text('{"cases":{}}', encoding="utf-8")
+    assert exporter.get(path).status_code == 403

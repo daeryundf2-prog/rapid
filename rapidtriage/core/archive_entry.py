@@ -26,6 +26,7 @@ ARCHIVE_ENTRY_MAX_RATIO = 100
 # ... once it is large enough to matter: small members compress well without being a threat.
 ARCHIVE_ENTRY_RATIO_FLOOR_BYTES = 1024 * 1024
 ARCHIVE_LIST_MAX_ENTRIES = 1000
+ARCHIVE_METADATA_MAX_BYTES = 32 * 1024 * 1024
 NESTED_ARCHIVE_SUFFIXES = frozenset({".zip", ".7z", ".rar", ".tar", ".gz", ".tgz", ".egg", ".alz", ".jar"})
 # What the examiner scans a member list for. Name-based, never a content sniff: the archive is
 # not extracted. "archive" comes from NESTED_ARCHIVE_SUFFIXES above, "folder" from the entry.
@@ -45,6 +46,10 @@ ENTRY_KIND_SUFFIXES: dict[str, frozenset[str]] = {
     "executable": frozenset({".exe", ".dll", ".sys", ".msi", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".scr"}),
     "database": frozenset({".db", ".sqlite", ".sqlite3", ".edb", ".mdb", ".accdb", ".realm"}),
 }
+_ENTRY_KIND_BY_SUFFIX = {
+    suffix: kind for kind, suffixes in reversed(ENTRY_KIND_SUFFIXES.items()) for suffix in suffixes
+}
+
 
 MISSING_ENTRY_MESSAGE = "압축 파일 안에 해당 항목이 없습니다"
 DIRECTORY_ENTRY_MESSAGE = "압축 파일 안의 폴더입니다. 폴더 안의 파일을 선택하세요"
@@ -118,11 +123,48 @@ def refusal_reason(info: zipfile.ZipInfo) -> str | None:
     return None
 
 
+class _ZipMetadataReader:
+    """Bound aggregate reads during ZipFile's central-directory load, not member I/O."""
+
+    def __init__(self, stream: BinaryIO) -> None:
+        self._stream = stream
+        self.remaining: int | None = ARCHIVE_METADATA_MAX_BYTES
+
+    def seek(self, offset: int, whence: int = 0) -> int:
+        return self._stream.seek(offset, whence)
+
+    def tell(self) -> int:
+        return self._stream.tell()
+
+    def seekable(self) -> bool:
+        return self._stream.seekable()
+
+    def read(self, size: int = -1) -> bytes:
+        remaining = self.remaining
+        if remaining is None:
+            return self._stream.read(size)
+        # WHY: on some ZIP forms the stdlib reads the tail with no explicit size.
+        if size > remaining:
+            raise self._too_large()
+        data = self._stream.read(remaining + 1 if size < 0 else size)
+        if len(data) > remaining:
+            raise self._too_large()
+        self.remaining = remaining - len(data)
+        return data
+
+    @staticmethod
+    def _too_large() -> ArchiveEntryError:
+        return ArchiveEntryError("ZIP 목록 메타데이터가 미리보기 읽기 한도를 초과합니다", status=422)
+
+
 @contextlib.contextmanager
 def _open_zip(archive_path: Path) -> Iterator[zipfile.ZipFile]:
     try:
-        with zipfile.ZipFile(archive_path, "r") as archive:
-            yield archive
+        with archive_path.open("rb") as handle:
+            source = _ZipMetadataReader(handle)
+            with zipfile.ZipFile(source, "r") as archive:
+                source.remaining = None
+                yield archive
     except zipfile.BadZipFile as exc:
         raise ArchiveEntryError(INVALID_ARCHIVE_MESSAGE, status=422) from exc
 
@@ -203,13 +245,15 @@ def entry_kind(name: str, *, is_directory: bool) -> str:
     """
     if is_directory:
         return "folder"
-    suffix = PurePosixPath(name).suffix.lower()
+    leaf = name.rsplit("/", 1)[-1]
+    if leaf in {"", "."}:
+        # WHY: PurePosixPath normalises trailing separators and "/." in ZIP member names; keep that edge case.
+        leaf = PurePosixPath(name).name
+    stem, _, tail = leaf.rpartition(".")
+    suffix = f".{tail.lower()}" if stem and tail else ""
     if suffix in NESTED_ARCHIVE_SUFFIXES:
         return "archive"
-    for kind, suffixes in ENTRY_KIND_SUFFIXES.items():
-        if suffix in suffixes:
-            return kind
-    return "other"
+    return _ENTRY_KIND_BY_SUFFIX.get(suffix, "other")
 
 
 def list_archive_entries(
@@ -230,21 +274,23 @@ def list_archive_entries(
     with _open_zip(archive_path) as archive:
         infos = archive.infolist()
     kind_counts: dict[str, int] = {}
-    kinds: list[str] = []
-    for info in infos:
-        own = entry_kind(info.filename, is_directory=info.is_dir())
-        kinds.append(own)
-        kind_counts[own] = kind_counts.get(own, 0) + 1
     needle = name_contains.strip().lower()
     wanted = kind.strip().lower()
-    selected = [
-        (info, own)
-        for info, own in zip(infos, kinds, strict=True)
-        if (not needle or needle in info.filename.lower()) and (not wanted or own == wanted)
-    ]
-    page = selected[offset : offset + limit]
+    matched = 0
+    encrypted_count = 0
     entries = []
-    for info, own in page:
+    # WHY: zipfile owns the ZIP directory list. Keep only the requested page and counters here,
+    # not a second collection proportional to the number of archive members.
+    for info in infos:
+        own = entry_kind(info.filename, is_directory=info.is_dir())
+        kind_counts[own] = kind_counts.get(own, 0) + 1
+        encrypted_count += bool(info.flag_bits & 0x1)
+        if (wanted and own != wanted) or (needle and needle not in info.filename.lower()):
+            continue
+        index = matched
+        matched += 1
+        if not offset <= index < offset + limit:
+            continue
         reason = refusal_reason(info)
         entries.append(
             {
@@ -266,16 +312,16 @@ def list_archive_entries(
         "container_type": "zip",
         # `total` is what the list pages through (the filter's result); `archive_total` is the
         # archive itself, so "3개 / 전체 12,044개" can be said.
-        "total": len(selected),
+        "total": matched,
         "archive_total": len(infos),
         "kind_counts": kind_counts,
-        "encrypted_count": sum(1 for info in infos if info.flag_bits & 0x1),
+        "encrypted_count": encrypted_count,
         "name_contains": name_contains,
         "kind": kind,
         "offset": offset,
         "limit": limit,
         "returned": len(entries),
-        "has_next": offset + len(entries) < len(selected),
+        "has_next": offset + len(entries) < matched,
         "entries": entries,
         "limits": {
             "max_entry_bytes": ARCHIVE_ENTRY_MAX_BYTES,
