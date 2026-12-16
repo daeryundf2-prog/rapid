@@ -1,0 +1,237 @@
+"""Numbers of a case report checked against the records it was made from.
+
+The idea follows autoresearcher's ``ars paper check-numbers``
+(https://github.com/betive37/autoresearcher, Apache-2.0): numbers a report states
+from records must equal the records, and numbers nobody can trace to a record are
+listed for a person instead of being trusted. No autoresearcher code is copied.
+
+Two kinds of numbers:
+
+* **Bound fields** are the count and size lines the report generator writes from
+  the records (``- 검토 항목 수: N``, ``- 크기: N bytes`` of evidence ``5.i``...).
+  A bound field whose number differs from its record is a mismatch: the verdict
+  is ``failed``. A record the field needs but that was not given makes the
+  verdict ``incomplete``.
+* **Free numbers** are every other number in the prose (scope, conclusion,
+  analyst notes, anything edited after export). Each is ``recorded`` when some
+  value of the given records shows as that number at the precision written
+  (a coincidence is possible, so this is a hint, not proof), otherwise
+  ``typed``: a number no record carries. Free numbers never change the verdict.
+
+Skipped as record identifiers rather than claims: code spans (paths, hashes,
+times, IDs are written there verbatim from the records), dates and clock
+times, long hex runs, names with a number (``SHA-256``, ``CVE-2024-1``),
+section references (``제5장``, ``제2조``), heading and list numbering, bare
+years, and bare single digits without a unit (``3건`` and ``7%`` are checked;
+``3`` alone is not).
+"""
+
+from __future__ import annotations
+
+import math
+import re
+from collections.abc import Iterator, Mapping
+from decimal import Decimal, InvalidOperation
+
+# WHY: the report labels are the ones case_report.py and korean_report.py write from these source records.
+BOUND_FIELDS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "검토 항목 수": ("case", ("summary", "bookmark_count")),
+    "검토 완료 항목 수": ("case", ("summary", "bookmark_count")),
+    "보고서 포함 후보 수": ("case", ("summary", "report_item_count")),
+    "보고서 포함 항목 수": ("case", ("summary", "report_item_count")),
+    "해시 산출 항목 수": ("manifest", ("summary", "hashed_item_count")),
+    "인계 증거 항목 수": ("manifest", ("summary", "hashed_item_count")),
+    "해시 산출 제외 항목 수": ("manifest", ("summary", "skipped_count")),
+    "Processing warning count": ("run_summary", ("processing", "warning_count")),
+}
+_BOUND_LINE = re.compile(r"^\s*-\s*(?P<label>[^:]+?)\s*:\s*(?P<value>-?[\d,]+(?:\.\d+)?)\s*$")
+_EVIDENCE_HEADING = re.compile(r"^###\s+5\.(?P<index>\d+)\.\s")
+_SIZE_LINE = re.compile(r"^\s*-\s*크기\s*:\s*(?P<value>[\d,]+)\s*bytes\s*$")
+
+_CODE_SPAN = re.compile(r"(`+).*?\1")
+_SKIPS = (
+    re.compile(r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:Z|[+-]\d{2}:?\d{2})?"),
+    re.compile(r"\b\d{1,2}:\d{2}(?::\d{2})?\b"),
+    re.compile(r"\b[0-9a-fA-F]{16,}\b"),
+    re.compile(r"[A-Za-z]+-\d+(?:[.-]\d+)*"),
+    re.compile(r"제\s*\d+(?:\.\d+)*\s*(?:장|절|조|항|호|부)"),
+)
+_LINE_PREFIX = re.compile(r"^\s*(?:#{1,6}\s+(?:\d+\.)*\d*\.?\s*|\d+\.\s+|[-*+]\s+|>\s*)")
+# WHY: evidence reports put numbers next to Hangul ("47개", "총 47") and Python's \w includes Hangul, so only ASCII word bounds apply.
+_NUMBER = re.compile(
+    r"(?<![A-Za-z0-9_.])(?P<sign>[-+−])?(?P<mantissa>\d{1,3}(?:,\d{3})+|\d+)(?P<fraction>\.\d+)?"
+    r"(?![A-Za-z0-9_]|\.\d)"
+    r"\s*(?P<unit>%|퍼센트|개|건|명|회|장|대|일|시간|분|초|바이트|bytes?\b|[KMGT]i?B\b|ms\b|s\b)?"
+)
+_SECONDS_KEYS = ("_ms",)
+
+
+def check_report_numbers(markdown: str, records: Mapping[str, object]) -> dict[str, object]:
+    """Check one report markdown against named records.
+
+    ``records`` maps ``case`` (the review payload the report was built from),
+    ``manifest`` (the submission manifest) and ``run_summary`` to their payloads;
+    a missing name is allowed and only matters to fields that need it."""
+    result: dict[str, object] = {
+        "verdict": "passed",
+        "bound": [],
+        "mismatches": [],
+        "problems": [],
+        "free": [],
+        "records": sorted(name for name, payload in records.items() if payload is not None),
+    }
+    bound: list[dict[str, object]] = result["bound"]  # type: ignore[assignment]
+    lines = markdown.splitlines()
+    bound_lines: set[int] = set()
+    evidence_index: int | None = None
+    for number, line in enumerate(lines, start=1):
+        heading = _EVIDENCE_HEADING.match(line)
+        if heading:
+            evidence_index = int(heading["index"])
+            continue
+        if line.startswith("#"):
+            evidence_index = None
+        size = _SIZE_LINE.match(line)
+        if size and evidence_index is not None:
+            path = ("items", str(evidence_index - 1), "evidence", "size")
+            bound.append(_bound_entry(number, f"크기 (5.{evidence_index})", size["value"], "manifest", path, records))
+            bound_lines.add(number)
+            continue
+        field = _BOUND_LINE.match(line)
+        if field and field["label"] in BOUND_FIELDS:
+            name, path = BOUND_FIELDS[field["label"]]
+            bound.append(_bound_entry(number, field["label"], field["value"], name, path, records))
+            bound_lines.add(number)
+    for entry in bound:
+        if entry["status"] == "mismatch":
+            result["mismatches"].append(  # type: ignore[union-attr]
+                f"line {entry['line']}: {entry['label']} says {entry['reported']}, "
+                f"{entry['record']} gives {entry['expected']}"
+            )
+        elif entry["status"] == "no-record":
+            result["problems"].append(  # type: ignore[union-attr]
+                f"line {entry['line']}: {entry['label']} needs {entry['record']}, which was not given"
+            )
+
+    values = list(_record_values(records))
+    free: list[dict[str, object]] = result["free"]  # type: ignore[assignment]
+    for number, line in enumerate(lines, start=1):
+        if number in bound_lines:
+            continue
+        for raw, unit in _free_numbers(line):
+            source = _find_record(raw, unit, values)
+            free.append(
+                {
+                    "line": number,
+                    "number": raw + (unit or ""),
+                    "text": line.strip()[:160],
+                    "status": "recorded" if source else "typed",
+                    "record": source,
+                }
+            )
+    result["typed_count"] = sum(1 for item in free if item["status"] == "typed")
+    if result["mismatches"]:
+        result["verdict"] = "failed"
+    elif result["problems"]:
+        result["verdict"] = "incomplete"
+    return result
+
+
+def _bound_entry(
+    line: int,
+    label: str,
+    reported: str,
+    record: str,
+    path: tuple[str, ...],
+    records: Mapping[str, object],
+) -> dict[str, object]:
+    entry: dict[str, object] = {
+        "line": line,
+        "label": label,
+        "reported": reported,
+        "record": f"{record}:{'.'.join(path)}",
+        "expected": None,
+    }
+    payload = records.get(record)
+    if payload is None:
+        entry["status"] = "no-record"
+        return entry
+    expected = _descend(payload, path)
+    entry["expected"] = expected
+    shown = _decimal(reported)
+    # WHY: case_report.py writes `.get(key, 0)`, so a field absent from the source record prints as 0 in the evidence report.
+    target = _decimal(str(expected)) if isinstance(expected, (int, float)) and not isinstance(expected, bool) else (
+        Decimal(0) if expected is None else None
+    )
+    entry["status"] = "match" if shown is not None and target is not None and shown == target else "mismatch"
+    return entry
+
+
+def _descend(payload: object, path: tuple[str, ...]) -> object:
+    current = payload
+    for key in path:
+        if isinstance(current, Mapping):
+            current = current.get(key)
+        elif isinstance(current, list) and key.isdigit() and int(key) < len(current):
+            current = current[int(key)]
+        else:
+            return None
+    return current
+
+
+def _free_numbers(line: str) -> Iterator[tuple[str, str | None]]:
+    def blank(match: re.Match[str]) -> str:
+        return " " * len(match.group())
+
+    scan = _CODE_SPAN.sub(blank, line)
+    for pattern in _SKIPS:
+        scan = pattern.sub(blank, scan)
+    scan = _LINE_PREFIX.sub(blank, scan, count=1)
+    for match in _NUMBER.finditer(scan):
+        digits = match["mantissa"].replace(",", "")
+        unit = match["unit"]
+        if not (match["sign"] or match["fraction"] or unit):
+            if len(digits) < 2 or (len(digits) == 4 and 1900 <= int(digits) <= 2100):
+                continue
+        raw = (match["sign"] or "").replace("−", "-") + match["mantissa"] + (match["fraction"] or "")
+        yield raw, unit
+
+
+def _record_values(records: Mapping[str, object]) -> Iterator[tuple[str, float]]:
+    """Every number of the records with its place; ``*_ms`` values also as seconds."""
+    for name, payload in records.items():
+        stack: list[tuple[str, object]] = [(name, payload)]
+        while stack:
+            where, value = stack.pop()
+            if isinstance(value, bool) or value is None:
+                continue
+            if isinstance(value, (int, float)):
+                if math.isfinite(value):
+                    yield where, float(value)
+                    if where.endswith(_SECONDS_KEYS):
+                        yield where + "/1000", value / 1000
+                continue
+            if isinstance(value, Mapping):
+                stack.extend((f"{where}.{key}", item) for key, item in value.items())
+            elif isinstance(value, list):
+                stack.extend((f"{where}.{index}", item) for index, item in enumerate(value))
+
+
+def _find_record(raw: str, unit: str | None, values: list[tuple[str, float]]) -> str | None:
+    shown = _decimal(raw)
+    if shown is None:
+        return None
+    places = max(0, -shown.as_tuple().exponent)  # type: ignore[operator]
+    for where, value in values:
+        candidates = (value, value * 100) if unit in ("%", "퍼센트") else (value,)
+        for candidate in candidates:
+            if _decimal(f"{candidate:.{places}f}") == shown:
+                return where
+    return None
+
+
+def _decimal(text: str) -> Decimal | None:
+    try:
+        return Decimal(text.replace(",", "").replace("−", "-"))
+    except InvalidOperation:
+        return None

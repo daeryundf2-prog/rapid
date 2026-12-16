@@ -4,6 +4,14 @@
 
 ### Added
 
+- `rapidtriage report-numbers REPORT.md --case … --manifest … --run-summary …`
+  checks a case report's numbers against the records it was made from
+  (`rapidtriage/core/report_number_check.py`). The count and size lines the
+  generator writes from records must equal them (a difference names the line
+  and the record and exits 1); every other number in the prose is listed as
+  `typed` when no record carries it, for a person to check. The idea follows
+  autoresearcher's `ars paper check-numbers`
+  (https://github.com/betive37/autoresearcher, Apache-2.0); no code is copied.
 - Near-duplicate text grouping of the files stage has a Rust engine
   (`rapid-textdup`, module `rapid_textdup_native`, default `auto`,
   `RAPIDTRIAGE_TEXTDUP_ENGINE` pins it). It ports CPython 3.12
