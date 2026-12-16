@@ -630,10 +630,6 @@ export function ProcessPage() {
         <h3 id="process-run-title">처리 작업 {run ? runDisplayName(run) : runId.slice(0, 8)}</h3>
         {run ? (
           <dl className="stage-dl">
-            <dt>처리 ID</dt>
-            <dd className="mono" data-testid="process-run-id">
-              {run.run_id}
-            </dd>
             <dt>상태</dt>
             <dd data-testid="process-run-status">
               <StatusBadge status={String(run.status)} />
@@ -644,25 +640,38 @@ export function ProcessPage() {
             </dd>
             <dt>모드</dt>
             <dd>{RUN_MODE_LABEL[String(run.request?.mode ?? "")] ?? run.request?.mode ?? "—"}</dd>
-            <dt>증거 경로</dt>
-            <dd className="mono">{run.request?.root ?? "—"}</dd>
             <dt>시작</dt>
             <dd>{run.created_at ? formatTimestamp(run.created_at, timezone) : "—"}</dd>
             <dt>소요</dt>
-            <dd>{elapsedOf(run, now)}</dd>
+            <dd>
+              {runStatus === "completed" && elapsedOf(run, now) === "00:00" ? "—" : elapsedOf(run, now)}
+            </dd>
             <dt>진행</dt>
             <dd>{runProgressText(run) || "—"}</dd>
             <dt>오류</dt>
             <dd>{run.progress?.error_count ?? 0}</dd>
-            {run.direct_read ? (
-              <>
-                <dt>읽기 방식</dt>
-                <dd data-testid="process-direct-read">직접 읽기 (꺼내지 않음)</dd>
-                <dt>이미지에서 읽은 양</dt>
-                <dd data-testid="process-direct-read-bytes">{formatDirectReadSummary(run.direct_read)}</dd>
-              </>
-            ) : null}
           </dl>
+        ) : null}
+        {run ? (
+          <details className="stage-details" data-testid="process-run-more">
+            <summary>자세히</summary>
+            <dl className="stage-dl">
+              <dt>처리 ID</dt>
+              <dd className="mono" data-testid="process-run-id">
+                {run.run_id}
+              </dd>
+              <dt>증거 경로</dt>
+              <dd className="mono">{run.request?.root ?? "—"}</dd>
+              {run.direct_read ? (
+                <>
+                  <dt>읽기 방식</dt>
+                  <dd data-testid="process-direct-read">직접 읽기 (꺼내지 않음)</dd>
+                  <dt>이미지에서 읽은 양</dt>
+                  <dd data-testid="process-direct-read-bytes">{formatDirectReadSummary(run.direct_read)}</dd>
+                </>
+              ) : null}
+            </dl>
+          </details>
         ) : runsStatus === "error" ? (
           <div data-testid="process-run-error">
             <ErrorState

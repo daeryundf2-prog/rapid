@@ -47,15 +47,14 @@ export function doneCount(counts: PlanGroup["counts"]): number {
 /** "그룹 23 / 태스크 36 · 시작 … · 경과 … · 완료 a · 부분 b · 건너뜀 c · 취소 d · 실패 e". */
 export function planSummaryText(plan: RunPlan, opts: { started?: string; elapsed?: string } = {}): string {
   const tasks = plan.counts.tasks;
+  const nonzero = (label: string, count: number) => (count ? [`${label} ${formatCount(count)}`] : []);
   return [
-    `그룹 ${formatCount(plan.counts.groups.total || plan.groups.length)} / 태스크 ${formatCount(tasks.total)}`,
-    ...(opts.started ? [`시작 ${opts.started}`] : []),
+    `완료 ${formatCount(tasks.completed)}/${formatCount(tasks.total)}`,
+    ...nonzero("실패", tasks.failed),
+    ...nonzero("부분", tasks.partial),
+    ...nonzero("건너뜀", tasks.skipped),
+    ...nonzero("취소", tasks.cancelled),
     ...(opts.elapsed ? [`경과 ${opts.elapsed}`] : []),
-    `완료 ${formatCount(tasks.completed)}`,
-    `부분 ${formatCount(tasks.partial)}`,
-    `건너뜀 ${formatCount(tasks.skipped)}`,
-    `취소 ${formatCount(tasks.cancelled)}`,
-    `실패 ${formatCount(tasks.failed)}`,
   ].join(" · ");
 }
 

@@ -165,9 +165,7 @@ describe("처리 계획표 (RunPlanTable)", () => {
   it("summarizes the plan and shows states, progress, counts and reasons in Korean", () => {
     renderWithClient(<RunPlanTable runId={RUN} plan={fixture()} />);
     const summary = screen.getByTestId("run-plan-summary").textContent ?? "";
-    expect(summary).toMatch(
-      /^그룹 6 \/ 태스크 7 · 시작 .+ · 경과 \d\d:\d\d · 완료 1 · 부분 1 · 건너뜀 1 · 취소 0 · 실패 0$/,
-    );
+    expect(summary).toMatch(/^완료 1\/7 · 부분 1 · 건너뜀 1 · 경과 \d\d:\d\d$/);
     const grid = screen.getByRole("treegrid", { name: "처리 계획표" });
     const eventlog = within(grid).getByRole("row", { name: "이벤트 로그, 실행 중, 0/2 태스크" });
     expect(eventlog.getAttribute("aria-level")).toBe("1");
@@ -419,9 +417,7 @@ describe("처리 계획표 (RunPlanTable)", () => {
   });
 
   it("summary text helper lists every count", () => {
-    expect(planSummaryText(fixture())).toBe(
-      "그룹 6 / 태스크 7 · 완료 1 · 부분 1 · 건너뜀 1 · 취소 0 · 실패 0",
-    );
+    expect(planSummaryText(fixture())).toBe("완료 1/7 · 부분 1 · 건너뜀 1");
   });
 });
 
