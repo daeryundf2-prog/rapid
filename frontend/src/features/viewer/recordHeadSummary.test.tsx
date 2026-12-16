@@ -106,5 +106,7 @@ describe("detail panel head cleanup (console gap #3)", () => {
     const head = await screen.findByTestId("record-head");
     expect(within(head).getByTestId("record-head-summary").textContent).toContain("report-synth.pdf");
     expect(within(head).getByTestId("record-head-source").textContent).toContain("report-synth.pdf");
+    // WHY: the record head's 출처 line already carries the source path, so the header drops its own path line.
+    expect(document.querySelector(".viewer-path")).toBeNull();
   });
 });
