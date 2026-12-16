@@ -199,9 +199,11 @@ export function ProcessPanel() {
                     <span className="process-card-title">{node.label}</span>
                     <ToneChip tone={chipToneOf(failed ? "failed" : (last?.status ?? null))}>{state}</ToneChip>
                   </a>
-                  <span className="process-card-last">
-                    {lastRunShort(nodeJobs.find(isAnalysisActive) ?? last, timezone)}
-                  </span>
+                  {last ? (
+                    <span className="process-card-last">
+                      {lastRunShort(nodeJobs.find(isAnalysisActive) ?? last, timezone)}
+                    </span>
+                  ) : null}
                   <PanelRunButton kind={node.kinds[0] as string} label={node.label} />
                 </li>
               );
