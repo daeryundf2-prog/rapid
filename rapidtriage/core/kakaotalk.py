@@ -1778,7 +1778,7 @@ def run_kakaotalk_sqlcipher_probe(
     compat_versions = (4, 3, 2, 1)
     for db_path in chat_databases:
         with tempfile.TemporaryDirectory(prefix="rapidtriage-sqlcipher-probe-") as temp_dir:
-            temp_db = Path(temp_dir) / db_path.name
+            temp_db = Path(temp_dir) / SQLCIPHER_TEMP_DATABASE_NAME
             shutil.copy2(db_path, temp_db)
             derived_candidate = derived_by_database.get(str(db_path.resolve()))
             if derived_candidate is not None:
@@ -4071,6 +4071,28 @@ def redact_postpatch_v2_derived_key(candidate: Mapping[str, object]) -> dict[str
     }
 
 
+SQLCIPHER_KEY_HEX_PATTERN = re.compile(r"(?:[0-9A-Fa-f]{64}|[0-9A-Fa-f]{96})")
+SQLCIPHER_SCRIPT_UNSAFE_CHARACTERS = frozenset("\n\r'\"\0")
+SQLCIPHER_TEMP_DATABASE_NAME = "source.edb"
+SQLCIPHER_TEMP_EXPORT_NAME = "export.sqlite"
+SQLCIPHER_REFUSED_STATUS = "refused-unsafe-script-value"
+
+
+def sqlcipher_script_value_error(*, key_hex: str, script_paths: Sequence[Path] = ()) -> str:
+    """Why a value cannot be written into a sqlcipher stdin script, or ``""`` when it can.
+
+    The sqlcipher shell reads its stdin line by line, so a newline in any spliced
+    value starts a new dot-command such as ``.shell``, and a quote ends the SQL
+    string literal around it.
+    """
+    if SQLCIPHER_KEY_HEX_PATTERN.fullmatch(key_hex) is None:
+        return "SQLCipher key must be 64 or 96 hexadecimal characters"
+    for path in script_paths:
+        if SQLCIPHER_SCRIPT_UNSAFE_CHARACTERS.intersection(str(path)):
+            return f"SQLCipher script path contains a newline, quote or NUL character: {str(path)!r}"
+    return ""
+
+
 def export_sqlcipher_database(
     sqlcipher_path: str,
     database: Path,
@@ -4081,11 +4103,21 @@ def export_sqlcipher_database(
 ) -> dict[str, object]:
     export_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="rapidtriage-sqlcipher-export-") as temp_dir:
-        temp_db = Path(temp_dir) / database.name
+        temp_db = Path(temp_dir) / SQLCIPHER_TEMP_DATABASE_NAME
+        temp_export = Path(temp_dir) / SQLCIPHER_TEMP_EXPORT_NAME
+        if len(key_hex) != 96:
+            script_error = "SQLCipher export needs a 96-hex-character key plus salt"
+        else:
+            script_error = sqlcipher_script_value_error(key_hex=key_hex, script_paths=(temp_export,))
+        if script_error:
+            return {
+                "exported": False,
+                "status": SQLCIPHER_REFUSED_STATUS,
+                "export_path": str(export_path),
+                "error": script_error,
+            }
         shutil.copy2(database, temp_db)
-        temp_export = Path(temp_dir) / export_path.name
         commands = [
-            f".open {temp_db}",
             "PRAGMA cipher_compatibility = 4;",
             f"PRAGMA key = \"x'{key_hex[:64]}'\";",
             f"PRAGMA cipher_salt = \"x'{key_hex[64:96]}'\";",
@@ -4095,7 +4127,7 @@ def export_sqlcipher_database(
         ]
         try:
             process = subprocess.run(
-                [sqlcipher_path],
+                [sqlcipher_path, "-batch", "-bail", str(temp_db)],
                 input="\n".join(commands) + "\n",
                 text=True,
                 capture_output=True,
@@ -4430,7 +4462,9 @@ def probe_sqlcipher_database(
     compatibility: int,
     timeout_seconds: float,
 ) -> dict[str, object]:
-    commands = [f"PRAGMA cipher_compatibility = {compatibility};"]
+    if sqlcipher_script_value_error(key_hex=key_hex):
+        return {"opened": False, "status": SQLCIPHER_REFUSED_STATUS, "schema_count": 0}
+    commands = [f"PRAGMA cipher_compatibility = {int(compatibility)};"]
     if variant == "first-32-byte-raw-key-with-salt-pragma" and len(key_hex) == 96:
         commands.append(f"PRAGMA key = \"x'{key_hex[:64]}'\";")
         commands.append(f"PRAGMA cipher_salt = \"x'{key_hex[64:]}'\";")
@@ -4439,7 +4473,7 @@ def probe_sqlcipher_database(
     commands.append("SELECT count(*) FROM sqlite_master;")
     try:
         process = subprocess.run(
-            [sqlcipher_path, str(database)],
+            [sqlcipher_path, "-batch", "-bail", str(database)],
             input="\n".join(commands) + "\n",
             text=True,
             capture_output=True,

@@ -99,7 +99,50 @@ class CloudApiCollectionError(ValueError):
     """Raised when a cloud API collection manifest or request is unsafe/invalid."""
 
 
-CREDENTIAL_HEADER_NAMES = frozenset({"authorization", "x-api-key", "api-key"})
+NON_SENSITIVE_HEADER_NAMES = frozenset(
+    {
+        "accept",
+        "accept-charset",
+        "accept-encoding",
+        "accept-language",
+        "cache-control",
+        "content-language",
+        "content-type",
+        "if-match",
+        "if-modified-since",
+        "if-none-match",
+        "if-unmodified-since",
+        "pragma",
+        "prefer",
+        "user-agent",
+    }
+)
+SENSITIVE_URL_PARAM_NAMES = frozenset(
+    {
+        "access_token",
+        "accesstoken",
+        "api_key",
+        "apikey",
+        "auth",
+        "auth_token",
+        "client_secret",
+        "code",
+        "id_token",
+        "key",
+        "password",
+        "refresh_token",
+        "secret",
+        "sig",
+        "signature",
+        "token",
+        "x_amz_credential",
+        "x_amz_security_token",
+        "x_amz_signature",
+        "x_goog_credential",
+        "x_goog_signature",
+    }
+)
+REDACTED_VALUE = "<REDACTED>"
 LOOPBACK_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1"})
 
 
@@ -108,26 +151,65 @@ def url_origin(url: str) -> tuple[str, str]:
     return (parsed.scheme.lower(), parsed.netloc.lower())
 
 
+def is_sensitive_header(name: object) -> bool:
+    """Every header outside the small content-negotiation allowlist may carry a credential."""
+    return str(name).lower() not in NON_SENSITIVE_HEADER_NAMES
+
+
 def strip_credential_headers(headers: Mapping[str, object]) -> dict[str, str]:
     """Remove credential-bearing headers before cross-origin hops."""
     return {
         str(key): str(value)
         for key, value in dict(headers).items()
-        if str(key).lower() not in CREDENTIAL_HEADER_NAMES
+        if not is_sensitive_header(key)
     }
 
 
+def _redact_url_params(params: str) -> str:
+    redacted = []
+    for part in params.split("&"):
+        name, separator, _value = part.partition("=")
+        normalized = urllib.parse.unquote_plus(name).lower().replace("-", "_")
+        if separator and normalized in SENSITIVE_URL_PARAM_NAMES:
+            part = f"{name}={REDACTED_VALUE}"
+        redacted.append(part)
+    return "&".join(redacted)
+
+
+def redact_url(url: str) -> str:
+    """Mask userinfo and secret-looking query/fragment values before a URL is recorded."""
+    parsed = urllib.parse.urlsplit(str(url))
+    netloc = parsed.netloc
+    if "@" in netloc:
+        netloc = f"{REDACTED_VALUE}@{netloc.rpartition('@')[2]}"
+    redacted = parsed._replace(
+        netloc=netloc,
+        query=_redact_url_params(parsed.query) if parsed.query else "",
+        fragment=_redact_url_params(parsed.fragment) if parsed.fragment else "",
+    )
+    if redacted == parsed:
+        return str(url)
+    return urllib.parse.urlunsplit(redacted)
+
+
 def validate_hop_url(next_url: str, *, current_url: str, allow_insecure_http: bool) -> None:
-    """Validate one redirect/pagination hop: absolute URL plus no HTTPS downgrade."""
+    """Validate one redirect/pagination hop: absolute URL plus no HTTPS downgrade.
+
+    A downgrade is only tolerated for a loopback target when the operator
+    explicitly passed --allow-insecure-http.
+    """
     validate_url(next_url, allow_insecure_http=allow_insecure_http)
     current_scheme = urllib.parse.urlparse(str(current_url)).scheme.lower()
     next_parsed = urllib.parse.urlparse(next_url)
     if (
         current_scheme == "https"
         and next_parsed.scheme.lower() == "http"
-        and (next_parsed.hostname or "") not in LOOPBACK_HOSTNAMES
+        and not (allow_insecure_http and (next_parsed.hostname or "") in LOOPBACK_HOSTNAMES)
     ):
-        raise CloudApiCollectionError(f"refusing HTTPS-to-HTTP downgrade during collection hop: {next_url}")
+        raise CloudApiCollectionError(
+            f"refusing HTTPS-to-HTTP downgrade during collection hop: {redact_url(next_url)} "
+            "(a plain-HTTP loopback hop requires --allow-insecure-http)"
+        )
 
 
 class CredentialScopedRedirectHandler(urllib.request.HTTPRedirectHandler):
@@ -148,7 +230,7 @@ class CredentialScopedRedirectHandler(urllib.request.HTTPRedirectHandler):
         )
         if url_origin(new_request.full_url) != url_origin(req.full_url):
             for name in list(new_request.headers):
-                if str(name).lower() in CREDENTIAL_HEADER_NAMES:
+                if is_sensitive_header(name):
                     del new_request.headers[name]
         return new_request
 
@@ -190,7 +272,7 @@ def run_cloud_api_collection(
                 "name": prepared["name"],
                 "service": prepared["service"],
                 "method": prepared["method"],
-                "url": prepared["url"],
+                "url": redact_url(str(prepared["url"])),
                 "url_sha256": hashlib.sha256(str(prepared["url"]).encode("utf-8")).hexdigest(),
                 "dry_run": True,
                 "headers": redact_headers(prepared["headers"]),
@@ -567,7 +649,7 @@ def execute_request(
         "name": prepared["name"],
         "service": prepared["service"],
         "method": prepared["method"],
-        "url": prepared["url"],
+        "url": redact_url(str(prepared["url"])),
         "url_sha256": hashlib.sha256(str(prepared["url"]).encode("utf-8")).hexdigest(),
         "started_at": started_at,
         "request_headers": redact_headers(dict(prepared["headers"])),
@@ -800,7 +882,7 @@ def fetch_cloud_api_page(
 def validate_url(url: str, *, allow_insecure_http: bool) -> None:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in {"https", "http"} or not parsed.netloc:
-        raise CloudApiCollectionError(f"cloud API URL must be absolute http(s): {url}")
+        raise CloudApiCollectionError(f"cloud API URL must be absolute http(s): {redact_url(url)}")
     if parsed.scheme == "https":
         return
     if allow_insecure_http or parsed.hostname in {"127.0.0.1", "localhost", "::1"}:
@@ -1050,8 +1132,8 @@ def hash_token(value: str) -> str:
 def redact_headers(headers: Mapping[str, object]) -> dict[str, str]:
     redacted = {}
     for key, value in headers.items():
-        if key.lower() in CREDENTIAL_HEADER_NAMES:
-            redacted[str(key)] = "<REDACTED>"
+        if is_sensitive_header(key):
+            redacted[str(key)] = REDACTED_VALUE
         else:
             redacted[str(key)] = str(value)
     return redacted
@@ -1062,7 +1144,7 @@ def request_credential_handling(prepared: Mapping[str, object]) -> dict[str, obj
     sensitive_headers = [
         str(key)
         for key in headers
-        if str(key).lower() in CREDENTIAL_HEADER_NAMES
+        if is_sensitive_header(key)
     ]
     return {
         "sensitive_header_names": sensitive_headers,

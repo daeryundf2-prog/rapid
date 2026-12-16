@@ -12,14 +12,21 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import re
+import unicodedata
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from openpyxl import Workbook
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.cell import WriteOnlyCell
+from openpyxl.cell.cell import ERROR_CODES, ILLEGAL_CHARACTERS_RE
 
 from .. import __version__
 from .hash_cache import compute_hashes_fresh
+
+if TYPE_CHECKING:
+    from openpyxl.worksheet._write_only import WriteOnlyWorksheet
 
 __all__ = [
     "ARTIFACT_EXPORT_MANIFEST_NAME",
@@ -31,6 +38,7 @@ __all__ = [
     "build_artifact_export_workbook",
     "build_cover_fields",
     "infer_header_pairs",
+    "spreadsheet_csv_cell",
     "unique_sheet_title",
     "write_artifact_export_manifest",
 ]
@@ -44,6 +52,7 @@ MAX_SHEET_DATA_ROWS = MAX_SHEET_ROWS - 2
 # WHY: the .xlsx format refuses a sheet title over 31 characters (openpyxl raises InvalidSheetNameException past it).
 EXCEL_SHEET_NAME_MAX = 31
 _INVALID_SHEET_CHARS = frozenset("[]:*?/\\")
+_PURE_NEGATIVE_NUMBER = re.compile(r"-\d+(?:\.\d+)?")
 
 # WHY: mirrors frontend/src/features/filters/typeLabels.ts's artifact type overrides so a sheet name matches the console's own label for the same artifact type.
 KOREAN_TYPE_LABELS: Mapping[str, str] = {
@@ -94,12 +103,38 @@ def unique_sheet_title(label: str, used: set[str]) -> str:
         counter += 1
 
 
-def _safe_cell_value(value: object) -> object:
+def _safe_cell_value(sheet: WriteOnlyWorksheet, value: object) -> object:
     if value is None or isinstance(value, (int, float, bool)):
         return value
     text = value if isinstance(value, str) else str(value)
     # WHY: openpyxl raises IllegalCharacterError on control characters a forensic parser can legitimately recover (e.g. a NUL-padded registry string).
-    return ILLEGAL_CHARACTERS_RE.sub("", text)
+    text = ILLEGAL_CHARACTERS_RE.sub("", text)
+    if not text.startswith("=") and text not in ERROR_CODES:
+        return text
+    # WHY: openpyxl stores evidence text starting with "=" as a live formula (=HYPERLINK, =WEBSERVICE) and "#N/A"-like text as an error; an inline-string cell keeps the exact characters inert.
+    cell = WriteOnlyCell(sheet, text)
+    cell.data_type = "s"
+    return cell
+
+
+def spreadsheet_csv_cell(value: object) -> object:
+    """``value`` for a CSV field that Excel may open: text Excel would run as a formula gets a leading ``'``.
+
+    Same rule as the console's selection CSV (``frontend/src/features/review/csv.ts`` ``csvCell``):
+    text starting with a tab or CR, or with ``= + - @`` after any leading whitespace or
+    invisible control/format characters, is prefixed unless it is a plain negative number.
+    Non-text values (numbers, ``None``) pass through unchanged.
+    """
+    if not isinstance(value, str):
+        return value
+    if value.startswith(("\t", "\r")):
+        return f"'{value}"
+    start = 0
+    while start < len(value) and (value[start].isspace() or unicodedata.category(value[start]) in {"Cc", "Cf"}):
+        start += 1
+    if value[start : start + 1] in {"=", "+", "-", "@"} and not _PURE_NEGATIVE_NUMBER.fullmatch(value):
+        return f"'{value}"
+    return value
 
 
 class ArtifactTypeSource:
@@ -153,10 +188,10 @@ def build_cover_fields(
     }
 
 
-def _cover_rows(cover: Mapping[str, object]) -> Iterator[list[object]]:
+def _cover_rows(sheet: WriteOnlyWorksheet, cover: Mapping[str, object]) -> Iterator[list[object]]:
     yield ["전체 아티팩트 내보내기 표지"]
     for key, value in cover.items():
-        yield [key, _safe_cell_value(value)]
+        yield [key, _safe_cell_value(sheet, value)]
 
 
 def build_artifact_export_workbook(
@@ -178,7 +213,7 @@ def build_artifact_export_workbook(
     workbook = Workbook(write_only=True)
     used_titles: set[str] = set()
     cover_sheet = workbook.create_sheet(unique_sheet_title(COVER_SHEET_NAME, used_titles))
-    for row in _cover_rows(cover):
+    for row in _cover_rows(cover_sheet, cover):
         cover_sheet.append(row)
 
     sheet_stats: list[dict[str, object]] = []
@@ -198,7 +233,7 @@ def build_artifact_export_workbook(
             sheet.append(list(headers))
             written = 0
             for row in row_iter:
-                sheet.append([_safe_cell_value(row.get(field)) for field in fields])
+                sheet.append([_safe_cell_value(sheet, row.get(field)) for field in fields])
                 written += 1
                 total_rows += 1
                 if progress is not None and total_rows % 5000 == 0:

@@ -687,6 +687,35 @@
 
 ### Fixed
 
+- Security: `kakaotalk-sqlcipher-probe --export-opened-dir` no longer runs shell commands
+  hidden in an evidence `.edb` file name. The database is copied to a fixed temporary name
+  and opened by argument, sqlcipher runs with `-batch -bail`, and a malformed key or path
+  is refused and recorded as `refused-unsafe-script-value`.
+
+- Security: the SQLite viewer (source preview, table pages, file search) stops evidence
+  queries after a 15-second budget and returns HTTP 422, so an endless recursive VIEW no
+  longer holds a request thread. Viewer connections run with `trusted_schema=OFF`.
+
+- Security: the artifact XLSX keeps evidence text such as `=HYPERLINK(…)` as literal cell
+  text, and the KakaoTalk CLI CSVs prefix formula-like cells with `'` as the console CSV
+  export already does.
+
+- Security: batch OCR and live OCR in legacy search skip an image whose header exceeds the
+  64M-pixel decode limit and record the reason. Legacy `search_mode=regex` applies the
+  search page's regex guard, so `(a+)+$` gets HTTP 400 instead of hanging the scan.
+
+- Security: `cloud-collect` sends only standard content headers (Accept, Content-Type,
+  User-Agent, …) after a redirect or next-page link changes origin, masks every other
+  header and secret-looking URL query values in `rapidtriage-cloud-collect.json`, and
+  refuses an HTTPS-to-HTTP loopback hop unless `--allow-insecure-http` is set.
+
+- Security: XML parsing rejects any DOCTYPE inside the parser, so a UTF-16 document can no
+  longer expand internal entities. Crash reports are owner-only (folder `0700`, files `0600`
+  on macOS/Linux) and only the newest 200 are kept. Every console response carries
+  `nosniff`, `no-referrer`, `X-Frame-Options: DENY` and `frame-ancestors 'none'`. With
+  server roots configured, source-file and preview refusals no longer reveal whether a file
+  outside the roots exists or where its path resolves.
+
 - The Rust E01 extraction no longer hands the whole image back to the Python engine when one
   output path is too long on Windows without the long-path opt-in: a directory from 248
   characters or a file from 260 counts as a per-file error, exactly as the Python engine does,

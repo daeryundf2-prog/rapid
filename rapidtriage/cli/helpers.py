@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..artifacts.media import MEDIA_HASH_PROFILES
+from ..core.artifact_export import spreadsheet_csv_cell
 from ..core.cross_tool import iter_rows as iter_cross_tool_rows
 
 
@@ -287,7 +288,7 @@ def write_kakaotalk_message_residue_csv(payload: dict[str, object], output: Path
         writer.writeheader()
         for row in rows if isinstance(rows, list) else []:
             if isinstance(row, dict):
-                writer.writerow(row)
+                writer.writerow({key: spreadsheet_csv_cell(value) for key, value in row.items()})
 
 __all__ = [
     "add_rules_argument",

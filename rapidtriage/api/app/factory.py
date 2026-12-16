@@ -20,7 +20,8 @@ from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from starlette.datastructures import Headers
+from starlette.datastructures import Headers, MutableHeaders
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from ...core import telemetry
 from ...core.case_access_policy import CASE_ACCESS_ENV
@@ -144,6 +145,37 @@ class ConsoleStaticFiles(StaticFiles):
         headers["ETag"] = f'W/{response.headers["etag"]}'
         body = _gzipped(str(full_path), stat_result.st_mtime_ns, stat_result.st_size)
         return Response(body, status_code=status_code, headers=headers)
+
+
+# WHY: no script-src/default-src: per the CSP specification they would block the inline theme
+# script in the console's index.html.
+SECURITY_HEADERS = (
+    ("X-Content-Type-Options", "nosniff"),
+    ("Referrer-Policy", "no-referrer"),
+    ("X-Frame-Options", "DENY"),
+    ("Content-Security-Policy", "frame-ancestors 'none'"),
+)
+
+
+class SecurityHeaders:
+    """Add ``SECURITY_HEADERS`` to every HTTP response that does not set them itself."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_with_headers(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                headers = MutableHeaders(scope=message)
+                for name, value in SECURITY_HEADERS:
+                    headers.setdefault(name, value)
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
 
 
 # WHY: event:api.latency's schema (approved-p0.json, H-B6) wants a route_group, not the request
@@ -449,6 +481,9 @@ def create_app(
     # Outermost: 413 for an oversized body, by Content-Length before auth or any route reads it,
     # else once the bytes read pass the cap (audit GAP-6).
     api.add_middleware(RequestBodyLimit, max_bytes=max_body_bytes(), upload_max_bytes=HASH_SET_UPLOAD_MAX_BYTES)
+    # WHY: added last, it wraps the 413 too, so no response leaves without the header that
+    # stops a browser sniffing its bytes as HTML.
+    api.add_middleware(SecurityHeaders)
 
     api.include_router(build_meta_router(store))
     case_db_router = build_case_db_router(store, open_request_case_database, resolve_request_catalog_path)

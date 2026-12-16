@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import csv
 import hashlib
 import hmac
 import json
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -14,6 +16,7 @@ from pathlib import Path
 from unittest import mock
 
 from rapidtriage.cli import build_parser, main
+from rapidtriage.cli.helpers import write_kakaotalk_message_residue_csv
 from rapidtriage.core.kakaotalk import (
     PAGE_SIZE,
     build_kakaotalk_media_inventory,
@@ -24,8 +27,11 @@ from rapidtriage.core.kakaotalk import (
     derive_kakaotalk_userdir,
     derive_pragma_candidates_from_deviceinfo,
     derive_pragma_from_deviceinfo,
+    export_sqlcipher_database,
     extract_postpatch_chat_room_previews,
     parse_tasklist_pids,
+    probe_sqlcipher_database,
+    run_kakaotalk_sqlcipher_probe,
 )
 from rapidtriage.core.kakaotalk_algorithms import (
     build_sqlcipher_raw_key_with_salt,
@@ -1005,6 +1011,166 @@ def cbor_value(value: object) -> bytes:
     raise AssertionError(f"unsupported cbor fixture value: {type(value)!r}")
 
 
+SQLCIPHER_BIN = shutil.which("sqlcipher")
+SQLCIPHER_TEST_KEY_HEX = "33" * 32
+SQLCIPHER_TEST_SALT_HEX = "44" * 16
+
+
+def write_sqlcipher_key_dump(root: Path, key_hex: str, salt_hex: str) -> None:
+    (root / "kakaotalk_memory.dmp").write_bytes(b"junk x'" + (key_hex + salt_hex).encode("ascii") + b"' junk")
+
+
+def write_fake_sqlcipher(directory: Path) -> tuple[Path, Path]:
+    log_path = directory / "fake_sqlcipher_calls.jsonl"
+    script = directory / "fake_sqlcipher"
+    script.write_text(
+        f"#!{sys.executable}\n"
+        "import json, sys\n"
+        f"with open({str(log_path)!r}, 'a', encoding='utf-8') as handle:\n"
+        "    handle.write(json.dumps({'argv': sys.argv[1:], 'stdin': sys.stdin.read()}) + '\\n')\n"
+        "sys.exit(1)\n",
+        encoding="utf-8",
+    )
+    script.chmod(0o755)
+    return script, log_path
+
+
+@unittest.skipIf(sys.platform == "win32", "file names with newlines need a POSIX file system")
+class KakaoTalkSqlcipherScriptInjectionTests(unittest.TestCase):
+    hostile_name = "a\n.shell touch RAPID_RFIO_MARKER\n.edb"
+
+    def test_export_copies_evidence_to_fixed_name_and_keeps_name_out_of_script(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            database = root / self.hostile_name
+            database.write_bytes(bytes.fromhex(SQLCIPHER_TEST_SALT_HEX) + b"\0" * 4080)
+            fake_bin, log_path = write_fake_sqlcipher(root)
+
+            result = export_sqlcipher_database(
+                str(fake_bin),
+                database,
+                key_hex=SQLCIPHER_TEST_KEY_HEX + SQLCIPHER_TEST_SALT_HEX,
+                export_path=root / "exports" / "a_.shell_touch_RAPID_RFIO_MARKER_.edb.sqlite",
+                timeout_seconds=5.0,
+            )
+
+            self.assertFalse(result["exported"])
+            calls = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(calls), 1)
+            argv = calls[0]["argv"]
+            script = calls[0]["stdin"]
+            self.assertEqual(argv[:2], ["-batch", "-bail"])
+            self.assertEqual(Path(argv[-1]).name, "source.edb")
+            self.assertNotIn(".shell", script)
+            self.assertNotIn("RAPID_RFIO_MARKER", script)
+            self.assertFalse(any(line.startswith(".") for line in script.splitlines()))
+
+    def test_export_refuses_script_values_that_could_break_out_of_the_sqlcipher_script(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            database = root / "chatListInfo.edb"
+            database.write_bytes(b"\0" * 4096)
+            fake_bin, log_path = write_fake_sqlcipher(root)
+            hostile_key = ("'\n.shell touch RAPID_RFIO_MARKER\n" + "3" * 96)[:96]
+
+            result = export_sqlcipher_database(
+                str(fake_bin),
+                database,
+                key_hex=hostile_key,
+                export_path=root / "exports" / "chatListInfo.edb.sqlite",
+                timeout_seconds=5.0,
+            )
+
+            self.assertFalse(result["exported"])
+            self.assertEqual(result["status"], "refused-unsafe-script-value")
+            self.assertIn("key", str(result["error"]))
+            self.assertFalse(log_path.exists())
+
+            probe = probe_sqlcipher_database(
+                str(fake_bin),
+                database,
+                key_hex=hostile_key,
+                variant="first-32-byte-raw-key-with-salt-pragma",
+                compatibility=4,
+                timeout_seconds=5.0,
+            )
+            self.assertEqual(probe["status"], "refused-unsafe-script-value")
+            self.assertFalse(log_path.exists())
+
+    @unittest.skipIf(SQLCIPHER_BIN is None, "sqlcipher is required for the end-to-end export check")
+    def test_sqlcipher_probe_export_does_not_run_shell_from_edb_file_name(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            root = work / "evidence"
+            root.mkdir()
+            write_sqlcipher_key_dump(root, SQLCIPHER_TEST_KEY_HEX, SQLCIPHER_TEST_SALT_HEX)
+            (root / self.hostile_name).write_bytes(bytes.fromhex(SQLCIPHER_TEST_SALT_HEX) + b"\0" * 4080)
+            previous_cwd = Path.cwd()
+            os.chdir(work)
+            self.addCleanup(os.chdir, previous_cwd)
+
+            payload = run_kakaotalk_sqlcipher_probe(
+                root,
+                output=work / "probe.json",
+                sqlcipher_bin=str(SQLCIPHER_BIN),
+                export_opened_dir=work / "exports",
+            )
+
+            self.assertEqual(len(payload["openable_edbs"]), 1)
+            self.assertFalse((work / "RAPID_RFIO_MARKER").exists())
+            self.assertFalse((root / "RAPID_RFIO_MARKER").exists())
+
+    @unittest.skipIf(SQLCIPHER_BIN is None, "sqlcipher is required for the end-to-end export check")
+    def test_sqlcipher_probe_still_exports_a_legitimately_named_edb(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            work = Path(tmp_dir)
+            root = work / "evidence"
+            root.mkdir()
+            database = root / "chatListInfo.edb"
+            subprocess.run(
+                [str(SQLCIPHER_BIN), "-batch", "-bail", str(database)],
+                input=(
+                    f"PRAGMA key = \"x'{SQLCIPHER_TEST_KEY_HEX}'\";\n"
+                    f"PRAGMA cipher_salt = \"x'{SQLCIPHER_TEST_SALT_HEX}'\";\n"
+                    "CREATE TABLE sample(value TEXT);\n"
+                    "INSERT INTO sample VALUES ('synthetic');\n"
+                ),
+                text=True,
+                capture_output=True,
+                check=True,
+            )
+            write_sqlcipher_key_dump(root, SQLCIPHER_TEST_KEY_HEX, SQLCIPHER_TEST_SALT_HEX)
+
+            payload = run_kakaotalk_sqlcipher_probe(
+                root,
+                output=work / "probe.json",
+                sqlcipher_bin=str(SQLCIPHER_BIN),
+                export_opened_dir=work / "exports",
+            )
+
+            self.assertEqual(payload["summary"]["exported_edb_count"], 1)
+            export = payload["openable_edbs"][0]["export"]
+            self.assertEqual(export["status"], "exported")
+            export_path = Path(str(export["export_path"]))
+            self.assertEqual(export_path, (work / "exports" / "chatListInfo.edb.sqlite").resolve())
+            connection = sqlite3.connect(export_path)
+            try:
+                rows = connection.execute("SELECT value FROM sample").fetchall()
+            finally:
+                connection.close()
+            self.assertEqual(rows, [("synthetic",)])
+
+            probe = probe_sqlcipher_database(
+                str(SQLCIPHER_BIN),
+                database,
+                key_hex=SQLCIPHER_TEST_KEY_HEX + SQLCIPHER_TEST_SALT_HEX,
+                variant="first-32-byte-raw-key-with-salt-pragma",
+                compatibility=4,
+                timeout_seconds=5.0,
+            )
+            self.assertEqual(probe, {"opened": True, "status": "opened", "schema_count": 1})
+
+
 class KakaoTalkMissingCryptoTests(unittest.TestCase):
     def test_a_missing_crypto_library_is_reported_not_silent(self) -> None:
         """pycryptodome 이 없으면 복호화는 못 한다. 그래도 왜 못 했는지는 남아야 한다.
@@ -1036,6 +1202,22 @@ class KakaoTalkMissingCryptoTests(unittest.TestCase):
 
 def cbor_map(values: dict[str, object]) -> bytes:
     return cbor_len(5, len(values)) + b"".join(cbor_text(key) + cbor_value(value) for key, value in values.items())
+
+
+class KakaoTalkMessageResidueCsvTests(unittest.TestCase):
+    def test_formula_like_residue_text_is_written_as_spreadsheet_text(self) -> None:
+        texts = ["=1+1", '=HYPERLINK("http://127.0.0.1:9/x","a")', "@SUM(A1)", "+1", "-1", "-x", "\t=1", "hello"]
+        expected = ["'=1+1", '\'=HYPERLINK("http://127.0.0.1:9/x","a")', "'@SUM(A1)", "'+1", "-1", "'-x", "'\t=1", "hello"]
+        payload: dict[str, object] = {
+            "chat_message_residues": [{"message_text": text, "chat_id": 7} for text in texts]
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "residues.csv"
+            write_kakaotalk_message_residue_csv(payload, output)
+            with output.open("r", encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+        self.assertEqual([row["message_text"] for row in rows], expected)
+        self.assertEqual({row["chat_id"] for row in rows}, {"7"})
 
 
 if __name__ == "__main__":

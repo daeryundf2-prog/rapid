@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import os
@@ -18,10 +19,25 @@ from rapidtriage.artifacts.kakaotalk_macos import (
     extract_kakaotalk_macos_user_id_candidates,
     hashed_macos_device_uuid,
     recover_user_id_from_sha512_directory_hash,
+    write_dict_csv,
 )
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider, browser_records
 from rapidtriage.cli import main
 from rapidtriage.core.triage_rules.catalog import load_catalog
+
+
+class KakaoTalkMacOsCsvTests(unittest.TestCase):
+    def test_formula_like_message_text_is_written_as_spreadsheet_text(self) -> None:
+        texts = ["=1+1", '=HYPERLINK("http://127.0.0.1:9/x","a")', "@SUM(A1)", "+1", "-1", "-x", "hello"]
+        expected = ["'=1+1", '\'=HYPERLINK("http://127.0.0.1:9/x","a")', "'@SUM(A1)", "'+1", "-1", "'-x", "hello"]
+        rows = [{"message_text": text, "chat_id": -3} for text in texts]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "messages.csv"
+            write_dict_csv(path, rows, ["chat_id", "message_text"])
+            with path.open("r", encoding="utf-8-sig", newline="") as handle:
+                written = list(csv.DictReader(handle))
+        self.assertEqual([row["message_text"] for row in written], expected)
+        self.assertEqual({row["chat_id"] for row in written}, {"-3"})
 
 
 class RapidTriageMacOsArtifactsTests(unittest.TestCase):

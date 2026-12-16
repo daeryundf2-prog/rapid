@@ -70,6 +70,25 @@ class RapidTriageApiSecurityTests(unittest.TestCase):
         missing = TestClient(create_app(RunJobStore(), auth_token=TEST_API_TOKEN))
         self.assertEqual(missing.get("/api/health").status_code, 401)
 
+    def test_every_response_carries_nosniff_referrer_and_anti_framing_headers(self) -> None:
+        client = security_test_client(RunJobStore())
+        unauthenticated = TestClient(create_app(RunJobStore(), auth_token=TEST_API_TOKEN))
+        responses = {
+            "health": client.get("/api/health"),
+            "unauthorized": unauthenticated.get("/api/health"),
+            "not-found": client.get("/api/runs/missing-run"),
+            "too-large": client.post("/api/runs", content=b"{}", headers={"Content-Length": str(1 << 40)}),
+            "console": client.get("/"),
+        }
+        self.assertEqual(responses["console"].status_code, 200)
+        self.assertEqual(responses["too-large"].status_code, 413)
+        for name, response in responses.items():
+            with self.subTest(name):
+                self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
+                self.assertEqual(response.headers.get("Referrer-Policy"), "no-referrer")
+                self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
+                self.assertEqual(response.headers.get("Content-Security-Policy"), "frame-ancestors 'none'")
+
     def test_case_db_ensure_uses_run_output_dir_root_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             client = security_test_client(RunJobStore())

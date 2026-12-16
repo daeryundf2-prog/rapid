@@ -126,12 +126,15 @@ def usn_record(name: str, *, parent: int, entry: int, usn: int) -> bytes:
     return (head + encoded).ljust(length, b"\x00")
 
 
-def tiny_png() -> bytes:
+def tiny_png(width: int = 1, height: int = 1) -> bytes:
+    """A 1×1 RGB PNG; a larger ``width``/``height`` only claims that size in IHDR (one pixel of data)."""
+
     def chunk(kind: bytes, data: bytes) -> bytes:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
 
     raw = b"\x00\xff\xff\xff"
-    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 1, 1, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+    header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
 
 
 def write_volatility(root: Path) -> None:
@@ -646,6 +649,30 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual((state["summary"]["succeeded_count"], state["summary"]["failed_count"]), (1, 1))
         statuses = {Path(row["path"]).name: row["details"]["status"] for row in self.rows(state["analysis_id"])["rows"]}
         self.assertEqual(statuses, {"photo.png": "ok", "broken.png": "failed"})
+
+    def test_ocr_batch_skips_images_over_the_pixel_limit_before_decoding(self) -> None:
+        # WHY: the IHDR claims 9000×9000 (81M pixels > 64M) in a few bytes; the header alone decides, nothing is decoded.
+        huge = self.evidence / "huge.png"
+        huge.write_bytes(tiny_png(9000, 9000))
+        decoded: list[str] = []
+        engine = (
+            SimpleNamespace(imread=lambda path, *args: decoded.append(Path(path).name) or object()),
+            SimpleNamespace(
+                Output=SimpleNamespace(DICT="dict"),
+                image_to_data=lambda image, **_kwargs: {"text": ["hi"], "conf": ["90"], "block_num": [1], "par_num": [1], "line_num": [1]},
+            ),
+        )
+        options = {"target": {"locators": [str(self.evidence / "photo.png"), str(huge)]}}
+        with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", lambda: engine):
+            state = self.wait(str(self.submit("ocr-batch", options)["analysis_id"]))
+        self.assertEqual(state["status"], "completed", state)
+        self.assertEqual(decoded, ["photo.png"])
+        rows = {Path(row["path"]).name: row["details"] for row in self.rows(state["analysis_id"])["rows"]}
+        self.assertEqual((rows["photo.png"]["status"], rows["photo.png"]["text"]), ("ok", "hi"))
+        skipped = rows["huge.png"]
+        self.assertEqual(skipped["status"], "failed")
+        self.assertEqual(skipped["error"], analysis_kinds.OCR_ROW_FAILED_PREFIX + analysis_kinds.OCR_ROW_REASONS["pixels"])
+        self.assertIn("9000×9000", skipped["error_detail"])
 
     def test_ocr_batch_results_reused_by_viewer(self) -> None:
         calls: list[str] = []

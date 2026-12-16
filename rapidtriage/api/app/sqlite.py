@@ -5,13 +5,15 @@ import hashlib
 import json
 import sqlite3
 import struct
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import HTTPException
 
 from ...core.forensic_accuracy import build_accuracy_gate
+from ...core.search_index.engine import PROGRESS_OPCODES, Budget
 from ...core.sqlite_snapshot import open_sqlite_snapshot
 from .constants import (
     FUNCTIONAL_SCALE_BATCH_ID,
@@ -51,6 +53,43 @@ from .viewer_core import (
     viewer_workflow_reportability_decision,
 )
 
+# WHY: one wall-clock cap for every query of a request, because an evidence SQLite VIEW runs on COUNT/SELECT.
+SQLITE_VIEWER_BUDGET_SECONDS = 15.0
+
+
+def _sqlite_interrupted(exc: sqlite3.Error) -> bool:
+    return getattr(exc, "sqlite_errorcode", None) == sqlite3.SQLITE_INTERRUPT
+
+
+@contextmanager
+def open_sqlite_viewer_snapshot(
+    source_path: Path, *, provenance: dict[str, object] | None = None
+) -> Iterator[sqlite3.Connection]:
+    """Read-only snapshot whose queries run under one request time budget.
+
+    Counting or paging an evidence VIEW executes it, and a recursive CTE view
+    never finishes; the progress handler interrupts the running statement so
+    the request thread is released. ``trusted_schema=OFF`` keeps views and
+    triggers in the evidence schema from calling non-innocuous functions.
+    """
+    with open_sqlite_snapshot(source_path, provenance=provenance) as connection:
+        connection.execute("PRAGMA trusted_schema=OFF")
+        seconds = SQLITE_VIEWER_BUDGET_SECONDS
+        budget = Budget(seconds)
+        connection.set_progress_handler(lambda: 1 if budget.expired() else 0, PROGRESS_OPCODES)
+        try:
+            yield connection
+        except sqlite3.OperationalError as exc:
+            if _sqlite_interrupted(exc) and budget.reason is not None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"SQLite 조회를 시간 예산({seconds:g}초) 안에 끝내지 못해 중단했습니다. "
+                        "끝나지 않는 VIEW나 매우 큰 테이블이 있을 수 있습니다."
+                    ),
+                ) from exc
+            raise
+
 
 def first_sqlite_table_name(source_path: Path) -> str:
     if not is_sqlite_candidate(source_path):
@@ -68,7 +107,7 @@ def first_sqlite_table_name(source_path: Path) -> str:
 def build_sqlite_preview(source_path: Path, *, run_id: str | None = None) -> dict[str, object]:
     provenance: dict[str, object] = {}
     try:
-        with open_sqlite_snapshot(source_path, provenance=provenance) as connection:
+        with open_sqlite_viewer_snapshot(source_path, provenance=provenance) as connection:
             database_metadata = sqlite_database_metadata(connection, source_path)
             database_metadata["sqlite_snapshot"] = provenance
             tables = list_sqlite_tables(connection)
@@ -636,7 +675,9 @@ def preview_sqlite_table(connection: sqlite3.Connection, table: str, *, source_p
     count = None
     try:
         count = connection.execute(f"SELECT COUNT(*) AS count FROM {quoted}").fetchone()["count"]
-    except sqlite3.DatabaseError:
+    except sqlite3.DatabaseError as exc:
+        if _sqlite_interrupted(exc):
+            raise
         count = None
     selected_columns = columns[:SQLITE_PREVIEW_COLUMN_LIMIT]
     primary_key_columns = [
@@ -653,7 +694,9 @@ def preview_sqlite_table(connection: sqlite3.Connection, table: str, *, source_p
                 f"SELECT rowid AS __rapid_source_rowid, {select_clause} FROM {quoted} LIMIT ?",
                 (SQLITE_PREVIEW_ROW_LIMIT,),
             )
-        except sqlite3.DatabaseError:
+        except sqlite3.DatabaseError as exc:
+            if _sqlite_interrupted(exc):
+                raise
             rowid_available = False
             row_cursor = connection.execute(f"SELECT {select_clause} FROM {quoted} LIMIT ?", (SQLITE_PREVIEW_ROW_LIMIT,))
         query_hash = sqlite_table_query_hash(
@@ -980,7 +1023,7 @@ def build_sqlite_table_page(
 ) -> dict[str, object]:
     provenance: dict[str, object] = {}
     try:
-        with open_sqlite_snapshot(source_path, provenance=provenance) as connection:
+        with open_sqlite_viewer_snapshot(source_path, provenance=provenance) as connection:
             tables = set(list_sqlite_tables(connection))
             if table not in tables:
                 raise HTTPException(status_code=404, detail="table not found in SQLite database")
@@ -1029,7 +1072,9 @@ def build_sqlite_table_page(
                     f"SELECT rowid AS __rapid_source_rowid, {select_clause} FROM {quoted_table}{where_sql}{order_sql} LIMIT ? OFFSET ?",
                     page_params,
                 )
-            except sqlite3.DatabaseError:
+            except sqlite3.DatabaseError as exc:
+                if _sqlite_interrupted(exc):
+                    raise
                 rowid_available = False
                 row_cursor = connection.execute(
                     f"SELECT {select_clause} FROM {quoted_table}{where_sql}{order_sql} LIMIT ? OFFSET ?",
@@ -1751,7 +1796,7 @@ def search_sqlite_file(
     resume_next_row_number = max(1, optional_int_for_api((resume_state or {}).get("next_row_number")) or 1)
     resume_consumed = not bool(resume_table)
     provenance: dict[str, object] = {}
-    with open_sqlite_snapshot(source_path, provenance=provenance) as connection:
+    with open_sqlite_viewer_snapshot(source_path, provenance=provenance) as connection:
         for table in list_sqlite_tables(connection):
             if len(matches) >= limit:
                 break
@@ -1793,7 +1838,9 @@ def search_sqlite_file(
                     params_list.append(table_offset)
                 params = tuple(params_list)
                 row_cursor = connection.execute(query, params)
-            except sqlite3.DatabaseError:
+            except sqlite3.DatabaseError as exc:
+                if _sqlite_interrupted(exc):
+                    raise
                 rowid_available = False
                 query = f"SELECT {select_clause} FROM {quoted}"
                 params_list = []

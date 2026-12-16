@@ -6791,6 +6791,33 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertIn("crash_report_grade_validation_plan_hash", crash_diff["compared_fields"])
             self.assertIn("trusted crash redaction/export diff pass", crash_gates[0]["satisfied_checks"])
 
+    def test_crash_reports_are_owner_only_and_keep_only_the_newest(self) -> None:
+        from rapidtriage.core import crash
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            report_dir = Path(tmp_dir) / "crash-reports"
+            report_dir.mkdir(mode=0o755)
+            report_dir.chmod(0o755)
+            limit = crash.MAX_CRASH_REPORTS
+            for index in range(limit + 5):
+                (report_dir / f"crash-20200101T{index:06d}Z-0000abcd.json").write_text("{}", encoding="utf-8")
+            (report_dir / "notes.json").write_text("{}", encoding="utf-8")
+
+            with patch.dict("os.environ", {"RAPIDTRIAGE_CRASH_LOG_DIR": str(report_dir)}, clear=False):
+                report = write_crash_report(RuntimeError("boom"), context={"component": "unit-test"})
+
+            report_path = Path(report["path"])
+            if os.name != "nt":
+                self.assertEqual(report_dir.stat().st_mode & 0o777, 0o700)
+                self.assertEqual(report_path.stat().st_mode & 0o777, 0o600)
+            kept = sorted(path.name for path in report_dir.glob("crash-*.json"))
+            self.assertEqual(len(kept), limit)
+            self.assertEqual(kept[-1], report_path.name)
+            self.assertNotIn("crash-20200101T000000Z-0000abcd.json", kept)
+            self.assertNotIn("crash-20200101T000005Z-0000abcd.json", kept)
+            self.assertIn("crash-20200101T000006Z-0000abcd.json", kept)
+            self.assertTrue((report_dir / "notes.json").exists())
+
     def test_crash_export_smoke_script_writes_release_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             output_dir = Path(tmp_dir) / "crash-smoke"

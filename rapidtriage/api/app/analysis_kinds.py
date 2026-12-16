@@ -1976,6 +1976,7 @@ OCR_ROW_FAILED_PREFIX = "OCR 실패: "
 OCR_ROW_REASONS = {
     "missing": OCR_ENGINE_MISSING_MESSAGE,
     "decode": "이미지를 디코딩할 수 없습니다",
+    "pixels": "픽셀 수가 디코딩 상한을 넘어 OCR하지 않았습니다(메모리 보호, 크기는 error_detail)",
     "language": "OCR 언어 데이터를 불러올 수 없습니다. tesseract 언어 데이터(tessdata) 설치를 확인하세요.",
     "read": "이미지 파일을 읽을 수 없습니다",
     "other": "이미지를 처리하지 못했습니다(원문은 error_detail)",
@@ -1983,11 +1984,17 @@ OCR_ROW_REASONS = {
 OCR_ROW_ERRORS = frozenset(OCR_ROW_FAILED_PREFIX + reason for reason in OCR_ROW_REASONS.values())
 
 
+class OcrPixelLimitError(Exception):
+    """The image header claims more pixels than the decode ceiling; the message is media's Korean reason."""
+
+
 def ocr_row_error(exc: BaseException | str) -> str:
     """Korean per-row OCR error (the raw library text goes to ``details.error_detail``)."""
     text = exc if isinstance(exc, str) else f"{type(exc).__name__}: {exc}"
     lowered = text.lower()
-    if _engine_missing_text(text):
+    if isinstance(exc, OcrPixelLimitError):
+        reason = "pixels"
+    elif _engine_missing_text(text):
         reason = "missing"
     elif "디코딩" in text or "decode" in lowered:
         reason = "decode"
@@ -2015,9 +2022,16 @@ def korean_ocr_row_details(details: Mapping[str, object]) -> dict[str, object]:
 
 
 def ocr_image(engine, path: Path, languages: str) -> dict[str, object]:
-    """OCR one image: ``{text, confidence}`` from one ``image_to_data`` pass."""
+    """OCR one image: ``{text, confidence}`` from one ``image_to_data`` pass.
+
+    The header is checked against the media decode ceiling first: a small file
+    can claim a canvas that OpenCV would allocate in full.
+    """
+    from ...artifacts.media import header_pixel_size, pixel_limit_reason
     from ...core.image_io import imread_unicode_safe
 
+    if reason := pixel_limit_reason(header_pixel_size(path)):
+        raise OcrPixelLimitError(reason)
     cv2, pytesseract = engine
     image = imread_unicode_safe(cv2, path)
     if image is None:

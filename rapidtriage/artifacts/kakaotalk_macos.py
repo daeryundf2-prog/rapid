@@ -16,6 +16,7 @@ import subprocess
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
+from ..core.artifact_export import spreadsheet_csv_cell
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
 from .kakaotalk_windows import companion_files, inspect_sqlite_database
@@ -1771,7 +1772,7 @@ def write_dict_csv(path: Path, rows: Sequence[Mapping[str, object]], fieldnames:
         writer = csv.DictWriter(handle, fieldnames=list(fieldnames), extrasaction="ignore")
         writer.writeheader()
         for row in rows:
-            writer.writerow({field: row.get(field, "") for field in fieldnames})
+            writer.writerow({field: spreadsheet_csv_cell(row.get(field, "")) for field in fieldnames})
 
 
 def render_kakaotalk_macos_viewer(

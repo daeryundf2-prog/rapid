@@ -213,6 +213,47 @@ class RemotePathConfinementTests(unittest.TestCase):
         self.assertNotIn(SECRET.strip(), outside.text)
         self.assertEqual(recorded_windows_path.status_code, 404, recorded_windows_path.text)
 
+    def test_a_refusal_outside_the_roots_does_not_tell_whether_the_file_exists(self) -> None:
+        missing = self.secret.with_name("absent_fake.txt")
+
+        def refusals(run_id: str) -> dict[str, list[object]]:
+            answers: dict[str, list[object]] = {}
+            for route in ("source-file", "source-preview"):
+                for target in (self.secret, missing):
+                    response = self.client.get(f"/api/runs/{run_id}/{route}", params={"path": str(target)})
+                    answers.setdefault(route, []).append(response)
+            return answers
+
+        def without_raw_path(response) -> dict[str, object]:
+            detail = dict(response.json()["detail"])
+            resolution = dict(detail.pop("source_path_resolution"))
+            resolution.pop("raw_path")
+            return {"status": response.status_code, "detail": detail, "resolution": resolution}
+
+        with self._roots():
+            response = self._run(self.case_dir, self.output_root / "run1")
+            self.assertEqual(response.status_code, 202, response.text)
+            confined = refusals(response.json()["run_id"])
+        for route, (existing, absent) in confined.items():
+            with self.subTest(route):
+                self.assertIn(existing.status_code, (403, 404), existing.text)
+                self.assertEqual(without_raw_path(existing), without_raw_path(absent))
+                rows = existing.json()["detail"]["source_path_resolution"]["candidates"]
+                outside = [row for row in rows if not row["inside_allowed_roots"]]
+                self.assertTrue(outside, existing.text)
+                self.assertTrue(all(row["path"] is None and row["exists"] is None for row in outside), rows)
+                self.assertNotIn(str(self.home), existing.json()["detail"]["message"])
+
+        with self._no_roots():
+            response = self._run(self.case_dir, self.output_root / "run2")
+            self.assertEqual(response.status_code, 202, response.text)
+            local = refusals(response.json()["run_id"])
+        existing, absent = local["source-file"]
+        local_rows = existing.json()["detail"]["source_path_resolution"]["candidates"]
+        self.assertIn(str(self.secret), existing.json()["detail"]["message"])
+        self.assertTrue(any(row["path"] == str(self.secret) and row["is_file"] for row in local_rows), local_rows)
+        self.assertFalse(any(row["is_file"] for row in absent.json()["detail"]["source_path_resolution"]["candidates"]))
+
     def test_run_registered_before_roots_cannot_read_outside_files(self) -> None:
         # R1 repro: root=<fake home> → source-file of the fake secret was 200.
         with self._no_roots():

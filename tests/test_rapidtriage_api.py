@@ -8,6 +8,7 @@ import plistlib
 import sqlite3
 import struct
 import tempfile
+import threading
 import unittest
 import wave
 import zipfile
@@ -92,6 +93,27 @@ def api_test_client(store: RunJobStore | None = None, case_db_roots=None):
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
 class RapidTriageApiTests(unittest.TestCase):
+    def test_legacy_regex_search_rejects_catastrophic_patterns_with_400(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            run_dir = Path(temp)
+            evidence = run_dir / "notes.txt"
+            evidence.write_text("a" * 18 + "! PowerShell", encoding="utf-8")
+            docs_path = run_dir / "rapidtriage-docs.json"
+            docs_path.write_text(json.dumps({"candidates": [{"path": str(evidence), "kind": "txt"}], "results": []}), encoding="utf-8")
+            (run_dir / "rapidtriage-run-summary.json").write_text(
+                json.dumps({"output_dir": str(run_dir), "outputs": {"docs": str(docs_path)}}), encoding="utf-8"
+            )
+            store = RunJobStore()
+            run_id = store.import_completed_run(run_dir).run_id
+            client = api_test_client(store)
+            params = {"ocr": "false", "analysis": "false", "search_mode": "regex"}
+            rejected = client.get(f"/api/runs/{run_id}/search", params={**params, "keyword": r"(a+)+$"})
+            self.assertEqual(rejected.status_code, 400, rejected.text)
+            self.assertIn("정규식이 너무 복잡합니다", rejected.json()["detail"])
+            benign = client.get(f"/api/runs/{run_id}/search", params={**params, "keyword": r"power[s]hell"})
+            self.assertEqual(benign.status_code, 200, benign.text)
+            self.assertEqual(benign.json()["summary"]["match_count"], 1)
+
     def test_source_search_finds_sqlite_hits_after_legacy_5000_row_boundary(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             db_path = Path(temp) / "large.db"
@@ -770,6 +792,75 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertIn("wal-shm-journal-sidecar-status", payload["sqlite"]["review_features"])
         controls = payload["sqlite"]["commercial_uplift_evidence"]["reportability_decision"]["control_snapshot"]
         self.assertTrue(controls["sqlite_sidecar_review_required"])
+
+    def test_source_sqlite_viewer_cuts_unbounded_view_with_time_budget(self) -> None:
+        from rapidtriage.api.app import sqlite as sqlite_viewer
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            normal_path = root / "notes.db"
+            loop_path = root / "loop.db"
+            for db_path in (normal_path, loop_path):
+                connection = sqlite3.connect(db_path)
+                try:
+                    connection.execute("CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT)")
+                    connection.execute("INSERT INTO notes(body) VALUES ('bounded view')")
+                    connection.execute("CREATE VIEW note_bodies AS SELECT body FROM notes")
+                    if db_path == loop_path:
+                        connection.execute(
+                            "CREATE VIEW zz AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT x FROM c"
+                        )
+                    connection.commit()
+                finally:
+                    connection.close()
+            run_dir = root / "run"
+            run_dir.mkdir()
+            summary_path = run_dir / "rapidtriage-run-summary.json"
+            summary_path.write_text(
+                json.dumps(
+                    {
+                        "profile_version": "rapidtriage-run-summary-v1",
+                        "mode": "fraud",
+                        "root": str(root),
+                        "output_dir": str(run_dir),
+                        "outputs": {"summary": str(summary_path)},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            store = RunJobStore()
+            job = store.import_completed_run(run_dir)
+            client = api_test_client(store)
+
+            def bounded_get(route: str, params: dict[str, str]):
+                result = {}
+                worker = threading.Thread(
+                    target=lambda: result.update(response=client.get(f"/api/runs/{job.run_id}/{route}", params=params)),
+                    daemon=True,
+                )
+                worker.start()
+                worker.join(10)
+                self.assertFalse(worker.is_alive(), f"{route} still running after 10s")
+                return result["response"]
+
+            with patch.object(sqlite_viewer, "SQLITE_VIEWER_BUDGET_SECONDS", 0.5):
+                for route, params in (
+                    ("source-sqlite-table", {"path": str(loop_path), "table": "zz"}),
+                    ("source-preview", {"path": str(loop_path)}),
+                ):
+                    response = bounded_get(route, params)
+                    self.assertEqual(response.status_code, 422, response.text)
+                    self.assertIn("시간 예산", response.json()["detail"])
+                preview = bounded_get("source-preview", {"path": str(normal_path)})
+                page = bounded_get("source-sqlite-table", {"path": str(normal_path), "table": "note_bodies"})
+
+        self.assertEqual(preview.status_code, 200, preview.text)
+        tables = {table["name"]: table for table in preview.json()["sqlite"]["tables"]}
+        self.assertEqual(set(tables), {"notes", "note_bodies"})
+        self.assertEqual(tables["note_bodies"]["object_type"], "view")
+        self.assertEqual(tables["note_bodies"]["row_count"], 1)
+        self.assertEqual(page.status_code, 200, page.text)
+        self.assertEqual(page.json()["pagination"]["returned"], 1)
 
     def test_source_sqlite_wal_preview_endpoint_links_sidecar_review_to_gui(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
