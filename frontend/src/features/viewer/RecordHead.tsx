@@ -61,7 +61,7 @@ export function RecordHead({ model, target, onOpen }: RecordHeadProps) {
           {model.sourcePath ? (
             <MiddlePath path={model.sourcePath} whole />
           ) : (
-            (model.source ?? model.evidence ?? `처리 작업 ${target.runId}`)
+            (model.source ?? model.evidence ?? "—")
           )}
         </dd>
       </dl>

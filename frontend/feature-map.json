@@ -1936,6 +1936,18 @@
       "api": [],
       "context": "features/explorers/MediaExplorerPanel.tsx#MediaExplorerPanel"
     },
+    "MediaView.button.파일 형식": {
+      "label": "파일 형식",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "파일 형식"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/MediaView.tsx#MediaView"
+    },
     "MessageList.button.다음 일치": {
       "label": "다음 일치",
       "kind": "action",

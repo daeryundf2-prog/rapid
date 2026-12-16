@@ -179,11 +179,20 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
         />
       ) : null}
       <p className="viewer-note">
-        {mime || "미디어"} · 길이{" "}
-        {metadata.duration_seconds == null ? "알 수 없음" : `${metadata.duration_seconds}초`}
-        {metadata.sample_rate ? ` · 샘플레이트 ${metadata.sample_rate}` : ""}
-        {metadata.audio_channels ? ` · 채널 ${metadata.audio_channels}` : ""}
+        길이 {metadata.duration_seconds == null ? "알 수 없음" : `${metadata.duration_seconds}초`}
       </p>
+      {mime || metadata.sample_rate || metadata.audio_channels ? (
+        <details className="viewer-details">
+          <summary>파일 형식</summary>
+          {[
+            mime,
+            metadata.sample_rate ? `샘플레이트 ${metadata.sample_rate}` : "",
+            metadata.audio_channels ? `채널 ${metadata.audio_channels}` : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </details>
+      ) : null}
       <details className="viewer-details">
         <summary>전사·자막 확인{sidecars.length ? ` (${sidecars.length}개)` : ""}</summary>
         {sidecars.length ? (
