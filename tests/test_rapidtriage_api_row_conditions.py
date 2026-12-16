@@ -19,6 +19,7 @@ try:
     from rapidtriage.api.app.row_conditions import (
         MATCH_CACHE,
         MatchedIndexCache,
+        RowConditions,
         in_geo_box,
         parse_row_conditions,
         parse_tz,
@@ -26,6 +27,7 @@ try:
         row_coordinates,
         row_is_partial,
         row_time,
+        rows_at,
     )
 
     HAS_FASTAPI = True
@@ -85,9 +87,9 @@ FILES = {
 }
 TIMELINE = {
     "events": [
-        {"timestamp": "2025-05-26T01:00:00Z", "source": "artifacts", "event_type": "e0", "path": r"C:\x", "details": {"artifact_type": "recent-shortcut", "target_path": r"C:\a.docx"}},
-        {"timestamp": "2025-05-26T10:30:00Z", "source": "artifacts", "event_type": "e1", "path": r"C:\x", "details": {"artifact_type": "prefetch-file", "event_data_truncated": True}},
-        {"timestamp": "2025-05-31T02:00:00Z", "source": "artifacts", "event_type": "e2", "path": r"C:\x", "details": {"artifact_type": "eventlog-event", "scan_truncated": True}},
+        {"timestamp": "2025-05-26T01:00:00Z", "source": "artifacts", "event_type": "e0", "path": r"C:\x", "details": {"kind": "lnk", "artifact_type": "recent-shortcut", "target_path": r"C:\a.docx"}},
+        {"timestamp": "2025-05-26T10:30:00Z", "source": "artifacts", "event_type": "e1", "path": r"C:\x", "details": {"kind": "prefetch", "artifact_type": "prefetch-file", "event_data_truncated": True}},
+        {"timestamp": "2025-05-31T02:00:00Z", "source": "artifacts", "event_type": "e2", "path": r"C:\x", "details": {"kind": "eventlog", "artifact_type": "eventlog-event", "scan_truncated": True}},
         {"timestamp": None, "source": "artifacts", "event_type": "e3", "path": r"C:\x", "details": {}},
     ]
 }
@@ -302,6 +304,189 @@ class RowConditionApiTests(unittest.TestCase):
         self.assertTrue(paged["pagination"]["has_more"])
         # Without a condition the listing is unchanged (no record_index added).
         self.assertNotIn("record_index", self.call("timeline", "limit=2")["events"][0])
+
+    def test_timeline_family(self) -> None:
+        # WHY: The family overview drills into the same artifact keys as the histogram.
+        def types(query: str) -> list[str]:
+            return [e["event_type"] for e in self.call("timeline", f"limit=50&{query}")["events"]]
+
+        self.assertEqual(types("family=prefetch"), ["e1"])
+        self.assertEqual(types("family=eventlog&family=lnk"), ["e0", "e2"])
+        self.assertEqual(types("family=eventlog,lnk&to=2025-05-30"), ["e0"])
+        self.assertEqual(types("family=artifacts"), ["e3"])
+        page = self.call("timeline", "limit=50&family=prefetch&family=lnk")
+        self.assertEqual((page["matched"], page["record_count"]), (2, 4))
+        self.assertEqual(page["pagination"]["conditions"]["family"], ["lnk", "prefetch"])
+        self.korean_422("timeline", "limit=10&family=" + "x" * 201, "family")
+        self.korean_422("timeline", "limit=10&family=" + ",".join(f"f{i}" for i in range(513)), "family")
+        # WHY: The artifact listing uses a separate catalog classification, not timeline sources.
+        for endpoint in ("artifacts", "files"):
+            detail = self.call(endpoint, "limit=10&family=prefetch", expect=422)["detail"]
+            self.assertEqual(detail["unsupported_filters"], ["family"])
+        query = "family=eventlog&family=lnk&partial=1&from=2025-05-26&to=2025-05-31"
+        grid = self.call("timeline", f"limit=50&{query}")
+        chart = self.call("timeline-histogram", f"{query}&group=kind&instants=1&view=list")
+        self.assertEqual(chart["group"], "kind")
+        self.assertEqual(chart["sources"], [{"name": "eventlog", "count": 1}])
+        self.assertEqual(chart["matched_events"], grid["matched"])
+        self.assertEqual(chart["zone_undetermined_events"], 0)
+
+    def test_timeline_family_reuses_the_span_matches(self) -> None:
+        # WHY: Drilldowns into different artifact families of one span reuse its timestamp matches.
+        MATCH_CACHE.clear()
+        window = "from=2025-05-26T00:00:00Z&to=2025-05-31T23:59:59Z"
+        self.assertEqual([e["event_type"] for e in self.call("timeline", f"limit=5&{window}&family=lnk")["events"]], ["e0"])
+        self.assertEqual(len(MATCH_CACHE), 2)
+        with mock.patch.object(RowConditions, "matches", autospec=True, side_effect=RowConditions.matches) as scan:
+            page = self.call("timeline", f"limit=5&{window}&family=eventlog")
+        self.assertEqual([e["event_type"] for e in page["events"]], ["e2"])
+        self.assertEqual(scan.call_count, 0)
+        self.assertEqual(len(MATCH_CACHE), 3)
+        # WHY: Paging an already cached family does not need to re-read its timestamp span.
+        for key in [key for key in MATCH_CACHE._entries if key[-1][-1] is None]:
+            del MATCH_CACHE._entries[key]
+        with mock.patch.object(RowConditions, "matches", autospec=True, side_effect=RowConditions.matches) as scan:
+            again = self.call("timeline", f"limit=5&offset=0&{window}&family=eventlog")
+        self.assertEqual([e["event_type"] for e in again["events"]], ["e2"])
+        self.assertEqual(scan.call_count, 0)
+
+    def test_rows_at_reads_contiguous_runs(self) -> None:
+        reads: list[slice] = []
+
+        class Rows(list):
+            def __getitem__(self, item):  # type: ignore[override]
+                if isinstance(item, slice):
+                    reads.append(item)
+                return super().__getitem__(item)
+
+        rows = Rows(range(6000))
+        got = list(rows_at(rows, [0, 1, 2, 100, 101, 5000]))
+        self.assertEqual(got, [(0, 0), (1, 1), (2, 2), (100, 100), (101, 101), (5000, 5000)])
+        self.assertEqual([(s.start, s.stop) for s in reads], [(0, 3), (100, 102), (5000, 5001)])
+        # WHY: Sparse source record offsets should not cause the intervening rows to be decoded.
+        reads.clear()
+        self.assertEqual([p for p, _ in rows_at(rows, [0, 64, 128])], [0, 64, 128])
+        self.assertEqual(sum(s.stop - s.start for s in reads), 3)
+
+    def test_match_cache_touch_keeps_an_entry_without_computing(self) -> None:
+        cache = MatchedIndexCache(max_entries=2)
+        cache.get_or_compute(("span",), lambda: [1, 2])
+        cache.get_or_compute(("other",), lambda: [3])
+        cache.touch(("span",))
+        cache.touch(("absent",))
+        cache.get_or_compute(("third",), lambda: [4])
+        self.assertEqual(list(cache._entries), [("span",), ("third",)])
+
+    def test_histogram_and_grid_share_precise_window_and_reject_unknown_filters(self) -> None:
+        self.write_timeline([
+            {"timestamp": "2025-03-09T06:59:59.123399Z"},
+            {"timestamp": "2025-03-09T06:59:59.123456Z"},
+            {"timestamp": "2025-03-09T06:59:59.123900Z"},
+        ])
+        window = "from=2025-03-09T06:59:59.123400Z&to=2025-03-09T06:59:59.123456Z"
+        grid = self.call("timeline", f"limit=50&{window}")
+        chart = self.call("timeline-histogram", window)
+        self.assertEqual([row["record_index"] for row in grid["events"]], [1])
+        self.assertEqual(sum(bucket["count"] for bucket in chart["buckets"]), grid["matched"])
+        for endpoint, query in (("timeline", f"limit=50&{window}"), ("timeline-histogram", window)):
+            with self.subTest(endpoint=endpoint):
+                error = self.call(endpoint, f"{query}&partail=1", expect=422)
+                self.assertEqual(error["detail"]["unsupported_filters"], ["partail"])
+
+    def test_histogram_dst_buckets_open_the_counted_timeline_rows(self) -> None:
+        # Two 01:00 hours, a 100 ns tick before a bucket edge, and the skipped spring hour.
+        self.write_timeline([
+            {"timestamp": "2025-11-02T01:00:00-04:00", "coverage": "partial"},
+            {"timestamp": "2025-11-02T01:04:59.9999999-04:00", "coverage": "partial"},
+            {"timestamp": "2025-11-02T01:05:00-04:00", "coverage": "partial"},
+            {"timestamp": "2025-11-02T01:00:00-05:00", "coverage": "partial"},
+            {"timestamp": "2025-11-02T01:00:00-04:00"},
+            {"timestamp": "2025-11-02T01:00:00", "timezone": "local-unknown", "coverage": "partial"},
+            {"timestamp": "2025-03-09T01:59:59-05:00"},
+            {"timestamp": "2025-03-09T03:00:00-04:00"},
+            {"timestamp": "bad"},
+            {"timestamp": "1601-01-01"},
+        ])
+        whole = self.call("timeline-histogram", "")
+        self.assertEqual((whole["matched_events"], whole["parsed_events"], whole["unconfirmed_events"],
+                          whole["unparsed_events"], whole["out_of_range_count"], whole["partial_events"]),
+                         (10, 7, 1, 1, 1, 5))
+        instants = self.call("timeline-histogram", "group=kind&instants=1&partial=1")
+        self.assertEqual((instants["matched_events"], instants["parsed_events"], instants["zone_undetermined_events"]),
+                         (5, 4, 1))
+        filters = "partial=1&hours=01-02&weekday=sun&tz=America/New_York"
+        chart = self.call("timeline-histogram", filters)
+        grid = self.call("timeline", f"limit=50&{filters}")
+        self.assertEqual(chart["matched_events"], grid["matched"])
+        self.assertEqual(chart["parsed_events"], 4)
+        expected = {"05:00": [0, 1], "05:05": [2], "06:00": [3]}
+        for bucket in chart["buckets"]:
+            start = dt.datetime.fromisoformat(bucket["start"])
+            end = dt.datetime.fromisoformat(bucket["end"]) - dt.timedelta(microseconds=1)
+            query = f'from={start.strftime("%Y-%m-%dT%H:%M:%SZ")}&to={end.strftime("%Y-%m-%dT%H:%M:%S.%fZ")}'
+            rows = self.call("timeline", f"limit=50&{filters}&{query}")
+            self.assertEqual(rows["matched"], bucket["count"])
+            self.assertEqual([row["record_index"] for row in rows["events"]], expected.get(start.strftime("%H:%M"), []))
+        spring = "from=2025-03-09&to=2025-03-09&hours=02-03&tz=America/New_York"
+        self.assertEqual(self.call("timeline", f"limit=50&{spring}")["matched"], 0)
+        self.assertEqual(self.call("timeline-histogram", spring)["buckets"], [])
+
+    def test_grid_page_supplies_the_histogram_membership_of_its_rows(self) -> None:
+        self.write_timeline([
+            {"summary": "other", "timestamp": "2025-01-01T00:00:00Z"},
+            {"summary": "needle", "timestamp": "2025-01-01T00:04:59.9999999Z", "coverage": "partial"},
+            {"summary": "other", "timestamp": "2025-01-01T00:05:00Z", "coverage": "partial"},
+            {"timestamp": "2025-01-01", "timezone": "local-unknown", "coverage": "partial"},
+            {"timestamp": "invalid", "coverage": "partial"},
+            {"timestamp": "1601-01-01", "coverage": "partial"},
+        ])
+        grid = self.call("timeline", "limit=50&partial=1&histogram_rows=1")
+        self.assertEqual([row["record_index"] for row in grid["events"]], [1, 2, 3, 4, 5])
+        facts = grid["histogram_rows"]
+        self.assertEqual([fact["time"] for fact in facts], [
+            1735689899, 1735689900, "unconfirmed", "unparsed", "out_of_range",
+        ])
+        self.assertTrue(all(fact["partial"] for fact in facts))
+        chart = self.call("timeline-histogram", "partial=1")
+        self.assertEqual([b["count"] for b in chart["buckets"] if b["count"]], [1, 1])
+        matched = [fact["time"] for row, fact in zip(grid["events"], facts, strict=True)
+                   if row.get("summary") == "needle"]
+        self.assertEqual(matched, [1735689899])
+        self.assertNotIn("histogram_rows", self.call("timeline", "limit=1"))
+
+    def test_explicit_histogram_bounds_include_legacy_years_and_the_last_tick(self) -> None:
+        self.write_timeline([
+            {"timestamp": "0001-01-01T00:00:00Z"},
+            {"timestamp": "1969-12-31T23:59:59.9999999Z"},
+            {"timestamp": "1970-01-01T00:00:00Z"},
+            {"timestamp": "9999-12-31T23:59:59.9999999Z"},
+        ])
+        self.assertEqual(self.call("timeline-histogram", "")["out_of_range_count"], 4)
+        expected = [
+            ("from=0001-01-01&to=0001-01-01", ["0001-01-01T00:00:00"]),
+            ("from=1969-12-31&to=1970-01-01", ["1969-12-31T23:55:00", "1970-01-01T00:00:00"]),
+            ("from=9999-12-31&to=9999-12-31", ["9999-12-31T23:55:00"]),
+        ]
+        for query, starts in expected:
+            chart = self.call("timeline-histogram", query)
+            self.assertEqual(chart["parsed_events"], self.call("timeline", f"limit=50&{query}")["matched"])
+            self.assertEqual([b["start"][:19] for b in chart["buckets"] if b["count"]], starts)
+        self.assertEqual(chart["range_end"], "+010000-01-01T00:00:00+00:00")
+
+    def test_histogram_discloses_input_cuts_separately_from_event_counts(self) -> None:
+        path = self.run_dir / "timeline.json"
+        path.write_text(json.dumps({
+            **TIMELINE, "inputs_partial": True, "partial_kinds": ["interrupted"], "summary": {"input_row_truncation": {
+                "scanned": {"scan_coverage": {"unscanned": 3}},
+                "limited": {"rows_with_truncation": 2},
+                "preview": {"preview_only_rows": 5},
+            }},
+        }), encoding="utf-8")
+        chart = self.call("timeline-histogram", "partial=1")
+        self.assertTrue(chart["inputs_partial"])
+        self.assertEqual(chart["partial_input_kinds"], ["interrupted", "limited", "scanned"])
+        self.assertEqual((chart["total_events"], chart["matched_events"], chart["partial_events"]), (4, 1, 1))
+        self.assertEqual(chart["parsed_events"], self.call("timeline", "limit=50&partial=1")["matched"])
 
     # --- review fixes (r4 V3 adversarial review) -------------------------------------------
 

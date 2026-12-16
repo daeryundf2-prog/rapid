@@ -1,7 +1,9 @@
+import { useEffect, useRef, useState } from "react";
 import { DisabledReason } from "../a11y";
 import { Icon, isIconName } from "../icons";
 import { keyLabel } from "../shortcuts";
-import { useCommandState } from "./registry";
+import { BUTTON_CONFIRMATION_MS } from "../tokens/motion";
+import { type CommandState, useCommandState } from "./registry";
 
 /**
  * The visible key cap of a button whose command has a key (F15): the one place the batch bar,
@@ -23,7 +25,7 @@ export interface CommandButtonProps {
   /** Visible text; defaults to the command label. Icon-only when `iconOnly`. */
   label?: string;
   iconOnly?: boolean;
-  variant?: "default" | "primary" | "ghost";
+  variant?: "default" | "primary" | "ghost" | "danger";
   className?: string;
   /** Extra attributes for tests / e2e. */
   testId?: string;
@@ -40,7 +42,27 @@ export interface CommandButtonProps {
  * or, when `disabledReason` is set, stays focusable with aria-disabled and a
  * reason tooltip (a11y DisabledReason).
  */
-export function CommandButton({
+export function CommandButton(props: CommandButtonProps) {
+  const state = useCommandState(props.command);
+  return <CommandButtonView key={state.pendingKey ?? props.command} {...props} state={state} />;
+}
+
+/* WHY: These handlers can resolve after reporting an error. A second success mark
+ * could tell the examiner that a failed evidence export succeeded. */
+const SELF_REPORTED_COMMANDS = new Set([
+  "case.sample",
+  "derived.copy-citation",
+  "derived.rebuild",
+  "export.case-report",
+  "export.reviewer-bundle",
+  "export.submission-manifest",
+  "export.validation-package",
+]);
+
+const FEEDBACK_ICONS = { pending: "clock", success: "check", failure: "error", idle: undefined } as const;
+type Feedback = keyof typeof FEEDBACK_ICONS;
+
+function CommandButtonView({
   command,
   label,
   iconOnly,
@@ -48,9 +70,44 @@ export function CommandButton({
   className,
   testId,
   showReason,
-}: CommandButtonProps) {
-  const { command: cmd, disabledReason, run } = useCommandState(command);
+  state,
+}: CommandButtonProps & { state: CommandState }) {
+  const { command: cmd, pending, run } = state;
+  const disabledReason = pending ? undefined : state.disabledReason;
+  const [localFeedback, setFeedback] = useState<Feedback>("idle");
+  const feedback = pending ? "pending" : localFeedback;
+  const running = useRef(false);
+  useEffect(() => {
+    if (feedback !== "success" && feedback !== "failure") return;
+    const timer = window.setTimeout(() => setFeedback("idle"), BUTTON_CONFIRMATION_MS);
+    return () => window.clearTimeout(timer);
+  }, [feedback]);
+
+  async function activate() {
+    if (pending || running.current) return;
+    running.current = true;
+    setFeedback("pending");
+    // WHY: Opening the report dialog completes immediately, before the user has exported any evidence.
+    let waited = false;
+    try {
+      const result = await run({
+        onPending: () => {
+          waited = true;
+        },
+      });
+      if (!result.ok) {
+        setFeedback("failure");
+      } else {
+        setFeedback(waited && !SELF_REPORTED_COMMANDS.has(command) ? "success" : "idle");
+      }
+    } finally {
+      running.current = false;
+    }
+  }
+
   const text = label ?? cmd?.label ?? command;
+  const icon = cmd?.icon && isIconName(cmd.icon) ? cmd.icon : undefined;
+  const feedbackIcon = FEEDBACK_ICONS[feedback];
   const hint = cmd?.shortcut ? `${text} (${keyLabel(cmd.shortcut)})` : text;
   const classes = [
     "button",
@@ -68,17 +125,23 @@ export function CommandButton({
         type="button"
         className={classes}
         data-command={command}
+        data-feedback={feedback === "idle" ? undefined : feedback}
+        aria-busy={feedback === "pending" || undefined}
+        aria-disabled={feedback === "pending" || undefined}
         data-testid={testId}
         aria-label={iconOnly ? text : undefined}
         aria-keyshortcuts={cmd?.shortcut}
         title={disabledReason ? undefined : hint}
-        onClick={() => {
-          void run();
-        }}
+        onClick={activate}
       >
-        {cmd?.icon && isIconName(cmd.icon) ? <Icon name={cmd.icon} /> : null}
+        {icon ? <Icon name={feedbackIcon ?? icon} /> : null}
         {iconOnly ? null : <span>{text}</span>}
         {iconOnly ? null : <KeyCap shortcut={cmd?.shortcut} />}
+        {!icon && feedbackIcon && (
+          <span className="button-feedback" aria-hidden="true">
+            <Icon name={feedbackIcon} />
+          </span>
+        )}
       </button>
     </DisabledReason>
   );

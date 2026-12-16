@@ -38,6 +38,35 @@
   font-size: var(--fs-table-aux);
 }
 
+.derived-error-banner {
+  border-bottom: 1px solid var(--line);
+}
+
+.derived-error-banner .view-state {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  margin: 0;
+  max-width: none;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+  gap: var(--space-3);
+}
+
+.derived-error-banner .view-state-title {
+  margin: 0;
+  font-size: var(--fs-table-aux);
+}
+
+.derived-error-banner .view-link {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .derived-tabs {
   display: flex;
   flex-wrap: wrap;
@@ -126,6 +155,7 @@
 }
 
 .derived-grid-wrap {
+  flex: 1;
   min-width: 0;
   min-height: 0;
   overflow: auto;
@@ -136,6 +166,11 @@
   font-size: var(--fs-body);
 }
 
+.derived-grid-body {
+  grid-column: 1 / -1;
+  position: relative;
+}
+
 /* Each row spans the grid's columns (CSS subgrid keeps the cells aligned with the header). */
 .derived-row {
   display: grid;
@@ -144,6 +179,15 @@
   min-height: var(--row-h);
   border-bottom: 1px solid var(--line-subtle);
   cursor: pointer;
+}
+
+.derived-row-virtual {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  grid-column: auto;
+  height: var(--row-h);
 }
 
 .derived-row:hover {

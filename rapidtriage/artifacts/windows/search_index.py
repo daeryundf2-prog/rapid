@@ -11,6 +11,7 @@ from pathlib import Path, PureWindowsPath
 
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
+from .._shared import file_hashes
 from .._walk import iter_evidence_paths
 from .common import build_forensic_review, isoformat_from_timestamp
 from .ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
@@ -268,11 +269,24 @@ def probe_edb_native_catalog(path: Path, *, max_bytes: int = 256 * 1024 * 1024) 
         return profile
     profile["limitations"] = list(database.limitations)
     profile["errors"] = list(database.errors)
+    catalog_failures = [failure for failure in database.record_failures if failure.get("scope") == "catalog"]
+    profile["catalog_record_failure_count"] = len(catalog_failures)
+    profile["catalog_anomaly_count"] = len(database.catalog_anomalies)
+    profile["catalog_incomplete_tables"] = [table.name for table in database.tables if table.catalog_incomplete]
     if not database.tables:
         return profile
-    profile["catalog_decoded"] = True
+    # A lost, out-of-order or orphaned catalog record may hide or misplace a
+    # table or a column: the catalog is then listed (tables marked) but never
+    # reported as decoded.
+    incomplete = catalog_failures or database.catalog_anomalies or profile["catalog_incomplete_tables"]
+    profile["catalog_status"] = "incomplete" if incomplete else "complete"
+    profile["catalog_decoded"] = profile["catalog_status"] == "complete"
     profile["tables"] = [
-        {"name": table.name, "columns": [column.name for column in table.columns]}
+        {
+            "name": table.name,
+            "columns": [column.name for column in table.columns],
+            "catalog_incomplete": bool(table.catalog_incomplete),
+        }
         for table in database.tables[:64]
     ]
     return profile
@@ -2407,14 +2421,3 @@ def extension_from_name(value: str) -> str:
 def first_url(value: str) -> str:
     match = re.search(r"(?i)https?://[^\s\x00\"'<>]{4,300}", value)
     return match.group(0).rstrip(".,);]") if match else ""
-
-
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}

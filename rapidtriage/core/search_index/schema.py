@@ -130,6 +130,16 @@ CREATE INDEX IF NOT EXISTS search_hash_doc ON search_hash(doc_id);
 """
 
 
+def media_missing_hash_counts(connection: sqlite3.Connection) -> dict[str, int]:
+    """Count indexed media artifacts once per source row, including older profile outputs."""
+    counts = connection.execute(
+        "SELECT COUNT(CASE WHEN md5 = '' THEN 1 END), COUNT(CASE WHEN sha1 = '' THEN 1 END), "
+        "COUNT(CASE WHEN sha256 = '' THEN 1 END) FROM search_doc "
+        "WHERE collection = 'artifacts' AND kind = 'media-image' AND doc_id = group_id"
+    ).fetchone()
+    return {algorithm: count for algorithm, count in zip(("md5", "sha1", "sha256"), counts) if count}
+
+
 def index_path_for(output_dir: Path | str) -> Path:
     return Path(output_dir) / INDEX_FILE_NAME
 

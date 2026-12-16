@@ -131,3 +131,37 @@ describe("viewer window rail (U-F2)", () => {
     expect(screen.queryByTestId("viewer-popout-rail")).toBeNull();
   });
 });
+
+it("matches only the current layout's mapped tree separator", async () => {
+  const { useViewPrefs } = await import("../features/review/viewPrefs");
+  const { default: map } = await import("../../feature-map.json");
+  // @ts-expect-error The Node scenario driver is plain JavaScript.
+  const { locate } = await import("../../e2e/drive-actions.mjs");
+  const page = {
+    getByRole: (role: "separator", options: { name: string; exact: boolean }) => {
+      const nodes = screen.queryAllByRole(role, options);
+      return Object.assign(nodes, {
+        and: (others: Element[]) => nodes.filter((node) => others.includes(node)),
+      });
+    },
+    locator: (selector: string) => Array.from(document.querySelectorAll(selector)),
+  };
+  const layouts = ["WidePanes", "ClassicPanes", "InlineTreeAndGrid"] as const;
+  function expectLayout(active: (typeof layouts)[number]) {
+    for (const layout of layouts) {
+      const feature = map.features[`${layout}.separator.트리 너비 조절`];
+      expect(locate(page, feature.selector), layout).toHaveLength(layout === active ? 1 : 0);
+    }
+  }
+
+  render(<Layout />);
+  try {
+    expectLayout("WidePanes");
+    act(() => useViewPrefs.getState().setClassicSplit(true));
+    expectLayout("ClassicPanes");
+    act(() => useAppStore.getState().navigate({ runId: "r1", collection: "process" }));
+    expectLayout("InlineTreeAndGrid");
+  } finally {
+    act(() => useViewPrefs.getState().setClassicSplit(false));
+  }
+});

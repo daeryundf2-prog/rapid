@@ -15,11 +15,11 @@ export interface SummaryRow {
 const yesNo = (value: unknown) => (value ? "예" : "아니오");
 
 /**
- * Where an automatic run output goes (core/jobs.default_run_output_dir): under the case folder when
- * one is set, otherwise a folder evidence gets it INSIDE that folder and a file evidence next to it.
+ * WHY: where an automatic case-run output goes (api/app/routes_cases.queue_case_run): under the case
+ * folder, else under a rapidtriage-case-<number> folder made beside the evidence. Every caller
+ * summarizes a case run.
  */
-export const AUTO_OUTPUT_TEXT =
-  "자동 (케이스 폴더가 있으면 그 아래, 없으면 폴더 증거는 그 폴더 안에 · 파일 증거는 파일 옆에)";
+export const AUTO_OUTPUT_TEXT = "자동 (케이스 폴더 아래 · 없으면 증거 옆 rapidtriage-case-<사건 번호> 폴더)";
 const n = (value: number) => value.toLocaleString("ko-KR");
 
 /** Label + formatter for every RunCreateRequest / RunRequest key (rapidtriage/core/jobs.py). */
@@ -66,12 +66,21 @@ const FIELDS: Record<string, { label: string; format: (value: unknown) => string
     label: "알려진 정상 해시 상한",
     format: (v) => (Number(v) ? `${n(Math.round(Number(v) / (1024 * 1024)))} MB` : "제한 없음"),
   },
+  media_hash_profile: {
+    label: "이미지·영상 해시 프로필",
+    format: (v) => {
+      if (v === "full") return "전체 (SHA-256, MD5, SHA-1)";
+      if (v === "evidence") return "증거 해시";
+      return v == null ? "모드 기본값" : String(v);
+    },
+  },
   rules: { label: "규칙 파일", format: (v) => (v ? String(v) : "기본") },
   case_db: { label: "케이스 DB 색인", format: yesNo },
   skip_groups: {
     label: "건너뛸 처리 그룹",
     format: (v) => (Array.isArray(v) && v.length ? v.join(", ") : "없음"),
   },
+  memory_residue: { label: "메모리 잔류 흔적 분석", format: (v) => (v == null ? "모드 기본값" : yesNo(v)) },
   skip_tasks: {
     label: "건너뛸 태스크",
     format: (v) => (Array.isArray(v) && v.length ? v.join(", ") : "없음"),

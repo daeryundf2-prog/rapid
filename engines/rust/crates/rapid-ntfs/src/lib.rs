@@ -1,4 +1,4 @@
-//! rapid-ntfs: a Rust port of RapidTriage's native NTFS metadata parsers.
+//! rapid-ntfs: a Rust port of Rapid's native NTFS metadata parsers.
 //!
 //! Mirrors, field for field, the Python reference in
 //! `rapidtriage/artifacts/windows/filesystem.py`:
@@ -22,6 +22,7 @@ pub mod bytes;
 pub mod filetime;
 pub mod flags;
 pub mod mft;
+pub mod namespace;
 pub mod usn;
 pub mod value;
 

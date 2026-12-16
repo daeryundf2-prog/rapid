@@ -1,6 +1,7 @@
 import { type ReactNode, useState } from "react";
 import { type ArchiveEntryRow, fetchArchiveEntries, type SourcePreview } from "../../../api/viewer";
 import { useAsync } from "../useAsync";
+import { ViewerSkeleton } from "../ViewerSkeleton";
 
 export const ARCHIVE_PAGE = 200;
 
@@ -61,10 +62,34 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
     if (next.kind !== undefined) setKind(next.kind);
     setOffset(0);
   };
-  if (page.status === "error") {
-    return <p className="viewer-error">압축 목록을 읽지 못했습니다: {page.error}</p>;
+  // Keep the same keyed toolbar mounted when the list switches between loading, results and errors.
+  const toolbar = (pagination?: ReactNode) => (
+    <div className="archive-pager" key="archive-pager">
+      <label className="view-field">
+        이름으로 찾기
+        <input
+          type="search"
+          data-testid="archive-search"
+          value={search}
+          placeholder="파일 이름 일부"
+          onChange={(event) => narrow({ search: event.target.value })}
+        />
+      </label>
+      {pagination}
+    </div>
+  );
+  if (page.status !== "ok") {
+    return (
+      <div className="archive-view">
+        {toolbar()}
+        {page.status === "error" ? (
+          <p className="viewer-error">압축 목록을 읽지 못했습니다: {page.error}</p>
+        ) : (
+          <ViewerSkeleton label="압축 목록 불러오는 중…" shape="table" />
+        )}
+      </div>
+    );
   }
-  if (page.status !== "ok") return <p className="viewer-note">압축 목록 불러오는 중…</p>;
   const { entries, total, has_next: hasNext } = page.data;
   const archiveTotal = page.data.archive_total ?? total;
   const kindCounts = page.data.kind_counts ?? {};
@@ -76,6 +101,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
       {/* 안에 뭐가 들어 있나: counted over the whole archive, filter or not. Each is a filter. */}
       <div className="archive-kinds" data-testid="archive-kinds">
         <button
+          data-testid="archive-view.button.narrow"
           type="button"
           className="viewer-button"
           aria-pressed={kind === ""}
@@ -87,6 +113,7 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
           .sort((a, b) => b[1] - a[1])
           .map(([id, count]) => (
             <button
+              data-testid="archive-view.button.narrow-2"
               key={id}
               type="button"
               className="viewer-button"
@@ -100,46 +127,40 @@ export function ArchiveView({ runId, preview, onOpenPath }: ArchiveViewProps) {
           <span className="archive-encrypted-count">암호화 {encryptedCount.toLocaleString("ko-KR")}개</span>
         ) : null}
       </div>
-      <div className="archive-pager">
-        <label className="view-field">
-          이름으로 찾기
-          <input
-            type="search"
-            data-testid="archive-search"
-            value={search}
-            placeholder="파일 이름 일부"
-            onChange={(event) => narrow({ search: event.target.value })}
-          />
-        </label>
-        <span>
-          {filtered
-            ? `${total.toLocaleString("ko-KR")}개 / 전체 ${archiveTotal.toLocaleString("ko-KR")}개`
-            : `항목 ${total.toLocaleString("ko-KR")}개`}
-          {total > entries.length
-            ? ` 중 ${(offset + 1).toLocaleString("ko-KR")}–${(offset + entries.length).toLocaleString("ko-KR")}`
-            : ""}
-        </span>
-        {offset > 0 || hasNext ? (
-          <>
-            <button
-              type="button"
-              className="viewer-button"
-              disabled={offset === 0}
-              onClick={() => setOffset(Math.max(0, offset - ARCHIVE_PAGE))}
-            >
-              이전 {ARCHIVE_PAGE}개
-            </button>
-            <button
-              type="button"
-              className="viewer-button"
-              disabled={!hasNext}
-              onClick={() => setOffset(offset + ARCHIVE_PAGE)}
-            >
-              다음 {ARCHIVE_PAGE}개
-            </button>
-          </>
-        ) : null}
-      </div>
+      {toolbar(
+        <>
+          <span>
+            {filtered
+              ? `${total.toLocaleString("ko-KR")}개 / 전체 ${archiveTotal.toLocaleString("ko-KR")}개`
+              : `항목 ${total.toLocaleString("ko-KR")}개`}
+            {total > entries.length
+              ? ` 중 ${(offset + 1).toLocaleString("ko-KR")}–${(offset + entries.length).toLocaleString("ko-KR")}`
+              : ""}
+          </span>
+          {offset > 0 || hasNext ? (
+            <>
+              <button
+                data-testid="archive-view.button.set-offset"
+                type="button"
+                className="viewer-button"
+                disabled={offset === 0}
+                onClick={() => setOffset(Math.max(0, offset - ARCHIVE_PAGE))}
+              >
+                이전 {ARCHIVE_PAGE}개
+              </button>
+              <button
+                data-testid="archive-view.button.set-offset-2"
+                type="button"
+                className="viewer-button"
+                disabled={!hasNext}
+                onClick={() => setOffset(offset + ARCHIVE_PAGE)}
+              >
+                다음 {ARCHIVE_PAGE}개
+              </button>
+            </>
+          ) : null}
+        </>,
+      )}
       {entries.length === 0 ? (
         <p className="viewer-empty" data-testid="archive-no-match">
           조건에 맞는 항목이 없습니다. 이름을 지우거나 "전체"를 누르세요.

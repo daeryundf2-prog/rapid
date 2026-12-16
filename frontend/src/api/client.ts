@@ -8,7 +8,22 @@
 //      classic UI stores the token there, so a returning analyst stays signed
 //      in when opening /v2).
 
+import { isPopoutWindow } from "../features/viewer/popout/protocol";
+
 const TOKEN_KEY = "rapidtriage.authToken";
+
+/**
+ * Random id of this page load, sent as `X-RapidTriage-Session` with every request: the server's
+ * local telemetry groups one console session's events by it (no user or machine identity in it).
+ */
+export const SESSION_ID: string =
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `s-${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 10)}`;
+
+function baseHeaders(token: string): Record<string, string> {
+  return { "X-RapidTriage-Session": SESSION_ID, ...(token ? { "X-RapidTriage-Token": token } : {}) };
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -22,6 +37,14 @@ export class ApiError extends Error {
   }
 }
 
+function safeDecodeToken(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
 export function captureFragmentToken(
   hash: string = window.location.hash,
   apply: (token: string) => void = setAuthToken,
@@ -29,7 +52,7 @@ export function captureFragmentToken(
 ): boolean {
   const match = hash.match(/[#&]token=([^&]+)/);
   if (!match?.[1]) return false;
-  apply(decodeURIComponent(match[1]));
+  apply(safeDecodeToken(match[1]));
   strip();
   return true;
 }
@@ -40,7 +63,19 @@ function stripFragment(): void {
 
 export function authToken(): string {
   try {
-    return window.sessionStorage.getItem(TOKEN_KEY) || window.localStorage.getItem(TOKEN_KEY) || "";
+    const current = window.sessionStorage.getItem(TOKEN_KEY);
+    if (current) return current;
+    /* WHY: the viewer window gets its token from the main window's postMessage only (#14); taking the
+       shared legacy key here moved it out of localStorage and left the main window signed out, so its
+       next verdict write failed with "missing or invalid RapidTriage auth token" (e2e Q-F3/Q-F4). */
+    if (isPopoutWindow()) return "";
+    const legacy = window.localStorage.getItem(TOKEN_KEY);
+    if (legacy) {
+      window.sessionStorage.setItem(TOKEN_KEY, legacy);
+      window.localStorage.removeItem(TOKEN_KEY);
+      return legacy;
+    }
+    return "";
   } catch {
     return "";
   }
@@ -49,6 +84,7 @@ export function authToken(): string {
 export function setAuthToken(token: string): void {
   try {
     window.sessionStorage.setItem(TOKEN_KEY, token);
+    window.localStorage.removeItem(TOKEN_KEY);
   } catch {
     // Storage may be disabled; the caller still sees 401s and can re-enter it.
   }
@@ -63,20 +99,44 @@ export function clearAuthToken(): void {
   }
 }
 
-export function errorMessageFromDetail(detail: unknown): string {
-  if (typeof detail === "string") return detail;
+function fallbackErrorMessage(status?: number): string {
+  return typeof status === "number" && status > 0
+    ? `요청에 실패했습니다 (HTTP ${status})`
+    : "요청에 실패했습니다";
+}
+
+export function errorMessageFromDetail(detail: unknown, status?: number): string {
+  if (typeof detail === "string") {
+    return detail.trim() ? detail : fallbackErrorMessage(status);
+  }
   // FastAPI validation errors (422): a list of {msg} — show the messages, never "[object Object]".
   if (Array.isArray(detail)) {
     const messages = detail
-      .map((item) => (item && typeof item === "object" && "msg" in item ? String(item.msg) : String(item)))
+      .map((item) => {
+        if (typeof item === "string") return item.trim();
+        if (item && typeof item === "object") {
+          if ("msg" in item && typeof (item as { msg?: unknown }).msg === "string")
+            return String((item as { msg: string }).msg).trim();
+          if ("message" in item && typeof (item as { message?: unknown }).message === "string")
+            return String((item as { message: string }).message).trim();
+          return "";
+        }
+        return item == null ? "" : String(item).trim();
+      })
       .filter(Boolean);
     if (messages.length) return messages.join(" · ");
+    return fallbackErrorMessage(status);
   }
-  if (detail && typeof detail === "object" && "message" in detail) {
-    const message = (detail as { message?: unknown }).message;
-    if (typeof message === "string") return message;
+  if (detail && typeof detail === "object") {
+    const obj = detail as { message?: unknown; detail?: unknown; error?: unknown };
+    for (const candidate of [obj.message, obj.detail, obj.error]) {
+      if (typeof candidate === "string" && candidate.trim()) return candidate;
+    }
+    return fallbackErrorMessage(status);
   }
-  return String(detail || "Request failed");
+  if (detail == null) return fallbackErrorMessage(status);
+  const text = String(detail).trim();
+  return text || fallbackErrorMessage(status);
 }
 
 export async function api<T>(path: string, options: RequestInit = {}): Promise<T> {
@@ -85,14 +145,14 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
     ...options,
     headers: {
       "Content-Type": "application/json",
-      ...(token ? { "X-RapidTriage-Token": token } : {}),
+      ...baseHeaders(token),
       ...(options.headers || {}),
     },
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => ({ detail: response.statusText }));
     const raw = (detail as { detail?: unknown }).detail ?? detail;
-    throw new ApiError(errorMessageFromDetail(raw), response.status, raw);
+    throw new ApiError(errorMessageFromDetail(raw, response.status), response.status, raw);
   }
   const contentType = response.headers.get("content-type") || "";
   return (contentType.includes("application/json") ? response.json() : response.text()) as Promise<T>;
@@ -105,13 +165,13 @@ export async function api<T>(path: string, options: RequestInit = {}): Promise<T
 export async function apiResponse(path: string, init: { signal?: AbortSignal } = {}): Promise<Response> {
   const token = authToken();
   const response = await fetch(path, {
-    headers: token ? { "X-RapidTriage-Token": token } : {},
+    headers: baseHeaders(token),
     signal: init.signal,
   });
   if (!response.ok) {
     const detail = await response.json().catch(() => ({ detail: response.statusText }));
     const raw = (detail as { detail?: unknown }).detail ?? detail;
-    throw new ApiError(errorMessageFromDetail(raw), response.status, raw);
+    throw new ApiError(errorMessageFromDetail(raw, response.status), response.status, raw);
   }
   return response;
 }
@@ -149,13 +209,14 @@ export async function downloadFile(path: string, fallbackName: string): Promise<
   const disposition = response.headers.get("content-disposition") || "";
   const filename = downloadNameFromDisposition(disposition, fallbackName);
   const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
+  // WHY: evidence HTML/SVG must be downloaded as raw bytes so its blob: URL cannot run as an active document.
+  const url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream"));
   const anchor = document.createElement("a");
   anchor.href = url;
   anchor.download = filename;
   document.body.appendChild(anchor);
   anchor.click();
   anchor.remove();
-  URL.revokeObjectURL(url);
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
   return filename;
 }

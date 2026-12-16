@@ -48,11 +48,11 @@ class ProviderOpenTests(unittest.TestCase):
         self.assertEqual(self.changed.call_count, 2)
 
     def test_read_bytes_and_read_text_refuse_replacement(self):
-        self.assertEqual(self.provider_path.read_text("utf-16le"), "sample\n")
+        self.assertEqual(self.provider_path.read_text(encoding="utf-16le"), "sample\n")
         self.assertEqual(self.provider_path.read_bytes(), self.payload)
         self.path.rename(self.path.with_suffix(".original"))
         self.path.write_bytes(self.payload)
-        for read in (self.provider_path.read_bytes, lambda: self.provider_path.read_text("utf-16le")):
+        for read in (self.provider_path.read_bytes, lambda: self.provider_path.read_text(encoding="utf-16le")):
             with self.assertRaisesRegex(OSError, "changed during collection"):
                 read()
         self.assertEqual(self.changed.call_count, 2)

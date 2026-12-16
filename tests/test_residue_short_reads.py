@@ -186,7 +186,7 @@ class ResidueShortReadTests(unittest.TestCase):
                     ):
                         run_triage_mode(root, mode="seizure", read_only=True, output_dir=output)
                     artifacts = output / "artifacts" / f"rapidtriage-artifacts-{COLLECTOR_KIND}.json"
-                    payload = json.loads(artifacts.read_text())
+                    payload = json.loads(artifacts.read_text(encoding="utf-8"))
                     row = next(
                         row
                         for row in iter_payload_records(payload, payload_path=artifacts)
@@ -199,7 +199,7 @@ class ResidueShortReadTests(unittest.TestCase):
                     )
                     self.assertEqual(payload["summary"]["parser_error_reasons"], {"io": 1})
                     self.assertEqual(payload["summary"]["collection_status"], "unreadable-partial")
-                    audit = json.loads((output / "rapidtriage-run-audit.json").read_text())["provenance"]
+                    audit = json.loads((output / "rapidtriage-run-audit.json").read_text(encoding="utf-8"))["provenance"]
                     self.assertEqual(audit["options"]["plan_outcome"], "partial")
                     self.assertTrue(
                         any(

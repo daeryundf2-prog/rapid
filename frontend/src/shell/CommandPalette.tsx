@@ -196,6 +196,7 @@ function PaletteDialog() {
                     <div
                       key={item.key}
                       id={optionId(item.key)}
+                      data-testid={`palette-${item.key}`}
                       role="option"
                       tabIndex={-1}
                       aria-selected={selected}

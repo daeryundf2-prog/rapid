@@ -40,7 +40,7 @@ describe("citation + marks", () => {
   it("builds a one-line citation with path, sha256, locator and run", () => {
     const text = buildCitation(target({ highlight: { offset: 32, length: 4 } }), "abc123");
     expect(text).toBe(
-      "원본=C:/evidence/file.bin; sha256=abc123; 위치=files:/candidates/7; 런=run-1; 바이트=0x00000020-0x00000023",
+      "원본=C:/evidence/file.bin; sha256=abc123; 위치=files:/candidates/7; 처리 작업=run-1; 바이트=0x00000020-0x00000023",
     );
   });
 

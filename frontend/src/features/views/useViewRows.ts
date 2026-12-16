@@ -57,9 +57,9 @@ export function useViewRows({ predicate, textFilter, rowConditions }: ViewRowsOp
         (row) =>
           predicate(row) &&
           rowMatchesFilters(row, clientFilters, timezone) &&
-          (!textFilter || isSearch || matchesFilter(row, q)),
+          (!textFilter || isSearch || !cq.textFilterIsClientSide || matchesFilter(row, q)),
       ),
-    [cq.loadedRows, predicate, clientFilters, timezone, textFilter, isSearch, q],
+    [cq.loadedRows, cq.textFilterIsClientSide, predicate, clientFilters, timezone, textFilter, isSearch, q],
   );
   return { cq, rows, runId: route.runId, q };
 }

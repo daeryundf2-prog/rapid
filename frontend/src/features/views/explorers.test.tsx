@@ -17,10 +17,16 @@ import { MAX_AUTO_PAGES } from "../explorers/ExplorerTree";
 import { ancestorIds, FsExplorerLayout, fsExplorerOpen, fsScopeOf } from "../explorers/FsExplorer";
 import { MediaExplorerPanel, mediaPathKey } from "../explorers/MediaExplorerPanel";
 import { keyAncestorIds, RegistryExplorer } from "../explorers/RegistryExplorer";
+import { collectionQueryKey } from "../grid/collectionQueryKey";
 import { installFetch, jsonResponse, renderWithClient, resetGridStore } from "../grid/testSupport";
-import { collectionQueryKey } from "../grid/useCollectionQuery";
 import { targetKey } from "../tree/domains";
-import { buildTreeModel, domainNodeCount, domainRoute, NO_REGISTRY_TREE_REASON } from "../tree/model";
+import {
+  buildTreeModel,
+  domainNodeCount,
+  domainRoute,
+  findTreeNode,
+  NO_REGISTRY_TREE_REASON,
+} from "../tree/model";
 import { narrowedActiveIndex } from "./ThumbnailView";
 
 configure({ asyncUtilTimeout: 5000 });
@@ -129,12 +135,12 @@ describe("explorer routes", () => {
     });
     expect(domainRoute({ collection: "files", dir: "" })).toEqual({ collection: "files", dir: "" });
     const model = buildTreeModel(input);
-    const fsDomain = model.find((node) => node.id === "domain:filesystem");
+    const fsDomain = findTreeNode(model, "domain:filesystem");
     expect(fsDomain?.children?.[0]).toMatchObject({
       label: "폴더 탐색기",
       target: { collection: "files", dir: "" },
     });
-    const regDomain = model.find((node) => node.id === "domain:registry");
+    const regDomain = findTreeNode(model, "domain:registry");
     expect(regDomain?.children?.[0]).toMatchObject({ label: "레지스트리 탐색기(키·값)", count: 4 });
 
     registerCommands(explorerCommands());
@@ -334,8 +340,8 @@ describe("파일 시스템 탐색기", () => {
     setup({ "": () => jsonResponse(fsPage("", [], { node: { ...folder("", 0, 0), name: "" } })) });
     expect(await screen.findByText(/폴더에 놓을 파일이 없습니다/)).toBeTruthy();
     cleanup();
-    setup({ "": () => jsonResponse({ detail: "완료된 런이 아닙니다" }, 409) });
-    expect((await screen.findByRole("alert")).textContent).toContain("완료된 런이 아닙니다");
+    setup({ "": () => jsonResponse({ detail: "완료된 처리 작업이 아닙니다" }, 409) });
+    expect((await screen.findByRole("alert")).textContent).toContain("완료된 처리 작업이 아닙니다");
   });
 
   it("switches to the inventory list", async () => {
@@ -509,13 +515,13 @@ describe("레지스트리 탐색기", () => {
         jsonResponse({
           run_id: RUN,
           hives: [],
-          reason: "이 런에는 레지스트리 키 트리 행이 없습니다",
+          reason: "이 처리 작업에는 레지스트리 키 트리 행이 없습니다",
           index: null,
         }),
     });
     useAppStore.getState().navigate({ runId: RUN, collection: "registry" });
     renderWithClient(<RegistryExplorer />);
-    expect(await screen.findByText("이 런에는 레지스트리 키 트리 행이 없습니다")).toBeTruthy();
+    expect(await screen.findByText("이 처리 작업에는 레지스트리 키 트리 행이 없습니다")).toBeTruthy();
     cleanup();
     vi.unstubAllGlobals();
     installFetch({

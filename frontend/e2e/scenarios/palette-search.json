@@ -1,0 +1,9 @@
+{
+  "steps": [
+    { "action": "open", "feature": "screen.files" },
+    { "action": "shortcut", "feature": "palette-button" },
+    { "action": "fill", "feature": "PaletteDialog.combobox.명령 또는 검색어", "value": "2026-04-18" },
+    { "action": "click", "feature": "command.search.query" },
+    { "action": "checkpoint", "feature": "screen.search", "name": "palette-search" }
+  ]
+}

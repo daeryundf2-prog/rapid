@@ -21,9 +21,13 @@ from fastapi import HTTPException
 
 from ...core.case_db import CaseDatabase
 from ...core.case_db.base import now_iso
-from ...core.case_db.intake import CaseIntake, ensure_intake_schema
+from ...core.case_db.intake import (
+    EVIDENCE_HASH_LENGTHS,
+    CaseIntake,
+    ensure_intake_schema,
+)
 from ...core.disk_image import RAW_IMAGE_SUFFIXES, is_raw_image_path
-from ...core.e01 import is_e01_path
+from ...core.e01 import discover_e01_segments, is_e01_path
 from ...core.e01_hash import run_e01_streaming_hash
 from ...core.evidence import discover_raw_parts_for_guidance, identify_evidence
 from ...core.jobs import RunJob, RunJobStore, RunRequest
@@ -48,7 +52,6 @@ SNAPSHOT_FILE_NAME = "processing-snapshot.json"
 LINKED_SNAPSHOT_DIR = "rapidtriage-processing-snapshots"
 SNAPSHOT_VERSION = "processing-snapshot-v1"
 HEX_HASH = re.compile(r"^[0-9a-fA-F]+$")
-HASH_LENGTHS = {32: "md5", 40: "sha1", 64: "sha256"}
 
 
 def as_422(exc: HTTPException) -> HTTPException:
@@ -140,14 +143,14 @@ def run_output_write_problem(output_dir: str | Path) -> str | None:
     if not extra_analysis_roots(ANALYSIS_OUTPUT_ROOTS_ENV):
         return None
     if not under_configured_roots(output_dir, ANALYSIS_OUTPUT_ROOTS_ENV):
-        return f"런 출력 폴더가 출력 루트({ANALYSIS_OUTPUT_ROOTS_ENV}) 밖에 있어 쓸 수 없습니다: {output_dir}"
+        return f"처리 작업 출력 폴더가 출력 루트({ANALYSIS_OUTPUT_ROOTS_ENV}) 밖에 있어 쓸 수 없습니다: {output_dir}"
     if output_inside_evidence_roots(output_dir):
-        return f"런 출력 폴더가 증거 루트({ANALYSIS_ROOTS_ENV}) 안에 있어 쓸 수 없습니다: {output_dir}"
+        return f"처리 작업 출력 폴더가 증거 루트({ANALYSIS_ROOTS_ENV}) 안에 있어 쓸 수 없습니다: {output_dir}"
     return None
 
 
-def same_path(left: str, right: str) -> bool:
-    """Compare two local paths by case/separators and through symlinks or 8.3 short names.
+def same_output_path(left: str, right: str) -> bool:
+    """Compare output folders even before a queued job creates them.
 
     CI runners spell the temp folder with an 8.3 short name on Windows or under /private on
     macOS; a resolved request path must still match a job's unresolved output folder.
@@ -168,9 +171,9 @@ def expected_hash_algorithm(value: str) -> str | None:
     text = value.strip()
     if not text:
         return None
-    if not HEX_HASH.fullmatch(text) or len(text) not in HASH_LENGTHS:
+    if not HEX_HASH.fullmatch(text) or len(text) not in EVIDENCE_HASH_LENGTHS:
         raise HTTPException(status_code=422, detail="기대 해시는 MD5(32자)·SHA-1(40자)·SHA-256(64자) 16진수여야 합니다")
-    return HASH_LENGTHS[len(text)]
+    return EVIDENCE_HASH_LENGTHS[len(text)]
 
 
 def validate_evidence_kind(path: Path, source_type: str) -> None:
@@ -190,6 +193,17 @@ def validate_evidence_kind(path: Path, source_type: str) -> None:
 def raw_split_part_count(path: Path) -> int:
     """Segments of the raw split set ``path`` belongs to (1 = a single-file image)."""
     return len(discover_raw_parts_for_guidance(path)) if path.is_file() and is_raw_image_path(path) else 1
+
+
+def evidence_size_bytes(path: Path) -> int:
+    """Bytes of the file evidence ``path``: a split EWF or raw image counts every segment, as its hash does."""
+    if is_e01_path(path):
+        parts = discover_e01_segments(path)
+    elif is_raw_image_path(path):
+        parts = discover_raw_parts_for_guidance(path)
+    else:
+        parts = [path]
+    return sum(part.stat().st_size for part in parts)
 
 
 def infer_source_type(path: Path) -> str:
@@ -356,17 +370,65 @@ class CaseWorkspace:
             payload = run_e01_streaming_hash(
                 source_path=path, output_dir=self.hash_dir(case_id, citation_id), overwrite=True
             )
-            digests = {str(k): str(v) for k, v in dict(payload.get("digests") or {}).items()}
-            algorithm = HASH_LENGTHS.get(len(expected), "") if expected else ""
-            if expected:
-                actual = digests.get(algorithm, "")
-                status = "matched" if actual and actual.lower() == expected else "mismatched"
-                message = f"파일 바이트 {algorithm.upper()} 기대값 {expected} / 계산값 {actual or '없음'}"
+            container_digests = {str(k): str(v) for k, v in dict(payload.get("digests") or {}).items()}
+            media = payload.get("media") if isinstance(payload.get("media"), dict) else {}
+            media_available = bool(media.get("available"))
+            media_digests = (
+                {str(k): str(v) for k, v in dict(media.get("digests") or {}).items()} if media_available else {}
+            )
+            embedded_hashes = (
+                {str(k): str(v) for k, v in dict(media.get("embedded_hashes") or {}).items()}
+                if media_available
+                else {}
+            )
+            # WHY: an EWF's embedded hash covers decoded media bytes, so a comparison -- the user's
+            # expected value or the EWF's own acquisition hash -- must use the media digest, never
+            # the container-byte digest (#9 rework): a split-segment container digest never stands
+            # in for the media digest when the media stream could not be decoded.
+            source_is_e01 = bool((payload.get("source") or {}).get("supported_e01_extension"))
+            if source_is_e01:
+                compared_digests = media_digests if media_available else {}
             else:
+                compared_digests = container_digests
+            reference = ""
+            if expected and source_is_e01 and not media_available:
+                algorithm = ""
+                status = "computed"
+                message = f"EWF 매체를 복호화할 수 없어 기대값과 비교하지 못했습니다: {media.get('reason') or '알 수 없는 오류'}"
+            elif expected:
+                algorithm = EVIDENCE_HASH_LENGTHS.get(len(expected), "")
+                actual = compared_digests.get(algorithm, "")
+                status = "matched" if actual and actual.lower() == expected else "mismatched"
+                reference = "user_expected"
+                scope_label = "EWF 매체(복호화) 바이트" if source_is_e01 else "파일 바이트"
+                message = f"{scope_label} {algorithm.upper()} 기대값 {expected} / 계산값 {actual or '없음'}"
+            elif media_available and embedded_hashes:
+                algorithm = next(
+                    (alg for alg in ("sha256", "sha1", "md5") if alg in embedded_hashes and alg in media_digests), ""
+                )
+                if algorithm:
+                    actual = media_digests[algorithm]
+                    embedded_value = embedded_hashes[algorithm]
+                    status = "matched" if actual.lower() == embedded_value.lower() else "mismatched"
+                    reference = "ewf_embedded"
+                    message = (
+                        f"EWF 내장 {algorithm.upper()} 매체 해시 {embedded_value} / 계산값 {actual}"
+                    )
+                else:
+                    algorithm = ""
+                    status, message = "computed", "EWF 내장 해시 알고리즘을 지원하지 않아 계산값만 기록했습니다"
+            else:
+                algorithm = ""
                 status, message = "computed", "기대 해시가 없어 계산값만 기록했습니다 (파일·컨테이너 바이트 기준)"
             # The compared algorithm is stored with the outcome: the seal names it (audit 2026-11-29 #9).
             self.intake.set_evidence_hash(
-                citation_id, status=status, message=message, digests=digests, algorithm=algorithm
+                citation_id,
+                status=status,
+                message=message,
+                digests=compared_digests,
+                algorithm=algorithm,
+                reference=reference,
+                container_digests=container_digests,
             )
         except Exception as exc:  # recorded on the evidence row, never raised into the server
             LOGGER.warning("evidence hash failed for %s: %s", citation_id, exc)

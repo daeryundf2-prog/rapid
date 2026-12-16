@@ -1,5 +1,6 @@
 // Case intake E2E (AXIOM adoption E1, plan §4 Q-X1 / Q-X2 / Q-X12): 케이스 만들기 3단계 → 실행 → 접수
-// 5 cards → reload keeps them; a run without a case keeps working and links to a case.
+// WHY: 접수 keeps the case and evidence cards across a reload; 처리 설정 스냅샷·처리 문제 sit on 처리.
+// WHY: a run without a case keeps its evidence readable and links to a case later.
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -56,13 +57,16 @@ async function quickAudit(page: Page): Promise<string[]> {
   });
 }
 
-test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 5 cards, kept after reload", async ({ page, request }) => {
+test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 cards + 처리 기록, kept after reload", async ({
+  page,
+  request,
+}) => {
   test.setTimeout(180_000);
   const folder = evidenceFolder();
   const caseNumber = `E2E-${Date.now()}`;
   await page.goto(`/v2/#token=${TOKEN}`);
   await expect(page.getByTestId("landing")).toBeVisible();
-  await expect(page.getByTestId("landing-run")).toHaveText("케이스 없이 빠른 런");
+  await expect(page.getByTestId("landing-run")).toHaveText("케이스 없이 빠른 처리 작업");
   const opener = page.getByTestId("landing-create");
   await opener.click();
 
@@ -143,11 +147,6 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 5 cards, kept afte
     const evidence = await cardOf(page, "증거 목록");
     await expect(evidence.getByRole("rowheader", { name: "E-01" })).toBeVisible();
     await expect(evidence.getByText("해당 없음 (폴더)")).toBeVisible();
-    const snapshot = await cardOf(page, "처리 설정 스냅샷");
-    await expect(snapshot.getByText("런 시작 시 케이스에 고정된 처리 옵션입니다.")).toBeVisible();
-    await expect(snapshot.getByText("문서·부정 조사 (fraud)")).toBeVisible();
-    const problems = await cardOf(page, "처리 문제");
-    await expect(problems.locator(".dash-problems, .dash-empty").first()).toBeVisible({ timeout: 30_000 });
     const memo = await cardOf(page, "케이스 메모");
     await expect(memo.getByLabel("새 메모")).toBeVisible();
     await expect(page.getByTestId("case-crumb")).toContainText(`${caseNumber} › E-01`);
@@ -167,6 +166,19 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 5 cards, kept afte
   await checkCards();
   await expect((await cardOf(page, "케이스 메모")).getByText("압수 목록 확인").first()).toBeVisible();
 
+  // WHY: 처리 설정 스냅샷 and 처리 문제 are processing records, not evidence, so they live on the 처리 screen.
+  await page.evaluate((run) => {
+    window.location.hash = `#/case/${run}/process`;
+  }, runId);
+  const snapshot = page.getByTestId("process-snapshot");
+  await expect(snapshot.getByText("처리 작업 시작 시 케이스에 고정된 처리 옵션입니다.")).toBeVisible();
+  await expect(snapshot.getByText("문서·부정 조사 (fraud)")).toBeVisible();
+  await expect(
+    page.getByTestId("process-problems").locator(".dash-problems, .dash-empty").first(),
+  ).toBeVisible({
+    timeout: 30_000,
+  });
+
   // The switcher shows 케이스 › 증거 › 런.
   await page.keyboard.press("Escape");
   await page.evaluate(() => {
@@ -174,7 +186,7 @@ test("Q-X1: 케이스 만들기 3단계 → 실행 → 접수 5 cards, kept afte
   });
   await page.getByTestId("landing-open").click();
   const picker = page.getByRole("dialog", { name: "케이스 전환" });
-  await expect(picker.getByRole("list", { name: "케이스 › 증거 › 런" })).toContainText(caseNumber);
+  await expect(picker.getByRole("list", { name: "케이스 › 증거 › 처리 작업" })).toContainText(caseNumber);
   await expect(
     picker.getByRole("button", { name: new RegExp(`^${caseNumber} › E-01 › .* · 완료$`) }),
   ).toBeVisible();
@@ -204,13 +216,13 @@ test("Q-X1 review: register-only evidence is pre-checked, saved and skipped", as
   // The server pre-check marked the zip register-only before anything was saved.
   await expect(dialog.getByTestId("wizard-step-options")).toBeVisible();
   await expect(dialog.getByTestId("wizard-skipped")).toContainText("E-02");
-  await expect(dialog.getByTestId("wizard-submit")).toHaveText("실행 (런 1개)");
+  await expect(dialog.getByTestId("wizard-submit")).toHaveText("실행 (처리 작업 1개)");
   await dialog.getByTestId("wizard-submit").click();
   await expect(page).toHaveURL(/#\/case\/[0-9a-f]+\/intake/);
   const evidence = await cardOf(page, "증거 목록");
   const zipRow = evidence.getByRole("row").filter({ has: page.getByRole("rowheader", { name: "E-02" }) });
   await expect(zipRow.getByTestId("evidence-register-only")).toBeVisible();
-  await expect(zipRow.getByRole("button", { name: "증거 E-02 런 추가" })).toHaveAttribute(
+  await expect(zipRow.getByRole("button", { name: "증거 E-02 처리 작업 추가" })).toHaveAttribute(
     "aria-disabled",
     "true",
   );
@@ -218,7 +230,7 @@ test("Q-X1 review: register-only evidence is pre-checked, saved and skipped", as
     evidence
       .getByRole("row")
       .filter({ has: page.getByRole("rowheader", { name: "E-01" }) })
-      .getByRole("button", { name: "증거 E-01 런 추가" }),
+      .getByRole("button", { name: "증거 E-01 처리 작업 추가" }),
   ).not.toHaveAttribute("aria-disabled", "true");
   expect(await quickAudit(page)).toEqual([]);
 });
@@ -242,7 +254,7 @@ test("Q-X2: a run without a case keeps working and offers 케이스에 연결", 
       .getByRole("link")
       .filter({ hasText: runId.slice(0, 8) })
       .first(),
-  ).toContainText("케이스 없음");
+  ).toContainText("케이스 미지정");
   await page.evaluate((run) => {
     window.location.hash = `#/case/${run}/intake`;
   }, runId);
@@ -250,8 +262,14 @@ test("Q-X2: a run without a case keeps working and offers 케이스에 연결", 
   await expect(info.getByTestId("no-case")).toBeVisible();
   // Existing cards still render for the caseless run.
   await expect(page.getByRole("heading", { name: "케이스 요약 노트" })).toBeVisible();
-  await expect((await cardOf(page, "처리 설정 스냅샷")).getByText(/케이스 없이 실행된 런/)).toBeVisible();
   expect(await quickAudit(page)).toEqual([]);
+  await page.evaluate((run) => {
+    window.location.hash = `#/case/${run}/process`;
+  }, runId);
+  await expect(page.getByTestId("process-snapshot").getByText(/케이스 없이 실행된 처리 작업/)).toBeVisible();
+  await page.evaluate((run) => {
+    window.location.hash = `#/case/${run}/intake`;
+  }, runId);
 
   const linkButton = info.getByRole("button", { name: "케이스에 연결" });
   await linkButton.click();

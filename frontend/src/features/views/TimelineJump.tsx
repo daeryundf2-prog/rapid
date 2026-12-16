@@ -24,7 +24,7 @@ export function TimelineJump({ tz }: { tz: TimezoneChoice }) {
       return;
     }
     setJumpError("");
-    const next = jumpRange(jump);
+    const next = jumpRange(jump, tz);
     applyRange(next, `${rangeText(next, tz)} 구간을 봅니다`);
   };
 

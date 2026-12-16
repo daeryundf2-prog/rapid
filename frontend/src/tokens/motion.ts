@@ -1,0 +1,1 @@
+export const BUTTON_CONFIRMATION_MS = 1000;

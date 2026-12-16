@@ -155,6 +155,20 @@ describe("ArchiveView", () => {
     );
   });
 
+  it("keeps the focused search field mounted while a new filter is loading", async () => {
+    const calls = installFetch({ "source-archive-entries": () => page([entry("plan.txt")]) });
+    render(<ArchiveView runId="r1" preview={zipPreview} onOpenPath={() => undefined} />);
+    await screen.findByRole("button", { name: "plan.txt" });
+    const input = screen.getByRole("searchbox", { name: "이름으로 찾기" });
+    input.focus();
+    fireEvent.change(input, { target: { value: "p" } });
+    expect(document.activeElement === input).toBe(true);
+    fireEvent.change(input, { target: { value: "pl" } });
+    await waitFor(() => expect(calls.at(-1)?.url.searchParams.get("name_contains")).toBe("pl"));
+    expect(await screen.findByRole("button", { name: "plan.txt" })).toBeTruthy();
+    expect(document.activeElement === input).toBe(true);
+  });
+
   it("이름으로 찾기: the search goes to the server and says how many of the whole it matched", async () => {
     const calls = installFetch({
       "source-archive-entries": (url) => {

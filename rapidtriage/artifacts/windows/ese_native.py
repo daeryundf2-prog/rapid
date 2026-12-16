@@ -23,6 +23,7 @@ scripts/srum-reference-diff.py.
 
 from __future__ import annotations
 
+import bisect
 import datetime
 import struct
 import uuid
@@ -38,6 +39,13 @@ ESE_MAX_PAGES = 1_000_000
 ESE_MAX_LONG_VALUE_BYTES = 64 * 1024 * 1024
 ESE_MAX_LONG_VALUE_CHUNKS = 65_536
 ESE_MAX_BTREE_DEPTH = 16
+# Structural corruption inside one record (offsets past its bounds, odd
+# multi-value offset arrays, tagged region before the record start). Contained per record:
+# the record is reported with RECORD_STRUCTURE_INVALID and its location.
+RECORD_DECODE_ERRORS = (IndexError, struct.error, ValueError)
+RECORD_STRUCTURE_INVALID = "record-structure-invalid"
+# Row marker: a catalog record of the row's table could not be decoded.
+TABLE_CATALOG_INCOMPLETE = "table-catalog-incomplete"
 
 # PAGE_FLAG bits
 PAGE_FLAG_ROOT = 0x00000001
@@ -136,7 +144,17 @@ def read_i32(buf: bytes | memoryview, offset: int) -> int:
 
 
 class EseColumn:
-    __slots__ = ("codepage", "coltyp", "default", "fixed_offset", "identifier", "name", "size")
+    __slots__ = (
+        "catalog_record_offset",
+        "codepage",
+        "coltyp",
+        "default",
+        "fixed_offset",
+        "identifier",
+        "name",
+        "offset_trusted",
+        "size",
+    )
 
     def __init__(self, identifier: int, name: str, coltyp: int, *, size: int = 0, codepage: int = 0):
         self.identifier = identifier
@@ -144,8 +162,16 @@ class EseColumn:
         self.coltyp = coltyp
         self.size = size or (COLUMN_TYPES.get(coltyp) or (None, 0))[1] or 0
         self.codepage = codepage
-        self.default = None
+        # Raw catalog DefaultValue bytes; value() parses them like stored data.
+        self.default: bytes | None = None
         self.fixed_offset = 0
+        # Fixed columns: the catalog RecordOffset (offset from the record
+        # start, >= 4) when stored. ESE itself reads fixed values there; a
+        # deleted fixed column may be gone from the catalog, so the sum of the
+        # remaining sizes is only a fallback.
+        self.catalog_record_offset = 0
+        # False when the fixed offset cannot be trusted: the value is withheld.
+        self.offset_trusted = True
 
     @property
     def is_fixed(self) -> bool:
@@ -318,7 +344,9 @@ class EseRecordData:
     """Decode the fixed/variable/tagged regions of a leaf node payload."""
 
     __slots__ = (
+        "check_fixed_bounds",
         "data",
+        "fixed_data_end",
         "fixed_null_bitmap",
         "header_ok",
         "is_small_page",
@@ -341,11 +369,15 @@ class EseRecordData:
         new_record_format: bool,
         is_small_page: bool,
         lv_getter: Any = None,
+        check_fixed_bounds: bool = False,
     ):
         self.data = data
         self.new_record_format = new_record_format
         self.is_small_page = is_small_page
         self.lv_getter = lv_getter
+        # Table rows: a fixed column must end inside the record's fixed data.
+        # Catalog records keep the legacy read (their columns are known).
+        self.check_fixed_bounds = check_fixed_bounds
         self.header_ok = len(data) >= 4
         self.last_fixed_id = 0
         self.last_variable_id = 0
@@ -353,6 +385,7 @@ class EseRecordData:
         self.variable_data_start = 0
         self.variable_offsets: list[int] = []
         self.fixed_null_bitmap = b""
+        self.fixed_data_end = 0
         self.tagged_data_start = 0
         self.tagged_fields: list[EseTagField] = []
         # Separated long-value references whose pages could not be read, by
@@ -367,6 +400,8 @@ class EseRecordData:
         bitmap_start = self.variable_offset_start - bitmap_size
         if 0 <= bitmap_start <= len(data):
             self.fixed_null_bitmap = bytes(data[bitmap_start : self.variable_offset_start])
+        # Fixed values end where the null bitmap starts.
+        self.fixed_data_end = bitmap_start if 4 <= bitmap_start <= len(data) else len(data)
         num_variable = self.last_variable_id - 127
         self.variable_data_start = self.variable_offset_start + num_variable * 2
         if 0 < num_variable <= 128 and self.variable_offset_start + num_variable * 2 <= len(data):
@@ -379,6 +414,11 @@ class EseRecordData:
         self.tagged_data_start = self.variable_data_start
         if self.variable_offsets:
             self.tagged_data_start += self.variable_offsets[-1] & 0x7FFF
+        if self.new_record_format and self.tagged_data_start < 0:
+            # A corrupt header (last variable id < 127) puts the tagged region
+            # before the record start: the tag array and its values would be
+            # read from the record's end.
+            raise IndexError(f"tagged-region-start-negative:{self.tagged_data_start}")
         if self.new_record_format and len(self.data) >= self.tagged_data_start + 4:
             first_value = read_u32(self.data, self.tagged_data_start)
             tagged_count = ((first_value >> 16) & 0x7FFF if not is_small_page else (first_value >> 16) & 0x1FFF) // 4
@@ -504,6 +544,14 @@ class EseRecordData:
             return None, ["record-header-missing"]
         markers: list[str] = []
         if column.is_fixed:
+            if (
+                self.check_fixed_bounds
+                and column.identifier <= self.last_fixed_id
+                and 4 + column.fixed_offset + column.size > self.fixed_data_end
+            ):
+                # The column would reach past this record's fixed data (into
+                # the null bitmap or variable data): its offset or size is wrong.
+                return None, ["fixed-value-beyond-fixed-data"]
             raw = self._fixed(column)
         elif column.is_variable:
             raw = self._variable(column)
@@ -615,20 +663,107 @@ def parse_column_value(column: EseColumn, raw: bytes) -> Any:
 
 
 class EseTable:
-    __slots__ = ("column_id_map", "columns", "lv_root_page", "name", "root_page")
+    __slots__ = ("catalog_incomplete", "column_id_map", "columns", "lv_root_page", "name", "objid", "root_page")
 
-    def __init__(self, name: str, root_page: int):
+    def __init__(self, name: str, root_page: int, *, objid: int = 0):
         self.name = name
         self.root_page = root_page
+        self.objid = objid
         self.columns: list[EseColumn] = []
         self.column_id_map: dict[int, EseColumn] = {}
         self.lv_root_page = 0
+        # Why this table's catalog definition may be incomplete or wrong (a
+        # catalog record next to it was lost, out of key order or orphaned, a
+        # duplicate column id, an unknown fixed offset). Rows then carry
+        # TABLE_CATALOG_INCOMPLETE.
+        self.catalog_incomplete: list[str] = []
 
     def add_column(self, column: EseColumn) -> None:
-        if column.is_fixed:
-            column.fixed_offset = sum(c.size for c in self.columns if c.is_fixed)
         self.columns.append(column)
         self.column_id_map[column.identifier] = column
+
+    def resolve_fixed_offsets(self) -> None:
+        """Set each fixed column's offset and whether it can be trusted.
+
+        With catalog RecordOffsets (what ESE writes for every fixed column)
+        the offsets are checked before use: fixed identifier 1 sits at 4 and
+        each next identifier right after the previous column (only a deleted,
+        purged column leaves an identifier gap, and only a gap may leave a
+        hole). From the first offset that breaks this chain to the end of its
+        run of consecutive identifiers values are withheld, and both columns
+        of any overlap are withheld. Without stored offsets the offset is the
+        sum of the preceding fixed sizes, known only while identifiers run
+        1..n; a gap withholds every fixed column after it.
+        """
+        fixed = sorted((c for c in self.columns if c.is_fixed), key=lambda c: c.identifier)
+        if not fixed:
+            return
+        if all(c.catalog_record_offset for c in fixed):
+            untrusted: list[EseColumn] = []
+            previous: EseColumn | None = None
+            run_broken = False
+            for column in fixed:
+                column.fixed_offset = column.catalog_record_offset - 4
+                if previous is None or column.identifier != previous.identifier + 1:
+                    run_broken = column.identifier == 1 and column.fixed_offset != 0
+                else:
+                    run_broken = run_broken or column.fixed_offset != previous.fixed_offset + previous.size
+                if run_broken:
+                    untrusted.append(column)
+                previous = column
+            if untrusted:
+                self.catalog_incomplete.append(f"fixed-record-offset-mismatch:{untrusted[0].identifier}")
+            holder: EseColumn | None = None
+            for column in sorted(fixed, key=lambda c: (c.fixed_offset, c.identifier)):
+                if holder is not None and column.fixed_offset < holder.fixed_offset + holder.size:
+                    self.catalog_incomplete.append(f"fixed-record-offset-overlap:{holder.identifier}:{column.identifier}")
+                    untrusted.extend((holder, column))
+                if holder is None or column.fixed_offset + column.size > holder.fixed_offset + holder.size:
+                    holder = column
+            for column in untrusted:
+                column.offset_trusted = False
+            return
+        if any(c.catalog_record_offset for c in fixed):
+            self.catalog_incomplete.append("fixed-record-offset-missing")
+        offset = 0
+        gap = False
+        for expected, column in enumerate(fixed, start=1):
+            if not gap and column.identifier != expected:
+                gap = True
+                self.catalog_incomplete.append(f"fixed-column-identifier-gap:{expected}")
+            column.fixed_offset = offset
+            column.offset_trusted = not gap
+            offset += column.size
+
+
+def _off_every_longest_increasing_run(keys: list[tuple[int, int, int]]) -> set[int]:
+    """Positions not on every longest strictly increasing subsequence.
+
+    A clean catalog is strictly increasing (nothing returned). One wrong key
+    falls off every longest run; where two records could each be the wrong
+    one, neither lies on every run and both are returned.
+    """
+    count = len(keys)
+    ending = [0] * count
+    tails: list[tuple[int, int, int]] = []
+    for position, key in enumerate(keys):
+        slot = bisect.bisect_left(tails, key)
+        tails[slot : slot + 1] = [key]
+        ending[position] = slot + 1
+    starting = [0] * count
+    tails = []
+    for position in range(count - 1, -1, -1):
+        key = tuple(-part for part in keys[position])
+        slot = bisect.bisect_left(tails, key)
+        tails[slot : slot + 1] = [key]  # type: ignore[list-item]
+        starting[position] = slot + 1
+    longest = max(ending, default=0)
+    on_some = [ending[p] + starting[p] - 1 == longest for p in range(count)]
+    per_length: dict[int, int] = {}
+    for position in range(count):
+        if on_some[position]:
+            per_length[ending[position]] = per_length.get(ending[position], 0) + 1
+    return {p for p in range(count) if not on_some[p] or per_length[ending[p]] > 1}
 
 
 class EseRow(dict):
@@ -656,6 +791,12 @@ class EseDatabase:
         # (page number, reason). Callers slice it around a table walk to
         # attribute losses; page() never caches a failed page.
         self.page_failures: list[tuple[int, str]] = []
+        # Every record whose structure could not be decoded, in walk order;
+        # the record is reported (marker + location), never silently dropped.
+        self.record_failures: list[dict[str, object]] = []
+        # Decodable catalog records not applied (out of primary-key order, or
+        # naming no table): {reason, page_number, tag_number, ...}.
+        self.catalog_anomalies: list[dict[str, object]] = []
         self._page_cache: dict[int, EsePage] = {}
         self._parse_header()
         if self.page_size:
@@ -796,29 +937,124 @@ class EseDatabase:
         if root is None:
             self.errors.append("catalog-root-page-unreadable")
             return
-        current: EseTable | None = None
+        # Pass 1: decode every catalog record; a failure keeps its slot so its
+        # neighbours name the table(s) it may have belonged to.
+        entries: list[tuple[EseNode, dict[int, Any] | None, str]] = []
         for node in self.iter_leaf_nodes(root):
-            row = self._decode_catalog_record(node, catalog_columns)
-            rtype = row.get(2)
-            if rtype == SYSOBJ_TABLE:
-                name = row.get(128)
-                root_page = row.get(4) or 0
-                current = EseTable(str(name or ""), int(root_page))
-                self.tables.append(current)
-            elif rtype == SYSOBJ_COLUMN and current is not None:
-                column = EseColumn(
-                    int(row.get(3) or 0),
-                    str(row.get(128) or ""),
-                    int(row.get(4) or 0),
-                    size=int(row.get(5) or 0),
-                    codepage=int(row.get(7) or 0),
+            try:
+                entries.append((node, self._decode_catalog_record(node, catalog_columns), ""))
+            except RECORD_DECODE_ERRORS as exc:
+                failure = self._record_failure(node, "MSysObjects", exc, scope="catalog")
+                self.errors.append(
+                    f"catalog-record-undecodable:page={failure['page_number']}:tag={failure['tag_number']}"
+                    f":{failure['reason']}:offset={failure['record_file_offset']}"
                 )
-                default_raw = row.get(131)
-                if isinstance(default_raw, bytes) and default_raw:
-                    column.default = parse_column_value(column, default_raw)
-                current.add_column(column)
-            elif rtype == SYSOBJ_LONG_VALUE and current is not None:
-                current.lv_root_page = int(row.get(4) or 0)
+                entries.append((node, None, "catalog-record-undecodable"))
+
+        def objid_of(row: dict[int, Any]) -> int:
+            # A table record's ObjidTable equals its own Id.
+            if row.get(2) == SYSOBJ_TABLE:
+                return int(row.get(1) or row.get(3) or 0)
+            return int(row.get(1) or 0)
+
+        def key_of(row: dict[int, Any]) -> tuple[int, int, int]:
+            # MSysObjects primary index "Id": +ObjidTable +Type +Id (unique).
+            return objid_of(row), int(row.get(2) or 0), int(row.get(3) or 0)
+
+        def reject(index: int, reason: str) -> None:
+            node, row, _ = entries[index]
+            entries[index] = (node, row, reason)
+            self.catalog_anomalies.append(
+                {
+                    "reason": reason,
+                    "page_number": node.page_num,
+                    "tag_number": node.tag_num,
+                    "record_file_offset": node.record_file_offset,
+                    "claimed_objid": objid_of(row) if row is not None else None,
+                }
+            )
+            self.errors.append(
+                f"{reason}:page={node.page_num}:tag={node.tag_num}:offset={node.record_file_offset}"
+            )
+
+        # Pass 2: a catalog type outside sysobjTable..sysobjSLVOwnerMap (1..7)
+        # is a corrupt record. Records are stored in primary-key order, so a
+        # decodable record off that order carries a wrong key byte (ObjidTable,
+        # Type or Id): only records on every longest strictly increasing run
+        # of keys are applied; the rest (also where two candidates tie) are
+        # rejected.
+        for index, (_node, row, _reason) in enumerate(entries):
+            if row is not None and not 1 <= int(row.get(2) or 0) <= 7:
+                reject(index, "catalog-record-unknown-type")
+        usable = [index for index, (_node, row, reason) in enumerate(entries) if row is not None and not reason]
+        keys = [key_of(entries[index][1]) for index in usable]  # type: ignore[arg-type]
+        for position in sorted(_off_every_longest_increasing_run(keys)):
+            reject(usable[position], "catalog-record-out-of-key-order")
+
+        # Pass 3: tables, then columns / long-value trees attached by
+        # ObjidTable (never by catalog position, which a lost record shifts).
+        tables_by_objid: dict[int, EseTable] = {}
+        for _node, row, reason in entries:
+            if row is not None and not reason and row.get(2) == SYSOBJ_TABLE:
+                objid = objid_of(row)
+                table = EseTable(str(row.get(128) or ""), int(row.get(4) or 0), objid=objid)
+                self.tables.append(table)
+                if objid in tables_by_objid:
+                    # Its columns cannot be told apart from the first table's.
+                    self.errors.append(f"catalog-duplicate-table-objid:{objid}:{table.name}")
+                    table.catalog_incomplete.append(f"catalog-duplicate-table-objid:{objid}")
+                    continue
+                tables_by_objid[objid] = table
+        for index, (_node, row, reason) in enumerate(entries):
+            if row is None or reason or row.get(2) not in (SYSOBJ_COLUMN, SYSOBJ_LONG_VALUE):
+                continue
+            table = tables_by_objid.get(objid_of(row))
+            if table is None:
+                # Its table record was lost, or its ObjidTable is wrong.
+                reject(index, "catalog-columns-without-table")
+                continue
+            if row.get(2) == SYSOBJ_LONG_VALUE:
+                table.lv_root_page = int(row.get(4) or 0)
+                continue
+            column = EseColumn(
+                int(row.get(3) or 0),
+                str(row.get(128) or ""),
+                int(row.get(4) or 0),
+                size=int(row.get(5) or 0),
+                codepage=int(row.get(7) or 0),
+            )
+            if column.identifier in table.column_id_map:
+                table.catalog_incomplete.append(f"catalog-duplicate-column-id:{column.identifier}")
+                continue
+            record_offset = row.get(9)
+            if column.is_fixed and isinstance(record_offset, int) and record_offset >= 4:
+                column.catalog_record_offset = record_offset
+            default_raw = row.get(131)
+            if isinstance(default_raw, bytes) and default_raw:
+                column.default = default_raw
+            table.add_column(column)
+
+        # A record not applied (undecodable, out of order, orphaned) may have
+        # belonged to the tables around it, or to the one it names.
+        for index, (node, row, reason) in enumerate(entries):
+            if not reason:
+                continue
+            objids = set()
+            if row is not None:
+                objids.add(objid_of(row))
+            for step in (-1, 1):
+                cursor = index + step
+                while 0 <= cursor < len(entries) and (entries[cursor][1] is None or entries[cursor][2]):
+                    cursor += step
+                if 0 <= cursor < len(entries):
+                    objids.add(objid_of(entries[cursor][1]))  # type: ignore[arg-type]
+            mark = f"{reason}:page={node.page_num}:tag={node.tag_num}:offset={node.record_file_offset}"
+            for objid in sorted(objids):
+                table = tables_by_objid.get(objid)
+                if table is not None:
+                    table.catalog_incomplete.append(mark)
+        for table in self.tables:
+            table.resolve_fixed_offsets()
         if not self.tables:
             self.errors.append("catalog-decoded-no-tables")
 
@@ -936,33 +1172,81 @@ class EseDatabase:
             position = next_offset
         return b"".join(out)[:size]
 
+    def _record_failure(
+        self, node: EseNode, table_name: str, exc: Exception, *, scope: str = "table"
+    ) -> dict[str, object]:
+        failure: dict[str, object] = {
+            "table": table_name,
+            "scope": scope,
+            "page_number": node.page_num,
+            "tag_number": node.tag_num,
+            "record_file_offset": node.record_file_offset,
+            "reason": f"{RECORD_STRUCTURE_INVALID}:{'struct.error' if isinstance(exc, struct.error) else type(exc).__name__}",
+            "detail": str(exc)[:200],
+        }
+        self.record_failures.append(failure)
+        return failure
+
+    def record_failure_locations(self, start: int = 0) -> list[dict[str, object]]:
+        """Records whose structure could not be decoded since ``start``."""
+        return [dict(failure) for failure in self.record_failures[start:]]
+
     def iter_table_rows(self, table: EseTable) -> Iterable[tuple[EseNode, EseRow, list[str]]]:
         root = self.page(table.root_page)
         lv_getter = (lambda key, t=table: self.get_long_value(t, key)) if table.lv_root_page else None
+        table_markers = [TABLE_CATALOG_INCOMPLETE] if table.catalog_incomplete else []
         for node in self.iter_leaf_nodes(root):
-            record = EseRecordData(
-                node.data,
-                new_record_format=bool(node.page_flags & PAGE_FLAG_NEW_RECORD_FORMAT),
-                is_small_page=self.is_small_page,
-                lv_getter=lv_getter,
-            )
             row = EseRow()
-            markers: list[str] = []
-            for column in table.columns:
-                failure_start = len(self.page_failures)
-                value, column_markers = record.value(column)
-                if column_markers:
-                    markers.extend(f"{column.name}:{m}" for m in column_markers)
-                if value is not None and not (isinstance(value, list) and value and all(item is None for item in value)):
-                    row[column.name] = value
-                keys = record.unresolved_long_value_keys.get(column.identifier)
-                if keys:
-                    row.unreadable_values[column.name] = {
-                        "status": "long-value-unreadable",
-                        "long_value_reference_keys_hex": list(keys),
-                        "long_value_root_page": table.lv_root_page,
-                        "unreadable_pages": self.page_failure_locations(failure_start),
-                    }
+            markers: list[str] = list(table_markers)
+            try:
+                record = EseRecordData(
+                    node.data,
+                    new_record_format=bool(node.page_flags & PAGE_FLAG_NEW_RECORD_FORMAT),
+                    is_small_page=self.is_small_page,
+                    lv_getter=lv_getter,
+                    check_fixed_bounds=True,
+                )
+                for column in table.columns:
+                    if column.is_fixed and not column.offset_trusted:
+                        # The fixed offset is unknown (a fixed column before
+                        # this one may be missing from the catalog): the value
+                        # is withheld rather than read from a neighbour's bytes.
+                        markers.append(f"{column.name}:fixed-offset-untrusted")
+                        row.unreadable_values[column.name] = {
+                            "status": "catalog-incomplete-fixed-offset-untrusted",
+                            "catalog_failures": list(table.catalog_incomplete),
+                        }
+                        continue
+                    failure_start = len(self.page_failures)
+                    value, column_markers = record.value(column)
+                    if column_markers:
+                        markers.extend(f"{column.name}:{m}" for m in column_markers)
+                        if "fixed-value-beyond-fixed-data" in column_markers:
+                            row.unreadable_values[column.name] = {
+                                "status": "fixed-value-beyond-fixed-data",
+                                "declared_record_offset": 4 + column.fixed_offset,
+                                "size": column.size,
+                                "fixed_data_end": record.fixed_data_end,
+                            }
+                    if value is not None and not (
+                        isinstance(value, list) and value and all(item is None for item in value)
+                    ):
+                        row[column.name] = value
+                    keys = record.unresolved_long_value_keys.get(column.identifier)
+                    if keys:
+                        row.unreadable_values[column.name] = {
+                            "status": "long-value-unreadable",
+                            "long_value_reference_keys_hex": list(keys),
+                            "long_value_root_page": table.lv_root_page,
+                            "unreadable_pages": self.page_failure_locations(failure_start),
+                        }
+            except RECORD_DECODE_ERRORS as exc:
+                # One corrupt record must not end the table walk: the record
+                # is still yielded at its location, with no (partial) values
+                # and a marker naming why, and counted in record_failures.
+                failure = self._record_failure(node, table.name, exc)
+                row = EseRow()
+                markers = [*table_markers, str(failure["reason"])]
             yield node, row, markers
 
 
@@ -997,6 +1281,7 @@ def decode_ese_database(blob: bytes, *, max_rows_per_table: int = 250_000) -> di
                 for c in table.columns
             ],
             "lv_root_page": table.lv_root_page,
+            "catalog_incomplete": list(table.catalog_incomplete),
             "rows": [],
             "row_count": 0,
             "truncated": False,
@@ -1005,6 +1290,7 @@ def decode_ese_database(blob: bytes, *, max_rows_per_table: int = 250_000) -> di
         marker_counts: dict[str, int] = {}
         count = 0
         failure_start = len(db.page_failures)
+        record_failure_start = len(db.record_failures)
         for _node, row, markers in db.iter_table_rows(table):
             count += 1
             for marker in markers:
@@ -1019,6 +1305,8 @@ def decode_ese_database(blob: bytes, *, max_rows_per_table: int = 250_000) -> di
         table_entry["truncated"] = count > max_rows_per_table
         table_entry["marker_counts"] = marker_counts
         table_entry["unreadable_pages"] = db.page_failure_locations(failure_start)
+        table_entry["undecodable_records"] = db.record_failure_locations(record_failure_start)
         result["tables"].append(table_entry)
     result["unreadable_pages"] = db.page_failure_locations()
+    result["undecodable_records"] = db.record_failure_locations()
     return result

@@ -15,6 +15,7 @@ import { encodeRowRef, type RowRef } from "../contracts/rowRef";
 import type { ViewerTarget } from "../contracts/viewer";
 import { parseSearchQuery, useSearchState } from "../features/case/searchState";
 import { type RouteState, useGridLocalStore } from "../features/grid/adapter";
+import { parseSearchInput, searchSpecOf } from "../features/search/queryModel";
 import { usePopoutHost } from "../features/viewer/popout/host";
 import { collectionChanged, stageHasViewer, stageOf } from "../router";
 import { useAppStore } from "../state/store";
@@ -43,25 +44,18 @@ function sameCollection(a: CollectionRef, b: CollectionRef): boolean {
 }
 
 /**
- * Search spec for the grid: the routed terms (the text the search field shows, `"phrases"` kept
- * whole) + every option S4's popover shows, so what is displayed is what is requested (D30-5).
+ * Search spec for the grid: the routed searches (chips, `"phrases"` kept whole, their combine)
+ * + every option S4's popover shows, so what is displayed is what is requested (D30-5).
  */
 export function searchSpec(q: string | undefined): CollectionQuery["search"] {
   const { options } = useSearchState.getState();
-  const keywords = parseSearchQuery(q, options.mode);
-  if (keywords.length === 0) return undefined;
-  return {
-    keywords,
-    mode: options.mode,
-    ...(options.mode === "fuzzy" ? { fuzzyDistance: options.fuzzyDistance } : {}),
-    sources: options.sources.length ? options.sources : undefined,
-    extensions: options.extensions.length ? options.extensions : undefined,
-    pathContains: options.pathContains.trim() || undefined,
-    proximityWindow: options.proximityWindow > 0 ? options.proximityWindow : undefined,
-    ocr: options.ocr,
-    keywordPacks: options.keywordPacks.length ? options.keywordPacks : undefined,
-    hideKnownGood: options.hideKnownGood,
-  };
+  // A regex owns its own commas and spaces (`a{2,4}`): the whole text is one pattern, never chips.
+  const selection =
+    options.mode === "regex"
+      ? { searches: parseSearchQuery(q, "regex"), combine: "any" as const }
+      : parseSearchInput(q ?? "");
+  if (selection.searches.length === 0) return undefined;
+  return searchSpecOf(selection, options);
 }
 
 /** The grid route the shell route implies. */
@@ -192,7 +186,8 @@ export function connectGridToShell(): () => void {
       const pendingDeepLink =
         !userTouchedGrid &&
         app.route.row !== undefined &&
-        app.route.row.collection === app.route.collection &&
+        // A search hit keeps its own collection in its ref (files, artifacts, …).
+        (app.route.row.collection === app.route.collection || app.route.collection === "search") &&
         rowKey(app.route.row) !== rowKey(grid.target.ref);
       if (pendingDeepLink) {
         // Auto-focus of row 0 before the grid restores the `row=` deep link: ignore it.

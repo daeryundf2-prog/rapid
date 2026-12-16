@@ -25,6 +25,10 @@ export type CollectionId =
   | "process"
   /** 통합 보기 (axiom-adoption §3.2): `#/case/{run}/explore/derived/{table}` (people, devices, paths …). */
   | "derived"
+  /** WHY: artifact rows grouped by user/action (`#/case/{run}/explore/user-activity/{category}`). */
+  | "user-activity"
+  /** WHY: registry install-state artifact rows joined with execution traces (`#/case/{run}/explore/installed-programs`). */
+  | "installed-programs"
   /** 레지스트리 탐색기 (r4 §2.2): `#/case/{run}/explore/registry/{hive}?key=` — its own pane, no grid. */
   | "registry";
 
@@ -111,6 +115,8 @@ export function recordFieldsKey(fields: RecordFieldFilters | undefined): string 
 
 /** Server-side query the grid sends; the hook maps it to the collection's API. */
 export interface CollectionQuery {
+  // WHY: Only the review grid in report mode needs the extra fields for tagged evidence.
+  reviewReport?: boolean;
   ref: CollectionRef;
   offset: number;
   limit: number;
@@ -141,8 +147,9 @@ export interface CollectionQuery {
    */
   detailFilters?: Record<string, string[]>;
   /**
-   * Row conditions the listing API applies (r4 §2.3; artifacts · files · timeline): query params
-   * `from`, `to`, `weekday`, `hours`, `offhours`, `tz`, `partial`, `content`, `geo` (lists repeat).
+   * WHY: The listing API schema uses repeated query parameters for lists and scopes `geo` to
+   * artifacts and `family` to timeline. Shared parameters are `from`, `to`, `weekday`, `hours`,
+   * `offhours`, `tz`, `partial` and `content` (r4 §2.3).
    */
   rowConditions?: Record<string, string | string[]>;
   /** Navigation category (tree) filter; interpreted by the collection. */
@@ -154,7 +161,10 @@ export interface CollectionQuery {
   sort?: ServerSort;
   /** Search-collection only. */
   search?: {
+    /** The searches shown together (one chip each); a scan request sends them as its keywords. */
     keywords: string[];
+    /** `all`: only rows every search matches (index searches). Default `any`. */
+    combine?: "any" | "all";
     mode: "exact" | "fuzzy" | "regex";
     /** Edit distance for `mode: "fuzzy"` (0-2, the server's `fuzzy_distance`). */
     fuzzyDistance?: number;
@@ -175,7 +185,7 @@ export interface CollectionPage<Row = GridRow> {
   total: number | null;
   offset: number;
   limit: number;
-  /** "fts" | "scan" | "file" — surfaced in the grid footer. */
+  /** "index" | "fts" | "scan" | "file" — surfaced in the grid footer. */
   backend: string;
   truncated: boolean;
   elapsedMs: number;

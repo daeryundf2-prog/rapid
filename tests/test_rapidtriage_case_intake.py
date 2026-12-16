@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ntpath
 import os
 import sqlite3
 import tempfile
@@ -196,11 +197,16 @@ class CaseIntakeApiTests(unittest.TestCase):
         export = self.temp / "export.zip"
         export.write_bytes(b"PK export bytes")
         md5 = hashlib.md5(export.read_bytes()).hexdigest()
-        # E01: container bytes are not the acquisition (media) hash -> no expected-hash comparison.
+        # WHY: an expected hash on E01 evidence is now accepted and compared with the EWF's decoded
+        # media digest (#9 rework); this synthetic .E01 has no real EWF structure, so the media
+        # stream cannot be decoded and the worker falls back to "computed" (no false comparison
+        # against container bytes).
         e01_expected = self.client.post(url, json={"evidence_number": "E-09", "source_type": "e01",
                                                    "path": str(self.image), "verify_hash": True, "expected_hash": "0" * 32})
-        self.assertEqual(e01_expected.status_code, 422)
-        self.assertIn("획득(매체) 해시", e01_expected.json()["detail"])
+        self.assertEqual(e01_expected.status_code, 201, e01_expected.text)
+        self.client.app.state.case_workspace.join_hash_jobs()
+        e01_rows = {item["evidence_number"]: item for item in self.client.get(url).json()["evidence"]}
+        self.assertEqual(e01_rows["E-09"]["hash_status"], "computed")
         match = self.client.post(url, json={"evidence_number": "E-01", "source_type": "export", "path": str(export),
                                             "verify_hash": True, "expected_hash": md5.upper()})
         self.assertEqual(match.status_code, 201, match.text)
@@ -220,6 +226,9 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.assertEqual(rows["E-01"]["hashes"]["md5"], md5)
         self.assertEqual(rows["E-02"]["hash_status"], "mismatched")
         self.assertEqual(rows["E-03"]["hash_status"], "computed")
+        self.assertEqual(rows["E-01"]["hash_compared_algorithm"], "md5")
+        self.assertEqual(rows["E-02"]["hash_compared_algorithm"], "sha256")
+        self.assertIsNone(rows["E-03"]["hash_compared_algorithm"])
         self.assertEqual(plain.status_code, 201)
         bad = self.client.post(url, json={"evidence_number": "E-04", "source_type": "e01", "path": str(other),
                                           "verify_hash": True, "expected_hash": "xyz"})
@@ -227,6 +236,89 @@ class CaseIntakeApiTests(unittest.TestCase):
         no_verify = self.client.post(url, json={"evidence_number": "E-05", "source_type": "e01", "path": str(other),
                                                 "expected_hash": md5})
         self.assertEqual(no_verify.status_code, 422)
+
+    def _e01_canned_payload(self, *, embedded: dict, media_digests: dict, media_available: bool = True,
+                            reason: str = "") -> dict:
+        # WHY: a fake pyewf-decoded payload (synthetic digests) stands in for a real EWF handle.
+        return {
+            "digests": {"md5": "c" * 32, "sha1": "c" * 40, "sha256": "c" * 64},
+            "media": {
+                "available": media_available,
+                "reason": reason,
+                "embedded_hashes": embedded,
+                "digests": media_digests,
+                "media_size_bytes": 10,
+            },
+            "source": {"supported_e01_extension": True},
+        }
+
+    def test_evidence_hash_ewf_embedded_hash_matched(self) -> None:
+        # WHY: the EWF's own embedded media hash is compared when the examiner gives no expected value.
+        case = self.create_case()
+        workspace = self.client.app.state.case_workspace
+        url = f"/api/cases/{case['case_id']}/evidence"
+        media_md5 = "a" * 32
+        payload = self._e01_canned_payload(embedded={"md5": media_md5}, media_digests={"md5": media_md5})
+        with patch("rapidtriage.api.app.case_workspace.run_e01_streaming_hash", return_value=payload):
+            added = self.client.post(url, json={
+                "evidence_number": "E-20", "source_type": "e01", "path": str(self.image), "verify_hash": True})
+            self.assertEqual(added.status_code, 201, added.text)
+            workspace.join_hash_jobs()
+        rows = {item["evidence_number"]: item for item in self.client.get(url).json()["evidence"]}
+        row = rows["E-20"]
+        self.assertEqual(row["hash_status"], "matched")
+        self.assertEqual(row["hash_compared_algorithm"], "md5")
+        self.assertEqual(row["hash_reference"], "ewf_embedded")
+        self.assertEqual(row["hashes"]["md5"], media_md5)
+
+    def test_evidence_hash_ewf_embedded_hash_mismatched(self) -> None:
+        case = self.create_case()
+        workspace = self.client.app.state.case_workspace
+        url = f"/api/cases/{case['case_id']}/evidence"
+        payload = self._e01_canned_payload(embedded={"md5": "a" * 32}, media_digests={"md5": "b" * 32})
+        with patch("rapidtriage.api.app.case_workspace.run_e01_streaming_hash", return_value=payload):
+            added = self.client.post(url, json={
+                "evidence_number": "E-21", "source_type": "e01", "path": str(self.image), "verify_hash": True})
+            self.assertEqual(added.status_code, 201, added.text)
+            workspace.join_hash_jobs()
+        rows = {item["evidence_number"]: item for item in self.client.get(url).json()["evidence"]}
+        row = rows["E-21"]
+        self.assertEqual(row["hash_status"], "mismatched")
+        self.assertEqual(row["hash_reference"], "ewf_embedded")
+
+    def test_evidence_hash_ewf_no_embedded_hash_is_computed(self) -> None:
+        case = self.create_case()
+        workspace = self.client.app.state.case_workspace
+        url = f"/api/cases/{case['case_id']}/evidence"
+        payload = self._e01_canned_payload(embedded={}, media_digests={"md5": "b" * 32})
+        with patch("rapidtriage.api.app.case_workspace.run_e01_streaming_hash", return_value=payload):
+            added = self.client.post(url, json={
+                "evidence_number": "E-22", "source_type": "e01", "path": str(self.image), "verify_hash": True})
+            self.assertEqual(added.status_code, 201, added.text)
+            workspace.join_hash_jobs()
+        rows = {item["evidence_number"]: item for item in self.client.get(url).json()["evidence"]}
+        row = rows["E-22"]
+        self.assertEqual(row["hash_status"], "computed")
+        self.assertIsNone(row["hash_reference"])
+
+    def test_evidence_hash_ewf_user_expected_value_compares_media_hash(self) -> None:
+        # WHY: an examiner's expected value on E01 evidence is compared with the decoded media digest.
+        case = self.create_case()
+        workspace = self.client.app.state.case_workspace
+        url = f"/api/cases/{case['case_id']}/evidence"
+        media_sha256 = "d" * 64
+        payload = self._e01_canned_payload(embedded={"md5": "a" * 32}, media_digests={"sha256": media_sha256})
+        with patch("rapidtriage.api.app.case_workspace.run_e01_streaming_hash", return_value=payload):
+            added = self.client.post(url, json={
+                "evidence_number": "E-23", "source_type": "e01", "path": str(self.image), "verify_hash": True,
+                "expected_hash": media_sha256})
+            self.assertEqual(added.status_code, 201, added.text)
+            workspace.join_hash_jobs()
+        rows = {item["evidence_number"]: item for item in self.client.get(url).json()["evidence"]}
+        row = rows["E-23"]
+        self.assertEqual(row["hash_status"], "matched")
+        self.assertEqual(row["hash_reference"], "user_expected")
+        self.assertEqual(row["hash_compared_algorithm"], "sha256")
 
     def test_interrupted_hash_reads_as_interrupted(self) -> None:
         case = self.create_case()
@@ -242,6 +334,16 @@ class CaseIntakeApiTests(unittest.TestCase):
         listed = self.client.get(f"/api/cases/{case['case_id']}/evidence").json()["evidence"]
         self.assertEqual(listed[0]["citation_id"], evidence["citation_id"])
         self.assertEqual(listed[0]["hash_status"], "interrupted")
+
+    def test_split_e01_evidence_size_counts_every_segment(self) -> None:
+        # WHY: a 12-segment EWF set showed only the .E01 file's byte size (one twelfth) in 증거 목록.
+        (self.temp / "disk.E02").write_bytes(b"\x00" * 100)
+        (self.temp / "disk.E03").write_bytes(b"\x00" * 30)
+        case = self.create_case()
+        added = self.client.post(f"/api/cases/{case['case_id']}/evidence", json={
+            "evidence_number": "E-01", "source_type": "e01", "path": str(self.image)})
+        self.assertEqual(added.status_code, 201, added.text)
+        self.assertEqual(added.json()["evidence"]["size_bytes"], self.image.stat().st_size + 130)
 
     def test_case_run_saves_snapshot_to_db_and_output_dir(self) -> None:
         case = self.create_case(case_root=str(self.temp / "case-folder"))
@@ -289,7 +391,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         other_root = self.client.post(url, json={"evidence_citation_id": evidence["citation_id"], "mode": "fraud",
                                                  "root": str(self.temp)})
         self.assertEqual(other_root.status_code, 422)
-        self.assertEqual(other_root.json()["detail"], "런 경로가 증거 경로와 다릅니다")
+        self.assertEqual(other_root.json()["detail"], "처리 작업 경로가 증거 경로와 다릅니다")
         missing = self.client.post(url, json={"mode": "fraud"})
         self.assertEqual(missing.json()["detail"][0]["msg"], "증거 인용 ID 값이 필요합니다")
         bad_out = self.client.post(url, json={"evidence_citation_id": evidence["citation_id"], "mode": "fraud",
@@ -418,7 +520,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         self.store._jobs[active.run_id] = active
         response = self.client.get("/api/runs/active01/problems")
         self.assertEqual(response.status_code, 409)
-        self.assertEqual(response.json()["detail"], "런이 아직 끝나지 않았습니다")
+        self.assertEqual(response.json()["detail"], "처리 작업이 아직 끝나지 않았습니다")
 
     def test_link_rules_review_followups(self) -> None:
         case = self.create_case()
@@ -432,7 +534,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         link_url = f"/api/cases/{case['case_id']}/runs/link"
         busy = self.client.post(link_url, json={"run_id": "active02", "evidence_number": "E-01"})
         self.assertEqual(busy.status_code, 409)
-        self.assertIn("실행 중인 런", busy.json()["detail"])
+        self.assertIn("실행 중인 처리 작업", busy.json()["detail"])
         # Evidence registered with backslashes is found for a run whose root uses forward slashes.
         evidence = self.client.post(f"/api/cases/{case['case_id']}/evidence", json={
             "evidence_number": "E-01", "source_type": "folder", "path": str(self.evidence_dir)}).json()["evidence"]
@@ -484,7 +586,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         clash = self.client.post(url, json={"evidence_citation_id": second["citation_id"], "mode": "fraud",
                                             "output_dir": spelled})
         self.assertEqual(clash.status_code, 409, clash.text)
-        self.assertIn("같은 출력 폴더를 쓰는 런(busy0001)", clash.json()["detail"])
+        self.assertIn("같은 출력 폴더를 쓰는 처리 작업(busy0001)", clash.json()["detail"])
         # A finished run in that folder does not block (only queued/running ones do).
         busy.status = "completed"
         with patch("rapidtriage.core.jobs.execute_run_request", side_effect=fake_execute):
@@ -529,6 +631,82 @@ class CaseIntakeApiTests(unittest.TestCase):
         relative = self.client.post("/api/cases/evidence-check", json={"path": "rel\\x"}).json()
         self.assertIn("경로를 허용하지 않습니다", relative["problem"])
 
+    def test_case_only_file_names_do_not_share_a_verified_citation(self) -> None:
+        case = self.create_case()
+        url = f"/api/cases/{case['case_id']}"
+        registered = self.temp / "Sample.bin"
+        processed = self.temp / "sample.bin"
+        registered.write_bytes(b"registered")
+        registered_response = self.client.post(f"{url}/evidence", json={
+            "evidence_number": "E-01", "source_type": "export", "path": str(registered),
+            "verify_hash": True, "expected_hash": hashlib.sha256(b"registered").hexdigest(),
+        })
+        self.assertEqual(registered_response.status_code, 201, registered_response.text)
+        self.client.app.state.case_workspace.join_hash_jobs()
+        verified = self.client.get(f"{url}/evidence").json()["evidence"][0]
+        self.assertEqual(verified["hash_status"], "matched")
+
+        # WHY: On a case-insensitive test volume a backing file supplies the distinct inode of the processed evidence.
+        backing = self.temp / "second-input" if processed.exists() else processed
+        backing.write_bytes(b"processed")
+        self.assertFalse(os.path.samefile(registered, backing))
+        native_stat = os.stat
+
+        def volume_stat(path, *args, **kwargs):
+            return native_stat(backing if str(path) == str(processed) else path, *args, **kwargs)
+
+        run_dir = self.temp / "old-run"
+        write_run(run_dir, processed)
+        job = self.store.import_completed_run(run_dir)
+        with patch("os.stat", volume_stat), patch("os.path.normcase", ntpath.normcase):
+            queued = self.client.post(f"{url}/runs", json={
+                "evidence_citation_id": verified["citation_id"], "mode": "fraud", "root": str(processed),
+            })
+            self.assertEqual(queued.status_code, 422, queued.text)
+            self.assertEqual(queued.json()["detail"], "처리 작업 경로가 증거 경로와 다릅니다")
+            wrong = self.client.post(f"{url}/runs/link", json={
+                "run_id": job.run_id, "evidence_citation_id": verified["citation_id"],
+            })
+            self.assertEqual(wrong.status_code, 422, wrong.text)
+            linked = self.client.post(f"{url}/runs/link", json={"run_id": job.run_id, "evidence_number": "E-02"})
+        self.assertEqual(linked.status_code, 201, linked.text)
+        snapshot_evidence = linked.json()["snapshot"]["snapshot"]["evidence"]
+        self.assertEqual(snapshot_evidence["path"], str(processed))
+        self.assertNotEqual(snapshot_evidence["citation_id"], verified["citation_id"])
+        self.assertEqual(snapshot_evidence["hash_status"], "not-requested")
+
+    def test_link_uses_the_approved_input_when_the_request_path_now_names_other_evidence(self) -> None:
+        case = self.create_case()
+        url = f"/api/cases/{case['case_id']}/runs/link"
+        evidence = self.add_folder_evidence(case)
+        processed = self.temp / "processed"
+        processed.mkdir()
+        run_dir = self.temp / "old-run"
+        write_run(run_dir, processed)
+        job = self.store.import_completed_run(run_dir)
+        job.request = RunRequest(root=str(self.evidence_dir), approved_root=str(processed), mode="fraud")
+        explicit = self.client.post(url, json={"run_id": job.run_id, "evidence_citation_id": evidence["citation_id"]})
+        self.assertEqual(explicit.status_code, 422, explicit.text)
+        automatic = self.client.post(url, json={"run_id": job.run_id, "evidence_number": "E-02"})
+        self.assertEqual(automatic.status_code, 201, automatic.text)
+        self.assertEqual(automatic.json()["snapshot"]["snapshot"]["evidence"]["path"], str(processed))
+
+    def test_link_finds_registered_file_by_hard_link(self) -> None:
+        case = self.create_case()
+        url = f"/api/cases/{case['case_id']}"
+        registered = self.evidence_dir / "a.txt"
+        alias = self.temp / "alias.txt"
+        os.link(registered, alias)
+        evidence = self.client.post(f"{url}/evidence", json={
+            "evidence_number": "E-01", "source_type": "export", "path": str(registered),
+        }).json()["evidence"]
+        run_dir = self.temp / "old-run"
+        write_run(run_dir, alias)
+        job = self.store.import_completed_run(run_dir)
+        linked = self.client.post(f"{url}/runs/link", json={"run_id": job.run_id})
+        self.assertEqual(linked.status_code, 201, linked.text)
+        self.assertEqual(linked.json()["snapshot"]["evidence_citation_id"], evidence["citation_id"])
+
     def test_review3_link_with_explicit_evidence_requires_same_path_or_audited_force(self) -> None:
         case = self.create_case()
         other_folder = self.temp / "evidence2"
@@ -540,7 +718,7 @@ class CaseIntakeApiTests(unittest.TestCase):
         url = f"/api/cases/{case['case_id']}/runs/link"
         wrong = self.client.post(url, json={"run_id": job.run_id, "evidence_citation_id": evidence["citation_id"]})
         self.assertEqual(wrong.status_code, 422, wrong.text)
-        self.assertEqual(wrong.json()["detail"], "런 경로가 증거 경로와 다릅니다")
+        self.assertEqual(wrong.json()["detail"], "처리 작업 경로가 증거 경로와 다릅니다")
         no_reason = self.client.post(url, json={"run_id": job.run_id, "evidence_citation_id": evidence["citation_id"],
                                                 "force": True, "force_reason": "  "})
         self.assertEqual(no_reason.status_code, 422)
@@ -841,8 +1019,12 @@ class CaseIntakeApiTests(unittest.TestCase):
         if not evidence["runnable"]:
             self.skipTest(f"E01 reader unavailable here: {evidence['run_blocked_reason']}")
         def execute_default(request, *, run_id=None, **_kwargs):
-            # Like the real run: no output folder given -> the default next to the evidence file.
-            output_dir = default_run_output_dir(Path(request.root), request.mode, run_id=run_id)
+            # WHY: like the real run: the request's output folder, else the default next to the evidence file.
+            output_dir = (
+                Path(request.output_dir)
+                if request.output_dir
+                else default_run_output_dir(Path(request.root), request.mode, run_id=run_id)
+            )
             output_dir.mkdir(parents=True, exist_ok=True)
             return json.loads(write_run(output_dir, Path(request.root)).read_text(encoding="utf-8"))
 
@@ -853,10 +1035,18 @@ class CaseIntakeApiTests(unittest.TestCase):
         run = response.json()["run"]
         self.assertEqual(run["status"], "completed")
         self.assertEqual(run["request"]["root"], str(self.image))
-        # No case folder: a file's run output goes next to the file.
+        # WHY: no case folder: one case folder is made beside the evidence image and the run goes inside it.
         snapshot_file = Path(response.json()["snapshot_file"])
-        self.assertTrue(os.path.samefile(snapshot_file.parent.parent, self.image.parent))
-        self.assertTrue(snapshot_file.parent.name.startswith("disk-rapidtriage-run-fraud-"))
+        case_folder = snapshot_file.parent.parent
+        self.assertTrue(os.path.samefile(case_folder.parent, self.image.parent))
+        self.assertEqual(case_folder.name, "rapidtriage-case-2026-고단-1234")
+        self.assertTrue(snapshot_file.parent.name.startswith("E-01-rapidtriage-run-fraud-"))
+        # WHY: a second run of the same case and evidence lands in the same case folder.
+        with patch("rapidtriage.core.jobs.execute_run_request", side_effect=execute_default):
+            again = self.client.post(f"/api/cases/{case['case_id']}/runs", json={
+                "evidence_citation_id": evidence["citation_id"], "mode": "fraud", "wait": True})
+        self.assertEqual(again.status_code, 202, again.text)
+        self.assertTrue(os.path.samefile(Path(again.json()["snapshot_file"]).parent.parent, case_folder))
 
     def test_review13_recorded_zero_parser_errors_skip_opening_the_output(self) -> None:
         run_dir = self.temp / "run0"

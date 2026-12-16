@@ -111,10 +111,11 @@ key order, except:
   - `hashes`: `usa_fixup_application.record_sha256_before/after`, resident
     `$DATA` `sha256` / `resident_data_hashes`, `runlist_decode.preview_sha256`;
   - `cursor_window_profile`: the USN scan's `cursor_window_profile`.
-- added (Rust only): `timestamps_filetime` next to every `$STANDARD_INFORMATION`
-  and `$FILE_NAME` `timestamps` dict, holding the raw 100 ns FILETIME ticks.
-  The ISO text stays microsecond text exactly as Python prints it; USN records
-  already carry `timestamp_filetime`.
+
+Both parsers return `timestamps_filetime` alongside each `$STANDARD_INFORMATION`
+and `$FILE_NAME` timestamp dictionary. The MFT artifact collector compares these
+100 ns ticks when checking for timestamp anomalies. Display timestamps retain
+microsecond precision.
 
 The NTFS-meta analysis reads none of these keys; `tests/test_rapid_ntfs_parity.py`
 records every key it reads and fails if one is added, and fails if another

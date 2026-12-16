@@ -71,37 +71,45 @@ export function ColumnNote({
     </button>
   );
   return (
-    <div className="grid-colnote" role="note" data-testid="grid-column-note">
-      {uniform.length ? (
-        <p className="grid-colnote-part">
-          <span className="grid-colnote-label">모든 행 같은 값</span>
-          {uniform.map((note) =>
-            item(
-              note,
-              `${note.header} = ${shortValue(note.value ?? "", note.id)}`,
-              `${note.header} = ${note.value ?? ""} — 열 다시 표시`,
-              `${note.header} 열 다시 표시 (모든 행 ${note.value ?? ""})`,
-            ),
-          )}
-        </p>
-      ) : null}
-      {empty.length || hint ? (
-        <p className="grid-colnote-part">
-          {empty.length ? <span className="grid-colnote-label">값 없는 열</span> : null}
-          {empty.map((note) =>
-            item(note, note.header, `${note.header} — 열 다시 표시`, `${note.header} 열 다시 표시 (값 없음)`),
-          )}
-          {hint ? (
-            <>
-              <span id="grid-colnote-hint" className="grid-colnote-hint">
-                {hint.text}
-              </span>
-              <EmptyHintLink hint={hint} hintId="grid-colnote-hint" />
-            </>
-          ) : null}
-        </p>
-      ) : null}
-      {uniform.length || empty.length ? <span className="grid-colnote-scope">{scope}</span> : null}
-    </div>
+    <details className="grid-colnote" data-testid="grid-column-note">
+      <summary>{notes.length ? `숨긴 열 ${formatCount(notes.length)}개` : "빈 열 채우는 방법"}</summary>
+      <div className="grid-colnote-body" role="note">
+        {uniform.length ? (
+          <p className="grid-colnote-part">
+            <span className="grid-colnote-label">모든 행 같은 값</span>
+            {uniform.map((note) =>
+              item(
+                note,
+                `${note.header} = ${shortValue(note.value ?? "", note.id)}`,
+                `${note.header} = ${note.value ?? ""} — 열 다시 표시`,
+                `${note.header} 열 다시 표시 (모든 행 ${note.value ?? ""})`,
+              ),
+            )}
+          </p>
+        ) : null}
+        {empty.length || hint ? (
+          <p className="grid-colnote-part">
+            {empty.length ? <span className="grid-colnote-label">값 없는 열</span> : null}
+            {empty.map((note) =>
+              item(
+                note,
+                note.header,
+                `${note.header} — 열 다시 표시`,
+                `${note.header} 열 다시 표시 (값 없음)`,
+              ),
+            )}
+            {hint ? (
+              <>
+                <span id="grid-colnote-hint" className="grid-colnote-hint">
+                  {hint.text}
+                </span>
+                <EmptyHintLink hint={hint} hintId="grid-colnote-hint" />
+              </>
+            ) : null}
+          </p>
+        ) : null}
+        {uniform.length || empty.length ? <span className="grid-colnote-scope">{scope}</span> : null}
+      </div>
+    </details>
   );
 }

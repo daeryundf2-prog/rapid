@@ -183,6 +183,7 @@ const inventory = (category?: string): DomainTarget => ({
   ...(category ? { fileCategory: category } : {}),
 });
 const derived = (table: string): DomainTarget => ({ collection: "derived", kind: table });
+const userActivity = (category: string): DomainTarget => ({ collection: "user-activity", kind: category });
 /**
  * Event-log channel node: the server `channel_group=` filter (`cf=evt_channel_group:<id>`, group
  * ids of core/eventlog_channels.py) — exact on the server, so the node count is the page total.
@@ -259,6 +260,17 @@ export const CARVED_KINDS = {
   eventlog: ["evtx"],
   databases: ["sqlite"],
 } as const;
+
+/** WHY: fixed artifact-evidence category order (core/user_activity.py ACTION_CATEGORY_ORDER); 0-count kept. */
+export const USER_ACTIVITY_CATEGORY_NODES: readonly DomainNodeDef[] = [
+  { id: "ua-document-open", label: "문서 열람", target: userActivity("document-open") },
+  { id: "ua-program-execution", label: "프로그램 실행", target: userActivity("program-execution") },
+  { id: "ua-web-visit", label: "웹 방문", target: userActivity("web-visit") },
+  { id: "ua-download", label: "다운로드", target: userActivity("download") },
+  { id: "ua-usb-connect", label: "USB 연결", target: userActivity("usb-connect") },
+  { id: "ua-logon", label: "로그온", target: userActivity("logon") },
+  { id: "ua-file-delete", label: "파일 삭제", target: userActivity("file-delete") },
+];
 
 /** EVTX recovered-record position detail (eventlog.py `evtx_record_id_position`). */
 export const EVTX_RECORD_ID_POSITION = "evtx_record_id_position";
@@ -453,6 +465,22 @@ export const DOMAINS: readonly DomainDef[] = [
         target: a("browser", ["location-url-candidate"]),
         note: "Google 지도·네이버 지도·카카오맵 URL이 가리킨 좌표·검색어·경로입니다. 지도 대체 보기로 열 수 있습니다. 좌표는 기기 위치가 아니라 URL의 지도 중심·장소입니다",
       },
+    ],
+  },
+  {
+    // WHY: artifact rows grouped by user/action (model §3); children open the activity grid pane.
+    id: "user-activity",
+    label: "사용자 행위",
+    icon: "link",
+    nodes: [...USER_ACTIVITY_CATEGORY_NODES],
+  },
+  {
+    // WHY: registry Uninstall-key artifact rows joined with execution traces (core/installed_programs.py), its own pane.
+    id: "installed-programs",
+    label: "설치 프로그램",
+    icon: "link",
+    nodes: [
+      { id: "installed-programs", label: "설치 프로그램", target: { collection: "installed-programs" } },
     ],
   },
   {
@@ -688,7 +716,7 @@ export const DOMAINS: readonly DomainDef[] = [
         typeLabels: {
           "thumbnail-cache-file": "썸네일 캐시 파일",
           "icon-cache-file": "아이콘 캐시 파일",
-          "thumbcache-entry": "썸네일 캐시 항목(복원 이미지)",
+          "thumbcache-entry": "썸네일 캐시 항목",
           "thumbnail-cache-entry-candidate": "썸네일 캐시 항목 후보",
           "icon-cache-entry-candidate": "아이콘 캐시 항목 후보",
           "thumbnail-cache-media-candidate": "썸네일 캐시 이미지 후보",
@@ -950,7 +978,7 @@ export const DOMAINS: readonly DomainDef[] = [
         note: "볼륨 → 폴더 계층으로 내려가며 폴더의 파일을 목록에 표시합니다(←/→ 펼침, Enter 열기)",
       },
       { id: "fs-all", label: "전체 파일", target: { collection: "files" } },
-      { id: "fs-inventory", label: "전체 파일(인벤토리)", target: inventory() },
+      { id: "fs-inventory", label: "후보 외 파일(인벤토리)", target: inventory() },
       { id: "fs-documents", label: "문서", target: files("documents") },
       { id: "fs-images", label: "이미지", target: files("images") },
       { id: "fs-archives", label: "압축", target: files("archives") },
@@ -1033,7 +1061,7 @@ export const DOMAINS: readonly DomainDef[] = [
       },
       {
         id: "fs-ntfs-records",
-        label: "NTFS 레코드(런)",
+        label: "NTFS 레코드(처리 작업)",
         target: a("windows-filesystem", ["mft-record", "usn-record", "ntfs-logfile-transaction-candidate"]),
         typeLabels: {
           "mft-record": "MFT 레코드",

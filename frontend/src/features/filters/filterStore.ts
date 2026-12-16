@@ -41,6 +41,15 @@ export interface FilterReport {
   matched?: number | null;
 }
 
+// WHY: event:filter.applied's schema (approved-p0.json) wants server/loaded scope, not this report's own serverLabels/clientLabels/shown shape, so any client-filtered label makes the scope "loaded" (H1's full_scope_share).
+export function filterReportScope(report: FilterReport | null): "server" | "loaded" {
+  return report && report.clientLabels.length > 0 ? "loaded" : "server";
+}
+
+export function filterReportCount(report: FilterReport | null): number {
+  return report?.shown ?? 0;
+}
+
 interface FilterStoreState {
   filters: FilterState;
   report: FilterReport | null;

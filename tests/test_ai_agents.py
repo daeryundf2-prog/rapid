@@ -572,7 +572,7 @@ class AdversarialAgentTests(AgentFixture):
         host = Path(tempfile.mkdtemp(prefix="host-home-"))
         self.addCleanup(shutil.rmtree, host, True)
         (host / ".codex").mkdir()
-        (host / ".codex/history.jsonl").write_text(json.dumps({"text": "host-only"}) + "\n")
+        (host / ".codex/history.jsonl").write_text(json.dumps({"text": "host-only"}) + "\n", encoding="utf-8")
         with patch.dict(os.environ, {"HOME": str(host), "USERPROFILE": str(host)}), \
                 patch.object(Path, "home", return_value=host):
             for kind, paths in layouts.items():

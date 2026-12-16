@@ -34,6 +34,33 @@ from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
 from ..core.triage_rules.email import folder_is_deleted
 
+
+class _RawHeader(str):
+    """A message-owned raw value with room for its most recent parse."""
+
+    cached: tuple[policy.EmailPolicy, str, object] | None = None
+
+
+class _MemoHeaderPolicy(policy.EmailPolicy):
+    """Reuse parsed headers during repeated MIME lookups on the same message."""
+
+    def header_source_parse(self, sourcelines):  # type: ignore[no-untyped-def]
+        name, value = super().header_source_parse(sourcelines)
+        return name, _RawHeader(value)
+
+    def header_fetch_parse(self, name, value):  # type: ignore[no-untyped-def]
+        if not isinstance(value, _RawHeader):
+            return super().header_fetch_parse(name, value)
+        cached = value.cached
+        if cached is not None and cached[0] is self and cached[1] == name:
+            return cached[2]
+        parsed = super().header_fetch_parse(name, value)
+        value.cached = (self, name, parsed)
+        return parsed
+
+
+HEADER_POLICY = _MemoHeaderPolicy(header_factory=policy.default.header_factory)
+
 PARSER_VERSION = "email-pst-normalizer-v1"
 ICS_PARSER_VERSION = "ics-vevent-v1"
 PROVIDER_NAME = "email-artifacts"
@@ -641,7 +668,7 @@ def header_text(headers: EmailMessage, name: str) -> str:
 
 def pffexport_message(item_dir: Path, *, folder: str, deleted: str) -> dict[str, object]:
     fields = dict(parse_label_lines(read_text_bounded(item_dir / "OutlookHeaders.txt")))
-    headers = HeaderParser(policy=policy.default).parsestr(read_text_bounded(item_dir / "InternetHeaders.txt"))
+    headers = HeaderParser(policy=HEADER_POLICY).parsestr(read_text_bounded(item_dir / "InternetHeaders.txt"))
     recipients = recipient_lists(read_text_bounded(item_dir / "Recipients.txt"))
     sender_name = first_value(fields, "sender name", "sent representing name")
     sender_address = first_value(fields, "sender email address", "sent representing email address")
@@ -905,7 +932,7 @@ def normalize_readpst_tree(export_dir: Path, *, base: Mapping[str, object]) -> t
                         if counts["messages"] >= EXPORT_ITEM_LIMIT:
                             counts["truncated"] = 1
                             break
-                        parsed = email.message_from_bytes(chunk, policy=policy.default)
+                        parsed = email.message_from_bytes(chunk, policy=HEADER_POLICY)
                         message = mbox_message(parsed, folder=folder, deleted=deleted)  # type: ignore[arg-type]
                         message["export_item"] = f"{item}#{index + 1}"
                         rows = message_records(message, base=base)

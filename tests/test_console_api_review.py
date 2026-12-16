@@ -26,6 +26,9 @@ from typing import ClassVar
 from unittest import mock
 from urllib.parse import quote
 
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
 try:
     from fastapi.testclient import TestClient
 
@@ -154,6 +157,7 @@ def clear_caches() -> None:
     fs_tree.clear_fs_index_cache()
     artifact_filter._KIND_MATCHES.clear()
     tree._KEY_CACHE.clear()
+    routes_runs._TIMELINE_HISTOGRAM_CACHE.clear()
     invalidate_output_json_cache()
 
 
@@ -172,12 +176,17 @@ def replace_keeping_size_and_mtime(path: Path, data: bytes) -> None:
 class ReviewRun:
     """One imported run: timeline, files and one JSONL-backed artifact kind, written as given."""
 
-    def __init__(self, base: Path, *, timeline: bytes, files: bytes, jsonl: bytes | None = None) -> None:
+    def __init__(
+        self, base: Path, *, timeline: bytes, files: bytes, jsonl: bytes | None = None, indicators: bytes | None = None
+    ) -> None:
         self.dir = base / "run"
         self.dir.mkdir()
         self.paths = {"timeline": self.dir / "rapidtriage-timeline.json", "files": self.dir / "rapidtriage-files.json"}
         self.paths["timeline"].write_bytes(timeline)
         self.paths["files"].write_bytes(files)
+        if indicators is not None:
+            self.paths["indicators"] = self.dir / "rapidtriage-indicators.json"
+            self.paths["indicators"].write_bytes(indicators)
         self.records = self.dir / f"{KIND}.jsonl"
         self.records.write_bytes(jsonl if jsonl is not None else b"".join(json.dumps(make_artifact(i)).encode() + b"\n" for i in range(9)))
         kind_path = self.dir / f"artifacts_{KIND}.json"
@@ -304,6 +313,79 @@ class RowIndexDifferentialTests(unittest.TestCase):
                 self.assert_same_pages(run, "timeline", timeline_queries(len(events)))
                 self.assert_same_pages(run, "files", files_queries(11))
 
+    def test_folder_window_decodes_only_the_selected_physical_rows(self) -> None:
+        run = self.make_run(encode({"events": []}), encode(make_files(101)), "window")
+        with indexed(True):
+            self.assertEqual(run.get("files", "scope=inventory&path_prefix=c&limit=1")[0], 200)
+            for ceiling in (3, 50):
+                with self.subTest(ceiling=ceiling):
+                    with (
+                        mock.patch.object(routes_runs, "PREFETCH_ROWS_MAX", ceiling),
+                        mock.patch.object(json_rows, "json", wraps=json) as decoder,
+                        mock.patch.object(run.store, "read_output", wraps=run.store.read_output) as full,
+                    ):
+                        status, page = run.get("files", "scope=inventory&path_prefix=c&offset=1&limit=3&view=list")
+                    self.assertEqual(status, 200)
+                    self.assertEqual(page["matched"], 26)
+                    self.assertEqual([row["record_index"] for row in page["inventory"]], [6, 10, 14])
+                    self.assertEqual(page["pagination"]["next_offset"], 4)
+                    self.assertEqual([call for call in full.call_args_list if call.args[1] == "files"], [])
+                    decoded = [json.loads(call.args[0]) for call in decoder.loads.call_args_list]
+                    self.assertEqual([row["name"] for row in decoded if isinstance(row, dict) and "name" in row],
+                                     ["inv6.docx", "inv10.docx", "inv14.docx"])
+
+    def test_folder_window_keeps_late_filters_paging_and_empty_results(self) -> None:
+        files = make_files(71)
+        for i, row in enumerate(files["candidates"]):
+            row["path"] = f"C:\\Users\\test\\{row['name']}"
+            row["categories"] = ["documents"] if i % 13 == 0 else ["images"]
+        run = self.make_run(encode({"events": []}), encode(files, crlf=True, final_break=False), "restrictions")
+        queries = [f"path_prefix=test&limit=3&offset={offset}{extra}" for offset in (0, 3, 5, 70, 71, 150)
+                   for extra in ("", "&category=documents", "&category=images&view=list")]
+        with mock.patch.object(routes_runs, "PREFETCH_ROWS_MAX", 5):
+            self.assert_same_pages(run, "files", queries)
+        with indexed(True):
+            status, page = run.get("files", "path_prefix=test&limit=3&offset=3&category=documents")
+        self.assertEqual(status, 200)
+        self.assertEqual([row["record_index"] for row in page["candidates"]], [39, 52, 65])
+
+    def test_folder_tree_and_page_share_the_same_revision_without_full_parse(self) -> None:
+        run = self.make_run(encode({"events": []}), encode(make_files(53)), "tree-window")
+        self.assert_same_pages(run, "fs-tree", ["", "path=a&scope=inventory", "path=c&limit=2", "path=not-here"])
+        clear_caches()
+        with indexed(True), mock.patch.object(run.store, "read_output", wraps=run.store.read_output) as full:
+            status, tree_page = run.get("fs-tree", "scope=inventory&path=a")
+            self.assertEqual(status, 200)
+            status, page = run.get("files", "scope=inventory&path_prefix=a&recursive=1&limit=2")
+            self.assertEqual(status, 200)
+            self.assertEqual(tree_page["node"]["file_count"], page["matched"])
+            self.assertEqual([call for call in full.call_args_list if call.args[1] == "files"], [])
+
+    def test_index_iterator_does_not_decode_the_rest_of_the_block_before_the_first_row(self) -> None:
+        path = Path(self.temp.name) / "rows.json"
+        data = make_files(119)
+        path.write_bytes(encode(data))
+        index = JsonRowIndex.build(path)
+        stream = iter(json_rows.LazyRows(index, "inventory"))
+        with mock.patch.object(json_rows, "json", wraps=json) as decoder:
+            self.assertEqual(next(stream), data["inventory"][0])
+            self.assertEqual(decoder.loads.call_count, 1)
+        self.assertEqual(list(stream), data["inventory"][1:])
+
+    def test_sparse_prefetch_keeps_exact_gaps_and_rejects_a_replaced_file(self) -> None:
+        data = encode(make_files(5000), crlf=True)
+        path = Path(self.temp.name) / "rows.json"
+        path.write_bytes(data)
+        index = JsonRowIndex.build(path)
+        positions = (0, 3, 67, 132, 4096, 4999)
+        sparse = json_rows.PrefetchedRows(index, "candidates", positions)
+        self.assertEqual(sorted(sparse._rows), list(positions))
+        self.assertEqual([sparse[i]["size"] for i in positions], [i * 10 for i in positions])
+        self.assertEqual(sparse[1]["size"], 10)
+        replace_keeping_size_and_mtime(path, data)
+        with self.assertRaises(StaleIndexError):
+            json_rows.PrefetchedRows(index, "candidates", positions)
+
     def test_index_path_does_not_parse_the_whole_output(self) -> None:
         run = self.make_run(encode({"command": "timeline", "events": make_events(23)}), encode(make_files(11)), "reads")
         reads: list[str] = []
@@ -411,6 +493,98 @@ class RevisionTests(unittest.TestCase):
         self.assertNotEqual(changed, data)
         return changed
 
+    @settings(max_examples=12, deadline=None, derandomize=True)
+    @given(st.lists(st.tuples(st.booleans(), st.booleans(), st.integers(0, 10_000)), min_size=1, max_size=12))
+    def test_folder_revision_matches_independent_membership_and_size(self, extra: list[tuple[bool, bool, int]]) -> None:
+        """Both paths must agree with the new physical positions, not just with each other."""
+        rows = [(True, False, 31), (False, False, 89), (True, True, 0), *extra]
+
+        def fixture(changed: bool) -> dict[str, object]:
+            payload = make_files(0)
+            for scope in ("inventory", "candidates"):
+                output = []
+                for i, (east, child, size) in enumerate(rows):
+                    folder = "east" if east != changed else "west"
+                    if child:
+                        folder += "\\하위"
+                    name = f"{scope}-{i}.docx"
+                    output.append({"path": f"C:\\Users\\{folder}\\{name}", "name": name, "size": size})
+                payload[scope] = output
+            return payload
+
+        path = self.run.paths["files"]
+        for use_index in (False, True):
+            clear_caches()
+            path.write_bytes(encode(fixture(False)))
+            with indexed(use_index):
+                self.assertEqual(self.run.get("fs-tree", "path=east")[0], 200)
+                self.assertEqual(self.run.get("files", "path_prefix=east&limit=20")[0], 200)
+                replace_keeping_size_and_mtime(path, encode(fixture(True)))
+                for scope in ("inventory", "candidates"):
+                    code, tree_page = self.run.get("fs-tree", f"path=east&scope={scope}")
+                    self.assertEqual(code, 200)
+                    for deep in (False, True):
+                        expected = [i for i, (was_east, child, _) in enumerate(rows) if not was_east and (deep or not child)]
+                        prefix = "" if deep else "direct_"
+                        self.assertEqual(tree_page["node"][prefix + "file_count"], len(expected))
+                        self.assertEqual(tree_page["node"][prefix + "size"], sum(rows[i][2] for i in expected))
+                        query = f"scope={scope}&path_prefix=east&recursive={int(deep)}&limit=20"
+                        code, page = self.run.get("files", query)
+                        self.assertEqual(code, 200)
+                        self.assertEqual(page["matched"], len(expected))
+                        self.assertEqual([row["record_index"] for row in page[scope]], expected)
+                        self.assertTrue(all("\\east\\" in row["path"] for row in page[scope]))
+
+    def test_folder_revision_observes_a_change_time_even_when_mtime_is_restored(self) -> None:
+        before = self.run.paths["files"].stat()
+        after = mock.Mock(
+            st_dev=before.st_dev, st_ino=before.st_ino, st_size=before.st_size,
+            st_mtime_ns=before.st_mtime_ns, st_ctime_ns=before.st_ctime_ns + 1,
+        )
+        self.assertNotEqual(json_rows.file_revision(before), json_rows.file_revision(after))
+
+    def test_folder_revision_retries_a_swap_between_payload_and_tree(self) -> None:
+        path = self.run.paths["files"]
+        old = path.read_bytes()
+        new = old.replace(b"\\\\a\\\\", b"\\\\z\\\\")
+        self.assertNotEqual(old, new)
+        read = self.run.store.read_output
+        for endpoint, query in (("fs-tree", "path=z"), ("files", "path_prefix=z&limit=20")):
+            clear_caches()
+            path.write_bytes(old)
+            swapped = False
+
+            def swap(run_id: str, output_name: str):
+                nonlocal swapped
+                payload = read(run_id, output_name)
+                if output_name == "files" and not swapped:
+                    swapped = True
+                    replace_keeping_size_and_mtime(path, new)
+                return payload
+
+            with indexed(False), mock.patch.object(self.run.store, "read_output", swap):
+                actual = self.run.get(endpoint, query)
+            self.assertTrue(swapped)
+            clear_caches()
+            current = self.run.get(endpoint, query)
+            self.assertEqual(current[0], 200)
+            self.assertEqual(actual, current)
+
+    def test_folder_revision_fails_closed_if_each_read_replaces_the_file(self) -> None:
+        path = self.run.paths["files"]
+        data = path.read_bytes()
+        read = self.run.store.read_output
+
+        def swap(run_id: str, output_name: str):
+            payload = read(run_id, output_name)
+            if output_name == "files":
+                replace_keeping_size_and_mtime(path, data)
+            return payload
+
+        with indexed(False), mock.patch.object(self.run.store, "read_output", swap):
+            self.assertEqual(self.run.get("fs-tree", "path=a")[0], 409)
+            self.assertEqual(self.run.get("files", "path_prefix=a&limit=2")[0], 409)
+
     def test_replaced_output_with_the_same_size_and_mtime_is_reindexed(self) -> None:
         queries = ["limit=4", "sort=timestamp&limit=12", "sort=timestamp&partial=1&limit=5"]
         with indexed(True):
@@ -471,6 +645,21 @@ class RevisionTests(unittest.TestCase):
         self.assertEqual(tree.read_output_key(path, "summary"), make_files(8)["summary"])
         replace_keeping_size_and_mtime(path, path.read_bytes().replace(b'"candidate_count": 8', b'"candidate_count": 9'))
         self.assertEqual(tree.read_output_key(path, "summary")["candidate_count"], 9)
+
+    def test_timeline_histogram_is_built_once_per_revision_and_query(self) -> None:
+        build_histogram = routes_runs.build_timeline_histogram
+        with mock.patch.object(routes_runs, "build_timeline_histogram", wraps=build_histogram) as build:
+            first = self.run.get("timeline-histogram")
+            self.assertEqual(first[0], 200)
+            self.assertEqual(self.run.get("timeline-histogram"), first)
+            self.assertEqual(build.call_count, 1)
+            self.run.get("timeline-histogram", "group=kind")
+            self.assertEqual(build.call_count, 2)
+            path = self.run.paths["timeline"]
+            replace_keeping_size_and_mtime(path, path.read_bytes().replace(b'"mft"', b'"usn"'))
+            changed = self.run.get("timeline-histogram")
+            self.assertEqual(build.call_count, 3)
+        self.assertNotEqual(changed, first)
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")
@@ -657,6 +846,34 @@ class ListViewDisclosureTests(unittest.TestCase):
                     self.assertTrue(key in lean or key in omitted, (endpoint, key))
                 for name in full["pagination"]:  # type: ignore[index]
                     self.assertTrue(name in lean["pagination"] or f"pagination.{name}" in omitted, (endpoint, name))  # type: ignore[index]
+
+    def test_indicator_pages_keep_every_row_and_name_the_page_blocks_left_out(self) -> None:
+        clear_caches()
+        self.addCleanup(clear_caches)
+        indicators = {
+            "command": "indicators",
+            "indicators": [
+                {"value": f"198.51.100.{index}", "sources": [{"output": "docs", "pointer": f"/documents/{index}"}]}
+                for index in range(5)
+            ],
+            "ioc_ti_enrichment_manifest": {"entries": [{"value": "198.51.100.0", "feeds": []}]},
+        }
+        with tempfile.TemporaryDirectory() as temp:
+            run = ReviewRun(
+                Path(temp),
+                timeline=encode({"command": "timeline", "events": make_events(6)}),
+                files=encode(make_files(4)),
+                indicators=encode(indicators),
+            )
+            full = run.get("indicators", "limit=3")[1]
+            lean = run.get("indicators", "limit=3&view=list")[1]
+            self.assertEqual(lean["indicators"], full["indicators"])  # type: ignore[index]
+            self.assertEqual(len(lean["indicators"]), 3)  # type: ignore[index]
+            self.assertEqual(lean["pagination"]["total"], 5)  # type: ignore[index]
+            self.assertIn("ioc_ti_enrichment_manifest", full)  # type: ignore[operator]
+            self.assertNotIn("ioc_ti_enrichment_manifest", lean)  # type: ignore[operator]
+            self.assertIn("ioc_ti_enrichment_manifest", lean["view_omitted"])  # type: ignore[index]
+            self.assertEqual(run.get("indicators", "limit=3&view=grid")[0], 422)
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")

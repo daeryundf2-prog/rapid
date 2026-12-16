@@ -1277,8 +1277,10 @@ class RapidTriageSearchAnalysisTests(unittest.TestCase):
                 "advanced-search-hit-source",
             )
             self.assertTrue(fuzzy["matches"][0]["source_verification_profile"]["viewer_supported"])
-            self.assertFalse(fuzzy["matches"][0]["source_verification_profile"]["source_pointer_available"])
-            self.assertIn(
+            # WHY: A docs.json candidate outside ``results`` is still a located source record (/candidates/0).
+            self.assertEqual(fuzzy["matches"][0]["pointer"], "/candidates/0")
+            self.assertTrue(fuzzy["matches"][0]["source_verification_profile"]["source_pointer_available"])
+            self.assertNotIn(
                 "source-pointer-required",
                 fuzzy["matches"][0]["source_verification_profile"]["blockers"],
             )
@@ -1288,11 +1290,11 @@ class RapidTriageSearchAnalysisTests(unittest.TestCase):
             )
             self.assertEqual(
                 fuzzy["workbench_search_profile"]["source_verification_summary"]["source_pointer_count"],
-                0,
+                1,
             )
             self.assertEqual(
                 fuzzy["workbench_search_profile"]["source_verification_summary"]["ready_for_report_selection_count"],
-                0,
+                1,
             )
             self.assertEqual(regex["summary"]["match_count"], 1)
             self.assertEqual(regex["advanced_search_profile"]["active_mode"], "regex")

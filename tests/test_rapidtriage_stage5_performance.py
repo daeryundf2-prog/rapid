@@ -1,10 +1,9 @@
 from __future__ import annotations
 
-import shutil
-import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from typing import ClassVar
 from unittest.mock import patch
 
 from rapidtriage.artifacts.windows.filesystem import (
@@ -18,8 +17,6 @@ from rapidtriage.core.hash_cache import (
     compute_hashes_fresh,
     reset_hash_cache,
 )
-
-REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _minimal_mft_blob(record_count: int) -> bytes:
@@ -38,6 +35,28 @@ class _IterationCountingDict(dict):
     def __iter__(self):
         type(self).iterations += 1
         return super().__iter__()
+
+
+class _ConcurrentInsertDigests(dict):
+    """Digest map whose ``len`` inserts a cache entry the way another hashing thread can."""
+
+    cache: ClassVar[dict] = {}
+
+    def __len__(self) -> int:
+        type(self).cache[(f"/concurrent-writer/{dict.__len__(type(self).cache)}", 1, 1, 1, 1)] = {"sha256": "0" * 64}
+        return super().__len__()
+
+
+class _IndexGrowingKey(tuple):
+    """Cache key whose comparison adds a path-index key the way another hashing thread can."""
+
+    index: ClassVar[set] = set()
+
+    def __ne__(self, other: object) -> bool:
+        type(self).index.add(("/concurrent-writer", 1, 1, 1, 1))
+        return tuple.__ne__(self, other)
+
+    __hash__ = tuple.__hash__
 
 
 class Stage5SourceHashCallCountTests(unittest.TestCase):
@@ -161,28 +180,33 @@ class Stage5HashCacheIndexTests(unittest.TestCase):
         manifest = hash_cache.build_hash_cache_manifest()
         self.assertGreaterEqual(manifest["stats"]["invalidations"], 1)
 
+    def test_manifest_snapshots_entries_while_another_writer_inserts(self) -> None:
+        file_a = self.root / "a.bin"
+        file_b = self.root / "b.bin"
+        file_a.write_bytes(b"aaaa")
+        file_b.write_bytes(b"bbbb")
+        compute_hashes_cached(file_a)
+        compute_hashes_cached(file_b, algorithms=("md5", "sha256"))
+        cache = hash_cache._HASH_CACHE
+        _ConcurrentInsertDigests.cache = cache
+        first_key = next(iter(cache))
+        cache[first_key] = _ConcurrentInsertDigests(cache[first_key])
 
-class Stage5ColumnarPaginationTests(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("node"), "node is required for JavaScript pagination checks")
-    def test_columnar_pagination_propagates_next_and_previous_offsets(self) -> None:
-        script = (
-            'import { columnarPagination } from "./rapidtriage/web/static/app_utils.js";\n'
-            "const first = columnarPagination({offset: 0, limit: 200, total_count: 450, returned_count: 200, has_more: true, next_offset: 200});\n"
-            "const middle = columnarPagination({offset: 200, limit: 200, total_count: 450, returned_count: 200, has_more: true, next_offset: 400, previous_offset: 0});\n"
-            "const last = columnarPagination({offset: 400, limit: 200, total_count: 450, returned_count: 50, has_more: false, next_offset: null, previous_offset: 200});\n"
-            'if (first.previous_offset !== null || first.next_offset !== 200) throw new Error("first page offsets wrong");\n'
-            'if (middle.previous_offset !== 0 || middle.next_offset !== 400) throw new Error("middle page offsets wrong");\n'
-            'if (last.previous_offset !== 200 || last.next_offset !== null) throw new Error("last page offsets wrong");\n'
-            "const derived = columnarPagination({offset: 400, limit: 200, total_count: 450, returned_count: 50, has_more: false, next_offset: null});\n"
-            'if (derived.previous_offset !== 200) throw new Error("previous_offset fallback wrong");\n'
-        )
-        result = subprocess.run(
-            ["node", "--input-type=module", "-e", script],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
+        manifest = hash_cache.build_hash_cache_manifest()
+
+        self.assertEqual(manifest["algorithm_entry_counts"]["sha1"], 1)
+        self.assertEqual(manifest["algorithm_entry_counts"]["md5"], 2)
+
+    def test_cached_lookup_snapshots_path_index_while_another_writer_adds(self) -> None:
+        file_a = self.root / "a.bin"
+        file_a.write_bytes(b"aaaa")
+        expected = compute_hashes_cached(file_a)
+        index = hash_cache._HASH_CACHE_PATH_INDEX[str(file_a.resolve())]
+        key = index.pop()
+        index.add(_IndexGrowingKey(key))
+        _IndexGrowingKey.index = index
+
+        self.assertEqual(compute_hashes_cached(file_a), expected)
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ import datetime as dt
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.artifacts.windows.vss import (
     CATALOG_TYPE,
@@ -32,6 +33,7 @@ from rapidtriage.core.vss_store import (
     parse_vss_catalog,
     parse_vss_store_information,
     parse_vss_volume_header,
+    read_catalog,
 )
 from tests import vss_fixtures as fx
 
@@ -89,6 +91,50 @@ class CatalogParsingTests(unittest.TestCase):
         self.assertEqual(first["store_header_offset"], 0x200000)
         self.assertEqual(result.unused_entry_count, 1)
         self.assertFalse(result.truncated)
+
+    def test_unlinked_catalog_block_adds_no_shadow_copies(self) -> None:
+        active = fx.catalog_file([(fx.STORE_A, fx.CREATED_A)])
+        detached = fx.catalog_file([(fx.STORE_B, fx.CREATED_B)])
+        result = parse_vss_catalog(active + detached)
+        self.assertEqual(result.block_count, 1)
+        self.assertEqual([entry.store_identifier for entry in result.shadow_copies], [fx.STORE_A])
+
+    def test_catalog_follows_volume_offset_past_an_unlinked_block(self) -> None:
+        active = fx.catalog_block([], next_offset=2 * BLOCK_BYTES)
+        detached = fx.catalog_block([fx.catalog_entry_type_2(fx.STORE_A, volume_size=1, created=fx.CREATED_A)], index=1)
+        linked = fx.catalog_block([fx.catalog_entry_type_2(fx.STORE_B, volume_size=1, created=fx.CREATED_B)], index=2)
+        result = parse_vss_catalog(active + detached + linked)
+        self.assertEqual(result.block_count, 2)
+        self.assertEqual(
+            [entry.catalog_entry_offset for entry in result.shadow_copies], [2 * BLOCK_BYTES + fx.RECORD_BYTES]
+        )
+
+    def test_read_cap_inside_linked_block_keeps_only_complete_link_targets(self) -> None:
+        blocks = fx.catalog_file_blocks([
+            [fx.catalog_entry_type_2(fx.STORE_A, volume_size=1, created=fx.CREATED_A)],
+            [fx.catalog_entry_type_2(fx.STORE_B, volume_size=1, created=fx.CREATED_B)],
+        ])
+        limit = BLOCK_BYTES + 2 * fx.RECORD_BYTES
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / fx.CATALOG_FILE_NAME
+            path.write_bytes(blocks)
+            result, read_bytes, file_size = read_catalog(path, max_bytes=limit)
+        self.assertEqual([entry.store_identifier for entry in result.shadow_copies], [fx.STORE_A])
+        self.assertEqual(result.block_count, 1)
+        self.assertEqual(result.status, "truncated-linked-block")
+        self.assertTrue(result.truncated)
+        self.assertEqual(result.truncated_reason, f"catalog-read-limit-{limit}")
+        self.assertEqual((read_bytes, file_size), (limit, 2 * BLOCK_BYTES))
+
+    def test_catalog_link_lookup_reports_the_block_scan_limit(self) -> None:
+        active = fx.catalog_block([], next_offset=2 * BLOCK_BYTES)
+        linked = fx.catalog_block([fx.catalog_entry_type_2(fx.STORE_B, volume_size=1, created=fx.CREATED_B)], index=2)
+        with patch("rapidtriage.core.vss_store.MAX_CATALOG_BLOCKS", 1):
+            result = parse_vss_catalog(active + fx.catalog_block([], index=1) + linked)
+        self.assertEqual(result.status, "unresolved-catalog-link")
+        self.assertEqual(result.shadow_copies, [])
+        self.assertTrue(result.truncated)
+        self.assertEqual(result.truncated_reason, "catalog-block-limit-1")
 
     def test_catalog_entries_without_type_3_say_so(self) -> None:
         result = parse_vss_catalog(fx.catalog_file([(fx.STORE_A, fx.CREATED_A)], with_type_3=False))
@@ -226,6 +272,25 @@ class VolumeHeaderTests(unittest.TestCase):
 
 
 class CollectorTests(unittest.TestCase):
+    def test_shadow_copy_offsets_locate_catalog_entry_and_store_header(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = write_volume(Path(temp), stores=[(fx.STORE_A, fx.CREATED_A)])
+            svi = root / "System Volume Information"
+            store = svi / fx.store_file_name(fx.STORE_A)
+            store.write_bytes(
+                fx.store_file(copy_identifier=fx.STORE_A, copy_set_identifier=fx.STORE_B, header_block_index=1)
+            )
+            (row,) = by_type(rows_of(root), SHADOW_COPY_TYPE)
+            details = row.details
+            catalog = svi / fx.CATALOG_FILE_NAME
+            self.assertEqual(Path(row.path), catalog.resolve())
+            self.assertEqual(Path(details["source_path"]), catalog.resolve())
+            offset = details["source_offset"]
+            self.assertEqual(catalog.read_bytes()[offset:offset + 8], fx.u64(2))
+            self.assertEqual(Path(details["store_file_path"]), store.resolve())
+            store_offset = details["store_header_file_offset"]
+            self.assertEqual(store.read_bytes()[store_offset + 20:store_offset + 24], fx.u32(4))
+
     def test_rows_for_a_volume_with_two_shadow_copies(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = write_volume(

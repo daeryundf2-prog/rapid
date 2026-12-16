@@ -1,4 +1,4 @@
-# RapidForensic Recovery Engine Architecture
+# Rapid Recovery Engine Architecture
 
 Status: engineering-reviewed for implementation
 Date: 2026-05-31
@@ -6,7 +6,7 @@ Authority: `docs/plans/rapidforensic-recovery-review-plan-2026-05-30.md`
 
 ## Architecture Summary
 
-RapidForensic recovery is a staged pipeline. Each stage emits a durable manifest, hashes its outputs, preserves source provenance, and refuses to promote a result beyond the evidence that supports it.
+Rapid recovery is a staged pipeline. Each stage emits a durable manifest, hashes its outputs, preserves source provenance, and refuses to promote a result beyond the evidence that supports it.
 
 ```mermaid
 flowchart LR

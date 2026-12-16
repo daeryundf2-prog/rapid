@@ -21,7 +21,7 @@ jobs:
   test:
     name: Python test and release checks
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -59,6 +59,7 @@ jobs:
           RAPIDTRIAGE_REQUIRE_RUST_REGISTRY: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
           RAPIDTRIAGE_REQUIRE_RAPID_NTFS: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
           RAPIDTRIAGE_REQUIRE_RUST_MEMSCAN: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
+          RAPIDTRIAGE_REQUIRE_RUST_TEXTDUP: ${{ matrix.os == 'windows-latest' && matrix.python-version == '3.12' && '1' || '' }}
         run: python -m unittest discover -s tests
 
       - name: Show the engines doctor reports
@@ -75,6 +76,10 @@ jobs:
           # 포렌식 결과가 틀리는데 예외도 경고도 없다. preview 규칙이라 따로 부른다
           # (preview 를 통째로 켜면 관련 없는 수백 건이 따라온다).
           python -m ruff check rapidtriage tests scripts --select PLW1514 --preview
+          # ruff 는 받는 쪽이 Path 임을 알아볼 때만 잡는다. (a / b).read_text() 처럼
+          # 괄호 식 위에서 부르면 놓친다 — 윈도우 CI 를 떨어뜨린 바로 그 모양이라
+          # 받는 쪽을 보지 않는 검사를 함께 둔다.
+          python -m unittest tests.test_text_encoding_is_explicit
           python -m vulture rapidtriage tests scripts --min-confidence 80
 
       - name: Audit Python dependencies
@@ -99,11 +104,6 @@ jobs:
           python scripts/normalize-trusted-export.py --tool synthetic-tsv --input tests/fixtures/known_answer/tier0-basic/synthetic-trusted-export.tsv --json
           python scripts/build-evidence-bundle.py --root tests/fixtures/known_answer/tier0-basic --json
 
-      - name: Check web JavaScript syntax
-        if: matrix.os != 'windows-latest'
-        run: |
-          for f in rapidtriage/web/static/*.js; do node --check "$f"; done
-
       - name: Build release package
         run: python scripts/build-release.py --output-dir release-ci --skip-build
 
@@ -123,9 +123,13 @@ jobs:
     name: Frontend checks
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    env:
+      GARDEN_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -145,6 +149,13 @@ jobs:
       - name: Install frontend dependencies
         working-directory: frontend
         run: npm ci
+
+      - name: Check changed comments and forensic lint exceptions
+        run: |
+          node --test frontend/scripts/read-comments.test.mjs
+          python scripts/check_comments.py
+          python -m pip install "ruff==0.16.*"
+          python -m unittest tests.test_garden_python
 
       # Committed src/schemas must match rapidtriage/schemas; regenerating here hid drift.
       - name: Check generated schema types
@@ -171,7 +182,12 @@ jobs:
 
       - name: E2E tests
         working-directory: frontend
-        run: npm run e2e
+        env:
+          RAPIDTRIAGE_NO_BROWSER: "1"
+          RAPIDTRIAGE_PYTHON: python
+        run: |
+          npm run e2e
+          node --test e2e/*.test.mjs e2e/console-drive.e2e.mjs
 
   contract-drift:
     name: Vendored contract drift check
@@ -279,6 +295,11 @@ jobs:
         env:
           RAPIDTRIAGE_REQUIRE_NATIVE_EVTX: "1"
         run: python -m unittest -v tests.test_evtx_engine_diff tests.test_evtx_engine_rows_diff tests.test_rapidtriage_native_accel
+
+      - name: Python/Rust streaming row-writer differential
+        env:
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: "1"
+        run: python -m unittest -v tests.test_artifact_row_kernels
 
       - name: EVTX engine benchmark smoke
         run: python scripts/evtx-engine-bench.py --records 20000
@@ -430,7 +451,7 @@ jobs:
       - name: Parity tests (Python vs Rust engine)
         env:
           RAPIDTRIAGE_REQUIRE_RUST_E01_EXTRACT: "1"
-        run: python -m unittest -v tests.test_e01_extract_rust_parity
+        run: python -m unittest -v tests.test_e01_extract_rust_parity tests.test_ntfs_image_media tests.test_live_fingerprint_listing
 
       - name: E01 suite on the Rust engine
         env:
@@ -495,6 +516,11 @@ jobs:
           RAPIDTRIAGE_MEMSCAN_FUZZ_CASES: "5000"
         run: python -m unittest -v tests.test_memscan_rust_parity
 
+      - name: Prefetch XPRESS differential (Python vs Rust engine)
+        env:
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES: "1"
+        run: python -m unittest -v tests.test_prefetch_engine tests.test_r3_prefetch_decoding
+
       - name: Residue suites on the Rust engine
         env:
           RAPIDTRIAGE_MEMSCAN_ENGINE: rust
@@ -502,6 +528,67 @@ jobs:
 
       - name: Benchmark smoke
         run: python scripts/memscan-benchmark.py --sizes 16 --threads 1,4 --json
+
+  rust-textdup:
+    # Rust near-duplicate text comparison of the files stage (engines/rust/crates/rapid-textdup;
+    # default `auto`): crate checks, the PyO3 extension build, the differential suite against
+    # difflib and the Python reference (20,000 fuzzed pairs, pairs and budget accounting, whole-stage
+    # rows byte-identical), the files suite on the Rust engine, and a benchmark smoke.
+    name: Rust near-duplicate text (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["ubuntu-latest","windows-latest","macos-latest"]' || '["ubuntu-latest","windows-latest"]') }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Check crate formatting
+        working-directory: engines/rust
+        run: cargo fmt -p rapid-textdup -- --check
+
+      - name: Clippy
+        working-directory: engines/rust
+        run: |
+          cargo clippy -p rapid-textdup --all-targets --locked -- -D warnings
+          cargo clippy -p rapid-textdup --lib --features python --locked -- -D warnings
+
+      - name: Test crate
+        working-directory: engines/rust
+        run: cargo test -p rapid-textdup --locked --release
+
+      - name: Install package
+        run: |
+          python -m pip install -U pip
+          python -m pip install -e ".[web,test]"
+
+      - name: Build and stage rapid_textdup_native
+        run: python scripts/build-native-accel.py --crate rapid-textdup --json
+
+      - name: Differential and fuzz tests (difflib and Python vs Rust engine)
+        env:
+          RAPIDTRIAGE_REQUIRE_RUST_TEXTDUP: "1"
+        run: python -m unittest -v tests.test_textdup_rust_parity
+
+      - name: Files suite on the Rust engine
+        env:
+          RAPIDTRIAGE_TEXTDUP_ENGINE: rust
+        run: python -m unittest tests.test_rapidtriage_files
+
+      - name: Benchmark smoke
+        run: python scripts/textdup-benchmark.py --shapes 20x2048:5,10x2048:1 --threads 1,4 --json
 
   native-wheels:
     # Platform wheels carrying the Rust engines (hatch_build.py). Each wheel is installed into a
@@ -544,7 +631,7 @@ jobs:
         shell: bash
         run: |
           python -m build --wheel --outdir native-dist
-          python -c "import glob, sysconfig, zipfile; from rapidtriage.core.native_engines import ENGINES; wheels = glob.glob('native-dist/*.whl'); assert len(wheels) == 1 and not wheels[0].endswith('-py3-none-any.whl'), wheels; engines = [n for n in zipfile.ZipFile(wheels[0]).namelist() if n.startswith('rapidtriage/native/')]; expected = ['rapidtriage/native/' + spec.module + sysconfig.get_config_var('EXT_SUFFIX') for spec in ENGINES]; print(wheels[0], engines); assert sorted(engines) == sorted(expected), engines"
+          python -c "import glob, sysconfig, zipfile; from rapidtriage.core.native_engines import ENGINES; wheels = glob.glob('native-dist/*.whl'); assert len(wheels) == 1 and not wheels[0].endswith('-py3-none-any.whl'), wheels; engines = [n for n in zipfile.ZipFile(wheels[0]).namelist() if n.startswith('rapidtriage/native/')]; expected = {'rapidtriage/native/' + spec.module + sysconfig.get_config_var('EXT_SUFFIX') for spec in ENGINES}; print(wheels[0], engines); assert sorted(engines) == sorted(expected), engines"
           # macOS: tagged for the deployment target, not the runner's OS version.
           if [ "$RUNNER_OS" = "macOS" ]; then ls native-dist/*-macosx_11_0_arm64.whl; fi
 
@@ -559,6 +646,10 @@ jobs:
           # The installed package, not the checkout, must be the one imported.
           "$venv_python" -c "import os, sys, rapidtriage; package = os.path.realpath(rapidtriage.__file__); print(package); sys.exit(package.startswith(os.path.realpath(os.environ['GITHUB_WORKSPACE'])))"
           RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1 "$venv_python" "$GITHUB_WORKSPACE/tests/test_native_engines.py" -v
+          RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1 "$venv_python" "$GITHUB_WORKSPACE/tests/test_media_scan_parity.py" -v
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES=1 "$venv_python" -m unittest discover -s "$GITHUB_WORKSPACE/tests" -p test_viewer_sort_scan.py
+          fi
           "$venv_python" -m rapidtriage doctor --no-write-probe
 
       - name: Upload the wheel

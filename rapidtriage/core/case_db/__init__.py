@@ -1,6 +1,7 @@
 """SQLite-backed case database (split from the former case_db.py module)."""
 
 from .base import *
+from .case_memory import *
 from .constants import *
 from .database import *
 from .fts import *

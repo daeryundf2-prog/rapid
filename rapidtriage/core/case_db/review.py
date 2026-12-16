@@ -95,12 +95,12 @@ def load_review_target_match(
             return None
         body = str(row["body"] or "")
         source_path = str(row["file_path"] or row["evidence_path"] or row["title"] or "")
-        source_hashes = {
-            "md5": str(row["file_hash_md5"] or row["evidence_hash_md5"] or ""),
-            "sha1": str(row["file_hash_sha1"] or row["evidence_hash_sha1"] or ""),
-            "sha256": str(row["file_hash_sha256"] or row["evidence_hash_sha256"] or ""),
+        file_hashes = {
+            name: row[f"file_hash_{name}"] for name in ("md5", "sha1", "sha256") if row[f"file_hash_{name}"]
         }
-        source_hashes = {key: value for key, value in source_hashes.items() if value}
+        evidence_hashes = {
+            name: row[f"evidence_hash_{name}"] for name in ("md5", "sha1", "sha256") if row[f"evidence_hash_{name}"]
+        }
         return {
             "source": "documents",
             "citation_id": str(row["citation_id"]),
@@ -118,7 +118,9 @@ def load_review_target_match(
                 "parser_version": str(row["artifact_parser_version"] or "1"),
                 "parser_confidence": row["artifact_confidence"] if row["artifact_confidence"] is not None else 0.65,
                 "source_index": optional_int(row["id"]),
-                "source_hashes": source_hashes,
+                "source_hashes": file_hashes if row["file_path"] else evidence_hashes,
+                "evidence_path": str(row["evidence_path"] or ""),
+                "evidence_hashes": evidence_hashes,
                 "evidence_strength": "indexed-document-match",
                 "reportability": "reviewed-report-candidate",
             },

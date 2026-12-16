@@ -37,7 +37,7 @@ export interface ActiveDerivedOrigin {
 interface DerivedState {
   selected: DerivedSelection | null;
   /** The pane's next-page loader (null when the pane is closed or no page follows). */
-  loadMore: (() => void) | null;
+  loadMore: (() => Promise<void>) | null;
   /** Focus the original-rows panel (set by the mounted pane). */
   focusRows: (() => void) | null;
   /** `analysis_id` of a rebuild this console started and has not seen finish. */
@@ -48,7 +48,7 @@ interface DerivedState {
   graphMode: boolean;
   setGraphMode: (on: boolean) => void;
   select: (selection: DerivedSelection | null) => void;
-  setLoadMore: (loader: (() => void) | null) => void;
+  setLoadMore: (loader: DerivedState["loadMore"]) => void;
   setFocusRows: (focus: (() => void) | null) => void;
   setRebuilding: (analysisId: string | null) => void;
   /** Called right before the pane navigates to the sample's family grid. */

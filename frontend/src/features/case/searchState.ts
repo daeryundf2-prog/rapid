@@ -3,6 +3,26 @@ import type { SavedSearch } from "../../api/caseDb";
 import { DEFAULT_SEARCH_OPTIONS, type SearchOptions } from "../../api/keywordPacks";
 import type { QuestionPack } from "../../api/questionPacks";
 import { searchFromQuestion } from "../../api/questionSearch";
+import { readStoredJson, writeStored } from "../../state/storage";
+
+const RECENT_KEY = "rapidtriage.search.recent";
+/** Searches kept as chips per run; the oldest ones outside the newest search go first. */
+export const MAX_RECENT_SEARCHES = 12;
+/** Runs whose chips are kept. */
+const MAX_RECENT_RUNS = 20;
+
+type RecentSearches = Record<string, string[]>;
+
+function isRecentSearches(value: unknown): value is RecentSearches {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.values(value).every(
+      (list) => Array.isArray(list) && list.every((item) => typeof item === "string"),
+    )
+  );
+}
 
 /**
  * Search terms in the top-bar text (the routed `q`): whitespace/comma separated, a `"quoted
@@ -38,6 +58,9 @@ interface SearchState {
   submittedQuery: string | null;
   options: SearchOptions;
   popoverOpen: boolean;
+  /** Searches run on each run, kept as chips (this browser; plan search §4 "최근 검색"), oldest first. */
+  recent: RecentSearches;
+  setKeywords: (keywords: string[]) => void;
   submitQuery: (query: string, runId: string) => void;
   patchOptions: (patch: Partial<SearchOptions>) => void;
   resetOptions: () => void;
@@ -48,6 +71,17 @@ interface SearchState {
   applyQuestion: (pack: QuestionPack, runId: string) => void;
   /** Another run opened: drop the previous run's draft (keywords and options). */
   enterRun: (runId: string | null) => void;
+  /** Keep the searches just shown as chips of the run (order of first use). */
+  rememberSearches: (runId: string, searches: readonly string[]) => void;
+  forgetSearch: (runId: string, search: string) => void;
+}
+
+function withRun(recent: RecentSearches, runId: string, list: string[]): RecentSearches {
+  const { [runId]: _previous, ...others } = recent;
+  const kept = Object.entries(others).slice(-(MAX_RECENT_RUNS - 1));
+  const next = Object.fromEntries(list.length ? [...kept, [runId, list]] : kept);
+  writeStored(RECENT_KEY, JSON.stringify(next));
+  return next;
 }
 
 function updateOptions(s: SearchState, options: SearchOptions) {
@@ -66,6 +100,8 @@ export const useSearchState = create<SearchState>((set) => ({
   submittedQuery: null,
   options: DEFAULT_SEARCH_OPTIONS,
   popoverOpen: false,
+  recent: readStoredJson(RECENT_KEY, isRecentSearches) ?? {},
+  setKeywords: (keywords) => set({ keywords }),
   submitQuery: (query, runId) =>
     set((s) => ({ submittedQuery: query, keywords: parseSearchQuery(query, s.options.mode), runId })),
   patchOptions: (patch) => set((s) => updateOptions(s, { ...s.options, ...patch })),
@@ -82,6 +118,35 @@ export const useSearchState = create<SearchState>((set) => ({
         limit: typeof search.limit === "number" ? search.limit : s.options.limit,
       },
     })),
+  rememberSearches: (runId, searches) =>
+    set((s) => {
+      const known = s.recent[runId] ?? [];
+      const added = searches.filter((search) => !known.includes(search));
+      if (added.length === 0) return s;
+      const all = [...known, ...added];
+      // Over the cap, the oldest chips outside this search make room.
+      const spare = all.filter((search) => !searches.includes(search));
+      const dropped = new Set(spare.slice(0, Math.max(0, all.length - MAX_RECENT_SEARCHES)));
+      return {
+        recent: withRun(
+          s.recent,
+          runId,
+          all.filter((search) => !dropped.has(search)),
+        ),
+      };
+    }),
+  forgetSearch: (runId, search) =>
+    set((s) => {
+      const known = s.recent[runId] ?? [];
+      if (!known.includes(search)) return s;
+      return {
+        recent: withRun(
+          s.recent,
+          runId,
+          known.filter((item) => item !== search),
+        ),
+      };
+    }),
   applyQuestion: (pack, runId) =>
     set((s) => {
       const search = searchFromQuestion(pack);

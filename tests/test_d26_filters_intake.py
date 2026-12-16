@@ -217,7 +217,7 @@ class D26RowFilterTests(D26RunMixin, unittest.TestCase):
             ("timeline", "from"),
             ("files", "category"),
             ("docs", "matched"),
-            ("indicators", None),
+            ("indicators", "type"),
         ):
             with self.subTest(path=path):
                 rejected = self.client.get(f"{self.url}/{path}?limit=5&event_id=1102")

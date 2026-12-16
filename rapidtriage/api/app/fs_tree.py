@@ -40,7 +40,10 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
+from ...core.jobs import Revision, RunJobStore, open_file_revision
+from .helpers import get_named_output, get_output_path
 from .index_cache import SingleFlightIndexCache
+from .json_rows import StaleIndexError
 
 FS_TREE_MAX_ROWS = 3_000_000
 FS_TREE_MAX_DIRS = 1_000_000
@@ -56,7 +59,7 @@ SPECIAL_IDS = ("orphan", "unallocated", "slack")
 SPECIAL_LABELS = {"orphan": "고아 파일", "unallocated": "미할당 공간", "slack": "슬랙"}
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 _DRIVE = re.compile(r"^[A-Za-z]:[\\/]")
-OUTSIDE_ROOT_MESSAGE = "런의 증거 루트 밖 경로입니다"
+OUTSIDE_ROOT_MESSAGE = "처리 작업의 증거 루트 밖 경로입니다"
 
 
 def _fold(text: str) -> str:
@@ -309,12 +312,26 @@ def clear_fs_index_cache() -> None:
     FS_INDEX_CACHE.clear()
 
 
-def files_output_key(run_id: str, files_path: Path | None) -> tuple[object, ...]:
+def files_output_key(run_id: str, files_path: Path, expected: Revision | None = None) -> tuple[object, ...]:
+    """Tie folder positions to the exact revision used to read the rows."""
     try:
-        stat = files_path.stat() if files_path is not None else None
+        revision = open_file_revision(files_path)
     except OSError:
-        stat = None
-    return (run_id, str(files_path), stat.st_size if stat else -1, stat.st_mtime_ns if stat else -1)
+        revision = None
+    if expected is not None and revision != expected:
+        raise StaleIndexError("files changed after the row index was built")
+    return (run_id, str(files_path), revision)
+
+
+def stable_files_payload(store: RunJobStore, run_id: str) -> tuple[tuple[object, ...], dict[str, object]]:
+    """Never cache old folder positions under the identifier of a replacement."""
+    for _ in range(2):
+        path = get_output_path(store, run_id, "files")
+        key = files_output_key(run_id, path)
+        payload = get_named_output(store, run_id, "files")
+        if key[-1] is not None and key == files_output_key(run_id, path):
+            return key, payload
+    raise HTTPException(status_code=409, detail="파일 분석 결과가 계속 변경되고 있습니다. 다시 요청해 주세요.")
 
 
 # --- request parsing -------------------------------------------------------------------
@@ -323,7 +340,7 @@ def files_output_key(run_id: str, files_path: Path | None) -> tuple[object, ...]
 def parse_scope(value: str | None) -> str:
     text = (value or "candidates").strip() or "candidates"
     if text not in SCOPES:
-        raise HTTPException(status_code=422, detail="scope는 candidates(후보) 또는 inventory(기타 파일)여야 합니다")
+        raise HTTPException(status_code=422, detail="scope는 candidates(후보) 또는 inventory(후보 외 파일)여야 합니다")
     return text
 
 

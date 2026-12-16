@@ -4038,240 +4038,132 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertIn("entry_id", comparison["compared_canonical_fields"])
             self.assertIn("target_path", comparison["compared_canonical_fields"])
 
-    def test_cross_tool_validate_compares_shellbags_rows(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            rapid = root / "rapid-shellbags.json"
-            reference = root / "sbecmd.csv"
-            rapid.write_text(
-                json.dumps(
-                    {
-                        "artifacts": [
-                            {
-                                "artifact_type": "shellbags-bagmru-entry",
-                                "details": {
-                                    "artifact_family": "shellbags",
-                                    "bag_path": r"Desktop\Cases",
-                                    "mru_order": 2,
-                                    "timestamp": "2024-08-09T10:11:12+00:00",
-                                    "shell_item_type": "directory",
-                                    "source_path": r"C:\Users\alice\NTUSER.DAT",
-                                },
-                            }
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-            reference.write_text(
-                "ArtifactFamily,BagPath,MRUOrder,LastAccessTime,ShellItemType,SourceFile\n"
+    def test_cross_tool_validate_compares_single_reference_rows(self) -> None:
+        cases = [
+            {
+                "name": "shellbags",
+                "reference_name": "sbecmd.csv",
+                "artifact_type": "shellbags-bagmru-entry",
+                "details": {
+                    "artifact_family": "shellbags",
+                    "bag_path": r"Desktop\Cases",
+                    "mru_order": 2,
+                    "timestamp": "2024-08-09T10:11:12+00:00",
+                    "shell_item_type": "directory",
+                    "source_path": r"C:\Users\alice\NTUSER.DAT",
+                },
+                "reference_csv": "ArtifactFamily,BagPath,MRUOrder,LastAccessTime,ShellItemType,SourceFile\n"
                 r"shellbags,Desktop\Cases,2,2024-08-09T10:11:12+00:00,directory,C:\Users\alice\NTUSER.DAT"
                 "\n",
-                encoding="utf-8",
-            )
-
-            stdout = io.StringIO()
-            with contextlib.redirect_stdout(stdout):
-                exit_code = main(
-                    [
-                        "cross-tool-validate",
-                        "--rapid-output",
-                        str(rapid),
-                        "--reference-output",
-                        f"shellbagsexplorer={reference}",
-                        "--backlog-item",
-                        "15",
-                        "--min-overlap",
-                        "1.0",
-                        "--json",
-                    ]
-                )
-
-            self.assertEqual(exit_code, 0)
-            payload = json.loads(stdout.getvalue())
-            self.assertEqual(payload["status"], "pass")
-            comparison = payload["comparisons"][0]["user_activity_field_comparison"]
-            self.assertGreaterEqual(comparison["common_record_count"], 1)
-            self.assertEqual(comparison["mismatch_count"], 0)
-            self.assertIn("bag_path", comparison["compared_canonical_fields"])
-            self.assertIn("mru_order", comparison["compared_canonical_fields"])
-
-    def test_cross_tool_validate_compares_prefetch_rows(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            rapid = root / "rapid-prefetch.json"
-            reference = root / "pecmd.csv"
-            rapid.write_text(
-                json.dumps(
-                    {
-                        "artifacts": [
-                            {
-                                "artifact_type": "windows-prefetch-entry",
-                                "details": {
-                                    "artifact_family": "prefetch",
-                                    "target_path": r"C:\Windows\System32\cmd.exe",
-                                    "file_name": "CMD.EXE-12345678.pf",
-                                    "timestamp": "2024-09-01T01:02:03+00:00",
-                                    "access_count": 9,
-                                    "source_path": r"C:\Windows\Prefetch\CMD.EXE-12345678.pf",
-                                },
-                            }
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-            reference.write_text(
-                "ArtifactFamily,Path,FileName,LastRun,RunCount,SourceFile\n"
+                "tool": "shellbagsexplorer",
+                "backlog_item": "15",
+                "min_overlap": "1.0",
+                "comparison": "user_activity_field_comparison",
+                "fields": ("bag_path", "mru_order"),
+            },
+            {
+                "name": "prefetch",
+                "reference_name": "pecmd.csv",
+                "artifact_type": "windows-prefetch-entry",
+                "details": {
+                    "artifact_family": "prefetch",
+                    "target_path": r"C:\Windows\System32\cmd.exe",
+                    "file_name": "CMD.EXE-12345678.pf",
+                    "timestamp": "2024-09-01T01:02:03+00:00",
+                    "access_count": 9,
+                    "source_path": r"C:\Windows\Prefetch\CMD.EXE-12345678.pf",
+                },
+                "reference_csv": "ArtifactFamily,Path,FileName,LastRun,RunCount,SourceFile\n"
                 r"prefetch,C:\Windows\System32\cmd.exe,CMD.EXE-12345678.pf,"
                 r"2024-09-01T01:02:03+00:00,9,C:\Windows\Prefetch\CMD.EXE-12345678.pf"
                 "\n",
-                encoding="utf-8",
-            )
-
-            stdout = io.StringIO()
-            with contextlib.redirect_stdout(stdout):
-                exit_code = main(
-                    [
-                        "cross-tool-validate",
-                        "--rapid-output",
-                        str(rapid),
-                        "--reference-output",
-                        f"pecmd={reference}",
-                        "--backlog-item",
-                        "16",
-                        "--min-overlap",
-                        "0.75",
-                        "--json",
-                    ]
-                )
-
-            self.assertEqual(exit_code, 0)
-            payload = json.loads(stdout.getvalue())
-            self.assertEqual(payload["status"], "pass")
-            comparison = payload["comparisons"][0]["user_activity_field_comparison"]
-            self.assertGreaterEqual(comparison["common_record_count"], 1)
-            self.assertEqual(comparison["mismatch_count"], 0)
-            self.assertIn("access_count", comparison["compared_canonical_fields"])
-            self.assertIn("target_path", comparison["compared_canonical_fields"])
-
-    def test_cross_tool_validate_compares_lnk_rows(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            rapid = root / "rapid-lnk.json"
-            reference = root / "lecmd.csv"
-            rapid.write_text(
-                json.dumps(
-                    {
-                        "artifacts": [
-                            {
-                                "artifact_type": "lnk-shelllink-entry",
-                                "details": {
-                                    "artifact_family": "lnk",
-                                    "target_path": r"C:\Users\alice\Documents\case.docx",
-                                    "file_name": "case.lnk",
-                                    "timestamp": "2024-10-11T12:13:14+00:00",
-                                    "tracker_guid": "{12345678-1234-1234-1234-1234567890ab}",
-                                    "source_path": r"C:\Users\alice\AppData\Roaming\Microsoft\Windows\Recent\case.lnk",
-                                },
-                            }
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-            reference.write_text(
-                "ArtifactFamily,TargetPath,FileName,Timestamp,TrackerGuid,SourceFile\n"
+                "tool": "pecmd",
+                "backlog_item": "16",
+                "min_overlap": "0.75",
+                "comparison": "user_activity_field_comparison",
+                "fields": ("access_count", "target_path"),
+            },
+            {
+                "name": "lnk",
+                "reference_name": "lecmd.csv",
+                "artifact_type": "lnk-shelllink-entry",
+                "details": {
+                    "artifact_family": "lnk",
+                    "target_path": r"C:\Users\alice\Documents\case.docx",
+                    "file_name": "case.lnk",
+                    "timestamp": "2024-10-11T12:13:14+00:00",
+                    "tracker_guid": "{12345678-1234-1234-1234-1234567890ab}",
+                    "source_path": r"C:\Users\alice\AppData\Roaming\Microsoft\Windows\Recent\case.lnk",
+                },
+                "reference_csv": "ArtifactFamily,TargetPath,FileName,Timestamp,TrackerGuid,SourceFile\n"
                 r"lnk,C:\Users\alice\Documents\case.docx,case.lnk,2024-10-11T12:13:14+00:00,"
                 r"{12345678-1234-1234-1234-1234567890ab},C:\Users\alice\AppData\Roaming\Microsoft\Windows\Recent\case.lnk"
                 "\n",
-                encoding="utf-8",
-            )
-
-            stdout = io.StringIO()
-            with contextlib.redirect_stdout(stdout):
-                exit_code = main(
-                    [
-                        "cross-tool-validate",
-                        "--rapid-output",
-                        str(rapid),
-                        "--reference-output",
-                        f"lecmd={reference}",
-                        "--backlog-item",
-                        "17",
-                        "--min-overlap",
-                        "0.75",
-                        "--json",
-                    ]
-                )
-
-            self.assertEqual(exit_code, 0)
-            payload = json.loads(stdout.getvalue())
-            self.assertEqual(payload["status"], "pass")
-            comparison = payload["comparisons"][0]["user_activity_field_comparison"]
-            self.assertGreaterEqual(comparison["common_record_count"], 1)
-            self.assertEqual(comparison["mismatch_count"], 0)
-            self.assertIn("tracker_guid", comparison["compared_canonical_fields"])
-            self.assertIn("target_path", comparison["compared_canonical_fields"])
-
-    def test_cross_tool_validate_compares_windows_system_rows(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            rapid = root / "rapid-windows-system.json"
-            reference = root / "velociraptor.csv"
-            rapid.write_text(
-                json.dumps(
-                    {
-                        "artifacts": [
-                            {
-                                "artifact_type": "windows-scheduled-task",
-                                "details": {
-                                    "artifact_family": "task",
-                                    "task_uri": r"\SecurityUpdater",
-                                    "command": r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -enc AAAA",
-                                    "principal": "SYSTEM",
-                                    "trigger": "LogonTrigger",
-                                    "source_path": r"C:\Windows\System32\Tasks\SecurityUpdater",
-                                },
-                            }
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-            reference.write_text(
-                "Family,TaskURI,Command,Principal,Trigger,SourceFile\n"
+                "tool": "lecmd",
+                "backlog_item": "17",
+                "min_overlap": "0.75",
+                "comparison": "user_activity_field_comparison",
+                "fields": ("tracker_guid", "target_path"),
+            },
+            {
+                "name": "windows-system",
+                "reference_name": "velociraptor.csv",
+                "artifact_type": "windows-scheduled-task",
+                "details": {
+                    "artifact_family": "task",
+                    "task_uri": r"\SecurityUpdater",
+                    "command": r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -enc AAAA",
+                    "principal": "SYSTEM",
+                    "trigger": "LogonTrigger",
+                    "source_path": r"C:\Windows\System32\Tasks\SecurityUpdater",
+                },
+                "reference_csv": "Family,TaskURI,Command,Principal,Trigger,SourceFile\n"
                 r"task,\SecurityUpdater,C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe -enc AAAA,"
                 r"SYSTEM,LogonTrigger,C:\Windows\System32\Tasks\SecurityUpdater"
                 "\n",
-                encoding="utf-8",
-            )
-
-            stdout = io.StringIO()
-            with contextlib.redirect_stdout(stdout):
-                exit_code = main(
-                    [
-                        "cross-tool-validate",
-                        "--rapid-output",
-                        str(rapid),
-                        "--reference-output",
-                        f"velociraptor={reference}",
-                        "--backlog-item",
-                        "18",
-                        "--min-overlap",
-                        "0.75",
-                        "--json",
-                    ]
+                "tool": "velociraptor",
+                "backlog_item": "18",
+                "min_overlap": "0.75",
+                "comparison": "system_artifact_field_comparison",
+                "fields": ("task_uri", "command"),
+            },
+        ]
+        for case in cases:
+            with self.subTest(case["name"]), tempfile.TemporaryDirectory() as tmp_dir:
+                root = Path(tmp_dir)
+                rapid = root / f"rapid-{case['name']}.json"
+                reference = root / case["reference_name"]
+                rapid.write_text(
+                    json.dumps({"artifacts": [{"artifact_type": case["artifact_type"], "details": case["details"]}]}),
+                    encoding="utf-8",
                 )
+                reference.write_text(case["reference_csv"], encoding="utf-8")
 
-            self.assertEqual(exit_code, 0)
-            payload = json.loads(stdout.getvalue())
-            self.assertEqual(payload["status"], "pass")
-            comparison = payload["comparisons"][0]["system_artifact_field_comparison"]
-            self.assertGreaterEqual(comparison["common_record_count"], 1)
-            self.assertEqual(comparison["mismatch_count"], 0)
-            self.assertIn("task_uri", comparison["compared_canonical_fields"])
-            self.assertIn("command", comparison["compared_canonical_fields"])
+                stdout = io.StringIO()
+                with contextlib.redirect_stdout(stdout):
+                    exit_code = main(
+                        [
+                            "cross-tool-validate",
+                            "--rapid-output",
+                            str(rapid),
+                            "--reference-output",
+                            f"{case['tool']}={reference}",
+                            "--backlog-item",
+                            case["backlog_item"],
+                            "--min-overlap",
+                            case["min_overlap"],
+                            "--json",
+                        ]
+                    )
+
+                self.assertEqual(exit_code, 0)
+                payload = json.loads(stdout.getvalue())
+                self.assertEqual(payload["status"], "pass")
+                comparison = payload["comparisons"][0][case["comparison"]]
+                self.assertGreaterEqual(comparison["common_record_count"], 1)
+                self.assertEqual(comparison["mismatch_count"], 0)
+                for field in case["fields"]:
+                    self.assertIn(field, comparison["compared_canonical_fields"])
 
     def test_cross_tool_validate_compares_browser_storage_and_timeline_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -7069,57 +6961,48 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertTrue(all(item["status"] == "external-evidence-required" for item in payload["items"]))
             self.assertTrue(payload["items"][7]["checks"]["verifier_schema_updated"])
 
-    def test_hostile_evidence_containment_template_script_writes_required_items(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            output_path = Path(tmp_dir) / "hostile-evidence-containment.template.json"
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "scripts/hostile-evidence-containment-template.py",
-                    "--output",
-                    str(output_path),
-                    "--json",
-                ],
-                cwd=Path(__file__).resolve().parent.parent,
-                encoding="utf-8", text=True,
-                capture_output=True,
-                check=False,
-            )
+    def test_external_evidence_template_scripts_write_required_items(self) -> None:
+        cases = [
+            (
+                "hostile-evidence-containment",
+                "hostile-evidence-containment-v1",
+                "hostile-evidence-containment-9-13",
+                range(9, 14),
+                "os_level_sandbox_enabled",
+            ),
+            (
+                "independent-operations-evidence",
+                "independent-operations-evidence-v1",
+                "independent-validation-operations-14-18",
+                range(14, 19),
+                "signed_report_attached",
+            ),
+        ]
+        for script, profile_version, scope, numbers, unchecked in cases:
+            with self.subTest(script), tempfile.TemporaryDirectory() as tmp_dir:
+                output_path = Path(tmp_dir) / f"{script}.template.json"
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        f"scripts/{script}-template.py",
+                        "--output",
+                        str(output_path),
+                        "--json",
+                    ],
+                    cwd=Path(__file__).resolve().parent.parent,
+                    encoding="utf-8", text=True,
+                    capture_output=True,
+                    check=False,
+                )
 
-            self.assertEqual(result.returncode, 0, result.stderr)
-            payload = json.loads(output_path.read_text(encoding="utf-8"))
-            self.assertEqual(payload["profile_version"], "hostile-evidence-containment-v1")
-            self.assertEqual(payload["scope"], "hostile-evidence-containment-9-13")
-            self.assertEqual([item["number"] for item in payload["items"]], list(range(9, 14)))
-            self.assertEqual(len(payload["evidence_package_hash"]), 64)
-            self.assertTrue(all(item["status"] == "external-evidence-required" for item in payload["items"]))
-            self.assertFalse(payload["items"][1]["checks"]["os_level_sandbox_enabled"])
-
-    def test_independent_operations_evidence_template_script_writes_required_items(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            output_path = Path(tmp_dir) / "independent-operations-evidence.template.json"
-            result = subprocess.run(
-                [
-                    sys.executable,
-                    "scripts/independent-operations-evidence-template.py",
-                    "--output",
-                    str(output_path),
-                    "--json",
-                ],
-                cwd=Path(__file__).resolve().parent.parent,
-                encoding="utf-8", text=True,
-                capture_output=True,
-                check=False,
-            )
-
-            self.assertEqual(result.returncode, 0, result.stderr)
-            payload = json.loads(output_path.read_text(encoding="utf-8"))
-            self.assertEqual(payload["profile_version"], "independent-operations-evidence-v1")
-            self.assertEqual(payload["scope"], "independent-validation-operations-14-18")
-            self.assertEqual([item["number"] for item in payload["items"]], list(range(14, 19)))
-            self.assertEqual(len(payload["evidence_package_hash"]), 64)
-            self.assertTrue(all(item["status"] == "external-evidence-required" for item in payload["items"]))
-            self.assertFalse(payload["items"][1]["checks"]["signed_report_attached"])
+                self.assertEqual(result.returncode, 0, result.stderr)
+                payload = json.loads(output_path.read_text(encoding="utf-8"))
+                self.assertEqual(payload["profile_version"], profile_version)
+                self.assertEqual(payload["scope"], scope)
+                self.assertEqual([item["number"] for item in payload["items"]], list(numbers))
+                self.assertEqual(len(payload["evidence_package_hash"]), 64)
+                self.assertTrue(all(item["status"] == "external-evidence-required" for item in payload["items"]))
+                self.assertFalse(payload["items"][1]["checks"][unchecked])
 
     def test_case_backup_and_restore_commands_copy_database_with_hashes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -147,7 +147,8 @@ families:
     value_labels:
       parsed: 해석됨
       inventory: 목록만
-  rules: []
+  rules:
+  - antiforensics.launch_agent_runs_something_changeable
 - id: macos-user-profile
   label: macOS 사용자 계정
   types:

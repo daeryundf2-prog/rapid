@@ -12,13 +12,17 @@ from __future__ import annotations
 
 import datetime as dt
 import gc
+import itertools
 import json
 import re
+import sqlite3
 import time
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
 
-from ..case_db import CaseDatabase
+from ..case_db.database import CaseDatabase, iter_output_member
+from ..case_db.run_attribution import RUN_IMPORTED_ACTION, attributed_evidence_source_id
+from ..docs import extract_document_text
 
 CASE_DB_FILE_NAME = "rapidtriage-case.db"
 DOCS_TEXT_SPOOL_NAME = "rapidtriage-docs-text.tmp.jsonl"
@@ -86,6 +90,44 @@ def iter_document_text_spool(path: Path) -> Iterator[tuple[str, str, str | None]
             yield str(doc_path), str(text), (str(error) if error else None)
 
 
+def _previous_document_texts(connection: sqlite3.Connection, case_id: str, source_id: int) -> sqlite3.Cursor:
+    return connection.execute(
+        """
+        SELECT f.path, d.field_name, d.body, COALESCE(e.error, '') AS error
+        FROM indexed_document AS d
+        LEFT JOIN file_record AS f ON f.id = d.file_record_id AND f.evidence_source_id = d.evidence_source_id
+        LEFT JOIN (
+            SELECT target_id, MAX(error) AS error FROM audit_event
+            WHERE case_id = ? AND action = 'document-text-extraction' AND target_type = 'indexed_document'
+            GROUP BY target_id
+        ) AS e ON e.target_id = CAST(d.id AS TEXT)
+        WHERE d.evidence_source_id = ? AND d.source_type = 'document' ORDER BY d.id
+        """, (case_id, source_id),
+    )
+
+
+def _resume_document_texts(
+    outputs: Mapping[str, object], stored: Iterator[sqlite3.Row] | None,
+) -> Iterator[tuple[str, str, str]]:
+    """Recover the prior indexed text of a reused document or extract its current candidate."""
+    for row in iter_output_member(outputs, "docs", "candidates"):
+        if not isinstance(row, Mapping):
+            continue
+        path = Path(str(row.get("path") or ""))
+        kind = str(row.get("kind") or "")
+        previous = next(stored, None) if stored is not None else None
+        if previous is not None and previous["path"] == str(path) and previous["field_name"] == kind:
+            yield str(path), previous["body"], previous["error"]
+            continue
+        try:
+            result = extract_document_text(path, kind)
+        except Exception as exc:
+            yield str(path), "", f"{type(exc).__name__}: {exc}"
+        else:
+            error = f"{result.status}: {result.reason}" if result.status in {"encrypted", "binary-rejected", "unsupported"} else ""
+            yield str(path), result.text, error
+
+
 def remove_case_db_files(db_path: Path) -> None:
     for suffix in _SQLITE_SIDECAR_SUFFIXES:
         candidate = db_path.with_name(db_path.name + suffix)
@@ -114,11 +156,66 @@ def legacy_run_case_ids(output_dir: Path) -> list[str]:
     return [legacy] if legacy != run_case_id(output_dir) else []
 
 
+def _same_indexed_rows(connection: sqlite3.Connection, previous: int, current: int) -> bool:
+    """Compare the ordered import and its links, independent of citation allocation and import time."""
+    tables = ("evidence_source", "file_record", "artifact", "indexed_document", "event")
+    foreign_tables = {"parent_id": "file_record", "file_record_id": "file_record", "artifact_id": "artifact"}
+    generated = {"citation_id", "evidence_source_id", "added_at", "indexed_at"}
+    offsets = [{}, {}]
+    for table in tables:
+        scope = "id" if table == "evidence_source" else "evidence_source_id"
+        for values, source_id in zip(offsets, (previous, current)):
+            values["source"] = source_id
+            values[table] = connection.execute(
+                f"SELECT MIN(id) FROM {table} WHERE {scope} = ?", (source_id,)
+            ).fetchone()[0]
+        fields = []
+        for column in connection.execute(f"PRAGMA table_info({table})"):
+            name = column["name"]
+            if name in generated or (table == "artifact" and name == "created_at"):
+                continue
+            relative_to = table if name == "id" else foreign_tables.get(name)
+            quoted = '"' + name.replace('"', '""') + '"'
+            fields.append(f"{quoted} - :{relative_to}" if relative_to else quoted)
+        rows = f"SELECT {', '.join(fields)} FROM {table} WHERE {scope} = :source ORDER BY id"
+        old, new = (connection.execute(rows, values) for values in offsets)
+        if any(a != b for a, b in itertools.zip_longest(old, new)):
+            return False
+    return True
+
+
+def _last_completed_source(
+    connection: sqlite3.Connection, summary: Mapping[str, object], case_id: str, fingerprint: str | None,
+) -> int | None:
+    latest = connection.execute("SELECT MAX(id) FROM evidence_source WHERE case_id = ?", (case_id,)).fetchone()[0]
+    if latest is None or attributed_evidence_source_id(connection, summary) != latest:
+        return None
+    receipt = connection.execute(
+        "SELECT params_json FROM audit_event WHERE case_id = ? AND action = ? ORDER BY id DESC LIMIT 1",
+        (case_id, RUN_IMPORTED_ACTION),
+    ).fetchone()
+    if receipt is None:
+        return None
+    try:
+        params = json.loads(receipt[0])
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(params, Mapping) or params.get("evidence_source_id", latest) != latest:
+        return None
+    if params.get("input_fingerprint", fingerprint) != fingerprint:
+        return None
+    return latest
+
+
 def build_run_case_db(
     output_dir: Path,
     outputs: Mapping[str, object],
     *,
     root: str,
+    run_id: str = "",
+    input_fingerprint: str | None = None,
+    same_evidence: bool = True,
+    docs_reused: bool = False,
     source: Mapping[str, object] | None = None,
     docs_text_spool: Path | None = None,
     on_progress: Callable[[int, str], None] | None = None,
@@ -144,34 +241,58 @@ def build_run_case_db(
         "source": dict(source or {}),
         "outputs": {key: str(value) for key, value in outputs.items()},
     }
-    document_texts = (
-        iter_document_text_spool(docs_text_spool)
-        if docs_text_spool is not None and docs_text_spool.is_file()
-        else None
-    )
+    document_texts = None
     # The import allocates millions of short-lived rows; in a run process
     # holding large live object graphs every cyclic-GC pass walks all of them
     # (refcounting still frees the rows), so the collector is paused for the
     # import and restored afterwards.
     gc_was_enabled = gc.isenabled()
     gc.disable()
+    created = False
     try:
-        remove_case_db_files(db_path)
-        database = CaseDatabase(db_path, bulk_load=True)
-        database.initialize()
-        result = database.import_run_output(
-            summary,
-            case_id=str(record["case_id"]),
-            case_name=f"RapidTriage run {output_dir.name}",
-            document_texts=document_texts,
-            hash_files=False,
-            on_progress=case_db_import_reporter(on_progress) if on_progress is not None else None,
-        )
-    except Exception as exc:  # persist failure must not fail the run
         try:
-            remove_case_db_files(db_path)
-        except OSError:
+            db_path.touch(exist_ok=False)
+            created = True
+        except FileExistsError:
             pass
+        database = CaseDatabase(db_path, bulk_load=created)
+        with database.atomic_run_import() as (importer, connection):
+            case_ids = [run_case_id(output_dir), *legacy_run_case_ids(output_dir)]
+            if run_id:
+                case_ids.insert(0, f"run-{run_id}")
+            cases = {row[0] for row in connection.execute("SELECT case_id FROM case_record")}
+            case_id = next((candidate for candidate in case_ids if candidate in cases), run_case_id(output_dir))
+            record["case_id"] = case_id
+            previous = _last_completed_source(connection, summary, case_id, input_fingerprint) if same_evidence else None
+            if docs_text_spool is not None:
+                if docs_text_spool.is_file():
+                    document_texts = iter_document_text_spool(docs_text_spool)
+                else:
+                    stored = _previous_document_texts(connection, case_id, previous) if docs_reused and previous is not None else None
+                    if stored is not None:
+                        record["document_text_source"] = "previous-index-with-extraction-fallback"
+                    document_texts = _resume_document_texts(outputs, stored)
+            result = importer.import_run_output(
+                summary,
+                case_id=case_id,
+                case_name=f"RapidTriage run {output_dir.name}",
+                document_texts=document_texts,
+                hash_files=False,
+                input_fingerprint=input_fingerprint,
+                on_progress=case_db_import_reporter(on_progress) if on_progress is not None else None,
+            )
+            if previous is not None:
+                current = connection.execute("SELECT MAX(id) FROM evidence_source WHERE case_id = ?", (case_id,)).fetchone()[0]
+                if _same_indexed_rows(connection, previous, current):
+                    # WHY: Keep the original row identity of every verdict when the imported evidence is identical.
+                    connection.rollback()
+                    record["reused"] = True
+    except Exception as exc:  # persist failure must not fail the run
+        if created:
+            try:
+                remove_case_db_files(db_path)
+            except OSError:
+                pass
         record.update(
             {
                 "status": "failed",

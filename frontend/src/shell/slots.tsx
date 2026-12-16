@@ -13,6 +13,9 @@
  */
 
 import { type ComponentType, type ReactNode, useSyncExternalStore } from "react";
+import { ErrorBoundary } from "../components/ErrorBoundary";
+import type { Route } from "../router";
+import { useAppStore } from "../state/store";
 
 export interface SlotProps {
   tree: Record<never, never>;
@@ -79,16 +82,50 @@ export function useSlotComponent<N extends SlotName>(name: N): ComponentType<Slo
 
 type SlotElementProps<N extends SlotName> = { name: N; fallback?: ReactNode } & SlotProps[N];
 
+const SLOT_LABELS: Record<SlotName, string> = {
+  tree: "탐색 트리",
+  grid: "목록",
+  viewer: "원본 뷰어",
+  "run-dialog": "실행 대화상자",
+  "case-picker": "케이스 선택",
+  "integrity-seal": "무결성 표시",
+  "status-extra": "상태 표시",
+};
+
+const componentIds = new WeakMap<AnySlotComponent, number>();
+let nextComponentId = 1;
+
+function componentId(component: AnySlotComponent): number {
+  let id = componentIds.get(component);
+  if (!id) {
+    id = nextComponentId++;
+    componentIds.set(component, id);
+  }
+  return id;
+}
+
+function slotRouteKey(name: SlotName, route: Route): string {
+  if (name === "viewer") {
+    return `${route.runId ?? ""}|${route.row?.collection ?? ""}|${route.row?.locator ?? ""}|${route.mode ?? ""}`;
+  }
+  if (name === "grid") {
+    return `${route.runId ?? ""}|${route.collection ?? ""}|${route.kind ?? ""}|${route.analysisId ?? ""}`;
+  }
+  return route.runId ?? "";
+}
+
 /** Render whatever is registered for `name` (or `fallback`). */
 export function Slot<N extends SlotName>(props: SlotElementProps<N>) {
   const { name, fallback = null, ...rest } = props;
   const Component = useSlotComponent(name) as ComponentType<Record<string, unknown>> | undefined;
+  const routeKey = useAppStore((s) => slotRouteKey(name, s.route));
   if (!Component) return <>{fallback}</>;
-  return <Component {...(rest as Record<string, unknown>)} />;
-}
-
-/** Tests only. */
-export function resetSlots(): void {
-  stacks.clear();
-  emit();
+  return (
+    <ErrorBoundary
+      label={SLOT_LABELS[name]}
+      resetKey={`${componentId(Component as AnySlotComponent)}:${routeKey}`}
+    >
+      <Component {...(rest as Record<string, unknown>)} />
+    </ErrorBoundary>
+  );
 }

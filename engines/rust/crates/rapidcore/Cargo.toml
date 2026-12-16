@@ -11,7 +11,8 @@ crate-type = ["rlib", "cdylib"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+serde_json = { version = "1", features = ["raw_value"] }
+memchr = "2"
 pyo3 = { version = "0.22", features = ["extension-module"], optional = true }
 
 [build-dependencies]

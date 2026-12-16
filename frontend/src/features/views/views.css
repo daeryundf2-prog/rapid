@@ -601,6 +601,7 @@
 }
 
 .tl-strip-count {
+  white-space: normal;
   font-weight: 400;
   color: var(--text-muted);
 }

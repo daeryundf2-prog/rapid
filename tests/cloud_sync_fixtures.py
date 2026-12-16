@@ -67,7 +67,7 @@ def odl_record(ms: int, code_file: str, function: str, params: Sequence[str] = (
 def odl_file(records: Sequence[bytes], *, compressed: bool) -> bytes:
     header = b"EBFGONED" + struct.pack("<I", 2) + bytes(0x100 - 12)
     body = b"".join(records)
-    return header + (gzip.compress(body) if compressed else body)
+    return header + (gzip.compress(body, mtime=0) if compressed else body)
 
 
 def build_onedrive(root: Path, *, user: str = "alice", uploads: int = 3, corrupt_log: bool = False) -> dict[str, Path]:

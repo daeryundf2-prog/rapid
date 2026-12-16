@@ -97,7 +97,7 @@ const KIND_LABELS: Record<string, string> = {
   "macos-knowledgec": "macOS 활동 기록(KnowledgeC)",
   "macos-unified-log": "macOS 통합 로그",
   "files:candidates": "파일(후보)",
-  "files:inventory": "파일(인벤토리)",
+  "files:inventory": "후보 외 파일(인벤토리)",
 };
 
 export function kindLabel(kind: string): string {
@@ -244,7 +244,7 @@ export function derivedCitation(
   row: Pick<DerivedRow, "normalized" | "count">,
   runId: string,
 ): string {
-  return `통합:${DERIVED_TABLE_LABELS[table]}/${row.normalized}; 건수=${row.count}; 런=${runId}`;
+  return `통합:${DERIVED_TABLE_LABELS[table]}/${row.normalized}; 건수=${row.count}; 처리 작업=${runId}`;
 }
 
 /** The grid route that opens a sample's original row selected (row index = the JSONL record index). */

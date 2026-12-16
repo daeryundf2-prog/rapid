@@ -340,7 +340,7 @@ class RunControlPipelineTests(unittest.TestCase):
         self.assertEqual(Path(summary["outputs"]["plan"]).resolve(), (self.output_dir / PLAN_FILE_NAME).resolve())
         audit = load_json(self.output_dir / "rapidtriage-run-audit.json")
         self.assertEqual(audit["provenance"]["options"]["skip_groups"], ["messaging"])
-        self.assertTrue(any("부분 런" in note for note in audit.get("notes") or audit["provenance"].get("notes") or []))
+        self.assertTrue(any("부분 처리 작업" in note for note in audit.get("notes") or audit["provenance"].get("notes") or []))
         checkpoints = load_json(self.output_dir / "rapidtriage-run-checkpoints.json")
         rows = {row["stage"]: row for row in checkpoints["checkpoints"]}
         self.assertEqual(rows["artifacts-email"]["status"], "skipped")
@@ -541,7 +541,7 @@ class JobStoreTests(unittest.TestCase):
                 store.retry("old1")
                 self.assertFalse(submit.call_args.args[0].resume)
             store._jobs["done"] = RunJob(run_id="done", request=request, status="completed")
-            with self.assertRaisesRegex(ValueError, "실패·취소·중단된 런만"):
+            with self.assertRaisesRegex(ValueError, "실패·취소·중단된 처리 작업만"):
                 store.retry("done")
 
 
@@ -583,13 +583,13 @@ class RunPlanApiTests(unittest.TestCase):
             self.assertEqual(again.status_code, 304)
             control = client.post(f"/api/runs/{run_id}/plan/control", json={"action": "cancel", "targets": [{"task": "eventlog"}]})
             self.assertEqual(control.status_code, 409)
-            self.assertEqual(control.json()["detail"], "실행 중인 런이 아닙니다")
+            self.assertEqual(control.json()["detail"], "실행 중인 처리 작업이 아닙니다")
             self.assertEqual(client.post("/api/runs/nope/plan/control", json={"action": "finish"}).status_code, 404)
             summary = client.get(f"/api/runs/{run_id}/summary").json()
             self.assertEqual(summary["safety"]["skip_groups"], ["mobile", "cloud"])
             retry = client.post(f"/api/runs/{run_id}/retry", json={"resume": True})
             self.assertEqual(retry.status_code, 409)
-            self.assertEqual(retry.json()["detail"], "실패·취소·중단된 런만 다시 실행할 수 있습니다")
+            self.assertEqual(retry.json()["detail"], "실패·취소·중단된 처리 작업만 다시 실행할 수 있습니다")
 
     def test_live_tree_artifacts_and_control_while_running(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -646,7 +646,7 @@ class RunPlanApiTests(unittest.TestCase):
                 self.assertEqual(client.get("/api/runs/live1/artifacts", params={"kind": "browser", "limit": 5}).json()["artifacts"], {})
                 timeline = client.get("/api/runs/live1/timeline")
                 self.assertEqual(timeline.status_code, 409)
-                self.assertIn("런 마무리 후 사용할 수 있습니다", timeline.json()["detail"])
+                self.assertIn("처리 작업 마무리 후 사용할 수 있습니다", timeline.json()["detail"])
                 runs = client.get("/api/runs").json()["runs"]
                 row = [item for item in runs if item["run_id"] == "live1"][0]
                 self.assertEqual(row["progress"]["plan_counts"]["completed"], 2)

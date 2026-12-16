@@ -35,6 +35,7 @@ from rapidtriage.core import (
     memscan,
     native_engines,
     ntfs_native,
+    textdup_engine,
 )
 from rapidtriage.core.artifact_store import ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES
 from rapidtriage.core.run import run_triage_mode
@@ -93,6 +94,8 @@ def stale_builds() -> Iterator[None]:
         stack.callback(ntfs_native.load_native_ntfs_parser.cache_clear)
         collect_engine.load_collect_extension.cache_clear()
         stack.callback(collect_engine.load_collect_extension.cache_clear)
+        textdup_engine.load_textdup_extension.cache_clear()
+        stack.callback(textdup_engine.load_textdup_extension.cache_clear)
         stack.enter_context(unittest.mock.patch.object(native_engines, "checkout_source_digest", return_value="a" * 64))
         yield
 

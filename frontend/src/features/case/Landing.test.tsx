@@ -11,7 +11,7 @@ import { mockFetch, renderWithQuery } from "./testUtils";
 
 afterEach(() => {
   cleanup();
-  useAppStore.setState({ runs: [] });
+  useAppStore.setState({ runs: [], runsStatus: "loading" });
   vi.unstubAllGlobals();
 });
 
@@ -47,14 +47,14 @@ describe("landing card (visual-polish S10)", () => {
     expect(links[0]?.getAttribute("href")).toBe(`#/case/run-${LANDING_RECENT_COUNT + 1}aaaaaaa/intake`);
   });
 
-  it("start actions: 케이스 만들기 first, the quick run labelled 케이스 없이 빠른 런 (E1)", () => {
+  it("start actions: 케이스 만들기 first, the quick run labelled 케이스 없이 빠른 처리 작업 (E1)", () => {
     const unregister = registerCaseCommands({ reportCandidates: undefined });
     renderWithQuery(<Landing />);
     const names = screen
       .getAllByRole("button")
       .map((button) => button.textContent?.trim())
       .filter(Boolean);
-    expect(names.slice(0, 4)).toEqual(["케이스 만들기", "케이스 열기", "케이스 없이 빠른 런", "샘플"]);
+    expect(names.slice(0, 4)).toEqual(["케이스 만들기", "케이스 열기", "케이스 없이 빠른 처리 작업", "샘플"]);
     unregister();
   });
 
@@ -78,6 +78,7 @@ describe("landing card (visual-polish S10)", () => {
           status: "completed",
           created_at: "2026-10-02T00:00:00Z",
           request: { root: "C:/a", mode: "fraud" },
+          direct_read: { placeholders: 3, files_read: 1, bytes_read: 10, read_errors: 0, short_reads: 0 },
         },
         {
           run_id: "run-loose001",
@@ -101,8 +102,12 @@ describe("landing card (visual-polish S10)", () => {
     expect(first.querySelector(".landing-case-meta")?.textContent).toContain("마지막 활동");
     expect(first.querySelector(".landing-case-meta")?.textContent).toContain("문서·부정 조사");
     expect(first.querySelector(".landing-case-evidence")?.textContent).toContain("E-01");
+    expect(first.querySelector(".landing-case-meta")?.textContent).toContain("직접 읽기");
+    expect(screen.getAllByRole("link")[1]?.querySelector(".landing-case-meta")?.textContent).not.toContain(
+      "직접 읽기",
+    );
     expect(screen.getAllByRole("link")[1]?.querySelector(".landing-case-title")?.textContent).toBe(
-      "케이스 없음b",
+      "케이스 미지정b",
     );
   });
 
@@ -135,7 +140,7 @@ describe("landing card (visual-polish S10)", () => {
     expect(recentCaseRow({ run_id: "r9", request: { root: "/x/y" } }, index).number).toBe(NO_CASE_LABEL);
   });
 
-  it("one primary start; 열기 · 빠른 런 · 샘플 are one quieter group", () => {
+  it("one primary start; 열기 · 빠른 처리 작업 · 샘플 are one quieter group", () => {
     const unregister = registerCaseCommands({ reportCandidates: undefined });
     renderWithQuery(<Landing />);
     expect(screen.getByTestId("landing-create").className).toContain("primary");
@@ -149,8 +154,23 @@ describe("landing card (visual-polish S10)", () => {
   });
 
   it("with no cases says how to start", () => {
+    useAppStore.setState({ runs: [], runsStatus: "ok" });
     renderWithQuery(<Landing />);
     expect(screen.getByText(/아직 케이스가 없습니다/)).toBeTruthy();
+  });
+
+  it("distinguishes loading and error states from an empty case list", () => {
+    useAppStore.setState({ runs: [], runsStatus: "loading" });
+    renderWithQuery(<Landing />);
+    expect(screen.getByTestId("landing-recent-loading").textContent).toContain("불러오는 중");
+    expect(screen.queryByText(/아직 케이스가 없습니다/)).toBeNull();
+    cleanup();
+
+    useAppStore.setState({ runs: [], runsStatus: "error" });
+    renderWithQuery(<Landing />);
+    expect(screen.getByRole("alert").textContent).toContain("불러오지 못했습니다");
+    expect(screen.getByRole("button", { name: "다시 불러오기" })).toBeTruthy();
+    expect(screen.queryByText(/아직 케이스가 없습니다/)).toBeNull();
   });
 
   it("start actions carry their icons: open = folder, run = play, sample = package (B2 #6)", () => {
@@ -201,8 +221,8 @@ describe("landing card (visual-polish S10)", () => {
     renderWithQuery(<Landing />);
     const remove = screen.getByRole("button", { name: /목록에서 지우기$/ });
     expect(remove.getAttribute("aria-disabled")).toBe("true");
-    expect(remove.getAttribute("title")).toBe("실행 중인 런은 먼저 취소해야 합니다");
-    expect(screen.getByText("실행 중인 런은 먼저 취소해야 합니다").className).toBe("visually-hidden");
+    expect(remove.getAttribute("title")).toBe("실행 중인 처리 작업은 먼저 취소해야 합니다");
+    expect(screen.getByText("실행 중인 처리 작업은 먼저 취소해야 합니다").className).toBe("visually-hidden");
     fireEvent.click(remove);
     expect(useCaseDialogs.getState()).toMatchObject({ open: null, deleteRunId: null });
   });

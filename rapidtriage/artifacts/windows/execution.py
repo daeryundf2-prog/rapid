@@ -13,10 +13,12 @@ from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
+from .._shared import file_hashes, parse_hex_bytes
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import redact_recovery_passwords
 from .common import build_forensic_review, iter_windows_user_homes
 from .ese import ESE_SCAN_READ_SIZE, build_ese_string_pivots, probe_ese_database
+from .ese_native import RECORD_STRUCTURE_INVALID, TABLE_CATALOG_INCOMPLETE
 from .os_account import decode_reg_export, decode_sid
 from .pca import collect_pca_text_files
 from .registry import (
@@ -2495,7 +2497,7 @@ def build_srum_database_inventory_record(path: Path) -> ArtifactRecord:
             "coverage_status": (
                 "ese-catalog-and-rows-decoded"
                 if dict(native_validation).get("ese_decode_complete")
-                else "ese-partial-decode-pages-unreadable"
+                else str(dict(native_validation).get("validation_status") or "ese-partial-decode-pages-unreadable")
                 if dict(native_validation).get("row_level_decoding_available")
                 else "ese-header-string-scan"
                 if ese_header.get("header_readable")
@@ -2784,11 +2786,24 @@ def build_srum_schema_row_record(
     app_identity = srum_schema_row_identity(row)
     user_sid = srum_schema_row_user_sid(row)
     timestamp = str(row.get("TimeStamp") or row.get("EndTime") or row.get("Timestamp") or "")
+    # A record whose structure could not be decoded is still emitted at its
+    # offset (counted, never dropped) but carries no decoded values; a row of
+    # a table whose catalog is incomplete may lack columns (fixed values past
+    # an identifier gap are withheld).
+    record_decoded = not any(marker.startswith(RECORD_STRUCTURE_INVALID) for marker in markers)
+    catalog_complete = TABLE_CATALOG_INCOMPLETE not in markers
+    coverage_status = (
+        "native-ese-row-decode"
+        if record_decoded and catalog_complete
+        else "native-ese-row-decode-catalog-incomplete"
+        if record_decoded
+        else "native-ese-record-undecodable"
+    )
     validation_checks = {
         "has_table_name": bool(table_name),
         "has_source_offset": bool(record_offset),
-        "row_level_decoding_available": True,
-        "native_table_catalog_decoding_available": True,
+        "row_level_decoding_available": record_decoded and catalog_complete,
+        "native_table_catalog_decoding_available": catalog_complete,
         "has_app_identity": bool(app_identity),
         "has_user_sid": bool(user_sid),
         "has_timestamp_candidate": bool(timestamp),
@@ -2814,11 +2829,11 @@ def build_srum_schema_row_record(
         provider=WindowsExecutionProvider.name,
         artifact_type="srum-schema-row",
         path=str(path.resolve()),
-        supported=True,
+        supported=record_decoded,
         details={
             "parser": "windows-srum-ese-schema-row",
             "parser_version": PARSER_VERSION,
-            "coverage_status": "native-ese-row-decode",
+            "coverage_status": coverage_status,
             "reportability": "review",
             "source_path": str(path.resolve()),
             "source_format": "ese-srum-native-decode",
@@ -2847,8 +2862,8 @@ def build_srum_schema_row_record(
             # pages missing): the value is unknown and absent from
             # row_fields; the reference key and failure location live here.
             "unreadable_fields": dict(entry.get("unreadable_values") or {}),
-            "row_level_decoding_available": True,
-            "evidence_strength": "srum-row-indicator-candidate",
+            "row_level_decoding_available": record_decoded and catalog_complete,
+            "evidence_strength": "srum-row-indicator-candidate" if record_decoded else "none-record-undecodable",
             "validation_required": True,
             "validation_checks": validation_checks,
             "execution_validation_matrix": execution_validation_matrix(validation_checks),
@@ -6882,27 +6897,9 @@ def looks_like_executable_path(value: str) -> bool:
     return any(token in lowered for token in (".exe", ".dll", ".ps1", ".bat", ".cmd", ".scr"))
 
 
-def iter_registry_like_strings(blob: bytes) -> Iterable[str]:
-    yield from iter_ascii_strings(blob)
-    yield from iter_utf16le_strings(blob)
-
-
 def iter_registry_like_string_occurrences(blob: bytes) -> Iterable[dict[str, object]]:
     yield from iter_ascii_string_occurrences(blob)
     yield from iter_utf16le_string_occurrences(blob)
-
-
-def iter_ascii_strings(blob: bytes, *, min_chars: int = 5) -> Iterable[str]:
-    current = bytearray()
-    for byte in blob:
-        if 32 <= byte <= 126:
-            current.append(byte)
-            continue
-        if len(current) >= min_chars:
-            yield current.decode("ascii", errors="ignore")
-        current.clear()
-    if len(current) >= min_chars:
-        yield current.decode("ascii", errors="ignore")
 
 
 def iter_ascii_string_occurrences(blob: bytes, *, min_chars: int = 5) -> Iterable[dict[str, object]]:
@@ -6919,20 +6916,6 @@ def iter_ascii_string_occurrences(blob: bytes, *, min_chars: int = 5) -> Iterabl
         current.clear()
     if len(current) >= min_chars:
         yield {"text": current.decode("ascii", errors="ignore"), "offset": start, "encoding": "ascii"}
-
-
-def iter_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> Iterable[str]:
-    current = bytearray()
-    for index in range(0, len(blob) - 1, 2):
-        value = int.from_bytes(blob[index : index + 2], "little", signed=False)
-        if 32 <= value <= 126 or value in {9, 10, 13}:
-            current.extend(blob[index : index + 2])
-            continue
-        if len(current) >= min_chars * 2:
-            yield current.decode("utf-16le", errors="ignore").strip()
-        current.clear()
-    if len(current) >= min_chars * 2:
-        yield current.decode("utf-16le", errors="ignore").strip()
 
 
 def iter_utf16le_string_occurrences(blob: bytes, *, min_chars: int = 4) -> Iterable[dict[str, object]]:
@@ -7238,11 +7221,6 @@ def extract_execution_timestamp(artifact_type: str, values: Mapping[str, str]) -
     return "", ""
 
 
-def extract_timestamp(values: Mapping[str, str]) -> str:
-    timestamp, _ = extract_execution_timestamp("", values)
-    return timestamp
-
-
 def parse_timestamp_value(value: str) -> str:
     text = value.strip().strip('"')
     if re.match(r"^\d{4}-\d\d-\d\d[T ]", text):
@@ -7258,32 +7236,8 @@ def parse_timestamp_value(value: str) -> str:
     return ""
 
 
-def parse_hex_bytes(value: str) -> bytes:
-    items = []
-    for item in value.replace("\\", "").replace("\n", "").split(","):
-        item = item.strip()
-        if not item:
-            continue
-        try:
-            items.append(int(item, 16))
-        except ValueError:
-            return b""
-    return bytes(items)
-
-
 def filetime_to_iso(value: int) -> str:
     return filetime_to_iso_ticks(value)
-
-
-def file_hashes(path: Path) -> dict[str, str]:
-    digest = hashlib.sha256()
-    try:
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-    except OSError:
-        return {}
-    return {"sha256": digest.hexdigest()}
 
 
 def path_modified_at(path: Path) -> str:

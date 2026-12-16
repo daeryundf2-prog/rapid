@@ -29,10 +29,12 @@ from rapidtriage.core import (
     collect_engine,
     doctor,
     e01_extract_engine,
+    mediascan_engine,
     memscan,
     native_accel,
     native_engines,
     ntfs_native,
+    textdup_engine,
 )
 
 REQUIRE = os.environ.get("RAPIDTRIAGE_REQUIRE_NATIVE_ENGINES") == "1"
@@ -65,6 +67,22 @@ class AutoSelectionTests(unittest.TestCase):
         self.assertIn(f"Rust {label} 엔진을 쓸 수 없어 Python 엔진으로 처리합니다", messages[0])
         self.assertIn(reason, messages[0])
         self.assertIn("rapidtriage doctor", messages[0])
+
+    def test_memscan_rejects_legacy_abi_without_checkout_sources(self) -> None:
+        module = types.ModuleType(memscan.MEMSCAN_NATIVE_MODULE)
+        module.ABI_VERSION = 3
+        module.engine_version = lambda: memscan.MEMSCAN_NATIVE_VERSION
+        spec = next(spec for spec in native_engines.ENGINES if spec.key == "memscan")
+        with (
+            unittest.mock.patch.dict(sys.modules, {spec.module: module}),
+            unittest.mock.patch.object(memscan, "_extension", None),
+            unittest.mock.patch.object(native_engines, "checkout_source_digest", return_value=None),
+            unittest.mock.patch.object(native_engines, "ENGINES", (spec,)),
+        ):
+            self.assertEqual(memscan.resolve_memscan_engine().active, "python")
+            status, = native_engines.engine_statuses()
+        self.assertFalse(status["loaded"])
+        self.assertEqual(status["fallback_reason"], "abi-mismatch: built 3, expected 4")
 
     def test_collect_receipt_keeps_the_first_loaded_build_digest(self) -> None:
         name = "fixture_collect_build"
@@ -229,11 +247,14 @@ class AutoSelectionTests(unittest.TestCase):
             {key: (s["requested"], s["active"], s["fallback_reason"]) for key, s in statuses.items()},
             {
                 "evtx": ("auto", "python", "evtx-missing"),
+                "row-pipeline": ("auto", "python", "row-pipeline-missing"),
                 "registry": ("auto", "rust", ""),
                 "ntfs": ("python", "python", "RAPIDTRIAGE_NTFS_ENGINE=python"),
                 "e01-extract": ("fortran", "python", "알 수 없는 값 RAPIDTRIAGE_E01_EXTRACT_ENGINE='fortran'"),
                 "memscan": ("auto", "python", "memscan-missing"),
                 "collect": ("auto", "python", "collect-missing"),
+                "textdup": ("auto", "python", "textdup-missing"),
+                "mediascan": ("auto", "python", "mediascan-missing"),
             },
         )
         self.assertEqual((statuses["registry"]["version"], statuses["registry"]["path"]), ("9.9.9", str(NATIVE_DIR / "x.so")))
@@ -269,10 +290,10 @@ class AutoSelectionTests(unittest.TestCase):
         self.assertEqual((ntfs["loaded"], ntfs["active"], ntfs["fallback_reason"], ntfs["note"]), (True, "python", "", native_engines.NTFS_RUN_NOTE))
         self.assertEqual(
             {key: s["active"] for key, s in statuses.items() if key != "ntfs"},
-            {"evtx": "rust", "registry": "rust", "e01-extract": "rust", "memscan": "rust", "collect": "rust"},
+            {"evtx": "rust", "row-pipeline": "rust", "registry": "rust", "e01-extract": "rust", "memscan": "rust", "collect": "rust", "textdup": "rust", "mediascan": "rust"},
         )
         self.assertEqual(check.status, doctor.OK)
-        self.assertIn("Rust 엔진 5/6 사용 중", check.summary)
+        self.assertIn("Rust 엔진 8/9 사용 중", check.summary)
         self.assertIn(f"NTFS: {native_engines.NTFS_RUN_NOTE}", check.summary)
         text = doctor.format_doctor_text(
             {
@@ -303,6 +324,8 @@ class StaleBuildTests(unittest.TestCase):
         self.addCleanup(ntfs_native.load_native_ntfs_parser.cache_clear)
         collect_engine.load_collect_extension.cache_clear()
         self.addCleanup(collect_engine.load_collect_extension.cache_clear)
+        textdup_engine.load_textdup_extension.cache_clear()
+        self.addCleanup(textdup_engine.load_textdup_extension.cache_clear)
         e01_cache = unittest.mock.patch.object(e01_extract_engine, "_extension", None)
         e01_cache.start()
         self.addCleanup(e01_cache.stop)
@@ -349,6 +372,10 @@ class StaleBuildTests(unittest.TestCase):
                 setattr(module, name, object())
             module.evtx_decoder_version = lambda: EVTX_NATIVE_DECODER_VERSION
             patchers = [unittest.mock.patch.object(native_accel, "_EXTENSION", module)]
+        elif key == "row-pipeline":
+            for name in native_accel.ROW_KERNEL_FUNCTIONS:
+                setattr(module, name, unittest.mock.Mock())
+            patchers = [unittest.mock.patch.object(native_accel, "_EXTENSION", module)]
         elif key == "registry":
             module.ABI_VERSION = registry_engine.REGISTRY_NATIVE_ABI_VERSION
             patchers = [
@@ -367,12 +394,19 @@ class StaleBuildTests(unittest.TestCase):
                 unittest.mock.patch.dict(sys.modules, {memscan.MEMSCAN_NATIVE_MODULE: module}),
                 unittest.mock.patch.object(memscan, "_extension", None),
             ]
-        elif key == "collect":
+        elif key in ("collect", "mediascan"):
             module.ABI_VERSION = collect_engine.ABI_VERSION
-            module.list_entries = module.scan_files = unittest.mock.Mock()
+            module.list_entries = module.scan_files = module.MediaScanner = unittest.mock.Mock()
             collect_engine.load_collect_extension.cache_clear()
             self.addCleanup(collect_engine.load_collect_extension.cache_clear)
             patchers = [unittest.mock.patch.dict(sys.modules, {collect_engine.NATIVE_MODULE: module})]
+        elif key == "textdup":
+            module.ABI_VERSION = textdup_engine.ABI_VERSION
+            module.engine_version = lambda: textdup_engine.ENGINE_VERSION
+            module.near_duplicate_pairs = module.sequence_ratios = unittest.mock.Mock()
+            textdup_engine.load_textdup_extension.cache_clear()
+            self.addCleanup(textdup_engine.load_textdup_extension.cache_clear)
+            patchers = [unittest.mock.patch.dict(sys.modules, {textdup_engine.NATIVE_MODULE: module})]
         else:
             module.ABI_VERSION = e01_extract_engine.E01_EXTRACT_NATIVE_ABI_VERSION
             module.engine_version = lambda: e01_extract_engine.E01_EXTRACT_NATIVE_VERSION
@@ -494,11 +528,13 @@ class InstalledEnginesTests(unittest.TestCase):
 
     def test_auto_selection_hands_each_parser_its_rust_engine(self) -> None:
         self.assertIsNotNone(collect_engine.selected_module())
+        self.assertIsNotNone(mediascan_engine.selected_module())
         self.assertIsNotNone(evtx_engine.resolve_evtx_engine(None).native_module)
         self.assertEqual(registry_engine.registry_engine_status()["active"], "rust")
         self.assertEqual(ntfs_native.resolve_ntfs_engine().active, "rust")
         self.assertEqual(e01_extract_engine.e01_extract_engine_status()["active"], "rust")
         self.assertEqual(memscan.resolve_memscan_engine().active, "rust")
+        self.assertEqual(textdup_engine.resolve_textdup_engine().active, "rust")
 
     def test_rust_evtx_scan_runs_and_matches_python(self) -> None:
         self.assertEqual(native_accel.engine(), "pyo3-rapidcore")
@@ -527,6 +563,56 @@ class InstalledEnginesTests(unittest.TestCase):
             self.assertEqual(info.__reduce__()[1], path.lstat().__reduce__()[1])
             hashes = tuple(hashlib.new(algo, payload).hexdigest() for algo in ("md5", "sha1", "sha256"))
             self.assertEqual(module.scan_files([(path, True)], 2), [(payload[:4096], hashes, None, None)])
+
+
+class FileIdentityTests(unittest.TestCase):
+    """The identity a path and an open handle agree on.
+
+    ``_file_sha256`` hashes through a handle and refuses the digest when the handle is not the
+    file the caller stat'ed. Any field the two stat calls disagree on therefore throws every
+    digest away — on Windows that is ``st_ctime_ns`` (``os.stat`` gives the creation time,
+    ``os.fstat`` the NTFS change time), and the engine audit loses the bytes it attests.
+    """
+
+    @staticmethod
+    def _rebuilt_engine(directory: str) -> Path:
+        """A built engine file, written the way the builder leaves one.
+
+        **The second write matters.** On Windows a file written once has its creation time and
+        its change time equal, so ``os.stat`` and ``os.fstat`` agree by accident and the bug
+        hides. Writing again (or changing attributes) moves the change time alone — that is the
+        state an installed or rebuilt engine is in.
+        """
+        path = Path(directory) / "engine.bin"
+        path.write_bytes(b"first build")
+        path.write_bytes(b"native")
+        return path
+
+    def test_a_path_and_a_handle_to_one_file_have_one_identity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._rebuilt_engine(tmp)
+            from_path = native_engines._file_identity(os.stat(path))
+            with open(path, "rb") as handle:
+                from_handle = native_engines._file_identity(os.fstat(handle.fileno()))
+        self.assertEqual(from_path, from_handle)
+
+    def test_the_digest_survives_the_handle_check(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._rebuilt_engine(tmp)
+            identity = native_engines._file_identity(os.stat(path))
+            digest = native_engines._file_sha256(str(path), expected_identity=identity)
+        self.assertEqual(digest, hashlib.sha256(b"native").hexdigest())
+
+    def test_replaced_bytes_are_a_different_file(self) -> None:
+        # Why the check exists: the builder stages by atomic replacement.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "engine.bin"
+            path.write_bytes(b"native")
+            identity = native_engines._file_identity(os.stat(path))
+            replacement = Path(tmp) / "engine.new"
+            replacement.write_bytes(b"rebuilt")
+            os.replace(replacement, path)
+            self.assertIsNone(native_engines._file_sha256(str(path), expected_identity=identity))
 
 
 if __name__ == "__main__":

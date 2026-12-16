@@ -23,6 +23,10 @@ classifiers = [
 # import site already guards them with try/except or function-local imports.
 dependencies = [
   "fastapi>=0.110",
+  # FastAPI 0.165's built-in telemetry calls opentelemetry._logs.get_logger with the
+  # pre-1.46 signature; opentelemetry-api 1.46.0 (2026-12-04) raises TypeError on every
+  # request. Lift the cap once FastAPI ships a release that supports 1.46.
+  "opentelemetry-api<1.46",
   "uvicorn[standard]>=0.27",
   # triage-flags catalog (rapidtriage/core/triage_rules/catalog/*.yaml) is YAML;
   # imported lazily so the CLI still imports without it.
@@ -31,6 +35,9 @@ dependencies = [
   # IANA time zone names of the row conditions (tz=Asia/Seoul): Windows ships no
   # zoneinfo database; without it the API answers a Korean 422 suggesting ±HH:MM.
   "tzdata; sys_platform == \"win32\"",
+  # WHY: core/artifact_export.py streams the run-wide artifact export workbook unconditionally
+  # from the always-loaded report routes (routes_reports.py), not a try/except-guarded import.
+  "openpyxl>=3.1",
 ]
 
 [project.optional-dependencies]
@@ -63,6 +70,7 @@ test = [
   "coverage>=7.0",
   "fastapi>=0.110",
   "httpx>=0.27",
+  "hypothesis>=6.100,<7",
   "jsonschema>=4.0",
   "pip-audit>=2.7",
   "pycryptodome>=3.20",
@@ -93,11 +101,14 @@ dashcam-gui = "dashcam_tools.gui:main"
 dashcam-rename = "dashcam_tools.rename:cli"
 dashcam-ingest = "dashcam_tools.ingest:cli"
 dashcam-stt = "dashcam_tools.stt:cli"
-rapidtriage = "rapidtriage.cli:main"
-rapidtriage-web = "rapidtriage.cli:web_main"
+rapidtriage = "rapidtriage.cli:app_main"
+rapidtriage-web = "rapidtriage.cli:web_app_main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["dashcam_tools", "rapidtriage"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"engines/rust/crates/rapid-textdup/LICENSE.txt" = "rapidtriage/licenses/rapid-textdup.txt"
 
 # Staged Rust engines (rapidtriage/native/, scripts/build-native-accel.py) go into a
 # platform-tagged wheel; without them the wheel stays pure Python. See hatch_build.py.

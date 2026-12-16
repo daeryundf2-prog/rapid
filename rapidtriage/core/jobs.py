@@ -31,7 +31,7 @@ from .run.plan import (
     report_started,
 )
 from .run.progress import active_run_progress, load_run_progress_view
-from .run_summary_file import RUN_SUMMARY_NAME, read_run_summary_bytes
+from .run_summary_file import RUN_SUMMARY_NAME, imported_run_id, read_run_summary_bytes
 
 # ``cancelled`` is the only spelling written; ``canceled`` from older state
 # files is normalized on load (plan P2 §3.3). ``interrupted`` = the server
@@ -41,15 +41,15 @@ RETRYABLE_RUN_STATUSES = frozenset({"failed", "cancelled", "interrupted"})
 ACTIVE_JOB_STATUSES = frozenset({"queued", "running"})
 INTERRUPTED_MESSAGE = REASON_INTERRUPTED
 SHUTDOWN_INTERRUPTED_MESSAGE = "서버 종료로 실행 전에 중단"
-RETRY_NOT_ALLOWED_MESSAGE = "실패·취소·중단된 런만 다시 실행할 수 있습니다"
-NOT_RUNNING_MESSAGE = "실행 중인 런이 아닙니다"
+RETRY_NOT_ALLOWED_MESSAGE = "실패·취소·중단된 처리 작업만 다시 실행할 수 있습니다"
+NOT_RUNNING_MESSAGE = "실행 중인 처리 작업이 아닙니다"
 TARGETS_REQUIRED_MESSAGE = "대상을 지정하세요"
-LIVE_UNAVAILABLE_MESSAGE = "런 마무리 후 사용할 수 있습니다"
-OUTPUT_DIR_BUSY_MESSAGE = "같은 출력 폴더를 쓰는 런({})이 대기·실행 중입니다. 그 런이 끝난 뒤 다시 시도하거나 다른 폴더를 지정하세요"
-REMOVE_ACTIVE_MESSAGE = "대기·진행 중인 런은 목록에서 지울 수 없습니다. 취소한 뒤 끝나면 지우세요"
-QUEUED_CONTROL_MESSAGE = "대기 중인 런은 시작한 뒤에 제어할 수 있습니다 (모두 취소는 바로 적용됩니다)"
-PLAN_NOT_WRITTEN_MESSAGE = "런이 아직 계획을 쓰지 않았습니다. 잠시 후 다시 시도하세요"
-SUPERSEDED_MESSAGE = "이 런의 출력 폴더는 이어서 실행한 런({})이 이어받았습니다. 진행 상황은 그 런에서 확인하세요"
+LIVE_UNAVAILABLE_MESSAGE = "처리 작업 마무리 후 사용할 수 있습니다"
+OUTPUT_DIR_BUSY_MESSAGE = "같은 출력 폴더를 쓰는 처리 작업({})이 대기·실행 중입니다. 그 처리 작업이 끝난 뒤 다시 시도하거나 다른 폴더를 지정하세요"
+REMOVE_ACTIVE_MESSAGE = "대기·진행 중인 처리 작업은 목록에서 지울 수 없습니다. 취소한 뒤 끝나면 지우세요"
+QUEUED_CONTROL_MESSAGE = "대기 중인 처리 작업은 시작한 뒤에 제어할 수 있습니다 (모두 취소는 바로 적용됩니다)"
+PLAN_NOT_WRITTEN_MESSAGE = "처리 작업이 아직 계획을 쓰지 않았습니다. 잠시 후 다시 시도하세요"
+SUPERSEDED_MESSAGE = "이 처리 작업의 출력 폴더는 이어서 실행한 처리 작업({})이 이어받았습니다. 진행 상황은 그 처리 작업에서 확인하세요"
 #: Runs executed at once by the served store; more runs wait ``queued`` (``wait: true`` included).
 RUN_WORKERS_ENV = "RAPIDTRIAGE_RUN_WORKERS"
 DEFAULT_RUN_WORKERS = 2
@@ -174,6 +174,8 @@ class RunRequest:
     skip_tasks: tuple[str, ...] = ()
     approved_root: str | None = None
     approved_inputs: dict[str, FileIdentity] = field(default_factory=dict)
+    memory_residue: bool | None = None
+    media_hash_profile: str | None = None
 
     def to_dict(self) -> dict[str, object]:
         return {
@@ -197,12 +199,17 @@ class RunRequest:
             "hide_known_good": self.hide_known_good,
             "known_good_max_hash_bytes": self.known_good_max_hash_bytes,
             "case_db": self.case_db,
+            "media_hash_profile": self.media_hash_profile,
             "skip_groups": list(self.skip_groups),
             "skip_tasks": list(self.skip_tasks),
+            "memory_residue": self.memory_residue,
         }
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, object]) -> RunRequest:
+        # WHY: Requests saved under the old schema omit the option but scheduled this task in every mode.
+        residue = payload.get("memory_residue", True)
+        media_profile = payload.get("media_hash_profile", "full")
         return cls(
             approved_root=str(payload["approved_root"]) if payload.get("approved_root") else None,
             approved_inputs={path: tuple(identity) for path, identity in (payload.get("approved_inputs") or {}).items()},
@@ -231,8 +238,10 @@ class RunRequest:
                 DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
             ),
             case_db=bool(payload.get("case_db", True)),
+            media_hash_profile=None if media_profile is None else str(media_profile),
             skip_groups=string_tuple(payload.get("skip_groups", [])),
             skip_tasks=string_tuple(payload.get("skip_tasks", [])),
+            memory_residue=None if residue is None else bool(residue),
         )
 
 
@@ -375,10 +384,33 @@ class RunJob:
         )
 
 
+Revision = tuple[int, int, int, int, int]
+
+
+def file_revision(stat: os.stat_result) -> Revision:
+    """Cache identity, not a content digest or evidence timestamp.
+
+    Device/inode catch atomic replacements. Where supported, metadata change
+    time also detects same-inode writes whose original mtime was restored.
+    """
+    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+
+
+def open_file_revision(path: os.PathLike[str] | str) -> Revision:
+    """:func:`file_revision` read through an open handle (``os.fstat``).
+
+    WHY: On Windows ``os.stat(path)`` and ``os.fstat`` of the same file can report different
+    device/inode fields, so a revision compared with one taken from an open handle (the byte
+    offsets of a row index) must come from a handle too.
+    """
+    with open(path, "rb") as handle:
+        return file_revision(os.fstat(handle.fileno()))
+
+
 class OutputJsonCache:
     """Small thread-safe LRU for parsed run-output JSON payloads.
 
-    Entries are keyed by ``(resolved path, mtime_ns, size, inode)`` so a rewritten
+    Entries are keyed by resolved path and :func:`file_revision` so a rewritten
     output file self-invalidates on the next read — stale revisions simply age
     out through LRU eviction. The cache is shared by every ``RunJobStore`` in
     the process so the memory bound applies globally.
@@ -393,15 +425,14 @@ class OutputJsonCache:
     def __init__(self, *, max_entries: int = OUTPUT_JSON_CACHE_MAX_ENTRIES, max_bytes: int = OUTPUT_JSON_CACHE_MAX_BYTES) -> None:
         self._max_entries = max(1, int(max_entries))
         self._max_bytes = max(0, int(max_bytes))
-        self._entries: OrderedDict[tuple[str, int, int, int], tuple[dict[str, object], int]] = OrderedDict()
+        self._entries: OrderedDict[tuple[str, Revision], tuple[dict[str, object], int]] = OrderedDict()
         self._total_bytes = 0
         self._lock = threading.Lock()
 
     def read(self, path: Path) -> dict[str, object]:
         resolved = Path(path).expanduser().resolve()
         stat = resolved.stat()  # raises FileNotFoundError like read_text would
-        # The inode tells an atomically replaced output of the same size and mtime apart.
-        key = (str(resolved), stat.st_mtime_ns, stat.st_size, stat.st_ino)
+        key = (str(resolved), file_revision(stat))
         with self._lock:
             hit = self._entries.get(key)
             if hit is not None:
@@ -714,7 +745,7 @@ class RunJobStore:
             raise ValueError("run summary does not include outputs")
         digest = hashlib.sha256(data).hexdigest()
 
-        run_id = uuid.uuid5(uuid.NAMESPACE_URL, str(summary_path.resolve())).hex[:12]
+        run_id = imported_run_id(str(summary_path.resolve()))
         safety = summary.get("safety")
         safety_options = safety if isinstance(safety, Mapping) else {}
         request = RunRequest(
@@ -724,6 +755,10 @@ class RunJobStore:
             input_kind=str(summary["input_kind"]) if summary.get("input_kind") else None,
             dry_run=bool(safety_options.get("dry_run", False)),
             read_only=bool(safety_options.get("read_only", False)),
+            memory_residue=bool(safety_options.get("memory_residue", True)),
+            media_hash_profile=str(safety_options.get("media_hash_profile", "full")),
+            skip_groups=string_tuple(safety_options.get("skip_groups", [])),
+            skip_tasks=string_tuple(safety_options.get("skip_tasks", [])),
             max_extract_size_bytes=int(safety_options.get("max_extract_size_bytes") or 0),
             max_file_count=int(safety_options.get("max_file_count") or 0),
             memory_cap_bytes=int(safety_options.get("memory_cap_bytes") or 0),
@@ -2446,10 +2481,13 @@ def execute_run_request(
             known_good_max_hash_bytes=request.known_good_max_hash_bytes,
             rule_set=rule_set,
             case_db=request.case_db,
+            media_hash_profile=request.media_hash_profile,
             skip_groups=request.skip_groups,
             skip_tasks=request.skip_tasks,
+            memory_residue=request.memory_residue,
             actor=actor,
             control_since=control_since,
+            run_id=run_id,
         )
     except (FileNotFoundError, OSError, RuleConfigError, RunModeError, ValueError):
         raise

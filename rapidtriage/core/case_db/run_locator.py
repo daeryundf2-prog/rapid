@@ -292,6 +292,12 @@ class RunLocatorIndex:
             "SELECT id FROM evidence_source WHERE case_id = ? ORDER BY id DESC LIMIT 1", (case_id,)
         ).fetchone()
         self.evidence_source_id = int(row[0]) if row is not None else None
+        previous_db = outputs.get("previous_case_db")
+        if previous_db and not outputs.get("case_db"):
+            # WHY: A retained review DB describes the previous evidence rows. Its ordinals can now name different files.
+            main_path = connection.execute("SELECT file FROM pragma_database_list WHERE name = 'main'").fetchone()[0]
+            if Path(main_path).resolve() == Path(str(previous_db)).resolve():
+                self.evidence_source_id = None
         self._first: dict[str, int | None] = {}
         self._docs_results: list[str] | None = None
         self._docs_candidates: list[str] | None = None

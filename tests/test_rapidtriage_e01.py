@@ -993,6 +993,26 @@ Units are in 512-byte sectors
                     self.assertEqual(recorded["native_e01_extract_engine_fallback_reason"], fallback["fallback_reason"])
                     self.assertIn(fallback["notice_ko"], result.warnings)
 
+    def test_python_fallback_labels_both_engine_receipts(self) -> None:
+        fake = self._fake_native_result()
+        fake["extract_engine"] = {"requested": "rust", "active": "python"}
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            source = root / "synthetic.E01"
+            source.write_bytes(b"EVF")
+            with (
+                patch("rapidtriage.core.e01.native_e01_available", return_value=True),
+                patch("rapidtriage.core.e01_native.extract_e01_native", return_value=fake),
+            ):
+                result = extract_e01_to_directory(
+                    source, root / "stage", engine="native", tool_resolver=lambda _: None
+                )
+        self.assertEqual(result.recovered_root_manifest["engine"], "pyewf+dissect.ntfs")
+        self.assertEqual(
+            [r["engine"] for r in result.command_history if r["stage"] == "native-filesystem-recovery"],
+            ["pyewf+dissect.ntfs"],
+        )
+
     def test_recovered_root_manifest_does_not_follow_creation_order(self) -> None:
         # The parallel Rust engine creates files in another order than the Python walk; on drives
         # that list in creation order (exFAT, tmpfs) the capped manifest must still be the same.
@@ -1004,7 +1024,7 @@ Units are in 512-byte sectors
                 root = Path(tmp_dir) / name
                 for rel in order:
                     (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                    (root / rel).write_text(rel)
+                    (root / rel).write_text(rel, encoding="utf-8")
                 manifest = build_recovered_root_manifest(root, max_files=3)
                 listed.append([entry["relative_path"] for entry in manifest["files"]])
         self.assertEqual(listed[0], listed[1])

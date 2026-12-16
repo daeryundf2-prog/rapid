@@ -386,6 +386,16 @@ class TriageFlagsApiTests(unittest.TestCase):
         self.assertEqual(rule["grade"], "A")
         self.assertTrue(all(url.startswith("https://") for url in rule["sources"]))
 
+    def test_console_fallback_matches_served_rule_ids_and_families(self) -> None:
+        response = self.client.get("/api/meta/families")
+        self.assertEqual(response.status_code, 200)
+        served = response.json()
+        source = Path(__file__).resolve().parents[1] / "frontend/src/features/flags/families.fallback.json"
+        fallback = json.loads(source.read_text(encoding="utf-8"))
+        self.assertCountEqual([rule["id"] for rule in served["rules"]], [rule["id"] for rule in fallback["rules"]])
+        self.assertEqual(served["families"], fallback["families"])
+        self.assertEqual(served["version"], fallback["version"])
+
     def test_row_citations_and_no_path_escape(self) -> None:
         self.standard_flags()
         payload = self.get("/flags/row", kind="eventlog", record_index=1)
@@ -402,7 +412,7 @@ class TriageFlagsApiTests(unittest.TestCase):
         for kind in ("../../x", "../../etc/passwd", "..\\analyses\\flags-1", "files:../x", "analysis:../flags-1", "nope", ""):
             response = self.client.get(f"/api/runs/{self.run_id}/flags/row", params={"kind": kind, "record_index": 1})
             self.assertEqual(response.status_code, 422, kind)
-            self.assertIn("이 런에 없는 행 종류", response.json()["detail"])
+            self.assertIn("이 처리 작업에 없는 행 종류", response.json()["detail"])
             self.assertNotIn("..", response.json()["detail"])  # the request value is not echoed
         self.assertEqual(self.get("/flags/row", kind="analysis:flags-1", record_index=0)["citations"], [])
         summary = self.get("/flags")

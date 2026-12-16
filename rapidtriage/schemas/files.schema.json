@@ -480,6 +480,10 @@
               }
             }
           },
+          "fuzzy_text_eligibility": {
+            "type": "string",
+            "enum": ["eligible", "ineligible", "unknown"]
+          },
           "relative_path": {
             "type": [
               "string",

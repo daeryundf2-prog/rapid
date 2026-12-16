@@ -121,6 +121,32 @@ describe("IntegritySeal (F8)", () => {
     );
   });
 
+  it.each([
+    ["md5", "MD5", "b".repeat(32)],
+    ["sha1", "SHA-1", "c".repeat(40)],
+  ] as const)(
+    "identifies the compared %s in the seal and its accessible name",
+    async (key, label, digest) => {
+      mockFetch(
+        routes([
+          item({
+            hash_status: "matched",
+            hash_expected: digest,
+            hash_compared_algorithm: key,
+            hashes: { [key]: digest, sha256: SHA },
+          }),
+        ]),
+      );
+      renderWithQuery(<IntegritySeal />);
+      const seal = await screen.findByTestId("integrity-seal");
+      const compared = `${label} ${digest.slice(0, 8)}`;
+      expect(seal.getAttribute("aria-label")).toContain(compared);
+      expect(seal.textContent).toContain(compared);
+      fireEvent.click(seal);
+      expect(screen.getByRole("dialog").querySelector(".seal-item")?.textContent).toContain(compared);
+    },
+  );
+
   it("reads 계산만 됨 differently from 대조 일치 and shows no stamp", async () => {
     mockFetch(routes([item({ hash_status: "computed", hashes: { sha256: SHA } })]));
     renderWithQuery(<IntegritySeal />);

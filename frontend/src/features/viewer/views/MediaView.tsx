@@ -6,6 +6,8 @@ import {
   type SourcePreview,
 } from "../../../api/viewer";
 import { errorText, useBlobUrl } from "../useAsync";
+import { ViewerSkeleton } from "../ViewerSkeleton";
+import { MediaControls, mediaKey } from "./MediaControls";
 import { Unavailable } from "./Unavailable";
 
 /** Media is loaded as a blob (auth header); larger files are opened externally. */
@@ -23,6 +25,22 @@ export function parseCueTime(value: string | undefined): number | null {
   return Number.isFinite(seconds) ? seconds : null;
 }
 
+// WHY: evidence media blob: URLs must only keep audio/video MIME types so HTML/SVG bytes cannot run as active documents.
+function safeMediaBlob(blob: Blob): Blob {
+  const type = (blob.type.split(";")[0] ?? "").trim().toLowerCase();
+  return type.startsWith("audio/") || type.startsWith("video/")
+    ? blob
+    : blob.slice(0, blob.size, "application/octet-stream");
+}
+
+// WHY: evidence poster blob: URLs must only keep raster image MIME types so SVG/HTML bytes cannot run as active documents.
+function safePosterBlob(blob: Blob): Blob {
+  const type = (blob.type.split(";")[0] ?? "").trim().toLowerCase();
+  return type.startsWith("image/") && type !== "image/svg+xml"
+    ? blob
+    : blob.slice(0, blob.size, "application/octet-stream");
+}
+
 interface MediaViewProps {
   runId: string;
   preview: SourcePreview;
@@ -35,12 +53,12 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
   const mime = media.mime_type || preview.mime_type || "";
   const isVideo = mime.startsWith("video/");
   const inline = preview.size <= MEDIA_INLINE_MAX_BYTES;
-  const blob = useBlobUrl(inline ? `${runId}|${preview.path}` : null, (signal) =>
-    fetchSourceBlob(runId, preview.path, signal),
+  const blob = useBlobUrl(inline ? `${runId}|${preview.path}` : null, async (signal) =>
+    safeMediaBlob(await fetchSourceBlob(runId, preview.path, signal)),
   );
   // The poster frame: one small request that answers "what film is this" before the bytes arrive.
-  const posterBlob = useBlobUrl(isVideo ? `poster|${runId}|${preview.path}` : null, (signal) =>
-    fetchSourceThumbnailBlob(runId, preview.path, VIDEO_POSTER_SIZE, signal),
+  const posterBlob = useBlobUrl(isVideo ? `poster|${runId}|${preview.path}` : null, async (signal) =>
+    safePosterBlob(await fetchSourceThumbnailBlob(runId, preview.path, VIDEO_POSTER_SIZE, signal)),
   );
   const poster = posterBlob.url;
   const playerRef = useRef<HTMLMediaElement | null>(null);
@@ -48,6 +66,16 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
   const [seekError, setSeekError] = useState<string | null>(null);
   // False once the element reports an error: a codec or container this browser does not play.
   const [playable, setPlayable] = useState(true);
+  const [mediaReady, setMediaReady] = useState(false);
+  const [rate, setRate] = useState(1);
+  const applyRate = (next: number) => {
+    setRate(next);
+    if (playerRef.current) playerRef.current.playbackRate = next;
+  };
+  const ready = (player: HTMLMediaElement) => {
+    player.playbackRate = rate;
+    setMediaReady(true);
+  };
   const sidecars = media.transcript_sidecars || [];
   const metadata = media.metadata || {};
 
@@ -81,7 +109,11 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
   };
 
   return (
-    <div className="media-view">
+    // biome-ignore lint/a11y/noStaticElementInteractions: keys reach here from the focused player or its controls
+    <div
+      className="media-view"
+      onKeyDown={(event) => mediaKey(event, playerRef.current, rate, applyRate, isVideo)}
+    >
       {!inline ? (
         <Unavailable onOpenOriginal={onOpenOriginal}>
           {(preview.size / 1024 / 1024).toFixed(0)} MB 파일은 뷰어에서 재생하지 않습니다. 원본 열기로
@@ -97,13 +129,16 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           미디어를 불러오지 못했습니다: {blob.error}
         </Unavailable>
       ) : !blob.url ? (
-        // The whole file has to arrive before it plays (auth is a header, so <video src> cannot
-        // range-request). The poster frame arrives in one small request, so the examiner sees what
-        // the film is while it loads instead of a sentence.
-        <div className="media-loading">
-          {poster ? <img className="media-poster" src={poster} alt={`${preview.name} 첫 장면`} /> : null}
-          <p className="viewer-note">미디어 불러오는 중… ({(preview.size / 1024 / 1024).toFixed(0)} MB)</p>
-        </div>
+        /* WHY: A media element cannot send the required auth header for byte-range requests.
+         * Load the file through the authenticated API and show the smaller poster while it arrives. */
+        poster ? (
+          <div className="media-loading">
+            <img className="media-poster" src={poster} alt={`${preview.name} 첫 장면`} />
+            <p className="viewer-note">미디어 불러오는 중… ({(preview.size / 1024 / 1024).toFixed(0)} MB)</p>
+          </div>
+        ) : (
+          <ViewerSkeleton label="미디어 불러오는 중…" shape={isVideo ? "media" : "audio"} />
+        )
       ) : isVideo ? (
         // biome-ignore lint/a11y/useMediaCaption: evidence media has no caption track; transcript cues are listed below
         <video
@@ -116,6 +151,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           controls
           preload="metadata"
           aria-label={`${preview.name} 재생`}
+          onLoadedMetadata={(event) => ready(event.currentTarget)}
           onError={() => setPlayable(false)}
         />
       ) : (
@@ -129,9 +165,19 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
           controls
           preload="metadata"
           aria-label={`${preview.name} 재생`}
+          onLoadedMetadata={(event) => ready(event.currentTarget)}
           onError={() => setPlayable(false)}
         />
       )}
+      {inline && playable && blob.url ? (
+        <MediaControls
+          playerRef={playerRef}
+          isVideo={isVideo}
+          rate={rate}
+          onRate={applyRate}
+          disabled={!mediaReady}
+        />
+      ) : null}
       <p className="viewer-note">
         {mime || "미디어"} · 길이{" "}
         {metadata.duration_seconds == null ? "알 수 없음" : `${metadata.duration_seconds}초`}
@@ -162,7 +208,8 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
               <ol className="media-cues">
                 {(sidecar.cues || []).map((cue, cueIndex) => {
                   const cueTime = parseCueTime(cue.start);
-                  const canSeek = Boolean(blob.url && playable && cueTime !== null);
+                  // WHY: Cue timestamps cannot be checked against the media duration until metadata is available.
+                  const canSeek = Boolean(blob.url && playable && mediaReady && cueTime !== null);
                   return (
                     // biome-ignore lint/suspicious/noArrayIndexKey: cue order is the identity (API index)
                     <li key={cueIndex}>
@@ -176,7 +223,7 @@ export function MediaView({ runId, preview, onCopy, onOpenOriginal }: MediaViewP
                             ? "시작 시각을 해석할 수 없습니다."
                             : canSeek
                               ? `${cue.start}로 이동`
-                              : "미디어를 재생할 수 없어 이동할 수 없습니다."
+                              : "재생을 준비 중이거나 이 파일을 재생할 수 없습니다."
                         }
                       >
                         <span className="mono">

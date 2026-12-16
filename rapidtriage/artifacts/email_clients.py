@@ -47,11 +47,11 @@ import re
 import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
-from email import policy
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
 from .email_pst import (
+    HEADER_POLICY,
     base_details,
     calendar_record,
     contact_record,
@@ -471,7 +471,7 @@ class EmailClientsProvider:
         """Normalised rows of one RFC 5322 message (``email_pst.mbox_message`` + client attribution)."""
         from ..core.triage_rules.email import folder_is_deleted
 
-        parsed = email.message_from_bytes(raw, policy=policy.default)
+        parsed = email.message_from_bytes(raw, policy=HEADER_POLICY)
         status = mozilla_status(parsed)
         deleted = "deleted-folder" if folder_is_deleted(folder) else ""
         if status is not None:
@@ -839,13 +839,22 @@ class EmailClientsProvider:
                 counted = 0
                 for table in database.tables[:200]:
                     rows = 0
+                    failure_start = len(database.record_failures)
                     for _ in database.iter_table_rows(table):
                         rows += 1
                         counted += 1
                         if counted >= MAX_ESE_ROWS_COUNTED:
                             run.cap("ese-row-count-cap")
                             break
-                    tables.append({"name": table.name, "columns": len(table.columns), "rows_counted": rows})
+                    tables.append(
+                        {
+                            "name": table.name,
+                            "columns": len(table.columns),
+                            "rows_counted": rows,
+                            # Structurally corrupt records, also included in rows_counted.
+                            "records_undecodable": len(database.record_failures) - failure_start,
+                        }
+                    )
                     if counted >= MAX_ESE_ROWS_COUNTED:
                         break
                 decode_status = "catalog-decoded" if database.tables else "no-tables"

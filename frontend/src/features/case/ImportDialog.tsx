@@ -1,7 +1,9 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
+import { resetArtifactCountsCache } from "../../api/collections";
 import { importRun } from "../../api/runs";
 import { navigate } from "../tree/adapter";
+import { resetFullRecordCache } from "../viewer/fullRecord";
 import { BrowsePanel } from "./BrowsePanel";
 import { ErrorText } from "./ErrorText";
 import { Modal } from "./Modal";
@@ -23,17 +25,22 @@ export function ImportDialog({
   const mutation = useMutation({
     mutationFn: () => importRun(outputDir.trim()),
     onSuccess: (job) => {
+      // WHY: the summary can be identical even when a referenced JSONL artifact was replaced.
+      resetArtifactCountsCache(job.run_id);
+      resetFullRecordCache(job.run_id);
+      void queryClient.resetQueries({ queryKey: ["collection", job.run_id, "artifacts"] });
+      void queryClient.resetQueries({ queryKey: ["artifact-family-counts", job.run_id] });
       void queryClient.invalidateQueries({ queryKey: ["runs"] });
-      onNotice?.("완료된 런을 불러왔습니다.");
+      onNotice?.("완료된 처리 작업을 불러왔습니다.");
       navigate({ runId: job.run_id, collection: "intake" });
       onClose();
     },
   });
 
   const reason = runIsActive
-    ? "실행 중 런이 있습니다"
+    ? "실행 중 처리 작업이 있습니다"
     : !outputDir.trim()
-      ? "불러올 런 출력 폴더를 입력하세요."
+      ? "불러올 처리 작업 출력 폴더를 입력하세요."
       : undefined;
 
   return (
@@ -47,7 +54,7 @@ export function ImportDialog({
         }}
       >
         <div className="case-field">
-          <label htmlFor="import-dir">완료된 런의 출력 폴더</label>
+          <label htmlFor="import-dir">완료된 처리 작업의 출력 폴더</label>
           <div className="case-actions" style={{ justifyContent: "stretch" }}>
             <input
               id="import-dir"

@@ -443,6 +443,21 @@ class FilesInventoryScopeTests(unittest.TestCase):
         self.assertEqual((other["label"], other["count"], other["scope"], other["category"]), ("기타", 3, "inventory", "other"))
         self.assertNotIn("scope", children["files:documents"])  # candidate nodes keep the default scope
 
+    def test_tree_keeps_the_files_node_of_a_run_that_recorded_an_empty_inventory(self) -> None:
+        # WHY: without the node the console cannot tell "inventory recorded, 0 files" from "no inventory recorded" (files output schema).
+        for name, files, expected in (
+            ("empty", {"summary": {"category_counts": {}, "inventory_count": 0}, "candidates": [], "inventory": []}, 0),
+            ("legacy-empty", {"candidates": []}, None),
+        ):
+            with self.subTest(name=name):
+                base = self.base / name
+                base.mkdir()
+                run_id = self.store.import_completed_run(write_files_run(base, files)).run_id
+                tree = self.client.get(f"/api/runs/{run_id}/tree").json()
+                node = next((node for node in tree["nodes"] if node["id"] == "files"), None)
+                self.assertEqual(None if node is None else (node["count"], node["inventory_count"]),
+                                 None if expected is None else (0, expected))
+
     def test_filter_helper_drops_the_other_list(self) -> None:
         page = filter_files_by_category(self.files, {"documents"}, offset=0, limit=0)
         self.assertEqual(len(page["candidates"]), 2)

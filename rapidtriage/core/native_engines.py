@@ -32,8 +32,10 @@ import collections.abc
 import contextlib
 import hashlib
 import importlib.util
+import inspect
 import logging
 import os
+import platform
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -42,6 +44,8 @@ from pathlib import Path
 from sys import modules
 from threading import RLock
 from types import ModuleType
+
+from .. import __version__
 
 AUTO = "auto"
 PYTHON = "python"
@@ -64,8 +68,8 @@ NATIVE_DIR = Path(__file__).resolve().parents[1] / "native"
 SOURCE_DIGEST_ENV = "RAPID_NATIVE_SOURCE_DIGEST"
 # Why a loaded rapid-ntfs build does not decode the rows of a run, and where it does run.
 NTFS_RUN_NOTE = (
-    "런의 $MFT·$UsnJrnl 수집기는 Rust 레코드에 없는 필드(Python 전용)를 읽어 항상 Python 파서로 처리합니다. "
-    "Rust NTFS 엔진은 웹 콘솔의 NTFS 메타 분석, 그리고 런에서는 파일 서명 검사의 바이트 통계"
+    "처리 작업의 $MFT·$UsnJrnl 수집기는 Rust 레코드에 없는 필드(Python 전용)를 읽어 항상 Python 파서로 처리합니다. "
+    "Rust NTFS 엔진은 웹 콘솔의 NTFS 메타 분석, 그리고 처리 작업에서는 파일 서명 검사의 바이트 통계"
     "(엔트로피 히스토그램·텍스트 판정)에만 씁니다. 그 통계 값은 두 엔진이 비트 단위로 같습니다."
 )
 
@@ -83,11 +87,14 @@ class EngineSpec:
 
 ENGINES = (
     EngineSpec("evtx", "EVTX", "rapidcore", "rapidcore_native", "RAPIDTRIAGE_EVTX_ENGINE"),
+    EngineSpec("row-pipeline", "행 인코딩·프로필", "rapidcore", "rapidcore_native", "RAPIDTRIAGE_ROW_ENGINE"),
     EngineSpec("registry", "레지스트리", "rapid-registry", "rapid_registry_native", "RAPIDTRIAGE_REGISTRY_ENGINE"),
     EngineSpec("ntfs", "NTFS", "rapid-ntfs", "rapid_ntfs_native", "RAPIDTRIAGE_NTFS_ENGINE", run_note=NTFS_RUN_NOTE),
     EngineSpec("e01-extract", "E01 추출", "rapid-extract", "rapid_extract_native", "RAPIDTRIAGE_E01_EXTRACT_ENGINE"),
     EngineSpec("memscan", "메모리 잔재 스캔", "rapid-memscan", "rapid_memscan_native", "RAPIDTRIAGE_MEMSCAN_ENGINE"),
     EngineSpec("collect", "파일 수집", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_COLLECT_ENGINE"),
+    EngineSpec("textdup", "근사 중복 텍스트", "rapid-textdup", "rapid_textdup_native", "RAPIDTRIAGE_TEXTDUP_ENGINE"),
+    EngineSpec("mediascan", "미디어 바이트 스캔", "rapid-collect", "rapid_collect_native", "RAPIDTRIAGE_MEDIASCAN_ENGINE"),
 )
 
 
@@ -95,8 +102,49 @@ _IMPORT_LOCK = RLock()
 _loaded_sha256: dict[ModuleType, str] = {}
 
 
+@cache
+def package_source_identity() -> dict[str, object]:
+    """Version and source digest of the rapidtriage package.
+
+    The digest covers every ``.py``/``.yaml``/``.yml`` file of the package
+    (relative path and bytes), so two runs with the same version string but
+    different code are told apart."""
+    package_root = Path(__file__).resolve().parents[1]
+    digest = hashlib.sha256()
+    count = 0
+    for path in sorted(package_root.rglob("*")):
+        if path.suffix not in {".py", ".yaml", ".yml"} or not path.is_file():
+            continue
+        digest.update(path.relative_to(package_root).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+        count += 1
+    return {
+        "name": "rapidtriage",
+        "version": __version__,
+        "python_version": platform.python_version(),
+        "package_source_sha256": digest.hexdigest(),
+        "package_source_file_count": count,
+        "hash_scope": "relative path + bytes of every .py/.yaml/.yml file in the rapidtriage package",
+    }
+
+
+def loaded_build_sha256(module: ModuleType | None) -> str | None:
+    """Digest captured when these module bytes were loaded, when available."""
+    return _loaded_sha256.get(module) if isinstance(module, ModuleType) else None
+
+
 def _file_identity(stat: os.stat_result) -> tuple[int, ...]:
-    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns
+    """What says "the same file with the same bytes": volume, file, size, write time.
+
+    **``st_ctime_ns`` is not in it.** On Windows ``os.stat`` reports the creation time there
+    while ``os.fstat`` reports NTFS change time, so a path and an open handle to *one* file
+    never agree — :func:`_file_sha256` then refuses every digest and the engine audit loses
+    the bytes it attests. The builder replaces atomically, which moves ``st_ino`` and
+    ``st_mtime_ns`` anyway.
+    """
+    return stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns
 
 
 @contextlib.contextmanager
@@ -132,7 +180,15 @@ def capture_native_import(name: str) -> collections.abc.Iterator[None]:
                 pass
 
 
+E01_MATERIALIZE_ENV = "RAPIDTRIAGE_E01_MATERIALIZE"
+
+
 def collection_index_enabled() -> bool:
+    """``RAPIDTRIAGE_COLLECTION_INDEX=1``, or an on-demand E01 tree (``RAPIDTRIAGE_E01_MATERIALIZE=lazy``):
+    without the index every collector opens its files, and opening a Projected File System file
+    reads all of it from the image."""
+    if (os.environ.get(E01_MATERIALIZE_ENV) or "").strip().lower() == "lazy":
+        return True
     return os.environ.get("RAPIDTRIAGE_COLLECTION_INDEX", "0").strip() == "1"
 
 
@@ -162,19 +218,24 @@ def warn_fallback_notice(notice: str) -> None:
 def crate_source_digest(crate: str, workspace: Path = RUST_WORKSPACE) -> str | None:
     """sha256 of the sources ``cargo build -p crate`` compiles; ``None`` without them (installed wheel).
 
-    Covers the workspace ``Cargo.toml`` and ``Cargo.lock``, the crate's ``Cargo.toml`` and
-    ``build.rs`` and every non-hidden file under its ``src/``: relative path, length and bytes, CRLF
+    Covers the workspace manifests and the manifests, build scripts and sources of the crate
+    and its local Rust dependencies: relative path, length and bytes, CRLF
     read as LF so that a Windows checkout gives the digest of the CI build it installs.
     """
     crate_dir = workspace / "crates" / crate
     if not (crate_dir / "Cargo.toml").is_file():
         return None
-    files = [workspace / "Cargo.toml", workspace / "Cargo.lock", crate_dir / "Cargo.toml", crate_dir / "build.rs"]
-    files += [
-        path
-        for path in (crate_dir / "src").rglob("*")
-        if path.is_file() and not any(part.startswith(".") for part in path.relative_to(crate_dir).parts)
-    ]
+    files = [workspace / "Cargo.toml", workspace / "Cargo.lock"]
+    source_dirs = [crate_dir]
+    if crate == "rapid-extract":
+        source_dirs.append(workspace / "crates" / "rapid-ntfs")
+    for directory in source_dirs:
+        files.extend([directory / "Cargo.toml", directory / "build.rs"])
+        files.extend(
+            path
+            for path in (directory / "src").rglob("*")
+            if path.is_file() and not any(part.startswith(".") for part in path.relative_to(directory).parts)
+        )
     digest = hashlib.sha256()
     for relative, path in sorted((path.relative_to(workspace).as_posix(), path) for path in files if path.is_file()):
         data = path.read_bytes().replace(b"\r\n", b"\n")
@@ -222,12 +283,45 @@ def stale_build_problem(crate: str, module: ModuleType) -> str:
     )
 
 
+@cache
+def _filter_scan_problem(module: ModuleType) -> str:
+    """Check the unbound PyO3 method once per build, including in wheels without Rust sources."""
+    try:
+        inspect.signature(module.FilterScan.next_batch).bind(None, 1)
+    except (AttributeError, TypeError, ValueError):
+        return "rapidcore_native FilterScan.next_batch(max_records) unavailable"
+    return ""
+
+
+def viewer_scan_selection(*, for_filter: bool) -> tuple[str, ModuleType | None, str]:
+    """Requested viewer engine, usable build and reason for choosing Python."""
+    requested = requested_engine(os.environ.get("RAPIDTRIAGE_VIEWER_SCAN_ENGINE"))
+    if requested == PYTHON:
+        return requested, None, "RAPIDTRIAGE_VIEWER_SCAN_ENGINE=python"
+    if requested not in (AUTO, RUST):
+        return requested, None, f"unknown RAPIDTRIAGE_VIEWER_SCAN_ENGINE={requested!r}"
+
+    from .native_accel import extension
+
+    module = extension()
+    if module is None or not hasattr(module, "SortKeyScan"):
+        return requested, None, "rapidcore_native viewer scanner unavailable"
+    reason = stale_build_problem("rapidcore", module)
+    if for_filter and not reason:
+        reason = _filter_scan_problem(module)
+    return requested, None if reason else module, reason
+
+
 def load_engine(key: str) -> tuple[ModuleType | None, str]:
     """``(module, "")`` when the Rust build of engine ``key`` is usable, else ``(None, reason)``."""
     if key == "evtx":
         from ..artifacts.windows.evtx_engine import load_native_evtx_decoder
 
         return load_native_evtx_decoder()
+    if key == "row-pipeline":
+        from .native_accel import load_row_kernels
+
+        return load_row_kernels()
     if key == "registry":
         from ..artifacts.windows.registry_engine import load_registry_extension
 
@@ -248,6 +342,14 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
         from .collect_engine import load_collect_extension
 
         return load_collect_extension()
+    if key == "textdup":
+        from .textdup_engine import load_textdup_extension
+
+        return load_textdup_extension()
+    if key == "mediascan":
+        from .mediascan_engine import load_mediascan_extension
+
+        return load_mediascan_extension()
     raise ValueError(f"unknown native engine: {key}")
 
 
@@ -275,12 +377,9 @@ def _describe_build(
 ) -> None:
     # A loader can reject an imported module (stale sources or ABI). Keep its metadata
     # visible in doctor while preserving the loader's verdict and the audit schema.
-    candidate = module or sys.modules.get(spec.module)
+    import_name = f"rapidtriage.native.{spec.module}" if spec.key in ("textdup", "collect", "mediascan") else spec.module
+    candidate = module or sys.modules.get(import_name)
     path = getattr(candidate, "__file__", None)
-    if not path:
-        # Failed imports, including a binary tagged for a different Python interpreter.
-        staged = sorted(p for p in NATIVE_DIR.glob(f"{spec.module}.*") if p.suffix in (".so", ".pyd"))
-        path = str(staged[0]) if staged else None
     if candidate is not None:
         entry["version"] = _module_version(candidate)
         # EVTX uses its decoder version as its contract and NTFS uses its crate version.
@@ -291,11 +390,17 @@ def _describe_build(
             abi = entry["version"]
         entry["abi_version"] = abi
         entry["source_digest"] = getattr(candidate, "SOURCE_DIGEST", None) or None
-    if path != entry["path"]:
-        entry.update(path=path, sha256=_file_sha256(path))
+        # WHY: A rebuild can replace the file after import. The captured digest identifies the bytes the loader inspected.
+        entry["sha256"] = loaded_build_sha256(candidate)
+    else:
+        # Failed imports, including a binary tagged for a different Python interpreter.
+        staged = sorted(p for p in NATIVE_DIR.glob(f"{spec.module}.*") if p.suffix in (".so", ".pyd"))
+        if staged:
+            path = str(staged[0])
+            entry["sha256"] = _file_sha256(path)
     build_commit = getattr(candidate, "BUILD_COMMIT", None) or None
     entry.update(
-        built=candidate is not None or path is not None, load_problem=problem,
+        path=path, built=candidate is not None or path is not None, load_problem=problem,
         env_value=os.environ.get(spec.env_var), build_commit=build_commit,
     )
 
@@ -349,11 +454,22 @@ def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False
                 "abi_version": getattr(module, "ABI_VERSION", None) if module is not None else None,
                 "source_digest": (str(getattr(module, "SOURCE_DIGEST", "") or "") or None) if module is not None else None,
                 "path": path,
-                "sha256": _loaded_sha256.get(module) if isinstance(module, ModuleType) else None,
+                "sha256": loaded_build_sha256(module),
                 "fallback_reason": reason,
                 "note": spec.run_note if usable else "",
             }
         )
+        if spec.key == "evtx":
+            # WHY: The same rapidcore binary can decode EVTX but lack the bounded JSONL filter API.
+            viewer_request, scanner, reason = viewer_scan_selection(for_filter=True)
+            statuses[-1]["viewer_filter"] = {
+                "requested": viewer_request, "selected": RUST if scanner is not None else PYTHON,
+                "fallback_reason": reason,
+            }
+        if spec.key == "memscan":
+            from .memscan import memscan_thread_settings
+
+            statuses[-1]["threads"] = memscan_thread_settings(rust_selected=active == RUST)
         if diagnostics:
             _describe_build(statuses[-1], spec, module, problem)
     if diagnostics:

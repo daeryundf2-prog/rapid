@@ -1,16 +1,8 @@
 /**
- * Field sheets (viewer redesign §1): per artifact family, the ordered evidence fields of the
- * record view's 핵심 section — modelled on the field sets examiners know from AXIOM / EZ tools
- * (Event Log: 이벤트 ID · 레벨 · 제공자 · 채널 · 컴퓨터 · 사용자/SID · 로그온 ID · 로그온 유형 ·
- * 출발지 IP …). Keys are the ones the parsers emit (rapid-parsers rapidtriage/artifacts/**,
- * docs/rapidtriage-output-schemas.md); several aliases of one fact are listed together and shown
- * once.
- *
- * Every other key of the record is classified, never dropped:
- *  - 출처 (provenance): source path, container file hashes, record offsets, parser, decode state;
- *  - 기타 필드: anything else, expanded, with a humanised label (raw key as the tooltip);
- *  - 내부 검증 정보(증거 아님): governance/validation keys only (commercial_*, validation_*,
- *    blockers, *_plan*, readiness, grade …) — folded at the bottom.
+ * WHY: The field sheet orders evidence by artifact family and groups aliases from the parser
+ * schemas (`docs/rapidtriage-output-schemas.md`) so the same fact is shown once. Unmapped fields
+ * stay available; source path, container hashes, record time and uncertainty remain visible.
+ * Internal validation fields are explicitly separate from evidence.
  */
 
 import type { GridRow } from "../../contracts/collection";
@@ -326,7 +318,7 @@ const RECORD_CANDIDATE_CORE: FieldDef[] = [
 const PREFETCH_CORE: FieldDef[] = [
   { key: ["executable_hint", "header_executable_name", "filename_executable_hint"], label: "실행 파일" },
   { key: ["run_count"], label: "실행 횟수", format: "number" },
-  t(["last_run_at", "timestamp"], "최근 실행", "run"),
+  t("last_run_at", "최근 실행", "run"),
   { key: ["last_run_times"], label: "실행 시각 목록(최대 8)" },
   { key: ["prefetch_hash", "header_prefetch_hash"], label: "프리페치 해시", format: "mono" },
   { key: ["prefetch_version"], label: "버전" },
@@ -347,11 +339,12 @@ const PREFETCH_REF_CORE: FieldDef[] = [
   { key: ["volume_device_path"], label: "볼륨 장치 경로", format: "mono" },
   { key: ["load_order_index"], label: "로드 순서", format: "number" },
   { key: ["run_count"], label: "실행 횟수", format: "number" },
-  t(["last_run_at", "timestamp"], "최근 실행", "run"),
+  t("last_run_at", "최근 실행", "run"),
 ];
 
 const LNK_CORE: FieldDef[] = [
-  { key: ["target_path", "local_base_path", "entry_hint"], label: "대상 경로", format: "path" },
+  { key: ["target_path", "local_base_path"], label: "저장된 대상 경로", format: "path" },
+  { key: ["entry_hint"], label: "항목 이름 단서" },
   { key: ["command_line_arguments", "arguments"], label: "인수", format: "mono" },
   { key: ["working_dir", "working_directory"], label: "작업 폴더", format: "path" },
   { key: ["relative_path"], label: "상대 경로", format: "path" },
@@ -487,7 +480,7 @@ const REGISTRY_CORE: FieldDef[] = [
   { key: ["name", "value_name", "key_name"], label: "이름" },
   { key: ["value_type"], label: "값 종류" },
   { key: ["activity_value", "value_data", "data"], label: "데이터", format: "mono" },
-  t(["key_last_written_at", "last_written_at", "timestamp"], "키 마지막 기록", "last-written"),
+  t(["key_last_written_at", "last_written_at"], "키 마지막 기록", "last-written"),
   { key: ["label", "activity_label"], label: "활동" },
   { key: ["user_activity_category"], label: "활동 분류" },
   { key: ["mru_position"], label: "MRU 순서", format: "number" },
@@ -2215,8 +2208,8 @@ export function layoutFields(row: GridRow | null): Record<string, unknown> {
   const { details, ...rest } = row.fields;
   const merged: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(rest)) {
-    // `detailsOmitted` (a list row's left-out keys) is disclosed by the record section, not a field.
-    if (key === "artifact_record" || key === "detailsOmitted") continue;
+    // WHY: Omission notices and case-DB review marks are listing metadata, not fields of the source record.
+    if (key === "artifact_record" || key === "detailsOmitted" || key === "reviewMark") continue;
     merged[key] = value;
   }
   if (isRecord(details)) Object.assign(merged, details);

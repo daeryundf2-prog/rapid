@@ -13,7 +13,8 @@ import type { ViewerTarget } from "../../contracts/viewer";
 import { parseHash, serializeRoute } from "../../router";
 import { useAppStore } from "../../state/store";
 import { formatGridTime, headerZone } from "../../utils/time";
-import { FALLBACK_CATALOG, familyById, setCatalog } from "../flags/catalog";
+import { familyById, setCatalog } from "../flags/catalog";
+import { FALLBACK_CATALOG } from "../flags/fallbackCatalog";
 import { catalogColumn } from "../grid/columns/families";
 import { installFetch, jsonResponse, renderWithClient } from "../grid/testSupport";
 import type { DomainNodeDef } from "../tree/domains";
@@ -248,11 +249,13 @@ describe("RDP direction · EXIF state · auto logon", () => {
       expect(byKey.get("source_size")?.format).toBe("bytes");
       // 가로·세로가 한 칸에 합쳐져 있으면 숫자 필터를 걸 수 없다.
       expect(byKey.get("width")?.aliases ?? []).not.toContain("height");
-      // 좌표 두 칸과 긴 해시는 보조로 내렸고, 의미 태그는 거기서도 살아 있다.
+      // WHY: 사진 질문의 증거 답인 위도·경도는 기본 열(브리프 6단계), 긴 해시는 보조; 의미 태그는 그대로 산다.
       const mediaAux = familyById("media-image")?.aux_columns ?? [];
-      expect(mediaAux.find((c) => c.key === "gps_latitude")?.semantic).toBe("geo");
+      expect(byKey.get("gps_latitude")?.semantic).toBe("geo");
+      expect(byKey.has("gps_longitude")).toBe(true);
+      expect(mediaAux.some((c) => c.key === "gps_latitude")).toBe(false);
       expect(mediaAux.some((c) => c.key === "perceptual_hash")).toBe(true);
-      expect(mediaCore.length).toBe(11);
+      expect(mediaCore.length).toBe(13);
       // Every family of the backend catalogue was reviewed for semantic tags: 54 + r2 M1 (3) + M4 (1) + M2 (6) + M3 (2)
       // + console fix (cloud-sync split 2, messenger-error 1) + r3 O1 (10)
       // + r3 O3 (3: ntfs-timestamp-mismatch, ntfs-logfile-transaction, carved-file)
@@ -364,7 +367,7 @@ describe("route · citation · tree contracts", () => {
 
   it("cites a value as 통합:<표>/<정규화 값> and carries it into the viewer citation", () => {
     expect(derivedCitation("people", { normalized: "alice", count: 34 }, RUN)).toBe(
-      "통합:사람 식별자/alice; 건수=34; 런=run-1",
+      "통합:사람 식별자/alice; 건수=34; 처리 작업=run-1",
     );
     const ref = { collection: "artifacts" as const, kind: "eventlog", locator: "/artifacts/7" };
     useDerivedStore.getState().rememberOrigin(RUN, ref, { table: "people", normalized: "alice" });
@@ -608,6 +611,99 @@ describe("DerivedPane (Q-X5 / Q-X12)", () => {
       context: `${RUN}|artifacts|windows-os-account||`,
     });
   });
+
+  it.each(["success", "failure"] as const)("keeps the load-more button busy until %s", async (outcome) => {
+    let finishPage!: (response: Response) => void;
+    const nextPage = new Promise<Response>((resolve) => {
+      finishPage = resolve;
+    });
+    const calls = installFetch({
+      "/derived/people/rows": () => jsonResponse({ samples: [] }),
+      "/derived/people": (url) =>
+        url.searchParams.get("after") === "c1" ? nextPage : jsonResponse(page([row("first", 1)], "c1")),
+      "/derived": () => jsonResponse(META),
+    });
+    const { client } = openPane();
+    registerDerivedCommands(client);
+    const grid = await screen.findByRole("grid", { name: "사람 식별자 표" });
+    fireEvent.click(await within(grid).findByText("FIRST"));
+    const button = screen.getByRole("button", { name: "값 더 불러오기" });
+    await act(async () => fireEvent.click(button));
+    await waitFor(() => expect(grid.getAttribute("aria-busy")).toBe("true"));
+    expect(calls.filter((call) => call.url.includes("after=c1"))).toHaveLength(1);
+    expect(button.getAttribute("aria-busy")).toBe("true");
+    expect(button.getAttribute("data-feedback")).toBe("pending");
+
+    if (outcome === "success") {
+      await act(async () => finishPage(jsonResponse(page([row("second", 1)], "c2"))));
+      await within(grid).findByText("SECOND");
+    } else {
+      await act(async () => finishPage(jsonResponse({ detail: "sample page unavailable" }, 500)));
+      expect(button.getAttribute("data-feedback")).toBe("failure");
+    }
+    expect(button.hasAttribute("aria-busy")).toBe(false);
+  });
+
+  it.each(["new cursor", "last page", "error"] as const)(
+    "waits for the overlapping refresh before loading more values (%s)",
+    async (outcome) => {
+      let finishRefresh!: (response: Response) => void;
+      const refresh = new Promise<Response>((resolve) => {
+        finishRefresh = resolve;
+      });
+      let finishNext!: (response: Response) => void;
+      const next = new Promise<Response>((resolve) => {
+        finishNext = resolve;
+      });
+      const firstPage = vi
+        .fn()
+        .mockReturnValueOnce(jsonResponse(page([row("first", 1)], "old-cursor")))
+        .mockReturnValueOnce(refresh);
+      const cursors: string[] = [];
+      installFetch({
+        "/derived/people/rows": () => jsonResponse({ samples: [] }),
+        "/derived/people": (url) => {
+          const cursor = url.searchParams.get("after");
+          if (cursor === null) return firstPage();
+          cursors.push(cursor);
+          return next;
+        },
+        "/derived": () => jsonResponse(META),
+      });
+      const { client } = openPane();
+      registerDerivedCommands(client);
+      const firstRow = await screen.findByRole("row", { name: /FIRST/ });
+      fireEvent.click(firstRow);
+      const button = screen.getByRole("button", { name: "값 더 불러오기" });
+      void client.invalidateQueries({ queryKey: ["derived-page"] });
+      expect(firstPage).toHaveBeenCalledTimes(2);
+      fireEvent.click(button);
+      expect(button.getAttribute("aria-busy")).toBe("true");
+
+      const response =
+        outcome === "error"
+          ? jsonResponse({ detail: "refresh failed" }, 500)
+          : jsonResponse(page([row("first", 1)], outcome === "last page" ? null : "fresh-cursor"));
+      await act(async () => finishRefresh(response));
+      if (outcome === "error") {
+        expect(button.getAttribute("data-feedback")).toBe("failure");
+        expect(cursors).toEqual([]);
+        return;
+      }
+      if (outcome === "last page") {
+        expect(screen.queryByRole("button", { name: "값 더 불러오기" })).toBeNull();
+        expect(cursors).toEqual([]);
+        return;
+      }
+      expect(cursors).toEqual(["fresh-cursor"]);
+      expect(button.getAttribute("aria-busy")).toBe("true");
+      fireEvent.keyDown(firstRow, { key: "End" });
+      expect(cursors).toEqual(["fresh-cursor"]);
+      await act(async () => finishNext(jsonResponse(page([row("second", 1)]))));
+      expect(await screen.findByRole("row", { name: /SECOND/ })).toBeTruthy();
+      expect(screen.queryByRole("button", { name: "값 더 불러오기" })).toBeNull();
+    },
+  );
 
   it("kind chips and the search box filter on the server; load more follows the cursor", async () => {
     const calls = installFetch({

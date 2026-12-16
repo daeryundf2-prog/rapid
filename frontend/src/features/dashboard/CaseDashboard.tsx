@@ -15,10 +15,13 @@ import type { CollectionId, ReviewStatus } from "../../contracts/collection";
 import type { IconName } from "../../icons";
 import { useRoute } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
+import { emit, type IntakeCard, intakeCardOpened } from "../../telemetry/telemetry";
 import { useRunCaseLink } from "../case/caseLink";
 import { runSeal } from "../case/integrity";
 import { useSearchState } from "../case/searchState";
 import { reviewMapKey } from "../grid/reviewMap";
+import { useTreeState } from "../tree/useTreeModel";
+import { ArtifactFamilyChart } from "./ArtifactFamilyChart";
 import { Card, CardEmpty, CardError, CardLoading, useCardLayout } from "./Card";
 import {
   CaseNotesCard,
@@ -36,28 +39,29 @@ import {
   CaseInfoCard,
   CaseMemoCard,
   NoCaseLink,
-  ProblemsCard,
-  SnapshotCard,
+  UnanalyzedCard,
   useCaseIntakeData,
 } from "./caseCards";
 import { disclosureItems, runWarnings } from "./disclosures";
+import { FamilyOverview } from "./FamilyOverview";
+import { FirstLook } from "./FirstLook";
+import { emptyFamilies } from "./familyModel";
 import { categoryBars, keywordRows, reviewSummary, stageRows } from "./model";
-import { ActivityByDate, DashStatus, OverviewFigures, TodoList } from "./Overview";
-import { type FigureId, isEmptyRun, overviewFigures, type TodoItem, todoItems } from "./overviewModel";
+import { ActivityByDate, Briefing, DashStatus, OverviewFigures, TodoList } from "./Overview";
+import { evidenceBriefing, isEmptyRun, questionCards, type TodoItem, todoItems } from "./overviewModel";
 import { useDashboardData } from "./useDashboardData";
 import "./dashboard.css";
 
 export const CARD_IDS = [
-  // Case intake (AXIOM adoption E1); the first five stay open on a first visit (case identity
-  // first: reviewers and report recipients check whose case this is before anything else).
+  // WHY: case identity and its evidence first (AXIOM adoption E1): the first three stay open on a first visit.
   "case-info",
   "case-evidence",
-  "snapshot",
-  "problems",
   "case-memo",
+  "unanalyzed",
   "notes",
   "evidence",
   "categories",
+  "artifact-families",
   "processing",
   "disclosures",
   "review",
@@ -72,17 +76,23 @@ export type CardId = (typeof CARD_IDS)[number];
  * 시작할 곳 stays open: whoever opens a case for the first time must see what to do next without
  * hunting for it (console complexity review).
  */
-export const DEFAULT_COLLAPSED_CARDS: readonly CardId[] = CARD_IDS.slice(5).filter((id) => id !== "start");
+export const DEFAULT_COLLAPSED_CARDS: readonly CardId[] = CARD_IDS.slice(3).filter((id) => id !== "start");
+
+// WHY: this event's schema (approved-p0.json event:intake.card_opened) lists these card kinds; a CardId this table does not name still records "other" so no dashboard card is left uncounted.
+const CARD_KIND: Partial<Record<CardId, IntakeCard>> = {
+  unanalyzed: "unanalyzed",
+  evidence: "evidence_source",
+};
 
 const CARD_META: Record<CardId, { title: string; icon: IconName }> = {
   "case-info": { title: "사건 정보", icon: "inbox" },
   "case-evidence": { title: "증거 목록", icon: "hard-drive" },
-  snapshot: { title: "처리 설정 스냅샷", icon: "settings" },
-  problems: { title: "처리 문제", icon: "alert" },
   "case-memo": { title: "케이스 메모", icon: "message" },
+  unanalyzed: { title: "분석 못 한 데이터", icon: "alert" },
   notes: { title: "케이스 요약 노트", icon: "file-text" },
   evidence: { title: "증거 소스", icon: "hard-drive" },
   categories: { title: "아티팩트 범주", icon: "layers" },
+  "artifact-families": { title: "아티팩트 계열별 행 수", icon: "layers" },
   processing: { title: "케이스 처리 세부", icon: "clock" },
   disclosures: { title: "공개 사항", icon: "alert" },
   review: { title: "태그 및 리뷰 상태", icon: "tag" },
@@ -91,21 +101,14 @@ const CARD_META: Record<CardId, { title: string; icon: IconName }> = {
   start: { title: "시작할 곳", icon: "arrow-right" },
 };
 
-const WAIT_FOR_RUN = "런이 완료되면 표시됩니다.";
-
-const FIGURE_COLLECTION: Record<Exclude<FigureId, "marks">, CollectionId> = {
-  timeline: "timeline",
-  files: "files",
-  artifacts: "artifacts",
-  indicators: "indicators",
-};
+const WAIT_FOR_RUN = "처리 작업이 완료되면 표시됩니다.";
 
 export function CaseDashboard({ runId }: { runId: string }) {
   const { openCollection, navigate } = useRoute();
   const applySaved = useSearchState((s) => s.applySaved);
   const data = useDashboardData(runId);
   const { layout, setCollapsed, setHidden, showAll } = useCardLayout(DEFAULT_COLLAPSED_CARDS);
-  const { detail, completed, summary, tree, review, saved, dashboard, notes, issues } = data;
+  const { detail, completed, summary, tree, review, saved, dashboard, notes, issues, briefing } = data;
   const snapshot = useRunCaseLink(runId);
   const runFinished = Boolean(detail.data) && !isRunActive(detail.data);
   const intake = useCaseIntakeData(runId, snapshot.data, runFinished);
@@ -122,6 +125,12 @@ export function CaseDashboard({ runId }: { runId: string }) {
     enabled: completed,
     retry: false,
   });
+  // WHY: The dashboard's empty family count must agree with the evidence tree's own model.
+  const treeState = useTreeState(runId);
+  const empty = useMemo(
+    () => (treeState.treeSettled ? emptyFamilies(treeState.model) : undefined),
+    [treeState.treeSettled, treeState.model],
+  );
 
   const counts = summary.data?.summary?.counts;
   const categories = useMemo(() => categoryBars(tree.data), [tree.data]);
@@ -146,10 +155,9 @@ export function CaseDashboard({ runId }: { runId: string }) {
       }),
     [seal, intake.problems.data, counts?.indicators, marks.data],
   );
-  const scanned = summary.data?.summary?.scanned_file_count;
-  const figures = useMemo(
-    () => overviewFigures(counts, review.data, typeof scanned === "number" ? scanned : undefined),
-    [counts, review.data, scanned],
+  const cards = useMemo(
+    () => (treeState.treeSettled ? questionCards(treeState.model) : undefined),
+    [treeState.treeSettled, treeState.model],
   );
 
   if (detail.isPending) {
@@ -193,15 +201,29 @@ export function CaseDashboard({ runId }: { runId: string }) {
     options: { kind?: string; status?: ReviewStatus; category?: string; q?: string } = {},
   ) => openCollection(collection, options);
 
-  const cardProps = (id: CardId, refresh?: () => void) => ({
-    id,
-    title: CARD_META[id].title,
-    icon: CARD_META[id].icon,
-    collapsed: layout.collapsed.includes(id),
-    onCollapsedChange: (value: boolean) => setCollapsed(id, value),
-    onHide: () => setHidden(id, true),
-    onRefresh: refresh,
-  });
+  const cardProps = (id: CardId, refresh?: () => void) => {
+    const kind = CARD_KIND[id] ?? "other";
+    return {
+      id,
+      title: CARD_META[id].title,
+      icon: CARD_META[id].icon,
+      collapsed: layout.collapsed.includes(id),
+      onCollapsedChange: (value: boolean) => {
+        setCollapsed(id, value);
+        if (!value) emit(intakeCardOpened(runId, kind, "open"));
+      },
+      onHide: () => {
+        setHidden(id, true);
+        emit(intakeCardOpened(runId, kind, "hide"));
+      },
+      onRefresh: refresh
+        ? () => {
+            refresh();
+            emit(intakeCardOpened(runId, kind, "refresh"));
+          }
+        : undefined,
+    };
+  };
   const visible = (id: CardId) => !layout.hidden.includes(id);
   const hiddenCount = CARD_IDS.filter((id) => layout.hidden.includes(id)).length;
   /** Opens (and un-hides) a card, scrolls to it and puts focus on its toggle. */
@@ -216,7 +238,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
   };
   const onTodo = (item: TodoItem) => {
     if (item.id === "hash") reveal("case-evidence");
-    else if (item.id === "problems") reveal("problems");
+    else if (item.id === "problems") go("process");
     else if (item.id === "indicators") go("indicators");
     // 관련 있음 AND 보고서 미포함: the board's 보고서 column reads "포함" / "미포함" (columns/review.ts).
     else
@@ -242,7 +264,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
         <DashStatus run={run} caseDetail={caseDetail} />
         {caseDetail ? (
           <p className="dash-crumb" data-testid="case-crumb">
-            <span className="visually-hidden">케이스 › 증거 › 런: </span>
+            <span className="visually-hidden">케이스 › 증거 › 처리 작업: </span>
             {caseDetail.case_number} › {intake.evidenceNumber || "—"} › {runId.slice(0, 8)}
           </p>
         ) : null}
@@ -253,6 +275,7 @@ export function CaseDashboard({ runId }: { runId: string }) {
         ) : null}
       </div>
 
+      {completed && <FirstLook runId={runId} />}
       <TodoList
         items={todo}
         ready={todoReady}
@@ -260,23 +283,62 @@ export function CaseDashboard({ runId }: { runId: string }) {
         completed={completed}
         seal={seal}
         caseId={intake.caseId}
-        onAction={onTodo}
+        onAction={(item) => {
+          emit(intakeCardOpened(runId, "first_todo", "open"));
+          onTodo(item);
+        }}
       />
 
+      <Briefing
+        lines={evidenceBriefing(briefing.data?.lines ?? [])}
+        ready={runFinished && briefing.data !== undefined}
+        onOpen={(route) => {
+          emit(intakeCardOpened(runId, "briefing", "open"));
+          navigate({
+            runId,
+            collection: route.collection as CollectionId,
+            kind: route.kind,
+            flags: route.flags,
+          });
+        }}
+      />
       <div className="dash-top">
         <OverviewFigures
           run={run}
-          figures={completed ? figures : []}
+          cards={completed ? cards : undefined}
+          events={counts?.timeline_events}
           empty={completed && isEmptyRun(counts)}
           review={review.data}
           error={summary.isError ? String(summary.error?.message ?? "") : null}
-          onOpen={(figure, status) =>
-            figure === "marks" ? go("review", status ? { status } : {}) : go(FIGURE_COLLECTION[figure])
-          }
-          onShowProblems={() => reveal("problems")}
+          onOpenNode={(node) => {
+            emit(intakeCardOpened(runId, "overview", "open"));
+            navigate({ runId, ...(node.target ?? node.route) });
+          }}
+          onOpenReview={(status) => {
+            emit(intakeCardOpened(runId, "overview", "open"));
+            go("review", status ? { status } : {});
+          }}
+          onOpenProcess={() => {
+            emit(intakeCardOpened(runId, "overview", "open"));
+            go("process");
+          }}
         />
         <ActivityByDate runId={runId} completed={completed} events={counts?.timeline_events} />
       </div>
+
+      <details className="dash-raw">
+        <summary>계열별 원시 집계 펼치기</summary>
+
+        <FamilyOverview
+          runId={runId}
+          completed={completed}
+          events={counts?.timeline_events}
+          tree={tree.data}
+          review={marks.data}
+          reviewFailed={marks.isError}
+          empty={empty}
+        />
+      </details>
 
       <div className="dash-grid">
         {visible("case-info") ? (
@@ -305,14 +367,16 @@ export function CaseDashboard({ runId }: { runId: string }) {
           <Card
             {...cardProps("case-evidence", () => void intake.detail.refetch())}
             meta={
-              caseDetail ? `증거 ${caseDetail.evidence_count}건, 런 ${caseDetail.run_count}개` : undefined
+              caseDetail
+                ? `증거 ${caseDetail.evidence_count}건, 처리 작업 ${caseDetail.run_count}개`
+                : undefined
             }
           >
             {snapshot.isPending || (intake.caseId && intake.detail.isPending) ? (
               <CardLoading />
             ) : !intake.caseId ? (
               <CardEmpty title="증거 목록">
-                케이스에 연결하면 케이스의 증거와 증거별 런이 표시됩니다.
+                케이스에 연결하면 케이스의 증거와 증거별 처리 작업이 표시됩니다.
               </CardEmpty>
             ) : intake.detail.isError || !caseDetail ? (
               <CardError error={intake.detail.error} />
@@ -322,33 +386,23 @@ export function CaseDashboard({ runId }: { runId: string }) {
           </Card>
         ) : null}
 
-        {visible("snapshot") ? (
-          <Card {...cardProps("snapshot", () => void snapshot.refetch())}>
-            {snapshot.isPending ? (
-              <CardLoading />
-            ) : snapshot.isError || !snapshot.data ? (
-              <CardError error={snapshot.error} />
-            ) : (
-              <SnapshotCard snapshot={snapshot.data} />
-            )}
-          </Card>
-        ) : null}
-
-        {visible("problems") ? (
+        {visible("unanalyzed") ? (
           <Card
-            {...cardProps("problems", () => void intake.problems.refetch())}
+            {...cardProps("unanalyzed", () => void intake.problems.refetch())}
             meta={
-              intake.problems.data ? `${intake.problems.data.total.toLocaleString("ko-KR")}건` : undefined
+              intake.problems.data?.unanalyzed
+                ? `${intake.problems.data.unanalyzed.total.toLocaleString("ko-KR")}건`
+                : undefined
             }
           >
             {!runFinished ? (
-              <CardEmpty title="처리 문제">{WAIT_FOR_RUN}</CardEmpty>
+              <CardEmpty title="분석 못 한 데이터">{WAIT_FOR_RUN}</CardEmpty>
             ) : intake.problems.isPending ? (
               <CardLoading />
             ) : intake.problems.isError || !intake.problems.data ? (
               <CardError error={intake.problems.error} />
             ) : (
-              <ProblemsCard runId={runId} problems={intake.problems.data} />
+              <UnanalyzedCard unanalyzed={intake.problems.data.unanalyzed ?? { total: 0, groups: [] }} />
             )}
           </Card>
         ) : null}
@@ -422,6 +476,16 @@ export function CaseDashboard({ runId }: { runId: string }) {
                 sourceName={dashboard.data?.evidence_source.name}
                 onOpenCategory={(category) => go("artifacts", { category })}
               />
+            )}
+          </Card>
+        ) : null}
+
+        {visible("artifact-families") ? (
+          <Card {...cardProps("artifact-families")}>
+            {completed ? (
+              <ArtifactFamilyChart runId={runId} />
+            ) : (
+              <p className="dash-note">완료된 처리 작업에서 계열별 행 수를 볼 수 있습니다.</p>
             )}
           </Card>
         ) : null}

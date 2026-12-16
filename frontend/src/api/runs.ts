@@ -29,6 +29,14 @@ export interface RunRequest {
   input_kind?: string;
 }
 
+export interface DirectReadStats {
+  placeholders: number;
+  files_read: number;
+  bytes_read: number;
+  read_errors: number;
+  short_reads: number;
+}
+
 export interface RunListItem {
   run_id: string;
   status: RunStatus | string;
@@ -36,8 +44,10 @@ export interface RunListItem {
   updated_at?: string;
   request?: RunRequest;
   origin?: string;
+  transition_log_profile?: { head_hash?: string };
   /** The run this one retries (이어서 실행 / 처음부터 다시), when it is a retry. */
   retry_of_run_id?: string | null;
+  direct_read?: DirectReadStats | null;
 }
 
 export interface RunJob extends RunListItem {
@@ -65,6 +75,15 @@ export interface CanonicalCounts {
 
 export interface RunSummary {
   mode?: string;
+  generated_at?: string;
+  scan_scope_root?: string;
+  source?: {
+    recovered_root_manifest?: {
+      native_extraction_stats?: { files?: number; deleted_files?: number; [key: string]: unknown };
+      [key: string]: unknown;
+    };
+    [key: string]: unknown;
+  };
   root?: string;
   output_dir?: string;
   summary?: {
@@ -177,10 +196,6 @@ export interface RowTruncation {
 export async function listRuns(): Promise<RunListItem[]> {
   const payload = await api<{ runs: RunListItem[] }>("/api/runs");
   return payload.runs;
-}
-
-export function getRun(runId: string): Promise<RunJob> {
-  return api<RunJob>(`/api/runs/${encodeURIComponent(runId)}`);
 }
 
 export function getRunSummary(runId: string): Promise<RunSummary> {
@@ -328,31 +343,6 @@ interface PaginatedRows {
   total: number;
 }
 
-async function paginated(runId: string, name: string, key: string, limit: number): Promise<PaginatedRows> {
-  const payload = await api<Record<string, unknown>>(
-    `/api/runs/${encodeURIComponent(runId)}/${name}?limit=${limit}`,
-  );
-  const rows = Array.isArray(payload[key]) ? (payload[key] as ItemRow[]) : [];
-  const total = typeof payload.total === "number" ? payload.total : rows.length;
-  return { key, rows, total };
-}
-
-export function getRunFiles(runId: string, limit = 500): Promise<PaginatedRows> {
-  return paginated(runId, "files", "candidates", limit);
-}
-
-export function getRunDocs(runId: string, limit = 500): Promise<PaginatedRows> {
-  return paginated(runId, "docs", "results", limit);
-}
-
-export function getRunTimeline(runId: string, limit = 500): Promise<PaginatedRows> {
-  return paginated(runId, "timeline", "events", limit);
-}
-
-export function getRunIndicators(runId: string, limit = 500): Promise<PaginatedRows> {
-  return paginated(runId, "indicators", "indicators", limit);
-}
-
 export async function getRunIssues(runId: string): Promise<PaginatedRows> {
   const payload = await api<{ issues: ItemRow[]; count: number }>(
     `/api/runs/${encodeURIComponent(runId)}/issues`,
@@ -394,6 +384,8 @@ export interface RunCreateBody {
   /** R4 V1: processing groups / tasks left out of the run plan (`GET /run-plan/preview` ids). */
   skip_groups?: string[];
   skip_tasks?: string[];
+  memory_residue?: boolean;
+  media_hash_profile?: "evidence" | "full";
 }
 
 export function createRun(body: RunCreateBody): Promise<RunJob> {
@@ -479,6 +471,7 @@ export interface ArtifactsQuery {
   limit?: number;
   kind?: string[];
   path_contains?: string;
+  q?: string;
   sort?: string;
   order?: "asc" | "desc";
   /** With `sort`: report the sorted position of this record_index as `sort.position`. */
@@ -510,6 +503,7 @@ export function artifactsQueryString(query: ArtifactsQuery): string {
   if (query.limit) params.set("limit", String(query.limit));
   for (const kind of query.kind ?? []) params.append("kind", kind);
   if (query.path_contains?.trim()) params.set("path_contains", query.path_contains.trim());
+  if (query.q?.trim()) params.set("q", query.q.trim());
   for (const type of query.artifact_type ?? []) params.append("artifact_type", type);
   for (const flag of query.flag ?? []) params.append("flag", flag);
   if (query.flag_grade) params.set("flag_grade", query.flag_grade);

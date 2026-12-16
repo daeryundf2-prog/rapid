@@ -960,7 +960,7 @@ class AnalysisApiTests(unittest.TestCase):
         from rapidtriage.api.app import routes_runs
 
         def no_scope(*_args, **_kwargs):
-            raise analyses.HTTPException(status_code=409, detail="런 요약에 출력 디렉터리가 없습니다")
+            raise analyses.HTTPException(status_code=409, detail="처리 작업 요약에 출력 디렉터리가 없습니다")
 
         with patch.object(routes_runs, "run_scope", no_scope):
             page = self.client.get(f"/api/runs/{self.run_id}/files", params={"limit": 5})
@@ -2241,7 +2241,7 @@ class AnalysisApiTests(unittest.TestCase):
     def test_ntfs_meta_explicit_image_path_error_names_the_option(self) -> None:
         detail = self.submit("ntfs-meta", {"image_path": str(self.evidence / "Users")}, expect=400)["detail"]
         self.assertIn("image_path", detail)
-        self.assertNotIn("이 런의 소스", detail)
+        self.assertNotIn("이 처리 작업의 소스", detail)
 
     def test_korean_particles_follow_the_final_consonant(self) -> None:
         errors = self.submit("carve", {"max_scan_bytes": 17 * 1024**3, "max_candidates": 0, "extract": "x"}, expect=422)["detail"]
@@ -2266,8 +2266,8 @@ class AnalysisApiTests(unittest.TestCase):
 
     def test_console_route_errors_are_korean(self) -> None:
         missing = self.client.get("/api/runs/no-such-run")
-        self.assertEqual((missing.status_code, missing.json()["detail"]), (404, "런을 찾을 수 없습니다"))
-        self.assertEqual(self.client.get("/api/runs/no-such-run/files").json()["detail"], "런 출력을 찾을 수 없습니다")
+        self.assertEqual((missing.status_code, missing.json()["detail"]), (404, "처리 작업을 찾을 수 없습니다"))
+        self.assertEqual(self.client.get("/api/runs/no-such-run/files").json()["detail"], "처리 작업 출력을 찾을 수 없습니다")
         database = self.run_dir / "rapidtriage-case.db"
         case_id = f"run-{self.run_id}"
         open_case_database(database).create_case(case_id=case_id, name="run case")
@@ -2280,7 +2280,7 @@ class AnalysisApiTests(unittest.TestCase):
         }
         response = self.client.post("/api/case-db/review-batch", json=body)
         self.assertEqual(response.status_code, 400, response.text)
-        self.assertIn("케이스 DB에 이 런 로케이터에 해당하는 행이 없습니다", response.json()["detail"])
+        self.assertIn("케이스 DB에 이 처리 작업 로케이터에 해당하는 행이 없습니다", response.json()["detail"])
 
     def test_rows_order_is_validated_without_sort(self) -> None:
         state = self.wait(str(self.submit("carve", {"ext": ".bin"})["analysis_id"]))

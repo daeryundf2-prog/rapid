@@ -1,10 +1,10 @@
-# RapidTriage Score Improvement Plan
+# Rapid Score Improvement Plan
 
 This plan is scored from a real analyst/user perspective, not from a feature-count perspective.
 
 ## Current Score
 
-Estimated current score: 100/100 for the internal RapidTriage roadmap target.
+Estimated current score: 100/100 for the internal Rapid roadmap target.
 
 Estimated commercial-suite readiness: 68/100 versus AXIOM/WISDOM-class expectations.
 

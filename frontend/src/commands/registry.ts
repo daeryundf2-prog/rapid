@@ -83,6 +83,7 @@ export const CANONICAL_KEYS: ReadonlySet<string> = new Set(
 // --- registry --------------------------------------------------------------
 
 const commands = new Map<string, Command>();
+let pendingCommands = new Set<string>();
 const shortcutOwners = new Map<string, string>();
 const listeners = new Set<() => void>();
 let snapshot: readonly Command[] = [];
@@ -173,6 +174,7 @@ export function commandForShortcut(key: string): Command | undefined {
 /** Tests only. */
 export function resetCommandRegistry(): void {
   commands.clear();
+  pendingCommands = new Set();
   shortcutOwners.clear();
   emit();
 }
@@ -195,8 +197,15 @@ export function getCommandContext(): CommandContext {
   return commandContextFrom(useAppStore.getState());
 }
 
+function pendingKeyOf(command: Command, ctx: CommandContext): string | undefined {
+  if (!command.pendingTarget) return undefined;
+  return JSON.stringify([command.id, command.pendingTarget(ctx)]);
+}
+
 export function disabledReasonOf(command: Command, ctx: CommandContext): string | undefined {
   try {
+    const key = pendingKeyOf(command, ctx);
+    if (key && pendingCommands.has(key)) return "이미 처리 중입니다";
     return command.disabledReason?.(ctx) || undefined;
   } catch {
     return "지금은 실행할 수 없습니다";
@@ -211,6 +220,7 @@ function errorText(error: unknown): string {
 export interface RunCommandOptions {
   /** Do not announce a disabled reason (used for Esc with nothing to close). */
   silentWhenDisabled?: boolean;
+  onPending?: () => void;
   ctx?: CommandContext;
 }
 
@@ -233,14 +243,30 @@ export async function runCommand(id: string, options: RunCommandOptions = {}): P
     }
     return { ok: false, reason };
   }
+  const key = pendingKeyOf(command, ctx);
+  const pending = pendingCommands;
+  if (key) {
+    pending.add(key);
+    emit();
+  }
   try {
-    await command.run(ctx);
+    const work = command.run(ctx);
+    if (work && options.onPending) {
+      const pending = Symbol();
+      if ((await Promise.race([work, pending])) === pending) options.onPending();
+    }
+    await work;
     return { ok: true };
   } catch (error) {
     const message = `${command.label} 실패: ${errorText(error)}`;
     store.showNotice(message, "error");
     announce(message, { politeness: "assertive" });
     return { ok: false, reason: message };
+  } finally {
+    if (key) {
+      pending.delete(key);
+      emit();
+    }
   }
 }
 
@@ -259,9 +285,11 @@ export function useCommands(group?: CommandGroup): Command[] {
 
 export interface CommandState {
   command: Command | undefined;
+  pendingKey: string | undefined;
+  pending: boolean;
   /** Korean reason when the command cannot run now (also when it is not registered). */
   disabledReason: string | undefined;
-  run: () => Promise<CommandResult>;
+  run: (options?: RunCommandOptions) => Promise<CommandResult>;
 }
 
 /** A button's view of one command. */
@@ -270,5 +298,7 @@ export function useCommandState(id: string): CommandState {
   const ctx = useCommandContext();
   const command = all.find((c) => c.id === id);
   const disabledReason = command ? disabledReasonOf(command, ctx) : "아직 준비되지 않은 기능입니다";
-  return { command, disabledReason, run: () => runCommand(id) };
+  const pendingKey = command && pendingKeyOf(command, ctx);
+  const pending = pendingKey !== undefined && pendingCommands.has(pendingKey);
+  return { command, disabledReason, pendingKey, pending, run: (options) => runCommand(id, options) };
 }

@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import sqlite3
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from ..compare import stable_payload_sha256
 from ..docs import extract_text
 from ..submission import compute_hashes
 from ..textnorm import normalize_nfc, normalize_search_term, normalize_search_text
@@ -36,6 +36,7 @@ __all__ = [
     "count_rows",
     "field_label",
     "hash_existing_file",
+    "indexed_artifact_data",
     "indicator_artifact_row",
     "ioc_scanner_artifact_row",
     "matched_keywords",
@@ -173,6 +174,15 @@ def metadata_matches(metadata: object, filters: Mapping[str, str]) -> bool:
     return True
 
 
+def indexed_artifact_data(row: dict[str, object], varying: dict[str, object], locator: Mapping[str, object]) -> dict[str, object]:
+    stored = dict(varying)
+    # WHY: Replay needs the digest of the expanded artifact because compact rows omit shared fields.
+    if row is not varying:
+        stored["indexed_row_sha256"] = stable_payload_sha256(row)
+    stored["source_locator"] = locator
+    return stored
+
+
 def artifact_details(row: Mapping[str, object]) -> Mapping[str, object]:
     details = row.get("details")
     return details if isinstance(details, Mapping) else {}
@@ -285,6 +295,19 @@ def artifact_source_path(row: Mapping[str, object]) -> str:
         if value:
             return str(value)
     return ""
+
+
+def media_file_hashes(row: Mapping[str, object]) -> dict[str, str]:
+    """Whole-file hashes on a media artifact, excluding poster, record and perceptual hashes."""
+    if row.get("artifact_type") not in ("media-audio", "media-video", "media-image", "media-image-unreadable"):
+        return {}
+    hashes = artifact_details(row).get("hashes")
+    if not isinstance(hashes, Mapping):
+        return {}
+    return {
+        name: value for name in ("md5", "sha1", "sha256")
+        if isinstance(value := hashes.get(name), str) and value
+    }
 
 
 def artifact_search_metadata(row: Mapping[str, object]) -> dict[str, object]:
@@ -415,6 +438,8 @@ def artifact_search_metadata(row: Mapping[str, object]) -> dict[str, object]:
         "commercial_grade_ready",
     )
     metadata = {key: details[key] for key in keys if details.get(key) not in (None, "", [])}
+    if hashes := media_file_hashes(row):
+        metadata["source_hashes"] = hashes
     source_viewer_locator = artifact_source_viewer_locator(details)
     if source_viewer_locator:
         metadata["source_viewer_locator"] = source_viewer_locator
@@ -737,11 +762,6 @@ def nested_mapping_str(mapping: Mapping[str, object], *keys: str) -> str:
             return ""
         current = current.get(key)
     return str(current or "")
-
-
-def stable_payload_sha256(payload: Mapping[str, object] | Sequence[Mapping[str, object]]) -> str:
-    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def build_fts_query(keywords: list[str]) -> str:

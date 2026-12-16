@@ -24,7 +24,11 @@ from rapidtriage.core.case_db import (
     review_tools,
     update_case_tag,
 )
+from rapidtriage.core.case_db.reporting import copy_safe_report_citation
+from rapidtriage.core.case_db.review import load_review_target_match
 from rapidtriage.core.case_db.review_schema import SYSTEM_TAGS
+from rapidtriage.core.case_db.schema import encode_artifact_data
+from rapidtriage.core.case_db.search import build_source_reference
 
 HAS_FASTAPI = True
 try:
@@ -190,6 +194,37 @@ class CaseTagCoreTests(unittest.TestCase):
             apply_schema(connection)
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM case_tag").fetchone()[0], before)
 
+    def test_media_hashes_reach_same_hash_tags_and_citations(self) -> None:
+        hashes = {name: hashlib.new(name, b"synthetic video").hexdigest() for name in ("sha256", "md5")}
+        data = json.dumps({
+            "provider": "media-image", "artifact_type": "media-video", "path": "clip.mp4",
+            "details": {
+                "hashes": hashes,
+                "preview_sidecars": [{"sidecar_hashes": {"sha1": hashlib.sha1(b"synthetic poster").hexdigest()}}],
+            },
+        })
+        with self.database.connect() as connection:
+            source = _insert_source(connection, "CASE-E3", "source")
+            _insert_file(connection, "CASE-E3", "copy.mp4", hashes["md5"], source)
+            for compressed in (False, True):
+                storage = encode_artifact_data(data) if compressed else (data, None, "")
+                artifact = connection.execute(
+                    """INSERT INTO artifact (citation_id, case_id, evidence_source_id, artifact_type, parser_name,
+                       data_json, data_blob, data_codec, created_at) VALUES (?, 'CASE-E3', ?, 'media-video', 'media', ?, ?, ?, 't')""",
+                    (f"artifact-{compressed}", source, *storage),
+                )
+                target = {"target_type": "artifact", "target_id": str(artifact.lastrowid)}
+                with self.subTest(compressed=compressed, consumer="tags"):
+                    _, result = review_tools.hash_propagation_targets(connection, "CASE-E3", [target])
+                    self.assertEqual((result["hashless_targets"], result["matched_file_rows"], result["hash_values"]), (0, 1, 2))
+                with self.subTest(compressed=compressed, consumer="citation"):
+                    match = load_review_target_match(connection, "CASE-E3", **target)
+                    ref = build_source_reference(match)
+                    self.assertEqual(ref["source_hashes"], hashes)
+                    citation = copy_safe_report_citation(citation_id=match["citation_id"], role="sample",
+                                                         item={**match, "source_reference": ref})
+                    self.assertIn(hashes["sha256"], citation)
+
     def test_hash_propagation_scope_and_cap(self) -> None:
         with self.database.connect() as connection:
             apply_schema(connection)
@@ -310,7 +345,7 @@ class ReviewToolsRegressionTests(unittest.TestCase):
                     propagate_by_hash=True,
                 )
             self.assertEqual(refused.exception.status, 422)
-            self.assertIn("어느 런", str(refused.exception))
+            self.assertIn("어느 처리 작업", str(refused.exception))
             self.assertEqual(connection.execute("SELECT COUNT(*) FROM review_mark").fetchone()[0], 0)
             # With an explicit evidence source the same request is scoped to that run.
             scoped = apply_tag_ids(
@@ -441,6 +476,24 @@ class ReviewToolsApiTests(unittest.TestCase):
         wrong_case = self.client.get(f"/api/cases/not-this-case/tags?run_id={self.run_id}")
         self.assertEqual(wrong_case.status_code, 404)
         self.assertEqual(self.client.get(f"/api/cases/{self.handle['case_id']}/tags").status_code, 422)
+
+    def test_review_history_distinguishes_query_failure_from_empty_history(self) -> None:
+        url = f"/api/runs/{self.run_id}/review-history"
+        params = {"target_type": "file_record", "target_id": "0"}
+        empty = self.client.get(url, params=params)
+        self.assertEqual(empty.status_code, 200, empty.text)
+        self.assertEqual(empty.json()["entries"], [])
+
+        missing_table_db = Path(self.temp.name) / "missing-history-table.db"
+        missing_table_db.touch()
+        with patch(
+            "rapidtriage.api.app.routes_review_tools.canonical_run_case",
+            return_value=(missing_table_db, self.handle["case_id"]),
+        ):
+            failed = self.client.get(url, params=params)
+        self.assertEqual(failed.status_code, 500, failed.text)
+        self.assertIn("검토 이력", failed.json()["detail"])
+        self.assertNotIn("entries", failed.json())
 
     def test_review_batch_tag_ids_and_hash_propagation(self) -> None:
         tag = self.client.post(self._tags_url(), json={"name": "같은 해시"}).json()["tag"]

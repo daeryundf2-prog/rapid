@@ -20,6 +20,7 @@ import { fetchOutputRows } from "../../api/collections";
 import { getRunTree } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
 import { useCommandState } from "../../commands/registry";
+import { lazyFeature } from "../../components/lazyFeature";
 import type { GridRow } from "../../contracts/collection";
 import { serializeRoute } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
@@ -29,7 +30,6 @@ import { EXPORT_ACTIONS, useExportHistory } from "../case/exports";
 import { ReasonButton } from "../case/ReasonButton";
 import { REVIEW_LABELS, rowTimeZone } from "../grid/columns/common";
 import { hasVerdict } from "../grid/columns/review";
-import { DataGrid } from "../grid/DataGrid";
 import { applyReviewAction } from "../grid/reviewActions";
 import { useReviewMap } from "../grid/reviewMap";
 import {
@@ -55,6 +55,7 @@ import {
 import "./stages.css";
 
 const BOOKMARK_TAG = "북마크";
+const DataGrid = lazyFeature(() => import("../grid/DataGrid").then((m) => m.DataGrid));
 
 /** One line per 특이사항 grade link: what the grade means (the rule catalogue's grading). */
 export const FLAG_GRADE_HELP = {
@@ -78,7 +79,7 @@ export function ReviewPanel() {
   const { route } = useRoute();
   const runId = route.runId;
   const counts = useReviewCounts(runId);
-  const map = useReviewMap(runId);
+  const { map } = useReviewMap(runId);
   const board = useReviewBoardRows(runId);
   // 특이사항 shortcuts (U-F4): the same `/tree` summary the 탐색 tree shows (shared query key).
   const tree = useQuery({
@@ -216,7 +217,7 @@ export function ReviewPanel() {
             </ul>
           ) : (
             <p className="stage-note" data-testid="review-flags-none">
-              이 런에서 A·B 등급 특이사항에 걸린 행이 없습니다.
+              이 처리 작업에서 A·B 등급 특이사항에 걸린 행이 없습니다.
             </p>
           )}
         </>
@@ -468,7 +469,7 @@ export function ReportPage() {
                     ? caseQuery.isError
                       ? "케이스 증거 정보를 읽지 못했습니다."
                       : "확인 중…"
-                    : "케이스에 연결되지 않은 런이라 증거 해시 정보가 없습니다."}
+                    : "케이스에 연결되지 않은 처리 작업이라 증거 해시 정보가 없습니다."}
                 </span>
               )}
             </li>
@@ -612,7 +613,7 @@ export function ReportPage() {
       >
         <summary>처리 결과 파일{outputCount !== undefined ? ` (${n(outputCount)})` : ""}</summary>
         <p className="analysis-desc">
-          이 런이 만든 산출 파일(아티팩트 JSON·보고 원본 등)입니다. 보고서가 아닙니다.
+          이 처리 작업이 만든 산출 파일(아티팩트 JSON·보고 원본 등)입니다. 보고서가 아닙니다.
         </p>
         {outputsOpen ? (
           <div className="stage-report-grid">

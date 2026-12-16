@@ -144,28 +144,30 @@ function RunProgress({ run }: { run: RunWithProgress }) {
   const retryable = RETRYABLE_RUN_STATUSES.has(status);
   const announced = useRef<string | null>(null);
   useEffect(() => {
-    const sentence = `런 ${name}: ${stage || statusLabel(status)}`;
+    const sentence = `처리 작업 ${name}: ${stage || statusLabel(status)}`;
     // Skip the first render (opening a case is not news); announce transitions only.
     if (announced.current !== null && announced.current !== sentence) announce(sentence);
     announced.current = sentence;
   }, [status, stage, name]);
 
-  // "런 682636ce… · 완료 · 오류 0", then the run actions as their own group (visual-polish §0).
+  const [staleHead, ...staleAge] = stale.split(" · ");
+
+  // WHY: the run ID and 오류 0 are processing details, not evidence; the ID stays in the tooltip and the 처리 stage, and 오류 n appears only when n > 0.
+  // WHY: the bar folds lower-priority facts first (shell.css) so the run's 수집 status, 오류 n and its action stay on it at every width.
   return (
     <div className="status-run" data-testid="status-run">
-      <span className="status-group">
-        <span className="mono" title={run.run_id}>
-          런 {run.run_id.slice(0, 8)}…
-        </span>
-        <StatusSep />
+      <span className="status-group" title={`처리 작업 ${run.run_id}`}>
         <StatusBadge status={String(run.status)} />
         {text ? (
-          <>
-            <StatusSep />
-            <span className="status-text">{text}</span>
-          </>
+          <span className="status-text status-plan" title={text}>
+            <span>
+              <StatusSep />
+              <span>{text}</span>
+            </span>
+          </span>
         ) : null}
-        {active && total > 0 ? (
+        {/* WHY: a stalled run's frozen progress bar would misstate collection (수집) progress, so 응답 없음 replaces it. */}
+        {active && total > 0 && !stale ? (
           <progress
             className="status-progress"
             max={total}
@@ -176,25 +178,30 @@ function RunProgress({ run }: { run: RunWithProgress }) {
         {stale ? (
           <>
             <StatusSep />
-            <span className="status-errors" data-testid="status-stale">
-              {stale}
+            <span className="status-errors" data-testid="status-stale" title={stale}>
+              {staleHead}
+              {staleAge.length ? <span className="status-stale-age"> · {staleAge.join(" · ")}</span> : null}
             </span>
           </>
         ) : null}
         {status === "interrupted" ? (
           <>
-            <StatusSep />
-            <span>서버 재시작</span>
+            <StatusSep className="status-restart" />
+            <span className="status-restart">서버 재시작</span>
           </>
         ) : null}
         {active && Number.isFinite(started) ? (
           <>
-            <StatusSep />
-            <span>{formatElapsed(now - started)} 경과</span>
+            <StatusSep className="status-elapsed" />
+            <span className="status-elapsed">{formatElapsed(now - started)} 경과</span>
           </>
         ) : null}
-        <StatusSep />
-        <span className={errors > 0 ? "status-errors" : undefined}>오류 {errors}</span>
+        {errors > 0 ? (
+          <>
+            <StatusSep />
+            <span className="status-errors">오류 {errors}</span>
+          </>
+        ) : null}
       </span>
       {/* Run actions only when they apply (review #8): 취소 while running, 재시도 after a failure;
           an interrupted or cancelled run resumes (R4 V1). */}
@@ -225,8 +232,8 @@ function RunProgress({ run }: { run: RunWithProgress }) {
 }
 
 /** Visual separator between status-bar facts (not read out): a 1px × 14px rule (review #8). */
-function StatusSep() {
-  return <span className="status-sep" aria-hidden="true" />;
+function StatusSep({ className }: { className?: string }) {
+  return <span className={className ? `status-sep ${className}` : "status-sep"} aria-hidden="true" />;
 }
 
 const TZ_OPTIONS: ReadonlyArray<[string, string]> = [
@@ -305,7 +312,7 @@ export function StatusBar() {
         <span data-testid="status-run-count">케이스 {runs.length}건</span>
       )}
       {activeCount > 0 && (!currentRun || !isRunActive(currentRun)) ? (
-        <span>실행 중 런 {activeCount}건</span>
+        <span>실행 중 처리 작업 {activeCount}건</span>
       ) : null}
       <Slot name="status-extra" />
       {/* 지금 어디 · 판정 대상 · 쓸 수 있는 키 (F15); it yields first when the bar is narrow. */}

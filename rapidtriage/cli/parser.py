@@ -60,6 +60,7 @@ from ..core.sample_case import DEFAULT_SAMPLE_DIR, DEFAULT_SAMPLE_MODE
 from ..core.validation_diff_runners import VERSION_PROBE_TIMEOUT_SECONDS
 from .helpers import (
     add_eventlog_output_arguments,
+    add_media_hash_argument,
     add_rules_argument,
     add_web_arguments,
 )
@@ -177,6 +178,7 @@ def build_parser() -> argparse.ArgumentParser:
     docs.add_argument("--output", default="rapidtriage-docs.json", help="JSON output path")
     docs.add_argument("--index-output", help="Optional processed-text inverted index JSON sidecar")
     docs.add_argument("--limit", type=int, default=0, help="Stop after scanning N candidates (0 means all)")
+    add_media_hash_argument(docs)
     add_rules_argument(docs)
 
     docs_index_search = sub.add_parser(
@@ -212,6 +214,7 @@ def build_parser() -> argparse.ArgumentParser:
             """
         ),
     )
+    add_media_hash_argument(manifest)
     manifest.add_argument("root", help="Directory to describe")
     manifest.add_argument("--input-kind", choices=SUPPORTED_INPUT_ROOT_KINDS, help="Override input root kind")
     manifest.add_argument("--output", default="rapidtriage-manifest.json", help="JSON output path")
@@ -238,6 +241,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="JSON provider/event message catalog for --kind eventlog rendering",
     )
     add_eventlog_output_arguments(artifacts)
+    add_media_hash_argument(artifacts)
     add_rules_argument(artifacts)
 
     email_external = sub.add_parser(
@@ -765,7 +769,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="append",
         help="Only carve these signature kinds (repeatable; default all: jpeg, png, pdf, zip, sqlite, gif, 7z, rar)",
     )
-    carve.add_argument("--resume", action="store_true", help="Resume from rapidtriage-carve.checkpoint.json in OUTPUT_DIR when the carving options match")
+    carve.add_argument("--resume", action="store_true", help="Resume from rapidtriage-carve.checkpoint.json in OUTPUT_DIR when the input root, sources, and carving options match")
     carve.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
     ntfs_meta = sub.add_parser(
@@ -1043,6 +1047,17 @@ def build_parser() -> argparse.ArgumentParser:
         description="Print local-only enterprise policy status for telemetry, license, RBAC, and collaboration readiness",
     )
     enterprise_policy.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+
+    telemetry = sub.add_parser(
+        "telemetry",
+        help="Local product telemetry: status, metrics, enable/disable, export bundle",
+        description=(
+            "Local-only telemetry log (docs/telemetry.md). Nothing is uploaded; 'export' writes a bundle "
+            "you review and hand over yourself."
+        ),
+    )
+    telemetry.add_argument("action", choices=["status", "metrics", "enable", "disable", "export"])
+    telemetry.add_argument("--out", help="export: empty folder for events.jsonl + manifest.json")
 
     rearchitecture_status = sub.add_parser(
         "rearchitecture-status",
@@ -2095,6 +2110,12 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--e01-partition-start-sector", type=int, help="Use this mmls partition start sector for direct E01/Ex01 or raw/split recovery instead of the automatic recommendation")
     run.add_argument("--overwrite", action="store_true", help="Allow extract stages to overwrite existing output files")
     run.add_argument(
+        "--live-fingerprint-listing",
+        action="store_true",
+        help="Fingerprint directory metadata only, using Windows large-fetch enumeration when available. "
+        "Content hashes and fingerprint-based resume are disabled for this run.",
+    )
+    run.add_argument(
         "--resume",
         action="store_true",
         help="Reuse valid existing stage JSON outputs in OUTPUT_DIR and rerun missing or invalid stages; "
@@ -2147,11 +2168,14 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="TASK",
         help="Leave one run-plan task (provider kind or stage) out before the run starts (repeatable)",
     )
-    run.add_argument(
-        "--no-kakaotalk-memory",
-        dest="kakaotalk_memory",
-        action="store_false",
-        help="Do not run the automatic KakaoTalk memory analyses (dumps found anywhere, hiberfil/pagefile residue); same as --skip-task kakaotalk-memory",
+    residue = run.add_mutually_exclusive_group()
+    residue.add_argument(
+        "--memory-residue", dest="kakaotalk_memory", action="store_true", default=None,
+        help="Include the memory residue task (default in seizure, hacking and recovery modes)",
+    )
+    residue.add_argument(
+        "--no-memory-residue", "--no-kakaotalk-memory", dest="kakaotalk_memory", action="store_false", default=None,
+        help="Omit the memory residue task in any mode",
     )
     run.add_argument(
         "--print-plan",
@@ -2161,6 +2185,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Print the run plan (groups -> tasks) for these options and exit without running",
     )
     add_eventlog_output_arguments(run)
+    add_media_hash_argument(run)
     add_rules_argument(run)
 
     run_plan = sub.add_parser(

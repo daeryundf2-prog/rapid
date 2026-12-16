@@ -12,6 +12,7 @@ import { KEY_MAP } from "../../contracts/command";
 import type { Route } from "../../router";
 import { flatValue } from "../../utils/flatValue";
 import { shiftIso } from "../../utils/time";
+import { eventHeaderTime } from "./eventMeaning";
 import { layoutFields, recordLayout } from "./fieldSheets";
 
 export type PivotId =
@@ -296,7 +297,8 @@ export function recordPivots(
   const layout = recordLayout(row);
   const timeEntry = layout.core.find((entry) => entry.format === "time");
   const timeKey = timeEntry?.key ?? firstKey(fields, TIME_KEYS)?.[0];
-  const timeValue = timeEntry?.raw ?? (timeKey ? fields[timeKey] : row.timestamp);
+  const headerTime = timeEntry?.timeKind === "event" ? eventHeaderTime(fields) : undefined;
+  const timeValue = headerTime ?? timeEntry?.raw ?? (timeKey ? fields[timeKey] : row.timestamp);
   const windowRoute = timelineWindowRoute(runId, timeValue ?? row.timestamp, TIMELINE_WINDOW_MS, tz);
   const timeline = windowRoute
     ? { key: timeKey ?? "timestamp", value: scalar(timeValue), route: windowRoute }

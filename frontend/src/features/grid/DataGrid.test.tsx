@@ -6,9 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useToastStore } from "../../components/toastStore";
 import type { GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
+import { useAppStore } from "../../state/store";
 import { useAnalysisStore } from "../analysis/store";
+import { useFilterStore } from "../filters/filterStore";
 import { getRegisteredCommand, useGridLocalStore } from "./adapter";
 import { DataGrid } from "./DataGrid";
+import { GridEmptyFilters } from "./GridEmpty";
 import { OCR_SELECTED_COMMAND } from "./gridCommands";
 import { ROW_MENU_PIVOT_IDS } from "./RowMenu";
 import { applyReviewAction } from "./reviewActions";
@@ -64,6 +67,43 @@ function ctx(): CommandContext {
     runIsActive: false,
   };
 }
+
+it("does not export stale tagged rows while a review refresh is pending", async () => {
+  const previous = useAppStore.getState().route;
+  useAppStore.setState({ route: { ...previous, report: false } });
+  let pending = false;
+  let resolve!: (response: Response) => void;
+  const refresh = new Promise<Response>((done) => {
+    resolve = done;
+  });
+  const marks = [{ target_type: "file_record", target_id: "1", path: "/synthetic/a", tags: ["A"] }];
+  const calls = installFetch({
+    "/review-map": () => (pending ? refresh : jsonResponse({ marks })),
+    "/case": () => jsonResponse({ exists: false, case: null }),
+    "/export-context": () => jsonResponse({}),
+  });
+  try {
+    const { client } = renderWithClient(<DataGrid collection={{ id: "review" }} />);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.keyDown(rowAt(0), { key: "a", ctrlKey: true });
+    act(() => useAppStore.setState({ route: { ...previous, report: true } }));
+    const button = screen.getByTestId("report-download") as HTMLButtonElement;
+    await waitFor(() => expect(button.disabled).toBe(false));
+    expect(calls.some((call) => call.url.includes("report=1"))).toBe(true);
+    pending = true;
+    const invalidated = client.invalidateQueries({ queryKey: ["collection", "run-1", "review"] });
+    await waitFor(() => expect(button.disabled).toBe(true));
+    await act(async () => {
+      resolve(jsonResponse({ marks: [] }));
+      await invalidated;
+    });
+    await waitFor(() => expect(rows()).toHaveLength(0));
+    expect(button.disabled).toBe(true);
+  } finally {
+    resolve(jsonResponse({ marks: [] }));
+    useAppStore.setState({ route: previous });
+  }
+});
 
 describe("DataGrid ARIA", () => {
   it("exposes grid/row/gridcell with total rowcount, rowindex, selected state and one tab stop", async () => {
@@ -332,6 +372,7 @@ describe("DataGrid keyboard", () => {
       "grid.row.excluded",
       "grid.row.include-in-report",
       "grid.row.bookmark",
+      "grid.row.tag",
       "grid.menu.pivot",
       "grid.menu.advanced",
     ]);
@@ -346,7 +387,15 @@ describe("DataGrid keyboard", () => {
       within(advanced)
         .getAllByRole("menuitem")
         .map((i) => i.dataset.command),
-    ).toEqual(["grid.menu.back", "grid.openHex", "grid.copyPath", "grid.showInTimeline", "grid.row.ocr"]);
+    ).toEqual([
+      "grid.menu.back",
+      "grid.openHex",
+      "grid.copyPath",
+      "grid.showInTimeline",
+      "grid.row.ocr",
+      // 한 행만 추출: 떠 있는 막대는 두 행 이상일 때만 나오므로 여기가 유일한 길이다.
+      "grid.row.extract",
+    ]);
     const ocr = within(advanced)
       .getAllByRole("menuitem")
       .find((i) => i.dataset.command === "grid.row.ocr") as HTMLElement;
@@ -408,9 +457,9 @@ describe("DataGrid keyboard", () => {
     expect(button.getAttribute("aria-expanded")).toBe("false");
     fireEvent.click(button);
     const menu = await screen.findByRole("menu", { name: "행 메뉴" });
-    // 3 row actions + 5 review marks + 피벗… + 고급… (+ contextual entries that apply): the
-    // 9 pivots and the 4 rarer actions are one level in (console complexity review: 21 entries).
-    expect(within(menu).getAllByRole("menuitem")).toHaveLength(10);
+    // 3 row actions + 6 review marks(태그 포함) + 피벗… + 고급… (+ contextual entries that apply):
+    // the 9 pivots and the 5 rarer actions (추출 포함) are one level in.
+    expect(within(menu).getAllByRole("menuitem")).toHaveLength(11);
     const trigger = screen.getAllByRole("button", { name: "행 메뉴" })[1] as HTMLButtonElement;
     expect(trigger.getAttribute("aria-expanded")).toBe("true");
     expect(trigger.getAttribute("aria-controls")).toBe(menu.id);
@@ -433,16 +482,17 @@ describe("DataGrid keyboard", () => {
 });
 
 describe("DataGrid filter", () => {
-  it("filters the loaded rows client-side and says so in the footer", async () => {
-    await renderFiles(600);
+  it("sends the quick filter to the server over all rows and reports it in the footer", async () => {
+    const { calls } = await renderFiles(600);
     const input = screen.getByPlaceholderText(/이 목록에서 찾기/);
-    fireEvent.change(input, { target: { value: "file-12" } });
-    await waitFor(() => expect(screen.getByText(/서버 필터 미지원/)).toBeTruthy());
-    // file-12, file-120..129 (all in the first page of 250) = 11 rows.
-    await waitFor(() => expect(rows().length).toBe(11));
-    expect(screen.getByText(/불러온 [0-9]+행에서만/)).toBeTruthy();
+    fireEvent.change(input, { target: { value: "file-512" } });
+    await waitFor(() => expect(calls.some((c) => c.url.includes("q=file-512"))).toBe(true));
+    await waitFor(() => expect(screen.getByText(/전체 결과에서 검색/)).toBeTruthy());
+    await waitFor(() => expect(rows().length).toBe(1));
+    expect(screen.queryByText(/서버 필터 미지원/)).toBeNull();
+    expect(screen.queryByText(/불러온 [0-9]+행에서만/)).toBeNull();
     fireEvent.change(input, { target: { value: "" } });
-    await waitFor(() => expect(screen.queryByText(/서버 필터 미지원/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/전체 결과에서 검색/)).toBeNull());
   });
 
   it("shows an empty message when nothing matches", async () => {
@@ -451,6 +501,57 @@ describe("DataGrid filter", () => {
       target: { value: "zzzz-no-match" },
     });
     await waitFor(() => expect(screen.getByText(/조건에 맞는 행이 없습니다/)).toBeTruthy());
+  });
+
+  it("lists the active conditions, releases just one and clears the rest from the empty grid", async () => {
+    await renderFiles(8);
+    act(() => {
+      useGridLocalStore.getState().setRoute({ q: "absent-record" });
+      useFilterStore.getState().patchFilters({
+        tags: ["synthetic-tag"],
+        columns: [{ col: "title", op: ":", value: "absent-title" }],
+      });
+    });
+    const empty = within(await screen.findByTestId("grid-empty"));
+    expect(empty.getByRole("list", { name: "적용된 필터" }).closest('[role="grid"]')).toBeNull();
+    expect(empty.getByRole("button", { name: /검색어 absent-record 필터 해제/ })).toBeTruthy();
+    expect(empty.getByRole("button", { name: /absent-title.*필터 해제/ })).toBeTruthy();
+    fireEvent.click(empty.getByRole("button", { name: "태그 synthetic-tag 필터 해제" }));
+    expect(useFilterStore.getState().filters.tags).toEqual([]);
+    expect(useFilterStore.getState().filters.columns).toHaveLength(1);
+    expect(useGridLocalStore.getState().route.q).toBe("absent-record");
+    fireEvent.click(empty.getByRole("button", { name: "모든 필터 해제" }));
+    await waitFor(() => expect(rows()).toHaveLength(8));
+    expect(useGridLocalStore.getState().route.q).toBe("");
+    expect(useFilterStore.getState().filters.columns ?? []).toEqual([]);
+    expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "이 목록에서 찾기" }));
+  });
+
+  it("keeps an unfiltered empty collection free of filter actions", async () => {
+    installFetch({ "/files": filesHandler(0) });
+    renderWithClient(<DataGrid />);
+    const empty = within(await screen.findByTestId("grid-empty"));
+    expect(empty.queryByRole("button", { name: /필터 해제/ })).toBeNull();
+  });
+
+  it("preserves the routed phrase when releasing its companion full-text search", () => {
+    const original = useAppStore.getState().route;
+    try {
+      useAppStore
+        .getState()
+        .patchRoute({ runId: "run-1", collection: "search", q: '("blue phrase") AND (green)' });
+      useGridLocalStore.getState().setRoute({
+        collection: { id: "search" },
+        search: { keywords: ["blue phrase", "green"], combine: "all", mode: "exact" },
+      });
+      renderWithClient(
+        <GridEmptyFilters collection={{ id: "search" }} columnLabel={(id) => id} focusSearch={() => {}} />,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "검색 green 필터 해제" }));
+      expect(useAppStore.getState().route.q).toBe('"blue phrase"');
+    } finally {
+      act(() => useAppStore.getState().navigate(original, { replace: true }));
+    }
   });
 });
 
@@ -752,4 +853,18 @@ describe("DataGrid scale", () => {
     await waitFor(() => expect(screen.getByText(/페이지 1\/1,127/)).toBeTruthy());
     expect(screen.getByText(/총 281,595건/)).toBeTruthy();
   });
+});
+
+it("drags a file column by its mapped resize selector", async () => {
+  const { features } = JSON.parse(readFileSync(join(process.cwd(), "feature-map.json"), "utf8"));
+  const selector = features["grid-resize-{id}"]?.selector.testId;
+  expect(selector).toBe("grid-resize-{id}");
+  await renderFiles(2);
+  const header = screen.getByRole("columnheader", { name: /크기/ });
+  const handle = within(header).getByTestId(selector.replace("{id}", header.dataset.col));
+  const width = parseFloat(header.style.width);
+  fireEvent.mouseDown(handle, { clientX: 100 });
+  fireEvent.mouseMove(document, { clientX: 130 });
+  fireEvent.mouseUp(document);
+  expect(parseFloat(header.style.width)).toBe(width + 30);
 });

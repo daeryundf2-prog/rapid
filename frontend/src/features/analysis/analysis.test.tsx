@@ -349,6 +349,7 @@ describe("analysis commands: run / cancel / openLast", () => {
       analyses: [
         job({ analysis_id: "c3", kind: "carve", status: "queued" }),
         job({ analysis_id: "c2", kind: "carve", status: "running" }),
+        job({ analysis_id: "s1", kind: "search-index" as never, status: "completed" }),
         job({ analysis_id: "d1", kind: "vsc-discover", status: "completed" }),
       ],
     });
@@ -552,7 +553,7 @@ describe("backend contract details", () => {
                 detail: [
                   {
                     loc: ["options", "image_path"],
-                    msg: "폴더 런에는 이미지 경로가 필요합니다",
+                    msg: "폴더 처리 작업에는 이미지 경로가 필요합니다",
                     type: "value_error",
                   },
                 ],
@@ -563,7 +564,7 @@ describe("backend contract details", () => {
     });
     renderWithClient(<AnalysisDialog kind="ntfs-meta" runId={RUN} onClose={() => undefined} />);
     fireEvent.click(screen.getByTestId("analysis-submit"));
-    const message = await screen.findByText("폴더 런에는 이미지 경로가 필요합니다", {
+    const message = await screen.findByText("폴더 처리 작업에는 이미지 경로가 필요합니다", {
       selector: "p.case-error",
     });
     const input = screen.getByLabelText("증거 이미지 또는 $MFT 파일");
@@ -571,7 +572,7 @@ describe("backend contract details", () => {
     expect(input.getAttribute("aria-invalid")).toBe("true");
     fireEvent.change(input, { target: { value: "C:/rapid-qa/BSH.E01" } });
     expect(
-      screen.queryByText("폴더 런에는 이미지 경로가 필요합니다", { selector: "p.case-error" }),
+      screen.queryByText("폴더 처리 작업에는 이미지 경로가 필요합니다", { selector: "p.case-error" }),
     ).toBeNull();
   });
 

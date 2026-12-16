@@ -61,7 +61,7 @@ VALUE_READ_MAX_BYTES = 1024 * 1024
 VALUE_HEX_PREVIEW_BYTES = 64
 VALUE_TEXT_MAX_CHARS = 4000
 KEY_PATH_MAX_CHARS = 2048
-NO_REGISTRY_REASON = "이 런에는 레지스트리 키 트리 행(registry-key-tree-node)이 없습니다"
+NO_REGISTRY_REASON = "이 처리 작업에는 레지스트리 키 트리 행(registry-key-tree-node)이 없습니다"
 
 
 def hive_id(path: str) -> str:

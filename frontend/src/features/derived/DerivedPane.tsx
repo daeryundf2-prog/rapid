@@ -10,7 +10,8 @@
  * results are announced in the app's one polite live region.
  */
 
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
+import { defaultRangeExtractor, type Range, useVirtualizer } from "@tanstack/react-virtual";
 import {
   type KeyboardEvent,
   type RefObject,
@@ -52,10 +53,12 @@ import {
   sampleLabel,
   sampleRoute,
 } from "./tables";
+import { observeScrollRect } from "./virtualRect";
 import "./derived.css";
 
 const SEARCH_DEBOUNCE_MS = 250;
 const PAGE_JUMP = 10;
+const DERIVED_ROW_HEIGHT = 28;
 const collator = new Intl.Collator("ko");
 
 function useDebounced(value: string, delay: number): string {
@@ -96,8 +99,10 @@ function DerivedTablePane() {
   const [kind, setKind] = useState<string | undefined>(undefined);
   const [sort, setSort] = useState<DerivedSort>("count");
   const [focusIdx, setFocusIdx] = useState(0);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const rowsPanelRef = useRef<HTMLElement>(null);
+  const pendingRowFocus = useRef<number | null>(null);
   // Enter on a value: focus moves to its original rows once they load.
   const pendingPanelFocus = useRef(false);
 
@@ -132,8 +137,13 @@ function DerivedTablePane() {
   const source = meta.data?.source ?? null;
   const summary = meta.data?.tables.find((entry) => entry.table === table);
 
+  const client = useQueryClient();
+  const pageKey = useMemo(
+    () => ["derived-page", runId, source?.analysis_id ?? "", table, q, kind ?? "", sort],
+    [runId, source?.analysis_id, table, q, kind, sort],
+  );
   const pages = useInfiniteQuery({
-    queryKey: ["derived-page", runId, source?.analysis_id ?? "", table, q, kind ?? "", sort],
+    queryKey: pageKey,
     queryFn: ({ pageParam, signal }) =>
       fetchDerivedPage(runId, table, { q, kind, sort, after: pageParam }, signal),
     initialPageParam: undefined as string | undefined,
@@ -163,16 +173,29 @@ function DerivedTablePane() {
   }, [first, table, q, kind, sort, label]);
 
   // Commands: load more / focus the original rows.
-  const { fetchNextPage, hasNextPage, isFetchingNextPage } = pages;
+  const { fetchNextPage, hasNextPage, isFetching } = pages;
   const setLoadMore = useDerivedStore((s) => s.setLoadMore);
   const setFocusRows = useDerivedStore((s) => s.setFocusRows);
   const loadMore = useCallback(() => {
-    if (hasNextPage && !isFetchingNextPage) void fetchNextPage();
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
+    if (hasNextPage && !isFetching) void fetchNextPage({ cancelRefetch: false });
+  }, [hasNextPage, isFetching, fetchNextPage]);
   useEffect(() => {
-    setLoadMore(hasNextPage ? loadMore : null);
-    return () => setLoadMore(null);
-  }, [hasNextPage, loadMore, setLoadMore]);
+    let active = true;
+    const loadPageForCommand = async () => {
+      const query = client.getQueryCache().find({ queryKey: pageKey });
+      // WHY: Refreshing source records can replace the cursor, so follow the cursor from the completed refresh.
+      while (query?.promise && query.state.fetchStatus !== "idle" && !query.state.fetchMeta?.fetchMore) {
+        await query.promise;
+        if (!active) return;
+      }
+      await fetchNextPage({ cancelRefetch: false, throwOnError: true });
+    };
+    setLoadMore(hasNextPage ? loadPageForCommand : null);
+    return () => {
+      active = false;
+      setLoadMore(null);
+    };
+  }, [client, pageKey, hasNextPage, fetchNextPage, setLoadMore]);
   const focusRows = useCallback(() => {
     rowsPanelRef.current
       ?.querySelector<HTMLElement>("button.derived-sample, .derived-graph-node[tabindex='0'], [tabindex='0']")
@@ -205,10 +228,48 @@ function DerivedTablePane() {
     [rows, runId, table, select],
   );
 
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const base = defaultRangeExtractor(range);
+      if (clampedFocus >= 0 && !base.includes(clampedFocus)) {
+        return [...base, clampedFocus].sort((a, b) => a - b);
+      }
+      return base;
+    },
+    [clampedFocus],
+  );
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => DERIVED_ROW_HEIGHT,
+    overscan: 10,
+    rangeExtractor,
+    observeElementRect: observeScrollRect,
+    initialRect: { width: 1000, height: 600 },
+  });
+  const virtualItems = virtualizer.getVirtualItems();
+
+  useEffect(() => {
+    const target = pendingRowFocus.current;
+    if (target === null || target !== clampedFocus) return;
+    const el = gridRef.current?.querySelector<HTMLElement>(`[data-row-index="${target}"]`);
+    if (el) {
+      pendingRowFocus.current = null;
+      el.focus();
+    }
+  }, [clampedFocus]);
+
   const focusRow = (index: number) => {
     const next = Math.max(0, Math.min(index, rows.length - 1));
     setFocusIdx(next);
-    gridRef.current?.querySelector<HTMLElement>(`[data-row-index="${next}"]`)?.focus();
+    virtualizer.scrollToIndex(next, { align: "auto" });
+    const el = gridRef.current?.querySelector<HTMLElement>(`[data-row-index="${next}"]`);
+    if (el) {
+      pendingRowFocus.current = null;
+      el.focus();
+    } else {
+      pendingRowFocus.current = next;
+    }
     if (next >= rows.length - 5) loadMore();
   };
 
@@ -244,7 +305,12 @@ function DerivedTablePane() {
 
   if (meta.isPending) {
     return (
-      <section className="derived-pane" aria-busy="true" aria-labelledby={headingId}>
+      <section
+        className="derived-pane"
+        data-testid="derived-pane"
+        aria-busy="true"
+        aria-labelledby={headingId}
+      >
         <h2 id={headingId} className="derived-title">
           통합 보기 · {label}
         </h2>
@@ -256,13 +322,19 @@ function DerivedTablePane() {
   if (meta.isError || !source) {
     const reason = meta.isError ? errorText(meta.error) : (meta.data?.reason ?? "통합 보기 결과가 없습니다.");
     return (
-      <section className="derived-pane" aria-labelledby={headingId}>
+      <section className="derived-pane" data-testid="derived-pane" aria-labelledby={headingId}>
         <h2 id={headingId} className="derived-title">
           통합 보기 · {label}
         </h2>
         <p className="derived-hint">{reason}</p>
         <div className="derived-actions">
-          <CommandButton command="derived.rebuild" label="통합 보기 만들기" variant="primary" showReason />
+          <CommandButton
+            testId="derived-table-pane.button.derived-rebuild"
+            command="derived.rebuild"
+            label="통합 보기 만들기"
+            variant="primary"
+            showReason
+          />
         </div>
       </section>
     );
@@ -350,7 +422,12 @@ function DerivedTablePane() {
             연결 그래프
           </button>
         </div>
-        <CommandButton command="derived.rebuild" label="다시 만들기" variant="ghost" />
+        <CommandButton
+          testId="derived-table-pane.button.derived-rebuild-2"
+          command="derived.rebuild"
+          label="다시 만들기"
+          variant="ghost"
+        />
       </div>
       {kindChips.length > 1 ? (
         <div className="derived-chips" role="group" aria-label="출처 종류 필터">
@@ -378,7 +455,7 @@ function DerivedTablePane() {
         </div>
       ) : null}
       <div className="derived-body" data-graph={graphMode ? "" : undefined}>
-        <div className="derived-grid-wrap">
+        <div ref={scrollRef} className="derived-grid-wrap">
           <div
             ref={gridRef}
             role="grid"
@@ -397,43 +474,55 @@ function DerivedTablePane() {
                 </div>
               ))}
             </div>
-            {rows.map((row, index) => (
-              <div
-                key={row.normalized}
-                role="row"
-                aria-rowindex={index + 2}
-                aria-selected={selectedHere?.row.normalized === row.normalized}
-                aria-label={rowAccessibleName(table, row, timezone)}
-                tabIndex={index === clampedFocus ? 0 : -1}
-                data-row-index={index}
-                className="derived-row"
-                onClick={() => chooseRow(index)}
-                onFocus={() => setFocusIdx(index)}
-                onKeyDown={(event) => onRowKey(event, index)}
-              >
-                {columns.map((column) => {
-                  const text = column.text(row, timezone);
-                  return (
-                    <div
-                      key={column.id}
-                      role="gridcell"
-                      className={`derived-cell${column.mono ? " derived-mono" : ""}${column.numeric ? " derived-num" : ""}`}
-                      title={text}
-                    >
-                      {text ? (
-                        column.zoneInHeader ? (
-                          <ZoneTime text={text} zone={headerZone(timezone)} />
-                        ) : (
-                          text
-                        )
-                      ) : (
-                        <span className="grid-cell-empty">—</span>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            ))}
+            <div role="rowgroup" className="derived-grid-body" style={{ height: virtualizer.getTotalSize() }}>
+              {virtualItems.map((item) => {
+                const index = item.index;
+                const row = rows[index];
+                if (!row) return null;
+                return (
+                  <div
+                    key={row.normalized}
+                    role="row"
+                    aria-rowindex={index + 2}
+                    aria-selected={selectedHere?.row.normalized === row.normalized}
+                    aria-label={rowAccessibleName(table, row, timezone)}
+                    tabIndex={index === clampedFocus ? 0 : -1}
+                    data-row-index={index}
+                    className="derived-row derived-row-virtual"
+                    style={{
+                      gridTemplateColumns: template,
+                      height: item.size,
+                      transform: `translateY(${item.start}px)`,
+                    }}
+                    onClick={() => chooseRow(index)}
+                    onFocus={() => setFocusIdx(index)}
+                    onKeyDown={(event) => onRowKey(event, index)}
+                  >
+                    {columns.map((column) => {
+                      const text = column.text(row, timezone);
+                      return (
+                        <div
+                          key={column.id}
+                          role="gridcell"
+                          className={`derived-cell${column.mono ? " derived-mono" : ""}${column.numeric ? " derived-num" : ""}`}
+                          title={text}
+                        >
+                          {text ? (
+                            column.zoneInHeader ? (
+                              <ZoneTime text={text} zone={headerZone(timezone)} />
+                            ) : (
+                              text
+                            )
+                          ) : (
+                            <span className="grid-cell-empty">—</span>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
           </div>
           {pages.isPending ? <p className="derived-hint">값을 불러오는 중…</p> : null}
           {pages.isError ? (

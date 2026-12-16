@@ -1,16 +1,11 @@
 import { useQueries, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "../../api/client";
 import type { RawPage } from "../../api/collections";
 import type { TreeNode } from "../../api/runs";
-import {
-  type CollectionQuery,
-  type GridRow,
-  type ReviewStatus,
-  recordFieldsKey,
-  type ServerSortState,
-} from "../../contracts/collection";
-import { useTimezone } from "../../state/hooks";
+import type { CollectionQuery, GridRow, ReviewStatus, ServerSortState } from "../../contracts/collection";
+import { useArtifactRunRevision, useTimezone } from "../../state/hooks";
+import { emit, gridLoaded, surfaceOf } from "../../telemetry/telemetry";
 import { applyColumnFilters } from "../filters/columnFilters";
 import {
   applyClientFilters,
@@ -19,14 +14,17 @@ import {
   EMPTY_FILTERS,
   hasActiveFilters,
   partitionFilters,
+  TEXT_SERVER_COLLECTIONS,
 } from "../filters/filterModel";
 import { useFilterStore } from "../filters/filterStore";
+import { useSearchTotal } from "../search/counts";
 import { categoryInfo, isArtifactCategoryId } from "../tree/categories";
 import { useRoute } from "./adapter";
+import { collectionQueryKey, serverSortOf } from "./collectionQueryKey";
 import { collectionDef } from "./columns";
+import { artifactColumnTypes } from "./columns/artifacts";
 import { promotedColumn } from "./columns/fieldColumns";
-import { serverPathFilter } from "./gridUtils";
-import { overlayReview, useReviewMap } from "./reviewMap";
+import { overlayReview, type ReviewMap, useReviewMap } from "./reviewMap";
 import type { CollectionDef, ColumnSpec } from "./types";
 
 /** Server page size (plan: 250). */
@@ -71,6 +69,8 @@ export interface CollectionQueryResult {
   pageSize: number;
   /** Total rows after server filters; null while unknown. */
   total: number | null;
+  /** Total counted by a separate request (search): shown, never used to size or page the list. */
+  countedTotal: number | null;
   /** Number of server pages (1 for whole collections); null while total is unknown. */
   pageCount: number | null;
   /** Pages currently loaded. */
@@ -80,6 +80,8 @@ export interface CollectionQueryResult {
   getRow: (index: number) => GridRow | undefined;
   /** Every loaded row in collection order (client filter/sort run over this). */
   loadedRows: GridRow[];
+  // WHY: rows before client column filters, so a default-hidden group of evidence rows can still be counted.
+  unfilteredRows: GridRow[];
   /** Ask for the pages covering [start, end] (+ the next page, prefetched). */
   ensureRange: (start: number, end: number) => void;
   /** Ask for the first not-yet-loaded page after the loaded ones (compact/filter mode scrolling). */
@@ -88,6 +90,8 @@ export interface CollectionQueryResult {
   isFetching: boolean;
   error: Error | null;
   refetch: () => void;
+  reviewMapError: Error | null;
+  refetchReviewMap: () => void;
   backend: string;
   truncated: boolean;
   elapsedMs: number;
@@ -114,6 +118,8 @@ export interface CollectionQueryResult {
    * null while unknown (more pages / scan cap), undefined when the server did not filter.
    */
   serverMatched: number | null | undefined;
+  /** WHY: With unloaded source records, the client-filtered total is only a lower bound. */
+  capped: boolean;
 }
 
 /** Grid column by id for column filters: the collection's columns, else a promoted `f:<key>` column. */
@@ -130,15 +136,6 @@ export function columnResolver(
 
 /** Re-request interval while the server builds a sort index (plan artifact-columns §4.2). */
 export const SORT_POLL_MS = 1000;
-
-/** The sort the server applies: artifacts of exactly one kind, one analysis job's rows, or the timeline. */
-export function serverSortOf(query: CollectionQuery): CollectionQuery["sort"] {
-  if (!query.sort) return undefined;
-  if (query.ref.id === "artifacts" && query.ref.kind) return query.sort;
-  if (query.ref.id === "analysis" && query.ref.analysisId) return query.sort;
-  if (query.ref.id === "timeline") return query.sort;
-  return undefined;
-}
 
 /** Footer/filter status text for a category scope: "범주: 운영 체제 (5 유형)". */
 export function categoryScopeText(category: NonNullable<CollectionQueryResult["category"]>): string {
@@ -163,45 +160,6 @@ function statusFilter(rows: GridRow[], status: ReviewStatus | undefined): GridRo
   );
 }
 
-export function collectionQueryKey(runId: string | null, query: CollectionQuery, pageSize: number) {
-  const def = collectionDef(query.ref.id);
-  return [
-    "collection",
-    runId,
-    query.ref.id,
-    query.ref.kind ?? "",
-    (query.ref.id === "artifacts" && !query.ref.kind) || query.ref.id === "files" || query.ref.id === "docs"
-      ? (query.ref.category ?? "")
-      : "",
-    def.source === "whole" ? (query.search ?? null) : null,
-    def.source === "whole" ? (query.extension ?? null) : null,
-    query.ref.id === "analysis" ? (query.ref.analysisId ?? "") : "",
-    // 파일 시스템 탐색기 folder / special node (files only): another folder is another listing.
-    query.ref.id === "files" && (query.ref.dir !== undefined || query.ref.special)
-      ? `${query.ref.dir ?? ""}|${query.ref.recursive ? "r" : "d"}|${query.ref.special ?? ""}`
-      : "",
-    query.ref.id === "artifacts" || query.ref.id === "analysis"
-      ? query.pathContains?.trim() || serverPathFilter(query.text) || ""
-      : "",
-    query.ref.id === "artifacts" ? (query.artifactTypes ?? []).join(",") : "",
-    serverSortOf(query) ? `${query.sort?.key}:${query.sort?.order}` : "",
-    pageSize,
-    // 특이사항 server filters (viewer-families §3.1); empty for every other listing.
-    query.flags?.length || query.flagGrade ? `${query.flagGrade ?? ""}|${(query.flags ?? []).join(",")}` : "",
-    // Exact record-field filters (`browser=` / `service=`), artifacts only.
-    query.ref.id === "artifacts" ? recordFieldsKey(query.fields) : "",
-    // Event-log channel / channel-group server filters (R3 O2), artifacts only: two 채널별 nodes
-    // of the same kind must not share a cache entry.
-    query.ref.id === "artifacts" && (query.channels?.length || query.channelGroups?.length)
-      ? `${[...(query.channels ?? [])].sort().join("|")}#${[...(query.channelGroups ?? [])].sort().join("|")}`
-      : "",
-    // Analysis rows `details` server filters (R3 §3.3).
-    query.ref.id === "analysis" && query.detailFilters ? JSON.stringify(query.detailFilters) : "",
-    // Row conditions (r4 §2.3: time, 요일·시간대, 부분 결과, 콘텐츠 유형, 위치), artifacts · files · timeline.
-    query.rowConditions ? JSON.stringify(query.rowConditions) : "",
-  ] as const;
-}
-
 /** Collections whose rows carry run-output locators the review map can match. */
 const REVIEW_OVERLAY_COLLECTIONS: ReadonlySet<string> = new Set([
   "files",
@@ -213,8 +171,41 @@ const REVIEW_OVERLAY_COLLECTIONS: ReadonlySet<string> = new Set([
   "analysis",
 ]);
 
+/** Query keys whose first page was reported to local telemetry (once per key and page load). */
+export const MAX_REPORTED_LOADS = 500;
+const reportedLoads = new Set<string>();
+
+export function markReportedLoad(key: string): boolean {
+  if (reportedLoads.has(key)) return false;
+  if (reportedLoads.size >= MAX_REPORTED_LOADS) {
+    const oldest = reportedLoads.values().next().value;
+    if (oldest !== undefined) reportedLoads.delete(oldest);
+  }
+  reportedLoads.add(key);
+  return true;
+}
+
+export function reportedLoadsSize(): number {
+  return reportedLoads.size;
+}
+
+export function resetReportedLoads(): void {
+  reportedLoads.clear();
+}
+
 /** Pages auto-loaded while client-side filters are active (they only see loaded rows). */
 export const FILTER_AUTOLOAD_PAGES = 8;
+
+interface OverlayEntry {
+  id: symbol;
+  runId: string | null;
+  keys: ReadonlySet<string>;
+  patch: (row: GridRow) => GridRow;
+  baseReviewMap: ReviewMap | undefined;
+  baseSignature: string;
+}
+
+const EMPTY_OVERLAY: ReadonlyMap<string, (row: GridRow) => GridRow> = new Map();
 
 export function useCollectionQuery(
   rawQuery: CollectionQuery,
@@ -231,31 +222,9 @@ export function useCollectionQuery(
   // The run's known artifact types (`/tree`): a 유형 column text selects those containing it.
   const serverTypes = options.typeOptions ?? NO_TYPES;
   // Server-capable filters (path_contains, kind=, extension) fold into the query; the rest stay client-side.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: rawQuery fields are listed individually
   const query = useMemo(
     () => applyFiltersToQuery(rawQuery, filters, serverTypes, timezone),
-    [
-      rawQuery.ref.id,
-      rawQuery.ref.kind,
-      rawQuery.ref.status,
-      rawQuery.ref.category,
-      rawQuery.ref.analysisId,
-      // 파일 시스템 탐색기 folder / subtree / special node (files): another listing.
-      rawQuery.ref.dir,
-      rawQuery.ref.recursive,
-      rawQuery.ref.special,
-      rawQuery.text,
-      rawQuery.search,
-      rawQuery.extension,
-      rawQuery.limit,
-      rawQuery.offset,
-      rawQuery.sort?.key,
-      rawQuery.sort?.order,
-      rawQuery.rowConditions,
-      filters,
-      serverTypes,
-      timezone,
-    ],
+    [rawQuery, filters, serverTypes, timezone],
   );
   const plan = useMemo(
     () => partitionFilters(rawQuery.ref, filters, serverTypes, timezone),
@@ -267,7 +236,9 @@ export function useCollectionQuery(
   const queryClient = useQueryClient();
   const def = collectionDef(query.ref.id);
   const pageSize = query.limit > 0 ? query.limit : PAGE_SIZE;
-  const baseKey = collectionQueryKey(runId, query, pageSize);
+  const revision = useArtifactRunRevision(query.ref.id === "artifacts" ? runId : null);
+  const baseKey = collectionQueryKey(runId, query, pageSize, revision);
+  const countedTotal = useSearchTotal(runId, query);
   const keyString = JSON.stringify(baseKey);
 
   const [wantedState, setWantedState] = useState<{ key: string; pages: number[] }>({
@@ -286,8 +257,28 @@ export function useCollectionQuery(
   const results = useQueries({
     queries: firstPass.map((p) => ({
       queryKey: [...baseKey, "page", p] as const,
-      queryFn: ({ signal }: { signal: AbortSignal }) =>
-        def.fetch(runId as string, { ...query, offset: p * pageSize, limit: pageSize }, signal),
+      queryFn: async ({ signal }: { signal: AbortSignal }) => {
+        const started = performance.now();
+        const page = await def.fetch(
+          runId as string,
+          { ...query, offset: p * pageSize, limit: pageSize },
+          signal,
+        );
+        if (p === 0 && !passive && runId && markReportedLoad(keyString)) {
+          emit(
+            gridLoaded({
+              runId,
+              surface: surfaceOf(query.ref.id),
+              artifactType: query.ref.kind ?? query.ref.id,
+              total: page.total,
+              latencyMs: performance.now() - started,
+              serverMs: Number.isFinite(page.elapsedMs) ? page.elapsedMs : null,
+              truncated: page.truncated,
+            }),
+          );
+        }
+        return page;
+      },
       enabled:
         runId !== null &&
         (p === 0 ||
@@ -310,7 +301,11 @@ export function useCollectionQuery(
   const signature = `${firstPass.join(",")}|${results.map((r) => r.dataUpdatedAt).join(",")}`;
 
   // Stored review state (case DB) overlays rows by run-output locator; the review board is the map itself.
-  const reviewMap = useReviewMap(runId, REVIEW_OVERLAY_COLLECTIONS.has(query.ref.id));
+  const {
+    map: reviewMap,
+    error: reviewMapError,
+    refetch: refetchReviewMap,
+  } = useReviewMap(runId, REVIEW_OVERLAY_COLLECTIONS.has(query.ref.id));
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: `signature` tracks every page update
   const mappedByPage = useMemo(() => {
@@ -325,7 +320,38 @@ export function useCollectionQuery(
     return map;
   }, [def, rawQuery.ref, signature, reviewMap]);
 
-  const [overlay, setOverlay] = useState<Map<string, (row: GridRow) => GridRow>>(new Map());
+  const [overlayEntries, setOverlayEntries] = useState<OverlayEntry[]>([]);
+  const overlayContextRef = useRef({ runId, reviewMap, signature });
+  overlayContextRef.current = { runId, reviewMap, signature };
+  const overlay = useMemo(() => {
+    const active = overlayEntries.filter(
+      (entry) =>
+        entry.runId === runId &&
+        entry.baseReviewMap === reviewMap &&
+        !(def.id === "review" && entry.baseSignature !== signature),
+    );
+    if (active.length === 0) return EMPTY_OVERLAY;
+    const map = new Map<string, (row: GridRow) => GridRow>();
+    for (const entry of active) {
+      for (const key of entry.keys) {
+        const before = map.get(key);
+        map.set(key, before ? (row) => entry.patch(before(row)) : entry.patch);
+      }
+    }
+    return map;
+  }, [overlayEntries, runId, reviewMap, def.id, signature]);
+  useEffect(() => {
+    setOverlayEntries((prev) => {
+      if (prev.length === 0) return prev;
+      const kept = prev.filter(
+        (entry) =>
+          entry.runId === runId &&
+          entry.baseReviewMap === reviewMap &&
+          !(def.id === "review" && entry.baseSignature !== signature),
+      );
+      return kept.length === prev.length ? prev : kept;
+    });
+  }, [runId, reviewMap, def.id, signature]);
   // Patched rows are memoised per (base row, patch) so row identity is stable across renders.
   const patched = useMemo(() => new WeakMap<GridRow, { fn: (row: GridRow) => GridRow; out: GridRow }>(), []);
   const applyOverlay = useCallback(
@@ -351,8 +377,16 @@ export function useCollectionQuery(
   // Client-side filters see loaded rows only; the grid then treats the result like a whole collection.
   const clientFilters = useMemo(() => clientOnlyFilters(filters, plan), [filters, plan]);
   const resolveColumn = useMemo(
-    () => columnResolver(def, rawQuery.ref, rawQuery.artifactTypes),
-    [def, rawQuery.ref, rawQuery.artifactTypes],
+    // WHY: a family column picked through the 유형 filter must resolve too, or a filter on that evidence column is ignored.
+    () => {
+      const types = rawQuery.artifactTypes?.length ? rawQuery.artifactTypes : filters.types;
+      return columnResolver(
+        def,
+        rawQuery.ref,
+        def.id === "artifacts" ? artifactColumnTypes(rawQuery.ref.kind, types, filters.flags) : types,
+      );
+    },
+    [def, rawQuery.ref, rawQuery.artifactTypes, filters.types, filters.flags],
   );
   const loadedRows = useMemo(() => {
     if (!clientFiltering) return unfilteredRows;
@@ -416,21 +450,18 @@ export function useCollectionQuery(
   }, [def.source, requestPages, highestLoaded, pageSize]);
 
   const patchRows = useCallback((keys: string[], patch: (row: GridRow) => GridRow) => {
-    const keySet = new Set(keys);
-    setOverlay((prev) => {
-      const next = new Map(prev);
-      for (const key of keySet) {
-        const before = prev.get(key);
-        next.set(key, (row) => patch(before ? before(row) : row));
-      }
-      return next;
-    });
-    return () =>
-      setOverlay((prev) => {
-        const next = new Map(prev);
-        for (const key of keySet) next.delete(key);
-        return next;
-      });
+    const id = Symbol("overlay");
+    const ctx = overlayContextRef.current;
+    const entry: OverlayEntry = {
+      id,
+      runId: ctx.runId,
+      keys: new Set(keys),
+      patch,
+      baseReviewMap: ctx.reviewMap,
+      baseSignature: ctx.signature,
+    };
+    setOverlayEntries((prev) => [...prev, entry]);
+    return () => setOverlayEntries((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   useEffect(() => {
@@ -515,24 +546,28 @@ export function useCollectionQuery(
     def,
     pageSize,
     total,
+    countedTotal,
     pageCount,
     pagesLoaded: mappedByPage.size,
     loadedCount: unfilteredRows.length,
     getRow,
     loadedRows,
+    unfilteredRows,
     ensureRange,
     loadMore,
     isLoading: results[0]?.isLoading ?? false,
     isFetching: results.some((r) => r.isFetching),
     error: firstError instanceof Error ? firstError : firstError ? new Error(String(firstError)) : null,
     refetch: () => {
-      setOverlay(new Map());
+      setOverlayEntries([]);
       for (const r of results) void r.refetch();
     },
+    reviewMapError,
+    refetchReviewMap,
     backend: firstData?.backend ?? "",
     truncated: truncatedFlag,
     elapsedMs: firstData?.elapsedMs ?? 0,
-    textFilterIsClientSide: true,
+    textFilterIsClientSide: !TEXT_SERVER_COLLECTIONS.has(query.ref.id),
     canLoadMore,
     scanned: lastData?.scanned,
     patchRows,
@@ -542,5 +577,6 @@ export function useCollectionQuery(
     clientColumnFilters: plan.clientColumns.length > 0,
     serverColumnFilters: plan.serverColumns.length > 0,
     serverMatched,
+    capped,
   };
 }

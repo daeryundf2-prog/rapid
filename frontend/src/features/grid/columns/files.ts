@@ -117,6 +117,7 @@ export const FILE_CATEGORY_LABELS: Readonly<Record<string, string>> = {
   "memory-dumps": "메모리 덤프",
   "disk-images": "디스크 이미지",
   "vehicle-images": "차량 이미지",
+  videos: "영상",
   other: "기타",
 };
 
@@ -301,6 +302,8 @@ export const filesCollection: CollectionDef = {
       query.ref.category || undefined,
       { ids: query.flags, grade: query.flagGrade, conditions: query.rowConditions },
       { dir: query.ref.dir, recursive: query.ref.recursive, special: query.ref.special },
+      query.text,
+      [...(query.artifactTypes ?? []), ...(query.extension ?? [])],
     ),
   widthPriority: () => FILES_PRIORITY,
   mapRow: (raw, position, ctx) => {

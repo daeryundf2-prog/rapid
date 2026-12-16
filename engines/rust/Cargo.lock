@@ -286,7 +286,10 @@ dependencies = [
 name = "rapid-collect"
 version = "0.1.0"
 dependencies = [
+ "aho-corasick",
+ "libc",
  "md-5",
+ "memchr",
  "pyo3",
  "pyo3-build-config",
  "rayon",
@@ -299,8 +302,12 @@ name = "rapid-extract"
 version = "0.1.0"
 dependencies = [
  "flate2",
+ "md-5",
  "pyo3",
  "pyo3-build-config",
+ "rapid-ntfs",
+ "sha1",
+ "sha2",
 ]
 
 [[package]]
@@ -334,6 +341,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rapid-textdup"
+version = "0.1.0"
+dependencies = [
+ "pyo3",
+ "pyo3-build-config",
+ "rayon",
+]
+
+[[package]]
 name = "rapid-worker"
 version = "0.1.0"
 dependencies = [
@@ -345,6 +361,7 @@ dependencies = [
 name = "rapidcore"
 version = "0.1.0"
 dependencies = [
+ "memchr",
  "pyo3",
  "pyo3-build-config",
  "serde",

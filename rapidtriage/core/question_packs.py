@@ -22,7 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from .keyword_packs import BUILTIN_KEYWORD_PACKS
@@ -219,7 +219,3 @@ def _extension(value: object) -> str:
 def _slug(value: str) -> str:
     kept = [char if char.isalnum() else "-" for char in value.strip().lower()]
     return "".join(kept).strip("-") or "pack"
-
-
-def question_pack_ids(packs: Iterable[Mapping[str, object]]) -> list[str]:
-    return [str(pack.get("id") or "") for pack in packs]

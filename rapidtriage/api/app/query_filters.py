@@ -13,7 +13,7 @@ from fastapi import HTTPException, Request
 from fastapi.dependencies.models import Dependant
 
 #: Paging / ordering / page-shape parameters: accepted where declared, never echoed as filters.
-PAGING_PARAMETERS = frozenset({"offset", "limit", "cursor", "after", "locate", "sort", "order", "view"})
+PAGING_PARAMETERS = frozenset({"offset", "limit", "cursor", "after", "locate", "sort", "order", "view", "histogram_rows"})
 
 
 def _query_names(dependant: Dependant) -> list[str]:

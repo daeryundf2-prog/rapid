@@ -54,7 +54,7 @@ class RustStringExtractionParityTests(unittest.TestCase):
                 self.assertEqual(extract_utf16_strings(blob), _extract_utf16_strings_python(blob))
 
     def test_edge_inputs_match(self) -> None:
-        """빈 입력, 1바이트, 끝에서 끊긴 런, 최소 길이 경계."""
+        """빈 입력, 1바이트, 끝에서 끊긴 처리 작업, 최소 길이 경계."""
         cases = [
             b"",
             b"\x00",
@@ -73,6 +73,13 @@ class RustStringExtractionParityTests(unittest.TestCase):
             with self.subTest(case=index):
                 self.assertEqual(extract_ascii_strings(blob), _extract_ascii_strings_python(blob))
                 self.assertEqual(extract_utf16_strings(blob), _extract_utf16_strings_python(blob))
+
+    def test_nonpositive_minimum_is_rejected_before_engine_selection(self) -> None:
+        for extract in (extract_ascii_strings, extract_utf16_strings):
+            for size in (-1, 0):
+                with self.subTest(extract=extract.__name__, size=size):
+                    with self.assertRaisesRegex(ValueError, "min_chars must be positive"):
+                        extract(b"", min_chars=size)
 
     def test_min_chars_is_honoured_by_both(self) -> None:
         blob = mixed_blob(11, 32 * 1024)

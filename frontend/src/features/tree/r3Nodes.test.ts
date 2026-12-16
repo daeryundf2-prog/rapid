@@ -115,7 +115,7 @@ describe("파일시스템 › 타임스탬프 불일치 / $LogFile 트랜잭션"
       analyses: [job("ntfs-meta", { source_counts: { mft: 500 }, source_in_use_counts: {} })],
     });
     expect(none.count).toBe(0);
-    expect(emptyNodeReason(none)).toBe("이 런에는 해당 데이터가 없습니다");
+    expect(emptyNodeReason(none)).toBe("이 처리 작업에는 해당 데이터가 없습니다");
   });
 
   it("MFT/USN pages only mft + usn rows on the server (R3 console fix #2)", () => {
@@ -140,12 +140,14 @@ describe("파일시스템 › 타임스탬프 불일치 / $LogFile 트랜잭션"
     expect(empty(logfile.target, { logfile_status: "failed", logfile_error: "권한 없음" })).toBe(
       "$LogFile 읽기 실패 — 권한 없음",
     );
-    expect(empty(logfile.target, { logfile_status: "parsed" })).toBe("이 런에는 해당 데이터가 없습니다");
+    expect(empty(logfile.target, { logfile_status: "parsed" })).toBe(
+      "이 처리 작업에는 해당 데이터가 없습니다",
+    );
     expect(empty(mismatch.target, { timestamp_mismatch_status: "disabled" })).toContain("판정 꺼짐");
     expect(empty(mismatch.target, { timestamp_mismatch_status: "too-large" })).toContain("파싱 한도");
     // A job that judged mismatches and found none: the plain no-data reason.
     expect(empty(mismatch.target, { timestamp_mismatch_status: "parsed" })).toBe(
-      "이 런에는 해당 데이터가 없습니다",
+      "이 처리 작업에는 해당 데이터가 없습니다",
     );
   });
 

@@ -5,7 +5,7 @@ Date: 2026-06-17
 Schema ID: `rapidforensic-e01-ex01-truth-manifest-v1`
 Machine-readable schema: [truth-manifest-schema-v1.schema.json](truth-manifest-schema-v1.schema.json)
 
-This schema records the expected answers for E01/Ex01 known-answer recovery validation. It is designed to be independent from RapidForensic output and suitable for later `known-answer-qc`, trusted diff, and release evidence checks.
+This schema records the expected answers for E01/Ex01 known-answer recovery validation. It is designed to be independent from Rapid output and suitable for later `known-answer-qc`, trusted diff, and release evidence checks.
 
 ## Top-Level Fields
 

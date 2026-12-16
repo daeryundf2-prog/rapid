@@ -26,7 +26,7 @@ class PublicWindowsExportTests(unittest.TestCase):
             listing.write_text("".join(
                 f"0|{path}|{i}-128-1|r/rrwxrwxrwx|0|0|{size}|0|0|0|0\n"
                 for i, (path, size) in enumerate(records, 1)
-            ))
+            ), encoding="utf-8")
             argv = ["export", "--body", str(listing), "--image", "example.E01", "--sector", "0",
                     "--output", str(output), "--include-browser", "--event-log", "system.evtx", "--max-bytes", "250"]
             err = io.StringIO()
@@ -47,7 +47,7 @@ class PublicWindowsExportTests(unittest.TestCase):
                 listing.write_text(
                     "0|/Windows/System32/config/SYSTEM|7-128-1|r/rrwx|0|0|3|0|0|0|0\n"
                     "0|/Windows/System32/config/SOFTWARE|8-128-1|r/rrwx|0|0|3|0|0|0|0\n"
-                )
+                , encoding="utf-8")
                 output = root / "ref"
                 argv = ["export", "--body", str(listing), "--image", "sample.E01",
                         "--sector", "0", "--output", str(output), "--max-bytes", "6"]
@@ -70,7 +70,7 @@ class PublicWindowsExportTests(unittest.TestCase):
             listing.write_text(
                 "0|/WINNT/system32/config/SAM|7-128-1|r/rrwx|0|0|3|0|0|0|0\n"
                 "0|/WINNT/system32/config/SAM:extra|7-128-2|r/rrwx|0|0|3|0|0|0|0\n"
-            )
+            , encoding="utf-8")
             output = root / "ref"
             argv = ["export", "--body", str(listing), "--image", "sample.E01",
                     "--sector", "63", "--output", str(output)]
@@ -88,7 +88,7 @@ class PublicWindowsExportTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             body = root / "allocated.body"
-            body.write_text("0|/Windows/System32/config/SYSTEM|7-128-1|r/rrwx|0|0|0|0|0|0|0\n")
+            body.write_text("0|/Windows/System32/config/SYSTEM|7-128-1|r/rrwx|0|0|0|0|0|0|0\n", encoding="utf-8")
             output = root / "ref"
             argv = ["export", "--body", str(body), "--image", "sample.E01",
                     "--sector", "0", "--output", str(output)]

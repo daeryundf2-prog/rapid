@@ -73,7 +73,7 @@ class PublicEvtxDiffTests(unittest.TestCase):
             head = root / "artifacts/rapidtriage-artifacts-eventlog.json"
             head.parent.mkdir()
             head.write_text(json.dumps({"root": str(root), "artifacts": [],
-                                        "summary": {"collection_status": "completed", "parser_error_count": 0}}))
+                                        "summary": {"collection_status": "completed", "parser_error_count": 0}}), encoding="utf-8")
             logs = root / diff["LOGS"]
             logs.mkdir(parents=True)
             args = ["--run", str(root)]

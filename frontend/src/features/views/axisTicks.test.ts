@@ -4,6 +4,7 @@ import {
   axisTicks,
   bucketAriaLabel,
   bucketLabel,
+  clockChangeNote,
   rebucket,
   type TimeBucket,
   type TimelineHistogramPayload,
@@ -165,5 +166,80 @@ describe("review P3-5: half-hour zones keep hour axis labels", () => {
     expect(ticks.length).toBeGreaterThan(0);
     expect(ticks.every((t) => t.label.endsWith(":30"))).toBe(true);
     expect(axisTicks(hours, "Asia/Seoul", 8).length).toBe(8);
+  });
+});
+
+describe("display-zone clock changes", () => {
+  const tz = "America/New_York";
+  it("keeps both 01:00 hours and names each offset at the fold", () => {
+    const fold = bars("2025-11-02T04:00:00Z", HOUR, 4);
+    expect(axisTicks(fold, tz, 8).map((t) => t.label)).toEqual(["11-02", "01시 EDT", "01시 EST", "02시"]);
+    expect(bucketAriaLabel(fold[1] as TimeBucket, "hour", tz)).toContain("01시 EDT ~ 11-02 01시 EST");
+    expect(clockChangeNote(fold, tz)).toContain("현지 시각 반복");
+  });
+
+  it.each([
+    ["2025-03-07T05:00:00Z", 23],
+    ["2025-10-31T04:00:00Z", 25],
+  ] as const)("uses the real length of a New York day in the strip from %s", (iso, length) => {
+    const hours = bars(iso, HOUR, 5 * 24);
+    const data: TimelineHistogramPayload = {
+      buckets: hours.map((b, index) => ({
+        index,
+        count: 1,
+        start: new Date(b.startMs).toISOString(),
+        end: new Date(b.endMs).toISOString(),
+      })),
+      bucket_seconds: 3600,
+      bucket_count: hours.length,
+      sources: [],
+      total_events: hours.length,
+      parsed_events: hours.length,
+      unparsed_events: 0,
+      range_start: null,
+      range_end: null,
+    };
+    const { buckets } = stripBars(
+      data,
+      null,
+      { fromMs: Date.parse(iso), toMs: Date.parse(iso) + 5 * DAY - 1 },
+      tz,
+    );
+    const changed = buckets.find((b) => (b.endMs - b.startMs) / HOUR === length);
+    expect(changed?.count).toBe(length);
+    expect(buckets.reduce((n, b) => n + b.count, 0)).toBe(hours.length);
+  });
+
+  it("keeps the last hour before a missing local midnight inside its September 6 day bar", () => {
+    const hours = bars("2025-09-07T03:00:00Z", HOUR, 2);
+    const data: TimelineHistogramPayload = {
+      total_events: 2,
+      parsed_events: 2,
+      unparsed_events: 0,
+      bucket_count: hours.length,
+      bucket_seconds: 3600,
+      sources: [],
+      range_start: null,
+      range_end: null,
+      buckets: hours.map((b, index) => ({
+        index,
+        count: b.count,
+        start: new Date(b.startMs).toISOString(),
+        end: new Date(b.endMs).toISOString(),
+      })),
+    };
+    const { buckets } = rebucket(data, "day", "America/Santiago");
+    const edge = Date.parse("2025-09-07T04:00:00Z"); // local clock jumps from 23:59 to 01:00
+    expect(buckets).toEqual([
+      { startMs: edge - DAY, endMs: edge, count: 1 },
+      { startMs: edge, endMs: edge + 23 * HOUR, count: 1 },
+    ]);
+  });
+
+  it("shows the missing hour as a clock change and draws no 02:00 bar", () => {
+    const gap = bars("2025-03-09T06:00:00Z", HOUR, 2);
+    expect(axisTicks(gap, tz, 8).map((t) => t.label)).toEqual(["01시", "03시"]);
+    expect(bucketAriaLabel(gap[0] as TimeBucket, "hour", tz)).toContain("01시 EST ~ 03-09 03시 EDT");
+    expect(clockChangeNote(gap, tz)).toContain("현지 시각 건너뜀");
   });
 });

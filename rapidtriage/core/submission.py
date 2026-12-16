@@ -194,31 +194,41 @@ def matching_row_pointers(payload: Mapping[str, object], *, command: str, pointe
     scanner hits)."""
     from . import case as case_rows
 
+    return [
+        candidate_pointer for candidate_pointer, row in iter_reference_rows(payload, command=command, pointer=pointer)
+        if case_rows.source_row_sha256(row) == expected
+    ]
+
+
+def iter_reference_rows(
+    payload: Mapping[str, object], *, command: str, pointer: str
+) -> Iterator[tuple[str, Mapping[str, object]]]:
+    """Citable rows in the pointer's collection, at the same nested path."""
+    from . import case as case_rows
+
     primary = case_rows.CASE_SOURCE_ROWS.get(command)
     allowed = (primary, *case_rows.CASE_SOURCE_EXTRA_ROWS.get(command, ())) if primary else ()
     parts = pointer.split("/")
     if len(parts) < 3 or parts[1] not in allowed:
-        return []
+        return
     collection_name = parts[1]
-    nested = "/".join(parts[3:])
+    nested = "/" + "/".join(parts[3:]) if len(parts) > 3 else ""
     if command == "artifacts" and payload.get("records_path"):
         rows: Sequence[object] | Iterator[dict[str, object]] = iter_payload_records(payload)
     else:
         collection = payload.get(collection_name)
         rows = collection if isinstance(collection, list) else []
-    matches: list[str] = []
     for index, row in enumerate(rows):
         if not isinstance(row, Mapping):
             continue
         candidate: object = row
         if nested:
             try:
-                candidate = case_rows.resolve_json_pointer(row, "/" + nested)
+                candidate = case_rows.resolve_json_pointer(row, nested)
             except case_rows.CaseBookmarkError:
                 continue
-        if isinstance(candidate, Mapping) and case_rows.source_row_sha256(candidate) == expected:
-            matches.append("/".join([*parts[:2], str(index), *parts[3:]]))
-    return matches
+        if isinstance(candidate, Mapping):
+            yield "/".join([*parts[:2], str(index), *parts[3:]]), candidate
 
 
 def compute_hashes(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> dict[str, str]:
@@ -249,7 +259,7 @@ SKIP_REASON_LABELS = {
     "no-source-path": "원본 파일 경로가 없음",
     "outside-allowed-roots": "허용된 증거 루트 밖",
     "missing-or-not-file": "원본이 파일이 아니거나 없음",
-    "review-mark-row-not-found": "검토 표시의 행을 이 런 산출물에서 찾을 수 없음",
+    "review-mark-row-not-found": "검토 표시의 행을 이 처리 작업 산출물에서 찾을 수 없음",
     "review-mark-not-citable": "분석 결과 행은 제출 항목으로 인용할 수 없음",
     "review-mark-source-unreadable": "검토 표시가 가리키는 산출물을 읽을 수 없음",
 }

@@ -1,4 +1,4 @@
-# RapidTriage #91-#100 Internal Validation
+# Rapid #91-#100 Internal Validation
 
 This package records internal fixture evidence for parser confidence, validation warning UX, legal limitations, court exhibit packages, external tool version capture, acquisition metadata, timezone validation, clock-skew checks, contamination warnings, and tamper-evident audit bundle items #91 through #100.
 

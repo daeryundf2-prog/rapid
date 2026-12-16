@@ -27,7 +27,7 @@ def registry_timeline(directory: Path, *rows: list[dict[str, object]]) -> dict[s
     inputs = []
     for number, artifacts in enumerate(rows):
         target = directory / f"input{number}.json"
-        target.write_text(json.dumps({"command": "artifacts", "kind": "windows-registry", "artifacts": artifacts}))
+        target.write_text(json.dumps({"command": "artifacts", "kind": "windows-registry", "artifacts": artifacts}), encoding="utf-8")
         inputs.append(target)
     return run_timeline(root=root, artifacts_inputs=inputs)
 
@@ -150,7 +150,7 @@ class KeyRowCitationTests(unittest.TestCase):
                     target = folder / f"{application}.json"
                     target.write_text(
                         json.dumps({"command": "artifacts", "kind": "windows-registry", "artifacts": [feature_usage(application)]})
-                    )
+                    , encoding="utf-8")
                     inputs.append(target)
                 if reverse:
                     inputs.reverse()

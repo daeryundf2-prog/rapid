@@ -5,8 +5,6 @@ import http.server
 import io
 import json
 import os
-import shutil
-import subprocess
 import sys
 import tempfile
 import threading
@@ -36,7 +34,6 @@ except ModuleNotFoundError as exc:
     else:
         raise
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
 TOKEN_ENV_KEYS = ("RAPIDTRIAGE_TOKEN", "RAPIDTRIAGE_AUTH_TOKEN", "RAPIDTRIAGE_DISABLE_AUTH")
 
 
@@ -90,26 +87,6 @@ def _start_server(**handler_attrs):
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     return server, handler
-
-
-class Stage4MetricEscapingTests(unittest.TestCase):
-    @unittest.skipUnless(shutil.which("node"), "node is required for JavaScript escaping checks")
-    def test_metric_escapes_imported_markup_but_renders_numbers(self) -> None:
-        script = (
-            'import { metric } from "./rapidtriage/web/static/app_utils.js";\n'
-            'const hostile = metric("count", "<img src=x onerror=alert(1)>");\n'
-            'const numeric = metric("files", 1234);\n'
-            'if (hostile.includes("<img")) { throw new Error("unescaped metric value"); }\n'
-            'if (!hostile.includes("&lt;img")) { throw new Error("markup not rendered as text"); }\n'
-            'if (!numeric.includes("<b>1234</b>")) { throw new Error("number rendering changed"); }\n'
-        )
-        result = subprocess.run(
-            ["node", "--input-type=module", "-e", script],
-            cwd=REPO_ROOT,
-            capture_output=True,
-            text=True,
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class Stage4AuthConflictTests(unittest.TestCase):
