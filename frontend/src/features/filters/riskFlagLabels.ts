@@ -51,6 +51,12 @@ export const RISK_FLAG_LABELS: Readonly<Record<string, string>> = {
   "ads-embedded-file-signature": "대체 스트림에 파일 서명",
   "internet-zone-download": "인터넷 영역에서 받음",
   "wifi-mac-randomization-enabled": "무선 MAC 무작위화 켜짐",
+  "network-indicator": "네트워크 지표",
+  "hash-indicator": "해시 지표",
+  "global-ip": "공인 IP",
+  "url-ip-host": "주소에 IP 직접 사용",
+  "cleartext-url": "암호화 안 된 주소(http)",
+  "ti-enriched": "위협 정보 대조됨",
 };
 
 /** 위험 표시 하나의 한국어 이름. 모르는 값이면 null — 원문을 그대로 쓰라는 뜻이다. */
