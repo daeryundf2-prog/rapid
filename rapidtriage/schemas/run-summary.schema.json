@@ -136,7 +136,9 @@
       "required": ["enabled", "output", "summary", "limitation"],
       "properties": {
         "enabled": {"type": "boolean"},
+        "status": {"type": "string", "enum": ["complete", "partial"]},
         "output": {"type": "string"},
+        "skipped": {"type": "array", "items": {"type": "object", "additionalProperties": true}},
         "summary": {"type": "object", "additionalProperties": true},
         "limitation": {"type": "string"}
       }
