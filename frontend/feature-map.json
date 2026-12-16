@@ -2228,12 +2228,36 @@
       "api": ["GET /api/runs/{runId}/problems"],
       "context": "features/case/CaseDialogs.tsx#ProblemsDialog"
     },
+    "ProcessPage.button.자세히": {
+      "label": "자세히",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "자세히"
+      },
+      "route": "/v2/#/case/{runId}/process",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ProcessStage.tsx#ProcessPage"
+    },
     "ProcessingCard.button.스캔 요약 보기": {
       "label": "스캔 요약 보기",
       "kind": "action",
       "selector": {
         "role": "button",
         "name": "스캔 요약 보기"
+      },
+      "route": "/v2/#/case/{runId}/intake",
+      "shortcut": null,
+      "api": [],
+      "context": "features/dashboard/cards.tsx#ProcessingCard"
+    },
+    "ProcessingCard.button.자세히": {
+      "label": "자세히",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "자세히"
       },
       "route": "/v2/#/case/{runId}/intake",
       "shortcut": null,
@@ -9560,6 +9584,17 @@
       "kind": "panel",
       "selector": {
         "testId": "process-run-missing"
+      },
+      "route": "/v2/#/case/{runId}/process",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ProcessStage.tsx#ProcessPage"
+    },
+    "process-run-more": {
+      "label": "process-run-more",
+      "kind": "panel",
+      "selector": {
+        "testId": "process-run-more"
       },
       "route": "/v2/#/case/{runId}/process",
       "shortcut": null,

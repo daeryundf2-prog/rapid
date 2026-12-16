@@ -167,17 +167,22 @@ export function ProcessingCard({
         <dd>
           <StatusBadge status={String(run.status)} />
         </dd>
-        <dt>처리 ID</dt>
-        <dd className="mono">{run.run_id}</dd>
         <dt>모드</dt>
         <dd>{RUN_MODE_LABEL[run.request?.mode ?? ""] ?? run.request?.mode ?? "—"}</dd>
-        <dt>증거 경로</dt>
-        <dd className="mono break-all">{run.request?.root || "—"}</dd>
         <dt>시작</dt>
         <dd>{formatTimestamp(progress?.started_at ?? run.created_at, timezone)}</dd>
         <dt>완료</dt>
         <dd>{completed ? formatTimestamp(progress?.completed_at ?? run.updated_at, timezone) : "—"}</dd>
       </dl>
+      <details className="detail-more">
+        <summary>자세히</summary>
+        <dl className="detail-grid">
+          <dt>처리 ID</dt>
+          <dd className="mono">{run.run_id}</dd>
+          <dt>증거 경로</dt>
+          <dd className="mono break-all">{run.request?.root || "—"}</dd>
+        </dl>
+      </details>
       {run.error ? <p className="error-banner">{run.error}</p> : null}
       {progress?.error ? (
         <p className="error-banner">
