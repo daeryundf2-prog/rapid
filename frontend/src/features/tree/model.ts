@@ -1573,7 +1573,6 @@ export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
     route: { collection: "registry" },
     noSelect: true,
     toggleOnly: true,
-    marker: `${advancedChildren.length}개`,
     note: "전문가용 보기: 레지스트리 키·값 탐색, 수집기가 해석한 기록 행 전체, 검색 결과",
     children: advancedChildren,
   };
@@ -1585,7 +1584,6 @@ export function buildTreeModel(input: TreeModelInput): TreeModelNode[] {
     route: domains[0]?.route ?? { collection: "artifacts" },
     noSelect: true,
     toggleOnly: true,
-    marker: `계열 ${domains.length}개`,
     note: "수집 출처(계열)별로 나눈 전체 목록입니다. 질문 노드에 없는 기록도 모두 여기에 있습니다.",
     children: domains,
   };
