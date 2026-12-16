@@ -401,7 +401,7 @@ class RapidTriageMacOsArtifactsTests(unittest.TestCase):
             self.assertIn(hashlib.sha256(b"hello").hexdigest(), csv_text)
 
             html_text = viewer_html.read_text(encoding="utf-8")
-            self.assertIn("RapidTriage macOS KakaoTalk Viewer", html_text)
+            self.assertIn("Rapid macOS KakaoTalk Viewer", html_text)
             self.assertIn("hello", html_text)
             self.assertNotIn("sqlcipher_key", html_text)
 

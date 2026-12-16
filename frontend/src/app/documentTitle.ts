@@ -1,7 +1,7 @@
 import type { Route } from "../router";
 import { COLLECTION_LABEL, runDisplayName } from "./collections";
 
-const BASE_TITLE = "RapidForensic";
+const BASE_TITLE = "Rapid";
 
 export function routeDocumentTitle(
   route: Route,

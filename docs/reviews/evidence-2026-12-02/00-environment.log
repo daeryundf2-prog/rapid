@@ -1,0 +1,12 @@
+$ git archive --format=zip HEAD frontend rapidtriage tests scripts README.md pyproject.toml hatch_build.py dashcam_tools > "$QC/source.zip"
+ZipFile: extracted to $QC\native-repo
+10.0.26200.0
+v24.13.1
+win32
+11.8.0
+Python 3.12.8
+pytest 7.4.4
+158.0.4370.45
+staged revision: bab95812dc51da4f5a0cf88b3dda6d15df5b5dd0
+worktree: win/qc-review-20261202
+staged vs worktree lockfile: identical

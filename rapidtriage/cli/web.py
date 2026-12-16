@@ -8,6 +8,7 @@ import sys
 import textwrap
 from pathlib import Path
 
+from ..core.case_access_policy import CASE_ACCESS_ENV, load_case_access_policy
 from ..core.case_catalog import default_case_catalog_path
 from ..core.local_paths import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
@@ -188,6 +189,24 @@ def run_web_server(
         )
     if remote or host not in loopback_hosts:
         require_server_roots("--remote" if remote else f"binding to non-loopback host {host}")
+    policy_value = os.environ.get(CASE_ACCESS_ENV)
+    if tokens_path is not None and (remote or host not in loopback_hosts) and not policy_value:
+        raise RuntimeError(f"remote per-user operation requires {CASE_ACCESS_ENV}: assign workspace case grants.")
+    if policy_value:
+        if tokens_path is None:
+            raise RuntimeError(f"{CASE_ACCESS_ENV} requires per-user tokens")
+        try:
+            policy_path = Path(policy_value).expanduser().resolve()
+            if any(
+                path_within(str(policy_path), root)
+                for env in (ANALYSIS_ROOTS_ENV, ANALYSIS_OUTPUT_ROOTS_ENV, CASE_DB_ROOTS_ENV)
+                for root in configured_root_entries(env)
+            ):
+                raise ValueError("case access file must be outside case data roots")
+            load_case_access_policy(policy_path)
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"{CASE_ACCESS_ENV} must name a readable, valid policy outside case data roots") from exc
+        os.environ[CASE_ACCESS_ENV] = str(policy_path)
     if remote and host not in loopback_hosts:
         print(
             "WARNING: RapidTriage remote mode is localhost-tool-grade: API token auth and "

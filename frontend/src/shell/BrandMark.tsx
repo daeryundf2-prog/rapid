@@ -23,13 +23,12 @@ export function BrandMark({ size = 22 }: { size?: number }) {
   );
 }
 
-/** Mark + "RapidForensic" wordmark. */
 export function Brand({ size = 22 }: { size?: number }) {
   return (
     <span className="brand">
       <BrandMark size={size} />
       <span className="brand-word">
-        Rapid<span className="brand-word-strong">Forensic</span>
+        <span className="brand-word-strong">Rapid</span>
       </span>
     </span>
   );
