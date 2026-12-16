@@ -173,7 +173,7 @@ describe("EvidenceTree (탐색 domain tree)", () => {
       expect(questionItem(question.id)?.getAttribute("aria-level"), question.id).toBe("1");
     }
     for (const group of FOLDED_GROUPS) expect(item(group).getAttribute("aria-expanded")).toBe("false");
-    expect(item("출처별로 보기").getAttribute("aria-label")).toMatch(/^출처별로 보기 \(계열 \d+개\)$/);
+    expect(item("출처별로 보기").textContent).not.toMatch(/계열 \d+개/);
     expect(screen.queryByText("전체 파일")).toBeNull();
     expect(screen.queryByText("이벤트 로그")).toBeNull();
     expect(screen.queryByText("레지스트리 탐색기")).toBeNull();

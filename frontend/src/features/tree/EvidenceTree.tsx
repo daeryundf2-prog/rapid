@@ -418,14 +418,11 @@ export function EvidenceTree({ runId }: { runId: string }) {
                 const top = topFlag(node.flagCounts);
                 return top && node.flagCounts ? (
                   <span
-                    className="case-tree-flag flag-chip"
+                    className="case-tree-flag-dot"
                     data-grade={top.grade}
                     title={flagCountsText(node.flagCounts)}
                     aria-hidden="true"
-                  >
-                    <span className="flag-chip-grade">{top.grade}</span>
-                    {top.count.toLocaleString("ko-KR")}
-                  </span>
+                  />
                 ) : null;
               })()}
               {/* Counts stay hidden until the first load settles (review #11): no "—" flicker. */}

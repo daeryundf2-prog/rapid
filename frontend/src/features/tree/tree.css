@@ -187,11 +187,21 @@
   color: var(--text);
 }
 
-/* 특이사항 badge on kind / domain nodes (U-F4): grade colour, count. */
-.case-tree-flag {
+/* WHY: the bare grade letter and count ("B 56") beside the row count read as a second total (owner review); the grade colour stays and the split is the tooltip. */
+.case-tree-flag-dot {
   flex: none;
-  height: 16px;
-  gap: 2px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.case-tree-flag-dot[data-grade="A"] {
+  background: var(--danger);
+}
+
+.case-tree-flag-dot[data-grade="B"] {
+  background: var(--warn);
 }
 
 /* Live run (R4 V1 U-P2-4): finished groups only; the rest is dimmed with its reason. */

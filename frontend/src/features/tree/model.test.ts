@@ -212,7 +212,8 @@ describe("질문 노드 (트리 첫 단계)", () => {
     for (const id of ["views", "sources", "advanced"]) {
       expect(model.find((n) => n.id === id)).toMatchObject({ toggleOnly: true, noSelect: true });
     }
-    expect(findTreeNode(model, "sources")?.marker).toBe(`계열 ${DOMAINS.length}개`);
+    expect(findTreeNode(model, "sources")?.marker).toBeUndefined();
+    expect(findTreeNode(model, "advanced")?.marker).toBeUndefined();
     expect(findTreeNode(model, "advanced")?.children?.map((n) => n.id)).toEqual([
       "registry-explorer",
       "artifacts",
