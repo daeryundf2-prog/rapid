@@ -128,7 +128,12 @@ class UserTokenFileTests(unittest.TestCase):
             "RAPIDTRIAGE_ANALYSIS_ROOTS": str(Path(self.temp.name) / "evidence"),
             "RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS": str(Path(self.temp.name) / "output"),
         }
-        with clean_env(**{TOKENS_FILE_ENV: str(self.path), "RAPIDTRIAGE_NO_BROWSER": "1"}, **roots):
+        grants = Path(self.temp.name) / "case-grants.json"
+        grants.write_text('{"cases":{}}', encoding="utf-8")
+        with clean_env(
+            **{TOKENS_FILE_ENV: str(self.path), "RAPIDTRIAGE_NO_BROWSER": "1",
+               "RAPIDTRIAGE_CASE_ACCESS_FILE": str(grants)}, **roots
+        ):
             with mock.patch.dict(sys.modules, {"uvicorn": fake_uvicorn}):
                 with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                     self.assertEqual(run_web_server("0.0.0.0", 8899, remote=True), 0)

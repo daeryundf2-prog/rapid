@@ -11,7 +11,7 @@
  */
 
 import { announce } from "../../a11y";
-import { type ExportContext, getExportContext, postTagBatch } from "../../api/reviewTools";
+import { type ExportContext, getExportContext, postTagBatch, requireCsvExport } from "../../api/reviewTools";
 import { NO_RUN_REASON } from "../../commands/reasons";
 import type { GridRow } from "../../contracts/collection";
 import type { Command } from "../../contracts/command";
@@ -203,6 +203,7 @@ export async function exportSelectionCsv(host: GridCommandHost): Promise<string>
   const runId = host.runId;
   if (!runId) throw new Error(NO_CASE);
   const rows = host.getSelectedRows();
+  await requireCsvExport(runId);
   let context: ExportContext | null = null;
   try {
     context = await getExportContext(runId, host.collection.id === "review");

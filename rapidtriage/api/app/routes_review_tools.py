@@ -27,7 +27,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Response
 from pydantic import BaseModel
 
 from ...core.case_db import (
@@ -489,6 +489,11 @@ def build_review_tools_router(
         return payload
 
     # --- export context ----------------------------------------------------------------
+
+    @router.get("/api/runs/{run_id}/export-permission", status_code=204, response_class=Response)
+    def export_permission(run_id: str) -> Response:
+        """The shared case policy checks this route before the console downloads a CSV."""
+        return Response(status_code=204, headers={"Cache-Control": "private, no-store"})
 
     @router.get("/api/runs/{run_id}/export-context")
     def export_context(run_id: str) -> dict[str, object]:

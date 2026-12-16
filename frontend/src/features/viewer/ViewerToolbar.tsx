@@ -514,6 +514,13 @@ export function ViewerToolbar({
             {scope.label}에 적용
           </span>
         ) : null}
+        {openCommand && (
+          <DisabledReason reason={openCommand.disabledReason?.(ctx)}>
+            <button type="button" className="viewer-button" onClick={() => run(openCommand)}>
+              원본 받기
+            </button>
+          </DisabledReason>
+        )}
         {/* Opening the menu by hand always starts on the first level (Esc can leave it deeper). */}
         <span
           ref={moreRef}

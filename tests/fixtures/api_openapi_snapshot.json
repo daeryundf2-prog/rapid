@@ -246,6 +246,9 @@
     "/api/runs/{run_id}/export-context": {
       "get": "export_context_api_runs__run_id__export_context_get"
     },
+    "/api/runs/{run_id}/export-permission": {
+      "get": "export_permission_api_runs__run_id__export_permission_get"
+    },
     "/api/runs/{run_id}/extract": {
       "post": "extract_run_rows_api_runs__run_id__extract_post"
     },

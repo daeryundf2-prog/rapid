@@ -428,6 +428,32 @@ describe("Viewer — toolbar actions", () => {
     await waitFor(() => expect(clipboard[1]).toBe(SHA));
   });
 
+  it("requests the focused original directly and reports a refused download as a failure", async () => {
+    const calls = await show(
+      { preview_type: "text", extension: ".txt", text: "hi" },
+      { sourcePath: "C:/evidence/selected.txt" },
+      { "source-file": () => jsonResponse({ detail: "denied" }, 403) },
+    );
+    fireEvent.click(screen.getByRole("button", { name: "원본 받기" }));
+    await waitFor(() => expect(live()).toContain("원본 열기 실패"));
+    const requests = calls.filter(({ url }) => url.pathname.endsWith("/source-file"));
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.url.pathname).toBe("/api/runs/run-1/source-file");
+    expect(requests[0]?.url.searchParams.get("path")).toBe("C:/evidence/selected.txt");
+    expect(URL.createObjectURL).not.toHaveBeenCalled();
+  });
+
+  it("disables the direct download and explains why on a row without an original", async () => {
+    const calls = await show({ preview_type: "text", extension: ".txt", text: "hi" });
+    act(() => setViewerTarget(target({ sourcePath: null })));
+    const button = screen.getByRole("button", { name: "원본 받기" });
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    const tip = document.getElementById(button.getAttribute("aria-describedby") ?? "");
+    expect(tip?.textContent).toContain("원본 파일 경로가 없는");
+    fireEvent.click(button);
+    expect(calls.some(({ url }) => url.pathname.endsWith("/source-file"))).toBe(false);
+  });
+
   it("downloads the original as bytes only, never as a type the browser would render", async () => {
     const clicked: { href: string; download: string }[] = [];
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
@@ -445,12 +471,15 @@ describe("Viewer — toolbar actions", () => {
           }),
       },
     );
+    const previous = live();
     fireEvent.click(tool("viewer.open-original"));
     await waitFor(() => expect(clicked).toHaveLength(1));
     const handed = vi.mocked(URL.createObjectURL).mock.calls.map(([object]) => (object as Blob).type);
     expect(handed).toEqual(["application/octet-stream"]);
     expect(clicked[0]?.download).toBe("file.bin");
     click.mockRestore();
+    await waitFor(() => expect(live()).not.toBe(previous));
+    expect(live()).toContain("원본 다운로드 요청: file.bin");
   });
 
   it("copies a one-line citation with path, sha256, locator and run id", async () => {

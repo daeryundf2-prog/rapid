@@ -722,6 +722,19 @@ class CaseIntake:
             "snapshot": snapshot if isinstance(snapshot, dict) else {},
         }
 
+    def snapshots_for_cases(self, cases: frozenset[str]) -> list[dict[str, object]]:
+        """Select linked runs for permitted cases without consulting unrelated outputs."""
+        values = sorted(cases)
+        results: list[dict[str, object]] = []
+        with self.connect() as connection:
+            for start in range(0, len(values), 500):
+                batch = values[start : start + 500]
+                placeholders = ", ".join("?" for _ in batch)
+                results.extend(self._snapshot_payload(row) for row in connection.execute(
+                    f"SELECT * FROM processing_snapshot WHERE case_id IN ({placeholders})", batch
+                ))
+        return results
+
     def get_snapshot(self, run_id: str) -> dict[str, object] | None:
         with self.connect() as connection:
             row = connection.execute("SELECT * FROM processing_snapshot WHERE run_id = ?", (run_id,)).fetchone()

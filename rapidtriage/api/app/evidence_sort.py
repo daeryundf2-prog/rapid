@@ -30,9 +30,10 @@ import math
 import re
 from array import array
 from collections.abc import Iterable, Mapping
+from datetime import datetime
 from decimal import Decimal
 
-from ...core.filetime import FILETIME_TICKS_PER_SECOND, LOCAL_TIMEZONE_LABELS
+from ...core.filetime import LOCAL_TIMEZONE_LABELS, filetime_ticks_at_offset
 
 # ECMAScript WhiteSpace + LineTerminator: what String.prototype.trim() strips and ``\s`` matches.
 JS_SPACE = "\t\n\x0b\x0c\r \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
@@ -44,40 +45,23 @@ _TICK_TEXT = re.compile(
 _DIGITS = re.compile(r"[0-9]+")
 _SURROGATE = re.compile("[\ud800-\udfff]")
 _ARRAY_INDEX = re.compile(r"0|[1-9][0-9]*")
-_FILETIME_UNIX_SECONDS = 11_644_473_600
 _UNTIMED = (1,)
 
 
-def _days_from_civil(year: int, month: int, day: int) -> int:
-    """Days since 1970-01-01 of a proleptic Gregorian date (any year, ``month`` 1..12)."""
-    year -= month <= 2
-    era = year // 400
-    year_of_era = year - era * 400
-    day_of_year = (153 * (month + (-3 if month > 2 else 9)) + 2) // 5 + day - 1
-    return era * 146097 + year_of_era * 365 + year_of_era // 4 - year_of_era // 100 + day_of_year - 719468
-
-
 def utc_ticks_of(value: object) -> tuple[int, bool] | None:
-    """``utcTicksOf``: ``(UTC FILETIME ticks, the text named its zone)`` of ISO text, else ``None``.
-
-    Like ``Date.setUTCFullYear`` / ``setUTCHours`` an out-of-range field carries over
-    (``2025-02-30`` is March 2nd); up to seven fraction digits count; ticks may be negative."""
+    """Match console sort: retain signed ticks but do not roll impossible dates or offsets."""
     if not isinstance(value, str):
         return None
     match = _TICK_TEXT.fullmatch(value.strip(JS_SPACE))
     if match is None:
         return None
-    year, month, day, hours, minutes, seconds = (int(part) for part in match.groups()[:6])
-    fraction = match.group(7) or ""
+    try:
+        base = datetime(*(int(part) for part in match.groups()[:6]))
+    except ValueError:
+        return None
     zone = match.group(8) or ""
-    month_index = month - 1
-    days = _days_from_civil(year + month_index // 12, month_index % 12 + 1, 1) + day - 1
-    total = days * 86400 + hours * 3600 + minutes * 60 + seconds + _FILETIME_UNIX_SECONDS
-    if zone and zone.upper() != "Z":
-        digits = zone[1:].replace(":", "", 1)
-        offset = int(digits[:2]) * 60 + int(digits[2:])
-        total -= (-1 if zone[0] == "-" else 1) * offset * 60
-    return total * FILETIME_TICKS_PER_SECOND + int(fraction[:7].ljust(7, "0")), zone != ""
+    ticks = filetime_ticks_at_offset(base, match.group(7) or "", zone)
+    return (ticks, bool(zone)) if ticks is not None else None
 
 
 def _js_number(value: float) -> str:

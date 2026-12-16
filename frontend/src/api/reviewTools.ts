@@ -5,7 +5,7 @@
  */
 
 import { getProcessingSnapshot } from "./cases";
-import { api } from "./client";
+import { ApiError, api } from "./client";
 import type { CaseDbHandle, ReviewBatchTarget } from "./collections";
 
 const enc = encodeURIComponent;
@@ -249,6 +249,17 @@ export interface RelatedMedia {
 
 export function getRelatedMedia(runId: string, path: string, signal?: AbortSignal): Promise<RelatedMedia> {
   return api<RelatedMedia>(`/api/runs/${enc(runId)}/related-media?path=${enc(path)}`, { signal });
+}
+
+export async function requireCsvExport(runId: string): Promise<void> {
+  try {
+    await api<void>(`/api/runs/${enc(runId)}/export-permission`, { cache: "no-store" });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 403) {
+      throw new Error("이 사건의 CSV를 내보낼 권한이 없습니다.");
+    }
+    throw error;
+  }
 }
 
 export interface ExportContext {
