@@ -474,7 +474,7 @@ describe("ThumbnailView", () => {
     });
     renderQ(<ThumbnailView />);
     expect(await screen.findByRole("grid", { name: /이미지 2개/ })).toBeTruthy();
-    expect(await screen.findByText(/이미지 2건 \(\d+행 검사\)/)).toBeTruthy();
+    expect(await screen.findByText(/이미지 2건/)).toBeTruthy();
     await waitFor(() =>
       expect(calls.some((c) => c.url.includes("/api/runs/") && c.url.includes("/source-thumbnail?"))).toBe(
         true,
@@ -759,7 +759,7 @@ describe("ThumbnailView", () => {
     renderQ(<ThumbnailView />);
     const count = await screen.findByText(new RegExp(`이미지 ${PAGE_SIZE}건`));
     await waitFor(() => expect(count.textContent).not.toContain("불러오는 중"));
-    expect(count.textContent).toContain(`(${PAGE_SIZE}행 검사)`);
+    expect(count.getAttribute("title")).toBe(`${PAGE_SIZE.toLocaleString("ko-KR")}행 검사`);
   });
 
   it("explains an empty node", async () => {

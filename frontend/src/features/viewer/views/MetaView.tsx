@@ -827,7 +827,7 @@ function RecordSection({
         </span>
       </h3>
       {partial ? (
-        <p className="meta-notice" role="status" data-testid="record-partial">
+        <p className="meta-notice" data-testid="record-partial">
           {partial.status === "failed"
             ? `나머지 항목 ${partial.omitted.length.toLocaleString("ko-KR")}개를 불러오지 못했습니다.`
             : "나머지 항목을 불러오는 중입니다."}

@@ -12138,6 +12138,17 @@
       "api": [],
       "context": "features/views/ThumbnailView.tsx#ThumbnailView"
     },
+    "thumb-unreadable-toggle": {
+      "label": "thumb-unreadable-toggle",
+      "kind": "action",
+      "selector": {
+        "testId": "thumb-unreadable-toggle"
+      },
+      "route": "/v2/#/case/{runId}/explore/files?view=thumbnails",
+      "shortcut": null,
+      "api": [],
+      "context": "features/views/ThumbnailView.tsx#ThumbnailView"
+    },
     "thumbnail-view.combobox.sort": {
       "label": "sort",
       "kind": "action",

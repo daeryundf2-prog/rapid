@@ -1766,11 +1766,11 @@ export const DOMAINS: readonly DomainDef[] = [
     icon: "image",
     nodes: [
       { id: "media-all", label: "미디어 전체", target: a("media-image") },
-      { id: "media-images", label: "이미지", target: a("media-image", ["media-image"]) },
       {
-        id: "media-images-unreadable",
-        label: "읽을 수 없는 이미지",
-        target: a("media-image", ["media-image-unreadable"]),
+        id: "media-images",
+        label: "이미지",
+        target: a("media-image", ["media-image", "media-image-unreadable"]),
+        typeLabels: { "media-image": "이미지", "media-image-unreadable": "읽을 수 없는 이미지" },
       },
       { id: "media-video", label: "동영상", target: a("media-image", ["media-video"]) },
       { id: "media-audio", label: "오디오", target: a("media-image", ["media-audio"]) },
