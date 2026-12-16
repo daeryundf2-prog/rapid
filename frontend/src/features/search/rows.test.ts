@@ -179,3 +179,20 @@ describe("fetchSearchPage on the scan", () => {
     expect(useSearchActivity.getState().scanReason).not.toBeNull();
   });
 });
+
+it("treats a fallback response at the requested row limit as partial without source counters", async () => {
+  installFetch({
+    "/search": (url) =>
+      jsonResponse({
+        matches: Array.from({ length: Number(url.searchParams.get("limit")) }, (_, index) => hit(index)),
+        truncated: false,
+      }),
+  });
+  const first = await fetchSearchPage("r1", {
+    search: { ...SPEC, mode: "fuzzy" },
+    offset: 0,
+    limit: PAGE,
+  });
+  expect(first.rows).toHaveLength(PAGE);
+  expect(first.truncated).toBe(true);
+});

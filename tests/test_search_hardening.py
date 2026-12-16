@@ -727,6 +727,29 @@ class HardeningApiTests(unittest.TestCase):
         self.assertFalse(overlay["truncated"])
         self.assertTrue(any("50,000건" in warning for warning in overlay["query"]["parsed"]["warnings"]))
 
+    def test_count_exactness_tracks_review_inputs_per_term(self) -> None:
+        self.build()
+        database = open_case_database(self.run_dir / "rapidtriage-case.db")
+        database.create_case(case_id=f"run-{self.run_id}", name="synthetic")
+        marks = [
+            {"collection": "artifacts", "kind": "eventlog", "locator": f"/artifacts/{i}", "status": "relevant", "tags": [], "note": ""}
+            for i in range(2)
+        ]
+        for partial in (False, True):
+            with self.subTest(partial=partial), mock.patch(
+                "rapidtriage.api.app.run_review.review_map_entries", return_value=(marks[:1] if partial else marks, partial)
+            ):
+                page = self.client.post(self.url("/search/query"), json={"q": "review:relevant"}).json()
+                counts = self.client.post(
+                    self.url("/search/count"), json={"terms": [{"q": "review:relevant"}, {"q": "synthetic"}]}
+                ).json()
+                reviewed, ordinary = counts["items"]
+                self.assertEqual(reviewed["count"], 1 if partial else 2)
+                self.assertEqual(reviewed["count_exact"], not partial)
+                self.assertEqual(page["page"]["total_exact"], not partial)
+                self.assertTrue(ordinary["count_exact"])
+                self.assertEqual(page["index"]["build_id"], counts["index"]["build_id"])
+
     def test_history_is_async_capped_and_not_in_audit(self) -> None:
         self.build()
         self.client.post(self.url("/search/query"), json={"q": "SanDisk"})

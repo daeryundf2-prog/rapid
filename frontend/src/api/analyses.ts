@@ -167,6 +167,7 @@ interface RowsPayload {
     has_more?: unknown;
     scanned?: unknown;
     truncated?: unknown;
+    details_filter?: { truncated?: boolean };
     filtered?: unknown;
     matched?: unknown;
   };
@@ -242,7 +243,8 @@ export async function fetchAnalysisRowsPage(
     total: filtered ? total : (total ?? rows.length),
     offset: query.offset,
     backend: "file",
-    truncated: payload.pagination?.truncated === true,
+    truncated:
+      payload.pagination?.truncated === true || payload.pagination?.details_filter?.truncated === true,
     hasMore,
     ...(filtered ? { meta: { matched } } : {}),
     scanned: asNumber(payload.pagination?.scanned) ?? undefined,

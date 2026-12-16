@@ -13,10 +13,12 @@ export const MAX_ANNOUNCE_LENGTH = 200;
 export const ANNOUNCE_DEBOUNCE_MS: Record<Politeness, number> = { polite: 150, assertive: 50 };
 export const ANNOUNCE_HOLD_MS = 800;
 
+type PoliteAnnouncement = (() => void) & { isPending: () => boolean; wasPublished: () => boolean };
+
 type Snapshot = { polite: string; assertive: string };
 const politePriorities = ["stage", "range", "ordinary"] as const;
 type PolitePriority = (typeof politePriorities)[number];
-type Message = { text: string; owner?: symbol; readyAt: number };
+type Message = { text: string; owner?: symbol; readyAt: number; published: boolean };
 
 let snapshot: Snapshot = { polite: "", assertive: "" };
 let displayedPoliteOwner: symbol | undefined;
@@ -59,6 +61,7 @@ function schedulePolite() {
     politeTimer = setTimeout(
       () => {
         delete pending[priority];
+        next.published = true;
         displayedPoliteOwner = next.owner;
         holdUntil = priority === "ordinary" ? 0 : Date.now() + ANNOUNCE_HOLD_MS;
         publish("polite", next.text);
@@ -71,7 +74,9 @@ function schedulePolite() {
 }
 
 /** WHY: polite bursts are debounced per priority so assertive feedback never waits behind them (https://www.w3.org/TR/wai-aria-1.2/#aria-live). */
-export function announce(text: string, options: AnnounceOptions = {}): void {
+export function announce(text: string, options: AnnounceOptions & { politeness: "assertive" }): void;
+export function announce(text: string, options?: AnnounceOptions): PoliteAnnouncement | undefined;
+export function announce(text: string, options: AnnounceOptions = {}): PoliteAnnouncement | undefined {
   const clean = text.replace(/\s+/g, " ").trim().slice(0, MAX_ANNOUNCE_LENGTH);
   if (options.politeness === "assertive") {
     clearTimeout(assertiveTimer);
@@ -79,12 +84,19 @@ export function announce(text: string, options: AnnounceOptions = {}): void {
     return;
   }
   const priority = options.hold === true ? "stage" : options.hold === "range" ? "range" : "ordinary";
-  pending[priority] = {
+  const owner = options.politeOwner ?? Symbol();
+  const message = {
     text: clean,
-    owner: options.politeOwner,
+    owner,
     readyAt: Date.now() + ANNOUNCE_DEBOUNCE_MS.polite,
+    published: false,
   };
+  pending[priority] = message;
   schedulePolite();
+  return Object.assign(() => withdrawPolite(owner), {
+    isPending: () => pending[priority] === message,
+    wasPublished: () => message.published,
+  });
 }
 
 export function withdrawPolite(owner: symbol): void {

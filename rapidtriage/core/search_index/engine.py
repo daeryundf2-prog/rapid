@@ -1130,9 +1130,10 @@ class SearchIndex:
     def tokenizer(self) -> str:
         return str(self.meta.get("tokenizer") or TOKENIZER_TRIGRAM)
 
-    @property
+    @functools.cached_property
     def build_id(self) -> str:
-        return str(self.meta.get("build_id") or "")
+        row = self.connection.execute("SELECT value FROM search_meta WHERE key = 'build_id'").fetchone()
+        return str(row[0]) if row else ""
 
     @functools.cached_property
     def missing_media_hashes(self) -> Mapping[str, int]:
@@ -2071,6 +2072,7 @@ def run_count(
     offset: int,
     budget: Budget,
     review_provider: ReviewProvider | None = None,
+    review_truncated: Callable[[], bool] | None = None,
     hashset_resolver: HashsetResolver | None = None,
 ) -> dict[str, object]:
     """``search/count``: per-term totals (collapsed), domains and first/last time until the budget ends."""
@@ -2080,6 +2082,7 @@ def run_count(
     truncated = False
     try:
         with SearchIndex(index_path, meta, budget=budget) as index:
+            build_id = index.build_id
             tz = index.tz(options.tz)
             for position in range(offset, len(terms)):
                 term = terms[position]
@@ -2097,7 +2100,8 @@ def run_count(
                     _rows, capped = index.materialize(prepared.where, prepared.params)
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
                     item["count"] = int(total)
-                    item["count_exact"] = not capped and not prepared.regex_unchecked
+                    partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
+                    item["count_exact"] = not (capped or prepared.regex_unchecked or partial_review)
                     item["first_ts"] = ms_to_iso(first, tz) if first is not None else None
                     item["last_ts"] = ms_to_iso(last, tz) if last is not None else None
                     item["by_domain"] = {
@@ -2122,7 +2126,7 @@ def run_count(
                 items.append(item)
     except (sqlite3.OperationalError, OverflowError) as exc:
         raise _sql_error(exc) from exc
-    return {"items": items, "offset": offset, "done": done, "total_terms": len(terms), "elapsed_ms": budget.elapsed_ms(), "truncated": truncated}
+    return {"index": {"build_id": build_id}, "items": items, "offset": offset, "done": done, "total_terms": len(terms), "elapsed_ms": budget.elapsed_ms(), "truncated": truncated}
 
 
 def run_hashes(

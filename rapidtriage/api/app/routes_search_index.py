@@ -385,6 +385,7 @@ def build_search_index_router(store: RunJobStore, *, owner: object | None = None
                 offset=body.offset,
                 budget=Budget(DEFAULT_BUDGET_SECONDS, cancel),
                 review_provider=marks.load,
+                review_truncated=lambda: marks.truncated,
                 hashset_resolver=hash_set_path,
             )
 

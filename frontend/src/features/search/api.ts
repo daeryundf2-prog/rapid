@@ -86,10 +86,18 @@ export async function buildSearchIndex(runId: string): Promise<AnalysisState | n
   return normalizeAnalysis(raw);
 }
 
+function indexBuild(payload: unknown): string | undefined {
+  const index = isRecord(payload) && isRecord(payload.index) ? payload.index : null;
+  return typeof index?.build_id === "string" ? index.build_id : undefined;
+}
+
 export interface SearchIndexPage {
+  readonly indexBuild?: string;
   readonly rows: RawRow[];
   /** Resumes after this page; null on the last page. */
   readonly nextCursor: string | null;
+  readonly reviewMarksTruncated: boolean;
+  readonly confirmedTotal: number | null;
   readonly elapsedMs: number;
   readonly truncated: boolean;
   /** Server notes on the query and the index (short terms scan, a stale index, cut rows). */
@@ -119,15 +127,23 @@ export async function querySearchIndex(
   const page = isRecord(body.page) ? body.page : {};
   const parsed = isRecord(body.query) && isRecord(body.query.parsed) ? body.query.parsed : {};
   return {
+    indexBuild: indexBuild(body),
     rows: Array.isArray(body.rows) ? body.rows.filter(isRecord) : [],
     nextCursor: typeof page.next_cursor === "string" && page.next_cursor ? page.next_cursor : null,
+    reviewMarksTruncated:
+      body.review_marks_truncated === true ||
+      (body.truncated === true &&
+        typeof body.truncated_reason === "string" &&
+        body.truncated_reason.startsWith("리뷰 표시가 ")),
+    confirmedTotal: page.total_exact === true ? numberOf(page.total) : null,
     elapsedMs: numberOf(body.elapsed_ms) ?? 0,
-    truncated: body.truncated === true,
+    truncated: body.truncated === true || (page.total_exact === false && numberOf(page.total) !== null),
     warnings: Array.isArray(parsed.warnings) ? parsed.warnings.map(String) : [],
   };
 }
 
 export interface SearchCount {
+  readonly indexBuild?: string;
   /** null: the server's time budget ended before the search was counted. */
   readonly count: number | null;
   /** false: the count stopped at the server's cap. */
@@ -145,8 +161,9 @@ export async function countSearch(runId: string, q: string, signal?: AbortSignal
   const item = isRecord(items[0]) ? items[0] : {};
   const domains = isRecord(item.by_domain) ? item.by_domain : {};
   return {
+    indexBuild: indexBuild(raw),
     count: numberOf(item.count),
-    exact: item.count_exact !== false,
+    exact: item.count_exact === true,
     byDomain: Object.entries(domains)
       .flatMap(([domain, value]): Array<readonly [string, number]> => {
         const count = numberOf(value);
