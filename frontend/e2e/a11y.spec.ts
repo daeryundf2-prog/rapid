@@ -200,7 +200,7 @@ for (const collection of COLLECTIONS) {
 test("document.title updates when navigating across landing and case collections", async ({ page }) => {
   await page.goto(`/v2/#token=${TOKEN}`);
   await expect(page.locator("main, [role=main]").first()).toBeVisible();
-  await expect(page).toHaveTitle("RapidForensic");
+  await expect(page).toHaveTitle("Rapid");
 
   const expectedLabels: ReadonlyArray<readonly [string, string]> = [
     ["intake", "접수"],
@@ -219,7 +219,7 @@ test("document.title updates when navigating across landing and case collections
       },
       [runId, col] as const,
     );
-    await expect(page).toHaveTitle(new RegExp(`${label}.*RapidForensic`));
+    await expect(page).toHaveTitle(new RegExp(`${label}.*Rapid$`));
     seenTitles.add(await page.title());
   }
   expect(seenTitles.size).toBe(expectedLabels.length);
@@ -227,7 +227,7 @@ test("document.title updates when navigating across landing and case collections
   await page.evaluate(() => {
     window.location.hash = "#/";
   });
-  await expect(page).toHaveTitle("RapidForensic");
+  await expect(page).toHaveTitle("Rapid");
 });
 
 test("focus is visible after Tab on every route", async ({ page }) => {

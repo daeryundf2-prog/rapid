@@ -147,7 +147,8 @@ describe("App shell", () => {
     act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
     const topbar = screen.getByTestId("topbar");
     expect(topbar.querySelector(".brand .brand-mark")).toBeTruthy();
-    expect(topbar.textContent).toContain("RapidForensic");
+    expect(topbar.textContent).toContain("Rapid");
+    expect(topbar.textContent).not.toMatch(/RapidForensic|RapidTriage/);
     // Search options are folded into the search field.
     const search = topbar.querySelector(".global-search") as HTMLElement;
     expect(search.querySelector('[aria-label="검색 옵션"]')).toBeTruthy();
@@ -168,7 +169,7 @@ describe("App shell", () => {
     expect(screen.getByRole("main").contains(landing)).toBe(true);
     expect(screen.queryByRole("navigation", { name: "탐색 트리" })).toBeNull();
     expect(screen.queryByRole("complementary", { name: "뷰어 패널" })).toBeNull();
-    expect(screen.getByRole("heading", { level: 1, name: "RapidForensic" })).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Rapid" })).toBeTruthy();
     for (const name of ["케이스 만들기", "케이스 열기", "케이스 없이 빠른 처리 작업", "샘플"])
       expect(screen.getByRole("button", { name })).toBeTruthy();
     const recent = await screen.findByRole("link", { name: /case1\.E01/ });
@@ -247,15 +248,16 @@ describe("App shell", () => {
   });
 
   it("updates document.title as the route changes across landing, cases, and collections", async () => {
-    document.title = "RapidForensic";
+    document.title = "Rapid";
     renderApp();
-    expect(document.title).toBe("RapidForensic");
+    expect(document.title).toBe("Rapid");
     await waitFor(() => expect(useAppStore.getState().runs).toHaveLength(1));
 
     act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "intake" }));
     await waitFor(() => expect(document.title).toContain("접수"));
     expect(document.title).toContain("case1.E01");
-    expect(document.title).toContain("RapidForensic");
+    expect(document.title).toContain("Rapid");
+    expect(document.title).not.toMatch(/RapidForensic|RapidTriage/);
     const intakeTitle = document.title;
 
     act(() => useAppStore.getState().navigate({ runId: "run-aaaaaaaa", collection: "files" }));
@@ -276,6 +278,6 @@ describe("App shell", () => {
     await waitFor(() => expect(document.title).toContain("설치 프로그램"));
 
     act(() => useAppStore.getState().navigate({ runId: null, collection: null }));
-    await waitFor(() => expect(document.title).toBe("RapidForensic"));
+    await waitFor(() => expect(document.title).toBe("Rapid"));
   });
 });
