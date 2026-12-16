@@ -26,6 +26,7 @@ from ..core.cross_case import (
 )
 from ..core.docs import write_result
 from ..core.keyword_packs import KeywordPackError, resolve_keyword_packs
+from ..core.report_number_check import check_report_numbers
 from ..core.run import RunModeError
 from ..core.sample_case import SampleCaseError, create_sample_case, run_sample_workflow
 from .helpers import (
@@ -551,6 +552,32 @@ def handle_bundle(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
         return 0
 
 
+def handle_report_numbers(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
+        """Exit 1 when a bound line differs from its record, 2 (argparse) when a file cannot be read."""
+        try:
+            markdown = Path(args.report).expanduser().read_text(encoding="utf-8")
+            records = {
+                name: json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+                for name, path in (("case", args.case), ("manifest", args.manifest), ("run_summary", args.run_summary))
+                if path
+            }
+        except (OSError, ValueError) as exc:
+            parser.error(str(exc))
+        result = check_report_numbers(markdown, records)
+        if args.json:
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+        else:
+            bound = result["bound"]
+            print(f"verdict: {result['verdict']} ({len(bound)} bound lines, records: {', '.join(result['records']) or 'none'})")
+            for line in [*result["mismatches"], *result["problems"]]:
+                print(f"  ! {line}")
+            typed = [item for item in result["free"] if item["status"] == "typed"]
+            print(f"typed numbers no record carries: {len(typed)} (check each by hand)")
+            for item in typed:
+                print(f"  line {item['line']}: {item['number']}  | {item['text']}")
+        return 1 if result["verdict"] == "failed" else 0
+
+
 
 __all__ = ["HANDLERS"]
 
@@ -569,4 +596,5 @@ HANDLERS = {
     "case-catalog": handle_case_catalog,
     "sample": handle_sample,
     "bundle": handle_bundle,
+    "report-numbers": handle_report_numbers,
 }

@@ -727,6 +727,15 @@ rapidtriage bundle ./rapidtriage-case.json --allowed-root ./mounted-case --outpu
 
 The bundle includes `rapidtriage-reviewer.html`, selected evidence JSON, a hash manifest, report drafts/exports, report export hashes, `rapidtriage-court-exhibit-index.json`, `rapidtriage-tamper-evident-audit-bundle.json`, `rapidtriage-submission-readiness.json`, `rapidtriage-bundle-manifest.json`, an audit file, and an archive SHA256. The court exhibit index assigns exhibit IDs to selected rows, records exhibit row hashes, generated-output hashes, selected-evidence manifest hashes, `court-exhibit-package-manifest-v1`, external signing slots, and verification steps. The tamper-evident audit bundle records an export-time hash chain for generated outputs, `tamper-evident-audit-manifest-v1`, and an external signing slot. `rapidtriage-submission-readiness.json` ties #64 citation verification, #89 report reproducibility, #90 source provenance completeness, #94 court exhibit ZIP readiness, and #100 tamper-evident audit readiness into one matrix with row hashes, final archive SHA256, detached-signature slots, and explicit external blockers. The reviewer HTML includes a quick preview, review status counts, reviewer checklist, selected evidence table, and the report draft. It does not include the original evidence image, so reviewers must request the authoritative source evidence if a path needs re-checking.
 
+Before handing a case report over, check its numbers against the records it was made from (useful after the markdown was edited by hand):
+
+```bash
+rapidtriage report-numbers ./rapidtriage-case-report.md --case ./rapidtriage-case.json \
+  --manifest ./rapidtriage-submission-manifest.json --run-summary ./rapidtriage-run-summary.json
+```
+
+Count and size lines the generator writes from records (`검토 항목 수`, `보고서 포함 후보 수`, `해시 산출 항목 수`, `해시 산출 제외 항목 수`, the Korean template's equivalents, `Processing warning count`, and each evidence item's `크기: N bytes`) must equal their record; any difference prints the line, the record path and the recorded value and exits 1. A record a line needs but that was not given makes the verdict `incomplete`. Every other number in the prose (scope, conclusion, analyst notes) is listed as `typed` when no value of the given records shows as that number, for a person to check by hand; `recorded` only means some record value matches and can be a coincidence. Code spans (paths, hashes, IDs), dates and times, heading numbers, bare years and bare single digits are not listed. `--json` prints the full result.
+
 ## Security Notes
 
 Rapid web defaults to `127.0.0.1`. To bind to `0.0.0.0` (or any non-localhost address) use `--remote` with a token and the server roots: the evidence folders remote users may analyse and the folders runs may write to. Without both root lists — or with an output root that is, contains, or lies inside an evidence root — any non-localhost bind refuses to start, `--auth-token` and `--allow-remote-without-auth` included.

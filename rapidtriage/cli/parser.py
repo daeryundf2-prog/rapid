@@ -2002,6 +2002,20 @@ def build_parser() -> argparse.ArgumentParser:
     bundle.add_argument("--title", help="Report title")
     bundle.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
+    report_numbers = sub.add_parser(
+        "report-numbers",
+        help="Check a case report's numbers against the case, manifest and run records it was made from",
+        description=(
+            "Bound count/size lines must equal their records (mismatch exits 1). Every other number is listed "
+            "as recorded (some record value shows as it) or typed (no record carries it) for a person to check."
+        ),
+    )
+    report_numbers.add_argument("report", help="Case report markdown (rapidtriage-case-report.md)")
+    report_numbers.add_argument("--case", help="Case JSON the report was built from (rapidtriage-case.json)")
+    report_numbers.add_argument("--manifest", help="Submission manifest JSON (rapidtriage-submission-manifest.json)")
+    report_numbers.add_argument("--run-summary", help="Run summary JSON (rapidtriage-run-summary.json)")
+    report_numbers.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+
     plugins = sub.add_parser(
         "plugins",
         help="List or validate RapidTriage plugin manifests",
