@@ -297,6 +297,15 @@ export function narrowedActiveIndex(
 }
 
 const UNREADABLE_TYPE = "media-image-unreadable";
+const ICON_MAX_SIDE = 100;
+
+function isFolded(row: GridRow): boolean {
+  if (row.artifactType === UNREADABLE_TYPE) return true;
+  const details = row.fields.details as Record<string, unknown> | undefined;
+  const width = details?.width;
+  const height = details?.height;
+  return typeof width === "number" && typeof height === "number" && Math.max(width, height) < ICON_MAX_SIDE;
+}
 
 export function ThumbnailView() {
   const route = useRoute();
@@ -327,12 +336,9 @@ export function ThumbnailView() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: nodeKey is the trigger
   useEffect(() => setNarrow(null), [nodeKey]);
   const [showUnreadable, setShowUnreadable] = useState(false);
-  const unreadable = useMemo(
-    () => allSorted.filter((row) => row.artifactType === UNREADABLE_TYPE).length,
-    [allSorted],
-  );
+  const unreadable = useMemo(() => allSorted.filter(isFolded).length, [allSorted]);
   const shown = useMemo(
-    () => (showUnreadable ? allSorted : allSorted.filter((row) => row.artifactType !== UNREADABLE_TYPE)),
+    () => (showUnreadable ? allSorted : allSorted.filter((row) => !isFolded(row))),
     [allSorted, showUnreadable],
   );
   const sorted = useMemo(() => narrowRows(shown, narrow), [shown, narrow]);
@@ -625,7 +631,8 @@ export function ThumbnailView() {
             aria-pressed={showUnreadable}
             onClick={() => setShowUnreadable(!showUnreadable)}
           >
-            읽을 수 없는 이미지 {unreadable.toLocaleString("ko-KR")}개 {showUnreadable ? "숨기기" : "보기"}
+            아이콘·읽을 수 없는 이미지 {unreadable.toLocaleString("ko-KR")}개{" "}
+            {showUnreadable ? "숨기기" : "보기"}
           </button>
         ) : null}
         <label className="view-field">
