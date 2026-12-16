@@ -50,10 +50,10 @@ const VIEW_ICONS: Record<ExplorerView, IconName> = {
 };
 
 export function ViewSwitch({ children }: { children: ReactNode }) {
-  const { route, view, patchRoute } = useRoute();
+  const { route, patchRoute } = useRoute();
   const scope = { id: route.collection, kind: route.kind };
   const availability = viewAvailability(scope);
-  const active = effectiveView(view, scope);
+  const active = effectiveView(route.view, scope);
   // A node that can only show the column view (리뷰보드, 산출물) gets no switch at all (S2).
   const onlyColumns = VIEW_DEFS.every((def) => def.id === "columns" || Boolean(availability[def.id]));
   const showBar = Boolean(route.runId && route.collection && route.collection !== "intake") && !onlyColumns;

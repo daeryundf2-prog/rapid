@@ -827,11 +827,17 @@ function RecordSection({
         </span>
       </h3>
       {partial ? (
-        <p className="meta-notice" role="status" data-testid="record-partial">
+        <p className="meta-notice" data-testid="record-partial">
           {partial.status === "failed"
-            ? `전체 레코드를 불러오지 못했습니다(${partial.error ?? ""}). 목록 보기에서 빠진 필드가 아래에 없습니다: `
-            : "전체 레코드를 불러오는 중입니다. 목록 보기에서 빠진 필드: "}
-          <span className="mono viewer-break">{partial.omitted.join(", ")}</span>
+            ? `나머지 항목 ${partial.omitted.length.toLocaleString("ko-KR")}개를 불러오지 못했습니다.`
+            : "나머지 항목을 불러오는 중입니다."}
+          {partial.status === "failed" ? (
+            <details className="viewer-details">
+              <summary>자세히</summary>
+              {partial.error ? <span className="viewer-break">{partial.error} · </span> : null}
+              <span className="mono viewer-break">{partial.omitted.join(", ")}</span>
+            </details>
+          ) : null}
           {partial.status === "failed" ? (
             <>
               {" "}

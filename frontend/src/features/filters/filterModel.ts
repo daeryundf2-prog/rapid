@@ -620,6 +620,7 @@ export interface ChipLabelOptions {
   channelGroupLabels?: Readonly<Record<string, string>>;
   /** Display zone of the 시간 chip (the grid's zone); browser local when unset. */
   timezone?: TimezoneChoice;
+  typeLabel?: (type: string) => string | null;
 }
 
 /**
@@ -702,7 +703,8 @@ export function activeChips(
   if (filters.from || filters.to)
     chips.push({ key: "range", label: `시간 ${timeRangeText(filters.from, filters.to, options.timezone)}` });
   for (const s of filters.statuses) chips.push({ key: "status", value: s, label: `상태 ${statusLabel(s)}` });
-  for (const t of filters.types) chips.push({ key: "type", value: t, label: `유형 ${t}` });
+  for (const t of filters.types)
+    chips.push({ key: "type", value: t, label: `유형 ${options.typeLabel?.(t) ?? t}` });
   for (const t of filters.tags) chips.push({ key: "tag", value: t, label: `태그 ${t}` });
   for (const e of filters.ext) chips.push({ key: "ext", value: e, label: `확장자 .${e}` });
   if (filters.path) chips.push({ key: "path", label: `경로 ${filters.path}` });

@@ -631,7 +631,7 @@ it("keeps the capped analysis total unknown", async () => {
       true,
     );
     expect([aria(), spoken()]).toEqual(["-1", expect.stringMatching(/^정렬:(?!.*전체)/)]);
-    expect(screen.getByTestId("grid-footer-total").textContent).toBe("총 알 수 없음");
+    expect(screen.getByTestId("grid-footer-total").textContent).toBe("불러온 2건");
   } finally {
     cleanup();
     useFilterStore.setState({ filters });

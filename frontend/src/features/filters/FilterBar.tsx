@@ -36,7 +36,7 @@ import { activeChips, type FilterChip, hasActiveFilters, removeChip, timeRangeTe
 import { type FilterReport, filterReportCount, filterReportScope, useFilterStore } from "./filterStore";
 import { orderedRange } from "./rowConditions";
 import "./filters.css";
-import { typeOptionsFor } from "./typeLabels";
+import { artifactTypeLabel, typeOptionsFor } from "./typeLabels";
 
 const STATUS_ORDER: ReviewStatus[] = ["relevant", "needs-review", "excluded", "include-in-report"];
 const COMMIT_DEBOUNCE_MS = 250;
@@ -575,6 +575,7 @@ export function FilterBar(props: FilterBarProps) {
   const chips: RowChip[] = activeChips(filters, (s) => REVIEW_LABELS[s], {
     channelGroupLabels: props.channelGroupLabels,
     timezone,
+    typeLabel: artifactTypeLabel,
   }).map((chip) => ({
     id: `${chip.key}:${chip.value ?? ""}`,
     label: chipLabel(chip),
@@ -736,8 +737,8 @@ export function FilterBar(props: FilterBarProps) {
             {count ? (
               // An applied condition replaces the label (U-F8, bold); the name keeps "조건".
               <>
-                <span className="sr-only">조건: </span>
-                <strong className="filter-trigger-applied">{appliedSummary}</strong>
+                <span>조건</span>
+                <span className="sr-only">: {appliedSummary}</span>
               </>
             ) : (
               <span>조건</span>

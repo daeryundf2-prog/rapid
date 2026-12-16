@@ -7,7 +7,9 @@
 
 import type { CollectionId } from "../../contracts/collection";
 import { KEY_MAP } from "../../contracts/command";
-import type { ExplorerView } from "../../router";
+import { defaultExplorerView, type ExplorerView, THUMBNAIL_KINDS } from "../../router";
+
+export { THUMBNAIL_KINDS };
 
 export interface ViewDef {
   id: ExplorerView;
@@ -25,8 +27,6 @@ export const VIEW_DEFS: readonly ViewDef[] = [
   { id: "map", label: "지도 대체 보기", commandId: "view.map", shortcut: KEY_MAP.viewMap },
 ];
 
-/** Artifact kinds whose rows point at image files. */
-export const THUMBNAIL_KINDS: readonly string[] = ["media-image", "synthetic-media"];
 /** Artifact kinds that carry messenger message rows. */
 export const CHAT_KINDS: readonly string[] = [
   "kakaotalk-windows",
@@ -107,7 +107,7 @@ export function viewAvailability(scope: ViewScope): Record<ExplorerView, string 
 
 /** The view actually shown: the requested one when the node supports it, else the column view. */
 export function effectiveView(requested: ExplorerView | undefined, scope: ViewScope): ExplorerView {
-  const view = requested ?? "columns";
+  const view = requested ?? defaultExplorerView(scope.id, scope.kind);
   return viewDisabledReason(view, scope) ? "columns" : view;
 }
 

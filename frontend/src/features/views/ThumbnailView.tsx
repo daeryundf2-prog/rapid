@@ -296,6 +296,8 @@ export function narrowedActiveIndex(
   return index >= 0 ? index : 0;
 }
 
+const UNREADABLE_TYPE = "media-image-unreadable";
+
 export function ThumbnailView() {
   const route = useRoute();
   // Films sit in the same grid as photographs: the server renders a poster frame for both.
@@ -324,7 +326,16 @@ export function ThumbnailView() {
   const nodeKey = `${route.runId}|${route.collection.id}|${route.collection.kind ?? ""}|${route.collection.dir ?? ""}|${route.collection.special ?? ""}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: nodeKey is the trigger
   useEffect(() => setNarrow(null), [nodeKey]);
-  const sorted = useMemo(() => narrowRows(allSorted, narrow), [allSorted, narrow]);
+  const [showUnreadable, setShowUnreadable] = useState(false);
+  const unreadable = useMemo(
+    () => allSorted.filter((row) => row.artifactType === UNREADABLE_TYPE).length,
+    [allSorted],
+  );
+  const shown = useMemo(
+    () => (showUnreadable ? allSorted : allSorted.filter((row) => row.artifactType !== UNREADABLE_TYPE)),
+    [allSorted, showUnreadable],
+  );
+  const sorted = useMemo(() => narrowRows(shown, narrow), [shown, narrow]);
   const loadedKeys = useMemo(
     () => new Set(allSorted.map((row) => mediaPathKey(row.sourcePath ?? ""))),
     [allSorted],
@@ -603,10 +614,20 @@ export function ThumbnailView() {
       style={{ "--thumb-tile": `${tile.tile}px`, "--thumb-frame": `${tile.frame}px` } as CSSProperties}
     >
       <div className="view-toolbar">
-        <span className="view-count">
-          이미지 {sorted.length.toLocaleString("ko-KR")}건 ({scanned.toLocaleString("ko-KR")}행 검사)
-          {fetching ? " · 불러오는 중…" : ""}
+        <span className="view-count" title={`${scanned.toLocaleString("ko-KR")}행 검사`}>
+          이미지 {sorted.length.toLocaleString("ko-KR")}건{fetching ? " · 불러오는 중…" : ""}
         </span>
+        {unreadable ? (
+          <button
+            type="button"
+            className="view-link"
+            data-testid="thumb-unreadable-toggle"
+            aria-pressed={showUnreadable}
+            onClick={() => setShowUnreadable(!showUnreadable)}
+          >
+            읽을 수 없는 이미지 {unreadable.toLocaleString("ko-KR")}개 {showUnreadable ? "숨기기" : "보기"}
+          </button>
+        ) : null}
         <label className="view-field">
           정렬 기준
           <select value={sort} onChange={(event) => setSort(event.target.value as ThumbSort)}>

@@ -103,9 +103,18 @@ export function ImageView({ runId, preview, onOpenPath, onOpenOriginal }: ImageV
             {image.decoded === false
               ? (UNDECODED_NOTES[image.decode_status ?? ""] ?? " · 디코딩 실패(메타데이터만)")
               : ""}
-            {image.similarity_bucket ? ` · 유사 묶음 ${image.similarity_bucket}(pHash만 — 검증 필요)` : ""}
-            {image.perceptual_hash ? ` · 지각 해시 ${image.perceptual_hash}` : ""}
-            {classification ? ` · 분류 ${classification}` : ""}
+            {image.similarity_bucket || image.perceptual_hash || classification ? (
+              <details className="viewer-details image-extra">
+                <summary>검사 정보</summary>
+                {[
+                  image.similarity_bucket ? `유사 묶음 ${image.similarity_bucket}(pHash만 — 검증 필요)` : "",
+                  image.perceptual_hash ? `지각 해시 ${image.perceptual_hash}` : "",
+                  classification ? `분류 ${classification}` : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </details>
+            ) : null}
           </figcaption>
         </figure>
         <aside className="image-ocr" aria-label="OCR 텍스트">
