@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import ntpath
 import os
 import sys
@@ -224,11 +225,14 @@ class RemotePathConfinementTests(unittest.TestCase):
                     answers.setdefault(route, []).append(response)
             return answers
 
-        def without_raw_path(response) -> dict[str, object]:
+        def without_raw_path(response, target: Path) -> dict[str, object]:
             detail = dict(response.json()["detail"])
             resolution = dict(detail.pop("source_path_resolution"))
             resolution.pop("raw_path")
-            return {"status": response.status_code, "detail": detail, "resolution": resolution}
+            # WHY: a drive-letter evidence request (every Windows path) is also mapped into each allowed root, so
+            # in-root candidate paths end in the requested name; only that name may differ, never an existence field.
+            text = json.dumps({"status": response.status_code, "detail": detail, "resolution": resolution})
+            return json.loads(text.replace(json.dumps(target.name)[1:-1], "<requested>"))
 
         with self._roots():
             response = self._run(self.case_dir, self.output_root / "run1")
@@ -237,7 +241,7 @@ class RemotePathConfinementTests(unittest.TestCase):
         for route, (existing, absent) in confined.items():
             with self.subTest(route):
                 self.assertIn(existing.status_code, (403, 404), existing.text)
-                self.assertEqual(without_raw_path(existing), without_raw_path(absent))
+                self.assertEqual(without_raw_path(existing, self.secret), without_raw_path(absent, missing))
                 rows = existing.json()["detail"]["source_path_resolution"]["candidates"]
                 outside = [row for row in rows if not row["inside_allowed_roots"]]
                 self.assertTrue(outside, existing.text)
@@ -249,6 +253,12 @@ class RemotePathConfinementTests(unittest.TestCase):
             self.assertEqual(response.status_code, 202, response.text)
             local = refusals(response.json()["run_id"])
         existing, absent = local["source-file"]
+        self.assertIn(existing.status_code, (403, 404), existing.text)
+        self.assertNotIn(SECRET.strip(), existing.text)
+        if PureWindowsPath(str(self.secret)).drive:
+            # WHY: a drive-letter evidence path takes the "not found in the run's roots" branch (see
+            # test_run_inside_roots_is_accepted_and_serves_its_evidence), which names no host path.
+            return
         local_rows = existing.json()["detail"]["source_path_resolution"]["candidates"]
         self.assertIn(str(self.secret), existing.json()["detail"]["message"])
         self.assertTrue(any(row["path"] == str(self.secret) and row["is_file"] for row in local_rows), local_rows)

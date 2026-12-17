@@ -659,6 +659,7 @@ class KakaoTalkMacOsSqlcipherEvidenceIntegrityTests(unittest.TestCase):
             "RAPIDTRIAGE_KAKAO_MAC_USER_ID": str(self.USER_ID),
         }
 
+    @unittest.skipIf(sys.platform == "win32", "the fake sqlcipher is a shebang script Windows cannot execute")
     def test_detection_probe_runs_sqlcipher_on_private_copy_of_wal_database(self) -> None:
         tool, log_path = self.install_fake_sqlcipher()
         self.write_encrypted_wal_evidence()
@@ -676,6 +677,7 @@ class KakaoTalkMacOsSqlcipherEvidenceIntegrityTests(unittest.TestCase):
         self.assertEqual(evidence_folder_state(self.evidence), before)
         self.assert_evidence_path_never_passed(log_path)
 
+    @unittest.skipIf(sys.platform == "win32", "the fake sqlcipher is a shebang script Windows cannot execute")
     def test_report_runs_sqlcipher_on_private_copy_of_wal_database(self) -> None:
         tool, log_path = self.install_fake_sqlcipher()
         self.write_encrypted_wal_evidence()
