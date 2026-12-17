@@ -35,6 +35,7 @@ from rapidtriage.core.sample_case import (
     SampleCaseError,
     create_sample_case,
 )
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TOKEN = "audit-token-0123456789abcdef"
 ROOTS_ENV = "RAPIDTRIAGE_ANALYSIS_ROOTS"

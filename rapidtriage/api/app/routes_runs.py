@@ -39,6 +39,7 @@ from ...core.jobs import (
     RunControlConflict,
     RunJobStore,
     RunOutputDirBusy,
+    confined_run_output_dir,
     run_output_dir,
 )
 from ...core.run.plan import plan_counts_brief
@@ -1640,10 +1641,14 @@ def build_runs_router(
             raise HTTPException(status_code=409, detail=run_not_finished_message(job))
         if name in {".", ".."} or not EXTRACT_NAME_PATTERN.fullmatch(name):
             raise HTTPException(status_code=400, detail="invalid extract name")
-        base = run_output_dir(job.summary) / "extract"
+        try:
+            base = confined_run_output_dir(job) / "extract"
+        except PermissionError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
         folder = base / name
         # Only an extract folder directly under ``<output>/extract`` (never the run output itself).
-        if not folder.is_dir() or folder.is_symlink() or folder.resolve().parent != base.resolve():
+        # WHY: ``base`` sits on the resolved output folder, so an ``extract`` link out of the run's artifact folder never matches.
+        if not folder.is_dir() or folder.is_symlink() or folder.resolve().parent != base:
             raise HTTPException(status_code=404, detail="extract not found")
         try:
             archive = verified_extract_zip(folder, max_bytes=EXTRACT_ZIP_MAX_BYTES)

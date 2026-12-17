@@ -6,7 +6,7 @@ import mimetypes
 import sqlite3
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.responses import (
     FileResponse,
     Response,
@@ -64,9 +64,22 @@ from .thumbnail import (
     cached_thumbnail,
     render_thumbnail_jpeg,
     render_video_poster_jpeg,
+    source_identity,
+    thumbnail_etag,
 )
 
-THUMBNAIL_CACHE_CONTROL = "private, max-age=86400"
+# WHY: the thumbnail is derived from evidence bytes that can be replaced in place; the browser must
+# revalidate against the source-identity ETag rather than keep a stale preview for a day.
+THUMBNAIL_CACHE_CONTROL = "private, no-cache"
+
+
+def etag_matches(if_none_match: str | None, etag: str) -> bool:
+    """Whether an ``If-None-Match`` header names ``etag`` (weak comparison, RFC 9110 §13.1.2)."""
+    if not if_none_match:
+        return False
+    if if_none_match.strip() == "*":
+        return True
+    return any(candidate.strip().removeprefix("W/") == etag for candidate in if_none_match.split(","))
 
 
 def stored_ocr_sidecar(store: RunJobStore, run_id: str, source_path: Path) -> dict[str, object] | None:
@@ -113,6 +126,7 @@ def build_media_router(
 
     @router.get("/api/runs/{run_id}/source-thumbnail")
     def source_thumbnail(
+        request: Request,
         run_id: str,
         path: str = Query(..., min_length=1),
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
@@ -124,7 +138,14 @@ def build_media_router(
         if not is_video and not is_image_preview_candidate(Path(source_path.name)):
             raise HTTPException(status_code=415, detail="source file is not a supported image or video")
         render = render_video_poster_jpeg if is_video else render_thumbnail_jpeg
-        headers = {"Cache-Control": THUMBNAIL_CACHE_CONTROL}
+        try:
+            identity = source_identity(source_path)
+        except OSError as exc:
+            raise HTTPException(status_code=404, detail="source file is not readable") from exc
+        etag = thumbnail_etag(source_path, identity, size)
+        headers = {"Cache-Control": THUMBNAIL_CACHE_CONTROL, "ETag": etag}
+        if etag_matches(request.headers.get("if-none-match"), etag):
+            return Response(status_code=304, headers=headers)
         if isinstance(source_path, ArchiveEntry):
             # Rendered from the member's bytes each time: nothing derived from it is written to disk.
             return Response(content=render(source_path, size), media_type="image/jpeg", headers=headers)
@@ -133,7 +154,7 @@ def build_media_router(
         output_dir = Path(output_value) if isinstance(output_value, str) and output_value else None
         if output_dir is not None and run_output_write_problem(output_dir) is not None:
             output_dir = None  # outside the output roots / in evidence: render in memory, cache nothing
-        cache_path, data = cached_thumbnail(source_path, size, output_dir, render)
+        cache_path, data = cached_thumbnail(source_path, size, output_dir, render, identity=identity)
         if cache_path is not None:
             return FileResponse(cache_path, media_type="image/jpeg", headers=headers)
         return Response(content=data or b"", media_type="image/jpeg", headers=headers)

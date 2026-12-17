@@ -12,6 +12,7 @@ import urllib.request
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from ..artifacts.url_redaction import redact_url
 from .audit import compute_sha256
 from .forensic_accuracy import build_accuracy_gate
 
@@ -117,31 +118,6 @@ NON_SENSITIVE_HEADER_NAMES = frozenset(
         "user-agent",
     }
 )
-SENSITIVE_URL_PARAM_NAMES = frozenset(
-    {
-        "access_token",
-        "accesstoken",
-        "api_key",
-        "apikey",
-        "auth",
-        "auth_token",
-        "client_secret",
-        "code",
-        "id_token",
-        "key",
-        "password",
-        "refresh_token",
-        "secret",
-        "sig",
-        "signature",
-        "token",
-        "x_amz_credential",
-        "x_amz_security_token",
-        "x_amz_signature",
-        "x_goog_credential",
-        "x_goog_signature",
-    }
-)
 REDACTED_VALUE = "<REDACTED>"
 LOOPBACK_HOSTNAMES = frozenset({"127.0.0.1", "localhost", "::1"})
 
@@ -165,33 +141,6 @@ def strip_credential_headers(headers: Mapping[str, object]) -> dict[str, str]:
     }
 
 
-def _redact_url_params(params: str) -> str:
-    redacted = []
-    for part in params.split("&"):
-        name, separator, _value = part.partition("=")
-        normalized = urllib.parse.unquote_plus(name).lower().replace("-", "_")
-        if separator and normalized in SENSITIVE_URL_PARAM_NAMES:
-            part = f"{name}={REDACTED_VALUE}"
-        redacted.append(part)
-    return "&".join(redacted)
-
-
-def redact_url(url: str) -> str:
-    """Mask userinfo and secret-looking query/fragment values before a URL is recorded."""
-    parsed = urllib.parse.urlsplit(str(url))
-    netloc = parsed.netloc
-    if "@" in netloc:
-        netloc = f"{REDACTED_VALUE}@{netloc.rpartition('@')[2]}"
-    redacted = parsed._replace(
-        netloc=netloc,
-        query=_redact_url_params(parsed.query) if parsed.query else "",
-        fragment=_redact_url_params(parsed.fragment) if parsed.fragment else "",
-    )
-    if redacted == parsed:
-        return str(url)
-    return urllib.parse.urlunsplit(redacted)
-
-
 def validate_hop_url(next_url: str, *, current_url: str, allow_insecure_http: bool) -> None:
     """Validate one redirect/pagination hop: absolute URL plus no HTTPS downgrade.
 
@@ -207,7 +156,7 @@ def validate_hop_url(next_url: str, *, current_url: str, allow_insecure_http: bo
         and not (allow_insecure_http and (next_parsed.hostname or "") in LOOPBACK_HOSTNAMES)
     ):
         raise CloudApiCollectionError(
-            f"refusing HTTPS-to-HTTP downgrade during collection hop: {redact_url(next_url)} "
+            f"refusing HTTPS-to-HTTP downgrade during collection hop: {redact_url(next_url, placeholder=REDACTED_VALUE)} "
             "(a plain-HTTP loopback hop requires --allow-insecure-http)"
         )
 
@@ -272,7 +221,7 @@ def run_cloud_api_collection(
                 "name": prepared["name"],
                 "service": prepared["service"],
                 "method": prepared["method"],
-                "url": redact_url(str(prepared["url"])),
+                "url": redact_url(str(prepared["url"]), placeholder=REDACTED_VALUE),
                 "url_sha256": hashlib.sha256(str(prepared["url"]).encode("utf-8")).hexdigest(),
                 "dry_run": True,
                 "headers": redact_headers(prepared["headers"]),
@@ -649,7 +598,7 @@ def execute_request(
         "name": prepared["name"],
         "service": prepared["service"],
         "method": prepared["method"],
-        "url": redact_url(str(prepared["url"])),
+        "url": redact_url(str(prepared["url"]), placeholder=REDACTED_VALUE),
         "url_sha256": hashlib.sha256(str(prepared["url"]).encode("utf-8")).hexdigest(),
         "started_at": started_at,
         "request_headers": redact_headers(dict(prepared["headers"])),
@@ -882,10 +831,12 @@ def fetch_cloud_api_page(
 def validate_url(url: str, *, allow_insecure_http: bool) -> None:
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in {"https", "http"} or not parsed.netloc:
-        raise CloudApiCollectionError(f"cloud API URL must be absolute http(s): {redact_url(url)}")
+        raise CloudApiCollectionError(
+            f"cloud API URL must be absolute http(s): {redact_url(url, placeholder=REDACTED_VALUE)}"
+        )
     if parsed.scheme == "https":
         return
-    if allow_insecure_http or parsed.hostname in {"127.0.0.1", "localhost", "::1"}:
+    if allow_insecure_http or parsed.hostname in LOOPBACK_HOSTNAMES:
         return
     raise CloudApiCollectionError("cloud API collection refuses non-local HTTP unless --allow-insecure-http is set")
 

@@ -1098,7 +1098,7 @@ class RapidTriageSearchAnalysisTests(unittest.TestCase):
             self.assertEqual(payload["matches"][0]["metadata"]["ocr_source"], "sidecar")
             self.assertEqual(payload["matches"][0]["metadata"]["ocr_sidecar_path"], str(sidecar_path))
 
-    def test_live_ocr_skips_images_over_the_pixel_limit_before_decoding(self) -> None:
+    def test_live_ocr_skips_images_it_cannot_size_or_that_exceed_the_pixel_limit(self) -> None:
         def png(width: int, height: int) -> bytes:
             def chunk(kind: bytes, data: bytes) -> bytes:
                 return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
@@ -1112,8 +1112,11 @@ class RapidTriageSearchAnalysisTests(unittest.TestCase):
             small.write_bytes(png(1, 1))
             # WHY: the IHDR claims 9000×9000 (81M pixels > 64M); only one pixel of data bytes follows.
             huge.write_bytes(png(9000, 9000))
+            # WHY: OpenCV picks its decoder by content bytes; a Radiance HDR renamed .jpg has no size header_pixel_size reads.
+            radiance = root / "radiance.jpg"
+            radiance.write_bytes(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 9000 +X 9000\n" + b"\x02\x02\x23\x28" * 4)
             files_path = root / "rapidtriage-files.json"
-            write_json(files_path, {"candidates": [{"path": str(small)}, {"path": str(huge)}]})
+            write_json(files_path, {"candidates": [{"path": str(path)} for path in (small, huge, radiance)]})
             decoded: list[str] = []
             fake_cv2 = SimpleNamespace(imread=lambda path, *args: decoded.append(Path(path).name) or object())
             fake_tesseract = SimpleNamespace(get_tesseract_version=lambda: "5", image_to_string=lambda image: "password here")
@@ -1122,8 +1125,9 @@ class RapidTriageSearchAnalysisTests(unittest.TestCase):
 
         self.assertEqual(decoded, ["small.png"])
         self.assertEqual([Path(str(match["path"])).name for match in matches], ["small.png"])
-        self.assertEqual([Path(error["path"]).name for error in errors], ["huge.png"])
+        self.assertEqual([Path(error["path"]).name for error in errors], ["huge.png", "radiance.jpg"])
         self.assertIn("9000×9000", errors[0]["error"])
+        self.assertIn("형식", errors[1]["error"])
 
     def test_unified_search_supports_fuzzy_regex_proximity_and_keyword_packs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

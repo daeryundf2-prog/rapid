@@ -26,6 +26,7 @@ if HAS_FASTAPI:
     from rapidtriage.api.app import create_app
 
 from rapidtriage.core.jobs import RunJobStore
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TOKEN = "rapidtriage-test-token"
 TEXT_BODY = "첫 줄 evidence line\n" * 40

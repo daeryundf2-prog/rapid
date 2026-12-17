@@ -39,6 +39,7 @@ from rapidtriage.core.jobs import (
     RunRequest,
     default_run_output_dir,
 )
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 if HAS_FASTAPI:
     from rapidtriage.api.app import create_app
@@ -1088,6 +1089,29 @@ class CaseIntakeApiTests(unittest.TestCase):
         for method, path in (("get", "/api/cases"), ("post", "/api/cases"), ("get", "/api/runs/x/problems"),
                              ("delete", "/api/cases/x/notes/1")):
             self.assertEqual(getattr(bare, method)(path).status_code, 401, path)
+
+    def test_concurrent_snapshot_file_writes_never_fail_or_leave_temp_files(self) -> None:
+        from rapidtriage.api.app.routes_cases import _write_snapshot_file
+
+        output_dir = self.temp / "snapshot-race"
+        barrier = threading.Barrier(16)
+        results: list[tuple[str | None, str | None]] = []
+
+        def write(index: int) -> None:
+            barrier.wait()
+            for round_index in range(10):
+                results.append(_write_snapshot_file(output_dir, {"writer": index, "round": round_index}))
+
+        threads = [threading.Thread(target=write, args=(index,)) for index in range(16)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertEqual([error for _, error in results if error], [])
+        stored = json.loads((output_dir / "processing-snapshot.json").read_text(encoding="utf-8"))
+        self.assertIn(stored["writer"], range(16))
+        self.assertEqual([path.name for path in output_dir.iterdir()], ["processing-snapshot.json"])
 
 
 class ProblemClassificationTests(unittest.TestCase):

@@ -59,7 +59,9 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ...core import collection_index
 from ...core.models import ArtifactRecord
+from .._shared import changed_source_record, hashed_snapshot
 from ..mobile.helpers import (
     chat_table_is_message_candidate,
     safe_sqlite_identifier,
@@ -1615,7 +1617,9 @@ class WindowsMessengerProvider:
                 }
             )
             return
-        header = _read_head(path, 16)
+        sha256, header = self._charged_sha256(run, path)
+        if not sha256:
+            header = _read_head(path, 16)
         try:
             size = path.stat().st_size
         except OSError:
@@ -1632,7 +1636,7 @@ class WindowsMessengerProvider:
                 "encryption_state": state,
                 "bytes": size,
                 "header_hex": header[:16].hex(),
-                "sha256": self._charged_sha256(run, path),
+                "sha256": sha256,
                 "status": "inventory-only",
             }
         )
@@ -1649,11 +1653,21 @@ class WindowsMessengerProvider:
                 stat_result = path.stat()
             except OSError:
                 continue
-            signature = _signature(_read_head(path, 16))
             cache_entry = "user_data" in {part.lower() for part in path.parts}
-            if cache_entry and signature == "unknown":
+            head = _read_head(path, 16) if cache_entry else b""
+            if cache_entry and _signature(head) == "unknown":
                 # Telegram cache entries are encrypted: counted on the store, not listed as attachments.
                 continue
+            try:
+                sha256, hashed_head = self._charged_sha256(run, path)
+            except collection_index.ChangedDuringCollectionError:
+                run.add(changed_source_record(self.name, path))
+                continue
+            if sha256:
+                head = hashed_head
+            elif not cache_entry:
+                head = _read_head(path, 16)
+            signature = _signature(head)
             candidate = Candidate(
                 "chat-attachment",
                 {
@@ -1664,7 +1678,7 @@ class WindowsMessengerProvider:
                     "url": "",
                     "mime_type": "",
                     "signature_type": signature,
-                    "sha256": self._charged_sha256(run, path),
+                    "sha256": sha256,
                     "direction": "incoming" if saved_by_user else "unknown",
                     "direction_basis": "saved-to-downloads-by-app" if saved_by_user else "app-file-store-mixed-sent-and-received",
                     "sender": "",
@@ -1751,16 +1765,28 @@ class WindowsMessengerProvider:
         run.bytes_read += len(data)
         return data
 
-    def _charged_sha256(self, run: _AppRun, path: Path) -> str:
-        """sha256 within ``max_hash_bytes``; hashed bytes are charged to the app byte budget ("" when over)."""
+    def _charged_sha256(self, run: _AppRun, path: Path) -> tuple[str, bytes]:
+        """sha256 within ``max_hash_bytes`` and the first 16 bytes of that same read.
+
+        Hashed bytes are charged to the app byte budget; ``("", b"")`` when over a limit or unreadable.
+        Raises ``ChangedDuringCollectionError`` when an indexed collection sees the file change.
+        """
         try:
             size = path.stat().st_size
         except OSError:
-            return ""
+            return "", b""
         if size > self.limits.max_hash_bytes or not run.can_read(size):
-            return ""
+            return "", b""
         run.bytes_read += size
-        return _bounded_sha256(path, self.limits.max_hash_bytes)
+        try:
+            with hashed_snapshot(path, algorithms=("sha256",), retain=16, memory_limit=None) as snapshot:
+                if snapshot.size > self.limits.max_hash_bytes:
+                    return "", b""
+                return snapshot.hashes["sha256"], snapshot.read()
+        except collection_index.ChangedDuringCollectionError:
+            raise
+        except OSError:
+            return "", b""
 
     def _parse_error(self, run: _AppRun, path: Path, source_format: str, exc: BaseException, *,
                      reason_ko: str = "LevelDB 구조가 손상되어 레코드 단위로 읽지 못함 — 원시 바이트에서 문자열 후보만 복구") -> None:
@@ -1978,19 +2004,6 @@ def _read_head(path: Path, size: int) -> bytes:
             return handle.read(size)
     except OSError:
         return b""
-
-
-def _bounded_sha256(path: Path, limit: int) -> str:
-    try:
-        if path.stat().st_size > limit:
-            return ""
-        digest = hashlib.sha256()
-        with path.open("rb") as handle:
-            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-                digest.update(chunk)
-        return digest.hexdigest()
-    except OSError:
-        return ""
 
 
 _SIGNATURES = (

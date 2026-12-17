@@ -76,6 +76,8 @@ NTFS_LOGFILE_HINT_LIMIT = 100
 ADS_SCAN_FILE_LIMIT = 10000
 ADS_PREFIX_SCAN_LIMIT = 4096
 ADS_TEXT_PREVIEW_LIMIT = 2048
+# WHY: the live ADS root reaches PowerShell as data, so evidence paths holding quote characters never become script text.
+ADS_ROOT_ENV = "RAPIDTRIAGE_ADS_ROOT"
 ADS_SUSPICIOUS_STREAM_SUFFIXES = {
     ".bat",
     ".cmd",
@@ -475,7 +477,6 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     if os.name != "nt":
         return
-    root_literal = "'" + str(root).replace("'", "''") + "'"
     try:
         completed = subprocess.run(
             [
@@ -485,13 +486,14 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "-Command",
                 (
                     "$ErrorActionPreference='SilentlyContinue'; "
-                    f"$root={root_literal}; "
+                    f"$root=$env:{ADS_ROOT_ENV}; "
                     "Get-ChildItem -LiteralPath $root -Recurse -File -Force | "
                     "ForEach-Object { Get-Item -LiteralPath $_.FullName -Stream * } | "
                     "Where-Object { $_.Stream -ne ':$DATA' } | "
                     "Select-Object FileName,Stream,Length | ConvertTo-Json -Compress"
                 ),
             ],
+            env={**os.environ, ADS_ROOT_ENV: str(root)},
             capture_output=True,
             check=False,
             text=True,

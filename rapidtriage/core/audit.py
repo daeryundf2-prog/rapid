@@ -3,8 +3,12 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import logging
 import os
+import re
 import shutil
+import time
+import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -12,6 +16,8 @@ from pathlib import Path
 from .approved_inputs import FileIdentity, input_record, open_approved
 from .input_root import InputRoot, resolve_input_root
 from .json_safe import json_default
+
+LOGGER = logging.getLogger(__name__)
 
 DEFAULT_AUDIT_ROOT_FILE_LIMIT = 5_000
 DEFAULT_AUDIT_ROOT_DIR_LIMIT = 2_000
@@ -132,6 +138,70 @@ def describe_files(records: Sequence[tuple[str, Path]]) -> list[dict[str, object
         return list(pool.map(lambda record: describe_file(record[1], label=record[0]), present))
 
 
+REPLACE_ATTEMPTS = 20
+REPLACE_RETRY_SECONDS = 0.05
+STALE_TEMP_SECONDS = 3600
+_ATOMIC_TEMP_SUFFIX = re.compile(r"\.[0-9a-f]{32}\.tmp")
+
+
+def _remove_stale_temps(path: Path) -> None:
+    """Best-effort removal of ``.<name>.<uuid>.tmp`` files a killed writer of ``path`` left behind."""
+    prefix = f".{path.name}"
+    cutoff = time.time() - STALE_TEMP_SECONDS
+    try:
+        with os.scandir(path.parent) as entries:
+            for entry in entries:
+                if not entry.name.startswith(prefix) or not _ATOMIC_TEMP_SUFFIX.fullmatch(entry.name[len(prefix):]):
+                    continue
+                try:
+                    if entry.is_file(follow_symlinks=False) and entry.stat(follow_symlinks=False).st_mtime < cutoff:
+                        os.unlink(entry.path)
+                except OSError:
+                    continue
+    except OSError:
+        return
+
+
+def write_text_atomic(path: Path, text: str) -> None:
+    """Replace ``path`` with ``text`` so a reader sees the old file or the new one, never a partial one.
+
+    The text goes to a uniquely named temp file in the same folder (concurrent writers never
+    share it), is flushed to disk, then ``os.replace``-d over ``path``; on POSIX the folder
+    entry is flushed too. The replace is retried briefly because Windows refuses it while a
+    reader holds ``path`` open. The temp file is removed when anything fails, and temp files
+    of this ``path`` older than :data:`STALE_TEMP_SECONDS` (a killed writer's) are removed first.
+    """
+    _remove_stale_temps(path)
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("x", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        for attempt in range(REPLACE_ATTEMPTS):
+            try:
+                os.replace(temporary, path)
+                break
+            except PermissionError:
+                if attempt == REPLACE_ATTEMPTS - 1:
+                    raise
+                time.sleep(REPLACE_RETRY_SECONDS)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+    # WHY: Windows cannot open a folder for fsync; on POSIX the rename of the evidence record is durable only after its folder entry is flushed.
+    if os.name != "nt":
+        try:
+            folder = os.open(path.parent, os.O_RDONLY)
+            try:
+                os.fsync(folder)
+            finally:
+                os.close(folder)
+        except OSError as exc:
+            # WHY: some mounts (FUSE, vboxsf, WSL) refuse a folder fsync with EINVAL after the evidence record was already replaced; the write itself succeeded.
+            LOGGER.warning("folder fsync failed after writing %s: %s", path, exc)
+
+
 def write_audit_record(
     audit_path: Path,
     *,
@@ -178,7 +248,7 @@ def write_audit_record(
         payload["integrity"]["generated_outputs"].extend(verified)
         payload["provenance"]["notes"].extend(changes)
     audit_path.parent.mkdir(parents=True, exist_ok=True)
-    audit_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8")
+    write_text_atomic(audit_path, json.dumps(payload, ensure_ascii=False, indent=2, default=json_default) + "\n")
     return payload
 
 

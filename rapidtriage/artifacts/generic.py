@@ -18,7 +18,7 @@ from ..core.models import ArtifactRecord
 from ..core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from ..core.sqlite_snapshot import open_sqlite_snapshot
 from ..core.submission import compute_hashes
-from ._shared import read_prefix, sha256_text
+from ._shared import HashedSnapshot, hashed_snapshot, read_prefix, sha256_text
 from ._walk import sorted_evidence_files
 
 PARSER_VERSION = "generic-documents-v5"
@@ -185,7 +185,7 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
         if path.suffix.lower() not in ARCHIVE_SUFFIXES:
             continue
         stat_result = safe_stat(path)
-        profile = archive_inventory_profile(path)
+        profile, source_hashes = archive_profile_and_hashes(path, int(stat_result.get("size", 0) or 0))
         risk_flags = archive_risk_flags(profile)
         yield ArtifactRecord(
             provider=GenericDocumentArtifactProvider.name,
@@ -196,7 +196,7 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
                 "parser": "archive-file-inventory",
                 "parser_version": PARSER_VERSION,
                 "source_path": str(path.resolve()),
-                "source_hashes": safe_source_hashes(path),
+                "source_hashes": source_hashes,
                 "source_size": stat_result.get("size", 0),
                 "source_file_mtime": stat_result.get("modified_at", ""),
                 "archive_format": archive_format_hint(path),
@@ -221,13 +221,32 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def archive_inventory_profile(path: Path) -> dict[str, object]:
+def archive_profile_and_hashes(path: Path, size: int) -> tuple[dict[str, object], dict[str, str]]:
+    """Archive profile and source hashes from one read when the archive is small enough to hash."""
+    if size and size <= LARGE_FILE_HASH_DEFER_BYTES:
+        try:
+            with hashed_snapshot(path) as snapshot:
+                return archive_inventory_profile(path, snapshot), snapshot.hashes
+        except OSError:
+            pass
+    return archive_inventory_profile(path), unhashed_source_hashes(path, size)
+
+
+def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None) -> dict[str, object]:
+    """Profile of the archive at ``path``, read from ``snapshot`` when given."""
     if path.suffix.lower() in EXTENDED_ARCHIVE_FORMATS:
-        return extended_archive_profile(path, EXTENDED_ARCHIVE_FORMATS[path.suffix.lower()])
+        source = snapshot.local_path() if snapshot is not None else path
+        return extended_archive_profile(source, EXTENDED_ARCHIVE_FORMATS[path.suffix.lower()])
     if path.suffix.lower() != ".zip":
-        return archive_metadata_only_profile(path)
+        if snapshot is None:
+            return archive_metadata_only_profile(path, read_prefix(path, 8))
+        with snapshot.open() as stream:
+            return archive_metadata_only_profile(path, stream.read(8))
     try:
-        with zipfile.ZipFile(path) as archive:
+        with (
+            snapshot.open() if snapshot is not None else contextlib.nullcontext(path) as source,
+            zipfile.ZipFile(source) as archive,
+        ):
             entries = archive.infolist()
     except (OSError, zipfile.BadZipFile):
         return {
@@ -382,8 +401,8 @@ def extended_archive_profile(path: Path, fmt: str) -> dict[str, object]:
     return profile
 
 
-def archive_metadata_only_profile(path: Path) -> dict[str, object]:
-    signature = read_prefix(path, 8).hex()
+def archive_metadata_only_profile(path: Path, head: bytes) -> dict[str, object]:
+    signature = head[:8].hex()
     return {
         "profile_version": "archive-inventory-profile-v1",
         "analysis_status": "archive-metadata-only",
@@ -2944,6 +2963,10 @@ def safe_source_hashes(path: Path) -> dict[str, str]:
             hashes = {}
         if hashes:
             return hashes
+    return unhashed_source_hashes(path, size)
+
+
+def unhashed_source_hashes(path: Path, size: int) -> dict[str, str]:
     return {
         "md5": "",
         "sha1": "",

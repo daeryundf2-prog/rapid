@@ -5,22 +5,29 @@ import hashlib
 import json
 import os
 import plistlib
+import shutil
 import sqlite3
+import subprocess
+import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.artifacts.kakaotalk_macos import (
+    analyze_kakaotalk_macos_sqlite,
     derive_kakaotalk_macos_database_name,
     derive_kakaotalk_macos_secure_key,
     env_user_id_overrides,
     extract_kakaotalk_macos_user_id_candidates,
     hashed_macos_device_uuid,
     recover_user_id_from_sha512_directory_hash,
+    run_kakaotalk_macos_report,
     write_dict_csv,
 )
+from rapidtriage.artifacts.kakaotalk_windows import inspect_sqlite_database
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider, browser_records
 from rapidtriage.cli import main
 from rapidtriage.core.triage_rules.catalog import load_catalog
@@ -577,6 +584,165 @@ class MacOsCatalogColumnTests(unittest.TestCase):
         for record in records:
             emitted.setdefault(record.artifact_type, set()).update(record.details)
         self.assert_columns_are_emitted(emitted, MACOS_BROWSER_FAMILIES)
+
+
+FAKE_SQLCIPHER_SCRIPT = """#!{python}
+import json
+import os
+import sys
+from pathlib import Path
+
+argv = sys.argv[1:]
+with open(os.environ["FAKE_SQLCIPHER_LOG"], "a", encoding="utf-8") as log:
+    log.write(json.dumps(argv) + "\\n")
+database = Path(argv[-1])
+if Path(str(database) + "-wal").exists():
+    Path(str(database) + "-shm").write_bytes(bytes(32768))
+sql = sys.stdin.read()
+if "sqlite_master" in sql:
+    print("messages")
+elif "table_info" in sql:
+    print("0|id|INTEGER|0||1")
+    print("1|message|TEXT|0||0")
+elif "COUNT(*)" in sql:
+    print("1")
+elif "-csv" in argv:
+    print("id,message")
+    print("1,hello")
+"""
+
+
+def evidence_folder_state(folder: Path) -> dict[str, str]:
+    return {
+        path.name: hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in sorted(folder.iterdir())
+    }
+
+
+class KakaoTalkMacOsSqlcipherEvidenceIntegrityTests(unittest.TestCase):
+    UUID = "12345678-ABCD-4EF0-9123-456789ABCDEF"
+    USER_ID = 424242
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.evidence = self.tmp / "kakao-evidence"
+        self.evidence.mkdir()
+        self.database = self.evidence / "ev.db"
+
+    def install_fake_sqlcipher(self) -> tuple[Path, Path]:
+        tool_dir = self.tmp / "fake-bin"
+        tool_dir.mkdir()
+        tool = tool_dir / "sqlcipher"
+        tool.write_text(FAKE_SQLCIPHER_SCRIPT.replace("{python}", sys.executable), encoding="utf-8")
+        tool.chmod(0o755)
+        return tool, self.tmp / "fake-sqlcipher-argv.jsonl"
+
+    def write_encrypted_wal_evidence(self) -> None:
+        self.database.write_bytes(bytes(range(256)) * 16)
+        (self.evidence / "ev.db-wal").write_bytes(b"\x37\x7f\x06\x82" + bytes(4092))
+
+    def assert_evidence_path_never_passed(self, log_path: Path) -> None:
+        invocations = [json.loads(line) for line in log_path.read_text(encoding="utf-8").splitlines()]
+        self.assertTrue(invocations)
+        evidence_prefix = str(self.evidence.resolve())
+        for argv in invocations:
+            for argument in argv:
+                self.assertFalse(str(Path(argument).resolve()).startswith(evidence_prefix), argv)
+
+    def fake_environment(self, tool: Path, log_path: Path) -> dict[str, str]:
+        return {
+            "PATH": f"{tool.parent}{os.pathsep}{os.environ.get('PATH', '')}",
+            "FAKE_SQLCIPHER_LOG": str(log_path),
+            "RAPIDTRIAGE_KAKAO_MAC_UUID": self.UUID,
+            "RAPIDTRIAGE_KAKAO_MAC_USER_ID": str(self.USER_ID),
+        }
+
+    def test_detection_probe_runs_sqlcipher_on_private_copy_of_wal_database(self) -> None:
+        tool, log_path = self.install_fake_sqlcipher()
+        self.write_encrypted_wal_evidence()
+        before = evidence_folder_state(self.evidence)
+
+        with patch.dict(os.environ, self.fake_environment(tool, log_path)):
+            analysis = analyze_kakaotalk_macos_sqlite(
+                self.database,
+                inspect_sqlite_database(self.database),
+                identity_context={"platform_uuid_available": True},
+            )
+
+        self.assertEqual(analysis["db_access_status"], "sqlcipher-opened-read-only")
+        self.assertEqual(analysis["message_row_count_estimate"], 1)
+        self.assertEqual(evidence_folder_state(self.evidence), before)
+        self.assert_evidence_path_never_passed(log_path)
+
+    def test_report_runs_sqlcipher_on_private_copy_of_wal_database(self) -> None:
+        tool, log_path = self.install_fake_sqlcipher()
+        self.write_encrypted_wal_evidence()
+        before = evidence_folder_state(self.evidence)
+
+        with patch.dict(os.environ, self.fake_environment(tool, log_path)):
+            payload = run_kakaotalk_macos_report(
+                self.evidence,
+                output_dir=self.tmp / "report",
+                include_message_text=True,
+                sqlcipher_bin=str(tool),
+            )
+
+        self.assertEqual(payload["summary"]["sqlcipher_opened_count"], 1)
+        self.assertEqual(payload["summary"]["message_count"], 1)
+        self.assertEqual(payload["databases"][0]["source_path"], str(self.database.resolve()))
+        self.assertEqual(evidence_folder_state(self.evidence), before)
+        self.assert_evidence_path_never_passed(log_path)
+
+    @unittest.skipUnless(shutil.which("sqlcipher"), "real sqlcipher binary is not installed on PATH")
+    def test_real_sqlcipher_detection_leaves_wal_evidence_folder_unchanged(self) -> None:
+        tool = shutil.which("sqlcipher") or ""
+        key = derive_kakaotalk_macos_secure_key(self.USER_ID, self.UUID)
+        work = self.tmp / "writer"
+        work.mkdir()
+        writer_db = work / "ev.db"
+        writer = subprocess.Popen([tool, str(writer_db)], stdin=subprocess.PIPE, text=True)
+        try:
+            assert writer.stdin is not None
+            writer.stdin.write(
+                f"PRAGMA key = '{key}';\n"
+                "PRAGMA journal_mode = WAL;\n"
+                "PRAGMA wal_autocheckpoint = 0;\n"
+                "CREATE TABLE messages(id INTEGER PRIMARY KEY, message TEXT);\n"
+                "INSERT INTO messages(message) VALUES ('hello');\n"
+            )
+            writer.stdin.flush()
+            wal = work / "ev.db-wal"
+            deadline = time.monotonic() + 15
+            last_size = -1
+            while time.monotonic() < deadline:
+                size = wal.stat().st_size if wal.exists() else 0
+                if size and size == last_size:
+                    break
+                last_size = size
+                time.sleep(0.5)
+            self.assertTrue(wal.exists() and wal.stat().st_size > 0, "writer did not leave a WAL file")
+            shutil.copyfile(writer_db, self.database)
+            shutil.copyfile(wal, self.evidence / "ev.db-wal")
+        finally:
+            writer.kill()
+            writer.wait()
+        before = evidence_folder_state(self.evidence)
+
+        with patch.dict(
+            os.environ,
+            {"RAPIDTRIAGE_KAKAO_MAC_UUID": self.UUID, "RAPIDTRIAGE_KAKAO_MAC_USER_ID": str(self.USER_ID)},
+        ):
+            analysis = analyze_kakaotalk_macos_sqlite(
+                self.database,
+                inspect_sqlite_database(self.database),
+                identity_context={"platform_uuid_available": True},
+            )
+
+        self.assertEqual(analysis["db_access_status"], "sqlcipher-opened-read-only")
+        self.assertEqual(sorted(before), ["ev.db", "ev.db-wal"])
+        self.assertEqual(evidence_folder_state(self.evidence), before)
 
 
 def build_macos_fixture(root: Path) -> None:

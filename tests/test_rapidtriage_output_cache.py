@@ -23,6 +23,7 @@ from rapidtriage.core.jobs import (
     invalidate_output_json_cache,
     read_output_json,
 )
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TEST_API_TOKEN = "rapidtriage-test-token"
 

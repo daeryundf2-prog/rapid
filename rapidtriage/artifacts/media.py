@@ -144,6 +144,28 @@ def pixel_limit_reason(size: tuple[int, int] | None) -> str:
     )
 
 
+def opencv_decode_refusal(path: Path) -> str:
+    """Why OpenCV must not decode ``path`` (Korean); "" when it may. ``OSError`` when it cannot be read.
+
+    ``cv2.imread`` picks its decoder from the content bytes, not the extension, and also reads
+    Radiance HDR, PFM, PNM and Sun raster, whose size header_pixel_size cannot read (a 5 MB RLE
+    HDR named ``.jpg`` decodes to 81M float pixels). Only a DECODABLE_IMAGE_FORMATS file whose
+    header size is known and within decode_pixel_limit is decoded (fail closed).
+    """
+    with open(path, "rb") as handle:
+        content_format = sniff_image_format(handle.read(32))
+    if content_format not in DECODABLE_IMAGE_FORMATS:
+        return (
+            f"이미지 형식({content_format or '알 수 없음'})이 디코딩 대상 형식(JPEG·PNG·GIF·BMP·TIFF·WebP)이 아니어서 "
+            "디코딩하지 않았습니다(메모리 보호)."
+        )
+    size = header_pixel_size(path)
+    if size is None:
+        hint = " Pillow가 없어 크기를 확인할 수 없습니다(pip install 'rapidtriage[web]')." if pillow_image() is None else ""
+        return f"이미지 헤더에서 픽셀 크기를 읽지 못해 디코딩하지 않았습니다(메모리 보호).{hint}"
+    return pixel_limit_reason(size)
+
+
 PARSER_VERSION = "media-image-v6"  # v6: derived color_signature (rgb-mean-2x2)
 # WHY: media checkpoints must refresh WebP evidence decoded without Pillow.
 DERIVED_SEMANTICS_VERSION = "media-derived-v3"

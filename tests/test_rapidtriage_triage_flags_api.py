@@ -22,6 +22,7 @@ except ModuleNotFoundError:  # pragma: no cover - optional dependency
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.triage_rules import engine as triage_engine
 from rapidtriage.core.triage_rules import load_catalog
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TOKEN = "triage-flags-test-token"
 CLEARED = "eventlog.log_cleared"

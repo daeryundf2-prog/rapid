@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from rapidtriage.api.app import artifact_sort, create_app, tree
 from rapidtriage.core.jobs import RunJobStore
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TOKEN = "server-filters-test-token"
 

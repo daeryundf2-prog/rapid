@@ -14,6 +14,7 @@ from ..core.models import ArtifactRecord
 from ..core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from ..core.sqlite_snapshot import open_sqlite_snapshot
 from ..core.submission import compute_hashes
+from ._shared import hashed_snapshot
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .review import build_forensic_review
 
@@ -154,24 +155,33 @@ class AndroidApkProvider:
 
 def build_apk_record(path: Path) -> ArtifactRecord:
     resolved = path.resolve()
-    stat_result = resolved.stat()
+    try:
+        with hashed_snapshot(resolved) as snapshot:
+            try:
+                with snapshot.open() as stream, zipfile.ZipFile(stream) as archive:
+                    parsed: dict[str, object] | None = parse_apk_zip(archive)
+            except (OSError, zipfile.BadZipFile):
+                parsed = None
+    except OSError:
+        # WHY: with no private copy for a large APK, the evidence bytes are still hashed (not parsed) so one file never ends the provider.
+        with hashed_snapshot(resolved, retain=0) as snapshot:
+            parsed = None
     details: dict[str, object] = {
         "parser": "android-apk",
         "parser_version": PARSER_VERSION,
         "source_path": str(resolved),
         "source_format": "apk",
-        "source_size": stat_result.st_size,
+        "source_size": snapshot.size,
         "entry_name": resolved.name,
-        "hashes": compute_hashes(resolved),
+        "hashes": snapshot.hashes,
         "commercial_grade_ready": False,
         "commercial_gap_ids": ["#30"],
         "android_native_capabilities": dict(ANDROID_NATIVE_CAPABILITIES),
         "legal_warning": "APK triage is inventory/risk scoring only. Confirm malware or app-behavior conclusions with validated mobile/malware tooling.",
     }
-    try:
-        with zipfile.ZipFile(resolved) as archive:
-            details.update(parse_apk_zip(archive))
-    except (OSError, zipfile.BadZipFile):
+    if parsed is not None:
+        details.update(parsed)
+    else:
         details.update(
             {
                 "valid_zip": False,

@@ -23,6 +23,7 @@ if HAS_FASTAPI:
 from rapidtriage.cli import build_parser, main
 from rapidtriage.core.doctor import OK, WARN, format_doctor_text, run_doctor
 from rapidtriage.core.jobs import RunJobStore
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TEST_API_TOKEN = "rapidtriage-test-token"
 

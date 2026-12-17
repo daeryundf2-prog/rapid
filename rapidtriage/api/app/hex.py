@@ -8,14 +8,12 @@ from urllib.parse import quote
 from fastapi import HTTPException
 
 from ...core.archive_entry import (
-    ArchiveEntry,
     SourceFile,
     hash_source,
     open_source,
     source_size,
 )
 from ...core.forensic_accuracy import build_accuracy_gate
-from ...core.submission import compute_hashes
 from .constants import (
     HEX_PREVIEW_MAX_BYTES,
     HEX_PREVIEW_ROW_WIDTH,
@@ -351,7 +349,9 @@ def build_hex_range_citation_package(
     ).hexdigest()[:16]
     source_hashes: dict[str, str] = {}
     if include_source_hashes:
-        source_hashes = hash_source(source_path) if isinstance(source_path, ArchiveEntry) else compute_hashes(source_path)
+        # WHY: a cited source hash must describe the evidence bytes read now; the metadata-keyed cache
+        # misses a same-size rewrite whose mtime timestamp was restored.
+        source_hashes = hash_source(source_path)
     proof_manifest = build_hex_range_proof_manifest(
         source_path=source_path,
         offset=offset,
@@ -401,6 +401,7 @@ def build_hex_range_citation_package(
         "range_hashes": range_hashes,
         "source_hashes": source_hashes,
         "source_hash_status": "computed" if include_source_hashes else "available-on-demand",
+        "source_hash_source": "fresh-file-read" if include_source_hashes else "not-computed",
         "hex_range_proof_manifest": proof_manifest,
         "hex_range_proof_manifest_hash": proof_manifest["manifest_hash"],
         "hex_viewer_report_grade_validation_plan": validation_plan,

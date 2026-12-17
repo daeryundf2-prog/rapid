@@ -7,6 +7,7 @@ from pathlib import Path
 from ...core import collection_index
 from ...core.audit import compute_sha256
 from ...core.models import ArtifactRecord
+from .._shared import changed_source_record, read_hashed_source
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import isoformat_from_timestamp, iter_windows_user_homes
 from .prefetch import prefetch_header_hints
@@ -60,7 +61,12 @@ def collect_rdp_config_files(root: Path) -> Iterable[ArtifactRecord]:
         if default_rdp.is_file() and default_rdp not in candidates:
             candidates.append(default_rdp)
         for path in sorted((item for item in candidates if item.is_file()), key=lambda item: item.name.lower()):
-            fields = parse_rdp_file(path)
+            try:
+                data, source_hashes = read_hashed_source(path, algorithms=("sha256",))
+            except collection_index.ChangedDuringCollectionError:
+                yield changed_source_record(WindowsRemoteAccessProvider.name, path)
+                continue
+            fields = parse_rdp_text(decode_rdp_text(data))
             stat_result = path.stat()
             yield ArtifactRecord(
                 provider=WindowsRemoteAccessProvider.name,
@@ -68,7 +74,7 @@ def collect_rdp_config_files(root: Path) -> Iterable[ArtifactRecord]:
                 path=str(path.resolve()),
                 supported=True,
                 details={
-                    **source_details(path, "rdp"),
+                    **source_details(path, "rdp", source_hashes=source_hashes),
                     "user": user_root.name,
                     "destination": fields.get("full address", ""),
                     "username_hint": fields.get("username", ""),
@@ -113,7 +119,14 @@ def collect_rdp_cache_files(root: Path) -> Iterable[ArtifactRecord]:
 
 def collect_rdp_registry_exports(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
-        text = read_text(path)
+        try:
+            data, source_hashes = read_hashed_source(path, algorithms=("sha256",))
+        except collection_index.ChangedDuringCollectionError:
+            yield changed_source_record(WindowsRemoteAccessProvider.name, path)
+            continue
+        except OSError:
+            continue
+        text = decode_rdp_text(data)
         if "Terminal Server Client" not in text:
             continue
         destinations = sorted(set(match.group("destination") for match in RDP_DESTINATION_RE.finditer(text)))
@@ -124,7 +137,7 @@ def collect_rdp_registry_exports(root: Path) -> Iterable[ArtifactRecord]:
                 path=str(path.resolve()),
                 supported=True,
                 details={
-                    **source_details(path, "reg-export"),
+                    **source_details(path, "reg-export", source_hashes=source_hashes),
                     "destination": destination,
                     "evidence_strength": "remote-access-destination",
                     "raw_preview": text[:1000],
@@ -271,9 +284,9 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
         )
 
 
-def parse_rdp_file(path: Path) -> dict[str, str]:
+def parse_rdp_text(text: str) -> dict[str, str]:
     fields: dict[str, str] = {}
-    for line in read_text(path).splitlines():
+    for line in text.splitlines():
         parts = line.strip().split(":", 2)
         if len(parts) != 3:
             continue
@@ -282,11 +295,7 @@ def parse_rdp_file(path: Path) -> dict[str, str]:
     return fields
 
 
-def read_text(path: Path) -> str:
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return ""
+def decode_rdp_text(data: bytes) -> str:
     encoding = "utf-16" if data.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8"
     return data.decode(encoding, errors="replace")
 
@@ -359,7 +368,10 @@ def scan_dib_candidates(blob: bytes, *, existing_offsets: set[int]) -> list[dict
     return candidates
 
 
-def source_details(path: Path, source_format: str) -> dict[str, object]:
+def source_details(
+    path: Path, source_format: str, *, source_hashes: dict[str, str] | None = None
+) -> dict[str, object]:
+    """``source_hashes`` must come from the read that produced the row's parsed fields."""
     return {
         "parser": "windows-remote-access",
         "parser_version": PARSER_VERSION,
@@ -367,5 +379,5 @@ def source_details(path: Path, source_format: str) -> dict[str, object]:
         "reportability": "triage",
         "source_path": str(path.resolve()),
         "source_format": source_format,
-        "source_hashes": {"sha256": compute_sha256(path)},
+        "source_hashes": dict(source_hashes) if source_hashes is not None else {"sha256": compute_sha256(path)},
     }

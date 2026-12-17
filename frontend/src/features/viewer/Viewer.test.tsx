@@ -578,6 +578,27 @@ describe("Viewer — toolbar actions", () => {
     fireEvent.click(tool("viewer.mark.bookmark"));
     await waitFor(() => expect(live()).toBe("표시 실패: case DB has no row for run locator(s)"));
   });
+
+  it("a citation whose hash failed keeps sha256=none machine-readable and says 해시=없음 separately", async () => {
+    await show(
+      { preview_type: "text", extension: ".txt", text: "hi" },
+      {},
+      {
+        "source-metadata": (url) => {
+          const path = url.searchParams.get("path") || "";
+          if (!url.searchParams.get("hash")) return metadata(path, 64);
+          return jsonResponse({ detail: "read failed" }, 500);
+        },
+      },
+    );
+    fireEvent.click(tool("viewer.cite"));
+    await waitFor(() => expect(clipboard).toHaveLength(1));
+    expect(clipboard[0]).toBe(
+      "원본=C:/evidence/file.bin; sha256=none; 위치=files:/candidates/7; 처리 작업=run-1; 해시=없음(계산 실패)",
+    );
+    await waitFor(() => expect(live()).toContain("해시 없이"));
+    expect(live()).toContain("read failed");
+  });
 });
 
 describe("Viewer — history and navigation", () => {

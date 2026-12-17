@@ -10,10 +10,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from itertools import chain
 from pathlib import Path
 
+from ...core import collection_index
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.recovery import build_recovery_record
 from .._shared import (
+    changed_source_record,
     counter_items,
     decode_utf16le_string,
     file_hashes,
@@ -34,6 +36,7 @@ from .registry_depth import (
     is_secret_value,
     iter_export_keys,
     read_export_lines,
+    read_export_snapshot,
 )
 from .registry_engine import (
     load_registry_extension,
@@ -306,13 +309,18 @@ class WindowsRegistryProvider:
         for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
             if not path.is_file():
                 continue
-            source_hashes: Mapping[str, str] | None = None
-            for record in collect_reg_export(path):
-                source_hashes = source_hashes or record.details.get("source_hashes")  # type: ignore[assignment]
+            try:
+                lines, source_hashes = read_export_snapshot(path)
+            except collection_index.ChangedDuringCollectionError:
+                yield changed_source_record(self.name, path)
+                continue
+            for record in collect_reg_export(path, lines=lines, source_hashes=source_hashes):
                 summary_records.append(record)
                 yield record
-            source_hashes = source_hashes or file_hashes(path)
-            for record in chain(export_depth_records(path, source_hashes), export_timezone_records(path, source_hashes)):
+            for record in chain(
+                export_depth_records(path, source_hashes, lines=lines),
+                export_timezone_records(path, source_hashes, lines=lines),
+            ):
                 summary_records.append(record)
                 yield record
         context = RegistryCollectionContext(root)
@@ -342,16 +350,22 @@ def candidate_registry_hive_paths(root: Path, *, names: set[str] | None = None) 
         yield path
 
 
-def collect_reg_export(path: Path) -> Iterable[ArtifactRecord]:
+def collect_reg_export(
+    path: Path, *, lines: Sequence[str] | None = None, source_hashes: Mapping[str, str] | None = None
+) -> Iterable[ArtifactRecord]:
     # Same decoding as the depth rows: UTF-16 only with a BOM or the UTF-16 NUL pattern, then
     # UTF-8, then CP949 (an even-length ANSI export is no longer misread as UTF-16).
-    lines = read_export_lines(path)
+    if lines is None or source_hashes is None:
+        try:
+            lines, source_hashes = read_export_snapshot(path)
+        except collection_index.ChangedDuringCollectionError:
+            yield changed_source_record(WindowsRegistryProvider.name, path)
+            return
     if not lines:
         return
 
     current_key = ""
     values: dict[str, str] = {}
-    source_hashes = file_hashes(path)
     for line in [*lines, ""]:
         stripped = line.strip()
         key_match = REGISTRY_EXPORT_PATTERN.match(stripped)
@@ -5656,7 +5670,9 @@ def timezone_preview(fields: Mapping[str, object]) -> str:
     return f"시간대: {fields.get('time_zone_key_name')}" + (f" (UTC{utc_offset})" if utc_offset else "")
 
 
-def export_timezone_records(path: Path, source_hashes: Mapping[str, str]) -> Iterable[ArtifactRecord]:
+def export_timezone_records(
+    path: Path, source_hashes: Mapping[str, str], *, lines: Sequence[str] | None = None
+) -> Iterable[ArtifactRecord]:
     """``windows-timezone`` row of a ``.reg`` export of ``TimeZoneInformation``.
 
     A live acquisition without administrator rights has no SYSTEM hive copy, only
@@ -5665,7 +5681,7 @@ def export_timezone_records(path: Path, source_hashes: Mapping[str, str]) -> Ite
     """
     keys: dict[str, tuple[str, str, dict[str, object], int]] = {}
     current = None
-    for key, values, line in iter_export_keys(read_export_lines(path)):
+    for key, values, line in iter_export_keys(read_export_lines(path) if lines is None else lines):
         if key.casefold().endswith("\\system\\select") and isinstance(values.get("Current"), int):
             current = values["Current"]
         match = TIMEZONE_EXPORT_KEY_PATTERN.search(key)

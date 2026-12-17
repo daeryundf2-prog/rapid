@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import importlib.util
 import json
 import os
 import sqlite3
@@ -35,6 +36,7 @@ except ModuleNotFoundError:  # pragma: no cover - optional dependency
 
 from rapidtriage.core import vsc
 from rapidtriage.core.case_db import open_case_database
+from rapidtriage.core.image_io import IMAGE_MAX_PIXELS
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.ntfs_metadata import missing_ntfs_metadata_tools
 from tests import carving_r3_fixtures, ntfs_r3_fixtures
@@ -650,10 +652,16 @@ class AnalysisApiTests(unittest.TestCase):
         statuses = {Path(row["path"]).name: row["details"]["status"] for row in self.rows(state["analysis_id"])["rows"]}
         self.assertEqual(statuses, {"photo.png": "ok", "broken.png": "failed"})
 
-    def test_ocr_batch_skips_images_over_the_pixel_limit_before_decoding(self) -> None:
+    def test_ocr_batch_skips_images_it_cannot_size_or_that_exceed_the_pixel_limit(self) -> None:
         # WHY: the IHDR claims 9000×9000 (81M pixels > 64M) in a few bytes; the header alone decides, nothing is decoded.
         huge = self.evidence / "huge.png"
         huge.write_bytes(tiny_png(9000, 9000))
+        # WHY: OpenCV picks its decoder by content bytes, not extension; Radiance HDR and PNM are formats
+        # header_pixel_size cannot size, so a renamed 9000×9000 claim must not reach cv2.imread.
+        radiance = self.evidence / "radiance.jpg"
+        radiance.write_bytes(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 9000 +X 9000\n" + b"\x02\x02\x23\x28" * 4)
+        pnm = self.evidence / "pnm.png"
+        pnm.write_bytes(b"P5\n9000 9000\n255\n\x00")
         decoded: list[str] = []
         engine = (
             SimpleNamespace(imread=lambda path, *args: decoded.append(Path(path).name) or object()),
@@ -662,17 +670,38 @@ class AnalysisApiTests(unittest.TestCase):
                 image_to_data=lambda image, **_kwargs: {"text": ["hi"], "conf": ["90"], "block_num": [1], "par_num": [1], "line_num": [1]},
             ),
         )
-        options = {"target": {"locators": [str(self.evidence / "photo.png"), str(huge)]}}
+        options = {"target": {"locators": [str(path) for path in (self.evidence / "photo.png", huge, radiance, pnm)]}}
         with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", lambda: engine):
             state = self.wait(str(self.submit("ocr-batch", options)["analysis_id"]))
         self.assertEqual(state["status"], "completed", state)
         self.assertEqual(decoded, ["photo.png"])
         rows = {Path(row["path"]).name: row["details"] for row in self.rows(state["analysis_id"])["rows"]}
         self.assertEqual((rows["photo.png"]["status"], rows["photo.png"]["text"]), ("ok", "hi"))
-        skipped = rows["huge.png"]
-        self.assertEqual(skipped["status"], "failed")
-        self.assertEqual(skipped["error"], analysis_kinds.OCR_ROW_FAILED_PREFIX + analysis_kinds.OCR_ROW_REASONS["pixels"])
-        self.assertIn("9000×9000", skipped["error_detail"])
+        refused = analysis_kinds.OCR_ROW_FAILED_PREFIX + analysis_kinds.OCR_ROW_REASONS["refused"]
+        for name in ("huge.png", "radiance.jpg", "pnm.png"):
+            self.assertEqual((rows[name]["status"], rows[name]["error"]), ("failed", refused), name)
+        self.assertIn("9000×9000", rows["huge.png"]["error_detail"])
+        self.assertIn("형식", rows["radiance.jpg"]["error_detail"])
+        self.assertIn("형식", rows["pnm.png"]["error_detail"])
+
+    @unittest.skipUnless(importlib.util.find_spec("cv2"), "OpenCV is not installed")
+    def test_opencv_decode_ceiling_is_set_before_cv2_loads(self) -> None:
+        # WHY: P5 header bytes claim 8100×8100 (65.6M pixels > 64M, ~66 MB if decoded); with the
+        # ceiling OpenCV refuses at the header (validateInputImageSize) instead of allocating the canvas.
+        claim = self.base / "claim.pgm"
+        claim.write_bytes(b"P5\n8100 8100\n255\n\x00")
+        script = (
+            "import os, sys, rapidtriage, cv2\n"
+            "print(os.environ.get('OPENCV_IO_MAX_IMAGE_PIXELS'))\n"
+            "try:\n"
+            "    cv2.imread(sys.argv[1], cv2.IMREAD_GRAYSCALE)\n"
+            "    print('read-attempted')\n"
+            "except cv2.error as exc:\n"
+            "    print('header-refused' if 'CV_IO_MAX_IMAGE_PIXELS' in str(exc) else 'other-error')\n"
+        )
+        env = {key: value for key, value in os.environ.items() if key != "OPENCV_IO_MAX_IMAGE_PIXELS"}
+        result = subprocess.run([sys.executable, "-c", script, str(claim)], capture_output=True, text=True, env=env, timeout=60, check=True)
+        self.assertEqual(result.stdout.split(), [str(IMAGE_MAX_PIXELS), "header-refused"], result.stderr)
 
     def test_ocr_batch_results_reused_by_viewer(self) -> None:
         calls: list[str] = []
@@ -2580,6 +2609,17 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual(copied_row["reused_from"], legacy.name)
         self.assertNotIn("not installed", copied_row["error"])
         self.assertIn("not installed", copied_row["error_detail"])
+
+    def test_ocr_rows_stored_with_the_pixel_limit_error_are_served_as_refused(self) -> None:
+        stored = {
+            "source_path": str(self.evidence / "huge.png"),
+            "status": "failed",
+            "error": "OCR 실패: 픽셀 수가 디코딩 상한을 넘어 OCR하지 않았습니다(메모리 보호, 크기는 error_detail)",
+            "error_detail": "OcrPixelLimitError: 픽셀 수 9000×9000가 상한 64,000,000을 넘어 디코딩하지 않았습니다(메모리 보호).",
+        }
+        served = analysis_kinds.korean_ocr_row_details(stored)
+        self.assertEqual(served["error"], analysis_kinds.OCR_ROW_FAILED_PREFIX + analysis_kinds.OCR_ROW_REASONS["refused"])
+        self.assertEqual(served["error_detail"], stored["error_detail"])
 
     def test_scoped_browse_lists_only_allowed_roots(self) -> None:
         def browse(**params):

@@ -319,11 +319,32 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     copyCitation: async () => {
       if (!target) return;
       try {
-        const sha = target.sourcePath ? await ensureSha256().catch(() => null) : null;
+        let sha: string | null = null;
+        let hashFailure = "";
+        if (target.sourcePath) {
+          try {
+            sha = await ensureSha256();
+          } catch (error) {
+            hashFailure = errorText(error);
+          }
+        }
+        // WHY: a citation must never pass for a hashed one: without the file's sha256 the evidence field stays machine-readable (sha256=none) and a separate 해시= field says why, in Korean.
+        const unhashed = Boolean(target.sourcePath) && !sha;
+        const hashNote = unhashed ? `; 해시=없음${hashFailure ? "(계산 실패)" : ""}` : "";
         // The case prefix (사건/증거) must be known first (the viewer window loads it on demand).
         await resolveCaseLink(target.runId);
-        await writeClipboard(buildCitation({ ...target, highlight }, sha, row, currentTimezone()));
-        announce("인용을 복사했습니다.");
+        const citation = buildCitation(
+          { ...target, highlight },
+          unhashed ? "none" : sha,
+          row,
+          currentTimezone(),
+        );
+        await writeClipboard(citation + hashNote);
+        announce(
+          sha || !target.sourcePath
+            ? "인용을 복사했습니다."
+            : `인용을 해시 없이 복사했습니다${hashFailure ? ` — 해시 계산 실패: ${hashFailure}` : ""}.`,
+        );
       } catch (error) {
         announce(`인용 복사 실패: ${errorText(error)}`);
       }

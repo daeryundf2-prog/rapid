@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
+from .._shared import changed_source_record
 from .._walk import iter_evidence_paths
 from .registry import (
     HIVE_BIN_BASE_OFFSET,
@@ -60,6 +61,9 @@ class WindowsShellbagsProvider:
             if not path.is_file():
                 continue
             for record in collect_reg_export(path):
+                if record.artifact_type == "collection-error":
+                    yield changed_source_record(self.name, path)
+                    continue
                 key = str(record.details.get("key") or "").lower()
                 if "shell\\bagmru" not in key and "shellnoroam\\bagmru" not in key:
                     continue

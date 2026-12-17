@@ -170,6 +170,8 @@ class SecurityHeaders:
 
         async def send_with_headers(message: Message) -> None:
             if message["type"] == "http.response.start":
+                # WHY: the ASGI specification makes "headers" optional in http.response.start.
+                message.setdefault("headers", [])
                 headers = MutableHeaders(scope=message)
                 for name, value in SECURITY_HEADERS:
                     headers.setdefault(name, value)
@@ -293,7 +295,14 @@ def create_app(
         store.interrupt_queued()
         ANALYSIS_RUNNER.shutdown(owner=analysis_owner)
 
-    api = FastAPI(title="rapidtriage local API", version="0.2.0", lifespan=lifespan)
+    # WHY: FastAPI's native OpenTelemetry logs exception messages and tracebacks (evidence paths)
+    # and FASTAPI_OTEL_AUTO_CONFIGURE=true would add OTLP exporters; explicit off overrides both.
+    api = FastAPI(
+        title="rapidtriage local API",
+        version="0.2.0",
+        lifespan=lifespan,
+        telemetry={"tracing": False, "metrics": False, "logs": False, "operation_spans": False, "auto_configure": False},
+    )
     api.state.analysis_owner = analysis_owner
     api.state.run_waits = run_waits
     api.state.case_workspace = case_workspace

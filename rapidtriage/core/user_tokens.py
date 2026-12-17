@@ -36,6 +36,10 @@ class UserTokenFileError(RuntimeError):
     """The tokens file cannot be used; the message never contains a token."""
 
 
+class NoUserTokensError(UserTokenFileError):
+    """The tokens file is missing, unreadable or lists no ``name=token`` line: it vouches for nobody."""
+
+
 def _digest(token: str) -> bytes:
     return hashlib.sha256(token.encode("utf-8", "surrogatepass")).digest()
 
@@ -69,15 +73,20 @@ def configured_tokens_file(explicit: str | Path | None = None) -> Path | None:
 def load_user_tokens(path: Path) -> UserTokens:
     """Parse ``path``; refuses empty names or tokens, repeated names or tokens, and an empty file.
 
-    A UTF-8 BOM (Windows Notepad) is skipped. A name cannot hold ``@``: the action API writes
-    a person's agent as ``agent:<name>@<person>``. A file other accounts can read (POSIX),
-    tokens shorter than :data:`TOKEN_MIN_LENGTH` and tokens holding a ``" #"`` (a trailing
-    comment that became part of the token) are reported in ``warnings``.
+    A missing or unreadable file and one without a ``name=token`` line raise
+    :class:`NoUserTokensError`; a file that is there but malformed (bad line, not UTF-8)
+    raises :class:`UserTokenFileError`. A UTF-8 BOM (Windows Notepad) is skipped. A name
+    cannot hold ``@``: the action API writes a person's agent as ``agent:<name>@<person>``.
+    A file other accounts can read (POSIX), tokens shorter than :data:`TOKEN_MIN_LENGTH` and
+    tokens holding a ``" #"`` (a trailing comment that became part of the token) are reported
+    in ``warnings``.
     """
     try:
         text = path.read_text(encoding="utf-8-sig")
         mode = stat.S_IMODE(path.stat().st_mode)
-    except (OSError, UnicodeDecodeError) as exc:
+    except OSError as exc:
+        raise NoUserTokensError(f"{TOKENS_FILE_ENV} cannot be read ({type(exc).__name__})") from None
+    except UnicodeDecodeError as exc:
         raise UserTokenFileError(f"{TOKENS_FILE_ENV} cannot be read ({type(exc).__name__})") from None
     entries: list[tuple[bytes, str]] = []
     names: dict[str, int] = {}
@@ -111,7 +120,7 @@ def load_user_tokens(path: Path) -> UserTokens:
         tokens[digest] = number
         entries.append((digest, name))
     if not entries:
-        raise UserTokenFileError(f"{TOKENS_FILE_ENV} has no 'name=token' line")
+        raise NoUserTokensError(f"{TOKENS_FILE_ENV} has no 'name=token' line")
     warnings: list[str] = []
     if os.name == "posix" and mode & 0o077:
         warnings.append(f"{TOKENS_FILE_ENV} can be read by other accounts (mode {mode:o}); restrict it with chmod 600")
@@ -138,10 +147,12 @@ def _file_signature(path: Path) -> tuple[int, int, int, int] | None:
 class TokenFileWatch:
     """The tokens file as the server uses it: re-read when its mtime, size or inode changes.
 
-    A changed file is validated like at start. When the new content cannot be used (bad
-    line, unreadable, deleted) the last good set stays in force and a warning is logged
-    (the message names a line, never a token); a fixed file is picked up on the next request.
-    Removing a person's line revokes their token from the next request on.
+    A changed file is validated like at start. A deleted, unreadable or emptied file (no
+    ``name=token`` line left) holds zero tokens: every request is refused until a token is
+    listed again (fail closed). Only a file that is there but malformed (bad line, not
+    UTF-8) keeps the last good set in force, so one typo locks nobody out. Both cases log a
+    warning (the message names a line, never a token); a fixed file is picked up on the next
+    request. Removing a person's line revokes their token from the next request on.
     """
 
     def __init__(self, path: Path) -> None:
@@ -164,6 +175,10 @@ class TokenFileWatch:
         self._signature = signature
         try:
             tokens = load_user_tokens(self._path)
+        except NoUserTokensError as exc:
+            self._tokens = UserTokens(())
+            LOGGER.warning("%s; refusing every per-user token until the file lists one", exc)
+            return
         except UserTokenFileError as exc:
             LOGGER.warning("%s; keeping the previous tokens (%d users)", exc, len(self._tokens.entries))
             return

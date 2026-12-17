@@ -56,7 +56,9 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
+from ...core import collection_index
 from ...core.models import ArtifactRecord
+from .._shared import read_hashed_source
 from .taskband import decode_taskband_value
 
 DEPTH_PARSER = "windows-registry-depth"
@@ -1671,13 +1673,40 @@ def read_export_lines(path: Path) -> list[str]:
     return decode_export_bytes(data).splitlines()
 
 
-def export_depth_records(path: Path, source_hashes: Mapping[str, str], stats: DepthStats | None = None) -> Iterable[ArtifactRecord]:
-    """Depth rows of one ``.reg`` export (keys of several hives/users are kept apart)."""
+def read_export_snapshot(path: Path) -> tuple[list[str], dict[str, str]]:
+    """Decoded lines and the sha256 of one read of a ``.reg`` export (empty when unreadable or too large).
+
+    Raises ``ChangedDuringCollectionError`` when an indexed collection sees the file change.
+    """
+    try:
+        if path.stat().st_size > MAX_EXPORT_BYTES:
+            return [], {}
+        data, source_hashes = read_hashed_source(path, algorithms=("sha256",), retain=MAX_EXPORT_BYTES + 1)
+    except collection_index.ChangedDuringCollectionError:
+        raise
+    except OSError:
+        return [], {}
+    if len(data) > MAX_EXPORT_BYTES:
+        return [], {}
+    return decode_export_bytes(data).splitlines(), source_hashes
+
+
+def export_depth_records(
+    path: Path,
+    source_hashes: Mapping[str, str],
+    stats: DepthStats | None = None,
+    *,
+    lines: Sequence[str] | None = None,
+) -> Iterable[ArtifactRecord]:
+    """Depth rows of one ``.reg`` export (keys of several hives/users are kept apart).
+
+    Pass the ``lines`` decoded from the read that produced ``source_hashes``.
+    """
     from .registry import WindowsRegistryProvider
 
     stats = stats or DepthStats()
     resolved = str(path.resolve())
-    for source in export_sources(read_export_lines(path), stats):
+    for source in export_sources(read_export_lines(path) if lines is None else lines, stats):
         for row in iter_depth_rows(source, stats):
             key_path = f"{source.mount}\\{row.view.rel}"
             details: dict[str, object] = {

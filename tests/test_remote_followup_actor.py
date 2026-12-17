@@ -471,10 +471,34 @@ class TokenFileReloadTests(unittest.TestCase):
         self.edit(f"lee={LEE}\n")
         self.assertEqual((self.status(KIM), self.status(LEE), self.status(PARK)), (401, 200, 401))
 
-    def test_deleted_file_keeps_the_last_good_set(self) -> None:
+    def test_deleted_file_refuses_every_token(self) -> None:
+        """RAPID-RWA-2: deleting the file revokes every token (fail closed), logged without a token."""
         self.path.unlink()
-        with self.assertLogs("rapidtriage.core.user_tokens", level="WARNING"):
-            self.assertEqual(self.status(KIM), 200)
+        with self.assertLogs("rapidtriage.core.user_tokens", level="WARNING") as logs:
+            self.assertEqual((self.status(KIM), self.status(LEE)), (401, 401))
+        output = "\n".join(logs.output)
+        self.assertIn("refusing every per-user token", output)
+        for token in (KIM, LEE):
+            self.assertNotIn(token, output)
+        write_tokens(self.path, lee=LEE)
+        self.assertEqual((self.status(KIM), self.status(LEE)), (401, 200))
+
+    def test_emptied_file_refuses_every_token(self) -> None:
+        """RAPID-RWA-2: a file emptied (or left with comments only) holds zero tokens."""
+        for text in ("", "# everyone revoked\n\n"):
+            with self.subTest(text=text):
+                self.edit(f"kim={KIM}\nlee={LEE}\n")
+                self.assertEqual(self.status(KIM), 200)
+                with self.assertLogs("rapidtriage.core.user_tokens", level="WARNING"):
+                    self.edit(text)
+                    self.assertEqual((self.status(KIM), self.status(LEE)), (401, 401))
+
+    def test_unparsable_file_keeps_the_last_good_set(self) -> None:
+        """RAPID-RWA-2: only a parse error keeps the previous set, so a typo locks nobody out."""
+        with self.assertLogs("rapidtriage.core.user_tokens", level="WARNING") as logs:
+            self.edit(f"kim={KIM}\nnot a token line\n")
+            self.assertEqual((self.status(KIM), self.status(LEE)), (200, 200))
+        self.assertIn("keeping the previous tokens", "\n".join(logs.output))
 
 
 class TokenCommentWarningTests(unittest.TestCase):

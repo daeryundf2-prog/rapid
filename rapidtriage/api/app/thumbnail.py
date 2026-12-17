@@ -50,16 +50,35 @@ VIDEO_POSTER_QUEUE_SECONDS = 30.0
 _poster_slots = threading.BoundedSemaphore(VIDEO_POSTER_CONCURRENCY)
 
 
-def thumbnail_cache_path(output_dir: Path, source_path: Path, size: int) -> Path:
+def source_identity(source_path: SourceFile) -> str:
+    """The stat identity of the bytes a thumbnail is derived from; raises ``OSError`` when unreadable.
+
+    Device, inode, size, ``mtime_ns`` and ``ctime_ns`` together: a replaced file gets a new inode and
+    an in-place rewrite a new ``ctime``, neither of which ``utime`` can set back. A ZIP member adds
+    its own name, sizes and stored time to the archive's identity.
+    """
+    if isinstance(source_path, ArchiveEntry):
+        stat_result = source_path.archive_path.stat()
+        member = f"|{source_path.entry_name}|{source_path.size}|{source_path.compressed_size}|{source_path.modified_at}"
+    else:
+        stat_result = source_path.stat()
+        member = ""
+    return (
+        f"{stat_result.st_dev}:{stat_result.st_ino}:{stat_result.st_size}:"
+        f"{stat_result.st_mtime_ns}:{stat_result.st_ctime_ns}{member}"
+    )
+
+
+def thumbnail_etag(source_path: SourceFile, identity: str, size: int) -> str:
+    """Strong HTTP validator for one thumbnail of one source identity."""
+    material = f"{source_path}\0{identity}\0{size}".encode("utf-8", errors="replace")
+    return f'"{hashlib.sha256(material).hexdigest()[:32]}"'
+
+
+def thumbnail_cache_path(output_dir: Path, source_path: Path, size: int, identity: str) -> Path:
     digest = hashlib.sha256(str(source_path).encode("utf-8", errors="replace")).hexdigest()
-    return output_dir / THUMBNAIL_CACHE_DIRNAME / f"{digest}-{size}.jpg"
-
-
-def _cache_is_fresh(cache_path: Path, source_path: Path) -> bool:
-    try:
-        return cache_path.is_file() and cache_path.stat().st_mtime >= source_path.stat().st_mtime
-    except OSError:
-        return False
+    identity_digest = hashlib.sha256(identity.encode("utf-8", errors="replace")).hexdigest()[:16]
+    return output_dir / THUMBNAIL_CACHE_DIRNAME / f"{digest}-{identity_digest}-{size}.jpg"
 
 
 def render_thumbnail_jpeg(source_path: SourceFile, size: int) -> bytes:
@@ -225,11 +244,17 @@ def cached_thumbnail(
     size: int,
     output_dir: Path | None,
     render: Callable[[SourceFile, int], bytes] = render_thumbnail_jpeg,
+    *,
+    identity: str,
 ) -> tuple[Path | None, bytes | None]:
-    """Return ``(cache_path, None)`` for a cached thumbnail, or ``(None, jpeg)`` when no cache dir is usable."""
+    """Return ``(cache_path, None)`` for a cached thumbnail, or ``(None, jpeg)`` when no cache dir is usable.
+
+    ``identity`` is :func:`source_identity` taken before the source is read, so a file changed during
+    the render is cached under its old identity, which no later stat of the new file matches.
+    """
     if output_dir is not None and output_dir.is_dir():
-        cache_path = thumbnail_cache_path(output_dir, source_path, size)
-        if _cache_is_fresh(cache_path, source_path):
+        cache_path = thumbnail_cache_path(output_dir, source_path, size, identity)
+        if cache_path.is_file():
             return cache_path, None
         data = render(source_path, size)
         try:

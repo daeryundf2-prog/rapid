@@ -17,6 +17,10 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The jobs only read the checkout and upload artifacts; the token can do nothing else.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Python test and release checks
@@ -83,10 +87,8 @@ jobs:
           python -m vulture rapidtriage tests scripts --min-confidence 80
 
       - name: Audit Python dependencies
-        # Non-blocking visibility step: pip-audit (from the test extra)
-        # reports known vulnerabilities in installed dependencies without
-        # failing the build.
-        continue-on-error: true
+        # Gate: pip-audit (from the test extra) fails the job when an
+        # installed dependency has a known vulnerability.
         run: python -m pip_audit
 
       - name: Check doc path references

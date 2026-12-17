@@ -7,7 +7,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
-from ..core.submission import compute_hashes
+from ._shared import hashed_snapshot
 from ._walk import iter_evidence_paths
 
 PARSER_VERSION = "synthetic-media-deepfake-lens-v1"
@@ -20,7 +20,6 @@ SYNTHETIC_MEDIA_IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 SYNTHETIC_MEDIA_TEXT_EXTENSIONS = {".txt", ".md"}
 SYNTHETIC_MEDIA_MAX_FILES = 512
 SYNTHETIC_MEDIA_MAX_FILE_BYTES = 256 * 1024 * 1024
-SYNTHETIC_MEDIA_HASH_DEFER_BYTES = 512 * 1024 * 1024
 # Bounded-read limits passed through to deepfake_lens.analyze_file.
 SYNTHETIC_MEDIA_TEXT_BYTES = 64 * 1024
 SYNTHETIC_MEDIA_METADATA_BYTES = 4 * 1024 * 1024
@@ -145,20 +144,21 @@ def iter_synthetic_media_candidates(root: Path) -> Iterable[Path]:
 def scan_file_record(module: object, path: Path, *, cli_path: str | None = None) -> ArtifactRecord:
     resolved = path.resolve()
     try:
-        stat_result = resolved.stat()
-    except OSError as exc:
-        return build_error_record(resolved, error=f"{type(exc).__name__}: {exc}")
-    try:
-        item = module.analyze_file(
-            resolved,
-            text_bytes=SYNTHETIC_MEDIA_TEXT_BYTES,
-            metadata_bytes=SYNTHETIC_MEDIA_METADATA_BYTES,
-            pixel_mode="off",
-        )
+        with hashed_snapshot(resolved, memory_limit=0) as snapshot:
+            # WHY: The analyzer opens a path itself; a private copy keeps its verdict and the digest on one byte stream.
+            item = module.analyze_file(
+                snapshot.local_path(),
+                text_bytes=SYNTHETIC_MEDIA_TEXT_BYTES,
+                metadata_bytes=SYNTHETIC_MEDIA_METADATA_BYTES,
+                pixel_mode="off",
+            )
+            # WHY: A lazy analyzer result can read the copied evidence bytes while it serializes.
+            payload = scan_item_payload(item)
     except Exception as exc:
         return build_error_record(resolved, error=f"{type(exc).__name__}: {exc}")
-    payload = scan_item_payload(item)
-    return build_scan_record(resolved, stat_size=stat_result.st_size, payload=payload, cli_path=cli_path)
+    return build_scan_record(
+        resolved, stat_size=snapshot.size, source_hashes=snapshot.hashes, payload=payload, cli_path=cli_path
+    )
 
 
 def scan_item_payload(item: object) -> dict[str, object]:
@@ -176,6 +176,7 @@ def build_scan_record(
     path: Path,
     *,
     stat_size: int,
+    source_hashes: Mapping[str, str],
     payload: Mapping[str, object],
     cli_path: str | None = None,
 ) -> ArtifactRecord:
@@ -195,7 +196,7 @@ def build_scan_record(
         "source_path": str(path),
         "source_format": path.suffix.lower().lstrip("."),
         "source_size": stat_size,
-        "source_hashes": synthetic_media_source_hashes(path, file_size=stat_size),
+        "source_hashes": dict(source_hashes),
         "scan_status": status,
         "scan_kind": str(payload.get("kind") or ""),
         "scan_error": str(payload.get("error") or ""),
@@ -362,17 +363,3 @@ def synthetic_media_scan_cap_note(capped: bool, unscanned: int, budget_exhausted
     if capped:
         return f"상한 {SYNTHETIC_MEDIA_MAX_FILES}개 초과로 {unscanned}개 파일은 선별하지 않았습니다."
     return ""
-
-
-def synthetic_media_source_hashes(path: Path, *, file_size: int) -> dict[str, str]:
-    if 0 <= file_size <= SYNTHETIC_MEDIA_HASH_DEFER_BYTES:
-        try:
-            return compute_hashes(path)
-        except OSError:
-            pass
-    return {
-        "md5": "",
-        "sha1": "",
-        "sha256": "",
-        "hash_status": "deferred-large-file" if file_size > SYNTHETIC_MEDIA_HASH_DEFER_BYTES else "unavailable",
-    }

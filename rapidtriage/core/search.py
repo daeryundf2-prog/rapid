@@ -1465,7 +1465,7 @@ def search_ocr(
             return matches, errors
         return [], [{"path": "", "error": f"OCR dependencies unavailable: {exc}"}]
 
-    from ..artifacts.media import header_pixel_size, pixel_limit_reason
+    from ..artifacts.media import opencv_decode_refusal
 
     for index, candidate in enumerate(iter_output_array(outputs, "files", "candidates")):
         if not isinstance(candidate, Mapping):
@@ -1477,11 +1477,12 @@ def search_ocr(
             continue
         if scan is not None and not scan.tick():
             break
-        # WHY: a few-KB evidence image can claim a canvas OpenCV allocates in full; media's decode ceiling applies.
-        if reason := pixel_limit_reason(header_pixel_size(path)):
-            errors.append({"path": str(path), "error": reason})
-            continue
         try:
+            # WHY: OpenCV picks its decoder from content bytes, and a few-KB evidence file can claim a canvas it
+            # allocates in full: only a sized DECODABLE_IMAGE_FORMATS image within media's decode ceiling is decoded.
+            if reason := opencv_decode_refusal(path):
+                errors.append({"path": str(path), "error": reason})
+                continue
             image = imread_unicode_safe(cv2, path)
             if image is None:
                 raise OSError("image could not be decoded")

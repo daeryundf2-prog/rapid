@@ -396,5 +396,59 @@ class Stage3SubmissionHashTests(unittest.TestCase):
             self.assertEqual(second["items"][0]["evidence"]["hash_source"], "fresh-file-read")
 
 
+class Stage3DisplayedHashTests(unittest.TestCase):
+    """Hashes the viewer shows or cites come from bytes read now, never the metadata-keyed cache."""
+
+    def setUp(self) -> None:
+        reset_hash_cache()
+        self.addCleanup(reset_hash_cache)
+
+    def _primed_then_rewritten(self, root: Path) -> tuple[Path, str]:
+        source = root / "evidence.bin"
+        source.write_bytes(b"AAAA-original")
+        self.assertEqual(compute_hashes_cached(source)["sha256"], hashlib.sha256(b"AAAA-original").hexdigest())
+        stat_result = source.stat()
+        source.write_bytes(b"BBBB-modified")
+        os.utime(source, ns=(stat_result.st_atime_ns, stat_result.st_mtime_ns))
+        # WHY: the metadata-keyed cache cannot see this same-size rewrite with a restored mtime timestamp.
+        self.assertEqual(compute_hashes_cached(source)["sha256"], hashlib.sha256(b"AAAA-original").hexdigest())
+        return source, hashlib.sha256(b"BBBB-modified").hexdigest()
+
+    def test_hex_range_citation_source_hash_reads_current_bytes(self) -> None:
+        from rapidtriage.api.app.hex import build_hex_range_citation_package
+
+        with tempfile.TemporaryDirectory() as temp:
+            source, expected = self._primed_then_rewritten(Path(temp))
+            package = build_hex_range_citation_package(
+                run_id="run-1", source_path=source, offset=0, length=4, include_source_hashes=True
+            )
+        self.assertEqual(package["source_hashes"]["sha256"], expected)
+        self.assertEqual(package["source_hash_source"], "fresh-file-read")
+
+    def test_validation_package_hashes_read_current_bytes(self) -> None:
+        from rapidtriage.api.app.viewer_core import (
+            build_run_validation_output_hashes,
+            build_run_validation_source_integrity,
+        )
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            source, expected = self._primed_then_rewritten(root)
+            integrity = build_run_validation_source_integrity({"root": str(source)})
+            outputs = build_run_validation_output_hashes({"outputs": {"evidence": str(source)}}, output_dir=root)
+        self.assertEqual(integrity["hashes"]["sha256"], expected)
+        self.assertEqual(integrity["hash_source"], "fresh-file-read")
+        self.assertEqual(outputs["items"][0]["hashes"]["sha256"], expected)
+
+    def test_source_metadata_hash_reads_current_bytes(self) -> None:
+        from rapidtriage.api.app.runops import build_source_metadata
+
+        with tempfile.TemporaryDirectory() as temp:
+            source, expected = self._primed_then_rewritten(Path(temp))
+            payload = build_source_metadata(source, include_hashes=True)
+        self.assertEqual(payload["hashes"]["sha256"], expected)
+        self.assertEqual(payload["hash_source"], "fresh-file-read")
+
+
 if __name__ == "__main__":
     unittest.main()

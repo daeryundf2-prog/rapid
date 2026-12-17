@@ -20,6 +20,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
+
 try:
     import uvicorn
 

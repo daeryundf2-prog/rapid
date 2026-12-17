@@ -8,6 +8,7 @@ from rapidtriage.api.app import create_app
 from rapidtriage.api.app.case_workspace import build_processing_snapshot
 from rapidtriage.core.artifact_export import ARTIFACT_EXPORT_MANIFEST_NAME
 from rapidtriage.core.jobs import RunJobStore
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 ENV = "RAPIDTRIAGE_CASE_ACCESS_FILE"
 OWN = "case-synthetic-a"

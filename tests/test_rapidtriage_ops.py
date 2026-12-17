@@ -5287,6 +5287,20 @@ class RapidTriageOpsTests(unittest.TestCase):
         self.assertEqual(client.get("/").status_code, 200)
 
     @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage operations API tests")
+    def test_api_rejects_the_test_client_host_outside_tests(self) -> None:
+        from rapidtriage.api.app import LOCAL_API_HOSTS
+
+        self.assertNotIn("testserver", LOCAL_API_HOSTS)
+        app = create_app(RunJobStore(), auth_token="secret")
+        headers = {"X-RapidTriage-Token": "secret"}
+        foreign = TestClient(app, base_url="http://testserver").get("/api/health", headers=headers)
+        self.assertEqual(foreign.status_code, 403, foreign.text)
+        self.assertEqual(TestClient(app).get("/api/health", headers=headers).status_code, 200)
+        with patch.dict(os.environ, {"RAPIDTRIAGE_ALLOWED_HOSTS": "testserver"}):
+            allowed = TestClient(app, base_url="http://testserver").get("/api/health", headers=headers)
+        self.assertEqual(allowed.status_code, 200, allowed.text)
+
+    @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage operations API tests")
     def test_api_requires_generated_token_by_default(self) -> None:
         app = create_app(RunJobStore())
         client = TestClient(app)
@@ -6800,7 +6814,9 @@ class RapidTriageOpsTests(unittest.TestCase):
             report_dir.chmod(0o755)
             limit = crash.MAX_CRASH_REPORTS
             for index in range(limit + 5):
-                (report_dir / f"crash-20200101T{index:06d}Z-0000abcd.json").write_text("{}", encoding="utf-8")
+                seeded = report_dir / f"crash-20200101T{index:06d}Z-0000abcd.json"
+                seeded.write_text("{}", encoding="utf-8")
+                seeded.chmod(0o644)
             (report_dir / "notes.json").write_text("{}", encoding="utf-8")
 
             with patch.dict("os.environ", {"RAPIDTRIAGE_CRASH_LOG_DIR": str(report_dir)}, clear=False):
@@ -6810,6 +6826,8 @@ class RapidTriageOpsTests(unittest.TestCase):
             if os.name != "nt":
                 self.assertEqual(report_dir.stat().st_mode & 0o777, 0o700)
                 self.assertEqual(report_path.stat().st_mode & 0o777, 0o600)
+                loose = [path.name for path in report_dir.glob("crash-*.json") if path.stat().st_mode & 0o077]
+                self.assertEqual(loose, [])
             kept = sorted(path.name for path in report_dir.glob("crash-*.json"))
             self.assertEqual(len(kept), limit)
             self.assertEqual(kept[-1], report_path.name)
@@ -6817,6 +6835,62 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertNotIn("crash-20200101T000005Z-0000abcd.json", kept)
             self.assertIn("crash-20200101T000006Z-0000abcd.json", kept)
             self.assertTrue((report_dir / "notes.json").exists())
+
+    def test_a_crash_report_is_still_written_when_permissions_and_pruning_fail(self) -> None:
+        from rapidtriage.core import crash
+
+        def refuse(*_args, **_kwargs):
+            raise PermissionError("operation not permitted")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            report_dir = Path(tmp_dir) / "crash-reports"
+            report_dir.mkdir()
+            for index in range(crash.MAX_CRASH_REPORTS + 2):
+                (report_dir / f"crash-20200101T{index:06d}Z-0000abcd.json").write_text("{}", encoding="utf-8")
+            with patch("os.chmod", refuse), patch("os.unlink", refuse), self.assertLogs(crash.__name__, "WARNING") as logs:
+                report = write_crash_report(RuntimeError("boom"), output_dir=report_dir)
+            self.assertTrue(Path(report["path"]).is_file())
+            self.assertRegex(report["crash_id"], r"^crash-[0-9TZ]+-[a-f0-9]{8}$")
+            self.assertTrue(any("crash report" in line for line in logs.output), logs.output)
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_crash_report_pruning_never_chmods_through_a_symlink_swapped_in_after_the_scan(self) -> None:
+        from rapidtriage.core import crash
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            report_dir = Path(tmp_dir) / "crash-reports"
+            report_dir.mkdir()
+            swapped = report_dir / "crash-20200101T000000Z-0000abcd.json"
+            swapped.write_text("{}", encoding="utf-8")
+            swapped.chmod(0o644)
+            outside = Path(tmp_dir) / "not-a-report.txt"
+            outside.write_text("synthetic", encoding="utf-8")
+            outside.chmod(0o644)
+            real_scandir = os.scandir
+
+            def scandir_then_swap(path):
+                yield from list(real_scandir(path))
+                swapped.unlink()
+                swapped.symlink_to(outside)
+
+            with patch.object(crash.os, "scandir", scandir_then_swap):
+                report = write_crash_report(RuntimeError("boom"), output_dir=report_dir)
+
+            self.assertTrue(Path(report["path"]).is_file())
+            self.assertTrue(swapped.is_symlink())
+            self.assertEqual(outside.stat().st_mode & 0o777, 0o644)
+
+    @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
+    def test_crash_report_listing_skips_a_report_pruned_while_it_is_listed(self) -> None:
+        """A dangling entry is what glob() sees when pruning removes the file before stat()."""
+        from rapidtriage.core.crash import list_crash_reports
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            report_dir = Path(tmp_dir)
+            report = write_crash_report(RuntimeError("boom"), output_dir=report_dir)
+            (report_dir / "crash-20200101T000000Z-0000abcd.json").symlink_to(report_dir / "gone.json")
+            listing = list_crash_reports(output_dir=report_dir)
+            self.assertEqual([item["crash_id"] for item in listing["reports"]], [report["crash_id"]])
 
     def test_crash_export_smoke_script_writes_release_evidence(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

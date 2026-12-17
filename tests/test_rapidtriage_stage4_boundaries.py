@@ -22,7 +22,6 @@ from rapidtriage.core.cloud_api import (
     CredentialScopedRedirectHandler,
     fetch_cloud_api_page,
     redact_headers,
-    redact_url,
     run_cloud_api_collection,
     strip_credential_headers,
     url_origin,
@@ -241,19 +240,6 @@ class Stage4HopValidationTests(unittest.TestCase):
         self.assertEqual(redacted["Accept-Language"], "en")
         for name in ("Cookie", "X-Auth-Token", "X-Goog-Api-Key"):
             self.assertEqual(redacted[name], "<REDACTED>")
-
-    def test_redact_url_masks_secret_query_params_and_userinfo(self) -> None:
-        redacted = redact_url(
-            "https://user:PASSSECRET@api.example.com/v1/items"
-            "?page=2&api_key=KEYSECRET&Access_Token=TOKSECRET&sig=SIGSECRET&q=a%20b"
-        )
-        for secret in ("PASSSECRET", "KEYSECRET", "TOKSECRET", "SIGSECRET"):
-            self.assertNotIn(secret, redacted)
-        self.assertIn("page=2", redacted)
-        self.assertIn("q=a%20b", redacted)
-        self.assertIn("api.example.com/v1/items", redacted)
-        plain = "https://api.example.com/v1/items?page=2"
-        self.assertEqual(redact_url(plain), plain)
 
 
 class Stage4PaginationCredentialTests(unittest.TestCase):

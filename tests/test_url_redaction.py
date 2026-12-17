@@ -2,6 +2,7 @@ import unittest
 
 from rapidtriage.artifacts.url_redaction import (
     REDACTED_VALUE,
+    is_sensitive_query_key,
     redact_text_urls,
     redact_url,
     redact_url_fields,
@@ -46,6 +47,65 @@ class UrlRedactionTests(unittest.TestCase):
         self.assertTrue(changed)
         self.assertEqual(values[1], "no url")
         self.assertNotIn("sid=1", values[0])
+
+    def test_compound_secret_key_names_masked_evidence_keys_kept(self) -> None:
+        names = (
+            "x-api-key",
+            "subscription-key",
+            "private_token",
+            "accessToken",
+            "sessionid",
+            "sessionId",
+            "jwt",
+            "pwd",
+            "passwd",
+            "client_assertion",
+            "X-Amz-Credential",
+            "code",
+        )
+        query = "&".join(f"{name}=SECRET{index}VALUE" for index, name in enumerate(names))
+        redacted = redact_url(f"https://api.example.com/v1/items?page=3&{query}")
+        for index in range(len(names)):
+            self.assertNotIn(f"SECRET{index}VALUE", redacted)
+        self.assertIn("page=3", redacted)
+        for name in ("keyword", "monkey", "author", "zipcode", "passage", "signup", "page", "q"):
+            self.assertFalse(is_sensitive_query_key(name), name)
+        kept = "https://api.example.com/v1/items?zipcode=12345&keyword=x&author=a&limit=5"
+        self.assertEqual(redact_url(kept), kept)
+
+    def test_placeholder_parameter_masks_userinfo_and_query(self) -> None:
+        redacted = redact_url(
+            "https://user:PASSSECRET@api.example.com/v1/items"
+            "?page=2&api_key=KEYSECRET&Access_Token=TOKSECRET&sig=SIGSECRET&q=a%20b",
+            placeholder="<REDACTED>",
+        )
+        self.assertEqual(
+            redacted,
+            "https://<REDACTED>@api.example.com/v1/items"
+            "?page=2&api_key=<REDACTED>&Access_Token=<REDACTED>&sig=<REDACTED>&q=a%20b",
+        )
+        self.assertNotIn(REDACTED_VALUE, redacted)
+        plain = "https://api.example.com/v1/items?page=2"
+        self.assertEqual(redact_url(plain, placeholder="<REDACTED>"), plain)
+
+    def test_userinfo_ends_at_last_at_sign_before_path(self) -> None:
+        self.assertEqual(redact_url("https://user:p@ss@host/x", placeholder="<R>"), "https://<R>@host/x")
+        self.assertEqual(redact_url("ftp://a@b:c@d@files.example.org/"), f"ftp://{REDACTED_VALUE}@files.example.org/")
+        for kept in (
+            "https://www.google.com/maps/@37.5,127.0,15z",
+            "mail alice@example.com",
+            "https://a.example.com/x?to=bob@example.com",
+            "https://a.example.com/u/@handle",
+        ):
+            self.assertEqual(redact_url(kept), kept)
+
+    def test_onedrive_authkey_and_php_session_masked(self) -> None:
+        names = ("authkey", "accesskey", "AWSAccessKeyId", "privatekey", "PHPSESSID", "passcode")
+        query = "&".join(f"{name}=SECRET{index}VALUE" for index, name in enumerate(names))
+        redacted = redact_url(f"https://onedrive.live.com/redir?resid=1&{query}")
+        for index in range(len(names)):
+            self.assertNotIn(f"SECRET{index}VALUE", redacted)
+        self.assertIn("resid=1", redacted)
 
 
 if __name__ == "__main__":

@@ -19,6 +19,7 @@ from rapidtriage.core import telemetry
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.telemetry.funnels import build_report
 from rapidtriage.core.telemetry.recorder import ACTIVE_ENV, DIR_ENV, DISABLE_ENV
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 T0 = dt.datetime(2026, 11, 2, 9, 0, tzinfo=dt.timezone.utc)
 

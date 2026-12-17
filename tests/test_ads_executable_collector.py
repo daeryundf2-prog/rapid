@@ -1,8 +1,11 @@
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from rapidtriage.artifacts.windows import filesystem
 from rapidtriage.artifacts.windows.filesystem import (
     collect_ads_stream_artifacts,
     collect_recovered_ads_artifacts,
@@ -60,3 +63,34 @@ class AdsExecutableCollectorTests(unittest.TestCase):
         hits, expected, summary = run_case({"rows": rows, "flagged": [0, 1]}, "ntfs.ads_executable")
         self.assertFalse(summary["rule_errors"])
         self.assertEqual(hits, expected)
+
+
+class NativeAdsPowerShellTests(unittest.TestCase):
+    """RAPID-RFIO-9: the live ADS scan root never becomes PowerShell source text."""
+
+    HOSTILE_ROOTS = (
+        "C:\\Evidence\\o'brien",
+        "C:\\Evidence\\\u2018; Remove-Item C:\\x; \u2019",
+        "C:\\Evidence\\\u201a$(calc)\u201b",
+        'C:\\Evidence\\"$env:USERNAME"`n',
+    )
+
+    def run_scan(self, root: Path) -> mock.MagicMock:
+        completed = subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with mock.patch.object(filesystem.os, "name", "nt"), mock.patch.object(filesystem.subprocess, "run", return_value=completed) as run:
+            list(filesystem.collect_native_ads_stream_artifacts(root))
+        return run
+
+    def test_root_travels_in_the_environment_not_the_command(self):
+        commands = set()
+        for raw in self.HOSTILE_ROOTS:
+            with self.subTest(root=raw):
+                run = self.run_scan(Path(raw))
+                argv = run.call_args.args[0]
+                self.assertIsInstance(argv, list)
+                script = argv[argv.index("-Command") + 1]
+                self.assertNotIn("Evidence", script)
+                self.assertIn(f"$env:{filesystem.ADS_ROOT_ENV}", script)
+                self.assertEqual(run.call_args.kwargs["env"][filesystem.ADS_ROOT_ENV], raw)
+                commands.add(tuple(argv))
+        self.assertEqual(len(commands), 1)

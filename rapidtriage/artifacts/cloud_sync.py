@@ -63,9 +63,11 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..core import collection_index
 from ..core.models import ArtifactRecord
 from ..core.sqlite_snapshot import open_sqlite_snapshot
 from ..core.submission import compute_hashes
+from ._shared import changed_source_record, read_hashed_source
 from ._walk import iter_evidence_paths
 from .url_redaction import redact_text_urls, redact_url, redact_url_fields, url_sha256
 
@@ -507,18 +509,6 @@ def is_sqlite(path: Path) -> bool:
     return read_head(path) == SQLITE_MAGIC
 
 
-def read_bounded(path: Path, limit: int) -> bytes:
-    size = file_size(path)
-    if size < 0:
-        raise CloudSyncParseError("읽기 실패")
-    if size > limit:
-        raise CloudSyncParseError(f"크기 상한 초과({size} > {limit} bytes)")
-    try:
-        return path.read_bytes()
-    except OSError as exc:
-        raise CloudSyncParseError(f"읽기 실패: {exc}") from exc
-
-
 def decode_text(data: bytes) -> str:
     if data.startswith(b"\xff\xfe"):
         return data[2:].decode("utf-16-le", errors="replace")
@@ -779,6 +769,7 @@ class CloudSyncCollector:
         self.log_bytes = 0
         self.google_stubs: list[Path] = []
         self.google_stubs_truncated = False
+        self.changed_sources: list[ArtifactRecord] = []
 
     # -- walk --
     def discover(self) -> None:
@@ -842,6 +833,7 @@ class CloudSyncCollector:
             if any(instance.client == client for instance in self.instances.values()):
                 continue
             yield self.trace_row(client, paths)
+        yield from self.changed_sources
 
     # -- Google Docs stubs (R5 L3) --
     def add_google_stub(self, path: Path) -> None:
@@ -872,7 +864,7 @@ class CloudSyncCollector:
             try:
                 if file_size(path) > MAX_GOOGLE_STUB_BYTES:
                     raise CloudSyncParseError("Google 문서 바로가기가 크기 상한을 넘습니다")
-                fields = parse_google_stub(read_bounded(path, MAX_GOOGLE_STUB_BYTES))
+                fields = parse_google_stub(self.read_bounded(path, MAX_GOOGLE_STUB_BYTES))
             except (CloudSyncParseError, OSError) as exc:
                 instance.error(path, exc)
                 continue
@@ -932,6 +924,25 @@ class CloudSyncCollector:
                 result = {}
         self.hash_cache[key] = result
         return result
+
+    def read_bounded(self, path: Path, limit: int) -> bytes:
+        """Whole file up to ``limit`` bytes; rows citing ``path`` carry the digest of these bytes."""
+        size = file_size(path)
+        if size < 0:
+            raise CloudSyncParseError("읽기 실패")
+        if size > limit:
+            raise CloudSyncParseError(f"크기 상한 초과({size} > {limit} bytes)")
+        try:
+            data, hashes = read_hashed_source(path, retain=limit + 1)
+        except collection_index.ChangedDuringCollectionError as exc:
+            self.changed_sources.append(changed_source_record(PARSER, path))
+            raise CloudSyncParseError(f"읽기 실패: {exc}") from exc
+        except OSError as exc:
+            raise CloudSyncParseError(f"읽기 실패: {exc}") from exc
+        if len(data) > limit:
+            raise CloudSyncParseError(f"크기 상한 초과({len(data)} > {limit} bytes)")
+        self.hash_cache[str(path)] = hashes
+        return data
 
     def record(
         self,
@@ -1054,7 +1065,7 @@ class CloudSyncCollector:
         locator = ""
         for path in ini_files:
             try:
-                text = decode_text(read_bounded(path, MAX_CONFIG_BYTES))
+                text = decode_text(self.read_bounded(path, MAX_CONFIG_BYTES))
             except CloudSyncParseError as exc:
                 instance.error(path, exc)
                 continue
@@ -1253,7 +1264,7 @@ class CloudSyncCollector:
             if role != "obfuscation-map":
                 continue
             try:
-                text = decode_text(read_bounded(path, MAX_OBFUSCATION_MAP_BYTES))
+                text = decode_text(self.read_bounded(path, MAX_OBFUSCATION_MAP_BYTES))
             except CloudSyncParseError as exc:
                 instance.error(path, exc)
                 continue
@@ -1288,7 +1299,7 @@ class CloudSyncCollector:
             self.log_files += 1
             limit = min(MAX_LOG_INFLATED_BYTES, remaining)
             try:
-                data = read_bounded(path, MAX_LOG_FILE_BYTES)
+                data = self.read_bounded(path, MAX_LOG_FILE_BYTES)
                 # The run-wide budget bounds what this file may contribute (inflated or plain): no overshoot.
                 version, body, base_offset, inflated, truncated = load_odl_body(data, limit)
             except Exception as exc:  # isolation: one unreadable log never drops the others
@@ -1386,7 +1397,7 @@ class CloudSyncCollector:
                 if role == "info-json":
                     yield from self.dropbox_info(instance, path)
                 elif role == "host-db":
-                    root = dropbox_host_root(read_bounded(path, MAX_CONFIG_BYTES))
+                    root = dropbox_host_root(self.read_bounded(path, MAX_CONFIG_BYTES))
                     if root and root not in instance.sync_roots:
                         # Older clients without info.json: host.db is the only sync-root source.
                         row = self.account_row(
@@ -1417,7 +1428,7 @@ class CloudSyncCollector:
 
     def dropbox_info(self, instance: ClientInstance, path: Path) -> Iterator[ArtifactRecord]:
         try:
-            payload = json.loads(decode_text(read_bounded(path, MAX_CONFIG_BYTES)))
+            payload = json.loads(decode_text(self.read_bounded(path, MAX_CONFIG_BYTES)))
         except json.JSONDecodeError as exc:
             raise CloudSyncParseError(f"info.json JSON 오류: {exc}") from exc
         if not isinstance(payload, Mapping):

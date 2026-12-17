@@ -50,6 +50,9 @@ REMOVE_ACTIVE_MESSAGE = "대기·진행 중인 처리 작업은 목록에서 지
 QUEUED_CONTROL_MESSAGE = "대기 중인 처리 작업은 시작한 뒤에 제어할 수 있습니다 (모두 취소는 바로 적용됩니다)"
 PLAN_NOT_WRITTEN_MESSAGE = "처리 작업이 아직 계획을 쓰지 않았습니다. 잠시 후 다시 시도하세요"
 SUPERSEDED_MESSAGE = "이 처리 작업의 출력 폴더는 이어서 실행한 처리 작업({})이 이어받았습니다. 진행 상황은 그 처리 작업에서 확인하세요"
+UNCONFINED_IMPORT_MESSAGE = (
+    "가져온 처리 작업의 요약 파일 위치가 기록되어 있지 않아 출력 파일을 제공하지 않습니다. 처리 작업 출력 폴더를 다시 가져오세요"
+)
 #: Runs executed at once by the served store; more runs wait ``queued`` (``wait: true`` included).
 RUN_WORKERS_ENV = "RAPIDTRIAGE_RUN_WORKERS"
 DEFAULT_RUN_WORKERS = 2
@@ -356,7 +359,7 @@ class RunJob:
         if origin == "imported" and isinstance(summary_payload, Mapping):
             # Catalogs saved before imports named the image hold the extraction folder as root.
             request = replace(request, root=summary_evidence_root(summary_payload) or request.root)
-        return cls(
+        job = cls(
             run_id=str(payload.get("run_id") or uuid.uuid4().hex[:12]),
             request=request,
             status=normalize_run_status(payload.get("status") or "failed"),
@@ -389,6 +392,14 @@ class RunJob:
             superseded_by=str(payload["superseded_by"]) if payload.get("superseded_by") else None,
             owner=str(payload["owner"]) if payload.get("owner") else None,
         )
+        if origin == "imported" and job.summary is not None:
+            # WHY: a catalog saved before imports were confined may still name the declared output_dir of a
+            # crafted summary; the folder the summary file was read from is the only evidence-backed one.
+            summary_path = imported_summary_path(job)
+            if summary_path is not None:
+                confine_imported_output_dir(job.summary, summary_path.parent)
+                job.request = replace(job.request, output_dir=str(job.summary["output_dir"]))
+        return job
 
 
 Revision = tuple[int, int, int, int, int]
@@ -666,7 +677,9 @@ class RunJobStore:
                     if is_relative_to(path, output_dir):
                         outputs[f"artifacts_{task.get('id')}"] = path
                 elif task.get("id") == "files" and task.get("status") == "completed":
-                    outputs["files"] = output_dir / "rapidtriage-files.json"
+                    files_path = (output_dir / "rapidtriage-files.json").resolve()
+                    if is_relative_to(files_path, output_dir):
+                        outputs["files"] = files_path
         return outputs
 
     def live_unavailable_message(self, run_id: str) -> str:
@@ -696,7 +709,7 @@ class RunJobStore:
         if output_name not in outputs:
             raise KeyError(output_name)
         output_path = Path(str(outputs[output_name])).expanduser().resolve()
-        output_dir = run_output_dir(job.summary)
+        output_dir = confined_run_output_dir(job)
         if not is_relative_to(output_path, output_dir):
             raise PermissionError(f"run output is outside output_dir: {output_path}")
         if not output_path.is_file():
@@ -710,7 +723,7 @@ class RunJobStore:
         outputs = job.summary.get("outputs")
         if not isinstance(outputs, Mapping):
             raise RuntimeError("run summary does not include outputs")
-        output_dir = run_output_dir(job.summary)
+        output_dir = confined_run_output_dir(job)
         files: list[dict[str, object]] = []
         for name, raw_path in sorted(outputs.items()):
             path = Path(str(raw_path)).expanduser().resolve()
@@ -751,6 +764,10 @@ class RunJobStore:
         if not isinstance(outputs, Mapping):
             raise ValueError("run summary does not include outputs")
         digest = hashlib.sha256(data).hexdigest()
+        declared_output_dir = summary.get("output_dir")
+        # WHY: the summary's output_dir and outputs are bytes of an imported artifact, not authority; served
+        # files are confined to the folder the summary file was read from (already checked against the roots).
+        output_dir_replaced = confine_imported_output_dir(summary, summary_path.parent)
 
         run_id = imported_run_id(str(summary_path.resolve()))
         safety = summary.get("safety")
@@ -758,7 +775,7 @@ class RunJobStore:
         request = RunRequest(
             root=summary_evidence_root(summary),
             mode=str(summary.get("mode") or ""),
-            output_dir=str(summary.get("output_dir") or summary_path.parent),
+            output_dir=str(summary["output_dir"]),
             input_kind=str(summary["input_kind"]) if summary.get("input_kind") else None,
             dry_run=bool(safety_options.get("dry_run", False)),
             read_only=bool(safety_options.get("read_only", False)),
@@ -796,6 +813,8 @@ class RunJobStore:
             "summary_sha256": digest,
             "summary_bytes": len(data),
         }
+        if output_dir_replaced:
+            details["declared_output_dir"] = declared_output_dir
         with self._lock:
             existing = self._jobs.get(run_id)
             if existing is None:
@@ -804,10 +823,10 @@ class RunJobStore:
                 )
             else:
                 prior_digest = imported_summary_sha256(existing)
-                if prior_digest == digest:
+                if prior_digest == digest and imported_summary_path(existing) is not None:
                     return existing  # the same bytes again: nothing to record
-                # A run imported before digests were recorded cannot be shown to hold the
-                # same bytes, so its next import is recorded as a revision too.
+                # WHY: a run imported before digests or the summary path were recorded cannot be shown to hold the
+                # same summary bytes from a known folder, so its next import is recorded as a revision too.
                 job.created_at = existing.created_at
                 job.started_at = existing.started_at
                 job.completed_at = existing.completed_at
@@ -819,7 +838,9 @@ class RunJobStore:
                     event_type="job-reimported",
                     status="completed",
                     message=(
-                        "Completed run re-imported with a changed summary"
+                        "Completed run re-imported; the registered import had no recorded summary path"
+                        if prior_digest == digest
+                        else "Completed run re-imported with a changed summary"
                         if prior_digest is not None
                         else "Completed run re-imported; the registered summary had no recorded digest"
                     ),
@@ -2554,6 +2575,34 @@ def imported_summary_sha256(job: RunJob) -> str | None:
     return None
 
 
+def imported_summary_path(job: RunJob) -> Path | None:
+    """Resolved summary file the run's latest import read (``None``: no import recorded its path)."""
+    for entry in reversed(job.transition_log):
+        if entry.get("event_type") in {"job-imported", "job-reimported"}:
+            details = entry.get("details")
+            path = details.get("summary_path") if isinstance(details, Mapping) else None
+            return Path(str(path)) if path else None
+    return None
+
+
+def confine_imported_output_dir(summary: dict[str, object], import_dir: Path) -> bool:
+    """Pin an imported summary's ``output_dir`` to ``import_dir`` (resolved); ``True`` when it was replaced.
+
+    A declared folder that resolves to ``import_dir`` is kept as written. Every reader that
+    serves run outputs confines them to :func:`run_output_dir`, so after this no imported
+    output resolves outside the folder the summary was imported from.
+    """
+    declared = summary.get("output_dir")
+    if isinstance(declared, str) and declared:
+        try:
+            if Path(declared).expanduser().resolve() == import_dir:
+                return False
+        except (OSError, RuntimeError):
+            pass
+    summary["output_dir"] = str(import_dir)
+    return True
+
+
 def summary_evidence_root(summary: Mapping[str, object]) -> str:
     """Evidence a run summary describes: the image for an image run, else the scanned folder.
 
@@ -2571,6 +2620,17 @@ def run_output_dir(summary: Mapping[str, object]) -> Path:
     if not isinstance(output_dir, str) or not output_dir:
         raise RuntimeError("run summary does not include output_dir")
     return Path(output_dir).expanduser().resolve()
+
+
+def confined_run_output_dir(job: RunJob) -> Path:
+    """:func:`run_output_dir` of a finished job whose output files may be served.
+
+    An imported run recorded before imports named their summary file keeps the output_dir
+    its summary declared; no folder can be shown to be the imported one, so it is refused.
+    """
+    if job.origin == "imported" and imported_summary_path(job) is None:
+        raise PermissionError(UNCONFINED_IMPORT_MESSAGE)
+    return run_output_dir(job.summary or {})
 
 
 def is_relative_to(path: Path, parent: Path) -> bool:
