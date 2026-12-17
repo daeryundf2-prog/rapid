@@ -26,7 +26,7 @@ def reject_unsafe_xml_constructs(xml_data: bytes | str) -> None:
 class _NoDoctypeTreeBuilder(ET.TreeBuilder):
     # WHY: expat reports every DOCTYPE after decoding the document, so the rejection
     # holds for any encoding the byte-level probe above cannot read.
-    def doctype(self, name: str, pubid: str | None, system: str | None) -> None:
+    def doctype(self, _name: str, _pubid: str | None, _system: str | None) -> None:
         raise UnsafeXmlError("XML DTD/entity declarations are disabled")
 
 
