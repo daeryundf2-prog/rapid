@@ -12,8 +12,6 @@ from __future__ import annotations
 
 import csv
 import hashlib
-import re
-import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -40,7 +38,6 @@ __all__ = [
     "build_artifact_export_workbook",
     "build_cover_fields",
     "infer_header_pairs",
-    "spreadsheet_csv_cell",
     "unique_sheet_title",
     "write_artifact_export_manifest",
 ]
@@ -54,8 +51,6 @@ MAX_SHEET_DATA_ROWS = MAX_SHEET_ROWS - 2
 # WHY: the .xlsx format refuses a sheet title over 31 characters (openpyxl raises InvalidSheetNameException past it).
 EXCEL_SHEET_NAME_MAX = 31
 _INVALID_SHEET_CHARS = frozenset("[]:*?/\\")
-# WHY: re.ASCII matches the console's JS \d (csv.ts) so evidence text such as "-٣" (non-ASCII digits) gets the same formula-guard prefix in both CSV exports.
-_PURE_NEGATIVE_NUMBER = re.compile(r"-\d+(?:\.\d+)?", re.ASCII)
 CONTROL_CHARS_COVER_KEY = "제어 문자 제거"
 
 # WHY: mirrors frontend/src/features/filters/typeLabels.ts's artifact type overrides so a sheet name matches the console's own label for the same artifact type.
@@ -121,26 +116,6 @@ def _safe_cell_value(sheet: WriteOnlyWorksheet, value: object, altered: Counter[
     cell = WriteOnlyCell(sheet, text)
     cell.data_type = "s"
     return cell
-
-
-def spreadsheet_csv_cell(value: object) -> object:
-    """``value`` for a CSV field that Excel may open: text Excel would run as a formula gets a leading ``'``.
-
-    Same rule as the console's selection CSV (``frontend/src/features/review/csv.ts`` ``csvCell``):
-    text starting with a tab or CR, or with ``= + - @`` after any leading whitespace or
-    invisible control/format characters, is prefixed unless it is a plain negative number.
-    Non-text values (numbers, ``None``) pass through unchanged.
-    """
-    if not isinstance(value, str):
-        return value
-    if value.startswith(("\t", "\r")):
-        return f"'{value}"
-    start = 0
-    while start < len(value) and (value[start].isspace() or unicodedata.category(value[start]) in {"Cc", "Cf"}):
-        start += 1
-    if value[start : start + 1] in {"=", "+", "-", "@"} and not _PURE_NEGATIVE_NUMBER.fullmatch(value):
-        return f"'{value}"
-    return value
 
 
 class ArtifactTypeSource:

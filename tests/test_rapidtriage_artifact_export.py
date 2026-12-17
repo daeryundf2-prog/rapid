@@ -17,11 +17,11 @@ from rapidtriage.core.artifact_export import (
     artifact_type_label,
     build_artifact_export_workbook,
     build_cover_fields,
-    spreadsheet_csv_cell,
     unique_sheet_title,
     write_artifact_export_manifest,
 )
 from rapidtriage.core.hash_cache import compute_hashes_fresh
+from rapidtriage.core.spreadsheet_cells import spreadsheet_csv_cell
 
 
 def synthetic_rows(count: int, *, prefix: str = "row") -> list[dict[str, object]]:

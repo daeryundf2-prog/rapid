@@ -11,8 +11,8 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..artifacts.media import MEDIA_HASH_PROFILES
-from ..core.artifact_export import spreadsheet_csv_cell
 from ..core.cross_tool import iter_rows as iter_cross_tool_rows
+from ..core.spreadsheet_cells import spreadsheet_csv_cell
 
 
 def compact_commercial_readiness_payload(payload: dict[str, object], *, limit: int) -> dict[str, object]:

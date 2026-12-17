@@ -18,8 +18,8 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
-from ..core.artifact_export import spreadsheet_csv_cell
 from ..core.models import ArtifactRecord
+from ..core.spreadsheet_cells import spreadsheet_csv_cell
 from ..core.submission import compute_hashes
 from .kakaotalk_windows import companion_files, inspect_sqlite_database
 from .windows.common import build_forensic_review, open_sqlite_snapshot
