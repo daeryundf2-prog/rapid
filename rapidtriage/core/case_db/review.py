@@ -7,12 +7,17 @@ import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ..case import REVIEW_STATUSES
 from ..forensic_accuracy import build_accuracy_gate
 from ..review_reporting_controls import build_review_reporting_contract
 from .base import (
     CaseDatabaseError,
 )
 from .constants import (
+    ANALYSIS_ID_RE,
+    ANALYSIS_ROW_TARGET,
+    REVIEW_TARGET_TABLES,
+    REVIEW_VERIFICATION_STATUSES,
     REVIEW_WORKFLOW_REPORT_GRADE_BLOCKERS,
     REVIEW_WORKFLOW_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     REVIEW_WORKFLOW_TRUSTED_DIFF_BLOCKER,
@@ -42,10 +47,13 @@ __all__ = [
     "build_source_review_handoff",
     "load_review_target_match",
     "normalize_review_priority",
+    "normalize_review_status",
     "normalize_source_citation_package",
     "normalize_tags",
+    "normalize_verification_status",
     "review_mark_to_dict",
     "review_queue_action",
+    "review_target_exists",
     "review_workflow_assessment",
     "saved_search_to_dict",
     "source_citation_package_hash",
@@ -208,10 +216,11 @@ def load_review_target_match(
     return None
 
 
-def normalize_tags(tags: Iterable[str]) -> list[str]:
+def normalize_tags(tags: Iterable[str] | str) -> list[str]:
+    """Stripped tags without blanks or repeats; a bare string is one tag, never its characters."""
     normalized = []
     seen = set()
-    for item in tags:
+    for item in [tags] if isinstance(tags, str) else tags:
         tag = str(item).strip()
         if not tag or tag in seen:
             continue
@@ -228,6 +237,40 @@ def normalize_review_priority(value: str) -> str:
     if normalized not in supported:
         raise CaseDatabaseError(f"unsupported review priority {normalized!r}; expected one of: {', '.join(sorted(supported))}")
     return normalized
+
+
+def normalize_review_status(value: str) -> str:
+    normalized = str(value).strip().lower()
+    if normalized not in REVIEW_STATUSES:
+        raise CaseDatabaseError(f"unsupported review status {normalized!r}; expected one of: {', '.join(REVIEW_STATUSES)}")
+    return normalized
+
+
+def normalize_verification_status(value: str) -> str:
+    normalized = str(value).strip().lower()
+    if normalized not in REVIEW_VERIFICATION_STATUSES:
+        raise CaseDatabaseError(
+            f"unsupported verification status {normalized!r}; expected one of: {', '.join(REVIEW_VERIFICATION_STATUSES)}"
+        )
+    return normalized
+
+
+def review_target_exists(connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str) -> bool:
+    """Whether the case holds the review target: its own row, never a same-id row of another case.
+
+    ``target_type`` must be one of ``REVIEW_TARGET_TYPES``. An ``analysis_row`` is not imported
+    into the case DB, so only its ``<analysis_id>/<record_index>`` form can be checked here.
+    """
+    if target_type == ANALYSIS_ROW_TARGET:
+        analysis_id, _, index = target_id.partition("/")
+        return index.isdigit() and ANALYSIS_ID_RE.fullmatch(analysis_id) is not None
+    return (
+        connection.execute(
+            f"SELECT 1 FROM {REVIEW_TARGET_TABLES[target_type]} WHERE id = ? AND case_id = ? LIMIT 1",
+            (target_id, case_id),
+        ).fetchone()
+        is not None
+    )
 
 
 def normalize_source_citation_package(package: object) -> dict[str, object]:

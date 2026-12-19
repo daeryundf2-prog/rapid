@@ -17,13 +17,13 @@ from ...core.commercial_readiness import (
 )
 from ...core.docs import SUPPORTED_DOC_EXTS
 from ...core.forensic_accuracy import build_accuracy_gate
+from ...core.hash_cache import compute_hashes_fresh
 from ...core.jobs import (
     is_relative_to,
 )
 from ...core.source_paths import (
     candidate_source_paths,
 )
-from ...core.submission import compute_hashes
 from .constants import (
     BROWSER_E2E_PERFORMANCE_CONTRACT_VERSION,
     DEFAULT_INTERNAL_VALIDATION_PACKAGE,
@@ -800,7 +800,10 @@ def build_run_validation_source_integrity(summary: Mapping[str, object]) -> dict
     if root.is_file():
         result["kind"] = "file"
         result["size"] = root.stat().st_size
-        result["hashes"] = compute_hashes(root)
+        # WHY: the validation package cites this source hash as evidence; read the bytes now instead of
+        # the metadata-keyed cache, which misses a same-size rewrite with a restored mtime timestamp.
+        result["hashes"] = compute_hashes_fresh(root)
+        result["hash_source"] = "fresh-file-read"
         result["hash_status"] = "computed"
     elif root.is_dir():
         result["kind"] = "directory"
@@ -837,7 +840,7 @@ def build_run_validation_output_hashes(summary: Mapping[str, object], *, output_
                 stat = path.stat()
                 row["size"] = stat.st_size
                 row["modified_at"] = dt_from_epoch(stat.st_mtime)
-                row["hashes"] = compute_hashes(path)
+                row["hashes"] = compute_hashes_fresh(path)
                 rows.append(row)
             else:
                 row["hash_status"] = "missing"

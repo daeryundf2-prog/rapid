@@ -1,11 +1,13 @@
-"""Run-wide artifact Excel export (core/artifact_export.py): sheets, titles, headers, manifest hashes."""
+"""Run-wide artifact Excel export (core/artifact_export.py): sheets, titles, headers, manifest hashes, formula-safe cells."""
 
 from __future__ import annotations
 
 import csv
+import re
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
 
 from openpyxl import load_workbook
@@ -19,6 +21,7 @@ from rapidtriage.core.artifact_export import (
     write_artifact_export_manifest,
 )
 from rapidtriage.core.hash_cache import compute_hashes_fresh
+from rapidtriage.core.spreadsheet_cells import spreadsheet_csv_cell
 
 
 def synthetic_rows(count: int, *, prefix: str = "row") -> list[dict[str, object]]:
@@ -146,6 +149,139 @@ class ArtifactExportTests(unittest.TestCase):
         self.assertEqual(xlsx_row["SHA-1"], actual_hashes["sha1"])
         self.assertEqual(xlsx_row["SHA-256"], actual_hashes["sha256"])
         self.assertEqual(int(xlsx_row["크기(byte)"]), output_path.stat().st_size)
+
+    def test_formula_like_evidence_text_stays_literal_in_xlsx(self) -> None:
+        output_path = self.root / "export-formula.xlsx"
+        texts = [
+            "=1+1",
+            '=HYPERLINK("http://127.0.0.1:9/x","a")',
+            "@SUM(A1)",
+            "+1",
+            "-1",
+            "#N/A",
+        ]
+        rows: list[dict[str, object]] = [{"value": text, "timestamp_utc": "t"} for text in texts]
+        rows += [{"value": 42, "timestamp_utc": -1.5}]
+        sources = [ArtifactTypeSource("startup-item", iter(rows), len(rows), [("value", "값"), ("timestamp_utc", "시각(UTC)")])]
+        cover = build_cover_fields(
+            run_id="r", case_id="c", generated_at="t", generated_by=None,
+            total_rows=len(rows), time_zone_label="UTC",
+            evidence_name="=cmd|' /C calc'!A0", evidence_integrity_state="s",
+        )
+
+        build_artifact_export_workbook(output_path, cover=cover, type_sources=sources)
+
+        with zipfile.ZipFile(output_path) as archive:
+            sheet_xml = {
+                name: archive.read(name).decode("utf-8")
+                for name in archive.namelist()
+                if name.startswith("xl/worksheets/sheet")
+            }
+        self.assertTrue(sheet_xml)
+        for name, xml in sheet_xml.items():
+            self.assertIsNone(re.search(r"<f[ >/]", xml), f"{name} holds a formula element")
+            self.assertNotIn('t="e"', xml, name)
+
+        workbook = load_workbook(output_path)
+        try:
+            data = [row[0] for row in workbook["시작 프로그램 항목"].iter_rows(min_row=3, values_only=True)]
+            self.assertEqual(data, [*texts, 42])
+            self.assertEqual(workbook["시작 프로그램 항목"]["B9"].value, -1.5)
+            self.assertEqual(workbook["시작 프로그램 항목"]["A9"].data_type, "n")
+            cover_rows = {row[0]: row[1] for row in workbook["표지"].iter_rows(values_only=True) if len(row) > 1}
+            self.assertEqual(cover_rows["증거명"], "=cmd|' /C calc'!A0")
+        finally:
+            workbook.close()
+
+    def test_spreadsheet_csv_cell_prefixes_formula_starts_only(self) -> None:
+        cases = {
+            "=1+1": "'=1+1",
+            "+1": "'+1",
+            "@SUM(A1)": "'@SUM(A1)",
+            "-x": "'-x",
+            " =1": "' =1",
+            "\u200b=1": "'\u200b=1",
+            "\tplain": "'\tplain",
+            "\rplain": "'\rplain",
+            "-1": "-1",
+            "-1.5": "-1.5",
+            "a=b": "a=b",
+            "-\u0663": "'-\u0663",
+            "-1.\u0665": "'-1.\u0665",
+            "": "",
+        }
+        for text, expected in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(spreadsheet_csv_cell(text), expected)
+        for value in (None, 7, -3, 1.5, True):
+            with self.subTest(value=value):
+                self.assertIs(spreadsheet_csv_cell(value), value)
+
+    def test_formula_like_type_label_and_header_stay_literal_in_xlsx(self) -> None:
+        output_path = self.root / "export-header.xlsx"
+        rows: list[dict[str, object]] = [{"value": "plain"}]
+        sources = [ArtifactTypeSource("=1+1", iter(rows), 1, [("value", '=HYPERLINK("http://127.0.0.1:9/x","h")')])]
+        cover = build_cover_fields(
+            run_id="r", case_id="c", generated_at="t", generated_by=None,
+            total_rows=1, time_zone_label="UTC", evidence_name="e", evidence_integrity_state="s",
+        )
+
+        build_artifact_export_workbook(output_path, cover=cover, type_sources=sources)
+
+        with zipfile.ZipFile(output_path) as archive:
+            for name in archive.namelist():
+                if name.startswith("xl/worksheets/sheet"):
+                    self.assertIsNone(re.search(r"<f[ >/]", archive.read(name).decode("utf-8")), name)
+        workbook = load_workbook(output_path)
+        try:
+            sheet = workbook["=1+1"]
+            self.assertEqual(sheet["A1"].value, "=1+1 (1건)")
+            self.assertEqual(sheet["A2"].value, '=HYPERLINK("http://127.0.0.1:9/x","h")')
+        finally:
+            workbook.close()
+
+    def test_control_characters_removed_from_cells_are_disclosed_on_the_cover(self) -> None:
+        output_path = self.root / "export-control.xlsx"
+        rows: list[dict[str, object]] = [
+            {"value": "REG\x00SZ\x00", "timestamp_utc": "t"},
+            {"value": "clean", "timestamp_utc": "t\x01"},
+            {"value": "clean", "timestamp_utc": "t"},
+        ]
+        sources = [ArtifactTypeSource("startup-item", iter(rows), len(rows), [("value", "값"), ("timestamp_utc", "시각(UTC)")])]
+        cover = build_cover_fields(
+            run_id="r", case_id="c", generated_at="t", generated_by=None,
+            total_rows=len(rows), time_zone_label="UTC", evidence_name="e", evidence_integrity_state="s",
+        )
+
+        stats = build_artifact_export_workbook(output_path, cover=cover, type_sources=sources)
+
+        self.assertEqual(stats["control_char_cells"], 2)
+        self.assertEqual(stats["sheets"][0]["control_char_cells"], 2)
+        workbook = load_workbook(output_path)
+        try:
+            self.assertEqual(workbook["시작 프로그램 항목"]["A3"].value, "REGSZ")
+            cover_rows = {row[0]: row[1] for row in workbook["표지"].iter_rows(values_only=True) if len(row) > 1}
+            self.assertIn("2개 셀", cover_rows["제어 문자 제거"])
+            self.assertIn("시작 프로그램 항목 2", cover_rows["제어 문자 제거"])
+        finally:
+            workbook.close()
+
+    def test_cover_says_when_no_cell_lost_control_characters(self) -> None:
+        output_path = self.root / "export-clean.xlsx"
+        rows = synthetic_rows(2)
+        sources = [ArtifactTypeSource("startup-item", iter(rows), len(rows), [("value", "값"), ("timestamp_utc", "시각(UTC)")])]
+        cover = build_cover_fields(
+            run_id="r", case_id="c", generated_at="t", generated_by=None,
+            total_rows=len(rows), time_zone_label="UTC", evidence_name="e", evidence_integrity_state="s",
+        )
+        stats = build_artifact_export_workbook(output_path, cover=cover, type_sources=sources)
+        self.assertEqual(stats["control_char_cells"], 0)
+        workbook = load_workbook(output_path)
+        try:
+            cover_rows = {row[0]: row[1] for row in workbook["표지"].iter_rows(values_only=True) if len(row) > 1}
+            self.assertEqual(cover_rows["제어 문자 제거"], "없음")
+        finally:
+            workbook.close()
 
     def test_200k_row_export_throughput(self) -> None:
         output_path = self.root / "export-200k.xlsx"

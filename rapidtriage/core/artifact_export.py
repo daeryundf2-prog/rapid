@@ -12,18 +12,25 @@ from __future__ import annotations
 
 import csv
 import hashlib
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from openpyxl import Workbook
-from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
+from openpyxl.cell import WriteOnlyCell
+from openpyxl.cell.cell import ERROR_CODES, ILLEGAL_CHARACTERS_RE
 
 from .. import __version__
 from .hash_cache import compute_hashes_fresh
 
+if TYPE_CHECKING:
+    from openpyxl.worksheet._write_only import WriteOnlyWorksheet
+
 __all__ = [
     "ARTIFACT_EXPORT_MANIFEST_NAME",
     "ARTIFACT_EXPORT_VERSION",
+    "CONTROL_CHARS_COVER_KEY",
     "COVER_SHEET_NAME",
     "MAX_SHEET_DATA_ROWS",
     "ArtifactTypeSource",
@@ -44,6 +51,7 @@ MAX_SHEET_DATA_ROWS = MAX_SHEET_ROWS - 2
 # WHY: the .xlsx format refuses a sheet title over 31 characters (openpyxl raises InvalidSheetNameException past it).
 EXCEL_SHEET_NAME_MAX = 31
 _INVALID_SHEET_CHARS = frozenset("[]:*?/\\")
+CONTROL_CHARS_COVER_KEY = "제어 문자 제거"
 
 # WHY: mirrors frontend/src/features/filters/typeLabels.ts's artifact type overrides so a sheet name matches the console's own label for the same artifact type.
 KOREAN_TYPE_LABELS: Mapping[str, str] = {
@@ -94,12 +102,20 @@ def unique_sheet_title(label: str, used: set[str]) -> str:
         counter += 1
 
 
-def _safe_cell_value(value: object) -> object:
+def _safe_cell_value(sheet: WriteOnlyWorksheet, value: object, altered: Counter[str]) -> object:
     if value is None or isinstance(value, (int, float, bool)):
         return value
     text = value if isinstance(value, str) else str(value)
-    # WHY: openpyxl raises IllegalCharacterError on control characters a forensic parser can legitimately recover (e.g. a NUL-padded registry string).
-    return ILLEGAL_CHARACTERS_RE.sub("", text)
+    # WHY: openpyxl raises IllegalCharacterError on control characters a forensic parser can legitimately recover (e.g. a NUL-padded registry string); each altered cell is counted so the cover discloses the changed evidence text.
+    text, removed = ILLEGAL_CHARACTERS_RE.subn("", text)
+    if removed:
+        altered[sheet.title] += 1
+    if not text.startswith("=") and text not in ERROR_CODES:
+        return text
+    # WHY: openpyxl stores evidence text starting with "=" as a live formula (=HYPERLINK, =WEBSERVICE) and "#N/A"-like text as an error; an inline-string cell keeps the exact characters inert.
+    cell = WriteOnlyCell(sheet, text)
+    cell.data_type = "s"
+    return cell
 
 
 class ArtifactTypeSource:
@@ -153,10 +169,21 @@ def build_cover_fields(
     }
 
 
-def _cover_rows(cover: Mapping[str, object]) -> Iterator[list[object]]:
+def _cover_rows(sheet: WriteOnlyWorksheet, cover: Mapping[str, object], altered: Counter[str]) -> Iterator[list[object]]:
     yield ["전체 아티팩트 내보내기 표지"]
     for key, value in cover.items():
-        yield [key, _safe_cell_value(value)]
+        yield [key, _safe_cell_value(sheet, value, altered)]
+
+
+def _control_chars_note(altered: Counter[str]) -> str:
+    total = sum(altered.values())
+    if not total:
+        return "없음"
+    per_sheet = ", ".join(f"{title} {count}" for title, count in altered.items())
+    return (
+        f"{total}개 셀 ({per_sheet}): 엑셀이 저장할 수 없는 제어 문자(NUL 등)를 지운 값입니다. "
+        "원래 값은 런 결과 파일에 그대로 있습니다."
+    )
 
 
 def build_artifact_export_workbook(
@@ -173,12 +200,17 @@ def build_artifact_export_workbook(
     Uses ``openpyxl.Workbook(write_only=True)``: rows are appended and flushed without ever
     holding the full sheet in memory, so a run with hundreds of thousands of rows across many
     types exports in bounded memory (measured at roughly 7,500 rows/s on this workstation for a
-    synthetic 200,000-row run — see ``tests/test_artifact_export.py``'s timing test).
+    synthetic 200,000-row run — see ``tests/test_rapidtriage_artifact_export.py``'s timing test).
+
+    Control characters the .xlsx format cannot store are removed from text cells; the cover's
+    last row (:data:`CONTROL_CHARS_COVER_KEY`) and the returned ``control_char_cells`` counts
+    (total and per sheet) say how many cells were changed that way.
     """
     workbook = Workbook(write_only=True)
     used_titles: set[str] = set()
+    altered: Counter[str] = Counter()
     cover_sheet = workbook.create_sheet(unique_sheet_title(COVER_SHEET_NAME, used_titles))
-    for row in _cover_rows(cover):
+    for row in _cover_rows(cover_sheet, cover, altered):
         cover_sheet.append(row)
 
     sheet_stats: list[dict[str, object]] = []
@@ -194,11 +226,11 @@ def build_artifact_export_workbook(
             this_part_count = min(remaining, MAX_SHEET_DATA_ROWS)
             title = label if part == 1 else f"{label} ({part})"
             sheet = workbook.create_sheet(unique_sheet_title(title, used_titles))
-            sheet.append([f"{label} ({this_part_count}건)"])
-            sheet.append(list(headers))
+            sheet.append([_safe_cell_value(sheet, f"{label} ({this_part_count}건)", altered)])
+            sheet.append([_safe_cell_value(sheet, header, altered) for header in headers])
             written = 0
             for row in row_iter:
-                sheet.append([_safe_cell_value(row.get(field)) for field in fields])
+                sheet.append([_safe_cell_value(sheet, row.get(field), altered) for field in fields])
                 written += 1
                 total_rows += 1
                 if progress is not None and total_rows % 5000 == 0:
@@ -206,7 +238,13 @@ def build_artifact_export_workbook(
                 if written >= this_part_count:
                     break
             sheet_stats.append(
-                {"type": source.type_id, "sheet": sheet.title, "part": part, "rows": written}
+                {
+                    "type": source.type_id,
+                    "sheet": sheet.title,
+                    "part": part,
+                    "rows": written,
+                    "control_char_cells": altered[sheet.title],
+                }
             )
             remaining -= written
             if written < this_part_count:
@@ -214,10 +252,12 @@ def build_artifact_export_workbook(
                 break
             part += 1
 
+    # WHY: the count is known only after every evidence row streamed; write-only mode still accepts a late row on the earlier cover sheet.
+    cover_sheet.append([CONTROL_CHARS_COVER_KEY, _control_chars_note(altered)])
     workbook.save(output_path)
     if progress is not None:
         progress(total_rows)
-    return {"sheets": sheet_stats, "total_rows": total_rows}
+    return {"sheets": sheet_stats, "total_rows": total_rows, "control_char_cells": sum(altered.values())}
 
 
 # WHY: an unlisted artifact field keeps its raw key as its header (never dropped) so a provider-specific field still shows in the sheet.

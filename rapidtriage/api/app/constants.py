@@ -459,7 +459,7 @@ WORKBENCH_SMOKE_SELECTORS = {
 }
 
 
-LOCAL_API_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
+LOCAL_API_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
 MUTATING_METHODS = {"POST", "PUT", "PATCH", "DELETE"}

@@ -687,6 +687,71 @@
 
 ### Fixed
 
+- Case DB review marks refuse a target row of another case and an unsupported target type,
+  in single and batch marks and in tag batches. They refuse review and verification statuses
+  outside the supported lists, keep a bare-string tag or keyword as one term, and read marks
+  back with the same case-id normalization as writes. Undo restores the tags that the undone
+  version changed. `case-review --status` help lists the accepted statuses.
+
+- Security: `kakaotalk-sqlcipher-probe --export-opened-dir` no longer runs shell commands
+  hidden in an evidence `.edb` file name. The database is copied to a fixed temporary name
+  and opened by argument, sqlcipher runs with `-batch -bail`, and a malformed key or path
+  is refused and recorded as `refused-unsafe-script-value`.
+
+- Security: the SQLite viewer (source preview, table pages, file search) stops evidence
+  queries after a 15-second budget and returns HTTP 422, so an endless recursive VIEW no
+  longer holds a request thread. In previews a row count that takes longer than 3 seconds is
+  skipped and marked (`row_count_status`) and the rest of the preview still loads.
+
+- Security: the artifact XLSX keeps evidence text such as `=HYPERLINK(…)` as literal cell
+  text, including the title and header rows, and its cover sheet states how many cells had
+  control characters such as NUL removed. The KakaoTalk CLI CSVs prefix formula-like cells
+  with `'` as the console CSV export already does, with the same digit rule.
+
+- Security: OCR decodes only JPEG/PNG/GIF/BMP/TIFF/WebP images whose header size is within
+  the 64M-pixel limit and skips others with a recorded reason; OpenCV's own decode ceiling
+  (`OPENCV_IO_MAX_IMAGE_PIXELS`) is set to the same limit when `rapidtriage` is imported.
+  Legacy `search_mode=regex` applies the search page's regex guard, so `(a+)+$` gets HTTP
+  400 instead of hanging the scan.
+
+- Security: `cloud-collect` sends only standard content headers (Accept, Content-Type,
+  User-Agent, …) after a redirect or next-page link changes origin, masks every other
+  header in `rapidtriage-cloud-collect.json`, and refuses an HTTPS-to-HTTP loopback hop
+  unless `--allow-insecure-http` is set. URL redaction across collectors is one routine that
+  masks user:password (up to the last `@`) and compound credential parameter names
+  (`x-api-key`, `private_token`, `accessToken`, `authkey`, `PHPSESSID`, …) while keeping
+  evidence keys such as `keyword`.
+
+- Security: XML parsing rejects any DOCTYPE inside the parser, so a UTF-16 document can no
+  longer expand internal entities. Crash reports are owner-only (folder `0700`, files `0600`
+  on macOS/Linux, older reports tightened without following symlinks) and only the newest
+  200 are kept; a failed prune never blocks writing the report. Every console response
+  carries `nosniff`, `no-referrer`, `X-Frame-Options: DENY` and `frame-ancestors 'none'`.
+  With server roots configured, source-file and preview refusals no longer reveal whether a
+  file outside the roots exists or where its path resolves.
+
+- Security: an imported run is confined to the folder its summary was imported from, so its
+  summary can no longer make the console serve files outside that folder (also through
+  symlinked outputs or `extract`); a run imported before the summary location was recorded
+  must be re-imported. macOS KakaoTalk detection runs `sqlcipher` on a private copy, so a
+  WAL-mode store no longer gets a `-shm` file next to the evidence.
+
+- Security: deleting or emptying `RAPIDTRIAGE_TOKENS_FILE` refuses every per-user token. xsqlite
+  export file names are path-safe from evidence table names, the Windows ADS scan passes its
+  root to PowerShell through an environment variable, FastAPI's own OpenTelemetry is off, the
+  API no longer accepts the `testserver` Host, and CI runs with `contents: read` with
+  pip-audit failing the build.
+
+- Artifact collectors hash exactly the bytes they parse, so a file replaced during collection
+  can no longer produce rows paired with another version's hash; indexed runs record a
+  "changed during collection" row. Without a temporary folder outside the evidence root the
+  snapshot stays in memory up to 256 MiB. Thumbnails, viewer hashes, hex-range citations and
+  validation-package hashes follow a file rewritten in place with its timestamp restored, and
+  a console citation without a hash says so.
+
+- Case notes, processing snapshots and audit receipts are written atomically; concurrent
+  saves no longer fail with 500 and a damaged notes file is an error, not "no notes".
+
 - The Rust E01 extraction no longer hands the whole image back to the Python engine when one
   output path is too long on Windows without the long-path opt-in: a directory from 248
   characters or a file from 260 counts as a per-file error, exactly as the Python engine does,

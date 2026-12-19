@@ -1214,7 +1214,7 @@ def build_parser() -> argparse.ArgumentParser:
     case_review.add_argument("--case-id", required=True, help="Case ID to update")
     case_review.add_argument("--target-type", required=True, help="Target type from case-search result")
     case_review.add_argument("--target-id", required=True, help="Target id from case-search result")
-    case_review.add_argument("--status", help="Review status such as relevant, notable, excluded, or follow_up")
+    case_review.add_argument("--status", help="Review status: unreviewed, relevant, needs-review, not-relevant, or excluded")
     case_review.add_argument("--verification-status", help="Verification status such as source_opened, cross_checked, verified, or rejected")
     case_review.add_argument("--tag", action="append", help="Review tag (repeatable)")
     case_review.add_argument("--note", help="Review note")

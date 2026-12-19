@@ -11,7 +11,11 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.cli import build_parser, main
-from rapidtriage.core.sqlite_wal import SqliteWalPreviewError, build_sqlite_wal_preview
+from rapidtriage.core.sqlite_wal import (
+    SqliteWalPreviewError,
+    build_sqlite_trusted_tool_command,
+    build_sqlite_wal_preview,
+)
 
 
 class RapidTriageSqliteWalPreviewTests(unittest.TestCase):
@@ -372,6 +376,70 @@ class RapidTriageSqliteWalPreviewTests(unittest.TestCase):
         self.assertEqual(diff["matches"][0]["matched_columns"], ["url", "visits"])
         self.assertEqual(payload["recovery_scope"]["trusted_semantic_match_count"], 1)
         self.assertEqual(payload["candidate_false_positive_profile"]["candidate_count"], 0)
+
+
+class XsqliteTableNameTests(unittest.TestCase):
+    """RAPID-RFIO-8: an evidence table name never steers the xsqlite output path or option parsing."""
+
+    def command(self, export_dir: Path, *names: str) -> list[str]:
+        profile = {"tables": [{"name": name} for name in names]}
+        return build_sqlite_trusted_tool_command("xsqlite", export_dir / "case.db", export_dir / "missing-wal", export_dir, profile)
+
+    def test_hostile_table_names_stay_inside_the_export_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            export_dir = Path(temp) / "trusted-tool-output"
+            for name in ("../../x", "a\nb", "..", "a\\..\\b", "c:x", "nul\x00byte", "\u202egnp.exe", ""):
+                with self.subTest(name=name):
+                    command = self.command(export_dir, name)
+                    self.assertIsInstance(command, list)
+                    output = Path(command[-1])
+                    self.assertEqual(output.parent, export_dir)
+                    self.assertTrue(output.name.endswith("-xsqlite.xlsx"), output.name)
+                    self.assertFalse(output.name.startswith("."), output.name)
+                    self.assertTrue(all(char.isprintable() for char in output.name), output.name)
+                    for separator in ("/", "\\", ":", "\x00"):
+                        self.assertNotIn(separator, output.name)
+
+    def test_original_name_is_passed_as_one_argument_and_names_are_kept_apart(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            export_dir = Path(temp)
+            hostile = self.command(export_dir, "../../x")
+            sibling = self.command(export_dir, "_.._x")
+            plain = self.command(export_dir, "urls")
+        self.assertEqual(hostile[-2], "../../x")
+        self.assertNotEqual(Path(hostile[-1]).name, Path(sibling[-1]).name)
+        self.assertEqual(Path(plain[-1]).name, "urls-xsqlite.xlsx")
+        self.assertEqual(plain[-2], "urls")
+
+    def test_option_like_or_nul_names_are_not_passed_as_the_table(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            export_dir = Path(temp)
+            command = self.command(export_dir, "--output=/tmp/x", "nul\x00byte", "visits")
+            fallback = self.command(export_dir, "-x")
+        self.assertEqual(command[-2], "visits")
+        self.assertEqual(fallback[-2], "sqlite_schema")
+
+    def test_profile_records_the_original_name_beside_the_safe_file_name(self) -> None:
+        def fake_runner(command, **_kwargs):
+            return subprocess.CompletedProcess(command, 0, stdout="", stderr="")
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            db_path = root / "case.db"
+            with contextlib.closing(sqlite3.connect(db_path)) as connection:
+                connection.execute('CREATE TABLE "../../x"(id INTEGER PRIMARY KEY)')
+                connection.commit()
+            payload = build_sqlite_wal_preview(
+                database_path=db_path,
+                output_dir=root / "out",
+                preferred_trusted_tool="xsqlite",
+                tool_resolver=lambda tool: f"/usr/bin/{tool}" if tool == "xsqlite" else None,
+                command_runner=fake_runner,
+            )
+        execution = payload["trusted_tool_profile"]["execution"]
+        self.assertEqual(execution["xsqlite_table"]["name"], "../../x")
+        self.assertEqual(execution["xsqlite_table"]["export_file"], Path(execution["command"][-1]).name)
+        self.assertNotIn("/", execution["xsqlite_table"]["export_file"])
 
 
 if __name__ == "__main__":

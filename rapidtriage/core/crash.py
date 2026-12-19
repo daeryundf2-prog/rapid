@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import hashlib
 import json
+import logging
 import os
 import platform
 import re
+import stat
 import traceback
 import uuid
 import zipfile
@@ -17,7 +20,13 @@ from . import telemetry
 from .forensic_accuracy import build_accuracy_gate
 from .telemetry.derive import crash_component
 
+_LOG = logging.getLogger(__name__)
+
 DEFAULT_CRASH_DIR = Path.home() / ".rapidtriage" / "crash-reports"
+# WHY: the dashboard lists 50 reports per page; 200 keeps four pages of history and a
+# burst of repeated failures while bounding the directory to a few megabytes.
+MAX_CRASH_REPORTS = 200
+_CRASH_REPORT_NAME = re.compile(r"^crash-[0-9TZ]+-[a-f0-9]{8}\.json$")
 CRASH_REPORTING_GAP_ID = "#105"
 CRASH_REPORT_TRUSTED_DIFF_BLOCKER_105 = "trusted-crash-redaction-export-diff-missing"
 CRASH_REPORT_TRUSTED_TOOLS = {"crash-redaction-checklist", "local-crash-export-log", "enterprise-no-upload-review"}
@@ -42,14 +51,14 @@ def crash_log_dir() -> Path:
 def list_crash_reports(*, output_dir: Path | None = None, limit: int = 50) -> dict[str, object]:
     directory = (output_dir or crash_log_dir()).expanduser().resolve()
     reports = []
-    for path in sorted(directory.glob("crash-*.json"), key=lambda item: item.stat().st_mtime, reverse=True):
+    for _mtime, path in sorted(_existing_reports_by_mtime(directory), key=lambda item: item[0], reverse=True):
         if len(reports) >= limit:
             break
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
+            reports.append(summarize_crash_report(path, payload))
         except (OSError, json.JSONDecodeError):
             continue
-        reports.append(summarize_crash_report(path, payload))
     dashboard = build_crash_trend_dashboard(reports, directory=directory)
     return {
         "command": "crash-reports",
@@ -63,6 +72,17 @@ def list_crash_reports(*, output_dir: Path | None = None, limit: int = 50) -> di
         "upload_enabled": False,
         "export_endpoint": "/api/crash-reports/{crash_id}/export",
     }
+
+
+def _existing_reports_by_mtime(directory: Path) -> list[tuple[float, Path]]:
+    """``(mtime, path)`` per report; one pruned between glob() and stat() is skipped, not an error."""
+    found: list[tuple[float, Path]] = []
+    for path in directory.glob("crash-*.json"):
+        try:
+            found.append((path.stat().st_mtime, path))
+        except OSError:
+            continue
+    return found
 
 
 def read_crash_report(crash_id: str, *, output_dir: Path | None = None) -> dict[str, object]:
@@ -185,7 +205,7 @@ def write_crash_report(
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     directory = (output_dir or crash_log_dir()).expanduser().resolve()
-    directory.mkdir(parents=True, exist_ok=True)
+    _ensure_private_crash_dir(directory)
     crash_id = f"crash-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
     report_path = directory / f"{crash_id}.json"
     if trusted_diff is None:
@@ -268,7 +288,8 @@ def write_crash_report(
         no_upload_manifest=no_upload_manifest,
         report_grade_validation_plan=validation_plan,
     )
-    report_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    _write_private_text(report_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    _prune_crash_reports(directory, keep=report_path)
     telemetry.record(
         "crash_reported",
         {
@@ -278,6 +299,84 @@ def write_crash_report(
         },
     )
     return {"crash_id": crash_id, "path": str(report_path), "payload": payload}
+
+
+def _ensure_private_crash_dir(directory: Path) -> None:
+    # WHY: exception messages in a report can name evidence paths and people.
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if os.name == "nt":
+        return
+    try:
+        if directory.stat().st_mode & 0o077:
+            os.chmod(directory, 0o700)
+    except OSError as exc:
+        _LOG.warning("crash report folder %s could not be made owner-only: %s", directory, exc)
+
+
+def _write_private_text(path: Path, text: str) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(text)
+
+
+def _prune_crash_reports(directory: Path, *, keep: Path) -> None:
+    """Keep the newest ``MAX_CRASH_REPORTS`` reports, owner-only; best effort, never raises.
+
+    One directory scan; then one unlink per surplus report and at most
+    ``MAX_CRASH_REPORTS - 1`` open/fstat/fchmod calls for the reports kept.
+    """
+    failures: list[str] = []
+    try:
+        # WHY: crash ids start with a fixed-width UTC timestamp, so name order is age order.
+        older = sorted(
+            entry.name
+            for entry in os.scandir(directory)
+            if entry.name != keep.name and _CRASH_REPORT_NAME.match(entry.name) and entry.is_file(follow_symlinks=False)
+        )
+    except OSError as exc:
+        _LOG.warning("crash report folder %s could not be pruned: %s", directory, exc)
+        return
+    surplus = max(0, len(older) - (MAX_CRASH_REPORTS - 1))
+    for name in older[:surplus]:
+        try:
+            os.unlink(directory / name)
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            failures.append(f"delete {name}: {exc}")
+    if os.name != "nt":
+        for name in older[surplus:]:
+            try:
+                _restrict_regular_file(directory / name)
+            except OSError as exc:
+                failures.append(f"restrict {name}: {exc}")
+    if failures:
+        _LOG.warning(
+            "crash report folder %s: %d crash report(s) could not be pruned or made owner-only (first: %s)",
+            directory,
+            len(failures),
+            failures[0],
+        )
+
+
+def _restrict_regular_file(path: Path) -> None:
+    """Make ``path`` 0600 through its own descriptor: a symlink or non-regular file is left alone."""
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+    try:
+        fd = os.open(path, flags)
+    except FileNotFoundError:
+        return
+    except OSError as exc:
+        # WHY: an evidence-path report swapped for a symlink after the scan is skipped, never chmodded through.
+        if exc.errno == errno.ELOOP:
+            return
+        raise
+    try:
+        status = os.fstat(fd)
+        if stat.S_ISREG(status.st_mode) and status.st_mode & 0o077:
+            os.fchmod(fd, 0o600)
+    finally:
+        os.close(fd)
 
 
 def missing_crash_report_trusted_diff() -> dict[str, object]:

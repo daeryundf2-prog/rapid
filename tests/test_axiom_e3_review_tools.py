@@ -327,6 +327,22 @@ class ReviewToolsRegressionTests(unittest.TestCase):
             self.assertEqual(last[0], "검사관 B")  # the deleter is the history actor
             self.assertEqual(json.loads(last[1])["reviewer"], "검사관 A")
 
+    def test_tag_batch_refuses_unknown_target_types_and_rows_of_another_case(self) -> None:
+        """QC-by-horon #2 / #3: the tag batch validates targets like mark_review does."""
+        self.database.create_case(case_id="CASE-OTHER", examiner="검사관 B")
+        with self.database.connect() as connection:
+            apply_schema(connection)
+            other_file = _insert_file(connection, "CASE-OTHER", "C:/other.txt", None)
+            tag = create_case_tag(connection, "CASE-R", name="교차 케이스")
+            for target in (
+                {"target_type": "bogus", "target_id": "999999"},
+                {"target_type": "file_record", "target_id": str(other_file)},
+            ):
+                with self.subTest(target=target), self.assertRaises(ReviewToolError) as raised:
+                    apply_tag_ids(connection, "CASE-R", [target], add_ids=[tag["id"]], actor="검사관 A")
+                self.assertIn(raised.exception.status, (404, 422))
+            self.assertEqual(connection.execute("SELECT COUNT(*) FROM review_mark").fetchone()[0], 0)
+
     def test_hash_propagation_without_a_scope_is_refused_when_the_case_has_several_runs(self) -> None:
         with self.database.connect() as connection:
             apply_schema(connection)

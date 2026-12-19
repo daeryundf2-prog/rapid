@@ -44,6 +44,7 @@ from rapidtriage.core.run.persist import (
     legacy_run_case_ids,
     run_case_id,
 )
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 try:
     from fastapi.testclient import TestClient

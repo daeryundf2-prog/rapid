@@ -8,6 +8,7 @@ import plistlib
 import sqlite3
 import struct
 import tempfile
+import threading
 import unittest
 import wave
 import zipfile
@@ -92,6 +93,27 @@ def api_test_client(store: RunJobStore | None = None, case_db_roots=None):
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
 class RapidTriageApiTests(unittest.TestCase):
+    def test_legacy_regex_search_rejects_catastrophic_patterns_with_400(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            run_dir = Path(temp)
+            evidence = run_dir / "notes.txt"
+            evidence.write_text("a" * 18 + "! PowerShell", encoding="utf-8")
+            docs_path = run_dir / "rapidtriage-docs.json"
+            docs_path.write_text(json.dumps({"candidates": [{"path": str(evidence), "kind": "txt"}], "results": []}), encoding="utf-8")
+            (run_dir / "rapidtriage-run-summary.json").write_text(
+                json.dumps({"output_dir": str(run_dir), "outputs": {"docs": str(docs_path)}}), encoding="utf-8"
+            )
+            store = RunJobStore()
+            run_id = store.import_completed_run(run_dir).run_id
+            client = api_test_client(store)
+            params = {"ocr": "false", "analysis": "false", "search_mode": "regex"}
+            rejected = client.get(f"/api/runs/{run_id}/search", params={**params, "keyword": r"(a+)+$"})
+            self.assertEqual(rejected.status_code, 400, rejected.text)
+            self.assertIn("정규식이 너무 복잡합니다", rejected.json()["detail"])
+            benign = client.get(f"/api/runs/{run_id}/search", params={**params, "keyword": r"power[s]hell"})
+            self.assertEqual(benign.status_code, 200, benign.text)
+            self.assertEqual(benign.json()["summary"]["match_count"], 1)
+
     def test_source_search_finds_sqlite_hits_after_legacy_5000_row_boundary(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             db_path = Path(temp) / "large.db"
@@ -771,6 +793,128 @@ class RapidTriageApiTests(unittest.TestCase):
         controls = payload["sqlite"]["commercial_uplift_evidence"]["reportability_decision"]["control_snapshot"]
         self.assertTrue(controls["sqlite_sidecar_review_required"])
 
+    def test_source_sqlite_viewer_cuts_unbounded_view_with_time_budget(self) -> None:
+        from rapidtriage.api.app import sqlite as sqlite_viewer
+
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            normal_path = root / "notes.db"
+            loop_path = root / "loop.db"
+            stall_path = root / "stall.db"
+            for db_path in (normal_path, loop_path, stall_path):
+                connection = sqlite3.connect(db_path)
+                try:
+                    connection.execute("CREATE TABLE notes(id INTEGER PRIMARY KEY, body TEXT)")
+                    connection.execute("INSERT INTO notes(body) VALUES ('bounded view')")
+                    connection.execute("CREATE VIEW note_bodies AS SELECT body FROM notes")
+                    if db_path == loop_path:
+                        connection.execute(
+                            "CREATE VIEW zz AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) SELECT x FROM c"
+                        )
+                    if db_path == stall_path:
+                        connection.execute(
+                            "CREATE VIEW stall AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) "
+                            "SELECT x FROM c WHERE x < 0"
+                        )
+                    connection.commit()
+                finally:
+                    connection.close()
+            run_dir = root / "run"
+            run_dir.mkdir()
+            summary_path = run_dir / "rapidtriage-run-summary.json"
+            summary_path.write_text(
+                json.dumps(
+                    {
+                        "profile_version": "rapidtriage-run-summary-v1",
+                        "mode": "fraud",
+                        "root": str(root),
+                        "output_dir": str(run_dir),
+                        "outputs": {"summary": str(summary_path)},
+                    }
+                ),
+                encoding="utf-8",
+            )
+            store = RunJobStore()
+            job = store.import_completed_run(run_dir)
+            client = api_test_client(store)
+
+            def bounded_get(route: str, params: dict[str, str]):
+                result = {}
+                worker = threading.Thread(
+                    target=lambda: result.update(response=client.get(f"/api/runs/{job.run_id}/{route}", params=params)),
+                    daemon=True,
+                )
+                worker.start()
+                worker.join(10)
+                self.assertFalse(worker.is_alive(), f"{route} still running after 10s")
+                return result["response"]
+
+            with (
+                patch.object(sqlite_viewer, "SQLITE_VIEWER_BUDGET_SECONDS", 1.0),
+                patch.object(sqlite_viewer, "SQLITE_VIEWER_COUNT_SECONDS", 0.2),
+            ):
+                for route, params in (
+                    ("source-sqlite-table", {"path": str(loop_path), "table": "zz"}),
+                    ("source-preview", {"path": str(stall_path)}),
+                    ("source-search", {"path": str(stall_path), "keyword": "bounded"}),
+                ):
+                    response = bounded_get(route, params)
+                    self.assertEqual(response.status_code, 422, f"{route}: {response.text}")
+                    self.assertIn("시간 예산", response.json()["detail"])
+                loop_preview = bounded_get("source-preview", {"path": str(loop_path)})
+                preview = bounded_get("source-preview", {"path": str(normal_path)})
+                page = bounded_get("source-sqlite-table", {"path": str(normal_path), "table": "note_bodies"})
+
+        self.assertEqual(loop_preview.status_code, 200, loop_preview.text)
+        loop_tables = {table["name"]: table for table in loop_preview.json()["sqlite"]["tables"]}
+        self.assertIsNone(loop_tables["zz"]["row_count"])
+        self.assertEqual(loop_tables["zz"]["row_count_status"], "time-budget-exceeded")
+        self.assertEqual(len(loop_tables["zz"]["rows"]), 10)
+        self.assertEqual(loop_tables["notes"]["row_count"], 1)
+        self.assertEqual(loop_tables["notes"]["row_count_status"], "counted")
+        self.assertEqual(preview.status_code, 200, preview.text)
+        tables = {table["name"]: table for table in preview.json()["sqlite"]["tables"]}
+        self.assertEqual(set(tables), {"notes", "note_bodies"})
+        self.assertEqual(tables["note_bodies"]["object_type"], "view")
+        self.assertEqual(tables["note_bodies"]["row_count"], 1)
+        self.assertEqual(page.status_code, 200, page.text)
+        self.assertEqual(page.json()["pagination"]["returned"], 1)
+
+    def test_source_sqlite_viewer_reads_fts5_views_of_evidence_schema(self) -> None:
+        from rapidtriage.api.app.sqlite import build_sqlite_preview, search_sqlite_file
+
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "chat.db"
+            connection = sqlite3.connect(db_path)
+            try:
+                connection.execute("CREATE VIRTUAL TABLE messages_fts USING fts5(body)")
+                connection.execute("INSERT INTO messages_fts(body) VALUES ('secret meeting at noon')")
+                connection.execute(
+                    "CREATE VIEW hits AS SELECT rowid AS hit_id, body, snippet(messages_fts, 0, '[', ']', '..', 4) AS snip, "
+                    "highlight(messages_fts, 0, '<', '>') AS marked, bm25(messages_fts) AS score "
+                    "FROM messages_fts WHERE messages_fts MATCH 'secret'"
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            preview = build_sqlite_preview(db_path)
+            matches, _, _ = search_sqlite_file(db_path, ["secret"], limit=10, context=20)
+
+        self.assertEqual(preview["preview_type"], "sqlite", preview.get("message"))
+        tables = {table["name"]: table for table in preview["sqlite"]["tables"]}
+        self.assertEqual(tables["hits"]["row_count"], 1)
+        self.assertEqual(tables["hits"]["rows"][0]["values"]["marked"], "<secret> meeting at noon")
+        self.assertIn("hits", {match["table"] for match in matches})
+
+    def test_sqlite_interrupt_detection_without_python_311_error_codes(self) -> None:
+        from rapidtriage.api.app import sqlite as sqlite_viewer
+
+        with patch.dict(sqlite3.__dict__):
+            sqlite3.__dict__.pop("SQLITE_INTERRUPT", None)
+            self.assertTrue(sqlite_viewer._sqlite_interrupted(sqlite3.OperationalError("interrupted")))
+            self.assertFalse(sqlite_viewer._sqlite_interrupted(sqlite3.OperationalError("no such column: rowid")))
+
     def test_source_sqlite_wal_preview_endpoint_links_sidecar_review_to_gui(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -898,6 +1042,17 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertEqual(args.port, 9000)
         self.assertEqual(args.reload, False)
         self.assertIsNone(args.crash_log_dir)
+
+    def test_fastapi_native_telemetry_is_off_even_when_the_environment_asks(self) -> None:
+        """RAPID-RS-7: no spans, metrics, exception logs or OTLP auto-export from FastAPI itself."""
+        with patch.dict(os.environ, {"FASTAPI_OTEL_AUTO_CONFIGURE": "true"}):
+            app = create_app(RunJobStore(), auth_token=TEST_API_TOKEN)
+        config = getattr(app, "_telemetry", None)
+        if config is None:
+            self.skipTest("installed FastAPI has no native telemetry")
+        for key in ("tracing", "metrics", "logs", "operation_spans", "auto_configure"):
+            self.assertIs(config[key], False, key)
+        self.assertFalse(app._native_telemetry.enabled())
 
     def test_health_and_index_are_available(self) -> None:
         client = api_test_client(RunJobStore())
@@ -4431,13 +4586,13 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(ensure.json()["case_id"], "run-out")
             self.assertFalse(ensure.json()["imported"])  # no second import of the same run
             database = ensure.json()["database"]
-            for target_id, status, include in (("a", "relevant", True), ("b", "relevant", False), ("c", "excluded", False)):
+            for target_id, status, include in (("x/0", "relevant", True), ("x/1", "relevant", False), ("x/2", "excluded", False)):
                 marked = client.post(
                     "/api/case-db/review",
                     json={
                         "database": database,
                         "case_id": "run-out",
-                        "target_type": "document",
+                        "target_type": "analysis_row",
                         "target_id": target_id,
                         "status": status,
                         "include_in_report": include,
@@ -4671,7 +4826,8 @@ class RapidTriageApiTests(unittest.TestCase):
             response = client.get(f"/api/runs/{run_id}/source-thumbnail", params={"path": str(photo), "size": 128})
             self.assertEqual(response.status_code, 200, response.text)
             self.assertEqual(response.headers["content-type"], "image/jpeg")
-            self.assertEqual(response.headers["cache-control"], "private, max-age=86400")
+            self.assertEqual(response.headers["cache-control"], "private, no-cache")
+            self.assertTrue(response.headers["etag"].startswith('"'))
             thumb_path = Path(temp) / "thumb.jpg"
             thumb_path.write_bytes(response.content)
             with Image.open(thumb_path) as thumb:
@@ -4679,8 +4835,9 @@ class RapidTriageApiTests(unittest.TestCase):
                 self.assertEqual(max(thumb.size), 128)
 
             digest = hashlib.sha256(str(photo.resolve()).encode("utf-8")).hexdigest()
-            cached = run_dir / "thumbs" / f"{digest}-128.jpg"
-            self.assertTrue(cached.is_file())
+            cached_files = list((run_dir / "thumbs").glob(f"{digest}-*-128.jpg"))
+            self.assertEqual(len(cached_files), 1)
+            cached = cached_files[0]
             self.assertEqual(cached.read_bytes(), response.content)
 
             # A second request is served from the cache file (marker bytes prove reuse).
@@ -4691,7 +4848,7 @@ class RapidTriageApiTests(unittest.TestCase):
 
             default = client.get(f"/api/runs/{run_id}/source-thumbnail", params={"path": str(photo)})
             self.assertEqual(default.status_code, 200)
-            self.assertTrue((run_dir / "thumbs" / f"{digest}-160.jpg").is_file())
+            self.assertEqual(len(list((run_dir / "thumbs").glob(f"{digest}-*-160.jpg"))), 1)
 
             outside = Path(temp) / "outside.jpg"
             Image.new("RGB", (8, 8)).save(outside, format="JPEG")
@@ -4719,6 +4876,39 @@ class RapidTriageApiTests(unittest.TestCase):
                     f"/api/runs/{run_id}/source-thumbnail", params={"path": str(photo), "size": 64}
                 )
             self.assertEqual(oversized.status_code, 413)
+
+    def test_source_thumbnail_follows_a_replaced_source_with_restored_mtime(self) -> None:
+        try:
+            from PIL import Image
+        except ModuleNotFoundError:
+            self.skipTest("Pillow is required for thumbnail tests")
+        with tempfile.TemporaryDirectory() as temp:
+            root, _run_dir, run_id, client = self._artifact_run_fixture(temp)
+            photo = root / "photo.png"
+            Image.new("RGB", (64, 64), (255, 0, 0)).save(photo, format="PNG")
+            params = {"path": str(photo), "size": 32}
+
+            first = client.get(f"/api/runs/{run_id}/source-thumbnail", params=params)
+            self.assertEqual(first.status_code, 200, first.text)
+            etag = first.headers["etag"]
+            self.assertIn("no-cache", first.headers["cache-control"])
+            revalidated = client.get(f"/api/runs/{run_id}/source-thumbnail", params=params, headers={"If-None-Match": etag})
+            self.assertEqual(revalidated.status_code, 304)
+            self.assertEqual(revalidated.headers["etag"], etag)
+
+            stat_result = photo.stat()
+            replacement = root / "replacement.png"
+            Image.new("RGB", (64, 64), (0, 0, 255)).save(replacement, format="PNG")
+            os.replace(replacement, photo)
+            os.utime(photo, ns=(stat_result.st_atime_ns, stat_result.st_mtime_ns))
+
+            second = client.get(f"/api/runs/{run_id}/source-thumbnail", params=params, headers={"If-None-Match": etag})
+            self.assertEqual(second.status_code, 200, second.text)
+            self.assertNotEqual(second.headers["etag"], etag)
+            with Image.open(io.BytesIO(second.content)) as thumb:
+                red, _green, blue = thumb.convert("RGB").getpixel((16, 16))
+            self.assertGreater(blue, 200)
+            self.assertLess(red, 60)
 
     def test_video_poster_rejects_an_archive_member_before_decoding(self) -> None:
         from fastapi import HTTPException
@@ -4821,7 +5011,7 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(seeks[0], (0, 3000.0))
 
             digest = hashlib.sha256(str(clip.resolve()).encode("utf-8")).hexdigest()
-            self.assertTrue((run_dir / "thumbs" / f"{digest}-128.jpg").is_file())
+            self.assertEqual(len(list((run_dir / "thumbs").glob(f"{digest}-*-128.jpg"))), 1)
 
     def test_video_poster_bounds_pixels_memory_time_and_parallel_decodes(self) -> None:
         """An 8K clip is shrunk before any copy, a bigger frame is refused, a stuck read times out,
@@ -5316,6 +5506,67 @@ class RapidTriageApiTests(unittest.TestCase):
             too_long = client.put(f"/api/runs/{run_id}/case-notes", json={"examiner": "x" * 201})
             self.assertEqual(too_long.status_code, 422)
             self.assertEqual(client.get("/api/runs/missing/case-notes").status_code, 404)
+
+    def test_concurrent_case_notes_writes_never_fail_or_show_readers_a_broken_file(self) -> None:
+        from rapidtriage.api.app.dashboard import read_case_notes, write_case_notes
+
+        with tempfile.TemporaryDirectory() as temp:
+            output_dir = Path(temp)
+            write_case_notes(output_dir, examiner="seed", summary="seed", updated_by=None)
+            writers = 16
+            barrier = threading.Barrier(writers + 4)
+            errors: list[str] = []
+            done = threading.Event()
+
+            def write(index: int) -> None:
+                barrier.wait()
+                try:
+                    for round_index in range(10):
+                        write_case_notes(
+                            output_dir, examiner=f"w{index}", summary=f"합성 {round_index}", updated_by=None
+                        )
+                except Exception as exc:
+                    errors.append(f"writer {index}: {exc!r}")
+
+            def read() -> None:
+                barrier.wait()
+                try:
+                    # WHY: a bounded, pausing reader keeps writers' Windows replace retries (open evidence file) from starving.
+                    for _ in range(400):
+                        if done.is_set():
+                            break
+                        notes = read_case_notes(output_dir)
+                        if not notes["exists"] or not notes["examiner"]:
+                            errors.append(f"reader saw {notes!r}")
+                            return
+                        done.wait(0.001)
+                except Exception as exc:
+                    errors.append(f"reader: {exc!r}")
+
+            readers = [threading.Thread(target=read) for _ in range(4)]
+            threads = [threading.Thread(target=write, args=(index,)) for index in range(writers)]
+            for thread in readers + threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            done.set()
+            for thread in readers:
+                thread.join()
+
+            self.assertEqual(errors, [])
+            stored = json.loads((output_dir / "rapidtriage-case-notes.json").read_text(encoding="utf-8"))
+            self.assertTrue(stored["examiner"].startswith("w"))
+            self.assertEqual(sorted(path.name for path in output_dir.iterdir()), ["rapidtriage-case-notes.json"])
+
+    def test_corrupt_case_notes_are_reported_instead_of_shown_as_no_notes(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            run_dir, run_id, client = self._dashboard_run_fixture(temp)
+            (run_dir / "rapidtriage-case-notes.json").write_text('{"examiner": "홍길', encoding="utf-8")
+            response = client.get(f"/api/runs/{run_id}/case-notes")
+            self.assertEqual(response.status_code, 500, response.text)
+            self.assertIn("rapidtriage-case-notes.json", response.json()["detail"])
+            (run_dir / "rapidtriage-case-notes.json").write_text("[]", encoding="utf-8")
+            self.assertEqual(client.get(f"/api/runs/{run_id}/case-notes").status_code, 500)
 
     def test_case_notes_and_dashboard_require_auth_token(self) -> None:
         client = TestClient(create_app(RunJobStore(), auth_token=TEST_API_TOKEN))

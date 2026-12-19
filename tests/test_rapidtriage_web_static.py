@@ -7,6 +7,7 @@ from rapidtriage.core.visible_capabilities import (
     build_visible_capability_response,
     validate_visible_capability_contract,
 )
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 

@@ -25,6 +25,7 @@ from rapidtriage.cli import main
 from rapidtriage.cli.helpers import resolve_reviewer_identity
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.jobs import RunJobStore
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TEST_API_TOKEN = "rapidtriage-reviewer-test-token"
 

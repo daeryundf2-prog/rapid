@@ -30,7 +30,6 @@ class ArtifactHelperGoldenTests(unittest.TestCase):
     def test_file_hashes(self) -> None:
         modules = [
             "rapidtriage.artifacts.macos",
-            "rapidtriage.artifacts.linux",
             "rapidtriage.artifacts.windows.execution",
             "rapidtriage.artifacts.windows.registry",
             "rapidtriage.artifacts.windows.search_index",
@@ -51,7 +50,6 @@ class ArtifactHelperGoldenTests(unittest.TestCase):
 
     def test_read_prefix(self) -> None:
         modules = [
-            "rapidtriage.artifacts.macos",
             "rapidtriage.artifacts.generic",
             "rapidtriage.artifacts.email",
             "rapidtriage.artifacts.windows.system",
@@ -115,6 +113,64 @@ class ArtifactHelperGoldenTests(unittest.TestCase):
                 self.assertEqual(parse_hex_bytes("01,ff,\\\n 0a,,"), b"\x01\xff\x0a")
                 self.assertEqual(parse_hex_bytes("01,zz"), b"")
                 self.assertEqual(parse_hex_bytes(""), b"")
+
+
+class HashedSnapshotTests(unittest.TestCase):
+    def test_large_input_spills_to_a_private_copy_hashed_while_copying(self) -> None:
+        from rapidtriage.artifacts._shared import hashed_snapshot
+
+        data = BINARY * 50
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "evidence.zip"
+            path.write_bytes(data)
+            with hashed_snapshot(path, memory_limit=1024) as snapshot:
+                copy = snapshot.local_path()
+                self.assertEqual(copy.name, path.name)
+                self.assertFalse(copy.is_relative_to(Path(tmp_dir)))
+                path.write_bytes(b"replaced after the snapshot")
+                with snapshot.open() as stream:
+                    self.assertEqual(stream.read(), data)
+                self.assertEqual(snapshot.size, len(data))
+                self.assertEqual(
+                    snapshot.hashes,
+                    {name: hashlib.new(name, data).hexdigest() for name in ("md5", "sha1", "sha256")},
+                )
+            self.assertFalse(copy.exists())
+
+    def test_retained_prefix_keeps_the_whole_file_digest(self) -> None:
+        from rapidtriage.artifacts._shared import read_hashed_source
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "evidence.bin"
+            path.write_bytes(BINARY)
+            prefix, hashes = read_hashed_source(path, algorithms=("sha256",), retain=4)
+            self.assertEqual(prefix, BINARY[:4])
+            self.assertEqual(hashes, {"sha256": hashlib.sha256(BINARY).hexdigest()})
+
+    def test_without_a_scratch_directory_large_input_stays_in_memory_up_to_the_cap(self) -> None:
+        import errno
+        from unittest import mock
+
+        from rapidtriage.artifacts import _shared, android
+
+        data = BINARY * 50
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(_shared.collection_index, "scratch_directory", return_value=None):
+            path = Path(tmp_dir) / "evidence.apk"
+            path.write_bytes(data)
+            with _shared.hashed_snapshot(path, memory_limit=1024) as snapshot:
+                self.assertEqual(snapshot.read(), data)
+                self.assertEqual(snapshot.hashes["sha256"], hashlib.sha256(data).hexdigest())
+            with mock.patch.object(_shared, "SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT", 2048):
+                with self.assertRaises(OSError) as raised, _shared.hashed_snapshot(path, memory_limit=1024):
+                    pass
+                self.assertEqual(raised.exception.errno, errno.ENOSPC)
+
+                def small_snapshot(source: Path, **options: object):
+                    return _shared.hashed_snapshot(source, **{"memory_limit": 1024, **options})
+
+                with mock.patch.object(android, "hashed_snapshot", small_snapshot):
+                    record = android.build_apk_record(path)
+            self.assertEqual(record.details["hashes"]["sha256"], hashlib.sha256(data).hexdigest())
 
 
 class KakaoTalkHelperGoldenTests(unittest.TestCase):

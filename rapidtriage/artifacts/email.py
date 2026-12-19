@@ -16,8 +16,7 @@ from xml.parsers.expat import ExpatError
 
 from ..core.forensic_accuracy import build_accuracy_gate
 from ..core.models import ArtifactRecord
-from ..core.submission import compute_hashes
-from ._shared import read_prefix, sha256_text
+from ._shared import read_hashed_source, read_prefix, sha256_text
 from ._walk import iter_evidence_paths
 from .email_clients import (
     THUNDERBIRD,
@@ -222,9 +221,9 @@ class EmailArtifactsProvider:
                 if os.path.normcase(os.path.normpath(str(path))) in consumed:
                     continue
             if path.is_file() and path.suffix.lower() in {".pst", ".ost"}:
-                # One hash of the container, shared by the string inventory and the pffexport/readpst run.
-                source_hashes = compute_hashes(path)
-                yield collect_mail_container(path, source_hashes=source_hashes)
+                # WHY: The container digest and its string-inventory prefix come from one read of the PST bytes.
+                blob, source_hashes = read_hashed_source(path, retain=CONTAINER_SCAN_LIMIT)
+                yield collect_mail_container(path, source_hashes=source_hashes, blob=blob)
                 yield from collect_outlook_rows(path, source_hashes=source_hashes)
             elif path.is_file() and path.suffix.lower() in EMAIL_SUFFIXES:
                 yield from collect_email_path(path)
@@ -293,21 +292,14 @@ def collect_email_path(path: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_eml(path: Path) -> Iterable[ArtifactRecord]:
-    source_hashes = compute_hashes(path)
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return
+    data, source_hashes = read_hashed_source(path)
     message = email.message_from_bytes(data, policy=policy.default)
     yield build_message_record(path, source_hashes, 0, message, source_format="eml", raw=data)
 
 
 def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
-    source_hashes = compute_hashes(path)
-    try:
-        data, container = split_emlx(path.read_bytes())
-    except OSError:
-        return
+    data, source_hashes = read_hashed_source(path)
+    data, container = split_emlx(data)
     message = email.message_from_bytes(data, policy=policy.default)
     yield build_message_record(
         path,
@@ -322,21 +314,13 @@ def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_maildir_message(path: Path) -> Iterable[ArtifactRecord]:
-    source_hashes = compute_hashes(path)
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return
+    data, source_hashes = read_hashed_source(path)
     message = email.message_from_bytes(data, policy=policy.default)
     yield build_message_record(path, source_hashes, 0, message, source_format="maildir", raw=data)
 
 
 def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
-    source_hashes = compute_hashes(path)
-    try:
-        data = path.read_bytes()
-    except OSError:
-        return
+    data, source_hashes = read_hashed_source(path)
     chunks = re.split(rb"\n(?=From [^\n]+\n)", data)
     emitted = 0
     next_offset = 0
@@ -379,9 +363,13 @@ def collect_extensionless_mbox(path: Path) -> Iterable[ArtifactRecord]:
     yield from collect_mbox(path)
 
 
-def collect_mail_container(path: Path, *, source_hashes: Mapping[str, str] | None = None) -> ArtifactRecord:
-    source_hashes = dict(source_hashes) if source_hashes and source_hashes.get("sha256") else compute_hashes(path)
-    blob = read_prefix(path, CONTAINER_SCAN_LIMIT)
+def collect_mail_container(
+    path: Path, *, source_hashes: Mapping[str, str] | None = None, blob: bytes | None = None
+) -> ArtifactRecord:
+    """``blob`` is the container prefix read together with ``source_hashes``."""
+    if source_hashes is None or blob is None:
+        blob, source_hashes = read_hashed_source(path, retain=CONTAINER_SCAN_LIMIT)
+    source_hashes = dict(source_hashes)
     emails = sorted({item.decode("ascii", errors="ignore") for item in EMAIL_RE.findall(blob)})[:MAX_CONTAINER_CANDIDATES]
     subjects = sorted({decode_bytes(item) for item in SUBJECT_RE.findall(blob) if decode_bytes(item)})[:MAX_CONTAINER_CANDIDATES]
     strings = bounded_strings(blob)[:MAX_CONTAINER_CANDIDATES]

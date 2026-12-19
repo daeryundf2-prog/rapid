@@ -13,6 +13,7 @@ from unittest import mock
 
 from rapidtriage.cli import build_parser, main
 from rapidtriage.core import case_db as case_db_module
+from rapidtriage.core.case import REVIEW_STATUSES
 from rapidtriage.core.case_db import (
     SCHEMA_VERSION,
     CaseDatabase,
@@ -52,6 +53,7 @@ from rapidtriage.core.case_db import (
     timezone_validation_core_accuracy_gates,
     validation_warning_ux_core_accuracy_gates,
 )
+from rapidtriage.core.case_db.review import normalize_tags
 from rapidtriage.core.sample_case import run_sample_workflow
 from tests.test_rapidtriage_macos_artifacts import build_macos_fixture
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
@@ -3200,3 +3202,94 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
             output_payload = json.loads(output_path.read_text(encoding="utf-8"))
             printed_payload = json.loads(stdout.getvalue())
             self.assertEqual(output_payload["summary"], printed_payload["summary"])
+
+
+class ReviewMarkTargetValidationTests(unittest.TestCase):
+    """QC-by-horon findings 1-3, 5, 6: what a review mark write accepts and how it is read back."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.database = open_case_database(Path(self.temp.name) / "case.db")
+        self.database.create_case(case_id="CASE-A")
+        self.database.create_case(case_id="CASE-B")
+        with self.database.connect() as connection:
+            self.own_id = self._artifact(connection, "CASE-A", "CASE-A-ART-000001")
+            self.other_id = self._artifact(connection, "CASE-B", "CASE-B-ART-000001")
+
+    def tearDown(self) -> None:
+        self.temp.cleanup()
+
+    @staticmethod
+    def _artifact(connection: sqlite3.Connection, case_id: str, citation_id: str) -> str:
+        cursor = connection.execute(
+            "INSERT INTO artifact (citation_id, case_id, artifact_type, parser_name, title, created_at) "
+            "VALUES (?, ?, 'test', 'synthetic', 'title', '2026-12-17T00:00:00+00:00')",
+            (citation_id, case_id),
+        )
+        return str(cursor.lastrowid)
+
+    def _mark_count(self) -> int:
+        with self.database.connect() as connection:
+            return int(connection.execute("SELECT COUNT(*) FROM review_mark").fetchone()[0])
+
+    def test_bare_string_tags_and_keywords_stay_one_term(self) -> None:
+        self.assertEqual(normalize_tags("credential"), ["credential"])
+        mark = self.database.mark_review(
+            case_id="CASE-A", target_type="artifact", target_id=self.own_id, status="relevant", tags="credential"
+        )
+        self.assertEqual(mark["tags"], ["credential"])
+        merged = self.database.mark_review(
+            case_id="CASE-A", target_type="artifact", target_id=self.own_id, add_tags="foo"
+        )
+        self.assertEqual(merged["tags"], ["credential", "foo"])
+        saved = self.database.save_search(case_id="CASE-A", name="secret", keywords="secret")
+        self.assertEqual(saved["filters"]["keywords"], ["secret"])
+
+    def test_unknown_target_type_is_refused(self) -> None:
+        for target_type in ("bogus", "", "case"):
+            with self.subTest(target_type=target_type), self.assertRaises(CaseDatabaseError):
+                self.database.mark_review(case_id="CASE-A", target_type=target_type, target_id="999999", status="relevant")
+        with self.assertRaises(CaseDatabaseError):
+            self.database.mark_reviews_batch(
+                case_id="CASE-A", targets=[{"target_type": "bogus", "target_id": "1"}], status="relevant"
+            )
+        self.assertEqual(self._mark_count(), 0)
+        # WHY: analysis-workbench rows are not case-DB schema tables but are a supported target (run_locator).
+        row = self.database.mark_review(case_id="CASE-A", target_type="analysis_row", target_id="a1/0", status="relevant")
+        self.assertEqual(row["target_type"], "analysis_row")
+
+    def test_target_row_of_another_case_is_refused(self) -> None:
+        with self.assertRaises(CaseDatabaseError) as raised:
+            self.database.mark_review(case_id="CASE-A", target_type="artifact", target_id=self.other_id, status="relevant")
+        self.assertIn("review target not found", str(raised.exception))
+        with self.assertRaises(CaseDatabaseError):
+            self.database.mark_reviews_batch(
+                case_id="CASE-A",
+                targets=[
+                    {"target_type": "artifact", "target_id": self.own_id},
+                    {"target_type": "artifact", "target_id": self.other_id},
+                ],
+                status="relevant",
+            )
+        self.assertEqual(self._mark_count(), 0)
+        mark = self.database.mark_review(case_id="CASE-B", target_type="artifact", target_id=self.other_id, status="relevant")
+        self.assertEqual(mark["case_id"], "CASE-B")
+
+    def test_get_review_mark_normalizes_case_id_like_the_writer(self) -> None:
+        self.database.mark_review(case_id="CASE A", target_type="artifact", target_id=self.own_id, status="relevant")
+        mark = self.database.get_review_mark("CASE A", target_type="artifact", target_id=self.own_id)
+        self.assertEqual((mark["case_id"], mark["status"]), ("CASE-A", "relevant"))
+
+    def test_status_and_verification_status_must_be_supported_values(self) -> None:
+        for fields in ({"status": "totally-bogus"}, {"verification_status": "nope"}):
+            with self.subTest(fields=fields), self.assertRaises(CaseDatabaseError):
+                self.database.mark_review(case_id="CASE-A", target_type="artifact", target_id=self.own_id, **fields)
+        self.assertEqual(self._mark_count(), 0)
+        for status in REVIEW_STATUSES:
+            mark = self.database.mark_review(case_id="CASE-A", target_type="artifact", target_id=self.own_id, status=status)
+            self.assertEqual(mark["status"], status)
+        for verification in ("unverified", "source_opened", "hash_verified", "cross_tool_verified", "verified"):
+            mark = self.database.mark_review(
+                case_id="CASE-A", target_type="artifact", target_id=self.own_id, verification_status=verification
+            )
+            self.assertEqual(mark["verification_status"], verification)

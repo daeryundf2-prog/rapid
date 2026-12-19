@@ -19,6 +19,7 @@ except ModuleNotFoundError:  # pragma: no cover - optional dependency
 
 from rapidtriage.core.derived.stage import run_derived_stage
 from rapidtriage.core.jobs import RunJobStore
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TOKEN = "derived-test-token"
 SECRET = "Bearer-eyJhbGciOiJIUzI1NiJ9.secret-token-value"

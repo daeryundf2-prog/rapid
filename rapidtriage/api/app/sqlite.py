@@ -5,13 +5,15 @@ import hashlib
 import json
 import sqlite3
 import struct
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import HTTPException
 
 from ...core.forensic_accuracy import build_accuracy_gate
+from ...core.search_index.engine import PROGRESS_OPCODES, Budget
 from ...core.sqlite_snapshot import open_sqlite_snapshot
 from .constants import (
     FUNCTIONAL_SCALE_BATCH_ID,
@@ -51,6 +53,66 @@ from .viewer_core import (
     viewer_workflow_reportability_decision,
 )
 
+# WHY: one wall-clock cap for every query of a request, because an evidence SQLite VIEW runs on COUNT/SELECT.
+SQLITE_VIEWER_BUDGET_SECONDS = 15.0
+# WHY: a preview row count is optional evidence context; a slow COUNT on one table or VIEW must not spend the request budget.
+SQLITE_VIEWER_COUNT_SECONDS = 3.0
+_SQLITE_INTERRUPT = getattr(sqlite3, "SQLITE_INTERRUPT", 9)
+
+
+def _sqlite_interrupted(exc: sqlite3.Error) -> bool:
+    code = getattr(exc, "sqlite_errorcode", None)
+    if code is None:
+        return str(exc) == "interrupted"
+    return code == _SQLITE_INTERRUPT
+
+
+class SqliteViewerBudget:
+    """Request-wide wall-clock budget plus an optional tighter cap on one statement."""
+
+    def __init__(self, seconds: float) -> None:
+        self.request = Budget(seconds)
+        self.statement: Budget | None = None
+
+    def expired(self) -> bool:
+        return self.request.expired() or (self.statement is not None and self.statement.expired())
+
+    @contextmanager
+    def statement_limit(self, seconds: float) -> Iterator[Budget]:
+        self.statement = Budget(seconds)
+        try:
+            yield self.statement
+        finally:
+            self.statement = None
+
+
+@contextmanager
+def open_sqlite_viewer_snapshot(
+    source_path: Path, *, provenance: dict[str, object] | None = None
+) -> Iterator[tuple[sqlite3.Connection, SqliteViewerBudget]]:
+    """Read-only snapshot whose queries run under one request time budget.
+
+    Counting or paging an evidence VIEW executes it, and a recursive CTE view
+    never finishes; the progress handler interrupts the running statement so
+    the request thread is released.
+    """
+    with open_sqlite_snapshot(source_path, provenance=provenance) as connection:
+        seconds = SQLITE_VIEWER_BUDGET_SECONDS
+        budget = SqliteViewerBudget(seconds)
+        connection.set_progress_handler(lambda: 1 if budget.expired() else 0, PROGRESS_OPCODES)
+        try:
+            yield connection, budget
+        except sqlite3.OperationalError as exc:
+            if _sqlite_interrupted(exc) and budget.request.reason is not None:
+                raise HTTPException(
+                    status_code=422,
+                    detail=(
+                        f"SQLite 조회를 시간 예산({seconds:g}초) 안에 끝내지 못해 중단했습니다. "
+                        "끝나지 않는 VIEW나 매우 큰 테이블이 있을 수 있습니다."
+                    ),
+                ) from exc
+            raise
+
 
 def first_sqlite_table_name(source_path: Path) -> str:
     if not is_sqlite_candidate(source_path):
@@ -68,12 +130,12 @@ def first_sqlite_table_name(source_path: Path) -> str:
 def build_sqlite_preview(source_path: Path, *, run_id: str | None = None) -> dict[str, object]:
     provenance: dict[str, object] = {}
     try:
-        with open_sqlite_snapshot(source_path, provenance=provenance) as connection:
+        with open_sqlite_viewer_snapshot(source_path, provenance=provenance) as (connection, budget):
             database_metadata = sqlite_database_metadata(connection, source_path)
             database_metadata["sqlite_snapshot"] = provenance
             tables = list_sqlite_tables(connection)
             previews = [
-                preview_sqlite_table(connection, table, source_path=source_path)
+                preview_sqlite_table(connection, table, source_path=source_path, budget=budget)
                 for table in tables[:SQLITE_PREVIEW_TABLE_LIMIT]
             ]
             table_page_profile = sqlite_table_page_profile(run_id=run_id, source_path=source_path, tables=previews)
@@ -604,7 +666,9 @@ def sqlite_wal_sidecar_info(path: Path) -> dict[str, object]:
     return {**info, "header": header}
 
 
-def preview_sqlite_table(connection: sqlite3.Connection, table: str, *, source_path: Path | None = None) -> dict[str, object]:
+def preview_sqlite_table(
+    connection: sqlite3.Connection, table: str, *, source_path: Path | None = None, budget: SqliteViewerBudget
+) -> dict[str, object]:
     quoted = quote_sqlite_identifier(table)
     column_rows = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
     column_details = [
@@ -634,10 +698,17 @@ def preview_sqlite_table(connection: sqlite3.Connection, table: str, *, source_p
         for row in index_rows[:8]
     ]
     count = None
+    count_status = "counted"
     try:
-        count = connection.execute(f"SELECT COUNT(*) AS count FROM {quoted}").fetchone()["count"]
-    except sqlite3.DatabaseError:
-        count = None
+        with budget.statement_limit(SQLITE_VIEWER_COUNT_SECONDS) as count_budget:
+            count = connection.execute(f"SELECT COUNT(*) AS count FROM {quoted}").fetchone()["count"]
+    except sqlite3.DatabaseError as exc:
+        if not _sqlite_interrupted(exc):
+            count_status = "error"
+        elif budget.request.reason is None and count_budget.reason is not None:
+            count_status = "time-budget-exceeded"
+        else:
+            raise
     selected_columns = columns[:SQLITE_PREVIEW_COLUMN_LIMIT]
     primary_key_columns = [
         str(column["name"])
@@ -653,7 +724,9 @@ def preview_sqlite_table(connection: sqlite3.Connection, table: str, *, source_p
                 f"SELECT rowid AS __rapid_source_rowid, {select_clause} FROM {quoted} LIMIT ?",
                 (SQLITE_PREVIEW_ROW_LIMIT,),
             )
-        except sqlite3.DatabaseError:
+        except sqlite3.DatabaseError as exc:
+            if _sqlite_interrupted(exc):
+                raise
             rowid_available = False
             row_cursor = connection.execute(f"SELECT {select_clause} FROM {quoted} LIMIT ?", (SQLITE_PREVIEW_ROW_LIMIT,))
         query_hash = sqlite_table_query_hash(
@@ -697,6 +770,7 @@ def preview_sqlite_table(connection: sqlite3.Connection, table: str, *, source_p
         "column_details": column_details[:SQLITE_PREVIEW_COLUMN_LIMIT],
         "column_count": len(columns),
         "row_count": count,
+        "row_count_status": count_status,
         "rows": rows,
         "schema_sql": str(schema_row["sql"] or "") if schema_row is not None else "",
         "object_type": str(schema_row["type"] or "table") if schema_row is not None else "table",
@@ -980,7 +1054,7 @@ def build_sqlite_table_page(
 ) -> dict[str, object]:
     provenance: dict[str, object] = {}
     try:
-        with open_sqlite_snapshot(source_path, provenance=provenance) as connection:
+        with open_sqlite_viewer_snapshot(source_path, provenance=provenance) as (connection, _):
             tables = set(list_sqlite_tables(connection))
             if table not in tables:
                 raise HTTPException(status_code=404, detail="table not found in SQLite database")
@@ -1029,7 +1103,9 @@ def build_sqlite_table_page(
                     f"SELECT rowid AS __rapid_source_rowid, {select_clause} FROM {quoted_table}{where_sql}{order_sql} LIMIT ? OFFSET ?",
                     page_params,
                 )
-            except sqlite3.DatabaseError:
+            except sqlite3.DatabaseError as exc:
+                if _sqlite_interrupted(exc):
+                    raise
                 rowid_available = False
                 row_cursor = connection.execute(
                     f"SELECT {select_clause} FROM {quoted_table}{where_sql}{order_sql} LIMIT ? OFFSET ?",
@@ -1751,7 +1827,7 @@ def search_sqlite_file(
     resume_next_row_number = max(1, optional_int_for_api((resume_state or {}).get("next_row_number")) or 1)
     resume_consumed = not bool(resume_table)
     provenance: dict[str, object] = {}
-    with open_sqlite_snapshot(source_path, provenance=provenance) as connection:
+    with open_sqlite_viewer_snapshot(source_path, provenance=provenance) as (connection, _):
         for table in list_sqlite_tables(connection):
             if len(matches) >= limit:
                 break
@@ -1793,7 +1869,9 @@ def search_sqlite_file(
                     params_list.append(table_offset)
                 params = tuple(params_list)
                 row_cursor = connection.execute(query, params)
-            except sqlite3.DatabaseError:
+            except sqlite3.DatabaseError as exc:
+                if _sqlite_interrupted(exc):
+                    raise
                 rowid_available = False
                 query = f"SELECT {select_clause} FROM {quoted}"
                 params_list = []

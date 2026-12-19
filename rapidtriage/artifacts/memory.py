@@ -11,9 +11,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import parse_qsl, unquote_plus, urlparse
 
+from ..core import collection_index
 from ..core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
+from ._shared import changed_source_record, read_hashed_source
 from ._walk import iter_evidence_paths
 
 PARSER_VERSION = "memory-volatility-v4"
@@ -168,10 +170,16 @@ class MemoryVolatilityProvider:
 
 
 def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRecord]:
-    rows = load_rows(path)
+    try:
+        data, file_hashes = read_hashed_source(path)
+    except collection_index.ChangedDuringCollectionError:
+        yield changed_source_record(MemoryVolatilityProvider.name, path)
+        return
+    except OSError:
+        return
+    rows = load_rows(path, data)
     if not rows:
         return
-    file_hashes = compute_hashes(path)
     for index, row in enumerate(rows):
         normalized = normalize_row(row, plugin=plugin)
         yield ArtifactRecord(
@@ -300,10 +308,10 @@ def infer_plugin(path: Path) -> str:
     return ""
 
 
-def load_rows(path: Path) -> list[Mapping[str, object]]:
+def load_rows(path: Path, data: bytes) -> list[Mapping[str, object]]:
     try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
         return []
     if path.suffix.lower() in {".jsonl", ".ndjson"}:
         rows = []

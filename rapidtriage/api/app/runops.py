@@ -43,7 +43,7 @@ from ...core.docs import (
     extract_text,
     redact_document_text,
 )
-from ...core.hash_cache import hash_cache_assessment
+from ...core.hash_cache import compute_hashes_fresh, hash_cache_assessment
 from ...core.jobs import (
     RunJobStore,
     is_relative_to,
@@ -64,7 +64,6 @@ from ...core.source_reader import (
 )
 from ...core.submission import (
     build_submission_manifest,
-    compute_hashes,
     missing_submission_message,
 )
 from .constants import (
@@ -1524,7 +1523,10 @@ def build_source_metadata(source_path: Path, *, include_hashes: bool) -> dict[st
         "hash_cache_assessment": hash_cache_assessment(),
     }
     if include_hashes:
-        payload["hashes"] = compute_hashes(source_path)
+        # WHY: the viewer displays this as the source hash of the evidence; read the bytes now instead of
+        # the metadata-keyed cache, which misses a same-size rewrite with a restored mtime timestamp.
+        payload["hashes"] = compute_hashes_fresh(source_path)
+        payload["hash_source"] = "fresh-file-read"
         payload["hash_status"] = "computed"
         payload["hash_cache_assessment"] = hash_cache_assessment()
     return payload

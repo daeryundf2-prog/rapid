@@ -12,12 +12,14 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, unquote_plus, urlparse
 
+from ...core import collection_index
 from ...core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
 from ...core.collector_errors import classify_collector_error
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.link_safe_walk import RootLinkGuard
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
+from .._shared import changed_source_record, read_hashed_source
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from ..ai_agent_records import clean as redact_secret_text
 from .browser_analytics import (
@@ -1075,8 +1077,12 @@ def build_ai_service_export_artifact(
     if stat_result.st_size <= 0 or stat_result.st_size > MAX_AI_EXPORT_FILE_BYTES:
         return None
     try:
-        data = path.read_bytes()
+        data, source_hashes = read_hashed_source(path, retain=MAX_AI_EXPORT_FILE_BYTES + 1)
+    except collection_index.ChangedDuringCollectionError:
+        return changed_source_record(provider, path)
     except OSError:
+        return None
+    if len(data) > MAX_AI_EXPORT_FILE_BYTES:
         return None
     return build_ai_service_export_artifact_from_bytes(
         path,
@@ -1085,8 +1091,9 @@ def build_ai_service_export_artifact(
         provider=provider,
         parser_version=parser_version,
         source_suffix=path.suffix.lower(),
-        source_size=stat_result.st_size,
+        source_size=len(data),
         modified_at=isoformat_from_timestamp(stat_result.st_mtime),
+        source_hashes=source_hashes,
     )
 
 
@@ -1101,6 +1108,7 @@ def build_ai_service_export_artifact_from_bytes(
     source_size: int,
     modified_at: str | None,
     archive_context: Mapping[str, object] | None = None,
+    source_hashes: Mapping[str, str] | None = None,
 ) -> ArtifactRecord | None:
     text = decode_storage_blob(data)
     if not text:
@@ -1145,6 +1153,7 @@ def build_ai_service_export_artifact_from_bytes(
         modified_at=modified_at,
         source_format_override="zip-json-entry" if archive_context else None,
         archive_context=archive_context,
+        source_hashes=source_hashes,
     )
 
 
@@ -1587,6 +1596,7 @@ def build_ai_service_export_record(
     modified_at: str | None,
     source_format_override: str | None = None,
     archive_context: Mapping[str, object] | None = None,
+    source_hashes: Mapping[str, str] | None = None,
 ) -> ArtifactRecord:
     profile = windows_browser_user_profile(source, root=root)
     service = str(conversation_rows[0].get("ai_service") or infer_ai_service_from_path(source) or "AI service")
@@ -1643,7 +1653,7 @@ def build_ai_service_export_record(
         "reportability": "review",
         "source_path": str(source.resolve()),
         "source_format": source_format_override or source.suffix.lower().lstrip(".") or "json",
-        "source_hashes": safe_browser_file_hashes(source),
+        "source_hashes": dict(source_hashes) if source_hashes is not None else safe_browser_file_hashes(source),
         "source_profile": profile,
         "size": source_size,
         "modified_at": modified_at,

@@ -17,12 +17,14 @@ import datetime as dt
 import json
 import re
 import threading
+import time
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
 from fastapi import HTTPException
 
+from ...core.audit import REPLACE_ATTEMPTS, REPLACE_RETRY_SECONDS, write_text_atomic
 from ...core.case_report import case_report_export_paths
 from ...core.jobs import RunJob, RunJobStore, read_output_json, run_output_dir
 from ...core.run.profiles import RUN_PROFILES
@@ -44,6 +46,7 @@ CASE_NOTES_PROFILE = "rapidtriage-case-notes-v1"
 IMAGE_OUTPUT_NAMES = ("e01", "disk_image", "virtual_disk", "archive_image")
 EXTRACT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 EXPORT_HISTORY_MAX = 200
+_CASE_NOTES_WRITE_LOCK = threading.Lock()
 
 
 # --- case notes -------------------------------------------------------------
@@ -54,17 +57,30 @@ def case_notes_path(output_dir: Path) -> Path:
 
 
 def read_case_notes(output_dir: Path | None) -> dict[str, Any]:
-    """Stored notes, or empty strings when the file is missing/unreadable."""
+    """Stored notes, or empty strings when no notes file exists yet.
+
+    A notes file that exists but cannot be read or parsed is a 500 naming the file, so a
+    damaged file is never shown to the examiner as "no notes".
+    """
     empty: dict[str, Any] = {"examiner": "", "summary": "", "updated_at": None, "updated_by": None, "exists": False}
     if output_dir is None:
         return empty
     path = case_notes_path(output_dir)
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return empty
+    for attempt in range(REPLACE_ATTEMPTS):
+        try:
+            payload = json.loads(path.read_text(encoding="utf-8"))
+            break
+        except FileNotFoundError:
+            return empty
+        except PermissionError as exc:
+            # WHY: Windows denies opening the evidence notes file while a writer's os.replace swaps it in; retry like the writer does.
+            if attempt == REPLACE_ATTEMPTS - 1:
+                raise HTTPException(status_code=500, detail=f"케이스 노트 파일을 읽을 수 없습니다 ({path.name}): {exc}") from exc
+            time.sleep(REPLACE_RETRY_SECONDS)
+        except (OSError, ValueError) as exc:
+            raise HTTPException(status_code=500, detail=f"케이스 노트 파일을 읽을 수 없습니다 ({path.name}): {exc}") from exc
     if not isinstance(payload, dict):
-        return empty
+        raise HTTPException(status_code=500, detail=f"케이스 노트 파일 형식이 올바르지 않습니다 ({path.name})")
     return {
         "examiner": str(payload.get("examiner") or ""),
         "summary": str(payload.get("summary") or ""),
@@ -75,19 +91,22 @@ def read_case_notes(output_dir: Path | None) -> dict[str, Any]:
 
 
 def write_case_notes(output_dir: Path, *, examiner: str, summary: str, updated_by: str | None) -> dict[str, Any]:
-    """Last write wins; ``updated_by`` is the server's actor (per-user token / RAPIDTRIAGE_REVIEWER)."""
-    payload = {
-        "profile_version": CASE_NOTES_PROFILE,
-        "examiner": examiner,
-        "summary": summary,
-        "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "updated_by": updated_by,
-    }
+    """Last write wins; ``updated_by`` is the server's actor (per-user token / RAPIDTRIAGE_REVIEWER).
+
+    Writers are serialized and each replaces the file atomically, so concurrent saves never
+    fail and a reader never sees a half-written file.
+    """
     output_dir.mkdir(parents=True, exist_ok=True)
     path = case_notes_path(output_dir)
-    temp = path.with_name(f"{path.name}.tmp")
-    temp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    temp.replace(path)
+    with _CASE_NOTES_WRITE_LOCK:
+        payload = {
+            "profile_version": CASE_NOTES_PROFILE,
+            "examiner": examiner,
+            "summary": summary,
+            "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+            "updated_by": updated_by,
+        }
+        write_text_atomic(path, json.dumps(payload, ensure_ascii=False, indent=2))
     return {**payload, "exists": True}
 
 

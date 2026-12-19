@@ -1976,18 +1976,30 @@ OCR_ROW_FAILED_PREFIX = "OCR 실패: "
 OCR_ROW_REASONS = {
     "missing": OCR_ENGINE_MISSING_MESSAGE,
     "decode": "이미지를 디코딩할 수 없습니다",
+    "refused": "디코딩 전 검사(형식·픽셀 수)를 통과하지 못해 OCR하지 않았습니다(메모리 보호, 사유는 error_detail)",
     "language": "OCR 언어 데이터를 불러올 수 없습니다. tesseract 언어 데이터(tessdata) 설치를 확인하세요.",
     "read": "이미지 파일을 읽을 수 없습니다",
     "other": "이미지를 처리하지 못했습니다(원문은 error_detail)",
 }
 OCR_ROW_ERRORS = frozenset(OCR_ROW_FAILED_PREFIX + reason for reason in OCR_ROW_REASONS.values())
+# WHY: OCR artifact rows stored by builds that only checked the pixel count keep that row text; they were
+# refused before decoding (the size is in error_detail), so they are served with the "refused" text.
+OCR_ROW_ERROR_ALIASES = {
+    OCR_ROW_FAILED_PREFIX + "픽셀 수가 디코딩 상한을 넘어 OCR하지 않았습니다(메모리 보호, 크기는 error_detail)": "refused",
+}
+
+
+class OcrDecodeRefused(Exception):
+    """OpenCV must not decode the image (media.opencv_decode_refusal); the message is the Korean reason."""
 
 
 def ocr_row_error(exc: BaseException | str) -> str:
     """Korean per-row OCR error (the raw library text goes to ``details.error_detail``)."""
     text = exc if isinstance(exc, str) else f"{type(exc).__name__}: {exc}"
     lowered = text.lower()
-    if _engine_missing_text(text):
+    if isinstance(exc, OcrDecodeRefused):
+        reason = "refused"
+    elif _engine_missing_text(text):
         reason = "missing"
     elif "디코딩" in text or "decode" in lowered:
         reason = "decode"
@@ -2008,16 +2020,25 @@ def korean_ocr_row_details(details: Mapping[str, object]) -> dict[str, object]:
     """
     result = dict(details)
     error = result.get("error")
-    if isinstance(error, str) and error and error not in OCR_ROW_ERRORS:
+    if isinstance(error, str) and error in OCR_ROW_ERROR_ALIASES:
+        result["error"] = OCR_ROW_FAILED_PREFIX + OCR_ROW_REASONS[OCR_ROW_ERROR_ALIASES[error]]
+    elif isinstance(error, str) and error and error not in OCR_ROW_ERRORS:
         result["error_detail"] = result.get("error_detail") or error
         result["error"] = ocr_row_error(error.removeprefix(OCR_ROW_FAILED_PREFIX))
     return result
 
 
 def ocr_image(engine, path: Path, languages: str) -> dict[str, object]:
-    """OCR one image: ``{text, confidence}`` from one ``image_to_data`` pass."""
+    """OCR one image: ``{text, confidence}`` from one ``image_to_data`` pass.
+
+    The content format and header size are checked first (media.opencv_decode_refusal):
+    a small file can claim a canvas that OpenCV would allocate in full.
+    """
+    from ...artifacts.media import opencv_decode_refusal
     from ...core.image_io import imread_unicode_safe
 
+    if reason := opencv_decode_refusal(path):
+        raise OcrDecodeRefused(reason)
     cv2, pytesseract = engine
     image = imread_unicode_safe(cv2, path)
     if image is None:

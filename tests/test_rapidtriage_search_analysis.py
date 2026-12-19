@@ -1,20 +1,27 @@
 from __future__ import annotations
 
 import json
+import struct
+import sys
 import tempfile
+import time
 import unittest
+import zlib
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
 from rapidtriage.core.analysis import build_analysis_trusted_diff, build_search_analysis
 from rapidtriage.core.keyword_packs import resolve_keyword_packs
 from rapidtriage.core.search import (
+    SearchError,
     build_advanced_search_trusted_diff,
     filter_matches,
     run_unified_search,
     search_core_accuracy_gates,
     search_docs,
+    search_ocr,
 )
 from rapidtriage.core.search_backend import (
     build_external_search_adapter_contract,
@@ -1091,6 +1098,37 @@ class RapidTriageSearchAnalysisTests(unittest.TestCase):
             self.assertEqual(payload["matches"][0]["metadata"]["ocr_source"], "sidecar")
             self.assertEqual(payload["matches"][0]["metadata"]["ocr_sidecar_path"], str(sidecar_path))
 
+    def test_live_ocr_skips_images_it_cannot_size_or_that_exceed_the_pixel_limit(self) -> None:
+        def png(width: int, height: int) -> bytes:
+            def chunk(kind: bytes, data: bytes) -> bytes:
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
+
+            header = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+            return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(b"\x00\xff\xff\xff")) + chunk(b"IEND", b"")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            small, huge = root / "small.png", root / "huge.png"
+            small.write_bytes(png(1, 1))
+            # WHY: the IHDR claims 9000×9000 (81M pixels > 64M); only one pixel of data bytes follows.
+            huge.write_bytes(png(9000, 9000))
+            # WHY: OpenCV picks its decoder by content bytes; a Radiance HDR renamed .jpg has no size header_pixel_size reads.
+            radiance = root / "radiance.jpg"
+            radiance.write_bytes(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 9000 +X 9000\n" + b"\x02\x02\x23\x28" * 4)
+            files_path = root / "rapidtriage-files.json"
+            write_json(files_path, {"candidates": [{"path": str(path)} for path in (small, huge, radiance)]})
+            decoded: list[str] = []
+            fake_cv2 = SimpleNamespace(imread=lambda path, *args: decoded.append(Path(path).name) or object())
+            fake_tesseract = SimpleNamespace(get_tesseract_version=lambda: "5", image_to_string=lambda image: "password here")
+            with patch.dict(sys.modules, {"cv2": fake_cv2, "pytesseract": fake_tesseract}):
+                matches, errors = search_ocr({"files": str(files_path)}, ["password"], limit=10)
+
+        self.assertEqual(decoded, ["small.png"])
+        self.assertEqual([Path(str(match["path"])).name for match in matches], ["small.png"])
+        self.assertEqual([Path(error["path"]).name for error in errors], ["huge.png", "radiance.jpg"])
+        self.assertIn("9000×9000", errors[0]["error"])
+        self.assertIn("형식", errors[1]["error"])
+
     def test_unified_search_supports_fuzzy_regex_proximity_and_keyword_packs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -1314,6 +1352,24 @@ class RapidTriageSearchAnalysisTests(unittest.TestCase):
 
             self.assertEqual(trusted_diff["status"], "pass")
             self.assertIn("trusted advanced-search query-hit diff pass", gates[0]["satisfied_checks"])
+
+    def test_legacy_regex_search_rejects_catastrophic_patterns(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            docs_path = root / "rapidtriage-docs.json"
+            summary_path = root / "summary.json"
+            evidence_path = root / "a.txt"
+            evidence_path.write_text("a" * 18 + "! PowerShell", encoding="utf-8")
+            write_json(docs_path, {"candidates": [{"path": str(evidence_path), "kind": "txt"}], "results": []})
+            write_json(summary_path, {"outputs": {"summary": str(summary_path), "docs": str(docs_path)}})
+
+            started = time.monotonic()
+            with self.assertRaises(SearchError) as caught:
+                run_unified_search(summary_path, [r"(a+)+$"], include_ocr=False, include_analysis=False, search_mode="regex")
+            self.assertLess(time.monotonic() - started, 2.0)
+            self.assertIn("정규식이 너무 복잡합니다", str(caught.exception))
+            benign = run_unified_search(summary_path, [r"power[s]hell"], include_ocr=False, include_analysis=False, search_mode="regex")
+            self.assertEqual(benign["summary"]["match_count"], 1)
 
     def test_search_backend_contract_exposes_default_and_candidate_engines(self) -> None:
         contract = build_search_backend_contract(

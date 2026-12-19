@@ -60,6 +60,7 @@ except ModuleNotFoundError:  # pragma: no cover - optional dependency
 
 from rapidtriage.core.filetime import LOCAL_TIMEZONE_LABELS
 from rapidtriage.core.jobs import RunJobStore, invalidate_output_json_cache
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TOKEN = "console-api-review-token"
 FIXTURES = Path(__file__).resolve().parent / "fixtures"

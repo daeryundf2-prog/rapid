@@ -10,73 +10,73 @@ matched across sources without storing the secret.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import re
+import urllib.parse
 from typing import Any
 
 REDACTED_VALUE = "[가림]"
 
-SENSITIVE_QUERY_KEYS = frozenset(
-    key.lower()
-    for key in (
-        "tempauth",
-        "access_token",
-        "token",
-        "sig",
-        "signature",
-        "X-Amz-Signature",
-        "X-Amz-Credential",
-        "X-Amz-Security-Token",
-        "X-Goog-Signature",
-        "X-Goog-Credential",
-        "code",
-        "upload_id",
-        "key",
-        "auth",
-        "session",
-        "sid",
-        "ex",
-        "is",
-        "hm",
-        # R5 review: credentials passed as query values (login callbacks, API links, share links).
-        "password",
-        "passwd",
-        "pwd",
-        "pass",
-        "passkey",
-        "refresh_token",
-        "id_token",
-        "client_secret",
-        "api_key",
-        "apikey",
-        "secret",
-        "resourcekey",
-        "otp",
-    )
+# WHY: short markers only match a whole key segment (``X-Api-Key`` / ``xApiKey`` -> x, api, key) so
+# evidence keys such as ``keyword``, ``monkey``, ``author`` or ``zipcode`` stay readable; long markers
+# match anywhere in the joined name (``private_token``, ``sessionid``, ``client_assertion``).
+SENSITIVE_QUERY_KEY_SEGMENTS = frozenset({"auth", "cred", "key", "pass", "session", "sig"})
+SENSITIVE_QUERY_KEY_SUBSTRINGS = (
+    "accesskey",
+    "apikey",
+    "assertion",
+    "authkey",
+    "authorization",
+    "credential",
+    "jwt",
+    "passcode",
+    "passkey",
+    "passw",
+    "privatekey",
+    "pwd",
+    "secret",
+    "sessid",
+    "sessionid",
+    "signature",
+    "tempauth",
+    "token",
 )
+SENSITIVE_QUERY_KEY_EXACT = frozenset({"code", "ex", "hm", "is", "otp", "resourcekey", "sid", "upload_id"})
+
+_CAMEL_BOUNDARY_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
+_KEY_SEPARATOR_RE = re.compile(r"[^a-z0-9]+")
 
 # key=value pairs inside a query string or fragment.  Separators: ? & ; #
 _PAIR_RE = re.compile(r"(?P<lead>[?&;#])(?P<key>[^=&;#?\s]+)=(?P<value>[^&;#\s]*)")
 
 
-# ``scheme://user:password@host`` userinfo (FTP/HTTP basic credentials embedded in a URL).  The userinfo
-# may not contain ``/ ? # @`` or whitespace, so ``https://www.google.com/maps/@37.5,127`` is untouched.
-_USERINFO_RE = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]{0,15}://)(?P<userinfo>[^/?#@\s]+)@")
+# WHY: ``scheme://user:password@host`` userinfo ends at the LAST ``@`` before the path, the way
+# browsers parse it (``user:p@ss@host`` must not leak ``ss``); it may not contain ``/ ? #`` or
+# whitespace, so evidence like ``https://www.google.com/maps/@37.5,127`` stays untouched.
+_USERINFO_RE = re.compile(r"(?P<scheme>[A-Za-z][A-Za-z0-9+.-]{0,15}://)(?P<userinfo>[^/?#\s]+)@")
 
 # Values that are credentials whatever their key is called (Slack ``url_private``
 # links carry ``?t=xoxe-...``; ``t`` itself is too generic to list as a key).
 _SENSITIVE_VALUE_RE = re.compile(r"xox[a-z]-", re.IGNORECASE)
 
 
-def _replace_pair(match: re.Match[str]) -> str:
-    key = match.group("key")
-    value = match.group("value")
-    if not value or (key.lower() not in SENSITIVE_QUERY_KEYS and not _SENSITIVE_VALUE_RE.match(value)):
-        return match.group(0)
-    return f"{match.group('lead')}{key}={REDACTED_VALUE}"
+@functools.lru_cache(maxsize=4096)
+def is_sensitive_query_key(name: str) -> bool:
+    """Return True when a query/fragment key name looks like it carries a credential."""
+    decoded = _CAMEL_BOUNDARY_RE.sub("_", urllib.parse.unquote_plus(name))
+    segments = [segment for segment in _KEY_SEPARATOR_RE.split(decoded.lower()) if segment]
+    if not segments:
+        return False
+    if "_".join(segments) in SENSITIVE_QUERY_KEY_EXACT:
+        return True
+    if any(segment in SENSITIVE_QUERY_KEY_SEGMENTS for segment in segments):
+        return True
+    compact = "".join(segments)
+    return any(marker in compact for marker in SENSITIVE_QUERY_KEY_SUBSTRINGS)
 
 
-def redact_url(value: Any) -> Any:
+def redact_url(value: Any, *, placeholder: str = REDACTED_VALUE) -> Any:
     """Return ``value`` with sensitive query/fragment values and URL userinfo replaced.
 
     Non-strings are returned unchanged.  Strings without ``=`` or ``@`` are returned
@@ -84,15 +84,25 @@ def redact_url(value: Any) -> Any:
     URLs, cache keys such as ``1/0/_dk_https://a https://a https://b/x?sig=...``
     and log lines that embed URLs.  ``https://user:pass@host`` becomes
     ``https://[가림]@host`` (the user name may itself be an identifier worth keeping out
-    of shared rows; the raw URL's sha256 still matches across sources).
+    of shared rows; the raw URL's sha256 still matches across sources).  ``placeholder``
+    lets a caller keep its own output marker (cloud-collect writes ``<REDACTED>``).
     """
     if not isinstance(value, str):
         return value
     if "@" in value and "://" in value:
-        value = _USERINFO_RE.sub(lambda match: f"{match.group('scheme')}{REDACTED_VALUE}@", value)
+        value = _USERINFO_RE.sub(lambda match: f"{match.group('scheme')}{placeholder}@", value)
     if "=" not in value:
         return value
-    return _PAIR_RE.sub(_replace_pair, value)
+
+    def replace_pair(match: re.Match[str]) -> str:
+        pair_value = match.group("value")
+        if not pair_value or not (
+            is_sensitive_query_key(match.group("key")) or _SENSITIVE_VALUE_RE.match(pair_value)
+        ):
+            return match.group(0)
+        return f"{match.group('lead')}{match.group('key')}={placeholder}"
+
+    return _PAIR_RE.sub(replace_pair, value)
 
 
 def url_sha256(value: Any) -> str:

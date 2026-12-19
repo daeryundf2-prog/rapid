@@ -21,6 +21,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
 
 from ...core import telemetry
+from ...core.audit import write_text_atomic
 from ...core.case_db.base import CaseDatabaseError
 from ...core.case_db.intake import CaseConflictError, CaseNotFoundError, same_local_path
 from ...core.jobs import ACTIVE_JOB_STATUSES, RunJobStore, RunOutputDirBusy
@@ -127,9 +128,7 @@ def _write_snapshot_file(output_dir: Path | None, snapshot: dict[str, object]) -
     try:
         output_dir.mkdir(parents=True, exist_ok=True)
         target = output_dir / SNAPSHOT_FILE_NAME
-        temporary = target.with_name(f"{target.name}.tmp")
-        temporary.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
-        temporary.replace(target)
+        write_text_atomic(target, json.dumps(snapshot, ensure_ascii=False, indent=2, sort_keys=True))
         return str(target), None
     except OSError as exc:
         return None, f"스냅숏 파일을 쓰지 못했습니다: {exc}"

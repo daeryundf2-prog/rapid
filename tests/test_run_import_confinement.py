@@ -27,6 +27,7 @@ from rapidtriage.api.app import create_app
 from rapidtriage.cli.web import require_server_roots
 from rapidtriage.core import run_summary_file
 from rapidtriage.core.jobs import IMPORT_REVISIONS_LOG_NAME, RunJobStore
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TOKEN = "audit-1129-token-0123456789abcdef"
 ROOTS_ENV = "RAPIDTRIAGE_ANALYSIS_ROOTS"
@@ -293,6 +294,110 @@ class GenericImportConfinementTests(_Sandbox):
         response = self.import_as("operator-a", run_dir)
         self.assertEqual(response.status_code, 201, response.text)
         self.assertEqual(response.json()["summary"]["file_count"], 3)
+
+
+class ImportedOutputPathConfinementTests(_Sandbox):
+    """Grader r0: imported manifest paths are not authority for which files the server serves."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.outside = self.base / "outside"
+        self.outside.mkdir()
+        self.secret = self.outside / "secret.txt"
+        self.secret.write_text(SECRET_MARK, encoding="utf-8")
+        self.run_dir = self.output_root / "run"
+
+    def import_run(self) -> str:
+        response = self.import_as("operator-a", self.run_dir)
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()["run_id"]
+
+    def assert_refused(self, response) -> None:
+        self.assertIn(response.status_code, {403, 404}, response.text)
+        self.assertNotIn(SECRET_MARK, response.text)
+
+    def test_declared_root_output_dir_cannot_serve_a_file_outside_the_imported_folder(self) -> None:
+        write_summary(self.run_dir, output_dir="/", outputs={"pw": str(self.secret)})
+        run_id = self.import_run()
+        job = self.store.get(run_id)
+        self.assertEqual(job.output_dir(), self.run_dir.resolve())
+        self.assert_refused(self.client.get(f"/api/runs/{run_id}/outputs/pw/file"))
+        self.assert_refused(self.client.get(f"/api/runs/{run_id}/outputs/pw/preview"))
+        self.assertNotIn(SECRET_MARK, self.client.get(f"/api/runs/{run_id}/output-files").text)
+
+    def test_output_symlink_out_of_the_run_folder_is_refused(self) -> None:
+        write_summary(self.run_dir, outputs={"pw": str(self.run_dir / "link.txt")})
+        (self.run_dir / "link.txt").symlink_to(self.secret)
+        run_id = self.import_run()
+        self.assert_refused(self.client.get(f"/api/runs/{run_id}/outputs/pw/file"))
+
+    def test_extract_folder_symlink_out_of_the_run_folder_is_refused(self) -> None:
+        write_summary(self.run_dir)
+        (self.outside / "x").mkdir()
+        (self.outside / "x" / "secret.txt").write_text(SECRET_MARK, encoding="utf-8")
+        (self.run_dir / "extract").symlink_to(self.outside, target_is_directory=True)
+        run_id = self.import_run()
+        self.assert_refused(self.client.get(f"/api/runs/{run_id}/extract/x/file"))
+
+    def test_catalog_saved_before_the_fix_is_confined_on_load(self) -> None:
+        write_summary(self.run_dir, output_dir="/", outputs={"pw": str(self.secret)})
+        run_id = self.import_run()
+        record = json.loads(self.state.read_text(encoding="utf-8"))
+        for job in record["runs"]:
+            job["summary"]["output_dir"] = "/"
+        self.state.write_text(json.dumps(record), encoding="utf-8")
+        restored = RunJobStore(state_path=self.state)
+        self.assertEqual(restored.get(run_id).output_dir(), self.run_dir.resolve())
+        client = TestClient(create_app(restored, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
+        self.assert_refused(client.get(f"/api/runs/{run_id}/outputs/pw/file"))
+
+    def legacy_catalog(self, *, origin: str) -> TestClient:
+        """runs.json as written before import transitions recorded ``summary_path``."""
+        record = json.loads(self.state.read_text(encoding="utf-8"))
+        for job in record["runs"]:
+            job["origin"] = origin
+            for entry in job["transition_log"]:
+                if isinstance(entry.get("details"), dict):
+                    entry["details"].pop("summary_path", None)
+        self.state.write_text(json.dumps(record), encoding="utf-8")
+        return TestClient(create_app(RunJobStore(state_path=self.state), auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
+
+    def test_legacy_import_without_summary_path_fails_closed(self) -> None:
+        report = self.run_dir / "report.md"
+        write_summary(self.run_dir, outputs={"report": str(report)})
+        report.write_text("synthetic report", encoding="utf-8")
+        (self.run_dir / "extract" / "x").mkdir(parents=True)
+        (self.run_dir / "extract" / "x" / "note.txt").write_text("synthetic", encoding="utf-8")
+        run_id = self.import_run()
+        client = self.legacy_catalog(origin="imported")
+        for url in ("outputs/report/file", "outputs/report/preview", "output-files", "extract/x/file"):
+            with self.subTest(url=url):
+                response = client.get(f"/api/runs/{run_id}/{url}")
+                self.assertEqual(response.status_code, 403, response.text)
+                self.assertIn("다시 가져오세요", response.json()["detail"])
+        reimported = client.post("/api/runs/import", json={"output_dir": str(self.run_dir)})
+        self.assertEqual(reimported.status_code, 201, reimported.text)
+        self.assertEqual(reimported.json()["transition_log"][-1]["event_type"], "job-reimported")
+        self.assertEqual(client.get(f"/api/runs/{run_id}/outputs/report/file").text, "synthetic report")
+
+    def test_local_run_without_summary_path_still_serves_outputs(self) -> None:
+        report = self.run_dir / "report.md"
+        write_summary(self.run_dir, outputs={"report": str(report)})
+        report.write_text("synthetic report", encoding="utf-8")
+        run_id = self.import_run()
+        client = self.legacy_catalog(origin="web")
+        response = client.get(f"/api/runs/{run_id}/outputs/report/file")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.text, "synthetic report")
+
+    def test_output_inside_the_imported_folder_still_downloads(self) -> None:
+        report = self.run_dir / "report.md"
+        write_summary(self.run_dir, outputs={"report": str(report)})
+        report.write_text("synthetic report", encoding="utf-8")
+        run_id = self.import_run()
+        response = self.client.get(f"/api/runs/{run_id}/outputs/report/file")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.text, "synthetic report")
 
 
 class DefaultCatalogInEvidenceTests(_Sandbox):

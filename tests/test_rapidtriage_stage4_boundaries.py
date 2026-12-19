@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import email.message
 import http.server
 import io
 import json
@@ -10,6 +11,7 @@ import tempfile
 import threading
 import types
 import unittest
+import urllib.request
 from pathlib import Path
 from typing import ClassVar
 from unittest.mock import patch
@@ -17,7 +19,9 @@ from unittest.mock import patch
 from rapidtriage.cli import run_web_server
 from rapidtriage.core.cloud_api import (
     CloudApiCollectionError,
+    CredentialScopedRedirectHandler,
     fetch_cloud_api_page,
+    redact_headers,
     run_cloud_api_collection,
     strip_credential_headers,
     url_origin,
@@ -178,6 +182,65 @@ class Stage4HopValidationTests(unittest.TestCase):
             url_origin("http://127.0.0.1:2222/a"),
         )
 
+    def test_https_to_loopback_http_downgrade_needs_insecure_flag(self) -> None:
+        with self.assertRaises(CloudApiCollectionError) as raised:
+            validate_hop_url(
+                "http://127.0.0.1:8765/admin/secret",
+                current_url="https://127.0.0.1:8443/items",
+                allow_insecure_http=False,
+            )
+        self.assertIn("--allow-insecure-http", str(raised.exception))
+        validate_hop_url(
+            "http://127.0.0.1:8765/admin/secret",
+            current_url="https://127.0.0.1:8443/items",
+            allow_insecure_http=True,
+        )
+
+    def test_redirect_handler_refuses_https_to_loopback_http(self) -> None:
+        handler = CredentialScopedRedirectHandler(allow_insecure_http=False)
+        request = urllib.request.Request(
+            "https://127.0.0.1:8443/v1/items", headers={"Cookie": "sid=COOKIESECRET"}
+        )
+        with self.assertRaises(CloudApiCollectionError) as raised:
+            handler.redirect_request(
+                request,
+                None,
+                302,
+                "Found",
+                email.message.Message(),
+                "http://127.0.0.1:8765/admin/secret",
+            )
+        self.assertIn("downgrade", str(raised.exception))
+        permissive = CredentialScopedRedirectHandler(allow_insecure_http=True)
+        followed = permissive.redirect_request(
+            request,
+            None,
+            302,
+            "Found",
+            email.message.Message(),
+            "http://127.0.0.1:8765/admin/secret",
+        )
+        self.assertEqual(followed.full_url, "http://127.0.0.1:8765/admin/secret")
+        self.assertNotIn("cookie", {name.lower() for name in followed.headers})
+
+    def test_unlisted_headers_are_treated_as_credentials(self) -> None:
+        headers = {
+            "Accept": "application/json",
+            "Accept-Language": "en",
+            "User-Agent": "rapid-test",
+            "Cookie": "session=COOKIESECRET",
+            "X-Auth-Token": "XAUTHSECRET",
+            "X-Goog-Api-Key": "GOOGSECRET",
+        }
+        self.assertEqual(
+            strip_credential_headers(headers),
+            {"Accept": "application/json", "Accept-Language": "en", "User-Agent": "rapid-test"},
+        )
+        redacted = redact_headers(headers)
+        self.assertEqual(redacted["Accept-Language"], "en")
+        for name in ("Cookie", "X-Auth-Token", "X-Goog-Api-Key"):
+            self.assertEqual(redacted[name], "<REDACTED>")
+
 
 class Stage4PaginationCredentialTests(unittest.TestCase):
     def test_cross_origin_pagination_never_receives_credential_headers(self) -> None:
@@ -196,7 +259,11 @@ class Stage4PaginationCredentialTests(unittest.TestCase):
                                     {
                                         "name": "paged",
                                         "url": f"http://127.0.0.1:{server_a.server_port}/first",
-                                        "headers": {"Authorization": "Bearer super-secret"},
+                                        "headers": {
+                                            "Authorization": "Bearer super-secret",
+                                            "Cookie": "session=COOKIESECRET",
+                                            "X-Auth-Token": "XAUTHSECRET",
+                                        },
                                         "pagination": {
                                             "mode": "next_link_field",
                                             "next_link_field": "next",
@@ -224,6 +291,8 @@ class Stage4PaginationCredentialTests(unittest.TestCase):
             header_names = {key.lower() for key in record["headers"]}
             self.assertNotIn("authorization", header_names)
             self.assertNotIn("x-api-key", header_names)
+            self.assertNotIn("cookie", header_names)
+            self.assertNotIn("x-auth-token", header_names)
         profile = payload["requests"][0]["pagination_execution_profile"]
         self.assertEqual(profile["cross_origin_hop_count"], 1)
         self.assertIs(profile["credential_headers_stripped_cross_origin"], True)
@@ -244,7 +313,11 @@ class Stage4PaginationCredentialTests(unittest.TestCase):
                                 {
                                     "name": "paged",
                                     "url": f"http://127.0.0.1:{server.server_port}/first",
-                                    "headers": {"Authorization": "Bearer keep-me"},
+                                    "headers": {
+                                        "Authorization": "Bearer keep-me",
+                                        "Cookie": "session=keep-cookie",
+                                        "X-Auth-Token": "keep-xauth",
+                                    },
                                     "pagination": {
                                         "mode": "next_link_field",
                                         "next_link_field": "next",
@@ -264,6 +337,8 @@ class Stage4PaginationCredentialTests(unittest.TestCase):
         self.assertEqual(len(handler.recorded), 2)
         for record in handler.recorded:
             self.assertEqual(record["headers"].get("Authorization"), "Bearer keep-me")
+            self.assertEqual(record["headers"].get("Cookie"), "session=keep-cookie")
+            self.assertEqual(record["headers"].get("X-Auth-Token"), "keep-xauth")
 
     def test_cross_origin_redirect_strips_credential_headers(self) -> None:
         server_b, handler_b = _start_server()
@@ -298,6 +373,54 @@ class Stage4PaginationCredentialTests(unittest.TestCase):
         self.assertTrue(handler_b.recorded)
         header_names = {key.lower() for key in handler_b.recorded[0]["headers"]}
         self.assertNotIn("authorization", header_names)
+
+    def test_cross_origin_redirect_drops_unlisted_headers_and_manifest_hides_secrets(self) -> None:
+        server_b, handler_b = _start_server()
+        try:
+            redirect_to = f"http://127.0.0.1:{server_b.server_port}/internal"
+            server_a, handler_a = _start_server(redirect_to=redirect_to)
+            try:
+                with tempfile.TemporaryDirectory() as temp:
+                    root = Path(temp)
+                    manifest = root / "manifest.json"
+                    manifest.write_text(
+                        json.dumps(
+                            {
+                                "requests": [
+                                    {
+                                        "name": "probe",
+                                        "url": f"http://127.0.0.1:{server_a.server_port}/start"
+                                        "?page=1&api_key=QUERYSECRET",
+                                        "headers": {
+                                            "Cookie": "session=COOKIESECRET",
+                                            "X-Auth-Token": "XAUTHSECRET",
+                                            "Accept-Language": "en",
+                                        },
+                                    }
+                                ]
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    run_cloud_api_collection(manifest, output_dir=root / "out")
+                    written = (root / "out" / "rapidtriage-cloud-collect.json").read_text(encoding="utf-8")
+            finally:
+                server_a.shutdown()
+                server_a.server_close()
+        finally:
+            server_b.shutdown()
+            server_b.server_close()
+
+        self.assertEqual(handler_a.recorded[0]["headers"].get("Cookie"), "session=COOKIESECRET")
+        self.assertEqual(handler_a.recorded[0]["headers"].get("X-Auth-Token"), "XAUTHSECRET")
+        self.assertTrue(handler_b.recorded, "redirect target was never requested")
+        forwarded = {key.lower(): value for key, value in handler_b.recorded[0]["headers"].items()}
+        self.assertNotIn("cookie", forwarded)
+        self.assertNotIn("x-auth-token", forwarded)
+        self.assertEqual(forwarded.get("accept-language"), "en")
+        for secret in ("COOKIESECRET", "XAUTHSECRET", "QUERYSECRET"):
+            self.assertNotIn(secret, written)
+        self.assertIn("page=1", written)
 
 
 if __name__ == "__main__":

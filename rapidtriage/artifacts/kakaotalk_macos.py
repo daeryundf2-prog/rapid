@@ -13,10 +13,13 @@ import re
 import shutil
 import sqlite3
 import subprocess
+import tempfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
+from ..core.spreadsheet_cells import spreadsheet_csv_cell
 from ..core.submission import compute_hashes
 from .kakaotalk_windows import companion_files, inspect_sqlite_database
 from .windows.common import build_forensic_review, open_sqlite_snapshot
@@ -765,31 +768,35 @@ def probe_kakaotalk_macos_sqlcipher(path: Path, identity_context: Mapping[str, o
     if not candidates:
         probe["message"] = "missing-platform-uuid-or-user-id-candidate"
         return probe
-    for candidate in candidates:
-        for compatibility in (3, 4):
-            table_names = sqlcipher_table_names(tool, path, candidate["key"], compatibility)
-            if table_names is None:
-                continue
-            schema_samples, message_candidates, row_total = sqlcipher_schema_and_message_counts(
-                tool,
-                path,
-                candidate["key"],
-                compatibility,
-                table_names,
-            )
-            probe.update(
-                {
-                    "opened": True,
-                    "compatibility_mode": compatibility,
-                    "matched_user_id_sha256": candidate["user_id_sha256"],
-                    "key_sha256": hash_text(candidate["key"]),
-                    "schema_samples": schema_samples,
-                    "message_table_candidates": message_candidates,
-                    "message_row_count_estimate": row_total,
-                    "message": "sqlcipher-opened-read-only",
-                }
-            )
+    with sqlcipher_working_copy(path) as working_path:
+        if working_path is None:
+            probe["message"] = "sqlcipher-working-copy-failed"
             return probe
+        for candidate in candidates:
+            for compatibility in (3, 4):
+                table_names = sqlcipher_table_names(tool, working_path, candidate["key"], compatibility)
+                if table_names is None:
+                    continue
+                schema_samples, message_candidates, row_total = sqlcipher_schema_and_message_counts(
+                    tool,
+                    working_path,
+                    candidate["key"],
+                    compatibility,
+                    table_names,
+                )
+                probe.update(
+                    {
+                        "opened": True,
+                        "compatibility_mode": compatibility,
+                        "matched_user_id_sha256": candidate["user_id_sha256"],
+                        "key_sha256": hash_text(candidate["key"]),
+                        "schema_samples": schema_samples,
+                        "message_table_candidates": message_candidates,
+                        "message_row_count_estimate": row_total,
+                        "message": "sqlcipher-opened-read-only",
+                    }
+                )
+                return probe
     probe["message"] = "candidate-keys-did-not-open-database"
     return probe
 
@@ -910,6 +917,31 @@ def sqlcipher_count_rows(tool: str, path: Path, key: str, compatibility: int, ta
         return int(completed.stdout.strip().splitlines()[-1])
     except (IndexError, ValueError):
         return 0
+
+
+SQLCIPHER_WORKING_DATABASE_NAME = "source.db"
+SQLCIPHER_COPIED_SIDECAR_SUFFIXES = ("-wal", "-journal")
+
+
+@contextmanager
+def sqlcipher_working_copy(path: Path) -> Iterator[Path | None]:
+    """Yield a private copy of ``path`` and its WAL/journal sidecars, or ``None`` when copying fails.
+
+    sqlcipher, even with ``-readonly``, rebuilds the WAL index (``-shm``) beside the
+    database it opens, so it must never be pointed at the evidence file itself.
+    """
+    with tempfile.TemporaryDirectory(prefix="rapidtriage-kakao-mac-sqlcipher-") as temp_dir:
+        working_path = Path(temp_dir) / SQLCIPHER_WORKING_DATABASE_NAME
+        try:
+            shutil.copyfile(path, working_path)
+            for suffix in SQLCIPHER_COPIED_SIDECAR_SUFFIXES:
+                sidecar = path.with_name(path.name + suffix)
+                if sidecar.is_file():
+                    shutil.copyfile(sidecar, working_path.with_name(working_path.name + suffix))
+        except OSError:
+            yield None
+            return
+        yield working_path
 
 
 def run_sqlcipher(tool: str, path: Path, sql: str) -> subprocess.CompletedProcess[str] | None:
@@ -1127,35 +1159,43 @@ def run_kakaotalk_macos_report(
             if not sqlcipher_tool:
                 db_entry["message_export_status"] = "sqlcipher-not-installed"
             else:
-                context = open_kakaotalk_macos_sqlcipher_context(db_path, identity_context, tool=sqlcipher_tool)
-                if context is None:
-                    db_entry["message_export_status"] = "sqlcipher-context-not-reopened"
-                else:
-                    db_entry["sqlcipher_opened"] = True
-                    db_entry["db_access_status"] = "sqlcipher-opened-read-only"
-                    db_entry["compatibility_mode"] = context["compatibility"]
-                    exported_rows, table_name = read_kakaotalk_macos_sqlcipher_messages(
-                        db_path,
-                        key=str(context["key"]),
-                        compatibility=int(context["compatibility"]),
-                        table_names=list(context["table_names"]),
-                        max_rows=remaining,
-                        include_message_text=include_message_text,
-                        tool=sqlcipher_tool,
-                        source_hash=str(source_hashes.get("sha256", "")),
-                    )
-                    context_rows, context_coverage = read_kakaotalk_macos_sqlcipher_context_rows(
-                        db_path,
-                        key=str(context["key"]),
-                        compatibility=int(context["compatibility"]),
-                        table_names=list(context["table_names"]),
-                        tool=sqlcipher_tool,
-                        include_text=include_message_text,
-                        source_hash=str(source_hashes.get("sha256", "")),
-                        max_rows=max_context_rows,
-                    )
-                    rooms.extend(context_rows)
-                    context_row_coverage.extend(context_coverage)
+                with sqlcipher_working_copy(db_path) as working_path:
+                    if working_path is None:
+                        db_entry["message_export_status"] = "sqlcipher-working-copy-failed"
+                    elif (
+                        context := open_kakaotalk_macos_sqlcipher_context(
+                            db_path, identity_context, tool=sqlcipher_tool, working_path=working_path
+                        )
+                    ) is None:
+                        db_entry["message_export_status"] = "sqlcipher-context-not-reopened"
+                    else:
+                        db_entry["sqlcipher_opened"] = True
+                        db_entry["db_access_status"] = "sqlcipher-opened-read-only"
+                        db_entry["compatibility_mode"] = context["compatibility"]
+                        exported_rows, table_name = read_kakaotalk_macos_sqlcipher_messages(
+                            db_path,
+                            key=str(context["key"]),
+                            compatibility=int(context["compatibility"]),
+                            table_names=list(context["table_names"]),
+                            max_rows=remaining,
+                            include_message_text=include_message_text,
+                            tool=sqlcipher_tool,
+                            working_path=working_path,
+                            source_hash=str(source_hashes.get("sha256", "")),
+                        )
+                        context_rows, context_coverage = read_kakaotalk_macos_sqlcipher_context_rows(
+                            db_path,
+                            key=str(context["key"]),
+                            compatibility=int(context["compatibility"]),
+                            table_names=list(context["table_names"]),
+                            tool=sqlcipher_tool,
+                            working_path=working_path,
+                            include_text=include_message_text,
+                            source_hash=str(source_hashes.get("sha256", "")),
+                            max_rows=max_context_rows,
+                        )
+                        rooms.extend(context_rows)
+                        context_row_coverage.extend(context_coverage)
         elif db_access_status == "plain-sqlite-opened":
             exported_rows, table_name = read_kakaotalk_macos_plain_messages(
                 db_path,
@@ -1275,10 +1315,11 @@ def open_kakaotalk_macos_sqlcipher_context(
     identity_context: Mapping[str, object],
     *,
     tool: str,
+    working_path: Path,
 ) -> dict[str, object] | None:
     for candidate in sqlcipher_key_candidates(path, identity_context):
         for compatibility in (3, 4):
-            table_names = sqlcipher_table_names(tool, path, candidate["key"], compatibility)
+            table_names = sqlcipher_table_names(tool, working_path, candidate["key"], compatibility)
             if table_names is None:
                 continue
             return {
@@ -1299,17 +1340,18 @@ def read_kakaotalk_macos_sqlcipher_messages(
     max_rows: int,
     include_message_text: bool,
     tool: str,
+    working_path: Path,
     source_hash: str,
 ) -> tuple[list[dict[str, object]], str]:
     table_name = select_kakaotalk_macos_message_table(table_names)
     if not table_name:
         return [], ""
-    columns = sqlcipher_table_columns(tool, path, key, compatibility, table_name)
+    columns = sqlcipher_table_columns(tool, working_path, key, compatibility, table_name)
     if not columns:
         return [], table_name
     rows = run_sqlcipher_select_dicts(
         tool,
-        path,
+        working_path,
         key=key,
         compatibility=compatibility,
         table_name=table_name,
@@ -1378,6 +1420,7 @@ def read_kakaotalk_macos_sqlcipher_context_rows(
     compatibility: int,
     table_names: Sequence[str],
     tool: str,
+    working_path: Path,
     include_text: bool,
     source_hash: str,
     max_rows: int,
@@ -1387,10 +1430,10 @@ def read_kakaotalk_macos_sqlcipher_context_rows(
     for table_name in ("NTChatRoom", "NTUser"):
         if table_name not in table_names:
             continue
-        columns = sqlcipher_table_columns(tool, path, key, compatibility, table_name)
+        columns = sqlcipher_table_columns(tool, working_path, key, compatibility, table_name)
         table_rows = run_sqlcipher_select_dicts(
             tool,
-            path,
+            working_path,
             key=key,
             compatibility=compatibility,
             table_name=table_name,
@@ -1398,7 +1441,7 @@ def read_kakaotalk_macos_sqlcipher_context_rows(
             order_columns=message_order_columns(columns),
             max_rows=max_rows,
         )
-        row_count = sqlcipher_count_rows(tool, path, key, compatibility, table_name)
+        row_count = sqlcipher_count_rows(tool, working_path, key, compatibility, table_name)
         for index, row in enumerate(table_rows, start=1):
             rows.append(normalize_kakaotalk_macos_context_row(row, table_name, index, path, source_hash, include_text))
         coverage.append(build_kakaotalk_macos_context_coverage(path, source_hash, table_name, row_count, len(table_rows), max_rows))
@@ -1771,7 +1814,7 @@ def write_dict_csv(path: Path, rows: Sequence[Mapping[str, object]], fieldnames:
         writer = csv.DictWriter(handle, fieldnames=list(fieldnames), extrasaction="ignore")
         writer.writeheader()
         for row in rows:
-            writer.writerow({field: row.get(field, "") for field in fieldnames})
+            writer.writerow({field: spreadsheet_csv_cell(row.get(field, "")) for field in fieldnames})
 
 
 def render_kakaotalk_macos_viewer(

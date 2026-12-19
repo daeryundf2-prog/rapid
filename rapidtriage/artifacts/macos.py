@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
-from ._shared import file_hashes, read_prefix
+from ._shared import file_hashes, read_hashed_source
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .windows.browser import (
     build_browser_artifacts,
@@ -499,7 +499,11 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
     if not path.is_dir():
         return
     for plist_path in sorted(path.glob("*.plist"), key=lambda item: str(item).lower()):
-        details = parse_launch_agent_plist(plist_path)
+        try:
+            data, source_hashes = read_hashed_source(plist_path, algorithms=("sha256",))
+        except OSError:
+            data, source_hashes = None, {}
+        details = parse_launch_agent_plist(data)
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
             artifact_type="macos-launch-agent",
@@ -511,7 +515,7 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
                 "coverage_status": "parsed" if details else "inventory",
                 "reportability": "triage",
                 "source_path": str(plist_path.resolve()),
-                "source_hashes": file_hashes(plist_path),
+                "source_hashes": source_hashes,
                 "owner": owner,
                 "label": str(details.get("Label") or plist_path.stem),
                 "program": str(details.get("Program") or ""),
@@ -548,7 +552,10 @@ def macos_native_target(relative_parts: tuple[str, ...], path: Path) -> tuple[st
 
 def build_macos_native_record(root: Path, path: Path, *, artifact_type: str, parser_name: str) -> ArtifactRecord:
     stat_result = path.stat()
-    blob = read_prefix(path, NATIVE_SCAN_LIMIT)
+    try:
+        blob, source_hashes = read_hashed_source(path, algorithms=("sha256",), retain=NATIVE_SCAN_LIMIT)
+    except OSError:
+        blob, source_hashes = b"", {}
     strings = extract_macos_strings(blob)
     path_candidates = extract_unique_matches(strings, MACOS_PATH_RE)
     url_candidates = extract_unique_matches(strings, URL_RE)
@@ -565,7 +572,7 @@ def build_macos_native_record(root: Path, path: Path, *, artifact_type: str, par
             "reportability": "triage",
             "source_path": str(path.resolve()),
             "source_relative_path": path.relative_to(root).as_posix(),
-            "source_hashes": file_hashes(path),
+            "source_hashes": source_hashes,
             "source_format": path.suffix.lower().lstrip(".") or path.name,
             "size": stat_result.st_size,
             "modified_at": path_modified_at(path),
@@ -646,10 +653,12 @@ def macos_native_risk_flags(strings: list[str]) -> list[str]:
     return [f"macos-string:{term.strip()}" for term in MACOS_SUSPICIOUS_TERMS if term in blob]
 
 
-def parse_launch_agent_plist(path: Path) -> dict[str, object]:
+def parse_launch_agent_plist(data: bytes | None) -> dict[str, object]:
+    if data is None:
+        return {}
     try:
-        payload = plistlib.loads(path.read_bytes())
-    except (OSError, plistlib.InvalidFileException, ValueError):
+        payload = plistlib.loads(data)
+    except (plistlib.InvalidFileException, ValueError):
         return {}
     return payload if isinstance(payload, dict) else {}
 

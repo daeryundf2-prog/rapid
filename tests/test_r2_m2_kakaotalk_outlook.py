@@ -714,7 +714,6 @@ class R2FixEmailTests(unittest.TestCase):
         self.assertEqual(len(calls), 1)  # the tool never ran without free space
 
     def test_m9_container_is_hashed_once(self) -> None:
-        from rapidtriage.artifacts import email as email_module
         from rapidtriage.artifacts import email_external, email_pst
         from rapidtriage.core.hash_cache import compute_hashes_fresh
 
@@ -728,7 +727,6 @@ class R2FixEmailTests(unittest.TestCase):
             root = Path(tmp)
             (root / "alice.pst").write_bytes(PST_HEADER)
             with (
-                mock.patch.object(email_module, "compute_hashes", counting),
                 mock.patch.object(email_pst, "compute_hashes", counting),
                 mock.patch.object(email_external, "compute_hashes", counting),
                 mock.patch.object(email_pst.shutil, "which", no_tools),

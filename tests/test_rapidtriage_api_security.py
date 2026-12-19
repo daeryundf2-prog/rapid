@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import io
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import types
@@ -69,6 +72,78 @@ class RapidTriageApiSecurityTests(unittest.TestCase):
 
         missing = TestClient(create_app(RunJobStore(), auth_token=TEST_API_TOKEN))
         self.assertEqual(missing.get("/api/health").status_code, 401)
+
+    def test_every_response_carries_nosniff_referrer_and_anti_framing_headers(self) -> None:
+        client = security_test_client(RunJobStore())
+        unauthenticated = TestClient(create_app(RunJobStore(), auth_token=TEST_API_TOKEN))
+        responses = {
+            "health": client.get("/api/health"),
+            "unauthorized": unauthenticated.get("/api/health"),
+            "not-found": client.get("/api/runs/missing-run"),
+            "too-large": client.post("/api/runs", content=b"{}", headers={"Content-Length": str(1 << 40)}),
+            "console": client.get("/"),
+        }
+        self.assertEqual(responses["console"].status_code, 200)
+        self.assertEqual(responses["too-large"].status_code, 413)
+        for name, response in responses.items():
+            with self.subTest(name):
+                self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
+                self.assertEqual(response.headers.get("Referrer-Policy"), "no-referrer")
+                self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
+                self.assertEqual(response.headers.get("Content-Security-Policy"), "frame-ancestors 'none'")
+
+    def test_security_headers_are_added_when_the_app_sends_no_header_list(self) -> None:
+        from rapidtriage.api.app.factory import SECURITY_HEADERS, SecurityHeaders
+
+        async def bare_app(_scope, _receive, send) -> None:
+            await send({"type": "http.response.start", "status": 204})
+            await send({"type": "http.response.body", "body": b""})
+
+        sent: list[dict] = []
+
+        async def receive() -> dict:
+            return {"type": "http.request", "body": b""}
+
+        async def send(message: dict) -> None:
+            sent.append(message)
+
+        asyncio.run(SecurityHeaders(bare_app)({"type": "http", "method": "GET", "path": "/"}, receive, send))
+        self.assertEqual(sent[0]["status"], 204)
+        self.assertEqual(
+            dict(sent[0]["headers"]),
+            {name.lower().encode("latin-1"): value.encode("latin-1") for name, value in SECURITY_HEADERS},
+        )
+
+    def test_every_test_module_that_builds_the_app_keeps_crash_reports_out_of_the_home_folder(self) -> None:
+        # WHY: the 500 handler writes crash reports that name evidence paths; tests.crash_log_sandbox
+        # sends them to a temp folder, but `unittest discover -s tests` imports modules top-level,
+        # so each module that builds the app must import from the tests package itself.
+        tests_dir = Path(__file__).resolve().parent
+        missing = [
+            path.name
+            for path in sorted(tests_dir.glob("test_*.py"))
+            if "create_app(" in (source := path.read_text(encoding="utf-8"))
+            and not re.search(r"^\s*(?:from tests(?:\.\w+)* import |import tests\b)", source, re.MULTILINE)
+        ]
+        self.assertEqual(missing, [])
+
+        env = {key: value for key, value in os.environ.items() if key != "RAPIDTRIAGE_CRASH_LOG_DIR"}
+        probe = (
+            "import os, sys; sys.path.insert(0, 'tests'); import test_rapidtriage_web_static; "
+            "print(os.environ.get('RAPIDTRIAGE_CRASH_LOG_DIR', ''))"
+        )
+        result = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=tests_dir.parent,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        crash_dir = result.stdout.strip()
+        self.assertTrue(crash_dir, result.stderr)
+        self.assertFalse(Path(crash_dir).resolve().is_relative_to(Path.home() / ".rapidtriage"), crash_dir)
 
     def test_case_db_ensure_uses_run_output_dir_root_by_default(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

@@ -18,6 +18,7 @@ from .image_io import imread_unicode_safe
 from .json_stream import JsonStreamError, iter_array_items
 from .search_backend import build_search_backend_contract
 from .search_budget import SearchBudget, SourceScan, resolve_scan_budget_seconds
+from .search_index.regex_guard import RegexRejected, analyze_regex
 from .textnorm import normalize_nfc, normalize_search_text
 
 IMAGE_EXTS = set(CATEGORY_RULES["images"]["extensions"])
@@ -96,6 +97,8 @@ def run_unified_search(
     if not normalized:
         raise SearchError("at least one keyword is required")
     normalized_search_mode = normalize_search_mode(search_mode)
+    if normalized_search_mode == "regex":
+        reject_unsafe_regexes(normalized)
     normalized_fuzzy_distance = max(0, min(int(fuzzy_distance or 0), 2))
     normalized_proximity_window = max(0, min(int(proximity_window or 0), 100))
     normalized_sources = {item.strip().lower() for item in (sources or []) if item.strip()}
@@ -1462,6 +1465,8 @@ def search_ocr(
             return matches, errors
         return [], [{"path": "", "error": f"OCR dependencies unavailable: {exc}"}]
 
+    from ..artifacts.media import opencv_decode_refusal
+
     for index, candidate in enumerate(iter_output_array(outputs, "files", "candidates")):
         if not isinstance(candidate, Mapping):
             continue
@@ -1473,6 +1478,11 @@ def search_ocr(
         if scan is not None and not scan.tick():
             break
         try:
+            # WHY: OpenCV picks its decoder from content bytes, and a few-KB evidence file can claim a canvas it
+            # allocates in full: only a sized DECODABLE_IMAGE_FORMATS image within media's decode ceiling is decoded.
+            if reason := opencv_decode_refusal(path):
+                errors.append({"path": str(path), "error": reason})
+                continue
             image = imread_unicode_safe(cv2, path)
             if image is None:
                 raise OSError("image could not be decoded")
@@ -1526,6 +1536,24 @@ def normalize_search_mode(value: str) -> str:
     if normalized not in supported:
         raise SearchError(f"unsupported search mode: {value!r}; expected one of: {', '.join(sorted(supported))}")
     return normalized
+
+
+def reject_unsafe_regexes(patterns: Sequence[str]) -> None:
+    """:class:`SearchError` (Korean, 400 on the API) for a pattern the search-page regex guard rejects.
+
+    ``re`` cannot be interrupted, so ``(a+)+$`` on a long run of ``a`` would hold
+    the scan for minutes. A pattern that does not compile keeps the existing
+    behaviour: it matches nothing and ``query_validation`` reports it.
+    """
+    for pattern in patterns:
+        try:
+            analyze_regex(pattern, ignorecase=True)
+        except RegexRejected as exc:
+            raise SearchError(exc.reason) from exc
+        except re.error:
+            continue
+        except (RecursionError, OverflowError) as exc:
+            raise SearchError("정규식이 너무 복잡합니다(구조가 너무 깊습니다)") from exc
 
 
 def normalize_keywords(keywords: Sequence[str], *, search_mode: str) -> list[str]:

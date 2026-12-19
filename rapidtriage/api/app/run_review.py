@@ -15,6 +15,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from ...core.artifact_profiles import expand_profile, read_artifact_output_head
+from ...core.case_db.constants import ANALYSIS_ROW_TARGET
 from ...core.case_db.helpers import parse_json_object, stable_payload_sha256
 from ...core.case_db.review import load_review_target_match
 from ...core.case_db.review_conflict import (
@@ -23,10 +24,7 @@ from ...core.case_db.review_conflict import (
 )
 from ...core.case_db.review_undo import TARGET_CARRIED_KEYS, verdict_undo
 from ...core.case_db.review_verdict import verdict_select_sql
-from ...core.case_db.run_locator import (
-    ANALYSIS_ROW_TARGET,
-    RunLocatorIndex,
-)
+from ...core.case_db.run_locator import RunLocatorIndex
 from ...core.case_db.schema import artifact_data_select_sql, artifact_row_data_json
 from .case_workspace import checked_output_path
 

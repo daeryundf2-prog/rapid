@@ -419,7 +419,8 @@ def resolve_allowed_source_file(
         return resolve_analysis_row_source(
             store, run_id, raw_path, analysis_id=analysis_id, locator=locator or "", allow_directory=allow_directory
         )
-    diagnostics = source_path_resolution_diagnostics(raw_path, allowed_roots)
+    withhold = server_roots_configured()
+    diagnostics = source_path_resolution_diagnostics(raw_path, allowed_roots, withhold_outside_roots=withhold)
     if scoped_candidates:
         raise HTTPException(
             status_code=404,
@@ -432,10 +433,17 @@ def resolve_allowed_source_file(
     raise HTTPException(
         status_code=403,
         detail={
-            "message": f"{SOURCE_OUTSIDE_MESSAGE}: {candidate}",
+            "message": SOURCE_OUTSIDE_MESSAGE if withhold else f"{SOURCE_OUTSIDE_MESSAGE}: {candidate}",
             "source_path_resolution": diagnostics,
         },
     )
+
+
+def server_roots_configured() -> bool:
+    """Whether the operator set ``RAPIDTRIAGE_ANALYSIS_ROOTS`` or ``RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS``."""
+    from .analyses import ANALYSIS_OUTPUT_ROOTS_ENV, extra_analysis_roots
+
+    return bool(extra_analysis_roots() or extra_analysis_roots(ANALYSIS_OUTPUT_ROOTS_ENV))
 
 
 def parse_source_preview_archive_request(raw_path: str) -> dict[str, str] | None:
@@ -482,9 +490,7 @@ def run_source_filter(summary: Mapping[str, object]) -> Callable[[str], bool] | 
     planted in an output folder must not pull server files outside the roots into
     the index. ``None`` (no filter) when neither server root list is set.
     """
-    from .analyses import ANALYSIS_OUTPUT_ROOTS_ENV, extra_analysis_roots
-
-    if not (extra_analysis_roots() or extra_analysis_roots(ANALYSIS_OUTPUT_ROOTS_ENV)):
+    if not server_roots_configured():
         return None
     roots = allowed_source_roots(dict(summary))
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 __all__ = [
     "ACQUISITION_HASH_GAP_ID",
     "ACQUISITION_HASH_REPORT_GRADE_BLOCKERS",
@@ -11,6 +13,8 @@ __all__ = [
     "ACQUISITION_METADATA_REPORT_GRADE_VALIDATION_PLAN_VERSION",
     "ACQUISITION_METADATA_TRUSTED_DIFF_BLOCKER_96",
     "ACQUISITION_QUALITY_TRUSTED_TOOLS",
+    "ANALYSIS_ID_RE",
+    "ANALYSIS_ROW_TARGET",
     "ARTIFACT_FTS_COMPRESSED_INSERT_TRIGGER_SQL",
     "ARTIFACT_FTS_COMPRESSED_SQL",
     "ARTIFACT_FTS_LEGACY_SQL",
@@ -65,6 +69,8 @@ __all__ = [
     "REPORT_REPRODUCIBILITY_REPORT_GRADE_VALIDATION_PLAN_VERSION",
     "REPORT_REPRODUCIBILITY_TRUSTED_DIFF_BLOCKER_89",
     "REVIEW_TARGET_TABLES",
+    "REVIEW_TARGET_TYPES",
+    "REVIEW_VERIFICATION_STATUSES",
     "REVIEW_WORKFLOW_REPORT_GRADE_BLOCKERS",
     "REVIEW_WORKFLOW_REPORT_GRADE_VALIDATION_PLAN_VERSION",
     "REVIEW_WORKFLOW_TRUSTED_DIFF_BLOCKER",
@@ -473,6 +479,22 @@ REVIEW_TARGET_TABLES = {
     "evidence_source": "evidence_source",
     "job": "job",
 }
+# WHY: analysis-workbench result rows (plan P1 §3.3) are not imported into the case DB schema; review
+# marks address them as ``analysis_row`` + ``<analysis_id>/<record_index>``.
+ANALYSIS_ROW_TARGET = "analysis_row"
+ANALYSIS_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+REVIEW_TARGET_TYPES = (*REVIEW_TARGET_TABLES, ANALYSIS_ROW_TARGET)
+# WHY: how far the examiner checked the evidence behind a verdict: the console's tray states
+# (api viewer_core) plus the CLI's documented values; the report gate treats "unverified" as unset.
+REVIEW_VERIFICATION_STATUSES = (
+    "unverified",
+    "source_opened",
+    "hash_verified",
+    "cross_tool_verified",
+    "cross_checked",
+    "verified",
+    "rejected",
+)
 
 
 _SCHEMA_SQL_TEMPLATE = """

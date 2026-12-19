@@ -2,16 +2,19 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import io
 import json
 import re
 import struct
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PureWindowsPath
+from typing import BinaryIO
 
+from ...core import collection_index
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from .._shared import file_hashes
+from .._shared import changed_source_record, file_hashes, hashed_snapshot
 from .._walk import iter_evidence_paths
 from .common import build_forensic_review, isoformat_from_timestamp
 from .ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
@@ -203,10 +206,18 @@ class WindowsSearchIndexProvider:
                 continue
             if path.suffix.lower() not in SUPPORTED_EXPORT_SUFFIXES or not any(hint in lowered for hint in EXPORT_HINTS):
                 continue
-            rows = iter_csv_rows(path) if path.suffix.lower() == ".csv" else iter_json_rows(path)
-            source_hashes = file_hashes(path)
-            for index, row in enumerate(rows):
-                records.append(build_search_index_entry(path, row, index, source_hashes))
+            try:
+                with hashed_snapshot(path, algorithms=("sha256",)) as snapshot:
+                    if path.suffix.lower() == ".csv":
+                        rows = iter_csv_rows(snapshot.open())
+                    else:
+                        rows = iter_json_rows(snapshot.read(), json_lines=path.suffix.lower() in {".jsonl", ".ndjson"})
+                    for index, row in enumerate(rows):
+                        records.append(build_search_index_entry(path, row, index, snapshot.hashes))
+            except collection_index.ChangedDuringCollectionError:
+                records.append(changed_source_record(self.name, path))
+            except OSError:
+                continue
 
         yield from records
         summary = build_search_index_summary(root, records)
@@ -2356,20 +2367,20 @@ def detect_search_table_families(pivots: Mapping[str, object]) -> list[str]:
     ]
 
 
-def iter_csv_rows(path: Path) -> Iterable[Mapping[str, object]]:
+def iter_csv_rows(stream: BinaryIO) -> Iterable[Mapping[str, object]]:
     try:
-        with path.open("r", encoding="utf-8-sig", newline="") as handle:
+        with io.TextIOWrapper(stream, encoding="utf-8-sig", newline="") as handle:
             yield from csv.DictReader(handle)
     except (OSError, UnicodeError, csv.Error):
         return
 
 
-def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
+def iter_json_rows(data: bytes, *, json_lines: bool) -> Iterable[Mapping[str, object]]:
     try:
-        text = path.read_text(encoding="utf-8-sig")
-    except (OSError, UnicodeError):
+        text = data.decode("utf-8-sig")
+    except UnicodeError:
         return
-    if path.suffix.lower() in {".jsonl", ".ndjson"}:
+    if json_lines:
         for line in text.splitlines():
             line = line.strip()
             if not line:

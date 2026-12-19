@@ -52,11 +52,24 @@ def resolve_source_path_in_roots(raw_path: str, allowed_roots: Iterable[Path]) -
     return Path(text).expanduser().resolve()
 
 
-def source_path_resolution_diagnostics(raw_path: str, allowed_roots: Iterable[Path]) -> dict[str, object]:
+def source_path_resolution_diagnostics(
+    raw_path: str, allowed_roots: Iterable[Path], *, withhold_outside_roots: bool = False
+) -> dict[str, object]:
+    """Where ``raw_path`` was looked for under ``allowed_roots``.
+
+    ``withhold_outside_roots`` (server roots configured): a candidate outside the
+    roots gets no path and is never checked, so a refusal does not reveal whether
+    a file outside the roots exists (``exists``/``is_file``/``path`` are ``None``).
+    """
     roots = [Path(root).expanduser().resolve() for root in allowed_roots]
     candidate_rows: list[dict[str, object]] = []
     for candidate in candidate_source_paths(raw_path, roots):
         matched_roots = [str(root) for root in roots if is_relative_to(candidate, root)]
+        if withhold_outside_roots and not matched_roots:
+            candidate_rows.append(
+                {"path": None, "inside_allowed_roots": False, "matched_roots": [], "exists": None, "is_file": None}
+            )
+            continue
         try:
             exists = candidate.exists()
             is_file = candidate.is_file()

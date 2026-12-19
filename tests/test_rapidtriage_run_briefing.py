@@ -17,6 +17,7 @@ except ModuleNotFoundError:  # pragma: no cover - optional dependency
     HAS_FASTAPI = False
 
 from rapidtriage.core.jobs import RunJobStore
+from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 TOKEN = "briefing-test-token"
 CLEARED = "eventlog.log_cleared"
