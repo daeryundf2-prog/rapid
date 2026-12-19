@@ -900,6 +900,26 @@ class RapidTriageDocsTests(unittest.TestCase):
 
         self.assertIn("too many text extraction members", str(context.exception))
 
+    def test_unknown_mail_charset_keeps_body_and_later_messages_searchable(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            index = root / "docs-index.json"
+            message = b"Content-Type: text/plain; charset=unknown-8bit\n\n" + "이체내역\n".encode("cp949")
+            (root / "notice.eml").write_bytes(message)
+            separator = b"From sender@example.test Mon Apr 01 00:00:00 2024\n"
+            (root / "mailbox.mbox").write_bytes(
+                separator + message + separator + b"Content-Type: text/plain; charset=utf-8\n\nFollowUp\n"
+            )
+            keywords = ["이체내역", "followup"]
+            result = run_docs_search(root, keywords, index_output=index)
+            indexed = query_docs_index(index, ["이체내역"])
+
+        self.assertEqual(
+            {Path(hit["path"]).name: hit["matched_keywords"] for hit in result["results"]},
+            {"notice.eml": ["이체내역"], "mailbox.mbox": keywords},
+        )
+        self.assertCountEqual([Path(hit["path"]).name for hit in indexed["results"]], ["notice.eml", "mailbox.mbox"])
+
     def test_docs_command_scans_supported_document_extensions_and_writes_json(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
