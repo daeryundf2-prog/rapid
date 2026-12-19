@@ -4,6 +4,7 @@ import datetime as dt
 import email
 import hashlib
 import json
+import lzma
 import os
 import platform
 import posixpath
@@ -508,7 +509,12 @@ def run_docs_search(
             extraction_errors.append(
                 document_extraction_error(candidate, "input-too-large", exc, recoverable=True)
             )
-        except (OSError, UnicodeError, zipfile.BadZipFile, ET.ParseError, ValueError, struct.error, IndexError, KeyError) as exc:
+        except (
+            OSError, ValueError, ET.ParseError, struct.error, IndexError, KeyError,
+            # WHY: an unreadable ZIP member can raise its codec's error directly. Unsupported
+            # compression and encrypted members raise RuntimeError or a subclass instead.
+            zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError,
+        ) as exc:
             result = DocumentText("", status="error", reason=f"{type(exc).__name__}: {exc}")
             extraction_error = f"{type(exc).__name__}: {exc}"
             reason = ("changed-during-collection" if isinstance(exc, collection_index.ChangedDuringCollectionError)
