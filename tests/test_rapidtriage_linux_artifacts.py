@@ -59,6 +59,28 @@ class RapidTriageLinuxArtifactsTests(unittest.TestCase):
             (4, "remove", "demo", None),
         ])
 
+    def test_damaged_audit_time_does_not_hide_later_events_or_their_milliseconds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            log = root / "var" / "log" / "audit" / "audit.log"
+            log.parent.mkdir(parents=True)
+            log.write_text(
+                "type=SYSCALL msg=audit(1700000000.012:41): uid=1000\n"
+                "type=PATH msg=audit(1700000000..3:42): name=demo\n"
+                "type=USER_CMD msg=audit(1700000000.345:43): uid=1000 msg='cwd=/demo'\n",
+                encoding="utf-8",
+            )
+            rows = [
+                (row.details["source_index"], row.details["audit_serial"], row.details["timestamp"])
+                for row in LinuxSystemArtifactsProvider().collect(root)
+                if row.artifact_type == "linux-auditd-event"
+            ]
+        self.assertEqual(rows, [
+            (0, "41", "2023-11-14T22:13:20.012000+00:00"),
+            (1, "42", ""),
+            (2, "43", "2023-11-14T22:13:20.345000+00:00"),
+        ])
+
     def test_parser_exposes_linux_system_collector_kind(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices

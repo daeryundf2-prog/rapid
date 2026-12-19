@@ -386,10 +386,10 @@ def parse_auditd_line(line: str) -> dict[str, object]:
     event_type = fields.get("type", "")
     timestamp = ""
     serial = ""
-    msg = fields.get("msg", "")
-    match = re.search(r"audit\((?P<epoch>[0-9.]+):(?P<serial>\d+)\)", msg)
+    # WHY: a second msg= payload can overwrite the source timestamp and serial in the field map.
+    match = re.search(r"(?:^|\s)msg=audit\((?P<epoch>[0-9.]+):(?P<serial>\d+)\)", line)
     if match:
-        timestamp = isoformat_from_unix(str(int(float(match.group("epoch")))))
+        timestamp = isoformat_from_unix(match.group("epoch"))
         serial = match.group("serial")
     normalized = {
         "event_type": event_type,
@@ -816,6 +816,6 @@ def hashed_text_lines(
 
 def isoformat_from_unix(value: str) -> str:
     try:
-        return dt.datetime.fromtimestamp(int(value), tz=dt.timezone.utc).isoformat()
+        return dt.datetime.fromtimestamp(float(value), tz=dt.timezone.utc).isoformat()
     except (OSError, OverflowError, TypeError, ValueError):
         return ""
