@@ -46,9 +46,9 @@ from ...core.case_db.case_memory import (
     write_entries,
 )
 from ...core.case_db.run_locator import RunLocatorIndex, canonical_run_case
-from ...core.jobs import RunJobStore, run_output_dir
+from ...core.jobs import UNCONFINED_IMPORT_MESSAGE, RunJobStore, is_unconfined_import
 from .case_workspace import CaseWorkspace
-from .helpers import get_job, run_not_finished_message
+from .helpers import get_job, run_not_finished_message, run_output_dir_or_none
 from .memory_sources import RunRows, check_source, memory_sources
 from .models import RunCaseDbEnsureRequest
 from .routes_actions import (
@@ -134,11 +134,8 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
             raise HTTPException(status_code=409, detail=run_not_finished_message(job))
         return job.summary
 
-    def output_dir_of(summary: Mapping[str, object]) -> Path | None:
-        try:
-            return run_output_dir(dict(summary))
-        except RuntimeError:
-            return None
+    def output_dir_of(run_id: str) -> Path | None:
+        return run_output_dir_or_none(get_job(store, run_id))
 
     def outputs_of(summary: Mapping[str, object]) -> dict[str, object]:
         outputs = summary.get("outputs")
@@ -204,7 +201,7 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
                 raise memory_http_error(exc) from exc
         payload: dict[str, object] = {"command": "memory.get", "run_id": run_id, "case_id": case_id, **entry}
         if verify:
-            rows = RunRows(store, run_id, output_dir_of(summary))
+            rows = RunRows(store, run_id, output_dir_of(run_id))
             warnings: list[dict[str, object]] = [{"type": item["type"]} for item in tampered]
             for source in entry["sources"]:  # type: ignore[union-attr]
                 source["row_check"] = check_source(rows, source)
@@ -245,9 +242,9 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
         case_id = str(handle["case_id"])
         try:
             with database.connect() as connection:
-                index = RunLocatorIndex(connection, case_id, outputs_of(summary), output_dir=output_dir_of(summary))
+                index = RunLocatorIndex(connection, case_id, outputs_of(summary), output_dir=output_dir_of(run_id))
                 resolved = [resolve_run_locator_targets(sources, index.resolve) for sources in located]
-            rows = RunRows(store, run_id, output_dir_of(summary))
+            rows = RunRows(store, run_id, output_dir_of(run_id))
             for draft, targets in zip(checked, resolved, strict=True):
                 draft.sources = memory_sources(rows, targets)
             with database.write_transaction() as connection:
@@ -310,6 +307,10 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
                 job = None
             if job is None or job.summary is None:
                 run["error"] = "처리 작업을 찾을 수 없거나 아직 끝나지 않았습니다"
+                continue
+            if is_unconfined_import(job):
+                # WHY: a legacy import's summary output_dir is unproven, so its SQLite case DB is never read as this case's evidence notes.
+                run["error"] = UNCONFINED_IMPORT_MESSAGE
                 continue
             database_path, run_case = canonical_run_case(job.summary, run_id)
             run["run_case_id"] = run_case

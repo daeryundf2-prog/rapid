@@ -27,10 +27,7 @@ from ...core.case_db.run_locator import (
     RunLocatorIndex,
     canonical_run_case,
 )
-from ...core.jobs import (
-    RunJobStore,
-    run_output_dir,
-)
+from ...core.jobs import RunJobStore
 from ...core.keyword_packs import (
     KeywordPackError,
     resolve_keyword_packs,
@@ -52,7 +49,9 @@ from .helpers import (
     get_job,
     resolve_request_reviewer,
     run_not_finished_message,
+    run_output_dir_or_none,
     run_source_filter,
+    served_run_output_dir,
     server_actor,
     summary_with_allowed_outputs,
 )
@@ -99,13 +98,6 @@ def confined_run_summary(raw: str) -> tuple[dict[str, object], Callable[[str], b
     except (HTTPException, SearchError, OSError, ValueError, RuntimeError):
         raise HTTPException(status_code=422, detail=RUN_OUTPUT_REFUSED) from None
     return summary_with_allowed_outputs(summary, allowed), allowed
-
-
-def _summary_output_dir(summary: dict[str, object]) -> Path | None:
-    try:
-        return run_output_dir(summary)
-    except RuntimeError:
-        return None
 
 
 def resolve_run_locator_targets(
@@ -186,7 +178,7 @@ def build_case_db_router(
         job = get_job(store, run_id)
         if job.summary is None:
             raise HTTPException(status_code=409, detail=run_not_finished_message(job))
-        output_dir = run_output_dir(job.summary)
+        output_dir = served_run_output_dir(job)
         database_path, case_id = canonical_run_case(job.summary, run_id)
         by_status: dict[str, int] = {}
         db_include = 0
@@ -261,7 +253,7 @@ def build_case_db_router(
         job = get_job(store, run_id)
         if job.summary is None:
             raise HTTPException(status_code=409, detail=run_not_finished_message(job))
-        output_dir = run_output_dir(job.summary)
+        output_dir = served_run_output_dir(job)
         default_database, default_case_id = canonical_run_case(job.summary, run_id)
         database_path = Path(request.database).expanduser().resolve() if request.database else default_database
         case_id = request.case_id or (default_case_id if not request.database else f"run-{run_id}")
@@ -369,7 +361,7 @@ def build_case_db_router(
                 connection,
                 case_id,
                 outputs if isinstance(outputs, dict) else {},
-                output_dir=_summary_output_dir(job.summary),
+                output_dir=run_output_dir_or_none(job),
             )
             return resolve_run_locator_targets(located, index.resolve)
 
@@ -407,7 +399,7 @@ def build_case_db_router(
             connection.row_factory = sqlite3.Row
             try:
                 located_outputs = outputs if isinstance(outputs, dict) else {}
-                output_dir = _summary_output_dir(job.summary)
+                output_dir = run_output_dir_or_none(job)
                 marks, truncated = review_map_entries(
                     connection, case_id, located_outputs, limit=limit, output_dir=output_dir, report=report
                 )

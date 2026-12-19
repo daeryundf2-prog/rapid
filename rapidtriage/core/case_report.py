@@ -175,7 +175,7 @@ def build_case_report_markdown(
                     f"- 파일명: {markdown_code(evidence.get('name', ''))}",
                     f"- 경로: {markdown_code(evidence.get('path', ''))}",
                     f"- 크기: {evidence.get('size', 0)} bytes",
-                    f"- 수정 시각: {markdown_code(evidence.get('modified_at', ''))}",
+                    *modified_time_lines(evidence),
                     f"- 검토 상태: {markdown_code(review.get('status', ''))}",
                     f"- 태그: {markdown_text(', '.join(str(tag) for tag in item.get('tags', [])) or '없음')}",
                     f"- 분석자 메모: {markdown_text(item.get('note') or '없음')}",
@@ -285,6 +285,22 @@ def bookmark_record_time_line(item: Mapping[str, object]) -> str:
     else:
         state_text = f" (레코드 상태: 복원 후보 `{state}` — 활성 기록이 아니며 활성 합계에 넣지 않음)"
     return f"- 기록 시각: `{timestamp or '미상'}`{state_text}"
+
+
+# WHY: which listing gave the run's recorded original mtime (submission evidence original_modified_at_origin), named so the timestamp's provenance is not mistaken.
+MODIFIED_AT_ORIGIN_LABELS = {"filesystem": "원본 파일시스템", "listing": "이미지 목록(fls/MFT)"}
+
+
+def modified_time_lines(evidence: Mapping[str, object]) -> list[str]:
+    """The stat'd file's mtime under what was stat'd, then the run's recorded original mtime."""
+    label = str(evidence.get("modified_at_label") or "파일 수정 시각")
+    lines = [f"- {label}: {markdown_code(evidence.get('modified_at', ''))}"]
+    original = evidence.get("original_modified_at")
+    if original:
+        origin = MODIFIED_AT_ORIGIN_LABELS.get(str(evidence.get("original_modified_at_origin") or ""))
+        suffix = f" ({origin})" if origin else ""
+        lines.append(f"- 원본 수정 시각(런 기록): {markdown_code(original)}{suffix}")
+    return lines
 
 
 def template_noise_policy(template: str) -> str:
@@ -443,15 +459,26 @@ def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_b
     ``generated_by`` (the web server's actor) is recorded in the hash manifest."""
     markdown_path.parent.mkdir(parents=True, exist_ok=True)
     paths = case_report_export_paths(markdown_path)
-    paths["md"].write_text(markdown, encoding="utf-8")
-    paths["html"].write_text(render_case_report_html(markdown), encoding="utf-8")
-    write_case_report_docx(markdown, paths["docx"])
-    write_case_report_pdf(markdown, paths["pdf"])
+    for variant in ("md", "html", "docx", "pdf"):
+        write_case_report_variant(markdown, paths[variant], variant)
     manifest = build_case_report_export_manifest(paths)
     if generated_by:
         manifest["generated_by"] = generated_by
     paths["manifest"].write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return {key: str(path) for key, path in paths.items()}
+
+
+def write_case_report_variant(markdown: str, path: Path, variant: str) -> None:
+    if variant == "md":
+        path.write_text(markdown, encoding="utf-8")
+    elif variant == "html":
+        path.write_text(render_case_report_html(markdown), encoding="utf-8")
+    elif variant == "docx":
+        write_case_report_docx(markdown, path)
+    elif variant == "pdf":
+        write_case_report_pdf(markdown, path)
+    else:
+        raise ValueError(f"Unsupported case report variant: {variant}")
 
 
 def case_report_export_paths(markdown_path: Path) -> dict[str, Path]:
@@ -598,12 +625,20 @@ def strip_markdown_inline(value: str) -> str:
 
 def write_case_report_docx(markdown: str, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.writestr("[Content_Types].xml", DOCX_CONTENT_TYPES)
-        archive.writestr("_rels/.rels", DOCX_RELS)
-        archive.writestr("docProps/core.xml", docx_core_properties())
-        archive.writestr("docProps/app.xml", DOCX_APP_PROPERTIES)
-        archive.writestr("word/document.xml", docx_document_xml(markdown))
+    members = (
+        ("[Content_Types].xml", DOCX_CONTENT_TYPES),
+        ("_rels/.rels", DOCX_RELS),
+        ("docProps/core.xml", docx_core_properties()),
+        ("docProps/app.xml", DOCX_APP_PROPERTIES),
+        ("word/document.xml", docx_document_xml(markdown)),
+    )
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, content in members:
+            # WHY: a missing export can be restored without changing its recorded SHA-256 only
+            # if DOCX member metadata does not depend on the time or platform of the re-export.
+            info = zipfile.ZipInfo(name)
+            info.create_system = 3
+            archive.writestr(info, content, compress_type=zipfile.ZIP_DEFLATED)
 
 
 def write_case_report_pdf(markdown: str, path: Path) -> None:

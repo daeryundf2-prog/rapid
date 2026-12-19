@@ -12,14 +12,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, unquote_plus, urlparse
 
-from ...core import collection_index
 from ...core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
 from ...core.collector_errors import classify_collector_error
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.link_safe_walk import RootLinkGuard
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
-from .._shared import changed_source_record, read_hashed_source
+from .._shared import hashed_source_or_refusal
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from ..ai_agent_records import clean as redact_secret_text
 from .browser_analytics import (
@@ -1076,12 +1075,10 @@ def build_ai_service_export_artifact(
         return None
     if stat_result.st_size <= 0 or stat_result.st_size > MAX_AI_EXPORT_FILE_BYTES:
         return None
-    try:
-        data, source_hashes = read_hashed_source(path, retain=MAX_AI_EXPORT_FILE_BYTES + 1)
-    except collection_index.ChangedDuringCollectionError:
-        return changed_source_record(provider, path)
-    except OSError:
-        return None
+    source = hashed_source_or_refusal(provider, path, retain=MAX_AI_EXPORT_FILE_BYTES + 1)
+    if isinstance(source, ArtifactRecord):
+        return source
+    data, source_hashes = source.read(), source.hashes
     if len(data) > MAX_AI_EXPORT_FILE_BYTES:
         return None
     return build_ai_service_export_artifact_from_bytes(

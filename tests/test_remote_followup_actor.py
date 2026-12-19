@@ -14,6 +14,8 @@ import hashlib
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -23,12 +25,14 @@ from pathlib import Path
 from unittest import mock
 
 from fastapi.testclient import TestClient
+from starlette.types import Receive, Scope, Send
 
-from rapidtriage.api.app import create_app, routes_reports
-from rapidtriage.api.app.analyses import ANALYSIS_RUNNER, TERMINAL_STATUSES
+from rapidtriage.api.app import create_app, report_download, routes_reports
+from rapidtriage.api.app.analyses import ANALYSIS_RUNNER
 from rapidtriage.api.app.helpers import REQUEST_TOKEN_ACTOR
 from rapidtriage.api.app.search_index_service import AUTO_INDEX_ENV, SEARCH_HISTORY
 from rapidtriage.core import bundle as bundle_module
+from rapidtriage.core.analysis_state import TERMINAL_STATUSES
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.jobs import RunControlConflict, RunJobStore, RunRequest
 from rapidtriage.core.schema_validation import load_schema, validate
@@ -287,13 +291,292 @@ class ReportAttributionTests(_Sandbox):
         # PR #105 review P3-2: re-exporting on GET recorded the downloader as generated_by.
         run_id, output_dir = self.own_run("repget")
         self.bookmark(self.kim, run_id, include_in_report=True)
-        self.assertEqual(self.kim.post(f"/api/runs/{run_id}/case-report", json={}).status_code, 200)
-        (output_dir / "rapidtriage-case-report.pdf").unlink()
-        download = self.lee.get(f"/api/runs/{run_id}/case-report/file/pdf")
-        self.assertEqual(download.status_code, 200, download.text)
-        self.assertTrue(download.content.startswith(b"%PDF"))
-        self.assertEqual(json_file(output_dir / "rapidtriage-case-report.exports.json")["generated_by"], "kim")
+        created = self.kim.post(f"/api/runs/{run_id}/case-report", json={})
+        self.assertEqual(created.status_code, 200, created.text)
+        exports = created.json()["exports"]
+        manifest = Path(exports["manifest"])
+        audit = output_dir / "rapidtriage-case-report.audit.md"
+        expected_manifest, expected_audit = manifest.read_bytes(), audit.read_bytes()
+        variants = {variant: Path(exports[variant]).read_bytes() for variant in ("pdf", "docx")}
+        for variant, expected in variants.items():
+            with self.subTest(variant=variant):
+                path = Path(exports[variant])
+                path.unlink()
+                with mock.patch("zipfile.time.localtime", return_value=time.struct_time((2002, 2, 2, 0, 0, 0, 5, 33, -1))):
+                    download = self.lee.get(f"/api/runs/{run_id}/case-report/file/{variant}")
+                self.assertEqual(download.status_code, 200, download.text)
+                self.assertEqual(download.content, expected)
+                self.assertEqual(path.read_bytes(), expected)
+        self.assertEqual(json_file(manifest)["generated_by"], "kim")
+        self.assertEqual(manifest.read_bytes(), expected_manifest)
+        self.assertEqual(audit.read_bytes(), expected_audit)
         self.assertFalse((output_dir / "rapidtriage-case-report-history").exists())
+
+    def test_in_flight_report_download_keeps_its_verified_generation(self) -> None:
+        run_id, _ = self.own_run("repsnapshot")
+        self.bookmark(self.kim, run_id, include_in_report=True)
+        base = f"/api/runs/{run_id}/case-report"
+        generated = self.kim.post(base, json={})
+        self.assertEqual(generated.status_code, 200, generated.text)
+        pdf = Path(generated.json()["exports"]["pdf"])
+        original = pdf.read_bytes()
+        replacement = b"different generation"
+
+        async def app(scope: Scope, receive: Receive, send: Send) -> None:
+            async def replace_after_headers(message):
+                if message["type"] == "http.response.start" and message["status"] == 200:
+                    pdf.write_bytes(replacement)
+                await send(message)
+
+            await self.app(scope, receive, replace_after_headers)
+
+        with TestClient(app, headers={"X-RapidTriage-Token": LEE}) as downloader:
+            response = downloader.get(f"{base}/file/pdf")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.content, original)
+        self.assertEqual(pdf.read_bytes(), replacement)
+
+        rejected = self.lee.get(f"{base}/file/pdf", headers={"Range": "bytes=0-4"})
+        self.assertEqual(rejected.status_code, 409)
+
+    def test_verified_download_does_not_need_space_on_the_report_volume(self) -> None:
+        run_id, output_dir = self.own_run("repreadonly")
+        self.bookmark(self.kim, run_id, include_in_report=True)
+        base = f"/api/runs/{run_id}/case-report"
+        generated = self.kim.post(base, json={})
+        self.assertEqual(generated.status_code, 200, generated.text)
+        expected = Path(generated.json()["exports"]["pdf"]).read_bytes()
+        private_tmp = self.base / "private"
+        private_tmp.mkdir()
+
+        stage = report_download._report_stage
+
+        def system_temp_only(root):
+            if root is not None and Path(root).is_relative_to(output_dir):
+                raise PermissionError("report volume is read-only")
+            return stage(private_tmp)
+
+        with mock.patch.object(report_download, "_report_stage", side_effect=system_temp_only):
+            ranged = self.lee.get(f"{base}/file/pdf", headers={"Range": "bytes=0-4"})
+            self.assertEqual(ranged.status_code, 206, ranged.text)
+            self.assertEqual(ranged.content, expected[:5])
+            invalid = self.lee.get(f"{base}/file/pdf", headers={"Range": f"bytes={len(expected)}-"})
+            self.assertEqual(invalid.status_code, 416)
+            self.assertEqual(list(private_tmp.iterdir()), [])
+
+        for failure in (OSError("no space"), FileNotFoundError("no temporary directory")):
+            with self.subTest(failure=type(failure).__name__):
+                with mock.patch.object(report_download, "_report_stage", side_effect=failure):
+                    unavailable = self.lee.get(f"{base}/file/pdf")
+                self.assertEqual(unavailable.status_code, 503, unavailable.text)
+        self.assertEqual(Path(generated.json()["exports"]["pdf"]).read_bytes(), expected)
+
+    def test_report_download_does_not_fall_back_from_explicit_temp_storage(self) -> None:
+        run_id, output = self.own_run("reptmpdir")
+        self.bookmark(self.kim, run_id, include_in_report=True)
+        base = f"/api/runs/{run_id}/case-report"
+        created = self.kim.post(base, json={})
+        self.assertEqual(created.status_code, 200, created.text)
+        pdf = Path(created.json()["exports"]["pdf"])
+        expected = pdf.read_bytes()
+        with mock.patch.dict(os.environ, {"TMPDIR": str(output / "offline-private-scratch")}):
+            unavailable = self.lee.get(f"{base}/file/pdf")
+        self.assertEqual(unavailable.status_code, 503, unavailable.text)
+        self.assertEqual(pdf.read_bytes(), expected)
+
+    @unittest.skipUnless(os.name == "posix", "POSIX staging permissions")
+    def test_report_download_refuses_staging_that_is_readable_by_other_accounts(self) -> None:
+        run_id, _ = self.own_run("reppublicscratch")
+        self.bookmark(self.kim, run_id, include_in_report=True)
+        base = f"/api/runs/{run_id}/case-report"
+        generated = self.kim.post(base, json={})
+        self.assertEqual(generated.status_code, 200, generated.text)
+        scratch = self.base / "permission-test"
+        scratch.mkdir()
+
+        def public_stage(*, dir=None, **kwargs):
+            directory = tempfile.TemporaryDirectory(dir=scratch, **kwargs)
+            Path(directory.name).chmod(0o755)
+            return directory
+
+        with mock.patch("rapidtriage.api.app.report_download.TemporaryDirectory", side_effect=public_stage):
+            response = self.lee.get(f"{base}/file/pdf")
+        self.assertEqual(response.status_code, 503, response.text if not response.is_success else "")
+        self.assertEqual(list(scratch.iterdir()), [])
+
+    @staticmethod
+    def _grant_inherited_read(directory: Path) -> None:
+        subprocess.run(
+            ["/bin/chmod", "+a", "everyone allow list,search,readattr,file_inherit,directory_inherit", str(directory)],
+            check=True,
+            capture_output=True,
+            timeout=10,
+        )
+
+    @unittest.skipUnless(sys.platform == "darwin", "native macOS ACLs")
+    def test_report_download_refuses_inherited_scratch_access_before_copying(self) -> None:
+        run_id, _ = self.own_run("repaclscratch")
+        self.bookmark(self.kim, run_id, include_in_report=True)
+        base = f"/api/runs/{run_id}/case-report"
+        generated = self.kim.post(base, json={})
+        self.assertEqual(generated.status_code, 200, generated.text)
+        pdf = Path(generated.json()["exports"]["pdf"])
+        expected = pdf.read_bytes()
+        scratch = self.base / "shared-stage"
+        scratch.mkdir()
+        self._grant_inherited_read(scratch)
+
+        with mock.patch.dict(os.environ, {"TMPDIR": str(scratch)}):
+            response = self.lee.get(f"{base}/file/pdf", headers={"Range": "bytes=0-4"})
+        self.assertEqual(response.status_code, 503, response.text if not response.is_success else "")
+        self.assertEqual(pdf.read_bytes(), expected)
+        self.assertEqual(list(scratch.iterdir()), [])
+
+    @unittest.skipUnless(sys.platform == "darwin", "native macOS ACLs")
+    def test_report_download_keeps_503_if_rejected_scratch_cannot_be_removed(self) -> None:
+        run_id, _ = self.own_run("repacldelete")
+        self.bookmark(self.kim, run_id, include_in_report=True)
+        base = f"/api/runs/{run_id}/case-report"
+        generated = self.kim.post(base, json={})
+        self.assertEqual(generated.status_code, 200, generated.text)
+        scratch = self.base / "undeletable-stage"
+        scratch.mkdir()
+        subprocess.run(
+            ["/bin/chmod", "+a", "everyone deny delete,delete_child,directory_inherit", str(scratch)],
+            check=True,
+            capture_output=True,
+            timeout=10,
+        )
+        try:
+            with mock.patch.dict(os.environ, {"TMPDIR": str(scratch)}):
+                response = self.lee.get(f"{base}/file/pdf")
+            self.assertEqual(response.status_code, 503)
+            remaining = list(scratch.iterdir())
+            self.assertEqual(len(remaining), 1)
+            self.assertEqual(list(remaining[0].iterdir()), [])
+        finally:
+            for directory in (scratch, *scratch.iterdir()):
+                subprocess.run(["/bin/chmod", "-N", str(directory)], check=True, capture_output=True, timeout=10)
+
+    def test_sent_report_survives_a_staging_cleanup_failure(self) -> None:
+        """The bytes are already sent: a cleanup failure is logged with the staging path, never raised."""
+        run_id, _ = self.own_run("repcleanupfail")
+        self.bookmark(self.kim, run_id, include_in_report=True)
+        base = f"/api/runs/{run_id}/case-report"
+        generated = self.kim.post(base, json={})
+        self.assertEqual(generated.status_code, 200, generated.text)
+        expected = Path(generated.json()["exports"]["pdf"]).read_bytes()
+        scratch = self.base / "cleanup-denied"
+        scratch.mkdir()
+        denied = PermissionError("synthetic: staging cannot be removed")
+        with (
+            mock.patch.dict(os.environ, {"TMPDIR": str(scratch)}),
+            mock.patch.object(report_download.shutil, "rmtree", side_effect=denied),
+            self.assertLogs("rapidtriage.api.app.report_download", level="WARNING") as logs,
+        ):
+            response = self.lee.get(f"{base}/file/pdf")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, expected)
+        (left,) = scratch.iterdir()
+        self.assertIn(str(left), "\n".join(logs.output))
+
+    @unittest.skipUnless(sys.platform == "darwin", "native macOS ACLs")
+    def test_private_download_scratch_does_not_change_run_owned_restoration(self) -> None:
+        run_id, output = self.own_run("repaclrestore")
+        self._grant_inherited_read(output)
+        self.bookmark(self.kim, run_id, include_in_report=True)
+        base = f"/api/runs/{run_id}/case-report"
+        generated = self.kim.post(base, json={})
+        self.assertEqual(generated.status_code, 200, generated.text)
+        pdf = Path(generated.json()["exports"]["pdf"])
+        expected = pdf.read_bytes()
+        pdf.unlink()
+        scratch = self.base / "private-stage"
+        scratch.mkdir()
+        with mock.patch.dict(os.environ, {"TMPDIR": str(scratch)}):
+            response = self.lee.get(f"{base}/file/pdf")
+        self.assertEqual(response.status_code, 200, response.text if not response.is_success else "")
+        self.assertEqual(response.content, expected)
+        self.assertIn("group:everyone inherited allow", subprocess.check_output(["/bin/ls", "-le", str(pdf)], text=True, timeout=10))
+
+    @unittest.skipUnless(os.name == "nt", "native Windows ACLs")
+    def test_windows_report_staging_does_not_inherit_public_read_access(self) -> None:
+        scratch = self.base / "shared-stage"
+        scratch.mkdir()
+        subprocess.run(
+            ["icacls.exe", str(scratch), "/grant", "*S-1-1-0:(OI)(CI)(RX)"],
+            check=True,
+            capture_output=True,
+            timeout=15,
+        )
+        with report_download._report_stage(scratch) as directory:
+            report = directory / "synthetic.pdf"
+            report.write_bytes(b"synthetic")
+            for path in (directory, report):
+                with self.subTest(path=path.name):
+                    result = subprocess.run(
+                        [
+                            "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
+                            "$ErrorActionPreference = 'Stop'; "
+                            "$acl = Get-Acl -LiteralPath $env:RAPID_TEST_ACL_PATH; "
+                            "$acl.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier])"
+                            " | ForEach-Object { $_.IdentityReference.Value }",
+                        ],
+                        # WHY: CI runs the tests from PowerShell 7, whose PSModulePath makes Windows PowerShell 5.1 load the
+                        # wrong Microsoft.PowerShell.Security module, so Get-Acl fails before reading the evidence report's ACL.
+                        env={
+                            **{key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"},
+                            "RAPID_TEST_ACL_PATH": str(path),
+                        },
+                        check=False,
+                        capture_output=True,
+                        text=True,
+                        timeout=15,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(set(result.stdout.split()), {"S-1-3-4", "S-1-5-18", "S-1-5-32-544"})
+        self.assertFalse(directory.exists())
+
+    def test_download_rejects_report_bytes_that_no_longer_match_the_manifest(self) -> None:
+        run_id, output_dir = self.own_run("repchanged")
+        self.bookmark(self.kim, run_id, include_in_report=True)
+        base = f"/api/runs/{run_id}/case-report"
+        generated = self.kim.post(base, json={})
+        self.assertEqual(generated.status_code, 200, generated.text)
+        paths = generated.json()["exports"]
+        manifest_path = Path(paths["manifest"])
+        manifest = manifest_path.read_bytes()
+        for variant, suffix in (("md", ""), ("md", "/md"), ("html", "/html"), ("docx", "/docx"), ("pdf", "/pdf")):
+            with self.subTest(variant=variant, suffix=suffix):
+                path = Path(paths[variant])
+                intact = path.read_bytes()
+                self.assertEqual(self.lee.get(f"{base}/file{suffix}").content, intact)
+                path.write_bytes(bytes([intact[0] ^ 1]) + intact[1:])
+                try:
+                    rejected = self.lee.get(f"{base}/file{suffix}")
+                    self.assertEqual(rejected.status_code, 409)
+                    self.assertEqual(manifest_path.read_bytes(), manifest)
+                finally:
+                    path.write_bytes(intact)
+
+    def test_missing_export_cannot_bless_modified_report_markdown(self) -> None:
+        run_id, output_dir = self.own_run("repchangedbase")
+        self.bookmark(self.kim, run_id, include_in_report=True)
+        base = f"/api/runs/{run_id}/case-report"
+        generated = self.kim.post(base, json={})
+        self.assertEqual(generated.status_code, 200, generated.text)
+
+        markdown = output_dir / "rapidtriage-case-report.md"
+        pdf = output_dir / "rapidtriage-case-report.pdf"
+        manifest = output_dir / "rapidtriage-case-report.exports.json"
+        expected = manifest.read_bytes()
+        markdown.write_text("edited after generation", encoding="utf-8")
+        pdf.unlink()
+
+        rejected = self.lee.get(f"{base}/file/pdf")
+        self.assertEqual(rejected.status_code, 409)
+        self.assertFalse(pdf.exists())
+        self.assertEqual(manifest.read_bytes(), expected)
 
 
 class ExtractAttributionTests(_Sandbox):

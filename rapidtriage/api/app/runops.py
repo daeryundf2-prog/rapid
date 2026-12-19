@@ -47,7 +47,6 @@ from ...core.hash_cache import compute_hashes_fresh, hash_cache_assessment
 from ...core.jobs import (
     RunJobStore,
     is_relative_to,
-    run_output_dir,
 )
 from ...core.large_case_controls import build_source_search_full_cursor_contract
 from ...core.review_submission import review_mark_bookmarks, with_review_marks
@@ -100,6 +99,8 @@ from .helpers import (
     model_to_dict,
     optional_int_for_api,
     run_not_finished_message,
+    run_output_dir_or_none,
+    served_run_output_dir,
     stable_payload_sha256,
 )
 from .hex import (
@@ -181,11 +182,12 @@ def build_run_viewer_workflow_validation(
         run_id,
         run_summary,
     )
+    allowed_roots = allowed_source_roots(dict(run_summary), job=get_job(store, run_id))
     source_rows = [
         build_run_viewer_source_validation_row(
             run_id=run_id,
             source_path=source_path,
-            allowed_roots=allowed_source_roots(dict(run_summary)),
+            allowed_roots=allowed_roots,
         )
         for source_path in candidates
     ]
@@ -268,7 +270,7 @@ def collect_run_viewer_workflow_source_candidates(
     run_id: str,
     run_summary: Mapping[str, object],
 ) -> tuple[list[Path], dict[str, object]]:
-    allowed_roots = allowed_source_roots(dict(run_summary))
+    allowed_roots = allowed_source_roots(dict(run_summary), job=get_job(store, run_id))
     raw_paths: list[str] = []
     load_errors: list[str] = []
     try:
@@ -649,7 +651,7 @@ def load_run_review_payload(store: RunJobStore, run_id: str) -> dict[str, object
         database,
         case_id,
         outputs if isinstance(outputs, Mapping) else {},
-        output_dir=run_output_dir(job.summary),
+        output_dir=served_run_output_dir(job),
     )
     return with_review_marks(case_payload, marks) if marks else case_payload
 
@@ -668,7 +670,7 @@ def build_run_submission_manifest(
     try:
         return build_submission_manifest(
             case_payload if case_payload is not None else load_run_review_payload(store, run_id),
-            allowed_roots=allowed_source_roots(job.summary),
+            allowed_roots=allowed_source_roots(job.summary, job=job),
             include_all=include_all,
             max_items=max_items,
         )
@@ -739,11 +741,7 @@ def run_case_memory_appendix(store: RunJobStore, run_id: str, summary: Mapping[s
     database_path, case_id = canonical_run_case(summary, run_id)
     report: dict[str, object] = {"entries": [], "closed_counts": {}, "warnings": [], "rows_rechecked": True}
     if database_path.is_file():
-        try:
-            output_dir: Path | None = run_output_dir(dict(summary))
-        except RuntimeError:
-            output_dir = None
-        rows = RunRows(store, run_id, output_dir)
+        rows = RunRows(store, run_id, run_output_dir_or_none(get_job(store, run_id)))
         connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
         try:
             report = case_memory_report(connection, case_id, check_row=lambda source: check_source(rows, source))
@@ -759,7 +757,7 @@ def build_run_validation_package(store: RunJobStore, run_id: str) -> dict[str, o
     if job.summary is None:
         raise HTTPException(status_code=409, detail=run_not_finished_message(job))
     summary = job.summary
-    output_dir = run_output_dir(summary)
+    output_dir = served_run_output_dir(job)
     case_path = default_case_path(store, run_id)
     generated_at = dt.datetime.now(dt.timezone.utc).isoformat()
     source_integrity = build_run_validation_source_integrity(summary)
@@ -2368,6 +2366,13 @@ def build_run_artifact_export(
     stats = build_artifact_export_workbook(output_path, cover=cover, type_sources=type_sources, progress=progress)
     manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
     write_artifact_export_manifest(manifest_path, [output_path, manifest_path])
+    write_audit_record(
+        audit_path_for(output_path),
+        command="artifact-export",
+        options={"generated_by": generated_by},
+        input_files=[],
+        output_files=[("artifact-export-xlsx", output_path), ("artifact-export-manifest", manifest_path)],
+    )
     return {
         "output": str(output_path),
         "manifest": str(manifest_path),
@@ -2375,25 +2380,3 @@ def build_run_artifact_export(
         "generated_by": generated_by,
         "stats": stats,
     }
-
-
-def write_artifact_export_audit(
-    store: RunJobStore,
-    run_id: str,
-    output_path: Path,
-    manifest_path: Path,
-    *,
-    generated_by: str | None,
-) -> Path:
-    """Audit record of the artifact export, mirroring the case-report/reviewer-bundle audit writes."""
-    from ...core.audit import audit_path_for, write_audit_record
-
-    audit_output = audit_path_for(output_path)
-    write_audit_record(
-        audit_output,
-        command="artifact-export",
-        options={"generated_by": generated_by},
-        input_files=[],
-        output_files=[("artifact-export-xlsx", output_path), ("artifact-export-manifest", manifest_path)],
-    )
-    return audit_output

@@ -57,6 +57,7 @@ from ..core.macos_live_smoke import (
 )
 from ..core.run import SUPPORTED_RUN_MODES
 from ..core.sample_case import DEFAULT_SAMPLE_DIR, DEFAULT_SAMPLE_MODE
+from ..core.submission import REPORT_MAX_ITEMS
 from ..core.validation_diff_runners import VERSION_PROBE_TIMEOUT_SECONDS
 from .helpers import (
     add_eventlog_output_arguments,
@@ -1244,7 +1245,7 @@ def build_parser() -> argparse.ArgumentParser:
     case_db_report.add_argument("database", help="Path to the SQLite case database")
     case_db_report.add_argument("--case-id", required=True, help="Case ID to export")
     case_db_report.add_argument("--include-all", action="store_true", help="Export every reviewed item, not only report candidates")
-    case_db_report.add_argument("--max-items", type=int, default=500, help="Maximum reviewed items to export")
+    case_db_report.add_argument("--max-items", type=int, default=REPORT_MAX_ITEMS, help="Maximum reviewed items to export")
     case_db_report.add_argument("--output", help="Optional JSON output path")
     case_db_report.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
@@ -1998,7 +1999,7 @@ def build_parser() -> argparse.ArgumentParser:
     bundle.add_argument("--allowed-root", action="append", required=True, help="Allowed evidence root for hashing/copy checks")
     bundle.add_argument("--output-dir", required=True, help="Bundle output directory")
     bundle.add_argument("--include-all", action="store_true", help="Hash all bookmarks instead of only report candidates")
-    bundle.add_argument("--max-items", type=int, default=500, help="Maximum evidence rows to include")
+    bundle.add_argument("--max-items", type=int, default=REPORT_MAX_ITEMS, help="Maximum evidence rows to include")
     bundle.add_argument("--title", help="Report title")
     bundle.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 

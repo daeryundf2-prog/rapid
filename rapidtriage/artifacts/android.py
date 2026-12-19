@@ -9,12 +9,18 @@ import zipfile
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from ..core import collection_index
 from ..core.forensic_accuracy import build_accuracy_gate
 from ..core.models import ArtifactRecord
 from ..core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from ..core.sqlite_snapshot import open_sqlite_snapshot
 from ..core.submission import compute_hashes
-from ._shared import hashed_snapshot
+from ._shared import (
+    SnapshotScratchError,
+    changed_source_record,
+    hashed_snapshot,
+    unreadable_source_record,
+)
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .review import build_forensic_review
 
@@ -156,16 +162,22 @@ class AndroidApkProvider:
 def build_apk_record(path: Path) -> ArtifactRecord:
     resolved = path.resolve()
     try:
-        with hashed_snapshot(resolved) as snapshot:
-            try:
-                with snapshot.open() as stream, zipfile.ZipFile(stream) as archive:
-                    parsed: dict[str, object] | None = parse_apk_zip(archive)
-            except (OSError, zipfile.BadZipFile):
+        try:
+            with hashed_snapshot(resolved) as snapshot:
+                try:
+                    with snapshot.open() as stream, zipfile.ZipFile(stream) as archive:
+                        parsed: dict[str, object] | None = parse_apk_zip(archive)
+                except (OSError, zipfile.BadZipFile):
+                    parsed = None
+        except SnapshotScratchError:
+            # WHY: with no private copy for a large APK, the evidence bytes are still hashed (not parsed) so one file never ends the provider.
+            with hashed_snapshot(resolved, retain=0) as snapshot:
                 parsed = None
-    except OSError:
-        # WHY: with no private copy for a large APK, the evidence bytes are still hashed (not parsed) so one file never ends the provider.
-        with hashed_snapshot(resolved, retain=0) as snapshot:
-            parsed = None
+    except collection_index.ChangedDuringCollectionError:
+        return changed_source_record(AndroidApkProvider.name, resolved)
+    except OSError as exc:
+        # WHY: an unreadable APK becomes a refusal row (no digest) so the other evidence files are still collected.
+        return unreadable_source_record(AndroidApkProvider.name, resolved, exc)
     details: dict[str, object] = {
         "parser": "android-apk",
         "parser_version": PARSER_VERSION,

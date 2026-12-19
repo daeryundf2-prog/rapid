@@ -272,18 +272,17 @@ def precise_time_value(container: object, key: str, value: object) -> object:
     EVTX ``timestamp_100ns``, LNK ``target_*_at_100ns`` and DestList
     ``*last_modified_at_100ns`` keep the FILETIME ticks a microsecond ISO
     ``value`` drops; the timeline, the artifact grid's server sort and the
-    console read the sibling so two times 600 ns apart stay apart. ``value``
-    needs an explicit offset (never a wall clock of undetermined zone) and
-    the sibling must agree with it to the microsecond.
+    console read the sibling so two times 600 ns apart stay apart. Both texts
+    must carry explicit offsets and agree to the microsecond.
     """
     if not isinstance(container, Mapping):
         return value
     precise = container.get(f"{key}_100ns")
     if not isinstance(precise, str) or not precise.strip():
         return value
-    precise_ticks = event_timestamp_utc_ticks(precise)[0]
-    value_ticks, basis = event_timestamp_utc_ticks(value)
-    if precise_ticks is None or value_ticks is None or basis != "iso-offset":
+    precise_ticks, precise_basis = event_timestamp_utc_ticks(precise)
+    value_ticks, value_basis = event_timestamp_utc_ticks(value)
+    if precise_ticks is None or value_ticks is None or precise_basis != "iso-offset" or value_basis != "iso-offset":
         return value
     return precise if precise_ticks // 10 == value_ticks // 10 else value
 

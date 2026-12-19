@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import io
 import ipaddress
 import json
 import mmap
@@ -9,13 +10,13 @@ import re
 import struct
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import BinaryIO
 from urllib.parse import parse_qsl, unquote_plus, urlparse
 
-from ..core import collection_index
 from ..core.ai_service_domains import AI_CHAT_SERVICE_DOMAINS
 from ..core.models import ArtifactRecord
 from ..core.submission import compute_hashes
-from ._shared import changed_source_record, read_hashed_source
+from ._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal
 from ._walk import iter_evidence_paths
 
 PARSER_VERSION = "memory-volatility-v4"
@@ -170,14 +171,13 @@ class MemoryVolatilityProvider:
 
 
 def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRecord]:
-    try:
-        data, file_hashes = read_hashed_source(path)
-    except collection_index.ChangedDuringCollectionError:
-        yield changed_source_record(MemoryVolatilityProvider.name, path)
+    source = hashed_source_or_refusal(MemoryVolatilityProvider.name, path, memory_limit=SNAPSHOT_MEMORY_LIMIT)
+    if isinstance(source, ArtifactRecord):
+        yield source
         return
-    except OSError:
-        return
-    rows = load_rows(path, data)
+    with source, source.open() as handle:
+        rows = load_rows(path, handle)
+    file_hashes = source.hashes
     if not rows:
         return
     for index, row in enumerate(rows):
@@ -308,26 +308,29 @@ def infer_plugin(path: Path) -> str:
     return ""
 
 
-def load_rows(path: Path, data: bytes) -> list[Mapping[str, object]]:
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        return []
+def load_rows(path: Path, handle: BinaryIO) -> list[Mapping[str, object]]:
+    """Rows of a Volatility JSON or JSON Lines export read from ``handle``; none unless it is all UTF-8."""
     if path.suffix.lower() in {".jsonl", ".ndjson"}:
         rows = []
-        for line in text.splitlines():
-            if not line.strip():
-                continue
-            try:
-                value = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            if isinstance(value, Mapping):
-                rows.append(value)
+        try:
+            # WHY: UTF-8 never encodes byte 0x0A inside a multi-byte sequence, so decoding each
+            # "\n"-terminated byte line accepts exactly the files a whole-file decode accepts.
+            lines = (text for raw in handle for text in raw.decode("utf-8").splitlines())
+            for line in lines:
+                if not line.strip():
+                    continue
+                try:
+                    value = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(value, Mapping):
+                    rows.append(value)
+        except UnicodeDecodeError:
+            return []
         return rows
     try:
-        payload = json.loads(text)
-    except json.JSONDecodeError:
+        payload = json.load(io.TextIOWrapper(handle, encoding="utf-8", newline=""))
+    except (UnicodeDecodeError, json.JSONDecodeError):
         return []
     if isinstance(payload, list):
         return [item for item in payload if isinstance(item, Mapping)]

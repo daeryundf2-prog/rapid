@@ -41,7 +41,7 @@ from ...core.triage_rules.stage import TRIAGE_ANALYSIS_KIND
 from .analyses import (
     ANALYSIS_ID_PATTERN,
     ANALYSIS_RUNNER,
-    COMPLETION_HOOKS,
+    TERMINAL_HOOKS,
     analyses_root,
 )
 from .jsonl_records import iter_artifact_records, iter_records_at
@@ -717,9 +717,9 @@ def row_citations(
 
 def _invalidate_after_analysis(context) -> None:
     """Completion hook: a finished ``triage-flags`` analysis is joined at once (not after the source-cache TTL)."""
-    if context.spec.kind == TRIAGE_ANALYSIS_KIND:
+    if context.spec.kind == TRIAGE_ANALYSIS_KIND and context.state.get("status") == "completed":
         invalidate_flag_sources(context.scope.output_dir)
 
 
-if _invalidate_after_analysis not in COMPLETION_HOOKS:
-    COMPLETION_HOOKS.append(_invalidate_after_analysis)
+if _invalidate_after_analysis not in TERMINAL_HOOKS:
+    TERMINAL_HOOKS.append(_invalidate_after_analysis)

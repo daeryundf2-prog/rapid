@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import importlib.util
 import json
 import os
@@ -15,6 +16,8 @@ import threading
 import time
 import unittest
 import zlib
+from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -35,10 +38,16 @@ except ModuleNotFoundError:  # pragma: no cover - optional dependency
     HAS_FASTAPI = False
 
 from rapidtriage.core import vsc
+from rapidtriage.core.analysis_state import (
+    STATE_FILE_NAME,
+    TERMINAL_STATUSES,
+    read_analysis_state,
+)
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.image_io import IMAGE_MAX_PIXELS
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.ntfs_metadata import missing_ntfs_metadata_tools
+from rapidtriage.core.search_index.build import build_search_index
 from tests import carving_r3_fixtures, ntfs_r3_fixtures
 
 TOKEN = "analyses-test-token"
@@ -298,7 +307,7 @@ class AnalysisApiTests(unittest.TestCase):
         deadline = time.monotonic() + timeout
         while True:
             state = self.client.get(f"/api/runs/{self.run_id}/analyses/{analysis_id}").json()
-            if state["status"] in analyses.TERMINAL_STATUSES and state.get("finished_at"):
+            if state["status"] in TERMINAL_STATUSES and state.get("finished_at"):
                 return state
             if time.monotonic() > deadline:
                 self.fail(f"analysis did not finish: {state}")
@@ -991,12 +1000,12 @@ class AnalysisApiTests(unittest.TestCase):
             response = self.client.get(url, params={"artifact_type": "service", "limit": 5, "after": token})
             self.assertEqual(response.status_code, 400, token)
 
-    def test_filters_require_positive_limit(self) -> None:
+    def test_filters_page_with_the_default_limit(self) -> None:
+        url = f"/api/runs/{self.run_id}/artifacts"
         for params in ({"path_contains": "svc"}, {"artifact_type": "service", "kind": "windows-system"}):
-            response = self.client.get(f"/api/runs/{self.run_id}/artifacts", params={**params, "limit": 0})
-            self.assertEqual(response.status_code, 400)
-            self.assertEqual(response.json()["detail"], "필터는 limit>0에서만 지원합니다")
-        self.assertEqual(self.client.get(f"/api/runs/{self.run_id}/files", params={"category": "documents"}).status_code, 400)
+            self.assertEqual(self.client.get(url, params={**params, "limit": 0}).status_code, 422)
+            self.assertEqual(self.client.get(url, params=params).status_code, 200)
+        self.assertEqual(self.client.get(f"/api/runs/{self.run_id}/files", params={"category": "documents"}).status_code, 200)
 
     def test_malformed_body_gets_korean_422(self) -> None:
         url = f"/api/runs/{self.run_id}/analyses"
@@ -1401,6 +1410,62 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual((found["analysis_id"], found["text"]), (retried["analysis_id"], "late"))
         self.assertEqual(analysis_kinds.find_ocr_result(self.run_dir, self.evidence / "photo.png", include_failed=True)["analysis_id"], newest.name)
 
+    def test_storage_failed_ocr_batch_preserves_published_text_in_preview_and_retry(self) -> None:
+        directory = self.run_dir / "analyses" / "20990101T000000-aaaaaaab"
+        directory.mkdir(parents=True)
+        state = {"analysis_id": directory.name, "kind": "ocr-batch", "status": "failed", "row_count": 1}
+        (directory / "analysis.json").write_text(json.dumps(state), encoding="utf-8")
+        photo = self.evidence_real / "photo.png"
+        tail = self.evidence_real / "unconfirmed.png"
+        (directory / "rows.jsonl").write_text(
+            "\n".join(
+                json.dumps({"details": {"source_path": str(path), "status": "ok", "text": text}})
+                for path, text in ((photo, "retained"), (tail, "not published"))
+            ) + "\n",
+            encoding="utf-8",
+        )
+
+        preview = self.client.get(f"/api/runs/{self.run_id}/source-preview", params={"path": str(photo)})
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual((preview.json()["image"]["ocr_sidecar"] or {}).get("text"), "retained")
+        self.assertIsNone(analysis_kinds.find_ocr_result(self.run_dir, tail))
+        with patch.object(analysis_kinds, "OCR_ENGINE_LOADER", side_effect=RuntimeError("unexpected OCR rerun")):
+            retried = self.wait(str(self.submit("ocr-batch")["analysis_id"]))
+        self.assertEqual(retried["status"], "completed", retried)
+        row, = self.rows(retried["analysis_id"])["rows"]
+        self.assertEqual((row["details"]["text"], row["details"]["reused_from"]), ("retained", directory.name))
+
+    def test_unreadable_failed_ocr_batch_does_not_hide_older_text(self) -> None:
+        photo = self.evidence_real / "photo.png"
+        analyses_dir = self.run_dir / "analyses"
+        for analysis_id, status in (("20990101T000000-aaaaaaac", "completed"), ("20990101T000001-aaaaaaac", "failed")):
+            directory = analyses_dir / analysis_id
+            directory.mkdir(parents=True)
+            state = {"analysis_id": analysis_id, "kind": "ocr-batch", "status": status, "row_count": 1}
+            (directory / "analysis.json").write_text(json.dumps(state), encoding="utf-8")
+            row = {"details": {"source_path": str(photo), "status": "ok", "text": status}}
+            (directory / "rows.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+
+        unreadable_id = directory.name
+        iterate = analysis_kinds.iter_jsonl_records
+
+        def read_rows(path, *args, **kwargs):
+            if path.name == "rows.jsonl" and path.parent.name == unreadable_id:
+                raise PermissionError(errno.EACCES, "synthetic read failure")
+            yield from iterate(path, *args, **kwargs)
+
+        with (
+            patch.object(analysis_kinds, "iter_jsonl_records", read_rows),
+            patch.object(analysis_kinds, "OCR_ENGINE_LOADER", side_effect=RuntimeError("unexpected OCR rerun")),
+        ):
+            preview = self.client.get(f"/api/runs/{self.run_id}/source-preview", params={"path": str(photo)})
+            retried = self.wait(str(self.submit("ocr-batch")["analysis_id"]))
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertEqual(preview.json()["image"]["ocr_sidecar"]["text"], "completed")
+        self.assertEqual(retried["status"], "completed", retried)
+        row, = self.rows(retried["analysis_id"])["rows"]
+        self.assertEqual(row["details"]["reused_from"], "20990101T000000-aaaaaaac")
+
     def test_corrupt_rows_jsonl_is_tolerated(self) -> None:
         state = self.wait(str(self.submit("carve", {"ext": ".bin"})["analysis_id"]))
         directory = self.run_dir / "analyses" / state["analysis_id"]
@@ -1624,7 +1689,7 @@ class AnalysisApiTests(unittest.TestCase):
             deadline = time.monotonic() + 10
             while True:
                 state = runner.load_state(self.run_dir, analysis_id) or {}
-                done = state.get("status") in analyses.TERMINAL_STATUSES
+                done = state.get("status") in TERMINAL_STATUSES
                 if (done and runner._context(self.run_dir, analysis_id) is None) or time.monotonic() > deadline:
                     return state
                 time.sleep(0.02)
@@ -1635,7 +1700,7 @@ class AnalysisApiTests(unittest.TestCase):
             queued = runner.submit(scope, "memory-import", {"volatility_output_dir": str(volatility)}, owner=owner_a)
             self.assertEqual(queued["status"], "queued")
             runner.shutdown(owner=owner_a)  # A's queued task is dropped, B's running one is untouched
-            stored = analyses.read_state_file(self.run_dir / "analyses" / str(queued["analysis_id"]) / "analysis.json")
+            stored = read_analysis_state(self.run_dir / "analyses" / str(queued["analysis_id"]) / "analysis.json")
             self.assertEqual(stored["status"], "cancelled", stored)
             self.assertTrue(stored["finished_at"])
             self.assertIsNone(runner._context(self.run_dir, str(queued["analysis_id"])))
@@ -1648,7 +1713,7 @@ class AnalysisApiTests(unittest.TestCase):
             self.assertTrue(entered.wait(10))
             queued = runner.submit(scope, "memory-import", {"volatility_output_dir": str(volatility)}, owner=owner_a)
             runner.shutdown()
-            stored = analyses.read_state_file(self.run_dir / "analyses" / str(queued["analysis_id"]) / "analysis.json")
+            stored = read_analysis_state(self.run_dir / "analyses" / str(queued["analysis_id"]) / "analysis.json")
             self.assertEqual(stored["status"], "cancelled", stored)
             gate.set()
             self.assertEqual(state_of(str(running["analysis_id"]))["status"], "cancelled")
@@ -1657,11 +1722,12 @@ class AnalysisApiTests(unittest.TestCase):
         slow_scan, entered, gate = self._blocking_scan(block_on_call=2)  # blob1.bin scanned, blob2.bin held
         real_write_state = analyses.AnalysisContext.write_state
 
-        def write_state_except_heartbeat(context: analyses.AnalysisContext, **kwargs: bool) -> None:
+        def write_state_except_heartbeat(context: analyses.AnalysisContext, **kwargs: bool) -> bool:
             # The process-wide heartbeat (every HEARTBEAT_INTERVAL_SECONDS, possibly mid-sleep
             # already) would count the pending row into row_count at a random point below.
             if threading.current_thread() is not analyses.ANALYSIS_RUNNER._heartbeat:
-                real_write_state(context, **kwargs)
+                return real_write_state(context, **kwargs)
+            return False
 
         with (
             patch.object(analysis_kinds, "_scan_source", slow_scan),
@@ -1989,7 +2055,7 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual(state["status"], "cancelled", state)
         self.assertTrue(state["finished_at"])
         self.assertIsNone(runner._context(self.run_dir, str(queued["analysis_id"])))
-        stored = analyses.read_state_file(self.run_dir / "analyses" / str(queued["analysis_id"]) / "analysis.json")
+        stored = read_analysis_state(self.run_dir / "analyses" / str(queued["analysis_id"]) / "analysis.json")
         self.assertEqual(stored["status"], "cancelled")
         again = runner.submit(scope, "memory-import", {"volatility_output_dir": str(volatility)})  # kind freed
         self.assertEqual(again["status"], "queued")
@@ -2022,6 +2088,227 @@ class AnalysisApiTests(unittest.TestCase):
         self.assertEqual(created["status"], "failed", created)
         again = self.submit("carve", {"ext": ".bin"})  # the kind is free again (no 409)
         self.assertEqual(self.wait(str(again["analysis_id"]))["status"], "completed")
+
+    def test_rows_io_failure_keeps_committed_prefix_and_releases_the_kind(self) -> None:
+        class FailingRows:
+            def __init__(self, stream, operation):
+                self.stream = stream
+                self.operation = operation
+                self.wrote_once = False
+
+            def write(self, data):
+                if self.operation == "write" and self.wrote_once:
+                    self.stream.write(data[: len(data) // 2])
+                    raise OSError("synthetic write failure")
+                self.wrote_once = True
+                return self.stream.write(data)
+
+            def flush(self):
+                if self.operation == "flush":
+                    raise OSError("synthetic flush failure")
+                self.stream.flush()
+
+            def close(self):
+                self.stream.close()
+                if self.operation == "close":
+                    raise OSError("synthetic close failure")
+
+        scope = analyses.run_scope(self.store, self.run_id)
+        real_spec = analyses.get_spec("carve")
+        for operation in ("write", "flush", "close"):
+            with self.subTest(operation=operation):
+                runner = analyses.AnalysisRunner(max_workers=1)
+                self.addCleanup(runner.shutdown)
+
+                def produce_rows(context, operation=operation):
+                    context.write_row({"details": {"name": "flushed"}})
+                    context.write_state()
+                    with context.lock:
+                        context._rows_handle = FailingRows(context._rows_handle, operation)
+                        context.write_row({"details": {"name": "unconfirmed"}})
+                        if operation == "write":
+                            context.write_row({"details": {"name": "torn"}})
+                    if operation == "flush":
+                        context.write_state()
+
+                with patch.object(analyses, "get_spec", return_value=replace(real_spec, run=produce_rows)):
+                    created = runner.submit(scope, "carve", {"ext": ".bin"})
+                pool = runner._get_pool()
+                drained = threading.Event()
+                pool.submit(drained.set)
+                self.assertTrue(drained.wait(10))
+                analysis_id = str(created["analysis_id"])
+                with patch.object(analyses, "ANALYSIS_RUNNER", runner):
+                    state, rows = analyses.read_analysis_rows(self.run_dir, analysis_id, [0, 1])
+                self.assertEqual(state["status"], "failed", state)
+                self.assertIn(f"synthetic {operation} failure", state["error"])
+                self.assertTrue(state["finished_at"])
+                self.assertEqual(state["row_count"], 1)
+                self.assertEqual(rows, {0: {"details": {"name": "flushed"}}})
+                fresh = analyses.AnalysisRunner().load_state(self.run_dir, analysis_id)
+                self.assertEqual((fresh["status"], fresh["row_count"]), ("failed", 1))
+
+                retry = runner.submit(scope, "carve", {"ext": ".bin"})
+                drained.clear()
+                pool.submit(drained.set)
+                self.assertTrue(drained.wait(10))
+                self.assertEqual(runner.load_state(self.run_dir, str(retry["analysis_id"]))["status"], "completed")
+
+    def test_full_disk_during_terminal_state_save_keeps_analysis_and_published_rows(self) -> None:
+        runner = analyses.AnalysisRunner(max_workers=1)
+        self.addCleanup(runner.shutdown)
+        scope = analyses.run_scope(self.store, self.run_id)
+        spec = analyses.get_spec("carve")
+        write_text = Path.write_text
+        disk_full = threading.Event()
+        in_flight = []
+        completed = []
+
+        def leave_partial_terminal_write(path, text, *args, **kwargs):
+            if disk_full.is_set() and path.name.startswith("analysis."):
+                write_text(path, "{", *args, **kwargs)
+                raise OSError(errno.ENOSPC, "synthetic exhausted output volume")
+            return write_text(path, text, *args, **kwargs)
+
+        def produce_rows(context):
+            context.write_row({"details": {"name": "flushed"}})
+            context.write_state()
+            in_flight.append(context)
+            disk_full.set()
+            context.write_row({"details": {"name": "flushed after the last state checkpoint"}})
+
+        with (
+            patch.object(analyses, "get_spec", return_value=replace(spec, run=produce_rows)),
+            patch.object(Path, "write_text", leave_partial_terminal_write),
+            patch.object(analyses, "TERMINAL_HOOKS", [lambda context: completed.append(context.snapshot())]),
+        ):
+            created = runner.submit(scope, "carve", {"ext": ".bin"})
+            drained = threading.Event()
+            runner._get_pool().submit(drained.set)
+            self.assertTrue(drained.wait(10))
+
+        fresh = analyses.AnalysisRunner()
+        with patch.object(analyses, "ANALYSIS_RUNNER", fresh):
+            state, rows = analyses.read_analysis_rows(self.run_dir, str(created["analysis_id"]), [0, 1])
+        self.assertIsNotNone(state)
+        self.assertEqual((state["status"], state["row_count"]), ("failed", 1))
+        self.assertEqual(rows, {0: {"details": {"name": "flushed"}}})
+        live = in_flight[0].snapshot()
+        self.assertEqual((live["status"], live["row_count"]), ("failed", 1))
+        self.assertEqual(completed, [], "a failed terminal save must not publish completion")
+
+    def test_sharing_lock_on_progress_checkpoint_keeps_final_rows_available_to_fresh_reader(self) -> None:
+        runner = analyses.AnalysisRunner(max_workers=1)
+        self.addCleanup(runner.shutdown)
+        scope = analyses.run_scope(self.store, self.run_id)
+        spec = analyses.get_spec("carve")
+        replace_path = os.replace
+        sharing_lock = threading.Event()
+        published = []
+
+        def reject_replacement(src, dst):
+            if sharing_lock.is_set() and Path(dst).name == "analysis.json":
+                raise PermissionError(errno.EACCES, "synthetic denied delete sharing")
+            return replace_path(src, dst)
+
+        def produce_rows(context):
+            sharing_lock.set()
+            context.write_row({"details": {"name": "published under sharing lock"}})
+            context.write_state()
+            published.append(runner.load_state(self.run_dir, str(context.state["analysis_id"]))["row_count"])
+
+        with (
+            patch.object(analyses, "get_spec", return_value=replace(spec, run=produce_rows)),
+            patch.object(analyses.os, "replace", reject_replacement),
+            patch.object(analyses, "TERMINAL_REPLACE_ATTEMPTS", 1),
+        ):
+            created = runner.submit(scope, "carve", {"ext": ".bin"})
+            drained = threading.Event()
+            runner._get_pool().submit(drained.set)
+            self.assertTrue(drained.wait(10))
+
+        self.assertEqual(published, [1])
+        fresh = analyses.AnalysisRunner()
+        with patch.object(analyses, "ANALYSIS_RUNNER", fresh):
+            state, rows = analyses.read_analysis_rows(self.run_dir, str(created["analysis_id"]), [0])
+        self.assertEqual((state["status"], state["row_count"]), ("completed", 1))
+        self.assertEqual(rows, {0: {"details": {"name": "published under sharing lock"}}})
+
+        analysis_id = str(created["analysis_id"])
+        with self.subTest(consumer="analysis row review"):
+            response = self.client.post(
+                f"/api/runs/{self.run_id}/actions/mark",
+                json={
+                    "selection": {"rows": [{"collection": "analysis", "kind": analysis_id, "locator": "/rows/0"}]},
+                    "mark": {"status": "relevant"},
+                    "dry_run": False,
+                },
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+        index_path = self.run_dir / "sharing-lock-search.db"
+        for mode in ("full", "incremental"):
+            with self.subTest(consumer=f"{mode} search index"):
+                build_search_index(self.run_dir, {}, index_path=index_path, mode=mode, analysis_ids=[analysis_id])
+                with closing(sqlite3.connect(index_path)) as connection:
+                    locators = connection.execute("SELECT locator FROM search_doc WHERE analysis_id = ?", (analysis_id,)).fetchall()
+                self.assertEqual(locators, [("/rows/0",)])
+
+        read_text = Path.read_text
+
+        def sharing_failure_on_terminal(path, *args, **kwargs):
+            if path.parent.name == analysis_id and path.name == "analysis.terminal.json":
+                raise OSError(errno.EIO, "synthetic transient checkpoint read failure")
+            return read_text(path, *args, **kwargs)
+
+        with patch.object(Path, "read_text", sharing_failure_on_terminal):
+            interrupted = fresh.load_state(self.run_dir, analysis_id)
+            self.assertEqual((interrupted["status"], interrupted["row_count"]), ("failed", 0))
+            self.assertIn("interrupted_reason", interrupted)
+            result = build_search_index(
+                self.run_dir, {}, index_path=index_path, mode="incremental", analysis_ids=[analysis_id],
+                load_state=fresh.load_state,
+            )
+        with closing(sqlite3.connect(index_path)) as connection:
+            locators = connection.execute("SELECT locator FROM search_doc WHERE analysis_id = ?", (analysis_id,)).fetchall()
+        self.assertEqual(locators, [("/rows/0",)])
+        self.assertEqual(result["unrefreshed_analysis_ids"], [analysis_id])
+
+    def test_mark_preview_checks_a_locked_analysis_as_one_checkpoint(self) -> None:
+        from rapidtriage.core import analysis_state
+
+        analysis_id = "20990101T000002-aaaacafe"
+        checkpoint = self.run_dir / "analyses" / analysis_id
+        checkpoint.mkdir(parents=True)
+        rows = [{"details": {"name": f"published {index}"}} for index in range(20)]
+        (checkpoint / "rows.jsonl").write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        (checkpoint / "analysis.terminal.json").write_text(
+            json.dumps({"analysis_id": analysis_id, "kind": "carve", "status": "failed", "row_count": len(rows)}),
+            encoding="utf-8",
+        )
+        read_text = Path.read_text
+        retry_waits = []
+
+        def locked_progress(path, *args, **kwargs):
+            if path.parent.name == analysis_id and path.name == STATE_FILE_NAME:
+                raise PermissionError(errno.EACCES, "synthetic read sharing lock")
+            return read_text(path, *args, **kwargs)
+
+        with (
+            patch.object(Path, "read_text", locked_progress),
+            patch.object(analysis_state, "time", SimpleNamespace(sleep=retry_waits.append)),
+        ):
+            response = self.client.post(
+                f"/api/runs/{self.run_id}/actions/mark",
+                json={
+                    "selection": {"rows": [
+                        {"collection": "analysis", "kind": analysis_id, "locator": f"/rows/{index}"}
+                        for index in range(len(rows))
+                    ]},
+                    "mark": {"status": "relevant"},
+                },
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertLessEqual(sum(retry_waits), 0.25, "sharing-lock wait must not grow with the number of marks")
 
     def test_ocr_reuse_index_stops_at_row_count(self) -> None:
         directory = self.run_dir / "analyses" / "20990101T000000-aaaaaaaa"
@@ -2082,7 +2369,7 @@ class AnalysisApiTests(unittest.TestCase):
                 deadline = time.monotonic() + 20
                 while True:
                     state = self.client.get(f"/api/runs/{run_id}/analyses/{analysis_id}").json()
-                    if state["status"] in analyses.TERMINAL_STATUSES or time.monotonic() > deadline:
+                    if state["status"] in TERMINAL_STATUSES or time.monotonic() > deadline:
                         break
                     time.sleep(0.02)
             self.assertEqual(state["status"], "completed", state)
@@ -2685,8 +2972,8 @@ class StateReadRetryTests(unittest.TestCase):
                 directory = analyses.analyses_root(output_dir) / analysis_id
                 directory.mkdir(parents=True)
                 state = {"analysis_id": analysis_id, "kind": "search-index", "status": "failed", "created_at": created_at}
-                analyses.atomic_write_json(directory / analyses.STATE_FILE_NAME, state)
-            newer = analyses.analyses_root(output_dir) / "newer" / analyses.STATE_FILE_NAME
+                analyses.atomic_write_json(directory / STATE_FILE_NAME, state)
+            newer = analyses.analyses_root(output_dir) / "newer" / STATE_FILE_NAME
             real = Path.read_text
             denied: list[Path] = []
 
@@ -2701,7 +2988,7 @@ class StateReadRetryTests(unittest.TestCase):
             self.assertEqual(denied, [newer])
             self.assertEqual(latest["analysis_id"], "newer")
             with patch.object(Path, "read_text", side_effect=PermissionError(13, "locked")), patch.object(analyses.time, "sleep"):
-                self.assertIsNone(analyses.read_state_file(newer))
+                self.assertIsNone(read_analysis_state(newer))
 
 if __name__ == "__main__":
     unittest.main()

@@ -16,6 +16,7 @@ from pathlib import Path
 from rapidtriage.artifacts.cloud_sync import CloudSyncClientsProvider, google_doc_fields
 from rapidtriage.artifacts.mobile import MobileExportProvider
 from rapidtriage.artifacts.mobile.adb_backup import collect_adb_backup, member_parts
+from rapidtriage.core.analysis_state import TERMINAL_STATUSES
 from rapidtriage.core.derived.url_classes import load_url_classes
 from rapidtriage.core.url_carving import (
     CHUNK_BYTES,
@@ -28,7 +29,7 @@ from rapidtriage.core.url_carving import (
 try:
     from fastapi.testclient import TestClient
 
-    from rapidtriage.api.app import analyses, create_app
+    from rapidtriage.api.app import create_app
     from rapidtriage.core.jobs import RunJobStore
     from tests.test_rapidtriage_analyses import write_run
 
@@ -228,7 +229,7 @@ class UrlCarveAnalysisTests(unittest.TestCase):
             deadline = time.monotonic() + 20
             while True:
                 state = client.get(f"/api/runs/{run_id}/analyses/{analysis_id}").json()
-                if state["status"] in analyses.TERMINAL_STATUSES and state.get("finished_at"):
+                if state["status"] in TERMINAL_STATUSES and state.get("finished_at"):
                     break
                 self.assertLess(time.monotonic(), deadline)
                 time.sleep(0.02)

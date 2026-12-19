@@ -44,7 +44,7 @@ from array import array
 from collections import Counter, OrderedDict
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Literal
 
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -73,7 +73,6 @@ from .analyses import (
     ANALYSIS_ID_PATTERN,
     ANALYSIS_ROOTS_ENV,
     ANALYSIS_RUNNER,
-    COMPLETION_HOOKS,
     ROWS_FILE_NAME,
     AnalysisContext,
     AnalysisFailure,
@@ -856,7 +855,7 @@ def reject_output_in_evidence(destination: Path, snapshot: Path, scope: RunScope
     source = scope.source
     evidence_values = [scope.summary.get(key) for key in ("root", "scan_scope_root")]
     evidence_values += [source.get(key) for key in ("analysis_root", "stage_dir", "source_path")]
-    evidence_values += allowed_source_roots(scope.summary)
+    evidence_values += allowed_source_roots(scope.summary, job=scope.job)
     # Operator input roots (RAPIDTRIAGE_ANALYSIS_ROOTS) are evidence too.
     evidence_values += extra_analysis_roots(ANALYSIS_ROOTS_ENV)
     evidence = [root for root in _root_forms(evidence_values) if root not in output_forms]
@@ -2230,20 +2229,24 @@ def find_ocr_result(
 ) -> dict[str, object] | None:
     """Newest stored ``ocr-batch`` result for ``source_path`` (``details`` + ``analysis_id``).
 
-    Failed rows are skipped unless ``include_failed`` (an older batch with
-    text then wins over a newer failure). ``states`` is the run's analysis
-    list (newest first), taken once per batch by callers that loop. The
-    image viewer calls this before reporting "no OCR sidecar", so a batch OCR
-    is never repeated for the same image. The returned ``source_path`` is the
-    recorded row's own path, never the request's spelling.
+    Published rows survive a batch failure. Failed rows are skipped unless
+    ``include_failed`` (older text then wins over a newer failure).
+    ``states`` is the run's analysis list (newest first), taken once per batch
+    by callers that loop. The image viewer checks it before reporting "no OCR
+    sidecar". The returned ``source_path`` is the row's recorded path, not the
+    request's spelling.
     """
     if states is None:
         states = ANALYSIS_RUNNER.list_states(output_dir)
     for state in states:
-        if state.get("kind") != "ocr-batch" or state.get("status") not in {"completed", "cancelled", "running"}:
+        if state.get("kind") != "ocr-batch" or state.get("status") not in {"completed", "cancelled", "running", "failed"}:
             continue
         rows_path = analyses_root(output_dir) / str(state.get("analysis_id")) / ROWS_FILE_NAME
-        found = _ocr_index(rows_path, int(state.get("row_count") or 0)).find(source_path)
+        try:
+            found = _ocr_index(rows_path, int(state.get("row_count") or 0)).find(source_path)
+        except OSError:
+            # WHY: An unreadable JSONL prefix cannot disqualify an older OCR result.
+            continue
         if found is None:
             continue
         if found.get("status") == "failed" and not include_failed:
@@ -2317,7 +2320,7 @@ def cross_case_eligibility(job) -> dict[str, object]:
     (completed/failed, summary with output dir, case DB present); otherwise
     ``cross_case_ineligible_reason`` says why in Korean (else ``None``).
     """
-    from ...core.jobs import run_output_dir
+    from ...core.jobs import confined_run_output_dir
     from ...core.run.persist import CASE_DB_FILE_NAME
     from .analyses import RUN_READY_STATUSES
 
@@ -2327,7 +2330,9 @@ def cross_case_eligibility(job) -> dict[str, object]:
         reason = "처리 작업 요약이 없어 비교할 수 없습니다"
     else:
         try:
-            output_dir = run_output_dir(job.summary)
+            output_dir = confined_run_output_dir(job)
+        except PermissionError as exc:
+            reason = str(exc)
         except RuntimeError:
             reason = "처리 작업 요약에 출력 디렉터리가 없어 비교할 수 없습니다"
         else:
@@ -2940,28 +2945,3 @@ KIND_RUNNERS: dict[str, AnalysisSpec] = {
 }
 
 ARTIFACT_EXPORT_KIND = "artifact-export"
-
-
-def _write_artifact_export_audit_after_analysis(context: Any) -> None:
-    """Completion hook: write the artifact-export audit record once the background job finishes
-    (N18; mirrors search_index_service.auto_incremental_after_analysis's completion-hook shape).
-    """
-    if context.spec.kind != ARTIFACT_EXPORT_KIND:
-        return
-    from .runops import write_artifact_export_audit
-
-    output = context.summary.get("output")
-    manifest = context.summary.get("manifest")
-    if not output or not manifest:
-        return
-    write_artifact_export_audit(
-        context.scope.store,
-        context.scope.run_id,
-        Path(str(output)),
-        Path(str(manifest)),
-        generated_by=context.summary.get("generated_by") if isinstance(context.summary.get("generated_by"), str) else None,
-    )
-
-
-if _write_artifact_export_audit_after_analysis not in COMPLETION_HOOKS:
-    COMPLETION_HOOKS.append(_write_artifact_export_audit_after_analysis)

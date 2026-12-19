@@ -26,7 +26,7 @@ try:
         row_content_types,
         row_coordinates,
         row_is_partial,
-        row_time,
+        row_reading,
         rows_at,
     )
 
@@ -262,8 +262,8 @@ class RowConditionApiTests(unittest.TestCase):
         self.korean_422("artifacts", "limit=10&geo=50,0,10,0", "geo")
         self.korean_422("files", "limit=10&weekday=xyz", "weekday")
         self.korean_422("timeline", "limit=10&hours=1", "hours")
-        self.assertEqual(self.client.get(f"/api/runs/{self.run_id}/artifacts?offhours=1").status_code, 400)
-        self.assertEqual(self.client.get(f"/api/runs/{self.run_id}/timeline?partial=1").status_code, 400)
+        self.assertEqual(self.call("artifacts", "offhours=1&tz=Asia/Seoul")["cross_kind"]["limit"], 250)
+        self.assertEqual(self.client.get(f"/api/runs/{self.run_id}/timeline?partial=1&limit=0").status_code, 422)
         # tz alone is no condition (the plain listing).
         self.assertNotIn("cross_kind", self.call("artifacts", "limit=5&tz=Asia/Seoul"))
 
@@ -286,7 +286,8 @@ class RowConditionApiTests(unittest.TestCase):
         self.assertEqual((page["matched"], page["pagination"]["has_more"]), (2, True))
         self.assertEqual(page["candidates"][0]["record_index"], 1)
         self.assertEqual(page["pagination"]["conditions"]["content"], ["archive", "image"])
-        self.assertEqual(self.client.get(f"/api/runs/{self.run_id}/files?content=image").status_code, 400)
+        self.assertEqual(self.call("files", "content=image,archive")["matched"], 2)
+        self.assertEqual(self.client.get(f"/api/runs/{self.run_id}/files?content=image&limit=0").status_code, 422)
 
     # --- timeline ------------------------------------------------------------------------
 
@@ -668,14 +669,44 @@ class FilesPathAndConditionTests(unittest.TestCase):
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")
 class RowConditionUnitTests(unittest.TestCase):
-    def test_row_time_per_collection(self) -> None:
-        self.assertEqual(row_time({"details": {"time_created": "2025-01-01T00:00:00.1234567Z"}}, "artifacts").year, 2025)
-        self.assertIsNone(row_time({"details": {"timestamp": {"x": 1}}}, "artifacts"))
+    def test_row_reading_per_collection(self) -> None:
+        self.assertEqual(row_reading({"details": {"time_created": "2025-01-01T00:00:00.1234567Z"}}, "artifacts")[0].year, 2025)
+        self.assertIsNone(row_reading({"details": {"timestamp": {"x": 1}}}, "artifacts")[0])
         copy = {"modified_at": "2025-01-01T00:00:00Z", "modified_at_origin": "acquisition-copy"}
-        self.assertIsNone(row_time(copy, "files"))
-        self.assertEqual(row_time({**copy, "ntfs": {"si_modified_at": "2020-02-02T00:00:00Z"}}, "files").year, 2020)
-        self.assertEqual(row_time({"fs_modified_at": "2019-01-01 10:00:00", **copy}, "files").year, 2019)
-        self.assertEqual(row_time({"timestamp": 0}, "timeline").year, 1970)
+        self.assertIsNone(row_reading(copy, "files")[0])
+        self.assertEqual(row_reading({**copy, "ntfs": {"si_modified_at": "2020-02-02T00:00:00Z"}}, "files")[0].year, 2020)
+        self.assertEqual(row_reading({"fs_modified_at": "2019-01-01 10:00:00", **copy}, "files")[0].year, 2019)
+        self.assertEqual(row_reading({"timestamp": 0}, "timeline")[0].year, 1970)
+
+    def test_undetermined_wall_clock_skips_ranges_and_keeps_its_written_clock(self) -> None:
+        def at(collection: str, stamp: str, zone: str) -> dict[str, object]:
+            if collection == "timeline":
+                return {"timestamp": stamp, "timezone": zone}
+            return {"artifact_type": "av-detection-log", "details": {"timestamp": stamp, "timestamp_timezone": zone}}
+
+        for collection in ("timeline", "artifacts"):
+            wall = at(collection, "2025-03-01T10:00:00", "local-unknown")
+            instant = at(collection, "2025-03-01T10:00:00Z", "UTC")
+
+            def keeps(row: dict[str, object], collection: str = collection, **query: object) -> bool:
+                conditions = parse_row_conditions(**query)
+                assert conditions is not None
+                return conditions.predicate(collection)(row)
+
+            with self.subTest(collection=collection):
+                day = {"time_from": "2025-03-01T00:00:00Z", "time_to": "2025-03-01T23:59:59Z"}
+                self.assertTrue(keeps(instant, **day))
+                self.assertFalse(keeps(wall, **day))
+                self.assertFalse(keeps(wall, time_from="2025-03-01T10:00:00Z"))
+                # WHY: 10:00Z is 19:00 at +09:00, while the offset-free timestamp was written as 10:00 in an unknown zone.
+                self.assertFalse(keeps(instant, hours="09-12", tz="+09:00"))
+                self.assertTrue(keeps(wall, hours="09-12", tz="+09:00"))
+                self.assertFalse(keeps(wall, hours="09-12", tz="+09:00", **day))
+                late = at(collection, "2025-03-01T23:30:00", "local-unknown")
+                self.assertTrue(keeps(late, weekday=["sat"], tz="+09:00"))
+                self.assertFalse(keeps(late, weekday=["sun"], tz="+09:00"))
+                # WHY: a local label on text that carries its own UTC offset is still an instant.
+                self.assertTrue(keeps(at(collection, "2025-03-01T10:00:00+00:00", "local-unknown"), **day))
 
     def test_partial_and_coordinates(self) -> None:
         self.assertTrue(row_is_partial({"details": {"decrypt_status": "candidate-keys-tried-sqlite-header-not-found"}}))
@@ -736,12 +767,12 @@ class RowConditionUnitTests(unittest.TestCase):
         # Timeline rows never fall back to their own path.
         self.assertEqual(row_content_types({"path": r"C:\x\a.pdf", "details": {"artifact_type": "file"}}, "timeline"), set())
 
-    def test_row_time_falls_through_and_resolves_ntfs(self) -> None:
+    def test_row_reading_falls_through_and_resolves_ntfs(self) -> None:
         row = {"details": {"timestamp": "not a time", "time_created": "2025-01-02T00:00:00Z"}}
-        self.assertEqual(row_time(row, "artifacts"), dt.datetime(2025, 1, 2, tzinfo=dt.timezone.utc))
+        self.assertEqual(row_reading(row, "artifacts"), (dt.datetime(2025, 1, 2, tzinfo=dt.timezone.utc), False))
         copy = {"path": "C:/x/a.zip", "modified_at": "2025-01-01T00:00:00Z", "modified_at_origin": "acquisition-copy"}
-        self.assertEqual(row_time(copy, "files", lambda _row: "2020-03-03T00:00:00Z").year, 2020)
-        self.assertIsNone(row_time(copy, "files", lambda _row: None))
+        self.assertEqual(row_reading(copy, "files", lambda _row: "2020-03-03T00:00:00Z")[0].year, 2020)
+        self.assertIsNone(row_reading(copy, "files", lambda _row: None)[0])
         # Naive row text is UTC, whatever tz says.
         conditions = parse_row_conditions(hours="9-10", tz="Asia/Seoul")
         self.assertFalse(conditions.matches({"timestamp": "2025-05-30T09:30:00"}, "timeline"))

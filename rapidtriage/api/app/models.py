@@ -8,6 +8,7 @@ from ...core.files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from ...core.sample_case import (
     DEFAULT_SAMPLE_MODE,
 )
+from ...core.submission import REPORT_MAX_ITEMS
 
 
 class RunCreateRequest(BaseModel):
@@ -108,7 +109,7 @@ class CaseReportCreateRequest(BaseModel):
     scope: str | None = None
     conclusion: str | None = None
     include_all: bool = False
-    max_items: int = Field(500, ge=1, le=5000)
+    max_items: int = Field(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS)
     # WHY: appendix "분석 메모(참고)" of the run's case memory is off by default (docs/ai-action-api.md).
     include_case_memory: bool = False
 
@@ -116,7 +117,7 @@ class CaseReportCreateRequest(BaseModel):
 class ReviewerBundleCreateRequest(BaseModel):
     title: str | None = None
     include_all: bool = False
-    max_items: int = Field(500, ge=1, le=5000)
+    max_items: int = Field(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS)
 
 
 class CaseDbImportRunRequest(BaseModel):
@@ -201,7 +202,7 @@ class CaseDbReportExportRequest(BaseModel):
     database: str = Field(..., min_length=1)
     case_id: str = Field(..., min_length=1)
     include_all: bool = False
-    max_items: int = Field(500, ge=1, le=5000)
+    max_items: int = Field(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS)
     include_case_memory: bool = False
 
 

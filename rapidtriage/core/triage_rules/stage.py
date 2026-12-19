@@ -27,6 +27,7 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..analysis_state import STATE_FILE_NAME
 from ..json_safe import json_default
 from .engine import (
     FLAGS_FILE_NAME,
@@ -45,7 +46,6 @@ RUN_STAGE_ANALYSIS_PREFIX = "run-triage-flags"
 STEP_NAME = "triage-flags"
 # Mirrors api.app.analyses (the core layer does not import the API package).
 ANALYSES_DIR_NAME = "analyses"
-STATE_FILE_NAME = "analysis.json"
 ROWS_FILE_NAME = "rows.jsonl"
 ANALYSIS_STATE_VERSION = "analysis-state-v1"
 SUMMARY_STATE_KEYS = (

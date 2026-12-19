@@ -57,7 +57,7 @@ for (const path of ["menu", "direct"] as const) {
     await click(row.getByRole("checkbox", { name: `${file} 선택` }));
     const draft = page.getByTestId("report-download");
     await expect(draft).toBeEnabled();
-    await click(page.locator(".report-detail summary"));
+    await expect(page.locator(".report-detail dl")).toBeVisible({ timeout: 5_000 });
     const headers = await page.locator(".report-detail dt").allTextContents();
     const fields = await page.locator(".report-detail dd").allTextContents();
     const csv = (await download(draft)).toString("utf8");
@@ -72,3 +72,62 @@ for (const path of ["menu", "direct"] as const) {
     console.log(JSON.stringify({ path, clicks, originalMs, totalMs }));
   });
 }
+
+test("report checklist distinguishes an unavailable review board from zero candidates", async ({
+  page,
+  request,
+}, info) => {
+  const headers = { "X-RapidTriage-Token": "e2e-token" };
+  const seed = await request.post("/api/sample-case/run", {
+    headers,
+    data: { output_dir: info.outputPath("sample"), read_only: true },
+  });
+  expect(seed.status()).toBe(201);
+  const runId: string = (await seed.json()).run.run_id;
+  const note = "합성 사건의 보고서 검토 근거";
+  const bookmark = await request.post(`/api/runs/${runId}/bookmarks`, {
+    headers,
+    data: { source: "files", pointer: "/candidates/0", include_in_report: true, note },
+  });
+  expect(bookmark.ok(), await bookmark.text()).toBe(true);
+
+  let offline = false;
+  const reviewMap = `**/api/runs/${runId}/review-map?*`;
+  await page.route(reviewMap, (route) =>
+    offline
+      ? route.fulfill({ status: 503, json: { detail: "review list temporarily offline" } })
+      : route.continue(),
+  );
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/v2/#token=e2e-token");
+  await page.locator(`a.landing-case[href*="/case/${runId}/"]`).click();
+  offline = true;
+  const started = performance.now();
+  await Promise.all([
+    page.waitForResponse(
+      (response) => response.url().includes(`/api/runs/${runId}/review-map?`) && response.status() === 503,
+    ),
+    page.locator('[data-stage="report"]').click(),
+  ]);
+  const checklist = page.getByRole("region", { name: "보고 전 점검" });
+  const preview = page.getByRole("region", { name: /^보고서에 들어갈 항목/ });
+  const failure = checklist.getByRole("alert");
+  await expect(failure.or(checklist.getByTestId("report-checklist"))).toBeVisible();
+  await page.screenshot({ path: info.outputPath("review-unavailable.png") });
+  await expect(failure).toContainText("판정 목록을 불러오지 못했습니다", { timeout: 3_000 });
+  await expect(preview.getByText("보고서에 포함한 항목이 없습니다.")).toHaveCount(0);
+  await expect(checklist.getByTestId("report-checklist")).toHaveCount(0);
+  const failedMs = performance.now() - started;
+
+  const retry = failure.getByRole("button", { name: "다시 불러오기" });
+  offline = false;
+  const retryStarted = performance.now();
+  await retry.focus();
+  await retry.press("Enter");
+  await expect(preview.getByRole("table")).toContainText(note);
+  await expect(failure).toHaveCount(0);
+  await expect(checklist).toBeFocused();
+  const retryMs = performance.now() - retryStarted;
+  await page.screenshot({ path: info.outputPath("review-recovered.png") });
+  console.log(JSON.stringify({ flow: "report-review-recovery", failedMs, retryMs }));
+});

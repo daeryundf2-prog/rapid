@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import functools
 import gzip
 import hashlib
@@ -33,8 +34,9 @@ from ...core.user_tokens import (
     TOKENS_FILE_ENV,
     TokenFileWatch,
     configured_tokens_file,
+    header_unsendable_token,
 )
-from .analyses import ANALYSIS_RUNNER, COMPLETION_HOOKS
+from .analyses import ANALYSIS_RUNNER, TERMINAL_HOOKS, AnalysisOwner
 from .body_limit import HASH_SET_UPLOAD_MAX_BYTES, RequestBodyLimit, max_body_bytes
 from .case_access import case_access_dependency
 from .case_workspace import CaseWorkspace, run_output_write_problem
@@ -42,6 +44,7 @@ from .constants import MUTATING_METHODS
 from .helpers import (
     REQUEST_TOKEN_ACTOR,
     allowed_api_hosts,
+    job_output_dir,
     request_host,
     resolve_case_catalog_path,
     resolve_case_db_path,
@@ -109,6 +112,56 @@ def _gzipped(path: str, mtime_ns: int, size: int) -> bytes:
     return gzip.compress(Path(path).read_bytes(), compresslevel=6, mtime=0)
 
 
+# WHY: each directive names what the bundle loads: hashed assets and fonts from the server,
+# evidence images/media/PDFs as blob: URLs (small SVGs and CSS icons as data: URLs), the PDF in a
+# blob: iframe, and no workers. Styles come only from the bundle's stylesheets; React and the
+# panel library set styles through the CSSOM, which per the CSP specification style-src does not
+# govern. frame-ancestors is 'self', not 'none': per the CSP specification a blob: document
+# inherits its creator's policy, and public Safari reports say Safari then enforces that inherited
+# frame-ancestors on the blob: PDF iframe, so 'none' renders the evidence PDF preview blank (not
+# reproduced in Safari here). Every other response keeps frame-ancestors 'none'.
+CONSOLE_CSP_DIRECTIVES = (
+    "default-src 'self'",
+    "script-src 'self'{script_hashes}",
+    "style-src 'self'",
+    "img-src 'self' data: blob:",
+    "media-src 'self' blob:",
+    "font-src 'self' data:",
+    "connect-src 'self'",
+    "frame-src blob:",
+    "worker-src 'none'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "form-action 'self'",
+    "frame-ancestors 'self'",
+)
+# WHY: matches the console's frame-ancestors 'self' for browsers that read only X-Frame-Options
+# (the CSP specification has frame-ancestors take precedence where both are present).
+CONSOLE_FRAME_OPTIONS = "SAMEORIGIN"
+_INLINE_SCRIPT = re.compile(rb"<script\b([^>]*)>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
+_SRC_ATTRIBUTE = re.compile(rb"(?:^|\s)src\s*=", re.IGNORECASE)
+
+
+@functools.lru_cache(maxsize=8)
+def _console_csp(path: str, mtime_ns: int, size: int) -> str:
+    del mtime_ns, size
+    hashes = []
+    for match in _INLINE_SCRIPT.finditer(Path(path).read_bytes()):
+        if _SRC_ATTRIBUTE.search(match.group(1)):
+            continue
+        # WHY: per the HTML and CSP specifications the hash covers the script text after the
+        # parser turns CR LF / CR into LF, so a CRLF checkout must hash the same bytes.
+        body = match.group(2).replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+        hashes.append(f" 'sha256-{base64.b64encode(hashlib.sha256(body).digest()).decode('ascii')}'")
+    return "; ".join(CONSOLE_CSP_DIRECTIVES).replace("{script_hashes}", "".join(hashes))
+
+
+def console_content_security_policy(page: Path) -> str:
+    """The CSP for a console HTML page: its inline scripts admitted by hash, read from the page served."""
+    stat = page.stat()
+    return _console_csp(str(page), stat.st_mtime_ns, stat.st_size)
+
+
 class ConsoleStaticFiles(StaticFiles):
     """StaticFiles that marks HTML ``Cache-Control: no-cache`` and gzips text assets."""
 
@@ -122,6 +175,11 @@ class ConsoleStaticFiles(StaticFiles):
         response = super().file_response(full_path, stat_result, scope, status_code)
         # From the path, as FileResponse does: a 304 carries no Content-Type but still needs Vary.
         content_type = mimetypes.guess_type(str(full_path))[0] or ""
+        if content_type == "text/html":
+            # WHY: a 304 updates the cached response's headers (HTTP caching specification), so it
+            # must carry the page's policy too, not the frame-ancestors-only default.
+            response.headers["Content-Security-Policy"] = console_content_security_policy(Path(full_path))
+            response.headers["X-Frame-Options"] = CONSOLE_FRAME_OPTIONS
         if not content_type.startswith(COMPRESSIBLE_TYPES):
             return response
         response.headers["Vary"] = "Accept-Encoding"
@@ -147,8 +205,10 @@ class ConsoleStaticFiles(StaticFiles):
         return Response(body, status_code=status_code, headers=headers)
 
 
-# WHY: no script-src/default-src: per the CSP specification they would block the inline theme
-# script in the console's index.html.
+# WHY: console HTML pages set their own full policy (console_content_security_policy) and
+# X-Frame-Options (CONSOLE_FRAME_OPTIONS), which the setdefault below keeps; every other response
+# (JSON, assets, downloaded evidence bytes) runs no page script, so it only needs framing denied,
+# per the CSP specification.
 SECURITY_HEADERS = (
     ("X-Content-Type-Options", "nosniff"),
     ("Referrer-Policy", "no-referrer"),
@@ -272,7 +332,7 @@ def create_app(
     # Workspace case DB (cases, evidence, notes, processing snapshots); opened on first use.
     case_workspace = CaseWorkspace(store, Path(cases_db_path) if cases_db_path else None)
     # Identifies this app's analyses in the process-wide runner.
-    analysis_owner = object()
+    analysis_owner = AnalysisOwner(auto_search_index=auto_search_index)
     run_waits = RunWaits()
 
     @asynccontextmanager
@@ -283,7 +343,7 @@ def create_app(
         restore_signals = chain_stop_signals(lambda: loop.call_soon_threadsafe(run_waits.release_all))
         # WHY: on-demand E01 trees read evidence from the image only while a provider serves them; restart one per earlier run.
         for job in store.list():
-            output_dir = job.output_dir()
+            output_dir = job_output_dir(job)
             if output_dir is not None and output_dir.is_dir():
                 ensure_lazy_trees_below(output_dir)
         try:
@@ -307,14 +367,12 @@ def create_app(
     api.state.run_waits = run_waits
     api.state.case_workspace = case_workspace
     if auto_search_index:
-        # Search index (plan search §0 결정 1): full build when a run completes, incremental
-        # update when another analysis completes. The served app (module-level ``app``)
-        # turns this on; embedded/test apps opt in. Named hook: a later app replaces it.
+        # WHY: a finished analysis's persisted checkpoint contributes its confirmed evidence rows.
         store.set_completion_hook(
             "search-index", lambda run_store, job: auto_build_on_completion(run_store, job, owner=analysis_owner)
         )
-        if auto_incremental_after_analysis not in COMPLETION_HOOKS:
-            COMPLETION_HOOKS.append(auto_incremental_after_analysis)
+        if auto_incremental_after_analysis not in TERMINAL_HOOKS:
+            TERMINAL_HOOKS.append(auto_incremental_after_analysis)
 
     @api.exception_handler(RequestValidationError)
     async def korean_analysis_body_errors(request: Request, exc: RequestValidationError):
@@ -340,6 +398,11 @@ def create_app(
             "cannot be combined with an explicit auth token; refusing to weaken authentication silently"
         )
     configured_token = auth_token or os.environ.get("RAPIDTRIAGE_AUTH_TOKEN") or ""
+    if configured_token and header_unsendable_token(configured_token):
+        raise RuntimeError(
+            "RAPIDTRIAGE_AUTH_TOKEN has surrounding spaces or control characters; an HTTP header cannot carry "
+            "them, so no request could ever match it"
+        )
     # Per-user tokens (RAPIDTRIAGE_TOKENS_FILE): the token names the request's actor. A shared
     # token next to them would let anyone act unattributed, and no-auth would ignore them.
     # The file is re-read when it changes (a bad edit keeps the last good set).
@@ -450,7 +513,9 @@ def create_app(
                     )
                 supplied = request.headers.get("X-RapidTriage-Token")
                 if user_tokens is not None:
-                    token_name = user_tokens.actor_for(supplied) if supplied is not None else None
+                    # WHY: header text is latin-1 per the HTTP specification; its raw bytes are what the client
+                    # sent, so a non-ASCII token is compared byte for byte like the single token below.
+                    token_name = user_tokens.actor_for(supplied.encode("latin-1")) if supplied is not None else None
                     authorized = token_name is not None
                 else:
                     authorized = supplied is not None and secrets.compare_digest(
@@ -539,7 +604,15 @@ def create_app(
 
         @api.get("/", include_in_schema=False)
         def index() -> FileResponse:
-            return FileResponse(v2_dir / "index.html", headers={"Cache-Control": HTML_CACHE_CONTROL})
+            page = v2_dir / "index.html"
+            return FileResponse(
+                page,
+                headers={
+                    "Cache-Control": HTML_CACHE_CONTROL,
+                    "Content-Security-Policy": console_content_security_policy(page),
+                    "X-Frame-Options": CONSOLE_FRAME_OPTIONS,
+                },
+            )
 
         @api.get("/favicon.ico", include_in_schema=False)
         def favicon() -> FileResponse:

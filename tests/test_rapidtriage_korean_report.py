@@ -148,5 +148,51 @@ class KoreanExpertReportTests(unittest.TestCase):
         self.assertNotIn("# 감 정 서", markdown)
 
 
+class CaseReportModifiedTimeTests(unittest.TestCase):
+    """The case report names what the stated mtime is of (acquisition copy vs original)."""
+
+    def _markdown(self, evidence_extra: dict[str, object] | None = None) -> str:
+        evidence: dict[str, object] = {
+            "path": "D:/ev/a.txt",
+            "name": "a.txt",
+            "size": 3,
+            "modified_at": "2026-10-01T00:00:00+00:00",
+            "hashes": {"md5": "m", "sha1": "s", "sha256": "h"},
+        }
+        evidence.update(evidence_extra or {})
+        manifest = {
+            "generated_at": "2026-10-02T00:00:00+00:00",
+            "summary": {"hashed_item_count": 1, "skipped_count": 0},
+            "items": [
+                {
+                    "bookmark_id": "b1",
+                    "summary": "a.txt",
+                    "tags": [],
+                    "note": "",
+                    "review": {"status": "relevant", "include_in_report": True},
+                    "evidence": evidence,
+                }
+            ],
+        }
+        return build_case_report_markdown(
+            run_summary=_run_summary(),
+            case_payload=_case_payload(),
+            submission_manifest=manifest,
+            metadata={"template": "legal-handoff"},
+        )
+
+    def test_modified_time_labelled_by_what_was_stat(self) -> None:
+        markdown = self._markdown(
+            {
+                "modified_at_label": "수집 사본 파일 수정 시각(원본 아님)",
+                "original_modified_at": "2020-01-01T00:00:00+00:00",
+                "original_modified_at_origin": "listing",
+            }
+        )
+        self.assertIn("- 수집 사본 파일 수정 시각(원본 아님): `2026-10-01T00:00:00+00:00`", markdown)
+        self.assertIn("- 원본 수정 시각(런 기록): `2020-01-01T00:00:00+00:00` (이미지 목록(fls/MFT))", markdown)
+        self.assertIn("- 파일 수정 시각: `2026-10-01T00:00:00+00:00`", self._markdown())
+
+
 if __name__ == "__main__":
     unittest.main()

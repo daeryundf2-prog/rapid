@@ -24,6 +24,11 @@ from .viewer_core import (
     ui_virtualization_metadata,
 )
 
+# WHY: a list request without ``limit`` used to return the whole output (a 200k-row artifact listing is
+# hundreds of MB); the console pages 250 rows (useCollectionQuery PAGE_SIZE) and never asks for more than 1000.
+DEFAULT_PAGE_LIMIT = 250
+MAX_PAGE_LIMIT = 1000
+
 
 def paginate_payload(
     payload: dict[str, object],

@@ -15,10 +15,11 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from rapidtriage.api.app import analyses, analysis_kinds, create_app
+from rapidtriage.api.app import analysis_kinds, create_app
 from rapidtriage.artifacts.windows import system_extras
 from rapidtriage.artifacts.windows.system_extras import collect_ntfs_volume_information
 from rapidtriage.core import e01_native, ntfs_volume
+from rapidtriage.core.analysis_state import TERMINAL_STATUSES
 from rapidtriage.core.e01_native import NativeImageError, dump_boot_sector
 from rapidtriage.core.files import register_run_output_dir, unregister_run_output_dir
 from rapidtriage.core.jobs import RunJobStore
@@ -181,7 +182,7 @@ class VolumeRowAnalysisTests(unittest.TestCase):
         deadline = time.monotonic() + 30
         while True:
             state = self.client.get(f"/api/runs/{self.run_id}/analyses/{created.json()['analysis_id']}").json()
-            if state["status"] in analyses.TERMINAL_STATUSES and state.get("finished_at"):
+            if state["status"] in TERMINAL_STATUSES and state.get("finished_at"):
                 return state
             self.assertLess(time.monotonic(), deadline, state)
             time.sleep(0.03)

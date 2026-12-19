@@ -376,8 +376,9 @@ class ArtifactSortApiTests(unittest.TestCase):
         page = self.get(limit=2, offset=3)["artifacts"]["eventlog"]
         self.assertNotIn("sort", page)
         self.assertEqual([row["record_index"] for row in page["artifacts"]], [3, 4])
-        preview = self.get()["artifacts"]["eventlog"]
-        self.assertEqual([row["record_index"] for row in preview["artifacts"]], [0, 1])
+        first = self.get()["artifacts"]["eventlog"]
+        self.assertEqual([row["record_index"] for row in first["artifacts"]], [0, 1, 2, 3, 4, 5])
+        self.assertEqual(first["pagination"]["limit"], 250)
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for artifact sort tests")
@@ -622,7 +623,8 @@ class UnknownArtifactKindRuleTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         store = RunJobStore()
         store._jobs["livecase"] = SimpleNamespace(
-            summary=None, status="running", run_id="livecase", output_dir=Path(temp.name)
+            summary=None, status="running", run_id="livecase", output_dir=Path(temp.name),
+            origin="local", transition_log=[],
         )
         store.provisional_outputs = lambda run_id: {}
         live_block = {

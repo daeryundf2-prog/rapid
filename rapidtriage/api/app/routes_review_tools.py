@@ -53,12 +53,13 @@ from ...core.case_db import (
 from ...core.case_db.helpers import normalize_path_for_db
 from ...core.case_db.review_schema import COLOR_TOKEN_LABELS, COLOR_TOKENS
 from ...core.case_db.run_locator import RunLocatorIndex, canonical_run_case
-from ...core.jobs import RunJobStore, run_output_dir
+from ...core.jobs import RunJobStore
 from .helpers import (
     get_job,
     get_output_path,
     resolve_request_reviewer,
     run_not_finished_message,
+    run_output_dir_or_none,
 )
 from .run_review import review_conflict_http_error
 from .tree import build_run_tree, read_output_key
@@ -466,10 +467,7 @@ def build_review_tools_router(
                 if not (collection and locator):
                     raise HTTPException(status_code=422, detail="collection·locator 또는 target_type·target_id가 필요합니다")
                 outputs = job.summary.get("outputs")
-                try:
-                    output_dir = run_output_dir(job.summary)
-                except RuntimeError:
-                    output_dir = None
+                output_dir = run_output_dir_or_none(job)
                 index = RunLocatorIndex(connection, case_id, outputs if isinstance(outputs, dict) else {}, output_dir=output_dir)
                 hit = index.resolve(collection, locator, kind or "")
                 if hit is None:

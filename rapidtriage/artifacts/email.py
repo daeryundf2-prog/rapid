@@ -6,17 +6,23 @@ import json
 import os
 import plistlib
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime, timezone
 from email import policy
 from email.message import EmailMessage
 from email.utils import getaddresses, parseaddr, parsedate_to_datetime
 from pathlib import Path
+from typing import BinaryIO
 from xml.parsers.expat import ExpatError
 
 from ..core.forensic_accuracy import build_accuracy_gate
 from ..core.models import ArtifactRecord
-from ._shared import read_hashed_source, read_prefix, sha256_text
+from ._shared import (
+    SNAPSHOT_MEMORY_LIMIT,
+    hashed_source_or_refusal,
+    read_prefix,
+    sha256_text,
+)
 from ._walk import iter_evidence_paths
 from .email_clients import (
     THUNDERBIRD,
@@ -222,9 +228,12 @@ class EmailArtifactsProvider:
                     continue
             if path.is_file() and path.suffix.lower() in {".pst", ".ost"}:
                 # WHY: The container digest and its string-inventory prefix come from one read of the PST bytes.
-                blob, source_hashes = read_hashed_source(path, retain=CONTAINER_SCAN_LIMIT)
-                yield collect_mail_container(path, source_hashes=source_hashes, blob=blob)
-                yield from collect_outlook_rows(path, source_hashes=source_hashes)
+                source = hashed_source_or_refusal(self.name, path, retain=CONTAINER_SCAN_LIMIT)
+                if isinstance(source, ArtifactRecord):
+                    yield source
+                    continue
+                yield collect_mail_container(path, source_hashes=source.hashes, blob=source.read())
+                yield from collect_outlook_rows(path, source_hashes=source.hashes)
             elif path.is_file() and path.suffix.lower() in EMAIL_SUFFIXES:
                 yield from collect_email_path(path)
             elif path.is_file() and path.suffix.lower() == ".ics":
@@ -292,18 +301,25 @@ def collect_email_path(path: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_eml(path: Path) -> Iterable[ArtifactRecord]:
-    data, source_hashes = read_hashed_source(path)
+    source = hashed_source_or_refusal(EmailArtifactsProvider.name, path)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    data = source.read()
     message = email.message_from_bytes(data, policy=policy.default)
-    yield build_message_record(path, source_hashes, 0, message, source_format="eml", raw=data)
+    yield build_message_record(path, source.hashes, 0, message, source_format="eml", raw=data)
 
 
 def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
-    data, source_hashes = read_hashed_source(path)
-    data, container = split_emlx(data)
+    source = hashed_source_or_refusal(EmailArtifactsProvider.name, path)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    data, container = split_emlx(source.read())
     message = email.message_from_bytes(data, policy=policy.default)
     yield build_message_record(
         path,
-        source_hashes,
+        source.hashes,
         0,
         message,
         source_format="emlx",
@@ -314,33 +330,55 @@ def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_maildir_message(path: Path) -> Iterable[ArtifactRecord]:
-    data, source_hashes = read_hashed_source(path)
+    source = hashed_source_or_refusal(EmailArtifactsProvider.name, path)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    data = source.read()
     message = email.message_from_bytes(data, policy=policy.default)
-    yield build_message_record(path, source_hashes, 0, message, source_format="maildir", raw=data)
+    yield build_message_record(path, source.hashes, 0, message, source_format="maildir", raw=data)
+
+
+def iter_mbox_chunks(handle: BinaryIO) -> Iterator[tuple[int, bytes]]:
+    """The first ``MAX_MBOX_MESSAGES`` pieces of ``re.split(rb"\\n(?=From [^\\n]+\\n)", data)`` with their
+    byte offsets, read line by line so a large mailbox is never held whole."""
+    lines: list[bytes] = []
+    start = offset = count = 0
+    for line in handle:
+        if lines and len(line) > 6 and line.startswith(b"From ") and line.endswith(b"\n"):
+            # WHY: the split consumes the "\n" byte before "From ", so it is not part of either chunk.
+            yield start, b"".join(lines)[:-1]
+            count += 1
+            if count >= MAX_MBOX_MESSAGES:
+                return
+            lines, start = [], offset
+        lines.append(line)
+        offset += len(line)
+    yield start, b"".join(lines)
 
 
 def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
-    data, source_hashes = read_hashed_source(path)
-    chunks = re.split(rb"\n(?=From [^\n]+\n)", data)
+    source = hashed_source_or_refusal(EmailArtifactsProvider.name, path, memory_limit=SNAPSHOT_MEMORY_LIMIT)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
     emitted = 0
-    next_offset = 0
-    for chunk in chunks[:MAX_MBOX_MESSAGES]:
-        chunk_offset = next_offset
-        next_offset += len(chunk) + 1  # the split consumed one "\n" between chunks
-        if chunk.startswith(b"From "):
-            line_end = chunk.find(b"\n")
-            chunk_offset += line_end + 1 if line_end >= 0 else len(chunk)
-            chunk = chunk[line_end + 1 :] if line_end >= 0 else b""
-        if not chunk.strip():
-            continue
-        message = email.message_from_bytes(chunk, policy=policy.default)
-        yield build_message_record(
-            path, source_hashes, emitted, message, source_format="mbox", raw=chunk, raw_offset=chunk_offset
-        )
-        emitted += 1
+    with source, source.open() as handle:
+        for chunk_offset, chunk in iter_mbox_chunks(handle):
+            if chunk.startswith(b"From "):
+                line_end = chunk.find(b"\n")
+                chunk_offset += line_end + 1 if line_end >= 0 else len(chunk)
+                chunk = chunk[line_end + 1 :] if line_end >= 0 else b""
+            if not chunk.strip():
+                continue
+            message = email.message_from_bytes(chunk, policy=policy.default)
+            yield build_message_record(
+                path, source.hashes, emitted, message, source_format="mbox", raw=chunk, raw_offset=chunk_offset
+            )
+            emitted += 1
     yield build_mailbox_record(
         path,
-        source_hashes,
+        source.hashes,
         source_format="mbox",
         message_count=emitted,
         validation_checks={
@@ -366,9 +404,13 @@ def collect_extensionless_mbox(path: Path) -> Iterable[ArtifactRecord]:
 def collect_mail_container(
     path: Path, *, source_hashes: Mapping[str, str] | None = None, blob: bytes | None = None
 ) -> ArtifactRecord:
-    """``blob`` is the container prefix read together with ``source_hashes``."""
+    """``blob`` is the container prefix read together with ``source_hashes``; without them the read
+    happens here and an unreadable or changed file yields its refusal row instead."""
     if source_hashes is None or blob is None:
-        blob, source_hashes = read_hashed_source(path, retain=CONTAINER_SCAN_LIMIT)
+        source = hashed_source_or_refusal(EmailArtifactsProvider.name, path, retain=CONTAINER_SCAN_LIMIT)
+        if isinstance(source, ArtifactRecord):
+            return source
+        blob, source_hashes = source.read(), source.hashes
     source_hashes = dict(source_hashes)
     emails = sorted({item.decode("ascii", errors="ignore") for item in EMAIL_RE.findall(blob)})[:MAX_CONTAINER_CANDIDATES]
     subjects = sorted({decode_bytes(item) for item in SUBJECT_RE.findall(blob) if decode_bytes(item)})[:MAX_CONTAINER_CANDIDATES]

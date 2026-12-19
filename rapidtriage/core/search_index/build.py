@@ -44,6 +44,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..analysis_state import STATE_FILE_NAME, TERMINAL_STATUSES, read_analysis_state
 from ..artifact_profiles import (
     PROFILE_REF_KEY,
     PROFILES_PAYLOAD_KEY,
@@ -1207,26 +1208,37 @@ def summary_sha256(summary: Mapping[str, object]) -> str:
     return hashlib.sha256(json.dumps(outputs, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
-def indexable_analyses(output_dir: Path, load_state: Callable[[Path, str], Mapping[str, object] | None] | None = None) -> list[dict[str, object]]:
-    """Finished analyses with rows (not ``search-index`` itself), oldest first."""
-    root = Path(output_dir) / "analyses"
+def indexable_analyses(
+    output_dir: Path,
+    load_state: Callable[[Path, str], Mapping[str, object] | None] | None = None,
+    *,
+    analysis_ids: Iterable[str] | None = None,
+) -> list[dict[str, object]]:
+    """Read terminal analyses by requested ID, or list them oldest first if unspecified."""
+    output_dir = Path(output_dir)
+    root = output_dir / "analyses"
     found: list[dict[str, object]] = []
+    children: Iterable[Path]
     try:
-        children = sorted(child for child in root.iterdir() if child.is_dir() and ANALYSIS_ID_RE.fullmatch(child.name))
+        if analysis_ids is None:
+            children = sorted(child for child in root.iterdir() if child.is_dir() and ANALYSIS_ID_RE.fullmatch(child.name))
+        else:
+            selected = {analysis_id for analysis_id in analysis_ids if ANALYSIS_ID_RE.fullmatch(analysis_id)}
+            if not selected:
+                return found
+            # WHY: SQLite's analysis identity is case-sensitive even on case-insensitive evidence volumes.
+            children = (root / name for name in selected.intersection(os.listdir(root)))
     except OSError:
         return found
     for child in children:
         state: Mapping[str, object] | None
         if load_state is not None:
-            state = load_state(Path(output_dir), child.name)
+            state = load_state(output_dir, child.name)
         else:
-            try:
-                state = json.loads((child / "analysis.json").read_text(encoding="utf-8"))
-            except (OSError, ValueError):
-                state = None
+            state = read_analysis_state(child / STATE_FILE_NAME)
         if not isinstance(state, Mapping) or state.get("kind") == SEARCH_INDEX_KIND:
             continue
-        if state.get("status") not in ("completed", "cancelled", "failed"):
+        if state.get("status") not in TERMINAL_STATUSES:
             continue
         row_count = int(state.get("row_count") or 0)
         found.append({"analysis_id": child.name, "kind": str(state.get("kind") or ""), "row_count": row_count, "status": state.get("status")})
@@ -1354,7 +1366,7 @@ def build_search_index(
         if meta.get("index_version") != INDEX_VERSION or _requires_office_text_rebuild(meta, summary):
             mode = "full"  # WHY: existing document evidence can't be refreshed by analysis-only updates.
         else:
-            return _build_incremental(output_dir, summary, target, list(analysis_ids or []), hooks, domain_of or default_domain_of, started, load_state)
+            return _build_incremental(output_dir, summary, target, list(analysis_ids or []), hooks, domain_of or default_domain_of, started)
     if mode != "full":
         raise ValueError(f"unknown search index build mode: {mode}")
     outputs = run_outputs(summary)
@@ -1562,12 +1574,21 @@ def _build_incremental(
     hooks: BuildHooks,
     domain_of: Callable[[str, str], str],
     started: float,
-    load_state: Callable[[Path, str], Mapping[str, object] | None] | None,
 ) -> dict[str, object]:
-    """Replace the rows of ``analysis_ids`` (all finished analyses when empty) in place."""
-    available = {item["analysis_id"]: item for item in indexable_analyses(output_dir, load_state)}
-    wanted = [analysis_id for analysis_id in (analysis_ids or list(available)) if ANALYSIS_ID_RE.fullmatch(str(analysis_id))]
-    hooks.set_total(len(wanted))
+    """Refresh only persisted terminal states, never an orphaned progress projection."""
+    requested = [analysis_id for analysis_id in analysis_ids if ANALYSIS_ID_RE.fullmatch(analysis_id)]
+    available = {
+        item["analysis_id"]: item
+        for item in indexable_analyses(output_dir, analysis_ids=requested if analysis_ids else None)
+    }
+    if not analysis_ids:
+        requested = list(available)
+    wanted = [analysis_id for analysis_id in requested if analysis_id in available]
+    unrefreshed = [analysis_id for analysis_id in requested if analysis_id not in available]
+    hooks.set_total(len(requested))
+    for analysis_id in unrefreshed:
+        hooks.check_cancel()
+        hooks.advance(f"분석 {analysis_id}의 종료 상태를 확인할 수 없어 이전 색인을 유지했습니다")
     connection = open_writable(target, bulk=False)
     try:
         meta = read_meta(connection)
@@ -1591,11 +1612,10 @@ def _build_incremental(
             connection.execute("DELETE FROM search_field WHERE doc_id IN (SELECT doc_id FROM search_doc WHERE analysis_id = ?)", (analysis_id,))
             connection.execute("DELETE FROM search_hash WHERE doc_id IN (SELECT doc_id FROM search_doc WHERE analysis_id = ?)", (analysis_id,))
             connection.execute("DELETE FROM search_doc WHERE analysis_id = ?", (analysis_id,))
-            analysis = available.get(analysis_id)
-            if analysis is not None:
-                written = _write_analysis(writer, ctx, analysis, hooks)
-                writer.flush()
-                indexed.append({**analysis, "doc_count": written})
+            analysis = available[analysis_id]
+            written = _write_analysis(writer, ctx, analysis, hooks)
+            writer.flush()
+            indexed.append({**analysis, "doc_count": written})
             hooks.advance(f"분석 {analysis_id} 결과를 색인했습니다")
         counts = Counter({str(domain): int(count) for domain, count in connection.execute("SELECT domain, COUNT(*) FROM search_doc WHERE doc_id = group_id GROUP BY domain")})
         try:
@@ -1636,6 +1656,7 @@ def _build_incremental(
             "build_id": meta.get("build_id") or "",
             "mode": "incremental",
             "analysis_ids": wanted,
+            "unrefreshed_analysis_ids": unrefreshed,
         }
     )
     return build_summary

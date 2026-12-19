@@ -30,7 +30,7 @@ try:
         write_entries,
     )
     from rapidtriage.core.case_db.run_locator import canonical_run_case
-    from rapidtriage.core.jobs import RunJobStore
+    from rapidtriage.core.jobs import UNCONFINED_IMPORT_MESSAGE, RunJobStore
     from tests.test_rapidtriage_api import api_test_client
     from tests.test_rapidtriage_run import build_run_fixture
 
@@ -468,6 +468,14 @@ class CaseMemoryApiTests(unittest.TestCase):
                 errors = {run["run_id"]: run.get("error") for run in body["runs"]}
                 self.assertIsNone(errors[runs[0]])
                 self.assertIn("케이스 DB", errors[runs[1]])
+                # WHY: a legacy import's output folder is unproven, so its SQLite case DB is never read as evidence notes.
+                store.get(runs[0]).origin = "imported"
+                legacy = client.get(f"/api/cases/{case_id}/memory")
+                self.assertEqual(legacy.status_code, 200, legacy.text)
+                self.assertEqual(legacy.json()["entries"], [])
+                legacy_runs = {run["run_id"]: run for run in legacy.json()["runs"]}
+                self.assertEqual(legacy_runs[runs[0]]["error"], UNCONFINED_IMPORT_MESSAGE)
+                self.assertNotIn("run_case_id", legacy_runs[runs[0]])
                 self.assertEqual(client.get("/api/cases/nope/memory").status_code, 404)
 
 

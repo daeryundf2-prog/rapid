@@ -86,6 +86,10 @@
               "size": { "type": "integer" },
               "modified_at": { "type": "string", "format": "date-time" },
               "modified_at_source": { "type": "string" },
+              "modified_at_subject": { "enum": ["acquisition-copy", "original-filesystem", "unrecorded"] },
+              "modified_at_label": { "type": "string" },
+              "original_modified_at": { "type": ["string", "null"] },
+              "original_modified_at_origin": { "type": ["string", "null"] },
               "hash_source": { "type": "string" },
               "hashes": {
                 "type": "object",

@@ -219,9 +219,10 @@ class FieldFilterApiTests(unittest.TestCase):
             self.assertRegex(detail, "[가-힣]")
         response = self.client.get(f"/api/runs/{self.run_id}/artifacts?kind=browser&limit=10&browser={'x' * 300}")
         self.assertEqual(response.status_code, 422)
-        # Like every filter, it needs limit > 0.
+        response = self.client.get(f"/api/runs/{self.run_id}/artifacts?kind=browser&browser=chrome&limit=0")
+        self.assertEqual(response.status_code, 422)
         response = self.client.get(f"/api/runs/{self.run_id}/artifacts?kind=browser&browser=chrome")
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 200)
 
     def test_tree_carries_field_counts_and_inventory_notes(self) -> None:
         payload = self.client.get(f"/api/runs/{self.run_id}/tree").json()

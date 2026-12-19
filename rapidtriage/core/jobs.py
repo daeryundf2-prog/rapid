@@ -2622,13 +2622,18 @@ def run_output_dir(summary: Mapping[str, object]) -> Path:
     return Path(output_dir).expanduser().resolve()
 
 
+def is_unconfined_import(job: RunJob) -> bool:
+    """An imported run recorded before imports named their summary file (its output folder is unproven)."""
+    return job.origin == "imported" and imported_summary_path(job) is None
+
+
 def confined_run_output_dir(job: RunJob) -> Path:
-    """:func:`run_output_dir` of a finished job whose output files may be served.
+    """:func:`run_output_dir` of a finished job whose output files may be served or written.
 
     An imported run recorded before imports named their summary file keeps the output_dir
     its summary declared; no folder can be shown to be the imported one, so it is refused.
     """
-    if job.origin == "imported" and imported_summary_path(job) is None:
+    if is_unconfined_import(job):
         raise PermissionError(UNCONFINED_IMPORT_MESSAGE)
     return run_output_dir(job.summary or {})
 

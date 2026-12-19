@@ -300,20 +300,18 @@ def _open_native_filter_scan(
     profiles: Mapping[str, Mapping[str, object]] | None,
     matches: Callable[[Mapping[str, object]], bool],
 ):
-    from .row_conditions import TIME_KEYS, _ArtifactTimePredicate
     from .viewer_scan import native_scanner
 
     if type(matches) is not _PathRowMatcher:
         return None
     needle, row_filter = matches.needle, matches.row_filter
-    if not needle.isascii() or (row_filter is not None and type(row_filter) is not _ArtifactTimePredicate):
-        return None
-    if not needle and row_filter is None:
+    # WHY: the native FilterScan (rowscan/filter.rs utc_micros) reads offset-free timestamp text as UTC and decides
+    # the row without its zone label, so a local-unknown wall clock would pass from/to; row conditions stay in Python.
+    if not needle or not needle.isascii() or row_filter is not None:
         return None
     module = native_scanner(for_filter=True)
     if module is None:
         return None
-    time_keys = TIME_KEYS if row_filter is not None else ()
     specs = {}
     for name, profile in (profiles or {}).items():
         if not isinstance(name, str) or not isinstance(profile, Mapping):
@@ -321,17 +319,9 @@ def _open_native_filter_scan(
         # A wrong index on *any* coded column raises in expand_row, even for path misses.
         codes = profile.get("codes")
         lengths = {k: len(v) for k, v in codes.items() if isinstance(v, list)} if isinstance(codes, Mapping) else {}
-        levels = [profile]
-        contexts = profile.get("contexts")
-        if isinstance(contexts, Mapping):
-            levels.extend(context for context in contexts.values() if isinstance(context, Mapping))
-        supplies_time = any(k in lengths for k in time_keys) or any(
-            isinstance(level.get("details"), Mapping) and any(k in level["details"] for k in time_keys)
-            for level in levels
-        )
-        specs[name] = (lengths, supplies_time)
+        specs[name] = (lengths, False)
     try:
-        return module.FilterScan(records_path, needle, time_keys, specs)
+        return module.FilterScan(records_path, needle, (), specs)
     except (OSError, TypeError, UnicodeEncodeError):
         return None
 
@@ -380,8 +370,6 @@ def kind_matches(
             for offset, line_number, value in batch:
                 if isinstance(value, bytes):
                     value = parse_record_line(value, path=records_path, line_number=line_number)
-                elif type(value) is int:
-                    value = matches.row_filter.matches_micros(value)
                 yield index, offset, value, line_number
                 index += 1
             if done:

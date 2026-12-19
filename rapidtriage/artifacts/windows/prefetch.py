@@ -9,12 +9,11 @@ from collections.abc import Iterable, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
 from pathlib import Path, PureWindowsPath
 
-from ...core import collection_index
 from ...core.artifact_profiles import cap_list_field
 from ...core.filetime import filetime_to_iso_7
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from .._shared import changed_source_record, read_hashed_source
+from .._shared import hashed_source_or_refusal
 from .common import build_forensic_review, isoformat_from_timestamp
 from .filesystem import CONTENT_KIND_LABELS_KO, sniff_content_kind
 from .superfetch import collect_superfetch_databases
@@ -184,17 +183,17 @@ class WindowsPrefetchProvider:
             if not path.is_file():
                 continue
             stat_result = path.stat()
-            try:
-                if stat_result.st_size > MAX_PREFETCH_FILE_BYTES:
-                    # Real Prefetch files are a few hundred KiB: never load a huge ``.pf`` whole.
-                    yield build_prefetch_invalid_content_record(path, {"prefetch_size_exceeded": True}, stat_result)
-                    continue
-                blob, source_hashes = read_hashed_source(
-                    path, algorithms=("sha256",), retain=MAX_PREFETCH_FILE_BYTES + 1
-                )
-            except collection_index.ChangedDuringCollectionError:
-                yield changed_source_record(self.name, path)
+            if stat_result.st_size > MAX_PREFETCH_FILE_BYTES:
+                # Real Prefetch files are a few hundred KiB: never load a huge ``.pf`` whole.
+                yield build_prefetch_invalid_content_record(path, {"prefetch_size_exceeded": True}, stat_result)
                 continue
+            source = hashed_source_or_refusal(
+                self.name, path, algorithms=("sha256",), retain=MAX_PREFETCH_FILE_BYTES + 1
+            )
+            if isinstance(source, ArtifactRecord):
+                yield source
+                continue
+            blob, source_hashes = source.read(), source.hashes
             if len(blob) > MAX_PREFETCH_FILE_BYTES:
                 header: dict[str, object] = {"binary_format_detected": False, "prefetch_size_exceeded": True}
             else:
@@ -321,10 +320,16 @@ def build_prefetch_invalid_content_record(
     flagged ``parser_error`` so the collection counts it). The row is kept for
     provenance but carries no executable hint, run count or run time and is
     excluded from execution summaries. ``prefix`` and ``source_hashes`` come from
-    one read; without them that read happens here.
+    one read; without them that read happens here and an unreadable or changed file yields its
+    refusal row instead.
     """
     if prefix is None or source_hashes is None:
-        prefix, source_hashes = read_hashed_source(path, algorithms=("sha256",), retain=4096)
+        source = hashed_source_or_refusal(
+            WindowsPrefetchProvider.name, path, algorithms=("sha256",), retain=4096
+        )
+        if isinstance(source, ArtifactRecord):
+            return source
+        prefix, source_hashes = source.read(), source.hashes
     content = sniff_content_kind(prefix)
     decompression = header.get("prefetch_decompression") if isinstance(header.get("prefetch_decompression"), Mapping) else {}
     content_kind = str(content["kind"])

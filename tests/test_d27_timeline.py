@@ -3,6 +3,7 @@ citations across input files (#8), report time-basis statement (#11)."""
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import tempfile
 import unittest
@@ -13,8 +14,13 @@ from rapidtriage.core.timeline import (
     TimelineBuilder,
     TimelineStats,
     build_timeline_report,
+    event_sort_key,
+    event_utc_ticks,
+    normalize_event_time,
     run_timeline,
+    write_timeline_result,
 )
+from rapidtriage.core.timeline_export import build_unified_timeline_export
 
 STAMP = "2024-11-03T01:30:00"
 PROFILE = "Users/profile/NTUSER.DAT"
@@ -107,8 +113,8 @@ class TimeBasisMergeTests(unittest.TestCase):
         self.assertEqual([event.get("labels") for event in builder.events()], [["installed", "registered"]])
 
     def test_row_times_without_a_zone_repeating_a_local_field_join_it(self) -> None:
-        # ``timestamp`` / ``timeline_events`` with no declared zone default to UTC; the same
-        # text as a mapped local field of the row is that field republished, not a UTC instant.
+        # WHY: ``timestamp`` / ``timeline_events`` with no declared zone and no offset are wall clocks of
+        # undetermined zone; text equal to a mapped local field of the row is that field republished, not UTC.
         cases = {
             "undeclared": ({}, STAMP, [[STAMP, "local-unknown", ["installed", "observed", "seen"]]]),
             "declared-utc": (
@@ -204,6 +210,151 @@ class ReportTimeBasisTests(unittest.TestCase):
                 section = build_disclosure_section({"timezone": disclosure})
                 self.assertIn("오프셋이 확인된 시각은 UTC (ISO 8601, +00:00)", section)
                 self.assertEqual(f"현지 벽시계 시각 {local}건" in section, bool(local), section)
+
+
+def network_profile(first_connected: str) -> dict[str, object]:
+    """NetworkList DateCreated: SYSTEMTIME in local wall-clock time (zone undetermined)."""
+    return {
+        "artifact_type": "registry-network-profile",
+        "path": PROFILE,
+        "details": {"profile_name": f"net-{first_connected}", "first_connected_at": first_connected},
+    }
+
+
+def undeclared_row(artifact_type: str, timestamp: str, **extra: object) -> dict[str, object]:
+    """A row-level ``timestamp`` + ``timestamp_kind`` that declares no ``timestamp_timezone``."""
+    return {
+        "artifact_type": artifact_type,
+        "path": f"logs/{artifact_type}-{timestamp}.log",
+        "details": {"timestamp": timestamp, "timestamp_kind": "event", **extra},
+    }
+
+
+class ZoneUndeterminedOrderTests(unittest.TestCase):
+    """Grader r0 F5: a wall clock of undetermined zone is never ordered, bounded or labelled as UTC."""
+
+    def test_wall_clocks_are_not_interleaved_with_instants_as_if_utc(self) -> None:
+        early = builder_event("2025-03-01T05:00:00+00:00", "UTC", "early")
+        late = builder_event("2025-03-01T12:00:00+00:00", "UTC", "late")
+        wall_morning = builder_event("2025-03-01T10:00:00", "local-unknown", "wall-morning")
+        wall_night = builder_event("2025-03-01T01:00:00", "local-unknown", "wall-night")
+        ordered = sorted([wall_morning, late, wall_night, early], key=event_sort_key)
+        self.assertEqual([event["summary"] for event in ordered], ["early", "late", "wall-night", "wall-morning"])
+        self.assertIsNone(event_utc_ticks(wall_morning))
+        self.assertIsNotNone(event_utc_ticks(late))
+
+    def test_summary_range_comes_from_instants_only(self) -> None:
+        rows = [
+            install_state("", "2025-03-01T05:00:00Z"),
+            feature_usage("alpha"),
+            network_profile("2025-03-01T10:00:00"),
+            network_profile("2025-03-01T23:00:00"),
+        ]
+        rows[1]["details"]["key_last_written_at"] = "2025-03-01T12:00:00Z"
+        with tempfile.TemporaryDirectory() as directory:
+            payload = registry_timeline(Path(directory), rows)
+        self.assertEqual(
+            [(event["timestamp"], event["timezone"]) for event in payload["events"]],
+            [
+                ("2025-03-01T05:00:00+00:00", "UTC"),
+                ("2025-03-01T12:00:00+00:00", "UTC"),
+                ("2025-03-01T10:00:00", "local-unknown"),
+                ("2025-03-01T23:00:00", "local-unknown"),
+            ],
+        )
+        summary = payload["summary"]
+        self.assertEqual(
+            (summary["earliest_event_at"], summary["latest_event_at"]), ("2025-03-01T05:00:00+00:00", "2025-03-01T12:00:00+00:00")
+        )
+        disclosure = summary["timezone"]
+        self.assertEqual(
+            (disclosure["local_wall_clock_earliest"], disclosure["local_wall_clock_latest"]),
+            ("2025-03-01T10:00:00", "2025-03-01T23:00:00"),
+        )
+
+    def test_plausibility_bound_does_not_read_a_wall_clock_as_utc(self) -> None:
+        # WHY: reference 2025-03-01T00:00Z puts the UTC upper bound of the timestamp window at 2025-03-02T00:00Z.
+        stats = TimelineStats(now=dt.datetime(2025, 3, 1, tzinfo=dt.timezone.utc))
+
+        def kept(value: str, timezone: str) -> bool:
+            return normalize_event_time(value, stats=stats, event_type="sample", field_path="sample", timezone=timezone) is not None
+
+        # WHY: a 09:00 wall clock is 00:00 UTC at offset +09:00, inside the window for some UTC offset.
+        self.assertTrue(kept("2025-03-02T09:00:00", "local-unknown"))
+        # WHY: no UTC offset up to +14:00 brings a 14:00:01 wall clock back to the bound.
+        self.assertFalse(kept("2025-03-02T14:00:01", "local-unknown"))
+        self.assertFalse(kept("2025-03-02T00:00:01+00:00", "UTC"))
+        # WHY: the DOS zero sentinel is a wall-clock timestamp by specification and stays excluded.
+        self.assertFalse(kept("1980-01-01T00:00:00", "local-unknown"))
+        self.assertEqual(stats.out_of_range["after-now-plus-1d"], 2)
+        self.assertEqual(stats.out_of_range["dos-zero-sentinel"], 1)
+
+    def test_row_time_without_a_declared_zone_or_offset_is_not_labelled_utc(self) -> None:
+        rows = [
+            # WHY: WER text timestamps without an offset are kept naive by the parser (zone not documented).
+            {"artifact_type": "wer-report", "path": "Report.wer", "details": {"event_time": "2025-03-01T10:00:00", "report_id": "r1"}},
+            undeclared_row("remote-control-log", "2025-03-01T11:00:00"),
+            {
+                "artifact_type": "fixture-timeline-events",
+                "path": "fixture.json",
+                "details": {"timeline_events": [{"timestamp": "2025-03-01 12:00:00", "kind": "seen"}]},
+            },
+            undeclared_row("remote-control-log", "2025-03-01T05:00:00Z"),
+            undeclared_row("declared-utc-log", "2025-03-01T06:00:00", timestamp_timezone="UTC"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory)
+            payload = registry_timeline(folder, rows)
+            events = {event["details"]["artifact_type"] + "|" + event["timestamp"]: event for event in payload["events"]}
+            self.assertEqual(
+                sorted(events),
+                sorted(
+                    [
+                        "wer-report|2025-03-01T10:00:00",
+                        "remote-control-log|2025-03-01T11:00:00",
+                        "fixture-timeline-events|2025-03-01T12:00:00",
+                        "remote-control-log|2025-03-01T05:00:00+00:00",
+                        "declared-utc-log|2025-03-01T06:00:00+00:00",
+                    ]
+                ),
+            )
+            for key, event in events.items():
+                undeclared = not key.endswith("+00:00")
+                with self.subTest(key):
+                    self.assertEqual(event["timezone"], "local-unknown" if undeclared else "UTC")
+                    self.assertEqual("timestamp_utc_ticks" in event["details"], not undeclared)
+                    self.assertEqual(event["details"].get("timezone_declared"), False if undeclared else None)
+            report = build_timeline_report(payload)
+            line = next(line for line in report.splitlines() if line.startswith("- `2025-03-01T11:00:00`"))
+            self.assertIn("timezone=local-unknown (시간대 미확정", line)
+            self.assertIn("원문에 시간대 표기 없음", line)
+            # WHY: the unified export carries the zone status, never a +00:00 offset the evidence did not write.
+            timeline = folder / "timeline.json"
+            write_timeline_result(payload, timeline)
+            summary = folder / "summary.json"
+            summary.write_text(json.dumps({"outputs": {"timeline": str(timeline)}}), encoding="utf-8")
+            export = build_unified_timeline_export(summary)
+            statuses = {event["timestamp"]: (event["timezone"], event["zone_status"]) for event in export["events"]}
+            self.assertEqual(statuses["2025-03-01T11:00:00"], ("local-unknown", "wall-clock-zone-undetermined"))
+            self.assertEqual(statuses["2025-03-01T05:00:00+00:00"], ("UTC", "utc-instant"))
+            self.assertNotIn("2025-03-01T11:00:00+00:00", statuses)
+
+    def test_offset_free_times_of_utc_formats_stay_utc(self) -> None:
+        """Review r2 P2: SRUM, USN and BAM times are UTC by their format, written without an offset."""
+        rows = [
+            {"artifact_type": "srum-network-usage", "path": "SRUDB.dat", "details": {"timestamp": "2021-01-01 10:00:00"}},
+            {"artifact_type": "usn-record", "path": "$UsnJrnl", "details": {"timestamp": "2021-01-01 11:00:00"}},
+            {"artifact_type": "bam-entry", "path": "SYSTEM", "details": {"timestamp": "2021-01-01 12:00:00"}},
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            payload = registry_timeline(Path(directory), rows)
+        events = {event["details"]["artifact_type"]: event for event in payload["events"]}
+        for artifact_type, hour in (("srum-network-usage", 10), ("usn-record", 11), ("bam-entry", 12)):
+            with self.subTest(artifact_type):
+                event = events[artifact_type]
+                self.assertEqual((event["timestamp"], event["timezone"]), (f"2021-01-01T{hour}:00:00+00:00", "UTC"))
+                self.assertIn("timestamp_utc_ticks", event["details"])
+        self.assertEqual(payload["summary"]["earliest_event_at"], "2021-01-01T10:00:00+00:00")
 
 
 if __name__ == "__main__":

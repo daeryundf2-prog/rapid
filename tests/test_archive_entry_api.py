@@ -50,6 +50,7 @@ def write_case(root: Path) -> Path:
         archive.writestr("bin/blob.bin", BINARY_BODY)
         archive.writestr("images/dot.png", tiny_png())
         archive.writestr("Docs/Case.txt", "case-sensitive twin")
+        archive.writestr("web/page.html", "<script>alert(1)</script>")
         archive.writestr("bomb/zeros.bin", b"\0" * (4 * 1024 * 1024))
         archive.writestr("../escape.txt", "outside")
         archive.writestr("inner.zip", NESTED_ZIP)
@@ -159,6 +160,44 @@ class ArchiveEntryApiTests(unittest.TestCase):
             headers={"Range": f"bytes={len(BINARY_BODY)}-"},
         )
         self.assertEqual(outside.status_code, 416)
+
+    def test_source_file_never_types_script_capable_evidence(self) -> None:
+        case = self.root / "case"
+        for name, body in (("page.html", b"<script>alert(1)</script>"), ("app.js", b"alert(1)"), ("mod.mjs", b"alert(1)"),
+                           ("dot.png", tiny_png()), ("icon.svg", b"<svg xmlns='http://www.w3.org/2000/svg'/>"),
+                           ("clip.mp3", b"ID3synthetic"), ("doc.pdf", b"%PDF-1.7\n")):
+            (case / name).write_bytes(body)
+        expected = {
+            "case/page.html": "application/octet-stream",
+            "case/app.js": "application/octet-stream",
+            "case/mod.mjs": "application/octet-stream",
+            self.entry("web/page.html"): "application/octet-stream",
+            "case/dot.png": "image/png",
+            "case/icon.svg": "image/svg+xml",
+            "case/clip.mp3": "audio/mpeg",
+            "case/doc.pdf": "application/pdf",
+            self.entry("images/dot.png"): "image/png",
+            self.entry("docs/notes.txt"): "text/plain",
+        }
+        for path, media_type in expected.items():
+            with self.subTest(path=path):
+                response = self.get("source-file", path)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.headers["content-type"].split(";")[0], media_type)
+                self.assertTrue(response.headers["content-disposition"].startswith("attachment;"))
+                self.assertEqual(response.headers["x-content-type-options"], "nosniff")
+
+    def test_a_registry_text_plain_mapping_does_not_type_script_evidence(self) -> None:
+        from unittest import mock
+
+        from rapidtriage.api.app.routes_media import source_file_media_type
+
+        # WHY: the Windows registry can map script evidence suffixes (.mjs) to text/plain for mimetypes.
+        with mock.patch("rapidtriage.api.app.routes_media.mimetypes.guess_type", return_value=("text/plain", None)):
+            for name in ("mod.mjs", "app.js", "page.htm", "noext"):
+                with self.subTest(name=name):
+                    self.assertEqual(source_file_media_type(name), "application/octet-stream")
+            self.assertEqual(source_file_media_type("notes.TXT"), "text/plain")
 
     def test_hex_range_text_and_preview_read_the_member(self) -> None:
         hex_range = self.get("source-hex-range", self.entry("bin/blob.bin"), offset=4096, length=32)

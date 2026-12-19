@@ -21,12 +21,12 @@ import time
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..analysis_state import STATE_FILE_NAME
 from ..triage_rules.engine import Progress, TriageInputs
 from ..triage_rules.stage import (
     ANALYSES_DIR_NAME,
     ANALYSIS_STATE_VERSION,
     ROWS_FILE_NAME,
-    STATE_FILE_NAME,
     _write_state,
 )
 from .engine import TABLES, run_derived

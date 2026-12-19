@@ -11,10 +11,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path, PureWindowsPath
 from typing import BinaryIO
 
-from ...core import collection_index
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from .._shared import changed_source_record, file_hashes, hashed_snapshot
+from .._shared import SNAPSHOT_MEMORY_LIMIT, file_hashes, hashed_source_or_refusal
 from .._walk import iter_evidence_paths
 from .common import build_forensic_review, isoformat_from_timestamp
 from .ese import build_ese_page_map, build_ese_string_pivots, probe_ese_database
@@ -206,18 +205,19 @@ class WindowsSearchIndexProvider:
                 continue
             if path.suffix.lower() not in SUPPORTED_EXPORT_SUFFIXES or not any(hint in lowered for hint in EXPORT_HINTS):
                 continue
-            try:
-                with hashed_snapshot(path, algorithms=("sha256",)) as snapshot:
-                    if path.suffix.lower() == ".csv":
-                        rows = iter_csv_rows(snapshot.open())
-                    else:
-                        rows = iter_json_rows(snapshot.read(), json_lines=path.suffix.lower() in {".jsonl", ".ndjson"})
-                    for index, row in enumerate(rows):
-                        records.append(build_search_index_entry(path, row, index, snapshot.hashes))
-            except collection_index.ChangedDuringCollectionError:
-                records.append(changed_source_record(self.name, path))
-            except OSError:
+            snapshot = hashed_source_or_refusal(
+                self.name, path, algorithms=("sha256",), memory_limit=SNAPSHOT_MEMORY_LIMIT
+            )
+            if isinstance(snapshot, ArtifactRecord):
+                records.append(snapshot)
                 continue
+            with snapshot:
+                if path.suffix.lower() == ".csv":
+                    rows = iter_csv_rows(snapshot.open())
+                else:
+                    rows = iter_json_rows(snapshot.read(), json_lines=path.suffix.lower() in {".jsonl", ".ndjson"})
+                for index, row in enumerate(rows):
+                    records.append(build_search_index_entry(path, row, index, snapshot.hashes))
 
         yield from records
         summary = build_search_index_summary(root, records)

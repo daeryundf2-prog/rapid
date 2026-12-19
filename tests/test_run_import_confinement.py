@@ -444,5 +444,87 @@ class DefaultCatalogInEvidenceTests(_Sandbox):
             require_server_roots("--remote")
 
 
+class LegacyImportWriteConfinementTests(_Sandbox):
+    """Grader c2: a legacy import (no recorded summary path) gets no write or listing in its declared folder."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.run_dir = self.output_root / "run"
+        self.decoy = self.output_root / "decoy"
+        (self.decoy / "extract" / "planted").mkdir(parents=True)
+        (self.decoy / "file.txt").write_text("synthetic decoy", encoding="utf-8")
+        write_summary(self.run_dir)
+        response = self.import_as("operator-a", self.run_dir)
+        self.assertEqual(response.status_code, 201, response.text)
+        self.run_id = response.json()["run_id"]
+        record = json.loads(self.state.read_text(encoding="utf-8"))
+        for job in record["runs"]:
+            job["summary"]["output_dir"] = str(self.decoy)
+            job["request"]["output_dir"] = str(self.decoy)
+            for entry in job["transition_log"]:
+                if isinstance(entry.get("details"), dict):
+                    entry["details"].pop("summary_path", None)
+        self.state.write_text(json.dumps(record), encoding="utf-8")
+        self.legacy = TestClient(
+            create_app(RunJobStore(state_path=self.state), auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN}
+        )
+
+    def decoy_tree(self) -> list[str]:
+        return sorted(str(path.relative_to(self.decoy)) for path in self.decoy.rglob("*"))
+
+    def test_writes_are_refused_and_leave_the_declared_folder_untouched(self) -> None:
+        before = self.decoy_tree()
+        base = f"/api/runs/{self.run_id}"
+        calls = {
+            "extract": lambda: self.legacy.post(f"{base}/extract", json={"rows": [{"path": str(self.decoy / "file.txt")}]}),
+            "search-index-build": lambda: self.legacy.post(f"{base}/search/index/build", json={}),
+            "case-notes": lambda: self.legacy.put(f"{base}/case-notes", json={"examiner": "e", "summary": "s"}),
+            "case-db-ensure": lambda: self.legacy.post(f"{base}/case-db/ensure", json={}),
+            "validation-package": lambda: self.legacy.get(f"{base}/validation-package"),
+            "analyses": lambda: self.legacy.post(f"{base}/analyses", json={"kind": "search-index", "options": {}}),
+        }
+        for name, call in calls.items():
+            with self.subTest(route=name):
+                response = call()
+                self.assertEqual(response.status_code, 403, response.text)
+                self.assertIn("다시 가져오세요", response.text)
+        self.assertEqual(self.decoy_tree(), before)
+
+    def test_listings_do_not_read_the_declared_folder(self) -> None:
+        from rapidtriage.api.app.dashboard import build_export_history
+
+        base = f"/api/runs/{self.run_id}"
+        for url in ("dashboard", "search/index", "search/history", "case-notes", "tree"):
+            with self.subTest(url=url):
+                response = self.legacy.get(f"{base}/{url}")
+                self.assertEqual(response.status_code, 403, response.text)
+                self.assertIn("다시 가져오세요", response.text)
+        store = RunJobStore(state_path=self.state)
+        exports = build_export_history(store, self.run_id, store.get(self.run_id))
+        self.assertNotIn("planted", json.dumps(exports))
+        from rapidtriage.api.app.helpers import allowed_source_roots
+
+        legacy_job = store.get(self.run_id)
+        self.assertEqual(allowed_source_roots(legacy_job.summary, job=legacy_job), [])
+        record = self.legacy.get(base)
+        self.assertEqual(record.status_code, 200, record.text)
+        self.assertIsNone(record.json()["progress"])
+        self.assertFalse(record.json()["search_index_available"])
+
+    def test_startup_lazy_trees_skip_the_declared_folder(self) -> None:
+        from rapidtriage.api.app import factory
+
+        confined_dir = self.output_root / "confined"
+        write_summary(confined_dir)
+        store = RunJobStore(state_path=self.state)
+        store.import_completed_run(confined_dir / run_summary_file.RUN_SUMMARY_NAME, owner="operator-a")
+        with mock.patch.object(factory, "ensure_lazy_trees_below") as serve:
+            with TestClient(create_app(store, auth_token=TOKEN)):
+                pass
+        served = [call.args[0] for call in serve.call_args_list]
+        self.assertNotIn(self.decoy.resolve(), served)
+        self.assertIn(confined_dir.resolve(), served)
+
+
 if __name__ == "__main__":
     unittest.main()

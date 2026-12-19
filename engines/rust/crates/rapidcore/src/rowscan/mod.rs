@@ -555,26 +555,21 @@ fn chronological(resolver: &Resolver<'_>, time_keys: usize) -> Result<Outcome, D
             Scalar::Float(number) if !number.is_finite() => return Ok(Outcome::Missing),
             Scalar::Bool(_) | Scalar::Int(_) | Scalar::Float(_) => return Ok(Outcome::Unparsed),
         };
-        // `precise_time_value`: the `<key>_100ns` sibling when it is the same instant to the microsecond.
-        let mut chosen = value;
-        if let Scalar::Str(precise) = resolver.get(time_keys + slot)? {
-            if !is_blank(&precise)? {
-                let precise_ticks = event_ticks(&precise)?;
-                let value_ticks = event_ticks(&chosen)?;
-                if let (Some((precise_ticks, _)), Some((value_ticks, true))) =
-                    (precise_ticks, value_ticks)
-                {
+        let Some((value_ticks, has_offset)) = event_ticks(&value)? else {
+            // WHY: the Python fallback may still read ISO date-only evidence.
+            return Ok(Outcome::Text(value.into_owned()));
+        };
+        // WHY: supplemental precision can refine, but never supply, a recorded UTC offset.
+        if has_offset {
+            if let Scalar::Str(precise) = resolver.get(time_keys + slot)? {
+                if let Some((precise_ticks, true)) = event_ticks(&precise)? {
                     if precise_ticks.div_euclid(10) == value_ticks.div_euclid(10) {
-                        chosen = precise;
+                        return Ok(Outcome::Integer(precise_ticks));
                     }
                 }
             }
         }
-        return Ok(match event_ticks(&chosen)? {
-            Some((ticks, _)) => Outcome::Integer(ticks),
-            // `as_epoch` may still read it (`datetime.fromisoformat`).
-            None => Outcome::Text(chosen.into_owned()),
-        });
+        return Ok(Outcome::Integer(value_ticks));
     }
     Ok(Outcome::Missing)
 }
@@ -792,6 +787,27 @@ fn event_ticks(text: &str) -> Result<Option<(i64, bool)>, Defer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supplemental_precision_without_offset_cannot_change_native_sort_order() {
+        let projection = Projection {
+            wanted: [("timestamp".into(), 0), ("timestamp_100ns".into(), 1)].into(),
+            table: Table::new(),
+            time_keys: 1,
+        };
+        for (record, expected) in [
+            (
+                br#"{"details":{"timestamp":"2024-01-01T00:00:00Z","timestamp_100ns":"2024-01-01T00:00:00.0000007"}}"#.as_slice(),
+                133_485_408_000_000_000,
+            ),
+            (
+                br#"{"details":{"timestamp":"2024-01-01T00:00:00Z","timestamp_100ns":"2024-01-01T09:00:00.0000007+09:00"}}"#.as_slice(),
+                133_485_408_000_000_007,
+            ),
+        ] {
+            assert!(matches!(projection.evaluate(record), Outcome::Integer(ticks) if ticks == expected));
+        }
+    }
 
     #[test]
     fn event_ticks_match_the_python_reader() {

@@ -22,16 +22,17 @@ from rapidtriage.core.review_submission import review_mark_bookmarks
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.run.persist import CASE_DB_FILE_NAME, DOCS_TEXT_SPOOL_NAME
 from rapidtriage.core.run.progress import read_run_progress
-from rapidtriage.core.search import run_unified_search
+from rapidtriage.core.search import build_keyword_match_plan, run_unified_search
 from rapidtriage.core.search_budget import (
     DEFAULT_SCAN_BUDGET_SECONDS,
     SCAN_BUDGET_ENV,
     resolve_scan_budget_seconds,
 )
 from rapidtriage.core.search_fts import (
-    build_candidate_query,
-    keyword_candidate_term,
+    candidate_needles,
+    keyword_needles,
     regex_leading_literal,
+    table_vocabulary,
 )
 from tests.test_rapidtriage_run import build_run_fixture
 
@@ -428,6 +429,128 @@ class CollectionAttributionTests(unittest.TestCase):
             self.assertEqual(self.paths(moved, use_case_db=True)[0], "scan")
 
 
+class MidWordIndexParityTests(unittest.TestCase):
+    """The index backend finds every row the scan finds, including keywords inside a word."""
+
+    ROWS = (
+        {"artifact_type": "chat", "path": "chat.txt", "details": {"message": "홍길동이송금했다"}},
+        {"artifact_type": "process", "path": "proc.txt", "details": {"command": "C:/Tools/PowerShell.exe -nop"}},
+        {"artifact_type": "note", "path": "note.txt", "details": {"message": "unrelated synthetic row"}},
+    )
+
+    def setUp(self) -> None:
+        from rapidtriage.core.case_db import open_case_database
+
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        artifact = root / "rows.json"
+        artifact.write_text(json.dumps({"artifacts": list(self.ROWS)}, ensure_ascii=False), encoding="utf-8")
+        db_path = root / CASE_DB_FILE_NAME
+        self.summary = {
+            "root": str(root),
+            "output_dir": str(root),
+            "outputs": {"artifacts_synthetic": str(artifact), "case_db": str(db_path)},
+        }
+        open_case_database(db_path).import_run_output(self.summary, case_id="mid-word-case", hash_files=False)
+
+    def paths(self, keywords: list[str], *, use_case_db: bool, **kwargs) -> tuple[str, list[str]]:
+        out = run_unified_search(
+            self.summary, keywords, sources=["artifacts"], include_analysis=False,
+            include_ocr=False, use_case_db=use_case_db, **kwargs,
+        )
+        return out["backend"], [match["path"] for match in out["matches"]]
+
+    def test_index_matches_scan_for_keywords_inside_a_word(self) -> None:
+        cases = (
+            (["송금"], {}, ["chat.txt"]),
+            (["shell"], {}, ["proc.txt"]),
+            (["shell", "송금"], {}, ["chat.txt", "proc.txt"]),
+            (["tools/power"], {}, ["proc.txt"]),
+            (["ls/powershell.e"], {}, ["proc.txt"]),
+            (["/powershell"], {}, ["proc.txt"]),
+            (["pkwershell"], {"search_mode": "fuzzy", "fuzzy_distance": 1}, ["proc.txt"]),
+            ([r"shell\.exe"], {"search_mode": "regex"}, ["proc.txt"]),
+            (["absentword"], {}, []),
+        )
+        for keywords, options, expected in cases:
+            with self.subTest(keywords=keywords, options=options):
+                scan_backend, scanned = self.paths(keywords, use_case_db=False, **options)
+                fts_backend, indexed = self.paths(keywords, use_case_db=True, **options)
+                self.assertEqual((scan_backend, fts_backend), ("scan", "fts"))
+                self.assertEqual(sorted(scanned), expected)
+                self.assertEqual(sorted(indexed), expected)
+
+    def test_needles_past_the_expansion_cap_walk_the_index_rows(self) -> None:
+        with mock.patch("rapidtriage.core.search_fts.MAX_EXPANDED_TERMS", 0):
+            self.assertEqual(self.paths(["송금"], use_case_db=True), ("fts", ["chat.txt"]))
+
+    def test_vocabulary_cache_sees_index_writes(self) -> None:
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            db_path = Path(tmp_dir) / "vocab.db"
+            with contextlib.closing(sqlite3.connect(db_path)) as writer:
+                writer.execute("CREATE VIRTUAL TABLE event_fts USING fts5(description)")
+                writer.execute("INSERT INTO event_fts(description) VALUES ('홍길동이송금했다')")
+                writer.commit()
+                with contextlib.closing(sqlite3.connect(db_path)) as reader:
+                    self.assertEqual(table_vocabulary(reader, db_path, "event_fts"), "\n홍길동이송금했다\n")
+                    writer.execute("INSERT INTO event_fts(description) VALUES ('추가입금')")
+                    writer.commit()
+                    self.assertEqual(table_vocabulary(reader, db_path, "event_fts"), "\n추가입금\n홍길동이송금했다\n")
+
+    def test_a_vocabulary_past_the_size_cap_walks_the_index_rows(self) -> None:
+        with mock.patch("rapidtriage.core.search_fts.MAX_CACHED_VOCABULARY_CHARS", 4):
+            self.assertEqual(self.paths(["송금"], use_case_db=True), ("fts", ["chat.txt"]))
+            self.assertEqual(self.paths(["shell"], use_case_db=True), ("fts", ["proc.txt"]))
+
+    def test_a_vocabulary_past_the_size_cap_is_not_reread_until_the_index_changes(self) -> None:
+        import sqlite3
+
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            mock.patch("rapidtriage.core.search_fts.MAX_CACHED_VOCABULARY_CHARS", 4),
+        ):
+            db_path = Path(tmp_dir) / "vocab.db"
+            with contextlib.closing(sqlite3.connect(db_path)) as connection:
+                connection.execute("CREATE VIRTUAL TABLE event_fts USING fts5(description)")
+                connection.execute("INSERT INTO event_fts(description) VALUES ('홍길동이송금했다')")
+                connection.commit()
+                statements: list[str] = []
+                connection.set_trace_callback(statements.append)
+                self.assertIsNone(table_vocabulary(connection, db_path, "event_fts"))
+                self.assertTrue(any("rt_vocab_event_fts" in statement for statement in statements))
+                statements.clear()
+                self.assertIsNone(table_vocabulary(connection, db_path, "event_fts"))
+                self.assertFalse(any("rt_vocab_event_fts" in statement for statement in statements))
+                connection.execute("INSERT INTO event_fts(description) VALUES ('추가입금')")
+                connection.commit()
+                statements.clear()
+                self.assertIsNone(table_vocabulary(connection, db_path, "event_fts"))
+                self.assertTrue(any("rt_vocab_event_fts" in statement for statement in statements))
+
+    def test_vocabulary_cache_eviction_tolerates_a_concurrent_evictor(self) -> None:
+        from rapidtriage.core import search_fts
+
+        class VanishingCache(dict):
+            """A stale key another search already evicted between listing and removal."""
+
+            def __iter__(self):
+                yield ("/elsewhere/other.db", "event_fts")
+                yield from super().__iter__()
+
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(search_fts, "_VOCABULARY_CACHE", VanishingCache()):
+            import sqlite3
+
+            db_path = Path(tmp_dir) / "vocab.db"
+            with contextlib.closing(sqlite3.connect(db_path)) as connection:
+                connection.execute("CREATE VIRTUAL TABLE event_fts USING fts5(description)")
+                connection.execute("INSERT INTO event_fts(description) VALUES ('홍길동이송금했다')")
+                connection.commit()
+                self.assertEqual(table_vocabulary(connection, db_path, "event_fts"), "\n홍길동이송금했다\n")
+
+
 def write_synthetic_run(root: Path, *, events: int, needle_every: int) -> dict:
     timeline = {
         "command": "timeline",
@@ -510,34 +633,35 @@ class ScanBudgetTests(unittest.TestCase):
         self.assertEqual(resolve_scan_budget_seconds(7), 7.0)
 
 
-class CandidateQueryTests(unittest.TestCase):
-    def test_exact_terms_are_token_prefix_phrases_on_the_shortest_stem(self) -> None:
-        self.assertEqual(keyword_candidate_term("powershell", mode="exact", fuzzy_distance=0), '"powershell"*')
-        self.assertEqual(keyword_candidate_term("files", mode="exact", fuzzy_distance=0), '"file"*')
-        self.assertEqual(
-            keyword_candidate_term("c:\\windows\\system32", mode="exact", fuzzy_distance=0),
-            '"c windows system32"*',
-        )
-        self.assertIsNone(keyword_candidate_term("***", mode="exact", fuzzy_distance=0))
+def plan_needles(keywords: list[str], **options) -> list[list[str]] | None:
+    return candidate_needles(build_keyword_match_plan(keywords, search_options=options))
 
-    def test_fuzzy_terms_keep_the_first_half_of_the_word(self) -> None:
-        self.assertEqual(keyword_candidate_term("powershel", mode="fuzzy", fuzzy_distance=1), '"power"*')
+
+class CandidateQueryTests(unittest.TestCase):
+    def test_exact_needles_are_the_shortest_stem_or_the_normalized_keyword(self) -> None:
+        self.assertEqual(plan_needles(["PowerShell"]), [["powershell"]])
+        self.assertEqual(plan_needles(["files"]), [["file"]])
+        self.assertEqual(plan_needles(["c:\\windows\\system32"]), [["c:\\windows\\system32"]])
+        self.assertEqual(plan_needles(["powershell", "cmd"]), [["powershell"], ["cmd"]])
+
+    def test_fuzzy_needles_add_one_intact_piece_per_edit_budget(self) -> None:
+        self.assertEqual(plan_needles(["powershel"], search_mode="fuzzy", fuzzy_distance=1), [["powershel", "powe", "rshel"]])
+        entry = build_keyword_match_plan(["ab"], search_options={"search_mode": "fuzzy", "fuzzy_distance": 2})[0]
+        self.assertIsNone(keyword_needles(entry))
 
     def test_hangul_query_is_nfc(self) -> None:
         nfd = unicodedata.normalize("NFD", "진정서")
-        self.assertEqual(keyword_candidate_term(nfd, mode="exact", fuzzy_distance=0), '"진정서"*')
+        self.assertEqual(plan_needles([nfd]), [["진정서"]])
 
     def test_regex_leading_literal(self) -> None:
         self.assertEqual(regex_leading_literal(r"\bpowershell\.exe"), "powershell")
-        self.assertEqual(regex_leading_literal(r"^(?i)mimikatz"), "mimikatz")
+        self.assertEqual(regex_leading_literal(r"^(?i)MimiKatz"), "mimikatz")
         self.assertEqual(regex_leading_literal(r"powers?hell"), "power")
         self.assertIsNone(regex_leading_literal(r"[a-z]+\.exe"))
         self.assertIsNone(regex_leading_literal(r"cmd|powershell"))
-        self.assertIsNone(build_candidate_query(["powershell", r"\d+"], mode="regex", fuzzy_distance=0))
-        self.assertEqual(
-            build_candidate_query(["powershell", "cmd"], mode="exact", fuzzy_distance=0),
-            '"powershell"* OR "cmd"*',
-        )
+        self.assertIsNone(regex_leading_literal(r"(?:power)?shell"))
+        self.assertEqual(regex_leading_literal(r"(power)shell"), "power")
+        self.assertIsNone(plan_needles(["powershell", r"\d+"], search_mode="regex"))
 
 
 if __name__ == "__main__":

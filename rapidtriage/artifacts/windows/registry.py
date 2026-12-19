@@ -10,12 +10,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from itertools import chain
 from pathlib import Path
 
-from ...core import collection_index
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.recovery import build_recovery_record
 from .._shared import (
-    changed_source_record,
     counter_items,
     decode_utf16le_string,
     file_hashes,
@@ -309,11 +307,11 @@ class WindowsRegistryProvider:
         for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
             if not path.is_file():
                 continue
-            try:
-                lines, source_hashes = read_export_snapshot(path)
-            except collection_index.ChangedDuringCollectionError:
-                yield changed_source_record(self.name, path)
+            snapshot = read_export_snapshot(path, self.name)
+            if isinstance(snapshot, ArtifactRecord):
+                yield snapshot
                 continue
+            lines, source_hashes = snapshot
             for record in collect_reg_export(path, lines=lines, source_hashes=source_hashes):
                 summary_records.append(record)
                 yield record
@@ -356,11 +354,11 @@ def collect_reg_export(
     # Same decoding as the depth rows: UTF-16 only with a BOM or the UTF-16 NUL pattern, then
     # UTF-8, then CP949 (an even-length ANSI export is no longer misread as UTF-16).
     if lines is None or source_hashes is None:
-        try:
-            lines, source_hashes = read_export_snapshot(path)
-        except collection_index.ChangedDuringCollectionError:
-            yield changed_source_record(WindowsRegistryProvider.name, path)
+        snapshot = read_export_snapshot(path, WindowsRegistryProvider.name)
+        if isinstance(snapshot, ArtifactRecord):
+            yield snapshot
             return
+        lines, source_hashes = snapshot
     if not lines:
         return
 

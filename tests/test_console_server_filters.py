@@ -269,11 +269,11 @@ class ServerFilterApiTests(unittest.TestCase):
         self.assertEqual(by_q.json()["matched"], 1)
         self.assertEqual([r["record_index"] for r in by_q.json()["rows"]], [9])
 
-    def test_invalid_quick_filter_returns_korean_422_and_limit_zero_400(self) -> None:
+    def test_invalid_quick_filter_returns_korean_422_and_limit_zero_422(self) -> None:
         bad = self.client.get(f"{self.url}/files?limit=2&q=bad%00text")
         self.assertEqual(bad.status_code, 422, bad.text)
         zero = self.client.get(f"{self.url}/files?limit=0&q=file")
-        self.assertEqual(zero.status_code, 400, zero.text)
+        self.assertEqual(zero.status_code, 422, zero.text)
 
 
 if __name__ == "__main__":

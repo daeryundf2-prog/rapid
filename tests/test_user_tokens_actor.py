@@ -118,6 +118,36 @@ class UserTokenFileTests(unittest.TestCase):
             self.assertNotIn("short-token", warning)
             self.assertNotIn("lee", warning)
 
+    def test_tokens_no_http_header_can_carry_are_refused_and_non_ascii_is_warned(self) -> None:
+        # WHY: an HTTP header value loses surrounding spaces and cannot hold ASCII control characters (specification).
+        for label, token in {"control": "tok-secret-aaaa\x01bbbbbbbbbbbbbbbb", "tab": "tok-secret-aaaa\tbbbbbbbbbbbbbbbb"}.items():
+            with self.subTest(label):
+                self.path.write_text(f"kim={token}\n", encoding="utf-8")
+                with self.assertRaises(UserTokenFileError) as raised:
+                    load_user_tokens(self.path)
+                self.assertIn("line 1", str(raised.exception))
+                self.assertNotIn("tok-secret", str(raised.exception))
+        self.path.write_text("kim=토큰-kim-0123456789abcdefghij\n", encoding="utf-8")
+        self.path.chmod(0o600)
+        users = load_user_tokens(self.path)
+        self.assertEqual(users.actor_for("토큰-kim-0123456789abcdefghij".encode()), "kim")
+        self.assertEqual(len(users.warnings), 1)
+        self.assertIn("line(s) 1", users.warnings[0])
+        self.assertIn("browser", users.warnings[0])
+        self.assertNotIn("토큰", users.warnings[0])
+
+    @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")
+    def test_a_single_token_no_http_header_can_carry_is_refused_at_start(self) -> None:
+        for token in (" tok-secret-aaaa", "tok-secret-aaaa ", "tok-secret\x7faaaa", "tok-secret\naaaa"):
+            with self.subTest(token=token), clean_env():
+                with self.assertRaises(RuntimeError) as raised:
+                    create_app(RunJobStore(), auth_token=token)
+                self.assertNotIn("tok-secret", str(raised.exception))
+                self.assertIn("RAPIDTRIAGE_AUTH_TOKEN", str(raised.exception))
+            with self.subTest(env=token), clean_env(RAPIDTRIAGE_AUTH_TOKEN=token):
+                with self.assertRaises(RuntimeError):
+                    create_app(RunJobStore())
+
     def test_web_server_prints_no_token_and_refuses_a_shared_token_beside_it(self) -> None:
         write_tokens(self.path)
         captured: dict[str, object] = {}
@@ -206,6 +236,17 @@ class PerUserTokenApiTests(unittest.TestCase):
         self.assertEqual(self.client("lee").get("/api/runs").status_code, 200)
         with self.assertRaisesRegex(RuntimeError, TOKENS_FILE_ENV):
             create_app(RunJobStore(), auth_token="shared-token", tokens_file=self.root / "tokens")
+
+    def test_a_non_ascii_token_matches_the_bytes_a_client_sends_for_it(self) -> None:
+        token = "토큰-kim-0123456789abcdefghij"
+        tokens = self.root / "korean-tokens"
+        tokens.write_text(f"kim={token}\n", encoding="utf-8")
+        tokens.chmod(0o600)
+        app = create_app(RunJobStore(), tokens_file=tokens)
+        sent = TestClient(app, headers={"X-RapidTriage-Token": token.encode("utf-8")})
+        self.assertEqual(sent.get("/api/runs").status_code, 200)
+        truncated = TestClient(app, headers={"X-RapidTriage-Token": token.encode("utf-8")[:-1]})
+        self.assertEqual(truncated.get("/api/runs").status_code, 401)
 
     def test_marks_and_tags_record_the_token_owner_not_the_client_reviewer(self) -> None:
         # R5: the console sends whatever name the browser stored; kim claims to be lee and back.

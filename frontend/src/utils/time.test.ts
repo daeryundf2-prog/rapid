@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   formatGridTime,
   formatMinute,
@@ -132,5 +132,104 @@ describe("time cells under a header that names the zone", () => {
     expect(hidden("2026-07-01 08:00:00 현지(미확정)", "KST")).toBe("2026-07-01 08:00:00 현지(미확정)");
     expect(hidden("KST office", "KST")).toBe("KST office");
     expect(hidden("", "KST")).toBe("");
+  });
+});
+
+describe("wall-clock formatter reuse", () => {
+  const WALL_CLOCK = {
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  } as const;
+  function freshReading(iso: string, timeZone: string | undefined): string {
+    const parts = Object.fromEntries(
+      new Intl.DateTimeFormat("en-US", { timeZone, ...WALL_CLOCK })
+        .formatToParts(new Date(iso))
+        .map((part) => [part.type, part.value]),
+    );
+    return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+  }
+  const instants = ["2026-01-15T23:59:59Z", "2026-07-01T12:00:00Z", "1999-12-31T15:00:00Z"];
+
+  it("reads every zone exactly as a fresh formatter, before and after the reuse", () => {
+    const zones: Array<[string, string | undefined]> = [
+      ["utc", "UTC"],
+      ["Asia/Seoul", "Asia/Seoul"],
+      ["America/New_York", "America/New_York"],
+      ["Not/AZone", "UTC"],
+      ["local", undefined],
+    ];
+    for (const [choice, timeZone] of zones) {
+      for (const iso of instants) {
+        const expected = freshReading(iso, timeZone);
+        expect(formatTimestamp(iso, choice), `${choice} ${iso}`).toBe(expected);
+        expect(formatTimestamp(iso, choice), `${choice} ${iso} again`).toBe(expected);
+      }
+    }
+    expect(isValidTimezone("Not/AZone")).toBe(false);
+    expect(isValidTimezone("Not/AZone")).toBe(false);
+  });
+
+  it("follows a change of the runtime's local zone instead of keeping the first one", () => {
+    const previous = process.env.TZ;
+    try {
+      process.env.TZ = "Asia/Seoul";
+      expect(formatTimestamp(instants[0], "local")).toBe("2026-01-16 08:59:59");
+      process.env.TZ = "America/New_York";
+      expect(formatTimestamp(instants[0], "local")).toBe("2026-01-15 18:59:59");
+      expect(formatTimestamp(instants[0], "local")).toBe(freshReading(instants[0] as string, undefined));
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
+  });
+
+  it("builds no formatter per cell once a zone has been read", () => {
+    const iso = "2026-10-18T00:02:48Z";
+    const warm = [formatGridTime(iso, "Asia/Seoul"), formatGridTime(iso, "utc"), headerZone("Asia/Seoul")];
+    const built = vi.spyOn(Intl, "DateTimeFormat");
+    try {
+      for (let i = 0; i < 50; i += 1) {
+        expect([
+          formatGridTime(iso, "Asia/Seoul"),
+          formatGridTime(iso, "utc"),
+          headerZone("Asia/Seoul"),
+        ]).toEqual(warm);
+      }
+      expect(built).not.toHaveBeenCalled();
+    } finally {
+      built.mockRestore();
+    }
+  });
+
+  it("reads the local zone without a formatter per cell and still follows a zone change", () => {
+    const iso = "2026-10-18T00:02:48Z";
+    const previous = process.env.TZ;
+    try {
+      process.env.TZ = "Asia/Seoul";
+      const warm = [formatGridTime(iso, "local"), formatTimestamp(iso, "local"), headerZone("local")];
+      expect(warm[1]).toBe("2026-10-18 09:02:48");
+      const built = vi.spyOn(Intl, "DateTimeFormat");
+      try {
+        for (let i = 0; i < 200; i += 1) {
+          expect([formatGridTime(iso, "local"), formatTimestamp(iso, "local"), headerZone("local")]).toEqual(
+            warm,
+          );
+        }
+        // WHY: at most one zone re-read per refresh window, never one per timestamp cell.
+        expect(built.mock.calls.length).toBeLessThanOrEqual(1);
+      } finally {
+        built.mockRestore();
+      }
+      process.env.TZ = "America/New_York";
+      expect(formatTimestamp(iso, "local")).toBe("2026-10-17 20:02:48");
+    } finally {
+      if (previous === undefined) delete process.env.TZ;
+      else process.env.TZ = previous;
+    }
   });
 });

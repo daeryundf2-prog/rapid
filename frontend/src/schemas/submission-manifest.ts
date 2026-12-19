@@ -50,6 +50,10 @@ name: string
 size: number
 modified_at: string
 modified_at_source?: string
+modified_at_subject?: ("acquisition-copy" | "original-filesystem" | "unrecorded")
+modified_at_label?: string
+original_modified_at?: (string | null)
+original_modified_at_origin?: (string | null)
 hash_source: string
 hashes: {
 md5: string

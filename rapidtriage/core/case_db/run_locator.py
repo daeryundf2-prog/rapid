@@ -35,6 +35,7 @@ import sqlite3
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ..analysis_state import STATE_FILE_NAME, read_analysis_state
 from ..artifact_profiles import iter_artifact_output_row_views
 from ..json_stream import JsonStreamError, iter_array_items
 from ..run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
@@ -142,18 +143,16 @@ def _stream_rows(path: Path | None, member: str) -> Iterator[Mapping[str, object
         return
 
 
-def _analysis_row_exists(output_dir: Path | None, analysis_id: str, record_index: int) -> bool:
-    """The analysis exists under the run output dir and has that row (unchecked without output_dir)."""
-    if not ANALYSIS_ID_RE.fullmatch(analysis_id) or record_index < 0:
+def _analysis_row_exists(output_dir: Path | None, counts: dict[str, int], analysis_id: str, record_index: int) -> bool:
+    """Resolve every locator from the same analysis against one snapshot."""
+    if output_dir is None or record_index < 0 or not ANALYSIS_ID_RE.fullmatch(analysis_id):
         return False
-    if output_dir is None:
-        return False  # cannot prove the analysis belongs to this run
-    state_path = output_dir / "analyses" / analysis_id / "analysis.json"
-    try:
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return isinstance(state, Mapping) and record_index < int(state.get("row_count") or 0)
+    count = counts.get(analysis_id)
+    if count is None:
+        state = read_analysis_state(output_dir / "analyses" / analysis_id / STATE_FILE_NAME)
+        count = int(state.get("row_count") or 0) if state is not None else 0
+        counts[analysis_id] = count
+    return record_index < count
 
 
 def _artifact_row_flags(path: Path | None) -> Iterator[bool]:
@@ -185,6 +184,7 @@ class RunOutputRows:
         self.outputs = outputs
         self.output_dir = output_dir
         self._counts: dict[str, int] = {}
+        self._analysis_counts: dict[str, int] = {}
         self._flags: dict[str, bytearray] = {}
         self._docs: tuple[list[str], set[str]] | None = None
 
@@ -215,7 +215,7 @@ class RunOutputRows:
     def exists(self, collection: str, locator: str, kind: str = "") -> bool:
         if collection.strip() == "analysis":
             record_index = _ordinal(locator, "/rows/")
-            return record_index is not None and _analysis_row_exists(self.output_dir, kind, record_index)
+            return record_index is not None and _analysis_row_exists(self.output_dir, self._analysis_counts, kind, record_index)
         collection, kind = normalize_collection(collection, kind)
         if collection == "files":
             index = _ordinal(locator, "/inventory/")
@@ -295,6 +295,7 @@ class RunLocatorIndex:
             if Path(main_path).resolve() == Path(str(previous_db)).resolve():
                 self.evidence_source_id = None
         self._first: dict[str, int | None] = {}
+        self._analysis_counts: dict[str, int] = {}
         self._docs_results: list[str] | None = None
         self._docs_candidates: list[str] | None = None
         self._file_candidate_count: int | None = None
@@ -421,7 +422,7 @@ class RunLocatorIndex:
         return int(row[0]) if row is not None else None
 
     def _analysis_row(self, analysis_id: str, record_index: int) -> bool:
-        return _analysis_row_exists(self.output_dir, analysis_id, record_index)
+        return _analysis_row_exists(self.output_dir, self._analysis_counts, analysis_id, record_index)
 
     # -- public -------------------------------------------------------------
 

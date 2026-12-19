@@ -344,6 +344,32 @@ describe("client predicates", () => {
     expect(rowMatchesFilters(geo, f({ geo: "37.48,126.94,37.49,126.95" }))).toBe(true);
     expect(rowMatchesFilters(geo, f({ geo: "35,129,36,130" }))).toBe(false);
   });
+
+  it("an undetermined wall clock is no instant for a time range; clock conditions read its written time", () => {
+    const wall = row({
+      rowKey: "w",
+      ref: { collection: "timeline", locator: "/events/0" },
+      timestamp: "2025-03-01T10:00:00",
+      fields: { tsZone: "local-unknown" },
+    });
+    const instant = row({
+      rowKey: "u",
+      ref: { collection: "timeline", locator: "/events/1" },
+      timestamp: "2025-03-01T10:00:00Z",
+      fields: { tsZone: "UTC" },
+    });
+    const range = f({ from: "2025-03-01T00:00:00Z", to: "2025-03-01T23:59:59Z" });
+    expect(rowMatchesFilters(instant, range)).toBe(true);
+    expect(rowMatchesFilters(wall, range)).toBe(false);
+    expect(rowMatchesFilters(wall, f({ from: "2025-03-01T10:00:00Z" }))).toBe(false);
+    // WHY: 10:00Z is 19:00 KST, while the offset-free timestamp was written as 10:00 in an unknown zone.
+    const morning = f({ hours: "09-12" });
+    expect(rowMatchesFilters(instant, morning, "Asia/Seoul")).toBe(false);
+    expect(rowMatchesFilters(wall, morning, "Asia/Seoul")).toBe(true);
+    const lateSaturday = row({ ...wall, rowKey: "s", timestamp: "2025-03-01T23:30:00" });
+    expect(rowMatchesFilters(lateSaturday, f({ weekdays: ["sat"] }), "Asia/Seoul")).toBe(true);
+    expect(rowMatchesFilters(lateSaturday, f({ weekdays: ["sun"] }), "Asia/Seoul")).toBe(false);
+  });
 });
 
 describe("chips and saved condition sets", () => {

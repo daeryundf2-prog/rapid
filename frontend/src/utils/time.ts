@@ -6,14 +6,22 @@ export interface FormatOptions {
   precision?: "date" | "minute" | "second" | "ms";
 }
 
+// WHY: every grid timestamp cell asks this; the answer for one zone string never changes in a runtime.
+const timezoneValidity = new Map<string, boolean>();
+
 export function isValidTimezone(tz: string): boolean {
   if (tz === "utc" || tz === "local") return true;
-  try {
-    new Intl.DateTimeFormat("en-US", { timeZone: tz });
-    return true;
-  } catch {
-    return false;
+  let valid = timezoneValidity.get(tz);
+  if (valid === undefined) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: tz });
+      valid = true;
+    } catch {
+      valid = false;
+    }
+    timezoneValidity.set(tz, valid);
   }
+  return valid;
 }
 
 const ISO_INPUT =
@@ -70,17 +78,51 @@ function zoneOf(tz: string): string | undefined {
   return isValidTimezone(tz) ? tz : "UTC";
 }
 
+// WHY: building a formatter per timestamp cell dominated grid rendering; one formatter per resolved zone gives identical readings.
+const wallClockFormats = new Map<string, Intl.DateTimeFormat>();
+
+// WHY: reading the runtime zone builds a formatter; per timestamp cell that cost dominated "local" grids, so the name is re-read only when the UTC offsets of two fixed probe instants change (a TZ switch) or once a second.
+const LOCAL_ZONE_PROBES = [new Date(Date.UTC(2026, 0, 1)), new Date(Date.UTC(2026, 6, 1))];
+const LOCAL_ZONE_REFRESH_MS = 1000;
+let localZone: { name: string; offsets: string; readAt: number } | null = null;
+
+function localZoneName(): string {
+  const offsets = LOCAL_ZONE_PROBES.map((probe) => probe.getTimezoneOffset()).join("/");
+  const now = Date.now();
+  if (!localZone || localZone.offsets !== offsets || now - localZone.readAt >= LOCAL_ZONE_REFRESH_MS) {
+    let name: string;
+    try {
+      name = Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
+    } catch {
+      name = "UTC";
+    }
+    localZone = { name, offsets, readAt: now };
+  }
+  return localZone.name;
+}
+
+function wallClockFormat(timeZone: string | undefined): Intl.DateTimeFormat {
+  // WHY: a "local" formatter keeps the zone it was built in, so the key names the runtime's current zone (timestamps follow a changed TZ).
+  const key = timeZone ?? `local:${localZoneName()}`;
+  let format = wallClockFormats.get(key);
+  if (!format) {
+    format = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+    });
+    wallClockFormats.set(key, format);
+  }
+  return format;
+}
+
 function wallClock(date: Date, tz: string): Record<string, number> {
-  const parts = new Intl.DateTimeFormat("en-US", {
-    timeZone: zoneOf(tz),
-    hourCycle: "h23",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  }).formatToParts(date);
+  const parts = wallClockFormat(zoneOf(tz)).formatToParts(date);
   const out: Record<string, number> = {};
   for (const p of parts) if (p.type !== "literal") out[p.type] = Number(p.value);
   return out;
@@ -162,13 +204,7 @@ const ZONE_ABBR: Record<string, [string, string?]> = {
 /** IANA name of a display-zone choice ("utc" → UTC, "local" → the browser's zone). */
 export function zoneName(tz: TimezoneChoice): string {
   if (tz === "utc") return "UTC";
-  if (tz === "local") {
-    try {
-      return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
-    } catch {
-      return "UTC";
-    }
-  }
+  if (tz === "local") return localZoneName();
   return isValidTimezone(tz) ? tz : "UTC";
 }
 
@@ -320,7 +356,7 @@ function exactSourceFiletime(raw: string | number | null | undefined): string | 
 }
 
 /** The wall clock of naive text labelled with an undetermined zone, else null. */
-function wallClockOf(value: unknown, sourceZone: string | null | undefined): string | null {
+export function wallClockOf(value: unknown, sourceZone: string | null | undefined): string | null {
   if (typeof value !== "string" || !sourceZone || !Object.hasOwn(WALL_CLOCK_ZONES, sourceZone)) return null;
   const text = value.trim();
   const match = WALL_CLOCK_RE.exec(text);
@@ -411,16 +447,16 @@ export function utcTicksOf(value: unknown): UtcTicks | null {
 }
 
 /**
- * `fields[key + "_100ns"]` when that sibling is the 7-digit text of the same instant as `value`
- * (EVTX `timestamp_100ns`, LNK `target_*_at_100ns`, DestList `*last_modified_at_100ns`), else
- * `value` — the server's sort rule (rapidtriage.core.filetime.precise_time_value).
+ * WHY: subsecond evidence can refine `value` only if both texts name an offset and agree
+ * to the microsecond (EVTX `timestamp_100ns`, LNK/DestList time siblings; mirrors
+ * rapidtriage.core.filetime.precise_time_value).
  */
 export function preciseTimeOf(fields: Record<string, unknown>, key: string, value: string): string {
   const precise = fields[`${key}_100ns`];
   if (typeof precise !== "string" || !precise.trim()) return value;
   const a = utcTicksOf(precise);
   const b = utcTicksOf(value);
-  if (!a || !b?.offset) return value;
+  if (!a?.offset || !b?.offset) return value;
   return a.ticks / 10n === b.ticks / 10n ? precise : value;
 }
 

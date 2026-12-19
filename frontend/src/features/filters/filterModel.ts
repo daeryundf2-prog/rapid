@@ -48,6 +48,7 @@ import {
   orderedRange,
   parseGeo,
   rowMatchesConditions,
+  rowWallClock,
   type ServerConditionParams,
   serverConditionParams,
   timeWindow,
@@ -510,7 +511,8 @@ export function rowMatchesFilters(row: GridRow, filters: FilterState, tz = "utc"
   // `[from, until)`: in order, `to` covering the whole minute / second / day it names (server rule).
   const { from, until } = timeWindow(filters.from, filters.to);
   if (from !== null || until !== null) {
-    const at = parseInstant(row.timestamp)?.getTime() ?? null;
+    // WHY: a wall clock of undetermined zone is no UTC instant; the server time condition (row_conditions) drops it too, so its written timestamp never meets an instant bound.
+    const at = rowWallClock(row) ? null : (parseInstant(row.timestamp)?.getTime() ?? null);
     if (at === null) return false;
     if (from !== null && at < from) return false;
     if (until !== null && at >= until) return false;

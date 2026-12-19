@@ -24,7 +24,7 @@ from ..core.models import ArtifactRecord
 SNAPSHOT_HASH_ALGORITHMS = ("md5", "sha1", "sha256")
 SNAPSHOT_MEMORY_LIMIT = 16 * 1024 * 1024
 # WHY: with no temporary directory outside the evidence root, larger evidence bytes stay in memory up to this cap.
-SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT = 256 * 1024 * 1024
+SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT = 64 * 1024 * 1024
 _SNAPSHOT_CHUNK = 1024 * 1024
 
 
@@ -37,6 +37,14 @@ def file_hashes(path: Path) -> dict[str, str]:
     except OSError:
         return {}
     return {"sha256": digest.hexdigest()}
+
+
+class SnapshotScratchError(OSError):
+    """The evidence was readable but its private copy could not be made (no scratch space or a failed write)."""
+
+
+def _scratch_error(exc: OSError) -> SnapshotScratchError:
+    return SnapshotScratchError(exc.errno, exc.strerror or str(exc))
 
 
 class HashedSnapshot:
@@ -54,7 +62,7 @@ class HashedSnapshot:
         self.size = 0
         self._retain = retain
         self._memory_limit = memory_limit
-        self._memory: io.BytesIO | None = io.BytesIO()
+        self._data: bytes | None = None
         self._copy_dir: Path | None = None
         self._copy: Path | None = None
         self._scratch_dir: Path | None = None
@@ -63,6 +71,7 @@ class HashedSnapshot:
     def capture(self, stream: BinaryIO, algorithms: tuple[str, ...]) -> None:
         hashers = {name: hashlib.new(name, usedforsecurity=name == "sha256") for name in algorithms}
         kept = 0
+        memory: io.BytesIO | None = io.BytesIO()
         spill: BinaryIO | None = None
         try:
             for chunk in iter(lambda: stream.read(_SNAPSHOT_CHUNK), b""):
@@ -73,20 +82,26 @@ class HashedSnapshot:
                 if not keep:
                     continue
                 kept += len(keep)
-                if spill is None and self._memory_limit is not None and kept > self._memory_limit:
-                    if self._scratch() is None and kept <= SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT:
-                        self._memory.write(keep)
+                if memory is not None and self._memory_limit is not None and kept > self._memory_limit:
+                    # WHY: memory_limit=0 asks for a file copy only; it never holds evidence bytes in RAM.
+                    if self._memory_limit > 0 and kept <= SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT and self._scratch() is None:
+                        memory.write(keep)
                         continue
-                    spill = self._copy_path().open("wb")
-                    spill.write(self._memory.getbuffer())
-                    self._memory = None
+                    spill = self._write_copy(memory.getbuffer())
+                    memory = None
                 if spill is not None:
-                    spill.write(keep)
+                    try:
+                        spill.write(keep)
+                    except OSError as exc:
+                        raise _scratch_error(exc) from exc
                 else:
-                    self._memory.write(keep)
+                    memory.write(keep)
         finally:
             if spill is not None:
                 spill.close()
+        if memory is not None:
+            # WHY: getvalue() hands over the buffer itself, so read()/open() never hold a second copy of the bytes.
+            self._data = memory.getvalue()
         self.hashes = {name: hasher.hexdigest() for name, hasher in hashers.items()}
 
     def _scratch(self) -> Path | None:
@@ -100,34 +115,57 @@ class HashedSnapshot:
     def _copy_path(self) -> Path:
         scratch = self._scratch()
         if scratch is None:
-            raise OSError(errno.ENOSPC, "No temporary directory outside the evidence root for this snapshot")
-        self._copy_dir = Path(tempfile.mkdtemp(prefix="rapidtriage-snapshot-", dir=scratch))
+            raise SnapshotScratchError(errno.ENOSPC, "No temporary directory outside the evidence root for this snapshot")
+        try:
+            self._copy_dir = Path(tempfile.mkdtemp(prefix="rapidtriage-snapshot-", dir=scratch))
+        except OSError as exc:
+            raise _scratch_error(exc) from exc
         # WHY: Parsers that dispatch on the evidence file name or suffix must see the source name.
         self._copy = self._copy_dir / self.source.name
         return self._copy
 
+    def _write_copy(self, data: memoryview | bytes) -> BinaryIO:
+        """Open the private copy holding ``data``; any failure here is about scratch space, not the evidence."""
+        path = self._copy_path()
+        handle: BinaryIO | None = None
+        try:
+            handle = path.open("wb")
+            handle.write(data)
+        except OSError as exc:
+            if handle is not None:
+                handle.close()
+            raise _scratch_error(exc) from exc
+        return handle
+
     def read(self) -> bytes:
-        if self._memory is not None:
-            return self._memory.getvalue()
+        if self._data is not None:
+            return self._data
         return self._copy.read_bytes()
 
     def open(self) -> BinaryIO:
-        if self._memory is not None:
-            return io.BytesIO(self._memory.getvalue())
+        if self._data is not None:
+            # WHY: BytesIO shares an initial bytes object, so the stream reads the snapshot bytes without a copy.
+            return io.BytesIO(self._data)
         return self._copy.open("rb")
 
     def local_path(self) -> Path:
         """A private file holding the snapshot bytes, for parsers that only accept a path."""
-        if self._memory is not None:
-            self._copy_path().write_bytes(self._memory.getbuffer())
-            self._memory = None
+        if self._data is not None:
+            self._write_copy(self._data).close()
+            self._data = None
         return self._copy
 
     def close(self) -> None:
-        self._memory = None
+        self._data = None
         if self._copy_dir is not None:
             shutil.rmtree(self._copy_dir, ignore_errors=True)
             self._copy_dir = None
+
+    def __enter__(self) -> HashedSnapshot:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
 
 
 @contextmanager
@@ -156,6 +194,34 @@ def read_hashed_source(
         return snapshot.read(), snapshot.hashes
 
 
+def hashed_source_or_refusal(
+    provider: str,
+    path: Path,
+    *,
+    algorithms: tuple[str, ...] = SNAPSHOT_HASH_ALGORITHMS,
+    retain: int | None = None,
+    memory_limit: int | None = None,
+) -> HashedSnapshot | ArtifactRecord:
+    """One read of ``path`` as a :class:`HashedSnapshot`, or the refusal row to emit in its place.
+
+    A file that changes yields :func:`changed_source_record`; any other read failure yields
+    :func:`unreadable_source_record`, so one bad file never ends the provider's walk. With the
+    default ``memory_limit=None`` the bytes stay in RAM; pass a limit for inputs that can be large and
+    close the snapshot (use it as a context manager) to remove its spill copy.
+    """
+    snapshot = HashedSnapshot(path, retain=retain, memory_limit=memory_limit)
+    try:
+        with collection_index.open_content(path) as stream:
+            snapshot.capture(stream, algorithms)
+    except collection_index.ChangedDuringCollectionError:
+        snapshot.close()
+        return changed_source_record(provider, path)
+    except OSError as exc:
+        snapshot.close()
+        return unreadable_source_record(provider, path, exc)
+    return snapshot
+
+
 def changed_source_record(provider: str, path: Path) -> ArtifactRecord:
     """Refusal row for a file replaced or rewritten while a collector read it (no rows, no digest)."""
     name = str(path.absolute())
@@ -171,6 +237,24 @@ def changed_source_record(provider: str, path: Path) -> ArtifactRecord:
             "errno": errno.EIO,
             "collection_status": "unreadable-partial",
         },
+    )
+
+
+def unreadable_source_record(provider: str, path: Path, exc: OSError) -> ArtifactRecord:
+    """Refusal row for a file a collector could not read or copy (permission, I/O error, no scratch space)."""
+    name = str(path.absolute())
+    details: dict[str, object] = {
+        "source_path": name,
+        "parser_error": True,
+        "reason": "no-scratch-space" if isinstance(exc, SnapshotScratchError) else "unreadable",
+        "errno": exc.errno,
+        "error": exc.strerror or type(exc).__name__,
+        "collection_status": "unreadable-partial",
+    }
+    if getattr(exc, "winerror", None) is not None:
+        details["winerror"] = exc.winerror
+    return ArtifactRecord(
+        provider=provider, artifact_type="collection-error", path=name, supported=True, details=details
     )
 
 

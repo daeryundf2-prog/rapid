@@ -423,7 +423,8 @@ class FilesInventoryScopeTests(unittest.TestCase):
         self.assertEqual((docs["scope"], docs["matched"], docs["inventory_count"]), ("candidates", 2, 4))
         self.assertNotIn("inventory", docs)
         self.assertEqual(self.get(("category", "other"), ("limit", "5"))["matched"], 0)  # other lives in inventory only
-        self.get(("scope", "inventory"), ("category", "other"), status=400)  # filters need limit>0
+        self.assertEqual(self.get(("scope", "inventory"), ("category", "other"))["pagination"]["limit"], 250)
+        self.get(("scope", "inventory"), ("category", "other"), ("limit", "0"), status=422)
         self.get(("scope", "everything"), status=422)
 
     def test_output_without_inventory_reports_null_count_and_note(self) -> None:

@@ -7,7 +7,7 @@ from pathlib import Path
 from ...core import collection_index
 from ...core.audit import compute_sha256
 from ...core.models import ArtifactRecord
-from .._shared import changed_source_record, read_hashed_source
+from .._shared import hashed_source_or_refusal
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import isoformat_from_timestamp, iter_windows_user_homes
 from .prefetch import prefetch_header_hints
@@ -61,11 +61,11 @@ def collect_rdp_config_files(root: Path) -> Iterable[ArtifactRecord]:
         if default_rdp.is_file() and default_rdp not in candidates:
             candidates.append(default_rdp)
         for path in sorted((item for item in candidates if item.is_file()), key=lambda item: item.name.lower()):
-            try:
-                data, source_hashes = read_hashed_source(path, algorithms=("sha256",))
-            except collection_index.ChangedDuringCollectionError:
-                yield changed_source_record(WindowsRemoteAccessProvider.name, path)
+            source = hashed_source_or_refusal(WindowsRemoteAccessProvider.name, path, algorithms=("sha256",))
+            if isinstance(source, ArtifactRecord):
+                yield source
                 continue
+            data, source_hashes = source.read(), source.hashes
             fields = parse_rdp_text(decode_rdp_text(data))
             stat_result = path.stat()
             yield ArtifactRecord(
@@ -119,13 +119,11 @@ def collect_rdp_cache_files(root: Path) -> Iterable[ArtifactRecord]:
 
 def collect_rdp_registry_exports(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted(iter_evidence_paths(root, "*.reg"), key=lambda item: str(item).lower()):
-        try:
-            data, source_hashes = read_hashed_source(path, algorithms=("sha256",))
-        except collection_index.ChangedDuringCollectionError:
-            yield changed_source_record(WindowsRemoteAccessProvider.name, path)
+        source = hashed_source_or_refusal(WindowsRemoteAccessProvider.name, path, algorithms=("sha256",))
+        if isinstance(source, ArtifactRecord):
+            yield source
             continue
-        except OSError:
-            continue
+        data, source_hashes = source.read(), source.hashes
         text = decode_rdp_text(data)
         if "Terminal Server Client" not in text:
             continue

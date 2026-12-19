@@ -59,6 +59,7 @@ if HAS_FASTAPI:
         sqlite_wal_sidecar_info,
         ui_virtualization_core_accuracy_gates,
     )
+    from rapidtriage.api.app.models import CaseDbReportExportRequest
 from rapidtriage.cli import build_web_parser
 from rapidtriage.core.crash import write_crash_report
 from rapidtriage.core.jobs import RunJobStore
@@ -68,6 +69,7 @@ from rapidtriage.core.keyword_packs import (
 )
 from rapidtriage.core.large_case_controls import build_large_case_resilience_contract
 from rapidtriage.core.run import run_triage_mode
+from rapidtriage.core.submission import REPORT_MAX_ITEMS
 from tests.schema_validation import validate
 from tests.test_rapidtriage_run import build_run_fixture
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
@@ -852,18 +854,31 @@ class RapidTriageApiTests(unittest.TestCase):
             with (
                 patch.object(sqlite_viewer, "SQLITE_VIEWER_BUDGET_SECONDS", 1.0),
                 patch.object(sqlite_viewer, "SQLITE_VIEWER_COUNT_SECONDS", 0.2),
+                patch.object(sqlite_viewer, "SQLITE_SEARCH_TABLE_SECONDS", 0.2),
             ):
                 for route, params in (
                     ("source-sqlite-table", {"path": str(loop_path), "table": "zz"}),
                     ("source-preview", {"path": str(stall_path)}),
-                    ("source-search", {"path": str(stall_path), "keyword": "bounded"}),
                 ):
                     response = bounded_get(route, params)
                     self.assertEqual(response.status_code, 422, f"{route}: {response.text}")
                     self.assertIn("시간 예산", response.json()["detail"])
+                search = bounded_get("source-search", {"path": str(stall_path), "keyword": "bounded"})
                 loop_preview = bounded_get("source-preview", {"path": str(loop_path)})
                 preview = bounded_get("source-preview", {"path": str(normal_path)})
                 page = bounded_get("source-sqlite-table", {"path": str(normal_path), "table": "note_bodies"})
+
+        search_summary = search.json()["summary"]
+        self.assertEqual(search.status_code, 200, search.text)
+        self.assertEqual({match["table"] for match in search.json()["matches"]}, {"notes", "note_bodies"})
+        self.assertTrue(search.json()["truncated"])
+        self.assertFalse(search_summary["sqlite_time_budget_exceeded"])
+        self.assertFalse(search_summary["sqlite_full_cursor_scan"])
+        self.assertEqual(
+            [(item["table"], item["reason"]) for item in search_summary["sqlite_skipped_tables"]],
+            [("stall", "sqlite-table-time-budget")],
+        )
+        self.assertIsNone(search_summary["sqlite_resume_state"])
 
         self.assertEqual(loop_preview.status_code, 200, loop_preview.text)
         loop_tables = {table["name"]: table for table in loop_preview.json()["sqlite"]["tables"]}
@@ -872,13 +887,156 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertEqual(len(loop_tables["zz"]["rows"]), 10)
         self.assertEqual(loop_tables["notes"]["row_count"], 1)
         self.assertEqual(loop_tables["notes"]["row_count_status"], "counted")
+        loop_fts = loop_preview.json()["sqlite"]["large_sqlite_fts_optimization"]
+        self.assertIsNone(loop_fts["preview_row_count"])
+        self.assertEqual(loop_fts["uncounted_table_count"], 1)
+        self.assertEqual(loop_fts["sqlite_fts_optimization_manifest"]["uncounted_table_count"], 1)
+        self.assertIsNone(loop_fts["large_sqlite_fts_report_grade_validation_plan"]["preview_row_count"])
+        self.assertEqual(loop_fts["large_sqlite_fts_report_grade_validation_plan"]["uncounted_table_count"], 1)
+        self.assertIsNone(loop_fts["functional_priority_profile"]["controls"]["preview_row_count"])
+        loop_plans = {plan["table"]: plan for plan in loop_fts["query_plan_profile"]["plans"]}
+        self.assertIsNone(loop_plans["zz"]["row_count"])
+        self.assertEqual(loop_plans["notes"]["row_count"], 1)
+        self.assertIn("preview_row_count:None", loop_fts["core_accuracy_gates"][0]["evidence_refs"])
+        self.assertIsNone(sqlite_viewer.large_sqlite_fts_diff_value(loop_fts)["preview_row_count"])
         self.assertEqual(preview.status_code, 200, preview.text)
         tables = {table["name"]: table for table in preview.json()["sqlite"]["tables"]}
         self.assertEqual(set(tables), {"notes", "note_bodies"})
         self.assertEqual(tables["note_bodies"]["object_type"], "view")
         self.assertEqual(tables["note_bodies"]["row_count"], 1)
+        fts = preview.json()["sqlite"]["large_sqlite_fts_optimization"]
+        self.assertEqual(fts["preview_row_count"], 2)
+        self.assertEqual(fts["uncounted_table_count"], 0)
+        self.assertEqual(sqlite_viewer.large_sqlite_fts_diff_value(fts)["preview_row_count"], 2)
         self.assertEqual(page.status_code, 200, page.text)
         self.assertEqual(page.json()["pagination"]["returned"], 1)
+
+    def test_source_search_skips_stalled_view_and_reaches_later_table(self) -> None:
+        from rapidtriage.api.app import sqlite as sqlite_viewer
+
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "stall.db"
+            connection = sqlite3.connect(db_path)
+            try:
+                connection.execute(
+                    "CREATE VIEW a_stall AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) "
+                    "SELECT CAST(x AS TEXT) AS body FROM c WHERE x < 0"
+                )
+                connection.execute("CREATE TABLE z_messages(id INTEGER PRIMARY KEY, body TEXT)")
+                connection.execute("INSERT INTO z_messages(body) VALUES ('secret wire transfer')")
+                connection.commit()
+            finally:
+                connection.close()
+
+            # WHY: one runaway evidence SQLite VIEW is cut by the per-table limit; the same request reaches z_messages.
+            with (
+                patch.object(sqlite_viewer, "SQLITE_VIEWER_BUDGET_SECONDS", 5.0),
+                patch.object(sqlite_viewer, "SQLITE_SEARCH_TABLE_SECONDS", 0.2),
+            ):
+                matches, truncated, diagnostics = sqlite_viewer.search_sqlite_file(
+                    db_path, ["secret"], limit=10, context=20
+                )
+            self.assertEqual([match["table"] for match in matches], ["z_messages"])
+            self.assertTrue(truncated)
+            self.assertFalse(diagnostics["sqlite_time_budget_exceeded"])
+            self.assertEqual(
+                [(item["table"], item["reason"]) for item in diagnostics["sqlite_skipped_tables"]],
+                [("a_stall", "sqlite-table-time-budget")],
+            )
+            self.assertIsNone(diagnostics["sqlite_resume_state"])
+
+            # WHY: the request budget expires first; resume moves past the evidence SQLite VIEW that yielded no row.
+            with (
+                patch.object(sqlite_viewer, "SQLITE_VIEWER_BUDGET_SECONDS", 0.3),
+                patch.object(sqlite_viewer, "SQLITE_SEARCH_TABLE_SECONDS", 5.0),
+            ):
+                matches, truncated, diagnostics = sqlite_viewer.search_sqlite_file(
+                    db_path, ["secret"], limit=10, context=20
+                )
+                self.assertEqual(matches, [])
+                self.assertTrue(diagnostics["sqlite_time_budget_exceeded"])
+                resume_state = diagnostics["sqlite_resume_state"]
+                self.assertEqual(
+                    {key: resume_state[key] for key in ("table", "next_row_number", "reason")},
+                    {"table": "z_messages", "next_row_number": 1, "reason": "sqlite-time-budget"},
+                )
+                self.assertEqual(
+                    [(item["table"], item["reason"]) for item in diagnostics["sqlite_skipped_tables"]],
+                    [("a_stall", "sqlite-time-budget")],
+                )
+                resumed, _, resumed_diagnostics = sqlite_viewer.search_sqlite_file(
+                    db_path, ["secret"], limit=10, context=20, resume_state=resume_state
+                )
+            self.assertEqual([match["table"] for match in resumed], ["z_messages"])
+            self.assertFalse(resumed_diagnostics["sqlite_time_budget_exceeded"])
+            self.assertIsNone(resumed_diagnostics["sqlite_resume_state"])
+
+    def test_source_search_time_budget_keeps_most_advanced_resume_point(self) -> None:
+        from rapidtriage.api.app import sqlite as sqlite_viewer
+
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "mixed.db"
+            connection = sqlite3.connect(db_path)
+            try:
+                connection.execute("CREATE TABLE a_rows(id INTEGER PRIMARY KEY, body TEXT)")
+                connection.executemany("INSERT INTO a_rows(body) VALUES (?)", [("one",), ("two",), ("three",)])
+                connection.execute(
+                    "CREATE VIEW b_stall AS WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c) "
+                    "SELECT CAST(x AS TEXT) AS body FROM c WHERE x < 0"
+                )
+                connection.execute("CREATE TABLE c_messages(id INTEGER PRIMARY KEY, body TEXT)")
+                connection.execute("INSERT INTO c_messages(body) VALUES ('secret wire transfer')")
+                connection.commit()
+            finally:
+                connection.close()
+            with (
+                patch.object(sqlite_viewer, "SQLITE_VIEWER_BUDGET_SECONDS", 0.3),
+                patch.object(sqlite_viewer, "SQLITE_SEARCH_TABLE_SECONDS", 5.0),
+            ):
+                _, _, diagnostics = sqlite_viewer.search_sqlite_file(
+                    db_path, ["secret"], limit=10, context=20, row_scan_limit=1
+                )
+        self.assertTrue(diagnostics["sqlite_time_budget_exceeded"])
+        self.assertEqual(
+            {key: diagnostics["sqlite_resume_state"][key] for key in ("table", "next_row_number")},
+            {"table": "c_messages", "next_row_number": 1},
+        )
+
+    def test_source_search_resumes_a_table_cut_mid_scan_without_dropping_rows(self) -> None:
+        from rapidtriage.api.app import sqlite as sqlite_viewer
+
+        with tempfile.TemporaryDirectory() as temp:
+            db_path = Path(temp) / "big.db"
+            connection = sqlite3.connect(db_path)
+            try:
+                connection.execute("CREATE TABLE a_big(id INTEGER PRIMARY KEY, body TEXT)")
+                connection.executemany(
+                    "INSERT INTO a_big(body) VALUES (?)",
+                    (("secret wire" if index % 997 == 0 else f"row {index}",) for index in range(1, 200_001)),
+                )
+                connection.execute("CREATE TABLE z_tail(id INTEGER PRIMARY KEY, body TEXT)")
+                connection.execute("INSERT INTO z_tail(body) VALUES ('secret tail')")
+                connection.commit()
+            finally:
+                connection.close()
+            expected = [("a_big", index) for index in range(997, 200_001, 997)] + [("z_tail", 1)]
+            found: list[tuple[str, int]] = []
+            reasons: list[str] = []
+            resume_state = None
+            with patch.object(sqlite_viewer, "SQLITE_SEARCH_TABLE_SECONDS", 0.05):
+                for _ in range(2000):
+                    matches, _, diagnostics = sqlite_viewer.search_sqlite_file(
+                        db_path, ["secret"], limit=10_000, context=10, resume_state=resume_state
+                    )
+                    found.extend((match["table"], match["row_number"]) for match in matches)
+                    self.assertEqual(diagnostics["sqlite_skipped_tables"], [])
+                    resume_state = diagnostics["sqlite_resume_state"]
+                    if resume_state is None:
+                        break
+                    reasons.append(resume_state["reason"])
+        self.assertIsNone(resume_state)
+        self.assertIn("sqlite-table-time-budget", reasons)
+        self.assertEqual(found, expected)
 
     def test_source_sqlite_viewer_reads_fts5_views_of_evidence_schema(self) -> None:
         from rapidtriage.api.app.sqlite import build_sqlite_preview, search_sqlite_file
@@ -5573,6 +5731,63 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertEqual(client.get("/api/runs/x/case-notes").status_code, 401)
         self.assertEqual(client.put("/api/runs/x/case-notes", json={}).status_code, 401)
         self.assertEqual(client.get("/api/runs/x/dashboard").status_code, 401)
+
+
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
+class SubmissionFileItemCapTests(unittest.TestCase):
+    """The downloaded manifest / reviewer bundle carries more than 500 report items (up to the cap)."""
+
+    def test_manifest_file_and_bundle_fallback_carry_more_than_500_items(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "case-root"
+            output_dir = Path(tmp_dir) / "run-out"
+            root.mkdir(parents=True)
+            build_run_fixture(root)
+            client = api_test_client(RunJobStore())
+            created = client.post(
+                "/api/runs",
+                json={"root": str(root), "mode": "fraud", "output_dir": str(output_dir), "read_only": True, "wait": True},
+            )
+            self.assertIn(created.status_code, (200, 202), created.text)
+            run_id = created.json()["run_id"]
+            marked = client.post(
+                f"/api/runs/{run_id}/bookmarks",
+                json={"source": "files", "pointer": "/candidates/0", "review_status": "relevant", "include_in_report": True},
+            )
+            self.assertEqual(marked.status_code, 200, marked.text)
+            case_path = output_dir / "rapidtriage-case.json"
+            case = json.loads(case_path.read_text(encoding="utf-8"))
+            first = case["bookmarks"][0]
+            case["bookmarks"] = [{**first, "bookmark_id": f"{first['bookmark_id']}-{index}"} for index in range(501)]
+            case_path.write_text(json.dumps(case, ensure_ascii=False), encoding="utf-8")
+
+            manifest_file = client.get(f"/api/runs/{run_id}/submission-manifest/file")
+            self.assertEqual(manifest_file.status_code, 200, manifest_file.text)
+            manifest = manifest_file.json()
+            self.assertEqual(manifest["summary"]["hashed_item_count"], 501)
+            self.assertEqual(manifest["skipped"], [])
+            self.assertEqual(manifest["options"]["max_items"], 5000)
+            capped = client.get(f"/api/runs/{run_id}/submission-manifest/file?max_items=600").json()
+            self.assertEqual(capped["options"]["max_items"], 600)
+            self.assertEqual(client.get(f"/api/runs/{run_id}/submission-manifest/file?max_items=5001").status_code, 422)
+
+            bundle_file = client.get(f"/api/runs/{run_id}/reviewer-bundle/file")
+            self.assertEqual(bundle_file.status_code, 200, bundle_file.text)
+            with zipfile.ZipFile(io.BytesIO(bundle_file.content)) as archive:
+                name = next(item for item in archive.namelist() if item.endswith("rapidtriage-submission-manifest.json"))
+                bundled = json.loads(archive.read(name))
+            self.assertEqual(bundled["summary"]["hashed_item_count"], 501)
+
+            # WHY: an API caller omitting max_items gets the evidence item cap of the downloads and the console.
+            default_manifest = client.get(f"/api/runs/{run_id}/submission-manifest")
+            self.assertEqual(default_manifest.status_code, 200, default_manifest.text)
+            self.assertEqual(default_manifest.json()["options"]["max_items"], 5000)
+            self.assertEqual(default_manifest.json()["summary"]["hashed_item_count"], 501)
+            report = client.post(f"/api/runs/{run_id}/case-report", json={})
+            self.assertEqual(report.status_code, 200, report.text)
+            bundle = client.post(f"/api/runs/{run_id}/reviewer-bundle", json={})
+            self.assertEqual(bundle.status_code, 200, bundle.text)
+        self.assertEqual(CaseDbReportExportRequest(database="case.db", case_id="c").max_items, REPORT_MAX_ITEMS)
 
 
 if __name__ == "__main__":

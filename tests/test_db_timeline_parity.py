@@ -179,7 +179,9 @@ build_run_case_db(Path(sys.argv[1]), json.loads(sys.argv[2]), root=sys.argv[1])
             # D27 #1 changed only summary.time_policy.dedupe_key (the time basis joins the key);
             # D27 #8 added source_record.input_file (normalized to its name above);
             # D27 #11 added the time-basis counts to summary.timezone and reworded its note.
-            self.assertEqual(hashlib.sha256(data).hexdigest(), "9ebd31aba114013974ee4a5817bb0ba61ce83be4ac8162dc43571ac4f91ddff9")
+            # WHY: the r0 zone fix only added summary disclosure keys (wall-clock timestamp span, undeclared-zone
+            # count, valid_range bounds, time_policy text) to open schema objects; event rows are unchanged.
+            self.assertEqual(hashlib.sha256(data).hexdigest(), "5b3ee178ffcbbea087a5e96010284583246065de7e06648d6311c71289ac31a6")
             # The report gained #40's unmapped-row/unconfirmed-timezone lines and
             # the activity-count section; D27 #11 replaced the storage line with
             # counted bases. Event rows are unchanged (JSON above).

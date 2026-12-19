@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
+import hashlib
 import io
 import os
 import re
@@ -89,8 +91,72 @@ class RapidTriageApiSecurityTests(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(response.headers.get("X-Content-Type-Options"), "nosniff")
                 self.assertEqual(response.headers.get("Referrer-Policy"), "no-referrer")
-                self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
-                self.assertEqual(response.headers.get("Content-Security-Policy"), "frame-ancestors 'none'")
+                if name == "console":
+                    self.assertEqual(response.headers.get("X-Frame-Options"), "SAMEORIGIN")
+                    self.assertIn("frame-ancestors 'self'", response.headers.get("Content-Security-Policy", ""))
+                else:
+                    self.assertEqual(response.headers.get("X-Frame-Options"), "DENY")
+                    self.assertEqual(response.headers.get("Content-Security-Policy"), "frame-ancestors 'none'")
+
+    def test_console_html_carries_a_script_policy_that_admits_only_its_own_inline_script(self) -> None:
+        index = Path(__file__).resolve().parent.parent / "rapidtriage" / "web" / "static" / "v2" / "index.html"
+        html = index.read_text(encoding="utf-8")
+        opener = '<script id="theme-boot">'
+        start = html.index(opener) + len(opener)
+        theme_boot = html[start : html.index("</script>", start)]
+        digest = base64.b64encode(hashlib.sha256(theme_boot.encode("utf-8")).digest()).decode("ascii")
+        expected = (
+            "default-src 'self'; "
+            f"script-src 'self' 'sha256-{digest}'; "
+            "style-src 'self'; "
+            "img-src 'self' data: blob:; "
+            "media-src 'self' blob:; "
+            "font-src 'self' data:; "
+            "connect-src 'self'; "
+            "frame-src blob:; "
+            "worker-src 'none'; "
+            "object-src 'none'; "
+            "base-uri 'none'; "
+            "form-action 'self'; "
+            "frame-ancestors 'self'"
+        )
+        client = security_test_client(RunJobStore())
+        responses = {
+            "root": client.get("/"),
+            "v2": client.get("/v2/"),
+            "popout": client.get("/v2/?popout=1"),
+            "v2-index": client.get("/v2/index.html", follow_redirects=True),
+        }
+        etag = responses["v2"].headers["etag"]
+        responses["revalidated"] = client.get("/v2/", headers={"If-None-Match": etag})
+        self.assertEqual(responses["revalidated"].status_code, 304)
+        for name, response in responses.items():
+            with self.subTest(name):
+                self.assertEqual(response.headers.get("Content-Security-Policy"), expected)
+                self.assertEqual(response.headers.get("X-Frame-Options"), "SAMEORIGIN")
+        asset = re.search(r'src="(/v2/assets/[^"]+\.js)"', html)
+        assert asset is not None
+        asset_response = client.get(asset.group(1))
+        self.assertEqual(asset_response.headers.get("Content-Security-Policy"), "frame-ancestors 'none'")
+        self.assertEqual(asset_response.headers.get("X-Frame-Options"), "DENY")
+
+    def test_console_policy_hashes_every_inline_script_of_the_page_it_serves(self) -> None:
+        from rapidtriage.api.app.factory import console_content_security_policy
+
+        with tempfile.TemporaryDirectory() as tmp:
+            page = Path(tmp) / "index.html"
+            page.write_bytes(
+                b'<script id="a">\r\n  boot("\xc3\xa9");\r\n</script>'
+                b'<script type="module" crossorigin src="/v2/assets/x.js"></script>'
+                b"<SCRIPT>two()</SCRIPT >"
+            )
+            policy = console_content_security_policy(page)
+        script_src = next(part for part in policy.split("; ") if part.startswith("script-src "))
+        hashes = [
+            "'sha256-" + base64.b64encode(hashlib.sha256(body.encode("utf-8")).digest()).decode("ascii") + "'"
+            for body in ('\n  boot("é");\n', "two()")
+        ]
+        self.assertEqual(script_src, "script-src 'self' " + " ".join(hashes))
 
     def test_security_headers_are_added_when_the_app_sends_no_header_list(self) -> None:
         from rapidtriage.api.app.factory import SECURITY_HEADERS, SecurityHeaders
