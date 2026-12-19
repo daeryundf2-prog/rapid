@@ -420,6 +420,25 @@ class R5L2RunTests(unittest.TestCase):
 class R5L2DocumentTextTests(unittest.TestCase):
     """Docs extraction (docs output, docs index, case DB) withholds secret stores and masks secrets."""
 
+    def test_secret_store_sequences_match_only_contiguous_parent_folders(self) -> None:
+        from rapidtriage.artifacts.windows.system_extras import (
+            SECRET_STORE_SEQUENCES,
+            WITHHELD_TEXT,
+            is_secret_store_path,
+            redact_secret_store_text,
+        )
+
+        for sequence in SECRET_STORE_SEQUENCES:
+            folders = Path(*(part.upper() for part in sequence))
+            for path in (folders / "note.txt", Path("case") / folders / "nested/note.txt"):
+                self.assertTrue(is_secret_store_path(path), path)
+                self.assertEqual(redact_secret_store_text(path, "sample"), WITHHELD_TEXT, path)
+            for path in (Path("case") / folders, folders.with_name(folders.name + "-copy") / "note.txt"):
+                self.assertFalse(is_secret_store_path(path), path)
+                self.assertEqual(redact_secret_store_text(path, "sample"), "sample", path)
+        self.assertFalse(is_secret_store_path(Path("Microsoft/other/Vault/note.txt")))
+        self.assertTrue(is_secret_store_path(Path("Microsoft/other/Microsoft/Protect/note.txt")))
+
     def test_secret_store_paths_and_masking(self) -> None:
         from rapidtriage.artifacts.windows.system_extras import (
             WITHHELD_TEXT,

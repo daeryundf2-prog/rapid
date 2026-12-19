@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import struct
 import tempfile
 import unittest
@@ -26,6 +28,7 @@ from rapidtriage.core.docs import (
     redact_document_text,
     run_docs_search,
     scan_document_candidates,
+    search_docs_index_payload,
     write_result,
 )
 from rapidtriage.core.safe_xml import UnsafeXmlError
@@ -1065,6 +1068,57 @@ class RapidTriageDocsTests(unittest.TestCase):
             self.assertIn("source-viewer-hit-context-validation-required", payload["commercial_blockers"])
             self.assertEqual(payload["index_file"]["path"], str(index_output.resolve()))
             self.assertTrue((root / "docs-index-search.audit.json").exists())
+
+    def test_compact_index_keeps_exact_bytes_across_batch_boundaries(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = Path(tmp_dir) / "index.json"
+            for count in (0, 1024, 1025, 2050):
+                with self.subTest(count=count):
+                    rows = [{"document_id": i, "count": 2} for i in range(count)]
+                    payload = {
+                        "command": "docs-index",
+                        "strategy": "processed-text-inverted-index",
+                        "documents": [{"id": i, "path": f'자료/"{i}".txt'} for i in range(count)],
+                        "terms": {'한글"\\': [], "common": rows, "last": rows[-1:]} if count else {},
+                    }
+                    write_result(payload, target, indent=None)
+                    expected = (json.dumps(payload, ensure_ascii=False) + os.linesep).encode("utf-8")
+                    self.assertEqual(target.read_bytes(), expected)
+                    result = query_docs_index(target, ["common"], limit=1)
+                    self.assertEqual(result["index_file"]["sha256"], hashlib.sha256(expected).hexdigest())
+                    self.assertEqual(result["summary"]["matched_document_count"], count)
+
+    def test_compact_index_keeps_json_key_coercion_and_value_fallback(self) -> None:
+        payload = {"command": "docs-index", "terms": {42: []}, "root": Path("synthetic")}
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            target = Path(tmp_dir) / "index.json"
+            write_result(payload, target, indent=None)
+            self.assertEqual(target.read_text(encoding="utf-8"), json.dumps(payload, default=json_default) + "\n")
+
+    def test_limited_index_ranking_keeps_counts_ties_and_hashes(self) -> None:
+        payload = {
+            "documents": [{"id": i, "path": path} for i, path in enumerate(("z", "a", "a", "x", "y"))],
+            "terms": {
+                "계약": [{"document_id": i, "count": 1} for i in (0, 2, 1)],
+                "계약서": [{"document_id": i, "count": "2"} for i in (2, 1, 0)],
+                "alpha": [None, {"document_id": 99}, {"document_id": 3, "count": -2},
+                          {"document_id": 1, "count": 0}, {"document_id": 4, "count": 4}],
+            },
+        }
+        keywords = ["계약", "ALPHA", "alpha", "missing"]
+        full = search_docs_index_payload(payload, keywords)
+        limited = search_docs_index_payload(payload, keywords, limit=2)
+        self.assertEqual([item["document_id"] for item in full["results"]], [4, 1, 2, 0, 3])
+        self.assertEqual([item["score"] for item in full["results"]], [4, 3, 3, 3, 0])
+        self.assertEqual(limited["results"], full["results"][:2])
+        self.assertEqual(limited["result_hashes"], full["result_hashes"][:2])
+        self.assertEqual(limited["results"][1]["matched_terms"],
+                         [{"term": "계약", "count": 3}, {"term": "alpha", "count": 0}])
+        self.assertEqual(limited["summary"]["matched_document_count"], 5)
+        self.assertTrue(limited["summary"]["truncated"])
+        self.assertEqual(limited["summary"]["missing_terms"], ["missing"])
+        self.assertEqual(search_docs_index_payload(payload, keywords, limit=1)["summary"]["missing_terms"],
+                         ["계약", "missing"])
 
     def test_write_result_streams_json_without_single_dumps_call(self) -> None:
         payload = {

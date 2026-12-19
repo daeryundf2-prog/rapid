@@ -457,6 +457,10 @@ SECRET_STORE_SEQUENCES: tuple[tuple[str, ...], ...] = (
     ("microsoft", "vault"),
     ("microsoft", "protect"),
 )
+_SECRET_STORE_BY_FIRST: dict[str, list[tuple[str, ...]]] = {}
+for _sequence in SECRET_STORE_SEQUENCES:
+    _SECRET_STORE_BY_FIRST.setdefault(_sequence[0], []).append(_sequence)
+
 SECRET_INI_LINE = re.compile(r"(?im)^(\s*(?:password|proxypassword|tunnelpassword|encryptedpassword|passphrase)\s*=).*$")
 # A .reg saved-password value, including ``hex(1):`` data continued over ``\``-terminated lines.
 SECRET_REG_LINE = re.compile(
@@ -496,16 +500,16 @@ def is_secret_store_path(path: Path) -> bool:
         return True
     if name == "config.json" and len(parts) > 1 and parts[-2] in SIGNAL_CONFIG_PARENTS:
         return True
-    for index, part in enumerate(parts[:-1]):
+    parents = parts[:-1]
+    for index, part in enumerate(parents):
         if part in WALLET_EXTENSION_CONTAINERS and index + 1 < len(parts) and parts[index + 1] in WALLET_EXTENSIONS:
             return True
         match = INDEXEDDB_EXTENSION.match(part)
         if match and match.group("id") in WALLET_EXTENSIONS:
             return True
-    for sequence in SECRET_STORE_SEQUENCES:
-        width = len(sequence)
-        if any(tuple(parts[index : index + width]) == sequence for index in range(len(parts) - width)):
-            return True
+        for sequence in _SECRET_STORE_BY_FIRST.get(part, ()):
+            if tuple(parents[index : index + len(sequence)]) == sequence:
+                return True
     return False
 
 
