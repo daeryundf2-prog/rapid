@@ -97,6 +97,22 @@ class UrlClassTests(unittest.TestCase):
 
 
 class MapUrlTests(unittest.TestCase):
+    def test_map_links_decode_search_and_route_values_once(self) -> None:
+        for url, field in (
+            ("https://www.google.com/maps/search/?api=1&query=8FVC9G8F%2B5W", "query"),
+            ("https://www.google.com/maps/dir/?destination=8FVC9G8F%2B5W", "destination"),
+            ("https://map.naver.com/?query=8FVC9G8F%2B5W", "query"),
+            ("https://map.kakao.com/link/search/8FVC9G8F%2B5W", "query"),
+            ("https://map.kakao.com/?q=8FVC9G8F%2B5W", "query"),
+        ):
+            with self.subTest(url=url):
+                parsed = parse_map_url(url)
+                self.assertIsNotNone(parsed)
+                self.assertEqual(parsed[field], "8FVC9G8F+5W")
+        literal = parse_map_url("https://maps.google.com/?q=37.1%252C127.2")
+        self.assertEqual(literal["query"], "37.1%2C127.2")
+        self.assertIsNone(literal["latitude"])
+
     def test_google_place_pin_wins_over_viewport(self) -> None:
         parsed = parse_map_url(GOOGLE_PLACE)
         assert parsed is not None
