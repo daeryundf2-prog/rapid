@@ -680,26 +680,37 @@ class EmailClientsProvider:
         if not _sqlite_ok(path):
             run.sources.append({"path": str(path), "format": "thunderbird-calendar", "status": "not-sqlite-or-too-large"})
             return
+
+        # WHY: SQLite rows for copies in different calendars and exceptions to a series share the event UID.
+        def event_key(row: dict[str, object], column: str) -> tuple[object, str, object]:
+            uid = row.get(column)
+            return row.get("cal_id"), str(uid) if uid is not None else "", row.get("recurrence_id")
+
         events = 0
         with open_sqlite_snapshot(path) as connection:
             tables = _tables(connection)
-            properties: dict[str, dict[str, str]] = {}
+            properties: dict[tuple[object, str, object], dict[str, str]] = {}
             if "cal_properties" in tables:
                 for row in _rows(connection, tables["cal_properties"]):
-                    properties.setdefault(str(row.get("item_id")), {})[str(row.get("key") or "").upper()] = str(row.get("value") or "")
-            attendees: dict[str, list[str]] = {}
+                    key = event_key(row, "item_id")
+                    if key[1]:
+                        properties.setdefault(key, {})[str(row.get("key") or "").upper()] = str(row.get("value") or "")
+            attendees: dict[tuple[object, str, object], list[str]] = {}
             if "cal_attendees" in tables:
                 for row in _rows(connection, tables["cal_attendees"]):
+                    key = event_key(row, "item_id")
+                    if not key[1]:
+                        continue
                     text = str(row.get("icalstring") or row.get("attendee_id") or "")
                     match = re.search(r"mailto:([^\s;:\r\n]+)", text, re.IGNORECASE)
-                    attendees.setdefault(str(row.get("item_id")), []).append(match.group(1) if match else text[:200])
+                    attendees.setdefault(key, []).append(match.group(1) if match else text[:200])
             base = base_details(source_path=path, source_sha256="", source_format="thunderbird-calendar",
                                 recovery_method="sqlite-table", parser_version=PARSER_VERSION)
             base.update(self._attribution(run, account="", store=path, recovery_method="sqlite-table"))
             if "cal_events" in tables:
                 for row in _rows(connection, tables["cal_events"]):
-                    item = str(row.get("id") or "")
-                    extra = properties.get(item, {})
+                    key = event_key(row, "id")
+                    extra = properties.get(key, {})
                     zone = str(row.get("event_start_tz") or "")
                     event = {
                         "summary": str(row.get("title") or ""),
@@ -711,8 +722,8 @@ class EmailClientsProvider:
                         "location": extra.get("LOCATION", ""),
                         "description": extra.get("DESCRIPTION", ""),
                         "organizer": extra.get("ORGANIZER", ""),
-                        "attendees": attendees.get(item, [])[:100],
-                        "uid": item,
+                        "attendees": attendees.get(key, [])[:100],
+                        "uid": key[1],
                         "status": str(row.get("ical_status") or ""),
                         "created": prtime_iso(row.get("time_created")),
                         "last_modified": prtime_iso(row.get("last_modified")),
