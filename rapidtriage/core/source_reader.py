@@ -26,6 +26,7 @@ MAX_ARCHIVED_SOURCE_ENTRY_BYTES = 16 * 1024 * 1024
 DEFAULT_SOURCE_SEARCH_BYTES = 2_000_000
 MAX_SOURCE_SEARCH_BYTES = 64 * 1024 * 1024
 ARCHIVED_SOURCE_SEPARATOR = "::"
+AMBIGUOUS_ENTRY_MESSAGE = "이름이 일치하는 ZIP 항목이 여러 개여서 원본을 특정할 수 없습니다"
 
 
 class SourceReadError(ValueError):
@@ -538,16 +539,18 @@ def resolve_source_read_path(raw_path: str, *, analysis_root: Path) -> Path:
 
 
 def parse_archived_source_request(raw_path: str) -> dict[str, str] | None:
-    text = str(raw_path or "").strip()
+    text = str(raw_path or "")
     if ARCHIVED_SOURCE_SEPARATOR not in text:
         return None
     archive_path, entry_name = text.split(ARCHIVED_SOURCE_SEPARATOR, 1)
     archive_path = archive_path.strip()
-    entry_name = entry_name.strip().replace("\\", "/")
-    if not archive_path or not entry_name:
+    # WHY: stripping a ZIP member's spaces can point the preview at a different file.
+    entry_name = entry_name.replace("\\", "/")
+    if not archive_path or not entry_name.strip():
         raise SourceReadError("archived source path must be formatted as archive.zip::entry/path.json")
     # ZIP names are POSIX paths whatever the host: "/etc/x" is absolute on Windows too.
-    if PurePosixPath(entry_name).is_absolute() or ".." in PurePosixPath(entry_name).parts:
+    checked_name = PurePosixPath(entry_name.strip())
+    if checked_name.is_absolute() or ".." in checked_name.parts:
         raise SourceReadError("archive entry path must be relative and must not contain parent traversal")
     if Path(archive_path).suffix.lower() != ".zip":
         raise SourceReadError("archived source-read currently supports .zip containers only")
@@ -592,7 +595,7 @@ def build_archived_source_preview(
 ) -> tuple[dict[str, object], dict[str, object]]:
     try:
         with zipfile.ZipFile(archive_path) as archive:
-            info = find_zip_entry(archive, entry_name)
+            entry_index, info = find_zip_entry(archive, entry_name.replace("\\", "/"))
             if info.is_dir():
                 raise SourceReadError(f"archive entry is a directory: {entry_name}")
             whole = info.file_size <= MAX_ARCHIVED_SOURCE_ENTRY_BYTES
@@ -622,7 +625,7 @@ def build_archived_source_preview(
         "container_type": "zip",
         "archive_path": str(archive_path),
         "archive_entry_name": info.filename,
-        "archive_entry_index": zip_entry_index(archive_path, info.filename),
+        "archive_entry_index": entry_index,
         "archive_entry_size": info.file_size,
         "archive_entry_compressed_size": info.compress_size,
         "archive_entry_crc32": f"{info.CRC:08x}",
@@ -658,27 +661,23 @@ def build_archived_source_preview(
     return preview, entry_metadata
 
 
-def find_zip_entry(archive: zipfile.ZipFile, entry_name: str) -> zipfile.ZipInfo:
-    normalized = entry_name.strip().replace("\\", "/")
-    try:
-        return archive.getinfo(normalized)
-    except KeyError:
-        lower = normalized.lower()
-        for info in archive.infolist():
-            if info.filename.lower() == lower:
-                return info
-        raise
-
-
-def zip_entry_index(archive_path: Path, entry_name: str) -> int:
-    try:
-        with zipfile.ZipFile(archive_path) as archive:
-            for index, info in enumerate(archive.infolist()):
-                if info.filename == entry_name:
-                    return index
-    except (OSError, zipfile.BadZipFile):
-        return -1
-    return -1
+def find_zip_entry(
+    archive: zipfile.ZipFile, entry_name: str, *, exact_only: bool = False
+) -> tuple[int, zipfile.ZipInfo]:
+    # WHY: getinfo(name) selects the last duplicate, but a name-only locator cannot say
+    # which row was reviewed. Bind the index and bytes to one central-directory record.
+    infos = archive.infolist()
+    matches = ((i, info) for i, info in enumerate(infos) if info.filename == entry_name)
+    match = next(matches, None)
+    if match is None and not exact_only:
+        lower = entry_name.lower()
+        matches = ((i, info) for i, info in enumerate(infos) if info.filename.lower() == lower)
+        match = next(matches, None)
+    if match is None:
+        raise KeyError(entry_name)
+    if next(matches, None) is not None:
+        raise SourceReadError(AMBIGUOUS_ENTRY_MESSAGE)
+    return match
 
 
 def zip_info_modified_at(info: zipfile.ZipInfo) -> str:

@@ -1677,8 +1677,8 @@ def _email_part_to_text(part: EmailMessage) -> str:
     try:
         content = part.get_content()
     except (LookupError, UnicodeDecodeError):
-        payload = part.get_payload(decode=True) or b""
-        content = payload.decode(part.get_content_charset() or "utf-8", errors="replace")
+        # WHY: decoding the bytes with the same unknown MIME charset again aborts the entire document scan.
+        content = decode_text_bytes(part.get_payload(decode=True) or b"")
     if not isinstance(content, str):
         return ""
     if content_type == "text/html":

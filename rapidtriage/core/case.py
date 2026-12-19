@@ -283,12 +283,24 @@ def upsert_bookmark(
     )
     existing = find_existing_bookmark(
         bookmarks,
-        bookmark_id=bookmark_id,
         stable_key=stable_key,
         source_path=source_path,
         source_pointer=source_pointer,
         snapshot=snapshot,
     )
+    # WHY: a fresh verdict can reassign a named bookmark. A tag edit must never move a
+    # decision to another row, and two bookmarked rows cannot share the same ID.
+    prior_id = str(existing.get("bookmark_id") or "").strip() if existing is not None else ""
+    requested_id = (bookmark_id or "").strip()
+    bookmark_id = requested_id or prior_id or stable_key
+    reassigned = False
+    for other in bookmarks:
+        if not isinstance(other, dict) or other is existing or other.get("bookmark_id") != bookmark_id:
+            continue
+        if existing is not None or not requested_id or review_status is None:
+            raise CaseBookmarkError("이 북마크 ID는 다른 행에 사용 중입니다. 다른 ID를 지정하세요.")
+        existing = other
+        reassigned = True
     merged_tags = normalize_tags(tags)
     reference = build_bookmark_reference(
         source_command=source_command,
@@ -302,7 +314,7 @@ def upsert_bookmark(
     if existing is None:
         normalized_review_status = normalize_review_status(review_status)
         record = {
-            "bookmark_id": bookmark_id.strip() if bookmark_id else stable_key,
+            "bookmark_id": bookmark_id,
             "created_at": now,
             "updated_at": now,
             **({"created_by": actor, "updated_by": actor} if actor else {}),
@@ -332,7 +344,6 @@ def upsert_bookmark(
         bookmarks.append(record)
         return
 
-    existing_bookmark_id = bookmark_id.strip() if bookmark_id else str(existing.get("bookmark_id") or "").strip() or stable_key
     prior_tags = normalize_tags(existing.get("tags", []))
     created_at_value = existing.get("created_at")
     created_at = str(created_at_value) if isinstance(created_at_value, str) and created_at_value else now
@@ -344,21 +355,16 @@ def upsert_bookmark(
     prior_review = existing.get("review")
     prior_review_mapping = prior_review if isinstance(prior_review, Mapping) else {}
     review = merge_review_state(
-        prior_review_mapping,
+        {} if reassigned else prior_review_mapping,
         review_status=review_status,
         include_in_report=include_in_report,
         reviewed_at=now,
     )
     removed = set(normalize_tags(remove_tags))
-    if merged_tags:
-        next_tags = normalize_tags([*prior_tags, *merged_tags])
-    else:
-        next_tags = list(prior_tags)
+    next_tags = merged_tags if reassigned else normalize_tags([*prior_tags, *merged_tags])
     if removed:
         next_tags = [tag for tag in next_tags if tag not in removed]
-    if merged_tags and not next_tags:
-        next_tags = []
-    next_note = note if note is not None else prior_note
+    next_note = note if note is not None else ("" if reassigned else prior_note)
     changed_fields = changed_review_fields(
         prior_tags=prior_tags,
         next_tags=next_tags,
@@ -367,6 +373,8 @@ def upsert_bookmark(
         prior_review=prior_review_mapping,
         next_review=review,
     )
+    if reassigned:
+        changed_fields.append("reference")
     if changed_fields:
         updated_by = actor
         review_history.append(
@@ -382,7 +390,7 @@ def upsert_bookmark(
             )
         )
     existing.clear()
-    existing["bookmark_id"] = existing_bookmark_id
+    existing["bookmark_id"] = bookmark_id
     existing["created_at"] = created_at
     existing["updated_at"] = now
     if isinstance(created_by, str) and created_by:
@@ -401,23 +409,19 @@ def upsert_bookmark(
 def find_existing_bookmark(
     bookmarks: list[object],
     *,
-    bookmark_id: str | None,
     stable_key: str,
     source_path: Path,
     source_pointer: str,
     snapshot: Mapping[str, object],
 ) -> dict[str, object] | None:
-    """The bookmark of this row: same ``bookmark_id``, same stable key (row content
+    """The bookmark of this row: same stable key (row content
     included), or a bookmark saved before row digests existed that points at the
     same output row and recorded the same snapshot. A different row at the same
     pointer or instant never matches."""
-    normalized_bookmark_id = bookmark_id.strip() if bookmark_id else None
     normalized_source_path = str(source_path)
     for item in bookmarks:
         if not isinstance(item, dict):
             continue
-        if normalized_bookmark_id and item.get("bookmark_id") == normalized_bookmark_id:
-            return item
         reference = item.get("reference")
         if not isinstance(reference, Mapping):
             continue

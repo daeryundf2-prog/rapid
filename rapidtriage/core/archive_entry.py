@@ -17,7 +17,13 @@ from pathlib import Path, PurePosixPath
 from typing import BinaryIO
 
 from .image_io import PILLOW_HEADER_ONLY_FORMATS, webp_size_from_prefix
-from .source_reader import ARCHIVED_SOURCE_SEPARATOR, zip_info_modified_at
+from .source_reader import (
+    AMBIGUOUS_ENTRY_MESSAGE,
+    ARCHIVED_SOURCE_SEPARATOR,
+    SourceReadError,
+    find_zip_entry,
+    zip_info_modified_at,
+)
 
 # Largest member served as bytes (the console renders PDFs up to the same size inline).
 ARCHIVE_ENTRY_MAX_BYTES = 256 * 1024 * 1024
@@ -177,9 +183,11 @@ def resolve_archive_entry(archive_path: Path, entry_name: str) -> ArchiveEntry:
         raise ArchiveEntryError(UNSAFE_NAME_MESSAGE, status=400)
     with _open_zip(archive_path) as archive:
         try:
-            info = archive.getinfo(entry_name)
+            _, info = find_zip_entry(archive, entry_name, exact_only=True)
         except KeyError as exc:
             raise ArchiveEntryError(MISSING_ENTRY_MESSAGE, status=404) from exc
+        except SourceReadError as exc:
+            raise ArchiveEntryError(str(exc), status=422) from exc
     reason = refusal_reason(info)
     if reason is not None:
         raise ArchiveEntryError(reason, status=422)
@@ -307,6 +315,15 @@ def list_archive_entries(
                 "refusal_reason": reason or "",
             }
         )
+    # WHY: a ZIP name may repeat on another page. Count only this page's names to bound memory.
+    counts = {entry["name"]: 0 for entry in entries if entry["openable"]}
+    if counts:
+        for info in infos:
+            if info.filename in counts:
+                counts[info.filename] += 1
+        for entry in entries:
+            if counts.get(entry["name"], 0) > 1:
+                entry.update(openable=False, refusal_reason=AMBIGUOUS_ENTRY_MESSAGE)
     return {
         "path": str(archive_path),
         "container_type": "zip",

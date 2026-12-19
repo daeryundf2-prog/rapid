@@ -342,10 +342,12 @@ def normalize_timestamp(value: object) -> str:
     if text.isdigit():
         timestamp = int(text)
         if timestamp > 10_000_000_000_000:
-            timestamp = timestamp // 1_000_000
+            elapsed = dt.timedelta(microseconds=timestamp)
         elif timestamp > 10_000_000_000:
-            timestamp = timestamp // 1000
-        return dt.datetime.fromtimestamp(timestamp, dt.timezone.utc).isoformat()
+            elapsed = dt.timedelta(milliseconds=timestamp)
+        else:
+            elapsed = dt.timedelta(seconds=timestamp)
+        return (dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc) + elapsed).isoformat()
     try:
         return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).isoformat()
     except ValueError:

@@ -1,0 +1,69 @@
+"""A ZIP locator must identify the same member for preview, hashing and byte reads."""
+
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from rapidtriage.core.archive_entry import (
+    ArchiveEntryError,
+    list_archive_entries,
+    resolve_archive_entry,
+)
+from rapidtriage.core.source_reader import (
+    SourceReadError,
+    build_archived_source_preview,
+    parse_archived_source_request,
+)
+
+
+class ZipEntryIdentityTests(unittest.TestCase):
+    def test_spaces_in_member_name_are_part_of_the_locator(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "export.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("notes.txt", "other")
+                archive.writestr(" notes.txt ", "reviewed")
+            request = parse_archived_source_request(f"{path}:: notes.txt ")
+            preview, metadata = build_archived_source_preview(
+                path, entry_name=request["entry_name"], max_chars=100, hex_bytes=20
+            )
+            self.assertEqual(preview["text"], "reviewed")
+            self.assertEqual(metadata["archive_entry_index"], 1)
+
+    def test_duplicate_names_are_ambiguous_even_on_separate_pages(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "notes.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("notes.txt", "first")
+                archive.writestr("Notes.txt", "distinct")
+                with self.assertWarns(UserWarning):
+                    archive.writestr("notes.txt", "replacement")
+
+            with self.subTest("preview"), self.assertRaises(SourceReadError):
+                build_archived_source_preview(path, entry_name="notes.txt", max_chars=100, hex_bytes=20)
+            with self.subTest("bytes"), self.assertRaises(ArchiveEntryError):
+                resolve_archive_entry(path, "notes.txt")
+            for offset in (0, 2):
+                with self.subTest(offset=offset):
+                    page = list_archive_entries(path, offset=offset, limit=1)
+                    self.assertEqual(page["total"], 3)
+                    self.assertFalse(page["entries"][0]["openable"])
+                    self.assertTrue(page["entries"][0]["refusal_reason"])
+
+            preview, metadata = build_archived_source_preview(path, entry_name="Notes.txt", max_chars=100, hex_bytes=20)
+            self.assertEqual(metadata["archive_entry_index"], 1)
+            self.assertEqual(preview["text"], "distinct")
+            self.assertEqual(resolve_archive_entry(path, "Notes.txt").size, 8)
+
+    def test_case_insensitive_fallback_requires_one_match(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "export.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr("Notes.txt", "first")
+                archive.writestr("notes.txt", "second")
+                archive.writestr("other.txt", "third")
+            with self.assertRaises(SourceReadError):
+                build_archived_source_preview(path, entry_name="NOTES.txt", max_chars=100, hex_bytes=20)
+            _, metadata = build_archived_source_preview(path, entry_name="OTHER.txt", max_chars=100, hex_bytes=20)
+            self.assertEqual(metadata["archive_entry_index"], 2)
