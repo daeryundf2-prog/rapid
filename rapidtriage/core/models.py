@@ -61,7 +61,20 @@ class DocumentCandidate:
     modified_at_origin: str = ""
 
     def to_dict(self) -> dict[str, object]:
-        return asdict(self)
+        return {
+            "path": self.path,
+            "kind": self.kind,
+            "size": self.size,
+            "modified_at": self.modified_at,
+            "text_status": self.text_status,
+            "extraction_method": self.extraction_method,
+            "text_length": self.text_length,
+            "encrypted": self.encrypted,
+            "text_reason": self.text_reason,
+            "matched": self.matched,
+            "matched_keywords": self.matched_keywords.copy(),
+            "modified_at_origin": self.modified_at_origin,
+        }
 
 
 @dataclass

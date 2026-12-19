@@ -9,6 +9,7 @@ import unittest
 import warnings
 import zipfile
 from collections.abc import Callable, Sequence
+from dataclasses import asdict
 from datetime import date, datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -20,6 +21,7 @@ from rapidtriage.core.docs import (
     MAX_EXTRACT_TEXT_BYTES,
     MAX_ZIP_TEXT_MEMBER_COUNT,
     TextExtractionTooLarge,
+    build_docs_index,
     extract_document_text,
     extract_redacted_text,
     extract_text,
@@ -29,8 +31,10 @@ from rapidtriage.core.docs import (
     run_docs_search,
     scan_document_candidates,
     search_docs_index_payload,
+    tokenize_index_terms,
     write_result,
 )
+from rapidtriage.core.models import DocumentCandidate
 from rapidtriage.core.safe_xml import UnsafeXmlError
 
 
@@ -1024,6 +1028,30 @@ class RapidTriageDocsTests(unittest.TestCase):
             self.assertIn(".msg", payload["summary"]["supported_extensions"])
             self.assertIn(".pst", payload["summary"]["supported_extensions"])
             self.assertIn(".ost", payload["summary"]["supported_extensions"])
+
+    def test_candidate_export_keeps_field_order_and_independent_keywords(self) -> None:
+        candidate = DocumentCandidate(
+            "계약.txt", "txt", 12, "2026-01-01", text_status="ok", extraction_method="txt-text",
+            text_length=4, matched=True, matched_keywords=["계약", "서류"], modified_at_origin="listing",
+        )
+        row = candidate.to_dict()
+        self.assertEqual(list(row.items()), list(asdict(candidate).items()))
+        candidate.matched_keywords.clear()
+        self.assertEqual(row["matched_keywords"], ["계약", "서류"])
+
+    def test_index_keeps_token_order_counts_and_boundaries_after_casefold(self) -> None:
+        prefix = "A" * 255
+        text = f"Straße STRASSE Cafe\u0301 İK ß {prefix}ßz {prefix}St"
+        capped = "a" * 255 + "s"
+        self.assertEqual(tokenize_index_terms(text), ["strasse", "strasse", "café", "i\u0307k", capped, capped])
+        candidates = [DocumentCandidate(name, "txt", 0, "") for name in ("mixed.txt", "empty.txt", "short.txt")]
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            index = build_docs_index(Path(tmp_dir), candidates, {"mixed.txt": text, "short.txt": "x"})
+        self.assertEqual(list(index["terms"]), [capped, "café", "i\u0307k", "strasse"])
+        self.assertEqual(index["terms"][capped], [{"document_id": 0, "count": 2}])
+        self.assertEqual([row["token_count"] for row in index["documents"]], [6, 0, 0])
+        self.assertEqual(index["summary"]["indexed_document_count"], 2)
+        self.assertEqual(index["summary"]["token_occurrence_count"], 6)
 
     def test_docs_command_can_write_processed_text_index_sidecar(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
