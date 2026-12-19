@@ -117,6 +117,9 @@ LNK_FLAG_NAMES = {
     0x00000020: "HasArguments",
     0x00000040: "HasIconLocation",
     0x00000080: "IsUnicode",
+    0x00000200: "HasExpString",
+    0x00100000: "DisableLinkPathTracking",
+    0x02000000: "PreferEnvironmentPath",
 }
 LNK_FILE_ATTRIBUTE_NAMES = {
     0x00000001: "READONLY",
@@ -559,6 +562,7 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         }
 
     link_flags = read_u32(data, 0x14)
+    link_flag_names = flag_names(link_flags, LNK_FLAG_NAMES)
     file_attributes = read_u32(data, 0x18)
     shell_item_metadata = parse_lnk_shell_item_metadata(data, link_flags)
     string_data, string_offset = parse_lnk_string_data(data, link_flags)
@@ -570,19 +574,28 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         if isinstance(block.get("property_store_data"), dict)
     ]
     id_list_path = lnk_id_list_path(data, link_flags)
-    target_path = first_non_empty(
-        link_info.get("full_path"),
-        string_data.get("relative_path"),
-        id_list_path,
-        next(iter(embedded_paths), ""),
+    target_path = first_non_empty(link_info.get("full_path"), string_data.get("relative_path"), id_list_path)
+    environment_target = next(
+        (str(block["environment_target"]) for block in extra_data_blocks if block.get("environment_target")), ""
     )
-    if link_info.get("full_path"):
+    # WHY: The MS-SHLLINK specification (§§2.1.1, 2.5.4) identifies the stored target.
+    # A path scan can pick the working directory, and expanding variables would use the analyst's host.
+    if (
+        environment_target
+        and "HasExpString" in link_flag_names
+        and "DisableLinkPathTracking" not in link_flag_names
+        and (not target_path or "PreferEnvironmentPath" in link_flag_names)
+    ):
+        target_path = environment_target
+        target_path_source = "extra-data:environment-variable"
+    elif link_info.get("full_path"):
         target_path_source = f"link-info:{link_info.get('full_path_source', '')}"
     elif string_data.get("relative_path"):
         target_path_source = "string-data:relative-path"
     elif id_list_path:
         target_path_source = "link-target-id-list"
     elif embedded_paths:
+        target_path = embedded_paths[0]
         target_path_source = "embedded-path-string-scan"
     else:
         target_path_source = ""
@@ -614,7 +627,7 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         "lnk_parse_status": "parsed",
         "lnk_header_size": read_u32(data, 0),
         "link_flags": link_flags,
-        "link_flag_names": flag_names(link_flags, LNK_FLAG_NAMES),
+        "link_flag_names": link_flag_names,
         "file_attributes": file_attributes,
         "file_attribute_names": flag_names(file_attributes, LNK_FILE_ATTRIBUTE_NAMES),
         "target_created_at": windows_filetime_to_iso(read_u64(data, 0x1C)),
@@ -644,9 +657,7 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
             for block in extra_data_blocks
             if block.get("known_folder_id")
         ],
-        "environment_target": next(
-            (str(block.get("environment_target")) for block in extra_data_blocks if block.get("environment_target")), ""
-        ),
+        "environment_target": environment_target,
         "embedded_paths": paths,
         "description": string_data.get("description", ""),
         "relative_path": string_data.get("relative_path", ""),
@@ -672,7 +683,7 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
                 "target_created_at": windows_filetime_to_iso(read_u64(data, 0x1C)),
                 "target_accessed_at": windows_filetime_to_iso(read_u64(data, 0x24)),
                 "target_modified_at": windows_filetime_to_iso(read_u64(data, 0x2C)),
-                "link_flag_names": flag_names(link_flags, LNK_FLAG_NAMES),
+                "link_flag_names": link_flag_names,
                 "source_path": "",
                 "source_hashes": {},
             }
@@ -1630,8 +1641,13 @@ def lnk_target_context_citation_profile(details: Mapping[str, object]) -> dict[s
         {"field": "show_command", "structure": "ShellLinkHeader", "offset": 0x3C, "size": 4, "value": int(details.get("show_command") or 0)},
         {"field": "hot_key", "structure": "ShellLinkHeader", "offset": 0x40, "size": 2, "value": int(details.get("hot_key") or 0)},
     ]
+    target_structure = (
+        "EnvironmentVariableDataBlock"
+        if details.get("target_path_source") == "extra-data:environment-variable"
+        else "LinkInfo/StringData/embedded path"
+    )
     string_fields = [
-        {"field": "target_path", "structure": "LinkInfo/StringData/embedded path", "value": target_context["target_path"]},
+        {"field": "target_path", "structure": target_structure, "value": target_context["target_path"]},
         {"field": "working_dir", "structure": "StringData", "value": target_context["working_dir"]},
         {"field": "relative_path", "structure": "StringData", "value": target_context["relative_path"]},
         {"field": "command_line_arguments", "structure": "StringData", "value": target_context["command_line_arguments"]},

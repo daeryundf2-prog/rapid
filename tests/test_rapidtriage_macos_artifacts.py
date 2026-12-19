@@ -48,6 +48,36 @@ class KakaoTalkMacOsCsvTests(unittest.TestCase):
 
 
 class RapidTriageMacOsArtifactsTests(unittest.TestCase):
+    def test_safari_history_uses_latest_visit_title_when_items_have_no_title(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            history = root / "Users" / "analyst" / "Library" / "Safari" / "History.db"
+            history.parent.mkdir(parents=True)
+            connection = sqlite3.connect(history)
+            try:
+                connection.executescript("""
+                    CREATE TABLE history_items (id INTEGER PRIMARY KEY, url TEXT);
+                    CREATE TABLE history_visits (
+                        id INTEGER PRIMARY KEY, history_item INTEGER, visit_time REAL, title TEXT
+                    );
+                    INSERT INTO history_items VALUES (1, 'https://example.test/report');
+                    INSERT INTO history_visits VALUES (1, 1, 60.5, 'Latest title');
+                    INSERT INTO history_visits VALUES (2, 1, 30.0, 'Old title');
+                """)
+            finally:
+                connection.close()
+            browsers = [
+                row.details for row in MacOsSystemArtifactsProvider().collect(root)
+                if row.artifact_type == "macos-browser-history-downloads"
+            ]
+        self.assertEqual(len(browsers), 1)
+        self.assertEqual(browsers[0]["browser"], "safari")
+        visit, = browsers[0]["history"]
+        self.assertEqual(visit["url"], "https://example.test/report")
+        self.assertEqual(visit["title"], "Latest title")
+        self.assertEqual(visit["visit_count"], 2)
+        self.assertEqual(visit["last_visited_at"], "2001-01-01T00:01:00.500000+00:00")
+
     def test_kakaotalk_macos_public_derivation_vectors_are_stable(self) -> None:
         uuid = "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE"
         user_id = 12345

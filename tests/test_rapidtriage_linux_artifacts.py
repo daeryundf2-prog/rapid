@@ -13,6 +13,74 @@ from rapidtriage.core.triage_rules.catalog import load_catalog
 
 
 class RapidTriageLinuxArtifactsTests(unittest.TestCase):
+    def test_zsh_extended_history_keeps_start_time_and_literal_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            home = root / "home" / "analyst"
+            home.mkdir(parents=True)
+            (home / ".zsh_history").write_text(
+                ": 1700000000:42;pwd; date\n: note; echo done\n: 1700000001:0;ls\n: 1700000002;date\n",
+                encoding="utf-8",
+            )
+            rows = [
+                (row.details["command"], row.details["timestamp"])
+                for row in LinuxSystemArtifactsProvider().collect(root)
+                if row.artifact_type == "linux-shell-history"
+            ]
+        self.assertEqual(rows, [
+            ("pwd; date", "2023-11-14T22:13:20+00:00"),
+            (": note; echo done", ""),
+            ("ls", "2023-11-14T22:13:21+00:00"),
+            ("date", "2023-11-14T22:13:22+00:00"),
+        ])
+
+    def test_dpkg_status_events_identify_the_package_after_the_state(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            log = root / "var" / "log" / "dpkg.log"
+            log.parent.mkdir(parents=True)
+            log.write_text(
+                "2024-04-27 12:00:00 install demo:amd64 <none> 1.0\n"
+                "2024-04-27 12:00:01 status unpacked demo:amd64 1.0\n"
+                "2024-04-27 12:00:02 status installed demo:amd64 1.0\n"
+                "2024-04-27 12:00:03 status half-installed\n"
+                "2024-04-27 12:00:04 remove demo:amd64 1.0 <none>\n",
+                encoding="utf-8",
+            )
+            rows = [
+                (row.details["source_index"], row.details["action"], row.details["package"], row.details.get("status"))
+                for row in LinuxSystemArtifactsProvider().collect(root)
+                if row.artifact_type == "linux-package-event"
+            ]
+        self.assertEqual(rows, [
+            (0, "install", "demo", None),
+            (1, "status", "demo", "unpacked"),
+            (2, "status", "demo", "installed"),
+            (4, "remove", "demo", None),
+        ])
+
+    def test_damaged_audit_time_does_not_hide_later_events_or_their_milliseconds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            log = root / "var" / "log" / "audit" / "audit.log"
+            log.parent.mkdir(parents=True)
+            log.write_text(
+                "type=SYSCALL msg=audit(1700000000.012:41): uid=1000\n"
+                "type=PATH msg=audit(1700000000..3:42): name=demo\n"
+                "type=USER_CMD msg=audit(1700000000.345:43): uid=1000 msg='cwd=/demo'\n",
+                encoding="utf-8",
+            )
+            rows = [
+                (row.details["source_index"], row.details["audit_serial"], row.details["timestamp"])
+                for row in LinuxSystemArtifactsProvider().collect(root)
+                if row.artifact_type == "linux-auditd-event"
+            ]
+        self.assertEqual(rows, [
+            (0, "41", "2023-11-14T22:13:20.012000+00:00"),
+            (1, "42", ""),
+            (2, "43", "2023-11-14T22:13:20.345000+00:00"),
+        ])
+
     def test_parser_exposes_linux_system_collector_kind(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices

@@ -224,19 +224,26 @@ def extract_safari_history(history_db: Path) -> list[dict[str, object]]:
         with open_sqlite_snapshot(history_db) as connection:
             if not sqlite_table_exists(connection, "history_items") or not sqlite_table_exists(connection, "history_visits"):
                 return []
+            title = "NULL"
+            if "title" in table_columns(connection, "history_items"):
+                title = "i.title"
+            elif "title" in table_columns(connection, "history_visits"):
+                title = "v.title"
             rows = []
             for row in connection.execute(
-                """
-                SELECT
-                    history_items.url AS url,
-                    history_items.title AS title,
-                    COUNT(history_visits.id) AS visit_count,
-                    MAX(history_visits.visit_time) AS last_visit_time
-                FROM history_items
-                LEFT JOIN history_visits ON history_visits.history_item = history_items.id
-                WHERE history_items.url IS NOT NULL AND history_items.url != ''
-                GROUP BY history_items.id, history_items.url, history_items.title
-                ORDER BY last_visit_time DESC, history_items.url ASC
+                f"""
+                SELECT url, title, visit_count, last_visit_time FROM (
+                    SELECT i.url, {title} AS title, v.visit_time AS last_visit_time,
+                           COUNT(v.id) OVER (PARTITION BY i.id) AS visit_count,
+                           ROW_NUMBER() OVER (
+                               PARTITION BY i.id ORDER BY v.visit_time DESC, v.id DESC
+                           ) AS visit_rank
+                    FROM history_items AS i
+                    LEFT JOIN history_visits AS v ON v.history_item = i.id
+                    WHERE i.url IS NOT NULL AND i.url != ''
+                )
+                WHERE visit_rank = 1
+                ORDER BY last_visit_time DESC, url ASC
                 """
             ):
                 rows.append(
