@@ -215,7 +215,11 @@ def tracker_host(url: str) -> str:
         return ""
     if not parts.scheme or not host:
         return ""
-    return f"{parts.scheme.lower()}://{host}{f':{port}' if port else ''}"
+    # WHY: RFC 3986 brackets distinguish the tracker endpoints [::1]:443 and [::1:443].
+    netloc = f"[{host}]" if ":" in host else host
+    if port is not None:
+        netloc = f"{netloc}:{port}"
+    return f"{parts.scheme.lower()}://{netloc}"
 
 
 def _trackers(*values: object) -> list[str]:
