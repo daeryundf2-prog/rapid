@@ -1641,8 +1641,8 @@ def normalize_mail_thread_subject(subject: str) -> str:
 
 
 def normalize_google_location(row: Mapping[str, object]) -> dict[str, object]:
-    latitude = e7_to_decimal(row.get("latitudeE7") or row.get("latitude_e7"))
-    longitude = e7_to_decimal(row.get("longitudeE7") or row.get("longitude_e7"))
+    latitude = e7_to_decimal(first_value(row, ("latitudeE7", "latitude_e7")))
+    longitude = e7_to_decimal(first_value(row, ("longitudeE7", "longitude_e7")))
     timestamp = normalize_timestamp(row.get("timestamp") or row.get("timestampMs") or row.get("time"))
     accuracy = optional_text(row.get("accuracy") or row.get("accuracyMeters"))
     return {
