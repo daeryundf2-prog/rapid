@@ -34,6 +34,31 @@ class RapidTriageLinuxArtifactsTests(unittest.TestCase):
             ("date", "2023-11-14T22:13:22+00:00"),
         ])
 
+    def test_dpkg_status_events_identify_the_package_after_the_state(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            log = root / "var" / "log" / "dpkg.log"
+            log.parent.mkdir(parents=True)
+            log.write_text(
+                "2024-04-27 12:00:00 install demo:amd64 <none> 1.0\n"
+                "2024-04-27 12:00:01 status unpacked demo:amd64 1.0\n"
+                "2024-04-27 12:00:02 status installed demo:amd64 1.0\n"
+                "2024-04-27 12:00:03 status half-installed\n"
+                "2024-04-27 12:00:04 remove demo:amd64 1.0 <none>\n",
+                encoding="utf-8",
+            )
+            rows = [
+                (row.details["source_index"], row.details["action"], row.details["package"], row.details.get("status"))
+                for row in LinuxSystemArtifactsProvider().collect(root)
+                if row.artifact_type == "linux-package-event"
+            ]
+        self.assertEqual(rows, [
+            (0, "install", "demo", None),
+            (1, "status", "demo", "unpacked"),
+            (2, "status", "demo", "installed"),
+            (4, "remove", "demo", None),
+        ])
+
     def test_parser_exposes_linux_system_collector_kind(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices

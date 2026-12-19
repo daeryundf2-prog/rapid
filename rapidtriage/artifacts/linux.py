@@ -452,7 +452,7 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         if not path.is_file():
             continue
         source_hashes, lines = yield from hashed_text_lines(path, max_lines=MAX_LOG_LINES)
-        for index, row in enumerate(parse_dpkg_log(lines)):
+        for row in parse_dpkg_log(lines):
             yield ArtifactRecord(
                 provider=LinuxSystemArtifactsProvider.name,
                 artifact_type="linux-package-event",
@@ -465,7 +465,6 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "reportability": "triage",
                     "source_path": str(path.resolve()),
                     "source_hashes": source_hashes,
-                    "source_index": index,
                     **row,
                 },
             )
@@ -502,15 +501,20 @@ def dpkg_package_payload(row: dict[str, str]) -> dict[str, object]:
 
 def parse_dpkg_log(lines: list[str]) -> list[dict[str, object]]:
     rows: list[dict[str, object]] = []
-    for line in lines:
+    for index, line in enumerate(lines):
         parts = line.split()
         if len(parts) < 4 or parts[2] not in {"install", "upgrade", "remove", "purge", "status"}:
             continue
+        is_status = parts[2] == "status"
+        if is_status and len(parts) < 5:
+            continue
         rows.append(
             {
+                "source_index": index,
                 "timestamp": f"{parts[0]}T{parts[1]}",
                 "action": parts[2],
-                "package": parts[3].split(":", 1)[0],
+                "package": parts[4 if is_status else 3].split(":", 1)[0],
+                **({"status": parts[3]} if is_status else {}),
                 "raw_preview": line[:1000],
             }
         )
