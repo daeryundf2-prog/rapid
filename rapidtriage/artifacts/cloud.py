@@ -2299,7 +2299,7 @@ def normalize_cloud_message(row: Mapping[str, object], *, source_path: str) -> d
 
 
 def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
-    operation = optional_text(first_value(row, ("operation", "activity", "eventName", "action", "Operation")))
+    operation = optional_text(first_value(row, ("operation", "activity", "eventName", "action", "Operation", "operations")))
     service = service_from_path(
         source_path,
         default="microsoft-365-audit" if "microsoft" in source_path.lower() or "m365" in source_path.lower() else "cloud-audit",
@@ -2309,14 +2309,19 @@ def normalize_cloud_audit(row: Mapping[str, object], *, source_path: str) -> dic
     return {
         "service": service,
         "event_type": "audit",
-        "timestamp": normalize_timestamp(first_value(row, ("creationTime", "createdDateTime", "time", "timestamp", "date"))),
+        "timestamp": normalize_timestamp(
+            first_value(row, ("creationTime", "createdDateTime", "time", "timestamp", "date", "creationDate"))
+        ),
         "operation": operation,
-        "actor": optional_text(first_value(row, ("actor", "userId", "user", "userPrincipalName", "Actor"))),
+        "actor": optional_text(first_value(row, ("actor", "userId", "user", "userPrincipalName", "Actor", "userIds"))),
         "ip_address": optional_text(first_value(row, ("ipAddress", "clientIP", "clientIp", "ClientIP"))),
         "user_agent": optional_text(first_value(row, ("userAgent", "UserAgent"))),
         "object_id": optional_text(first_value(row, ("objectId", "itemName", "target", "resource"))),
         "risk_flags": cloud_audit_risk_flags(operation, row),
-        "validation_checks": cloud_validation_checks(row, required=("operation", "activity", "creationTime", "actor")),
+        "validation_checks": cloud_validation_checks(
+            row,
+            required=("operation", "operations", "activity", "creationTime", "creationDate", "actor", "userId", "userIds"),
+        ),
         "commercial_grade_blockers": cloud_blockers("cloud-audit"),
         "raw": dict(row),
     }
