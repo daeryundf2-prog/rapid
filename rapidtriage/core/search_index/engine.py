@@ -214,8 +214,8 @@ HashsetResolver = Callable[[str], Path | None]
 
 @functools.lru_cache(maxsize=256)
 def _word_regex(term: str) -> re.Pattern[str]:
-    # Seek the first literal before checking the boundary, so repeated prefixes
-    # fail early. DOTALL lets the lookbehind span a literal newline as well.
+    # WHY: Seeking the first literal skips unrelated offsets. Check the boundary
+    # before the rest of the term, even when the first character is a newline.
     left = r"(?<!\w.)" if term else r"(?<!\w)"
     return re.compile(re.escape(term[:1]) + left + re.escape(term[1:]) + r"(?!\w)", re.IGNORECASE | re.DOTALL)
 
@@ -252,7 +252,7 @@ def sx_near(text: object, left: object, right: object, distance: object) -> int:
         return 0
 
     def remaining_hits(needle: str, index: int) -> Iterator[int]:
-        for _ in range(999):  # The first hit is already known.
+        for _ in range(999):  # WHY: The initial offset counts toward the 1,000-hit cap.
             index = folded.find(needle, index + 1)
             if index < 0:
                 break
@@ -263,15 +263,15 @@ def sx_near(text: object, left: object, right: object, distance: object) -> int:
     if lo > hi:
         lo, hi, earlier, later = hi, lo, later, earlier
     while lo != hi:
-        # Only the last hit at or before hi can be closest. Save the first
-        # hit past hi to bound the next interval with the roles reversed.
+        # WHY: Word positions never decrease with offset, so only the last hit
+        # at or before hi can be closest. The next hit bounds the reversed pair.
         for following in earlier:
             if following > hi:
                 break
             lo = following
         else:
             following = None
-        # Count word starts in (lo, hi]. Leading punctuation belongs to word zero.
+        # WHY: Offsets before the first word also map to word zero, so skip its start.
         pos = max(lo, first_word.start()) + 1
         remaining = limit
         while (start := _WORD_START_RE.search(folded, pos, hi + 1)) is not None:

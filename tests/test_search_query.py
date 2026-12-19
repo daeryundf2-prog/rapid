@@ -191,7 +191,7 @@ class NearFunctionTests(unittest.TestCase):
     def test_near_matches_reference_for_random_overlapping_phrases(self) -> None:
         generator = random.Random(1219)
         for case in range(1000):
-            # Sample both phrases from the text so missing hits cannot mask distance errors.
+            # WHY: Sampling at known hit offsets keeps missing phrases from masking distance errors.
             text = "..." + "".join(generator.choices(["aaa", "A", "가", "ß", "_", " ", ".", "\n"], k=40))
             a, b = generator.randrange(len(text)), generator.randrange(len(text))
             left = text[a:a + generator.randint(1, 4)]
