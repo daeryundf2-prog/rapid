@@ -203,7 +203,7 @@ class BrowserProviderTests(unittest.TestCase):
         browsers = {record.details.get("browser") for record in records if record.artifact_type == "browser-visit"}
         self.assertEqual(browsers, {"360se", "yandex"})
         candidates = [record for record in records if record.artifact_type == "location-url-candidate"]
-        # One candidate per (browser, profile, URL, time): the URL row's last visit equals its visit row.
+        # WHY: a user's history and visit rows share a timestamp for the last visit and describe one artifact.
         self.assertEqual(len(candidates), 3)
         by_provider = {record.details["map_provider"]: record.details for record in candidates}
         self.assertEqual(set(by_provider), {"google-maps", "naver-map", "kakao-map"})
@@ -214,6 +214,24 @@ class BrowserProviderTests(unittest.TestCase):
             self.assertTrue(details["parser_version"].startswith("map-url-location"))
             self.assertTrue(str(details["source_path"]).endswith("History"))
             self.assertIn(details["source_artifact_type"], {"browser-history", "browser-visit"})
+
+    def test_browser_candidates_keep_identical_visits_for_different_users(self) -> None:
+        urls = {
+            "location-url-candidate": GOOGLE_PLACE,
+            "web-upload-candidate": "https://mail.naver.com/json/write/upload",
+        }
+        for user in ("alice", "bob"):
+            self.user = self.root / "Users" / user
+            self.chromium_profile(("AppData", "Local", "Chromium", "User Data"), list(urls.values()))
+        records = self.collect()
+        for kind, url in urls.items():
+            with self.subTest(kind=kind):
+                for row_type in ("browser-visit", kind):
+                    users = [
+                        row.details["user"] for row in records
+                        if row.artifact_type == row_type and row.details["url"] == url
+                    ]
+                    self.assertCountEqual(users, ["alice", "bob"], row_type)
 
     def test_ga_cookies_parsed_without_client_id(self) -> None:
         t0 = webkit(VISIT)
