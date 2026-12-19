@@ -228,12 +228,9 @@ def collect_shell_history(user_root: Path) -> Iterable[ArtifactRecord]:
 
 
 def parse_shell_history_line(line: str) -> tuple[str, str]:
-    if line.startswith(": ") and ";" in line:
-        prefix, command = line.split(";", 1)
-        parts = prefix.split()
-        if len(parts) >= 2 and parts[1].isdigit():
-            return command.strip(), isoformat_from_unix(parts[1])
-        return command.strip(), ""
+    prefix = re.match(r"^: ([0-9]+)(?::[0-9]+)?;", line)
+    if prefix:
+        return line[prefix.end():].strip(), isoformat_from_unix(prefix[1])
     return line.strip(), ""
 
 

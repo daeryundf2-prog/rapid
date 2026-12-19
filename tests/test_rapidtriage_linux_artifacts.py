@@ -13,6 +13,27 @@ from rapidtriage.core.triage_rules.catalog import load_catalog
 
 
 class RapidTriageLinuxArtifactsTests(unittest.TestCase):
+    def test_zsh_extended_history_keeps_start_time_and_literal_commands(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            home = root / "home" / "analyst"
+            home.mkdir(parents=True)
+            (home / ".zsh_history").write_text(
+                ": 1700000000:42;pwd; date\n: note; echo done\n: 1700000001:0;ls\n: 1700000002;date\n",
+                encoding="utf-8",
+            )
+            rows = [
+                (row.details["command"], row.details["timestamp"])
+                for row in LinuxSystemArtifactsProvider().collect(root)
+                if row.artifact_type == "linux-shell-history"
+            ]
+        self.assertEqual(rows, [
+            ("pwd; date", "2023-11-14T22:13:20+00:00"),
+            (": note; echo done", ""),
+            ("ls", "2023-11-14T22:13:21+00:00"),
+            ("date", "2023-11-14T22:13:22+00:00"),
+        ])
+
     def test_parser_exposes_linux_system_collector_kind(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices
