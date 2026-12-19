@@ -379,6 +379,16 @@ def supported_collect_profiles() -> tuple[str, ...]:
 
 
 def build_collect_plan(root: Path | InputRoot, *, profile: str = "full", input_kind: str | None = None) -> dict[str, object]:
+    return _build_collect_plan(root, profile, input_kind)
+
+
+def _build_collect_plan(
+    root: Path | InputRoot,
+    profile: str,
+    input_kind: str | None,
+    *,
+    export_globs: dict[str, list[Path]] | None = None,
+) -> dict[str, object]:
     normalized_profile = profile.strip().lower()
     if normalized_profile not in PROFILE_TARGETS:
         supported = ", ".join(supported_collect_profiles())
@@ -389,7 +399,7 @@ def build_collect_plan(root: Path | InputRoot, *, profile: str = "full", input_k
     if root_path.exists() and not root_path.is_dir():
         raise CollectPlanError("collect-plan expects a mounted/exported folder root, not an evidence container file")
 
-    targets = [describe_target(root_path, target) for target in PROFILE_TARGETS[normalized_profile]]
+    targets = [describe_target(root_path, target, export_globs=export_globs) for target in PROFILE_TARGETS[normalized_profile]]
     return {
         "command": "collect-plan",
         "schema_version": COLLECT_PLAN_VERSION,
@@ -414,7 +424,8 @@ def run_collect_export(
     max_total_bytes: int = DEFAULT_COLLECT_EXPORT_MAX_TOTAL_BYTES,
     overwrite: bool = False,
 ) -> dict[str, object]:
-    plan = build_collect_plan(root, profile=profile, input_kind=input_kind)
+    export_globs: dict[str, list[Path]] = {}
+    plan = _build_collect_plan(root, profile, input_kind, export_globs=export_globs)
     root_path = Path(plan["root"])
     evidence_dir = output_dir / "evidence"
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -433,7 +444,7 @@ def run_collect_export(
         if target.get("label") in BROAD_DIRECTORY_LABELS:
             skipped.append(skip_record(target, reason="broad-directory-inventory-only"))
             continue
-        for source_path in iter_target_export_files(target):
+        for source_path in iter_target_export_files(target, export_globs):
             source_key = str(source_path.resolve())
             if source_key in seen_sources:
                 skipped.append(skip_record(target, source_path=source_path, reason="duplicate-source"))
@@ -521,7 +532,9 @@ def run_collect_export(
     }
 
 
-def describe_target(root: Path, target: CollectTarget) -> dict[str, object]:
+def describe_target(
+    root: Path, target: CollectTarget, *, export_globs: dict[str, list[Path]] | None = None
+) -> dict[str, object]:
     base = {
         "category": target.category,
         "label": target.label,
@@ -533,6 +546,9 @@ def describe_target(root: Path, target: CollectTarget) -> dict[str, object]:
     }
     if target.kind == "glob":
         matches = sorted(root.glob(target.relative_path), key=lambda item: item.as_posix().lower())
+        # WHY: only the plan preview is capped. Export the same scan's full set under the export limits.
+        if export_globs is not None:
+            export_globs[target.relative_path] = matches
         visible_matches = [describe_path(match, root) for match in matches[:MAX_MATCHES_PER_TARGET]]
         base.update(
             {
@@ -551,12 +567,10 @@ def describe_target(root: Path, target: CollectTarget) -> dict[str, object]:
     return base
 
 
-def iter_target_export_files(target: Mapping[str, object]) -> Iterable[Path]:
+def iter_target_export_files(target: Mapping[str, object], export_globs: Mapping[str, list[Path]]) -> Iterable[Path]:
     if target.get("kind") == "glob":
-        for match in target.get("matches", []):
-            if not isinstance(match, Mapping) or not match.get("path"):
-                continue
-            yield from iter_exportable_files(Path(str(match["path"])))
+        for match in export_globs[str(target["relative_path"])]:
+            yield from iter_exportable_files(match)
         return
     if target.get("path"):
         yield from iter_exportable_files(Path(str(target["path"])))

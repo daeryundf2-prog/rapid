@@ -7,6 +7,7 @@ from pathlib import Path
 
 from rapidtriage.cli import main
 from rapidtriage.core.collect_plan import (
+    MAX_MATCHES_PER_TARGET,
     build_collect_plan,
     run_collect_export,
     supported_collect_profiles,
@@ -117,6 +118,25 @@ class RapidTriageCollectPlanTests(unittest.TestCase):
             self.assertTrue((output_dir / "evidence" / "Users" / "alice" / "Library" / "Safari" / "History.db").is_file())
             self.assertTrue(all(entry["sha256"] == entry["destination_sha256"] for entry in copied))
             self.assertIn("rapidtriage run", manifest["next_steps"][0])
+
+    def test_collect_export_applies_file_limit_beyond_glob_preview(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "source"
+            output = Path(tmp_dir) / "export"
+            (root / "analysis").mkdir(parents=True)
+            names = [f"analysis/event-{i:04d}.csv" for i in range(MAX_MATCHES_PER_TARGET + 2)]
+            for name in names:
+                (root / name).write_text(name, encoding="utf-8")
+
+            result = run_collect_export(root, output, copy_files=True, max_file_count=len(names) - 1)
+            target = next(t for t in result["plan"]["targets"] if t["relative_path"] == "analysis/*event*")
+            self.assertEqual(target["match_count"], len(names))
+            self.assertTrue(target["truncated"])
+            self.assertEqual(len(target["matches"]), MAX_MATCHES_PER_TARGET)
+            self.assertEqual(result["summary"]["copied_file_count"], len(names) - 1)
+            self.assertEqual((output / "evidence" / names[-2]).read_text(encoding="utf-8"), names[-2])
+            skipped = [row for row in result["skipped"] if row["reason"] == "max-file-count"]
+            self.assertEqual([Path(row["source_path"]) for row in skipped], [(root / names[-1]).resolve()])
 
     def test_collect_plan_rejects_container_files_until_mounted_or_exported(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
