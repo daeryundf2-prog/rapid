@@ -6,6 +6,7 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.core.case import (
+    CaseBookmarkError,
     create_or_update_case_payload,
     load_case_payload,
     save_case_payload,
@@ -47,6 +48,55 @@ def _timeline_payload() -> dict[str, object]:
 
 
 class BookmarkTagToggleTests(unittest.TestCase):
+    def test_generated_bookmark_id_must_also_be_unique(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            case = Path(tmp_dir) / "case.json"
+            source = Path(tmp_dir) / "timeline.json"
+            timeline = _timeline_payload()
+            source.write_text(json.dumps(timeline), encoding="utf-8")
+            target = {"source_path": source, "source_pointer": "/events/0"}
+            original = create_or_update_case_payload(case, **target)
+            generated = original["bookmarks"][0]["bookmark_id"]
+            timeline["events"] = [dict(TIMELINE_EVENT, details={"record_id": 2})]
+            source.write_text(json.dumps(timeline), encoding="utf-8")
+            _apply(case, bookmark_id=generated, **target)
+            source.write_text(json.dumps(_timeline_payload()), encoding="utf-8")
+            with self.assertRaises(CaseBookmarkError):
+                _apply(case, **target)
+
+    def test_bookmark_id_cannot_move_review_to_a_different_row(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            case = Path(tmp_dir) / "case.json"
+            source = Path(tmp_dir) / "timeline.json"
+            timeline = _timeline_payload()
+            first = dict(TIMELINE_EVENT, details={"record_id": 1})
+            second = dict(TIMELINE_EVENT, details={"record_id": 2})
+            timeline["events"] = [first, second]
+            timeline["summary"]["event_count"] = 2
+            source.write_text(json.dumps(timeline), encoding="utf-8")
+            _apply(case, source_path=source, source_pointer="/events/0", bookmark_id="A",
+                   note="reviewed first event", review_status="relevant", include_in_report=True)
+            saved = case.read_bytes()
+            with self.assertRaises(CaseBookmarkError):
+                _apply(case, source_path=source, source_pointer="/events/1", bookmark_id="A", tags=["p1"])
+            self.assertEqual(case.read_bytes(), saved)
+
+            # WHY: when both rows have bookmarks the row match can precede the conflicting ID.
+            _apply(case, source_path=source, source_pointer="/events/1", bookmark_id="B")
+            saved = case.read_bytes()
+            with self.assertRaises(CaseBookmarkError):
+                _apply(case, source_path=source, source_pointer="/events/0", bookmark_id="B")
+            self.assertEqual(case.read_bytes(), saved)
+
+            timeline["events"].reverse()
+            source.write_text(json.dumps(timeline), encoding="utf-8")
+            updated = _apply(case, source_path=source, source_pointer="/events/1", bookmark_id="A", tags=["p1"])
+            a, b = updated["bookmarks"]
+            self.assertEqual(a["reference"]["pointer"], "/events/1")
+            self.assertEqual(a["note"], "reviewed first event")
+            self.assertTrue(a["review"]["include_in_report"])
+            self.assertFalse(b["review"]["include_in_report"])
+
     def test_remove_tags_toggles_priority_tag_off(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
