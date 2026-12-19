@@ -177,6 +177,22 @@ class RapidTriageLinuxArtifactsTests(unittest.TestCase):
             self.assertTrue(Path(summary["outputs"]["artifacts_linux-system"]).is_file())
             self.assertGreaterEqual(summary["summary"]["artifacts"]["linux-system"]["artifact_count"], 1)
 
+    def test_spooled_crontabs_count_each_source_line_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "home").mkdir()
+            spool = root / "var" / "spool" / "cron"
+            (spool / "crontabs").mkdir(parents=True)
+            job = "0 9 * * * /usr/bin/date\n"
+            (spool / "crontabs" / "alice").write_text(job * 2, encoding="utf-8")
+            (spool / "bob").write_text(job, encoding="utf-8")
+            rows = [
+                (row.details["owner"], row.details["source_index"])
+                for row in LinuxSystemArtifactsProvider().collect(root)
+                if row.artifact_type == "linux-cron-entry"
+            ]
+        self.assertCountEqual(rows, [("alice", 0), ("alice", 1), ("bob", 0)])
+
     def test_user_crontab_without_user_field_keeps_full_command(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

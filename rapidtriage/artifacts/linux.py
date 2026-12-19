@@ -43,7 +43,6 @@ CRON_PATHS = (
     ("etc", "crontab"),
     ("etc", "cron.d"),
     ("var", "spool", "cron"),
-    ("var", "spool", "cron", "crontabs"),
 )
 AUTH_PATTERNS = (
     ("ssh-accepted", re.compile(r"Accepted \S+ for (?P<user>\S+) from (?P<src_ip>\S+) port (?P<src_port>\d+)")),
