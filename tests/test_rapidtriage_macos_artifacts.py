@@ -48,6 +48,20 @@ class KakaoTalkMacOsCsvTests(unittest.TestCase):
 
 
 class RapidTriageMacOsArtifactsTests(unittest.TestCase):
+    def test_truncated_launch_agent_xml_keeps_inventory_and_later_agents(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            agents = root / "Users" / "sample" / "Library" / "LaunchAgents"
+            agents.mkdir(parents=True)
+            (agents / "a-truncated.plist").write_bytes(b'<plist version="1.0"><dict><key>Label</key>')
+            (agents / "b-valid.plist").write_bytes(plistlib.dumps({"Label": "org.example.valid"}))
+            rows = [
+                (row.details["label"], row.details["coverage_status"])
+                for row in MacOsSystemArtifactsProvider().collect(root)
+                if row.artifact_type == "macos-launch-agent"
+            ]
+        self.assertEqual(rows, [("a-truncated", "inventory"), ("org.example.valid", "parsed")])
+
     def test_safari_history_uses_latest_visit_title_when_items_have_no_title(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
