@@ -61,6 +61,23 @@ class CrossDeviceIocTests(unittest.TestCase):
         self.assertEqual(devices["run-a"]["shared_count"], 1)
         self.assertEqual(devices["run-a"]["unique_count"], 1)
 
+    def test_shared_limit_does_not_turn_shared_indicators_into_unique_ones(self) -> None:
+        common = [
+            {"type": "domain", "value": "a.example", "count": 1},
+            {"type": "domain", "value": "z.example", "count": 3},
+        ]
+        package = build_cross_device_ioc_package(
+            [
+                _entry("run-a", "/pc", [*common, {"type": "domain", "value": "pc.example", "count": 1}]),
+                _entry("run-b", "/usb", common),
+            ],
+            max_shared=1,
+        )
+        self.assertEqual([ioc["value"] for ioc in package["shared_iocs"]], ["z.example"])
+        counts = [(d["shared_count"], d["unique_count"]) for d in package["devices"]]
+        self.assertEqual(counts, [(2, 1), (2, 0)])
+        self.assertEqual([hint["value"] for hint in package["movement_hints"]], ["z.example"])
+
     def test_sightings_keep_source_provenance(self) -> None:
         package = build_cross_device_ioc_package(
             [

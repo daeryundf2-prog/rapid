@@ -97,6 +97,15 @@ class BencodeTests(unittest.TestCase):
         self.assertEqual(summary["created_at"], "2023-11-14T22:13:20Z")
         self.assertEqual(tracker_host("not a url"), "")
 
+    def test_ipv6_trackers_keep_ports_distinct_from_address_segments(self) -> None:
+        torrent = {
+            "info": INFO,
+            "announce": "https://[2001:db8::1]:443/announce",
+            "announce-list": [["https://[2001:db8::1:443]/announce", "https://[2001:db8::1]:443/other"]],
+        }
+        summary = torrent_summary(bencode(torrent))
+        self.assertEqual(summary["trackers"], ["https://[2001:db8::1]:443", "https://[2001:db8::1:443]"])
+
     def test_v2_file_tree_and_limits(self) -> None:
         info = {"name": "v2", "meta version": 2, "piece length": 16384, "file tree": {"dir": {"x.bin": {"": {"length": 42}}}}}
         summary = torrent_summary(bencode({"info": info}))

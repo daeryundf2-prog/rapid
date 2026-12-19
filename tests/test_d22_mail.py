@@ -217,6 +217,26 @@ class EmlxTrailerTests(unittest.TestCase):
         self.assertEqual(details["two.emlx"]["emlx_container"]["trailer_metadata"], {"flags": 2})
 
 
+class CalendarContentLineTests(unittest.TestCase):
+    def test_unicode_separator_in_description_does_not_replace_location(self) -> None:
+        calendar = (
+            "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Fixture//Calendar//EN\r\n"
+            "BEGIN:VEVENT\r\nUID:review\r\nDTSTAMP:20250101T120000Z\r\nDTSTART:20250102T100000Z\r\n"
+            "LOCATION:Room B\r\nDESCRIPTION:Previous invitation\u2028Location: Room A\r\n"
+            "END:VEVENT\r\nEND:VCALENDAR\r\n"
+        )
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            evidence = root / "evidence"
+            evidence.mkdir()
+            (evidence / "review.ics").write_bytes(calendar.encode("utf-8"))
+            details = collect_email_rows(evidence, root / "mail.json")["review.ics"][0]["details"]
+
+        self.assertEqual(details["location"], "Room B")
+        self.assertEqual(details["description_preview"], "Previous invitation Location: Room A")
+        self.assertEqual(details["source_char_offset"], calendar.index("BEGIN:VEVENT"))
+
+
 class CalendarRecurrenceExceptionTests(unittest.TestCase):
     """D22-13: EXDATE and RECURRENCE-ID survive extraction so series exceptions are linkable by UID."""
 

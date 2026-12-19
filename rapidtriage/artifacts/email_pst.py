@@ -241,15 +241,14 @@ def safe_folder(parts: Sequence[str]) -> str:
 def unfold_content_lines(text: str) -> list[tuple[str, int]]:
     """Unfolded logical lines with the character offset of their first physical line."""
     lines: list[tuple[str, int]] = []
-    offset = 0
-    for physical in text.splitlines(keepends=True):
-        stripped = physical.rstrip("\r\n")
-        if stripped[:1] in (" ", "\t") and lines:
+    # WHY: RFC 5545 treats U+2028 as text. Splitting there can turn a description into event fields.
+    for physical in re.finditer(r"[^\r\n]+", text):
+        line = physical.group()
+        if line[0] in (" ", "\t") and lines:
             previous, start = lines[-1]
-            lines[-1] = (previous + stripped[1:], start)
-        elif stripped:
-            lines.append((stripped, offset))
-        offset += len(physical)
+            lines[-1] = (previous + line[1:], start)
+        else:
+            lines.append((line, physical.start()))
     return lines
 
 
