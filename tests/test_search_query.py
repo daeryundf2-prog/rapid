@@ -137,6 +137,16 @@ class QueryGrammarTests(unittest.TestCase):
         self.assertEqual(required_literal("foo|barbaz"), "")
 
 
+class WordFunctionTests(unittest.TestCase):
+    def test_word_boundaries(self) -> None:
+        self.assertEqual(engine.sx_word("Alpha beta", "alpha"), 1)
+        self.assertEqual(engine.sx_word("one\nalpha", "alpha"), 1)
+        self.assertEqual(engine.sx_word("가alpha", "alpha"), 0)
+        self.assertEqual(engine.sx_word("one .NET!", ".net"), 1)
+        self.assertEqual(engine.sx_word("one.NET!", ".net"), 0)
+        self.assertEqual(engine.sx_word("one\nalpha", "\nalpha"), 0)
+
+
 def reference_near(text: str, left: str, right: str, distance: int) -> int:
     """Word-index definition of near: each phrase maps to the word it starts in (first 1,000 hits)."""
     folded = engine.fold(text)
@@ -178,10 +188,23 @@ class NearFunctionTests(unittest.TestCase):
             with self.subTest(case=case, text=text, left=left, right=right, distance=distance):
                 self.assertEqual(engine.sx_near(text, left, right, distance), reference_near(text, left, right, distance))
 
+    def test_near_matches_reference_for_random_overlapping_phrases(self) -> None:
+        generator = random.Random(1219)
+        for case in range(1000):
+            # WHY: Sampling at known hit offsets keeps missing phrases from masking distance errors.
+            text = "..." + "".join(generator.choices(["aaa", "A", "가", "ß", "_", " ", ".", "\n"], k=40))
+            a, b = generator.randrange(len(text)), generator.randrange(len(text))
+            left = text[a:a + generator.randint(1, 4)]
+            right = text[b:b + generator.randint(1, 4)]
+            distance = generator.randint(-1, 3)
+            with self.subTest(case=case, text=text, left=left, right=right, distance=distance):
+                self.assertEqual(engine.sx_near(text, left, right, distance), reference_near(text, left, right, distance))
+
     def test_only_the_first_thousand_hits_of_each_phrase_count(self) -> None:
         text = "alpha " * 1000 + "beta " * 1000 + "alpha beta"
         self.assertEqual(engine.sx_near(text, "alpha", "beta", 0), reference_near(text, "alpha", "beta", 0))
         self.assertEqual(engine.sx_near(text, "alpha", "beta", 1), 1)
+        self.assertEqual(engine.sx_near("alpha " * 1001 + "beta", "alpha", "beta", 1), 0)
 
 
 class QueryEngineTests(unittest.TestCase):
