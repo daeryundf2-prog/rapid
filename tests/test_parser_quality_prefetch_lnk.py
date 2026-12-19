@@ -29,6 +29,7 @@ from rapidtriage.artifacts.windows.prefetch import (
 )
 from rapidtriage.artifacts.windows.recent_files import (
     WindowsRecentFilesProvider,
+    lnk_target_context_citation_profile,
     parse_cfb_directory_entries,
     parse_destlist_metadata,
     parse_lnk_metadata_from_bytes,
@@ -427,6 +428,37 @@ class ShellLinkParserQualityTests(unittest.TestCase):
         self.assertEqual(details["net_name"], "\\\\192.168.0.100\\USERS")
         self.assertEqual(details["target_path"], "\\\\192.168.0.100\\USERS\\Public\\병원문서\\진료부\\가정의학과")
         self.assertEqual(details["link_info"]["full_path_source"], "net-name+common-path-suffix")
+
+    def test_environment_target_is_not_replaced_by_the_working_directory(self) -> None:
+        target = r"%USERPROFILE%\Documents\회의록.txt"
+        working_dir = r"C:\Work"
+        block = struct.pack("<II260s520s", 0x314, 0xA0000001, target.encode("ascii", errors="replace"), utf16z(target))
+        strings = struct.pack("<H", len(working_dir)) + working_dir.encode("utf-16le")
+        header = lnk_header(0x200 | 0x80 | 0x10, **TARGET_TIMES)
+        details = parse_lnk_metadata_from_bytes(bytes(header) + strings + block + bytes(4))
+        self.assertEqual(details["working_dir"], working_dir)
+        self.assertEqual(details["environment_target"], target)
+        self.assertEqual(details["target_path"], target)
+        self.assertEqual(details["target_path_source"], "extra-data:environment-variable")
+        sources = lnk_target_context_citation_profile(details)["field_sources"]
+        self.assertIn({"field": "target_path", "structure": "EnvironmentVariableDataBlock", "value": target}, sources)
+
+    def test_environment_path_preference_respects_disabled_tracking(self) -> None:
+        target = r"%USERPROFILE%\Documents\report.txt"
+        block = struct.pack("<II260s520s", 0x314, 0xA0000001, target.encode("ascii"), b"")
+        local = link_info_local(0xA8F6F975, "", "C:\\Old\\", "report.txt")
+        prefer_environment = 0x02000000
+        disable_tracking = 0x00100000
+        for flags, expected in (
+            (0, r"C:\Old\report.txt"),
+            (prefer_environment, target),
+            (prefer_environment | disable_tracking, r"C:\Old\report.txt"),
+        ):
+            with self.subTest(flags=hex(flags)):
+                header = lnk_header(0x200 | 0x02 | flags, **TARGET_TIMES)
+                details = parse_lnk_metadata_from_bytes(bytes(header) + local + block + bytes(4))
+                self.assertEqual(details["target_path"], expected)
+                self.assertEqual(details["environment_target"], target)
 
     def test_filetime_conversion_is_integer_and_pre_1970_safe(self) -> None:
         self.assertEqual(windows_filetime_to_iso(to_filetime(datetime(1960, 1, 2, 3, 4, 5, 123456, tzinfo=timezone.utc))), "1960-01-02T03:04:05.123456+00:00")
