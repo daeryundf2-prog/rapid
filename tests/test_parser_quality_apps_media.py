@@ -364,6 +364,28 @@ class MediaImageRecordTests(unittest.TestCase):
         self.assertEqual(structure["trailing_data_bytes"], 5)
 
 
+class MediaWavChunkTests(unittest.TestCase):
+    def test_metadata_text_is_not_an_audio_chunk(self) -> None:
+        def chunk(tag: bytes, payload: bytes) -> bytes:
+            return tag + struct.pack("<I", len(payload)) + payload + b"\0" * (len(payload) % 2)
+
+        fmt = struct.pack("<HHIIHH", 1, 1, 8000, 16000, 2, 16)
+        pcm = struct.pack("<h", -1200) * 8000
+        body = (b"WAVE" + chunk(b"JUNK", b"metadata block!")
+                + chunk(b"fmt ", fmt) + chunk(b"data", pcm))
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "voice.wav"
+            path.write_bytes(b"RIFF" + struct.pack("<I", len(body)) + body)
+            details = build_media_av_record(path, media_kind="audio").details
+
+        profile = details["container_profile"]
+        self.assertEqual(profile["data_size"], len(pcm))
+        self.assertEqual(profile["estimated_duration_seconds"], 1.0)
+        waveform = details["waveform_preview"]
+        self.assertEqual(waveform["sample_count_scanned"], 8000)
+        self.assertEqual(waveform["peaks"][0]["peak"], 1200)
+
+
 class MediaMp4BoxTests(unittest.TestCase):
     def _mp4(self, *, version: int, creation: int, largesize_mdat: bool = True) -> bytes:
         ftyp = struct.pack(">I", 0x20) + b"ftypisom" + struct.pack(">I", 0x200) + b"isomiso2avc1mp41"

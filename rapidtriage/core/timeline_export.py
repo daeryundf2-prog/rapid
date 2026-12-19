@@ -4,7 +4,7 @@ import datetime as dt
 import hashlib
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from .filetime import (
@@ -116,8 +116,8 @@ def build_unified_timeline_export(
             "event_count": len(events),
             "source_counts": count_by(events, "source"),
             "event_type_counts": count_by(events, "event_type"),
-            "earliest_event_at": events[0]["timestamp"] if events else None,
-            "latest_event_at": events[-1]["timestamp"] if events else None,
+            "earliest_event_at": _range_endpoint(events),
+            "latest_event_at": _range_endpoint(reversed(events)),
             "range_filter": {
                 "applied": ranged,
                 "basis": "utc-100ns-ticks",
@@ -232,6 +232,16 @@ def _event_ticks(event: Mapping[str, object]) -> int | None:
     """UTC ticks deciding range and order: the assumed conversion of a wall clock, else the event's."""
     assumed = event.get("assumed_utc_ticks")
     return assumed if isinstance(assumed, int) else event_utc_ticks(event)
+
+
+def _range_endpoint(events: Iterable[Mapping[str, object]]) -> str | None:
+    # WHY: unresolved wall clocks sort after UTC events and cannot bound the exported time span.
+    for event in events:
+        if event.get("assumed_utc"):
+            return str(event["assumed_utc"])
+        if event_utc_ticks(event) is not None:
+            return str(event["timestamp"])
+    return None
 
 
 def _range_sort_key(event: Mapping[str, object]) -> tuple[int, int, str, str, str]:

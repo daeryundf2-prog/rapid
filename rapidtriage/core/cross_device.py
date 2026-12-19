@@ -11,6 +11,7 @@ can verify each sighting before reporting.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timezone
 
@@ -125,11 +126,14 @@ def build_cross_device_ioc_package(
         )
 
     shared_iocs: list[dict[str, object]] = []
+    shared_per_run = Counter()
     movement_hints: list[dict[str, object]] = []
     for (indicator_type, value), seen in sightings.items():
         run_ids = {sighting["run_id"] for sighting in seen}
         if len(run_ids) < min_runs:
             continue
+        # WHY: Limiting the evidence rows shown must not turn shared indicators into unique ones.
+        shared_per_run.update(run_ids)
         roots = {sighting["device_root"] for sighting in seen}
         entry = {
             "type": indicator_type,
@@ -165,15 +169,13 @@ def build_cross_device_ioc_package(
         )
     )
     shared_iocs = shared_iocs[:max_shared]
-    movement_hints.sort(key=lambda item: (item["type"], item["value"]))
-    movement_hints = movement_hints[:max_shared]
-
     shared_keys = {(item["type"], item["value"]) for item in shared_iocs}
+    movement_hints = [hint for hint in movement_hints if (hint["type"], hint["value"]) in shared_keys]
+    movement_hints.sort(key=lambda item: (item["type"], item["value"]))
+
     for device in devices:
         run_id = device["run_id"]
-        device["shared_count"] = sum(
-            1 for key in shared_keys if any(s["run_id"] == run_id for s in sightings[key])
-        )
+        device["shared_count"] = shared_per_run[run_id]
         device["unique_count"] = int(device["indicator_count"]) - int(device["shared_count"])
 
     return {

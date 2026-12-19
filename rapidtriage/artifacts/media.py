@@ -663,6 +663,20 @@ def media_container_profile(path: Path, *, media_kind: str) -> dict[str, object]
     }
 
 
+def _wav_chunk_offset(blob: bytes, tag: bytes) -> int:
+    # WHY: Metadata can contain "data" or "fmt ". RIFF chunks start at even byte offsets.
+    offset = 12
+    end = min(len(blob), 8 + int.from_bytes(blob[4:8], "little"))
+    while offset + 8 <= end:
+        chunk_id, size = struct.unpack_from("<4sI", blob, offset)
+        if chunk_id == tag:
+            if tag == b"fmt " and (size < 16 or offset + 24 > end):
+                return -1
+            return offset
+        offset += 8 + size + (size & 1)
+    return -1
+
+
 def wav_container_profile(blob: bytes) -> dict[str, object]:
     profile: dict[str, object] = {
         "profile_version": "media-container-profile-v1",
@@ -671,9 +685,9 @@ def wav_container_profile(blob: bytes) -> dict[str, object]:
         "parse_status": "riff-wave-header-parsed",
         "scan_bytes": len(blob),
     }
-    fmt_offset = blob.find(b"fmt ")
-    data_offset = blob.find(b"data")
-    if fmt_offset >= 0 and fmt_offset + 24 <= len(blob):
+    fmt_offset = _wav_chunk_offset(blob, b"fmt ")
+    data_offset = _wav_chunk_offset(blob, b"data")
+    if fmt_offset >= 0:
         audio_format = int.from_bytes(blob[fmt_offset + 8 : fmt_offset + 10], "little", signed=False)
         channels = int.from_bytes(blob[fmt_offset + 10 : fmt_offset + 12], "little", signed=False)
         sample_rate = int.from_bytes(blob[fmt_offset + 12 : fmt_offset + 16], "little", signed=False)
@@ -688,7 +702,7 @@ def wav_container_profile(blob: bytes) -> dict[str, object]:
                 "bits_per_sample": bits_per_sample,
             }
         )
-    if data_offset >= 0 and data_offset + 8 <= len(blob):
+    if data_offset >= 0:
         data_size = int.from_bytes(blob[data_offset + 4 : data_offset + 8], "little", signed=False)
         profile["data_size"] = data_size
         byte_rate = profile.get("byte_rate")
@@ -2638,8 +2652,8 @@ def build_waveform_preview(path: Path, container_profile: Mapping[str, object], 
     if container_profile.get("audio_format") != 1 or container_profile.get("bits_per_sample") != 16:
         return {"status": "unsupported-pcm-format", "bucket_count": 0, "peaks": []}
     blob = read_prefix(path, 256 * 1024)
-    data_offset = blob.find(b"data")
-    if data_offset < 0 or data_offset + 8 > len(blob):
+    data_offset = _wav_chunk_offset(blob, b"data")
+    if data_offset < 0:
         return {"status": "data-chunk-not-found", "bucket_count": 0, "peaks": []}
     data_size = int.from_bytes(blob[data_offset + 4 : data_offset + 8], "little", signed=False)
     pcm = blob[data_offset + 8 : min(len(blob), data_offset + 8 + data_size)]
