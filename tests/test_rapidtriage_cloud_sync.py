@@ -50,6 +50,33 @@ def of(rows: list, artifact_type: str, client: str | None = None) -> list:
 
 
 class CloudSyncOneDriveTests(unittest.TestCase):
+    def test_filetime_range_uses_exact_ticks(self) -> None:
+        first, last = 119_600_064_000_000_000, 157_469_184_000_000_000
+        self.assertEqual(cloud_sync.epoch_to_iso(first), "1980-01-01T00:00:00+00:00")
+        self.assertEqual(cloud_sync.epoch_to_iso(last), "2100-01-01T00:00:00+00:00")
+        for invalid in (first - 1, str(last + 1), "9" * 500):
+            self.assertIsNone(cloud_sync.epoch_to_iso(invalid))
+
+    def test_onedrive_distinguishes_adjacent_filetime_microseconds(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = build_onedrive(root)["sync_db"]
+            connection = sqlite3.connect(path)
+            try:
+                connection.executescript("""
+                    ALTER TABLE od_ClientFile_Records ADD COLUMN diskCreationTime INTEGER;
+                    ALTER TABLE od_ClientFile_Records ADD COLUMN diskLastAccessTime TEXT;
+                    UPDATE od_ClientFile_Records
+                    SET diskCreationTime = 133590276000000010, diskLastAccessTime = '133590276000000020'
+                    WHERE resourceID = 'I1';
+                """)
+            finally:
+                connection.close()
+            rows, _ = collect(root)
+        file = next(row.details for row in of(rows, "cloud-sync-file", "onedrive") if row.details["item_id"] == "I1")
+        self.assertEqual((file["disk_created_at"], file["disk_accessed_at"]),
+                         ("2024-05-01T09:00:00.000001+00:00", "2024-05-01T09:00:00.000002+00:00"))
+
     def test_onedrive_settings_sync_db_and_odl_logs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

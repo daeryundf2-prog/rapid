@@ -236,7 +236,7 @@ class WebUploadScanner:
         self.hosts = tuple({host for pattern in patterns for host in pattern.hosts})
         self.tokens = tuple({token for pattern in patterns for token in pattern.host_tokens})
         self.candidates: list[ArtifactRecord] = []
-        self.seen: set[tuple[str, str, str, str]] = set()
+        self.seen: set[tuple[str, str, str, str, str]] = set()
         self.capped = False
 
     def _maybe_relevant(self, url: str) -> bool:
@@ -262,8 +262,13 @@ class WebUploadScanner:
         if matched is None:
             return
         pattern, strength = matched
-        timestamp = details.get("timestamp")
-        key = (str(details.get("browser") or ""), str(details.get("profile") or ""), url, str(timestamp or ""))
+        key = (
+            str(details.get("user") or ""),
+            str(details.get("browser") or ""),
+            str(details.get("profile") or ""),
+            url,
+            str(details.get("timestamp") or ""),
+        )
         if key in self.seen:
             return
         if len(self.candidates) >= MAX_UPLOAD_CANDIDATES:

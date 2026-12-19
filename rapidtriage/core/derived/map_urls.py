@@ -67,7 +67,8 @@ def _valid(lat: float, lon: float) -> bool:
 
 
 def _text(value: str) -> str:
-    return " ".join(unquote_plus(value).split())[:MAX_TEXT_CHARS]
+    # WHY: parse_qs already handles URL encoding. Decoding again turns the plus in a location code into a space.
+    return " ".join(value.split())[:MAX_TEXT_CHARS]
 
 
 def _first(query: dict[str, list[str]], *names: str) -> str:
@@ -79,7 +80,7 @@ def _first(query: dict[str, list[str]], *names: str) -> str:
 
 
 def _lat_lng(text: str) -> tuple[float, float] | None:
-    match = LAT_LNG.fullmatch(unquote_plus(text))
+    match = LAT_LNG.fullmatch(text)
     if not match:
         return None
     lat, lon = float(match.group(1)), float(match.group(2))
@@ -124,13 +125,13 @@ def _google(path: str, query: dict[str, list[str]], full: str) -> dict[str, obje
     head = rest[0] if rest else ""
     if head == "place" and len(rest) > 1 and not rest[1].startswith("@"):
         kind = "place"
-        result["query"] = _text(rest[1])
+        result["query"] = _text(unquote_plus(rest[1]))
     elif head == "search" and len(rest) > 1 and not rest[1].startswith("@"):
         kind = "search"
-        result["query"] = _text(rest[1])
+        result["query"] = _text(unquote_plus(rest[1]))
     elif head == "dir":
         kind = "directions"
-        stops = [_text(item) for item in rest[1:] if not item.startswith("@") and not item.startswith("data=")]
+        stops = [_text(unquote_plus(item)) for item in rest[1:] if not item.startswith("@") and not item.startswith("data=")]
         stops = [stop for stop in stops if stop]
         if stops:
             result["origin"] = stops[0]
@@ -196,7 +197,7 @@ def _naver(path: str, query: dict[str, list[str]]) -> dict[str, object] | None:
             candidate = segments[index + 1]
             if not candidate.endswith(".naver"):
                 kind = "search"
-                result["query"] = _text(candidate)
+                result["query"] = _text(unquote_plus(candidate))
             break
         if segment == "directions":
             kind = "directions"
@@ -214,7 +215,7 @@ def _naver(path: str, query: dict[str, list[str]]) -> dict[str, object] | None:
             kind = "place"
             # ``/p/entry/place/<numeric id>`` is a place id, not a search text.
             if not segments[index + 1].isdigit():
-                result["query"] = _text(segments[index + 1])
+                result["query"] = _text(unquote_plus(segments[index + 1]))
     text_query = _first(query, "query", "q")
     if text_query and not result["query"]:
         result["query"] = _text(text_query)
@@ -222,7 +223,7 @@ def _naver(path: str, query: dict[str, list[str]]) -> dict[str, object] | None:
     c_value = _first(query, "c")
     point = None
     if c_value:
-        parts = unquote_plus(c_value).split(",")
+        parts = c_value.split(",")
         if len(parts) >= 2:
             point = _naver_point(parts[0].strip(), parts[1].strip())
             if point and len(parts) >= 3 and NUMBER.fullmatch(parts[2].strip()):

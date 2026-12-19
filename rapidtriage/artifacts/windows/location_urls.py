@@ -8,7 +8,7 @@ the server ``geo=`` filter), ``query``, ``origin`` / ``destination``, the visit 
 source row's type / path / row id. A row is a lead: the coordinate is the URL's map centre or
 pin, not where the device was.
 
-Rows are de-duplicated on (browser, profile, URL, time): a URL row's last-visit time equals its
+Rows are de-duplicated on (user, browser, profile, URL, time): a URL row's last-visit time equals its
 last visit row, so the two produce one candidate.
 """
 
@@ -34,7 +34,7 @@ class LocationUrlScanner:
         self.maybe_map_url = maybe_map_url
         self.parse_map_url = parse_map_url
         self.candidates: list[ArtifactRecord] = []
-        self.seen: set[tuple[str, str, str, str]] = set()
+        self.seen: set[tuple[str, str, str, str, str]] = set()
         self.capped = False
 
     def observe(self, record: ArtifactRecord) -> None:
@@ -47,8 +47,13 @@ class LocationUrlScanner:
         parsed = self.parse_map_url(url)
         if parsed is None:
             return
-        timestamp = details.get("timestamp")
-        key = (str(details.get("browser") or ""), str(details.get("profile") or ""), url, str(timestamp or ""))
+        key = (
+            str(details.get("user") or ""),
+            str(details.get("browser") or ""),
+            str(details.get("profile") or ""),
+            url,
+            str(details.get("timestamp") or ""),
+        )
         if key in self.seen:
             return
         if len(self.candidates) >= MAX_LOCATION_CANDIDATES:
