@@ -2105,13 +2105,14 @@ def parse_zoom_chat_log(text: str, *, max_messages: int = 20_000) -> list[dict[s
     current: dict[str, object] | None = None
     for line_number, line in enumerate(text.splitlines(keepends=True), start=1):
         stripped = line.rstrip("\r\n")
-        match = _ZOOM_NEW.match(stripped.strip())
+        # WHY: indentation marks the body in the saved chat format, even when it quotes a complete timestamp and sender.
+        match = _ZOOM_NEW.match(stripped)
         if match:
             current = {"time": match.group(1).zfill(8), "sender": match.group(2).strip(), "recipient": match.group(3).strip(),
                        "text": match.group(4).strip(), "line": line_number, "offset": offset}
             messages.append(current)
         else:
-            old = _ZOOM_OLD.match(stripped.strip())
+            old = _ZOOM_OLD.match(stripped)
             if old:
                 current = {"time": old.group(1).zfill(8), "sender": old.group(2).strip(), "recipient": "",
                            "text": old.group(3).strip(), "line": line_number, "offset": offset}

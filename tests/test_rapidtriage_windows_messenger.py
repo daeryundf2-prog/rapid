@@ -160,6 +160,18 @@ class CarvingTests(unittest.TestCase):
         self.assertEqual([(m["sender"], m["recipient"]) for m in messages][:2], [("김민수", "Everyone"), ("이영희", "Everyone")])
         self.assertEqual(messages[-1]["text"], "예전 형식")
 
+    def test_zoom_quoted_chat_headers_stay_in_the_senders_message(self) -> None:
+        messages = parse_zoom_chat_log(
+            "10:00:00 From Alice to Everyone:\r\n"
+            "\t09:00:00 From Bob to Me: 인용문\r\n"
+            "\t09:01:00 From Me : 답장\r\n"
+            "10:00:15 From Carol : 확인\r\n"
+        )
+        self.assertEqual(
+            [(m["line"], m["sender"], m["text"]) for m in messages],
+            [(1, "Alice", "09:00:00 From Bob to Me: 인용문\n09:01:00 From Me : 답장"), (4, "Carol", "확인")],
+        )
+
 
 class ProviderFixtureTests(unittest.TestCase):
     """Q-R2-1: one positive fixture per app (messages 2+ · attachment 1+ · contact 1+, or inventory)."""
