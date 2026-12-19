@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 from .artifact_profiles import iter_payload_records
 from .filetime import unix_ns_to_iso
-from .hash_cache import compute_hashes_cached, compute_hashes_fresh
+from .hash_cache import compute_hashes_cached, hash_stream
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
 # WHY: one cap on report items per export (case report, reviewer bundle, submission manifest and its file download) so a downloaded evidence manifest never skips items the generating request carried.
@@ -58,7 +59,7 @@ def build_submission_manifest(
             continue
 
         source_path = Path(raw_path).expanduser().resolve()
-        if not any(is_relative_to(source_path, root) for root in allowed):
+        if not any(source_path.is_relative_to(root) for root in allowed):
             skipped.append(build_skip(bookmark, path=source_path, reason="outside-allowed-roots"))
             continue
         if not source_path.is_file():
@@ -71,8 +72,11 @@ def build_submission_manifest(
             skipped.append(build_skip(bookmark, path=source_path, reason=withheld))
             continue
 
-        stat_result = source_path.stat()
-        hashes = compute_hashes_fresh(source_path)
+        # WHY: the evidence path is already resolved and checked. Read the timestamp
+        # and fresh digests from the same open file without resolving the path again.
+        with source_path.open("rb") as handle:
+            stat_result = os.fstat(handle.fileno())
+            hashes = hash_stream(handle)
         recorded_times = recorded_file_times(reference_payload, source_path, source_cache)
         items.append(
             {
@@ -348,11 +352,3 @@ def missing_submission_message(manifest: Mapping[str, object]) -> str | None:
             line += f" — {item.get('path')}"
         lines.append(line)
     return "\n".join(lines)
-
-
-def is_relative_to(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-        return True
-    except ValueError:
-        return False

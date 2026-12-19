@@ -652,10 +652,14 @@ def build_docs_index(
     documents = []
     postings: dict[str, list[dict[str, int]]] = {}
     total_occurrences = 0
+    indexed_document_count = 0
     for document_id, candidate in enumerate(candidates):
         text = text_by_path.get(candidate.path, "")
+        if text:
+            indexed_document_count += 1
         token_counts = Counter(tokenize_index_terms(text))
-        total_occurrences += sum(token_counts.values())
+        token_count = sum(token_counts.values())
+        total_occurrences += token_count
         documents.append(
             {
                 "id": document_id,
@@ -665,7 +669,7 @@ def build_docs_index(
                 "modified_at": candidate.modified_at,
                 "text_sha256": hashlib.sha256(text.encode("utf-8", errors="ignore")).hexdigest(),
                 "text_length": len(text),
-                "token_count": sum(token_counts.values()),
+                "token_count": token_count,
                 "unique_token_count": len(token_counts),
             }
         )
@@ -688,7 +692,7 @@ def build_docs_index(
         },
         "summary": {
             "candidate_count": len(candidates),
-            "indexed_document_count": sum(1 for item in documents if int(item["text_length"]) > 0),
+            "indexed_document_count": indexed_document_count,
             "term_count": len(postings),
             "token_occurrence_count": total_occurrences,
         },
@@ -700,10 +704,7 @@ def build_docs_index(
 def tokenize_index_terms(text: str) -> list[str]:
     # Tokenize the NFC form (NFD combining marks are not ``\w`` and would split
     # words), then casefold each token; queries go through the same function.
-    return [
-        normalize_search_text(match.group(0))[:256]
-        for match in DOCS_INDEX_TOKEN_PATTERN.finditer(normalize_nfc(text))
-    ]
+    return [match[0].casefold()[:256] for match in DOCS_INDEX_TOKEN_PATTERN.finditer(normalize_nfc(text))]
 
 
 def normalize_index_query_terms(keywords: Sequence[str]) -> list[str]:
