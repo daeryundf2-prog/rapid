@@ -7,6 +7,7 @@ file only once the background job's status is ``completed``.
 
 from __future__ import annotations
 
+import csv
 import errno
 import hashlib
 import json
@@ -119,6 +120,18 @@ class ArtifactExportJobTests(unittest.TestCase):
                 self.assertIn(("범위", "전체 아티팩트 (4건)"), list(workbook["표지"].values))
             finally:
                 workbook.close()
+
+    def test_export_manifest_hashes_match_every_listed_file_after_close(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            output, manifest = self._export(Path(tmp_dir))
+            with manifest.open(encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual([row["파일명"] for row in rows], [output.name])
+            data = output.read_bytes()
+            self.assertEqual(int(rows[0]["크기(byte)"]), len(data))
+            self.assertEqual(rows[0]["MD5"], hashlib.md5(data, usedforsecurity=False).hexdigest())
+            self.assertEqual(rows[0]["SHA-1"], hashlib.sha1(data, usedforsecurity=False).hexdigest())
+            self.assertEqual(rows[0]["SHA-256"], hashlib.sha256(data).hexdigest())
 
     def test_post_returns_before_slow_export_finishes_then_status_and_file_follow(self) -> None:
         import rapidtriage.core.artifact_export as artifact_export_module

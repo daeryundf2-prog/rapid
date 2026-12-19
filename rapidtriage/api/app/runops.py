@@ -2370,7 +2370,8 @@ def build_run_artifact_export(
     # WHY: the background artifact-export job (analysis_kinds.py) reads this per-row callback to advance its progress.
     stats = build_artifact_export_workbook(output_path, cover=cover, type_sources=type_sources, progress=progress)
     manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
-    write_artifact_export_manifest(manifest_path, [output_path, manifest_path])
+    # WHY: the CSV can list only the finished workbook's digests. The audit hashes both files after the CSV closes.
+    write_artifact_export_manifest(manifest_path, [output_path])
     write_audit_record(
         audit_path_for(output_path),
         command="artifact-export",
