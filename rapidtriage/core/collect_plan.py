@@ -546,7 +546,7 @@ def describe_target(
     }
     if target.kind == "glob":
         matches = sorted(root.glob(target.relative_path), key=lambda item: item.as_posix().lower())
-        # WHY: only the plan preview is capped. Export the same scan's full set under the export limits.
+        # WHY: the plan preview omits evidence beyond 50 matches. Export applies its own file and byte limits.
         if export_globs is not None:
             export_globs[target.relative_path] = matches
         visible_matches = [describe_path(match, root) for match in matches[:MAX_MATCHES_PER_TARGET]]

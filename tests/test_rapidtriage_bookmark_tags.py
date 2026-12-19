@@ -81,7 +81,7 @@ class BookmarkTagToggleTests(unittest.TestCase):
                 _apply(case, source_path=source, source_pointer="/events/1", bookmark_id="A", tags=["p1"])
             self.assertEqual(case.read_bytes(), saved)
 
-            # WHY: when both rows have bookmarks the row match can precede the conflicting ID.
+            # WHY: a row digest can match before the conflicting ID appears later in the bookmark list.
             _apply(case, source_path=source, source_pointer="/events/1", bookmark_id="B")
             saved = case.read_bytes()
             with self.assertRaises(CaseBookmarkError):

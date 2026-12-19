@@ -315,7 +315,7 @@ def list_archive_entries(
                 "refusal_reason": reason or "",
             }
         )
-    # WHY: another page may have the same name. Count only names on this page to keep memory bounded.
+    # WHY: a ZIP name may repeat on another page. Count only this page's names to bound memory.
     counts = {entry["name"]: 0 for entry in entries if entry["openable"]}
     if counts:
         for info in infos:
