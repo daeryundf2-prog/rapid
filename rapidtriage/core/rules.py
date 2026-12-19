@@ -970,15 +970,13 @@ def extract_urls(text_values: Sequence[str]) -> list[str]:
 
 def extract_domains(text_values: Sequence[str], urls: Sequence[str]) -> list[str]:
     domains: set[str] = set()
-    for url in urls:
-        parsed = urlparse(url)
-        if parsed.hostname:
-            domains.add(parsed.hostname.lower())
-    for value in text_values:
-        for match in URL_RE.findall(value):
-            parsed = urlparse(match)
-            if parsed.hostname:
-                domains.add(parsed.hostname.lower())
+    for url in set(urls).union(extract_urls(text_values)):
+        try:
+            host = urlparse(url).hostname
+        except ValueError:
+            continue
+        if host:
+            domains.add(host.lower())
     return sorted(domains)
 
 
