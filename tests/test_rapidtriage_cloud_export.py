@@ -65,6 +65,28 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertIn("#40", details["commercial_gap_ids"])
             self.assertEqual(details["cloud_family"], "iaas-cloud")
 
+    def test_takeout_zero_coordinates_are_distinct_from_missing_coordinates(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            takeout = root / "Takeout"
+            history = takeout / "Location History"
+            history.mkdir(parents=True)
+            (takeout / "archive_browser.html").write_text("<html>Takeout</html>", encoding="utf-8")
+            locations = [
+                {"latitudeE7": 0, "longitudeE7": 12000000},
+                {"latitudeE7": -34000000, "longitudeE7": 0},
+                {"latitudeE7": 0},
+            ]
+            (history / "Records.json").write_text(json.dumps({"locations": locations}), encoding="utf-8")
+            rows = [
+                row.details for row in CloudExportProvider().collect(root)
+                if row.artifact_type == "cloud-location"
+            ]
+        self.assertEqual(
+            [(row["latitude"], row["longitude"], "precise-location" in row["risk_flags"]) for row in rows],
+            [(0.0, 1.2, True), (-3.4, 0.0, True), (0.0, None, False)],
+        )
+
     def test_cloud_export_inventories_provider_zip_archive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

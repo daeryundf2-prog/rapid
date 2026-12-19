@@ -135,6 +135,8 @@ def parse_ini(text: str) -> list[tuple[str, str, str, int]]:
 
 def qt_string_list(value: str) -> list[str]:
     """Items of a Qt ``QSettings`` ini string list (``a, "b, c", d``); ``\\xNNNN`` escapes decoded."""
+    if not value.strip():
+        return []
     items: list[str] = []
     current: list[str] = []
     quoted = False
@@ -153,7 +155,8 @@ def qt_string_list(value: str) -> list[str]:
             current.append(char)
         index += 1
     items.append("".join(current).strip())
-    return [QT_ESCAPE_RE.sub(lambda match: chr(int(match.group(1), 16)), item) for item in items if item]
+    # WHY: The VLC RecentsMRU format pairs files and resume times by index, including empty slots.
+    return [QT_ESCAPE_RE.sub(lambda match: chr(int(match.group(1), 16)), item) for item in items]
 
 
 def media_location(value: str) -> dict[str, object] | None:

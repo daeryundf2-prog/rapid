@@ -110,7 +110,12 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
             if parsed.tzinfo is None:
                 timestamp["timestamp_timezone"] = "local-unknown"
                 timestamp["timestamp_status"] = "zone-unrecorded"
-    service = detect_chat_service(row, path) or optional_text(first_value(row, ("service", "platform", "app", "appname", "application", "source")))
+    declared_service = optional_text(row.get("service")).strip()
+    if declared_service:
+        # WHY: The source record identifies the service even when the message mentions another app.
+        service = detect_chat_service({"service": declared_service}, Path("")) or declared_service
+    else:
+        service = detect_chat_service(row, path) or optional_text(first_value(row, ("platform", "app", "appname", "application", "source")))
     message_id = optional_text(first_value(row, MESSAGE_ID_KEYS))
     app_version = optional_text(first_value(row, ("appversion", "version", "clientversion", "kakaotalkversion")))
     media_reference = optional_text(first_value(row, MEDIA_REFERENCE_KEYS))

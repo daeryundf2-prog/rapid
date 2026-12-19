@@ -94,6 +94,20 @@ class MediaPlayerTests(unittest.TestCase):
         self.assertIsNone(media_location("not a path"))
         self.assertTrue((media_location("prefix D:\\x\\y.mp4") or {}).get("extracted_from_value"))
 
+    def test_vlc_empty_slots_keep_resume_positions_with_their_files(self) -> None:
+        fx.write(
+            self.home / "AppData" / "Roaming" / "vlc" / "vlc-qt-interface.ini",
+            "[RecentsMRU]\n"
+            'list=file:///D:/a.mp4, "", file:///D:/b.mp4, file:///D:/c.mp4\n'
+            'times=5000, 6000, "", 9000\n',
+        )
+        recent = of_type(rows_of(WindowsMediaPlayersProvider(), self.root), "media-player-recent")
+        self.assertEqual(
+            [(row["media_name"], row["mru_order"], row.get("resume_position_ms")) for row in recent],
+            [("a.mp4", 0, 5000), ("b.mp4", 2, None), ("c.mp4", 3, 9000)],
+        )
+        self.assertEqual(recent[1]["source_locator"], "[RecentsMRU] list[2] (line 2)")
+
     def test_vlc_potplayer_gom_kmplayer_rows(self) -> None:
         fx.vlc_files(self.home)
         fx.potplayer_files(self.home)

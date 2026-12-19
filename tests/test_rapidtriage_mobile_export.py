@@ -129,6 +129,29 @@ class RapidTriageMobileExportTests(unittest.TestCase):
             self.assertEqual((known_offset["sender"], known_offset["recipient"]), ("Example Sender", "Example Recipient"))
             self.assertEqual(known_offset["timestamp"], "2025-02-01T12:00:00+09:00")
 
+    def test_message_body_cannot_override_the_exported_service(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            source = Path(tmp_dir) / "Messages.csv"
+            source.write_text(
+                "Service,MessageId,Body,App\n"
+                "Signal,m1,Can we switch to WhatsApp?,\n"
+                "SMS,m2,Please call me on Telegram,\n"
+                "org.thoughtcrime.securesms,m3,Check WhatsApp later,\n"
+                ",m4,See you tomorrow,com.whatsapp\n",
+                encoding="utf-8",
+            )
+            messages = {
+                row.details["message_id"]: row.details
+                for row in collect_mobile_export(source)
+                if row.artifact_type == "mobile-message"
+            }
+
+        self.assertEqual(
+            {key: message["service"] for key, message in messages.items()},
+            {"m1": "Signal", "m2": "SMS", "m3": "Signal", "m4": "WhatsApp"},
+        )
+        self.assertEqual(messages["m1"]["signal_parser_manifest"]["service"], "Signal")
+
     def test_subsecond_message_epochs_keep_their_order_in_the_mobile_timeline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             source = Path(tmp_dir) / "Messages.csv"
