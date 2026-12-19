@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import email
 import hashlib
+import heapq
 import json
 import lzma
 import os
@@ -19,7 +20,7 @@ from dataclasses import replace
 from email import policy
 from email.message import EmailMessage
 from pathlib import Path
-from typing import NamedTuple, Protocol
+from typing import NamedTuple, Protocol, TextIO
 from xml.etree import ElementTree as ET
 
 from ..artifacts import all_providers, collect_cached
@@ -801,54 +802,40 @@ def search_docs_index_payload(
         if isinstance(document, dict) and "id" in document
     }
     terms = index_payload.get("terms") if isinstance(index_payload.get("terms"), dict) else {}
-    scored: dict[int, dict[str, object]] = {}
+    counts_by_doc: dict[int, dict[str, int]] = {}
     # Parser-quality r2: the index stores whole tokens only ("근로계약서를"),
     # so a query term is also matched inside longer indexed tokens
     # (substring over the vocabulary; Korean particles/compounds).
     expansions, expansion_truncated = expand_index_query_terms(query_terms, terms)
     for term in query_terms:
-        posting_rows: list[object] = []
         for indexed_term in expansions.get(term, [term]):
-            rows = terms.get(indexed_term, []) if isinstance(terms, dict) else []
-            if isinstance(rows, list):
-                posting_rows.extend(rows)
-        for posting in posting_rows:
-            if not isinstance(posting, dict):
+            rows = terms.get(indexed_term)
+            if not isinstance(rows, list):
                 continue
-            document_id = int(posting.get("document_id", -1))
-            if document_id not in documents:
-                continue
-            count = max(0, int(posting.get("count") or 0))
-            row = scored.setdefault(
-                document_id,
-                {
-                    "document_id": document_id,
-                    "score": 0,
-                    "matched_terms": [],
-                },
-            )
-            row["score"] = int(row["score"]) + count
-            matched = row["matched_terms"]
-            existing = next((item for item in matched if item["term"] == term), None)
-            if existing is None:
-                matched.append({"term": term, "count": count})
-            else:
-                existing["count"] = int(existing["count"]) + count
+            for posting in rows:
+                if not isinstance(posting, dict):
+                    continue
+                document_id = int(posting.get("document_id", -1))
+                if document_id not in documents:
+                    continue
+                count = max(0, int(posting.get("count") or 0))
+                counts = counts_by_doc.setdefault(document_id, {})
+                counts[term] = counts.get(term, 0) + count
 
-    ranked = sorted(
-        scored.values(),
-        key=lambda item: (
-            -int(item["score"]),
-            str(documents[int(item["document_id"])].get("path", "")),
-            int(item["document_id"]),
-        ),
+    # WHY: each result's SHA-256 includes matched terms in query order. Keep that insertion
+    # order while accumulating counts, then materialize only the requested rows.
+    ranked = heapq.nsmallest(
+        effective_limit,
+        counts_by_doc,
+        key=lambda doc_id: (-sum(counts_by_doc[doc_id].values()), str(documents[doc_id].get("path", "")), doc_id),
     )
     results = []
-    for item in ranked[:effective_limit]:
-        document = documents[int(item["document_id"])]
+    for document_id in ranked:
+        document = documents[document_id]
+        counts = counts_by_doc[document_id]
         result_core = {
-            "document_id": int(item["document_id"]),
-            "source_locator": f"docs-index://document/{int(item['document_id'])}",
+            "document_id": document_id,
+            "source_locator": f"docs-index://document/{document_id}",
             "path": document.get("path"),
             "kind": document.get("kind"),
             "size": document.get("size"),
@@ -857,8 +844,8 @@ def search_docs_index_payload(
             "text_length": document.get("text_length"),
             "token_count": document.get("token_count"),
             "unique_token_count": document.get("unique_token_count"),
-            "score": int(item["score"]),
-            "matched_terms": item["matched_terms"],
+            "score": sum(counts.values()),
+            "matched_terms": [{"term": term, "count": count} for term, count in counts.items()],
             "preview_available": False,
             "verification_hint": "Open the source document or run source-search/docs for hit context; docs-index stores no full extracted text.",
         }
@@ -883,9 +870,9 @@ def search_docs_index_payload(
         "document_count": len(documents),
         "term_count": len(terms) if isinstance(terms, dict) else 0,
         "query_term_count": len(query_terms),
-        "matched_document_count": len(ranked),
+        "matched_document_count": len(counts_by_doc),
         "returned_result_count": len(results),
-        "truncated": len(ranked) > len(results),
+        "truncated": len(counts_by_doc) > len(results),
         "missing_terms": [term for term in query_terms if term not in found_terms],
         "stores_full_text": False,
         "match_mode": "token+substring",
@@ -923,10 +910,47 @@ def search_docs_index_payload(
     }
 
 
+def _write_compact_docs_index(payload: dict[str, object], handle: TextIO) -> None:
+    """Encode bounded batches with the same separators and order as json.dump."""
+    encode = json.JSONEncoder(ensure_ascii=False, default=json_default).encode
+
+    def write_rows(rows: object) -> None:
+        batch_size = 1024
+        if not isinstance(rows, list) or len(rows) <= batch_size:
+            handle.write(encode(rows))
+            return
+        handle.write("[")
+        for start in range(0, len(rows), batch_size):
+            if start:
+                handle.write(", ")
+            handle.write(encode(rows[start : start + batch_size])[1:-1])
+        handle.write("]")
+
+    def write_object(fields: dict, *, root: bool) -> None:
+        if any(not isinstance(key, str) for key in fields):
+            json.dump(fields, handle, ensure_ascii=False, default=json_default)
+            return
+        handle.write("{")
+        for index, (key, value) in enumerate(fields.items()):
+            if index:
+                handle.write(", ")
+            handle.write(encode(key) + ": ")
+            if root and key == "terms" and isinstance(value, dict):
+                write_object(value, root=False)
+            else:
+                write_rows(value)
+        handle.write("}")
+
+    write_object(payload, root=True)
+
+
 def write_result(payload: dict[str, object], output: Path, *, indent: int | None = 2) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
     with output.open("w", encoding="utf-8", buffering=4 * 1024 * 1024) as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=indent, default=json_default)
+        if indent is None and payload.get("command") == "docs-index":
+            _write_compact_docs_index(payload, handle)
+        else:
+            json.dump(payload, handle, ensure_ascii=False, indent=indent, default=json_default)
         handle.write("\n")
 
 
