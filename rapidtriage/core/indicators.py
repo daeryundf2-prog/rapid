@@ -253,14 +253,14 @@ LOOPBACK_URL_HOSTS = frozenset({"localhost", "localhost.localdomain", "ip6-local
 
 
 def url_indicator_status(url: str) -> str:
-    parsed = urlparse(url)
-    host = (parsed.hostname or "").lower()
-    if not host:
-        return "no-host"
     try:
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+        if not host:
+            return "no-host"
         parsed.port  # noqa: B018 - raises ValueError on a malformed host:port
     except ValueError:
-        # HTTP.sys URL-group registrations such as http://127.0.0.1:4567:127.0.0.1/...
+        # WHY: fullwidth punctuation in evidence text can fail URL parsing before the port check.
         return "malformed-netloc"
     if host in LOOPBACK_URL_HOSTS:
         return "loopback-host"
