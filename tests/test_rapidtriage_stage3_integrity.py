@@ -7,7 +7,9 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.disk_image import extract_raw_image_to_directory
 from rapidtriage.core.e01 import extract_e01_to_directory
 from rapidtriage.core.e01_hash import run_e01_streaming_hash
@@ -356,6 +358,36 @@ class Stage3SubmissionHashTests(unittest.TestCase):
     def setUp(self) -> None:
         reset_hash_cache()
         self.addCleanup(reset_hash_cache)
+
+    def test_report_hashes_the_checked_path_without_resolving_it_twice(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve()
+            allowed = root / "docs"
+            allowed.mkdir()
+            source = allowed / "계약.txt"
+            data = b"synthetic\x00" * 1000
+            source.write_bytes(data)
+            outside = root / "docs-copy.txt"
+            outside.write_bytes(b"excluded")
+            paths = [source, allowed / ".." / outside.name, allowed / "missing", allowed]
+            case = {"bookmarks": [
+                {"bookmark_id": str(i), "snapshot": {"path": str(path)}, "review": {"include_in_report": True}}
+                for i, path in enumerate(paths)
+            ]}
+            with patch.object(Path, "resolve", autospec=True, side_effect=Path.resolve) as resolve:
+                manifest = build_submission_manifest(case, allowed_roots=[allowed])
+
+            self.assertEqual([row["reason"] for row in manifest["skipped"]], [
+                "outside-allowed-roots", "missing-or-not-file", "missing-or-not-file",
+            ])
+            item, = manifest["items"]
+            hashes = {name: hashlib.new(name, data, usedforsecurity=False).hexdigest() for name in ("md5", "sha1", "sha256")}
+            self.assertEqual(item["evidence"]["hashes"], hashes)
+            self.assertEqual(item["evidence"]["size"], len(data))
+            report = build_case_report_markdown(run_summary={}, case_payload=case, submission_manifest=manifest)
+            for digest in hashes.values():
+                self.assertIn(digest, report)
+            self.assertEqual(sum(call.args[0] == source for call in resolve.call_args_list), 1)
 
     def test_submission_manifest_bypasses_metadata_cache_for_same_size_modification(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
