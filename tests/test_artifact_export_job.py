@@ -7,6 +7,7 @@ file only once the background job's status is ``completed``.
 
 from __future__ import annotations
 
+import csv
 import errno
 import hashlib
 import json
@@ -16,6 +17,8 @@ import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+
+from openpyxl import load_workbook
 
 HAS_FASTAPI = True
 try:
@@ -28,6 +31,7 @@ except ModuleNotFoundError as exc:
 
 if HAS_FASTAPI:
     from rapidtriage.api.app import create_app
+    from rapidtriage.api.app.runops import build_run_artifact_export
 
 from rapidtriage.core.audit import audit_path_for
 from rapidtriage.core.jobs import RunJobStore
@@ -76,6 +80,59 @@ def _poll_status(client: TestClient, run_id: str, *, until: set[str]) -> dict[st
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
 class ArtifactExportJobTests(unittest.TestCase):
+    def _export(self, root: Path) -> tuple[Path, Path]:
+        first = {"path": "first.txt"}
+        second = {"path": "second.txt", "matched_rules": ["synthetic-hit"], "_private": True}
+        records = root / "rows.jsonl"
+        records.write_text("\n".join(map(json.dumps, [first, second])), encoding="utf-8")
+        outputs = {}
+        for kind, payload in {
+            "streamed": {"artifacts": [first], "record_count": 2, "records_file": records.name},
+            "inline": {"artifacts": [first, second]},
+        }.items():
+            path = root / f"{kind}.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            outputs[f"artifacts_{kind}"] = str(path)
+        (root / "rapidtriage-run-summary.json").write_text(
+            json.dumps({"output_dir": str(root), "outputs": outputs}), encoding="utf-8",
+        )
+        store = RunJobStore()
+        job = store.import_completed_run(root)
+        result = build_run_artifact_export(store, job.run_id, generated_by=None)
+        return Path(result["output"]), Path(result["manifest"])
+
+    def test_workbook_includes_later_rule_hits_and_uncounted_inline_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            output, _ = self._export(Path(tmp_dir))
+            workbook = load_workbook(output)
+            try:
+                for name in ("streamed", "inline"):
+                    with self.subTest(name=name):
+                        self.assertIn(name, workbook.sheetnames)
+                        title, headers, first, second = workbook[name].values
+                        self.assertIn("2건", title[0])
+                        self.assertNotIn("_private", headers)
+                        self.assertIn("matched_rules", headers)
+                        self.assertEqual(first[headers.index("경로")], "first.txt")
+                        self.assertEqual(second[headers.index("경로")], "second.txt")
+                        self.assertIsNone(first[headers.index("matched_rules")])
+                        self.assertIn("synthetic-hit", second[headers.index("matched_rules")])
+                self.assertIn(("범위", "전체 아티팩트 (4건)"), list(workbook["표지"].values))
+            finally:
+                workbook.close()
+
+    def test_export_manifest_hashes_match_every_listed_file_after_close(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            output, manifest = self._export(Path(tmp_dir))
+            with manifest.open(encoding="utf-8-sig", newline="") as handle:
+                rows = list(csv.DictReader(handle))
+            self.assertEqual([row["파일명"] for row in rows], [output.name])
+            data = output.read_bytes()
+            self.assertEqual(int(rows[0]["크기(byte)"]), len(data))
+            self.assertEqual(rows[0]["MD5"], hashlib.md5(data, usedforsecurity=False).hexdigest())
+            self.assertEqual(rows[0]["SHA-1"], hashlib.sha1(data, usedforsecurity=False).hexdigest())
+            self.assertEqual(rows[0]["SHA-256"], hashlib.sha256(data).hexdigest())
+
     def test_post_returns_before_slow_export_finishes_then_status_and_file_follow(self) -> None:
         import rapidtriage.core.artifact_export as artifact_export_module
 

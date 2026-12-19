@@ -887,6 +887,29 @@ class RapidTriageDocsTests(unittest.TestCase):
             self.assertEqual(error["reason"], "input-too-large")
             self.assertEqual(error["effect"], "document-skipped-search-continues")
 
+    def test_docx_read_errors_do_not_abort_search_or_indexing_of_other_documents(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir).resolve()
+            index = root / "docs-index.json"
+            member = "word/document.xml"
+            for name, method in (("a.docx", zipfile.ZIP_DEFLATED), ("b.docx", zipfile.ZIP_LZMA)):
+                write_minimal_docx(root / name, "unreadable")
+                damage_compressed_member(root / name, member, method)
+            write_minimal_docx(root / "c.docx", "unreadable")
+            damage_zip_member(root / "c.docx", member, method=99)
+            write_minimal_docx(root / "d.docx", "unreadable")
+            damage_zip_member(root / "d.docx", member, flags=1)
+            (root / "later.txt").write_text("quarterly forecast", encoding="utf-8")
+
+            result = run_docs_search(root, ["forecast"], index_output=index)
+            indexed = query_docs_index(index, ["forecast"])
+
+        self.assertEqual(result["summary"]["text_status_counts"], {"error": 4, "ok": 1})
+        self.assertEqual({Path(error["path"]).name for error in result["extraction_errors"]}, {"a.docx", "b.docx", "c.docx", "d.docx"})
+        self.assertTrue(all(error["effect"] == "document-skipped-search-continues" for error in result["extraction_errors"]))
+        for payload in (result, indexed):
+            self.assertEqual([Path(hit["path"]).name for hit in payload["results"]], ["later.txt"])
+
     def test_office_extraction_rejects_too_many_text_members(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             deck = Path(tmp_dir) / "too-many-slides.pptx"

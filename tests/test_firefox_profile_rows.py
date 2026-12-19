@@ -376,6 +376,20 @@ class FirefoxProviderEndToEndTests(unittest.TestCase):
     """The rows must also leave the provider, not just the reader: a collector that
     parses but never reaches the output is the failure mode this guards."""
 
+    def test_partial_profile_without_places_keeps_independent_databases(self) -> None:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            profile = root / "Users/tester/AppData/Roaming/Mozilla/Firefox/Profiles/partial.default"
+            places = write_firefox_profile(profile)
+            places.unlink()
+            write_firefox_profile(root / "Users/tester/Downloads/unrelated")
+            records = list(WindowsBrowserArtifactsProvider().collect(root))
+
+        self.assertEqual(len(details_by_type(records, "browser-cookie")), 3)
+        self.assertEqual(len(details_by_type(records, "browser-autofill")), 2)
+        self.assertEqual(details_by_type(records, "browser-history"), [])
+        self.assertEqual(details_by_type(records, "browser-parse-error"), [])
+
     def test_provider_emits_every_firefox_row_family(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -388,6 +402,9 @@ class FirefoxProviderEndToEndTests(unittest.TestCase):
             produced,
         )
         cookies = details_by_type(records, "browser-cookie")
+        self.assertEqual(len(cookies), 3)
+        self.assertEqual(len(details_by_type(records, "browser-autofill")), 2)
+        self.assertEqual(len(details_by_type(records, "browser-download")), 1)
         self.assertEqual({row["browser"] for row in cookies}, {"firefox"})
         self.assertEqual({row["user"] for row in cookies}, {"kim"})
         self.assertEqual({row["profile"] for row in cookies}, {"abc.default-release"})

@@ -7,8 +7,10 @@ import zipfile
 from pathlib import Path
 
 from rapidtriage.artifacts.cloud import (
+    CloudExportProvider,
     build_cloud_export_trusted_diff,
     cloud_core_accuracy_gates,
+    normalize_cloud_audit,
 )
 from rapidtriage.cli import build_parser, main
 
@@ -363,6 +365,37 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertEqual(details["csv_row_index"], 0)
             self.assertIn("provider-csv-row", details["risk_flags"])
             self.assertTrue(details["validation_checks"]["bounded_csv_row_parse"])
+
+    def test_m365_unified_audit_csv_preserves_actor_operation_and_time_in_citation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "audit.csv").write_text(
+                "CreationDate,UserIds,Operations,AuditData\n"
+                "2026-05-01T03:00:00Z,analyst@example.test,FileDeleted,{}\n",
+                encoding="utf-8",
+            )
+            (record,) = CloudExportProvider().collect(root)
+
+        self.assertEqual(record.artifact_type, "cloud-audit")
+        details = record.details
+        expected = {
+            "actor": "analyst@example.test",
+            "operation": "FileDeleted",
+            "timestamp": "2026-05-01T03:00:00+00:00",
+        }
+        self.assertEqual({key: details[key] for key in expected}, expected)
+        pivots = details["m365_export_parser_manifest"]["row_citation"]["row_pivots"]
+        self.assertEqual({key: pivots[key] for key in expected}, expected)
+        self.assertTrue(details["validation_checks"]["has_required_field_candidate"])
+
+    def test_cloud_audit_prefers_existing_columns_over_plural_aliases(self) -> None:
+        row = {
+            "Operation": "FileDeleted", "operation": "", "Operations": "FileViewed",
+            "Actor": "first@example.test", "actor": "", "UserIds": "second@example.test",
+        }
+        details = normalize_cloud_audit(row, source_path="audit.csv")
+        self.assertEqual(details["operation"], "FileDeleted")
+        self.assertEqual(details["actor"], "first@example.test")
 
     def test_cloud_export_collects_google_location_activity_and_account_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

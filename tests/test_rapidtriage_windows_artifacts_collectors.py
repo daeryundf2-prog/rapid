@@ -2966,6 +2966,60 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(details["conversation_candidates"][0]["source_storage_kind"], "service-export-json")
         self.assertEqual(details["transcript_pairs"][0]["ai_service"], "ChatGPT")
 
+    def test_ai_export_keeps_questions_and_answers_in_their_own_conversation(self) -> None:
+        conversations = [
+            {"id": "thread-a", "messages": [
+                {"id": "msg-1", "role": "user", "content": "Where is the draft?"},
+            ]},
+            {"id": "thread-b", "messages": [
+                {"id": "msg-2", "role": "assistant", "content": "It was deleted."},
+                {"id": "msg-3", "role": "user", "content": "Which file was removed?"},
+                {"id": "msg-4", "role": "assistant", "content": "Only the test file."},
+            ]},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "ChatGPT-conversations.json").write_text(json.dumps(conversations), encoding="utf-8")
+            details = next(
+                record.details for record in WindowsBrowserArtifactsProvider().collect(root)
+                if record.artifact_type == "ai-service-export-conversation"
+            )
+
+        self.assertEqual(
+            [(pair["question"], pair["answer"]) for pair in details["transcript_pairs"]],
+            [("Which file was removed?", "Only the test file.")],
+        )
+        self.assertEqual((details["orphan_question_count"], details["orphan_answer_count"]), (1, 1))
+        self.assertEqual(
+            [row["conversation_id"] for row in details["conversation_candidates"]],
+            ["thread-a", "thread-b", "thread-b", "thread-b"],
+        )
+
+    def test_ai_export_pairs_interleaved_threads_with_the_same_prompt(self) -> None:
+        messages = [
+            {"id": "msg-1", "thread_id": "a", "role": "user", "content": "Which file was updated?"},
+            {"id": "msg-2", "thread_id": "b", "role": "user", "content": "Which file was updated?"},
+            {"id": "msg-3", "thread_id": "b", "role": "assistant", "content": "Only report B."},
+            {"id": "msg-4", "thread_id": "a", "role": "assistant", "content": "Only report A."},
+            {"id": "msg-5", "thread_id": "c", "role": "user", "content": "Which file was updated?"},
+            {"id": "msg-6", "thread_id": "c", "role": "assistant", "content": "Only report A."},
+        ]
+        with tempfile.TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            (root / "ChatGPT-conversations.jsonl").write_text("\n".join(map(json.dumps, messages)), encoding="utf-8")
+            details = next(
+                record.details for record in WindowsBrowserArtifactsProvider().collect(root)
+                if record.artifact_type == "ai-service-export-conversation"
+            )
+
+        self.assertEqual(details["question_count"], 3)
+        self.assertEqual(
+            [(pair["conversation_id"], pair["answer"]) for pair in details["transcript_pairs"]],
+            [("b", "Only report B."), ("a", "Only report A."), ("c", "Only report A.")],
+        )
+        self.assertEqual(len({pair["pair_id"] for pair in details["transcript_pairs"]}), 3)
+        self.assertEqual((details["orphan_question_count"], details["orphan_answer_count"]), (0, 0))
+
     def test_ai_transcript_trusted_diff_accepts_nested_transcript_pairs(self) -> None:
         rapid_rows = [
             {

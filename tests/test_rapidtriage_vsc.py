@@ -1,14 +1,36 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
 from rapidtriage.cli import main
+from rapidtriage.core.vsc import extract_vsc_changes
 
 
 class RapidTriageVscCompareTests(unittest.TestCase):
+    def test_same_named_snapshots_preserve_each_deleted_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            current = root / "current"
+            current.mkdir()
+            snapshots = [root / "monday" / "volume 1", root / "tuesday" / "volume 1", root / "friday" / "VOLUME_1"]
+            for snapshot in snapshots:
+                snapshot.mkdir(parents=True)
+                (snapshot / "ledger.txt").write_text(snapshot.parent.name, encoding="utf-8")
+
+            for overwrite in (False, True):
+                with self.subTest(overwrite=overwrite):
+                    manifest = extract_vsc_changes(current, snapshots, root / f"out-{overwrite}", overwrite=overwrite)
+                    self.assertEqual(manifest["summary"]["copied_count"], len(snapshots))
+                    self.assertEqual(len({row["destination_path"].casefold() for row in manifest["copied"]}), len(snapshots))
+                    for row in manifest["copied"]:
+                        data = Path(row["destination_path"]).read_bytes()
+                        self.assertEqual(data, Path(row["source_path"]).read_bytes())
+                        self.assertEqual(hashlib.sha256(data).hexdigest(), row["destination_sha256"])
+
     def test_vsc_discover_lists_likely_snapshot_roots(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

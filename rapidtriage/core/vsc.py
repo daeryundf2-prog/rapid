@@ -542,11 +542,22 @@ def extract_vsc_changes(
     skipped = _BoundedSkips(max_skipped_records)
     copied_bytes = 0
     selected_count = 0
+    used_labels: set[str] = set()
     for comparison_row in comparison["comparisons"]:
-        snapshot_label = safe_path_part(str(comparison_row.get("snapshot_label") or "snapshot"))
+        # WHY: separate snapshots can both be mounted as "volume". Even with
+        # overwrite enabled, each manifest digest must still identify its own copy.
+        base_label = safe_path_part(str(comparison_row.get("snapshot_label") or "snapshot"))
+        snapshot_label = base_label
+        suffix = 2
+        while snapshot_label.rstrip(".").casefold() in used_labels:
+            snapshot_label = f"{base_label}-{suffix}"
+            suffix += 1
+        used_labels.add(snapshot_label.rstrip(".").casefold())
         for record in comparison_row.get("records", []):
             if not isinstance(record, dict):
                 continue
+            if snapshot_label != base_label:
+                record = {**record, "snapshot_label": snapshot_label}
             status = str(record.get("status") or "")
             if status not in selected_statuses:
                 continue

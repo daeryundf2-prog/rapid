@@ -200,6 +200,19 @@ def build_evidence_delta(
     if len(scope_paths) > EVIDENCE_DELTA_MAX_SCOPE_FILES:
         blockers.append("changed-file scope exceeds the evidence delta cap")
 
+    # WHY: SQLite visits can exist only in a WAL. Reusing the database's rows
+    # after a sidecar change, or reading a changed database without its stable
+    # sidecars, would describe a different snapshot from the source tree.
+    sqlite_suffixes = ("-wal", "-shm", "-journal")
+    stable = {unicodedata.normalize("NFC", path).casefold() for path in unchanged}
+    for path in scope_paths + removed:
+        key = unicodedata.normalize("NFC", path).casefold()
+        if (key.endswith(sqlite_suffixes) and key.rpartition("-")[0] in stable) or any(
+            key + suffix in stable for suffix in sqlite_suffixes
+        ):
+            blockers.append("per-file delta would split a SQLite database and its sidecars")
+            break
+
     return {
         "profile_version": EVIDENCE_DELTA_PROFILE_VERSION,
         "usable": not blockers,

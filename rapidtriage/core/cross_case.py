@@ -10,6 +10,7 @@ import datetime as dt
 import hashlib
 import json
 import sqlite3
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from contextlib import closing
 from pathlib import Path
@@ -66,17 +67,8 @@ def _open_readonly(path: Path) -> sqlite3.Connection:
     return connection
 
 
-def _scope_label(database_path: Path, case_id: str) -> str:
-    return f"{database_path.name}:{case_id}"
-
-
-def _occurrence(database_path: Path, case_id: str, citation_id: str, **extra: object) -> dict[str, object]:
-    entry: dict[str, object] = {
-        "database": str(database_path),
-        "case_id": case_id,
-        "citation_id": citation_id,
-        "scope": _scope_label(database_path, case_id),
-    }
+def _occurrence(scope: Mapping[str, str], citation_id: str, **extra: object) -> dict[str, object]:
+    entry: dict[str, object] = {**scope, "citation_id": citation_id}
     entry.update({key: value for key, value in extra.items() if value not in (None, "")})
     return entry
 
@@ -106,7 +98,11 @@ def correlate_case_databases(
     artifact_index: dict[tuple[str, str], list[dict[str, object]]] = {}
     scopes: list[dict[str, object]] = []
 
+    # WHY: pc/run and usb/run can share both a database name and case ID.
+    # A basename-only label hides shared hashes and artifacts across those runs.
+    name_counts = Counter(path.name for path in set(resolved_paths))
     for database_path in resolved_paths:
+        label = str(database_path) if name_counts[database_path.name] > 1 else database_path.name
         with closing(_open_readonly(database_path)) as connection:
             case_rows = connection.execute(
                 "SELECT case_id, name FROM case_record ORDER BY case_id ASC"
@@ -130,11 +126,14 @@ def correlate_case_databases(
                     """,
                     (case_id,),
                 ).fetchall()
+                scope = {
+                    "database": str(database_path),
+                    "case_id": case_id,
+                    "scope": f"{label}:{case_id}",
+                }
                 scopes.append(
                     {
-                        "database": str(database_path),
-                        "case_id": case_id,
-                        "scope": _scope_label(database_path, case_id),
+                        **scope,
                         "file_record_count": len(file_rows),
                         "artifact_count": len(artifact_rows),
                     }
@@ -147,12 +146,12 @@ def correlate_case_databases(
                         if not value:
                             continue
                         hash_index.setdefault((algorithm, value), []).append(
-                            _occurrence(database_path, case_id, citation_id, path=path)
+                            _occurrence(scope, citation_id, path=path)
                         )
                     normalized = _normalized_path(path, row["normalized_path"])
                     if normalized:
                         path_index.setdefault(normalized, []).append(
-                            _occurrence(database_path, case_id, citation_id, path=path)
+                            _occurrence(scope, citation_id, path=path)
                         )
                 for row in artifact_rows:
                     identifier = (
@@ -163,8 +162,7 @@ def correlate_case_databases(
                         continue
                     artifact_index.setdefault(identifier, []).append(
                         _occurrence(
-                            database_path,
-                            case_id,
+                            scope,
                             str(row["citation_id"]),
                             artifact_type=identifier[0],
                             title=identifier[1],

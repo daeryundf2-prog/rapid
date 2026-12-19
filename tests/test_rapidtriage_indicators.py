@@ -8,15 +8,33 @@ from pathlib import Path
 from rapidtriage.cli import build_parser, main
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.indicators import (
+    build_indicator_summary,
     build_indicator_ti_enrichment_package,
     build_ioc_ti_trusted_diff,
     ioc_ti_core_accuracy_gates,
 )
+from rapidtriage.core.rules import annotate_artifacts_payload, parse_rule_set
 from tests.test_rapidtriage_rule_engine import sha256_hex
 from tests.test_rapidtriage_run import build_run_fixture
 
 
 class RapidTriageIndicatorsTests(unittest.TestCase):
+    def test_fullwidth_punctuation_in_a_url_does_not_drop_later_hits(self) -> None:
+        text = "https://first.example：안내문 https://second.example/invoice"
+        payload = {"artifacts": [{"details": {"message": text}}]}
+        rules = parse_rule_set(Path("rules.json"), '[{"id":"invoice","domain":"second.example"}]')
+        with self.subTest(stage="rules"):
+            annotate_artifacts_payload(payload, rules)
+            self.assertEqual(payload["artifacts"][0]["matched_rules"], ["invoice"])
+
+        with self.subTest(stage="indicators"), tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "messages.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            result = build_indicator_summary({"outputs": {"artifacts_messages": str(path)}})
+            self.assertEqual(result["summary"]["rejected_token_counts"]["url:malformed-netloc"], 1)
+            self.assertIndicatorPresent(result, "domain", "second.example")
+            self.assertIndicatorPresent(result, "url", "https://second.example/invoice")
+
     def test_parser_exposes_indicators_command(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices
