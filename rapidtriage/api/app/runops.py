@@ -2319,7 +2319,6 @@ def build_run_artifact_export(
     )
     from ...core.artifact_profiles import (
         iter_artifact_output_rows,
-        payload_record_count,
         read_artifact_output_head,
     )
     from .helpers import default_artifact_export_path
@@ -2339,12 +2338,18 @@ def build_run_artifact_export(
         if not path.is_file():
             continue
         head = read_artifact_output_head(path)
-        row_count = payload_record_count(head)
-        if row_count <= 0:
+        # WHY: legacy inline evidence can lack a row count and only later records may have
+        # matched_rules or ioc_hits. Count the stream and keep just its keys before writing headers.
+        fields: set[str] = set()
+        row_count = 0
+        for row_count, row in enumerate(iter_artifact_output_rows(path), start=1):
+            fields.update(row)
+            if progress is not None and row_count % 5000 == 0:
+                progress(0)  # WHY: allow cancellation while scanning evidence before any rows are written.
+        if not row_count:
             continue
         type_id = str(head.get("kind") or str(output_name).removeprefix("artifacts_"))
-        sample = next(iter_artifact_output_rows(path, limit=1), None)
-        header_pairs = infer_header_pairs(sample or {})
+        header_pairs = infer_header_pairs(dict.fromkeys(fields))
         rows = iter_artifact_output_rows(path)
         type_sources.append(ArtifactTypeSource(type_id, rows, row_count, header_pairs))
         total_rows += row_count
