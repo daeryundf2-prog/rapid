@@ -481,6 +481,23 @@ class WallClockRangeTests(unittest.TestCase):
         summary.write_text(json.dumps({"outputs": {"timeline": str(timeline)}}), encoding="utf-8")
         return summary
 
+    def test_export_bounds_use_only_resolved_instants(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            summary = self._summary(Path(tmp))
+            whole = build_unified_timeline_export(summary)
+            local = build_unified_timeline_export(summary, event_type=self.WALL["event_type"])
+            assumed = build_unified_timeline_export(summary, assume_local_timezone="+09:00")
+        instant = self.INSTANT["timestamp"]
+        for export, count, first, last in (
+            (whole, 2, instant, instant),
+            (local, 1, None, None),
+            (assumed, 2, "2024-01-02T00:00:00.0000000Z", instant),
+        ):
+            with self.subTest(filters=export["filters"]):
+                self.assertEqual(len(export["events"]), count)
+                bounds = export["summary"]
+                self.assertEqual((bounds["earliest_event_at"], bounds["latest_event_at"]), (first, last))
+
     def test_utc_range_excludes_and_lists_the_undetermined_wall_clock(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             summary = self._summary(Path(tmp))
