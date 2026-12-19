@@ -64,6 +64,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ..core import collection_index
+from ..core.filetime import (
+    FILETIME_TICKS_PER_SECOND,
+    FILETIME_UNIX_OFFSET_TICKS,
+    filetime_to_iso,
+)
 from ..core.models import ArtifactRecord
 from ..core.sqlite_snapshot import open_sqlite_snapshot
 from ..core.submission import compute_hashes
@@ -531,7 +536,7 @@ def epoch_to_iso(value: object) -> str | None:
         if not text:
             return None
         if re.fullmatch(r"-?\d+(\.\d+)?", text):
-            value = float(text)
+            value = float(text) if "." in text else as_int(text)
         else:
             try:
                 moment = dt.datetime.fromisoformat(text.replace("Z", "+00:00"))
@@ -542,18 +547,20 @@ def epoch_to_iso(value: object) -> str | None:
             return moment.astimezone(dt.timezone.utc).isoformat()
     if not isinstance(value, (int, float)):
         return None
-    number = float(value)
-    if number <= 0:
-        return None
-    if number > 1e16:  # FILETIME
-        seconds = number / 1e7 - 11_644_473_600
-    elif number > 1e14:
-        seconds = number / 1e6
-    elif number > 1e11:
-        seconds = number / 1e3
+    earliest, latest = 315_532_800, 4_102_444_800
+    if value > 1e16:
+        # WHY: converting FILETIME timestamps to float can merge adjacent microseconds.
+        ticks = value - FILETIME_UNIX_OFFSET_TICKS
+        if not earliest * FILETIME_TICKS_PER_SECOND <= ticks <= latest * FILETIME_TICKS_PER_SECOND:
+            return None
+        return filetime_to_iso(int(value))
+    if value > 1e14:
+        seconds = value / 1e6
+    elif value > 1e11:
+        seconds = value / 1e3
     else:
-        seconds = number
-    if not 315_532_800 <= seconds <= 4_102_444_800:  # 1980 .. 2100
+        seconds = value
+    if not earliest <= seconds <= latest:
         return None
     return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).isoformat()
 
