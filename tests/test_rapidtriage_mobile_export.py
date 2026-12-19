@@ -14,6 +14,7 @@ from rapidtriage.artifacts.mobile import (
     build_mobile_correlation_trusted_diff,
     build_mobile_trusted_diff,
     chat_app_core_accuracy_gates,
+    collect_mobile_export,
     mobile_core_accuracy_gates,
     mobile_correlation_core_accuracy_gates,
 )
@@ -127,6 +128,24 @@ class RapidTriageMobileExportTests(unittest.TestCase):
             known_offset = rows["Known offset"]
             self.assertEqual((known_offset["sender"], known_offset["recipient"]), ("Example Sender", "Example Recipient"))
             self.assertEqual(known_offset["timestamp"], "2025-02-01T12:00:00+09:00")
+
+    def test_subsecond_message_epochs_keep_their_order_in_the_mobile_timeline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            source = Path(tmp_dir) / "Messages.csv"
+            source.write_text(
+                "Timestamp,MessageId,Body\n"
+                "1738407600123001,later,Reply\n"
+                "1738407600123,earlier,Question\n",
+                encoding="utf-8",
+            )
+            records = list(collect_mobile_export(source))
+
+        summary = next(row.details for row in records if row.artifact_type == "mobile-correlation-summary")
+        events = summary["mobile_timeline_correlation_profile"]["events"]
+        self.assertEqual(
+            [(event["message_id"], event["timestamp"]) for event in events],
+            [("earlier", "2025-02-01T11:00:00.123000+00:00"), ("later", "2025-02-01T11:00:00.123001+00:00")],
+        )
 
     def test_mobile_export_collects_vendor_csv_and_json_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
