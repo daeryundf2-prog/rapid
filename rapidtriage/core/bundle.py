@@ -18,6 +18,7 @@ from .case_report import (
 from .docs import write_result
 from .forensic_accuracy import build_accuracy_gate
 from .submission import (
+    REPORT_MAX_ITEMS,
     build_submission_manifest,
     compute_hashes,
     missing_submission_message,
@@ -71,7 +72,7 @@ def build_submission_bundle(
     output_dir: Path,
     allowed_roots: Sequence[Path],
     include_all: bool = False,
-    max_items: int = 500,
+    max_items: int = REPORT_MAX_ITEMS,
     title: str | None = None,
     case_payload: Mapping[str, object] | None = None,
     generated_by: str | None = None,

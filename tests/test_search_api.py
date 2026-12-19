@@ -5,38 +5,35 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 import time
 import unittest
 import uuid
+from dataclasses import replace
 from pathlib import Path
-from types import SimpleNamespace
 from unittest import mock
 
 try:
     from fastapi.testclient import TestClient
 
-    from rapidtriage.api.app import create_app
-    from rapidtriage.api.app.analyses import (
-        ANALYSIS_RUNNER,
-        TERMINAL_STATUSES,
-        run_scope,
-    )
+    from rapidtriage.api.app import analyses, create_app
+    from rapidtriage.api.app.analyses import ANALYSIS_RUNNER
     from rapidtriage.api.app.search_index_service import (
         AUTO_INDEX_ENV,
         QUERY_LIMITER,
         SEARCH_HISTORY,
-        auto_incremental_after_analysis,
     )
 
     HAS_FASTAPI = True
 except ImportError:  # pragma: no cover
     HAS_FASTAPI = False
 
+from rapidtriage.core.analysis_state import TERMINAL_STATUSES
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.search_index.hashsets import DATA_DIR_ENV
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
-from tests.search_index_fixture import EXPECTED_DOCS, build_fixture_run, write_analysis
+from tests.search_index_fixture import EXPECTED_DOCS, build_fixture_run
 
 TOKEN = "search-api-token"
 
@@ -72,6 +69,12 @@ class SearchApiTests(unittest.TestCase):
                 return state
             time.sleep(0.1)
         self.fail(f"analysis {analysis_id} did not finish")
+
+    def wait_unregistered(self, analysis_id: str) -> None:
+        deadline = time.monotonic() + 5
+        while ANALYSIS_RUNNER._context(self.run_dir, analysis_id) is not None:
+            self.assertLess(time.monotonic(), deadline, f"worker {analysis_id} did not finish")
+            time.sleep(0.02)
 
     def build_index(self) -> dict:
         response = self.client.post(self.url("/search/index/build"), json={"mode": "full"})
@@ -361,27 +364,145 @@ class SearchApiTests(unittest.TestCase):
         latest = ANALYSIS_RUNNER.latest(self.run_dir, ["search-index"])
         self.assertIsNotNone(latest)
         self.wait(str(latest["analysis_id"]))
+        self.wait_unregistered(str(latest["analysis_id"]))
         self.assertEqual(self.client.get(self.url("/search/index")).json()["status"], "ready")
         self.assertTrue((self.run_dir / INDEX_FILE_NAME).is_file())
 
         # Another analysis completes: an incremental search-index analysis indexes its rows.
-        write_analysis(self.run_dir, "20251015T000000-cccccccc", "carve", [{"artifact_type": "carve-row", "path": "C:\\x\\y.bin", "details": {"signature_kind": "zip"}}])
-        scope = run_scope(self.store, self.run_id)
-        context = SimpleNamespace(
-            scope=scope,
-            spec=SimpleNamespace(kind="carve"),
-            state={"analysis_id": "20251015T000000-cccccccc"},
-            owner=auto_app.state.analysis_owner,
-        )
-        auto_incremental_after_analysis(context)
-        latest = ANALYSIS_RUNNER.latest(self.run_dir, ["search-index"])
-        self.assertEqual(latest["options"], {"mode": "incremental", "analysis_ids": ["20251015T000000-cccccccc"]})
-        finished = self.wait(str(latest["analysis_id"]))
-        self.assertEqual(finished["summary"]["mode"], "incremental")
-        self.assertEqual(self.query("analysis:20251015T000000-cccccccc")["page"]["total"], 1)
+        get_spec = analyses.get_spec
+
+        def produce(context):
+            context.write_row(context.row({"signature_kind": "zip"}, path="C:\\x\\y.bin"))
+
+        def inject_carve(kind):
+            spec = get_spec(kind)
+            return replace(spec, run=produce) if kind == "carve" else spec
+
+        with (
+            TestClient(auto_app, headers={"X-RapidTriage-Token": TOKEN}) as client,
+            mock.patch.object(analyses, "get_spec", side_effect=inject_carve),
+        ):
+            response = client.post(self.url("/analyses"), json={"kind": "carve", "options": {}})
+            self.assertEqual(response.status_code, 202, response.text)
+            analysis_id = response.json()["analysis_id"]
+            self.assertEqual(self.wait(analysis_id, timeout=5)["status"], "completed")
+            self.wait_unregistered(analysis_id)
+            latest = ANALYSIS_RUNNER.latest(self.run_dir, ["search-index"])
+            self.assertEqual(latest["options"], {"mode": "incremental", "analysis_ids": [analysis_id]})
+            finished = self.wait(str(latest["analysis_id"]))
+            self.assertEqual(finished["summary"]["mode"], "incremental")
+            self.wait_unregistered(finished["analysis_id"])
+            self.assertEqual(self.query(f"analysis:{analysis_id}")["page"]["total"], 1)
         status = self.client.get(self.url("/search/index")).json()
         self.assertEqual(status["status"], "ready")
         self.assertEqual(status["doc_count"], EXPECTED_DOCS + 1)
+
+    def test_terminal_partial_rows_are_searchable_without_a_manual_rebuild(self) -> None:
+        auto_app = create_app(self.store, auth_token=TOKEN, auto_search_index=True)
+        self.addCleanup(lambda: self.store.set_completion_hook("search-index", None))
+        self.addCleanup(lambda: ANALYSIS_RUNNER.shutdown(owner=auto_app.state.analysis_owner))
+        original = self.build_index()
+        self.wait_unregistered(original["analysis_id"])
+        original_build = original["summary"]["build_id"]
+        get_spec = analyses.get_spec
+
+        with TestClient(auto_app, headers={"X-RapidTriage-Token": TOKEN}) as client:
+            for outcome in ("failed", "cancelled", "shutdown"):
+                with self.subTest(outcome=outcome):
+                    ready = threading.Event()
+
+                    def run(context, outcome=outcome, ready=ready):
+                        context.write_row(context.row({"signature_kind": "zip", "source_path": "partial.bin"}))
+                        context.write_state()
+                        if outcome == "failed":
+                            raise analyses.AnalysisFailure("synthetic read failure after a stored result")
+                        ready.set()
+                        context.cancel_event.wait(10)
+                        context.check_cancel()
+
+                    def inject_carve(kind, run=run):
+                        spec = get_spec(kind)
+                        return replace(spec, run=run) if kind == "carve" else spec
+
+                    with mock.patch.object(analyses, "get_spec", side_effect=inject_carve):
+                        started = client.post(self.url("/analyses"), json={"kind": "carve", "options": {}})
+                        self.assertEqual(started.status_code, 202, started.text)
+                        analysis_id = started.json()["analysis_id"]
+                        if outcome != "failed":
+                            self.assertTrue(ready.wait(5))
+                            if outcome == "shutdown":
+                                ANALYSIS_RUNNER.shutdown(owner=auto_app.state.analysis_owner)
+                            else:
+                                cancelled = client.post(self.url(f"/analyses/{analysis_id}/cancel"))
+                                self.assertEqual(cancelled.status_code, 200, cancelled.text)
+                        finished = self.wait(analysis_id, timeout=5)
+                    status = "cancelled" if outcome == "shutdown" else outcome
+                    self.assertEqual((finished["status"], finished["row_count"]), (status, 1))
+                    self.wait_unregistered(analysis_id)
+                    if outcome == "shutdown":
+                        self.assertEqual(self.query(f"analysis:{analysis_id}")["page"]["total"], 0)
+                        self.assertEqual(client.get(self.url("/search/index")).json()["status"], "stale")
+                        continue
+                    deadline = time.monotonic() + 3
+                    while True:
+                        result = self.query(f"analysis:{analysis_id}")
+                        if result["page"]["total"] or time.monotonic() >= deadline:
+                            break
+                        time.sleep(0.05)
+                    self.assertEqual([row["locator"] for row in result["rows"]], ["/rows/0"])
+                    status = client.get(self.url("/search/index")).json()
+                    self.assertEqual(status["build_id"], original_build)
+                    self.wait_unregistered(status["last_build"]["analysis_id"])
+
+    def test_partial_index_respects_app_opt_out_and_shutdown_during_submission(self) -> None:
+        auto_app = create_app(self.store, auth_token=TOKEN, auto_search_index=True)
+        self.addCleanup(lambda: self.store.set_completion_hook("search-index", None))
+        self.addCleanup(lambda: ANALYSIS_RUNNER.shutdown(owner=auto_app.state.analysis_owner))
+        original = self.build_index()
+        self.wait_unregistered(original["analysis_id"])
+        get_spec = analyses.get_spec
+        submit = ANALYSIS_RUNNER.submit
+
+        def fail_after_row(context):
+            context.write_row(context.row({"signature_kind": "zip"}))
+            raise analyses.AnalysisFailure("synthetic read failure")
+
+        def inject_carve(kind):
+            spec = get_spec(kind)
+            return replace(spec, run=fail_after_row) if kind == "carve" else spec
+
+        with TestClient(auto_app, headers={"X-RapidTriage-Token": TOKEN}) as enabled_client:
+            for mode, client in (("opt-out", self.client), ("shutdown", enabled_client)):
+                with self.subTest(mode=mode):
+                    previous = client.get(self.url("/search/index")).json()["last_build"]["analysis_id"]
+                    at_submission = threading.Event()
+                    release = threading.Event()
+
+                    def delay_submission(scope, kind, options, *, mode=mode, at_submission=at_submission, release=release, **kwargs):
+                        if mode == "shutdown" and kind == "search-index":
+                            at_submission.set()
+                            release.wait(5)
+                        return submit(scope, kind, options, **kwargs)
+
+                    with (
+                        mock.patch.object(analyses, "get_spec", side_effect=inject_carve),
+                        mock.patch.object(ANALYSIS_RUNNER, "submit", side_effect=delay_submission),
+                    ):
+                        started = client.post(self.url("/analyses"), json={"kind": "carve", "options": {}})
+                        self.assertEqual(started.status_code, 202, started.text)
+                        analysis_id = started.json()["analysis_id"]
+                        if mode == "shutdown":
+                            try:
+                                self.assertTrue(at_submission.wait(5))
+                                ANALYSIS_RUNNER.shutdown(owner=auto_app.state.analysis_owner)
+                            finally:
+                                release.set()
+                        self.assertEqual(self.wait(analysis_id, timeout=5)["status"], "failed")
+                        self.wait_unregistered(analysis_id)
+                    after = client.get(self.url("/search/index")).json()["last_build"]["analysis_id"]
+                    if after != previous:
+                        self.wait_unregistered(after)
+                    self.assertEqual(after, previous, f"{mode} must not schedule another index build")
 
 
 if __name__ == "__main__":

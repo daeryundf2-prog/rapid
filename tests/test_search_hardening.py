@@ -21,6 +21,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.core.analysis_state import TERMINAL_STATUSES
 from rapidtriage.core.search_index import build as build_module
 from rapidtriage.core.search_index import engine
 from rapidtriage.core.search_index.build import (
@@ -65,7 +66,7 @@ try:
     from fastapi.testclient import TestClient
 
     from rapidtriage.api.app import create_app
-    from rapidtriage.api.app.analyses import ANALYSIS_RUNNER, TERMINAL_STATUSES
+    from rapidtriage.api.app.analyses import ANALYSIS_RUNNER
     from rapidtriage.api.app.routes_search_index import run_cancellable
     from rapidtriage.api.app.search_index_service import (
         AUTO_INDEX_ENV,
@@ -697,7 +698,15 @@ class HardeningApiTests(unittest.TestCase):
 
     def test_failed_swap_and_corrupt_status(self) -> None:
         self.build()
-        with mock.patch.object(build_module.os, "replace", side_effect=PermissionError("locked")), mock.patch.object(build_module, "SWAP_WAIT_SECONDS", 0.2):
+        replace_path = os.replace
+        index_path = self.run_dir.resolve() / INDEX_FILE_NAME
+
+        def reject_index_swap(source, target):
+            if Path(target) == index_path:
+                raise PermissionError("locked")
+            return replace_path(source, target)
+
+        with mock.patch.object(build_module.os, "replace", reject_index_swap), mock.patch.object(build_module, "SWAP_WAIT_SECONDS", 0.2):
             finished = self.build()
         self.assertEqual(finished["status"], "failed")
         self.assertEqual(finished["summary"]["status"], "build-failed-swap")

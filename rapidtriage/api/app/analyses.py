@@ -6,14 +6,16 @@ in ``<run output_dir>/analyses/<analysis_id>/``:
 
 * ``analysis.json`` -- the AnalysisState, rewritten atomically (temp file +
   ``os.replace``) on every status change, at most once per second while
-  progress moves, and on a heartbeat while a unit runs long;
+  progress moves, and on a heartbeat while a unit runs long. If file sharing
+  blocks replacement at job completion, ``analysis.terminal.json`` stores
+  the finished state atomically instead;
 * ``rows.jsonl`` -- result rows ``{"artifact_type": "<kind>-row", "path"?,
   "details": {...}}`` appended as units finish, so a cancelled analysis keeps
   its partial rows; ``row_count`` only counts rows already flushed to disk;
 * kind-specific files (manifests, extracted bytes).
 
-There is no index file: the analyses of a run are the ``analyses/*/
-analysis.json`` files on disk. Every active state records its owner
+There is no index file: each analysis is recovered from its own state files.
+Every active state records its owner
 (``_owner = {pid, boot_id, heartbeat_at}``). A ``queued``/``running`` state
 whose owner process is gone, rebooted, or silent past
 ``HEARTBEAT_STALE_SECONDS`` is *served* as ``failed`` with ``RESTART_MESSAGE``;
@@ -44,6 +46,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypedDict
@@ -51,7 +54,13 @@ from typing import Any, TypedDict
 from fastapi import HTTPException, Query
 from pydantic import BaseModel, ValidationError
 
-from ...core.jobs import RunJob, RunJobStore, is_relative_to, run_output_dir
+from ...core.analysis_state import (
+    REPLACE_ATTEMPTS,
+    STATE_FILE_NAME,
+    TERMINAL_STATE_FILE_NAME,
+    read_analysis_state,
+)
+from ...core.jobs import RunJob, RunJobStore, is_relative_to
 from ...core.json_safe import json_default
 from ...core.local_paths import (
     ANALYSIS_OUTPUT_ROOTS_ENV,
@@ -60,17 +69,15 @@ from ...core.local_paths import (
     local_path_problem,
 )
 from ...core.run.plan import boot_id, owner_record, pid_alive, utc_now
-from .helpers import allowed_source_roots, get_job
+from .helpers import allowed_source_roots, get_job, served_run_output_dir
 
 LOGGER = logging.getLogger(__name__)
 
 ANALYSES_DIR_NAME = "analyses"
-STATE_FILE_NAME = "analysis.json"
 ROWS_FILE_NAME = "rows.jsonl"
 ANALYSIS_STATE_VERSION = "analysis-state-v1"
 ANALYSIS_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 ACTIVE_STATUSES = frozenset({"queued", "running"})
-TERMINAL_STATUSES = frozenset({"completed", "failed", "cancelled"})
 RUN_READY_STATUSES = frozenset({"completed", "failed"})
 RESTART_MESSAGE = "서버 재시작으로 중단"
 ALREADY_RUNNING_MESSAGE = "이미 실행 중인 분석이 있습니다"
@@ -79,7 +86,6 @@ HEARTBEAT_INTERVAL_SECONDS = 15.0
 HEARTBEAT_STALE_SECONDS = 90.0
 BOOT_ID_TOLERANCE_SECONDS = 120
 ANALYSIS_MAX_WORKERS = 2
-REPLACE_ATTEMPTS = 5
 TERMINAL_REPLACE_ATTEMPTS = 40
 RUNNING_PERCENT_CAP = 99.9
 _BACKSLASH = "\\"
@@ -100,50 +106,29 @@ def _state_text(payload: Mapping[str, object]) -> str:
 def atomic_write_json(path: Path, payload: Mapping[str, object], *, attempts: int = REPLACE_ATTEMPTS) -> None:
     """Write ``payload`` as JSON via temp file + ``os.replace`` (retried on Windows sharing errors)."""
     tmp_path = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
-    tmp_path.write_text(_state_text(payload), encoding="utf-8")
-    for attempt in range(attempts):
-        try:
-            os.replace(tmp_path, path)
-            return
-        except PermissionError:
-            # Windows refuses to replace a file another reader holds open.
-            if attempt == attempts - 1:
-                tmp_path.unlink(missing_ok=True)
-                raise
-            time.sleep(0.05)
+    try:
+        tmp_path.write_text(_state_text(payload), encoding="utf-8")
+        for attempt in range(attempts):
+            try:
+                os.replace(tmp_path, path)
+                return
+            except PermissionError:
+                # Windows refuses to replace a file another reader holds open.
+                if attempt == attempts - 1:
+                    raise
+                time.sleep(0.05)
+    except OSError:
+        with suppress(OSError):
+            tmp_path.unlink(missing_ok=True)
+        raise
 
 
 def write_terminal_json(path: Path, payload: Mapping[str, object]) -> None:
-    """Terminal state: retry the atomic replace longer, then fall back to a plain write."""
+    """Publish a terminal checkpoint without truncating a locked progress file."""
     try:
         atomic_write_json(path, payload, attempts=TERMINAL_REPLACE_ATTEMPTS)
-    except OSError as exc:
-        LOGGER.warning("atomic terminal write of %s failed (%s); writing in place", path, exc)
-        path.write_text(_state_text(payload), encoding="utf-8")
-
-
-def read_state_file(path: Path, *, attempts: int = REPLACE_ATTEMPTS) -> dict[str, object] | None:
-    """The stored state, or ``None`` when it is missing or unreadable.
-
-    A sharing error is retried: on Windows an ``os.replace`` of the state file (a progress or
-    heartbeat write) briefly refuses opens, and reporting ``None`` then would make the analysis
-    vanish from ``list_states``/``latest`` for that one read.
-    """
-    for attempt in range(attempts):
-        try:
-            text = path.read_text(encoding="utf-8")
-            break
-        except PermissionError:
-            if attempt == attempts - 1:
-                return None
-            time.sleep(0.05)
-        except OSError:
-            return None
-    try:
-        payload = json.loads(text)
-    except ValueError:
-        return None
-    return payload if isinstance(payload, dict) else None
+    except PermissionError:
+        atomic_write_json(path.with_name(TERMINAL_STATE_FILE_NAME), payload)
 
 
 # --- process ownership ----------------------------------------------------------
@@ -430,7 +415,7 @@ class RunScope:
         run_inputs += [self.source.get(key) for key in ("analysis_root", "source_path")]
         run_outputs = [self.summary.get("output_dir"), self.source.get("stage_dir")]
         inputs, outputs = confine_run_roots(_root_forms(run_inputs), _root_forms(run_outputs))
-        roots = _root_forms([*inputs, *outputs, *allowed_source_roots(self.summary)])
+        roots = _root_forms([*inputs, *outputs, *allowed_source_roots(self.summary, job=self.job)])
         roots.extend(root for root in extra_analysis_roots() if root not in roots)
         return roots
 
@@ -463,7 +448,7 @@ def run_scope(store: RunJobStore, run_id: str, *, require_ready: bool = True) ->
     if job.summary is None:
         raise HTTPException(status_code=409, detail="처리 작업 요약이 없어 분석을 실행할 수 없습니다")
     try:
-        output_dir = run_output_dir(job.summary)
+        output_dir = served_run_output_dir(job)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail="처리 작업 요약에 출력 디렉터리가 없습니다") from exc
     return RunScope(store=store, run_id=run_id, job=job, summary=job.summary, output_dir=output_dir)
@@ -604,6 +589,13 @@ def korean_validation_errors(exc: ValidationError, labels: Mapping[str, str]) ->
 # --- context ------------------------------------------------------------------
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class AnalysisOwner:
+    """An app's job identity and automatic follow-up policy."""
+
+    auto_search_index: bool
+
+
 class AnalysisContext:
     """What a kind runner sees: options, run scope, progress, rows, cancellation."""
 
@@ -625,10 +617,13 @@ class AnalysisContext:
         self.directory = directory
         self.options = options
         self.cancel_event = threading.Event()
+        self._shutdown_requested = False
         self.lock = threading.RLock()
         self.summary: dict[str, object] = state.setdefault("summary", {})  # type: ignore[assignment]
         self._rows_handle = None
         self._pending_rows = 0
+        self._saved_row_count = 0
+        self._rows_error: str | None = None
         self._bytes_written = 0
         self._last_write = 0.0
 
@@ -642,18 +637,35 @@ class AnalysisContext:
     def rows_path(self) -> Path:
         return self.directory / ROWS_FILE_NAME
 
-    def _flush_rows_locked(self) -> None:
-        if self._rows_handle is not None:
-            self._rows_handle.flush()
+    def _record_rows_error_locked(self, exc: OSError) -> None:
+        if self._rows_error is None:
+            self._rows_error = f"분석 결과 행을 저장하지 못했습니다: {exc}"
+            LOGGER.warning("analysis rows write failed for %s: %s", self.rows_path, exc)
+        # WHY: a failed write or flush can leave a partial JSONL tail; its rows are not published.
+        self._pending_rows = 0
+
+    def _commit_rows_locked(self) -> None:
         if self._pending_rows:
             self.state["row_count"] = int(self.state.get("row_count") or 0) + self._pending_rows
             self._pending_rows = 0
 
-    def write_state(self, *, force: bool = True, terminal: bool = False) -> None:
+    def _flush_rows_locked(self) -> None:
+        if self._rows_error is not None:
+            return
+        if self._rows_handle is not None:
+            try:
+                self._rows_handle.flush()
+            except OSError as exc:
+                self._record_rows_error_locked(exc)
+                return
+        self._commit_rows_locked()
+
+    def write_state(self, *, force: bool = True, terminal: bool = False) -> bool:
+        """Return whether a checkpoint recording the flushed rows was saved."""
         with self.lock:
             now = time.monotonic()
             if not force and now - self._last_write < PROGRESS_WRITE_INTERVAL_SECONDS:
-                return
+                return False
             self._flush_rows_locked()
             self._last_write = now
             if self.state.get("status") in ACTIVE_STATUSES:
@@ -667,6 +679,9 @@ class AnalysisContext:
                     atomic_write_json(self.state_path, self.state)
             except OSError as exc:  # state bookkeeping must not kill the analysis
                 LOGGER.warning("analysis state write failed for %s: %s", self.state_path, exc)
+                return False
+            self._saved_row_count = int(self.state.get("row_count") or 0)
+            return True
 
     def snapshot(self) -> dict[str, object]:
         with self.lock:
@@ -675,6 +690,8 @@ class AnalysisContext:
     # -- runner API ----------------------------------------------------------
 
     def check_cancel(self) -> None:
+        if self._rows_error is not None:
+            raise AnalysisFailure(self._rows_error)
         if self.cancel_event.is_set():
             raise AnalysisCancelled()
 
@@ -735,6 +752,8 @@ class AnalysisContext:
 
     def open_rows(self) -> None:
         with self.lock:
+            if self._rows_error is not None:
+                raise AnalysisFailure(self._rows_error)
             if self._rows_handle is None:
                 self._rows_handle = self.rows_path.open("ab")
 
@@ -743,16 +762,25 @@ class AnalysisContext:
         with self.lock:
             self.open_rows()
             assert self._rows_handle is not None
-            self._rows_handle.write(line)
+            try:
+                self._rows_handle.write(line)
+            except OSError as exc:
+                self._record_rows_error_locked(exc)
+                raise AnalysisFailure(self._rows_error) from exc
             self._pending_rows += 1
             self._bytes_written += len(line)
 
     def close_rows(self) -> None:
         with self.lock:
-            self._flush_rows_locked()
-            if self._rows_handle is not None:
-                self._rows_handle.close()
-                self._rows_handle = None
+            handle, self._rows_handle = self._rows_handle, None
+            if handle is None:
+                return
+            try:
+                handle.close()
+            except OSError as exc:
+                self._record_rows_error_locked(exc)
+            else:
+                self._commit_rows_locked()
 
     @property
     def rows_bytes_written(self) -> int:
@@ -928,7 +956,7 @@ class AnalysisRunner:
         context = self._context(output_dir, analysis_id)
         if context is not None:
             return context.snapshot()
-        state = read_state_file(analyses_root(output_dir) / analysis_id / STATE_FILE_NAME)
+        state = read_analysis_state(analyses_root(output_dir) / analysis_id / STATE_FILE_NAME)
         if state is None or state.get("status") not in ACTIVE_STATUSES:
             return state
         context = self._context(output_dir, analysis_id)  # registered while we read
@@ -990,10 +1018,13 @@ class AnalysisRunner:
         *,
         owner: object | None = None,
         requested_by: str | None = None,
+        origin: AnalysisContext | None = None,
     ) -> dict[str, object]:
         """Queue one analysis; ``owner`` scopes it to that app's ``shutdown(owner=...)``.
 
-        ``requested_by``: the server's actor of a web request (``None``: automatic build)."""
+        ``requested_by`` records the web actor. A follow-up with ``origin`` inherits its
+        owner and is admitted only while that context is registered and not shutting down.
+        """
         spec = get_spec(kind)
         try:
             options = spec.options_model.model_validate(dict(raw_options or {}))
@@ -1005,6 +1036,11 @@ class AnalysisRunner:
                 raise HTTPException(status_code=409, detail=ALREADY_RUNNING_MESSAGE)
         stored_options = spec.prepare(options, scope) if spec.prepare is not None else options.model_dump()
         with self._lock:
+            if origin is not None:
+                origin_key = (output_key, str(origin.state["analysis_id"]))
+                if self._active.get(origin_key) is not origin or origin._shutdown_requested:
+                    raise HTTPException(status_code=409, detail="종료 중인 분석의 후속 작업은 시작할 수 없습니다")
+                owner = origin.owner
             if self._busy(output_key, kind):
                 raise HTTPException(status_code=409, detail=ALREADY_RUNNING_MESSAGE)
             analysis_id = f"{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%S')}-{uuid.uuid4().hex[:8]}"
@@ -1099,8 +1135,9 @@ class AnalysisRunner:
             pool = self._pool
             if owner is None:
                 self._pool = None
-        for context in contexts:
-            context.cancel_event.set()
+            for context in contexts:
+                context._shutdown_requested = True
+                context.cancel_event.set()
         if pool is None:
             dropped: list[tuple[object, ...]] = []
         elif owner is None:
@@ -1136,10 +1173,12 @@ class AnalysisRunner:
             LOGGER.exception("analysis %s failed", key)
             error = f"분석 중 오류가 발생했습니다: {type(exc).__name__}: {exc}"
         finally:
-            context.close_rows()
-            self._finish(context, error=error)
-            with self._lock:
-                self._active.pop(key, None)
+            try:
+                context.close_rows()
+                self._finish(context, error=error)
+            finally:
+                with self._lock:
+                    self._active.pop(key, None)
 
     @staticmethod
     def _finish(context: AnalysisContext, *, error: str | None) -> None:
@@ -1148,13 +1187,13 @@ class AnalysisRunner:
             state = context.state
             now = utc_now()
             progress = context._progress()
-            if context.cancel_event.is_set():
+            if context.cancel_event.is_set() and context._rows_error is None:
                 state["status"] = "cancelled"
                 progress["message"] = "취소됨"
                 refresh_percent(progress)
-            elif error is not None:
+            elif error is not None or context._rows_error is not None:
                 state["status"] = "failed"
-                state["error"] = error
+                state["error"] = context._rows_error or error
                 refresh_percent(progress)
             else:
                 state["status"] = "completed"
@@ -1165,23 +1204,27 @@ class AnalysisRunner:
                     progress["message"] = "완료"
             state["finished_at"] = now
             state["elapsed_s"] = elapsed_seconds(state.get("started_at"), now)
-            completed = state["status"] == "completed"
-        context.write_state(terminal=True)
-        if completed:
-            run_completion_hooks(context)
+            if not context.write_state(terminal=True):
+                state["status"] = "failed"
+                state["row_count"] = context._saved_row_count
+                message = "분석 종료 상태를 저장하지 못했습니다"
+                state["error"] = state.get("error") or message
+                progress["message"] = message
+                refresh_percent(progress)
+                return
+        run_terminal_hooks(context)
 
 
-# Called (best effort) after an analysis is written ``completed``; the search
-# index registers its incremental update here (``search_index_service``).
-COMPLETION_HOOKS: list[Callable[[AnalysisContext], None]] = []
+TERMINAL_HOOKS: list[Callable[[AnalysisContext], None]] = []
 
 
-def run_completion_hooks(context: AnalysisContext) -> None:
-    for hook in COMPLETION_HOOKS:
+def run_terminal_hooks(context: AnalysisContext) -> None:
+    """Notify after saving the checkpoint. Callbacks that submit jobs must supply ``origin=context``."""
+    for hook in TERMINAL_HOOKS:
         try:
             hook(context)
         except Exception:  # a hook never changes the analysis outcome
-            LOGGER.exception("analysis completion hook failed for %s", context.state.get("analysis_id"))
+            LOGGER.exception("analysis terminal hook failed for %s", context.state.get("analysis_id"))
 
 
 def elapsed_seconds(started_at: object, finished_at: str | None) -> float | None:

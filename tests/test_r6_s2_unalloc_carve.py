@@ -19,9 +19,10 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from rapidtriage.api.app import analyses, create_app
+from rapidtriage.api.app import create_app
 from rapidtriage.api.app.analysis_kinds import UrlCarveOptions
 from rapidtriage.core import e01_native
+from rapidtriage.core.analysis_state import TERMINAL_STATUSES
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.ntfs_unalloc import (
     ScanStats,
@@ -339,7 +340,7 @@ class ImageUnallocatedAnalysisTests(unittest.TestCase):
         deadline = time.monotonic() + 60
         while True:
             state = self.client.get(f"/api/runs/{self.run_id}/analyses/{analysis_id}").json()
-            if state["status"] in analyses.TERMINAL_STATUSES and state.get("finished_at"):
+            if state["status"] in TERMINAL_STATUSES and state.get("finished_at"):
                 return state
             self.assertLess(time.monotonic(), deadline, state)
             time.sleep(0.05)

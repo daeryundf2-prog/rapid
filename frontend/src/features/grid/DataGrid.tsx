@@ -1683,6 +1683,7 @@ export function DataGrid(props: DataGridProps = {}) {
           runId={runId}
           columns={reportColumns}
           focused={focusedRow}
+          selectedRow={draft?.rows.length === 1 ? draft.rows[0] : undefined}
           selection={selectedKeys.size}
           reason={draftReason}
           filters={columnFilters?.length ?? 0}

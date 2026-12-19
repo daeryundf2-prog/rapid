@@ -7,6 +7,9 @@ file only once the background job's status is ``completed``.
 
 from __future__ import annotations
 
+import errno
+import hashlib
+import json
 import tempfile
 import threading
 import time
@@ -26,6 +29,7 @@ except ModuleNotFoundError as exc:
 if HAS_FASTAPI:
     from rapidtriage.api.app import create_app
 
+from rapidtriage.core.audit import audit_path_for
 from rapidtriage.core.jobs import RunJobStore
 from tests.test_rapidtriage_run import build_run_fixture
 
@@ -117,6 +121,38 @@ class ArtifactExportJobTests(unittest.TestCase):
             manifest = client.get(f"/api/runs/{run_id}/artifact-export/manifest")
             self.assertEqual(manifest.status_code, 200, manifest.text)
             self.assertGreater(len(manifest.content), 0)
+
+    def test_export_audit_covers_downloads_when_job_checkpoint_cannot_be_saved(self) -> None:
+        write_text = Path.write_text
+
+        def reject_final_checkpoint(path, text, *args, **kwargs):
+            if path.parent.parent.name == "analyses" and path.name.startswith("analysis.") and '"status": "completed"' in text:
+                raise OSError(errno.ENOSPC, "synthetic exhausted analysis-state storage")
+            return write_text(path, text, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp_dir, _client(RunJobStore()) as client:
+            run_id = _completed_run(client, tmp_dir)
+            url = f"/api/runs/{run_id}/artifact-export"
+            with patch.object(Path, "write_text", reject_final_checkpoint):
+                started = client.post(url)
+                self.assertEqual(started.status_code, 202, started.text)
+                state = _poll_status(client, run_id, until={"completed", "failed"})
+            self.assertEqual(state.get("status"), "failed", state)
+            workbook = client.get(f"{url}/file")
+            manifest = client.get(f"{url}/manifest")
+            self.assertEqual(workbook.status_code, 200, workbook.text if not workbook.is_success else "")
+            self.assertEqual(manifest.status_code, 200, manifest.text)
+            audit_path = audit_path_for(Path(tmp_dir) / "run-out" / "rapidtriage-artifact-export.xlsx")
+            self.assertTrue(audit_path.is_file(), "downloadable artifacts must retain the generation audit")
+            audit = json.loads(audit_path.read_text(encoding="utf-8"))
+            self.assertEqual(audit["command"], "artifact-export")
+            self.assertEqual(
+                {row["label"]: row["sha256"] for row in audit["integrity"]["generated_outputs"]},
+                {
+                    "artifact-export-xlsx": hashlib.sha256(workbook.content).hexdigest(),
+                    "artifact-export-manifest": hashlib.sha256(manifest.content).hexdigest(),
+                },
+            )
 
     def test_status_is_none_before_any_export_job(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

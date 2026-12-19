@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import bisect
+import random
+import re
 import tempfile
 import threading
 import unittest
@@ -132,6 +135,53 @@ class QueryGrammarTests(unittest.TestCase):
         self.assertEqual(required_literal("AnyDesk\\.exe"), "AnyDesk.exe")
         self.assertEqual(required_literal("abcd?ef"), "abc")
         self.assertEqual(required_literal("foo|barbaz"), "")
+
+
+def reference_near(text: str, left: str, right: str, distance: int) -> int:
+    """Word-index definition of near: each phrase maps to the word it starts in (first 1,000 hits)."""
+    folded = engine.fold(text)
+    starts = [match.start() for match in re.finditer(r"\w+", folded)]
+    if not starts:
+        return 0
+
+    def positions(needle: str) -> list[int]:
+        found: list[int] = []
+        index = folded.find(needle)
+        while index >= 0 and len(found) < 1000:
+            found.append(max(0, bisect.bisect_right(starts, index) - 1))
+            index = folded.find(needle, index + 1)
+        return found
+
+    right_positions = positions(engine.fold(right))
+    return int(any(abs(a - b) <= distance for a in positions(engine.fold(left)) for b in right_positions))
+
+
+class NearFunctionTests(unittest.TestCase):
+    def test_distance_is_counted_in_words_including_boundaries(self) -> None:
+        text = "Alpha one two three Beta, then gamma."
+        self.assertEqual(engine.sx_near(text, "alpha", "beta", 4), 1)
+        self.assertEqual(engine.sx_near(text, "alpha", "beta", 3), 0)
+        self.assertEqual(engine.sx_near(text, "beta", "alpha", 4), 1)
+        self.assertEqual(engine.sx_near(text, "alpha", "delta", 100), 0)
+        self.assertEqual(engine.sx_near("...", ".", ".", 5), 0)
+        self.assertEqual(engine.sx_near("직원 급여 공제 내역", "직원", "공제", 2), 1)
+        self.assertEqual(engine.sx_near("직원 급여 공제 내역", "직원", "공제", 1), 0)
+
+    def test_matches_the_word_index_definition_on_random_text(self) -> None:
+        generator = random.Random(3117)
+        alphabet = ["al", "be", "alpha", "beta", "가", "나다", "ß", "SS", ",", " ", "  ", ".", "-", "x1"]
+        needles = ["al", "be", "a", "ss", "가", "나", ",", "x1", " ", "zz"]
+        for case in range(3000):
+            text = "".join(generator.choice(alphabet) + generator.choice(" .,") for _ in range(generator.randint(0, 40)))
+            left, right = generator.choice(needles), generator.choice(needles)
+            distance = generator.randint(0, 6)
+            with self.subTest(case=case, text=text, left=left, right=right, distance=distance):
+                self.assertEqual(engine.sx_near(text, left, right, distance), reference_near(text, left, right, distance))
+
+    def test_only_the_first_thousand_hits_of_each_phrase_count(self) -> None:
+        text = "alpha " * 1000 + "beta " * 1000 + "alpha beta"
+        self.assertEqual(engine.sx_near(text, "alpha", "beta", 0), reference_near(text, "alpha", "beta", 0))
+        self.assertEqual(engine.sx_near(text, "alpha", "beta", 1), 1)
 
 
 class QueryEngineTests(unittest.TestCase):

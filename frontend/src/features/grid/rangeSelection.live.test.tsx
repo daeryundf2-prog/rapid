@@ -104,7 +104,8 @@ async function renderPendingRange() {
     if (!row) throw new Error("Waiting for the first file");
     return row;
   }, WAIT_FOR);
-  vi.useFakeTimers();
+  // WHY: only the announcer's timers are under test; a faked Intl wraps every timestamp formatter the 5,000-row grid builds, multiplying CPU per evidence row while every format call passes its own Date.
+  vi.useFakeTimers({ toNotFake: ["Intl"] });
   return {
     extend: () => fireEvent.keyDown(first, { key: "End", shiftKey: true }),
     region: screen.getByTestId("live-polite"),
@@ -114,50 +115,61 @@ async function renderPendingRange() {
 
 const advance = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 
-it.each(["Escape", "replacement"])("withdraws a pending range on %s before pages arrive", async (action) => {
-  const { extend, region, release } = await renderPendingRange();
-  try {
-    extend();
-    const store = useGridLocalStore.getState();
-    expect(store.selectedKeys.size).toBe(250);
-    if (action === "Escape") fireEvent.keyDown(screen.getByRole("grid"), { key: "Escape" });
-    else act(() => store.select([...store.selectedKeys].slice(0, 2)));
+// WHY: these drive up to 5,000 evidence rows through the real grid twice (StrictMode) after a WAIT_FOR (5 s) wait for the first row; on a loaded host that CPU work alone passed the default 5 s test limit, which also left the first-row wait unable to report what was missing.
+const PENDING_RANGE_BUDGET_MS = 20_000;
 
-    advance(350);
-    expect(region.textContent?.trim()).toBe(action === "Escape" ? "" : "선택 2건");
-    await act(async () => release());
-    advance(2000);
-    expect(useGridLocalStore.getState().selectedKeys.size).toBe(action === "Escape" ? 0 : 2);
-  } finally {
-    release();
-    vi.useRealTimers();
-  }
-});
+it.each(["Escape", "replacement"])(
+  "withdraws a pending range on %s before pages arrive",
+  async (action) => {
+    const { extend, region, release } = await renderPendingRange();
+    try {
+      extend();
+      const store = useGridLocalStore.getState();
+      expect(store.selectedKeys.size).toBe(250);
+      if (action === "Escape") fireEvent.keyDown(screen.getByRole("grid"), { key: "Escape" });
+      else act(() => store.select([...store.selectedKeys].slice(0, 2)));
 
-it.each([0, 160])("keeps the stage first when Shift+End follows it by %ims", async (delay) => {
-  const { extend, region, release } = await renderPendingRange();
-  const previousRoute = useAppStore.getState().route;
-  try {
-    act(() => {
-      useAppStore.setState({ route: { runId: "run-1", collection: "process" } });
-      openStage("explore");
-    });
-    advance(delay);
-    extend();
-    advance(350);
-    expect(region.textContent?.trim()).toBe("단계: 탐색");
-    const stageExpires = ANNOUNCE_DEBOUNCE_MS.polite + ANNOUNCE_HOLD_MS;
-    advance(stageExpires - delay - 350 - 1);
-    expect(region.textContent?.trim()).toBe("단계: 탐색");
-    advance(1);
-    expect(region.textContent?.trim()).toBe(cappedRange);
+      advance(350);
+      expect(region.textContent?.trim()).toBe(action === "Escape" ? "" : "선택 2건");
+      await act(async () => release());
+      advance(2000);
+      expect(useGridLocalStore.getState().selectedKeys.size).toBe(action === "Escape" ? 0 : 2);
+    } finally {
+      release();
+      vi.useRealTimers();
+    }
+  },
+  PENDING_RANGE_BUDGET_MS,
+);
 
-    await act(async () => release());
-    await act(() => vi.advanceTimersByTimeAsync(2000));
-    expect(region.textContent?.trim()).toBe("선택 5,000건");
-  } finally {
-    release();
-    useAppStore.setState({ route: previousRoute });
-    vi.useRealTimers();
-  }
-});
+it.each([0, 160])(
+  "keeps the stage first when Shift+End follows it by %ims",
+  async (delay) => {
+    const { extend, region, release } = await renderPendingRange();
+    const previousRoute = useAppStore.getState().route;
+    try {
+      act(() => {
+        useAppStore.setState({ route: { runId: "run-1", collection: "process" } });
+        openStage("explore");
+      });
+      advance(delay);
+      extend();
+      advance(350);
+      expect(region.textContent?.trim()).toBe("단계: 탐색");
+      const stageExpires = ANNOUNCE_DEBOUNCE_MS.polite + ANNOUNCE_HOLD_MS;
+      advance(stageExpires - delay - 350 - 1);
+      expect(region.textContent?.trim()).toBe("단계: 탐색");
+      advance(1);
+      expect(region.textContent?.trim()).toBe(cappedRange);
+
+      await act(async () => release());
+      await act(() => vi.advanceTimersByTimeAsync(2000));
+      expect(region.textContent?.trim()).toBe("선택 5,000건");
+    } finally {
+      release();
+      useAppStore.setState({ route: previousRoute });
+      vi.useRealTimers();
+    }
+  },
+  PENDING_RANGE_BUDGET_MS,
+);

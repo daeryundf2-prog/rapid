@@ -11,14 +11,13 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import unquote_plus
 
-from ...core import collection_index
 from ...core.audit import compute_sha256
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from ...core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ...core.sqlite_snapshot import sqlite_snapshot_reference
 from ...core.wmi import WMI_COMMAND
-from .._shared import changed_source_record, read_hashed_source, read_prefix
+from .._shared import hashed_source_or_refusal, read_prefix
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .antiforensics import collect_bitlocker_recovery_key_files
 from .common import (
@@ -221,6 +220,7 @@ HOSTS_FILE_PATHS = (
     ("Windows", "System32", "drivers", "etc", "hosts.ics"),
 )
 HOSTS_MAX_LINES = 5000
+HOSTS_MAX_BYTES = 4 * 1024 * 1024
 HOSTS_MAX_ENTRIES = 1000
 HOSTS_MAX_NAMES_PER_LINE = 20
 WER_ROOTS = (
@@ -362,15 +362,23 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
             stat_result = path.stat()
         except OSError:
             continue
-        try:
-            data, source_hashes = read_hashed_source(path, algorithms=("sha256",))
-        except collection_index.ChangedDuringCollectionError:
-            yield changed_source_record(WindowsSystemArtifactsProvider.name, path)
+        snapshot = hashed_source_or_refusal(
+            WindowsSystemArtifactsProvider.name, path, algorithms=("sha256",), retain=HOSTS_MAX_BYTES
+        )
+        if isinstance(snapshot, ArtifactRecord):
+            yield snapshot
             continue
+        source_hashes, source_size = snapshot.hashes, snapshot.size
+        byte_truncated = source_size > HOSTS_MAX_BYTES
+        text = decode_text_auto(snapshot.read())
+        lines = text.splitlines()
+        if byte_truncated and not text.endswith(("\n", "\r")):
+            # WHY: the retained byte cap cut the last kept hosts line short.
+            lines = lines[:-1]
         entries: list[dict[str, object]] = []
         comment_lines = 0
         unparsed_lines = 0
-        for index, line in enumerate(decode_text_auto(data).splitlines()[:HOSTS_MAX_LINES]):
+        for index, line in enumerate(lines[:HOSTS_MAX_LINES]):
             stripped = line.strip()
             if not stripped:
                 continue
@@ -408,7 +416,7 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
                     "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                     "timestamp_label": "modified",
                     "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                    "source_size": len(data),
+                    "source_size": source_size,
                     "source_hashes": source_hashes,
                     **entry,
                     "risk_flags": hosts_risk_flags(str(entry["address"]), entry["host_names"]),
@@ -430,12 +438,12 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp_label": "modified",
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
-                "source_size": len(data),
+                "source_size": source_size,
                 "source_hashes": source_hashes,
                 "entry_count": len(entries),
                 "comment_line_count": comment_lines,
                 "unparsed_line_count": unparsed_lines,
-                "scan_truncated": len(entries) >= HOSTS_MAX_ENTRIES,
+                "scan_truncated": len(entries) >= HOSTS_MAX_ENTRIES or byte_truncated,
                 # 기본 윈도우 hosts 는 주석만 있다: 항목이 있다는 것 자체가 볼 거리다.
                 "has_entries": bool(entries),
                 "risk_flags": ["hosts-entries-present"] if entries else [],

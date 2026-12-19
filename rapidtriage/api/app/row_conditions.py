@@ -38,9 +38,12 @@ of ``details`` among ``artifact_sort.TIME_KEYS`` (an unparseable value falls thr
 key); files = ``fs_modified_at``, else for an acquisition copy the NTFS ``$SI`` modified time of
 the joined row (none without the join; the ``/files`` route resolves it per row through
 ``ntfs_time``), else ``modified_at``; timeline = ``timestamp``. A row without a parseable time
-never passes a time condition, nor does a time the ``tz`` cannot represent (year 1 / 9999 edges),
-nor a timeline wall clock whose zone the evidence does not establish (``timezone`` such as
-``local-unknown``). Any other row time without an offset (naive text) is read as UTC -- never in
+never passes a time condition, nor does a time the ``tz`` cannot represent (year 1 / 9999 edges).
+A wall clock whose zone the evidence does not establish -- offset-free ``YYYY-MM-DD[T ]HH:MM:SS``
+text whose zone label (timeline ``timezone``, else ``details.timestamp_timezone``) is one of
+``LOCAL_TIMEZONE_LABELS`` such as ``local-unknown`` -- never passes ``from``/``to``, and the clock
+conditions read its written weekday and hour, never shifted into ``tz`` (the console's
+``rowWallClock``). Any other row time without an offset (naive text) is read as UTC -- never in
 ``tz`` -- like the console's ``parseInstant``.
 """
 
@@ -57,7 +60,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ...core.filetime import FILETIME_EPOCH, LOCAL_TIMEZONE_LABELS
+from ...core.filetime import LOCAL_TIMEZONE_LABELS
 from ...core.jobs import file_revision
 from .artifact_sort import TIME_KEYS
 
@@ -223,6 +226,7 @@ _EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 _OFFSET = re.compile(r"^([+-])(\d{2}):?(\d{2})$")
 _DATE_ONLY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _CLOCK_PART = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}(:\d{2})?(:\d{2})?([.,]\d+)?")
+_WALL_CLOCK = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:[.,]\d+)?$", re.ASCII)
 MAX_OFFSET = dt.timedelta(hours=14)
 WEEKDAY_NAMES: dict[str, int] = {
     **{key: index for index, key in enumerate(WEEKDAYS)},
@@ -288,9 +292,18 @@ def needs_ntfs_time(row: object) -> bool:
     )
 
 
-def row_time(row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None) -> dt.datetime | None:
-    """The row's time as the console shows it (module doc). ``ntfs_time`` (files) resolves the
-    NTFS ``$SI`` modified time of an acquisition copy that carries no joined ``ntfs`` yet."""
+def _wall_clock(value: object, zone: object) -> bool:
+    """Offset-free text (``YYYY-MM-DD[T ]HH:MM:SS[.fff]``) labelled with an undetermined zone; the
+    console's ``wallClockOf``."""
+    return str(zone or "") in LOCAL_TIMEZONE_LABELS and isinstance(value, str) and _WALL_CLOCK.match(value.strip()) is not None
+
+
+def row_reading(
+    row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None
+) -> tuple[dt.datetime | None, bool]:
+    """The row's time (module doc) and whether it is a wall clock of undetermined zone (read as
+    UTC, so its UTC fields are the written ones). ``ntfs_time`` (files) resolves the NTFS ``$SI``
+    modified time of an acquisition copy that carries no joined ``ntfs`` yet."""
     if collection == "artifacts":
         details = _details(row)
         for key in TIME_KEYS:
@@ -298,26 +311,25 @@ def row_time(row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | N
             if _scalar(value):
                 moment = parse_moment(value)
                 if moment is not None:
-                    return moment
-        return None
+                    return moment, _wall_clock(value, details.get("timestamp_timezone"))
+        return None, False
     if collection == "files":
         fs_time = row.get("fs_modified_at")
         if _scalar(fs_time):
-            return parse_moment(fs_time)
+            return parse_moment(fs_time), False
         if row.get("modified_at_origin") == "acquisition-copy":
             ntfs = row.get("ntfs")
             if isinstance(ntfs, Mapping):
                 value = ntfs.get("si_modified_at")
             else:
                 value = ntfs_time(row) if ntfs_time is not None else None
-            return parse_moment(value) if _scalar(value) else None
+            return (parse_moment(value) if _scalar(value) else None), False
         value = row.get("modified_at")
-        return parse_moment(value) if _scalar(value) else None
-    if str(row.get("timezone") or "") in LOCAL_TIMEZONE_LABELS:
-        # A wall clock of undetermined zone is no UTC instant: no time condition decides it.
-        return None
+        return (parse_moment(value) if _scalar(value) else None), False
     value = row.get("timestamp")
-    return parse_moment(value) if _scalar(value) else None
+    if not _scalar(value):
+        return None, False
+    return parse_moment(value), _wall_clock(value, row.get("timezone") or _details(row).get("timestamp_timezone"))
 
 
 def _partial_status(value: object) -> bool:
@@ -657,9 +669,9 @@ class RowConditions:
     def uses_time(self) -> bool:
         return self.time_from is not None or self.time_to is not None or self.clock
 
-    def _clock_matches(self, moment: dt.datetime) -> bool:
+    def _clock_matches(self, moment: dt.datetime, tz: dt.tzinfo | None = None) -> bool:
         try:
-            local = moment.astimezone(self.tz)
+            local = moment.astimezone(self.tz if tz is None else tz)
         except (OverflowError, ValueError):
             return False  # a year 1 / 9999 edge the zone cannot represent
         if self.offhours:
@@ -670,9 +682,13 @@ class RowConditions:
             return False
         return self.hours is None or in_hours(local.hour, self.hours)
 
-    def matches_moment(self, moment: dt.datetime | None) -> bool:
+    def matches_moment(self, moment: dt.datetime | None, wall_clock: bool = False) -> bool:
+        """``wall_clock``: ``moment`` is a wall clock of undetermined zone read as UTC (:func:`row_reading`)."""
         if moment is None:
             return False
+        if wall_clock:
+            # WHY: an undetermined wall clock is no UTC instant for from/to; its written timestamp fields are its clock.
+            return self.time_from is None and self.time_to is None and self._clock_matches(moment, dt.timezone.utc)
         try:
             if self.time_from is not None and moment < self.time_from:
                 return False
@@ -685,7 +701,7 @@ class RowConditions:
     def matches(self, row: Mapping[str, object], collection: str, ntfs_time: NtfsTime | None = None) -> bool:
         if self.catalog_family is not None and not self.catalog_family.matches(row):
             return False
-        if self.uses_time and not self.matches_moment(row_time(row, collection, ntfs_time)):
+        if self.uses_time and not self.matches_moment(*row_reading(row, collection, ntfs_time)):
             return False
         if self.partial and not row_is_partial(row):
             return False
@@ -702,11 +718,6 @@ class RowConditions:
         return True
 
     def predicate(self, collection: str, ntfs_time: NtfsTime | None = None) -> Callable[[Mapping[str, object]], bool]:
-        if (
-            collection == "artifacts" and self.uses_time and self.catalog_family is None and self.family is None
-            and not self.partial and self.content is None and self.geo is None
-        ):
-            return _ArtifactTimePredicate(self)
         return lambda row: self.matches(row, collection, ntfs_time)
 
     def without_family(self) -> RowConditions | None:
@@ -762,19 +773,6 @@ class RowConditions:
         if self.family is not None:
             out["family"] = sorted(self.family)
         return out
-
-
-@dataclass(frozen=True)
-class _ArtifactTimePredicate:
-    """Time-only predicate whose moment can also come from the JSONL scanner."""
-
-    conditions: RowConditions
-
-    def __call__(self, row: Mapping[str, object]) -> bool:
-        return self.conditions.matches(row, "artifacts")
-
-    def matches_micros(self, micros: int) -> bool:
-        return self.conditions.matches_moment(FILETIME_EPOCH + dt.timedelta(microseconds=micros))
 
 
 def parse_row_conditions(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import logging
 import os
@@ -14,6 +15,7 @@ from unittest.mock import patch
 from rapidtriage.api.app import artifact_filter
 from rapidtriage.api.app.row_conditions import parse_row_conditions
 from rapidtriage.core import native_engines
+from rapidtriage.core.filetime import FILETIME_EPOCH
 from rapidtriage.core.native_accel import extension
 from rapidtriage.core.run import run_tool_build_identity
 from tests.test_console_api_review import (
@@ -93,6 +95,45 @@ class FilterRetryTests(unittest.TestCase):
                     self.assertEqual(result.scanned, 3)
                     self.assertEqual(result.engine, engine)
 
+    def test_time_conditions_are_never_decided_by_the_native_scan(self):
+        rows = [
+            {"path": "wall", "details": {"timestamp": "2025-03-01T10:00:00", "timestamp_timezone": "local-unknown"}},
+            {"path": "instant", "details": {"timestamp": "2025-03-01T10:00:00Z"}},
+        ]
+        lines = [json.dumps(row).encode() for row in rows]
+        opened = []
+
+        class UtcMicrosScan:
+            """Decides each row's time like rowscan/filter.rs utc_micros: offset-free text read as UTC."""
+
+            def __init__(self, path, needle, time_keys, specs):
+                self.time_keys = tuple(time_keys)
+                opened.append((needle, self.time_keys))
+
+            def next_batch(self, budget):
+                if not self.time_keys:
+                    return True, [(0, 1, True), (len(lines[0]) + 1, 2, False)]
+                micros = (dt.datetime(2025, 3, 1, 10, tzinfo=dt.timezone.utc) - FILETIME_EPOCH) // dt.timedelta(microseconds=1)
+                return True, [(0, 1, micros), (len(lines[0]) + 1, 2, micros)]
+
+        predicate = parse_row_conditions(time_from="2025-03-01T00:00:00Z", time_to="2025-03-01T23:59:59Z").predicate(
+            "artifacts"
+        )
+        with tempfile.TemporaryDirectory() as temp, patch.dict(artifact_filter._KIND_MATCHES, clear=True):
+            path = Path(temp) / "rows.jsonl"
+            path.write_bytes(b"\n".join(lines) + b"\n")
+            with patch("rapidtriage.api.app.viewer_scan.native_scanner") as load:
+                load.return_value.FilterScan = UtcMicrosScan
+                result = artifact_filter.kind_matches(
+                    ("wall",), path, None, artifact_filter.row_matcher("", None, row_filter=predicate), 10
+                )
+                self.assertEqual(list(result.records), [1])
+                self.assertEqual(result.engine, "python")
+                self.assertEqual(opened, [])
+                path_only = artifact_filter.kind_matches(("path",), path, None, artifact_filter.row_matcher("wall", None), 10)
+        self.assertEqual(opened, [("wall", ())])
+        self.assertEqual(path_only.engine, "rust")
+
 
 class NativeFilterParityTests(unittest.TestCase):
     @classmethod
@@ -117,12 +158,12 @@ class NativeFilterParityTests(unittest.TestCase):
                 (self.path, engine, needle, id(predicate), cap), self.path, profiles, matches, cap,
             )
 
-    def assert_indices_equal(self, **kwargs):
+    def assert_indices_equal(self, expected_engine="rust", **kwargs):
         expected = self.index("python", **kwargs)
         actual = self.index("rust", **kwargs)
         self.assertIsNotNone(expected)
         self.assertIsNotNone(actual)
-        self.assertEqual(actual.engine, "rust")
+        self.assertEqual(actual.engine, expected_engine)
         self.assertEqual(actual.scanned, expected.scanned)
         for field in ("records", "offsets", "ordinals"):
             self.assertEqual(getattr(actual, field).tobytes(), getattr(expected, field).tobytes())
@@ -133,8 +174,8 @@ class NativeFilterParityTests(unittest.TestCase):
             self.path.write_bytes(b"".join(fuzz_lines(rows, seed, containers)))
             with self.subTest(containers=containers), patch.object(logging.getLogger("rapidtriage.api.app.jsonl_records"), "disabled", True):
                 self.assert_indices_equal(needle="a.evtx", profiles=_PROFILES)
-                self.assert_indices_equal(predicate=predicate, profiles=_PROFILES)
-                self.assert_indices_equal(needle="b.evtx", predicate=predicate, profiles=_PROFILES)
+                self.assert_indices_equal("python", predicate=predicate, profiles=_PROFILES)
+                self.assert_indices_equal("python", needle="b.evtx", predicate=predicate, profiles=_PROFILES)
 
     def test_unicode_path_profile_time_and_pagination(self):
         stamp = "2024-01-01T00:00:00.0000011Z"
@@ -152,7 +193,7 @@ class NativeFilterParityTests(unittest.TestCase):
         payload = {"records_path": str(self.path), "artifact_type_profiles": profiles}
         conditions = parse_row_conditions(time_from="2024-01-01T00:00:00.000001Z")
         pred = conditions.predicate("artifacts")
-        self.assert_indices_equal(needle="strasse", predicate=pred, profiles=profiles)
+        self.assert_indices_equal("python", needle="strasse", predicate=pred, profiles=profiles)
         for cap, offset in [(100, 0), (len(rows), 2), (len(rows) - 1, 4)]:
             args = dict(payload_path=self.path, path_contains="STRASSE", row_filter=pred, offset=offset,
                         limit=2, scan_cap=cap)
@@ -218,7 +259,7 @@ class NativeFilterParityTests(unittest.TestCase):
         )
         run = ReviewRun(self.path.parent, timeline=b'{"events":[]}', files=b"{}", jsonl=data)
         self.addCleanup(run.client.close)
-        query = f"kind={KIND}&path_contains=one&offhours=1&limit=1"
+        query = f"kind={KIND}&path_contains=one&limit=1"
 
         def get(offset):
             status, body = run.get("artifacts", f"{query}&offset={offset}")
@@ -250,7 +291,7 @@ class NativeFilterParityTests(unittest.TestCase):
         ]
         self.path.write_bytes(b"\n".join(json.dumps(row).encode() for row in rows))
         pred = parse_row_conditions(time_from="2024-03-14T00:00:00.000001Z").predicate("artifacts")
-        self.assert_indices_equal(predicate=pred, profiles=profiles)
+        self.assert_indices_equal("python", predicate=pred, profiles=profiles)
         self.assertEqual(list(self.index("rust", predicate=pred, profiles=profiles).records), [0, 1, 3])
 
     def test_arbitrary_predicate_and_composite_conditions_use_python(self):

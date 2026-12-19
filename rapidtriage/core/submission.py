@@ -10,6 +10,8 @@ from .filetime import unix_ns_to_iso
 from .hash_cache import compute_hashes_cached, compute_hashes_fresh
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
+# WHY: one cap on report items per export (case report, reviewer bundle, submission manifest and its file download) so a downloaded evidence manifest never skips items the generating request carried.
+REPORT_MAX_ITEMS = 5000
 
 
 def bookmark_in_report(bookmark: Mapping[str, object]) -> bool:
@@ -23,7 +25,7 @@ def build_submission_manifest(
     *,
     allowed_roots: Sequence[Path],
     include_all: bool = False,
-    max_items: int = 500,
+    max_items: int = REPORT_MAX_ITEMS,
 ) -> dict[str, object]:
     bookmarks = case_payload.get("bookmarks")
     rows = [item for item in bookmarks if isinstance(item, Mapping)] if isinstance(bookmarks, list) else []
@@ -71,6 +73,7 @@ def build_submission_manifest(
 
         stat_result = source_path.stat()
         hashes = compute_hashes_fresh(source_path)
+        recorded_times = recorded_file_times(reference_payload, source_path, source_cache)
         items.append(
             {
                 "bookmark_id": str(bookmark.get("bookmark_id") or ""),
@@ -87,6 +90,7 @@ def build_submission_manifest(
                     # Integer nanoseconds, not the float: 100 ns apart stays apart.
                     "modified_at": unix_ns_to_iso(stat_result.st_mtime_ns),
                     "modified_at_source": "fresh-stat-st_mtime_ns",
+                    **recorded_times,
                     "hashes": hashes,
                     "hash_source": "fresh-file-read",
                 },
@@ -229,6 +233,64 @@ def iter_reference_rows(
                 continue
         if isinstance(candidate, Mapping):
             yield "/".join([*parts[:2], str(index), *parts[3:]]), candidate
+
+
+MODIFIED_AT_LABELS = {
+    "acquisition-copy": "수집 사본 파일 수정 시각(원본 아님)",
+    "original-filesystem": "원본 파일 수정 시각(제출 시 확인)",
+    "unrecorded": "파일 수정 시각(제출 시 확인, 원본·사본 여부 기록 없음)",
+}
+
+
+def recorded_file_times(reference: Mapping[str, object], source_path: Path, cache: dict[str, object]) -> dict[str, object]:
+    """What the submitted file's own mtime is, and the original mtime the run recorded for it.
+
+    ``evidence.modified_at`` is a stat of the file at ``source_path`` now. For an extracted copy
+    that is the copy's host time, not the evidence time. The cited output row (only once
+    :func:`verify_reference_row` matched its digest, and only when it describes this very file)
+    says which: its ``time_origin`` (files) or ``modified_at_origin`` (docs), and the original
+    filesystem time it kept as ``fs_modified_at`` (core/files.py).
+    """
+    from . import case as case_rows
+
+    subject = "unrecorded"
+    original: str | None = None
+    original_origin: str | None = None
+    verification = reference.get("row_verification")
+    status = verification.get("status") if isinstance(verification, Mapping) else None
+    raw_file = reference.get("file")
+    pointer = reference.get("pointer")
+    payload = (
+        load_reference_document(raw_file, cache)
+        if status in {"verified", "pointer-corrected"} and isinstance(raw_file, str) and isinstance(pointer, str)
+        else None
+    )
+    row: Mapping[str, object] | None = None
+    if payload is not None:
+        command = str(payload.get("command") or reference.get("command") or "")
+        try:
+            row = case_rows.resolve_case_source_row(payload, source_command=command, source_pointer=str(pointer))
+        except case_rows.CaseBookmarkError:
+            row = None
+    row_path = row.get("path") if row is not None else None
+    if row is not None and isinstance(row_path, str) and Path(row_path).expanduser().resolve() == source_path:
+        time_origin = str(row.get("time_origin") or row.get("modified_at_origin") or "")
+        if time_origin == "filesystem":
+            subject = "original-filesystem"
+        elif time_origin in {"acquisition-copy", "listing"}:
+            subject = "acquisition-copy"
+        fs_modified = row.get("fs_modified_at")
+        if subject != "unrecorded" and isinstance(fs_modified, str) and fs_modified:
+            original = fs_modified
+            # WHY: core/files.py fills fs_* of a copy only from an image listing (fls/MFT); a
+            # filesystem-origin row took them from the original's own stat timestamp.
+            original_origin = "filesystem" if subject == "original-filesystem" else "listing"
+    return {
+        "modified_at_subject": subject,
+        "modified_at_label": MODIFIED_AT_LABELS[subject],
+        "original_modified_at": original,
+        "original_modified_at_origin": original_origin,
+    }
 
 
 def compute_hashes(path: Path, *, chunk_size: int = 8 * 1024 * 1024) -> dict[str, str]:

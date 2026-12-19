@@ -352,6 +352,72 @@ class ExtraRowReMatchTests(unittest.TestCase):
         self.assertEqual(reference["row_verification"]["status"], "pointer-corrected")
 
 
+class EvidenceModifiedTimeLabelTests(unittest.TestCase):
+    """The submitted file's mtime is labelled by what the stat'd file is (copy or original)."""
+
+    def _evidence(self, row_times: dict[str, object] | None) -> dict[str, object]:
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp)
+            evidence = base / "copy.txt"
+            evidence.write_text("synthetic", encoding="utf-8")
+            bookmark: dict[str, object] = {
+                "bookmark_id": "TIME-1",
+                "summary": "copy.txt",
+                "review": {"status": "relevant", "include_in_report": True},
+                "snapshot": {"path": str(evidence)},
+            }
+            if row_times is not None:
+                row = {"path": str(evidence), "name": "copy.txt", "size": 9, **row_times}
+                files_json = base / "files.json"
+                files_json.write_text(json.dumps({"command": "files", "candidates": [row]}), encoding="utf-8")
+                bookmark["reference"] = {
+                    "command": "files",
+                    "file": str(files_json),
+                    "pointer": "/candidates/0",
+                    "row_sha256": source_row_sha256(row),
+                }
+            manifest = build_submission_manifest({"bookmarks": [bookmark]}, allowed_roots=[base])
+        self.assertEqual(manifest["summary"]["missing_count"], 0)
+        return manifest["items"][0]["evidence"]
+
+    def test_acquisition_copy_is_labelled_as_copy_with_the_recorded_original_time(self) -> None:
+        evidence = self._evidence(
+            {
+                "time_origin": "listing",
+                "modified_at_origin": "listing",
+                "modified_at": "2020-01-02T03:04:05+00:00",
+                "fs_modified_at": "2020-01-02T03:04:05+00:00",
+                "source_file_mtime": "2026-12-01T00:00:00+00:00",
+            }
+        )
+        self.assertEqual(evidence["modified_at_subject"], "acquisition-copy")
+        self.assertEqual(evidence["modified_at_label"], "수집 사본 파일 수정 시각(원본 아님)")
+        self.assertEqual(evidence["original_modified_at"], "2020-01-02T03:04:05+00:00")
+        self.assertEqual(evidence["original_modified_at_origin"], "listing")
+        self.assertEqual(evidence["modified_at_source"], "fresh-stat-st_mtime_ns")
+
+    def test_acquisition_copy_without_recorded_original_time(self) -> None:
+        evidence = self._evidence({"time_origin": "acquisition-copy", "modified_at_origin": "acquisition-copy"})
+        self.assertEqual(evidence["modified_at_subject"], "acquisition-copy")
+        self.assertIsNone(evidence["original_modified_at"])
+        self.assertIsNone(evidence["original_modified_at_origin"])
+
+    def test_live_filesystem_row_is_labelled_as_original(self) -> None:
+        evidence = self._evidence(
+            {"time_origin": "filesystem", "modified_at_origin": "filesystem", "fs_modified_at": "2021-05-06T07:08:09+00:00"}
+        )
+        self.assertEqual(evidence["modified_at_subject"], "original-filesystem")
+        self.assertEqual(evidence["modified_at_label"], "원본 파일 수정 시각(제출 시 확인)")
+        self.assertEqual(evidence["original_modified_at"], "2021-05-06T07:08:09+00:00")
+        self.assertEqual(evidence["original_modified_at_origin"], "filesystem")
+
+    def test_bookmark_without_a_verified_row_is_unrecorded(self) -> None:
+        evidence = self._evidence(None)
+        self.assertEqual(evidence["modified_at_subject"], "unrecorded")
+        self.assertEqual(evidence["modified_at_label"], "파일 수정 시각(제출 시 확인, 원본·사본 여부 기록 없음)")
+        self.assertIsNone(evidence["original_modified_at"])
+
+
 class GeneratedSourceSchemaTests(unittest.TestCase):
     def test_every_generated_bookmark_source_validates_against_its_schema(self) -> None:
         # Skipped provider tasks (inputs_partial), then skipped stage tasks (plan_status).
@@ -963,6 +1029,22 @@ class ReplayHandOffTests(unittest.TestCase):
                       "--output-dir", str(base / "replay")])
             self.assertIn("--source-image", stderr.getvalue())
             self.assertIn("원본 이미지", stderr.getvalue())
+
+
+class ReportItemCapDefaultTests(unittest.TestCase):
+    def test_cli_and_core_report_exports_default_to_the_report_item_cap(self) -> None:
+        import inspect
+
+        from rapidtriage.cli.parser import build_parser
+        from rapidtriage.core.bundle import build_submission_bundle
+
+        parser = build_parser()
+        self.assertEqual(parser.parse_args(["case-db-report", "case.db", "--case-id", "c"]).max_items, 5000)
+        bundle = parser.parse_args(["bundle", "case.json", "--allowed-root", "root", "--output-dir", "out"])
+        self.assertEqual(bundle.max_items, 5000)
+        for function in (build_submission_manifest, build_submission_bundle, CaseDatabase.export_reviewed_items):
+            with self.subTest(function=function.__qualname__):
+                self.assertEqual(inspect.signature(function).parameters["max_items"].default, 5000)
 
 
 if __name__ == "__main__":

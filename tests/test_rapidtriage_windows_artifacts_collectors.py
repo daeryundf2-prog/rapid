@@ -5679,6 +5679,27 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertEqual(summary["entry_count"], 0)
             self.assertFalse(summary["has_entries"])
             self.assertEqual(summary["risk_flags"], [])
+
+    def test_hosts_file_over_the_byte_cap_hashes_everything_and_flags_truncation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            etc = root / "Windows" / "System32" / "drivers" / "etc"
+            etc.mkdir(parents=True)
+            data = b"".join(b"10.0.0.%d host%03d.example\n" % (index, index) for index in range(10))
+            (etc / "hosts").write_bytes(data)
+            records = {}
+            # WHY: byte cap 100 ends on a line boundary; byte cap 110 cuts the fifth line short.
+            for cap in (100, 110):
+                with mock.patch.object(system, "HOSTS_MAX_BYTES", cap):
+                    records[cap] = list(collect_hosts_file(root))
+        expected = ["host000.example", "host001.example", "host002.example", "host003.example"]
+        for cap, rows in records.items():
+            summary = next(row.details for row in rows if row.artifact_type == "hosts-file")
+            entries = [row.details for row in rows if row.artifact_type == "hosts-entry"]
+            self.assertEqual(summary["source_hashes"]["sha256"], hashlib.sha256(data).hexdigest())
+            self.assertEqual(summary["source_size"], len(data))
+            self.assertTrue(summary["scan_truncated"])
+            self.assertEqual([entry["host_name"] for entry in entries], expected, cap)
     # --- WMI 구독 영속화 후보 (system.py collect_wmi_repository / wmi_persistence_candidates).
     def _write_wmi_objects_data(self, root: Path, body: bytes) -> Path:
         path = root / "Windows/System32/wbem/Repository/OBJECTS.DATA"

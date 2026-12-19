@@ -71,6 +71,21 @@ from .thumbnail import (
 # WHY: the thumbnail is derived from evidence bytes that can be replaced in place; the browser must
 # revalidate against the source-identity ETag rather than keep a stale preview for a day.
 THUMBNAIL_CACHE_CONTROL = "private, no-cache"
+# WHY: evidence bytes reach the console's origin; only types it renders passively keep their guessed type.
+SOURCE_FILE_PASSIVE_TYPES = frozenset({"application/pdf", "text/plain"})
+
+
+def source_file_media_type(name: str) -> str:
+    """Type ``/source-file`` sends: the guessed image/audio/video/PDF/plain-text type, else a download.
+
+    Script-capable evidence (``.js``, ``.html``, XML, CSS ...) is never labelled as such, so the server
+    never hands a browser active content (the response is also ``nosniff`` and an attachment). SVG keeps
+    ``image/svg+xml``: the console renders it only as a ``data:`` URL in ``<img>``, where it runs no script.
+    """
+    guessed = (mimetypes.guess_type(name)[0] or "").lower()
+    if guessed.startswith(("image/", "audio/", "video/")) or guessed in SOURCE_FILE_PASSIVE_TYPES:
+        return guessed
+    return "application/octet-stream"
 
 
 def etag_matches(if_none_match: str | None, etag: str) -> bool:
@@ -117,11 +132,14 @@ def build_media_router(
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         range_header: str | None = Header(default=None, alias="Range"),
     ) -> Response:
-        """The original's bytes; an `archive.zip::entry` path streams that member, ranges included."""
+        """The original's bytes as a download; an `archive.zip::entry` path streams that member, ranges included."""
         source = resolve_allowed_source_target(store, run_id, path, **row_ref)
         if isinstance(source, ArchiveEntry):
-            return archive_entry_response(source, range_header)
-        return FileResponse(source, filename=source.name)
+            response = archive_entry_response(source, range_header)
+            if source_file_media_type(source.name) == "application/octet-stream":
+                response.headers["content-type"] = "application/octet-stream"
+            return response
+        return FileResponse(source, filename=source.name, media_type=source_file_media_type(source.name))
 
 
     @router.get("/api/runs/{run_id}/source-thumbnail")

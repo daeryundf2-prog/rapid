@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import json
+import os
 import threading
 import time
 import weakref
@@ -29,6 +29,7 @@ from ...core.case_report import (
     write_case_report_exports,
 )
 from ...core.jobs import RunJobStore
+from ...core.submission import REPORT_MAX_ITEMS
 from .analyses import ACTIVE_STATUSES, ANALYSIS_RUNNER, public_state, run_scope
 from .analysis_kinds import ARTIFACT_EXPORT_KIND
 from .helpers import (
@@ -52,6 +53,7 @@ from .models import (
 from .previews import (
     write_json_file,
 )
+from .report_download import verified_case_report_response
 from .runops import (
     build_run_case_report,
     build_run_submission_manifest,
@@ -96,16 +98,6 @@ def run_deliverable_lock(run_id: str) -> threading.Lock:
         return lock
 
 
-def recorded_report_author(export_manifest: Path) -> str | None:
-    """``generated_by`` of an existing case report export manifest (``None`` when absent)."""
-    try:
-        manifest = json.loads(export_manifest.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    author = manifest.get("generated_by") if isinstance(manifest, dict) else None
-    return author if isinstance(author, str) and author else None
-
-
 def build_reports_router(
     store: RunJobStore,
     *,
@@ -128,7 +120,7 @@ def build_reports_router(
     def get_submission_manifest(
         run_id: str,
         include_all: bool = False,
-        max_items: int = Query(500, ge=1, le=5000),
+        max_items: int = Query(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS),
     ) -> dict[str, object]:
         manifest_path = default_submission_manifest_path(store, run_id)
         manifest = build_run_submission_manifest(
@@ -143,11 +135,15 @@ def build_reports_router(
 
 
     @router.get("/api/runs/{run_id}/submission-manifest/file")
-    def download_submission_manifest(run_id: str, include_all: bool = False) -> FileResponse:
+    def download_submission_manifest(
+        run_id: str,
+        include_all: bool = False,
+        max_items: int = Query(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS),
+    ) -> FileResponse:
         manifest_path = default_submission_manifest_path(store, run_id)
-        manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=500)
+        manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
         write_json_file(manifest_path, manifest)
-        write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=500)
+        write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
         return FileResponse(manifest_path, filename=manifest_path.name)
 
 
@@ -204,45 +200,14 @@ def build_reports_router(
         }
 
 
-    def _ensure_case_report(run_id: str, report_path: Path) -> None:
-        """Generate the run's case report with default settings when none exists yet
-        (the caller holds :func:`run_deliverable_lock`)."""
-        if not report_path.is_file():
-            request = CaseReportCreateRequest()
-            draft = build_run_case_report(store, run_id, request)
-            write_case_report_exports(draft.markdown, report_path, generated_by=recorded_actor())
-            write_case_report_audit(store, run_id, report_path, request, generated_by=recorded_actor())
-
-
     @router.get("/api/runs/{run_id}/case-report/file")
     def download_case_report(run_id: str) -> FileResponse:
-        report_path = default_case_report_path(store, run_id)
-        with run_deliverable_lock(run_id):
-            _ensure_case_report(run_id, report_path)
-        return FileResponse(report_path, filename=report_path.name, media_type="text/markdown")
+        return download_case_report_format(run_id, "md")
 
 
     @router.get("/api/runs/{run_id}/case-report/file/{format_name}")
     def download_case_report_format(run_id: str, format_name: str) -> FileResponse:
         normalized = format_name.lower()
-        if normalized not in {"md", "html", "docx", "pdf", "manifest"}:
-            raise HTTPException(status_code=404, detail="unsupported case report format")
-        report_path = default_case_report_path(store, run_id)
-        export_paths = case_report_export_paths(report_path)
-        path = export_paths[normalized]
-        with run_deliverable_lock(run_id):
-            _ensure_case_report(run_id, report_path)
-            if not path.is_file():
-                # Export missing for an existing report (e.g. written before the
-                # export set changed) — re-export from the stored markdown so the
-                # template the author chose is preserved instead of regenerated
-                # with default settings. The report's author stays its author: a
-                # download never records the downloader as ``generated_by``.
-                write_case_report_exports(
-                    report_path.read_text(encoding="utf-8"),
-                    report_path,
-                    generated_by=recorded_report_author(export_paths["manifest"]),
-                )
         media_types = {
             "md": "text/markdown",
             "html": "text/html",
@@ -250,7 +215,20 @@ def build_reports_router(
             "pdf": "application/pdf",
             "manifest": "application/json",
         }
-        return FileResponse(path, filename=path.name, media_type=media_types[normalized])
+        if normalized not in media_types:
+            raise HTTPException(status_code=404, detail="unsupported case report format")
+        report_path = default_case_report_path(store, run_id)
+        export_paths = case_report_export_paths(report_path)
+        with run_deliverable_lock(run_id):
+            # WHY: any prior artifact or audit receipt identifies a generation, even if a file
+            # is missing now. An explicit POST, not a download, can replace that generation.
+            if not any(os.path.lexists(path) for path in (*export_paths.values(), audit_path_for(report_path))):
+                request = CaseReportCreateRequest()
+                draft = build_run_case_report(store, run_id, request)
+                actor = recorded_actor()
+                write_case_report_exports(draft.markdown, report_path, generated_by=actor)
+                write_case_report_audit(store, run_id, report_path, request, generated_by=actor)
+            return verified_case_report_response(export_paths, normalized, media_types[normalized])
 
 
     def _build_reviewer_bundle(run_id: str, *, include_all: bool, max_items: int, title: str | None) -> dict[str, object]:
@@ -278,7 +256,7 @@ def build_reports_router(
                 case_json=default_case_path(store, run_id),
                 case_payload=case_payload,
                 output_dir=bundle_dir,
-                allowed_roots=allowed_source_roots(job.summary),
+                allowed_roots=allowed_source_roots(job.summary, job=job),
                 include_all=include_all,
                 max_items=max_items,
                 title=title,
@@ -301,14 +279,16 @@ def build_reports_router(
 
 
     @router.get("/api/runs/{run_id}/reviewer-bundle/file")
-    def download_reviewer_bundle(run_id: str) -> Response:
+    def download_reviewer_bundle(
+        run_id: str, max_items: int = Query(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS)
+    ) -> Response:
         """The bundle the last ``POST …/reviewer-bundle`` built; built here only when none exists
         (a download is not a new version in the history folder). The archive is read under the
         run's lock, so a bundle generated meanwhile never moves it away mid-download."""
         archive = default_reviewer_bundle_dir_path(store, run_id).with_suffix(".zip")
         with run_deliverable_lock(run_id):
             if not archive.is_file():
-                payload = _build_reviewer_bundle(run_id, include_all=False, max_items=500, title=None)
+                payload = _build_reviewer_bundle(run_id, include_all=False, max_items=max_items, title=None)
                 archive = Path(str(payload.get("archive") or payload.get("outputs", {}).get("archive", "")))
             content = archive.read_bytes()
         return Response(

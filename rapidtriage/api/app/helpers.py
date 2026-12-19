@@ -34,9 +34,12 @@ from ...core.e01 import (
 from ...core.evidence import identify_evidence
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.jobs import (
+    UNCONFINED_IMPORT_MESSAGE,
     RunJob,
     RunJobStore,
+    confined_run_output_dir,
     is_relative_to,
+    is_unconfined_import,
     job_progress_view,
     run_output_dir,
 )
@@ -133,16 +136,54 @@ def resolve_request_reviewer(explicit: str | None) -> str | None:
     return None
 
 
-def get_job(store: RunJobStore, run_id: str):
+def get_job(store: RunJobStore, run_id: str, *, allow_unconfined_import: bool = False) -> RunJob:
+    """The registered run (404 when unknown).
+
+    An imported run whose summary file was never recorded is refused here (403, the
+    re-import message), so no route reads or writes the folder its summary declared;
+    only the run's own record (``allow_unconfined_import``: detail payload) is answered.
+    """
     try:
-        return store.get(run_id)
+        job = store.get(run_id)
     except KeyError:
         raise HTTPException(status_code=404, detail="처리 작업을 찾을 수 없습니다")
+    if not allow_unconfined_import and is_unconfined_import(job):
+        raise HTTPException(status_code=403, detail=UNCONFINED_IMPORT_MESSAGE)
+    return job
 
 
 def job_output_dir(job: RunJob) -> Path | None:
-    """Output directory a job writes to, also while it is still running."""
+    """Output directory a job writes to, also while it is still running.
+
+    An imported run answers only its confined folder (``None`` when none can be shown, see
+    :func:`run_output_dir_or_none`), never the folder its summary or request declared.
+    """
+    if job.origin == "imported" and job.summary is not None:
+        return run_output_dir_or_none(job)
     return job.output_dir()
+
+
+def served_run_output_dir(job: RunJob) -> Path:
+    """:func:`confined_run_output_dir` for a route: 403 for an imported run whose summary file was never recorded.
+
+    Every write into and listing of a finished run's output folder goes through this (or
+    :func:`run_output_dir_or_none`), so no route writes where a legacy import's summary pointed.
+    A summary without ``output_dir`` still raises ``RuntimeError``.
+    """
+    try:
+        return confined_run_output_dir(job)
+    except PermissionError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+
+
+def run_output_dir_or_none(job: RunJob) -> Path | None:
+    """:func:`confined_run_output_dir`, or ``None`` without a summary, its ``output_dir`` or a confinable import folder."""
+    if job.summary is None:
+        return None
+    try:
+        return confined_run_output_dir(job)
+    except (PermissionError, RuntimeError):
+        return None
 
 
 LAZY_TREE_STATS_FILE_NAME = "rapidtriage-lazy-tree-stats.json"
@@ -202,9 +243,10 @@ def run_progress_payload(job: RunJob) -> dict[str, object] | None:
 
     ``load_run_progress_view``: ``live``/``stale`` flags, ``_owner`` dropped,
     and a run whose process died is shown ``interrupted`` (file unchanged).
-    A run whose folder a resumed retry took over gets a ``superseded_by`` stub.
+    A run whose folder a resumed retry took over gets a ``superseded_by`` stub; an
+    imported run whose summary file was never recorded has none (its folder is unproven).
     """
-    return job_progress_view(job)
+    return None if is_unconfined_import(job) else job_progress_view(job)
 
 
 def run_not_finished_message(job: RunJob) -> str:
@@ -322,7 +364,7 @@ def enrich_summary_counts(summary: Mapping[str, object], case_path: Path | None 
 
 
 def get_job_payload(store: RunJobStore, run_id: str, *, include_summary: bool) -> dict[str, object]:
-    job = get_job(store, run_id)
+    job = get_job(store, run_id, allow_unconfined_import=True)
     payload = job.to_dict(include_summary=include_summary)
     if include_summary and job.summary is not None:
         try:
@@ -407,7 +449,7 @@ def resolve_allowed_source_file(
     job = get_job(store, run_id)
     if job.summary is None:
         raise HTTPException(status_code=409, detail=run_not_finished_message(job))
-    allowed_roots = allowed_source_roots(job.summary)
+    allowed_roots = allowed_source_roots(job.summary, job=job)
     candidates = candidate_source_paths(raw_path, allowed_roots)
     scoped_candidates = [candidate for candidate in candidates if any(is_relative_to(candidate, root) for root in allowed_roots)]
     for candidate in scoped_candidates:
@@ -453,9 +495,17 @@ def parse_source_preview_archive_request(raw_path: str) -> dict[str, str] | None
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-def allowed_source_roots(summary: dict[str, object]) -> list[Path]:
-    """The run's own source roots, limited to the server roots when the operator set them (``confine_run_roots``)."""
+def allowed_source_roots(summary: dict[str, object], *, job: RunJob | None) -> list[Path]:
+    """The run's own source roots, limited to the server roots when the operator set them (``confine_run_roots``).
+
+    ``job`` is the registered run the summary belongs to (``None``: a summary read from a folder
+    by path). A legacy import whose summary file was never recorded has no proven output folder
+    (:func:`run_output_dir_or_none`), so it reads nothing.
+    """
     from .analyses import confine_run_roots
+
+    if job is not None and is_unconfined_import(job):
+        return []
 
     ordered: list[tuple[Path, bool]] = []  # (root, is a run output root), in lookup order
     for key in ("root", "scan_scope_root", "output_dir"):
@@ -492,7 +542,7 @@ def run_source_filter(summary: Mapping[str, object]) -> Callable[[str], bool] | 
     """
     if not server_roots_configured():
         return None
-    roots = allowed_source_roots(dict(summary))
+    roots = allowed_source_roots(dict(summary), job=None)
 
     def allowed(raw: str) -> bool:
         try:
@@ -541,11 +591,9 @@ def allowed_case_db_roots(store: RunJobStore, extra_roots: Iterable[str | Path] 
 
     run_outputs: list[Path] = []
     for job in store.list():
-        if job.summary:
-            try:
-                run_outputs.append(run_output_dir(job.summary))
-            except RuntimeError:
-                continue
+        output_dir = run_output_dir_or_none(job)
+        if output_dir is not None:
+            run_outputs.append(output_dir)
     roots.update(confine_run_roots((), run_outputs)[1])
     return roots
 
@@ -856,7 +904,8 @@ def default_case_path(store: RunJobStore, run_id: str) -> Path:
     job = get_job(store, run_id)
     if job.summary is None:
         raise HTTPException(status_code=409, detail=run_not_finished_message(job))
-    output_dir = job.summary.get("output_dir")
-    if not isinstance(output_dir, str) or not output_dir:
-        raise HTTPException(status_code=409, detail="run summary does not include output_dir")
-    return Path(output_dir).expanduser().resolve() / "rapidtriage-case.json"
+    try:
+        output_dir = served_run_output_dir(job)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail="run summary does not include output_dir") from exc
+    return output_dir / "rapidtriage-case.json"

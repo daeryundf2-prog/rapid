@@ -105,6 +105,28 @@ it("does not export stale tagged rows while a review refresh is pending", async 
   }
 });
 
+it("previews the sole selected CSV row even while another row has the grid cursor", async () => {
+  const previous = useAppStore.getState().route;
+  useAppStore.setState({ route: { ...previous, report: true } });
+  try {
+    await renderFiles(2);
+    fireEvent.mouseDown(rowAt(0), { button: 0 });
+    fireEvent.click(within(rowAt(1)).getByRole("checkbox"));
+
+    const report = within(screen.getByRole("region", { name: "보고서 초안" }));
+    const details = report.getByText(/선택한 행 ·/).closest("details");
+    expect(details?.open).toBe(true);
+    expect(details?.textContent).toContain("file-1.txt");
+    expect(details?.textContent).not.toContain("file-0.txt");
+    expect(rowAt(0).tabIndex).toBe(0);
+
+    fireEvent.click(within(rowAt(0)).getByRole("checkbox"));
+    expect(report.getByText(/현재 행 ·/).closest("details")?.open).toBe(false);
+  } finally {
+    useAppStore.setState({ route: previous });
+  }
+});
+
 describe("DataGrid ARIA", () => {
   it("exposes grid/row/gridcell with total rowcount, rowindex, selected state and one tab stop", async () => {
     await renderFiles(600);
@@ -669,12 +691,14 @@ describe("DataGrid batch commands", () => {
       "/review-batch": () => jsonResponse({ detail: "case locked" }, 500),
     });
     renderWithClient(<DataGrid />);
-    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    // WHY: waitFor re-runs its check on every DOM mutation while the evidence rows load; a role query recomputes jsdom styles per row each time, so a plain selector keeps the wait cheap under CPU load.
+    await waitFor(() => expect(document.querySelector('[role="row"][data-index="0"]')).not.toBeNull());
     rowAt(0).focus();
     fireEvent.keyDown(rowAt(0), { key: " " });
     fireEvent.keyDown(rowAt(0), { key: "ArrowDown", shiftKey: true });
     // Review column is not part of the files preset, so inspect the loaded row model through the toast path.
-    fireEvent.click(screen.getByRole("button", { name: "제외" }));
+    const bar = screen.getByRole("toolbar", { name: "선택 항목 일괄 처리" });
+    fireEvent.click(within(bar).getByRole("button", { name: "제외" }));
     // Grid feedback goes to the shell toast stack (U-V7).
     await waitFor(() =>
       expect(

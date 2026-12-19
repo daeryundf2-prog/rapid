@@ -22,6 +22,7 @@ from ..recovery import (
 )
 from ..review_reporting_controls import build_review_reporting_contract
 from ..search import load_run_summary
+from ..submission import REPORT_MAX_ITEMS
 from ..submission_qc_controls import build_submission_qc_contract
 from ..textnorm import normalize_nfc
 from .base import (
@@ -1649,11 +1650,11 @@ class CaseDatabase:
         *,
         case_id: str,
         include_all: bool = False,
-        max_items: int = 500,
+        max_items: int = REPORT_MAX_ITEMS,
         include_case_memory: bool = False,
     ) -> dict[str, object]:
         normalized_case_id = normalize_identifier(case_id, fallback="case")
-        bounded_limit = max(1, min(int(max_items or 500), 5000))
+        bounded_limit = max(1, min(int(max_items or REPORT_MAX_ITEMS), REPORT_MAX_ITEMS))
         with self.connect() as connection:
             apply_schema(connection)
             case = connection.execute(

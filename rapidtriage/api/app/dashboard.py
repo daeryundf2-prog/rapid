@@ -26,7 +26,7 @@ from fastapi import HTTPException
 
 from ...core.audit import REPLACE_ATTEMPTS, REPLACE_RETRY_SECONDS, write_text_atomic
 from ...core.case_report import case_report_export_paths
-from ...core.jobs import RunJob, RunJobStore, read_output_json, run_output_dir
+from ...core.jobs import RunJob, RunJobStore, read_output_json
 from ...core.run.profiles import RUN_PROFILES
 from ...core.triage_rules import load_catalog
 from ...core.triage_rules.catalog import Catalog
@@ -37,6 +37,8 @@ from .helpers import (
     default_submission_manifest_path,
     get_output_path,
     job_output_dir,
+    run_output_dir_or_none,
+    served_run_output_dir,
 )
 from .tree import build_run_issues
 from .triage_flags import tree_flags_section
@@ -111,6 +113,11 @@ def write_case_notes(output_dir: Path, *, examiner: str, summary: str, updated_b
 
 
 def notes_output_dir(job: RunJob) -> Path:
+    if job.summary is not None:
+        try:
+            return served_run_output_dir(job)
+        except RuntimeError:
+            pass
     output_dir = job_output_dir(job)
     if output_dir is None:
         raise HTTPException(status_code=409, detail="run has no output directory yet")
@@ -343,10 +350,8 @@ def build_export_history(store: RunJobStore, run_id: str, job: RunJob) -> list[d
             )
     except HTTPException:
         pass
-    try:
-        extract_root = run_output_dir(job.summary) / "extract"
-    except RuntimeError:
-        extract_root = None
+    output_dir = run_output_dir_or_none(job)
+    extract_root = output_dir / "extract" if output_dir is not None else None
     if extract_root is not None and extract_root.is_dir():
         for folder in sorted(extract_root.iterdir()):
             if not folder.is_dir() or not EXTRACT_NAME_PATTERN.fullmatch(folder.name):

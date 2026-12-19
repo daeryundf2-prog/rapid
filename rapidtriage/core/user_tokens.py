@@ -44,6 +44,12 @@ def _digest(token: str) -> bytes:
     return hashlib.sha256(token.encode("utf-8", "surrogatepass")).digest()
 
 
+def header_unsendable_token(token: str) -> bool:
+    """True when no HTTP header can deliver ``token``: header values lose surrounding spaces and tabs
+    and cannot hold ASCII control characters, so such a token could never match a request."""
+    return token != token.strip(" \t") or any(ord(char) < 0x20 or ord(char) == 0x7F for char in token)
+
+
 @dataclass(frozen=True)
 class UserTokens:
     #: ``(sha256(token), name)`` per user, file order.
@@ -51,13 +57,15 @@ class UserTokens:
     #: Things to fix that do not stop the server (file mode, short tokens); never a token or name.
     warnings: tuple[str, ...] = ()
 
-    def actor_for(self, supplied: str) -> str | None:
+    def actor_for(self, supplied: str | bytes) -> str | None:
         """Name of the user whose token is ``supplied`` (``None``: no user has it).
 
-        Every entry is compared (no early exit) on fixed-length digests, so neither the
-        matching position nor the token lengths show in the timing.
+        ``bytes`` are the header's raw bytes, compared with the file token's UTF-8 bytes, so a
+        non-ASCII token matches exactly what a client sends for it. Every entry is compared
+        (no early exit) on fixed-length digests, so neither the matching position nor the
+        token lengths show in the timing.
         """
-        digest = _digest(supplied)
+        digest = hashlib.sha256(supplied).digest() if isinstance(supplied, bytes) else _digest(supplied)
         found: str | None = None
         for token_digest, name in self.entries:
             if hmac.compare_digest(digest, token_digest) and found is None:
@@ -79,7 +87,8 @@ def load_user_tokens(path: Path) -> UserTokens:
     cannot hold ``@``: the action API writes a person's agent as ``agent:<name>@<person>``.
     A file other accounts can read (POSIX), tokens shorter than :data:`TOKEN_MIN_LENGTH` and
     tokens holding a ``" #"`` (a trailing comment that became part of the token) are reported
-    in ``warnings``.
+    in ``warnings``, as are non-ASCII tokens (API clients sending UTF-8 header bytes can use
+    them; browsers cannot). A token an HTTP header cannot carry (control characters) is refused.
     """
     try:
         text = path.read_text(encoding="utf-8-sig")
@@ -93,6 +102,7 @@ def load_user_tokens(path: Path) -> UserTokens:
     tokens: dict[bytes, int] = {}
     short: list[int] = []
     commented: list[int] = []
+    non_ascii: list[int] = []
     for number, raw_line in enumerate(text.splitlines(), start=1):
         line = raw_line.strip()
         if not line or line.startswith("#"):
@@ -101,6 +111,11 @@ def load_user_tokens(path: Path) -> UserTokens:
         name, token = name.strip(), token.strip()
         if not separator or not name or not token:
             raise UserTokenFileError(f"{TOKENS_FILE_ENV} line {number}: expected 'name=token'")
+        if header_unsendable_token(token):
+            raise UserTokenFileError(
+                f"{TOKENS_FILE_ENV} line {number}: a token cannot hold tabs or control characters "
+                "(an HTTP header cannot carry them, so it would never match)"
+            )
         if len(name) > ACTOR_NAME_MAX or any(not char.isprintable() for char in name):
             raise UserTokenFileError(f"{TOKENS_FILE_ENV} line {number}: a name is at most {ACTOR_NAME_MAX} printable characters")
         if "@" in name:
@@ -116,6 +131,8 @@ def load_user_tokens(path: Path) -> UserTokens:
             short.append(number)
         if TRAILING_COMMENT.search(token):
             commented.append(number)
+        if not token.isascii():
+            non_ascii.append(number)
         names[name.casefold()] = number
         tokens[digest] = number
         entries.append((digest, name))
@@ -132,6 +149,12 @@ def load_user_tokens(path: Path) -> UserTokens:
         warnings.append(
             f"{TOKENS_FILE_ENV} line(s) {lines}: the token contains ' #'; a '#' after a token is part of the token "
             "(put comments on their own line)"
+        )
+    if non_ascii:
+        lines = ", ".join(str(number) for number in non_ascii)
+        warnings.append(
+            f"{TOKENS_FILE_ENV} line(s) {lines}: non-ASCII tokens work only for API clients that send the "
+            "token's UTF-8 bytes; a browser console cannot send them"
         )
     return UserTokens(tuple(entries), tuple(warnings))
 
@@ -187,5 +210,5 @@ class TokenFileWatch:
         for warning in tokens.warnings:
             LOGGER.warning("%s", warning)
 
-    def actor_for(self, supplied: str) -> str | None:
+    def actor_for(self, supplied: str | bytes) -> str | None:
         return self.tokens.actor_for(supplied)

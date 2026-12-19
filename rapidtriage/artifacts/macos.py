@@ -8,7 +8,7 @@ from collections.abc import Iterable
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
-from ._shared import file_hashes, read_hashed_source
+from ._shared import file_hashes, hashed_source_or_refusal
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .windows.browser import (
     build_browser_artifacts,
@@ -85,6 +85,17 @@ class MacOsSystemArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        refused: set[str] = set()
+        for record in self.collect_records(root):
+            # WHY: an evidence root holding Library/ is walked as a user home and as the system root;
+            # one unreadable plist gets one refusal row, not one per walk.
+            if record.artifact_type == "collection-error":
+                if record.path in refused:
+                    continue
+                refused.add(record.path)
+            yield record
+
+    def collect_records(self, root: Path) -> Iterable[ArtifactRecord]:
         if not looks_like_macos_evidence(root):
             return
         for user_root in iter_macos_user_homes(root):
@@ -499,10 +510,11 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
     if not path.is_dir():
         return
     for plist_path in sorted(path.glob("*.plist"), key=lambda item: str(item).lower()):
-        try:
-            data, source_hashes = read_hashed_source(plist_path, algorithms=("sha256",))
-        except OSError:
-            data, source_hashes = None, {}
+        source = hashed_source_or_refusal(MacOsSystemArtifactsProvider.name, plist_path, algorithms=("sha256",))
+        if isinstance(source, ArtifactRecord):
+            yield source
+            continue
+        data, source_hashes = source.read(), source.hashes
         details = parse_launch_agent_plist(data)
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
@@ -552,10 +564,12 @@ def macos_native_target(relative_parts: tuple[str, ...], path: Path) -> tuple[st
 
 def build_macos_native_record(root: Path, path: Path, *, artifact_type: str, parser_name: str) -> ArtifactRecord:
     stat_result = path.stat()
-    try:
-        blob, source_hashes = read_hashed_source(path, algorithms=("sha256",), retain=NATIVE_SCAN_LIMIT)
-    except OSError:
-        blob, source_hashes = b"", {}
+    source = hashed_source_or_refusal(
+        MacOsSystemArtifactsProvider.name, path, algorithms=("sha256",), retain=NATIVE_SCAN_LIMIT
+    )
+    if isinstance(source, ArtifactRecord):
+        return source
+    blob, source_hashes = source.read(), source.hashes
     strings = extract_macos_strings(blob)
     path_candidates = extract_unique_matches(strings, MACOS_PATH_RE)
     url_candidates = extract_unique_matches(strings, URL_RE)
@@ -653,9 +667,7 @@ def macos_native_risk_flags(strings: list[str]) -> list[str]:
     return [f"macos-string:{term.strip()}" for term in MACOS_SUSPICIOUS_TERMS if term in blob]
 
 
-def parse_launch_agent_plist(data: bytes | None) -> dict[str, object]:
-    if data is None:
-        return {}
+def parse_launch_agent_plist(data: bytes) -> dict[str, object]:
     try:
         payload = plistlib.loads(data)
     except (plistlib.InvalidFileException, ValueError):

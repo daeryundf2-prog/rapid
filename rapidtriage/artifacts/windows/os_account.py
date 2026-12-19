@@ -10,14 +10,12 @@ from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
-from ...core import collection_index
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
 from .._shared import (
-    changed_source_record,
     file_hashes,
+    hashed_source_or_refusal,
     parse_hex_bytes,
-    read_hashed_source,
 )
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import build_forensic_review
@@ -208,13 +206,11 @@ def collect_user_profiles(root: Path) -> Iterable[ArtifactRecord]:
 
 def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted(iter_evidence_paths(root, f"*{REGISTRY_EXPORT_EXT}"), key=lambda item: str(item).lower()):
-        try:
-            raw, source_hashes = read_hashed_source(path, algorithms=("sha256",))
-        except collection_index.ChangedDuringCollectionError:
-            yield changed_source_record(WindowsOsAccountProvider.name, path)
+        source = hashed_source_or_refusal(WindowsOsAccountProvider.name, path, algorithms=("sha256",))
+        if isinstance(source, ArtifactRecord):
+            yield source
             continue
-        except OSError:
-            continue
+        raw, source_hashes = source.read(), source.hashes
         text = decode_reg_export(raw)
         if not any(hint.lower() in text.lower() for hint in ACCOUNT_HINT_KEYS):
             continue

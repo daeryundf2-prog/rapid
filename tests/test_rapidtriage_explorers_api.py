@@ -228,7 +228,7 @@ class ExplorersApiTests(unittest.TestCase):
         self.assertEqual([row["name"] for row in orphan["candidates"]], ["orphan.bin"])
         both = self.get("/files", special="unallocated", path_prefix="Users", recursive="1", limit=50)
         self.assertEqual(both["matched"], 0)
-        self.assertEqual(self.get("/files", path_prefix="Users", limit=0, expect=400)["detail"], "필터는 limit>0에서만 지원합니다")
+        self.assertEqual(self.get("/files", path_prefix="Users", limit=0, expect=422)["detail"][0]["loc"], ["query", "limit"])
 
     def test_children_paging_has_no_gaps(self) -> None:
         names: list[str] = []

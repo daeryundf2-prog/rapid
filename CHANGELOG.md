@@ -358,6 +358,10 @@
 
 ### Changed
 
+- `near:(a, b, n)` search walks the two phrases' hits in text order and stops at the first
+  pair within `n` words, instead of indexing every word of each candidate row. Results are
+  unchanged (`tests/test_search_query.py` compares it with the word-index definition);
+  on a synthetic 48-document index, a repeated-word query went from 154 ms to 11 ms.
 - 제품 표기를 Rapid로 통일.
 - The API refuses a request with no `Host` header (403), the same as a host outside
   `RAPIDTRIAGE_ALLOWED_HOSTS`. A 500 response gives the `crash_id` only; the crash
@@ -693,15 +697,42 @@
   back with the same case-id normalization as writes. Undo restores the tags that the undone
   version changed. `case-review --status` help lists the accepted statuses.
 
+- Collectors emit exactly one `collection-error` row (reason `unreadable` with errno,
+  `changed during collection`, or `no-scratch-space`) for each file they cannot read and keep
+  collecting the rest: one unreadable PST/EML/MBOX/RDP/APK/`.reg` no longer aborts a provider,
+  and macOS LaunchAgent and Docker config files no longer become rows with empty hashes.
+  Large MBOX and Volatility exports spill to a private temporary copy instead of being read
+  whole into memory; the Windows hosts parse is capped at 4 MiB with the full file still
+  hashed. Without a temporary folder outside the evidence root, snapshots stay in memory up
+  to 64 MiB (larger APKs are hashed without parsing).
+
+- Console HTML pages send a strict Content-Security-Policy (`default-src 'self'`, inline
+  scripts allowed only by the sha256 read from the served `index.html`, `style-src 'self'`,
+  `blob:` only for evidence images, media and the PDF frame, `object-src 'none'`,
+  `frame-ancestors 'self'` so a `blob:` PDF frame that inherits the policy still renders;
+  other responses deny framing). `/source-file` serves script-capable evidence (HTML,
+  JavaScript, XML, CSS, unknown types) as `application/octet-stream`.
+
+- Report `max_items` defaults to the 5,000 cap everywhere (API requests, `GET
+  /submission-manifest`, the CLI and core functions), so callers that omit it are no longer
+  refused past 500 items. Console and server time filters treat '현지(미확정)' wall clocks
+  alike: never inside an absolute range, matched by clock and weekday filters on the written
+  time; native filter scans no longer decide row times. Local-time display reads the browser
+  zone once instead of building a formatter per cell.
+
 - Security: `kakaotalk-sqlcipher-probe --export-opened-dir` no longer runs shell commands
   hidden in an evidence `.edb` file name. The database is copied to a fixed temporary name
   and opened by argument, sqlcipher runs with `-batch -bail`, and a malformed key or path
   is refused and recorded as `refused-unsafe-script-value`.
 
-- Security: the SQLite viewer (source preview, table pages, file search) stops evidence
-  queries after a 15-second budget and returns HTTP 422, so an endless recursive VIEW no
-  longer holds a request thread. In previews a row count that takes longer than 3 seconds is
-  skipped and marked (`row_count_status`) and the rest of the preview still loads.
+- Security: the SQLite viewer stops evidence queries after a 15-second budget, so an endless
+  recursive VIEW no longer holds a request thread: preview and table pages return HTTP 422.
+  A file search gives each table or view 5 seconds: one that returns no row in that time is
+  skipped and listed (`sqlite_skipped_tables`) and the search continues with the next table;
+  a table still returning rows stops the search with a resume token at its next row. In
+  previews a row count that takes longer than 3 seconds is skipped and marked
+  (`row_count_status`), and the totals report it (`preview_row_count` null,
+  `uncounted_table_count`) instead of counting 0.
 
 - Security: the artifact XLSX keeps evidence text such as `=HYPERLINK(…)` as literal cell
   text, including the title and header rows, and its cover sheet states how many cells had
@@ -730,27 +761,86 @@
   With server roots configured, source-file and preview refusals no longer reveal whether a
   file outside the roots exists or where its path resolves.
 
-- Security: an imported run is confined to the folder its summary was imported from, so its
-  summary can no longer make the console serve files outside that folder (also through
-  symlinked outputs or `extract`); a run imported before the summary location was recorded
-  must be re-imported. macOS KakaoTalk detection runs `sqlcipher` on a private copy, so a
-  WAL-mode store no longer gets a `-shm` file next to the evidence.
+- Security: an imported run's outputs, extracts, search index and validation package live in
+  the folder its summary was imported from; the summary's `output_dir` can no longer make the
+  console read or write run outputs elsewhere (also through symlinked outputs or `extract`),
+  and a run imported before the summary location was recorded is refused (403, re-import
+  message) by every per-run route until it is re-imported. Evidence
+  source roots of an imported run are still taken from its summary in local mode and limited
+  to the configured roots in remote mode. macOS KakaoTalk detection runs `sqlcipher` on a
+  private copy, so a WAL-mode store no longer gets a `-shm` file next to the evidence.
 
-- Security: deleting or emptying `RAPIDTRIAGE_TOKENS_FILE` refuses every per-user token. xsqlite
-  export file names are path-safe from evidence table names, the Windows ADS scan passes its
-  root to PowerShell through an environment variable, FastAPI's own OpenTelemetry is off, the
-  API no longer accepts the `testserver` Host, and CI runs with `contents: read` with
-  pip-audit failing the build.
+- Security: deleting or emptying `RAPIDTRIAGE_TOKENS_FILE` refuses every per-user token. A
+  non-ASCII per-user token matches the bytes a client sends for it (as the single token
+  already did; a warning says browsers cannot send it), and a token with surrounding spaces
+  or control characters is refused at load or startup. xsqlite export file names are path-safe from
+  evidence table names, the Windows ADS scan passes its root to PowerShell through an
+  environment variable, FastAPI's own OpenTelemetry is off, the API no longer accepts the
+  `testserver` Host, and CI runs with `contents: read` with pip-audit failing the build.
 
 - Artifact collectors hash exactly the bytes they parse, so a file replaced during collection
   can no longer produce rows paired with another version's hash; indexed runs record a
-  "changed during collection" row. Without a temporary folder outside the evidence root the
-  snapshot stays in memory up to 256 MiB. Thumbnails, viewer hashes, hex-range citations and
-  validation-package hashes follow a file rewritten in place with its timestamp restored, and
-  a console citation without a hash says so.
+  "changed during collection" row. Thumbnails, viewer hashes, hex-range citations and
+  validation-package hashes follow a file rewritten in place with its timestamp restored.
+
+- Timeline: an offset-free time whose source cannot state its zone (WER text, candidate SQLite
+  and notification times, undeclared row times) is no longer shown as UTC; it keeps its original
+  text, is marked "시간대 미확정", sorts after UTC events and is left out of the earliest/latest
+  range. Formats that are UTC by definition (registry, NTFS/USN, SRUM, BAM, EVTX) stay UTC.
+  Run search through the case DB index finds keywords
+  inside a word (`송금` in `홍길동이송금했다`), and fuzzy and regex modes match the scan.
 
 - Case notes, processing snapshots and audit receipts are written atomically; concurrent
-  saves no longer fail with 500 and a damaged notes file is an error, not "no notes".
+  saves no longer fail with 500 and a damaged notes file is an error, not "no notes". Run list
+  APIs return a 250-row page without `limit` and accept 1–1000 (`limit=0` gets 422). Report
+  exports carry up to 5,000 items instead of skipping above 500, a citation without a hash
+  says so, and the Report page keeps a hash-mismatch warning visible while the review list
+  fails (from the 새싹 rapid-9b lane). The case report labels a copy's modified time as the
+  copy's. Console grids reuse one timestamp formatter per zone.
+
+- The report grid opens the draft preview for a single selected row and shows the row that
+  the CSV will contain, even when the grid cursor remains on a different row.
+
+- The Report page distinguishes a failed review-list request from an empty one,
+  and retries the checklist and preview without navigating away.
+
+- Case-report downloads verify the served bytes against the stored export hash manifest.
+  A missing variant is restored only if its hash matches the recorded generation; an
+  older report without a usable manifest or an exact match needs explicit regeneration.
+  Restoring a variant does not rewrite the existing manifest or audit record.
+  Downloads use private server temporary storage, so an existing report stays
+  downloadable from a read-only run volume.
+  macOS downloads also check the temporary directory's ACL before writing a
+  private copy; a directory with an extended ACL is rejected despite mode
+  `0700`. Run-owned report restoration is unchanged.
+
+- Artifact time sorting, report rows, and EVTX timeline citations no longer treat
+  offset-free supplemental 100 ns text as a confirmed replacement for a recorded
+  UTC instant. The EVTX timeline also ignores precision text for a different
+  instant and cites the field it actually used. If exact text matches recorded
+  native FILETIME ticks, it still takes precedence over a legacy partial EVTX
+  row's unverified display time.
+
+- An analysis whose result file cannot be written or closed ends as failed,
+  exposes only the previously flushed rows, and releases its worker slot so
+  the same analysis can be run again without restarting the server.
+  If the terminal state cannot be saved, the job is not reported as complete
+  and the last readable checkpoint is kept.
+  If file sharing blocks replacement, a separate atomic checkpoint records
+  the terminal state and its published rows for the workbench, review marks,
+  and search indexing.
+  Image previews and OCR retries can still use OCR rows published before a
+  batch failed; an unreadable batch does not hide older readable results.
+  Artifact export writes the generation audit with the workbook and manifest,
+  independently of saving the job's terminal status.
+  Bulk review reuses one checkpoint per analysis, and an incremental search
+  refresh keeps previously indexed rows if the analysis state is unavailable.
+  A targeted refresh of a usable existing index reads only the requested
+  checkpoints; an unrelated damaged checkpoint no longer blocks that update.
+  With automatic indexing enabled and no search build in progress, a failed
+  or cancelled analysis adds any confirmed rows to the run's existing index.
+  The originating app must opt in; shutdown and failed terminal saves do not
+  schedule automatic indexing.
 
 - The Rust E01 extraction no longer hands the whole image back to the Python engine when one
   output path is too long on Windows without the long-path opt-in: a directory from 248

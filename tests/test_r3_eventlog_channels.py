@@ -305,9 +305,9 @@ class ChannelApiTests(unittest.TestCase):
         self.assertIn("channel_group", bad.json()["detail"])
         self.assertRegex(bad.json()["detail"], "[가-힣]")
 
-    def test_channel_requires_positive_limit(self) -> None:
+    def test_channel_needs_a_positive_limit(self) -> None:
         response = self.client.get(self.url, params={"kind": "eventlog", "channel": "Security", "limit": 0})
-        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.status_code, 422)
 
     def test_tree_carries_channel_groups(self) -> None:
         tree = self.client.get(f"/api/runs/{self.run_id}/tree").json()

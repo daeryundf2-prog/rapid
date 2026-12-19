@@ -8,9 +8,8 @@ import shlex
 from collections.abc import Generator, Iterable
 from pathlib import Path
 
-from ..core import collection_index
 from ..core.models import ArtifactRecord
-from ._shared import changed_source_record, read_hashed_source
+from ._shared import hashed_source_or_refusal
 from ._walk import sorted_evidence_files
 from .linux_login import collect_login_accounting
 
@@ -526,11 +525,12 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     if not docker_root.is_dir():
         return
     for config_path in sorted(docker_root.glob("*/config.v2.json"), key=lambda item: str(item).lower()):
-        try:
-            data, source_hashes = read_hashed_source(config_path, algorithms=("sha256",))
-        except OSError:
-            data, source_hashes = None, {}
-        details = parse_docker_container_config(config_path, data)
+        source = hashed_source_or_refusal(LinuxSystemArtifactsProvider.name, config_path, algorithms=("sha256",))
+        if isinstance(source, ArtifactRecord):
+            yield source
+            continue
+        source_hashes = source.hashes
+        details = parse_docker_container_config(config_path, source.read())
         flags = container_risk_flags(details)
         yield ArtifactRecord(
             provider=LinuxSystemArtifactsProvider.name,
@@ -551,9 +551,7 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def parse_docker_container_config(path: Path, data: bytes | None) -> dict[str, object]:
-    if data is None:
-        return {}
+def parse_docker_container_config(path: Path, data: bytes) -> dict[str, object]:
     try:
         payload = json.loads(data.decode("utf-8"))
     except (UnicodeError, json.JSONDecodeError):
@@ -804,16 +802,15 @@ def hashed_text_lines(
 ) -> Generator[ArtifactRecord, None, tuple[dict[str, str], list[str]]]:
     """Lines of the first ``MAX_TEXT_BYTES`` and the sha256 of the whole file, from one read.
 
-    Yields a refusal row instead when an indexed collection sees the file change.
+    Yields a refusal row instead when the file cannot be read or an indexed collection sees it change.
     """
-    try:
-        data, source_hashes = read_hashed_source(path, algorithms=("sha256",), retain=MAX_TEXT_BYTES)
-    except collection_index.ChangedDuringCollectionError:
-        yield changed_source_record(LinuxSystemArtifactsProvider.name, path)
+    source = hashed_source_or_refusal(
+        LinuxSystemArtifactsProvider.name, path, algorithms=("sha256",), retain=MAX_TEXT_BYTES
+    )
+    if isinstance(source, ArtifactRecord):
+        yield source
         return {}, []
-    except OSError:
-        return {}, []
-    return source_hashes, data.decode("utf-8", errors="replace").splitlines()[:max_lines]
+    return source.hashes, source.read().decode("utf-8", errors="replace").splitlines()[:max_lines]
 
 
 def isoformat_from_unix(value: str) -> str:

@@ -172,6 +172,85 @@ class HashedSnapshotTests(unittest.TestCase):
                     record = android.build_apk_record(path)
             self.assertEqual(record.details["hashes"]["sha256"], hashlib.sha256(data).hexdigest())
 
+    def test_no_scratch_space_never_buffers_a_zero_memory_limit_snapshot(self) -> None:
+        import errno
+        from unittest import mock
+
+        from rapidtriage.artifacts import _shared
+
+        self.assertEqual(_shared.SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT, 64 * 1024 * 1024)
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(_shared.collection_index, "scratch_directory", return_value=None):
+            path = Path(tmp_dir) / "evidence.png"
+            path.write_bytes(BINARY)
+            with self.assertRaises(_shared.SnapshotScratchError) as raised, _shared.hashed_snapshot(path, memory_limit=0):
+                pass
+            self.assertEqual(raised.exception.errno, errno.ENOSPC)
+            refusal = _shared.hashed_source_or_refusal("synthetic", path, memory_limit=0)
+            self.assertEqual(refusal.artifact_type, "collection-error")
+            self.assertEqual(refusal.details["reason"], "no-scratch-space")
+            self.assertEqual(refusal.details["errno"], errno.ENOSPC)
+
+    def test_spill_write_failure_is_reported_as_no_scratch_space(self) -> None:
+        from unittest import mock
+
+        from rapidtriage.artifacts import _shared
+
+        with tempfile.TemporaryDirectory() as tmp_dir, tempfile.TemporaryDirectory() as scratch_dir:
+            path = Path(tmp_dir) / "evidence.bin"
+            path.write_bytes(BINARY * 50)
+            with (
+                mock.patch.object(_shared.collection_index, "scratch_directory", return_value=Path(scratch_dir)),
+                mock.patch.object(_shared.tempfile, "mkdtemp", side_effect=PermissionError(13, "denied")),
+            ):
+                refusal = _shared.hashed_source_or_refusal("bin", path, memory_limit=1024)
+        self.assertEqual(refusal.details["reason"], "no-scratch-space")
+        self.assertEqual(refusal.details["errno"], 13)
+
+    def test_in_memory_snapshot_read_and_open_share_one_buffer(self) -> None:
+        from rapidtriage.artifacts._shared import hashed_snapshot
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "evidence.bin"
+            path.write_bytes(BINARY * 8)
+            with hashed_snapshot(path) as snapshot:
+                first = snapshot.read()
+                self.assertIs(first, snapshot.read())
+                with snapshot.open() as stream:
+                    self.assertIs(stream.read(), first)
+
+    def test_unreadable_apk_yields_a_refusal_and_the_provider_continues(self) -> None:
+        import os
+        import zipfile
+
+        from rapidtriage.artifacts.android import AndroidApkProvider
+
+        if hasattr(os, "geteuid") and os.geteuid() == 0:
+            self.skipTest("root reads mode-000 files")
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            blocked = root / "a.apk"
+            blocked.write_bytes(b"PK\x03\x04 synthetic")
+            with zipfile.ZipFile(root / "b.apk", "w") as archive:
+                archive.writestr("AndroidManifest.xml", '<manifest package="com.example.synthetic"/>')
+                archive.writestr("classes.dex", b"dex\n035\x00")
+            export = root / "data" / "data" / "com.example.notes" / "files" / "note.txt"
+            export.parent.mkdir(parents=True)
+            export.write_text("synthetic note", encoding="utf-8")
+            blocked.chmod(0)
+            try:
+                records = list(AndroidApkProvider().collect(root))
+            finally:
+                blocked.chmod(0o600)
+        by_type: dict[str, list[object]] = {}
+        for record in records:
+            by_type.setdefault(record.artifact_type, []).append(record)
+        refusals = by_type.get("collection-error", [])
+        self.assertEqual([Path(record.path).name for record in refusals], ["a.apk"])
+        self.assertEqual(refusals[0].details["reason"], "unreadable")
+        self.assertNotIn("hashes", refusals[0].details)
+        self.assertEqual([Path(record.path).name for record in by_type.get("android-apk", [])], ["b.apk"])
+        self.assertEqual(len(by_type.get("android-app-data", [])), 1)
+
 
 class KakaoTalkHelperGoldenTests(unittest.TestCase):
     MODULES = ("rapidtriage.core.kakaotalk", "rapidtriage.artifacts.kakaotalk_windows")

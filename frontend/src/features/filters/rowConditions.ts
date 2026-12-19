@@ -7,7 +7,7 @@
  */
 
 import type { GridRow } from "../../contracts/collection";
-import { minuteBound, parseInstant, zoneName } from "../../utils/time";
+import { minuteBound, parseInstant, wallClockOf, zoneName } from "../../utils/time";
 import { rowCoordinates } from "../views/geo";
 import { inGeoBox, parseGeo, parseHours, WEEKDAY_IDS } from "./conditionValues";
 import { rowContentTypes } from "./contentTypes";
@@ -204,6 +204,21 @@ export function rowIsPartial(row: GridRow): boolean {
 
 // --- predicates & params -------------------------------------------------------------------
 
+/** WHY: a row timestamp whose zone the evidence does not establish (현지(미확정)) is a written wall clock, not a UTC instant. */
+export function rowWallClock(row: GridRow): string | null {
+  return wallClockOf(row.timestamp, rowZoneLabel(row));
+}
+
+/* WHY: the timestamp zone label rule of grid/columns/common rowTimeZone (timeline tsZone, else the artifact's
+   timestamp_timezone); kept here because importing that module pulls the store and React into this pure filter module. */
+function rowZoneLabel(row: GridRow): string | null {
+  const zone = row.fields.tsZone;
+  if (typeof zone === "string" && zone.trim()) return zone.trim();
+  const details = isRecord(row.fields.details) ? row.fields.details : {};
+  const label = details.timestamp_timezone;
+  return typeof label === "string" && label.trim() ? label.trim() : null;
+}
+
 export interface RowConditionFilters extends ClockConditions {
   partial?: boolean;
   content?: readonly string[];
@@ -216,7 +231,8 @@ export interface RowConditionFilters extends ClockConditions {
 export function rowMatchesConditions(row: GridRow, filters: RowConditionFilters, tz: string): boolean {
   if (hasClock(filters)) {
     const at = parseInstant(row.timestamp);
-    if (!at || !clockMatches(at, filters, tz)) return false;
+    // WHY: parseInstant reads offset-free text as UTC, so the UTC clock of a wall clock is its written timestamp.
+    if (!at || !clockMatches(at, filters, rowWallClock(row) ? "utc" : tz)) return false;
   }
   if (filters.partial && !rowIsPartial(row)) return false;
   if (filters.content?.length) {

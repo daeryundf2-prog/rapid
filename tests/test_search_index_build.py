@@ -234,6 +234,61 @@ class SearchIndexMutationTests(unittest.TestCase):
         self.assertEqual(self.count("SELECT COUNT(*) FROM search_doc WHERE analysis_id = ?", ("20251014T000000-bbbbbbbb",)), 1)
         self.assertEqual(self.count("SELECT COUNT(*) FROM search_text WHERE text LIKE '%gone.txt%'"), 1)
 
+    def test_incremental_refresh_keeps_indexed_rows_if_terminal_checkpoint_is_unavailable(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            fixture = build_fixture_run(Path(work))
+            run_dir = fixture["run_dir"]
+            analysis_id = "20251013T000000-aaaaaaaa"
+            build_search_index(run_dir, fixture["summary"])
+            checkpoint = run_dir / "analyses" / analysis_id / "analysis.json"
+            saved = json.loads(checkpoint.read_text(encoding="utf-8"))
+            checkpoint.write_text(json.dumps({**saved, "status": "running", "row_count": 1}), encoding="utf-8")
+            result = build_search_index(run_dir, fixture["summary"], mode="incremental", analysis_ids=[analysis_id])
+            with closing(sqlite3.connect(run_dir / INDEX_FILE_NAME)) as connection:
+                rows = connection.execute("SELECT locator FROM search_doc WHERE analysis_id = ? ORDER BY locator", (analysis_id,)).fetchall()
+            self.assertEqual(rows, [("/rows/0",), ("/rows/1",)])
+            self.assertEqual(result["analysis_ids"], [])
+            self.assertEqual(result["unrefreshed_analysis_ids"], [analysis_id])
+
+    def test_targeted_incremental_refresh_isolated_from_a_damaged_unrelated_checkpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            fixture = build_fixture_run(Path(work))
+            run_dir = fixture["run_dir"]
+            build_search_index(run_dir, fixture["summary"])
+            target = "20251014T000000-eeeeeeee"
+            write_analysis(run_dir, target, "carve", [
+                {"artifact_type": "carve-row", "path": "C:\\synthetic\\recovered.bin", "details": {"signature_kind": "zip"}},
+            ])
+            unrelated = write_analysis(run_dir, "20251014T000001-ffffffff", "carve", [])
+            (unrelated / "analysis.json").write_text(
+                json.dumps({"kind": "carve", "status": "completed", "row_count": "damaged"}), encoding="utf-8",
+            )
+
+            result = build_search_index(run_dir, fixture["summary"], mode="incremental", analysis_ids=[target])
+            with closing(sqlite3.connect(run_dir / INDEX_FILE_NAME)) as connection:
+                locators = connection.execute(
+                    "SELECT locator FROM search_doc WHERE analysis_id = ?", (target,),
+                ).fetchall()
+            self.assertEqual(locators, [("/rows/0",)])
+            self.assertEqual(result["analysis_ids"], [target])
+            self.assertEqual(result["unrefreshed_analysis_ids"], [])
+
+    def test_targeted_refresh_does_not_index_a_wrong_case_alias(self) -> None:
+        with tempfile.TemporaryDirectory() as work:
+            fixture = build_fixture_run(Path(work))
+            run_dir = fixture["run_dir"]
+            build_search_index(run_dir, fixture["summary"])
+            original = "20251013T000000-aaaaaaaa"
+            alias = original.upper()
+            indexed = build_search_index(run_dir, fixture["summary"], mode="incremental", analysis_ids=[alias])
+            with closing(sqlite3.connect(run_dir / INDEX_FILE_NAME)) as connection:
+                rows = connection.execute(
+                    "SELECT analysis_id, locator FROM search_doc WHERE collection = 'analysis' ORDER BY analysis_id, locator",
+                ).fetchall()
+            self.assertEqual(rows, [(original, "/rows/0"), (original, "/rows/1")])
+            self.assertEqual(indexed["analysis_ids"], [])
+            self.assertEqual(indexed["unrefreshed_analysis_ids"], [alias])
+
     def test_incremental_without_index_builds_everything(self) -> None:
         result = build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=["x"])
         self.assertEqual(result["mode"], "full")

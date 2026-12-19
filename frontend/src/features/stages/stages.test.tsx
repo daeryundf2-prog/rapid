@@ -3,6 +3,8 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { resetAnnouncer } from "../../a11y/announcer";
+import { LiveRegion } from "../../a11y/primitives";
 import type { AnalysisState } from "../../api/analyses";
 import type { RunWithProgress } from "../../api/runsProgress";
 import { resetCommandRegistry, runCommand } from "../../commands/registry";
@@ -18,6 +20,7 @@ import { dispatchShortcut } from "../../shortcuts";
 import { useAppStore } from "../../state/store";
 import { registerAnalysisCommands } from "../analysis/commands";
 import { useAnalysisStore } from "../analysis/store";
+import { useCaseLinks } from "../case/caseLink";
 import { useExportHistory } from "../case/exports";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import { ProcessPage, ProcessPanel } from "./ProcessStage";
@@ -70,6 +73,8 @@ beforeEach(() => {
 });
 afterEach(() => {
   cleanup();
+  resetAnnouncer();
+  useCaseLinks.setState({ byRun: {} });
   for (const fn of off) fn();
   off = [];
   vi.unstubAllGlobals();
@@ -484,6 +489,99 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     details.open = true;
     fireEvent(details, new Event("toggle"));
     expect(await screen.findByTestId("grid-stub")).toBeTruthy();
+  });
+
+  it("keeps a hash mismatch visible through review-list failures and announces recovery to an empty list", async () => {
+    setRoute(`#/case/${RUN}/report/outputs`);
+    useCaseLinks.getState().setLink(RUN, {
+      caseId: "linked-case",
+      caseNumber: "A-1",
+      evidenceCitationId: "e1",
+      evidenceNumber: "E-1",
+      examiner: "검사",
+    });
+    let attempts = 0;
+    let finishRecovery: ((response: Response) => void) | null = null;
+    const recovery = new Promise<Response>((resolve) => {
+      finishRecovery = resolve;
+    });
+    installFetch({
+      "/api/cases/linked-case": () => jsonResponse({ case: { evidence: [{ hash_status: "mismatched" }] } }),
+      "/review-map": () => {
+        attempts += 1;
+        return attempts < 3 ? jsonResponse({ detail: `판정 조회 오류 ${attempts}` }, 503) : recovery;
+      },
+      "/case": () => jsonResponse({ exists: false }),
+      "/review-counts": () =>
+        jsonResponse({
+          by_status: {},
+          include_in_report: 0,
+          case_json: { bookmarks: 0, include_in_report: 0 },
+          report_candidates: 0,
+        }),
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(
+      <>
+        <LiveRegion />
+        <ReportPage />
+      </>,
+    );
+    const check = within(screen.getByRole("region", { name: "보고 전 점검" }));
+    const preview = within(screen.getByRole("region", { name: /^보고서에 들어갈 항목/ }));
+    await check.findByText(/판정 조회 오류 1/);
+    await check.findByText(/불일치·실패 1건/, undefined, { timeout: 1_000 });
+    expect(check.getByRole("link", { name: "접수에서 확인" }).getAttribute("href")).toContain("/intake");
+    expect(preview.queryByText("보고서에 포함한 항목이 없습니다.")).toBeNull();
+
+    fireEvent.click(check.getByRole("button", { name: "다시 불러오기" }));
+    await check.findByText(/판정 조회 오류 2/);
+    expect(check.getByText(/불일치·실패 1건/)).toBeTruthy();
+    expect(preview.queryByText("보고서에 포함한 항목이 없습니다.")).toBeNull();
+
+    fireEvent.click(check.getByRole("button", { name: "다시 불러오기" }));
+    await screen.findByText("판정 목록을 다시 불러오는 중입니다.");
+    await act(async () => finishRecovery?.(jsonResponse({ marks: [] })));
+    await preview.findByText("보고서에 포함한 항목이 없습니다.");
+    await screen.findByText("판정 목록을 다시 불러왔습니다.");
+    expect(check.getByText(/불일치·실패 1건/)).toBeTruthy();
+  });
+
+  it("the report page never says 'all' when the included items exceed the export cap", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    const included = 5003;
+    installFetch({
+      "/review-counts": () =>
+        jsonResponse({
+          by_status: { relevant: included },
+          include_in_report: included,
+          case_json: { bookmarks: 0, include_in_report: 0 },
+          report_candidates: included,
+        }),
+      "/case": () => jsonResponse({ exists: false, case: null }),
+      "/review-map": () =>
+        jsonResponse({
+          marks: Array.from({ length: included }, (_, index) => ({
+            target_type: "event",
+            target_id: String(index),
+            status: "relevant",
+            tags: [],
+            note: "",
+            include_in_report: true,
+            collection: "timeline",
+            kind: "",
+            locator: `/events/${index}`,
+          })),
+        }),
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(<ReportPage />);
+    const preview = await screen.findByTestId("report-preview");
+    const section = preview.closest("section") as HTMLElement;
+    await waitFor(() => expect(section.textContent).toContain("처음 200건만 보입니다."));
+    expect(section.textContent).not.toContain("모두");
+    expect(section.textContent).toContain("한 번에 5,000건까지");
+    expect(section.textContent).toContain("3건의 보고서 포함을 해제");
   });
 });
 

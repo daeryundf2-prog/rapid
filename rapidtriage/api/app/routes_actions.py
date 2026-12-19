@@ -20,7 +20,6 @@ from __future__ import annotations
 import sqlite3
 from collections.abc import Callable, Sequence
 from contextlib import nullcontext
-from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
@@ -40,7 +39,7 @@ from ...core.case_db.run_locator import (
     RunOutputRows,
     canonical_run_case,
 )
-from ...core.jobs import RunJobStore, run_output_dir
+from ...core.jobs import RunJobStore
 from ...core.user_tokens import ACTOR_NAME_MAX, AGENT_PREFIX
 from .actions import (
     API_VERSION,
@@ -56,6 +55,7 @@ from .helpers import (
     get_output_path,
     resolve_request_reviewer,
     run_not_finished_message,
+    run_output_dir_or_none,
     token_actor,
 )
 from .json_rows import LazyRows, large_output_index
@@ -242,10 +242,7 @@ def check_run_targets(store: RunJobStore, run_id: str, targets: list[dict[str, s
         raise HTTPException(status_code=409, detail=run_not_finished_message(job))
     raw_outputs = job.summary.get("outputs")
     outputs: dict[str, object] = raw_outputs if isinstance(raw_outputs, dict) else {}
-    try:
-        output_dir: Path | None = run_output_dir(job.summary)
-    except RuntimeError:
-        output_dir = None
+    output_dir = run_output_dir_or_none(job)
     database_path, case_id = canonical_run_case(job.summary, run_id)
     imported = False
     live_tags: set[int] = set()
@@ -321,10 +318,7 @@ def build_actions_router(store: RunJobStore, case_db_router: APIRouter) -> APIRo
         except CaseMemoryError as exc:
             raise memory_http_error(exc) from exc
         job = get_job(store, run_id)
-        try:
-            output_dir: Path | None = run_output_dir(job.summary or {})
-        except RuntimeError:
-            output_dir = None
+        output_dir = run_output_dir_or_none(job)
         sources = memory_sources(
             RunRows(store, run_id, output_dir),
             [{**target, "target_type": "", "target_id": ""} for target in targets[:SOURCES_MAX]],

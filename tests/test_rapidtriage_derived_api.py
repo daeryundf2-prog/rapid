@@ -11,12 +11,13 @@ from pathlib import Path
 try:
     from fastapi.testclient import TestClient
 
-    from rapidtriage.api.app import analyses, create_app, derived
+    from rapidtriage.api.app import create_app, derived
 
     HAS_FASTAPI = True
 except ModuleNotFoundError:  # pragma: no cover - optional dependency
     HAS_FASTAPI = False
 
+from rapidtriage.core.analysis_state import TERMINAL_STATUSES
 from rapidtriage.core.derived.stage import run_derived_stage
 from rapidtriage.core.jobs import RunJobStore
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
@@ -307,7 +308,7 @@ class DerivedApiTests(unittest.TestCase):
         deadline = time.monotonic() + 30
         while True:
             state = self.get(f"/analyses/{analysis_id}")
-            if state["status"] in analyses.TERMINAL_STATUSES and state.get("finished_at"):
+            if state["status"] in TERMINAL_STATUSES and state.get("finished_at"):
                 break
             self.assertLess(time.monotonic(), deadline, state)
             time.sleep(0.02)

@@ -3,7 +3,7 @@
 * index status (``none|building|ready|stale|corrupt|build-failed-swap``) for
   ``/search/index``, ``/runs``, ``/tree``;
 * auto builds: full on run completion (``RunJobStore`` completion hook) and
-  incremental after other analyses complete (``analyses`` completion hook);
+  incremental after another analysis saves its terminal checkpoint;
 * saved searches (case DB ``saved_search``, ``filters_json.search_v = 2``; their
   creation, edits and deletion are also ``audit_event`` rows ``search.saved.create`` /
   ``.update`` / ``.delete`` naming the server's actor);
@@ -33,7 +33,7 @@ from fastapi import HTTPException
 
 from ...core.case_db.base import now_iso
 from ...core.case_db.database import CaseDatabase, next_citation_id_for_connection
-from ...core.jobs import RunJob, RunJobStore, run_output_dir
+from ...core.jobs import RunJob, RunJobStore
 from ...core.search_index.build import (
     SEARCH_INDEX_KIND,
     SWAP_FAILED_STATUS,
@@ -41,8 +41,20 @@ from ...core.search_index.build import (
     stale_reasons,
 )
 from ...core.search_index.schema import INDEX_FILE_NAME
-from .analyses import ACTIVE_STATUSES, ANALYSIS_RUNNER, public_state, run_scope
-from .helpers import get_job, resolve_request_reviewer
+from .analyses import (
+    ACTIVE_STATUSES,
+    ANALYSIS_RUNNER,
+    AnalysisContext,
+    AnalysisOwner,
+    public_state,
+    run_scope,
+)
+from .helpers import (
+    get_job,
+    resolve_request_reviewer,
+    run_output_dir_or_none,
+    served_run_output_dir,
+)
 
 LOGGER = logging.getLogger(__name__)
 
@@ -82,18 +94,14 @@ def completed_run(store: RunJobStore, run_id: str) -> tuple[RunJob, Path]:
     if job.summary is None or job.status not in {"completed", "failed"}:
         raise HTTPException(status_code=409, detail=NOT_COMPLETED)
     try:
-        return job, run_output_dir(job.summary)
+        return job, served_run_output_dir(job)
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=NOT_COMPLETED) from exc
 
 
 def index_path_of(job: RunJob) -> Path | None:
-    if job.summary is None:
-        return None
-    try:
-        return run_output_dir(job.summary) / INDEX_FILE_NAME
-    except RuntimeError:
-        return None
+    output_dir = run_output_dir_or_none(job)
+    return output_dir / INDEX_FILE_NAME if output_dir is not None else None
 
 
 def search_index_available(job: RunJob) -> bool:
@@ -122,11 +130,8 @@ def index_status(job: RunJob, *, include_reasons: bool = True) -> dict[str, Any]
         "tz": None,
         "building": None,
     }
-    if job.summary is None:
-        return payload
-    try:
-        output_dir = run_output_dir(job.summary)
-    except RuntimeError:
+    output_dir = run_output_dir_or_none(job)
+    if output_dir is None:
         return payload
     path = output_dir / INDEX_FILE_NAME
     meta, unreadable = read_index_meta(path)
@@ -217,10 +222,14 @@ def auto_build_on_completion(store: RunJobStore, job: RunJob, *, owner: object |
         LOGGER.exception("search index auto build failed to start for %s", job.run_id)
 
 
-def auto_incremental_after_analysis(context: Any) -> None:
-    """Analysis completion hook: index the new rows when the run already has an index."""
-    spec = getattr(context, "spec", None)
-    if not auto_index_enabled() or spec is None or spec.kind == SEARCH_INDEX_KIND:
+def auto_incremental_after_analysis(context: AnalysisContext) -> None:
+    """Index confirmed rows, including partial results, when the run has an idle index."""
+    owner = context.owner
+    if not isinstance(owner, AnalysisOwner) or not owner.auto_search_index:
+        return
+    if not auto_index_enabled() or context.spec.kind == SEARCH_INDEX_KIND:
+        return
+    if context.state.get("status") != "completed" and not context.state.get("row_count"):
         return
     scope = context.scope
     if not (scope.output_dir / INDEX_FILE_NAME).is_file():
@@ -230,7 +239,7 @@ def auto_incremental_after_analysis(context: Any) -> None:
         return  # the running build reads finished analyses itself; stale detection covers the rest
     analysis_id = str(context.state.get("analysis_id") or "")
     try:
-        ANALYSIS_RUNNER.submit(scope, SEARCH_INDEX_KIND, {"mode": "incremental", "analysis_ids": [analysis_id]}, owner=context.owner)
+        ANALYSIS_RUNNER.submit(scope, SEARCH_INDEX_KIND, {"mode": "incremental", "analysis_ids": [analysis_id]}, origin=context)
     except HTTPException as exc:
         LOGGER.info("search index incremental update skipped for %s: %s", analysis_id, exc.detail)
     except Exception:
@@ -362,7 +371,7 @@ class ReviewMarks:
                     case_id,
                     outputs if isinstance(outputs, dict) else {},
                     limit=REVIEW_MARK_LIMIT,
-                    output_dir=run_output_dir(self.job.summary),
+                    output_dir=run_output_dir_or_none(self.job),
                 )
             finally:
                 connection.close()
@@ -541,11 +550,8 @@ SEARCH_HISTORY = SearchHistory()
 
 
 def search_history(job: RunJob, limit: int) -> list[dict[str, object]]:
-    if job.summary is None:
-        return []
-    try:
-        output_dir = run_output_dir(job.summary)
-    except RuntimeError:
+    output_dir = run_output_dir_or_none(job)
+    if output_dir is None:
         return []
     SEARCH_HISTORY.flush()
     return SEARCH_HISTORY.read(output_dir, limit)

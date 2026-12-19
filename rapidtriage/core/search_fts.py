@@ -10,14 +10,17 @@ module for matches instead of rescanning every run output:
   pushed into SQL where the table has the column;
 * every candidate is re-verified with the scan matchers
   (``match_keywords``), so exact/stem/fuzzy/regex semantics stay the scan's;
-  FTS only narrows candidates (token-prefix queries, P22 NFC on the query);
+  FTS only narrows candidates (P22 NFC on the query);
 * rows map back to the scan's match schema (source, kind, path, title,
   preview, pointer, metadata) so the API and web UI render them unchanged.
 
-Index limitation: FTS tokens are word-prefix based, so a keyword that only
-occurs *inside* a word (``shell`` in ``powershell``) is not a candidate.
-Regex patterns without a leading literal and keywords without word
-characters fall back to a bounded rowid-order walk of the index tables.
+The scan matches substrings, so a keyword may sit inside an indexed word
+(``송금`` in ``홍길동이송금했다``, ``shell`` in ``powershell``). Each keyword
+is reduced to needles (strings one of which every accepted text contains);
+each needle's edge tokens expand to the table's vocabulary terms that
+contain them (``fts5vocab``). Regex patterns without a leading literal,
+keywords without word characters and needles that expand to too many terms
+fall back to a bounded rowid-order walk of the index tables.
 """
 
 from __future__ import annotations
@@ -25,6 +28,8 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import threading
+import unicodedata
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
@@ -38,8 +43,6 @@ from .search import (
     build_search_match_metadata,
     compact_json_preview,
     is_known_good_search_match,
-    is_simple_word,
-    keyword_stems,
     match_keywords,
     normalize_document_extraction_error,
 )
@@ -50,11 +53,13 @@ ARTIFACT_SOURCE_LOCATOR_KEY = "source_locator"
 INDICATOR_PARSER_NAME = "rapidtriage-indicators"
 BROWSER_OUTPUT_NAME = "artifacts_browser"
 FTS_SOURCE_ORDER = ("documents", "files", "artifacts", "indicators", "timeline")
-# unicode61 (the case DB tokenizer) keeps letters and digits; ``_`` and
-# punctuation separate tokens.
-_FTS_TOKEN_RE = re.compile(r"[^\W_]+")
 _REGEX_PREFIX_RE = re.compile(r"^(?:\^|\\b|\(\?[a-zA-Z]+\)|\(\?:|\()*")
 _REGEX_QUANTIFIER_CHARS = "?*{"
+# WHY: an FTS5 query ORing more vocabulary terms than this costs more than walking the SQLite rows in order.
+MAX_EXPANDED_TERMS = 1024
+MAX_CACHED_VOCABULARY_CHARS = 32 * 1024 * 1024
+_VOCABULARY_CACHE: dict[tuple[str, str], tuple[tuple[object, ...], str | None]] = {}
+_VOCABULARY_LOCK = threading.Lock()
 
 
 class CaseIndexError(RuntimeError):
@@ -87,41 +92,50 @@ def resolve_run_case_db(summary: Mapping[str, object]) -> Path | None:
 # -- FTS query construction ---------------------------------------------------
 
 
-def fts_tokens(text: str) -> list[str]:
-    return _FTS_TOKEN_RE.findall(normalize_search_text(text))
+def keyword_needles(entry: Mapping[str, object]) -> list[str] | None:
+    """Strings, one of which occurs in every text ``match_keywords`` accepts
+    for this match-plan entry (casefolded, possibly inside a word).
 
-
-def fts_prefix_term(tokens: Sequence[str]) -> str:
-    """A phrase whose last token is a prefix: ``"c windows sys"*``."""
-    return '"' + " ".join(token.replace('"', '""') for token in tokens) + '"*'
-
-
-def keyword_candidate_term(keyword: str, *, mode: str, fuzzy_distance: int) -> str | None:
-    """FTS expression that every row the scan matcher accepts must satisfy.
-
-    ``None`` means the keyword cannot be narrowed by the index.
+    Stem keywords use the shortest stem, a substring of the keyword and of
+    every stem token. Fuzzy keywords add each variant split into
+    ``distance + 1`` pieces: a token within ``distance`` edits of a variant
+    keeps one piece intact. ``None`` means the keyword implies no literal and
+    the index cannot narrow rows for it.
     """
+    keyword = str(entry["keyword"])
+    mode = str(entry.get("mode") or "exact")
     if mode == "regex":
         literal = regex_leading_literal(keyword)
-        return fts_prefix_term([literal]) if literal else None
-    tokens = fts_tokens(keyword)
-    if not tokens:
-        return None
-    if is_simple_word(keyword):
-        # Stems (``files`` -> ``file``) match whole tokens; the shortest stem
-        # as a prefix covers every variant.
-        stem = min(keyword_stems(keyword), key=len)
-        stem_tokens = fts_tokens(stem) or tokens
-        if mode == "fuzzy" and fuzzy_distance > 0:
-            word = stem_tokens[0]
-            keep = max(2, (len(word) + 1) // 2)
-            return fts_prefix_term([word[:keep]])
-        return fts_prefix_term(stem_tokens)
-    return fts_prefix_term(tokens)
+        return [literal] if literal else None
+    stems = entry.get("stems")
+    if not isinstance(stems, (set, frozenset)) or not stems:
+        return [normalize_search_text(keyword)]
+    variants = sorted(stems, key=lambda stem: (len(stem), stem))
+    needles = [variants[0]]
+    distance = int(entry.get("max_distance") or 0) if mode == "fuzzy" else 0
+    if distance:
+        parts = distance + 1
+        for variant in variants:
+            if len(variant) < parts:
+                return None
+            bounds = [len(variant) * index // parts for index in range(parts + 1)]
+            needles.extend(variant[bounds[index] : bounds[index + 1]] for index in range(parts))
+    return list(dict.fromkeys(needles))
+
+
+def candidate_needles(plan: Sequence[Mapping[str, object]]) -> list[list[str]] | None:
+    """Needles per keyword, or ``None`` when any keyword cannot be narrowed."""
+    needles = []
+    for entry in plan:
+        keyword_needle_list = keyword_needles(entry)
+        if keyword_needle_list is None:
+            return None
+        needles.append(keyword_needle_list)
+    return needles or None
 
 
 def regex_leading_literal(pattern: str) -> str | None:
-    """The literal word a regex must start with (``\\bpowershell\\.exe`` ->
+    """The literal word every regex match contains (``\\bpowershell\\.exe`` ->
     ``powershell``), or None when the pattern has no fixed leading word."""
     if "|" in pattern:
         return None
@@ -130,21 +144,147 @@ def regex_leading_literal(pattern: str) -> str | None:
     if not match:
         return None
     literal = match.group(0)
-    following = body[match.end() : match.end() + 1]
-    if following and following in _REGEX_QUANTIFIER_CHARS:
-        literal = literal[:-1]
-    tokens = fts_tokens(literal)
-    return tokens[0] if tokens and len(tokens[0]) >= 2 else None
-
-
-def build_candidate_query(keywords: Sequence[str], *, mode: str, fuzzy_distance: int) -> str | None:
-    terms = []
-    for keyword in keywords:
-        term = keyword_candidate_term(keyword, mode=mode, fuzzy_distance=fuzzy_distance)
-        if term is None:
+    rest = body[match.end() :]
+    if rest[:1] == ")":
+        after_group = rest.lstrip(")")[:1]
+        if after_group and after_group in _REGEX_QUANTIFIER_CHARS:
             return None
-        terms.append(term)
-    return " OR ".join(dict.fromkeys(terms)) if terms else None
+    elif rest[:1] and rest[:1] in _REGEX_QUANTIFIER_CHARS:
+        literal = literal[:-1]
+    literal = literal.lower()
+    return literal if len(literal) >= 2 else None
+
+
+def fts_tokenize(connection: sqlite3.Connection, texts: Sequence[str]) -> dict[str, list[str]]:
+    """``texts`` split and folded by the default FTS5 tokenizer the case DB
+    tables use, tokens in order (read back through a temp ``fts5vocab``)."""
+    unique = list(dict.fromkeys(texts))
+    connection.execute("CREATE VIRTUAL TABLE IF NOT EXISTS temp.rt_needle_probe USING fts5(text)")
+    connection.execute(
+        "CREATE VIRTUAL TABLE IF NOT EXISTS temp.rt_needle_probe_terms USING fts5vocab(temp, rt_needle_probe, instance)"
+    )
+    connection.execute("DELETE FROM temp.rt_needle_probe")
+    connection.executemany(
+        "INSERT INTO temp.rt_needle_probe(rowid, text) VALUES (?, ?)",
+        [(position, text) for position, text in enumerate(unique, start=1)],
+    )
+    tokens: dict[str, list[str]] = {text: [] for text in unique}
+    for doc, term in connection.execute("SELECT doc, term FROM temp.rt_needle_probe_terms ORDER BY doc, offset"):
+        tokens[unique[int(doc) - 1]].append(str(term))
+    return tokens
+
+
+def _fts_string(term: str) -> str:
+    return '"' + term.replace('"', '""') + '"'
+
+
+def _starts_inside_token(text: str) -> bool:
+    """False when ``text`` opens with a character unicode61 separates on
+    (punctuation, symbol, space, control); unsure characters count as token."""
+    category = unicodedata.category(text[0]) if text else "Zs"
+    return category == "Co" or category[0] not in "PSZC"
+
+
+def table_vocabulary(connection: sqlite3.Connection, db_path: Path, fts_table: str) -> str | None:
+    """Every index term of ``fts_table``, ``\\n``-delimited (``\\n`` first and last).
+
+    Reading ``fts5vocab`` decodes the whole index, so the result is cached
+    (one DB at a time) per DB file identity and FTS5 structure record, which
+    FTS5 rewrites on every write. ``None`` when the term list passes
+    ``MAX_CACHED_VOCABULARY_CHARS``: the caller then walks the table, which the
+    search time budget bounds, instead of decoding a huge index on every request
+    (the ``None`` is cached too, so an oversized index is read once per version).
+    """
+    row = connection.execute(f"SELECT block FROM {fts_table}_data WHERE id = 10").fetchone()
+    structure = bytes(row[0]) if row is not None and row[0] else b""
+    try:
+        stat = db_path.stat()
+        key = (str(db_path.resolve()), fts_table)
+    except OSError:
+        stat, key = None, None
+    identity = (stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_size, structure) if stat else None
+    with _VOCABULARY_LOCK:
+        cached = _VOCABULARY_CACHE.get(key) if key else None
+    if cached is not None and cached[0] == identity:
+        return cached[1]
+    vocab = f"rt_vocab_{fts_table}"
+    connection.execute(f"CREATE VIRTUAL TABLE IF NOT EXISTS temp.{vocab} USING fts5vocab(main, {fts_table}, row)")
+    parts = [""]
+    size = 0
+    terms: str | None = None
+    for (term,) in connection.execute(f"SELECT term FROM temp.{vocab}"):
+        text = str(term)
+        size += len(text) + 1
+        if size > MAX_CACHED_VOCABULARY_CHARS:
+            break
+        parts.append(text)
+    else:
+        parts.append("")
+        terms = "\n".join(parts)
+    if key and identity and structure:
+        with _VOCABULARY_LOCK:
+            for stale in [cached_key for cached_key in _VOCABULARY_CACHE if cached_key[0] != key[0]]:
+                _VOCABULARY_CACHE.pop(stale, None)
+            _VOCABULARY_CACHE[key] = (identity, terms)
+    return terms
+
+
+def _terms_containing(vocabulary: str, token: str) -> list[str] | None:
+    """Vocabulary terms containing ``token``; None past ``MAX_EXPANDED_TERMS``."""
+    terms = []
+    start = vocabulary.find(token)
+    while start != -1:
+        left = vocabulary.rfind("\n", 0, start) + 1
+        right = vocabulary.find("\n", start)
+        terms.append(vocabulary[left:right])
+        if len(terms) > MAX_EXPANDED_TERMS:
+            return None
+        start = vocabulary.find(token, right)
+    return terms
+
+
+def build_candidate_query(
+    connection: sqlite3.Connection,
+    db_path: Path,
+    fts_table: str,
+    needles: Sequence[Sequence[str]],
+    needle_tokens: Mapping[str, Sequence[str]],
+) -> str | None:
+    """FTS5 query over ``fts_table`` that every row the scan accepts satisfies.
+
+    Within a needle, every token after a separator starts an index token, so
+    those tokens form a phrase whose last token is a prefix. A needle that is
+    one token opening inside a word expands to the vocabulary terms that
+    contain it. ``""`` means no row can match; ``None`` means the table must
+    be walked (custom tokenizer, untokenizable needle, or more than
+    ``MAX_EXPANDED_TERMS`` terms).
+    """
+    table_sql = connection.execute(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?", (fts_table,)
+    ).fetchone()
+    if table_sql is None or "tokenize" in str(table_sql[0] or "").lower():
+        return None
+    vocabulary: str | None = None
+    expressions = []
+    total = 0
+    for needle in (needle for keyword in needles for needle in keyword):
+        tokens = list(needle_tokens.get(needle) or [])
+        if not tokens:
+            return None
+        anchored = tokens if not _starts_inside_token(needle) else tokens[1:]
+        if anchored:
+            expressions.append('"' + " ".join(token.replace('"', '""') for token in anchored) + '"*')
+            continue
+        if vocabulary is None:
+            vocabulary = table_vocabulary(connection, db_path, fts_table)
+            if vocabulary is None:
+                return None
+        terms = _terms_containing(vocabulary, tokens[0])
+        total += len(terms) if terms is not None else MAX_EXPANDED_TERMS + 1
+        if total > MAX_EXPANDED_TERMS:
+            return None
+        expressions.extend(_fts_string(term) for term in terms)
+    return " OR ".join(dict.fromkeys(expressions))
 
 
 # -- result collection --------------------------------------------------------
@@ -252,10 +392,16 @@ def _iter_rows(
         cursor.close()
 
 
-def _match_clause(fts_table: str, query: str | None) -> tuple[str, str, list[object]]:
-    """FROM/WHERE pieces: FTS-driven when ``query`` is set, else a rowid walk."""
+def _match_clause(
+    connection: sqlite3.Connection, context: _SearchContext, fts_table: str
+) -> tuple[str, str, list[object]]:
+    """FROM/WHERE pieces: FTS-driven when a candidate query exists, nothing
+    when no indexed term can match, else a rowid walk."""
+    query = context.candidate_query(connection, fts_table)
     if query is None:
         return "", "", []
+    if not query:
+        return "", "0 AND ", []
     return f"{fts_table} f JOIN ", f"{fts_table} MATCH ? AND ", [query]
 
 
@@ -285,9 +431,6 @@ def fts_unified_matches(
     outputs = summary.get("outputs")
     if not isinstance(outputs, Mapping):
         raise CaseIndexError("run summary does not include outputs")
-    mode = str(search_options.get("search_mode") or "exact")
-    fuzzy_distance = int(search_options.get("fuzzy_distance") or 0)
-    query = build_candidate_query(keywords, mode=mode, fuzzy_distance=fuzzy_distance)
     plan = build_keyword_match_plan(keywords, search_options=search_options)
     collector = MatchCollector(
         limit=limit,
@@ -300,7 +443,8 @@ def fts_unified_matches(
         keywords=keywords,
         plan=plan,
         search_options=search_options,
-        query=query,
+        db_path=db_path,
+        needles=candidate_needles(plan),
         collector=collector,
     )
     wanted = [
@@ -366,14 +510,18 @@ class _SearchContext:
         keywords: Sequence[str],
         plan: Sequence[Mapping[str, object]],
         search_options: Mapping[str, object],
-        query: str | None,
+        db_path: Path,
+        needles: list[list[str]] | None,
         collector: MatchCollector,
     ) -> None:
         self.outputs = outputs
         self.keywords = keywords
         self.plan = plan
         self.search_options = search_options
-        self.query = query
+        self.db_path = db_path
+        self.needles = needles
+        self.needle_tokens: dict[str, list[str]] | None = None
+        self.queries: dict[str, str | None] = {}
         self.collector = collector
         self.evidence_source_id = 0
 
@@ -382,6 +530,18 @@ class _SearchContext:
 
     def match_metadata(self, haystack: str) -> dict[str, object]:
         return build_search_match_metadata(haystack, self.keywords, search_options=self.search_options)
+
+    def candidate_query(self, connection: sqlite3.Connection, fts_table: str) -> str | None:
+        """Cached :func:`build_candidate_query` for ``fts_table``."""
+        if self.needles is None:
+            return None
+        if fts_table not in self.queries:
+            if self.needle_tokens is None:
+                self.needle_tokens = fts_tokenize(connection, [needle for needles in self.needles for needle in needles])
+            self.queries[fts_table] = build_candidate_query(
+                connection, self.db_path, fts_table, self.needles, self.needle_tokens
+            )
+        return self.queries[fts_table]
 
     def base_id(self, connection: sqlite3.Connection, table: str, extra: str = "") -> int:
         row = connection.execute(
@@ -394,7 +554,7 @@ class _SearchContext:
 def _documents(connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, _sources: set[str]) -> None:
     collector = context.collector
     base = context.base_id(connection, "indexed_document", " AND source_type = 'document'")
-    fts_from, fts_where, params = _match_clause("indexed_document_fts", context.query)
+    fts_from, fts_where, params = _match_clause(connection, context, "indexed_document_fts")
     sql = (
         f"SELECT d.id, d.field_name, d.title, d.body FROM {fts_from}indexed_document d"
         f"{' ON d.id = f.rowid' if fts_from else ''} "
@@ -461,7 +621,7 @@ def _document_errors(outputs: Mapping[str, object]) -> list[dict[str, object]]:
 def _files(connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, _sources: set[str]) -> None:
     collector = context.collector
     base = context.base_id(connection, "file_record")
-    fts_from, fts_where, params = _match_clause("file_record_fts", context.query)
+    fts_from, fts_where, params = _match_clause(connection, context, "file_record_fts")
     filters = ""
     filter_params: list[object] = []
     if collector.extensions:
@@ -506,7 +666,7 @@ def _files(connection: sqlite3.Connection, context: _SearchContext, scan: Source
 
 def _artifacts(connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, sources: set[str]) -> None:
     collector = context.collector
-    fts_from, fts_where, params = _match_clause("artifact_fts", context.query)
+    fts_from, fts_where, params = _match_clause(connection, context, "artifact_fts")
     filters = ""
     want_web = not sources or "web" in sources
     want_other = not sources or "artifacts" in sources
@@ -560,7 +720,7 @@ def _artifacts(connection: sqlite3.Connection, context: _SearchContext, scan: So
 
 def _indicators(connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, _sources: set[str]) -> None:
     collector = context.collector
-    fts_from, fts_where, params = _match_clause("artifact_fts", context.query)
+    fts_from, fts_where, params = _match_clause(connection, context, "artifact_fts")
     sql = (
         f"SELECT a.id, {artifact_data_select_sql(connection, 'a')} FROM {fts_from}artifact a"
         f"{' ON a.id = f.rowid' if fts_from else ''} "
@@ -613,7 +773,7 @@ def _indicators(connection: sqlite3.Connection, context: _SearchContext, scan: S
 def _timeline(connection: sqlite3.Connection, context: _SearchContext, scan: SourceScan, _sources: set[str]) -> None:
     collector = context.collector
     base = context.base_id(connection, "event")
-    fts_from, fts_where, params = _match_clause("event_fts", context.query)
+    fts_from, fts_where, params = _match_clause(connection, context, "event_fts")
     sql = (
         "SELECT e.id, e.event_type, e.timestamp, e.timestamp_kind, e.target, e.description, e.source "
         f"FROM {fts_from}event e{' ON e.id = f.rowid' if fts_from else ''} "

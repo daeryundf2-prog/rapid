@@ -1,6 +1,7 @@
 """Run registered artifact collectors with a file replaced after the run snapshots its inputs."""
 
 import builtins
+import errno
 import hashlib
 import io
 import json
@@ -17,7 +18,9 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from rapidtriage.artifacts import _builtin_providers
+from rapidtriage.artifacts import _builtin_providers, _shared
+from rapidtriage.artifacts import email as email_artifacts
+from rapidtriage.artifacts import memory as memory_artifacts
 from rapidtriage.artifacts.cloud_sync import CLIENT_LABELS, classify_client_path
 from rapidtriage.artifacts.email_clients import LIVECOMM_PARTS
 from rapidtriage.artifacts.knowledgec import SYSTEM_DB
@@ -147,6 +150,23 @@ CASES = {
     "windows-shellbags": ("sample.reg", REG),
     "windows-system": ("Windows/System32/drivers/etc/hosts", text_bytes("192.0.2.1 MARKER.example\n")),
 }
+# WHY: the "unreadable" phase denies the CASES file and needs a second evidence file of the same
+# provider, which must still be collected with its own digest.
+UNREADABLE_COMPANIONS = {
+    "browser": "other/conversations.json",
+    "cloud-export": "other/conversations.json",
+    "email": "other.eml",
+    "linux-system": ("home/sample/.bash_history", text_bytes("echo MARKER\n")),
+    "macos-system": "Library/LaunchAgents/other.plist",
+    "memory-volatility": "psscan.json",
+    "windows-os-account": "other.reg",
+    "windows-prefetch": "Windows/Prefetch/OTHER-00000002.pf",
+    "windows-registry": "other.reg",
+    "windows-remote-access": "Users/sample/Documents/other.rdp",
+    "windows-search-index": "other-windows-search-index.csv",
+    "windows-shellbags": "other.reg",
+    "windows-system": "Windows/System32/drivers/etc/hosts.ics",
+}
 
 
 def source_digest(details):
@@ -232,6 +252,23 @@ class SnapshotRun:
 
                 stack.enter_context(patch.object(io, "open", swap_on_open))
                 stack.enter_context(patch.object(builtins, "open", swap_on_open))
+            elif phase == "unreadable":
+                companion = UNREADABLE_COMPANIONS[self.kind]
+                relative, encode = companion if isinstance(companion, tuple) else (companion, CASES[self.kind][1])
+                self.companion = self.root / relative
+                self.companion.parent.mkdir(parents=True, exist_ok=True)
+                companion_bytes = encode(MARKERS[1])
+                self.companion.write_bytes(companion_bytes)
+                self.companion_sha256 = hashlib.sha256(companion_bytes).hexdigest()
+                open_content = collection_index.open_content
+
+                def deny(path):
+                    if Path(path) == self.path:
+                        self.swapped = True
+                        raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+                    return open_content(path)
+
+                stack.enter_context(patch.object(collection_index, "open_content", deny))
 
             if self.kind in {"omp-pi", "editor-chat", "cataly-hub"}:
                 fingerprint = sqlite_snapshot._fingerprint
@@ -488,3 +525,151 @@ for _kind in CASES:
         _case = provider_case(_kind, _phase)
         globals()[_case.__name__] = _case
 del _case
+
+
+def unreadable_case(kind):
+    class ProviderUnreadable(unittest.TestCase):
+        def test_one_refusal_and_other_files_collected(self):
+            with tempfile.TemporaryDirectory() as tmp:
+                run = SnapshotRun(Path(tmp).resolve(), kind)
+                payload = run.collect("unreadable", MARKERS[0])
+            self.assertTrue(run.swapped, "the denied input was never read")
+            rows = payload["artifacts"]
+            refusals = [row for row in rows if row["artifact_type"] == "collection-error"]
+            self.assertEqual(len(refusals), 1, refusals)
+            refusal = refusals[0]
+            self.assertEqual(run.root / refusal["path"], run.path)
+            self.assertEqual(run.root / refusal["details"]["source_path"], run.path)
+            self.assertEqual((refusal["details"]["reason"], refusal["details"]["errno"]), ("unreadable", errno.EACCES))
+            self.assertFalse(source_digest(refusal["details"]))
+            self.assertEqual([e["source"] for e in payload["parser_errors"]], ["row"], payload["parser_errors"])
+            self.assertFalse(
+                [row for row in rows if row is not refusal and run.root / row["path"] == run.path],
+                "rows still cite the unreadable file",
+            )
+            collected = [
+                row for row in rows
+                if run.root / row["path"] == run.companion
+                and row_markers(kind, row["details"]) == [MARKERS[1]]
+                and source_digest(row["details"]) == run.companion_sha256
+            ]
+            self.assertTrue(collected, f"{kind} stopped collecting after one unreadable file")
+
+    name = "TestUnreadable_" + kind.replace("-", "_")
+    ProviderUnreadable.__name__ = ProviderUnreadable.__qualname__ = name
+    return ProviderUnreadable
+
+
+for _kind in UNREADABLE_COMPANIONS:
+    _case = unreadable_case(_kind)
+    globals()[_case.__name__] = _case
+del _case
+
+
+def deny_paths(denied):
+    open_content = collection_index.open_content
+
+    def deny(path):
+        if Path(path) in denied:
+            raise PermissionError(errno.EACCES, os.strerror(errno.EACCES), str(path))
+        return open_content(path)
+
+    return patch.object(collection_index, "open_content", deny)
+
+
+class EmailUnreadableFormatTests(unittest.TestCase):
+    def test_each_unreadable_mailbox_format_yields_one_refusal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve() / "evidence"
+            denied = {
+                root / "a.pst": b"!BDN" + b"\0" * 64,
+                root / "b.ost": b"!BDN" + b"\0" * 64,
+                root / "c.eml": MAIL("fixturealpha"),
+                root / "d.emlx": b"20\n" + MAIL("fixturealpha"),
+                root / "e.mbox": b"From a@example.com Mon Jan 1 00:00:00 2024\n" + MAIL("fixturealpha"),
+                root / "Maildir" / "cur" / "1700000000.M1P1.host:2,S": b"From: a@example.com\n" + MAIL("fixturealpha"),
+            }
+            for path, data in denied.items():
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(data)
+            good = root / "z.eml"
+            good.write_bytes(MAIL("fixturebravo"))
+            with deny_paths(set(denied)):
+                payload = artifacts.run_artifact_collection(root, kind="email", use_cache=False)
+        rows = payload["artifacts"]
+        refusals = [row for row in rows if row["artifact_type"] == "collection-error"]
+        self.assertCountEqual([root / row["path"] for row in refusals], list(denied))
+        self.assertTrue(all(row["details"]["reason"] == "unreadable" for row in refusals), refusals)
+        self.assertFalse([row for row in rows if row not in refusals and root / row["path"] in denied])
+        self.assertTrue([row for row in rows if root / row["path"] == good and "fixturebravo" in json.dumps(row)])
+
+
+def mbox_bytes(count):
+    parts = []
+    for index in range(count):
+        ending = b"\r\n" if index % 2 else b"\n"
+        parts.append(
+            b"From sender@example.com Mon Jan 1 00:00:00 2024" + ending
+            + b"Subject: message " + str(index).encode() + ending + ending
+            + b"From \n>From quoted\nbody " + b"x" * 300 + ending
+        )
+    return b"".join(parts) + b"From tail@example.com\nSubject: last"
+
+
+class LargeSourceSpillTests(unittest.TestCase):
+    @contextmanager
+    def spill_watch(self):
+        spills = []
+        copy_path = _shared.HashedSnapshot._copy_path
+
+        def record(snapshot):
+            path = copy_path(snapshot)
+            spills.append(path)
+            return path
+
+        with patch.object(_shared.HashedSnapshot, "_copy_path", record):
+            yield spills
+        for path in spills:
+            self.assertFalse(path.exists(), "spill copy left behind")
+
+    def collect(self, module, path, *, limit):
+        with patch.object(module, "SNAPSHOT_MEMORY_LIMIT", limit, create=True):
+            if module is email_artifacts:
+                return [row.details for row in email_artifacts.collect_mbox(path)]
+            return [row.details for row in memory_artifacts.collect_volatility_output(path, plugin="pslist")]
+
+    def test_large_mbox_spills_and_parses_like_in_memory(self):
+        data = mbox_bytes(40)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "large.mbox"
+            path.write_bytes(data)
+            with self.spill_watch() as spills:
+                spilled = self.collect(email_artifacts, path, limit=1024)
+            self.assertTrue(spills, "a large mbox was read whole into memory")
+            with self.spill_watch() as spills:
+                in_memory = self.collect(email_artifacts, path, limit=len(data) * 2)
+            self.assertFalse(spills)
+        self.assertEqual(spilled, in_memory)
+        expected = [chunk for chunk in re.split(rb"\n(?=From [^\n]+\n)", data) if chunk.split(b"\n", 1)[-1].strip()]
+        messages = [row for row in spilled if row.get("source_format") == "mbox" and "subject" in row]
+        self.assertEqual(len(messages), len(expected))
+        self.assertEqual(messages[-1]["subject"], "last")
+        self.assertEqual(messages[1]["source_hashes"]["sha256"], hashlib.sha256(data).hexdigest())
+
+    def test_large_volatility_output_spills_and_parses_like_in_memory(self):
+        rows = [{"PID": index, "ImageFileName": f"proc{index}.exe"} for index in range(200)]
+        cases = {
+            "pslist.json": json.dumps(rows).encode(),
+            "pslist.jsonl": "\n".join(json.dumps(row) for row in rows).encode() + b"\r\n\n",
+        }
+        for name, data in cases.items():
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / name
+                path.write_bytes(data)
+                with self.spill_watch() as spills:
+                    spilled = self.collect(memory_artifacts, path, limit=1024)
+                self.assertTrue(spills, "large Volatility output was read whole into memory")
+                with self.spill_watch() as spills:
+                    in_memory = self.collect(memory_artifacts, path, limit=len(data) * 2)
+                self.assertEqual(spilled, in_memory)
+                self.assertEqual([row["raw"] for row in spilled], rows)

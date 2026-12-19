@@ -69,6 +69,19 @@ describe("D16 #12 (D12-5, D14-11): artifact grid time keeps 100 ns ticks", () =>
     ).toBe("2024-01-01T00:00:00");
   });
 
+  it("keeps the recorded UTC instant when supplemental subsecond text has no offset", () => {
+    const primary = "2024-01-01T00:00:00+00:00";
+    const row = artifactsCollection.mapRow(
+      {
+        artifact_type: "eventlog-event",
+        details: { timestamp: primary, timestamp_100ns: "2024-01-01T00:00:00.0000007" },
+      },
+      0,
+      { ref: { id: "artifacts", kind: "eventlog" } },
+    );
+    expect(row.timestamp).toBe(primary);
+  });
+
   it("selection CSV has distinct exact UTC and FILETIME for #50 and #51 in every zone", () => {
     for (const zone of ["utc", "Asia/Seoul", "America/New_York"]) {
       resetAppStore({ timezone: zone });

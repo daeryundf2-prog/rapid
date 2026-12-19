@@ -12,7 +12,7 @@
  */
 
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { announce } from "../../a11y/announcer";
 import { getReviewCounts } from "../../api/caseDb";
 import { getCase } from "../../api/cases";
@@ -26,7 +26,7 @@ import { serializeRoute } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
 import { formatGridTime, formatTimestamp } from "../../utils/time";
 import { useCaseLinks } from "../case/caseLink";
-import { EXPORT_ACTIONS, useExportHistory } from "../case/exports";
+import { EXPORT_ACTIONS, reportCapNotice, useExportHistory } from "../case/exports";
 import { ReasonButton } from "../case/ReasonButton";
 import { REVIEW_LABELS, rowTimeZone } from "../grid/columns/common";
 import { hasVerdict } from "../grid/columns/review";
@@ -52,6 +52,8 @@ import {
   reviewCount,
   treeFlagsSection,
 } from "../tree/model";
+import { errorText } from "../viewer/useAsync";
+import { ErrorState } from "../views/ViewState";
 import "./stages.css";
 
 const BOOKMARK_TAG = "북마크";
@@ -332,6 +334,48 @@ function eventTimeText(row: GridRow, tz: string): string {
 /** Preview rows shown at once; the export carries every included item. */
 const PREVIEW_LIMIT = 200;
 
+function ReportEvidenceHashCheck({ runId }: { runId: string }) {
+  const caseId = useCaseLinks((s) => s.byRun[runId]?.caseId ?? null);
+  const caseQuery = useQuery({
+    queryKey: ["case", caseId],
+    queryFn: () => getCase(caseId as string),
+    enabled: Boolean(caseId),
+    retry: false,
+  });
+  const hashes = caseQuery.data ? hashCheck(caseQuery.data.evidence) : null;
+  return (
+    <ul className="report-checklist" aria-label="증거 해시 점검">
+      <li
+        data-state={hashes ? (hashes.broken > 0 ? "bad" : hashes.unverified > 0 ? "todo" : "ok") : "unknown"}
+      >
+        <span className="report-check-label">해시 대조 안 된 증거</span>
+        {hashes ? (
+          <>
+            <strong className="report-check-count">{n(hashes.unverified + hashes.broken)}건</strong>
+            <span className="report-check-help">
+              {hashes.broken > 0 ? `불일치·실패 ${n(hashes.broken)}건, ` : ""}
+              증거 {n(hashes.total)}건 중 대조 일치 {n(hashes.matched)}건
+            </span>
+            {hashes.unverified + hashes.broken > 0 ? (
+              <a className="report-check-link" href={serializeRoute({ runId, collection: "intake" })}>
+                접수에서 확인
+              </a>
+            ) : null}
+          </>
+        ) : (
+          <span className="report-check-help">
+            {caseId
+              ? caseQuery.isError
+                ? "케이스 증거 정보를 읽지 못했습니다."
+                : "확인 중…"
+              : "케이스에 연결되지 않은 처리 작업이라 증거 해시 정보가 없습니다."}
+          </span>
+        )}
+      </li>
+    </ul>
+  );
+}
+
 /** Centre of the 보고 stage. */
 export function ReportPage() {
   const { route } = useRoute();
@@ -340,13 +384,6 @@ export function ReportPage() {
   const records = useExportHistory((s) => s.records);
   const counts = useReviewCounts(runId);
   const board = useReviewBoardRows(runId);
-  const caseId = useCaseLinks((s) => (runId ? (s.byRun[runId]?.caseId ?? null) : null));
-  const caseQuery = useQuery({
-    queryKey: ["case", caseId],
-    queryFn: () => getCase(caseId as string),
-    enabled: Boolean(caseId),
-    retry: false,
-  });
   const outputs = useQuery({
     queryKey: ["output-files", runId],
     queryFn: ({ signal }) => fetchOutputRows(runId as string, signal),
@@ -359,15 +396,30 @@ export function ReportPage() {
   const [outputsOpen, setOutputsOpen] = useState(route.collection === "outputs" && Boolean(route.row));
   const [including, setIncluding] = useState(false);
   const [message, setMessage] = useState<{ text: string; tone: "info" | "error" } | null>(null);
-  const check = useMemo(() => reportChecklist(board.data ?? []), [board.data]);
+  const checklistRef = useRef<HTMLElement>(null);
+  const check = useMemo(
+    () => (board.isSuccess ? reportChecklist(board.data) : null),
+    [board.isSuccess, board.data],
+  );
+  const reloadingBoard = board.isPending || (board.isError && board.isFetching);
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
   const mine = records.filter((record) => record.runId === runId);
-  const hashes = caseQuery.data ? hashCheck(caseQuery.data.evidence) : null;
   const bookmarkIncluded = counts.data?.case_json.include_in_report ?? 0;
+  const capNotice = reportCapNotice(counts.data?.report_candidates ?? check?.included.length);
   const outputCount = outputs.data?.rows.length;
 
+  const retryBoard = async () => {
+    const section = checklistRef.current;
+    section?.focus();
+    announce("판정 목록을 다시 불러오는 중입니다.");
+    const result = await board.refetch();
+    if (result.isSuccess && checklistRef.current === section) {
+      announce("판정 목록을 다시 불러왔습니다.");
+    }
+  };
+
   const includeRelevant = async () => {
-    if (including || check.relevantLeftOut.length === 0) return;
+    if (including || !check?.relevantLeftOut.length) return;
     setIncluding(true);
     setMessage(null);
     try {
@@ -389,14 +441,22 @@ export function ReportPage() {
       <h2 id="report-title">보고</h2>
 
       <section
+        key={runId}
         className="stage-section report-check"
         id="report-check"
         tabIndex={-1}
         aria-labelledby="report-check-title"
+        ref={checklistRef}
       >
         <h3 id="report-check-title">보고 전 점검</h3>
-        {board.isPending ? (
+        <ReportEvidenceHashCheck runId={runId} />
+        {reloadingBoard ? (
           <p className="analysis-desc">판정 목록을 불러오는 중…</p>
+        ) : !check ? (
+          <ErrorState
+            message={`판정 목록을 불러오지 못했습니다. ${errorText(board.error)}`}
+            onRetry={() => void retryBoard()}
+          />
         ) : (
           <ul className="report-checklist" data-testid="report-checklist">
             <li data-state={check.included.length + bookmarkIncluded > 0 ? "ok" : "todo"}>
@@ -444,35 +504,6 @@ export function ReportPage() {
                 </span>
               ) : null}
             </li>
-            <li
-              data-state={
-                hashes ? (hashes.broken > 0 ? "bad" : hashes.unverified > 0 ? "todo" : "ok") : "unknown"
-              }
-            >
-              <span className="report-check-label">해시 대조 안 된 증거</span>
-              {hashes ? (
-                <>
-                  <strong className="report-check-count">{n(hashes.unverified + hashes.broken)}건</strong>
-                  <span className="report-check-help">
-                    {hashes.broken > 0 ? `불일치·실패 ${n(hashes.broken)}건, ` : ""}
-                    증거 {n(hashes.total)}건 중 대조 일치 {n(hashes.matched)}건
-                  </span>
-                  {hashes.unverified + hashes.broken > 0 ? (
-                    <a className="report-check-link" href={serializeRoute({ runId, collection: "intake" })}>
-                      접수에서 확인
-                    </a>
-                  ) : null}
-                </>
-              ) : (
-                <span className="report-check-help">
-                  {caseId
-                    ? caseQuery.isError
-                      ? "케이스 증거 정보를 읽지 못했습니다."
-                      : "확인 중…"
-                    : "케이스에 연결되지 않은 처리 작업이라 증거 해시 정보가 없습니다."}
-                </span>
-              )}
-            </li>
             <li data-state={check.unnamed > 0 ? "todo" : "ok"}>
               <span className="report-check-label">판정자 이름 없는 판정</span>
               <strong className="report-check-count">{n(check.unnamed)}건</strong>
@@ -506,10 +537,12 @@ export function ReportPage() {
         tabIndex={-1}
         aria-labelledby="report-preview-title"
       >
-        <h3 id="report-preview-title">
-          보고서에 들어갈 항목 {board.data ? `${n(check.included.length)}건` : ""}
-        </h3>
-        {check.included.length === 0 ? (
+        <h3 id="report-preview-title">보고서에 들어갈 항목 {check ? `${n(check.included.length)}건` : ""}</h3>
+        {!check ? (
+          <p className="analysis-desc">
+            {reloadingBoard ? "판정 목록을 불러오는 중…" : "판정 목록을 다시 불러오면 미리보기를 표시합니다."}
+          </p>
+        ) : check.included.length === 0 ? (
           <p className="analysis-desc">보고서에 포함한 항목이 없습니다.</p>
         ) : (
           <>
@@ -544,8 +577,10 @@ export function ReportPage() {
             </table>
             {check.included.length > PREVIEW_LIMIT ? (
               <p className="analysis-desc">
-                처음 {n(PREVIEW_LIMIT)}건만 보입니다. 내보낸 파일에는 {n(check.included.length)}건이 모두
-                들어갑니다.
+                처음 {n(PREVIEW_LIMIT)}건만 보입니다.{" "}
+                {capNotice
+                  ? `${capNotice}.`
+                  : `내보낸 파일에는 ${n(check.included.length)}건이 모두 들어갑니다.`}
               </p>
             ) : null}
           </>

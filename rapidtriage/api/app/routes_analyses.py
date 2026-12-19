@@ -8,13 +8,13 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+from ...core.analysis_state import STATE_FILE_NAME
 from ...core.carving import SIGNATURE_KINDS
 from ...core.jobs import RunJobStore
 from .analyses import (
     ACTIVE_STATUSES,
     ANALYSIS_RUNNER,
     ROWS_FILE_NAME,
-    STATE_FILE_NAME,
     analysis_directory,
     analysis_payload,
     public_state,

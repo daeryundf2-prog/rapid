@@ -36,10 +36,10 @@ Korean message, never 500s.
 from __future__ import annotations
 
 import base64
-import bisect
 import datetime as dt
 import functools
 import hashlib
+import heapq
 import json
 import math
 import re
@@ -230,6 +230,8 @@ def sx_word(text: object, term: object) -> int:
 
 
 _WORD_RE = re.compile(r"\w+")
+# WHY: the first character of each _WORD_RE match, so word starts up to a hit offset are counted in C.
+_WORD_START_RE = re.compile(r"(?<!\w)\w")
 
 
 def sx_near(text: object, left: object, right: object, distance: object) -> int:
@@ -237,28 +239,34 @@ def sx_near(text: object, left: object, right: object, distance: object) -> int:
     if not isinstance(text, str) or not isinstance(left, str) or not isinstance(right, str):
         return 0
     folded = fold(text)
-    starts = [match.start() for match in _WORD_RE.finditer(folded)]
-    if not starts:
+    a, b = fold(left), fold(right)
+    first_a, first_b = folded.find(a), folded.find(b)
+    if first_a < 0 or first_b < 0:
         return 0
 
-    def word_positions(needle: str) -> list[int]:
-        positions: list[int] = []
-        index = folded.find(needle)
-        while index >= 0 and len(positions) < 1000:
-            positions.append(max(0, bisect.bisect_right(starts, index) - 1))
+    def hits(needle: str, index: int, side: int) -> Iterator[tuple[int, int]]:
+        for _ in range(1000):
+            yield index, side
             index = folded.find(needle, index + 1)
-        return positions
+            if index < 0:
+                break
 
-    a = word_positions(fold(left))
-    b = word_positions(fold(right))
-    limit = int(distance or 0)
-    if not a or not b:
+    if _WORD_RE.search(folded) is None:
         return 0
-    b_sorted = sorted(b)
-    for position in a:
-        index = bisect.bisect_left(b_sorted, position - limit)
-        if index < len(b_sorted) and b_sorted[index] <= position + limit:
+    starts = scanned = 0
+    limit = int(distance or 0)
+    last: list[int | None] = [None, None]
+    # WHY: hits arrive in offset order, so the most recent opposite hit is the closest preceding one.
+    for offset, side in heapq.merge(hits(a, first_a, 0), hits(b, first_b, 1)):
+        if offset >= scanned:
+            starts += len(_WORD_START_RE.findall(folded, scanned, offset + 1))
+            scanned = offset + 1
+        # WHY: a hit offset before the first word (leading punctuation) maps to word zero, like one inside it.
+        position = max(starts - 1, 0)
+        other = last[1 - side]
+        if other is not None and position - other <= limit:
             return 1
+        last[side] = position
     return 0
 
 

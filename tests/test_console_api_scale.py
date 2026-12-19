@@ -265,7 +265,8 @@ class ConsoleApiScaleTests(unittest.TestCase):
     def test_timeline_sort_rejects_other_keys(self) -> None:
         self.call("timeline", "sort=event_type&limit=5", expect=422)
         self.call("timeline", "sort=timestamp&order=up&limit=5", expect=422)
-        self.call("timeline", "sort=timestamp", expect=400)
+        self.call("timeline", "sort=timestamp&limit=0", expect=422)
+        self.assertEqual(self.call("timeline", "sort=timestamp")["pagination"]["limit"], 250)
 
     # --- filtered kind pages -------------------------------------------------------------
 
@@ -322,6 +323,66 @@ class ConsoleApiScaleTests(unittest.TestCase):
             self.assertEqual(tree.read_output_key(path, "summary"), summary)
         with mock.patch.object(tree, "_scan_output_key", side_effect=AssertionError("rescanned")):
             self.assertEqual(tree.read_output_key(path, "summary"), summary)  # cached per file revision
+
+
+ROWS = 260
+
+
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")
+class ListDefaultLimitTests(unittest.TestCase):
+    """A list request without ``limit`` gets one bounded page, never the whole output (grader r0 #2)."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        run_dir = Path(self.temp.name) / "run"
+        run_dir.mkdir()
+        records = run_dir / "windows-filesystem.jsonl"
+        records.write_text("".join(json.dumps(artifact(i)) + "\n" for i in range(ROWS)), encoding="utf-8")
+        outputs: dict[str, object] = {
+            "artifacts_windows-filesystem": {"record_count": ROWS, "records_path": str(records), "artifacts": []},
+            "files": {"command": "files", "candidates": [{"path": f"/e/f{i}", "name": f"f{i}"} for i in range(ROWS)]},
+            "timeline": {"command": "timeline", "events": [{"timestamp": None, "event_type": f"e{i}"} for i in range(ROWS)]},
+            "indicators": {"command": "indicators", "indicators": [{"type": "ip", "value": f"10.0.{i // 250}.{i % 250}"} for i in range(ROWS)]},
+            "docs": {"command": "docs", "results": [{"path": f"/e/d{i}.txt", "kind": "text"} for i in range(ROWS)], "candidates": []},
+        }
+        summary_outputs: dict[str, str] = {}
+        for name, payload in outputs.items():
+            path = run_dir / f"{name}.json"
+            path.write_text(json.dumps(payload), encoding="utf-8")
+            summary_outputs[name] = str(path)
+        (run_dir / "rapidtriage-run-summary.json").write_text(
+            json.dumps({"mode": "hacking", "output_dir": str(run_dir), "outputs": summary_outputs}), encoding="utf-8"
+        )
+        store = RunJobStore()
+        self.run_id = store.import_completed_run(run_dir).run_id
+        self.client = TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
+
+    def page(self, endpoint: str, query: str = "") -> tuple[list[object], dict[str, object]]:
+        response = self.client.get(f"/api/runs/{self.run_id}/{endpoint}?{query}")
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        if endpoint == "artifacts":
+            body = body["artifacts"]["windows-filesystem"]
+        key = {"files": "candidates", "timeline": "events", "indicators": "indicators", "docs": "results", "artifacts": "artifacts"}[endpoint]
+        return body[key], body["pagination"]
+
+    def test_default_page_is_bounded_and_pages_onward(self) -> None:
+        for endpoint in ("files", "timeline", "indicators", "docs", "artifacts"):
+            with self.subTest(endpoint=endpoint):
+                rows, pagination = self.page(endpoint)
+                self.assertEqual(len(rows), 250)
+                self.assertEqual((pagination["total"], pagination["has_more"], pagination["next_offset"]), (ROWS, True, 250))
+                rest, pagination = self.page(endpoint, "offset=250&limit=1000")
+                self.assertEqual(len(rest), ROWS - 250)
+                self.assertFalse(pagination["has_more"])
+
+    def test_unbounded_and_oversized_limits_are_refused(self) -> None:
+        for endpoint in ("files", "timeline", "indicators", "docs", "artifacts"):
+            for limit in (0, 1001):
+                with self.subTest(endpoint=endpoint, limit=limit):
+                    response = self.client.get(f"/api/runs/{self.run_id}/{endpoint}?limit={limit}")
+                    self.assertEqual(response.status_code, 422, response.text[:200])
 
 
 if __name__ == "__main__":

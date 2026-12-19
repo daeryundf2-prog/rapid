@@ -279,7 +279,7 @@ describe("ReportDialog / export commands", () => {
       case_number: null,
       investigator: null,
       include_all: false,
-      max_items: 500,
+      max_items: 5000,
     });
   });
 

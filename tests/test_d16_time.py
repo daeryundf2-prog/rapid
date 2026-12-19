@@ -21,7 +21,7 @@ from pathlib import Path
 from xml.etree import ElementTree
 from zipfile import ZipFile
 
-from rapidtriage.api.app.row_conditions import row_time
+from rapidtriage.api.app.row_conditions import row_reading
 from rapidtriage.artifacts.windows import recent_files
 from rapidtriage.core.case import (
     build_stable_bookmark_key,
@@ -252,6 +252,56 @@ class SameRecordInstantTests(unittest.TestCase):
         self.assertEqual(len(events), 1)
         self.assertEqual(events[0][1], ["created", "modified"])
 
+    def test_eventlog_timeline_keeps_time_and_locator_for_unconfirmed_subseconds(self) -> None:
+        for candidate in ("2024-01-01T00:00:00.0000007", "2024-01-01T00:00:05.0000007Z"):
+            with self.subTest(candidate=candidate):
+                row = {
+                    "path": "Security.evtx",
+                    "provider": "synthetic",
+                    "artifact_type": "eventlog-event",
+                    "details": {
+                        "event_created_at": "2024-01-01T00:00:00+00:00",
+                        "timestamp_100ns": candidate,
+                    },
+                }
+                event, = extract_artifact_events({"kind": "eventlog", "artifacts": [row]}, Path("artifacts.json"))
+                self.assertEqual(event["timestamp"], "2024-01-01T00:00:00+00:00")
+                self.assertEqual(event["details"]["field_path"], "details.event_created_at")
+                self.assertEqual(event["details"]["timestamp_utc_ticks"], str(BASE_TICKS))
+
+    def test_legacy_evtx_timelines_keep_filetime_over_the_partial_decode_display(self) -> None:
+        for artifact_type, parser, provenance in (
+            ("eventlog-event", "windows-eventlog-evtx-native", {"timestamp_utc_basis": "filetime"}),
+            ("eventlog-detection", "windows-eventlog-builtin-rulepack", {}),
+        ):
+            for matched in (True, False):
+                with self.subTest(artifact_type=artifact_type, matched=matched):
+                    header_ticks = BASE_TICKS + 600_000_007
+                    row = {
+                        "path": "Security.evtx",
+                        "provider": "synthetic",
+                        "artifact_type": artifact_type,
+                        "details": {
+                            "parser": parser,
+                            "source_format": "evtx",
+                            "event_created_at": "2024-01-01T00:00:00+00:00",
+                            "timestamp": "2024-01-01T00:00:00+00:00",
+                            "timestamp_100ns": "2024-01-01T00:01:00.0000007Z",
+                            "timestamp_utc_ticks": header_ticks if matched else header_ticks - 1,
+                            "timestamp_status": "ok",
+                            **provenance,
+                        },
+                    }
+                    event, = extract_artifact_events({"kind": "eventlog", "artifacts": [row]}, Path("artifacts.json"))
+                    self.assertEqual(
+                        event["timestamp"],
+                        "2024-01-01T00:01:00.0000007+00:00" if matched else "2024-01-01T00:00:00+00:00",
+                    )
+                    self.assertEqual(
+                        event["details"]["field_path"], "details.timestamp_100ns" if matched else "details.event_created_at"
+                    )
+                    self.assertEqual(event["details"]["timestamp_utc_ticks"], str(header_ticks if matched else BASE_TICKS))
+
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for artifact sort API tests")
 class ArtifactGridTimeSortTests(unittest.TestCase):
@@ -319,6 +369,14 @@ class ArtifactGridTimeSortTests(unittest.TestCase):
         # A sibling of another instant is ignored.
         details["timestamp_100ns"] = "2024-01-01T00:00:05.0000007Z"
         self.assertEqual(artifact_sort.sort_value({"details": details}, "timestamp"), "2024-01-01T00:00:00+00:00")
+
+    def test_unzoned_precision_does_not_change_artifact_time_order(self) -> None:
+        primary = "2024-01-01T00:00:00+00:00"
+        details = {"timestamp": primary, "timestamp_100ns": "2024-01-01T00:00:00.0000007"}
+        chosen = artifact_sort.sort_value({"details": details}, "timestamp")
+        other = artifact_sort.as_utc_ticks("2024-01-01T00:00:00.0000001Z")
+        self.assertEqual(chosen, primary)
+        self.assertLess(artifact_sort.as_utc_ticks(chosen), other)
 
 
 class LnkJumpListTicksTests(unittest.TestCase):
@@ -468,8 +526,10 @@ class WallClockRangeTests(unittest.TestCase):
                     self.assertEqual(old["events"], [])
 
     def test_api_time_condition_and_case_uco_keep_the_zone_status(self) -> None:
-        self.assertIsNone(row_time(self.WALL, "timeline"))
-        self.assertIsNotNone(row_time(self.INSTANT, "timeline"))
+        self.assertTrue(row_reading(self.WALL, "timeline")[1])
+        moment, wall_clock = row_reading(self.INSTANT, "timeline")
+        self.assertIsNotNone(moment)
+        self.assertFalse(wall_clock)
         with tempfile.TemporaryDirectory() as tmp:
             database_path = Path(tmp) / "case.db"
             _build_case_db(database_path)

@@ -4,11 +4,11 @@ import datetime as dt
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.models import ArtifactRecord
-from .._shared import changed_source_record
 from .._walk import iter_evidence_paths
 from .registry import (
     HIVE_BIN_BASE_OFFSET,
@@ -62,7 +62,7 @@ class WindowsShellbagsProvider:
                 continue
             for record in collect_reg_export(path):
                 if record.artifact_type == "collection-error":
-                    yield changed_source_record(self.name, path)
+                    yield replace(record, provider=self.name)
                     continue
                 key = str(record.details.get("key") or "").lower()
                 if "shell\\bagmru" not in key and "shellnoroam\\bagmru" not in key:

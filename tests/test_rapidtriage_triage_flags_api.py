@@ -19,6 +19,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - optional dependency
     HAS_FASTAPI = False
 
+from rapidtriage.core.analysis_state import TERMINAL_STATUSES
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.triage_rules import engine as triage_engine
 from rapidtriage.core.triage_rules import load_catalog
@@ -181,7 +182,7 @@ class TriageFlagsApiTests(unittest.TestCase):
         deadline = time.monotonic() + timeout
         while True:
             state = self.get(f"/analyses/{analysis_id}")
-            if state["status"] in analyses.TERMINAL_STATUSES and state.get("finished_at"):
+            if state["status"] in TERMINAL_STATUSES and state.get("finished_at"):
                 return state
             if time.monotonic() > deadline:
                 self.fail(f"analysis did not finish: {state}")
@@ -301,12 +302,13 @@ class TriageFlagsApiTests(unittest.TestCase):
         for params, status in (
             ({"kind": "eventlog", "limit": 10, "flag_grade": "Z"}, 422),
             ({"kind": "eventlog", "limit": 10, "flag": "no.such_rule"}, 422),
-            ({"kind": "eventlog", "limit": 0, "flag_grade": "A"}, 400),
             ({"limit": 10, "sort": "flags"}, 400),
         ):
             response = self.client.get(f"/api/runs/{self.run_id}/artifacts", params=params)
             self.assertEqual(response.status_code, status, (params, response.text))
             self.assertRegex(json.dumps(response.json(), ensure_ascii=False), "[가-힣]|sort requires")
+        response = self.client.get(f"/api/runs/{self.run_id}/artifacts", params={"kind": "eventlog", "limit": 0, "flag_grade": "A"})
+        self.assertEqual(response.status_code, 422, response.text)
         # /files keeps ignoring sorts it does not have (only sort=flags exists there).
         response = self.client.get(f"/api/runs/{self.run_id}/files", params={"limit": 10, "sort": "name"})
         self.assertEqual(response.status_code, 200, response.text)
@@ -433,6 +435,52 @@ class TriageFlagsApiTests(unittest.TestCase):
         self.assertTrue(directory.resolve().is_relative_to(self.run_dir.resolve()))
         page = self.get("/artifacts", kind="eventlog", limit=10, flag_grade="A")["artifacts"]["eventlog"]
         self.assertEqual([row["record_index"] for row in page["artifacts"]], [1])  # Kernel-Cache 104 is not a log clear
+
+    def test_saved_flags_are_visible_when_the_submitting_app_shuts_down_mid_save(self) -> None:
+        producer = create_app(self.store, auth_token=TOKEN)
+        started = threading.Event()
+        scan = threading.Event()
+        saving = threading.Event()
+        commit_state = threading.Event()
+        run = triage_engine.run_triage_flags
+        save = analyses.write_terminal_json
+
+        def wait_before_scan(*args, **kwargs):
+            started.set()
+            scan.wait(10)
+            return run(*args, **kwargs)
+
+        def wait_before_save(path, state):
+            if state.get("kind") == "triage-flags" and state.get("status") == "completed":
+                saving.set()
+                commit_state.wait(10)
+            save(path, state)
+
+        with (
+            TestClient(producer, headers={"X-RapidTriage-Token": TOKEN}) as client,
+            patch.object(triage_engine, "run_triage_flags", wait_before_scan),
+            patch.object(analyses, "write_terminal_json", wait_before_save),
+            patch.object(triage_flags, "SOURCE_CACHE_TTL_SECONDS", 60),
+        ):
+            try:
+                queued = client.post(f"/api/runs/{self.run_id}/analyses", json={"kind": "triage-flags", "options": {}})
+                self.assertEqual(queued.status_code, 202, queued.text)
+                analysis_id = queued.json()["analysis_id"]
+                self.assertTrue(started.wait(5))
+                self.assertEqual(self.get("/flags/row", kind="eventlog", record_index=1)["citations"], [])
+                scan.set()
+                self.assertTrue(saving.wait(5))
+                analyses.ANALYSIS_RUNNER.shutdown(owner=producer.state.analysis_owner)
+            finally:
+                scan.set()
+                commit_state.set()
+            self.assertEqual(self.wait(analysis_id, timeout=5)["status"], "completed")
+            deadline = time.monotonic() + 5
+            while analyses.ANALYSIS_RUNNER._context(self.run_dir, analysis_id) is not None:
+                self.assertLess(time.monotonic(), deadline, "triage worker did not finish")
+                time.sleep(0.02)
+            citations = self.get("/flags/row", kind="eventlog", record_index=1)["citations"]
+            self.assertIn(CLEARED, {citation["id"] for citation in citations})
 
     def test_analysis_kind_bad_options_are_korean_422(self) -> None:
         response = self.client.post(

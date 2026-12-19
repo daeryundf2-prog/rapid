@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { KEY_MAP } from "../../contracts/command";
+import { REPORT_MAX_ITEMS } from "../../contracts/report";
 import { keyLabel } from "../../shortcuts";
 import { emit, type OutputFormat, type OutputSource, outputDownloaded } from "../../telemetry/telemetry";
 
@@ -70,6 +71,13 @@ export interface ReportMeta {
 
 export const NO_CANDIDATES_REASON = `보고서에 포함한 항목이 0건입니다. 그리드에서 행에 포커스를 두고 ${keyLabel(KEY_MAP.markIncludeInReport)}, 또는 행의 ⋯ 메뉴 › ‘보고서 포함 표시’로 넣으세요`;
 
+const count = (value: number) => value.toLocaleString("ko-KR");
+
+export function reportCapNotice(included: number | undefined): string | undefined {
+  if (included === undefined || included <= REPORT_MAX_ITEMS) return undefined;
+  return `보고서 포함 ${count(included)}건은 한 번에 내보낼 수 없습니다. 한 번에 ${count(REPORT_MAX_ITEMS)}건까지 들어가니 ${count(included - REPORT_MAX_ITEMS)}건의 보고서 포함을 해제하세요`;
+}
+
 export function exportDisabledReason(
   action: ExportAction,
   state: { runId: string | null; runIsActive: boolean; reportCandidates: number | undefined },
@@ -77,6 +85,7 @@ export function exportDisabledReason(
   if (!state.runId) return "열린 케이스가 없습니다";
   if (state.runIsActive) return "실행이 끝난 뒤에 내보낼 수 있습니다";
   if (action.needsCandidates && state.reportCandidates === 0) return NO_CANDIDATES_REASON;
+  if (action.needsCandidates) return reportCapNotice(state.reportCandidates);
   return undefined;
 }
 
@@ -174,16 +183,22 @@ async function runExport(
         case_number: meta.caseNumber?.trim() || null,
         investigator: meta.investigator?.trim() || null,
         include_all: false,
-        max_items: 500,
+        max_items: REPORT_MAX_ITEMS,
       });
       return downloadFile(caseReportFile(runId, format), `case-report.${format}`);
     }
     case "reviewer-bundle":
-      await createReviewerBundle(runId, { include_all: false, max_items: 500 });
-      return downloadFile(reviewerBundleFile(runId), "reviewer-bundle.zip");
+      await createReviewerBundle(runId, { include_all: false, max_items: REPORT_MAX_ITEMS });
+      return downloadFile(
+        `${reviewerBundleFile(runId)}?max_items=${REPORT_MAX_ITEMS}`,
+        "reviewer-bundle.zip",
+      );
     case "submission-manifest":
-      await getSubmissionManifest(runId, false, 500);
-      return downloadFile(submissionManifestFile(runId), "submission-manifest.json");
+      await getSubmissionManifest(runId, false, REPORT_MAX_ITEMS);
+      return downloadFile(
+        `${submissionManifestFile(runId)}?max_items=${REPORT_MAX_ITEMS}`,
+        "submission-manifest.json",
+      );
     case "validation-package":
       await getValidationPackage(runId);
       return downloadFile(validationPackageFile(runId), "validation-package.json");

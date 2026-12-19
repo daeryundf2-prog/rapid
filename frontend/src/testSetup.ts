@@ -1,6 +1,7 @@
 // Vitest setup: unit tests read the stable families mock (scripts/families-mock.mjs), not the
 // bundled copy of the backend YAML, so catalogue edits never change unrelated test expectations.
 import { configure } from "@testing-library/react";
+import { vi } from "vitest";
 import { familiesMock } from "../scripts/families-mock.mjs";
 import { type FamilyCatalog, normalizeCatalog, pinFallbackCatalogForTests } from "./features/flags/catalog";
 
@@ -63,3 +64,5 @@ globalThis.Response = RealmSafeResponse;
 // 조건이 끝내 참이 되지 않으면 실패한다. 통과하는 테스트는 조건이 참이 되는 즉시 끝나므로
 // 전체 시간은 늘지 않는다.
 configure({ asyncUtilTimeout: 5000 });
+// WHY: the test limit must exceed asyncUtilTimeout (5 s): at the vitest default of the same 5 s, one wait plus the jsdom render of an evidence grid on a loaded host ends the test before the wait can report its own failure (r0 grader: 4 timeouts that pass alone).
+vi.setConfig({ testTimeout: 15_000 });

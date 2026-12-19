@@ -6,7 +6,9 @@ Host times of an extracted copy (``files.json`` ``source_file_*``, artifact
 ``modified_at``/``timestamp`` taken from ``stat``) are acquisition-copy
 times and never become events. Every event carries a semantic
 ``timestamp_kind`` label and ``timezone`` (storage is UTC; ``local-unknown``
-values keep their wall-clock text without an offset).
+values keep their wall-clock text without an offset, as does an offset-free
+value whose source declares no zone). Wall clocks of undetermined zone sort
+after the UTC instants, among themselves, and never bound an instant range.
 
 Dedupe (r2): one event per ``(source record, timestamp)``. Label variants of
 the same instant (``run``/``run-1``, ``created``/``cookie-created``,
@@ -60,8 +62,11 @@ class TimelineField(NamedTuple):
 
     ``label`` is the semantic kind (created/modified/accessed/event/run/
     last-written/visited/...); ``event_type`` overrides the default
-    ``artifact-<type>-<label>``; ``timezone`` describes the source value
-    (``UTC`` unless the format is local wall-clock time, e.g. EXIF).
+    ``artifact-<type>-<label>``; ``timezone`` declares the zone of the source
+    value: ``UTC`` (the default; registry/NTFS/EVTX/SRUM/USN times are UTC by
+    their format), ``local-unknown``/``exif-local`` for local wall clocks, and
+    ``""`` when the producer cannot say (an offset-free value is then a wall
+    clock of undetermined zone).
     ``scope="key"`` marks a registry key time shared by every entry of the
     key (ShimCache/UserAssist/BAM value lists): one event per key.
     ``scope="inventory"`` marks per-subkey LastWrite times that an inventory
@@ -183,7 +188,8 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "shimcache-entry": (F("key_last_written_at", "last-written", scope="key"),),
     "bam-schema-entry": (F("timestamp", "run"), F("key_last_written_at", "last-written", scope="key")),
     "userassist-schema-entry": (F("timestamp", "run"), F("key_last_written_at", "last-written", scope="key")),
-    "srum-row-candidate": (F("normalized_time", "event"),),
+    # WHY: candidate SQLite timestamp text keeps an offset-free value as written with "timezone": "unknown" (system.py).
+    "srum-row-candidate": (F("normalized_time", "event", timezone=""),),
     "srum-network-usage": (F("timestamp", "srum-record"),),
     "srum-app-usage": (F("timestamp", "srum-record"),),
     "bam-entry": (F("timestamp", "run"),),
@@ -338,12 +344,13 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     # eventlog-event / eventlog-detection use eventlog_detail_event (below).
     "eventlog-logon-session": (F("started_at", "logon"), F("ended_at", "logoff")),
     # --- system ----------------------------------------------------------
-    "wer-report": (F("event_time", "event"),),
+    # WHY: WER report text timestamps carry no documented zone; an offset-free value stays undetermined.
+    "wer-report": (F("event_time", "event", timezone=""),),
     # Minidump header times only; module TimeDateStamps are build hashes, not events.
     "crash-dump-indicators": (F("dump_time", "crash"), F("process_create_time", "process-created")),
     "memory-minidump": (F("dump_time", "crash"), F("process_create_time", "process-created")),
-    "notification-row-candidate": (F("normalized_time", "notification"),),
-    "webshell-source-candidate": (F("normalized_time", "event"),),
+    "notification-row-candidate": (F("normalized_time", "notification", timezone=""),),
+    "webshell-source-candidate": (F("normalized_time", "event", timezone=""),),
     "task-scheduler-task": (F("registration_date", "registered", timezone="local-unknown"),),
     "windows-search-index-entry": (
         F("created_at", "indexed-created"),
@@ -535,6 +542,11 @@ PREVIEW_TRUNCATION_FLAGS = frozenset(
 )
 PREVIEW_TRUNCATION_COUNTS = frozenset({"text_truncated_rows", "preview_truncated_rows"})
 DOS_ZERO_SENTINEL = dt.datetime(1980, 1, 1, tzinfo=dt.timezone.utc)
+# WHY: an offset-free timestamp whose source declares no zone is a wall clock, not UTC (a LOCAL_TIMEZONE_LABELS member).
+UNDECLARED_WALL_CLOCK_TIMEZONE = "local-unknown"
+# WHY: civil UTC offsets span -12:00..+14:00, the UTC instants an offset-free timestamp can stand for.
+WALL_CLOCK_MAX_WEST = dt.timedelta(hours=12)
+WALL_CLOCK_MAX_EAST = dt.timedelta(hours=14)
 REFERENCE_BASIS_NOW = "now"
 
 
@@ -611,6 +623,7 @@ class TimelineStats:
                 "max_basis": f"{self.reference_basis} + 1 day",
                 "reference_time": self.now.isoformat(),
                 "invalid_sentinels": ["1980-01-01T00:00:00 (DOS zero)", "1601-01-01 (FILETIME zero)"],
+                "local_wall_clock_bounds": "min - 12h .. max + 14h (UTC 오프셋 -12:00~+14:00 중 하나로라도 범위에 들면 유지)",
             },
         }
 
@@ -765,8 +778,10 @@ def run_timeline(
             "source_counts": dict(source_counts),
             "event_type_counts": dict(event_type_counts),
             "timestamp_kind_counts": dict(kind_counts),
-            "earliest_event_at": str(events[0]["timestamp"]) if events else None,
-            "latest_event_at": str(events[-1]["timestamp"]) if events else None,
+            # WHY: wall clocks of undetermined zone sort after every UTC instant (event_sort_key), so the evidence
+            # time range is read from the instants alone; the wall-clock span is disclosed under ``timezone``.
+            "earliest_event_at": next((str(event["timestamp"]) for event in events if not _is_zone_undetermined(event)), None),
+            "latest_event_at": next((str(event["timestamp"]) for event in reversed(events) if not _is_zone_undetermined(event)), None),
             "timezone": build_timezone_disclosure(stats.evidence_timezone, events),
             "file_time_origin": file_time_origin or "unknown",
             "time_policy": {
@@ -783,7 +798,11 @@ def run_timeline(
                 ),
                 "aggregate_rows": "행별 아티팩트 시각을 복사한 집계 행(browser-history-downloads, logon-session 등)은 이벤트로 쓰지 않음",
                 "build_stamps": BUILD_STAMP_NOTE,
-                "local_unknown": "timezone=local-unknown 시각은 오프셋 없이(+00:00 미부착) 원문 벽시계 시각으로 저장",
+                "local_unknown": (
+                    "timezone=local-unknown 시각은 오프셋 없이(+00:00 미부착) 원문 벽시계 시각으로 저장. 원문에 오프셋도 "
+                    "시간대 표기도 없는 시각도 같음(details.timezone_declared=false). UTC 시각들 뒤에 벽시계 시각끼리 정렬하고 "
+                    "earliest/latest_event_at 범위에 넣지 않음"
+                ),
             },
             **stats.as_dict(),
         },
@@ -1046,9 +1065,12 @@ def normalize_event_time(
     * A naive value labelled with an offset (``+09:00``) is converted with it.
     * ``local-unknown`` (and ``exif-local``) naive values keep the wall-clock
       text without an offset: appending ``+00:00`` would claim UTC.
+    * An undeclared zone (``""``) with no offset in the text is such a wall
+      clock too (``local-unknown``): only a declared ``UTC`` makes naive text UTC.
 
     Range: before 1980-01-01, the DOS-zero sentinel 1980-01-01T00:00:00 and
-    after reference + 1 day are excluded and counted.
+    after reference + 1 day are excluded and counted. A wall clock is excluded
+    only when no UTC offset (-12:00..+14:00) puts it inside that range.
     """
     if value in (None, "", 0):
         return None
@@ -1059,7 +1081,9 @@ def normalize_event_time(
         return None
     text = str(value).strip() if isinstance(value, str) else ""
     has_offset = bool(text) and _has_explicit_offset(text)
-    tz_label = str(timezone or "UTC")
+    tz_label = str(timezone or "")
+    if not tz_label:
+        tz_label = "UTC" if has_offset or not text else UNDECLARED_WALL_CLOCK_TIMEZONE
     source_timezone = ""
     local = tz_label in LOCAL_TIMEZONE_LABELS and not has_offset and bool(text)
     applied_offset: dt.timedelta | None = None
@@ -1076,11 +1100,16 @@ def normalize_event_time(
         tz_label = "UTC"
     if stats is not None:
         reason = ""
-        if parsed < MIN_PLAUSIBLE:
+        low, high = MIN_PLAUSIBLE, stats.max_plausible()
+        if local:
+            # WHY: an offset-free wall clock is some UTC instant within -12:00..+14:00 of its digits; reading the
+            # digits as UTC would exclude a plausible timestamp, so the bounds widen by the zone span instead.
+            low, high = low - WALL_CLOCK_MAX_WEST, high + WALL_CLOCK_MAX_EAST
+        if parsed < low:
             reason = "before-1980"
         elif parsed == DOS_ZERO_SENTINEL:
             reason = "dos-zero-sentinel"
-        elif parsed > stats.max_plausible():
+        elif parsed > high:
             reason = f"after-{stats.reference_basis}-plus-1d"
         if reason:
             stats.out_of_range[reason] += 1
@@ -1310,12 +1339,13 @@ def extract_artifact_events(
         source_record = {"output": f"artifacts_{kind}" if kind else "", "row_index": row_index, "input_file": str(input_path)}
         for detail_event in iter_artifact_detail_events(artifact_type, details, stats=stats):
             event_type = str(detail_event["event_type"])
+            declared_timezone = str(detail_event.get("timezone") or "")
             normalized = normalize_event_time(
                 detail_event["timestamp"],
                 stats=stats,
                 event_type=event_type,
                 field_path=f"{artifact_type}.{detail_event['field_path']}",
-                timezone=str(detail_event.get("timezone") or "UTC"),
+                timezone=declared_timezone,
             )
             if normalized is None:
                 continue
@@ -1347,7 +1377,9 @@ def extract_artifact_events(
                 event_details["element"] = _short(element_identity, MAX_CONTEXT_VALUE_LENGTH)
             if source_timezone:
                 event_details["source_timezone"] = source_timezone
-            if timezone not in LOCAL_TIMEZONE_LABELS:
+            if timezone in LOCAL_TIMEZONE_LABELS and not declared_timezone:
+                event_details["timezone_declared"] = False
+            elif timezone not in LOCAL_TIMEZONE_LABELS:
                 # Exact UTC instant as decimal 100 ns ticks (a string: JSON
                 # readers that use doubles would round an 18-digit integer).
                 ticks = event_timestamp_utc_ticks(timestamp)[0]
@@ -1543,7 +1575,7 @@ def _time_identity(value: object, timezone: object) -> tuple[str, str] | None:
     """``(basis, instant)`` of a raw evidence time as the timeline stores it:
     UTC ticks when the offset is known, wall-clock ticks on the value's own
     label when it is an offset-free local time. ``None`` when unparseable."""
-    normalized = normalize_event_time(value, stats=None, event_type="", field_path="", timezone=str(timezone or "UTC"))
+    normalized = normalize_event_time(value, stats=None, event_type="", field_path="", timezone=str(timezone or ""))
     if normalized is None:
         return None
     text, label, _source_timezone = normalized
@@ -1560,9 +1592,9 @@ def _same_instant(events: Sequence[dict[str, object]], value: object, timezone: 
 def _repeated_field_timezone(field_rows: Sequence[dict[str, object]], value: object) -> str | None:
     """Zone for a row time that declares none: the text of a mapped field of the
     row repeated verbatim is that field's value, so it takes the field's zone
-    (instead of the UTC default). ``None`` when no field, or fields of two zones, match."""
+    (instead of no declared zone). ``None`` when no field, or fields of two zones, match."""
     text = str(value).strip() if isinstance(value, str) else ""
-    zones = {str(row.get("timezone") or "UTC") for row in field_rows if text and str(row["timestamp"]).strip() == text}
+    zones = {str(row.get("timezone") or "") for row in field_rows if text and str(row["timestamp"]).strip() == text}
     return zones.pop() if len(zones) == 1 else None
 
 
@@ -1699,7 +1731,7 @@ def iter_artifact_detail_events(
             "timestamp": item.get("timestamp"),
             "timestamp_kind": label,
             "timezone": str(
-                item.get("timestamp_timezone") or item.get("timezone") or _repeated_field_timezone(field_rows, item.get("timestamp")) or "UTC"
+                item.get("timestamp_timezone") or item.get("timezone") or _repeated_field_timezone(field_rows, item.get("timestamp")) or ""
             ),
             "event_type": f"artifact-{artifact_type}-{label}",
             "field_path": f"details.timeline_events[{position}].timestamp",
@@ -1711,13 +1743,14 @@ def iter_artifact_detail_events(
 
 
 def explicit_row_timestamp(details: Mapping[str, object]) -> tuple[object, str, str] | None:
-    """``(timestamp, kind, timezone)`` when a row declares its own evidence time."""
+    """``(timestamp, kind, timezone)`` when a row declares its own evidence time
+    (``timezone`` is ``""`` when the row declares no ``timestamp_timezone``)."""
     value = precise_time_value(details, "timestamp", details.get("timestamp"))
     kind = details.get("timestamp_kind") or details.get("timestamp_label")
     if value in (None, "", 0) or not isinstance(kind, str) or not kind.strip():
         return None
     timezone = details.get("timestamp_timezone")
-    return value, normalize_kind_label(kind), str(timezone) if isinstance(timezone, str) and timezone else "UTC"
+    return value, normalize_kind_label(kind), str(timezone) if isinstance(timezone, str) and timezone else ""
 
 
 def normalize_kind_label(kind: str) -> str:
@@ -1801,12 +1834,40 @@ EVENTLOG_CONTEXT_KEYS: tuple[str, ...] = (
 )
 
 
+def _eventlog_filetime_text(details: Mapping[str, object]) -> str | None:
+    """The exact time carried by native EVTX FILETIME evidence, not a display refinement."""
+    # WHY: legacy partial EVTX rows can display recovered BinXML text even when the
+    # recorded FILETIME came from the header. Older detections retained the ticks
+    # but not the native event's timestamp basis.
+    has_filetime = details.get("timestamp_utc_basis") == "filetime" or (
+        details.get("source_format") == "evtx" and details.get("parser") == "windows-eventlog-builtin-rulepack"
+    )
+    precise = details.get("timestamp_100ns")
+    raw_ticks = details.get("timestamp_utc_ticks")
+    if has_filetime and isinstance(precise, str) and type(raw_ticks) is int:
+        ticks, basis = event_timestamp_utc_ticks(precise)
+        if basis == "iso-offset" and ticks == raw_ticks:
+            return precise
+    return None
+
+
 def eventlog_detail_event(artifact_type: str, details: Mapping[str, object]) -> dict[str, object] | None:
-    # The 7-digit (100 ns) UTC text keeps sub-microsecond order; the
-    # microsecond ``event_created_at`` is the fallback for exports.
-    timestamp = str(details.get("timestamp_100ns") or details.get("event_created_at") or details.get("timestamp") or "")
-    if not timestamp:
-        return None
+    time_field = "event_created_at" if details.get("event_created_at") else "timestamp"
+    recorded = details.get(time_field)
+    native_time = _eventlog_filetime_text(details)
+    if native_time is not None:
+        chosen = native_time
+        time_field = "timestamp_100ns"
+    elif recorded:
+        chosen = precise_time_value(details, "timestamp", recorded)
+        if chosen != recorded:
+            time_field = "timestamp_100ns"
+    else:
+        chosen = details.get("timestamp_100ns")
+        if event_timestamp_utc_ticks(chosen)[1] != "iso-offset":
+            return None
+        time_field = "timestamp_100ns"
+    timestamp = str(chosen)
     category = str(details.get("event_category") or "event")
     family = str(details.get("event_family") or "")
     context = collect_selected_context(details, EVENTLOG_CONTEXT_KEYS)
@@ -1828,12 +1889,7 @@ def eventlog_detail_event(artifact_type: str, details: Mapping[str, object]) -> 
         event_type = "eventlog-recovery-candidate"
     else:
         event_type = f"eventlog-{category}"
-    if details.get("timestamp_100ns"):
-        field_path = "details.timestamp_100ns"
-    elif details.get("event_created_at"):
-        field_path = "details.event_created_at"
-    else:
-        field_path = "details.timestamp"
+    field_path = f"details.{time_field}"
     identity = f"record_id={details.get('record_id')}" if details.get("record_id") not in (None, "") else ""
     if identity and recovery_candidate:
         identity = f"{identity}|state={record_state}|offset={details.get('evtx_record_offset')}"
@@ -1995,16 +2051,27 @@ def build_timezone_disclosure(evidence_timezone: Mapping[str, object] | None, ev
     else:
         storage, display = "local-wall-clock", "offset-free local wall clock (ISO 8601 without offset)"
     note = "오프셋이 확인된 시각은 UTC ISO 8601(+00:00)로 정규화해 저장합니다."
+    undetermined = [event for event in events if isinstance(event, Mapping) and _is_zone_undetermined(event)]
+    undeclared = sum(
+        1 for event in undetermined if isinstance(event.get("details"), Mapping) and event["details"].get("timezone_declared") is False
+    )
     if wall:
         labels = ", ".join(f"timezone={label} {count}건" for label, count in counts["local_wall_clock_by_timezone"].items())
         note += (
             f" 시간대 미확정 현지 벽시계 시각 {wall}건({labels})은 오프셋 없이 원문 그대로 저장하며 UTC 아님: "
             "원본(EXIF·ZIP DOS 시각 등)이 지역 시각이라 UTC 변환이 검증되지 않았습니다."
         )
+    if undeclared:
+        note += f" 그중 {undeclared}건은 원문에 오프셋도 시간대 표기도 없어 UTC로 간주하지 않았습니다."
+    if undetermined:
+        note += " 정렬은 UTC 시각 뒤에 벽시계 시각끼리 따로 하며, 범위 판정에 UTC 시각처럼 쓰지 않습니다."
     return {
         "storage": storage,
         "display": display,
         **counts,
+        "undeclared_zone_event_count": undeclared,
+        "local_wall_clock_earliest": str(min(undetermined, key=event_sort_key)["timestamp"]) if undetermined else None,
+        "local_wall_clock_latest": str(max(undetermined, key=event_sort_key)["timestamp"]) if undetermined else None,
         "evidence_timezone": dict(evidence_timezone) if evidence_timezone else None,
         "evidence_timezone_status": "registry-reported" if evidence_timezone else "not-reported",
         "note": note,
@@ -2129,25 +2196,43 @@ def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapp
     return f"Artifact event: {artifact_type} {label}"
 
 
-def event_utc_ticks(event: Mapping[str, object]) -> int | None:
-    """UTC 100 ns ticks of a timeline event: ``details.timestamp_utc_ticks``,
-    else its timestamp text (naive text is read as UTC, as before)."""
-    details = event.get("details")
-    stored = details.get("timestamp_utc_ticks") if isinstance(details, Mapping) else None
-    if isinstance(stored, (str, int)) and not isinstance(stored, bool) and str(stored).isdigit():
-        return int(stored)
-    ticks = event_timestamp_utc_ticks(event.get("timestamp"))[0]
+def _is_zone_undetermined(event: Mapping[str, object]) -> bool:
+    """An offset-free wall clock whose zone the evidence does not establish."""
+    return str(event.get("timezone") or "") in LOCAL_TIMEZONE_LABELS and _is_wall_clock(event)
+
+
+def _text_ticks(value: object) -> int | None:
+    ticks = event_timestamp_utc_ticks(value)[0]
     if ticks is None:
-        parsed = parse_iso_utc(event.get("timestamp"))
+        parsed = parse_iso_utc(value)
         ticks = datetime_to_filetime(parsed) if parsed is not None else None
     return ticks
 
 
+def event_utc_ticks(event: Mapping[str, object]) -> int | None:
+    """UTC 100 ns ticks of a timeline event: ``details.timestamp_utc_ticks``,
+    else its timestamp text (offset-free text labelled UTC is read as UTC).
+    ``None`` for a wall clock of undetermined zone: it has no UTC instant."""
+    if _is_zone_undetermined(event):
+        return None
+    details = event.get("details")
+    stored = details.get("timestamp_utc_ticks") if isinstance(details, Mapping) else None
+    if isinstance(stored, (str, int)) and not isinstance(stored, bool) and str(stored).isdigit():
+        return int(stored)
+    return _text_ticks(event.get("timestamp"))
+
+
 def event_sort_key(event: Mapping[str, object]) -> tuple[int, int, str, str, str]:
-    """Order by integer UTC ticks (100 ns); events without a time sort first."""
+    """UTC instants by integer ticks (100 ns), then wall clocks of undetermined
+    zone by their own wall-clock ticks: no UTC offset is assumed to interleave
+    them (the console's server sort groups them the same way). Events without
+    a time sort first."""
+    group = 1
     ticks = event_utc_ticks(event)
+    if ticks is None and _is_zone_undetermined(event):
+        group, ticks = 2, _text_ticks(event.get("timestamp"))
     return (
-        0 if ticks is None else 1,
+        0 if ticks is None else group,
         ticks or 0,
         str(event.get("timestamp", "")),
         str(event.get("source", "")),
@@ -2179,6 +2264,14 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
         f"- Events: {summary.get('event_count', 0)}",
         f"- Earliest event: `{summary.get('earliest_event_at')}`",
         f"- Latest event: `{summary.get('latest_event_at')}`",
+        *(
+            [
+                f"- 시간대 미확정 현지 시각 범위: `{timezone.get('local_wall_clock_earliest')}` ~ "
+                f"`{timezone.get('local_wall_clock_latest')}` (벽시계 원문, 위 UTC 범위와 비교·정렬하지 않음)"
+            ]
+            if isinstance(timezone, Mapping) and timezone.get("local_wall_clock_earliest")
+            else []
+        ),
         "",
         "## 시각 기준 / Time basis",
         "",
@@ -2347,7 +2440,8 @@ def timeline_report_caveat(event: Mapping[str, object]) -> str:
     bits: list[str] = []
     timezone_label = str(event.get("timezone") or "")
     if timezone_label in LOCAL_TIMEZONE_LABELS:
-        bits.append(f"timezone={timezone_label} (시간대 미확정: 오프셋 없는 현지 시각 원문)")
+        undeclared = ", 원문에 시간대 표기 없음: UTC로 간주하지 않음" if details.get("timezone_declared") is False else ""
+        bits.append(f"timezone={timezone_label} (시간대 미확정: 오프셋 없는 현지 시각 원문{undeclared})")
     elif _is_wall_clock(event):
         bits.append(f"timezone={timezone_label or '-'} (오프셋 없는 원문 시각: UTC 미확인)")
     elif timezone_label and timezone_label != "UTC":

@@ -1,9 +1,13 @@
 import { QueryClient } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+// @ts-expect-error The Node scenario driver is plain JavaScript.
+import { locate } from "../../e2e/drive-actions.mjs";
+import map from "../../feature-map.json";
 import { caseCommands, collapseViewerPane, expandViewerPane } from "../commands/builtin";
 import { registerCommands, resetCommandRegistry, runCommand } from "../commands/registry";
 import type { RowRef } from "../contracts/rowRef";
+import { useViewPrefs } from "../features/review/viewPrefs";
 import { usePopoutHost } from "../features/viewer/popout/host";
 import { VIEWER_COLLAPSED_KEY, viewerPaneCollapsed } from "../state/slices/overlays";
 import { resetAppStore, useAppStore } from "../state/store";
@@ -132,11 +136,7 @@ describe("viewer window rail (U-F2)", () => {
   });
 });
 
-it("matches only the current layout's mapped tree separator", async () => {
-  const { useViewPrefs } = await import("../features/review/viewPrefs");
-  const { default: map } = await import("../../feature-map.json");
-  // @ts-expect-error The Node scenario driver is plain JavaScript.
-  const { locate } = await import("../../e2e/drive-actions.mjs");
+it("matches only the current layout's mapped tree separator", () => {
   const page = {
     getByRole: (role: "separator", options: { name: string; exact: boolean }) => {
       const nodes = screen.queryAllByRole(role, options);

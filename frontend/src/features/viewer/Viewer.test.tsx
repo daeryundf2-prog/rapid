@@ -594,7 +594,7 @@ describe("Viewer — toolbar actions", () => {
     fireEvent.click(tool("viewer.cite"));
     await waitFor(() => expect(clipboard).toHaveLength(1));
     expect(clipboard[0]).toBe(
-      "원본=C:/evidence/file.bin; sha256=none; 위치=files:/candidates/7; 처리 작업=run-1; 해시=없음(계산 실패)",
+      "원본=C:/evidence/file.bin; sha256=none; 위치=files:/candidates/7; 런=run-1; 해시=없음(계산 실패)",
     );
     await waitFor(() => expect(live()).toContain("해시 없이"));
     expect(live()).toContain("read failed");

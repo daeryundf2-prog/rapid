@@ -7,6 +7,7 @@ export function ReportStrip({
   runId,
   columns,
   focused,
+  selectedRow,
   selection,
   reason,
   toggle,
@@ -16,6 +17,7 @@ export function ReportStrip({
   runId: string;
   columns: ColumnSpec[];
   focused?: GridRow;
+  selectedRow?: GridRow;
   selection: number;
   reason: string;
   toggle: () => void;
@@ -23,7 +25,8 @@ export function ReportStrip({
   filters: number;
 }) {
   const active = columns.length > 0;
-  const reasonText = focused ? columns.find((c) => c.id === "report:review")?.value(focused) : null;
+  const preview = selectedRow ?? focused;
+  const reasonText = preview ? columns.find((c) => c.id === "report:review")?.value(preview) : null;
   return (
     <section className="report-strip" aria-label="보고서 초안">
       {active && <FirstLook runId={runId} compact />}
@@ -53,16 +56,17 @@ export function ReportStrip({
           </>
         )}
       </div>
-      {active && focused && (
-        <details className="report-detail">
+      {active && preview && (
+        <details className="report-detail" key={selectedRow?.rowKey} open={!!selectedRow}>
           <summary>
-            현재 행 · {reasonText === "미확인" ? "검토 근거 미확인" : reasonText} · 전체 칸 펼치기
+            {selectedRow ? "선택한 행" : "현재 행"} ·{" "}
+            {reasonText === "미확인" ? "검토 근거 미확인" : reasonText} · 전체 칸 보기
           </summary>
           <dl>
             {columns.map((c) => (
               <div key={c.id}>
                 <dt>{c.header}</dt>
-                <dd>{c.value(focused)}</dd>
+                <dd>{c.value(preview)}</dd>
               </div>
             ))}
           </dl>

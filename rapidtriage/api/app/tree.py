@@ -36,7 +36,7 @@ from ...core.eventlog_channels import (
     SCM_COUNT_KEY,
     channel_group_nodes,
 )
-from ...core.jobs import RunJobStore, read_output_json, run_output_dir
+from ...core.jobs import RunJobStore, read_output_json
 from ...core.run.plan import plan_counts_brief
 from .analyses import ANALYSIS_RUNNER
 from .artifact_filter import record_field_value
@@ -47,6 +47,7 @@ from .helpers import (
     get_job,
     get_output_path,
     run_not_finished_message,
+    run_output_dir_or_none,
     run_progress_payload,
 )
 from .json_rows import JsonLayoutError, file_revision, large_output_index
@@ -542,10 +543,8 @@ def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
     outputs = summary.get("outputs") if isinstance(summary.get("outputs"), dict) else {}
 
     nodes: list[dict[str, Any]] = []
-    try:
-        flags_section, flags_summary = tree_flags_section(run_output_dir(job.summary))
-    except RuntimeError:
-        flags_section, flags_summary = None, None
+    output_dir = run_output_dir_or_none(job)
+    flags_section, flags_summary = tree_flags_section(output_dir)
 
     # --- 파일: category children from the files output summary --------------
     files_children: list[dict[str, Any]] = []
@@ -626,13 +625,10 @@ def build_run_tree(store: RunJobStore, run_id: str) -> dict[str, Any]:
             _node("artifacts", "아티팩트", artifacts_total, children=artifact_groups, collection="artifacts")
         )
 
-    nodes.append(build_analyses_node(summary, kind_summaries.get(WEB_LOG_KIND) or {}))
+    nodes.append(build_analyses_node(output_dir, kind_summaries.get(WEB_LOG_KIND) or {}))
 
     # 통합 보기 (plan axiom-adoption §3.2): absent while the run has no completed derived set.
-    try:
-        derived_node = tree_derived_node(run_output_dir(job.summary))
-    except RuntimeError:
-        derived_node = None
+    derived_node = tree_derived_node(output_dir)
     if derived_node is not None:
         nodes.append(derived_node)
 
@@ -861,7 +857,7 @@ def _analysis_brief(state: dict[str, Any] | None) -> dict[str, Any] | None:
     return brief
 
 
-def build_analyses_node(summary: dict[str, Any], web_log_summary: dict[str, Any]) -> dict[str, Any]:
+def build_analyses_node(output_dir: Path | None, web_log_summary: dict[str, Any]) -> dict[str, Any]:
     """The "분석 작업" group: one node per analysis family.
 
     ``latest`` is the newest analysis of the node's kinds (any status),
@@ -869,10 +865,7 @@ def build_analyses_node(summary: dict[str, Any], web_log_summary: dict[str, Any]
     ``latest_completed.row_count`` (0 when none). ``state`` aliases ``latest``.
     Web logs link to the windows-system kind filtered by artifact type.
     """
-    try:
-        states = ANALYSIS_RUNNER.list_states(run_output_dir(summary))
-    except RuntimeError:
-        states = []
+    states = ANALYSIS_RUNNER.list_states(output_dir) if output_dir is not None else []
     children: list[dict[str, Any]] = []
     for key, label, kinds in ANALYSIS_NODES:
         if key == "web-logs":
