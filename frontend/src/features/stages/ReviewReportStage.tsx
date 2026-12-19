@@ -404,7 +404,6 @@ export function ReportPage() {
   const reloadingBoard = board.isPending || (board.isError && board.isFetching);
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
   const mine = records.filter((record) => record.runId === runId);
-  const bookmarkIncluded = counts.data?.case_json.include_in_report ?? 0;
   const capNotice = reportCapNotice(counts.data?.report_candidates ?? check?.included.length);
   const outputCount = outputs.data?.rows.length;
 
@@ -459,7 +458,7 @@ export function ReportPage() {
           />
         ) : (
           <ul className="report-checklist" data-testid="report-checklist">
-            <li data-state={check.included.length + bookmarkIncluded > 0 ? "ok" : "todo"}>
+            <li data-state={check.included.length > 0 ? "ok" : "todo"}>
               <span className="report-check-label">보고서 포함</span>
               <strong className="report-check-count">{n(check.included.length)}건</strong>
               {check.included.length === 0 ? (
@@ -467,9 +466,9 @@ export function ReportPage() {
                   아직 없습니다. 검토 보드에서 행의 ⋯ 메뉴(행 메뉴) › ‘보고서 포함 표시’로 넣습니다.
                 </span>
               ) : null}
-              {bookmarkIncluded > 0 ? (
+              {check.includedBookmarks > 0 ? (
                 <span className="report-check-help">
-                  case.json 북마크 {n(bookmarkIncluded)}건도 함께 나갑니다.
+                  그중 case.json 북마크 {n(check.includedBookmarks)}건
                 </span>
               ) : null}
             </li>

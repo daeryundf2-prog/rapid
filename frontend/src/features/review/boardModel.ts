@@ -56,6 +56,7 @@ export function reviewerCounts(rows: readonly GridRow[]): Array<{ label: string;
 export interface ReportChecklist {
   /** Rows in the report (include_in_report). */
   included: GridRow[];
+  includedBookmarks: number;
   /** 관련 있음 rows not in the report (X4: never added automatically). */
   relevantLeftOut: GridRow[];
   /** Verdicts whose setter names nobody ("" / web-ui / local-user). */
@@ -67,18 +68,21 @@ export interface ReportChecklist {
 export function reportChecklist(rows: readonly GridRow[]): ReportChecklist {
   const included: GridRow[] = [];
   const relevantLeftOut: GridRow[] = [];
+  let includedBookmarks = 0;
   let unnamed = 0;
   let unnamedIncluded = 0;
   for (const row of rows) {
     const inReport = row.fields.includeInReport === true;
-    if (inReport) included.push(row);
-    else if (row.reviewStatus === "relevant") relevantLeftOut.push(row);
+    if (inReport) {
+      included.push(row);
+      if (row.fields.store === "bookmarks") includedBookmarks += 1;
+    } else if (row.reviewStatus === "relevant") relevantLeftOut.push(row);
     if (decidedByText(row) === UNNAMED_REVIEWER_LABEL) {
       unnamed += 1;
       if (inReport) unnamedIncluded += 1;
     }
   }
-  return { included, relevantLeftOut, unnamed, unnamedIncluded };
+  return { included, includedBookmarks, relevantLeftOut, unnamed, unnamedIncluded };
 }
 
 export interface HashCheck {

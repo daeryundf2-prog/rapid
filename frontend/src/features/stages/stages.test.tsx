@@ -547,6 +547,47 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(check.getByText(/불일치·실패 1건/)).toBeTruthy();
   });
 
+  it("counts report bookmarks within the preview total even when the separate export count is stale", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    installFetch({
+      "/review-counts": () =>
+        jsonResponse({
+          by_status: {},
+          include_in_report: 0,
+          case_json: { bookmarks: 3, include_in_report: 3 },
+          report_candidates: 3,
+        }),
+      "/review-map": () => jsonResponse({ marks: [] }),
+      "/case": () =>
+        jsonResponse({
+          exists: true,
+          case: {
+            bookmarks: [
+              {
+                bookmark_id: "included",
+                summary: "보고용 합성 북마크",
+                review: { include_in_report: true },
+              },
+              {
+                bookmark_id: "not-included",
+                summary: "보고하지 않는 합성 북마크",
+                review: { include_in_report: false },
+              },
+            ],
+          },
+        }),
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(<ReportPage />);
+    const included = (await screen.findByText("보고서 포함", { exact: true })).closest("li");
+    expect(included?.textContent).toContain("보고서 포함1건");
+    expect(included?.textContent).toContain("그중 case.json 북마크 1건");
+    expect(included?.textContent).not.toContain("북마크 3건");
+    const preview = screen.getByRole("table", { name: "보고서에 들어갈 항목" });
+    expect(within(preview).getByText("보고용 합성 북마크")).toBeTruthy();
+    expect(within(preview).queryByText("보고하지 않는 합성 북마크")).toBeNull();
+  });
+
   it("the report page never says 'all' when the included items exceed the export cap", async () => {
     setRoute(`#/case/${RUN}/report`);
     const included = 5003;

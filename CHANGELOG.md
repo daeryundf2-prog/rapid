@@ -803,6 +803,8 @@
 
 - The Report page distinguishes a failed review-list request from an empty one,
   and retries the checklist and preview without navigating away.
+  The inclusion checklist counts bookmarks within the total shown in the
+  preview, not as additional items from a separate count.
 
 - Case-report downloads verify the served bytes against the stored export hash manifest.
   A missing variant is restored only if its hash matches the recorded generation; an

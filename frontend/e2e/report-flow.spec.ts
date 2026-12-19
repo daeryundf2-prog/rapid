@@ -125,6 +125,14 @@ test("report checklist distinguishes an unavailable review board from zero candi
   await retry.focus();
   await retry.press("Enter");
   await expect(preview.getByRole("table")).toContainText(note);
+  const inclusion = checklist
+    .getByTestId("report-checklist")
+    .getByRole("listitem")
+    .filter({
+      has: page.getByText("보고서 포함", { exact: true }),
+    });
+  await expect(inclusion).toContainText("그중 case.json 북마크 1건");
+  await expect(preview.getByRole("heading")).toHaveText("보고서에 들어갈 항목 1건");
   await expect(failure).toHaveCount(0);
   await expect(checklist).toBeFocused();
   const retryMs = performance.now() - retryStarted;
