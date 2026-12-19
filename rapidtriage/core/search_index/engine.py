@@ -39,7 +39,6 @@ import base64
 import datetime as dt
 import functools
 import hashlib
-import heapq
 import json
 import math
 import re
@@ -215,7 +214,10 @@ HashsetResolver = Callable[[str], Path | None]
 
 @functools.lru_cache(maxsize=256)
 def _word_regex(term: str) -> re.Pattern[str]:
-    return re.compile(r"(?<!\w)" + re.escape(term) + r"(?!\w)", re.IGNORECASE)
+    # Seek the first literal before checking the boundary, so repeated prefixes
+    # fail early. DOTALL lets the lookbehind span a literal newline as well.
+    left = r"(?<!\w.)" if term else r"(?<!\w)"
+    return re.compile(re.escape(term[:1]) + left + re.escape(term[1:]) + r"(?!\w)", re.IGNORECASE | re.DOTALL)
 
 
 @functools.lru_cache(maxsize=256)
@@ -229,8 +231,6 @@ def sx_word(text: object, term: object) -> int:
     return 1 if _word_regex(nfc(term)).search(text) else 0
 
 
-_WORD_RE = re.compile(r"\w+")
-# WHY: the first character of each _WORD_RE match, so word starts up to a hit offset are counted in C.
 _WORD_START_RE = re.compile(r"(?<!\w)\w")
 
 
@@ -244,30 +244,47 @@ def sx_near(text: object, left: object, right: object, distance: object) -> int:
     if first_a < 0 or first_b < 0:
         return 0
 
-    def hits(needle: str, index: int, side: int) -> Iterator[tuple[int, int]]:
-        for _ in range(1000):
-            yield index, side
+    first_word = _WORD_START_RE.search(folded)
+    if first_word is None:
+        return 0
+    limit = int(distance or 0)
+    if limit < 0:
+        return 0
+
+    def remaining_hits(needle: str, index: int) -> Iterator[int]:
+        for _ in range(999):  # The first hit is already known.
             index = folded.find(needle, index + 1)
             if index < 0:
                 break
+            yield index
 
-    if _WORD_RE.search(folded) is None:
-        return 0
-    starts = scanned = 0
-    limit = int(distance or 0)
-    last: list[int | None] = [None, None]
-    # WHY: hits arrive in offset order, so the most recent opposite hit is the closest preceding one.
-    for offset, side in heapq.merge(hits(a, first_a, 0), hits(b, first_b, 1)):
-        if offset >= scanned:
-            starts += len(_WORD_START_RE.findall(folded, scanned, offset + 1))
-            scanned = offset + 1
-        # WHY: a hit offset before the first word (leading punctuation) maps to word zero, like one inside it.
-        position = max(starts - 1, 0)
-        other = last[1 - side]
-        if other is not None and position - other <= limit:
+    lo, hi = first_a, first_b
+    earlier, later = remaining_hits(a, lo), remaining_hits(b, hi)
+    if lo > hi:
+        lo, hi, earlier, later = hi, lo, later, earlier
+    while lo != hi:
+        # Only the last hit at or before hi can be closest. Save the first
+        # hit past hi to bound the next interval with the roles reversed.
+        for following in earlier:
+            if following > hi:
+                break
+            lo = following
+        else:
+            following = None
+        # Count word starts in (lo, hi]. Leading punctuation belongs to word zero.
+        pos = max(lo, first_word.start()) + 1
+        remaining = limit
+        while (start := _WORD_START_RE.search(folded, pos, hi + 1)) is not None:
+            if not remaining:
+                break
+            remaining -= 1
+            pos = start.end()
+        else:
             return 1
-        last[side] = position
-    return 0
+        if following is None:
+            return 0
+        lo, hi, earlier, later = hi, following, later, earlier
+    return 1
 
 
 def sx_data(text: object, name: object, value: object, prefix: object) -> int:
