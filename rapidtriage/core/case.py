@@ -288,14 +288,19 @@ def upsert_bookmark(
         source_pointer=source_pointer,
         snapshot=snapshot,
     )
-    # WHY: an ID can label a reviewed row, but cannot transfer its note and verdict to another row.
+    # WHY: a fresh verdict can reassign a named bookmark. A tag edit must never move a
+    # decision to another row, and two bookmarked rows cannot share the same ID.
     prior_id = str(existing.get("bookmark_id") or "").strip() if existing is not None else ""
-    bookmark_id = (bookmark_id or "").strip() or prior_id or stable_key
-    if any(
-        isinstance(item, dict) and item is not existing and item.get("bookmark_id") == bookmark_id
-        for item in bookmarks
-    ):
-        raise CaseBookmarkError("이 북마크 ID는 다른 행에 사용 중입니다. 다른 ID를 지정하세요.")
+    requested_id = (bookmark_id or "").strip()
+    bookmark_id = requested_id or prior_id or stable_key
+    reassigned = False
+    for other in bookmarks:
+        if not isinstance(other, dict) or other is existing or other.get("bookmark_id") != bookmark_id:
+            continue
+        if existing is not None or not requested_id or review_status is None:
+            raise CaseBookmarkError("이 북마크 ID는 다른 행에 사용 중입니다. 다른 ID를 지정하세요.")
+        existing = other
+        reassigned = True
     merged_tags = normalize_tags(tags)
     reference = build_bookmark_reference(
         source_command=source_command,
@@ -350,21 +355,16 @@ def upsert_bookmark(
     prior_review = existing.get("review")
     prior_review_mapping = prior_review if isinstance(prior_review, Mapping) else {}
     review = merge_review_state(
-        prior_review_mapping,
+        {} if reassigned else prior_review_mapping,
         review_status=review_status,
         include_in_report=include_in_report,
         reviewed_at=now,
     )
     removed = set(normalize_tags(remove_tags))
-    if merged_tags:
-        next_tags = normalize_tags([*prior_tags, *merged_tags])
-    else:
-        next_tags = list(prior_tags)
+    next_tags = merged_tags if reassigned else normalize_tags([*prior_tags, *merged_tags])
     if removed:
         next_tags = [tag for tag in next_tags if tag not in removed]
-    if merged_tags and not next_tags:
-        next_tags = []
-    next_note = note if note is not None else prior_note
+    next_note = note if note is not None else ("" if reassigned else prior_note)
     changed_fields = changed_review_fields(
         prior_tags=prior_tags,
         next_tags=next_tags,
@@ -373,6 +373,8 @@ def upsert_bookmark(
         prior_review=prior_review_mapping,
         next_review=review,
     )
+    if reassigned:
+        changed_fields.append("reference")
     if changed_fields:
         updated_by = actor
         review_history.append(

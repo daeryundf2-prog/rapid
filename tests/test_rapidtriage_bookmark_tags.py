@@ -48,6 +48,25 @@ def _timeline_payload() -> dict[str, object]:
 
 
 class BookmarkTagToggleTests(unittest.TestCase):
+    def test_explicit_new_verdict_reassigns_id_without_copying_old_review_fields(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            case = Path(tmp_dir) / "case.json"
+            source = Path(tmp_dir) / "timeline.json"
+            timeline = _timeline_payload()
+            source.write_text(json.dumps(timeline), encoding="utf-8")
+            target = {"source_path": source, "source_pointer": "/events/0", "bookmark_id": "decision"}
+            _apply(case, **target, review_status="relevant", include_in_report=True, note="first", tags=["p1"])
+            timeline["events"] = [dict(TIMELINE_EVENT, details={"record_id": 2})]
+            source.write_text(json.dumps(timeline), encoding="utf-8")
+            updated = _apply(case, **target, review_status="needs-review", tags=["p2"])
+            (bookmark,) = updated["bookmarks"]
+            self.assertEqual(bookmark["review"]["status"], "needs-review")
+            self.assertFalse(bookmark["review"]["include_in_report"])
+            self.assertEqual(bookmark["note"], "")
+            self.assertEqual(bookmark["tags"], ["p2"])
+            self.assertEqual(bookmark["review_history"][0]["note"], "first")
+            self.assertIn("reference", bookmark["review_history"][-1]["changed_fields"])
+
     def test_generated_bookmark_id_must_also_be_unique(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             case = Path(tmp_dir) / "case.json"
