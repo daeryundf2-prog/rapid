@@ -219,15 +219,15 @@ class HashedSnapshotTests(unittest.TestCase):
                     self.assertIs(stream.read(), first)
 
     def test_unreadable_apk_yields_a_refusal_and_the_provider_continues(self) -> None:
-        import os
+        import errno
         import zipfile
+        from unittest import mock
 
+        from rapidtriage.artifacts import _shared
         from rapidtriage.artifacts.android import AndroidApkProvider
 
-        if hasattr(os, "geteuid") and os.geteuid() == 0:
-            self.skipTest("root reads mode-000 files")
         with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
+            root = Path(tmp_dir).resolve()
             blocked = root / "a.apk"
             blocked.write_bytes(b"PK\x03\x04 synthetic")
             with zipfile.ZipFile(root / "b.apk", "w") as archive:
@@ -236,11 +236,16 @@ class HashedSnapshotTests(unittest.TestCase):
             export = root / "data" / "data" / "com.example.notes" / "files" / "note.txt"
             export.parent.mkdir(parents=True)
             export.write_text("synthetic note", encoding="utf-8")
-            blocked.chmod(0)
-            try:
+            open_content = _shared.collection_index.open_content
+
+            # WHY: chmod 000 does not stop reads on Windows; deny the evidence read itself on every platform.
+            def deny(path: Path):
+                if Path(path).resolve() == blocked:
+                    raise PermissionError(errno.EACCES, "synthetic access denied", str(path))
+                return open_content(path)
+
+            with mock.patch.object(_shared.collection_index, "open_content", deny):
                 records = list(AndroidApkProvider().collect(root))
-            finally:
-                blocked.chmod(0o600)
         by_type: dict[str, list[object]] = {}
         for record in records:
             by_type.setdefault(record.artifact_type, []).append(record)

@@ -587,7 +587,8 @@ class EmailUnreadableFormatTests(unittest.TestCase):
                 root / "c.eml": MAIL("fixturealpha"),
                 root / "d.emlx": b"20\n" + MAIL("fixturealpha"),
                 root / "e.mbox": b"From a@example.com Mon Jan 1 00:00:00 2024\n" + MAIL("fixturealpha"),
-                root / "Maildir" / "cur" / "1700000000.M1P1.host:2,S": b"From: a@example.com\n" + MAIL("fixturealpha"),
+                # WHY: ":" in "host:2,S" names an NTFS alternate data stream on Windows; "!" is the Windows Maildir flag separator.
+                root / "Maildir" / "cur" / "1700000000.M1P1.host!2,S": b"From: a@example.com\n" + MAIL("fixturealpha"),
             }
             for path, data in denied.items():
                 path.parent.mkdir(parents=True, exist_ok=True)

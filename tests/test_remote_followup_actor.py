@@ -522,12 +522,18 @@ class ReportAttributionTests(_Sandbox):
                             "$acl.GetAccessRules($true,$true,[System.Security.Principal.SecurityIdentifier])"
                             " | ForEach-Object { $_.IdentityReference.Value }",
                         ],
-                        env={**os.environ, "RAPID_TEST_ACL_PATH": str(path)},
-                        check=True,
+                        # WHY: CI runs the tests from PowerShell 7, whose PSModulePath makes Windows PowerShell 5.1 load the
+                        # wrong Microsoft.PowerShell.Security module, so Get-Acl fails before reading the evidence report's ACL.
+                        env={
+                            **{key: value for key, value in os.environ.items() if key.upper() != "PSMODULEPATH"},
+                            "RAPID_TEST_ACL_PATH": str(path),
+                        },
+                        check=False,
                         capture_output=True,
                         text=True,
                         timeout=15,
                     )
+                    self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(set(result.stdout.split()), {"S-1-3-4", "S-1-5-18", "S-1-5-32-544"})
         self.assertFalse(directory.exists())
 

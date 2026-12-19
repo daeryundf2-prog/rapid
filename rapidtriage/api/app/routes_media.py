@@ -73,6 +73,9 @@ from .thumbnail import (
 THUMBNAIL_CACHE_CONTROL = "private, no-cache"
 # WHY: evidence bytes reach the console's origin; only types it renders passively keep their guessed type.
 SOURCE_FILE_PASSIVE_TYPES = frozenset({"application/pdf", "text/plain"})
+# WHY: on Windows mimetypes also reads the registry, where an evidence suffix such as .mjs can map to
+# text/plain; plain text is trusted only for these suffixes.
+SOURCE_FILE_PLAIN_TEXT_SUFFIXES = frozenset({".txt", ".text", ".log"})
 
 
 def source_file_media_type(name: str) -> str:
@@ -83,6 +86,8 @@ def source_file_media_type(name: str) -> str:
     ``image/svg+xml``: the console renders it only as a ``data:`` URL in ``<img>``, where it runs no script.
     """
     guessed = (mimetypes.guess_type(name)[0] or "").lower()
+    if guessed == "text/plain" and Path(name).suffix.lower() not in SOURCE_FILE_PLAIN_TEXT_SUFFIXES:
+        return "application/octet-stream"
     if guessed.startswith(("image/", "audio/", "video/")) or guessed in SOURCE_FILE_PASSIVE_TYPES:
         return guessed
     return "application/octet-stream"

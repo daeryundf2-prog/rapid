@@ -187,6 +187,18 @@ class ArchiveEntryApiTests(unittest.TestCase):
                 self.assertTrue(response.headers["content-disposition"].startswith("attachment;"))
                 self.assertEqual(response.headers["x-content-type-options"], "nosniff")
 
+    def test_a_registry_text_plain_mapping_does_not_type_script_evidence(self) -> None:
+        from unittest import mock
+
+        from rapidtriage.api.app.routes_media import source_file_media_type
+
+        # WHY: the Windows registry can map script evidence suffixes (.mjs) to text/plain for mimetypes.
+        with mock.patch("rapidtriage.api.app.routes_media.mimetypes.guess_type", return_value=("text/plain", None)):
+            for name in ("mod.mjs", "app.js", "page.htm", "noext"):
+                with self.subTest(name=name):
+                    self.assertEqual(source_file_media_type(name), "application/octet-stream")
+            self.assertEqual(source_file_media_type("notes.TXT"), "text/plain")
+
     def test_hex_range_text_and_preview_read_the_member(self) -> None:
         hex_range = self.get("source-hex-range", self.entry("bin/blob.bin"), offset=4096, length=32)
         self.assertEqual(hex_range.status_code, 200, hex_range.text)
