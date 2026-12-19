@@ -135,6 +135,27 @@ class RapidTriageCrossCaseTests(unittest.TestCase):
             self.assertEqual(pair["right_scope"], "case-b.db:CASE-B")
             self.assertGreaterEqual(pair["shared_entity_count"], 3)
 
+    def test_same_named_run_databases_with_the_same_case_id_are_distinct_scopes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            databases = [Path(tmp_dir) / device / "run" / "rapidtriage-case.db" for device in ("pc", "usb")]
+            for path in databases:
+                path.parent.mkdir(parents=True)
+                _build_db(path, case_id="run", shared=True)
+
+            report = correlate_case_databases(databases, case_ids=["run"])
+
+            self.assertEqual(report["summary"]["correlated_scope_pair_count"], 1)
+            scopes = {scope["scope"] for scope in report["scopes"]}
+            self.assertEqual(len(scopes), 2)
+            pair = report["correlated_scope_pairs"][0]
+            self.assertEqual({pair["left_scope"], pair["right_scope"]}, scopes)
+            for section in ("shared_hashes", "shared_paths", "shared_artifact_identifiers"):
+                with self.subTest(section=section):
+                    self.assertTrue(report[section])
+                    for hit in report[section]:
+                        self.assertEqual(hit["scope_count"], 2)
+                        self.assertEqual({occ["scope"] for occ in hit["occurrences"]}, scopes)
+
     def test_disjoint_databases_produce_empty_correlation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             db_a = Path(tmp_dir) / "case-a.db"
