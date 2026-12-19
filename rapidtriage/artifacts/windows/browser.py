@@ -1383,8 +1383,13 @@ def walk_ai_export_payload(
 
 def ai_export_context_for(value: Mapping[str, object], context: Mapping[str, object]) -> dict[str, object]:
     updated = dict(context)
-    for key in ("id", "conversation_id", "conversationId", "thread_id", "threadId", "uuid", "chat_id", "chatId"):
-        if value.get(key):
+    # WHY: export schemas reuse id/uuid for individual messages and mapping
+    # nodes. Only a conversation container can supply a generic thread ID.
+    keys = ("conversation_id", "conversationId", "thread_id", "threadId", "chat_id", "chatId")
+    if any(key in value for key in ("mapping", "messages", "chat_messages", "turns", "items")):
+        keys += ("id", "uuid")
+    for key in keys:
+        if value.get(key) not in (None, ""):
             updated["conversation_id"] = str(value[key])
             break
     for key in ("title", "name", "conversation_title", "conversationTitle", "thread_title", "threadTitle"):
@@ -5790,24 +5795,24 @@ def browser_secret_reportability_decision(
 
 def build_ai_transcript_summary(conversation_rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
     pairs: list[dict[str, object]] = []
-    pending_question: Mapping[str, object] | None = None
+    pending: dict[str, Mapping[str, object]] = {}
     orphan_questions = 0
     orphan_answers = 0
     for row in conversation_rows:
         direction = str(row.get("direction") or "")
+        conversation_id = str(row.get("conversation_id") or "")
         if direction == "question":
-            if pending_question is not None:
+            if conversation_id in pending:
                 orphan_questions += 1
-            pending_question = row
+            pending[conversation_id] = row
             continue
         if direction == "answer":
+            pending_question = pending.pop(conversation_id, None)
             if pending_question is None:
                 orphan_answers += 1
                 continue
             pairs.append(build_ai_transcript_pair(pending_question, row, len(pairs)))
-            pending_question = None
-    if pending_question is not None:
-        orphan_questions += 1
+    orphan_questions += len(pending)
     question_count = sum(1 for row in conversation_rows if row.get("direction") == "question")
     answer_count = sum(1 for row in conversation_rows if row.get("direction") == "answer")
     complete_pair_count = len(pairs)
@@ -5855,11 +5860,16 @@ def build_ai_transcript_pair(question: Mapping[str, object], answer: Mapping[str
     )
     confidence = min(float(question.get("confidence") or 0), float(answer.get("confidence") or 0))
     pair_material = f"{service}\n{question_text}\n{answer_text}\n{','.join(source_hashes)}"
+    conversation_id = str(question.get("conversation_id") or "")
+    if conversation_id:
+        # WHY: identical exchanges in separate threads of one export need distinct evidence citations.
+        pair_material += f"\n{conversation_id}"
     same_source = bool(source_hashes) and len(source_hashes) == 1
     return {
         "pair_id": hashlib.sha256(pair_material.encode("utf-8")).hexdigest()[:24],
         "pair_index": index,
         "ai_service": service,
+        **({"conversation_id": conversation_id} if conversation_id else {}),
         "question": question_text,
         "answer": answer_text,
         "question_source_path": str(question.get("source_path") or ""),
@@ -6891,9 +6901,14 @@ def storage_area(profile_dir: Path, source: Path) -> str:
 
 def deduplicate_conversation_rows(rows: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
     deduped: list[dict[str, object]] = []
-    seen: set[tuple[str, str, str]] = set()
+    seen: set[tuple[str, str, str, str]] = set()
     for row in rows:
-        key = (str(row.get("ai_service") or ""), str(row.get("direction") or ""), str(row.get("text") or "")[:240])
+        key = (
+            str(row.get("ai_service") or ""),
+            str(row.get("conversation_id") or ""),
+            str(row.get("direction") or ""),
+            str(row.get("text") or "")[:240],
+        )
         if key in seen:
             continue
         seen.add(key)
