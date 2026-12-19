@@ -25,7 +25,7 @@ try:
 except Exception as exc:
     RENAME_HELPER_IMPORT_ERROR = f"{type(exc).__name__}: {exc}"
     VENDOR_PROFILES = {}
-    def best_guess_time(path, profile, use_metadata_first=True, prefer_start_from_filetime=False):
+    def best_guess_time(path, profile, use_metadata_first=True, prefer_start_from_filetime=False, allow_ocr=True):
         return (None, "none")
     def get_file_times(path):
         try:
@@ -114,7 +114,9 @@ def main(argv=None) -> int:
         # Filesystem times
         btime, mtime = get_file_times(p)
         # Metadata/overlay decisions
-        decided, method = best_guess_time(p, profile, use_metadata_first=True, prefer_start_from_filetime=args.prefer_start) if profile else (None, "none")
+        decided, method = best_guess_time(
+            p, profile, use_metadata_first=True, prefer_start_from_filetime=args.prefer_start, allow_ocr=not args.no_ocr,
+        ) if profile else (None, "none")
         overlay = None
         if not getattr(args, 'no_ocr', False) and profile:
             # Derive overlay start by forcing OCR path only
