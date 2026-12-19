@@ -8,11 +8,13 @@ from unittest import mock
 
 import rapidtriage.core.run as run_module
 from rapidtriage.cli import main
+from rapidtriage.core.artifact_profiles import iter_payload_records
 from rapidtriage.core.incremental import (
     EVIDENCE_DELTA_MANIFEST_NAME,
     EVIDENCE_DELTA_SCOPE_MANIFEST_NAME,
     build_evidence_delta,
 )
+from tests.test_d14_artefacts import build_wal_only_history
 from tests.windows_artifact_fixtures import build_windows_artifact_fixture
 
 IDENTITY = {"profile_version": "run-evidence-identity-v1", "source_path": "/case/root", "input_kind": "windows"}
@@ -120,6 +122,40 @@ class RapidTriageIncrementalIngestTests(unittest.TestCase):
         self.assertTrue(delta["usable"])
         self.assertEqual(delta["changed"], ["big.bin"])
         self.assertEqual(delta["unchanged_paths"], [])
+
+    def test_resume_refreshes_visits_when_only_the_history_wal_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            root = build_wal_only_history(base, ("sample",))
+            output = base / "run"
+            wal = next(root.rglob("History-wal"))
+            contents = wal.read_bytes()
+
+            def visits(*, resume: bool) -> list[int]:
+                run_module.run_triage_mode(root, mode="fraud", output_dir=output, case_db=False, resume=resume)
+                path = output / "artifacts" / "rapidtriage-artifacts-browser.json"
+                rows = iter_payload_records(json.loads(path.read_bytes()), payload_path=path, expand=True)
+                return sorted(row["details"]["source_row_id"] for row in rows if row["artifact_type"] == "browser-visit")
+
+            self.assertEqual(visits(resume=False), [11, 12])
+            wal.unlink()
+            self.assertEqual(visits(resume=True), [])
+            wal.write_bytes(contents)
+            self.assertEqual(visits(resume=True), [11, 12])
+
+    def test_delta_rebuilds_only_when_sqlite_companions_would_be_split(self) -> None:
+        database = {"relative_path": "History", "sha256": "prior"}
+        for suffix in ("-wal", "-shm", "-journal"):
+            with self.subTest(suffix=suffix):
+                companion = {"relative_path": f"History{suffix}", "sha256": "stable"}
+                previous = {"root": "/case/root", "evidence_identity": IDENTITY, "files": [database, companion]}
+                for index in (0, 1):
+                    files = [database, companion]
+                    files[index] = {**files[index], "sha256": "current"}
+                    self.assertFalse(build_evidence_delta(previous, {**previous, "files": files})["usable"])
+                unrelated = {"relative_path": "note.txt", "sha256": "new"}
+                current = {**previous, "files": [database, companion, unrelated]}
+                self.assertTrue(build_evidence_delta(previous, current)["usable"])
 
     def test_run_resume_unchanged_reuses_all_stages_without_delta(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
