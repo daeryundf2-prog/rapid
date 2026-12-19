@@ -423,9 +423,9 @@ class WindowsBrowserArtifactsProvider:
                 if not profile_dir.is_dir():
                     continue
                 places_path = profile_dir / "places.sqlite"
-                if not places_path.is_file():
-                    continue
-                history_rows = extract_firefox_history(places_path)
+                # WHY: a partial Firefox collection can contain independent SQLite
+                # files for cookies, forms and legacy downloads without places.sqlite.
+                history_rows = extract_firefox_history(places_path) if places_path.is_file() else []
                 if history_rows:
                     yield from build_browser_artifacts(
                         provider=self.name,
@@ -9474,7 +9474,9 @@ def firefox_legacy_download_reader(context: BrowserRowContext):
 def collect_firefox_profile_rows(*, provider: str, user: str, profile: str, places_path: Path) -> list[ArtifactRecord]:
     context = BrowserRowContext(provider=provider, user=user, browser="firefox", profile=profile)
     errors: list[ArtifactRecord] = []
-    records = browser_sqlite_rows(context, places_path, errors, firefox_places_reader(context))
+    records: list[ArtifactRecord] = []
+    if places_path.is_file():
+        records.extend(browser_sqlite_rows(context, places_path, errors, firefox_places_reader(context)))
     cookies = places_path.with_name("cookies.sqlite")
     if cookies.is_file():
         records.extend(browser_sqlite_rows(context, cookies, errors, firefox_cookie_reader(context)))
