@@ -486,18 +486,24 @@ def enable_evidence_path_cache(
     media_hashes: bool = True,
     files_enabled: bool = True,
     scratch_parent: Path | None = None,
+    scratch_root: Path | None = None,
     categories: Sequence[str] = (),
     path_contains: Sequence[str] = (),
     signature_scan: bool = True,
     prefetch_hashes: bool = True,
 ) -> None:
-    """Start a collection for a run root. Rootless callers retain the lazy path-only cache."""
+    """Start a collection for a run root. Rootless callers retain the lazy path-only cache.
+
+    ``scratch_root`` is the evidence root private copies must stay outside of when the run
+    builds no index (``root`` is used when given); ``scratch_parent`` is the run's own scratch.
+    """
     root = root.absolute() if root is not None and root.is_dir() else None
     scope = CollectionScope(root, legacy=not collection_index_enabled())
     scope.build_options = {
         "scan_root": scan_root, "known_good_limit": known_good_limit, "media_hashes": media_hashes,
-        "files_enabled": files_enabled, "scratch_parent": scratch_parent, "categories": tuple(categories),
-        "path_contains": tuple(path_contains), "signature_scan": signature_scan, "prefetch_hashes": prefetch_hashes,
+        "files_enabled": files_enabled, "scratch_parent": scratch_parent, "scratch_root": scratch_root,
+        "categories": tuple(categories), "path_contains": tuple(path_contains),
+        "signature_scan": signature_scan, "prefetch_hashes": prefetch_hashes,
     }
     scopes.set((*scopes.get(), scope))
     if root is None or scope.legacy:

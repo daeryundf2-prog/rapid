@@ -5644,7 +5644,7 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
     observed_source = False
     reason = "changed during collection"
     error_number = errno.EIO
-    scratch = collection_index.scratch_directory(root, None)
+    scratch = collection_index.snapshot_scratch_directory(path, root)
     while True:
         try:
             source_path = Path(path).resolve()

@@ -107,8 +107,7 @@ class HashedSnapshot:
     def _scratch(self) -> Path | None:
         if self._scratch_checked:
             return self._scratch_dir
-        index = collection_index.index_for(self.source)
-        self._scratch_dir = collection_index.scratch_directory(index.root if index is not None else self.source.parent, None)
+        self._scratch_dir = collection_index.snapshot_scratch_directory(self.source)
         self._scratch_checked = True
         return self._scratch_dir
 
