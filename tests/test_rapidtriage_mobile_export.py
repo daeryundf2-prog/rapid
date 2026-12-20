@@ -170,6 +170,29 @@ class RapidTriageMobileExportTests(unittest.TestCase):
             [("earlier", "2025-02-01T11:00:00.123000+00:00"), ("later", "2025-02-01T11:00:00.123001+00:00")],
         )
 
+    def test_out_of_range_epoch_keeps_the_raw_value_and_later_messages(self) -> None:
+        # WHY: chat.db stores nanoseconds since 2001; a raw copy of it in an export overflows a Unix epoch.
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            source = Path(tmp_dir) / "Messages.csv"
+            source.write_text(
+                "Timestamp,MessageId,Body\n"
+                "759999999123456789,apple,Raw chat.db date\n"
+                "1738407600,unix,Seconds\n",
+                encoding="utf-8",
+            )
+            messages = {
+                row.details["message_id"]: row.details
+                for row in collect_mobile_export(source)
+                if row.artifact_type == "mobile-message"
+            }
+
+        apple = messages["apple"]
+        self.assertEqual(
+            (apple["timestamp"], apple["timestamp_raw"], apple["timestamp_status"]),
+            ("", "759999999123456789", "unparsed"),
+        )
+        self.assertEqual(messages["unix"]["timestamp"], "2025-02-01T11:00:00+00:00")
+
     def test_mobile_export_collects_vendor_csv_and_json_rows(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

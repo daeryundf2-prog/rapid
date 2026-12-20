@@ -340,14 +340,19 @@ def normalize_timestamp(value: object) -> str:
     if not text:
         return ""
     if text.isdigit():
-        timestamp = int(text)
-        if timestamp > 10_000_000_000_000:
-            elapsed = dt.timedelta(microseconds=timestamp)
-        elif timestamp > 10_000_000_000:
-            elapsed = dt.timedelta(milliseconds=timestamp)
-        else:
-            elapsed = dt.timedelta(seconds=timestamp)
-        return (dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc) + elapsed).isoformat()
+        try:
+            timestamp = int(text)
+            if timestamp > 10_000_000_000_000:
+                elapsed = dt.timedelta(microseconds=timestamp)
+            elif timestamp > 10_000_000_000:
+                elapsed = dt.timedelta(milliseconds=timestamp)
+            else:
+                elapsed = dt.timedelta(seconds=timestamp)
+            return (dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc) + elapsed).isoformat()
+        except (OverflowError, ValueError):
+            # WHY: a raw value on another epoch (chat.db nanoseconds since 2001) must keep its
+            # row and the rest of the export; it stays verbatim like an unparsed date string.
+            return text
     try:
         return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).isoformat()
     except ValueError:
