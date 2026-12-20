@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -16,8 +19,14 @@ except ModuleNotFoundError:  # pragma: no cover - optional dependency
     HAS_FASTAPI = False
 
 if HAS_FASTAPI:
+    from rapidtriage.core.audit import audit_path_for
+    from rapidtriage.core.case import load_case_payload
+    from rapidtriage.core.case_db import CaseDatabase
+    from rapidtriage.core.case_json_store import pending_case_json_write_path
     from rapidtriage.core.jobs import RunJobStore
     from tests.test_rapidtriage_api import api_test_client
+
+REPO = Path(__file__).resolve().parents[1]
 
 # WHY: (artifact id, verdict, in the report): two 관련 있음 marks are left out, one is in, one is another verdict.
 MARKS = [
@@ -123,6 +132,94 @@ class IncludeRelevantTests(unittest.TestCase):
         self.assertIn("아무것도 바꾸지 않았습니다", response.json()["detail"])
         self.assertEqual((self.left_out(), self.versions()), (3, before))
 
+    def bookmark_included(self) -> bool:
+        return bool(json.loads(self.case_json.read_text(encoding="utf-8"))["bookmarks"][0]["review"]["include_in_report"])
+
+    def fail_after_case_json_saved(self, failure: BaseException, *, commit: bool = False):
+        """Patch the bulk include so case.json and its audit receipt are saved, then the DB step fails.
+
+        ``commit=False``: the DB transaction raises after the files were written (it rolls back).
+        ``commit=True``: the DB transaction commits, then the call raises.
+        """
+        real = CaseDatabase.include_relevant_in_report
+
+        def include(database, case_id, **kwargs):
+            save = kwargs["before_commit"]
+
+            def save_then_fail() -> None:
+                save()
+                if not commit:
+                    raise failure
+
+            kwargs["before_commit"] = save_then_fail
+            real(database, case_id, **kwargs)
+            raise failure
+
+        return mock.patch.object(CaseDatabase, "include_relevant_in_report", include)
+
+    def test_a_db_commit_that_fails_after_case_json_was_saved_puts_case_json_and_its_audit_back(self) -> None:
+        before = self.versions()
+        case_before = self.case_json.read_bytes()
+        audit = audit_path_for(self.case_json)
+        audit_before = audit.read_bytes()
+        with self.fail_after_case_json_saved(sqlite3.OperationalError("disk I/O error")):
+            response = self.include(3)
+        # WHY: "nothing changed" is now true: the DB rolled back and case.json and its receipt were restored.
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertIn("아무것도 바꾸지 않았습니다", response.json()["detail"])
+        self.assertEqual(self.case_json.read_bytes(), case_before)
+        self.assertEqual(audit.read_bytes(), audit_before)
+        self.assertFalse(pending_case_json_write_path(self.case_json).exists())
+        self.assertEqual((self.left_out(), self.versions()), (3, before))
+
+    def test_a_case_json_that_cannot_be_put_back_at_once_is_settled_on_the_next_access(self) -> None:
+        before = self.versions()
+        with (
+            self.fail_after_case_json_saved(sqlite3.OperationalError("disk I/O error")),
+            mock.patch("rapidtriage.core.case_json_store.atomic_write_text", side_effect=OSError(28, "No space")),
+        ):
+            response = self.include(3)
+        self.assertEqual(response.status_code, 503, response.text)
+        detail = response.json()["detail"]
+        self.assertEqual(detail["code"], "case-json-recovery-pending")
+        self.assertRegex(detail["action_id"], r"^[0-9a-f]{32}$")
+        # WHY: until then case.json still says "included" while the SQLite DB does not; the pending record says so.
+        self.assertTrue(pending_case_json_write_path(self.case_json).exists())
+        # WHY: the next read of case.json settles it from the SQLite DB before answering.
+        self.assertEqual((self.left_out(), self.versions()), (3, before))
+        self.assertFalse(self.bookmark_included())
+        self.assertFalse(pending_case_json_write_path(self.case_json).exists())
+
+    def test_a_write_that_committed_before_failing_says_so_and_keeps_its_undo(self) -> None:
+        with self.fail_after_case_json_saved(RuntimeError("late failure"), commit=True):
+            response = self.include(3)
+        self.assertEqual(response.status_code, 500, response.text)
+        detail = response.json()["detail"]
+        self.assertEqual(detail["code"], "bulk-write-committed")
+        # WHY: the write stands (SQLite DB and case.json agree), and the answer names it so it can still be undone.
+        self.assertEqual(self.left_out(), 0)
+        self.assertTrue(self.bookmark_included())
+        last = self.client.get(f"/api/runs/{self.run_id}/report-include-relevant/last").json()["action"]
+        self.assertEqual((last["action_id"], last["count"]), (detail["action_id"], 3))
+
+    def test_the_last_undoable_include_is_named_by_the_server_until_undone_or_changed(self) -> None:
+        url = f"/api/runs/{self.run_id}/report-include-relevant/last"
+        self.assertIsNone(self.client.get(url).json()["action"])
+        first = self.include(3).json()
+        # WHY: a reload is a new page with no memory of the write; the server's SQLite log still names it.
+        last = self.client.get(url).json()["action"]
+        self.assertEqual(
+            {key: last[key] for key in ("action_id", "count", "marks", "bookmarks")},
+            {"action_id": first["action_id"], "count": 3, "marks": 2, "bookmarks": 1},
+        )
+        undo = f"/api/runs/{self.run_id}/report-include-relevant/undo"
+        self.assertEqual(self.client.post(undo, json={"action_id": last["action_id"]}).status_code, 200)
+        self.assertIsNone(self.client.get(url).json()["action"])
+        self.include(3)
+        self.mark("2", note="그 뒤 메모", reviewer="park")
+        # WHY: once an item's verdict changed, the undo would be refused, so none is offered.
+        self.assertIsNone(self.client.get(url).json()["action"])
+
     def test_an_unreadable_case_json_is_503_and_writes_nothing(self) -> None:
         before = self.versions()
         with mock.patch("rapidtriage.api.app.routes_case_db.load_case_payload_or_empty", side_effect=PermissionError(13, "denied")):
@@ -212,6 +309,101 @@ class IncludeRelevantTests(unittest.TestCase):
         self.assertEqual([m["target_id"] for m in merged], [m["target_id"] for m in whole["marks"]])
         self.assertEqual([entry["target_id"] for entry in whole["hidden"]], ["5"])
         self.assertNotIn("row_id", whole["marks"][0])
+
+
+# WHY: the server process dies (no cleanup code runs) between saving case.json and committing the SQLite case DB,
+# or after the commit but before the pending record is removed.
+_CRASH = r"""
+import json, os, sys
+from pathlib import Path
+from unittest import mock
+from rapidtriage.api.app import routes_case_db
+from rapidtriage.core.audit import audit_path_for
+from rapidtriage.core.jobs import RunJobStore
+from tests.test_rapidtriage_api import api_test_client
+out, when = Path(sys.argv[1]), sys.argv[2]
+client = api_test_client(RunJobStore())
+run_id = client.post("/api/sample-case/run", json={"output_dir": str(out), "read_only": True}).json()["run"]["run_id"]
+ensured = client.post(f"/api/runs/{run_id}/case-db/ensure", json={}).json()
+handle = {"database": ensured["database"], "case_id": ensured["case_id"]}
+for target_id in ("2", "3"):
+    client.post(
+        "/api/case-db/review-batch",
+        json={**handle, "targets": [{"target_type": "artifact", "target_id": target_id}], "status": "relevant"},
+    )
+bookmark = client.post(
+    f"/api/runs/{run_id}/bookmarks", json={"source": "files", "pointer": "/candidates/0", "review_status": "relevant"}
+).json()
+case_path = Path(bookmark["case_path"])
+print(json.dumps({
+    "database": handle["database"],
+    "case_path": str(case_path),
+    "case": case_path.read_text(encoding="utf-8"),
+    "audit": audit_path_for(case_path).read_text(encoding="utf-8"),
+}), flush=True)
+if when == "before-commit":
+    real = routes_case_db.write_audit_record
+
+    def audit_then_die(*args, **kwargs):
+        real(*args, **kwargs)
+        os._exit(9)
+
+    patcher = mock.patch.object(routes_case_db, "write_audit_record", audit_then_die)
+else:
+    patcher = mock.patch.object(routes_case_db, "end_case_json_write", lambda *args, **kwargs: os._exit(9))
+with patcher:
+    client.post(f"/api/runs/{run_id}/report-include-relevant", json={"expected_count": 3})
+os._exit(0)
+"""
+
+
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for RapidTriage API tests")
+class CrashBetweenCaseJsonAndDbTests(unittest.TestCase):
+    def crash(self, when: str) -> dict[str, str]:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        process = subprocess.run(
+            [sys.executable, "-c", _CRASH, str(Path(temp.name) / "sample"), when],
+            cwd=REPO,
+            env={**os.environ, "PYTHONPATH": str(REPO)},
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+        self.assertEqual(process.returncode, 9, process.stderr[-2000:])
+        return json.loads(process.stdout.splitlines()[0])
+
+    @staticmethod
+    def included_marks(database: str) -> int:
+        with sqlite3.connect(database) as connection:
+            return connection.execute(
+                "SELECT COUNT(*) FROM review_mark WHERE target_id IN ('2', '3') AND include_in_report = 1"
+            ).fetchone()[0]
+
+    @staticmethod
+    def bookmark_included(case_path: Path) -> bool:
+        return bool(json.loads(case_path.read_text(encoding="utf-8"))["bookmarks"][0]["review"]["include_in_report"])
+
+    def test_a_crash_after_saving_case_json_but_before_the_db_commit_is_rolled_back_on_restart(self) -> None:
+        state = self.crash("before-commit")
+        case_path = Path(state["case_path"])
+        # WHY: what the dead process left: case.json says "included", the SQLite DB never committed.
+        self.assertTrue(pending_case_json_write_path(case_path).exists())
+        self.assertTrue(self.bookmark_included(case_path))
+        self.assertEqual(self.included_marks(state["database"]), 0)
+        # WHY: the next process to read case.json settles it first: back to what the SQLite DB holds.
+        self.assertFalse(load_case_payload(case_path)["bookmarks"][0]["review"]["include_in_report"])
+        self.assertEqual(case_path.read_text(encoding="utf-8"), state["case"])
+        self.assertEqual(audit_path_for(case_path).read_text(encoding="utf-8"), state["audit"])
+        self.assertFalse(pending_case_json_write_path(case_path).exists())
+
+    def test_a_crash_after_the_db_commit_keeps_the_write_on_restart(self) -> None:
+        state = self.crash("after-commit")
+        case_path = Path(state["case_path"])
+        self.assertTrue(pending_case_json_write_path(case_path).exists())
+        self.assertEqual(self.included_marks(state["database"]), 2)
+        self.assertTrue(load_case_payload(case_path)["bookmarks"][0]["review"]["include_in_report"])
+        self.assertFalse(pending_case_json_write_path(case_path).exists())
 
 
 if __name__ == "__main__":

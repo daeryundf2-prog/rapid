@@ -9,7 +9,8 @@ from pathlib import Path
 from typing import Any
 
 from .artifact_profiles import iter_payload_records
-from .docs import write_result
+from .atomic_files import atomic_write_json
+from .case_json_store import settle_if_pending
 from .schema_validation import SchemaValidationError, load_schema, validate
 from .submission import bookmark_in_report, relevant_left_out
 
@@ -93,6 +94,9 @@ CASE_SOURCE_SCHEMAS = {
 
 def load_case_payload(path: Path) -> dict[str, object]:
     resolved = path.expanduser().resolve()
+    # WHY: a bulk report write that died between saving this file and committing the case DB left a
+    # pending record; settling it first means no reader sees a verdict change the SQLite DB never committed.
+    settle_if_pending(resolved)
     if not resolved.is_file():
         raise FileNotFoundError(f"case JSON does not exist: {resolved}")
     try:
@@ -110,7 +114,8 @@ def load_case_payload(path: Path) -> dict[str, object]:
 
 
 def save_case_payload(path: Path, payload: Mapping[str, object]) -> None:
-    write_result(dict(payload), path.expanduser().resolve())
+    """Replace the case JSON atomically and durably; a crash mid-save leaves the previous file whole."""
+    atomic_write_json(path.expanduser().resolve(), payload)
 
 
 def create_or_update_case_payload(
@@ -476,6 +481,22 @@ def bulk_included_bookmarks(payload: Mapping[str, object], action_id: str) -> tu
         else:
             changed_since += 1
     return unchanged, changed_since
+
+
+def last_bulk_report_action(payload: Mapping[str, object]) -> str | None:
+    """The newest bulk report write the bookmarks' history names, unless the newest such entry is its undo."""
+    newest: tuple[str, str, str] | None = None
+    for bookmark in _bookmark_dicts(payload):
+        history = bookmark.get("review_history")
+        for entry in history if isinstance(history, list) else []:
+            if not isinstance(entry, Mapping):
+                continue
+            for key in ("bulk_action", "undo_of_bulk_action"):
+                value = entry.get(key)
+                at = str(entry.get("at") or "")
+                if isinstance(value, str) and value and (newest is None or at >= newest[0]):
+                    newest = (at, key, value)
+    return newest[2] if newest is not None and newest[1] == "bulk_action" else None
 
 
 def undo_bulk_included_bookmarks(

@@ -33,7 +33,7 @@ class RapidTriageAuditTests(unittest.TestCase):
             audit_path = Path(tmp_dir) / "receipt.audit.json"
             write_audit_record(audit_path, command="first")
             original = audit_path.read_bytes()
-            with patch("rapidtriage.core.audit.os.replace", side_effect=OSError("synthetic replace failure")):
+            with patch("rapidtriage.core.atomic_files.os.replace", side_effect=OSError("synthetic replace failure")):
                 with self.assertRaises(OSError):
                     write_audit_record(audit_path, command="second")
             self.assertEqual(audit_path.read_bytes(), original)
@@ -50,7 +50,7 @@ class RapidTriageAuditTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp_dir:
             audit_path = Path(tmp_dir) / "receipt.audit.json"
-            with patch("rapidtriage.core.audit.os.fsync", side_effect=refuse_folders), self.assertLogs("rapidtriage.core.audit", "WARNING"):
+            with patch("rapidtriage.core.atomic_files.os.fsync", side_effect=refuse_folders), self.assertLogs("rapidtriage.core.atomic_files", "WARNING"):
                 write_audit_record(audit_path, command="second")
             self.assertEqual(json.loads(audit_path.read_text(encoding="utf-8"))["command"], "second")
 

@@ -16,6 +16,7 @@ from ...core.audit import audit_path_for, write_audit_record
 from ...core.case import (
     bulk_included_bookmarks,
     include_relevant_bookmarks,
+    last_bulk_report_action,
     relevant_bookmark_left_out,
     save_case_payload,
     undo_bulk_included_bookmarks,
@@ -39,6 +40,12 @@ from ...core.case_db.run_locator import (
     RunLocatorIndex,
     canonical_run_case,
 )
+from ...core.case_json_store import (
+    CaseJsonRecoveryError,
+    begin_case_json_write,
+    end_case_json_write,
+    settle_pending_case_json_write,
+)
 from ...core.jobs import RunJobStore
 from ...core.keyword_packs import (
     KeywordPackError,
@@ -56,7 +63,7 @@ from ...core.search import (
     load_run_summary,
 )
 from ...core.submission import REPORT_MAX_ITEMS, bookmark_in_report
-from .case_json_writes import CASE_JSON_WRITE_LOCK, recorded_actor
+from .case_json_writes import case_json_write_lock, recorded_actor
 from .case_workspace import checked_output_path, checked_run_summary_path
 from .helpers import (
     default_case_path,
@@ -321,14 +328,66 @@ def build_case_db_router(
         except CaseDatabaseError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    def _save_bulk_bookmarks(case_path: Path, payload: dict[str, object], *, action: str, count: int, actor: str) -> None:
+    def _save_bulk_bookmarks(
+        case_path: Path,
+        payload: dict[str, object],
+        *,
+        action: str,
+        count: int,
+        actor: str,
+        commit: tuple[Path, str] | None,
+    ) -> None:
+        """Save case.json and its audit receipt; ``commit`` = (case DB, token) when a DB transaction commits them.
+
+        Then the files as they were are kept in a pending record first (``case_json_store``), so a
+        DB commit that fails or never happens puts them back.
+        """
+        audit_path = audit_path_for(case_path)
+        if commit is not None:
+            begin_case_json_write(case_path, database=commit[0], token=commit[1], files=(case_path, audit_path))
         save_case_payload(case_path, payload)
         write_audit_record(
-            audit_path_for(case_path),
+            audit_path,
             command="case",
             options={"action": action, "bookmarks": count, "actor": actor},
             output_files=[("case-json", case_path)],
         )
+
+    def _two_step_write(case_path: Path, action_id: str, write: Callable[[], int]) -> int:
+        """Run a case DB write that also saves case.json (``before_commit``); a failed one leaves both as they were.
+
+        A failure settles the pending record at once: the DB did not commit, so case.json and its
+        audit receipt are put back and the error stands ("nothing changed" is then true). If they
+        cannot be put back now, or the DB did commit, the answer says so (503 / 500 with ``action_id``);
+        the next access to case.json settles the record.
+        """
+        try:
+            marks = write()
+        except BaseException as failure:
+            try:
+                outcome = settle_pending_case_json_write(case_path)
+            except CaseJsonRecoveryError as exc:
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "code": "case-json-recovery-pending",
+                        "message": "판정 목록 저장이 실패했고 case.json을 아직 되돌리지 못했습니다. "
+                        f"다음에 case.json을 열 때 판정 목록에 맞춰 자동으로 되돌립니다: {exc}",
+                        "action_id": action_id,
+                    },
+                ) from failure
+            if outcome == "kept":
+                raise HTTPException(
+                    status_code=500,
+                    detail={
+                        "code": "bulk-write-committed",
+                        "message": f"저장은 끝났지만 마무리 중 오류가 났습니다. 화면을 새로 고쳐 확인하세요: {failure}",
+                        "action_id": action_id,
+                    },
+                ) from failure
+            raise
+        end_case_json_write(case_path)
+        return marks
 
     @router.post("/api/runs/{run_id}/report-include-relevant")
     def include_relevant_in_report(run_id: str, request: ReportIncludeRelevantRequest) -> dict[str, object]:
@@ -348,7 +407,8 @@ def build_case_db_router(
         reviewer = resolve_request_reviewer(request.reviewer)
         actor = recorded_actor()
         action_id = uuid.uuid4().hex
-        with CASE_JSON_WRITE_LOCK:
+        commit_token = uuid.uuid4().hex
+        with case_json_write_lock(case_path):
             payload = _case_json_or_503(case_path)
             raw_bookmarks = payload.get("bookmarks")
             bookmarks = sum(
@@ -357,28 +417,37 @@ def build_case_db_router(
                 if isinstance(item, Mapping) and relevant_bookmark_left_out(item)
             )
 
-            def save_bookmarks() -> None:
+            def save_bookmarks(commit: tuple[Path, str] | None) -> None:
                 if include_relevant_bookmarks(payload, actor=actor, action_id=action_id):
                     _save_bulk_bookmarks(
-                        case_path, payload, action="include-relevant-in-report", count=bookmarks, actor=actor
+                        case_path,
+                        payload,
+                        action="include-relevant-in-report",
+                        count=bookmarks,
+                        actor=actor,
+                        commit=commit,
                     )
 
-            def write() -> int:
-                if not database_path.is_file():
-                    if bookmarks != request.expected_count:
-                        raise RelevantCountChangedError(request.expected_count, bookmarks)
-                    save_bookmarks()
-                    return 0
+            def write_marks() -> int:
                 try:
                     return open_request_case_database(database_path).include_relevant_in_report(
                         case_id,
                         reviewer=reviewer,
                         action_id=action_id,
                         expected_count=request.expected_count - bookmarks,
-                        before_commit=save_bookmarks,
+                        before_commit=lambda: save_bookmarks((database_path, commit_token)),
+                        commit_token=commit_token,
                     )
                 except RelevantCountChangedError as exc:
                     raise RelevantCountChangedError(request.expected_count, exc.current + bookmarks) from exc
+
+            def write() -> int:
+                if not database_path.is_file():
+                    if bookmarks != request.expected_count:
+                        raise RelevantCountChangedError(request.expected_count, bookmarks)
+                    save_bookmarks(None)
+                    return 0
+                return _two_step_write(case_path, action_id, write_marks)
 
             marks = _bulk_report_write(write)
         return {
@@ -390,6 +459,53 @@ def build_case_db_router(
             "bookmarks": bookmarks,
             "action_id": action_id,
         }
+
+    @router.get("/api/runs/{run_id}/report-include-relevant/last")
+    def last_include_relevant_in_report(run_id: str) -> dict[str, object]:
+        """The run's newest '관련 있음 N건 보고서에 포함' write while its one-click undo would still succeed.
+
+        WHY: the console offers that undo after a reload or a visit to another page, not only right
+        after the write. ``action`` is ``null`` when there is none, it was undone, or any of its marks
+        or bookmarks changed since (the undo would be refused). ``count`` is what the undo takes back.
+        """
+        job = get_job(store, run_id)
+        if job.summary is None:
+            raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+        database_path, case_id = canonical_run_case(job.summary, run_id)
+        payload = _case_json_or_503(default_case_path(store, run_id))
+        answer: dict[str, object] = {
+            "command": "case-db.report-include-relevant-last",
+            "run_id": run_id,
+            "case_id": case_id,
+            "action": None,
+        }
+        marks = changed = 0
+        created_at: str | None = None
+        if database_path.is_file():
+            try:
+                logged = open_request_case_database(database_path).last_report_bulk_include(case_id)
+            except sqlite3.Error as exc:
+                raise HTTPException(status_code=503, detail=f"판정 목록을 읽지 못했습니다: {exc}") from exc
+            if logged is None:
+                return answer
+            action_id = str(logged["action_id"])
+            marks, changed, created_at = int(logged["marks"]), int(logged["changed"]), str(logged["created_at"])
+        else:
+            found = last_bulk_report_action(payload)
+            if found is None:
+                return answer
+            action_id = found
+        included, bookmarks_changed = bulk_included_bookmarks(payload, action_id)
+        if changed or bookmarks_changed or not marks + len(included):
+            return answer
+        answer["action"] = {
+            "action_id": action_id,
+            "count": marks + len(included),
+            "marks": marks,
+            "bookmarks": len(included),
+            "created_at": created_at,
+        }
+        return answer
 
     @router.post("/api/runs/{run_id}/report-include-relevant/undo")
     def undo_include_relevant_in_report(run_id: str, request: ReportIncludeUndoRequest) -> dict[str, object]:
@@ -406,25 +522,38 @@ def build_case_db_router(
         case_path = default_case_path(store, run_id)
         reviewer = resolve_request_reviewer(request.reviewer)
         actor = recorded_actor()
-        with CASE_JSON_WRITE_LOCK:
+        commit_token = uuid.uuid4().hex
+        with case_json_write_lock(case_path):
             payload = _case_json_or_503(case_path)
             included, changed = bulk_included_bookmarks(payload, request.action_id)
 
-            def save_bookmarks() -> None:
+            def save_bookmarks(commit: tuple[Path, str] | None) -> None:
                 if undo_bulk_included_bookmarks(payload, included, actor=actor, action_id=request.action_id):
                     _save_bulk_bookmarks(
-                        case_path, payload, action="undo-include-relevant-in-report", count=len(included), actor=actor
+                        case_path,
+                        payload,
+                        action="undo-include-relevant-in-report",
+                        count=len(included),
+                        actor=actor,
+                        commit=commit,
                     )
+
+            def write_marks() -> int:
+                return open_request_case_database(database_path).undo_report_bulk_include(
+                    case_id,
+                    reviewer=reviewer,
+                    action_id=request.action_id,
+                    before_commit=lambda: save_bookmarks((database_path, commit_token)),
+                    commit_token=commit_token,
+                )
 
             def write() -> int:
                 if changed:
                     raise BulkActionChangedError(changed)
                 if not database_path.is_file():
-                    save_bookmarks()
+                    save_bookmarks(None)
                     return 0
-                return open_request_case_database(database_path).undo_report_bulk_include(
-                    case_id, reviewer=reviewer, action_id=request.action_id, before_commit=save_bookmarks
-                )
+                return _two_step_write(case_path, request.action_id, write_marks)
 
             marks = _bulk_report_write(write)
         if not marks and not included:

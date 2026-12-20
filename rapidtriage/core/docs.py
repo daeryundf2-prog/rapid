@@ -29,6 +29,7 @@ from ..artifacts.windows.system_extras import (
 )
 from . import collection_index
 from .artifacts import UNREADABLE_PARTIAL_STATUS, checked_artifact_row
+from .atomic_files import atomic_write_json
 from .collection_scope import scopes as collection_scopes
 from .collector_errors import collector_error_entry
 from .doc_text import (
@@ -49,7 +50,6 @@ from .doc_text import (
 )
 from .files import file_time_origin_for_input_kind, is_tool_output_dir
 from .input_root import InputRoot, resolve_input_root
-from .json_safe import json_default
 from .link_safe_walk import RootLinkGuard
 from .models import DocumentCandidate, DocumentMatch
 from .provider_progress import PROVIDER_SCAN_REPORT_EVERY
@@ -918,10 +918,8 @@ def search_docs_index_payload(
 
 
 def write_result(payload: dict[str, object], output: Path, *, indent: int | None = 2) -> None:
-    output.parent.mkdir(parents=True, exist_ok=True)
-    with output.open("w", encoding="utf-8", buffering=4 * 1024 * 1024) as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=indent, default=json_default)
-        handle.write("\n")
+    """Replace ``output`` with ``payload`` as JSON, atomically and durably (:func:`atomic_write_json`)."""
+    atomic_write_json(output, payload, indent=indent)
 
 
 def extract_document_text(

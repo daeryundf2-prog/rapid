@@ -18,6 +18,7 @@ from ..core.case import (
 from ..core.case_catalog import CaseCatalog, CaseCatalogError
 from ..core.case_db import CaseDatabaseError, open_case_database
 from ..core.case_export import CaseExportError, export_case_uco_jsonld
+from ..core.case_json_store import locked_case_json
 from ..core.cross_case import (
     CrossCaseError,
     correlate_case_databases,
@@ -47,22 +48,25 @@ def handle_case(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
             return 0
 
         source_path = Path(args.source).expanduser().resolve() if args.source else None
-        try:
-            payload = create_or_update_case_payload(
-                case_path,
-                case_id=args.case_id,
-                title=args.title,
-                source_path=source_path,
-                source_pointer=args.pointer,
-                bookmark_id=args.bookmark_id,
-                tags=args.tag or [],
-                note=args.note,
-                review_status=args.review_status,
-                include_in_report=args.include_in_report if args.include_in_report else None,
-            )
-        except (FileNotFoundError, CaseBookmarkError) as exc:
-            parser.error(str(exc))
-        save_case_payload(case_path, payload)
+        # WHY: the console server writes this file too; the lock is shared across processes so
+        # neither drops the other's bookmark verdict change.
+        with locked_case_json(case_path):
+            try:
+                payload = create_or_update_case_payload(
+                    case_path,
+                    case_id=args.case_id,
+                    title=args.title,
+                    source_path=source_path,
+                    source_pointer=args.pointer,
+                    bookmark_id=args.bookmark_id,
+                    tags=args.tag or [],
+                    note=args.note,
+                    review_status=args.review_status,
+                    include_in_report=args.include_in_report if args.include_in_report else None,
+                )
+            except (FileNotFoundError, CaseBookmarkError) as exc:
+                parser.error(str(exc))
+            save_case_payload(case_path, payload)
         audit_output = audit_path_for(case_path)
         write_audit_record(
             audit_output,

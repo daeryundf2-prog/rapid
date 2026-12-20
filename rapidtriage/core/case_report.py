@@ -3,13 +3,14 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import html
-import json
+import io
 import re
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
+from .atomic_files import atomic_write_bytes, atomic_write_json, atomic_write_text
 from .korean_report import TEMPLATE_ID as KOREAN_EXPERT_TEMPLATE_ID
 from .korean_report import build_korean_expert_report
 from .report_markdown import inline_segments, markdown_code, markdown_text
@@ -464,15 +465,16 @@ def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_b
     manifest = build_case_report_export_manifest(paths)
     if generated_by:
         manifest["generated_by"] = generated_by
-    paths["manifest"].write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_json(paths["manifest"], manifest)
     return {key: str(path) for key, path in paths.items()}
 
 
 def write_case_report_variant(markdown: str, path: Path, variant: str) -> None:
+    """Replace one export of the report atomically (a crash mid-write never leaves a partial export)."""
     if variant == "md":
-        path.write_text(markdown, encoding="utf-8")
+        atomic_write_text(path, markdown)
     elif variant == "html":
-        path.write_text(render_case_report_html(markdown), encoding="utf-8")
+        atomic_write_text(path, render_case_report_html(markdown))
     elif variant == "docx":
         write_case_report_docx(markdown, path)
     elif variant == "pdf":
@@ -632,20 +634,22 @@ def write_case_report_docx(markdown: str, path: Path) -> None:
         ("docProps/app.xml", DOCX_APP_PROPERTIES),
         ("word/document.xml", docx_document_xml(markdown)),
     )
-    with zipfile.ZipFile(path, "w") as archive:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
         for name, content in members:
             # WHY: a missing export can be restored without changing its recorded SHA-256 only
             # if DOCX member metadata does not depend on the time or platform of the re-export.
             info = zipfile.ZipInfo(name)
             info.create_system = 3
             archive.writestr(info, content, compress_type=zipfile.ZIP_DEFLATED)
+    atomic_write_bytes(path, buffer.getvalue())
 
 
 def write_case_report_pdf(markdown: str, path: Path) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     pdf_lines = markdown_to_pdf_lines(markdown)
     pages = paginate_pdf_lines(pdf_lines)
-    path.write_bytes(build_pdf_document(pages))
+    atomic_write_bytes(path, build_pdf_document(pages))
 
 
 def markdown_to_pdf_lines(markdown: str) -> list[tuple[str, int]]:

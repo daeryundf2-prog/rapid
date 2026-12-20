@@ -46,7 +46,6 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterable, Mapping
-from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, TypedDict
@@ -60,6 +59,7 @@ from ...core.analysis_state import (
     TERMINAL_STATE_FILE_NAME,
     read_analysis_state,
 )
+from ...core.atomic_files import atomic_write_json
 from ...core.jobs import RunJob, RunJobStore, is_relative_to
 from ...core.json_safe import json_default
 from ...core.local_paths import (
@@ -99,36 +99,12 @@ class AnalysisFailure(Exception):
     """A kind runner's expected failure; ``str(exc)`` is the Korean error shown to the examiner."""
 
 
-def _state_text(payload: Mapping[str, object]) -> str:
-    return json.dumps(payload, ensure_ascii=False, indent=2, default=json_default) + "\n"
-
-
-def atomic_write_json(path: Path, payload: Mapping[str, object], *, attempts: int = REPLACE_ATTEMPTS) -> None:
-    """Write ``payload`` as JSON via temp file + ``os.replace`` (retried on Windows sharing errors)."""
-    tmp_path = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
-    try:
-        tmp_path.write_text(_state_text(payload), encoding="utf-8")
-        for attempt in range(attempts):
-            try:
-                os.replace(tmp_path, path)
-                return
-            except PermissionError:
-                # Windows refuses to replace a file another reader holds open.
-                if attempt == attempts - 1:
-                    raise
-                time.sleep(0.05)
-    except OSError:
-        with suppress(OSError):
-            tmp_path.unlink(missing_ok=True)
-        raise
-
-
 def write_terminal_json(path: Path, payload: Mapping[str, object]) -> None:
     """Publish a terminal checkpoint without truncating a locked progress file."""
     try:
         atomic_write_json(path, payload, attempts=TERMINAL_REPLACE_ATTEMPTS)
     except PermissionError:
-        atomic_write_json(path.with_name(TERMINAL_STATE_FILE_NAME), payload)
+        atomic_write_json(path.with_name(TERMINAL_STATE_FILE_NAME), payload, attempts=REPLACE_ATTEMPTS)
 
 
 # --- process ownership ----------------------------------------------------------
@@ -676,7 +652,7 @@ class AnalysisContext:
                 if terminal:
                     write_terminal_json(self.state_path, self.state)
                 else:
-                    atomic_write_json(self.state_path, self.state)
+                    atomic_write_json(self.state_path, self.state, attempts=REPLACE_ATTEMPTS)
             except OSError as exc:  # state bookkeeping must not kill the analysis
                 LOGGER.warning("analysis state write failed for %s: %s", self.state_path, exc)
                 return False

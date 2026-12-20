@@ -14,6 +14,7 @@ from typing import NamedTuple
 
 from ..artifact_profiles import iter_artifact_output_row_views
 from ..artifact_store import read_jsonl_artifacts, validate_artifact_record
+from ..case_json_store import record_case_json_commit
 from ..docs import OFFICE_SEARCH_TEXT_KINDS, OFFICE_SEARCH_TEXT_VERSION
 from ..json_stream import JsonStreamError, iter_array_items
 from ..recovery import (
@@ -104,6 +105,9 @@ from .report_bulk_action import (
     BulkActionChangedError,
     bulk_action_marks,
     bulk_action_marks_changed,
+    last_bulk_action,
+    mark_bulk_action_undone,
+    record_bulk_action,
     record_bulk_action_marks,
 )
 from .reporting import (
@@ -1579,6 +1583,7 @@ class CaseDatabase:
         action_id: str,
         expected_count: int | None = None,
         before_commit: Callable[[], None] | None = None,
+        commit_token: str | None = None,
     ) -> int:
         """Every active ``relevant`` mark left out of the report goes into it, in one write transaction.
 
@@ -1586,8 +1591,10 @@ class CaseDatabase:
         ``expected_count`` (what the examiner was shown) is the set written:
         :class:`RelevantCountChangedError` when they differ, nothing written. Each mark is written
         like a console ``include_in_report`` mark (history version, audit row, reviewer) and recorded
-        under ``action_id`` for :meth:`undo_report_bulk_include`. ``before_commit`` runs after the
-        writes inside the transaction; its raise rolls them back. Returns the number of marks written.
+        under ``action_id`` for :meth:`undo_report_bulk_include`; the write is logged for
+        :meth:`last_report_bulk_include`. ``before_commit`` runs after the writes inside the
+        transaction; its raise rolls them back. ``commit_token`` is recorded in the same transaction
+        (``case_json_store``: the case JSON write that commits with it). Returns the number of marks written.
         """
         normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.write_transaction() as connection:
@@ -1611,6 +1618,11 @@ class CaseDatabase:
                     action_id,
                     ((str(mark.row["target_type"]), str(mark.row["target_id"]), mark.version) for mark in written),
                 )
+            record_bulk_action(
+                connection, normalized_case_id, action_id, created_at=now_iso(), reviewer=reviewer, marks=len(targets)
+            )
+            if commit_token is not None:
+                record_case_json_commit(connection, commit_token, now_iso())
             if before_commit is not None:
                 before_commit()
         return len(targets)
@@ -1622,12 +1634,14 @@ class CaseDatabase:
         reviewer: str | None,
         action_id: str,
         before_commit: Callable[[], None] | None = None,
+        commit_token: str | None = None,
     ) -> int:
         """Take the marks bulk write ``action_id`` put into the report back out, in one write transaction.
 
         Only while every one of them is still at the version that write gave it: else
         :class:`BulkActionChangedError` and nothing is written (a second undo is refused the same way).
-        ``before_commit`` as in :meth:`include_relevant_in_report`. Returns the number of marks written.
+        The write is logged as undone. ``before_commit`` and ``commit_token`` as in
+        :meth:`include_relevant_in_report`. Returns the number of marks written.
         """
         normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.write_transaction() as connection:
@@ -1637,9 +1651,19 @@ class CaseDatabase:
             targets = bulk_action_marks(connection, normalized_case_id, action_id)
             if targets:
                 self._set_marks_in_report(connection, normalized_case_id, targets, include=False, reviewer=reviewer)
+            mark_bulk_action_undone(connection, normalized_case_id, action_id, undone_at=now_iso(), marks=len(targets))
+            if commit_token is not None:
+                record_case_json_commit(connection, commit_token, now_iso())
             if before_commit is not None:
                 before_commit()
         return len(targets)
+
+    def last_report_bulk_include(self, case_id: str) -> dict[str, object] | None:
+        """The case's newest '관련 있음 N건 보고서에 포함' write while not undone (``report_bulk_action.last_bulk_action``)."""
+        normalized_case_id = normalize_identifier(case_id, fallback="case")
+        with self.connect() as connection:
+            apply_schema(connection)
+            return last_bulk_action(connection, normalized_case_id)
 
     def get_review_mark(self, case_id: str, *, target_type: str, target_id: str) -> dict[str, object]:
         normalized_case_id = normalize_identifier(case_id, fallback="case")

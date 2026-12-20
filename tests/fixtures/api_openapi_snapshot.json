@@ -349,6 +349,9 @@
     "/api/runs/{run_id}/report-include-relevant": {
       "post": "include_relevant_in_report_api_runs__run_id__report_include_relevant_post"
     },
+    "/api/runs/{run_id}/report-include-relevant/last": {
+      "get": "last_include_relevant_in_report_api_runs__run_id__report_include_relevant_last_get"
+    },
     "/api/runs/{run_id}/report-include-relevant/undo": {
       "post": "undo_include_relevant_in_report_api_runs__run_id__report_include_relevant_undo_post"
     },

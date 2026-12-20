@@ -24,7 +24,11 @@ from typing import Any
 
 from fastapi import HTTPException
 
-from ...core.audit import REPLACE_ATTEMPTS, REPLACE_RETRY_SECONDS, write_text_atomic
+from ...core.atomic_files import (
+    REPLACE_ATTEMPTS,
+    REPLACE_RETRY_SECONDS,
+    atomic_write_text,
+)
 from ...core.case_report import case_report_export_paths
 from ...core.jobs import RunJob, RunJobStore, read_output_json
 from ...core.run.profiles import RUN_PROFILES
@@ -108,7 +112,7 @@ def write_case_notes(output_dir: Path, *, examiner: str, summary: str, updated_b
             "updated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
             "updated_by": updated_by,
         }
-        write_text_atomic(path, json.dumps(payload, ensure_ascii=False, indent=2))
+        atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2))
     return {**payload, "exists": True}
 
 

@@ -49,6 +49,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from ...core.atomic_files import atomic_write_json
 from ...core.carving import (
     DEFAULT_MAX_CANDIDATES,
     DEFAULT_MAX_CARVE_BYTES,
@@ -2803,8 +2804,6 @@ def run_derived_kind(ctx: AnalysisContext) -> None:
 
 
 def _write_json(path: Path, payload: Mapping[str, object]) -> None:
-    from .analyses import atomic_write_json
-
     atomic_write_json(path, payload)
 
 

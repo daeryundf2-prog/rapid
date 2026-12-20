@@ -32,7 +32,7 @@ from ...core.jobs import RunJobStore
 from ...core.submission import REPORT_MAX_ITEMS
 from .analyses import ACTIVE_STATUSES, ANALYSIS_RUNNER, public_state, run_scope
 from .analysis_kinds import ARTIFACT_EXPORT_KIND
-from .case_json_writes import CASE_JSON_WRITE_LOCK, recorded_actor
+from .case_json_writes import case_json_write_lock, recorded_actor
 from .helpers import (
     allowed_source_roots,
     default_artifact_export_path,
@@ -353,7 +353,7 @@ def build_reports_router(
         source_path = get_output_path(store, run_id, source_name)
         case_path = default_case_path(store, run_id)
         actor = recorded_actor()
-        with CASE_JSON_WRITE_LOCK:
+        with case_json_write_lock(case_path):
             try:
                 payload = create_or_update_case_payload(
                     case_path,
