@@ -691,6 +691,20 @@
 
 ### Fixed
 
+- PDF text of composite (Type0) fonts without a `/ToUnicode` CMap is recovered where a
+  standard or the embedded font defines it (`rapidtriage/core/pdf_cid.py`), instead of
+  being dropped: predefined CJK CMaps (`UniKS-UCS2-H` and the other `Uni*-UCS2/UTF16/UTF8/UTF32`,
+  `KSC-EUC`, `KSCms-UHC`, `90ms-RKSJ`/RKSJ, `EUC`, `GB-EUC`, `GBK-EUC`, `GBK2K`, `B5pc`,
+  `ETen-B5`, `HKscs-B5`) decode their codes with the stdlib codec; `Identity-H/V` fonts of an
+  `Adobe-Korea1/KR/Japan1/GB1/CNS1` collection map CIDs through Adobe's
+  `Adobe-<ordering>-UCS2` CMaps (PDF 32000-1 §9.10.2; bundled from
+  adobe-type-tools/mapping-resources-pdf, BSD-3-Clause, `core/pdf_cid_maps/`); other
+  `Identity-H/V` fonts read the embedded program — TrueType/OpenType Unicode `cmap`
+  subtables through `/CIDToGIDMap`, `post` 2.0 glyph names, name-keyed CFF charset names
+  (Adobe Glyph List forms only). Glyphs none of these maps stay out of the text and the
+  document says so: `text_reason`/warning `glyph-only: … 글리프 N개 …` on `ok` and `no-text`
+  rows. RapidTriage's own case report PDF (`UniKS-UCS2-H`) is now searchable in docs.
+
 - Private snapshot copies of evidence (large MBOX, Volatility, APK and archive inputs, synthetic
   media, MFT/USN exports) go outside the run's evidence root also when the run builds no
   collection index, which is the default. Before, only the file's own folder was avoided, so a
