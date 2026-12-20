@@ -21,12 +21,19 @@ can hold a worker (and the GIL) for minutes. The guard has two layers:
      separator) and ``.*a.*b`` (a mandatory literal) stay allowed.
 
 2. **Bounded matching** (:class:`GuardedRegex`): a row is matched on at most
-   ``ROW_MAX_CHARS`` characters, in slices of ``SLICE_CHARS`` characters
+   ``ROW_MAX_CHARS`` characters, in windows of ``SLICE_CHARS`` characters
    (``SLICE_OVERLAP`` overlap, cut at a line end when one is near), so a
-   single ``search`` call is bounded; after each slice the row's own time
+   single ``search`` call is bounded; after each call the row's own time
    limit (``ROW_SECONDS``) is checked and a row over it is reported as
-   unchecked (never silently as a non-match). A match longer than the
-   overlap that crosses a slice boundary is not found (documented limit).
+   unchecked (never silently as a non-match). A window is searched in place
+   (``pos``/``endpos`` on the whole row), so ``^``, ``\\b`` and lookbehinds
+   see the real text before it; a match whose end assertions (``$``,
+   ``\\Z``, ``\\b``, lookaheads) may have read the window end instead of the
+   row is re-checked with more text or left to the next window. A row longer
+   than ``ROW_MAX_CHARS`` without a match in its first ``ROW_MAX_CHARS``
+   characters is reported as partly checked (:class:`RowTruncated`). A match
+   longer than the overlap that crosses a window boundary is not found
+   (documented limit).
 
 :func:`required_literal` derives the FTS prefilter literal from the same
 parse tree (``\\x44``, ``\\u…``, ``\\N{…}``, octal, ``{,n}``, ``(?x)``,
@@ -430,53 +437,142 @@ def required_literal(pattern: str, flags: str = "") -> str:
 # ---------------------------------------------------------------------------
 
 
-def _slices(length: int, text: str) -> Iterator[tuple[int, int]]:
-    if length <= SLICE_CHARS:
-        yield 0, length
-        return
+_END_ATS = frozenset(
+    getattr(_sre, name)
+    for name in (
+        "AT_END",
+        "AT_END_LINE",
+        "AT_END_STRING",
+        "AT_BOUNDARY",
+        "AT_NON_BOUNDARY",
+        "AT_LOC_BOUNDARY",
+        "AT_LOC_NON_BOUNDARY",
+        "AT_UNI_BOUNDARY",
+        "AT_UNI_NON_BOUNDARY",
+    )
+    if hasattr(_sre, name)
+)
+_END_AT_READ = 2
+
+
+def _read_ahead(data: Iterable[tuple[object, object]]) -> int:
+    """Characters past a match's end the pattern may read (``$``, ``\\Z``, ``\\b``, ``\\B``, lookaheads).
+
+    Searched with ``endpos``, these checks take the window end for the end of
+    the row. ``$`` reads two characters (a final newline, then the end); a
+    lookahead reads its body past its position. 0: a match found with
+    ``endpos`` is a match of the whole row.
+    """
+    ahead = 0
+    for op, av in data:
+        if op is _sre.AT:
+            if av in _END_ATS:
+                ahead = max(ahead, _END_AT_READ)
+        elif op in _ASSERTS:
+            direction, body = av  # type: ignore[misc]
+            inner = _read_ahead(body)
+            if direction == 1:
+                inner += min(int(body.getwidth()[1]), SLICE_CHARS)
+            ahead = max(ahead, inner)
+        else:
+            for child in _Analyzer._children(op, av):
+                ahead = max(ahead, _read_ahead(child))
+    return ahead
+
+
+def _windows(limit: int, text: str) -> Iterator[tuple[int, int, int | None]]:
+    """``(start, end, next_start)`` over ``text[:limit]``; ``next_start`` is ``None`` for the last window."""
     start = 0
-    while start < length:
-        end = min(length, start + SLICE_CHARS)
-        if end < length:
+    while True:
+        end = min(limit, start + SLICE_CHARS)
+        if end < limit:
             cut = text.rfind("\n", start + SLICE_CHARS - SLICE_OVERLAP, end)
             if cut > start:
                 end = cut + 1
-        yield start, end
-        if end >= length:
+        if end >= limit:
+            yield start, end, None
             return
-        start = max(start + 1, end - SLICE_OVERLAP)
+        next_start = max(start + 1, end - SLICE_OVERLAP)
+        yield start, end, next_start
+        start = next_start
 
 
 class RowTimeout(Exception):
-    """A row exceeded ``ROW_SECONDS`` (between slices); the caller reports it, never as a non-match."""
+    """A row exceeded ``ROW_SECONDS`` (between bounded calls); the caller reports it, never as a non-match."""
+
+
+class RowTruncated(Exception):
+    """A row longer than ``ROW_MAX_CHARS`` has no match in its first ``limit`` characters; the caller reports it as partly checked."""
+
+    def __init__(self, limit: int) -> None:
+        super().__init__(limit)
+        self.limit = limit
 
 
 class GuardedRegex:
-    """``search``/``finditer`` on bounded slices with a per-row time limit."""
+    """``search``/``spans`` on bounded windows of the whole row with a per-row time limit."""
 
     def __init__(self, compiled: re.Pattern[str], *, row_seconds: float = ROW_SECONDS) -> None:
         self.compiled = compiled
         self.pattern = compiled.pattern
         self.row_seconds = row_seconds
+        self.read_ahead = _read_ahead(_parse(compiled.pattern, compiled.flags)[0])
+
+    def _settled(self, match_end: int, window_end: int, length: int) -> bool:
+        """A match ending at ``match_end`` read nothing at or past ``window_end``, or that is the row's end."""
+        return window_end >= length or match_end + self.read_ahead <= window_end
 
     def search(self, text: str) -> tuple[int, int] | None:
-        """First match span or ``None``; :class:`RowTimeout` when the row is over its time limit."""
-        text = text[:ROW_MAX_CHARS]
+        """First match span or ``None``.
+
+        A match that may have read the window end instead of the row is left to
+        the next window when that one starts at or before it, else matched again
+        at its start with one more slice of text; if that is not settled either,
+        the window is searched on from the next character.
+
+        :class:`RowTimeout` when the row is over its time limit; :class:`RowTruncated` when the
+        row is longer than ``ROW_MAX_CHARS`` and has no match in its first ``ROW_MAX_CHARS``.
+        """
+        length = len(text)
+        limit = min(length, ROW_MAX_CHARS)
         deadline = time.monotonic() + self.row_seconds
-        for start, end in _slices(len(text), text):
-            found = self.compiled.search(text[start:end])
-            if found is not None:
-                return start + found.start(), start + found.end()
+        for start, end, next_start in _windows(limit, text):
+            pos = start
+            while pos <= end:
+                found = self.compiled.search(text, pos, end)
+                if found is None:
+                    break
+                if self._settled(found.end(), end, length):
+                    return found.span()
+                begin = found.start()
+                if next_start is not None and begin >= next_start:
+                    break
+                more = min(length, end + SLICE_CHARS)
+                again = self.compiled.match(text, begin, more)
+                if again is not None and self._settled(again.end(), more, length):
+                    return again.span()
+                if time.monotonic() > deadline:
+                    raise RowTimeout()
+                pos = begin + 1
             if time.monotonic() > deadline:
                 raise RowTimeout()
+        if limit < length:
+            raise RowTruncated(limit)
         return None
 
-    def spans(self, text: str, limit: int) -> list[tuple[int, int]]:
-        """Non-empty match spans in a short ``text`` (snippet windows; at most one slice)."""
+    def spans(self, text: str, start: int, end: int, limit: int) -> list[tuple[int, int]]:
+        """Non-empty match spans inside the snippet window ``text[start:end]`` (at most one slice), relative to ``start``.
+
+        The window is matched in place, so anchors and word boundaries see the row around it;
+        a span that may have read the window end instead of the row is left out.
+        """
+        end = min(end, start + SLICE_CHARS)
+        length = len(text)
         out: list[tuple[int, int]] = []
-        for found in self.compiled.finditer(text[:SLICE_CHARS]):
-            if found.end() > found.start():
-                out.append((found.start(), found.end()))
+        for found in self.compiled.finditer(text, start, end):
+            match_start, match_end = found.span()
+            if match_end > match_start and self._settled(match_end, end, length):
+                out.append((match_start - start, match_end - start))
                 if len(out) >= limit:
                     break
         return out

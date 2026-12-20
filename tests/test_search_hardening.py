@@ -50,8 +50,10 @@ from rapidtriage.core.search_index.query import (
     required_literal,
 )
 from rapidtriage.core.search_index.regex_guard import (
+    ROW_MAX_CHARS,
     GuardedRegex,
     RowTimeout,
+    RowTruncated,
     analyze_regex,
 )
 from rapidtriage.core.search_index.schema import (
@@ -209,6 +211,39 @@ class RegexGuardTests(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 0.5)
         self.assertEqual(GuardedRegex(analyze_regex("needle").compiled).search("x" * 50_000 + "needle"), (50_000, 50_006))
 
+    def test_guarded_matcher_sees_the_whole_row_around_a_slice(self) -> None:
+        """A slice boundary is not the row's start, end or a word boundary; straddling matches are found."""
+
+        def search(pattern: str, text: str) -> tuple[int, int] | None:
+            return GuardedRegex(analyze_regex(pattern).compiled).search(text)
+
+        tail = "x" * 300
+        self.assertIsNone(search(r"^foo", "x" * 256 + "foo" + tail))
+        self.assertIsNone(search(r"\bfoo", "a" * 256 + "foo" + tail))
+        self.assertEqual(search(r"(?m)^foo", "x" * 255 + "\nfoo" + tail), (256, 259))
+        self.assertEqual(search(r"(?<=a)foo", "x" * 255 + "afoo" + tail), (256, 259))
+        self.assertIsNone(search(r"x$", "x" * 384 + "y" * 500))
+        self.assertEqual(search(r"x$", "x" * 1000), (999, 1000))
+        self.assertIsNone(search(r"foo\b", "a" * 381 + "foo" + "bar" * 200))
+        self.assertIsNone(search(r"foo(?!bar)", "a" * 381 + "foo" + "bar" * 200))
+        self.assertEqual(search(r"foo\b", "a" * 381 + "foobar" * 100 + " foo"), (982, 985))
+        self.assertEqual(search(r"needle", "x" * 380 + "needle" + "x" * 600), (380, 386))
+        self.assertEqual(search(r"\bneedle\b", "x " * 190 + "needle" + " x" * 300), (380, 386))
+        self.assertEqual(search(r"needle$", "x" * 380 + "needle"), (380, 386))
+        matcher = GuardedRegex(analyze_regex(r"^foo|\bfoo\b").compiled)
+        self.assertEqual(matcher.spans("x" * 256 + "foo foo " + tail, 256, 536, 20), [(4, 7)])
+        self.assertEqual(GuardedRegex(analyze_regex(r"foo$").compiled).spans("x" * 197 + "foo" + tail, 0, 200, 20), [])
+
+    def test_guarded_matcher_reports_a_row_past_its_cap(self) -> None:
+        """A row past the cap without an earlier match is partly checked; the cap is not the row's end for `$`."""
+        matcher = GuardedRegex(analyze_regex("needle").compiled)
+        self.assertEqual(matcher.search("needle" + "x" * ROW_MAX_CHARS), (0, 6))
+        with self.assertRaises(RowTruncated):
+            matcher.search("x" * ROW_MAX_CHARS + "needle")
+        with self.assertRaises(RowTruncated):
+            GuardedRegex(analyze_regex(r"x$").compiled).search("x" * (ROW_MAX_CHARS + 10) + "y")
+        self.assertEqual(GuardedRegex(analyze_regex(r"x$").compiled).search("x" * ROW_MAX_CHARS), (ROW_MAX_CHARS - 1, ROW_MAX_CHARS))
+
 
 class HardeningEngineTests(unittest.TestCase):
     @classmethod
@@ -261,6 +296,19 @@ class HardeningEngineTests(unittest.TestCase):
         self.assertEqual(row["matched"], [{"term": r"Any\x44esk\.exe", "field": "re"}])
         start, end = row["snippet"]["marks"][0]
         self.assertEqual(row["snippet"]["text"][start:end], "AnyDesk.exe")
+
+    def test_regex_rows_past_the_cap_are_reported_not_skipped(self) -> None:
+        with mock.patch("rapidtriage.core.search_index.regex_guard.ROW_MAX_CHARS", 1):
+            result = self.run_q(r"re:/Any\x44esk\.exe/")
+            counts = engine.run_count(
+                self.index, self.meta, [{"q": r"re:/Any\x44esk\.exe/"}, {"q": "AnyDesk.exe"}], SearchOptions(), offset=0, budget=Budget(15)
+            )
+        self.assertTrue(result["truncated"])
+        self.assertTrue(any("앞 1자만" in warning for warning in result["query"]["parsed"]["warnings"]))
+        regex, plain = counts["items"]
+        self.assertFalse(regex["count_exact"])
+        self.assertTrue(any("앞 1자만" in warning for warning in regex["warnings"]))
+        self.assertTrue(plain["count_exact"])
 
     # -- H2 ----------------------------------------------------------------
 
