@@ -2408,6 +2408,18 @@
       "api": [],
       "context": "features/stages/ReviewReportStage.tsx#ReportEvidenceHashCheck"
     },
+    "ReportPage.button.다시 확인": {
+      "label": "다시 확인",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "다시 확인"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportPage"
+    },
     "ReportPage.button.취소": {
       "label": "취소",
       "kind": "action",
@@ -10125,6 +10137,17 @@
       "kind": "action",
       "selector": {
         "testId": "report-include-relevant-confirm"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportPage"
+    },
+    "report-include-relevant-last-error": {
+      "label": "report-include-relevant-last-error",
+      "kind": "panel",
+      "selector": {
+        "testId": "report-include-relevant-last-error"
       },
       "route": "/v2/#/case/{runId}/report/outputs",
       "shortcut": null,
