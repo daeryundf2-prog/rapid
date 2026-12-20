@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import json
 import tempfile
@@ -75,6 +76,32 @@ class DashcamToolsTests(unittest.TestCase):
                 )
 
         self.assertEqual(exit_code, 1)
+
+    def test_report_no_ocr_excludes_overlay_times_from_csv_and_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            video = root / "clip.mp4"
+            video.write_bytes(b"video")
+            output_csv = root / "timeline.csv"
+            output_json = root / "timeline.json"
+            with (
+                patch.object(rename_impl, "ffprobe_creation_time", return_value=None),
+                patch.object(rename_impl, "get_duration_ffprobe", return_value=0),
+                patch.object(rename_impl, "detect_overlay_start_time", return_value=dt.datetime(2024, 1, 2)) as ocr,
+                patch.object(report, "tool_version", return_value=""),
+            ):
+                result = report.main([
+                    "--dir", str(video), "--no-ocr",
+                    "--csv", str(output_csv), "--json", str(output_json),
+                ])
+            self.assertEqual(result, 0)
+            with output_csv.open(encoding="utf-8", newline="") as handle:
+                csv_rows = list(csv.DictReader(handle))
+            timeline = json.loads(output_json.read_text(encoding="utf-8"))["timeline"]
+            for rows in (csv_rows, timeline):
+                self.assertIn("file_mtime", [row["event"] for row in rows])
+                self.assertNotIn("ocr", [row["source"] for row in rows])
+            ocr.assert_not_called()
 
     def test_report_records_hash_errors_without_silent_degradation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

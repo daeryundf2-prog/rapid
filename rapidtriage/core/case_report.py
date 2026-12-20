@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import html
+import io
 import json
 import re
 import zipfile
@@ -531,7 +532,9 @@ def render_case_report_html(markdown: str) -> str:
     in_code = False
     code_lines: list[str] = []
 
-    for raw_line in markdown.splitlines():
+    # WHY: Only CR, LF and CRLF delimit Markdown lines. A Unicode separator in an
+    # evidence filename must stay inside its field in HTML, DOCX and PDF.
+    for raw_line in io.StringIO(markdown, newline=None):
         line = raw_line.rstrip()
         stripped = line.strip()
         if stripped.startswith("```"):
@@ -650,7 +653,7 @@ def write_case_report_pdf(markdown: str, path: Path) -> None:
 
 def markdown_to_pdf_lines(markdown: str) -> list[tuple[str, int]]:
     lines: list[tuple[str, int]] = []
-    for raw_line in markdown.splitlines():
+    for raw_line in io.StringIO(markdown, newline=None):
         line = raw_line.strip()
         if not line:
             lines.append(("", 10))
@@ -768,7 +771,7 @@ def serialize_pdf(objects: list[bytes]) -> bytes:
 
 def docx_document_xml(markdown: str) -> str:
     paragraphs: list[str] = []
-    for raw_line in markdown.splitlines():
+    for raw_line in io.StringIO(markdown, newline=None):
         line = raw_line.strip()
         if not line:
             paragraphs.append("<w:p/>")

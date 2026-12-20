@@ -33,7 +33,7 @@ def _manifest_name_and_sha256(item: Mapping[str, object]) -> tuple[str, str]:
     return name, sha
 
 
-def _bookmark_rows(case_payload: Mapping[str, object], *, limit: int = 50) -> list[dict[str, object]]:
+def _bookmark_rows(case_payload: Mapping[str, object]) -> list[dict[str, object]]:
     bookmarks = case_payload.get("bookmarks")
     rows: list[dict[str, object]] = []
     if not isinstance(bookmarks, list):
@@ -54,8 +54,6 @@ def _bookmark_rows(case_payload: Mapping[str, object], *, limit: int = 50) -> li
                 "note": str(bookmark.get("note") or ""),
             }
         )
-        if len(rows) >= limit:
-            break
     return rows
 
 
@@ -162,7 +160,7 @@ def build_korean_expert_report(
         "",
         "## 4. 감정 결과",
         "",
-        f"- 검토 완료 항목 수: {case_summary.get('bookmark_count', 0)}",
+        f"- 검토 항목 수: {case_summary.get('bookmark_count', 0)}",
         f"- 보고서 포함 항목 수: {case_summary.get('report_item_count', 0)}",
         "",
         "### 4.1 보고 포함 심사 항목",

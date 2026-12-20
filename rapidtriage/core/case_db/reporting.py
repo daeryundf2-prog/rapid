@@ -706,6 +706,7 @@ def render_case_db_report_markdown(
             f"- `{citation.get('citation_id', '')}` {citation.get('role', '')}: {citation.get('copy_safe_citation', '')}"
         )
     if len(citation_index) > item_preview_limit:
+        truncated = True
         lines.append(f"- ... truncated after {item_preview_limit} citation rows; full citation index remains in JSON.")
     lines.append("")
     return "\n".join(lines), truncated
