@@ -21,13 +21,13 @@ from rapidtriage.core.docs import (
     extract_document_text,
     extract_redacted_text,
     extract_text,
-    json_default,
     query_docs_index,
     redact_document_text,
     run_docs_search,
     scan_document_candidates,
     write_result,
 )
+from rapidtriage.core.json_safe import json_default
 from rapidtriage.core.safe_xml import UnsafeXmlError
 
 

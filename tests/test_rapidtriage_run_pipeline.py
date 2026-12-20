@@ -17,10 +17,10 @@ from rapidtriage.core import files as files_module
 from rapidtriage.core.docs import (
     build_manifest,
     build_manifest_summary,
-    json_default,
     provider_progress_key,
 )
 from rapidtriage.core.input_root import resolve_input_root
+from rapidtriage.core.json_safe import json_default
 from rapidtriage.core.run import (
     RUN_PROFILES,
     RUN_PROGRESS_FILE_NAME,
