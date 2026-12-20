@@ -41,16 +41,13 @@ __all__ = [
 ]
 
 CID_MAPS_DIR = Path(__file__).with_name("pdf_cid_maps")
-# Registry-Ordering of the bundled Adobe-<ordering>-UCS2 CMaps (CID -> Unicode).
+# WHY: Registry-Ordering of the bundled Adobe-<ordering>-UCS2 CMaps (provenance: pdf_cid_maps/LICENSE.txt).
 COLLECTIONS = ("Korea1", "KR", "Japan1", "GB1", "CNS1")
-# Glyph ids/CIDs are 16-bit; a font program or CIDToGIDMap claiming more is malformed.
+# WHY: glyph ids/CIDs are 16-bit in these font formats; a program or CIDToGIDMap claiming more is malformed.
 MAX_GLYPHS = 65536
-# Upper bound on code points walked in one cmap (format 12 groups can claim the whole range).
+# WHY: bounds the code points walked in one cmap (format 12 groups can claim the whole range).
 MAX_CMAP_CODES = 0x110000
 _VARIATION_SELECTORS_RE = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
-
-
-# --- ToUnicode-style CMaps (bfchar/bfrange) ----------------------------------------
 
 
 def utf16be_hex(value: bytes) -> str:
@@ -142,11 +139,9 @@ def collection_text(ordering: str) -> Mapping[int, str]:
     return out
 
 
-# --- predefined CJK CMaps ----------------------------------------------------------
-
 _UNICODE_CMAP_RE = re.compile(r"Uni[A-Za-z0-9]*-(UCS2|UTF16|UTF8|UTF32)(?:-HW)?-[HV]")
 _UNICODE_CMAP_CODECS = {"UCS2": "utf-16-be", "UTF16": "utf-16-be", "UTF8": "utf-8", "UTF32": "utf-32-be"}
-# Predefined CMaps (PDF 32000-1 Table 118) whose codes are a legacy encoding Python decodes.
+# WHY: predefined CMaps (PDF 32000-1 Table 118) whose codes are a legacy encoding Python decodes;
 # ISO-2022 "GL" CMaps (``H``, ``KSC-H``, ``GB-H`` ...), CNS-EUC and GB/T 12345 have no stdlib codec.
 _LEGACY_CMAP_CODECS = {
     "KSC-EUC": "euc_kr",
@@ -192,9 +187,7 @@ def predefined_cmap_decoder(name: str) -> Callable[[bytes], tuple[str, int]] | N
     return decode
 
 
-# --- glyph names -------------------------------------------------------------------
-
-# Adobe Glyph List names of U+0020-U+007E, in code point order.
+# WHY: Adobe Glyph List names of U+0020-U+007E in code point order (AGL specification).
 _ASCII_GLYPH_NAMES = (
     "space", "exclam", "quotedbl", "numbersign", "dollar", "percent", "ampersand", "quotesingle",
     "parenleft", "parenright", "asterisk", "plus", "comma", "hyphen", "period", "slash",
@@ -207,9 +200,9 @@ _ASCII_GLYPH_NAMES = (
 )  # fmt: skip
 _NAME_TEXT: dict[str, str] = {name: chr(0x20 + index) for index, name in enumerate(_ASCII_GLYPH_NAMES)}
 _NAME_TEXT.update({"quoteright": "\u2019", "quoteleft": "\u2018"})
-# Macintosh standard order of TrueType ``post`` names 3-97 (space .. asciitilde, ASCII order).
+# WHY: TrueType ``post`` format names 3-97 follow the Macintosh standard order (space .. asciitilde).
 _MAC_GLYPH_NAMES = {3 + index: name for index, name in enumerate(_ASCII_GLYPH_NAMES)}
-# CFF standard strings 1-95: StandardEncoding 0x20-0x7E (quoteright/quoteleft at 0x27/0x60).
+# WHY: CFF standard strings 1-95 are StandardEncoding 0x20-0x7E by specification (quoteright/quoteleft at 0x27/0x60).
 _CFF_STANDARD_STRINGS = {
     1 + index: {"quotesingle": "quoteright", "grave": "quoteleft"}.get(name, name)
     for index, name in enumerate(_ASCII_GLYPH_NAMES)
@@ -246,9 +239,6 @@ def glyph_name_text(name: str) -> str:
             return ""
         parts.append(text)
     return "".join(parts)
-
-
-# --- TrueType / OpenType (sfnt) ----------------------------------------------------
 
 
 def sfnt_table(data: bytes, tag: bytes) -> bytes | None:
@@ -341,7 +331,8 @@ def _cmap_glyph_text(table: bytes) -> dict[int, str]:
         for code, gid in sorted(_cmap_subtable(table, offset).items()):
             text = _scalar(code)
             if text and gid < MAX_GLYPHS:
-                out.setdefault(gid, text)  # the lowest code point of a shared glyph (U+0020 over U+00A0)
+                # WHY: a glyph several code points share takes the lowest (U+0020 over U+00A0); the cmap format is many-to-one.
+                out.setdefault(gid, text)
     return out
 
 
@@ -378,15 +369,13 @@ def sfnt_glyph_text(data: bytes) -> dict[int, str]:
     return out
 
 
-# --- CFF -----------------------------------------------------------------------------
-
-
 @dataclass
 class CffCharset:
-    """Charset of the first font of a CFF ``FontSet``."""
+    """Charset of the first font of a CFF ``FontSet``.
+
+    ``glyph_ids[gid]`` is the glyph's CID (CID-keyed) or SID (name-keyed); glyph 0 is .notdef."""
 
     cid_keyed: bool
-    # glyph id -> CID (CID-keyed) or SID (name-keyed); glyph 0 is .notdef.
     glyph_ids: list[int] = field(default_factory=list)
     strings: list[str] = field(default_factory=list)
 
@@ -396,7 +385,8 @@ class CffCharset:
         sid = self.glyph_ids[gid]
         if sid >= 391:
             return self.strings[sid - 391] if sid - 391 < len(self.strings) else ""
-        return _CFF_STANDARD_STRINGS.get(sid, "")  # other standard strings are not bundled
+        # WHY: only SIDs 1-95 of the CFF specification's standard strings are bundled.
+        return _CFF_STANDARD_STRINGS.get(sid, "")
 
     def cid_to_gid(self) -> dict[int, int]:
         return {cid: gid for gid, cid in enumerate(self.glyph_ids) if gid}
@@ -443,7 +433,7 @@ def _cff_dict(data: bytes) -> dict[int, list[float]]:
         elif byte == 29:
             operands.append(struct.unpack_from(">i", data, index + 1)[0])
             index += 5
-        elif byte == 30:  # real: nibbles until 0xF
+        elif byte == 30:  # WHY: a CFF real is encoded as nibbles up to a 0xF nibble (specification).
             index += 1
             while index < len(data) and (data[index] & 0x0F) != 0x0F and (data[index] >> 4) != 0x0F:
                 index += 1
@@ -478,11 +468,11 @@ def cff_charset(data: bytes) -> CffCharset | None:
         if not charstrings:
             return None
         glyph_count = min(len(_cff_index(data, int(charstrings[-1]))[0]), MAX_GLYPHS)
-        cid_keyed = 1230 in top  # ROS
+        cid_keyed = 1230 in top  # WHY: the ROS operator (12 30) marks a CID-keyed CFF (specification).
         charset = CffCharset(cid_keyed, strings=[item.decode("latin-1") for item in raw_strings])
         charset_offset = int((top.get(15) or [0])[-1])
         if charset_offset <= 2:
-            # Predefined charsets: ISOAdobe is SID = glyph id; Expert/ExpertSubset name no ASCII glyphs.
+            # WHY: predefined CFF charsets by specification: ISOAdobe is SID = glyph id; Expert/ExpertSubset name no ASCII glyphs.
             charset.glyph_ids = list(range(glyph_count)) if charset_offset == 0 and not cid_keyed else []
             return charset
         fmt = data[charset_offset]

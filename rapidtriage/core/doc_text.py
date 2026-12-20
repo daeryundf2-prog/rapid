@@ -1141,21 +1141,21 @@ class _PdfFont:
     def __init__(self, doc: _PdfDocument, dictionary: bytes) -> None:
         self.code_bytes = 1
         self.cmap: dict[int, str] = {}
-        # Codes of a composite font no mapping turned into text (``glyph-only``, never guessed).
+        # WHY: codes of a composite PDF font no mapping turns into text are counted, never guessed (glyph-only).
         self.glyph_only = 0
         self._doc = doc
         self._dictionary = dictionary
         self._layers: list[Mapping[int, str]] | None = None
         self._decoder: Callable[[bytes], tuple[str, int]] | None = None
-        # How a composite font's code becomes a CID: the code itself (Identity-H/V), an embedded
-        # CMap stream's cidrange/cidchar map, or unknown (None: no CID-based source applies).
+        # WHY: a PDF code becomes a CID through Identity-H/V (the code itself) or an embedded CMap
+        # stream's cidrange/cidchar; with neither, no CID-based source (collection, font program) applies.
         self._cid_is_code = False
         self._code_cids: dict[int, int] | None = None
         encoding = _pdf_dict_value(dictionary, b"Encoding") or b""
         subtype = _pdf_dict_value(dictionary, b"Subtype") or b""
         self.composite = subtype.strip() == b"/Type0"
         if self.composite and encoding.startswith(b"/") and b"Identity" not in encoding:
-            # Predefined CJK CMap: the code is text in the named encoding (UniKS-UCS2-H, KSCms-UHC-H ...).
+            # WHY: a predefined CJK CMap's code is text in the encoding it names (UniKS-UCS2-H, KSCms-UHC-H ...).
             self._decoder = pdf_cid.predefined_cmap_decoder(encoding[1:].strip().decode("latin-1"))
         self.identity = b"Identity" in encoding or (self.composite and self._decoder is None)
         if self.identity or self.composite:
@@ -1206,8 +1206,8 @@ class _PdfFont:
             self.glyph_only += missing
             return text
         if self.cmap or self.identity:
-            # Composite fonts fall back per code (a ToUnicode CMap may cover only some glyphs);
-            # a code no source maps stays out of the text and is counted as glyph-only.
+            # WHY: a ToUnicode CMap may cover only some glyphs of a composite PDF font: fall back per
+            # code; a code no source maps stays out of the text and is counted as glyph-only.
             cid_known = self._cid_is_code or self._code_cids is not None
             layers = self._cid_layers() if self.composite and cid_known else []
             out: list[str] = []
@@ -1278,7 +1278,7 @@ def _pdf_cid_program_text(doc: _PdfDocument, descendant: bytes) -> dict[int, str
     cid_to_gid = _pdf_dict_value(descendant, b"CIDToGIDMap") or b"/Identity"
     map_obj = doc.get(_pdf_ref(cid_to_gid))
     if map_obj is None:
-        return glyph_text  # /Identity (the default): CID = glyph id
+        return glyph_text  # WHY: /Identity is the PDF default CIDToGIDMap (CID = glyph id).
     table = (doc.stream_bytes(map_obj) or b"")[: pdf_cid.MAX_GLYPHS * 2]
     out: dict[int, str] = {}
     for cid in range(len(table) // 2):
@@ -1462,7 +1462,7 @@ def _pdf_font_map(doc: _PdfDocument, resources: bytes) -> dict[bytes, _PdfFont]:
             obj = doc.get(int(number))
             if obj is None:
                 continue
-            # One font object per document: its embedded program is parsed once and its
+            # WHY: one _PdfFont per PDF font object: its embedded program is parsed once and its
             # glyph-only count covers every page that uses it.
             font = doc.fonts[int(number)] = _PdfFont(doc, obj.dictionary)
         fonts[name] = font
@@ -1577,7 +1577,7 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
     warnings = doc.warnings[:5] + ([glyph_note] if glyph_note else [])
     result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings)
     if glyph_note and result.status == "ok":
-        # Part of the text is glyph-only: the reason travels with the document row
-        # (docs collection, search index) so a miss in search is not read as absence.
+        # WHY: the glyph-only reason travels with the PDF document row (docs collection, search
+        # index) so a search miss is not read as the text's absence.
         result = replace(result, reason=glyph_note)
     return result

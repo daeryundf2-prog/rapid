@@ -18,8 +18,6 @@ from rapidtriage.core import doc_text, pdf_cid
 from rapidtriage.core.case_report import build_pdf_document, paginate_pdf_lines
 from rapidtriage.core.docs import run_docs_search
 
-# --- font programs --------------------------------------------------------------------
-
 
 def build_sfnt(tables: dict[bytes, bytes]) -> bytes:
     tags = sorted(tables)
@@ -95,9 +93,6 @@ def build_cff(charset_ids: list[int], strings: tuple[str, ...] = (), *, cid_keye
     base = len(header) + len(names) + len(cff_index([top(0, 0)])) + len(string_index) + len(global_subrs)
     top_index = cff_index([top(base, base + len(charset))])
     return header + names + top_index + string_index + global_subrs + charset + charstrings
-
-
-# --- PDFs -----------------------------------------------------------------------------
 
 
 def build_pdf(content: bytes, objects: dict[int, bytes | tuple[bytes, bytes]], *, fonts: bytes = b"/F1 5 0 R") -> bytes:
@@ -184,7 +179,8 @@ class EmbeddedFontProgramTests(unittest.TestCase):
         text = "비밀번호"
         glyphs = unique_glyphs(text)
         program = build_sfnt({b"cmap": cmap_format4({ord(char): gid for char, gid in glyphs.items()})})
-        cids = {char: 200 + gid * 3 for char, gid in glyphs.items()}  # CIDs differ from glyph ids
+        # WHY: CIDs differ from glyph ids so the CIDToGIDMap stream bytes decide the glyph.
+        cids = {char: 200 + gid * 3 for char, gid in glyphs.items()}
         cid_to_gid = bytearray(2 * (max(cids.values()) + 1))
         for char, cid in cids.items():
             cid_to_gid[cid * 2 : cid * 2 + 2] = struct.pack(">H", glyphs[char])
@@ -217,11 +213,11 @@ class EmbeddedFontProgramTests(unittest.TestCase):
         result = extract(pdf)
         self.assertEqual(result.status, "ok")
         self.assertIn("회의 Afi록", result.text)
-        # "uni B" is no glyph-list form: one glyph-only glyph, not guessed.
+        # WHY: "uni B" is no glyph-list format: one glyph-only glyph, not guessed.
         self.assertIn("glyph-only", result.reason)
 
     def test_symbol_and_macintosh_cmaps_are_not_text(self) -> None:
-        # Subset fonts carry dummy (3,0)/(1,0) subtables mapping byte codes, not characters.
+        # WHY: subset fonts in PDF files carry dummy (3,0)/(1,0) subtables mapping byte codes, not characters.
         glyphs = {0xF041: 1, 0xF042: 2}
         for platform, encoding, codes in ((3, 0, glyphs), (1, 0, {0x41: 1, 0x42: 2})):
             with self.subTest(platform=platform):
@@ -233,7 +229,7 @@ class EmbeddedFontProgramTests(unittest.TestCase):
                 self.assertIn("2개", result.reason)
 
     def test_name_keyed_cff_charset_names_glyphs(self) -> None:
-        # Glyph 1-4: custom strings uniD55C/uniAE00 (SID 391/392), standard SIDs space (1) and A (34).
+        # WHY: CFF charset format 0 for glyphs 1-4: custom strings uniD55C/uniAE00 (SID 391/392), standard SIDs space (1) and A (34).
         program = build_cff([391, 392, 1, 34], ["uniD55C", "uniAE00"])
         pdf = build_pdf(
             show([1, 2, 3, 4]),
@@ -260,7 +256,7 @@ class EmbeddedFontProgramTests(unittest.TestCase):
         result = extract(build_pdf(show([1086, 1087]), objects))
         self.assertEqual(result.status, "no-text")
         self.assertTrue(result.reason.startswith("glyph-only"), result.reason)
-        # The same CIDs in the Adobe-Korea1 collection are 가/각 (Adobe-Korea1-UCS2).
+        # WHY: the same CIDs in the Adobe-Korea1 collection are 가/각 (Adobe-Korea1-UCS2 provenance).
         objects[6] = cid_font(b"CIDFontType0", ordering=b"Korea1", descriptor=7)
         result = extract(build_pdf(show([1086, 1087]), objects))
         self.assertEqual(result.status, "ok")
@@ -309,7 +305,7 @@ class EmbeddedFontProgramTests(unittest.TestCase):
 
 class CharacterCollectionTests(unittest.TestCase):
     def test_non_embedded_adobe_collections_map_cids_to_unicode(self) -> None:
-        # CIDs from Adobe-Korea1-UCS2 / Adobe-Japan1-UCS2 (mapping-resources-pdf).
+        # WHY: CIDs taken from Adobe-Korea1-UCS2 / Adobe-Japan1-UCS2 (mapping-resources-pdf provenance).
         cases = (
             (b"Korea1", [3296, 1238, 1, 34], "한글 A"),
             (b"Japan1", [3284, 3722, 1952], "日本語"),
@@ -322,7 +318,7 @@ class CharacterCollectionTests(unittest.TestCase):
                 self.assertIn(expected, result.text)
 
     def test_bundled_cmaps_are_the_upstream_files_with_their_license(self) -> None:
-        # sha256 of adobe-type-tools/mapping-resources-pdf pdf2unicode/<name> at commit 2dd5e53.
+        # WHY: sha256 of adobe-type-tools/mapping-resources-pdf pdf2unicode/<name> at commit 2dd5e53.
         upstream = {
             "Adobe-CNS1-UCS2": "8375afd535e153a7e3bcf448be93e5012b26229547a20d52520e46e3c386351f",
             "Adobe-GB1-UCS2": "368b40ec05568faf323cfbbddf23c60d566bbc88e366981eb6541b026381a3b8",
@@ -361,10 +357,10 @@ class CharacterCollectionTests(unittest.TestCase):
         }
         result = extract(build_pdf(show([0x41, 0x42, 0x43, 0x50, 0x60]), objects))
         self.assertIn("가각간A", result.text)
-        self.assertIn("1개", result.reason)  # <0060> is outside the CMap: glyph-only
+        self.assertIn("1개", result.reason)  # WHY: byte code <0060> is outside the embedded CMap: glyph-only
 
     def test_codes_of_an_undecodable_predefined_cmap_are_not_read_as_cids(self) -> None:
-        # KSC-H (ISO-2022 GL) has no stdlib codec: its code <043E> is not CID 1086 (가).
+        # WHY: KSC-H (ISO-2022 GL) has no stdlib codec for its encoding: its code <043E> is not CID 1086 (가).
         font = b"<< /Type /Font /Subtype /Type0 /BaseFont /Synthetic /Encoding /KSC-H /DescendantFonts [6 0 R] >>"
         result = extract(build_pdf(show([0x043E]), {5: font, 6: cid_font(b"CIDFontType0", ordering=b"Korea1")}))
         self.assertEqual(result.status, "no-text")
@@ -409,7 +405,7 @@ class PredefinedCMapTests(unittest.TestCase):
         self.assertIn("glyph-only", result.reason)
 
     def test_rapidtriage_case_report_pdf_is_searchable(self) -> None:
-        # core/case_report writes HYGoThic-Medium with /UniKS-UCS2-H and no ToUnicode.
+        # WHY: core/case_report writes HYGoThic-Medium with /UniKS-UCS2-H and no ToUnicode in its PDF.
         pdf = build_pdf_document(paginate_pdf_lines([("사건 보고서 증거 목록", 14), ("해시 검증 완료", 10)]))
         result = extract(pdf)
         self.assertEqual(result.status, "ok")
@@ -430,7 +426,7 @@ class GlyphOnlyDisclosureTests(unittest.TestCase):
                 7: descriptor(b"FontFile2", 8),
                 8: (b"", program),
                 9: type0(10),
-                10: cid_font(b"CIDFontType2"),  # not embedded, Adobe-Identity: no source
+                10: cid_font(b"CIDFontType2"),  # WHY: not embedded, Adobe-Identity: no source for these PDF codes
             },
             fonts=b"/F1 5 0 R /F2 9 0 R",
         )
@@ -465,11 +461,11 @@ class GlyphNameTests(unittest.TestCase):
             "asciitilde": "~",
             "g12": "",
             "cid01086": "",
-            "uniac00": "",  # lowercase hex is not a glyph-list form
-            "uniE000": "",  # private use is no text
-            "uniD800": "",  # surrogate
+            "uniac00": "",  # WHY: lowercase hex is not a glyph-list format
+            "uniE000": "",  # WHY: a private-use code point is no text in any encoding
+            "uniD800": "",  # WHY: a surrogate is no Unicode scalar in any encoding
             ".notdef": "",
-            "uniAC00_g12": "",  # one unreadable component makes the whole name unreadable
+            "uniAC00_g12": "",  # WHY: one unreadable component makes the whole name unreadable (AGL specification)
         }
         for name, expected in cases.items():
             with self.subTest(name=name):
