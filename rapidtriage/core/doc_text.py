@@ -20,7 +20,10 @@ Excel ``.xls`` (BIFF8 SST/LABEL/BOUNDSHEET with CONTINUE handling),
 PowerPoint ``.ppt`` (TextCharsAtom/TextBytesAtom) and PDF (indirect
 objects + object streams, FlateDecode, page content streams
 Tj/TJ/'/" with ToUnicode CMaps bfchar/bfrange and simple encodings; image
-and font streams skipped).
+and font streams skipped). Composite (Type0) fonts without a ToUnicode map
+go through :mod:`core.pdf_cid` (predefined CJK CMaps, Adobe character
+collections, embedded TrueType/CFF programs); glyphs none of them maps are
+left out and disclosed as ``glyph-only`` in the reason/warnings.
 """
 
 from __future__ import annotations
@@ -31,13 +34,13 @@ import re
 import struct
 import zipfile
 import zlib
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from . import collection_index
+from . import collection_index, pdf_cid
 from .aes_cbc import aes_cbc_decrypt
 from .safe_xml import safe_xml_fromstring
 
@@ -1031,6 +1034,7 @@ class _PdfDocument:
         self.warnings: list[str] = []
         self.security: _PdfSecurity | None = None
         self.security_reason = ""
+        self.fonts: dict[int, _PdfFont] = {}
         for match in _PDF_OBJ_RE.finditer(data):
             number = int(match.group(1))
             generation = int(match.group(2))
@@ -1137,12 +1141,32 @@ class _PdfFont:
     def __init__(self, doc: _PdfDocument, dictionary: bytes) -> None:
         self.code_bytes = 1
         self.cmap: dict[int, str] = {}
+        # Codes of a composite font no mapping turned into text (``glyph-only``, never guessed).
+        self.glyph_only = 0
+        self._doc = doc
+        self._dictionary = dictionary
+        self._layers: list[Mapping[int, str]] | None = None
+        self._decoder: Callable[[bytes], tuple[str, int]] | None = None
+        # How a composite font's code becomes a CID: the code itself (Identity-H/V), an embedded
+        # CMap stream's cidrange/cidchar map, or unknown (None: no CID-based source applies).
+        self._cid_is_code = False
+        self._code_cids: dict[int, int] | None = None
         encoding = _pdf_dict_value(dictionary, b"Encoding") or b""
         subtype = _pdf_dict_value(dictionary, b"Subtype") or b""
         self.composite = subtype.strip() == b"/Type0"
-        self.identity = b"Identity" in encoding or self.composite
-        if self.identity:
+        if self.composite and encoding.startswith(b"/") and b"Identity" not in encoding:
+            # Predefined CJK CMap: the code is text in the named encoding (UniKS-UCS2-H, KSCms-UHC-H ...).
+            self._decoder = pdf_cid.predefined_cmap_decoder(encoding[1:].strip().decode("latin-1"))
+        self.identity = b"Identity" in encoding or (self.composite and self._decoder is None)
+        if self.identity or self.composite:
             self.code_bytes = 2
+        if self.composite:
+            self._cid_is_code = encoding.strip() in (b"/Identity-H", b"/Identity-V")
+            encoding_obj = doc.get(_pdf_ref(encoding))
+            embedded = doc.stream_bytes(encoding_obj) if encoding_obj is not None else None
+            parsed = pdf_cid.parse_cid_cmap(embedded) if embedded else None
+            if parsed is not None:
+                self.code_bytes, self._code_cids = parsed
         self.codec = "cp1252"
         if b"MacRoman" in encoding:
             self.codec = "mac_roman"
@@ -1150,52 +1174,118 @@ class _PdfFont:
         if to_unicode is not None:
             content = doc.stream_bytes(to_unicode)
             if content:
-                self._parse_cmap(content)
-        if not self.identity:
+                code_bytes, self.cmap = pdf_cid.parse_bf_cmap(content)
+                self.code_bytes = code_bytes or self.code_bytes
+        if not self.identity and not self.composite:
             # Simple fonts are single-byte by definition, whatever codespace
             # range the ToUnicode CMap declares (writers often say <0000>-<FFFF>).
             self.code_bytes = 1
 
-    def _parse_cmap(self, content: bytes) -> None:
-        spaces = re.findall(rb"begincodespacerange(.*?)endcodespacerange", content, re.DOTALL)
-        for block in spaces:
-            first = re.search(rb"<([0-9A-Fa-f]+)>", block)
-            if first:
-                self.code_bytes = max(1, len(first.group(1)) // 2)
-                break
-        for block in re.findall(rb"beginbfchar(.*?)endbfchar", content, re.DOTALL):
-            for source, target in re.findall(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]*)>", block):
-                self.cmap[int(source, 16)] = _utf16be_hex(target)
-        for block in re.findall(rb"beginbfrange(.*?)endbfrange", content, re.DOTALL):
-            for match in re.finditer(rb"<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(<[0-9A-Fa-f]*>|\[[^\]]*\])", block):
-                low, high = int(match.group(1), 16), int(match.group(2), 16)
-                target = match.group(3)
-                if high - low > 65535:
-                    continue
-                if target.startswith(b"["):
-                    items = re.findall(rb"<([0-9A-Fa-f]*)>", target)
-                    for offset, item in enumerate(items[: high - low + 1]):
-                        self.cmap[low + offset] = _utf16be_hex(item)
-                else:
-                    base_hex = target[1:-1]
-                    if not base_hex:
-                        continue
-                    base = int(base_hex, 16)
-                    width = len(base_hex)
-                    for offset in range(high - low + 1):
-                        self.cmap[low + offset] = _utf16be_hex(format(base + offset, f"0{width}x").encode())
+    def _cid_layers(self) -> list[Mapping[int, str]]:
+        """CID -> text sources of a CIDFont, in PDF 32000-1 §9.10.2 order.
+
+        The Adobe character collection's UCS2 CMap first, then the embedded font program (its
+        Unicode cmap / glyph names); built on first use."""
+        if self._layers is None:
+            self._layers = []
+            descendant = _pdf_descendant_font(self._doc, self._dictionary)
+            system_info = self._doc.resolve_dict(_pdf_dict_value(descendant, b"CIDSystemInfo"))
+            if (_pdf_string_at(system_info, b"Registry") or b"") == b"Adobe":
+                ordering = (_pdf_string_at(system_info, b"Ordering") or b"").decode("latin-1")
+                collection = pdf_cid.collection_text(ordering)
+                if collection:
+                    self._layers.append(collection)
+            program = _pdf_cid_program_text(self._doc, descendant)
+            if program:
+                self._layers.append(program)
+        return self._layers
 
     def decode(self, raw: bytes) -> str:
-        if self.cmap:
+        if self._decoder is not None and not self.cmap:
+            text, missing = self._decoder(raw)
+            self.glyph_only += missing
+            return text
+        if self.cmap or self.identity:
+            # Composite fonts fall back per code (a ToUnicode CMap may cover only some glyphs);
+            # a code no source maps stays out of the text and is counted as glyph-only.
+            cid_known = self._cid_is_code or self._code_cids is not None
+            layers = self._cid_layers() if self.composite and cid_known else []
             out: list[str] = []
             step = self.code_bytes
             for index in range(0, len(raw) - step + 1, step):
                 code = int.from_bytes(raw[index : index + step], "big")
-                out.append(self.cmap.get(code, ""))
+                text = self.cmap.get(code)
+                if text is None and layers:
+                    cid = code if self._code_cids is None else self._code_cids.get(code)
+                    for layer in layers if cid is not None else ():
+                        text = layer.get(cid)
+                        if text is not None:
+                            break
+                if text is None and self.composite:
+                    self.glyph_only += 1
+                out.append(text or "")
             return "".join(out)
-        if self.identity:
-            return ""  # CID font without ToUnicode: glyph ids are not text
         return raw.decode(self.codec, errors="replace")
+
+
+def _pdf_descendant_font(doc: _PdfDocument, dictionary: bytes) -> bytes:
+    """The CIDFont dictionary of a Type0 font (``/DescendantFonts [n 0 R]``, inline or indirect array)."""
+    match = re.search(rb"/DescendantFonts\s*", dictionary)
+    if not match:
+        return b""
+    rest = dictionary[match.end() :]
+    ref = re.match(rb"(\d+)\s+\d+\s+R", rest)
+    if ref:
+        obj = doc.get(int(ref.group(1)))
+        rest = obj.dictionary.lstrip() if obj is not None else b""
+    if not rest.startswith(b"["):
+        return b""
+    item = rest[1:].lstrip()
+    if item.startswith(b"<<"):
+        return _pdf_dict_value(b"/D " + item, b"D") or b""
+    ref = re.match(rb"(\d+)\s+\d+\s+R", item)
+    obj = doc.get(int(ref.group(1))) if ref else None
+    return obj.dictionary if obj is not None else b""
+
+
+def _pdf_cid_program_text(doc: _PdfDocument, descendant: bytes) -> dict[int, str]:
+    """CID -> text read from the CIDFont's embedded font program.
+
+    CIDFontType2 (TrueType ``FontFile2`` or OpenType ``FontFile3``): CID -> glyph id through
+    ``/CIDToGIDMap``, then the font's Unicode ``cmap`` and ``post`` names. CIDFontType0 (CFF
+    ``FontFile3``): a name-keyed CFF uses the CID as glyph id and names glyphs in its charset; a
+    CID-keyed CFF holds no characters unless wrapped in OpenType with a cmap."""
+    descriptor = doc.resolve_dict(_pdf_dict_value(descendant, b"FontDescriptor"))
+    program_obj = None
+    for key in (b"FontFile2", b"FontFile3"):
+        program_obj = doc.get(_pdf_ref(_pdf_dict_value(descriptor, key)))
+        if program_obj is not None:
+            break
+    program = doc.stream_bytes(program_obj) if program_obj is not None else None
+    if not program:
+        return {}
+    glyph_text = pdf_cid.sfnt_glyph_text(program)
+    cff_table = pdf_cid.sfnt_table(program, b"CFF ")
+    charset = pdf_cid.cff_charset(cff_table if cff_table is not None else program)
+    if charset is not None:
+        for gid in range(1, len(charset.glyph_ids)):
+            name_text = pdf_cid.glyph_name_text(charset.glyph_name(gid))
+            if name_text:
+                glyph_text.setdefault(gid, name_text)
+        if charset.cid_keyed:
+            return {cid: glyph_text[gid] for cid, gid in charset.cid_to_gid().items() if gid in glyph_text}
+        return glyph_text
+    cid_to_gid = _pdf_dict_value(descendant, b"CIDToGIDMap") or b"/Identity"
+    map_obj = doc.get(_pdf_ref(cid_to_gid))
+    if map_obj is None:
+        return glyph_text  # /Identity (the default): CID = glyph id
+    table = (doc.stream_bytes(map_obj) or b"")[: pdf_cid.MAX_GLYPHS * 2]
+    out: dict[int, str] = {}
+    for cid in range(len(table) // 2):
+        gid = int.from_bytes(table[cid * 2 : cid * 2 + 2], "big")
+        if gid and gid in glyph_text:
+            out[cid] = glyph_text[gid]
+    return out
 
 
 class _UnknownFont:
@@ -1206,16 +1296,6 @@ class _UnknownFont:
 
 
 _UNKNOWN_FONT = _UnknownFont()
-
-
-def _utf16be_hex(value: bytes) -> str:
-    try:
-        raw = bytes.fromhex(value.decode("ascii"))
-    except ValueError:
-        return ""
-    if len(raw) % 2:
-        raw = b"\x00" + raw
-    return raw.decode("utf-16-be", errors="ignore")
 
 
 _PDF_TOKEN_RE = re.compile(
@@ -1377,9 +1457,15 @@ def _pdf_font_map(doc: _PdfDocument, resources: bytes) -> dict[bytes, _PdfFont]:
     fonts: dict[bytes, _PdfFont] = {}
     font_dict = doc.resolve_dict(_pdf_dict_value(resources, b"Font"))
     for name, number in re.findall(rb"/([^\s/<>\[\]()]+)\s+(\d+)\s+\d+\s+R", font_dict):
-        obj = doc.get(int(number))
-        if obj is not None:
-            fonts[name] = _PdfFont(doc, obj.dictionary)
+        font = doc.fonts.get(int(number))
+        if font is None:
+            obj = doc.get(int(number))
+            if obj is None:
+                continue
+            # One font object per document: its embedded program is parsed once and its
+            # glyph-only count covers every page that uses it.
+            font = doc.fonts[int(number)] = _PdfFont(doc, obj.dictionary)
+        fonts[name] = font
     return fonts
 
 
@@ -1474,11 +1560,24 @@ def extract_pdf_document_text(path: Path, *, max_stream_bytes: int = MAX_DECOMPR
             if content and b"BT" in content:
                 texts.append(_pdf_content_text(content, _pdf_font_map(doc, b""), default_font))
     body = "\n".join(item for item in texts if item)
+    glyph_only = sum(font.glyph_only for font in doc.fonts.values())
+    glyph_note = (
+        f"glyph-only: 유니코드 대응(ToUnicode·Adobe 문자 모음·내장 글꼴 cmap/글리프 이름)이 없는 CID 글꼴 글리프 "
+        f"{glyph_only:,}개는 텍스트로 복원하지 않음(검색되지 않음)"
+        if glyph_only
+        else ""
+    )
     reason = ""
     if not clean_extracted_text(body):
-        reason = (
+        reason = glyph_note or (
             f"텍스트 레이어 없음(이미지 전용 페이지 {image_only_pages}/{len(pages)}): OCR 필요"
             if image_only_pages
             else "텍스트 객체 없음 또는 ToUnicode 없는 CID 글꼴"
         )
-    return finalize(body, method="pdf-native", empty_reason=reason, warnings=doc.warnings[:5])
+    warnings = doc.warnings[:5] + ([glyph_note] if glyph_note else [])
+    result = finalize(body, method="pdf-native", empty_reason=reason, warnings=warnings)
+    if glyph_note and result.status == "ok":
+        # Part of the text is glyph-only: the reason travels with the document row
+        # (docs collection, search index) so a miss in search is not read as absence.
+        result = replace(result, reason=glyph_note)
+    return result
