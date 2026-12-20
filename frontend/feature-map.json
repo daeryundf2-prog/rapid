@@ -2408,6 +2408,18 @@
       "api": [],
       "context": "features/stages/ReviewReportStage.tsx#ReportEvidenceHashCheck"
     },
+    "ReportPage.button.취소": {
+      "label": "취소",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "취소"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportPage"
+    },
     "ReportPage.link.검토 보드에서 보기": {
       "label": "검토 보드에서 보기",
       "kind": "action",
@@ -10106,6 +10118,28 @@
       "route": "/v2/#/case/{runId}/report/outputs",
       "shortcut": null,
       "api": ["POST /api/case-db/review-batch"],
+      "context": "features/stages/ReviewReportStage.tsx#ReportPage"
+    },
+    "report-include-relevant-confirm": {
+      "label": "report-include-relevant-confirm",
+      "kind": "action",
+      "selector": {
+        "testId": "report-include-relevant-confirm"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewReportStage.tsx#ReportPage"
+    },
+    "report-include-relevant-undo": {
+      "label": "report-include-relevant-undo",
+      "kind": "action",
+      "selector": {
+        "testId": "report-include-relevant-undo"
+      },
+      "route": "/v2/#/case/{runId}/report/outputs",
+      "shortcut": null,
+      "api": [],
       "context": "features/stages/ReviewReportStage.tsx#ReportPage"
     },
     "report-page": {
