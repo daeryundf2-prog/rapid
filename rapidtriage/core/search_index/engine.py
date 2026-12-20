@@ -12,7 +12,8 @@ The parsed query compiles to one parameterised SQL predicate over
 
 Regular expressions never run inside SQLite: a cooperative pre-pass matches
 the FTS (or scan) candidates in Python with :class:`.regex_guard.GuardedRegex`
-(64 KB per row, bounded slices, a per-row time limit, a budget check every
+(64 KB per row -- a longer row without a match there is reported as partly
+checked --, bounded windows, a per-row time limit, a budget check every
 ``REGEX_CHECK_ROWS`` rows) into ``temp.rx_<n>`` tables that the predicate
 reads; the match spans are reused for the snippet.
 
@@ -63,7 +64,7 @@ from .query import (
     parse_query,
     validate_regex,
 )
-from .regex_guard import GuardedRegex, RowTimeout
+from .regex_guard import GuardedRegex, RowTimeout, RowTruncated
 from .schema import (
     INDEX_VERSION,
     QUERY_BUDGET_SECONDS,
@@ -1113,6 +1114,16 @@ class Prepared:
     row_params: list[object] = field(default_factory=list)
     regex_spans: dict[str, dict[int, tuple[int, int]]] = field(default_factory=dict)
     regex_unchecked: int = 0
+    regex_long_rows: int = 0
+    regex_row_cap: int = 0
+
+
+def long_row_warning(prepared: Prepared) -> str:
+    """Warning for rows the regex pre-pass checked only up to the per-row cap."""
+    return (
+        f"정규식은 행당 앞 {prepared.regex_row_cap:,}자만 확인합니다: 더 긴 행 {prepared.regex_long_rows:,}개는 "
+        "그 앞에서 일치하지 않아 뒷부분을 확인하지 못했습니다"
+    )
 
 
 class SearchIndex:
@@ -1263,6 +1274,10 @@ class SearchIndex:
                             span = job.matcher.search(str(text or ""))
                         except RowTimeout:
                             prepared.regex_unchecked += 1
+                            continue
+                        except RowTruncated as exc:
+                            prepared.regex_long_rows += 1
+                            prepared.regex_row_cap = exc.limit
                             continue
                         if span is not None:
                             found.append((int(doc_id), span[0], span[1]))
@@ -1539,7 +1554,7 @@ def build_snippet(
         for matcher, _span in regexes:
             if len(marks) >= MAX_MARKS:
                 break
-            marks.extend([a, b] for a, b in matcher.spans(window, MAX_MARKS - len(marks)))
+            marks.extend([a, b] for a, b in matcher.spans(text, start, end, MAX_MARKS - len(marks)))
         marks.sort()
     prefix = "…" if start > 0 else ""
     suffix = "…" if end < len(text) else ""
@@ -1871,6 +1886,9 @@ def _run_query(
     if prepared.regex_unchecked:
         warnings.append(f"정규식 확인이 행당 시간 한도를 넘어 {prepared.regex_unchecked:,}개 행은 확인하지 못했습니다")
         truncated_reason = truncated_reason or "정규식 확인이 오래 걸리는 행이 있어 일부 행을 확인하지 못했습니다"
+    if prepared.regex_long_rows:
+        warnings.append(long_row_warning(prepared))
+        truncated_reason = truncated_reason or "정규식은 긴 행의 앞부분만 확인해 일부 행을 끝까지 확인하지 못했습니다"
     connection = index.connection
     total: int | None = None
     complete = False
@@ -2126,7 +2144,9 @@ def run_count(
                     total, first, last = index.connection.execute("SELECT COALESCE(SUM(first), 0), MIN(ts), MAX(ts) FROM temp.m").fetchone()
                     item["count"] = int(total)
                     partial_review = prepared.ctx.uses_review and review_truncated is not None and review_truncated()
-                    item["count_exact"] = not (capped or prepared.regex_unchecked or partial_review)
+                    item["count_exact"] = not (capped or prepared.regex_unchecked or prepared.regex_long_rows or partial_review)
+                    if prepared.regex_long_rows:
+                        prepared.ctx.warnings.append(long_row_warning(prepared))
                     item["first_ts"] = ms_to_iso(first, tz) if first is not None else None
                     item["last_ts"] = ms_to_iso(last, tz) if last is not None else None
                     item["by_domain"] = {

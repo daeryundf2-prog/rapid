@@ -691,6 +691,17 @@
 
 ### Fixed
 
+- Run search `re:` terms no longer match at the guard's internal slice boundaries
+  (`rapidtriage/core/search_index/regex_guard.py`). Each 384-character window is now
+  searched in place on the whole row (`pos`/`endpos`), so `^`, `\b` and lookbehinds see the
+  real text before it (`^foo` and `\bfoo` used to match 256 characters into a long row), and
+  a match whose `$`, `\Z`, `\b`, `\B` or lookahead may have read the window end is only
+  accepted after the next window or a re-match with one more slice of text confirms it
+  (`x$` used to match in the middle of a row). Snippet highlighting matches its window the
+  same way. A row longer than the 64 KB regex cap without a match before the cap was
+  silently a non-match; it is now counted as partly checked: `search/query` reports
+  `truncated` with a warning and `search/count` sets `count_exact: false`.
+
 - PDF text of composite (Type0) fonts without a `/ToUnicode` CMap is recovered where a
   standard or the embedded font defines it (`rapidtriage/core/pdf_cid.py`), instead of
   being dropped: predefined CJK CMaps (`UniKS-UCS2-H` and the other `Uni*-UCS2/UTF16/UTF8/UTF32`,
