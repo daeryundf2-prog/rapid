@@ -37,7 +37,6 @@ function mark(over: Partial<ReviewMapMark> = {}): ReviewMapMark {
     reviewer: "lee",
     status_by: "kim",
     status_at: "2026-11-27T03:28:00Z",
-    change_count: 2,
     version: 2,
     collection: "artifacts",
     kind: "browser",

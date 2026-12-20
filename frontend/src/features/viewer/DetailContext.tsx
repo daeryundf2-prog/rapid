@@ -72,7 +72,8 @@ export function verdictLine(
 ): VerdictLine {
   const status = rowMark(row);
   const mark = rowReviewMark(row);
-  const changes = typeof mark?.change_count === "number" ? mark.change_count : 0;
+  // WHY: every write adds one history version, so the version token is also the change count.
+  const changes = typeof mark?.version === "number" ? mark.version : 0;
   const none = { status, by: "", at: "", lastChange: false, changes, undoBy: "", undo: "", pending: false };
   if (!mark) return none;
   const stored = mark.status === "unreviewed" ? null : toReviewStatus(mark.status);

@@ -116,12 +116,38 @@ test("report page with 50,000 review marks: time to checklist and 200-row previe
   await expect(checklist).toContainText(`보고서 포함${INCLUDED.toLocaleString("ko-KR")}건`, {
     timeout: 300_000,
   });
-  const includeStarted = performance.now();
+  let includeStarted = performance.now();
   await page.getByTestId("report-include-relevant").click();
+  // WHY: the include is confirmed with its count first; an older build without the step writes on the first click.
+  const confirm = page.getByTestId("report-include-relevant-confirm");
+  if (
+    await confirm.waitFor({ state: "visible", timeout: 3_000 }).then(
+      () => true,
+      () => false,
+    )
+  ) {
+    includeStarted = performance.now();
+    await confirm.click();
+  }
   await expect(checklist).toContainText(`보고서 포함${MARKS.toLocaleString("ko-KR")}건`, {
     timeout: 600_000,
   });
   await expect(checklist).toContainText("관련 있음 중 보고서 미포함0건");
   const includeMs = performance.now() - includeStarted;
   console.log(JSON.stringify({ flow: "report-scale-include", included: MARKS - INCLUDED, includeMs }));
+
+  // WHY: the one-click undo takes the same 40,000 marks back out; an older build has no undo to measure.
+  const undo = page.getByTestId("report-include-relevant-undo");
+  if (await undo.isVisible()) {
+    const undoStarted = performance.now();
+    await undo.click();
+    await expect(checklist).toContainText(`보고서 포함${INCLUDED.toLocaleString("ko-KR")}건`, {
+      timeout: 600_000,
+    });
+    await expect(checklist).toContainText(
+      `관련 있음 중 보고서 미포함${(MARKS - INCLUDED).toLocaleString("ko-KR")}건`,
+    );
+    const undoMs = performance.now() - undoStarted;
+    console.log(JSON.stringify({ flow: "report-scale-undo", undone: MARKS - INCLUDED, undoMs }));
+  }
 });

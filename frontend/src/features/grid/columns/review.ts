@@ -134,7 +134,8 @@ function mapCaseDbMark(raw: RawRow, index: number) {
       lastBy: str(raw.reviewer),
       markUpdatedAt: str(raw.updated_at),
       markCreatedAt: str(raw.created_at),
-      changeCount: typeof raw.change_count === "number" ? raw.change_count : 0,
+      // WHY: every write adds one history version, so the version token is also the change count.
+      changeCount: typeof raw.version === "number" ? raw.version : 0,
       // The verdict was set by Z (re-review P2-D1): the verdict it cancelled and the one it put back.
       ...(isRecord(raw.undo_of) && typeof raw.undo_of.undone_version === "number"
         ? {

@@ -104,8 +104,6 @@ export interface ReviewMapMark {
   /** Who set the current verdict (status) and when; "" when the mark has none (P2-1). */
   status_by?: string;
   status_at?: string;
-  /** Times the mark changed (its history versions). */
-  change_count?: number;
   /** The current verdict was set by Z: the verdict version it cancelled and that version's reviewer, the
    * verdict it put back (`restored_version` null = no verdict before) with its reviewer and time, and who pressed Z. */
   undo_of?: {
@@ -116,7 +114,8 @@ export interface ReviewMapMark {
     restored_at?: string;
     actor?: string;
   };
-  /** The mark's version token: a write sends it back as `expected_version` (F14). */
+  /** The mark's version token: a write sends it back as `expected_version` (F14). It is also how many times
+   * the mark changed: every write adds one history version. */
   version?: number;
   /** File targets: the copy's modification time (a file has no event time). */
   file_modified_at?: string;
@@ -201,11 +200,13 @@ export async function getReviewMap(
   return { ...(first as ReviewMapPage), marks, hidden, truncated: false, hidden_truncated: false };
 }
 
-/** WHY: `POST /api/runs/{id}/report-include-relevant` answers how many verdict marks and case.json bookmarks it put in. */
+/** WHY: `POST /api/runs/{id}/report-include-relevant` answers how many verdict marks and case.json bookmarks it
+ * put in, and the `action_id` its one-click undo names. */
 export interface IncludeRelevantResult {
   updated_count: number;
   marks: number;
   bookmarks: number;
+  action_id: string;
 }
 
 /**
@@ -221,6 +222,21 @@ export function includeRelevantInReport(
   return api<IncludeRelevantResult>(`/api/runs/${encodeURIComponent(runId)}/report-include-relevant`, {
     method: "POST",
     body: JSON.stringify({ expected_count: expectedCount, reviewer }),
+  });
+}
+
+/**
+ * WHY: takes back exactly the items one bulk include (`actionId`) put in. When any of them changed since
+ * (or the undo already ran) the server answers 409 `bulk-action-changed` and nothing is written.
+ */
+export function undoIncludeRelevantInReport(
+  runId: string,
+  actionId: string,
+  reviewer: string,
+): Promise<IncludeRelevantResult> {
+  return api<IncludeRelevantResult>(`/api/runs/${encodeURIComponent(runId)}/report-include-relevant/undo`, {
+    method: "POST",
+    body: JSON.stringify({ action_id: actionId, reviewer }),
   });
 }
 

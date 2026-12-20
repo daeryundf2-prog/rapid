@@ -14,9 +14,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { announce } from "../../a11y/announcer";
-import { getReviewCounts, includeRelevantInReport } from "../../api/caseDb";
+import { getReviewCounts } from "../../api/caseDb";
 import { getCase } from "../../api/cases";
-import { ApiError } from "../../api/client";
 import { fetchOutputRows } from "../../api/collections";
 import { getRunTree } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
@@ -25,16 +24,13 @@ import { lazyFeature } from "../../components/lazyFeature";
 import type { GridRow } from "../../contracts/collection";
 import { serializeRoute } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
-import { emit, tagApplied } from "../../telemetry/telemetry";
 import { formatGridTime, formatTimestamp } from "../../utils/time";
 import { useCaseLinks } from "../case/caseLink";
 import { EXPORT_ACTIONS, exportDisabledReason, reportCapNotice, useExportHistory } from "../case/exports";
 import { ReasonButton } from "../case/ReasonButton";
 import { REVIEW_LABELS, rowTimeZone } from "../grid/columns/common";
 import { hasVerdict } from "../grid/columns/review";
-import { notifyReviewApplied, tagActionOf } from "../grid/reviewActions";
 import { useReviewMap } from "../grid/reviewMap";
-import { currentReviewer } from "../review/author";
 import {
   hashCheck,
   NOT_IN_REPORT_FILTER,
@@ -57,6 +53,7 @@ import {
 import { errorText } from "../viewer/useAsync";
 import { ErrorState } from "../views/ViewState";
 import "./stages.css";
+import { useIncludeRelevant } from "./useIncludeRelevant";
 
 const BOOKMARK_TAG = "북마크";
 const DataGrid = lazyFeature(() => import("../grid/DataGrid").then((m) => m.DataGrid));
@@ -401,11 +398,10 @@ export function ReportPage() {
   const { runIsActive } = useCommandContext();
   const openDialog = useCommandState("export.open");
   const [outputsOpen, setOutputsOpen] = useState(route.collection === "outputs" && Boolean(route.row));
-  const [including, setIncluding] = useState(false);
-  const [message, setMessage] = useState<{ text: string; tone: "info" | "error" } | null>(null);
   const checklistRef = useRef<HTMLElement>(null);
   const check = summary.data ?? null;
   const reloading = summary.isPending || (summary.isError && summary.isFetching);
+  const include = useIncludeRelevant(runId, check?.relevant_left_out ?? 0, () => void summary.refetch());
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
   const mine = records.filter((record) => record.runId === runId);
   const capNotice = reportCapNotice(check?.included, check?.max_items);
@@ -429,37 +425,7 @@ export function ReportPage() {
     }
   };
 
-  const includeRelevant = async () => {
-    const shown = check?.relevant_left_out ?? 0;
-    if (including || !shown) return;
-    setIncluding(true);
-    setMessage(null);
-    try {
-      // WHY: one server write with the verdict count on the button: no mark list is loaded or sent (50,000 marks ≈ 21 MB).
-      const result = await includeRelevantInReport(runId, shown, currentReviewer());
-      emit(
-        tagApplied({
-          runId,
-          action: tagActionOf("include-in-report"),
-          rowCount: result.updated_count,
-          surface: "grid",
-          artifactType: "mixed",
-        }),
-      );
-      notifyReviewApplied(runId);
-      const text = `관련 있음 ${n(result.updated_count)}건을 보고서에 포함했습니다.`;
-      setMessage({ text, tone: "info" });
-      announce(text);
-    } catch (error) {
-      // WHY: a changed verdict count wrote nothing; the checklist reloads so the button names the current count.
-      if (error instanceof ApiError && error.status === 409) void summary.refetch();
-      const text = `보고서에 포함하지 못했습니다. ${error instanceof Error ? error.message : String(error)}`;
-      setMessage({ text, tone: "error" });
-      announce(text, { politeness: "assertive" });
-    } finally {
-      setIncluding(false);
-    }
-  };
+  const includeBusy = include.phase === "writing" || include.phase === "undoing";
 
   return (
     <section className="stage-page is-report" aria-labelledby="report-title" data-testid="report-page">
@@ -506,9 +472,11 @@ export function ReportPage() {
                   <button
                     type="button"
                     className="button"
-                    disabled={including}
+                    disabled={include.phase !== "idle"}
+                    aria-expanded={include.phase === "confirm"}
+                    aria-controls="report-include-confirm"
                     data-testid="report-include-relevant"
-                    onClick={() => void includeRelevant()}
+                    onClick={include.ask}
                   >
                     관련 있음 {n(check.relevant_left_out)}건 보고서에 포함
                   </button>
@@ -546,9 +514,53 @@ export function ReportPage() {
             </li>
           </ul>
         )}
-        {message ? (
-          <p className={`report-check-message${message.tone === "error" ? " is-error" : ""}`}>
-            {message.text}
+        {include.phase === "confirm" || include.phase === "writing" ? (
+          <fieldset
+            className="report-check-confirm"
+            id="report-include-confirm"
+            aria-busy={include.phase === "writing"}
+          >
+            <legend>일괄 포함 확인</legend>
+            <p>
+              관련 있음 <strong>{n(include.asked)}건</strong>을 보고서에 포함합니다. 판정·메모·태그는
+              그대로이고 보고서 포함만 바뀝니다. 끝난 뒤 이 자리에서 한 번에 되돌릴 수 있습니다.
+            </p>
+            {include.phase === "writing" ? (
+              <p role="status" className="report-check-progress">
+                <progress aria-label={`관련 있음 ${n(include.asked)}건 보고서에 포함하는 중`} />
+                포함하는 중… ({n(include.asked)}건)
+              </p>
+            ) : (
+              <span className="report-check-actions">
+                <button
+                  type="button"
+                  className="button primary"
+                  data-testid="report-include-relevant-confirm"
+                  onClick={() => void include.confirm()}
+                >
+                  {n(include.asked)}건 포함
+                </button>
+                <button type="button" className="button" onClick={include.cancel}>
+                  취소
+                </button>
+              </span>
+            )}
+          </fieldset>
+        ) : null}
+        {include.message ? (
+          <p className={`report-check-message${include.message.tone === "error" ? " is-error" : ""}`}>
+            {include.message.text}
+            {include.undo ? (
+              <button
+                type="button"
+                className="button"
+                disabled={includeBusy}
+                data-testid="report-include-relevant-undo"
+                onClick={() => void include.undoLast()}
+              >
+                방금 포함한 {n(include.undo.count)}건 되돌리기
+              </button>
+            ) : null}
           </p>
         ) : null}
       </section>

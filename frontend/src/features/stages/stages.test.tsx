@@ -464,7 +464,10 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
           },
         }),
       "/case": () => jsonResponse({ exists: false, case: null }),
-      "/report-include-relevant": () => jsonResponse({ updated_count: 1, marks: 1, bookmarks: 0 }),
+      "/report-include-relevant/undo": () =>
+        jsonResponse({ updated_count: 1, marks: 1, bookmarks: 0, action_id: "a".repeat(32) }),
+      "/report-include-relevant": () =>
+        jsonResponse({ updated_count: 1, marks: 1, bookmarks: 0, action_id: "a".repeat(32) }),
       "/output-files": () => jsonResponse({ files: [{ name: "a" }, { name: "b" }] }),
     });
     renderWithClient(<ReportPage />);
@@ -476,6 +479,11 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(calls.some((call) => call.url.includes("/review-map"))).toBe(false);
     // WHY: X4: a verdict is included only by an explicit action that names the count; the server writes it.
     fireEvent.click(screen.getByRole("button", { name: "관련 있음 1건 보고서에 포함" }));
+    // WHY: a bulk write is confirmed with its count first; asking writes nothing.
+    const confirm = within(screen.getByRole("group", { name: "일괄 포함 확인" }));
+    expect(confirm.getByText(/보고서 포함만 바뀝니다/)).toBeTruthy();
+    expect(calls.some((call) => call.url.includes("/report-include-relevant"))).toBe(false);
+    fireEvent.click(confirm.getByRole("button", { name: "1건 포함" }));
     await screen.findByText("관련 있음 1건을 보고서에 포함했습니다.");
     const include = calls.filter((call) => call.url.includes("/report-include-relevant"));
     expect(include.map((call) => call.body)).toEqual([{ expected_count: 1, reviewer: "web-ui" }]);
@@ -483,6 +491,13 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(calls.some((call) => call.url.includes("/review-map") || call.url.includes("/review-batch"))).toBe(
       false,
     );
+    // WHY: the write it just did is taken back in one click, by the id the server gave it.
+    fireEvent.click(screen.getByRole("button", { name: "방금 포함한 1건 되돌리기" }));
+    await screen.findByText("방금 포함한 1건을 보고서에서 다시 뺐습니다.");
+    expect(
+      calls.filter((call) => call.url.endsWith("/report-include-relevant/undo")).map((c) => c.body),
+    ).toEqual([{ action_id: "a".repeat(32), reviewer: "web-ui" }]);
+    expect(screen.queryByRole("button", { name: /되돌리기$/ })).toBeNull();
     const preview = screen.getByRole("table", { name: "보고서에 들어갈 항목" });
     expect(preview.textContent).toContain("browser-history https://bank.example.test/account");
     expect(preview.textContent).not.toContain("Artifact event:");
@@ -607,6 +622,7 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
       </>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "관련 있음 2건 보고서에 포함" }));
+    fireEvent.click(screen.getByRole("button", { name: "2건 포함" }));
     expect(
       (await screen.findAllByText(/2건에서 3건으로 바뀌어 아무것도 바꾸지 않았습니다/)).length,
     ).toBeGreaterThan(0);
@@ -615,6 +631,45 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     ]);
     // WHY: the button then names the verdict count the server holds, so the next click is a fresh decision.
     expect(await screen.findByRole("button", { name: "관련 있음 3건 보고서에 포함" })).toBeTruthy();
+  });
+
+  it("a cancelled confirmation writes nothing; a refused undo says why and offers no second try", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    const calls = installFetch({
+      "/report-summary": () => reportSummary({ included: 0, relevant_left_out: 2 }),
+      "/report-include-relevant/undo": () =>
+        jsonResponse(
+          {
+            detail: {
+              code: "bulk-action-changed",
+              message: "일괄 포함한 항목 중 1건이 그 뒤 다시 바뀌어 아무것도 되돌리지 않았습니다.",
+              changed: 1,
+            },
+          },
+          409,
+        ),
+      "/report-include-relevant": () =>
+        jsonResponse({ updated_count: 2, marks: 2, bookmarks: 0, action_id: "b".repeat(32) }),
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(
+      <>
+        <LiveRegion />
+        <ReportPage />
+      </>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "관련 있음 2건 보고서에 포함" }));
+    fireEvent.click(screen.getByRole("button", { name: "취소" }));
+    expect(screen.queryByRole("group", { name: "일괄 포함 확인" })).toBeNull();
+    expect(calls.some((call) => call.url.includes("/report-include-relevant"))).toBe(false);
+
+    fireEvent.click(screen.getByRole("button", { name: "관련 있음 2건 보고서에 포함" }));
+    fireEvent.click(screen.getByRole("button", { name: "2건 포함" }));
+    fireEvent.click(await screen.findByRole("button", { name: "방금 포함한 2건 되돌리기" }));
+    expect(
+      (await screen.findAllByText(/1건이 그 뒤 다시 바뀌어 아무것도 되돌리지 않았습니다/)).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /되돌리기$/ })).toBeNull();
   });
 
   it("the report page never says 'all' when the included items exceed the server's export cap", async () => {
