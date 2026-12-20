@@ -1,7 +1,7 @@
 # Rapid Hardening Plan
 
 Status: active execution record
-Date: 2026-05-31
+Date: 2026-05-31 (test counts in the tables below refreshed 2026-12-20 from a local run)
 Plan authority: `docs/plans/rapidforensic-recovery-review-plan-2026-05-30.md` at commit `9973672931e31a40174d0087a72feae6a0f7620c`
 
 ## 2026-09-17 Sequential Remediation Plan
@@ -133,7 +133,7 @@ Completed Mac-local hardening areas:
 
 | Area | Status | Evidence |
 | --- | --- | --- |
-| Baseline tests | PASS | `python3.12 -m unittest discover -s tests`: ran 753 tests; OK (skipped=59) |
+| Baseline tests | PASS | 2026-12-20 local run on `saessak/rapid-9b-r12` (macOS arm64, Python 3.12, FastAPI extras installed, Rust extension not built): `python -m unittest discover -s tests` ran 4,948 tests; OK (skipped=191, expected failures=5). The 2026-05-31 pass ran 753 tests (skipped=59). |
 | Python syntax | PASS | `python3.12 -m compileall -q rapidtriage tests scripts` |
 | JavaScript syntax | PASS | `node --check rapidtriage/web/static/app_workbench_config.js`, `app_state.js`, `app.js` |
 | Rust engine build | PASS | `cargo check --workspace --all-targets --locked` in `engines/rust` |
@@ -162,8 +162,8 @@ Completed Mac-local hardening areas:
 | Gate | Status | Reason |
 | --- | --- | --- |
 | Security Review | PASS for Mac-local blockers fixed; external release review pending | Code review blockers from the local pass were fixed. Formal external security signoff is not attached. |
-| Static Analysis | PASS | Ruff and Vulture pass in the temporary static-tools environment. |
-| Unit Tests | PASS | `unittest` ran 753 tests in the base Python 3.12 environment; OK (skipped=59). |
+| Static Analysis | PASS | 2026-12-20: `ruff check rapidtriage tests scripts` passes; Vulture was not rerun since the earlier static-tools pass. |
+| Unit Tests | PASS | 2026-12-20 local run: `unittest` ran 4,948 tests; OK (skipped=191, expected failures=5). Console: Vitest 242 files, 2,346 tests passed; `npm run lint` and `tsc --noEmit` pass. Not a CI or Windows run. |
 | Integration Tests | PARTIAL | FastAPI-dependent tests require optional dependencies; targeted FastAPI env was executed separately. |
 | Migration Validation | PARTIAL | Current schema safety tests pass; historical fixture DB migration set is still absent. |
 | Accuracy Validation | PARTIAL | Internal known-answer package exists; external trusted-tool diffs are absent. |

@@ -1,6 +1,6 @@
 # Rapid 프로젝트 상태
 
-기준: 2026-12-07, main `34f7ebe0` (#211 케이스 메모 merge 시점)
+기준: 2026-12-20, 로컬 브랜치 `saessak/rapid-9b-r12`(main `34f7ebe0` 이후 9점 개선 라운드 1–12 반영, 푸시하지 않음). 아래 "최근 반영" 목록은 2026-12-07 main 기준입니다.
 
 이 문서는 현재 상태만 적습니다. 지난 기록은 `CHANGELOG.md`와 git 이력을 보십시오.
 
@@ -23,8 +23,8 @@
 
 ## 검증
 
-- CI(`.github/workflows/rapidtriage-ci.yml`): 우분투·윈도우 × Python 3.11·3.12 테스트, Rust 엔진별 Python 대비 차이 검사, 프론트 검사, 릴리스 패키지 검사. main 최신 커밋 기준 23개 검사 통과.
-- 로컬 전체 실행: `python -m unittest discover -s tests` (약 4,500개). 그다음 `ruff check rapidtriage tests scripts`와 `vulture rapidtriage tests scripts --min-confidence 80`도 실행합니다.
+- CI(`.github/workflows/rapidtriage-ci.yml`): 우분투·윈도우 × Python 3.11·3.12 테스트, Rust 엔진별 Python 대비 차이 검사, 프론트 검사, 릴리스 패키지 검사. 2026-12-07 main 최신 커밋 기준 23개 검사 통과. 이 로컬 브랜치는 CI를 거치지 않았습니다.
+- 로컬 전체 실행(2026-12-20, macOS arm64, Rust 확장 미빌드): `python -m unittest discover -s tests` 4,948개 실행·OK(건너뜀 191, 예상 실패 5). 콘솔 Vitest 242개 파일 2,346개 통과, `npm run lint`·`tsc --noEmit`·`scripts/check_comments.py`·`ruff check rapidtriage tests scripts` 통과, headless Chromium 보고 흐름 3경로 통과. vulture는 이번에 실행하지 않았습니다.
 
 ## 실사용 테스트 준비
 
