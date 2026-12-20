@@ -128,8 +128,10 @@ from .review import (
     source_citation_package_hash,
 )
 from .review_conflict import (
+    ACTIVE_MARK_SQL,
     EXPECTED_UPDATED_AT_KEY,
     EXPECTED_VERSION_KEY,
+    RelevantCountChangedError,
     ReviewConflictError,
     mark_version,
     review_conflicts,
@@ -1499,6 +1501,55 @@ class CaseDatabase:
             "updated_count": len(marks),
             "marks": marks,
         }
+
+    def include_relevant_in_report(
+        self,
+        case_id: str,
+        *,
+        reviewer: str | None,
+        expected_count: int | None = None,
+        before_commit: Callable[[], None] | None = None,
+    ) -> int:
+        """Every active ``relevant`` mark left out of the report goes into it, in one write transaction.
+
+        The targets are read after ``BEGIN IMMEDIATE``, so the count checked against
+        ``expected_count`` (what the examiner was shown) is the set written:
+        :class:`RelevantCountChangedError` when they differ, nothing written. Each mark is written
+        like a console ``include_in_report`` mark (history version, audit row, reviewer).
+        ``before_commit`` runs after the writes inside the transaction; its raise rolls them back.
+        Returns the number of marks written.
+        """
+        normalized_case_id = normalize_identifier(case_id, fallback="case")
+        with self.write_transaction() as connection:
+            targets = [
+                {"target_type": str(row[0]), "target_id": str(row[1])}
+                for row in connection.execute(
+                    "SELECT target_type, target_id FROM review_mark WHERE case_id = ? AND status = 'relevant' "
+                    f"AND NOT COALESCE(include_in_report, 0) AND {ACTIVE_MARK_SQL} ORDER BY id",
+                    (normalized_case_id,),
+                )
+            ]
+            if expected_count is not None and len(targets) != expected_count:
+                raise RelevantCountChangedError(expected_count, len(targets))
+            if targets:
+                self._write_review_marks(
+                    connection,
+                    normalized_case_id,
+                    targets,
+                    status=None,
+                    verification_status=None,
+                    tags=None,
+                    add_tags=None,
+                    note=None,
+                    include_in_report=True,
+                    reviewer=reviewer,
+                    assignee=None,
+                    priority=None,
+                    due_at=None,
+                )
+            if before_commit is not None:
+                before_commit()
+        return len(targets)
 
     def get_review_mark(self, case_id: str, *, target_type: str, target_id: str) -> dict[str, object]:
         normalized_case_id = normalize_identifier(case_id, fallback="case")

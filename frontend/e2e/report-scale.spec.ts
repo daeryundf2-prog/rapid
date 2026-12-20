@@ -82,4 +82,46 @@ test("report page with 50,000 review marks: time to checklist and 200-row previe
     console.log(JSON.stringify({ flow: "report-scale-page", attempt, readyMs, transferred }));
     page.removeAllListeners("response");
   }
+
+  // WHY: the review board lists every verdict mark; its cost is the full mark load the 보고 page avoids.
+  const boardBytes: Record<string, number> = {};
+  page.on("response", async (response) => {
+    const path = new URL(response.url()).pathname;
+    if (!path.startsWith(`/api/runs/${runId}/review-map`)) return;
+    try {
+      boardBytes.requests = (boardBytes.requests ?? 0) + 1;
+      boardBytes.bytes = (boardBytes.bytes ?? 0) + (await response.body()).length;
+    } catch {
+      // WHY: a response without a body (redirect, aborted) adds no bytes.
+    }
+  });
+  await page.goto("/v2/#token=e2e-token");
+  const boardStarted = performance.now();
+  await page.evaluate((hash) => {
+    window.location.hash = hash;
+  }, `#/case/${runId}/review/board`);
+  const grid = page.locator('[role="grid"][aria-label="검토 보드 목록"]');
+  await expect
+    .poll(async () => Number((await grid.getAttribute("aria-rowcount")) ?? -1), { timeout: 300_000 })
+    .toBeGreaterThan(MARKS);
+  const boardMs = performance.now() - boardStarted;
+  console.log(JSON.stringify({ flow: "report-scale-board", boardMs, ...boardBytes }));
+  page.removeAllListeners("response");
+
+  // WHY: '관련 있음 N건 보고서에 포함' changes the case's verdict marks, so it is measured once per run.
+  await page.goto("/v2/#token=e2e-token");
+  await page.locator(`a.landing-case[href*="/case/${runId}/"]`).click();
+  await page.locator('[data-stage="report"]').click();
+  const checklist = page.getByTestId("report-checklist");
+  await expect(checklist).toContainText(`보고서 포함${INCLUDED.toLocaleString("ko-KR")}건`, {
+    timeout: 300_000,
+  });
+  const includeStarted = performance.now();
+  await page.getByTestId("report-include-relevant").click();
+  await expect(checklist).toContainText(`보고서 포함${MARKS.toLocaleString("ko-KR")}건`, {
+    timeout: 600_000,
+  });
+  await expect(checklist).toContainText("관련 있음 중 보고서 미포함0건");
+  const includeMs = performance.now() - includeStarted;
+  console.log(JSON.stringify({ flow: "report-scale-include", included: MARKS - INCLUDED, includeMs }));
 });

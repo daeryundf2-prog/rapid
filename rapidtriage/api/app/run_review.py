@@ -98,6 +98,33 @@ def analysis_row_entries(output_dir: Path | None, target_ids: Iterable[str]) -> 
     return result
 
 
+def mark_id_window(
+    connection: sqlite3.Connection, case_id: str, *, after: int, limit: int
+) -> tuple[tuple[int, int | None], int | None]:
+    """The next page of the case's marks (active or not) by row id: ``((after, upto), next_after)``.
+
+    WHY: a mark's row id never changes, so pages cut by id list each mark exactly once even when it is
+    rewritten between two page requests; ``updated_at`` order would move it across the cut.
+    """
+    ids = connection.execute(
+        "SELECT id FROM review_mark WHERE case_id = ? AND id > ? ORDER BY id LIMIT ?", (case_id, after, limit + 1)
+    ).fetchall()
+    if len(ids) <= limit:
+        return (after, None), None
+    upto = int(ids[limit - 1][0])
+    return (after, upto), upto
+
+
+def _id_window_sql(id_range: tuple[int, int | None] | None) -> tuple[str, tuple[int, ...]]:
+    """SQL filter and parameters of a :func:`mark_id_window` page (no filter without one)."""
+    if id_range is None:
+        return "", ()
+    after, upto = id_range
+    if upto is None:
+        return " AND id > ?", (after,)
+    return " AND id > ? AND id <= ?", (after, upto)
+
+
 def review_map_entries(
     connection: sqlite3.Connection,
     case_id: str,
@@ -107,6 +134,7 @@ def review_map_entries(
     output_dir: Path | None = None,
     report: bool = False,
     included_only: bool = False,
+    id_range: tuple[int, int | None] | None = None,
 ) -> tuple[list[dict[str, object]], bool]:
     """Every review mark of the case with its run-output locator (when known).
 
@@ -114,17 +142,20 @@ def review_map_entries(
     set its verdict and when (``status_by``, ``status_at``; P2-1), how many times it changed
     (``change_count``, its ``review_mark_history`` versions; F13) and its version token
     (``version``: a write sends it back as ``expected_version``; F14). ``included_only`` keeps the
-    marks in the report, in the same board order.
+    marks in the report, in the same board order. ``id_range`` (:func:`mark_id_window`) lists one
+    page, still in board order, each mark with its ``row_id`` so the pages merge into board order.
     """
     index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
     included = " AND COALESCE(include_in_report, 0) != 0" if included_only else ""
+    window, window_params = _id_window_sql(id_range)
     rows = connection.execute(
         "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, updated_at, "
         f"reviewer, created_at, {verdict_select_sql(connection)}, "
         "(SELECT COALESCE(MAX(h.version), 0) FROM review_mark_history h WHERE h.case_id = review_mark.case_id "
-        "AND h.target_type = review_mark.target_type AND h.target_id = review_mark.target_id) "
-        f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL}{included} ORDER BY updated_at DESC, id DESC LIMIT ?",
-        (case_id, limit + 1),
+        "AND h.target_type = review_mark.target_type AND h.target_id = review_mark.target_id), id "
+        f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL}{included}{window} "
+        "ORDER BY updated_at DESC, id DESC LIMIT ?",
+        (case_id, *window_params, limit + 1),
     ).fetchall()
     truncated = len(rows) > limit
     entries: list[dict[str, object]] = []
@@ -157,6 +188,8 @@ def review_map_entries(
             "kind": "",
             "locator": "",
         }
+        if id_range is not None:
+            entry["row_id"] = int(row[13])
         # The current verdict came from a Z write: the board says what it undid (re-review P2).
         undo = verdict_undo(connection, case_id, target_type, target_id)
         if undo is not None:
@@ -211,6 +244,7 @@ def hidden_mark_versions(
     *,
     limit: int,
     output_dir: Path | None = None,
+    id_range: tuple[int, int | None] | None = None,
 ) -> tuple[list[dict[str, object]], bool]:
     """Version tokens of the marks the review map leaves out (cleared, or only an assignment).
 
@@ -219,12 +253,13 @@ def hidden_mark_versions(
     without overwriting a write it never saw.
     """
     index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
+    window, window_params = _id_window_sql(id_range)
     rows = connection.execute(
         "SELECT target_type, target_id, "
         "(SELECT COALESCE(MAX(h.version), 0) FROM review_mark_history h WHERE h.case_id = review_mark.case_id "
         "AND h.target_type = review_mark.target_type AND h.target_id = review_mark.target_id) "
-        f"FROM review_mark WHERE case_id = ? AND NOT {ACTIVE_MARK_SQL} ORDER BY updated_at DESC, id DESC LIMIT ?",
-        (case_id, limit + 1),
+        f"FROM review_mark WHERE case_id = ? AND NOT {ACTIVE_MARK_SQL}{window} ORDER BY updated_at DESC, id DESC LIMIT ?",
+        (case_id, *window_params, limit + 1),
     ).fetchall()
     entries: list[dict[str, object]] = []
     for row in rows[:limit]:

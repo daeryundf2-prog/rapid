@@ -33,6 +33,7 @@ __all__ = [
     "EXPECTED_UPDATED_AT_KEY",
     "EXPECTED_VERSION_KEY",
     "HISTORY_VERSION_SQL",
+    "RelevantCountChangedError",
     "ReviewConflictError",
     "mark_version",
     "review_conflicts",
@@ -70,6 +71,18 @@ class ReviewConflictError(CaseDatabaseError):
         super().__init__(
             f"다른 판정이 먼저 저장되어 아무것도 바꾸지 않았습니다(충돌 {len(conflicts)}건). "
             "현재 판정을 확인한 뒤 다시 저장하세요."
+        )
+
+
+class RelevantCountChangedError(CaseDatabaseError):
+    """A bulk '관련 있음 → 보고서 포함' found a different number of marks than the examiner was shown."""
+
+    def __init__(self, expected: int, current: int) -> None:
+        self.expected = expected
+        self.current = current
+        super().__init__(
+            f"관련 있음 중 보고서 미포함이 {expected}건에서 {current}건으로 바뀌어 아무것도 바꾸지 않았습니다. "
+            "점검표를 다시 확인한 뒤 누르세요."
         )
 
 

@@ -1133,11 +1133,6 @@ export async function fetchSearchRows(
 }
 
 /**
- * Review board = the run's case-DB review marks (GET /review-map, canonical store)
- * followed by any case.json bookmarks (fallback store when no case DB could be
- * created). Whole collection, client paged. Rows carry `_store`.
- */
-/**
  * A case-DB mark that no longer says anything: a toggled-off status (`unreviewed`, or empty)
  * with no tags, note or report flag. The board (and its count) leaves it out.
  */
@@ -1165,6 +1160,11 @@ function reviewAddress(row: RawRow) {
     : "";
 }
 
+/**
+ * WHY: the review board is the run's case-DB verdict marks (GET /review-map, canonical store, read in
+ * pages with no total cap) followed by any case.json bookmarks (fallback store when no case DB could be
+ * created). Whole collection, client paged. Rows carry `_store`.
+ */
 export async function fetchReviewRows(runId: string, signal?: AbortSignal, report = false): Promise<RawPage> {
   const started = now();
   const [map, casePayload] = await Promise.all([
@@ -1173,7 +1173,6 @@ export async function fetchReviewRows(runId: string, signal?: AbortSignal, repor
       signal,
     }),
   ]);
-  if (map.truncated) throw new Error("검토 표시 50,000건 초과 · 일부만 내보낼 수 없습니다.");
   const marks = asRows(map.marks).filter((row) => !isClearedReviewMark(row));
   const tags = new Map(marks.map((row) => [reviewAddress(row), Array.isArray(row.tags) ? row.tags : []]));
   const rows = [

@@ -11,11 +11,12 @@
  * one says why in text). The run's output files fold into a closed section.
  */
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import { announce } from "../../a11y/announcer";
-import { getReviewCounts } from "../../api/caseDb";
+import { getReviewCounts, includeRelevantInReport } from "../../api/caseDb";
 import { getCase } from "../../api/cases";
+import { ApiError } from "../../api/client";
 import { fetchOutputRows } from "../../api/collections";
 import { getRunTree } from "../../api/runs";
 import { CommandButton } from "../../commands/CommandButton";
@@ -24,23 +25,22 @@ import { lazyFeature } from "../../components/lazyFeature";
 import type { GridRow } from "../../contracts/collection";
 import { serializeRoute } from "../../router";
 import { useRoute, useTimezone } from "../../state/hooks";
+import { emit, tagApplied } from "../../telemetry/telemetry";
 import { formatGridTime, formatTimestamp } from "../../utils/time";
 import { useCaseLinks } from "../case/caseLink";
 import { EXPORT_ACTIONS, exportDisabledReason, reportCapNotice, useExportHistory } from "../case/exports";
 import { ReasonButton } from "../case/ReasonButton";
 import { REVIEW_LABELS, rowTimeZone } from "../grid/columns/common";
 import { hasVerdict } from "../grid/columns/review";
-import { applyReviewAction } from "../grid/reviewActions";
+import { notifyReviewApplied, tagActionOf } from "../grid/reviewActions";
 import { useReviewMap } from "../grid/reviewMap";
+import { currentReviewer } from "../review/author";
 import {
   hashCheck,
   NOT_IN_REPORT_FILTER,
-  relevantLeftOut,
-  reviewBoardRowsQuery,
   reviewerCounts,
   reviewerFilter,
   useReportSummary,
-  useReviewBoardRows,
 } from "../review/boardModel";
 import { TAG_MANAGER_COMMAND } from "../review/commands";
 import { FILE_TIME_QUALIFIER } from "../review/ReviewBoardCells";
@@ -84,7 +84,6 @@ export function ReviewPanel() {
   const runId = route.runId;
   const counts = useReviewCounts(runId);
   const { map } = useReviewMap(runId);
-  const board = useReviewBoardRows(runId);
   // 특이사항 shortcuts (U-F4): the same `/tree` summary the 탐색 tree shows (shared query key).
   const tree = useQuery({
     queryKey: ["run-tree", runId],
@@ -109,9 +108,10 @@ export function ReviewPanel() {
       bookmarks: byTag.get(BOOKMARK_TAG) ?? 0,
     };
   }, [map]);
-  const rows = board.data;
-  const reviewers = useMemo(() => (rows ? reviewerCounts(rows) : []), [rows]);
-  const leftOut = useReportSummary(runId).data?.relevant_left_out ?? 0;
+  // WHY: the 판정자 counts are the server's tally: the panel does not load every mark to count them.
+  const summary = useReportSummary(runId).data;
+  const reviewers = useMemo(() => reviewerCounts(summary?.reviewers ?? []), [summary]);
+  const leftOut = summary?.relevant_left_out ?? 0;
   if (!runId) return <p className="pane-empty">케이스를 먼저 선택하세요.</p>;
   const total = counts.data
     ? Object.values(counts.data.by_status ?? {}).reduce((sum, value) => sum + value, 0)
@@ -391,7 +391,6 @@ export function ReportPage() {
   const records = useExportHistory((s) => s.records);
   // WHY: checklist, preview, cap notice and export readiness all read this one server SQLite answer.
   const summary = useReportSummary(runId);
-  const queryClient = useQueryClient();
   const outputs = useQuery({
     queryKey: ["output-files", runId],
     queryFn: ({ signal }) => fetchOutputRows(runId as string, signal),
@@ -431,19 +430,29 @@ export function ReportPage() {
   };
 
   const includeRelevant = async () => {
-    if (including || !check?.relevant_left_out) return;
+    const shown = check?.relevant_left_out ?? 0;
+    if (including || !shown) return;
     setIncluding(true);
     setMessage(null);
     try {
-      // WHY: the targets (with their verdict versions) are read now: the summary only counts them.
-      const targets = relevantLeftOut(await queryClient.fetchQuery(reviewBoardRowsQuery(runId)));
-      const result = targets.length
-        ? await applyReviewAction(runId, targets, "include-in-report")
-        : { applied: 0 };
-      const text = `관련 있음 ${n(result.applied)}건을 보고서에 포함했습니다.`;
+      // WHY: one server write with the verdict count on the button: no mark list is loaded or sent (50,000 marks ≈ 21 MB).
+      const result = await includeRelevantInReport(runId, shown, currentReviewer());
+      emit(
+        tagApplied({
+          runId,
+          action: tagActionOf("include-in-report"),
+          rowCount: result.updated_count,
+          surface: "grid",
+          artifactType: "mixed",
+        }),
+      );
+      notifyReviewApplied(runId);
+      const text = `관련 있음 ${n(result.updated_count)}건을 보고서에 포함했습니다.`;
       setMessage({ text, tone: "info" });
       announce(text);
     } catch (error) {
+      // WHY: a changed verdict count wrote nothing; the checklist reloads so the button names the current count.
+      if (error instanceof ApiError && error.status === 409) void summary.refetch();
       const text = `보고서에 포함하지 못했습니다. ${error instanceof Error ? error.message : String(error)}`;
       setMessage({ text, tone: "error" });
       announce(text, { politeness: "assertive" });

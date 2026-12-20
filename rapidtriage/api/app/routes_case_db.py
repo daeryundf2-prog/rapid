@@ -11,6 +11,12 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 
+from ...core.audit import audit_path_for, write_audit_record
+from ...core.case import (
+    include_relevant_bookmarks,
+    relevant_bookmark_left_out,
+    save_case_payload,
+)
 from ...core.case_catalog import (
     CaseCatalog,
     CaseCatalogError,
@@ -21,6 +27,7 @@ from ...core.case_db import (
     TARGET_CARRIED_KEYS,
     CaseDatabase,
     CaseDatabaseError,
+    RelevantCountChangedError,
     ReviewConflictError,
     ReviewUndoVersionError,
 )
@@ -66,12 +73,15 @@ from .models import (
     CaseDbSavedSearchListRequest,
     CaseDbSavedSearchRequest,
     CaseDbSearchRequest,
+    ReportIncludeRelevantRequest,
     RunCaseDbEnsureRequest,
     SampleCaseRunRequest,
 )
+from .routes_reports import CASE_JSON_WRITE_LOCK, recorded_actor
 from .routes_review_tools import apply_review_tag_batch
 from .run_review import (
     hidden_mark_versions,
+    mark_id_window,
     report_summary,
     review_conflict_http_error,
     review_map_entries,
@@ -271,6 +281,86 @@ def build_case_db_router(
         }
 
 
+    @router.post("/api/runs/{run_id}/report-include-relevant")
+    def include_relevant_in_report(run_id: str, request: ReportIncludeRelevantRequest) -> dict[str, object]:
+        """'관련 있음 N건 보고서에 포함' as one server write, answered with the count written.
+
+        Every 관련 있음 case-DB mark and case.json bookmark left out of the report goes into it.
+        ``expected_count`` is the N the examiner saw (report-summary ``relevant_left_out``): another
+        count at write time is 409 and nothing is written. The marks are written in one DB
+        transaction that commits only after case.json was saved, so a failed save changes neither.
+        """
+        job = get_job(store, run_id)
+        if job.summary is None:
+            raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+        database_path, case_id = canonical_run_case(job.summary, run_id)
+        case_path = default_case_path(store, run_id)
+        reviewer = resolve_request_reviewer(request.reviewer)
+        actor = recorded_actor()
+        with CASE_JSON_WRITE_LOCK:
+            payload = load_case_payload_or_empty(case_path)
+            raw_bookmarks = payload.get("bookmarks")
+            bookmarks = sum(
+                1
+                for item in (raw_bookmarks if isinstance(raw_bookmarks, list) else [])
+                if isinstance(item, Mapping) and relevant_bookmark_left_out(item)
+            )
+
+            def save_bookmarks() -> None:
+                if not include_relevant_bookmarks(payload, actor=actor):
+                    return
+                save_case_payload(case_path, payload)
+                write_audit_record(
+                    audit_path_for(case_path),
+                    command="case",
+                    options={"action": "include-relevant-in-report", "bookmarks": bookmarks, "actor": actor},
+                    output_files=[("case-json", case_path)],
+                )
+
+            try:
+                if database_path.is_file():
+                    try:
+                        marks = open_request_case_database(database_path).include_relevant_in_report(
+                            case_id,
+                            reviewer=reviewer,
+                            expected_count=request.expected_count - bookmarks,
+                            before_commit=save_bookmarks,
+                        )
+                    except RelevantCountChangedError as exc:
+                        raise RelevantCountChangedError(request.expected_count, exc.current + bookmarks) from exc
+                else:
+                    if bookmarks != request.expected_count:
+                        raise RelevantCountChangedError(request.expected_count, bookmarks)
+                    marks = 0
+                    save_bookmarks()
+            except RelevantCountChangedError as exc:
+                raise HTTPException(
+                    status_code=409,
+                    detail={
+                        "code": "relevant-count-changed",
+                        "message": str(exc),
+                        "expected": exc.expected,
+                        "current": exc.current,
+                    },
+                ) from exc
+            except sqlite3.Error as exc:
+                raise HTTPException(status_code=503, detail=f"판정 목록에 쓰지 못해 아무것도 바꾸지 않았습니다: {exc}") from exc
+            except OSError as exc:
+                raise HTTPException(
+                    status_code=503, detail=f"case.json 북마크를 저장하지 못해 아무것도 바꾸지 않았습니다: {exc}"
+                ) from exc
+            except CaseDatabaseError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {
+            "command": "case-db.report-include-relevant",
+            "run_id": run_id,
+            "case_id": case_id,
+            "updated_count": marks + bookmarks,
+            "marks": marks,
+            "bookmarks": bookmarks,
+        }
+
+
     @router.post("/api/case-db/import-run")
     def import_run_to_case_db(request: CaseDbImportRunRequest) -> dict[str, object]:
         summary, allowed = confined_run_summary(request.run_output)
@@ -403,7 +493,12 @@ def build_case_db_router(
 
 
     @router.get("/api/runs/{run_id}/review-map")
-    def run_review_map(run_id: str, limit: int = Query(5000, ge=1, le=50000), report: bool = False) -> dict[str, object]:
+    def run_review_map(
+        run_id: str,
+        limit: int = Query(5000, ge=1, le=50000),
+        report: bool = False,
+        after: int | None = Query(None, ge=0),
+    ) -> dict[str, object]:
         """Every review mark of the run's canonical case with its run-output locator.
 
         Read-only (never creates the DB). The console overlays ``status``/
@@ -411,6 +506,11 @@ def build_case_db_router(
         the marks on the review board. ``hidden`` gives the version tokens of
         marks the board leaves out (cleared or assignment-only), so a write to
         such a row still expects the version it saw (audit 2026-11-29 #6/#8).
+
+        With ``after`` (``0`` for the first page) the answer is one page of at most ``limit`` marks
+        by row id, active ones in ``marks`` and the rest in ``hidden``, never ``truncated``;
+        ``next_after`` is the ``after`` of the next page, ``null`` on the last. Paging has no
+        total cap: a case with more than 50,000 marks loads in full.
         """
         job = get_job(store, run_id)
         if job.summary is None:
@@ -426,6 +526,7 @@ def build_case_db_router(
             "truncated": False,
             "hidden": [],
             "hidden_truncated": False,
+            "next_after": None,
         }
         if not database_path.is_file():
             return payload
@@ -436,11 +537,17 @@ def build_case_db_router(
             try:
                 located_outputs = outputs if isinstance(outputs, dict) else {}
                 output_dir = run_output_dir_or_none(job)
+                id_range = None
+                if after is not None:
+                    # WHY: one SQLite read transaction, so the page's active and hidden halves are the same moment.
+                    connection.execute("BEGIN")
+                    id_range, payload["next_after"] = mark_id_window(connection, case_id, after=after, limit=limit)
                 marks, truncated = review_map_entries(
-                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir, report=report
+                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir, report=report,
+                    id_range=id_range,
                 )
                 hidden, hidden_truncated = hidden_mark_versions(
-                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir
+                    connection, case_id, located_outputs, limit=limit, output_dir=output_dir, id_range=id_range
                 )
             finally:
                 connection.close()

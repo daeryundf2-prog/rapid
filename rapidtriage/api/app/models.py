@@ -133,6 +133,12 @@ class RunCaseDbEnsureRequest(BaseModel):
     name: str | None = None
 
 
+class ReportIncludeRelevantRequest(BaseModel):
+    # WHY: the 관련 있음 verdict count the examiner saw on the button; another count at write time writes nothing (X4).
+    expected_count: int = Field(..., ge=0)
+    reviewer: str | None = None
+
+
 class CaseDbSearchRequest(BaseModel):
     database: str = Field(..., min_length=1)
     case_id: str = Field(..., min_length=1)

@@ -324,6 +324,7 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
       relevant_left_out: 0,
       unnamed: 0,
       unnamed_included: 0,
+      reviewers: [],
       max_items: 5000,
       preview: { marks: [], bookmarks: [] },
       ...over,
@@ -343,7 +344,9 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
           case_json: { bookmarks: 4, include_in_report: 0 },
           report_candidates: 1,
         }),
-      "/report-summary": () => reportSummary({ relevant_left_out: 1 }),
+      // WHY: the 판정자 counts are the server's tally of who set a verdict ("" = nobody named).
+      "/report-summary": () =>
+        reportSummary({ relevant_left_out: 1, reviewers: [{ reviewer: "", count: 1 }] }),
       "/case": () => jsonResponse({ exists: false, case: null }),
       "/review-map": () =>
         jsonResponse({
@@ -429,22 +432,6 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
         },
       ],
     });
-    const leftOutMark = {
-      target_type: "event",
-      target_id: "2",
-      status: "relevant",
-      tags: [],
-      note: "",
-      include_in_report: false,
-      reviewer: "web-ui",
-      status_by: "web-ui",
-      status_at: "2026-11-27T03:28:47+00:00",
-      updated_at: "2026-11-27T03:28:47+00:00",
-      version: 1,
-      collection: "timeline",
-      kind: "",
-      locator: "/events/2",
-    };
     const calls = installFetch({
       "/report-summary": () =>
         reportSummary({
@@ -477,8 +464,7 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
           },
         }),
       "/case": () => jsonResponse({ exists: false, case: null }),
-      "/review-map": () => jsonResponse({ marks: [leftOutMark] }),
-      "/review-batch": () => jsonResponse({ updated_count: 1, targets: [], marks: [] }),
+      "/report-include-relevant": () => jsonResponse({ updated_count: 1, marks: 1, bookmarks: 0 }),
       "/output-files": () => jsonResponse({ files: [{ name: "a" }, { name: "b" }] }),
     });
     renderWithClient(<ReportPage />);
@@ -488,14 +474,15 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(checklist.textContent).toContain("판정자 이름 없는 판정1건");
     // WHY: the page reads the server's verdict tallies; it does not load the whole review list to show them.
     expect(calls.some((call) => call.url.includes("/review-map"))).toBe(false);
-    // WHY: X4: a verdict is included only by an explicit action that names the count; its targets are read then.
+    // WHY: X4: a verdict is included only by an explicit action that names the count; the server writes it.
     fireEvent.click(screen.getByRole("button", { name: "관련 있음 1건 보고서에 포함" }));
-    await waitFor(() => expect(calls.some((call) => call.url.includes("/review-batch"))).toBe(true));
-    const batch = calls.find((call) => call.url.includes("/review-batch"));
-    expect(batch?.body).toMatchObject({
-      include_in_report: true,
-      targets: [expect.objectContaining({ target_type: "event", target_id: "2" })],
-    });
+    await screen.findByText("관련 있음 1건을 보고서에 포함했습니다.");
+    const include = calls.filter((call) => call.url.includes("/report-include-relevant"));
+    expect(include.map((call) => call.body)).toEqual([{ expected_count: 1, reviewer: "web-ui" }]);
+    // WHY: one request with the verdict count: no review list is read and no mark list is sent.
+    expect(calls.some((call) => call.url.includes("/review-map") || call.url.includes("/review-batch"))).toBe(
+      false,
+    );
     const preview = screen.getByRole("table", { name: "보고서에 들어갈 항목" });
     expect(preview.textContent).toContain("browser-history https://bank.example.test/account");
     expect(preview.textContent).not.toContain("Artifact event:");
@@ -589,6 +576,45 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     const preview = screen.getByRole("table", { name: "보고서에 들어갈 항목" });
     expect(within(preview).getByText("보고용 합성 북마크")).toBeTruthy();
     expect(within(preview).getAllByRole("row")).toHaveLength(2);
+  });
+
+  it("a left-out count that changed before the click writes nothing, says so and reloads the count", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    let summaries = 0;
+    const calls = installFetch({
+      "/report-summary": () => {
+        summaries += 1;
+        return reportSummary({ included: 0, relevant_left_out: summaries === 1 ? 2 : 3 });
+      },
+      "/report-include-relevant": () =>
+        jsonResponse(
+          {
+            detail: {
+              code: "relevant-count-changed",
+              message: "관련 있음 중 보고서 미포함이 2건에서 3건으로 바뀌어 아무것도 바꾸지 않았습니다.",
+              expected: 2,
+              current: 3,
+            },
+          },
+          409,
+        ),
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(
+      <>
+        <LiveRegion />
+        <ReportPage />
+      </>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "관련 있음 2건 보고서에 포함" }));
+    expect(
+      (await screen.findAllByText(/2건에서 3건으로 바뀌어 아무것도 바꾸지 않았습니다/)).length,
+    ).toBeGreaterThan(0);
+    expect(calls.filter((call) => call.url.includes("/report-include-relevant")).map((c) => c.body)).toEqual([
+      { expected_count: 2, reviewer: "web-ui" },
+    ]);
+    // WHY: the button then names the verdict count the server holds, so the next click is a fresh decision.
+    expect(await screen.findByRole("button", { name: "관련 있음 3건 보고서에 포함" })).toBeTruthy();
   });
 
   it("the report page never says 'all' when the included items exceed the server's export cap", async () => {

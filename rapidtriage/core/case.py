@@ -11,6 +11,7 @@ from typing import Any
 from .artifact_profiles import iter_payload_records
 from .docs import write_result
 from .schema_validation import SchemaValidationError, load_schema, validate
+from .submission import bookmark_in_report
 
 
 class CaseBookmarkError(ValueError):
@@ -396,6 +397,53 @@ def upsert_bookmark(
     existing["review_history"] = review_history
     existing["tags"] = next_tags
     existing["note"] = next_note
+
+
+def relevant_bookmark_left_out(bookmark: Mapping[str, object]) -> bool:
+    """A bookmark whose verdict is 관련 있음 but that is not in the report (the 보고 checklist row)."""
+    review = bookmark.get("review")
+    status = review.get("status") if isinstance(review, Mapping) else None
+    return str(status or "") == "relevant" and not bookmark_in_report(bookmark)
+
+
+def include_relevant_bookmarks(payload: dict[str, object], *, actor: str | None) -> int:
+    """Put every :func:`relevant_bookmark_left_out` bookmark into the report, one history entry each.
+
+    Only ``review.include_in_report`` changes; the verdict, tags and note stay. Returns how many changed.
+    """
+    bookmarks = payload.get("bookmarks")
+    now = now_iso()
+    changed = 0
+    for bookmark in bookmarks if isinstance(bookmarks, list) else []:
+        if not isinstance(bookmark, dict) or not relevant_bookmark_left_out(bookmark):
+            continue
+        prior = bookmark.get("review")
+        review = merge_review_state(
+            prior if isinstance(prior, Mapping) else {}, review_status=None, include_in_report=True, reviewed_at=now
+        )
+        history = bookmark.get("review_history")
+        bookmark["review_history"] = [
+            *(item for item in (history if isinstance(history, list) else []) if isinstance(item, dict)),
+            build_review_history_entry(
+                action="updated",
+                at=now,
+                status=str(review["status"]),
+                include_in_report=True,
+                tags=normalize_tags(bookmark.get("tags", [])),
+                note=str(bookmark.get("note") or ""),
+                changed_fields=["review.include_in_report"],
+                actor=actor,
+            ),
+        ]
+        bookmark["review"] = review
+        bookmark["updated_at"] = now
+        if actor:
+            bookmark["updated_by"] = actor
+        changed += 1
+    if changed:
+        payload["summary"] = build_case_summary(bookmarks)
+        payload["updated_at"] = now
+    return changed
 
 
 def find_existing_bookmark(

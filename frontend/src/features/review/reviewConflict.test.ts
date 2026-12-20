@@ -5,7 +5,13 @@ import { HINT_GROUPS } from "../../shell/ContextHint";
 import { KEY_DESCRIPTIONS } from "../../shortcuts";
 import { matchesColumnFilter } from "../filters/columnFilters";
 import { makeRef, makeRow } from "../grid/columns/common";
-import { boardTargetTitle, noteFirstLine, reviewCollection, reviewerTooltip } from "../grid/columns/review";
+import {
+  boardTargetTitle,
+  decidedByText,
+  noteFirstLine,
+  reviewCollection,
+  reviewerTooltip,
+} from "../grid/columns/review";
 import {
   applyNote,
   applyReviewAction,
@@ -18,7 +24,7 @@ import { buildReviewMap, overlayReview } from "../grid/reviewMap";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import type { ColumnSpec } from "../grid/types";
 import { reviewerLabel, undoText } from "./author";
-import { hashCheck, NOT_IN_REPORT_FILTER, relevantLeftOut, reviewerCounts } from "./boardModel";
+import { hashCheck, NOT_IN_REPORT_FILTER, reviewerCounts } from "./boardModel";
 import {
   currentVersion,
   markWriteSeq,
@@ -328,7 +334,7 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
     reviewCollection.mapRow({ _store: "case-db", ...raw }, 0, { ref: { id: "review" } });
   const column = (id: string) => reviewCollection.columns.find((c) => c.id === id) as ColumnSpec;
 
-  it("관련 있음 left out (the include action's targets) and who set each verdict", () => {
+  it("who set each verdict: the board's 판정자 cell, and the panel's server tally under the same labels", () => {
     // WHY: the verdict tallies themselves are the server's (tests/test_report_summary.py, same five cases).
     const rows = [
       row({ includeInReport: true, reviewer: "kim" }),
@@ -338,9 +344,18 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
       // A report-only mark has no verdict: nobody to name.
       row({ includeInReport: true, reviewer: "" }, "include-in-report"),
     ];
-    expect(relevantLeftOut(rows)).toEqual([rows[1]]);
-    expect(reviewerCounts(rows)).toEqual([
+    expect(rows.map(decidedByText)).toEqual(["kim", "이름 없음", "이름 없음", "kim", ""]);
+    // WHY: the server sends "" for every stored verdict author that names nobody; a legacy stored value merges into it.
+    expect(
+      reviewerCounts([
+        { reviewer: "", count: 1 },
+        { reviewer: "kim", count: 2 },
+        { reviewer: "web-ui", count: 1 },
+        { reviewer: "lee", count: 2 },
+      ]),
+    ).toEqual([
       { label: "kim", count: 2 },
+      { label: "lee", count: 2 },
       { label: "이름 없음", count: 2 },
     ]);
   });
@@ -370,7 +385,7 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
       reviewer: "kim",
     });
     expect(column("reviewer").value(noteOnly)).toBe("");
-    expect(reviewerCounts([board, noteOnly])).toEqual([{ label: "lee", count: 1 }]);
+    expect([board, noteOnly].map(decidedByText)).toEqual(["lee", ""]);
   });
 
   it("lee 판정 → kim R → kim Z: the tooltip names lee's restored verdict, kim's cancelled one and who undid (re-review P2-D1)", () => {

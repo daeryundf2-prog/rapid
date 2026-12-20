@@ -73,6 +73,10 @@ class ReportSummaryTests(unittest.TestCase):
             {"included": 4, "included_bookmarks": 1, "relevant_left_out": 1, "unnamed": 2, "unnamed_included": 1},
         )
         self.assertEqual(payload["max_items"], 5000)
+        # WHY: the 검토 panel's 판정자 filter reads these instead of loading every mark ("" = nobody named).
+        self.assertEqual(
+            sorted((entry["reviewer"], entry["count"]) for entry in payload["reviewers"]), [("", 2), ("kim", 2)]
+        )
         counts = self.client.get(f"/api/runs/{self.run_id}/review-counts").json()
         self.assertEqual((counts["report_candidates"], counts["report_max_items"]), (4, 5000))
 

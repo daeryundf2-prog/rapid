@@ -1,8 +1,10 @@
 """Synthetic review marks for the 보고 page scale measurement (report-scale.spec.ts).
 
-Writes ``count`` active marks (status ``relevant``, the first ``included`` in the report) on
-artifact ids no row has, each with its first history version, straight into a case DB the API
-created. Measurement input only: never real evidence and never a product write path.
+Writes ``count`` synthetic artifact rows and one active mark on each (status ``relevant``, the
+first ``included`` in the report) with its first history version, straight into a case DB the API
+created. The artifact rows exist so the product's own write path can update the marks (the
+"include every 관련 있음" measurement). Measurement input only: never real evidence and never a
+product write path.
 """
 
 from __future__ import annotations
@@ -10,6 +12,8 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import sqlite3
+
+from rapidtriage.core.case_db.schema import register_case_db_functions
 
 
 def main() -> int:
@@ -21,10 +25,13 @@ def main() -> int:
     args = parser.parse_args()
     start = dt.datetime(2026, 12, 1, tzinfo=dt.timezone.utc)
     connection = sqlite3.connect(args.database)
+    # WHY: the case DB's artifact FTS triggers call the product's SQL functions (rt_nfc, ...).
+    register_case_db_functions(connection)
     try:
         verdict = "status_by" in {row[1] for row in connection.execute("PRAGMA table_info(review_mark)")}
         marks = []
         history = []
+        artifacts = []
         for number in range(args.count):
             at = (start + dt.timedelta(seconds=number)).isoformat()
             citation = f"synthetic-mark-{number}"
@@ -32,9 +39,15 @@ def main() -> int:
             included = int(number < args.included)
             marks.append((citation, args.case_id, target, included, at, at, *(("합성 검토자", at) if verdict else ())))
             history.append((args.case_id, citation, target, at))
+            artifacts.append((int(target), f"synthetic-artifact-{number}", args.case_id, f"합성 행 {number}", at))
         verdict_columns = ", status_by, status_at" if verdict else ""
         verdict_values = ", ?, ?" if verdict else ""
         with connection:
+            connection.executemany(
+                "INSERT INTO artifact (id, citation_id, case_id, artifact_type, parser_name, title, created_at) "
+                "VALUES (?, ?, ?, 'synthetic', 'synthetic-scale', ?, ?)",
+                artifacts,
+            )
             connection.executemany(
                 "INSERT INTO review_mark (citation_id, case_id, target_type, target_id, status, note, include_in_report, "
                 f"reviewer, created_at, updated_at{verdict_columns}) "

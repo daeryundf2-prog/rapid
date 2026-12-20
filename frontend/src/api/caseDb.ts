@@ -32,6 +32,8 @@ export interface ReportSummary {
   relevant_left_out: number;
   unnamed: number;
   unnamed_included: number;
+  /** WHY: the 판정자 filter's counts: verdicts per person who set them (`""`: the stored name names nobody). */
+  reviewers: Array<{ reviewer: string; count: number }>;
   max_items: number;
   preview: { marks: Record<string, unknown>[]; bookmarks: Record<string, unknown>[] };
 }
@@ -150,19 +152,76 @@ export interface ReviewMapPayload {
   hidden_truncated?: boolean;
 }
 
-/** Read-only; never creates the case DB. */
+/** WHY: one review-map page is at most this many verdict marks; a page of the 50,000-mark sample is ~4 MB. */
+export const REVIEW_MAP_PAGE = 10_000;
+
+type ReviewMapPage = ReviewMapPayload & { error?: string; next_after?: number | null };
+type PagedMark = ReviewMapMark & { row_id?: number };
+
+/** WHY: board order of verdict rows: last change newest first, then the newer row (`updated_at DESC, id DESC`). */
+function boardOrder(a: PagedMark, b: PagedMark): number {
+  if (a.updated_at !== b.updated_at) return a.updated_at < b.updated_at ? 1 : -1;
+  return (b.row_id ?? 0) - (a.row_id ?? 0);
+}
+
+/**
+ * WHY: read-only; never creates the case DB. Every verdict mark of the run, read in pages by row id
+ * (`after`), so the map has no total cap and a mark rewritten between two pages is listed once. Each
+ * page comes in board order; more than one page is merged back into board order.
+ */
 export async function getReviewMap(
   runId: string,
   signal?: AbortSignal,
   report = false,
 ): Promise<ReviewMapPayload> {
-  const query = report ? "limit=50000&report=1" : "limit=50000";
-  const map = await api<ReviewMapPayload & { error?: string }>(
-    `/api/runs/${encodeURIComponent(runId)}/review-map?${query}`,
-    { signal },
-  );
-  if (map.error || (map.run_id && map.run_id !== runId)) throw new Error("검토 목록을 확인할 수 없습니다.");
-  return map;
+  let first: ReviewMapPage | null = null;
+  const marks: PagedMark[] = [];
+  const hidden: MarkVersionEntry[] = [];
+  let after: number | null = 0;
+  let pages = 0;
+  while (after !== null) {
+    const query = new URLSearchParams({ limit: String(REVIEW_MAP_PAGE), after: String(after) });
+    if (report) query.set("report", "1");
+    const page: ReviewMapPage = await api<ReviewMapPage>(
+      `/api/runs/${encodeURIComponent(runId)}/review-map?${query}`,
+      { signal },
+    );
+    if (page.error || (page.run_id && page.run_id !== runId))
+      throw new Error("검토 목록을 확인할 수 없습니다.");
+    first ??= page;
+    for (const mark of page.marks ?? []) marks.push(mark);
+    for (const entry of page.hidden ?? []) hidden.push(entry);
+    const next: number | null = typeof page.next_after === "number" ? page.next_after : null;
+    // WHY: a cursor that does not move would page forever; the verdict map is then not known in full.
+    if (next !== null && next <= after) throw new Error("검토 목록을 확인할 수 없습니다.");
+    after = next;
+    pages += 1;
+  }
+  if (pages > 1) marks.sort(boardOrder);
+  return { ...(first as ReviewMapPage), marks, hidden, truncated: false, hidden_truncated: false };
+}
+
+/** WHY: `POST /api/runs/{id}/report-include-relevant` answers how many verdict marks and case.json bookmarks it put in. */
+export interface IncludeRelevantResult {
+  updated_count: number;
+  marks: number;
+  bookmarks: number;
+}
+
+/**
+ * WHY: '관련 있음 N건 보고서에 포함' is one server write: no verdict list is read or sent. `expectedCount` is
+ * the N on the button; a different count at write time is a 409 `relevant-count-changed` and nothing is
+ * written.
+ */
+export function includeRelevantInReport(
+  runId: string,
+  expectedCount: number,
+  reviewer: string,
+): Promise<IncludeRelevantResult> {
+  return api<IncludeRelevantResult>(`/api/runs/${encodeURIComponent(runId)}/report-include-relevant`, {
+    method: "POST",
+    body: JSON.stringify({ expected_count: expectedCount, reviewer }),
+  });
 }
 
 /** One write to a mark after the version the console sent: who, when, which fields (review P3-4). */
