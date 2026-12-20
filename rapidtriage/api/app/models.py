@@ -139,6 +139,12 @@ class ReportIncludeRelevantRequest(BaseModel):
     reviewer: str | None = None
 
 
+class ReportIncludeUndoRequest(BaseModel):
+    # WHY: the ``action_id`` a '관련 있음 N건 보고서에 포함' answer named; only that write's items are taken back.
+    action_id: str = Field(..., pattern=r"^[0-9a-f]{32}$")
+    reviewer: str | None = None
+
+
 class CaseDbSearchRequest(BaseModel):
     database: str = Field(..., min_length=1)
     case_id: str = Field(..., min_length=1)

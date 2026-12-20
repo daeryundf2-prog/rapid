@@ -11,7 +11,7 @@ from typing import Any
 from .artifact_profiles import iter_payload_records
 from .docs import write_result
 from .schema_validation import SchemaValidationError, load_schema, validate
-from .submission import bookmark_in_report
+from .submission import bookmark_in_report, relevant_left_out
 
 
 class CaseBookmarkError(ValueError):
@@ -403,47 +403,94 @@ def relevant_bookmark_left_out(bookmark: Mapping[str, object]) -> bool:
     """A bookmark whose verdict is 관련 있음 but that is not in the report (the 보고 checklist row)."""
     review = bookmark.get("review")
     status = review.get("status") if isinstance(review, Mapping) else None
-    return str(status or "") == "relevant" and not bookmark_in_report(bookmark)
+    return relevant_left_out(status, bookmark_in_report(bookmark))
 
 
-def include_relevant_bookmarks(payload: dict[str, object], *, actor: str | None) -> int:
+def _set_bookmark_in_report(
+    bookmark: dict[str, object], *, include: bool, at: str, actor: str | None, bulk_action: dict[str, str]
+) -> None:
+    """Only ``review.include_in_report`` changes (verdict, tags and note stay), with one history entry."""
+    prior = bookmark.get("review")
+    review = merge_review_state(
+        prior if isinstance(prior, Mapping) else {}, review_status=None, include_in_report=include, reviewed_at=at
+    )
+    history = bookmark.get("review_history")
+    entry = build_review_history_entry(
+        action="updated",
+        at=at,
+        status=str(review["status"]),
+        include_in_report=include,
+        tags=normalize_tags(bookmark.get("tags", [])),
+        note=str(bookmark.get("note") or ""),
+        changed_fields=["review.include_in_report"],
+        actor=actor,
+    )
+    entry.update(bulk_action)
+    bookmark["review_history"] = [
+        *(item for item in (history if isinstance(history, list) else []) if isinstance(item, dict)),
+        entry,
+    ]
+    bookmark["review"] = review
+    bookmark["updated_at"] = at
+    if actor:
+        bookmark["updated_by"] = actor
+
+
+def _bookmark_dicts(payload: Mapping[str, object]) -> list[dict[str, object]]:
+    bookmarks = payload.get("bookmarks")
+    return [item for item in bookmarks if isinstance(item, dict)] if isinstance(bookmarks, list) else []
+
+
+def include_relevant_bookmarks(payload: dict[str, object], *, actor: str | None, action_id: str) -> int:
     """Put every :func:`relevant_bookmark_left_out` bookmark into the report, one history entry each.
 
-    Only ``review.include_in_report`` changes; the verdict, tags and note stay. Returns how many changed.
+    Each entry names the bulk action (``bulk_action``) so :func:`bulk_included_bookmarks` finds
+    exactly these. Returns how many changed.
     """
-    bookmarks = payload.get("bookmarks")
     now = now_iso()
     changed = 0
-    for bookmark in bookmarks if isinstance(bookmarks, list) else []:
-        if not isinstance(bookmark, dict) or not relevant_bookmark_left_out(bookmark):
-            continue
-        prior = bookmark.get("review")
-        review = merge_review_state(
-            prior if isinstance(prior, Mapping) else {}, review_status=None, include_in_report=True, reviewed_at=now
-        )
-        history = bookmark.get("review_history")
-        bookmark["review_history"] = [
-            *(item for item in (history if isinstance(history, list) else []) if isinstance(item, dict)),
-            build_review_history_entry(
-                action="updated",
-                at=now,
-                status=str(review["status"]),
-                include_in_report=True,
-                tags=normalize_tags(bookmark.get("tags", [])),
-                note=str(bookmark.get("note") or ""),
-                changed_fields=["review.include_in_report"],
-                actor=actor,
-            ),
-        ]
-        bookmark["review"] = review
-        bookmark["updated_at"] = now
-        if actor:
-            bookmark["updated_by"] = actor
-        changed += 1
+    for bookmark in _bookmark_dicts(payload):
+        if relevant_bookmark_left_out(bookmark):
+            _set_bookmark_in_report(bookmark, include=True, at=now, actor=actor, bulk_action={"bulk_action": action_id})
+            changed += 1
     if changed:
-        payload["summary"] = build_case_summary(bookmarks)
+        payload["summary"] = build_case_summary(payload.get("bookmarks"))
         payload["updated_at"] = now
     return changed
+
+
+def bulk_included_bookmarks(payload: Mapping[str, object], action_id: str) -> tuple[list[dict[str, object]], int]:
+    """The bookmarks bulk action ``action_id`` put into the report and still unchanged, and how many changed since.
+
+    Unchanged: the bookmark's newest history entry is that action's and it is still in the report.
+    """
+    unchanged: list[dict[str, object]] = []
+    changed_since = 0
+    for bookmark in _bookmark_dicts(payload):
+        history = bookmark.get("review_history")
+        entries = [item for item in history if isinstance(item, Mapping)] if isinstance(history, list) else []
+        if not any(entry.get("bulk_action") == action_id for entry in entries):
+            continue
+        if entries[-1].get("bulk_action") == action_id and bookmark_in_report(bookmark):
+            unchanged.append(bookmark)
+        else:
+            changed_since += 1
+    return unchanged, changed_since
+
+
+def undo_bulk_included_bookmarks(
+    payload: dict[str, object], bookmarks: list[dict[str, object]], *, actor: str | None, action_id: str
+) -> int:
+    """Take ``bookmarks`` (:func:`bulk_included_bookmarks`) back out of the report; returns how many."""
+    now = now_iso()
+    for bookmark in bookmarks:
+        _set_bookmark_in_report(
+            bookmark, include=False, at=now, actor=actor, bulk_action={"undo_of_bulk_action": action_id}
+        )
+    if bookmarks:
+        payload["summary"] = build_case_summary(payload.get("bookmarks"))
+        payload["updated_at"] = now
+    return len(bookmarks)
 
 
 def find_existing_bookmark(

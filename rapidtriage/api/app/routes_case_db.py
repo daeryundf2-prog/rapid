@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import uuid
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import closing
 from pathlib import Path
@@ -13,9 +14,11 @@ from fastapi import APIRouter, HTTPException, Query
 
 from ...core.audit import audit_path_for, write_audit_record
 from ...core.case import (
+    bulk_included_bookmarks,
     include_relevant_bookmarks,
     relevant_bookmark_left_out,
     save_case_payload,
+    undo_bulk_included_bookmarks,
 )
 from ...core.case_catalog import (
     CaseCatalog,
@@ -25,6 +28,7 @@ from ...core.case_catalog import (
 from ...core.case_db import (
     ACTIVE_MARK_SQL,
     TARGET_CARRIED_KEYS,
+    BulkActionChangedError,
     CaseDatabase,
     CaseDatabaseError,
     RelevantCountChangedError,
@@ -52,6 +56,7 @@ from ...core.search import (
     load_run_summary,
 )
 from ...core.submission import REPORT_MAX_ITEMS, bookmark_in_report
+from .case_json_writes import CASE_JSON_WRITE_LOCK, recorded_actor
 from .case_workspace import checked_output_path, checked_run_summary_path
 from .helpers import (
     default_case_path,
@@ -74,10 +79,10 @@ from .models import (
     CaseDbSavedSearchRequest,
     CaseDbSearchRequest,
     ReportIncludeRelevantRequest,
+    ReportIncludeUndoRequest,
     RunCaseDbEnsureRequest,
     SampleCaseRunRequest,
 )
-from .routes_reports import CASE_JSON_WRITE_LOCK, recorded_actor
 from .routes_review_tools import apply_review_tag_batch
 from .run_review import (
     hidden_mark_versions,
@@ -281,6 +286,50 @@ def build_case_db_router(
         }
 
 
+    def _case_json_or_503(case_path: Path) -> dict[str, object]:
+        """The run's case.json for a bulk report write; unreadable is 503 (a damaged file stays 409)."""
+        try:
+            return load_case_payload_or_empty(case_path)
+        except OSError as exc:
+            raise HTTPException(status_code=503, detail=f"case.json을 읽지 못해 아무것도 바꾸지 않았습니다: {exc}") from exc
+
+    def _bulk_report_write(write: Callable[[], int]) -> int:
+        """Run a bulk report-inclusion write; a store that cannot be written is 503 and nothing changed."""
+        try:
+            return write()
+        except RelevantCountChangedError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={
+                    "code": "relevant-count-changed",
+                    "message": str(exc),
+                    "expected": exc.expected,
+                    "current": exc.current,
+                },
+            ) from exc
+        except BulkActionChangedError as exc:
+            raise HTTPException(
+                status_code=409,
+                detail={"code": "bulk-action-changed", "message": str(exc), "changed": exc.changed},
+            ) from exc
+        except sqlite3.Error as exc:
+            raise HTTPException(status_code=503, detail=f"판정 목록에 쓰지 못해 아무것도 바꾸지 않았습니다: {exc}") from exc
+        except OSError as exc:
+            raise HTTPException(
+                status_code=503, detail=f"case.json 북마크를 저장하지 못해 아무것도 바꾸지 않았습니다: {exc}"
+            ) from exc
+        except CaseDatabaseError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    def _save_bulk_bookmarks(case_path: Path, payload: dict[str, object], *, action: str, count: int, actor: str) -> None:
+        save_case_payload(case_path, payload)
+        write_audit_record(
+            audit_path_for(case_path),
+            command="case",
+            options={"action": action, "bookmarks": count, "actor": actor},
+            output_files=[("case-json", case_path)],
+        )
+
     @router.post("/api/runs/{run_id}/report-include-relevant")
     def include_relevant_in_report(run_id: str, request: ReportIncludeRelevantRequest) -> dict[str, object]:
         """'관련 있음 N건 보고서에 포함' as one server write, answered with the count written.
@@ -289,6 +338,66 @@ def build_case_db_router(
         ``expected_count`` is the N the examiner saw (report-summary ``relevant_left_out``): another
         count at write time is 409 and nothing is written. The marks are written in one DB
         transaction that commits only after case.json was saved, so a failed save changes neither.
+        ``action_id`` names the write for ``report-include-relevant/undo``.
+        """
+        job = get_job(store, run_id)
+        if job.summary is None:
+            raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+        database_path, case_id = canonical_run_case(job.summary, run_id)
+        case_path = default_case_path(store, run_id)
+        reviewer = resolve_request_reviewer(request.reviewer)
+        actor = recorded_actor()
+        action_id = uuid.uuid4().hex
+        with CASE_JSON_WRITE_LOCK:
+            payload = _case_json_or_503(case_path)
+            raw_bookmarks = payload.get("bookmarks")
+            bookmarks = sum(
+                1
+                for item in (raw_bookmarks if isinstance(raw_bookmarks, list) else [])
+                if isinstance(item, Mapping) and relevant_bookmark_left_out(item)
+            )
+
+            def save_bookmarks() -> None:
+                if include_relevant_bookmarks(payload, actor=actor, action_id=action_id):
+                    _save_bulk_bookmarks(
+                        case_path, payload, action="include-relevant-in-report", count=bookmarks, actor=actor
+                    )
+
+            def write() -> int:
+                if not database_path.is_file():
+                    if bookmarks != request.expected_count:
+                        raise RelevantCountChangedError(request.expected_count, bookmarks)
+                    save_bookmarks()
+                    return 0
+                try:
+                    return open_request_case_database(database_path).include_relevant_in_report(
+                        case_id,
+                        reviewer=reviewer,
+                        action_id=action_id,
+                        expected_count=request.expected_count - bookmarks,
+                        before_commit=save_bookmarks,
+                    )
+                except RelevantCountChangedError as exc:
+                    raise RelevantCountChangedError(request.expected_count, exc.current + bookmarks) from exc
+
+            marks = _bulk_report_write(write)
+        return {
+            "command": "case-db.report-include-relevant",
+            "run_id": run_id,
+            "case_id": case_id,
+            "updated_count": marks + bookmarks,
+            "marks": marks,
+            "bookmarks": bookmarks,
+            "action_id": action_id,
+        }
+
+    @router.post("/api/runs/{run_id}/report-include-relevant/undo")
+    def undo_include_relevant_in_report(run_id: str, request: ReportIncludeUndoRequest) -> dict[str, object]:
+        """Take back one '관련 있음 N건 보고서에 포함' write (its ``action_id``): its marks and bookmarks leave the report.
+
+        Only when none of them changed since: else 409 (``bulk-action-changed``) and nothing is
+        written; a second undo of the same write is refused the same way. An unknown ``action_id``
+        is 404. Like the write, the marks commit only after case.json was saved.
         """
         job = get_job(store, run_id)
         if job.summary is None:
@@ -298,66 +407,36 @@ def build_case_db_router(
         reviewer = resolve_request_reviewer(request.reviewer)
         actor = recorded_actor()
         with CASE_JSON_WRITE_LOCK:
-            payload = load_case_payload_or_empty(case_path)
-            raw_bookmarks = payload.get("bookmarks")
-            bookmarks = sum(
-                1
-                for item in (raw_bookmarks if isinstance(raw_bookmarks, list) else [])
-                if isinstance(item, Mapping) and relevant_bookmark_left_out(item)
-            )
+            payload = _case_json_or_503(case_path)
+            included, changed = bulk_included_bookmarks(payload, request.action_id)
 
             def save_bookmarks() -> None:
-                if not include_relevant_bookmarks(payload, actor=actor):
-                    return
-                save_case_payload(case_path, payload)
-                write_audit_record(
-                    audit_path_for(case_path),
-                    command="case",
-                    options={"action": "include-relevant-in-report", "bookmarks": bookmarks, "actor": actor},
-                    output_files=[("case-json", case_path)],
+                if undo_bulk_included_bookmarks(payload, included, actor=actor, action_id=request.action_id):
+                    _save_bulk_bookmarks(
+                        case_path, payload, action="undo-include-relevant-in-report", count=len(included), actor=actor
+                    )
+
+            def write() -> int:
+                if changed:
+                    raise BulkActionChangedError(changed)
+                if not database_path.is_file():
+                    save_bookmarks()
+                    return 0
+                return open_request_case_database(database_path).undo_report_bulk_include(
+                    case_id, reviewer=reviewer, action_id=request.action_id, before_commit=save_bookmarks
                 )
 
-            try:
-                if database_path.is_file():
-                    try:
-                        marks = open_request_case_database(database_path).include_relevant_in_report(
-                            case_id,
-                            reviewer=reviewer,
-                            expected_count=request.expected_count - bookmarks,
-                            before_commit=save_bookmarks,
-                        )
-                    except RelevantCountChangedError as exc:
-                        raise RelevantCountChangedError(request.expected_count, exc.current + bookmarks) from exc
-                else:
-                    if bookmarks != request.expected_count:
-                        raise RelevantCountChangedError(request.expected_count, bookmarks)
-                    marks = 0
-                    save_bookmarks()
-            except RelevantCountChangedError as exc:
-                raise HTTPException(
-                    status_code=409,
-                    detail={
-                        "code": "relevant-count-changed",
-                        "message": str(exc),
-                        "expected": exc.expected,
-                        "current": exc.current,
-                    },
-                ) from exc
-            except sqlite3.Error as exc:
-                raise HTTPException(status_code=503, detail=f"판정 목록에 쓰지 못해 아무것도 바꾸지 않았습니다: {exc}") from exc
-            except OSError as exc:
-                raise HTTPException(
-                    status_code=503, detail=f"case.json 북마크를 저장하지 못해 아무것도 바꾸지 않았습니다: {exc}"
-                ) from exc
-            except CaseDatabaseError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            marks = _bulk_report_write(write)
+        if not marks and not included:
+            raise HTTPException(status_code=404, detail="되돌릴 일괄 포함을 찾지 못했습니다.")
         return {
-            "command": "case-db.report-include-relevant",
+            "command": "case-db.report-include-relevant-undo",
             "run_id": run_id,
             "case_id": case_id,
-            "updated_count": marks + bookmarks,
+            "updated_count": marks + len(included),
             "marks": marks,
-            "bookmarks": bookmarks,
+            "bookmarks": len(included),
+            "action_id": request.action_id,
         }
 
 

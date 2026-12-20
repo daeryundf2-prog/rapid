@@ -123,6 +123,58 @@ class IncludeRelevantTests(unittest.TestCase):
         self.assertIn("아무것도 바꾸지 않았습니다", response.json()["detail"])
         self.assertEqual((self.left_out(), self.versions()), (3, before))
 
+    def test_an_unreadable_case_json_is_503_and_writes_nothing(self) -> None:
+        before = self.versions()
+        with mock.patch("rapidtriage.api.app.routes_case_db.load_case_payload_or_empty", side_effect=PermissionError(13, "denied")):
+            response = self.include(3)
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertIn("case.json을 읽지 못해", response.json()["detail"])
+        self.assertEqual((self.left_out(), self.versions()), (3, before))
+
+    def test_one_click_undo_takes_back_exactly_that_write_once(self) -> None:
+        before = self.versions()
+        included = self.include(3).json()
+        self.assertRegex(included["action_id"], r"^[0-9a-f]{32}$")
+        undo = f"/api/runs/{self.run_id}/report-include-relevant/undo"
+        response = self.client.post(undo, json={"action_id": included["action_id"], "reviewer": "lee"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual((response.json()["marks"], response.json()["bookmarks"]), (2, 1))
+        self.assertEqual(self.left_out(), 3)
+        after = self.versions()
+        # WHY: the undo is a new write (history kept); the mark included before the bulk write stays in.
+        self.assertEqual(after["2"], (before["2"][0] + 2, False))
+        self.assertEqual(after["1"], before["1"])
+        bookmark = json.loads(self.case_json.read_text(encoding="utf-8"))["bookmarks"][0]
+        self.assertFalse(bookmark["review"]["include_in_report"])
+        self.assertEqual(bookmark["review_history"][-1]["undo_of_bulk_action"], included["action_id"])
+        # A second undo of the same write finds every item changed since and writes nothing.
+        again = self.client.post(undo, json={"action_id": included["action_id"]})
+        self.assertEqual((again.status_code, again.json()["detail"]["code"]), (409, "bulk-action-changed"))
+        self.assertEqual(self.versions(), after)
+        unknown = self.client.post(undo, json={"action_id": "0" * 32})
+        self.assertEqual(unknown.status_code, 404, unknown.text)
+
+    def test_an_undo_after_another_write_to_one_item_writes_nothing(self) -> None:
+        included = self.include(3).json()
+        self.mark("2", note="그 뒤 메모", reviewer="park")
+        changed = self.versions()
+        response = self.client.post(
+            f"/api/runs/{self.run_id}/report-include-relevant/undo", json={"action_id": included["action_id"]}
+        )
+        self.assertEqual((response.status_code, response.json()["detail"]["changed"]), (409, 1))
+        self.assertEqual((self.left_out(), self.versions()), (0, changed))
+
+    def test_history_versions_keep_only_the_review_fields(self) -> None:
+        self.include(3)
+        with sqlite3.connect(self.handle["database"]) as connection:
+            previous, current = connection.execute(
+                "SELECT previous_json, current_json FROM review_mark_history WHERE target_id = '2' "
+                "ORDER BY version DESC LIMIT 1"
+            ).fetchone()
+        # WHY: no derived QC contracts (~16 KB each) in every version; undo and the history view read these fields.
+        self.assertNotIn("review_reporting_qc_contract", json.loads(previous))
+        self.assertEqual((json.loads(previous)["include_in_report"], json.loads(current)["include_in_report"]), (False, True))
+
     def test_review_map_pages_list_every_mark_once_without_a_total_cap(self) -> None:
         # WHY: a cleared verdict mark is hidden; it must come back in a page's hidden half, not be lost.
         self.mark("5", status="relevant")

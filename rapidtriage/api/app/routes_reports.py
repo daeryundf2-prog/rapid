@@ -32,6 +32,7 @@ from ...core.jobs import RunJobStore
 from ...core.submission import REPORT_MAX_ITEMS
 from .analyses import ACTIVE_STATUSES, ANALYSIS_RUNNER, public_state, run_scope
 from .analysis_kinds import ARTIFACT_EXPORT_KIND
+from .case_json_writes import CASE_JSON_WRITE_LOCK, recorded_actor
 from .helpers import (
     allowed_source_roots,
     default_artifact_export_path,
@@ -42,7 +43,6 @@ from .helpers import (
     default_submission_manifest_path,
     get_job,
     get_output_path,
-    resolve_request_reviewer,
     run_not_finished_message,
 )
 from .models import (
@@ -68,9 +68,6 @@ from .search import (
     normalize_bookmark_tags,
 )
 
-#: Bookmark writes load, change and save ``rapidtriage-case.json``: one at a time, so two
-#: examiners editing at once never drop each other's change (one server process).
-CASE_JSON_WRITE_LOCK = threading.Lock()
 #: One run's report and reviewer-bundle generation (which first moves or copies the current
 #: deliverable into its history folder) runs one at a time: two examiners generating at once
 #: would otherwise move the folder the other is writing (one server process). Other runs are not
@@ -81,11 +78,6 @@ _RUN_DELIVERABLE_LOCKS_GUARD = threading.Lock()
 CASE_REPORT_HISTORY_DIR = "rapidtriage-case-report-history"
 REVIEWER_BUNDLE_HISTORY_DIR = "rapidtriage-reviewer-bundle-history"
 ARTIFACT_EXPORT_HISTORY_DIR = "rapidtriage-artifact-export-history"
-
-
-def recorded_actor() -> str:
-    """Who a report, bundle or bookmark write is recorded under (the server's actor, GAP-5)."""
-    return resolve_request_reviewer(None) or "local-user"
 
 
 def run_deliverable_lock(run_id: str) -> threading.Lock:
