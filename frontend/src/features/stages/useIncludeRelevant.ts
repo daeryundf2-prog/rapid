@@ -1,12 +1,17 @@
 /**
  * WHY: '관련 있음 N건 보고서에 포함' on the 보고 page changes every relevant verdict's report flag at once, so
  * it asks with the count, writes once on the server while the page shows progress, then offers a one-click
- * undo of exactly that write.
+ * undo of exactly that write, also after a reload (the server names the last undoable write).
  */
 
-import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import { announce } from "../../a11y/announcer";
-import { includeRelevantInReport, undoIncludeRelevantInReport } from "../../api/caseDb";
+import {
+  fetchLastIncludeRelevant,
+  includeRelevantInReport,
+  undoIncludeRelevantInReport,
+} from "../../api/caseDb";
 import { ApiError } from "../../api/client";
 import { emit, tagApplied } from "../../telemetry/telemetry";
 import { notifyReviewApplied, tagActionOf } from "../grid/reviewActions";
@@ -21,8 +26,11 @@ export interface IncludeRelevant {
   /** WHY: the confirmation names the verdict count the button showed when it was pressed. */
   asked: number;
   message: { text: string; tone: "info" | "error" } | null;
-  /** WHY: the last bulk include of this page, kept while its undo is offered; verdicts are never undone. */
-  undo: { actionId: string; count: number } | null;
+  /**
+   * WHY: the last bulk include, kept while its undo is offered; verdicts are never undone. `earlier`: the
+   * server named it (made before this page was opened), so the button does not say "방금".
+   */
+  undo: { actionId: string; count: number; earlier: boolean } | null;
   ask: () => void;
   cancel: () => void;
   confirm: () => Promise<void>;
@@ -43,6 +51,20 @@ export function useIncludeRelevant(
   const [asked, setAsked] = useState(0);
   const [message, setMessage] = useState<IncludeRelevant["message"]>(null);
   const [undo, setUndo] = useState<IncludeRelevant["undo"]>(null);
+  const last = useQuery({
+    queryKey: ["report-include-relevant-last", runId],
+    queryFn: ({ signal }) => fetchLastIncludeRelevant(runId as string, signal),
+    enabled: Boolean(runId),
+    retry: false,
+  });
+  const lastAction = last.data?.action ?? null;
+  useEffect(() => {
+    // WHY: after a reload the undo of the last bulk include is still offered; a verdict write this page made wins.
+    if (lastAction)
+      setUndo(
+        (current) => current ?? { actionId: lastAction.action_id, count: lastAction.count, earlier: true },
+      );
+  }, [lastAction]);
 
   const report = (text: string, tone: "info" | "error") => {
     setMessage({ text, tone });
@@ -80,7 +102,7 @@ export function useIncludeRelevant(
         }),
       );
       notifyReviewApplied(runId);
-      setUndo({ actionId: result.action_id, count: result.updated_count });
+      setUndo({ actionId: result.action_id, count: result.updated_count, earlier: false });
       report(`관련 있음 ${n(result.updated_count)}건을 보고서에 포함했습니다.`, "info");
     } catch (error) {
       failed("보고서에 포함하지 못했습니다.", error);
@@ -95,10 +117,17 @@ export function useIncludeRelevant(
       const result = await undoIncludeRelevantInReport(runId, undo.actionId, currentReviewer());
       notifyReviewApplied(runId);
       setUndo(null);
-      report(`방금 포함한 ${n(result.updated_count)}건을 보고서에서 다시 뺐습니다.`, "info");
+      void last.refetch();
+      report(
+        `${undo.earlier ? "마지막으로" : "방금"} 포함한 ${n(result.updated_count)}건을 보고서에서 다시 뺐습니다.`,
+        "info",
+      );
     } catch (error) {
       // WHY: a refused undo (a verdict or report flag changed since, or already undone) is refused again.
-      if (error instanceof ApiError && (error.status === 409 || error.status === 404)) setUndo(null);
+      if (error instanceof ApiError && (error.status === 409 || error.status === 404)) {
+        setUndo(null);
+        void last.refetch();
+      }
       failed("되돌리지 못했습니다.", error);
     } finally {
       setPhase("idle");

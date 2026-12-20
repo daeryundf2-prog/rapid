@@ -241,6 +241,29 @@ export function undoIncludeRelevantInReport(
   });
 }
 
+/** WHY: the run's newest '관련 있음 N건 보고서에 포함' verdict write while its one-click undo would still succeed. */
+export interface LastIncludeRelevant {
+  action: {
+    action_id: string;
+    /** WHY: the undo takes back this many items (verdict marks plus case.json bookmarks). */
+    count: number;
+    marks: number;
+    bookmarks: number;
+    created_at: string | null;
+  } | null;
+}
+
+/**
+ * WHY: the undo of the last bulk verdict include is offered after a reload or a visit to another page too, so its
+ * `action_id` comes from the server, not from the page that made the write. `action` is null when there is
+ * none, it was undone, or any of its items changed since (the undo would be refused).
+ */
+export function fetchLastIncludeRelevant(runId: string, signal?: AbortSignal): Promise<LastIncludeRelevant> {
+  return api<LastIncludeRelevant>(`/api/runs/${encodeURIComponent(runId)}/report-include-relevant/last`, {
+    signal,
+  });
+}
+
 /** One write to a mark after the version the console sent: who, when, which fields (review P3-4). */
 export interface ConflictChange {
   version: number;

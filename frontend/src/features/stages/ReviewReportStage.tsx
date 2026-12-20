@@ -547,9 +547,9 @@ export function ReportPage() {
             )}
           </fieldset>
         ) : null}
-        {include.message ? (
-          <p className={`report-check-message${include.message.tone === "error" ? " is-error" : ""}`}>
-            {include.message.text}
+        {include.message || include.undo ? (
+          <p className={`report-check-message${include.message?.tone === "error" ? " is-error" : ""}`}>
+            {include.message?.text}
             {include.undo ? (
               <button
                 type="button"
@@ -558,7 +558,7 @@ export function ReportPage() {
                 data-testid="report-include-relevant-undo"
                 onClick={() => void include.undoLast()}
               >
-                방금 포함한 {n(include.undo.count)}건 되돌리기
+                {include.undo.earlier ? "마지막으로" : "방금"} 포함한 {n(include.undo.count)}건 되돌리기
               </button>
             ) : null}
           </p>

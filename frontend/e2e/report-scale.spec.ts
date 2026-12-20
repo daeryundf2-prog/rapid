@@ -9,6 +9,9 @@ const INCLUDED = 10_000;
 const headers = { "X-RapidTriage-Token": "e2e-token" };
 
 test.skip(process.env.RAPIDTRIAGE_E2E_SCALE !== "1", "set RAPIDTRIAGE_E2E_SCALE=1 to measure");
+/* WHY: the run fails when the bulk verdict include has no count confirmation, no one-click undo, or no undo after a
+   reload. RAPIDTRIAGE_E2E_SCALE_MEASURE_ONLY=1 only times an older build (BEFORE) that lacks those steps. */
+const MEASURE_ONLY = process.env.RAPIDTRIAGE_E2E_SCALE_MEASURE_ONLY === "1";
 
 test("report page with 50,000 review marks: time to checklist and 200-row preview", async ({
   page,
@@ -118,14 +121,13 @@ test("report page with 50,000 review marks: time to checklist and 200-row previe
   });
   let includeStarted = performance.now();
   await page.getByTestId("report-include-relevant").click();
-  // WHY: an older build writes on the first click (no count confirmation); the timing evidence covers both.
   const confirm = page.getByTestId("report-include-relevant-confirm");
-  if (
-    await confirm.waitFor({ state: "visible", timeout: 3_000 }).then(
-      () => true,
-      () => false,
-    )
-  ) {
+  const confirmShown = await confirm.waitFor({ state: "visible", timeout: 10_000 }).then(
+    () => true,
+    () => false,
+  );
+  expect(confirmShown || MEASURE_ONLY, "the bulk include asks with its count before writing").toBe(true);
+  if (confirmShown) {
     includeStarted = performance.now();
     await confirm.click();
   }
@@ -136,9 +138,21 @@ test("report page with 50,000 review marks: time to checklist and 200-row previe
   const includeMs = performance.now() - includeStarted;
   console.log(JSON.stringify({ flow: "report-scale-include", included: MARKS - INCLUDED, includeMs }));
 
-  // WHY: the one-click undo takes the 40,000 report flags back out, verdicts untouched (older build: none).
+  // WHY: the one-click undo takes the 40,000 report flags back out, verdicts untouched; a reload keeps it offered.
   const undo = page.getByTestId("report-include-relevant-undo");
-  if (await undo.isVisible()) {
+  if (!MEASURE_ONLY) {
+    await expect(undo).toBeVisible();
+    await page.reload();
+    await page.goto("/v2/#token=e2e-token");
+    await page.locator(`a.landing-case[href*="/case/${runId}/"]`).click();
+    await page.locator('[data-stage="report"]').click();
+    await expect(checklist).toContainText(`보고서 포함${MARKS.toLocaleString("ko-KR")}건`, {
+      timeout: 300_000,
+    });
+    await expect(undo).toBeVisible({ timeout: 60_000 });
+    await expect(undo).toContainText(`${(MARKS - INCLUDED).toLocaleString("ko-KR")}건 되돌리기`);
+  }
+  if (!MEASURE_ONLY || (await undo.isVisible())) {
     const undoStarted = performance.now();
     await undo.click();
     await expect(checklist).toContainText(`보고서 포함${INCLUDED.toLocaleString("ko-KR")}건`, {
