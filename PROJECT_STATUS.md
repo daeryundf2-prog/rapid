@@ -1,6 +1,6 @@
 # Rapid 프로젝트 상태
 
-기준: 2026-12-20, 로컬 브랜치 `saessak/rapid-9b-r14`(main `34f7ebe0` 이후 9점 개선 라운드 1–14 반영, 푸시하지 않음). 아래 "최근 반영" 목록은 2026-12-07 main 기준입니다.
+기준: 2026-12-21, 로컬 브랜치 `saessak/rapid-9b-r15`(main `34f7ebe0` 이후 9점 개선 라운드 1–15 반영, 푸시하지 않음). 아래 "최근 반영" 목록은 2026-12-07 main 기준입니다.
 
 이 문서는 현재 상태만 적습니다. 지난 기록은 `CHANGELOG.md`와 git 이력을 보십시오.
 
@@ -24,9 +24,9 @@
 ## 검증
 
 - CI(`.github/workflows/rapidtriage-ci.yml`): 우분투·윈도우 × Python 3.11·3.12 테스트, Rust 엔진별 Python 대비 차이 검사, 프론트 검사, 릴리스 패키지 검사. 2026-12-07 main 최신 커밋 기준 23개 검사 통과. 이 로컬 브랜치는 CI를 거치지 않았습니다.
-- 로컬 전체 실행(2026-12-20, macOS arm64, Rust 확장 미빌드): `python -m unittest discover -s tests` 4,967개 실행·OK(건너뜀 191, 예상 실패 5). 콘솔 Vitest 242개 파일 2,348개 통과, `npm run lint`·`tsc --noEmit`·`scripts/check_comments.py`·`ruff check rapidtriage tests scripts` 통과, headless Chromium 보고 흐름 3경로 통과. vulture는 이번에 실행하지 않았습니다.
-- 합성 검토 표시 50,000건(`frontend/e2e/report-scale.spec.ts`, headless Chromium, 3회 중앙값, 공유 기기): 검토 보드 열기 약 8–13초, '관련 있음 40,000건 보고서에 포함' 약 8.4초, 새로 고친 뒤 서버가 알려 준 되돌리기 약 7.2초(2026-12-20 r14, 기기 부하로 편차 큼). 실제 사건 규모와 Windows에서는 재지 않았습니다.
-- case.json·보고서 내보내기·감사 영수증은 같은 폴더 임시 파일 + fsync + `os.replace`로 바꿔 씁니다. case.json 쓰기는 CLI와 서버가 같은 프로세스 간 잠금(`flock`/`msvcrt`)을 잡고, case.json + 판정 DB 두 단계 저장은 대기 기록으로 중단 뒤 다음 접근 때 맞춥니다(합성 충돌 시험 2건). Windows에서는 실행하지 않았습니다.
+- 로컬 전체 실행(2026-12-21, macOS arm64, Rust 확장 미빌드): `python -m unittest discover -s tests` 4,988개 실행·OK(건너뜀 191, 예상 실패 5). 콘솔 Vitest 242개 파일 2,349개 통과, `npm run lint`·`tsc --noEmit`·`scripts/check_comments.py`·`ruff check rapidtriage tests scripts` 통과, headless Chromium 보고 흐름 3경로 통과. vulture는 이번에 실행하지 않았습니다.
+- 합성 검토 표시 50,000건(`frontend/e2e/report-scale.spec.ts`, headless Chromium, 3회 중앙값, 공유 기기): 검토 보드 열기 약 3.1초, '관련 있음 40,000건 보고서에 포함' 약 2.4초, 새로 고친 뒤 서버가 알려 준 되돌리기 약 2.5초(2026-12-20 r15, 기기가 한가한 때; r14의 8–13초는 기기 부하 때). 보드를 열 때 review-map 요청 10개로 약 50 MB를 받습니다. 실제 사건 규모와 Windows에서는 재지 않았습니다.
+- 증거 기록(case.json, 보고서 내보내기와 manifest, 감사 영수증, 추출·내보내기·아티팩트 manifest, 진행·제어 파일, 분류 결과, 해시 세트, 카빙 기록, 검색 색인)은 `rapidtriage/core/atomic_files.py`로 같은 폴더 임시 파일 + fsync + `os.replace` + 폴더 fsync로 바꿔 씁니다(macOS의 `os.fsync`는 디스크 캐시까지 비우지 않습니다). case.json 쓰기와 그 감사 영수증은 CLI와 서버가 같은 프로세스 간 잠금(`flock`/`msvcrt`) 안에서 씁니다. case.json + 판정 DB 두 단계 저장의 대기 기록(v2)은 경로를 담지 않고 case.json 자기 위치에서 파생하며, 다이제스트와 SHA-256으로 이 case.json에 묶여 있지 않거나 심볼릭 링크면 읽지 않고 옆에 따로 둡니다. 읽기는 잠금을 기다리지 않고 판정 DB가 커밋한 상태를 답합니다. Windows에서는 실행하지 않았습니다.
 
 ## 실사용 테스트 준비
 
