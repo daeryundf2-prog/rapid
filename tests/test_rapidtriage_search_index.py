@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
 import tempfile
 import unicodedata
 import unittest
@@ -662,6 +663,25 @@ class CandidateQueryTests(unittest.TestCase):
         self.assertIsNone(regex_leading_literal(r"(?:power)?shell"))
         self.assertEqual(regex_leading_literal(r"(power)shell"), "power")
         self.assertIsNone(plan_needles(["powershell", r"\d+"], search_mode="regex"))
+
+    def test_regex_literal_inside_an_optional_group_is_not_required(self) -> None:
+        # WHY: the index keeps only evidence rows holding the literal, so the literal must occur in every match.
+        texts = ["visited evil.com at night", "www.evil.com", "https://evil.com/x", "xyz", "abc1xyz"]
+        for pattern, expected in (
+            (r"(?:www\.)?evil\.com", None),
+            (r"(https?://)?evil\.com", None),
+            (r"(?:abc\d)*xyz", None),
+            (r"((?:www)\.)?evil", None),
+            (r"(?:www\.){0,1}evil", None),
+            (r"(?:www\.)+evil", "www"),
+            (r"(evil(\.com)?)", "evil"),
+        ):
+            with self.subTest(pattern=pattern):
+                literal = regex_leading_literal(pattern)
+                self.assertEqual(literal, expected)
+                for text in texts:
+                    if re.search(pattern, text, re.IGNORECASE):
+                        self.assertIn(literal or "", text.lower())
 
 
 if __name__ == "__main__":

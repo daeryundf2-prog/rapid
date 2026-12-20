@@ -13,7 +13,12 @@ from xml.sax.saxutils import escape as xml_escape
 
 from .korean_report import TEMPLATE_ID as KOREAN_EXPERT_TEMPLATE_ID
 from .korean_report import build_korean_expert_report
-from .report_markdown import inline_segments, markdown_code, markdown_text
+from .report_markdown import (
+    CONTROL_PICTURES,
+    inline_segments,
+    markdown_code,
+    markdown_text,
+)
 
 CASE_REPORT_EXPORTS = {
     "md": "rapidtriage-case-report.md",
@@ -803,6 +808,11 @@ def docx_document_xml(markdown: str) -> str:
     )
 
 
+# WHY: XML 1.0 forbids C0 controls other than tab, LF and CR, and Word refuses a document.xml that carries
+# one. Evidence names keep them visible as control pictures, as markdown_code does, instead of dropping them.
+DOCX_CONTROL_PICTURES = {code: picture for code, picture in CONTROL_PICTURES.items() if code < 0x20 and code not in (0x09, 0x0A, 0x0D)}
+
+
 def docx_paragraph(text: str, kind: str) -> str:
     sizes = {"title": "36", "heading1": "28", "heading2": "24", "quote": "22", "body": "21", "bullet": "21"}
     bold = kind in {"title", "heading1", "heading2"}
@@ -810,9 +820,10 @@ def docx_paragraph(text: str, kind: str) -> str:
     indent = '<w:ind w:left="360" w:hanging="180"/>' if kind == "bullet" else ""
     spacing = '<w:spacing w:after="160"/>'
     run_props = f'<w:rPr>{"<w:b/>" if bold else ""}{"<w:i/>" if italic else ""}<w:sz w:val="{sizes.get(kind, "21")}"/></w:rPr>'
+    safe_text = text.translate(DOCX_CONTROL_PICTURES)
     return (
         f"<w:p><w:pPr>{spacing}{indent}</w:pPr><w:r>{run_props}"
-        f'<w:t xml:space="preserve">{xml_escape(text)}</w:t></w:r></w:p>'
+        f'<w:t xml:space="preserve">{xml_escape(safe_text)}</w:t></w:r></w:p>'
     )
 
 

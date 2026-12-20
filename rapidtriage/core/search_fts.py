@@ -139,20 +139,50 @@ def regex_leading_literal(pattern: str) -> str | None:
     ``powershell``), or None when the pattern has no fixed leading word."""
     if "|" in pattern:
         return None
-    body = _REGEX_PREFIX_RE.sub("", normalize_nfc(pattern), count=1)
+    pattern = normalize_nfc(pattern)
+    body = _REGEX_PREFIX_RE.sub("", pattern, count=1)
     match = re.match(r"[^\W_]{2,}", body)
     if not match:
         return None
     literal = match.group(0)
     rest = body[match.end() :]
-    if rest[:1] == ")":
-        after_group = rest.lstrip(")")[:1]
-        if after_group and after_group in _REGEX_QUANTIFIER_CHARS:
-            return None
-    elif rest[:1] and rest[:1] in _REGEX_QUANTIFIER_CHARS:
+    if rest[:1] and rest[:1] in _REGEX_QUANTIFIER_CHARS:
         literal = literal[:-1]
+    prefix = pattern[: len(pattern) - len(body)]
+    open_groups = prefix.count("(") - len(re.findall(r"\(\?[a-zA-Z]+\)", prefix))
+    if _closes_optional_group(open_groups, rest):
+        return None
     literal = literal.lower()
     return literal if len(literal) >= 2 else None
+
+
+def _closes_optional_group(open_groups: int, rest: str) -> bool:
+    """True when a group opened before the literal closes in ``rest`` with ``?``, ``*`` or ``{``.
+
+    WHY: the literal is optional then (``(?:www\\.)?evil``), wherever it sits in the group.
+    """
+    inner = 0
+    in_class = False
+    index = 0
+    while open_groups and index < len(rest):
+        char = rest[index]
+        index += 1
+        if char == "\\":
+            index += 1
+        elif in_class:
+            in_class = char != "]"
+        elif char == "[":
+            in_class = True
+        elif char == "(":
+            inner += 1
+        elif char == ")" and inner:
+            inner -= 1
+        elif char == ")":
+            open_groups -= 1
+            following = rest[index : index + 1]
+            if following and following in _REGEX_QUANTIFIER_CHARS:
+                return True
+    return False
 
 
 def fts_tokenize(connection: sqlite3.Connection, texts: Sequence[str]) -> dict[str, list[str]]:

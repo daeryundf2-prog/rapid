@@ -87,6 +87,24 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             [(0.0, 1.2, True), (-3.4, 0.0, True), (0.0, None, False)],
         )
 
+    def test_out_of_range_epoch_keeps_the_raw_value_and_later_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            takeout = root / "Takeout"
+            history = takeout / "Location History"
+            history.mkdir(parents=True)
+            (takeout / "archive_browser.html").write_text("<html>Takeout</html>", encoding="utf-8")
+            locations = [
+                {"latitudeE7": 375000000, "longitudeE7": 1270000000, "timestampMs": "1738407600123001"},
+                {"latitudeE7": 375000000, "longitudeE7": 1270000000, "timestampMs": "1738407600123"},
+            ]
+            (history / "Records.json").write_text(json.dumps({"locations": locations}), encoding="utf-8")
+            timestamps = [
+                row.details["timestamp"] for row in CloudExportProvider().collect(root)
+                if row.artifact_type == "cloud-location"
+            ]
+        self.assertEqual(timestamps, ["1738407600123001", "2025-02-01T11:00:00+00:00"])
+
     def test_cloud_export_inventories_provider_zip_archive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

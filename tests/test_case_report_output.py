@@ -1,4 +1,8 @@
+import tempfile
 import unittest
+import zipfile
+from pathlib import Path
+from xml.etree import ElementTree as ET
 
 from rapidtriage.core.case_db.reporting import (
     build_case_db_report_generation_package,
@@ -9,6 +13,7 @@ from rapidtriage.core.case_report import (
     docx_document_xml,
     markdown_to_pdf_lines,
     render_case_report_html,
+    write_case_report_docx,
 )
 
 
@@ -47,3 +52,22 @@ class CaseReportOutputTests(unittest.TestCase):
                 self.assertIn(f"<li>경로: <code>/docs/{name}</code></li>", html)
                 self.assertIn(f"파일명: {name}", docx_document_xml(document))
                 self.assertIn(f"- 파일명: {name}", [line for line, _ in markdown_to_pdf_lines(document)])
+
+    def test_control_characters_in_a_file_name_keep_the_docx_well_formed(self) -> None:
+        # WHY: form feed and vertical tab used to split report lines. Kept inside the heading that names the
+        # evidence file, they must not reach document.xml raw: XML 1.0 forbids them and Word refuses it.
+        name = "쪽1\x0c쪽2\x0b\x01.txt"
+        markdown = build_case_report_markdown(
+            run_summary={},
+            case_payload={},
+            submission_manifest={"items": [{"evidence": {"name": name, "path": f"/docs/{name}"}}]},
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "report.docx"
+            write_case_report_docx(markdown, path)
+            with zipfile.ZipFile(path) as archive:
+                document = archive.read("word/document.xml").decode("utf-8")
+        texts = [node.text or "" for node in ET.fromstring(document).iter() if node.tag.endswith("}t")]
+        shown = "쪽1\u240c쪽2\u240b\u2401.txt"
+        self.assertIn(f"5.1. {shown}", texts)
+        self.assertIn(f"• 파일명: {shown}", texts)

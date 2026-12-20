@@ -385,6 +385,22 @@ class MediaWavChunkTests(unittest.TestCase):
         self.assertEqual(waveform["sample_count_scanned"], 8000)
         self.assertEqual(waveform["peaks"][0]["peak"], 1200)
 
+    def test_unfinalized_riff_size_still_reads_format_and_audio(self) -> None:
+        # WHY: a recorder stopped before finalizing leaves the RIFF size field 0 bytes (often the data size too).
+        fmt = struct.pack("<HHIIHH", 1, 1, 8000, 16000, 2, 16)
+        pcm = struct.pack("<h", -1200) * 8000
+        for data_size, duration, scanned in ((len(pcm), 1.0, 8000), (0, 0.0, 0)):
+            body = b"WAVE" + b"fmt " + struct.pack("<I", len(fmt)) + fmt + b"data" + struct.pack("<I", data_size) + pcm
+            with self.subTest(data_size=data_size), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "interrupted.wav"
+                path.write_bytes(b"RIFF" + struct.pack("<I", 0) + body)
+                details = build_media_av_record(path, media_kind="audio").details
+                profile = details["container_profile"]
+                self.assertEqual((profile["audio_format"], profile["sample_rate"], profile["bits_per_sample"]), (1, 8000, 16))
+                self.assertEqual(profile["data_size"], data_size)
+                self.assertEqual(profile["estimated_duration_seconds"], duration)
+                self.assertEqual(details["waveform_preview"].get("sample_count_scanned", 0), scanned)
+
 
 class MediaMp4BoxTests(unittest.TestCase):
     def _mp4(self, *, version: int, creation: int, largesize_mdat: bool = True) -> bytes:

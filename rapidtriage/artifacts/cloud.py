@@ -5546,10 +5546,14 @@ def normalize_timestamp(value: object) -> str:
     if not text:
         return ""
     if text.isdigit():
-        timestamp = int(text)
-        if timestamp > 10_000_000_000:
-            timestamp = timestamp // 1000
-        return dt.datetime.fromtimestamp(timestamp, dt.timezone.utc).isoformat()
+        try:
+            timestamp = int(text)
+            if timestamp > 10_000_000_000:
+                timestamp = timestamp // 1000
+            return dt.datetime.fromtimestamp(timestamp, dt.timezone.utc).isoformat()
+        except (OverflowError, OSError, ValueError):
+            # WHY: an out-of-range epoch timestamp keeps its evidence row, verbatim, and the rest of the export.
+            return text
     try:
         return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).isoformat()
     except ValueError:
