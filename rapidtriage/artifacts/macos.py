@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
 
+from ..core.link_safe_walk import RootLinkGuard
 from ..core.models import ArtifactRecord
 from ._shared import file_hashes, hashed_source_or_refusal
 from ._walk import iter_evidence_paths, sorted_evidence_files
@@ -98,14 +99,19 @@ class MacOsSystemArtifactsProvider:
     def collect_records(self, root: Path) -> Iterable[ArtifactRecord]:
         if not looks_like_macos_evidence(root):
             return
+        # WHY: these sources sit at fixed paths, not on the link-safe evidence walk, so each read is
+        # checked against the root the same way: a link out of it is the analyst's own machine.
+        guard = RootLinkGuard(root)
         for user_root in iter_macos_user_homes(root):
             yield user_profile_record(user_root)
-            yield from collect_macos_browsers(user_root)
-            yield from collect_quarantine_events(user_root)
-            yield from collect_tcc_permissions(user_root.joinpath(*USER_TCC_DB), owner=user_root.name, scope="user")
-            yield from collect_launch_agents(user_root)
-        yield from collect_tcc_permissions(root.joinpath(*SYSTEM_TCC_DB), owner="system", scope="system")
-        yield from collect_system_launch_agents(root)
+            yield from collect_macos_browsers(user_root, guard=guard)
+            yield from collect_quarantine_events(user_root, guard=guard)
+            yield from collect_tcc_permissions(
+                user_root.joinpath(*USER_TCC_DB), owner=user_root.name, scope="user", guard=guard
+            )
+            yield from collect_launch_agents(user_root, guard=guard)
+        yield from collect_tcc_permissions(root.joinpath(*SYSTEM_TCC_DB), owner="system", scope="system", guard=guard)
+        yield from collect_system_launch_agents(root, guard=guard)
         yield from collect_macos_native_inventory(root)
         yield from collect_ai_service_export_artifacts(
             root,
@@ -121,10 +127,12 @@ def looks_like_macos_evidence(root: Path) -> bool:
 
 
 def iter_macos_user_homes(root: Path) -> Iterable[Path]:
+    """Home folders under ``root``; a home linked out of ``root`` is not part of the evidence."""
+    guard = RootLinkGuard(root)
     users_dir = root / "Users"
     if users_dir.is_dir():
         for candidate in sorted(users_dir.iterdir(), key=lambda item: item.name.lower()):
-            if candidate.is_dir() and candidate.name.lower() not in SKIP_USERS:
+            if candidate.is_dir() and candidate.name.lower() not in SKIP_USERS and guard.allows(candidate):
                 yield candidate
         return
     if (root / "Library").is_dir():
@@ -151,16 +159,16 @@ def user_profile_record(user_root: Path) -> ArtifactRecord:
     )
 
 
-def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_macos_browsers(user_root: Path, *, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     for browser_name, relative_parts in CHROMIUM_BROWSER_ROOTS:
         browser_root = user_root.joinpath(*relative_parts)
         if not browser_root.is_dir():
             continue
         for profile_dir in sorted(browser_root.iterdir(), key=lambda item: item.name.lower()):
-            if not profile_dir.is_dir():
+            if not profile_dir.is_dir() or not guard.allows(profile_dir):
                 continue
             history_path = profile_dir / "History"
-            if not history_path.is_file():
+            if not history_path.is_file() or not guard.allows(history_path):
                 yield from build_browser_storage_only_artifacts(
                     provider=MacOsSystemArtifactsProvider.name,
                     user=user_root.name,
@@ -180,16 +188,19 @@ def collect_macos_browsers(user_root: Path) -> Iterable[ArtifactRecord]:
     if firefox_root.is_dir():
         for profile_dir in sorted(firefox_root.iterdir(), key=lambda item: item.name.lower()):
             places_path = profile_dir / "places.sqlite"
-            if not places_path.is_file():
+            if not places_path.is_file() or not guard.allows(places_path):
                 continue
             history_rows = extract_firefox_history(places_path)
             if history_rows:
                 yield from browser_records(user_root, "firefox", profile_dir.name, places_path, history_rows, [])
 
     safari_path = user_root.joinpath(*SAFARI_HISTORY)
-    if safari_path.is_file():
+    if safari_path.is_file() and guard.allows(safari_path):
         history_rows = extract_safari_history(safari_path)
-        download_rows = extract_safari_download_rows_from_quarantine(user_root.joinpath(*QUARANTINE_DB))
+        quarantine_path = user_root.joinpath(*QUARANTINE_DB)
+        download_rows = (
+            extract_safari_download_rows_from_quarantine(quarantine_path) if guard.allows(quarantine_path) else []
+        )
         if history_rows or download_rows:
             yield from browser_records(user_root, "safari", "Default", safari_path, history_rows, download_rows)
 
@@ -299,9 +310,9 @@ def is_safari_quarantine_download(*, agent_name: str, data_url: str, origin_url:
     return bool(data_url.startswith(("http://", "https://")) or origin_url.startswith(("http://", "https://")))
 
 
-def collect_quarantine_events(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_quarantine_events(user_root: Path, *, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     path = user_root.joinpath(*QUARANTINE_DB)
-    if not path.is_file():
+    if not path.is_file() or not guard.allows(path):
         return
     source_hashes = file_hashes(path)
     for index, row in enumerate(extract_quarantine_rows(path)):
@@ -358,8 +369,8 @@ def extract_quarantine_rows(path: Path) -> list[dict[str, object]]:
         return []
 
 
-def collect_tcc_permissions(path: Path, *, owner: str, scope: str) -> Iterable[ArtifactRecord]:
-    if not path.is_file():
+def collect_tcc_permissions(path: Path, *, owner: str, scope: str, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
+    if not path.is_file() or not guard.allows(path):
         return
     source_hashes = file_hashes(path)
     for index, row in enumerate(extract_tcc_rows(path)):
@@ -496,20 +507,22 @@ def tcc_risk_score(flags: list[str]) -> int:
     return min(sum(weights.get(flag, 5) for flag in flags), 100)
 
 
-def collect_launch_agents(user_root: Path) -> Iterable[ArtifactRecord]:
+def collect_launch_agents(user_root: Path, *, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     for relative_parts in LAUNCH_AGENT_DIRS[:1]:
-        yield from collect_launch_agent_dir(user_root.joinpath(*relative_parts), owner=user_root.name)
+        yield from collect_launch_agent_dir(user_root.joinpath(*relative_parts), owner=user_root.name, guard=guard)
 
 
-def collect_system_launch_agents(root: Path) -> Iterable[ArtifactRecord]:
+def collect_system_launch_agents(root: Path, *, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     for relative_parts in LAUNCH_AGENT_DIRS:
-        yield from collect_launch_agent_dir(root.joinpath(*relative_parts), owner="system")
+        yield from collect_launch_agent_dir(root.joinpath(*relative_parts), owner="system", guard=guard)
 
 
-def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactRecord]:
+def collect_launch_agent_dir(path: Path, *, owner: str, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     if not path.is_dir():
         return
     for plist_path in sorted(path.glob("*.plist"), key=lambda item: str(item).lower()):
+        if not guard.allows(plist_path):
+            continue
         source = hashed_source_or_refusal(MacOsSystemArtifactsProvider.name, plist_path, algorithms=("sha256",))
         if isinstance(source, ArtifactRecord):
             yield source

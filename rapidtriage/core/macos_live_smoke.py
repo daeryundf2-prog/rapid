@@ -22,6 +22,7 @@ from .benchmark_fts import run_sqlite_fts_benchmark
 from .collect_plan import build_collect_plan
 from .docs import write_result
 from .large_case_readiness import build_large_case_readiness_report
+from .link_safe_walk import RootLinkGuard
 
 MACOS_LIVE_SMOKE_VERSION = "macos-live-smoke-v1"
 DEFAULT_MACOS_SMOKE_BENCHMARK_FILES = 150
@@ -207,11 +208,13 @@ def cleanup_owned_outputs(output_dir: Path, *, overwrite: bool) -> None:
 def summarize_live_macos_artifacts(home_path: Path, *, include_path_details: bool) -> dict[str, object]:
     records = []
     errors = []
+    guard = RootLinkGuard(home_path)
+    tcc_path = home_path.joinpath(*USER_TCC_DB)
     collectors = (
-        ("browser", lambda: collect_macos_browsers(home_path)),
-        ("quarantine", lambda: collect_quarantine_events(home_path)),
-        ("launch-agent", lambda: collect_launch_agents(home_path)),
-        ("tcc-user", lambda: collect_tcc_permissions(home_path.joinpath(*USER_TCC_DB), owner=home_path.name, scope="user")),
+        ("browser", lambda: collect_macos_browsers(home_path, guard=guard)),
+        ("quarantine", lambda: collect_quarantine_events(home_path, guard=guard)),
+        ("launch-agent", lambda: collect_launch_agents(home_path, guard=guard)),
+        ("tcc-user", lambda: collect_tcc_permissions(tcc_path, owner=home_path.name, scope="user", guard=guard)),
     )
     for collector_name, collector in collectors:
         try:

@@ -185,6 +185,39 @@ class RapidTriageMacOsArtifactsTests(unittest.TestCase):
             self.assertEqual(ai_export["details"]["transcript_pairs"][0]["question"], "How do we preserve citations?")
             self.assertIn("ai_service_export_parser_manifest", ai_export["details"])
 
+    def test_macos_system_collector_never_follows_links_out_of_the_evidence_root(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir) / "case"
+            outside_home = Path(tmp_dir) / "analyst-host" / "Users" / "host"
+            build_macos_fixture(root)
+            create_outside_home(outside_home)
+            alice = root / "Users" / "alice" / "Library"
+            quarantine = alice / "Preferences" / "com.apple.LaunchServices.QuarantineEventsV2"
+            for link, target in (
+                (quarantine, outside_home / "Library" / "Preferences" / quarantine.name),
+                (alice / "LaunchAgents" / "com.example.persist.plist", outside_home / "outside.plist"),
+                (root / "Users" / "mallory", outside_home),
+            ):
+                if link.exists():
+                    link.unlink()
+                link.symlink_to(target)
+            # A home linked to another folder inside the evidence root is evidence and is still read.
+            inside_home = root / "copies" / "bob"
+            (inside_home / "Library" / "Application Support" / "com.apple.TCC").mkdir(parents=True)
+            create_tcc_db(inside_home / "Library" / "Application Support" / "com.apple.TCC" / "TCC.db")
+            (root / "Users" / "bob").symlink_to(inside_home)
+
+            records = list(MacOsSystemArtifactsProvider().collect(root))
+
+        leaked = sorted(
+            (record.artifact_type, record.details.get("user") or record.details.get("user_name") or record.details.get("owner"))
+            for record in records
+            if any(marker in json.dumps(record.to_dict(), default=str) for marker in ("outside-host.test", "com.outside.persist", "analyst-host"))
+        )
+        self.assertEqual(leaked, [])
+        tcc_owners = {record.details["owner"] for record in records if record.artifact_type == "macos-tcc-permission"}
+        self.assertEqual(tcc_owners, {"alice", "bob"})
+
     def test_macos_system_collector_is_wired_into_run_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -869,6 +902,31 @@ def create_tcc_db(path: Path) -> None:
         connection.commit()
     finally:
         connection.close()
+
+
+def create_outside_home(home: Path) -> None:
+    """A macOS home outside the evidence root (the analyst's own machine), every row marked outside-host."""
+    library = home / "Library"
+    for directory in ("Preferences", "Safari", "LaunchAgents", "Application Support/com.apple.TCC"):
+        (library / directory).mkdir(parents=True, exist_ok=True)
+    create_quarantine_db(library / "Preferences" / "com.apple.LaunchServices.QuarantineEventsV2")
+    create_safari_history(library / "Safari" / "History.db")
+    create_tcc_db(library / "Application Support" / "com.apple.TCC" / "TCC.db")
+    for database, statement in (
+        (library / "Preferences" / "com.apple.LaunchServices.QuarantineEventsV2",
+         "UPDATE LSQuarantineEvent SET LSQuarantineDataURLString = 'https://outside-host.test/payload.zip'"),
+        (library / "Safari" / "History.db", "UPDATE history_items SET url = 'https://outside-host.test/visit'"),
+        (library / "Application Support" / "com.apple.TCC" / "TCC.db", "UPDATE access SET client = 'outside-host.test'"),
+    ):
+        connection = sqlite3.connect(database)
+        try:
+            connection.execute(statement)
+            connection.commit()
+        finally:
+            connection.close()
+    plist = plistlib.dumps({"Label": "com.outside.persist", "ProgramArguments": ["/usr/bin/true"]})
+    (home / "outside.plist").write_bytes(plist)
+    (library / "LaunchAgents" / "outside.plist").write_bytes(plist)
 
 
 def create_quarantine_db(path: Path) -> None:
