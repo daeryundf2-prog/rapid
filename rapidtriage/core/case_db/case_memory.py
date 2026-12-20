@@ -269,15 +269,21 @@ _SCHEMA_STATEMENTS = (
     # WHY: the base schema's audit_event triggers refuse UPDATE and DELETE only; a replacing insert
     # deletes the conflicting row without its delete trigger and could rewrite who wrote a note and
     # what it said. This extension runs on every writable open, so existing case DBs gain it too.
+    # Two lookups, not one ``id = … OR citation_id = …``: with statistics taken while the table was
+    # nearly empty SQLite planned the OR as a full scan per insert, and a 40,000-row bulk write took
+    # a minute. Each lookup is an indexed equality whatever the statistics say.
     """
-    CREATE TRIGGER IF NOT EXISTS audit_event_no_replace
+    CREATE TRIGGER IF NOT EXISTS audit_event_no_replace_indexed
     BEFORE INSERT ON audit_event
-    WHEN EXISTS (SELECT 1 FROM audit_event WHERE id = NEW.id OR citation_id = NEW.citation_id)
+    WHEN EXISTS (SELECT 1 FROM audit_event WHERE id = NEW.id)
+        OR EXISTS (SELECT 1 FROM audit_event WHERE citation_id = NEW.citation_id)
     BEGIN
         SELECT RAISE(ABORT, 'audit_event is append-only');
     END
     """,
 )
+# The same rule written as one OR (replaced by ``audit_event_no_replace_indexed`` in the same savepoint).
+_SCANNING_AUDIT_TRIGGER = "audit_event_no_replace"
 # WHY: the entry text is written NFC by write_entries (the one writer), so the index trigger copies
 # it without a second encoding normalization.
 _FTS_TRIGGER = f"""
@@ -342,6 +348,7 @@ def apply_case_memory_schema(connection: sqlite3.Connection) -> None:
             f"text, content='case_memory_entry', content_rowid='id', tokenize='{tokenizer}')"
         )
         connection.execute(_FTS_TRIGGER)
+        connection.execute(f"DROP TRIGGER IF EXISTS {_SCANNING_AUDIT_TRIGGER}")
     except BaseException:
         connection.execute("ROLLBACK TO case_memory_schema")
         connection.execute("RELEASE case_memory_schema")

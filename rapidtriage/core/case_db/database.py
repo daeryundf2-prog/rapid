@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict
 from pathlib import Path
+from typing import NamedTuple
 
 from ..artifact_profiles import iter_artifact_output_row_views
 from ..artifact_store import read_jsonl_artifacts, validate_artifact_record
@@ -22,7 +23,7 @@ from ..recovery import (
 )
 from ..review_reporting_controls import build_review_reporting_contract
 from ..search import load_run_summary
-from ..submission import REPORT_MAX_ITEMS
+from ..submission import RELEVANT_LEFT_OUT_SQL, REPORT_MAX_ITEMS
 from ..submission_qc_controls import build_submission_qc_contract
 from ..textnorm import normalize_nfc
 from .base import (
@@ -99,6 +100,12 @@ from .integrity import (
     build_report_reproducibility_manifest,
     build_timezone_validation,
 )
+from .report_bulk_action import (
+    BulkActionChangedError,
+    bulk_action_marks,
+    bulk_action_marks_changed,
+    record_bulk_action_marks,
+)
 from .reporting import (
     attach_report_citation_profile,
     attach_report_warning_display_profile,
@@ -122,8 +129,9 @@ from .review import (
     normalize_source_citation_package,
     normalize_tags,
     normalize_verification_status,
+    review_history_snapshot,
     review_mark_to_dict,
-    review_target_exists,
+    review_targets_present,
     saved_search_to_dict,
     source_citation_package_hash,
 )
@@ -133,14 +141,14 @@ from .review_conflict import (
     EXPECTED_VERSION_KEY,
     RelevantCountChangedError,
     ReviewConflictError,
-    mark_version,
     review_conflicts,
+    stored_mark_states,
 )
 from .review_schema import (
     apply_review_schema,
     mark_tag_names,
     migrate_string_tags,
-    sync_review_mark_tag_ids,
+    resolve_tag_names,
     tag_names_for_ids,
 )
 from .review_undo import UNDO_OF_VERSION_KEY, check_undo_versions, undo_detail
@@ -261,6 +269,50 @@ class CitationAllocator:
             (self._last + 1, self._case_id, self._kind),
         )
         self._flushed = self._last + 1
+
+
+#: ``review_mark`` columns a review write stores (the first four name the mark; an update sets the rest).
+_WRITTEN_MARK_COLUMNS = (
+    "citation_id",
+    "case_id",
+    "target_type",
+    "target_id",
+    "status",
+    "verification_status",
+    "tags_json",
+    "tag_ids_json",
+    "note",
+    "include_in_report",
+    "reviewer",
+    "assignee",
+    "priority",
+    "due_at",
+    "source_citation_package_json",
+    "created_at",
+    "updated_at",
+    "status_by",
+    "status_at",
+)
+
+
+class WrittenMark(NamedTuple):
+    """One mark a review write stored: its ``review_mark`` row, the version it replaced (0 = none) and its new one."""
+
+    row: dict[str, object]
+    previous_version: int
+    version: int
+
+
+def written_mark_dict(written: WrittenMark) -> dict[str, object]:
+    """A written mark as the API returns it, with its version token and the one it replaced (F14 / P3-1)."""
+    mark = review_mark_to_dict(written.row)
+    mark.update(
+        status_by=str(written.row["status_by"] or ""),
+        status_at=str(written.row["status_at"] or ""),
+        version=written.version,
+        previous_version=written.previous_version,
+    )
+    return mark
 
 
 # Seconds a connection waits for another writer's lock before "database is
@@ -1135,7 +1187,7 @@ class CaseDatabase:
         if expected_version is not None:
             target[EXPECTED_VERSION_KEY] = expected_version
         with self.write_transaction() as connection:
-            return self._write_review_marks(
+            written = self._write_review_marks(
                 connection,
                 normalize_identifier(case_id, fallback="case"),
                 [target],
@@ -1151,7 +1203,8 @@ class CaseDatabase:
                 due_at=due_at,
                 source_citation_package=source_citation_package,
                 carry_origin=carry_origin,
-            )[0]
+            )
+            return written_mark_dict(written[0])
 
     def _write_review_marks(
         self,
@@ -1172,13 +1225,18 @@ class CaseDatabase:
         source_citation_package: Mapping[str, object] | None = None,
         carry_origin: CarriedReviewOrigin | None = None,
         clear_omitted_tags: bool = False,
-    ) -> list[dict[str, object]]:
+    ) -> list[WrittenMark]:
         """Every target's mark inside the caller's write transaction; all-or-nothing on a conflict.
 
         Every ``expected_updated_at`` is checked before the first write, so a conflict
         on any target writes nothing (the transaction rolls back on the raise). Omitted
         ``tags`` keep each mark's tags, or clear them with ``clear_omitted_tags`` (never on
         an undo target: it stores the tags it had before the undone version).
+
+        Set-based: the stored marks, history versions and target rows are read in chunks before the
+        first write, and marks, history versions and audit rows are written with one statement each
+        (a 40,000-mark write takes seconds, not minutes, inside one ``BEGIN IMMEDIATE``). A target
+        named twice is written twice in order, the second write seeing the first.
         """
         if connection.execute("SELECT 1 FROM case_record WHERE case_id = ?", (normalized_case_id,)).fetchone() is None:
             raise CaseDatabaseError(f"case not found: {normalized_case_id}")
@@ -1206,239 +1264,220 @@ class CaseDatabase:
                 "add_tags": add_tags,
             },
         )
-        marks: list[dict[str, object]] = []
-        for target in targets:
-            target_type = str(target["target_type"])
-            target_id = str(target["target_id"])
-            timestamp = now_iso()
-            if target_type not in REVIEW_TARGET_TYPES:
-                raise CaseDatabaseError(
-                    f"unsupported review target type {target_type!r}; expected one of: {', '.join(REVIEW_TARGET_TYPES)}"
-                )
-            if not review_target_exists(connection, normalized_case_id, target_type, target_id):
-                raise CaseDatabaseError(
-                    f"review target not found: {target_type}:{target_id} in case {normalized_case_id}; "
-                    "run 'rapidtriage case-search' to find the exact target id before marking a review"
-                )
-            existing = connection.execute(
-                """
-                SELECT * FROM review_mark
-                WHERE case_id = ? AND target_type = ? AND target_id = ?
-                LIMIT 1
-                """,
-                (normalized_case_id, target_type, target_id),
-            ).fetchone()
-            previous_review = review_mark_to_dict(existing) if existing is not None else {}
-            previous_version = mark_version(connection, normalized_case_id, target_type, target_id)
-            is_undo = (target_type, target_id) in restores
-            restore = restores.get((target_type, target_id), {})
-            effective_status = str(
-                restore.get("status", status if status is not None else previous_review.get("status", "unreviewed"))
-            )
-            effective_verification = str(
-                restore.get(
-                    "verification_status",
-                    verification_status
-                    if verification_status is not None
-                    else previous_review.get("verification_status", "unverified"),
-                )
-            )
-            if "tags" in restore:
-                base_tags = restore["tags"]
-            elif tags is not None:
-                base_tags = tags
-            elif clear_omitted_tags and not is_undo:
-                base_tags = []
-            else:
-                base_tags = previous_review.get("tags", [])
-            effective_tags = normalize_tags([*base_tags, *add_tags])
-            effective_note = str(restore.get("note", note if note is not None else previous_review.get("note", "")))
-            effective_include = bool(
-                restore.get(
-                    "include_in_report",
-                    include_in_report if include_in_report is not None else previous_review.get("include_in_report", False),
-                )
-            )
-            effective_reviewer = str(reviewer if reviewer is not None else previous_review.get("reviewer", ""))
-            effective_assignee = str(assignee if assignee is not None else previous_review.get("assignee", ""))
-            effective_priority = normalize_review_priority(
-                str(priority if priority is not None else previous_review.get("priority", "normal"))
-            )
-            effective_due_at = str(due_at if due_at is not None else previous_review.get("due_at", ""))
-            effective_source_citation_package = normalize_source_citation_package(
-                source_citation_package
-                if source_citation_package is not None
-                else previous_review.get("source_citation_package", {})
-            )
-            tags_json = json.dumps(effective_tags, ensure_ascii=False)
-            source_citation_package_json = json.dumps(
-                effective_source_citation_package,
-                ensure_ascii=False,
-                sort_keys=True,
-            )
-            # P2-1: who set the verdict (status) and when, apart from the last writer of any field.
-            effective_actor = "rapidtriage-replay" if carry_origin else effective_reviewer or "local-user"
-            if carry_origin:
-                status_by, status_at = carry_origin.status_by, carry_origin.status_at
-            elif verdict_changed(previous_review, effective_status):
-                status_by, status_at = effective_actor, timestamp
-            elif existing is not None:
-                status_by, status_at = str(existing["status_by"] or ""), str(existing["status_at"] or "")
-            else:
-                status_by, status_at = "", ""
-            if existing is None:
-                citation_id = next_citation_id_for_connection(connection, normalized_case_id, "review")
-                connection.execute(
-                    """
-                    INSERT INTO review_mark (
-                        citation_id, case_id, target_type, target_id, status,
-                        verification_status, tags_json, note, include_in_report,
-                        reviewer, assignee, priority, due_at, source_citation_package_json,
-                        created_at, updated_at, status_by, status_at
+        apply_review_schema(connection)
+        keys = [(str(target["target_type"]), str(target["target_id"])) for target in targets]
+        typed = [key for key in keys if key[0] in REVIEW_TARGET_TYPES]
+        present = review_targets_present(connection, normalized_case_id, typed)
+        stored, versions = stored_mark_states(connection, normalized_case_id, typed)
+        # Tag names -> (live tag ids, canonical names); a name resolves to the same tag for every target.
+        resolved_tags: dict[tuple[str, ...], tuple[list[int], list[str]]] = {}
+        inserts: list[tuple[object, ...]] = []
+        updates: list[tuple[object, ...]] = []
+        history_rows: list[tuple[str, tuple[object, ...]]] = []
+        audits: list[tuple[object, ...]] = []
+        written: list[WrittenMark] = []
+        with (
+            CitationAllocator(connection, normalized_case_id, "review") as review_citations,
+            CitationAllocator(connection, normalized_case_id, "audit") as audit_citations,
+        ):
+            for target, key in zip(targets, keys):
+                target_type, target_id = key
+                timestamp = now_iso()
+                if target_type not in REVIEW_TARGET_TYPES:
+                    raise CaseDatabaseError(
+                        f"unsupported review target type {target_type!r}; expected one of: {', '.join(REVIEW_TARGET_TYPES)}"
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
+                if key not in present:
+                    raise CaseDatabaseError(
+                        f"review target not found: {target_type}:{target_id} in case {normalized_case_id}; "
+                        "run 'rapidtriage case-search' to find the exact target id before marking a review"
+                    )
+                existing = stored.get(key)
+                previous_review = review_history_snapshot(existing) if existing is not None else {}
+                previous_version = versions.get(key, 0) if existing is not None else 0
+                version = versions.get(key, 0) + 1
+                is_undo = key in restores
+                restore = restores.get(key, {})
+                effective_status = str(
+                    restore.get("status", status if status is not None else previous_review.get("status", "unreviewed"))
+                )
+                effective_verification = str(
+                    restore.get(
+                        "verification_status",
+                        verification_status
+                        if verification_status is not None
+                        else previous_review.get("verification_status", "unverified"),
+                    )
+                )
+                if "tags" in restore:
+                    base_tags = restore["tags"]
+                elif tags is not None:
+                    base_tags = tags
+                elif clear_omitted_tags and not is_undo:
+                    base_tags = []
+                else:
+                    base_tags = previous_review.get("tags", [])
+                tag_key = tuple(normalize_tags([*base_tags, *add_tags]))
+                effective_note = str(restore.get("note", note if note is not None else previous_review.get("note", "")))
+                effective_include = bool(
+                    restore.get(
+                        "include_in_report",
+                        include_in_report
+                        if include_in_report is not None
+                        else previous_review.get("include_in_report", False),
+                    )
+                )
+                effective_reviewer = str(reviewer if reviewer is not None else previous_review.get("reviewer", ""))
+                effective_assignee = str(assignee if assignee is not None else previous_review.get("assignee", ""))
+                effective_priority = normalize_review_priority(
+                    str(priority if priority is not None else previous_review.get("priority", "normal"))
+                )
+                effective_due_at = str(due_at if due_at is not None else previous_review.get("due_at", ""))
+                effective_source_citation_package = normalize_source_citation_package(
+                    source_citation_package
+                    if source_citation_package is not None
+                    else previous_review.get("source_citation_package", {})
+                )
+                package_hash = source_citation_package_hash(effective_source_citation_package)
+                # P2-1: who set the verdict (status) and when, apart from the last writer of any field.
+                effective_actor = "rapidtriage-replay" if carry_origin else effective_reviewer or "local-user"
+                if carry_origin:
+                    status_by, status_at = carry_origin.status_by, carry_origin.status_at
+                elif verdict_changed(previous_review, effective_status):
+                    status_by, status_at = effective_actor, timestamp
+                elif existing is not None:
+                    status_by, status_at = str(existing["status_by"] or ""), str(existing["status_at"] or "")
+                else:
+                    status_by, status_at = "", ""
+                # Review tags (AXIOM E3): the canonical case_tag ids; tags_json keeps the canonical names.
+                if tag_key not in resolved_tags:
+                    tag_ids = resolve_tag_names(connection, normalized_case_id, tag_key, actor=effective_actor)
+                    resolved_tags[tag_key] = (tag_ids, tag_names_for_ids(connection, tag_ids))
+                mark_tag_ids, tag_names = resolved_tags[tag_key]
+                citation_id = str(existing["citation_id"]) if existing is not None else review_citations.next()
+                row: dict[str, object] = {
+                    **(existing or {}),
+                    "citation_id": citation_id,
+                    "case_id": normalized_case_id,
+                    "target_type": target_type,
+                    "target_id": target_id,
+                    "status": effective_status,
+                    "verification_status": effective_verification,
+                    "tags_json": json.dumps(tag_names, ensure_ascii=False),
+                    "tag_ids_json": json.dumps(mark_tag_ids),
+                    "note": effective_note,
+                    "include_in_report": 1 if effective_include else 0,
+                    "reviewer": effective_reviewer,
+                    "assignee": effective_assignee,
+                    "priority": effective_priority,
+                    "due_at": effective_due_at,
+                    "source_citation_package_json": json.dumps(
+                        effective_source_citation_package, ensure_ascii=False, sort_keys=True
+                    ),
+                    "created_at": existing["created_at"] if existing is not None else timestamp,
+                    "updated_at": timestamp,
+                    "status_by": status_by,
+                    "status_at": status_at,
+                }
+                values = tuple(row[column] for column in _WRITTEN_MARK_COLUMNS)
+                if existing is None:
+                    inserts.append(values)
+                else:
+                    updates.append((*values[4:], normalized_case_id, target_type, target_id))
+                current_review = {
+                    "citation_id": citation_id,
+                    "case_id": normalized_case_id,
+                    "target_type": target_type,
+                    "target_id": target_id,
+                    "status": effective_status,
+                    "verification_status": effective_verification,
+                    "tags": list(tag_names),
+                    "note": effective_note,
+                    "include_in_report": effective_include,
+                    "reviewer": effective_reviewer,
+                    "assignee": effective_assignee,
+                    "priority": effective_priority,
+                    "due_at": effective_due_at,
+                    "source_citation_package": effective_source_citation_package,
+                    "source_citation_package_hash": package_hash,
+                    "updated_at": timestamp,
+                }
+                if carry_origin:
+                    current_review["carried_from"] = asdict(carry_origin)
+                history_rows.append(
+                    review_history_row(
+                        case_id=normalized_case_id,
+                        review_citation_id=citation_id,
+                        target_type=target_type,
+                        target_id=target_id,
+                        version=version,
+                        previous_review=previous_review,
+                        current_review=current_review,
+                        actor=effective_actor,
+                        changed_at=timestamp,
+                        kind="carry" if carry_origin else "",
+                        # A Z write names the verdict version it undoes (re-review P2).
+                        undo=undo_detail(
+                            connection, normalized_case_id, target_type, target_id, target.get(UNDO_OF_VERSION_KEY)
+                        ),
+                    )
+                )
+                audits.append(
                     (
-                        citation_id,
+                        audit_citations.next(),
                         normalized_case_id,
+                        effective_actor,
+                        "review.carried" if carry_origin else "review.marked",
                         target_type,
                         target_id,
-                        effective_status,
-                        effective_verification,
-                        tags_json,
-                        effective_note,
-                        1 if effective_include else 0,
-                        effective_reviewer,
-                        effective_assignee,
-                        effective_priority,
-                        effective_due_at,
-                        source_citation_package_json,
                         timestamp,
-                        timestamp,
-                        status_by,
-                        status_at,
-                    ),
+                        "rapidtriage",
+                        "",
+                        json.dumps(
+                            {
+                                "status": effective_status,
+                                "verification_status": effective_verification,
+                                "tags": tag_names,
+                                "include_in_report": effective_include,
+                                "assignee": effective_assignee,
+                                "priority": effective_priority,
+                                "due_at": effective_due_at,
+                                "source_citation_package_hash": package_hash,
+                                "source_citation_package_attached": bool(effective_source_citation_package),
+                            },
+                            ensure_ascii=False,
+                            sort_keys=True,
+                        ),
+                        "ok",
+                        "",
+                    )
                 )
-            else:
-                citation_id = str(existing["citation_id"])
-                connection.execute(
-                    """
-                    UPDATE review_mark
-                    SET status = ?, verification_status = ?, tags_json = ?, note = ?,
-                        include_in_report = ?, reviewer = ?, assignee = ?, priority = ?,
-                        due_at = ?, source_citation_package_json = ?, updated_at = ?,
-                        status_by = ?, status_at = ?
-                    WHERE id = ?
-                    """,
-                    (
-                        effective_status,
-                        effective_verification,
-                        tags_json,
-                        effective_note,
-                        1 if effective_include else 0,
-                        effective_reviewer,
-                        effective_assignee,
-                        effective_priority,
-                        effective_due_at,
-                        source_citation_package_json,
-                        timestamp,
-                        status_by,
-                        status_at,
-                        existing["id"],
-                    ),
-                )
-            # Review tags (AXIOM E3): the canonical case_tag ids; tags_json keeps the canonical names.
-            mark_tag_ids = sync_review_mark_tag_ids(
-                connection, normalized_case_id, citation_id, effective_tags, actor=effective_actor
+                # A later write to the same target in this batch sees this one.
+                stored[key] = row
+                versions[key] = version
+                written.append(WrittenMark(row, previous_version, version))
+        connection.executemany(
+            f"INSERT INTO review_mark ({', '.join(_WRITTEN_MARK_COLUMNS)}) "
+            f"VALUES ({', '.join(['?'] * len(_WRITTEN_MARK_COLUMNS))})",
+            inserts,
+        )
+        connection.executemany(
+            f"UPDATE review_mark SET {', '.join(f'{column} = ?' for column in _WRITTEN_MARK_COLUMNS[4:])} "
+            "WHERE case_id = ? AND target_type = ? AND target_id = ?",
+            updates,
+        )
+        insert_review_history_rows(connection, history_rows)
+        connection.executemany(
+            """
+            INSERT INTO audit_event (
+                citation_id, case_id, actor, action, target_type, target_id,
+                timestamp, tool_name, tool_version, params_json, result, error
             )
-            effective_tags = tag_names_for_ids(connection, mark_tag_ids)
-            current_review = {
-                "citation_id": citation_id,
-                "case_id": normalized_case_id,
-                "target_type": target_type,
-                "target_id": target_id,
-                "status": effective_status,
-                "verification_status": effective_verification,
-                "tags": effective_tags,
-                "note": effective_note,
-                "include_in_report": effective_include,
-                "reviewer": effective_reviewer,
-                "assignee": effective_assignee,
-                "priority": effective_priority,
-                "due_at": effective_due_at,
-                "source_citation_package": effective_source_citation_package,
-                "source_citation_package_hash": source_citation_package_hash(effective_source_citation_package),
-                "updated_at": timestamp,
-            }
-            if carry_origin:
-                current_review["carried_from"] = asdict(carry_origin)
-            insert_review_history(
-                connection,
-                case_id=normalized_case_id,
-                review_citation_id=citation_id,
-                target_type=target_type,
-                target_id=target_id,
-                previous_review=previous_review,
-                current_review=current_review,
-                actor=effective_actor,
-                changed_at=timestamp,
-                kind="carry" if carry_origin else "",
-                # A Z write names the verdict version it undoes (re-review P2).
-                undo=undo_detail(
-                    connection, normalized_case_id, target_type, target_id, target.get(UNDO_OF_VERSION_KEY)
-                ),
-            )
-            connection.execute(
-                """
-                INSERT INTO audit_event (
-                    citation_id, case_id, actor, action, target_type, target_id,
-                    timestamp, tool_name, tool_version, params_json, result, error
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    next_citation_id_for_connection(connection, normalized_case_id, "audit"),
-                    normalized_case_id,
-                    effective_actor,
-                    "review.carried" if carry_origin else "review.marked",
-                    target_type,
-                    target_id,
-                    timestamp,
-                    "rapidtriage",
-                    "",
-                    json.dumps(
-                        {
-                            "status": effective_status,
-                            "verification_status": effective_verification,
-                            "tags": effective_tags,
-                            "include_in_report": effective_include,
-                            "assignee": effective_assignee,
-                            "priority": effective_priority,
-                            "due_at": effective_due_at,
-                            "source_citation_package_hash": source_citation_package_hash(effective_source_citation_package),
-                            "source_citation_package_attached": bool(effective_source_citation_package),
-                        },
-                        ensure_ascii=False,
-                        sort_keys=True,
-                    ),
-                    "ok",
-                    "",
-                ),
-            )
-            row = connection.execute(
-                "SELECT * FROM review_mark WHERE case_id = ? AND target_type = ? AND target_id = ? LIMIT 1",
-                (normalized_case_id, target_type, target_id),
-            ).fetchone()
-            mark = review_mark_to_dict(row)
-            # F14 / P3-1: the version token this write stored and the one it replaced (0 = none).
-            mark.update(
-                status_by=str(row["status_by"] or ""),
-                status_at=str(row["status_at"] or ""),
-                version=mark_version(connection, normalized_case_id, target_type, target_id),
-                previous_version=previous_version,
-            )
-            marks.append(mark)
-        return marks
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            audits,
+        )
+        return written
 
     def mark_reviews_batch(
         self,
@@ -1474,7 +1513,7 @@ class CaseDatabase:
             checked.append({**target, "target_type": target_type, "target_id": target_id})
         normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.write_transaction() as connection:
-            marks = self._write_review_marks(
+            written = self._write_review_marks(
                 connection,
                 normalized_case_id,
                 checked,
@@ -1498,15 +1537,42 @@ class CaseDatabase:
             "generated_at": now_iso(),
             "database": str(self.path),
             "case_id": normalized_case_id,
-            "updated_count": len(marks),
-            "marks": marks,
+            "updated_count": len(written),
+            "marks": [written_mark_dict(mark) for mark in written],
         }
+
+    def _set_marks_in_report(
+        self,
+        connection: sqlite3.Connection,
+        case_id: str,
+        targets: list[dict[str, object]],
+        *,
+        include: bool,
+        reviewer: str | None,
+    ) -> list[WrittenMark]:
+        """Only ``include_in_report`` (and the writer) of ``targets`` change, like a console mark."""
+        return self._write_review_marks(
+            connection,
+            case_id,
+            targets,
+            status=None,
+            verification_status=None,
+            tags=None,
+            add_tags=None,
+            note=None,
+            include_in_report=include,
+            reviewer=reviewer,
+            assignee=None,
+            priority=None,
+            due_at=None,
+        )
 
     def include_relevant_in_report(
         self,
         case_id: str,
         *,
         reviewer: str | None,
+        action_id: str,
         expected_count: int | None = None,
         before_commit: Callable[[], None] | None = None,
     ) -> int:
@@ -1515,38 +1581,58 @@ class CaseDatabase:
         The targets are read after ``BEGIN IMMEDIATE``, so the count checked against
         ``expected_count`` (what the examiner was shown) is the set written:
         :class:`RelevantCountChangedError` when they differ, nothing written. Each mark is written
-        like a console ``include_in_report`` mark (history version, audit row, reviewer).
-        ``before_commit`` runs after the writes inside the transaction; its raise rolls them back.
-        Returns the number of marks written.
+        like a console ``include_in_report`` mark (history version, audit row, reviewer) and recorded
+        under ``action_id`` for :meth:`undo_report_bulk_include`. ``before_commit`` runs after the
+        writes inside the transaction; its raise rolls them back. Returns the number of marks written.
         """
         normalized_case_id = normalize_identifier(case_id, fallback="case")
         with self.write_transaction() as connection:
             targets = [
                 {"target_type": str(row[0]), "target_id": str(row[1])}
                 for row in connection.execute(
-                    "SELECT target_type, target_id FROM review_mark WHERE case_id = ? AND status = 'relevant' "
-                    f"AND NOT COALESCE(include_in_report, 0) AND {ACTIVE_MARK_SQL} ORDER BY id",
+                    "SELECT target_type, target_id FROM review_mark WHERE case_id = ? "
+                    f"AND {RELEVANT_LEFT_OUT_SQL} AND {ACTIVE_MARK_SQL} ORDER BY id",
                     (normalized_case_id,),
                 )
             ]
             if expected_count is not None and len(targets) != expected_count:
                 raise RelevantCountChangedError(expected_count, len(targets))
             if targets:
-                self._write_review_marks(
+                written = self._set_marks_in_report(
+                    connection, normalized_case_id, targets, include=True, reviewer=reviewer
+                )
+                record_bulk_action_marks(
                     connection,
                     normalized_case_id,
-                    targets,
-                    status=None,
-                    verification_status=None,
-                    tags=None,
-                    add_tags=None,
-                    note=None,
-                    include_in_report=True,
-                    reviewer=reviewer,
-                    assignee=None,
-                    priority=None,
-                    due_at=None,
+                    action_id,
+                    ((str(mark.row["target_type"]), str(mark.row["target_id"]), mark.version) for mark in written),
                 )
+            if before_commit is not None:
+                before_commit()
+        return len(targets)
+
+    def undo_report_bulk_include(
+        self,
+        case_id: str,
+        *,
+        reviewer: str | None,
+        action_id: str,
+        before_commit: Callable[[], None] | None = None,
+    ) -> int:
+        """Take the marks bulk write ``action_id`` put into the report back out, in one write transaction.
+
+        Only while every one of them is still at the version that write gave it: else
+        :class:`BulkActionChangedError` and nothing is written (a second undo is refused the same way).
+        ``before_commit`` as in :meth:`include_relevant_in_report`. Returns the number of marks written.
+        """
+        normalized_case_id = normalize_identifier(case_id, fallback="case")
+        with self.write_transaction() as connection:
+            changed = bulk_action_marks_changed(connection, normalized_case_id, action_id)
+            if changed:
+                raise BulkActionChangedError(changed)
+            targets = bulk_action_marks(connection, normalized_case_id, action_id)
+            if targets:
+                self._set_marks_in_report(connection, normalized_case_id, targets, include=False, reviewer=reviewer)
             if before_commit is not None:
                 before_commit()
         return len(targets)
@@ -2571,32 +2657,26 @@ def next_citation_id_for_connection(connection: sqlite3.Connection, case_id: str
     return f"{case['citation_prefix']}-{prefix}-{value:0{CITATION_WIDTH}d}"
 
 
-def insert_review_history(
-    connection: sqlite3.Connection,
+def review_history_row(
     *,
     case_id: str,
     review_citation_id: str,
     target_type: str,
     target_id: str,
+    version: int,
     previous_review: Mapping[str, object],
     current_review: Mapping[str, object],
     actor: str,
     changed_at: str,
     undo: Mapping[str, object] | None = None,
     kind: str = "",
-) -> None:
-    """Append the mark's next history version; ``undo`` (``review_undo.undo_detail``) marks a Z write."""
-    row = connection.execute(
-        """
-        SELECT COALESCE(MAX(version), 0) AS version
-        FROM review_mark_history
-        WHERE case_id = ? AND target_type = ? AND target_id = ?
-        """,
-        (case_id, target_type, target_id),
-    ).fetchone()
-    version = int(row["version"] or 0) + 1 if row is not None else 1
+) -> tuple[str, tuple[object, ...]]:
+    """Columns and values of one history version; ``undo`` (``review_undo.undo_detail``) marks a Z write.
+
+    ``previous_review`` / ``current_review`` are :func:`review.review_history_snapshot` fields.
+    """
     changed_fields = review_changed_fields(previous_review, current_review)
-    values = (
+    values: tuple[object, ...] = (
         case_id,
         review_citation_id,
         target_type,
@@ -2626,9 +2706,54 @@ def insert_review_history(
             str(undo["restored_reviewer"]),
             str(undo["restored_at"]),
         )
-    connection.execute(
-        f"INSERT INTO review_mark_history ({columns}) VALUES ({', '.join('?' * len(values))})",
-        values,
+    return columns, values
+
+
+def insert_review_history_rows(connection: sqlite3.Connection, rows: Iterable[tuple[str, tuple[object, ...]]]) -> None:
+    """Insert :func:`review_history_row` versions in order: one statement per run of rows with the same columns."""
+    for columns, run in itertools.groupby(rows, key=lambda row: row[0]):
+        batch = [values for _, values in run]
+        connection.executemany(
+            f"INSERT INTO review_mark_history ({columns}) VALUES ({', '.join(['?'] * len(batch[0]))})", batch
+        )
+
+
+def insert_review_history(
+    connection: sqlite3.Connection,
+    *,
+    case_id: str,
+    review_citation_id: str,
+    target_type: str,
+    target_id: str,
+    previous_review: Mapping[str, object],
+    current_review: Mapping[str, object],
+    actor: str,
+    changed_at: str,
+    undo: Mapping[str, object] | None = None,
+    kind: str = "",
+) -> None:
+    """Append the mark's next history version (:func:`review_history_row`)."""
+    row = connection.execute(
+        "SELECT COALESCE(MAX(version), 0) FROM review_mark_history WHERE case_id = ? AND target_type = ? AND target_id = ?",
+        (case_id, target_type, target_id),
+    ).fetchone()
+    insert_review_history_rows(
+        connection,
+        [
+            review_history_row(
+                case_id=case_id,
+                review_citation_id=review_citation_id,
+                target_type=target_type,
+                target_id=target_id,
+                version=int(row[0] or 0) + 1,
+                previous_review=previous_review,
+                current_review=current_review,
+                actor=actor,
+                changed_at=changed_at,
+                undo=undo,
+                kind=kind,
+            )
+        ],
     )
 
 
@@ -2762,8 +2887,8 @@ def merge_duplicate_review_marks(connection: sqlite3.Connection) -> int:
             review_citation_id=citation_id,
             target_type=target_type,
             target_id=target_id,
-            previous_review=review_mark_to_dict(kept),
-            current_review=review_mark_to_dict(merged),
+            previous_review=review_history_snapshot(kept),
+            current_review=review_history_snapshot(merged),
             actor=REVIEW_MARK_MERGE_ACTOR,
             changed_at=timestamp,
         )

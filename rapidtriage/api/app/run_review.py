@@ -17,17 +17,18 @@ from fastapi import HTTPException
 from ...core.artifact_profiles import expand_profile, read_artifact_output_head
 from ...core.case_db.constants import ANALYSIS_ROW_TARGET
 from ...core.case_db.helpers import parse_json_object, stable_payload_sha256
-from ...core.case_db.review import load_review_target_match
+from ...core.case_db.review import review_target_match, review_target_rows
 from ...core.case_db.review_conflict import (
     ACTIVE_MARK_SQL,
+    HISTORY_VERSION_SQL,
     ReviewConflictError,
 )
-from ...core.case_db.review_undo import TARGET_CARRIED_KEYS, verdict_undo
+from ...core.case_db.review_undo import TARGET_CARRIED_KEYS, verdict_undos
 from ...core.case_db.review_verdict import verdict_select_sql
 from ...core.case_db.run_locator import RunLocatorIndex
-from ...core.case_db.schema import artifact_data_select_sql, artifact_row_data_json
+from ...core.case_db.schema import artifact_row_data_json
 from ...core.review_vocabulary import UNNAMED_REVIEWERS, VERDICT_STATUSES
-from ...core.submission import REPORT_MAX_ITEMS, bookmark_in_report
+from ...core.submission import REPORT_MAX_ITEMS, bookmark_in_report, relevant_left_out
 from .case_workspace import checked_output_path
 
 
@@ -139,35 +140,47 @@ def review_map_entries(
     """Every review mark of the case with its run-output locator (when known).
 
     Each mark names who last wrote it and when (``reviewer``, ``created_at``, ``updated_at``), who
-    set its verdict and when (``status_by``, ``status_at``; P2-1), how many times it changed
-    (``change_count``, its ``review_mark_history`` versions; F13) and its version token
-    (``version``: a write sends it back as ``expected_version``; F14). ``included_only`` keeps the
-    marks in the report, in the same board order. ``id_range`` (:func:`mark_id_window`) lists one
-    page, still in board order, each mark with its ``row_id`` so the pages merge into board order.
+    set its verdict and when (``status_by``, ``status_at``; P2-1) and its version token (``version``:
+    the newest of its ``review_mark_history`` versions, so also how many times it changed; a write
+    sends it back as ``expected_version``; F13/F14). ``included_only`` keeps the marks in the report,
+    in the same board order. ``id_range`` (:func:`mark_id_window`) lists one page, still in board
+    order, each mark with its ``row_id`` so the pages merge into board order.
+
+    Set-based: the page's target rows, locators and Z-undo records are read in id chunks, never
+    one query per mark. ``preview`` is sent only for a target without a ``title``: the board shows
+    the title, so a preview beside it would only add bytes to every page.
     """
     index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
     included = " AND COALESCE(include_in_report, 0) != 0" if included_only else ""
     window, window_params = _id_window_sql(id_range)
     rows = connection.execute(
         "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, updated_at, "
-        f"reviewer, created_at, {verdict_select_sql(connection)}, "
-        "(SELECT COALESCE(MAX(h.version), 0) FROM review_mark_history h WHERE h.case_id = review_mark.case_id "
-        "AND h.target_type = review_mark.target_type AND h.target_id = review_mark.target_id), id "
+        f"reviewer, created_at, {verdict_select_sql(connection)}, {HISTORY_VERSION_SQL}, id "
         f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL}{included}{window} "
         "ORDER BY updated_at DESC, id DESC LIMIT ?",
         (case_id, *window_params, limit + 1),
     ).fetchall()
     truncated = len(rows) > limit
+    page = rows[:limit]
+    keys = [(str(row[1]), str(row[2])) for row in page]
+    index.prefetch(keys)
+    by_type: dict[str, list[str]] = {}
+    for target_type, target_id in keys:
+        by_type.setdefault(target_type, []).append(target_id)
+    targets = {
+        target_type: review_target_rows(connection, case_id, target_type, ids)
+        for target_type, ids in by_type.items()
+        if target_type != ANALYSIS_ROW_TARGET
+    }
+    undos = verdict_undos(connection, case_id)
     entries: list[dict[str, object]] = []
     analysis_entries: list[dict[str, object]] = []
-    artifact_columns: str | None = None
     templates = {}
-    for row in rows[:limit]:
+    for row, (target_type, target_id) in zip(page, keys):
         try:
             tags = json.loads(str(row[4] or "[]"))
         except json.JSONDecodeError:
             tags = []
-        target_type, target_id = str(row[1]), str(row[2])
         entry: dict[str, object] = {
             "citation_id": str(row[0]),
             "target_type": target_type,
@@ -182,7 +195,6 @@ def review_map_entries(
             "status_by": str(row[10] or ""),
             "status_at": str(row[11] or ""),
             # Listed marks are active, so the token is the newest history version (P3-1).
-            "change_count": int(row[12] or 0),
             "version": int(row[12] or 0),
             "collection": "",
             "kind": "",
@@ -191,7 +203,7 @@ def review_map_entries(
         if id_range is not None:
             entry["row_id"] = int(row[13])
         # The current verdict came from a Z write: the board says what it undid (re-review P2).
-        undo = verdict_undo(connection, case_id, target_type, target_id)
+        undo = undos.get((target_type, target_id))
         if undo is not None:
             entry["undo_of"] = undo
         location = index.locate(target_type, target_id)
@@ -201,11 +213,14 @@ def review_map_entries(
             analysis_entries.append(entry)
             entries.append(entry)
             continue
-        match = load_review_target_match(connection, case_id, target_type=target_type, target_id=target_id)
-        if match is not None:
+        record = targets.get(target_type, {}).get(target_id)
+        if record is not None:
+            data = parse_json_object(artifact_row_data_json(record)) if target_type == "artifact" else None
+            match = review_target_match(target_type, record, data)
             entry["title"] = str(match.get("title") or "")
+            if not entry["title"]:
+                entry["preview"] = str(match.get("preview") or "")
             entry["path"] = str(match.get("path") or "")
-            entry["preview"] = str(match.get("preview") or "")
             entry["timestamp"] = str(match.get("timestamp") or "")
             entry["target_kind"] = str(match.get("kind") or "")
             metadata = match.get("metadata")
@@ -215,20 +230,13 @@ def review_map_entries(
                     entry["report"] = {"size": metadata.get("size_bytes"), "source": {"hashes": metadata.get("source_hashes")}}
                 # A file has no event time; the board shows the copy's mtime as such (F12).
                 entry["file_modified_at"] = str(metadata.get("modified_at") or "")
-            elif target_type == "artifact" and target_id.isdigit() and (project or not entry["timestamp"]):
-                if artifact_columns is None:
-                    artifact_columns = artifact_data_select_sql(connection)
-                record = connection.execute(
-                    f"SELECT {artifact_columns} FROM artifact WHERE case_id = ? AND id = ?", (case_id, int(target_id))
-                ).fetchone()
-                if record is not None:
-                    data = parse_json_object(artifact_row_data_json(record))
-                    entry["timestamp"] = entry["timestamp"] or str(data.get("timestamp") or "")
-                    if project:
-                        name = "artifacts_" + str(entry["kind"])
-                        if data.get("profile_ref") and name not in templates:
-                            templates[name] = _report_templates(output_dir, outputs.get(name))
-                        entry["report"] = _tag_report(data, templates.get(name, {}))
+            elif data is not None:
+                entry["timestamp"] = entry["timestamp"] or str(data.get("timestamp") or "")
+                if project:
+                    name = "artifacts_" + str(entry["kind"])
+                    if data.get("profile_ref") and name not in templates:
+                        templates[name] = _report_templates(output_dir, outputs.get(name))
+                    entry["report"] = _tag_report(data, templates.get(name, {}))
         entries.append(entry)
     if analysis_entries:
         labels = analysis_row_entries(output_dir, [str(entry["target_id"]) for entry in analysis_entries])
@@ -255,14 +263,14 @@ def hidden_mark_versions(
     index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
     window, window_params = _id_window_sql(id_range)
     rows = connection.execute(
-        "SELECT target_type, target_id, "
-        "(SELECT COALESCE(MAX(h.version), 0) FROM review_mark_history h WHERE h.case_id = review_mark.case_id "
-        "AND h.target_type = review_mark.target_type AND h.target_id = review_mark.target_id) "
+        f"SELECT target_type, target_id, {HISTORY_VERSION_SQL} "
         f"FROM review_mark WHERE case_id = ? AND NOT {ACTIVE_MARK_SQL}{window} ORDER BY updated_at DESC, id DESC LIMIT ?",
         (case_id, *window_params, limit + 1),
     ).fetchall()
+    page = rows[:limit]
+    index.prefetch((str(row[0]), str(row[1])) for row in page)
     entries: list[dict[str, object]] = []
-    for row in rows[:limit]:
+    for row in page:
         target_type, target_id = str(row[0]), str(row[1])
         entry: dict[str, object] = {
             "target_type": target_type,
@@ -293,7 +301,7 @@ def _tally(
         counts["included"] += count
         if bookmark:
             counts["included_bookmarks"] += count
-    elif status == "relevant":
+    if relevant_left_out(status, included):
         counts["relevant_left_out"] += count
     if status not in VERDICT_STATUSES:
         return

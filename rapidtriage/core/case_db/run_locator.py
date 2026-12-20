@@ -41,11 +41,19 @@ from ..json_stream import JsonStreamError, iter_array_items
 from ..run.persist import CASE_DB_FILE_NAME, legacy_run_case_ids, run_case_id
 from .constants import ANALYSIS_ID_RE, ANALYSIS_ROW_TARGET
 from .helpers import normalize_path_for_db
+from .review import TARGET_ID_CHUNK
 
 ARTIFACT_LOCATOR_KEY = "source_locator"
 INDICATOR_PARSER_NAME = "rapidtriage-indicators"
 SCANNER_COVERAGE = "local-rule-ioc-scanner"
 LOCATOR_COLLECTIONS = ("files", "docs", "timeline", "indicators", "artifacts")
+# Review target tables :meth:`RunLocatorIndex.prefetch` reads ahead, with the row filter ``locate`` applies.
+_READ_AHEAD_FILTERS = {
+    "file_record": "",
+    "event": "",
+    "indexed_document": " AND source_type = 'document'",
+    "artifact": "",
+}
 # Longest row ordinal a locator may carry (``/events/<n>``): far above any run's row count.
 MAX_ORDINAL_DIGITS = 12
 # Search-hit sources -> grid collection.
@@ -299,6 +307,9 @@ class RunLocatorIndex:
         self._docs_results: list[str] | None = None
         self._docs_candidates: list[str] | None = None
         self._file_candidate_count: int | None = None
+        # Rows :meth:`prefetch` read by table and id: ``None`` = not in this evidence source; an
+        # artifact keeps ``(parser_name, data_json)``.
+        self._read_ahead: dict[str, dict[int, tuple[object, ...] | None]] = {}
 
     # -- helpers ------------------------------------------------------------
 
@@ -317,6 +328,9 @@ class RunLocatorIndex:
         return self._first[key]
 
     def _exists(self, table: str, row_id: int, extra: str = "") -> bool:
+        known = self._read_ahead.get(table)
+        if known is not None and row_id in known:
+            return known[row_id] is not None
         return (
             self.connection.execute(
                 f"SELECT 1 FROM {table} WHERE id = ? AND evidence_source_id = ?{extra}",
@@ -324,6 +338,29 @@ class RunLocatorIndex:
             ).fetchone()
             is not None
         )
+
+    def prefetch(self, targets: Iterable[tuple[str, str]]) -> None:
+        """Read what :meth:`locate` asks of many targets' rows in id chunks: no query per target after it."""
+        if self.evidence_source_id is None:
+            return
+        wanted: dict[str, set[int]] = {}
+        for target_type, target_id in targets:
+            if target_type in _READ_AHEAD_FILTERS and target_id.isdigit():
+                wanted.setdefault(target_type, set()).add(int(target_id))
+        for table, ids in wanted.items():
+            known = self._read_ahead.setdefault(table, {})
+            numbers = sorted(ids - known.keys())
+            columns = "id, parser_name, data_json" if table == "artifact" else "id"
+            for start in range(0, len(numbers), TARGET_ID_CHUNK):
+                chunk = numbers[start : start + TARGET_ID_CHUNK]
+                for row in self.connection.execute(
+                    f"SELECT {columns} FROM {table} WHERE evidence_source_id = ?{_READ_AHEAD_FILTERS[table]} "
+                    f"AND id IN ({', '.join(['?'] * len(chunk))})",
+                    (self.evidence_source_id, *chunk),
+                ):
+                    known[int(row[0])] = (row[1], row[2]) if table == "artifact" else ()
+                for number in chunk:
+                    known.setdefault(number, None)
 
     def _docs_lists(self) -> tuple[list[str], list[str]]:
         if self._docs_results is None or self._docs_candidates is None:
@@ -530,10 +567,14 @@ class RunLocatorIndex:
                 location["results_locator"] = f"/results/{results.index(path)}"
             return location
         if target_type == "artifact":
-            row = self.connection.execute(
-                "SELECT parser_name, data_json FROM artifact WHERE id = ? AND evidence_source_id = ?",
-                (row_id, self.evidence_source_id),
-            ).fetchone()
+            known = self._read_ahead.get("artifact")
+            if known is not None and row_id in known:
+                row = known[row_id]
+            else:
+                row = self.connection.execute(
+                    "SELECT parser_name, data_json FROM artifact WHERE id = ? AND evidence_source_id = ?",
+                    (row_id, self.evidence_source_id),
+                ).fetchone()
             if row is None:
                 return None
             try:

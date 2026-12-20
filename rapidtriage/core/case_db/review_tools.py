@@ -18,7 +18,12 @@ from .base import CaseDatabaseError, now_iso
 from .constants import REVIEW_TARGET_TYPES
 from .database import insert_review_history, next_citation_id_for_connection
 from .helpers import media_file_hashes, parse_json_object
-from .review import normalize_review_priority, review_mark_to_dict, review_target_exists
+from .review import (
+    REVIEW_HISTORY_KEYS,
+    normalize_review_priority,
+    review_history_snapshot,
+    review_target_exists,
+)
 from .review_schema import (
     COLOR_TOKENS,
     SYSTEM_TAGS,
@@ -213,7 +218,7 @@ def _rewrite_mark_names(connection: sqlite3.Connection, case_id: str, tag_id: in
     timestamp = now_iso()
     writer = actor or "local-user"
     for row in rows:
-        previous = review_mark_to_dict(row)
+        previous = review_history_snapshot(row)
         names = tag_names_for_ids(connection, _tag_ids_of(row["tag_ids_json"]))
         connection.execute(
             "UPDATE review_mark SET tags_json = ?, reviewer = ?, updated_at = ? WHERE id = ?",
@@ -356,25 +361,7 @@ def delete_case_tag(connection: sqlite3.Connection, case_id: str, tag_id: int, *
 
 
 def _snapshot(previous: Mapping[str, object], **changes: object) -> dict[str, object]:
-    keys = (
-        "citation_id",
-        "case_id",
-        "target_type",
-        "target_id",
-        "status",
-        "verification_status",
-        "tags",
-        "note",
-        "include_in_report",
-        "reviewer",
-        "assignee",
-        "priority",
-        "due_at",
-        "source_citation_package",
-        "source_citation_package_hash",
-        "updated_at",
-    )
-    current = {key: previous.get(key) for key in keys if key in previous}
+    current = {key: previous.get(key) for key in REVIEW_HISTORY_KEYS if key in previous}
     current.update(changes)
     return current
 
@@ -402,7 +389,7 @@ def _apply_tag_changes(
             "SELECT * FROM review_mark WHERE case_id = ? AND target_type = ? AND target_id = ? LIMIT 1",
             (case_id, target_type, target_id),
         ).fetchone()
-        previous = review_mark_to_dict(existing) if existing is not None else {}
+        previous = review_history_snapshot(existing) if existing is not None else {}
         old_ids = _tag_ids_of(existing["tag_ids_json"]) if existing is not None else []
         new_ids = [tag_id for tag_id in old_ids if tag_id not in remove]
         new_ids += [tag_id for tag_id in add_ids if tag_id not in new_ids]

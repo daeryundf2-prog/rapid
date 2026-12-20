@@ -474,11 +474,13 @@ class ReviewMapAttributionTests(unittest.TestCase):
         located = [{"collection": "files", "locator": "/candidates/0"}]
         self.assertEqual(self._batch(located, status="relevant", reviewer="검사관 김").status_code, 200)
         first = self._map_mark("/candidates/0")
-        self.assertEqual((first["reviewer"], first["change_count"]), ("검사관 김", 1))
+        # WHY: every write adds one history version, so the version token is the change count (no duplicate field).
+        self.assertEqual((first["reviewer"], first["version"]), ("검사관 김", 1))
+        self.assertNotIn("change_count", first)
         self.assertEqual(first["created_at"], first["updated_at"])
         self.assertEqual(self._batch(located, status="needs-review", reviewer="검사관 이").status_code, 200)
         second = self._map_mark("/candidates/0")
-        self.assertEqual((second["status"], second["reviewer"], second["change_count"]), ("needs-review", "검사관 이", 2))
+        self.assertEqual((second["status"], second["reviewer"], second["version"]), ("needs-review", "검사관 이", 2))
         self.assertEqual(second["created_at"], first["created_at"])
         self.assertNotEqual(second["updated_at"], first["updated_at"])
 
@@ -515,5 +517,5 @@ class ReviewMapAttributionTests(unittest.TestCase):
         self.assertEqual(included.status_code, 200, included.text)
         mark = self._map_mark("/candidates/3")
         self.assertEqual((mark["reviewer"], mark["status_by"], mark["status_at"]), ("kim", "lee", decided["status_at"]))
-        self.assertEqual((mark["version"], mark["change_count"]), (decided["version"] + 1, decided["change_count"] + 1))
+        self.assertEqual(mark["version"], decided["version"] + 1)
         self.assertEqual(included.json()["marks"][0]["previous_version"], decided["version"])

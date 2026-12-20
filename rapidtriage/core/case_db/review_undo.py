@@ -52,7 +52,7 @@ __all__ = [
     "ensure_review_undo_columns",
     "history_undo_select_sql",
     "undo_detail",
-    "verdict_undo",
+    "verdict_undos",
 ]
 
 UNDO_OF_VERSION_KEY = "undo_of_version"
@@ -314,31 +314,34 @@ def undo_detail(
 register_schema_extension(ensure_review_undo_columns)
 
 
-def verdict_undo(
-    connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str
-) -> dict[str, object] | None:
-    """What the Z write that set the mark's current verdict undid and restored; ``None`` otherwise.
+def verdict_undos(connection: sqlite3.Connection, case_id: str) -> dict[tuple[str, str], dict[str, object]]:
+    """By ``(target_type, target_id)``: what the Z write that set the mark's current verdict undid and restored.
 
-    The verdict-setting write is the newest history version whose changed fields name ``status``.
-    The review board's 판정자 tooltip says "kim v2 취소 → lee v1 판정 복원 (되돌린 사람 kim)":
-    ``undone_version`` / ``undone_reviewer``, ``restored_version`` / ``restored_reviewer`` /
-    ``restored_at`` and ``actor`` (who pressed Z).
+    The verdict-setting write is the newest history version whose changed fields name ``status``;
+    a mark whose verdict did not come from a Z write is not in the map. The review board's 판정자
+    tooltip says "kim v2 취소 → lee v1 판정 복원 (되돌린 사람 kim)": ``undone_version`` /
+    ``undone_reviewer``, ``restored_version`` / ``restored_reviewer`` / ``restored_at`` and ``actor``
+    (who pressed Z). One read for the whole case (only targets that ever had a Z write are ranked).
     """
     if "kind" not in _history_columns(connection):
-        return None
-    row = connection.execute(
-        f"SELECT {history_undo_select_sql(connection)}, actor FROM review_mark_history "
-        "WHERE case_id = ? AND target_type = ? AND target_id = ? AND changed_fields_json LIKE '%\"status\"%' "
-        "ORDER BY version DESC LIMIT 1",
-        (case_id, target_type, target_id),
-    ).fetchone()
-    if row is None or str(row[0] or "") != UNDO_KIND or row[1] is None:
-        return None
-    return {
-        "undone_version": int(row[1]),
-        "undone_reviewer": str(row[2] or ""),
-        "restored_version": int(row[3]) if row[3] is not None else None,
-        "restored_reviewer": str(row[4] or ""),
-        "restored_at": str(row[5] or ""),
-        "actor": str(row[6] or ""),
-    }
+        return {}
+    undos: dict[tuple[str, str], dict[str, object]] = {}
+    for row in connection.execute(
+        f"SELECT target_type, target_id, {history_undo_select_sql(connection)}, actor FROM ("
+        "SELECT h.*, ROW_NUMBER() OVER (PARTITION BY h.target_type, h.target_id ORDER BY h.version DESC) AS newest "
+        "FROM review_mark_history h JOIN (SELECT DISTINCT target_type, target_id FROM review_mark_history "
+        "WHERE case_id = ? AND kind = ?) z ON z.target_type = h.target_type AND z.target_id = h.target_id "
+        "WHERE h.case_id = ? AND h.changed_fields_json LIKE '%\"status\"%') WHERE newest = 1",
+        (case_id, UNDO_KIND, case_id),
+    ):
+        if str(row[2] or "") != UNDO_KIND or row[3] is None:
+            continue
+        undos[(str(row[0]), str(row[1]))] = {
+            "undone_version": int(row[3]),
+            "undone_reviewer": str(row[4] or ""),
+            "restored_version": int(row[5]) if row[5] is not None else None,
+            "restored_reviewer": str(row[6] or ""),
+            "restored_at": str(row[7] or ""),
+            "actor": str(row[8] or ""),
+        }
+    return undos

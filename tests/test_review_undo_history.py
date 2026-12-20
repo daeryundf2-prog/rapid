@@ -21,7 +21,7 @@ from rapidtriage.core.case_db import (
     CaseDatabaseError,
     ReviewUndoVersionError,
     review_mark_history_entries,
-    verdict_undo,
+    verdict_undos,
 )
 from tests.test_review_mark_conflict import (
     CASE_ID,
@@ -195,7 +195,7 @@ class ReviewUndoHistoryTests(unittest.TestCase):
             connection.commit()
         with contextlib.closing(sqlite3.connect(f"{self.path.as_uri()}?mode=ro", uri=True)) as connection:
             newest = review_mark_history_entries(connection, CASE_ID, "file_record", "1")[0]
-            undo = verdict_undo(connection, CASE_ID, "file_record", "1")
+            undo = verdict_undos(connection, CASE_ID).get(("file_record", "1"))
         self.assertEqual((newest["kind"], newest["undone_version"], newest["restored_version"]), ("undo", 2, None))
         self.assertEqual(undo and (undo["undone_version"], undo["actor"]), (2, "kim"))
 
@@ -212,7 +212,7 @@ class ReviewUndoHistoryTests(unittest.TestCase):
             self.assertEqual(
                 (entries[0]["undo_of"]["undone_version"], entries[0]["undo_of"]["restored_reviewer"]), (version, "lee")
             )
-            self.assertEqual(verdict_undo(connection, CASE_ID, "file_record", "2"), None)
+            self.assertNotIn(("file_record", "2"), verdict_undos(connection, CASE_ID))
         # A new verdict replaces it.
         self._batch({}, status="needs-review", reviewer="lee")
         with contextlib.closing(sqlite3.connect(self.path)) as connection:

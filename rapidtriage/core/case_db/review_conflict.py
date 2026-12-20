@@ -37,6 +37,7 @@ __all__ = [
     "ReviewConflictError",
     "mark_version",
     "review_conflicts",
+    "stored_mark_states",
 ]
 
 # A mark toggled back to its defaults (status ``unreviewed``, no note/tags,
@@ -112,6 +113,45 @@ def mark_version(connection: sqlite3.Connection, case_id: str, target_type: str,
     """The mark's version token: its newest history version (cleared or hidden marks too), ``0`` for no mark."""
     row = _mark_row(connection, case_id, target_type, target_id)
     return int(row["history_version"] or 0) if row is not None else 0
+
+
+# WHY: two bound values per target: 400 targets stay under SQLite's oldest 999-variable limit.
+_TARGET_PAIR_CHUNK = 400
+
+
+def stored_mark_states(
+    connection: sqlite3.Connection, case_id: str, targets: Iterable[tuple[str, str]]
+) -> tuple[dict[tuple[str, str], dict[str, object]], dict[tuple[str, str], int]]:
+    """Every target's stored mark (all columns) and newest history version, in target chunks (no query per target).
+
+    A target without a mark is not in the first map; one never written is not in the second. A
+    write's next history version is the second value plus one; :func:`mark_version` is it when the
+    target has a mark, else ``0``.
+    """
+    pairs = list(dict.fromkeys(targets))
+    marks: dict[tuple[str, str], dict[str, object]] = {}
+    versions: dict[tuple[str, str], int] = {}
+    for start in range(0, len(pairs), _TARGET_PAIR_CHUNK):
+        chunk = pairs[start : start + _TARGET_PAIR_CHUNK]
+        wanted = f"WITH wanted(target_type, target_id) AS (VALUES {', '.join(['(?, ?)'] * len(chunk))}) "
+        params = [value for pair in chunk for value in pair]
+        cursor = connection.execute(
+            f"{wanted}SELECT review_mark.* FROM wanted JOIN review_mark ON review_mark.case_id = ? "
+            "AND review_mark.target_type = wanted.target_type AND review_mark.target_id = wanted.target_id",
+            (*params, case_id),
+        )
+        columns = [str(column[0]) for column in cursor.description]
+        for values in cursor:
+            mark = dict(zip(columns, values))
+            marks[(str(mark["target_type"]), str(mark["target_id"]))] = mark
+        for target_type, target_id, version in connection.execute(
+            f"{wanted}SELECT wanted.target_type, wanted.target_id, MAX(h.version) FROM wanted "
+            "JOIN review_mark_history h ON h.case_id = ? AND h.target_type = wanted.target_type "
+            "AND h.target_id = wanted.target_id GROUP BY 1, 2",
+            (*params, case_id),
+        ):
+            versions[(str(target_type), str(target_id))] = int(version or 0)
+    return marks, versions
 
 
 def _current_mark(connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str) -> dict[str, object]:

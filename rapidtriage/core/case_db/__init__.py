@@ -7,6 +7,7 @@ from .database import *
 from .fts import *
 from .helpers import *
 from .integrity import *
+from .report_bulk_action import *
 from .reporting import *
 from .review import *
 from .review_conflict import *

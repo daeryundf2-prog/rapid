@@ -36,6 +36,8 @@ from .helpers import (
 from .schema import artifact_data_select_sql, artifact_row_data_json
 
 __all__ = [
+    "REVIEW_HISTORY_KEYS",
+    "TARGET_ID_CHUNK",
     "_review_workflow_diff_key",
     "_review_workflow_diff_values",
     "acquisition_metadata_to_dict",
@@ -51,56 +53,106 @@ __all__ = [
     "normalize_source_citation_package",
     "normalize_tags",
     "normalize_verification_status",
+    "review_history_snapshot",
     "review_mark_to_dict",
     "review_queue_action",
     "review_target_exists",
+    "review_target_match",
+    "review_target_rows",
+    "review_targets_present",
     "review_workflow_assessment",
     "saved_search_to_dict",
     "source_citation_package_hash",
 ]
 
-def load_review_target_match(
-    connection: sqlite3.Connection,
-    case_id: str,
-    *,
-    target_type: str,
-    target_id: str,
-) -> dict[str, object] | None:
+# WHY: one statement names at most this many ids: under SQLite's oldest 999-variable limit with the case id.
+TARGET_ID_CHUNK = 900
+
+_TARGET_ROW_SQL = {
+    "indexed_document": """
+        SELECT
+            indexed_document.citation_id,
+            indexed_document.id,
+            indexed_document.source_type,
+            indexed_document.field_name,
+            indexed_document.title,
+            indexed_document.body,
+            file_record.path AS file_path,
+            file_record.hash_md5 AS file_hash_md5,
+            file_record.hash_sha1 AS file_hash_sha1,
+            file_record.hash_sha256 AS file_hash_sha256,
+            artifact.parser_name AS artifact_parser,
+            artifact.parser_version AS artifact_parser_version,
+            artifact.confidence AS artifact_confidence,
+            evidence_source.original_path AS evidence_path,
+            evidence_source.hash_md5 AS evidence_hash_md5,
+            evidence_source.hash_sha1 AS evidence_hash_sha1,
+            evidence_source.hash_sha256 AS evidence_hash_sha256
+        FROM indexed_document
+        LEFT JOIN file_record ON indexed_document.file_record_id = file_record.id
+        LEFT JOIN artifact ON indexed_document.artifact_id = artifact.id
+        LEFT JOIN evidence_source ON indexed_document.evidence_source_id = evidence_source.id
+        WHERE indexed_document.case_id = ? AND indexed_document.id IN ({ids})
+    """,
+    "file_record": """
+        SELECT citation_id, id, path, extension, size_bytes, modified_at, hash_md5, hash_sha1, hash_sha256
+        FROM file_record
+        WHERE case_id = ? AND id IN ({ids})
+    """,
+    # ``evidence_source_id`` / ``parser_name`` / raw ``data_json`` also give the run-output locator (run_locator).
+    "artifact": """
+        SELECT citation_id, id, artifact_type, title, summary, evidence_source_id, parser_name, {data}
+        FROM artifact
+        WHERE case_id = ? AND id IN ({ids})
+    """,
+    "event": """
+        SELECT citation_id, id, event_type, timestamp, target, description, source
+        FROM event
+        WHERE case_id = ? AND id IN ({ids})
+    """,
+}
+
+
+def _numeric_target_id(target_id: str) -> int | None:
     try:
-        numeric_id = int(target_id)
+        return int(target_id)
     except ValueError:
         return None
+
+
+def review_target_rows(
+    connection: sqlite3.Connection, case_id: str, target_type: str, target_ids: Iterable[str]
+) -> dict[str, sqlite3.Row]:
+    """The stored rows of many review targets of one type by target id, read in id chunks (no query per target).
+
+    ``connection`` must return ``sqlite3.Row``. A type without matches (``analysis_row``), a non-numeric id
+    or a row of another case is left out.
+    """
+    template = _TARGET_ROW_SQL.get(target_type)
+    if template is None:
+        return {}
+    wanted: dict[int, list[str]] = {}
+    for target_id in target_ids:
+        numeric_id = _numeric_target_id(target_id)
+        if numeric_id is not None:
+            wanted.setdefault(numeric_id, []).append(target_id)
+    data = artifact_data_select_sql(connection) if target_type == "artifact" else ""
+    numbers = list(wanted)
+    rows: dict[str, sqlite3.Row] = {}
+    for start in range(0, len(numbers), TARGET_ID_CHUNK):
+        chunk = numbers[start : start + TARGET_ID_CHUNK]
+        sql = template.format(ids=", ".join(["?"] * len(chunk)), data=data)
+        for row in connection.execute(sql, (case_id, *chunk)):
+            for target_id in wanted.get(int(row["id"]), ()):
+                rows[target_id] = row
+    return rows
+
+
+def review_target_match(
+    target_type: str, row: sqlite3.Row, artifact_data: Mapping[str, object] | None = None
+) -> dict[str, object]:
+    """The search-match shape of a :func:`review_target_rows` row (``artifact_data``: its parsed data, if read)."""
     if target_type == "indexed_document":
-        row = connection.execute(
-            """
-            SELECT
-                indexed_document.citation_id,
-                indexed_document.id,
-                indexed_document.source_type,
-                indexed_document.field_name,
-                indexed_document.title,
-                indexed_document.body,
-                file_record.path AS file_path,
-                file_record.hash_md5 AS file_hash_md5,
-                file_record.hash_sha1 AS file_hash_sha1,
-                file_record.hash_sha256 AS file_hash_sha256,
-                artifact.parser_name AS artifact_parser,
-                artifact.parser_version AS artifact_parser_version,
-                artifact.confidence AS artifact_confidence,
-                evidence_source.original_path AS evidence_path,
-                evidence_source.hash_md5 AS evidence_hash_md5,
-                evidence_source.hash_sha1 AS evidence_hash_sha1,
-                evidence_source.hash_sha256 AS evidence_hash_sha256
-            FROM indexed_document
-            LEFT JOIN file_record ON indexed_document.file_record_id = file_record.id
-            LEFT JOIN artifact ON indexed_document.artifact_id = artifact.id
-            LEFT JOIN evidence_source ON indexed_document.evidence_source_id = evidence_source.id
-            WHERE indexed_document.case_id = ? AND indexed_document.id = ?
-            """,
-            (case_id, numeric_id),
-        ).fetchone()
-        if row is None:
-            return None
         body = str(row["body"] or "")
         source_path = str(row["file_path"] or row["evidence_path"] or row["title"] or "")
         file_hashes = {
@@ -134,16 +186,6 @@ def load_review_target_match(
             },
         }
     if target_type == "file_record":
-        row = connection.execute(
-            """
-            SELECT citation_id, id, path, extension, size_bytes, modified_at, hash_md5, hash_sha1, hash_sha256
-            FROM file_record
-            WHERE case_id = ? AND id = ?
-            """,
-            (case_id, numeric_id),
-        ).fetchone()
-        if row is None:
-            return None
         return {
             "source": "files",
             "citation_id": str(row["citation_id"]),
@@ -164,18 +206,7 @@ def load_review_target_match(
             },
         }
     if target_type == "artifact":
-        row = connection.execute(
-            f"""
-            SELECT citation_id, id, artifact_type, title, summary, {artifact_data_select_sql(connection)}
-            FROM artifact
-            WHERE case_id = ? AND id = ?
-            """,
-            (case_id, numeric_id),
-        ).fetchone()
-        if row is None:
-            return None
-        artifact_row = parse_json_object(artifact_row_data_json(row))
-        metadata = artifact_search_metadata(artifact_row)
+        artifact_row = artifact_data if artifact_data is not None else parse_json_object(artifact_row_data_json(row))
         return {
             "source": artifact_match_source(str(row["artifact_type"])),
             "citation_id": str(row["citation_id"]),
@@ -185,35 +216,34 @@ def load_review_target_match(
             "kind": str(row["artifact_type"]),
             "path": artifact_source_path(artifact_row),
             "preview": str(row["summary"] or row["artifact_type"]),
-            "metadata": metadata,
+            "metadata": artifact_search_metadata(artifact_row),
         }
-    if target_type == "event":
-        row = connection.execute(
-            """
-            SELECT citation_id, id, event_type, timestamp, target, description, source
-            FROM event
-            WHERE case_id = ? AND id = ?
-            """,
-            (case_id, numeric_id),
-        ).fetchone()
-        if row is None:
-            return None
-        return {
-            "source": "timeline",
-            "citation_id": str(row["citation_id"]),
-            "target_type": "event",
-            "target_id": str(row["id"]),
-            "title": str(row["description"] or row["event_type"]),
-            "kind": str(row["event_type"]),
-            "timestamp": str(row["timestamp"]),
-            "path": str(row["target"] or ""),
-            "preview": str(row["description"] or row["target"] or row["event_type"]),
-            "metadata": {
-                "timestamp": str(row["timestamp"] or ""),
-                "timeline_source": str(row["source"] or ""),
-            },
-        }
-    return None
+    return {
+        "source": "timeline",
+        "citation_id": str(row["citation_id"]),
+        "target_type": "event",
+        "target_id": str(row["id"]),
+        "title": str(row["description"] or row["event_type"]),
+        "kind": str(row["event_type"]),
+        "timestamp": str(row["timestamp"]),
+        "path": str(row["target"] or ""),
+        "preview": str(row["description"] or row["target"] or row["event_type"]),
+        "metadata": {
+            "timestamp": str(row["timestamp"] or ""),
+            "timeline_source": str(row["source"] or ""),
+        },
+    }
+
+
+def load_review_target_match(
+    connection: sqlite3.Connection,
+    case_id: str,
+    *,
+    target_type: str,
+    target_id: str,
+) -> dict[str, object] | None:
+    row = review_target_rows(connection, case_id, target_type, [target_id]).get(target_id)
+    return review_target_match(target_type, row) if row is not None else None
 
 
 def normalize_tags(tags: Iterable[str] | str) -> list[str]:
@@ -261,16 +291,38 @@ def review_target_exists(connection: sqlite3.Connection, case_id: str, target_ty
     ``target_type`` must be one of ``REVIEW_TARGET_TYPES``. An ``analysis_row`` is not imported
     into the case DB, so only its ``<analysis_id>/<record_index>`` form can be checked here.
     """
-    if target_type == ANALYSIS_ROW_TARGET:
-        analysis_id, _, index = target_id.partition("/")
-        return index.isdigit() and ANALYSIS_ID_RE.fullmatch(analysis_id) is not None
-    return (
-        connection.execute(
-            f"SELECT 1 FROM {REVIEW_TARGET_TABLES[target_type]} WHERE id = ? AND case_id = ? LIMIT 1",
-            (target_id, case_id),
-        ).fetchone()
-        is not None
-    )
+    return (target_type, target_id) in review_targets_present(connection, case_id, [(target_type, target_id)])
+
+
+def review_targets_present(
+    connection: sqlite3.Connection, case_id: str, targets: Iterable[tuple[str, str]]
+) -> set[tuple[str, str]]:
+    """The ``(target_type, target_id)`` pairs :func:`review_target_exists` accepts, read in id chunks.
+
+    Every type must be one of ``REVIEW_TARGET_TYPES``. WHY: the ids are compared as ``id = ?`` compares a
+    bound text id (the column's integer affinity converts it), through a ``VALUES`` list, not ``IN``.
+    """
+    present: set[tuple[str, str]] = set()
+    by_type: dict[str, list[str]] = {}
+    for target_type, target_id in targets:
+        if target_type == ANALYSIS_ROW_TARGET:
+            analysis_id, _, index = target_id.partition("/")
+            if index.isdigit() and ANALYSIS_ID_RE.fullmatch(analysis_id) is not None:
+                present.add((target_type, target_id))
+        else:
+            by_type.setdefault(target_type, []).append(target_id)
+    for target_type, ids in by_type.items():
+        table = REVIEW_TARGET_TABLES[target_type]
+        for start in range(0, len(ids), TARGET_ID_CHUNK):
+            chunk = ids[start : start + TARGET_ID_CHUNK]
+            rows = connection.execute(
+                f"WITH wanted(target_id) AS (VALUES {', '.join(['(?)'] * len(chunk))}) SELECT wanted.target_id "
+                f"FROM wanted WHERE EXISTS (SELECT 1 FROM {table} WHERE {table}.id = wanted.target_id "
+                f"AND {table}.case_id = ?)",
+                (*chunk, case_id),
+            )
+            present.update((target_type, str(row[0])) for row in rows)
+    return present
 
 
 def normalize_source_citation_package(package: object) -> dict[str, object]:
@@ -321,20 +373,42 @@ def build_source_review_handoff(package: Mapping[str, object]) -> dict[str, obje
     }
 
 
-def review_mark_to_dict(row: sqlite3.Row) -> dict[str, object]:
+#: The review fields a ``review_mark_history`` version stores before and after a write (``previous_json`` /
+#: ``current_json``). WHY: the whole ``review_mark_to_dict`` view adds ~16 KB of derived QC contracts per
+#: version; a bulk write of 40,000 marks would store 650 MB of text nobody reads back.
+REVIEW_HISTORY_KEYS = (
+    "citation_id",
+    "case_id",
+    "target_type",
+    "target_id",
+    "status",
+    "verification_status",
+    "tags",
+    "note",
+    "include_in_report",
+    "reviewer",
+    "assignee",
+    "priority",
+    "due_at",
+    "source_citation_package",
+    "source_citation_package_hash",
+    "updated_at",
+)
+
+
+def review_history_snapshot(row: sqlite3.Row | Mapping[str, object]) -> dict[str, object]:
+    """A stored mark's :data:`REVIEW_HISTORY_KEYS` fields, as :func:`review_mark_to_dict` reads them."""
+    keys = row.keys()
     try:
         tags = json.loads(str(row["tags_json"] or "[]"))
     except json.JSONDecodeError:
         tags = []
-    assignee = str(row["assignee"] or "") if "assignee" in row.keys() else ""
-    priority = str(row["priority"] or "normal") if "priority" in row.keys() else "normal"
-    due_at = str(row["due_at"] or "") if "due_at" in row.keys() else ""
     source_citation_package = (
         normalize_source_citation_package(parse_json_object(row["source_citation_package_json"]))
-        if "source_citation_package_json" in row.keys()
+        if "source_citation_package_json" in keys
         else {}
     )
-    review_mark = {
+    return {
         "citation_id": str(row["citation_id"]),
         "case_id": str(row["case_id"]),
         "target_type": str(row["target_type"]),
@@ -345,22 +419,31 @@ def review_mark_to_dict(row: sqlite3.Row) -> dict[str, object]:
         "note": str(row["note"] or ""),
         "include_in_report": bool(row["include_in_report"]),
         "reviewer": str(row["reviewer"] or ""),
-        "assignee": assignee,
-        "priority": priority,
-        "due_at": due_at,
+        "assignee": str(row["assignee"] or "") if "assignee" in keys else "",
+        "priority": str(row["priority"] or "normal") if "priority" in keys else "normal",
+        "due_at": str(row["due_at"] or "") if "due_at" in keys else "",
         "source_citation_package": source_citation_package,
         "source_citation_package_hash": source_citation_package_hash(source_citation_package),
-        "source_review_handoff": build_source_review_handoff(source_citation_package),
-        "review_workflow": review_workflow_assessment(assignee=assignee, priority=priority, due_at=due_at),
-        "evidence_selection_versioning": {
-            "commercial_gap_ids": ["#65"],
-            "status": "versioned-review-mark",
-            "include_in_report": bool(row["include_in_report"]),
-            "ready_for_court_report": False,
-        },
-        "created_at": str(row["created_at"]),
         "updated_at": str(row["updated_at"]),
     }
+
+
+def review_mark_to_dict(row: sqlite3.Row | Mapping[str, object]) -> dict[str, object]:
+    review_mark = review_history_snapshot(row)
+    package = review_mark["source_citation_package"]
+    review_mark.update(
+        source_review_handoff=build_source_review_handoff(package),
+        review_workflow=review_workflow_assessment(
+            assignee=str(review_mark["assignee"]), priority=str(review_mark["priority"]), due_at=str(review_mark["due_at"])
+        ),
+        evidence_selection_versioning={
+            "commercial_gap_ids": ["#65"],
+            "status": "versioned-review-mark",
+            "include_in_report": review_mark["include_in_report"],
+            "ready_for_court_report": False,
+        },
+        created_at=str(row["created_at"]),
+    )
     review_mark["review_reporting_qc_contract"] = build_review_reporting_contract(review_marks=[review_mark])
     return review_mark
 

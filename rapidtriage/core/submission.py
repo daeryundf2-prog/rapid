@@ -20,6 +20,21 @@ def bookmark_in_report(bookmark: Mapping[str, object]) -> bool:
     return isinstance(review, Mapping) and bool(review.get("include_in_report"))
 
 
+#: The verdict whose items the 보고 checklist asks to put into the report.
+RELEVANT_STATUS = "relevant"
+#: '관련 있음 중 보고서 미포함' over ``review_mark`` columns; :func:`relevant_left_out` is the same rule in Python.
+RELEVANT_LEFT_OUT_SQL = f"status = '{RELEVANT_STATUS}' AND NOT COALESCE(include_in_report, 0)"
+
+
+def relevant_left_out(status: object, included: object) -> bool:
+    """'관련 있음 중 보고서 미포함': the verdict is 관련 있음 and the item is not in the report.
+
+    WHY: the one definition behind the 보고 checklist count (case-DB marks and case.json bookmarks) and
+    the bulk '관련 있음 N건 보고서에 포함' write, so the count shown is the set written.
+    """
+    return str(status or "") == RELEVANT_STATUS and not included
+
+
 def build_submission_manifest(
     case_payload: Mapping[str, object],
     *,
