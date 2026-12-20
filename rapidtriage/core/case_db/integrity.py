@@ -1,13 +1,82 @@
 """Custody, acquisition, audit, and forensic-integrity workflows.
 
-Compatibility facade re-exporting the split submodules so that both
-``case_db.integrity.<name>`` and ``case_db.<name>`` keep working.
+Compatibility facade: ``case_db.integrity.<name>`` keeps working for the names now defined in the split
+submodules, each imported explicitly from the submodule that defines it.
 """
 
-from .acquisition import *
-from .audit_trail import *
-from .custody import *
-from .time_analysis import *
+from .acquisition import (
+    acquisition_metadata_functional_profile,
+    attach_acquisition_evidence_source_row_hash,
+    attach_acquisition_metadata_row_hash,
+    attach_contamination_warning_row_hash,
+    build_acquisition_field_completion_matrix,
+    build_acquisition_metadata_handoff_manifest,
+    build_acquisition_metadata_input_manifest,
+    build_acquisition_metadata_record,
+    build_acquisition_metadata_report_grade_validation_plan,
+    build_contamination_acquisition_context_manifest,
+    build_contamination_checklist_manifest,
+    build_contamination_report_grade_validation_plan,
+    build_contamination_warning_review_matrix,
+    build_evidence_contamination_warnings,
+    contamination_warning_functional_profile,
+    is_relative_to,
+)
+from .audit_trail import (
+    audit_integrity_functional_profile,
+    build_audit_actor_action_matrix,
+    build_audit_hash_chain_manifest,
+    build_audit_integrity_chain,
+    build_audit_replay_manifest,
+    build_immutable_audit_report_grade_validation_plan,
+    build_legal_limitation_manifest,
+    build_legal_limitation_report_grade_validation_plan,
+    build_legal_limitations_assessment,
+    build_parser_confidence_calibration_manifest,
+    build_parser_confidence_report_grade_validation_plan,
+    build_report_item_legal_limitations,
+    build_report_item_validation_assessment,
+    build_report_replay_manifest,
+    build_report_reproducibility_manifest,
+    build_report_reproducibility_report_grade_validation_plan,
+    build_validation_warning_checklist_manifest,
+    build_validation_warning_report_grade_validation_plan,
+    legal_limitation_detail,
+    parser_confidence_band,
+    parser_reportability_score,
+    validation_warning_detail,
+)
+from .custody import (
+    acquisition_hash_workflow_functional_profile,
+    attach_acquisition_hash_row_hash,
+    attach_custody_row_hash,
+    build_acquisition_hash_inventory_matrix,
+    build_acquisition_hash_manifest,
+    build_acquisition_hash_report_grade_validation_plan,
+    build_acquisition_hash_workflow,
+    build_custody_chain_manifest,
+    build_custody_completeness_matrix,
+    build_custody_event_manifest,
+    build_custody_report_grade_validation_plan,
+    build_custody_workflow,
+    custody_event_stage_counts,
+    custody_workflow_functional_profile,
+)
+from .time_analysis import (
+    attach_clock_skew_warning_row_hash,
+    attach_timezone_sample_row_hash,
+    build_clock_skew_analysis,
+    build_clock_skew_baseline_manifest,
+    build_clock_skew_range_matrix,
+    build_clock_skew_report_grade_validation_plan,
+    build_time_semantics_manifest,
+    build_timezone_normalization_manifest,
+    build_timezone_parser_assumption_matrix,
+    build_timezone_report_grade_validation_plan,
+    build_timezone_validation,
+    parse_event_timestamp,
+    timezone_clock_functional_profile,
+)
 
 __all__ = [
     "acquisition_hash_workflow_functional_profile",
