@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import io
 import json
 import tempfile
 import threading
@@ -29,6 +30,7 @@ except ModuleNotFoundError as exc:
 if HAS_FASTAPI:
     from rapidtriage.api.app import create_app
 
+from rapidtriage.core import atomic_files
 from rapidtriage.core.audit import audit_path_for
 from rapidtriage.core.jobs import RunJobStore
 from tests.test_rapidtriage_run import build_run_fixture
@@ -123,17 +125,22 @@ class ArtifactExportJobTests(unittest.TestCase):
             self.assertGreater(len(manifest.content), 0)
 
     def test_export_audit_covers_downloads_when_job_checkpoint_cannot_be_saved(self) -> None:
-        write_text = Path.write_text
+        real_atomic_write = atomic_files.atomic_write
 
-        def reject_final_checkpoint(path, text, *args, **kwargs):
-            if path.parent.parent.name == "analyses" and path.name.startswith("analysis.") and '"status": "completed"' in text:
-                raise OSError(errno.ENOSPC, "synthetic exhausted analysis-state storage")
-            return write_text(path, text, *args, **kwargs)
+        def reject_final_checkpoint(path, fill, **kwargs):
+            # WHY: analysis checkpoints are written through the temp-file helper; read the JSON bytes it
+            # would write to refuse only the final "completed" checkpoint.
+            if path.parent.parent.name == "analyses" and path.name.startswith("analysis."):
+                text = io.StringIO()
+                fill(text)
+                if '"status": "completed"' in text.getvalue():
+                    raise OSError(errno.ENOSPC, "synthetic exhausted analysis-state storage")
+            return real_atomic_write(path, fill, **kwargs)
 
         with tempfile.TemporaryDirectory() as tmp_dir, _client(RunJobStore()) as client:
             run_id = _completed_run(client, tmp_dir)
             url = f"/api/runs/{run_id}/artifact-export"
-            with patch.object(Path, "write_text", reject_final_checkpoint):
+            with patch.object(atomic_files, "atomic_write", reject_final_checkpoint):
                 started = client.post(url)
                 self.assertEqual(started.status_code, 202, started.text)
                 state = _poll_status(client, run_id, until={"completed", "failed"})

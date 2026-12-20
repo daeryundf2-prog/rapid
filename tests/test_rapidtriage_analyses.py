@@ -37,7 +37,7 @@ try:
 except ModuleNotFoundError:  # pragma: no cover - optional dependency
     HAS_FASTAPI = False
 
-from rapidtriage.core import vsc
+from rapidtriage.core import atomic_files, vsc
 from rapidtriage.core.analysis_state import (
     STATE_FILE_NAME,
     TERMINAL_STATUSES,
@@ -2159,16 +2159,17 @@ class AnalysisApiTests(unittest.TestCase):
         self.addCleanup(runner.shutdown)
         scope = analyses.run_scope(self.store, self.run_id)
         spec = analyses.get_spec("carve")
-        write_text = Path.write_text
+        real_atomic_write = atomic_files.atomic_write
         disk_full = threading.Event()
         in_flight = []
         completed = []
 
-        def leave_partial_terminal_write(path, text, *args, **kwargs):
+        def fail_state_writes_on_full_disk(path, fill, **kwargs):
+            # WHY: the state file is written through the temp-file helper; ENOSPC there leaves the
+            # previous analysis.json checkpoint bytes in place (no partial file is ever renamed over it).
             if disk_full.is_set() and path.name.startswith("analysis."):
-                write_text(path, "{", *args, **kwargs)
                 raise OSError(errno.ENOSPC, "synthetic exhausted output volume")
-            return write_text(path, text, *args, **kwargs)
+            return real_atomic_write(path, fill, **kwargs)
 
         def produce_rows(context):
             context.write_row({"details": {"name": "flushed"}})
@@ -2179,7 +2180,7 @@ class AnalysisApiTests(unittest.TestCase):
 
         with (
             patch.object(analyses, "get_spec", return_value=replace(spec, run=produce_rows)),
-            patch.object(Path, "write_text", leave_partial_terminal_write),
+            patch.object(atomic_files, "atomic_write", fail_state_writes_on_full_disk),
             patch.object(analyses, "TERMINAL_HOOKS", [lambda context: completed.append(context.snapshot())]),
         ):
             created = runner.submit(scope, "carve", {"ext": ".bin"})
