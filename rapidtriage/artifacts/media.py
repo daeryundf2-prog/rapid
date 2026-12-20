@@ -666,7 +666,9 @@ def media_container_profile(path: Path, *, media_kind: str) -> dict[str, object]
 def _wav_chunk_offset(blob: bytes, tag: bytes) -> int:
     # WHY: Metadata can contain "data" or "fmt ". RIFF chunks start at even byte offsets.
     offset = 12
-    end = min(len(blob), 8 + int.from_bytes(blob[4:8], "little"))
+    declared = int.from_bytes(blob[4:8], "little")
+    # WHY: a recording stopped before finalizing leaves the RIFF size 0; walk the bytes read then.
+    end = len(blob) if declared < 4 else min(len(blob), 8 + declared)
     while offset + 8 <= end:
         chunk_id, size = struct.unpack_from("<4sI", blob, offset)
         if chunk_id == tag:
