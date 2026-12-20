@@ -133,7 +133,7 @@ Completed Mac-local hardening areas:
 
 | Area | Status | Evidence |
 | --- | --- | --- |
-| Baseline tests | PASS | 2026-12-20 local run on `saessak/rapid-9b-r12` (macOS arm64, Python 3.12, FastAPI extras installed, Rust extension not built): `python -m unittest discover -s tests` ran 4,948 tests; OK (skipped=191, expected failures=5). The 2026-05-31 pass ran 753 tests (skipped=59). |
+| Baseline tests | PASS | 2026-12-20 local run on `saessak/rapid-9b-r13` (macOS arm64, Python 3.12, FastAPI extras installed, Rust extension not built): `python -m unittest discover -s tests` ran 4,952 tests; OK (skipped=191, expected failures=5). The 2026-05-31 pass ran 753 tests (skipped=59). |
 | Python syntax | PASS | `python3.12 -m compileall -q rapidtriage tests scripts` |
 | JavaScript syntax | PASS | `node --check rapidtriage/web/static/app_workbench_config.js`, `app_state.js`, `app.js` |
 | Rust engine build | PASS | `cargo check --workspace --all-targets --locked` in `engines/rust` |
@@ -163,7 +163,7 @@ Completed Mac-local hardening areas:
 | --- | --- | --- |
 | Security Review | PASS for Mac-local blockers fixed; external release review pending | Code review blockers from the local pass were fixed. Formal external security signoff is not attached. |
 | Static Analysis | PASS | 2026-12-20: `ruff check rapidtriage tests scripts` passes; Vulture was not rerun since the earlier static-tools pass. |
-| Unit Tests | PASS | 2026-12-20 local run: `unittest` ran 4,948 tests; OK (skipped=191, expected failures=5). Console: Vitest 242 files, 2,346 tests passed; `npm run lint` and `tsc --noEmit` pass. Not a CI or Windows run. |
+| Unit Tests | PASS | 2026-12-20 local run: `unittest` ran 4,952 tests; OK (skipped=191, expected failures=5). Console: Vitest 242 files, 2,347 tests passed; `npm run lint` and `tsc --noEmit` pass. Not a CI or Windows run. |
 | Integration Tests | PARTIAL | FastAPI-dependent tests require optional dependencies; targeted FastAPI env was executed separately. |
 | Migration Validation | PARTIAL | Current schema safety tests pass; historical fixture DB migration set is still absent. |
 | Accuracy Validation | PARTIAL | Internal known-answer package exists; external trusted-tool diffs are absent. |
