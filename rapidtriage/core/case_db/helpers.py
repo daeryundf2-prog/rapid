@@ -32,6 +32,7 @@ __all__ = [
     "artifact_summary",
     "artifact_title",
     "build_fts_query",
+    "citation_source_reference_has_hash",
     "compact_text",
     "count_rows",
     "field_label",
@@ -744,6 +745,13 @@ def parse_json_list(value: object) -> list[object]:
 
 def field_label(name: str, value: object) -> str:
     return f"{name}={value}" if value not in (None, "") else ""
+
+
+def citation_source_reference_has_hash(source_reference: Mapping[str, object]) -> bool:
+    """A source or record SHA-256 is present; a hash attempt that recorded only its failure is not a hash."""
+    source_hashes = source_reference.get("source_hashes") if isinstance(source_reference.get("source_hashes"), Mapping) else {}
+    record_hashes = source_reference.get("record_hashes") if isinstance(source_reference.get("record_hashes"), Mapping) else {}
+    return bool(source_hashes.get("sha256") or record_hashes.get("sha256"))
 
 
 def compact_text(value: str, limit: int) -> str:

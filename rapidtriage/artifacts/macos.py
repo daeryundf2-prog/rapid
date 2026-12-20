@@ -7,9 +7,10 @@ import sqlite3
 from collections.abc import Iterable
 from pathlib import Path
 
+from ..core.collector_errors import classify_collector_error
 from ..core.link_safe_walk import RootLinkGuard
 from ..core.models import ArtifactRecord
-from ._shared import file_hashes, hashed_source_or_refusal
+from ._shared import file_hashes, hashed_source_or_refusal, unreadable_source_record
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .windows.browser import (
     build_browser_artifacts,
@@ -196,13 +197,41 @@ def collect_macos_browsers(user_root: Path, *, guard: RootLinkGuard) -> Iterable
 
     safari_path = user_root.joinpath(*SAFARI_HISTORY)
     if safari_path.is_file() and guard.allows(safari_path):
-        history_rows = extract_safari_history(safari_path)
+        try:
+            history_rows = extract_safari_history(safari_path)
+        except (sqlite3.DatabaseError, OSError) as exc:
+            yield sqlite_parse_error_record(safari_path, exc, parser="macos-safari-history")
+            history_rows = []
         quarantine_path = user_root.joinpath(*QUARANTINE_DB)
         download_rows = (
             extract_safari_download_rows_from_quarantine(quarantine_path) if guard.allows(quarantine_path) else []
         )
         if history_rows or download_rows:
             yield from browser_records(user_root, "safari", "Default", safari_path, history_rows, download_rows)
+
+
+def sqlite_parse_error_record(path: Path, exc: sqlite3.DatabaseError | OSError, *, parser: str) -> ArtifactRecord:
+    """Refusal row for a SQLite store that could not be opened or queried; a store with no rows yields none."""
+    if isinstance(exc, OSError):
+        record = unreadable_source_record(MacOsSystemArtifactsProvider.name, path, exc)
+    else:
+        name = str(path.absolute())
+        record = ArtifactRecord(
+            provider=MacOsSystemArtifactsProvider.name,
+            artifact_type="collection-error",
+            path=name,
+            supported=True,
+            details={
+                "source_path": name,
+                "parser_error": True,
+                "reason": classify_collector_error(exc),
+                "error_type": type(exc).__name__,
+                "error": str(exc)[:500],
+                "collection_status": "unreadable-partial",
+            },
+        )
+    record.details.update({"parser": parser, "parser_version": PARSER_VERSION})
+    return record
 
 
 def browser_records(
@@ -231,44 +260,47 @@ def browser_records(
 
 
 def extract_safari_history(history_db: Path) -> list[dict[str, object]]:
-    try:
-        with open_sqlite_snapshot(history_db) as connection:
-            if not sqlite_table_exists(connection, "history_items") or not sqlite_table_exists(connection, "history_visits"):
-                return []
-            rows = []
-            for row in connection.execute(
-                """
-                SELECT
-                    history_items.url AS url,
-                    history_items.title AS title,
-                    COUNT(history_visits.id) AS visit_count,
-                    MAX(history_visits.visit_time) AS last_visit_time
-                FROM history_items
-                LEFT JOIN history_visits ON history_visits.history_item = history_items.id
-                WHERE history_items.url IS NOT NULL AND history_items.url != ''
-                GROUP BY history_items.id, history_items.url, history_items.title
-                ORDER BY last_visit_time DESC, history_items.url ASC
-                """
-            ):
-                rows.append(
-                    {
-                        "url": row["url"],
-                        "title": row["title"] or "",
-                        "visit_count": int(row["visit_count"] or 0),
-                        "last_visited_at": isoformat_from_macos_absolute(row["last_visit_time"]),
-                    }
-                )
-            return rows
-    except (sqlite3.DatabaseError, OSError):
-        return []
+    """Safari visits; raises ``sqlite3.DatabaseError``/``OSError`` when the store cannot be read."""
+    with open_sqlite_snapshot(history_db) as connection:
+        if not sqlite_table_exists(connection, "history_items") or not sqlite_table_exists(connection, "history_visits"):
+            return []
+        rows = []
+        for row in connection.execute(
+            """
+            SELECT
+                history_items.url AS url,
+                history_items.title AS title,
+                COUNT(history_visits.id) AS visit_count,
+                MAX(history_visits.visit_time) AS last_visit_time
+            FROM history_items
+            LEFT JOIN history_visits ON history_visits.history_item = history_items.id
+            WHERE history_items.url IS NOT NULL AND history_items.url != ''
+            GROUP BY history_items.id, history_items.url, history_items.title
+            ORDER BY last_visit_time DESC, history_items.url ASC
+            """
+        ):
+            rows.append(
+                {
+                    "url": row["url"],
+                    "title": row["title"] or "",
+                    "visit_count": int(row["visit_count"] or 0),
+                    "last_visited_at": isoformat_from_macos_absolute(row["last_visit_time"]),
+                }
+            )
+        return rows
 
 
 def extract_safari_download_rows_from_quarantine(path: Path) -> list[dict[str, object]]:
     if not path.is_file():
         return []
     source_hashes = file_hashes(path)
+    try:
+        quarantine_rows = extract_quarantine_rows(path)
+    except (sqlite3.DatabaseError, OSError):
+        # WHY: collect_quarantine_events reads this same SQLite file under the same guard and emits its parse-error row.
+        return []
     rows: list[dict[str, object]] = []
-    for index, row in enumerate(extract_quarantine_rows(path)):
+    for index, row in enumerate(quarantine_rows):
         agent_name = str(row.get("agent_name") or "")
         data_url = str(row.get("data_url") or "")
         origin_url = str(row.get("origin_url") or "")
@@ -315,7 +347,12 @@ def collect_quarantine_events(user_root: Path, *, guard: RootLinkGuard) -> Itera
     if not path.is_file() or not guard.allows(path):
         return
     source_hashes = file_hashes(path)
-    for index, row in enumerate(extract_quarantine_rows(path)):
+    try:
+        quarantine_rows = extract_quarantine_rows(path)
+    except (sqlite3.DatabaseError, OSError) as exc:
+        yield sqlite_parse_error_record(path, exc, parser="macos-quarantine-events")
+        return
+    for index, row in enumerate(quarantine_rows):
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
             artifact_type="macos-quarantine-event",
@@ -336,44 +373,47 @@ def collect_quarantine_events(user_root: Path, *, guard: RootLinkGuard) -> Itera
 
 
 def extract_quarantine_rows(path: Path) -> list[dict[str, object]]:
-    try:
-        with open_sqlite_snapshot(path) as connection:
-            if not sqlite_table_exists(connection, "LSQuarantineEvent"):
-                return []
-            rows = []
-            for row in connection.execute(
-                """
-                SELECT
-                    rowid AS source_row_id,
-                    LSQuarantineTimeStamp AS timestamp,
-                    LSQuarantineAgentName AS agent_name,
-                    LSQuarantineDataURLString AS data_url,
-                    LSQuarantineOriginURLString AS origin_url,
-                    LSQuarantineSenderName AS sender_name
-                FROM LSQuarantineEvent
-                ORDER BY LSQuarantineTimeStamp DESC
-                """
-            ):
-                rows.append(
-                    {
-                        "source_row_id": row["source_row_id"],
-                        "timestamp": isoformat_from_macos_absolute(row["timestamp"]),
-                        "agent_name": row["agent_name"] or "",
-                        "data_url": row["data_url"] or "",
-                        "origin_url": row["origin_url"] or "",
-                        "sender_name": row["sender_name"] or "",
-                    }
-                )
-            return rows
-    except (sqlite3.DatabaseError, OSError):
-        return []
+    """LaunchServices quarantine events; raises ``sqlite3.DatabaseError``/``OSError`` when the store cannot be read."""
+    with open_sqlite_snapshot(path) as connection:
+        if not sqlite_table_exists(connection, "LSQuarantineEvent"):
+            return []
+        rows = []
+        for row in connection.execute(
+            """
+            SELECT
+                rowid AS source_row_id,
+                LSQuarantineTimeStamp AS timestamp,
+                LSQuarantineAgentName AS agent_name,
+                LSQuarantineDataURLString AS data_url,
+                LSQuarantineOriginURLString AS origin_url,
+                LSQuarantineSenderName AS sender_name
+            FROM LSQuarantineEvent
+            ORDER BY LSQuarantineTimeStamp DESC
+            """
+        ):
+            rows.append(
+                {
+                    "source_row_id": row["source_row_id"],
+                    "timestamp": isoformat_from_macos_absolute(row["timestamp"]),
+                    "agent_name": row["agent_name"] or "",
+                    "data_url": row["data_url"] or "",
+                    "origin_url": row["origin_url"] or "",
+                    "sender_name": row["sender_name"] or "",
+                }
+            )
+        return rows
 
 
 def collect_tcc_permissions(path: Path, *, owner: str, scope: str, guard: RootLinkGuard) -> Iterable[ArtifactRecord]:
     if not path.is_file() or not guard.allows(path):
         return
     source_hashes = file_hashes(path)
-    for index, row in enumerate(extract_tcc_rows(path)):
+    try:
+        tcc_rows = extract_tcc_rows(path)
+    except (sqlite3.DatabaseError, OSError) as exc:
+        yield sqlite_parse_error_record(path, exc, parser="macos-tcc-db")
+        return
+    for index, row in enumerate(tcc_rows):
         flags = tcc_risk_flags(row)
         yield ArtifactRecord(
             provider=MacOsSystemArtifactsProvider.name,
@@ -398,54 +438,52 @@ def collect_tcc_permissions(path: Path, *, owner: str, scope: str, guard: RootLi
 
 
 def extract_tcc_rows(path: Path) -> list[dict[str, object]]:
-    try:
-        with open_sqlite_snapshot(path) as connection:
-            if not sqlite_table_exists(connection, "access"):
-                return []
-            columns = table_columns(connection, "access")
-            selected_columns = [
-                column
-                for column in (
-                    "service",
-                    "client",
-                    "client_type",
-                    "auth_value",
-                    "auth_reason",
-                    "auth_version",
-                    "allowed",
-                    "prompt_count",
-                    "indirect_object_identifier",
-                    "flags",
-                    "last_modified",
-                )
-                if column in columns
-            ]
-            if not selected_columns:
-                return []
-            rows = []
-            query = f"SELECT {', '.join(selected_columns)} FROM access ORDER BY service ASC, client ASC"
-            for row in connection.execute(query):
-                normalized = {column: normalize_sqlite_value(row[column]) for column in selected_columns}
-                auth_value = normalized.get("auth_value")
-                allowed = normalized.get("allowed")
-                rows.append(
-                    {
-                        "service": str(normalized.get("service") or ""),
-                        "client": str(normalized.get("client") or ""),
-                        "client_type": normalized.get("client_type", ""),
-                        "auth_value": auth_value,
-                        "allowed": allowed_from_tcc(auth_value=auth_value, allowed=allowed),
-                        "auth_reason": normalized.get("auth_reason", ""),
-                        "auth_version": normalized.get("auth_version", ""),
-                        "prompt_count": normalized.get("prompt_count", ""),
-                        "indirect_object_identifier": str(normalized.get("indirect_object_identifier") or ""),
-                        "flags": normalized.get("flags", ""),
-                        "last_modified_at": isoformat_from_unix_seconds(normalized.get("last_modified")),
-                    }
-                )
-            return rows
-    except (sqlite3.DatabaseError, OSError):
-        return []
+    """TCC ``access`` grants; raises ``sqlite3.DatabaseError``/``OSError`` when the store cannot be read."""
+    with open_sqlite_snapshot(path) as connection:
+        if not sqlite_table_exists(connection, "access"):
+            return []
+        columns = table_columns(connection, "access")
+        selected_columns = [
+            column
+            for column in (
+                "service",
+                "client",
+                "client_type",
+                "auth_value",
+                "auth_reason",
+                "auth_version",
+                "allowed",
+                "prompt_count",
+                "indirect_object_identifier",
+                "flags",
+                "last_modified",
+            )
+            if column in columns
+        ]
+        if not selected_columns:
+            return []
+        rows = []
+        query = f"SELECT {', '.join(selected_columns)} FROM access ORDER BY service ASC, client ASC"
+        for row in connection.execute(query):
+            normalized = {column: normalize_sqlite_value(row[column]) for column in selected_columns}
+            auth_value = normalized.get("auth_value")
+            allowed = normalized.get("allowed")
+            rows.append(
+                {
+                    "service": str(normalized.get("service") or ""),
+                    "client": str(normalized.get("client") or ""),
+                    "client_type": normalized.get("client_type", ""),
+                    "auth_value": auth_value,
+                    "allowed": allowed_from_tcc(auth_value=auth_value, allowed=allowed),
+                    "auth_reason": normalized.get("auth_reason", ""),
+                    "auth_version": normalized.get("auth_version", ""),
+                    "prompt_count": normalized.get("prompt_count", ""),
+                    "indirect_object_identifier": str(normalized.get("indirect_object_identifier") or ""),
+                    "flags": normalized.get("flags", ""),
+                    "last_modified_at": isoformat_from_unix_seconds(normalized.get("last_modified")),
+                }
+            )
+        return rows
 
 
 def table_columns(connection: sqlite3.Connection, table: str) -> set[str]:

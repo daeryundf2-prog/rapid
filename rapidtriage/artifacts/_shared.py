@@ -29,13 +29,14 @@ _SNAPSHOT_CHUNK = 1024 * 1024
 
 
 def file_hashes(path: Path) -> dict[str, str]:
+    """SHA-256 of ``path``; a failed read returns ``hash_status``/``hash_error`` instead of a digest."""
     digest = hashlib.sha256()
     try:
         with path.open("rb") as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
                 digest.update(chunk)
-    except OSError:
-        return {}
+    except OSError as exc:
+        return {"hash_status": "unreadable", "hash_error": f"{type(exc).__name__}: {exc.strerror or exc}"}
     return {"sha256": digest.hexdigest()}
 
 

@@ -28,6 +28,7 @@ from .helpers import (
     artifact_search_metadata,
     artifact_source_path,
     build_fts_query,
+    citation_source_reference_has_hash,
     matched_keywords,
     optional_float,
     optional_int,
@@ -545,7 +546,7 @@ def build_review_priority(match: Mapping[str, object], keywords: list[str]) -> d
     if metadata.get("ai_service") or metadata.get("ai_conversation_candidate_count"):
         score += 12
         reasons.append("AI-service activity context")
-    if metadata.get("source_hashes") or metadata.get("record_hashes"):
+    if citation_source_reference_has_hash(metadata):
         reasons.append("hash-backed source reference")
     if metadata.get("parser_confidence") not in (None, ""):
         reasons.append("parser confidence available")

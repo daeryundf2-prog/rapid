@@ -46,7 +46,10 @@ class ArtifactHelperGoldenTests(unittest.TestCase):
                         file_hashes(path),
                         {"sha256": "1c17f7246007c61b85a0ec2c74974c8bebf6eacac58da1f88e7307e6e8048c47"},
                     )
-                    self.assertEqual(file_hashes(Path(tmp_dir) / "missing"), {})
+                    self.assertEqual(
+                        file_hashes(Path(tmp_dir) / "missing"),
+                        {"hash_status": "unreadable", "hash_error": "FileNotFoundError: No such file or directory"},
+                    )
 
     def test_read_prefix(self) -> None:
         modules = [

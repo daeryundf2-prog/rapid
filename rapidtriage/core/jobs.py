@@ -974,57 +974,63 @@ class RunJobStore:
 
         ``by``: the server-authenticated person or agent (``None``: recorded as ``web``).
         Raises :class:`RunControlConflict` (409) once the running run's report
-        stage started: its outcome is settled and nothing is written.
+        stage started or when its control file cannot be written: the job state is left unchanged.
         """
-        control_dir: Path | None = None
-        current = self.get(run_id)
-        if current.status == "running":
-            output_dir = current.output_dir()
-            progress = load_run_progress_view(output_dir) if output_dir is not None else None
-            plan = progress.get("plan") if isinstance(progress, Mapping) else None
-            if isinstance(plan, Mapping) and progress_belongs_to_job(progress, current) and report_started(plan):
-                raise RunControlConflict(MESSAGE_REPORT_STARTED.format("cancel_all"))
         with self._lock:
             if run_id not in self._jobs:
                 raise KeyError(run_id)
             job = self._jobs[run_id]
-            future = self._futures.get(run_id)
-            job.cancellation_requested = True
-            append_job_transition(
-                job, event_type="cancel-requested", status=job.status, message="Cancellation requested", details={"actor": by or "web"}
-            )
-            if job.status == "queued":
-                if future is not None:
-                    future.cancel()
-                job.status = "cancelled"
-                job.completed_at = now_iso()
-                job.steps = update_step(job.steps, "prepare", "cancelled", message="Canceled before execution")
-                append_job_transition(job, event_type="job-cancelled", status="cancelled", step="prepare", message="Canceled before execution")
-            elif job.status == "running":
-                job.steps = update_step(
-                    job.steps,
-                    "triage",
-                    "running",
-                    message="모두 취소 요청됨: 실행 중 공급자는 지금까지의 행을 남기고 멈추고, 요약·보고서·감사를 기록합니다.",
-                )
-                append_job_transition(
-                    job,
-                    event_type="running-cancel-recorded",
-                    status="running",
-                    step="triage",
-                    message="cancel_all written to the run control file",
-                )
-                control_dir = job.output_dir()
-            job.updated_at = now_iso()
-            self._write_state_locked()
+            if job.status != "running":
+                self._record_cancel_locked(job, by)
+                return job
+        # WHY: control_file_lock may wait 5 s (core/run/plan.py), so it is not held under the store lock (as in control());
+        # the cancel is recorded only once cancel_all is on disk, so a refusal leaves no false cancel verdict in runs.json.
+        control_dir = job.output_dir()
+        progress = load_run_progress_view(control_dir) if control_dir is not None else None
+        plan = progress.get("plan") if isinstance(progress, Mapping) else None
+        if isinstance(plan, Mapping) and progress_belongs_to_job(progress, job) and report_started(plan):
+            raise RunControlConflict(MESSAGE_REPORT_STARTED.format("cancel_all"))
         if control_dir is not None:
             control_dir.mkdir(parents=True, exist_ok=True)
             try:
                 append_control_request(control_dir, "cancel_all", (), actor="web", by=by)
             except ControlFileError as exc:
                 raise RunControlConflict(str(exc)) from exc
+        with self._lock:
+            self._record_cancel_locked(job, by)
+        if control_dir is not None:
             poke_run_control(control_dir)
         return job
+
+    def _record_cancel_locked(self, job: RunJob, by: str | None) -> None:
+        job.cancellation_requested = True
+        append_job_transition(
+            job, event_type="cancel-requested", status=job.status, message="Cancellation requested", details={"actor": by or "web"}
+        )
+        if job.status == "queued":
+            future = self._futures.get(job.run_id)
+            if future is not None:
+                future.cancel()
+            job.status = "cancelled"
+            job.completed_at = now_iso()
+            job.steps = update_step(job.steps, "prepare", "cancelled", message="Canceled before execution")
+            append_job_transition(job, event_type="job-cancelled", status="cancelled", step="prepare", message="Canceled before execution")
+        elif job.status == "running":
+            job.steps = update_step(
+                job.steps,
+                "triage",
+                "running",
+                message="모두 취소 요청됨: 실행 중 공급자는 지금까지의 행을 남기고 멈추고, 요약·보고서·감사를 기록합니다.",
+            )
+            append_job_transition(
+                job,
+                event_type="running-cancel-recorded",
+                status="running",
+                step="triage",
+                message="cancel_all written to the run control file",
+            )
+        job.updated_at = now_iso()
+        self._write_state_locked()
 
     def interrupt_queued(self) -> builtins.list[str]:
         """Server stopping: queued runs never start and are marked ``interrupted``; returns their ids.

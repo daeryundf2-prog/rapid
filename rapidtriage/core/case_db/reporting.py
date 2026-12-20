@@ -24,6 +24,7 @@ from .constants import (
 )
 from .helpers import (
     artifact_details,
+    citation_source_reference_has_hash,
     nested_mapping_str,
     optional_float,
     parse_json_list,
@@ -82,7 +83,6 @@ __all__ = [
     "citation_diff_key",
     "citation_diff_value",
     "citation_manager_core_accuracy_gates",
-    "citation_source_reference_has_hash",
     "copy_safe_report_citation",
     "evidence_history_diff_key",
     "evidence_history_diff_value",
@@ -1391,12 +1391,6 @@ def build_report_citation_report_grade_validation_plan(
         "reporting_boundary": "This plan makes the citation manager report-verifiable as a triage/export index, but it is not a court exhibit package until the external-required slots are attached.",
     }
     return {**plan_core, "validation_plan_sha256": stable_payload_sha256(plan_core)}
-
-
-def citation_source_reference_has_hash(source_reference: Mapping[str, object]) -> bool:
-    source_hashes = source_reference.get("source_hashes") if isinstance(source_reference.get("source_hashes"), Mapping) else {}
-    record_hashes = source_reference.get("record_hashes") if isinstance(source_reference.get("record_hashes"), Mapping) else {}
-    return bool(source_hashes.get("sha256") or record_hashes.get("sha256"))
 
 
 def copy_safe_report_citation(*, citation_id: str, role: str, item: Mapping[str, object]) -> str:
