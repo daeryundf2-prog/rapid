@@ -482,6 +482,19 @@ def mixed_font_pdf() -> bytes:
     return build_pdf(objects, b"<< /Root 1 0 R >>")
 
 
+def predefined_unicode_cmap_pdf(encoding: bytes, text: str) -> bytes:
+    """A Type0 font drawn through a predefined Unicode CMap (no ToUnicode): the codes are UTF-16BE."""
+    content = zlib.compress(f"BT /F1 12 Tf 72 700 Td <{text.encode('utf-16-be').hex()}> Tj ET".encode("ascii"))
+    objects = {
+        1: b"<< /Type /Catalog /Pages 2 0 R >>",
+        2: b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+        3: b"<< /Type /Page /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >>",
+        4: stream_object(b"<< /Filter /FlateDecode >>", content),
+        5: b"<< /Type /Font /Subtype /Type0 /BaseFont /HYGoThic-Medium /Encoding " + encoding + b" >>",
+    }
+    return build_pdf(objects, b"<< /Root 1 0 R >>")
+
+
 class DocumentTextR2Tests(unittest.TestCase):
     def test_owner_password_only_pdf_is_decrypted_user_password_pdf_is_not(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -509,6 +522,23 @@ class DocumentTextR2Tests(unittest.TestCase):
         self.assertTrue(result.warnings)
         self.assertEqual(doc_text.printable_ratio("ab\ufffd\ufffdcd"), 1.0)  # replacement chars are not binary
         self.assertEqual(doc_text.finalize("\x01\x02\x03\x04ab", method="x").status, "binary-rejected")
+
+    def test_cid_text_through_a_predefined_unicode_cmap_is_searchable_without_tounicode(self) -> None:
+        samples = {
+            b"/UniKS-UCS2-H": "송금 계좌 변경 요청서",
+            b"/UniGB-UTF16-H": "合同 \U00020000 付款",
+            b"/Identity-H": "송금 계좌 변경 요청서",
+        }
+        results = {}
+        with tempfile.TemporaryDirectory() as tmp:
+            for index, (encoding, text) in enumerate(samples.items()):
+                path = Path(tmp) / f"cid-{index}.pdf"
+                path.write_bytes(predefined_unicode_cmap_pdf(encoding, text))
+                results[encoding] = extract_document_text(path, "pdf")
+        self.assertIn("송금 계좌 변경 요청서", results[b"/UniKS-UCS2-H"].text)
+        self.assertIn("合同 \U00020000 付款", results[b"/UniGB-UTF16-H"].text)
+        # Identity-H codes are glyph ids: without ToUnicode they are still never guessed as text.
+        self.assertNotIn("송금", results[b"/Identity-H"].text)
 
     def test_utf16_text_without_bom_is_decoded(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

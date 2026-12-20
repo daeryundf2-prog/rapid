@@ -1133,6 +1133,10 @@ class _PdfDocument:
         return b""
 
 
+_PDF_UNICODE_CMAP_RE = re.compile(rb"/Uni(?:KS|JIS|JIS2004|JISX0213|JISX02132004|GB|CNS)-(UCS2|UTF16|UTF32|UTF8)(?:-HW)?-[HV]\b")
+_PDF_UNICODE_CMAP_CODECS = {b"UCS2": "utf-16-be", b"UTF16": "utf-16-be", b"UTF32": "utf-32-be", b"UTF8": "utf-8"}
+
+
 class _PdfFont:
     def __init__(self, doc: _PdfDocument, dictionary: bytes) -> None:
         self.code_bytes = 1
@@ -1146,6 +1150,10 @@ class _PdfFont:
         self.codec = "cp1252"
         if b"MacRoman" in encoding:
             self.codec = "mac_roman"
+        # WHY: a predefined Uni*-UCS2/UTF16/UTF32 CMap (PDF 32000 9.7.5.2) maps codes to Unicode itself,
+        # so such CID text is text even without ToUnicode; Identity-H codes stay glyph ids.
+        unicode_cmap = _PDF_UNICODE_CMAP_RE.search(encoding) if self.composite else None
+        self.unicode_codec = _PDF_UNICODE_CMAP_CODECS[unicode_cmap.group(1)] if unicode_cmap else None
         to_unicode = doc.get(_pdf_ref(_pdf_dict_value(dictionary, b"ToUnicode")))
         if to_unicode is not None:
             content = doc.stream_bytes(to_unicode)
@@ -1193,6 +1201,8 @@ class _PdfFont:
                 code = int.from_bytes(raw[index : index + step], "big")
                 out.append(self.cmap.get(code, ""))
             return "".join(out)
+        if self.unicode_codec:
+            return raw.decode(self.unicode_codec, errors="replace")
         if self.identity:
             return ""  # CID font without ToUnicode: glyph ids are not text
         return raw.decode(self.codec, errors="replace")
