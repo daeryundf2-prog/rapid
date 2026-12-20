@@ -20,9 +20,10 @@ def bookmark_in_report(bookmark: Mapping[str, object]) -> bool:
     return isinstance(review, Mapping) and bool(review.get("include_in_report"))
 
 
-#: The verdict whose items the 보고 checklist asks to put into the report.
+# WHY: one name for the verdict whose items the 보고 checklist asks to put into the report.
 RELEVANT_STATUS = "relevant"
-#: '관련 있음 중 보고서 미포함' over ``review_mark`` columns; :func:`relevant_left_out` is the same rule in Python.
+# WHY: '관련 있음 중 보고서 미포함' over ``review_mark`` columns; :func:`relevant_left_out` is the same
+# rule in Python, so SQL counts and Python checks agree on the verdict.
 RELEVANT_LEFT_OUT_SQL = f"status = '{RELEVANT_STATUS}' AND NOT COALESCE(include_in_report, 0)"
 
 

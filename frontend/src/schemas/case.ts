@@ -54,11 +54,11 @@ changed_fields: string[]
  */
 actor?: string
 /**
- * Id of the bulk '관련 있음 N건 보고서에 포함' write that made this change
+ * WHY: provenance of this change: id of the bulk '관련 있음 N건 보고서에 포함' write that made it
  */
 bulk_action?: string
 /**
- * Id of the bulk report-inclusion write this change took back
+ * WHY: provenance of this change: id of the bulk report-inclusion write it took back
  */
 undo_of_bulk_action?: string
 }[]

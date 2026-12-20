@@ -10,8 +10,8 @@ import threading
 
 from .helpers import resolve_request_reviewer
 
-#: Bookmark writes load, change and save ``rapidtriage-case.json``: one at a time, so two
-#: examiners editing at once never drop each other's change (one server process).
+# WHY: bookmark writes load, change and save ``rapidtriage-case.json`` one at a time, so two
+# examiners editing at once never drop each other's verdict change (one server process).
 CASE_JSON_WRITE_LOCK = threading.Lock()
 
 

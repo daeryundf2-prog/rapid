@@ -271,7 +271,8 @@ class CitationAllocator:
         self._flushed = self._last + 1
 
 
-#: ``review_mark`` columns a review write stores (the first four name the mark; an update sets the rest).
+# WHY: the bulk INSERT and UPDATE name the same ``review_mark`` schema columns in one order (the first
+# four name the mark; an update sets the rest).
 _WRITTEN_MARK_COLUMNS = (
     "citation_id",
     "case_id",
@@ -1269,7 +1270,8 @@ class CaseDatabase:
         typed = [key for key in keys if key[0] in REVIEW_TARGET_TYPES]
         present = review_targets_present(connection, normalized_case_id, typed)
         stored, versions = stored_mark_states(connection, normalized_case_id, typed)
-        # Tag names -> (live tag ids, canonical names); a name resolves to the same tag for every target.
+        # WHY: tag names -> (live tag ids, canonical names), resolved once per batch: a name resolves to
+        # the same tag for every verdict target.
         resolved_tags: dict[tuple[str, ...], tuple[list[int], list[str]]] = {}
         inserts: list[tuple[object, ...]] = []
         updates: list[tuple[object, ...]] = []
@@ -1452,7 +1454,8 @@ class CaseDatabase:
                         "",
                     )
                 )
-                # A later write to the same target in this batch sees this one.
+                # WHY: a later write to the same target in this batch sees this one, so its verdict
+                # version follows on from it.
                 stored[key] = row
                 versions[key] = version
                 written.append(WrittenMark(row, previous_version, version))

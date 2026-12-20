@@ -118,7 +118,7 @@ test("report page with 50,000 review marks: time to checklist and 200-row previe
   });
   let includeStarted = performance.now();
   await page.getByTestId("report-include-relevant").click();
-  // WHY: the include is confirmed with its count first; an older build without the step writes on the first click.
+  // WHY: an older build writes on the first click (no count confirmation); the timing evidence covers both.
   const confirm = page.getByTestId("report-include-relevant-confirm");
   if (
     await confirm.waitFor({ state: "visible", timeout: 3_000 }).then(
@@ -136,7 +136,7 @@ test("report page with 50,000 review marks: time to checklist and 200-row previe
   const includeMs = performance.now() - includeStarted;
   console.log(JSON.stringify({ flow: "report-scale-include", included: MARKS - INCLUDED, includeMs }));
 
-  // WHY: the one-click undo takes the same 40,000 marks back out; an older build has no undo to measure.
+  // WHY: the one-click undo takes the 40,000 report flags back out, verdicts untouched (older build: none).
   const undo = page.getByTestId("report-include-relevant-undo");
   if (await undo.isVisible()) {
     const undoStarted = performance.now();

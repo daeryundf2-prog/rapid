@@ -474,7 +474,8 @@ class ReviewMapAttributionTests(unittest.TestCase):
         located = [{"collection": "files", "locator": "/candidates/0"}]
         self.assertEqual(self._batch(located, status="relevant", reviewer="검사관 김").status_code, 200)
         first = self._map_mark("/candidates/0")
-        # WHY: every write adds one history version, so the version token is the change count (no duplicate field).
+        # WHY: every verdict write adds one history version, so the version token is the change count (no
+        # duplicate field).
         self.assertEqual((first["reviewer"], first["version"]), ("검사관 김", 1))
         self.assertNotIn("change_count", first)
         self.assertEqual(first["created_at"], first["updated_at"])

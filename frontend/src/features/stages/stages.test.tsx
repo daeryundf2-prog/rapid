@@ -479,7 +479,7 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(calls.some((call) => call.url.includes("/review-map"))).toBe(false);
     // WHY: X4: a verdict is included only by an explicit action that names the count; the server writes it.
     fireEvent.click(screen.getByRole("button", { name: "관련 있음 1건 보고서에 포함" }));
-    // WHY: a bulk write is confirmed with its count first; asking writes nothing.
+    // WHY: a bulk write is confirmed with its count first; asking writes no verdict or report flag.
     const confirm = within(screen.getByRole("group", { name: "일괄 포함 확인" }));
     expect(confirm.getByText(/보고서 포함만 바뀝니다/)).toBeTruthy();
     expect(calls.some((call) => call.url.includes("/report-include-relevant"))).toBe(false);
@@ -491,7 +491,7 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(calls.some((call) => call.url.includes("/review-map") || call.url.includes("/review-batch"))).toBe(
       false,
     );
-    // WHY: the write it just did is taken back in one click, by the id the server gave it.
+    // WHY: the write it just did is taken back in one click, by the id the server gave it; verdicts stay.
     fireEvent.click(screen.getByRole("button", { name: "방금 포함한 1건 되돌리기" }));
     await screen.findByText("방금 포함한 1건을 보고서에서 다시 뺐습니다.");
     expect(

@@ -282,7 +282,8 @@ _SCHEMA_STATEMENTS = (
     END
     """,
 )
-# The same rule written as one OR (replaced by ``audit_event_no_replace_indexed`` in the same savepoint).
+# WHY: the same audit-evidence rule written as one OR (replaced by ``audit_event_no_replace_indexed``
+# in the same savepoint).
 _SCANNING_AUDIT_TRIGGER = "audit_event_no_replace"
 # WHY: the entry text is written NFC by write_entries (the one writer), so the index trigger copies
 # it without a second encoding normalization.

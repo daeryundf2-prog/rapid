@@ -47,7 +47,8 @@ ARTIFACT_LOCATOR_KEY = "source_locator"
 INDICATOR_PARSER_NAME = "rapidtriage-indicators"
 SCANNER_COVERAGE = "local-rule-ioc-scanner"
 LOCATOR_COLLECTIONS = ("files", "docs", "timeline", "indicators", "artifacts")
-# Review target tables :meth:`RunLocatorIndex.prefetch` reads ahead, with the row filter ``locate`` applies.
+# WHY: one table names the review targets :meth:`RunLocatorIndex.prefetch` reads ahead and the row filter
+# ``locate`` applies, so both see the same artifact rows.
 _READ_AHEAD_FILTERS = {
     "file_record": "",
     "event": "",
@@ -307,8 +308,8 @@ class RunLocatorIndex:
         self._docs_results: list[str] | None = None
         self._docs_candidates: list[str] | None = None
         self._file_candidate_count: int | None = None
-        # Rows :meth:`prefetch` read by table and id: ``None`` = not in this evidence source; an
-        # artifact keeps ``(parser_name, data_json)``.
+        # WHY: rows :meth:`prefetch` read by table and id, so ``locate`` does not query again: ``None`` =
+        # not in this evidence source; an artifact keeps ``(parser_name, data_json)``.
         self._read_ahead: dict[str, dict[int, tuple[object, ...] | None]] = {}
 
     # -- helpers ------------------------------------------------------------

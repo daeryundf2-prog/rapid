@@ -1,6 +1,7 @@
 /**
- * '관련 있음 N건 보고서에 포함' on the 보고 page: ask with the count, write once on the server while the page
- * shows progress, then offer a one-click undo of exactly that write.
+ * WHY: '관련 있음 N건 보고서에 포함' on the 보고 page changes every relevant verdict's report flag at once, so
+ * it asks with the count, writes once on the server while the page shows progress, then offers a one-click
+ * undo of exactly that write.
  */
 
 import { useState } from "react";
@@ -17,10 +18,10 @@ export type IncludeRelevantPhase = "idle" | "confirm" | "writing" | "undoing";
 
 export interface IncludeRelevant {
   phase: IncludeRelevantPhase;
-  /** The count the confirmation names (the button's count when it was pressed). */
+  /** WHY: the confirmation names the verdict count the button showed when it was pressed. */
   asked: number;
   message: { text: string; tone: "info" | "error" } | null;
-  /** The last bulk include of this page, while its undo is still offered. */
+  /** WHY: the last bulk include of this page, kept while its undo is offered; verdicts are never undone. */
   undo: { actionId: string; count: number } | null;
   ask: () => void;
   cancel: () => void;
@@ -29,7 +30,7 @@ export interface IncludeRelevant {
 }
 
 /**
- * WHY: one bulk write changes every 관련 있음 item at once (tens of thousands in a large case), so it is
+ * WHY: one bulk write changes every 관련 있음 verdict item at once (tens of thousands in a large case), so it is
  * confirmed with its count first and can be taken back in one click; `refetchSummary` reloads the
  * checklist after a 409 so the button names the count the server holds.
  */
@@ -48,7 +49,7 @@ export function useIncludeRelevant(
     announce(text, tone === "error" ? { politeness: "assertive" } : undefined);
   };
   const failed = (prefix: string, error: unknown) => {
-    // WHY: a 409 wrote nothing; the checklist reloads so the button names the current count.
+    // WHY: a 409 wrote nothing; the checklist reloads so the button names the current verdict count.
     if (error instanceof ApiError && error.status === 409) refetchSummary();
     report(`${prefix} ${error instanceof Error ? error.message : String(error)}`, "error");
   };
@@ -96,7 +97,7 @@ export function useIncludeRelevant(
       setUndo(null);
       report(`방금 포함한 ${n(result.updated_count)}건을 보고서에서 다시 뺐습니다.`, "info");
     } catch (error) {
-      // WHY: a refused undo (items changed since, or already undone) will be refused again; the button goes.
+      // WHY: a refused undo (a verdict or report flag changed since, or already undone) is refused again.
       if (error instanceof ApiError && (error.status === 409 || error.status === 404)) setUndo(null);
       failed("되돌리지 못했습니다.", error);
     } finally {

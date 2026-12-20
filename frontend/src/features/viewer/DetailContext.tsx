@@ -72,7 +72,7 @@ export function verdictLine(
 ): VerdictLine {
   const status = rowMark(row);
   const mark = rowReviewMark(row);
-  // WHY: every write adds one history version, so the version token is also the change count.
+  // WHY: every verdict write adds one history version, so the version token is also the change count.
   const changes = typeof mark?.version === "number" ? mark.version : 0;
   const none = { status, by: "", at: "", lastChange: false, changes, undoBy: "", undo: "", pending: false };
   if (!mark) return none;

@@ -114,8 +114,8 @@ export interface ReviewMapMark {
     restored_at?: string;
     actor?: string;
   };
-  /** The mark's version token: a write sends it back as `expected_version` (F14). It is also how many times
-   * the mark changed: every write adds one history version. */
+  /** WHY: the mark's version token: a write sends it back as `expected_version` (F14), so a stale verdict
+   * write is refused. It is also how many times the mark changed: every write adds one history version. */
   version?: number;
   /** File targets: the copy's modification time (a file has no event time). */
   file_modified_at?: string;
@@ -227,7 +227,8 @@ export function includeRelevantInReport(
 
 /**
  * WHY: takes back exactly the items one bulk include (`actionId`) put in. When any of them changed since
- * (or the undo already ran) the server answers 409 `bulk-action-changed` and nothing is written.
+ * (or the undo already ran) the server answers 409 `bulk-action-changed` and nothing is written: no verdict
+ * or report flag moves.
  */
 export function undoIncludeRelevantInReport(
   runId: string,

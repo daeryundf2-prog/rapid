@@ -210,11 +210,11 @@
                 },
                 "bulk_action": {
                   "type": "string",
-                  "description": "Id of the bulk '관련 있음 N건 보고서에 포함' write that made this change"
+                  "description": "WHY: provenance of this change: id of the bulk '관련 있음 N건 보고서에 포함' write that made it"
                 },
                 "undo_of_bulk_action": {
                   "type": "string",
-                  "description": "Id of the bulk report-inclusion write this change took back"
+                  "description": "WHY: provenance of this change: id of the bulk report-inclusion write it took back"
                 }
               }
             }

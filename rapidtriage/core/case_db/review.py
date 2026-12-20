@@ -99,7 +99,8 @@ _TARGET_ROW_SQL = {
         FROM file_record
         WHERE case_id = ? AND id IN ({ids})
     """,
-    # ``evidence_source_id`` / ``parser_name`` / raw ``data_json`` also give the run-output locator (run_locator).
+    # WHY: ``evidence_source_id`` / ``parser_name`` / raw ``data_json`` also give the run-output
+    # locator (run_locator).
     "artifact": """
         SELECT citation_id, id, artifact_type, title, summary, evidence_source_id, parser_name, {data}
         FROM artifact
@@ -373,9 +374,9 @@ def build_source_review_handoff(package: Mapping[str, object]) -> dict[str, obje
     }
 
 
-#: The review fields a ``review_mark_history`` version stores before and after a write (``previous_json`` /
-#: ``current_json``). WHY: the whole ``review_mark_to_dict`` view adds ~16 KB of derived QC contracts per
-#: version; a bulk write of 40,000 marks would store 650 MB of text nobody reads back.
+# WHY: a ``review_mark_history`` version stores only these verdict fields before and after a write
+# (``previous_json`` / ``current_json``): the whole ``review_mark_to_dict`` view adds ~16 KB of derived
+# QC contracts per version; a bulk write of 40,000 marks would store 650 MB of text nobody reads back.
 REVIEW_HISTORY_KEYS = (
     "citation_id",
     "case_id",

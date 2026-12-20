@@ -140,7 +140,8 @@ class ReportIncludeRelevantRequest(BaseModel):
 
 
 class ReportIncludeUndoRequest(BaseModel):
-    # WHY: the ``action_id`` a '관련 있음 N건 보고서에 포함' answer named; only that write's items are taken back.
+    # WHY: the ``action_id`` a '관련 있음 N건 보고서에 포함' answer named; only that write's items are
+    # taken back, and no verdict changes.
     action_id: str = Field(..., pattern=r"^[0-9a-f]{32}$")
     reviewer: str | None = None
 

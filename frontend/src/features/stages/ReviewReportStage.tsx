@@ -526,7 +526,7 @@ export function ReportPage() {
               그대로이고 보고서 포함만 바뀝니다. 끝난 뒤 이 자리에서 한 번에 되돌릴 수 있습니다.
             </p>
             {include.phase === "writing" ? (
-              <p role="status" className="report-check-progress">
+              <p className="report-check-progress">
                 <progress aria-label={`관련 있음 ${n(include.asked)}건 보고서에 포함하는 중`} />
                 포함하는 중… ({n(include.asked)}건)
               </p>

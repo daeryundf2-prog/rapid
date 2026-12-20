@@ -141,13 +141,15 @@ class IncludeRelevantTests(unittest.TestCase):
         self.assertEqual((response.json()["marks"], response.json()["bookmarks"]), (2, 1))
         self.assertEqual(self.left_out(), 3)
         after = self.versions()
-        # WHY: the undo is a new write (history kept); the mark included before the bulk write stays in.
+        # WHY: the undo is a new write (history kept, verdict untouched); the mark included before the
+        # bulk write stays in.
         self.assertEqual(after["2"], (before["2"][0] + 2, False))
         self.assertEqual(after["1"], before["1"])
         bookmark = json.loads(self.case_json.read_text(encoding="utf-8"))["bookmarks"][0]
         self.assertFalse(bookmark["review"]["include_in_report"])
         self.assertEqual(bookmark["review_history"][-1]["undo_of_bulk_action"], included["action_id"])
-        # A second undo of the same write finds every item changed since and writes nothing.
+        # WHY: a second undo of the same write finds every item changed since and writes nothing, so no
+        # verdict or report flag moves.
         again = self.client.post(undo, json={"action_id": included["action_id"]})
         self.assertEqual((again.status_code, again.json()["detail"]["code"]), (409, "bulk-action-changed"))
         self.assertEqual(self.versions(), after)
@@ -171,7 +173,8 @@ class IncludeRelevantTests(unittest.TestCase):
                 "SELECT previous_json, current_json FROM review_mark_history WHERE target_id = '2' "
                 "ORDER BY version DESC LIMIT 1"
             ).fetchone()
-        # WHY: no derived QC contracts (~16 KB each) in every version; undo and the history view read these fields.
+        # WHY: no derived QC contracts (~16 KB each) in every version; undo and the history view read only
+        # these verdict fields.
         self.assertNotIn("review_reporting_qc_contract", json.loads(previous))
         self.assertEqual((json.loads(previous)["include_in_report"], json.loads(current)["include_in_report"]), (False, True))
 
