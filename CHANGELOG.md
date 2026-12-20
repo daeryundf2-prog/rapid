@@ -706,7 +706,8 @@
 - An incremental search-index refresh counts an analysis the way the full build and the stale
   check do. An analysis left `running` by a restarted server is served as failed with its
   flushed rows, so the refresh now indexes those rows and clears the "색인에 없는 분석 결과"
-  warning; an analysis that another live server still runs keeps its earlier rows.
+  warning. An analysis that another live server still runs, or whose `analysis.terminal.json`
+  exists but cannot be read at that moment, keeps its earlier rows.
 
 - Case DB review marks refuse a target row of another case and an unsupported target type,
   in single and batch marks and in tag batches. They refuse review and verification statuses
