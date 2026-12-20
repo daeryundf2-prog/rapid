@@ -147,22 +147,39 @@ def build_reports_router(
         return FileResponse(manifest_path, filename=manifest_path.name)
 
 
-    @router.get("/api/runs/{run_id}/validation-package")
-    def get_run_validation_package(run_id: str) -> dict[str, object]:
+    def _write_run_validation_package(run_id: str) -> tuple[Path, dict[str, object]]:
         package_path = default_run_validation_package_path(store, run_id)
         package = build_run_validation_package(store, run_id)
-        write_json_file(package_path, package)
-        write_run_validation_package_audit(store, run_id, package_path)
-        return package
+        # WHY: the download reads this file under the same lock, so it never serves a half-written evidence package.
+        with run_deliverable_lock(run_id):
+            write_json_file(package_path, package)
+            write_run_validation_package_audit(store, run_id, package_path)
+        return package_path, package
+
+    @router.get("/api/runs/{run_id}/validation-package")
+    def get_run_validation_package(run_id: str) -> dict[str, object]:
+        return _write_run_validation_package(run_id)[1]
 
 
     @router.get("/api/runs/{run_id}/validation-package/file")
-    def download_run_validation_package(run_id: str) -> FileResponse:
+    def download_run_validation_package(run_id: str) -> Response:
+        """The package the last ``GET …/validation-package`` wrote; built here only when none exists.
+
+        WHY: the package fresh-hashes the evidence source (a whole E01 image) and the console
+        fetches the package before its file, so serving the written file keeps one hash pass per click.
+        """
         package_path = default_run_validation_package_path(store, run_id)
-        package = build_run_validation_package(store, run_id)
-        write_json_file(package_path, package)
-        write_run_validation_package_audit(store, run_id, package_path)
-        return FileResponse(package_path, filename=package_path.name)
+        with run_deliverable_lock(run_id):
+            content = package_path.read_bytes() if package_path.is_file() else None
+        if content is None:
+            package_path, _ = _write_run_validation_package(run_id)
+            with run_deliverable_lock(run_id):
+                content = package_path.read_bytes()
+        return Response(
+            content,
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="{package_path.name}"'},
+        )
 
 
     @router.post("/api/runs/{run_id}/case-report")
