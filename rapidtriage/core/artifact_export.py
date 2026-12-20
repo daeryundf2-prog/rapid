@@ -3,7 +3,7 @@
 Cover sheet (표지) + one worksheet per artifact type present in the run, streamed with
 ``openpyxl``'s write-only mode so memory stays flat regardless of row count (the
 ``build_artifact_export_workbook`` docstring below has the measured throughput). A CSV
-manifest ("생성된 전자정보.csv") lists every produced file with its size and MD5/SHA-1/SHA-256,
+manifest ("생성된 전자정보.csv") lists the other produced files with their size and MD5/SHA-1/SHA-256,
 mirroring the hash-manifest shape ``core.submission.build_submission_manifest`` already uses
 for the case report / reviewer bundle exports.
 """

@@ -138,11 +138,11 @@ class ArtifactExportTests(unittest.TestCase):
             type_sources=sources,
         )
         manifest_path = self.root / "생성된 전자정보.csv"
-        write_artifact_export_manifest(manifest_path, [output_path, manifest_path])
+        write_artifact_export_manifest(manifest_path, [output_path])
 
         with manifest_path.open("r", encoding="utf-8-sig", newline="") as handle:
             manifest_rows = list(csv.DictReader(handle))
-        self.assertEqual(len(manifest_rows), 2)
+        self.assertEqual([row["파일명"] for row in manifest_rows], ["export.xlsx"])
         xlsx_row = next(row for row in manifest_rows if row["파일명"] == "export.xlsx")
         actual_hashes = compute_hashes_fresh(output_path)
         self.assertEqual(xlsx_row["MD5"], actual_hashes["md5"])

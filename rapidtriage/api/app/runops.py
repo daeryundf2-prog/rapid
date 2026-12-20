@@ -2365,7 +2365,8 @@ def build_run_artifact_export(
     # WHY: the background artifact-export job (analysis_kinds.py) reads this per-row callback to advance its progress.
     stats = build_artifact_export_workbook(output_path, cover=cover, type_sources=type_sources, progress=progress)
     manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
-    write_artifact_export_manifest(manifest_path, [output_path, manifest_path])
+    # WHY: a manifest cannot hold its own digest (written in place it listed the empty file's SHA-256); the audit receipt below hashes it.
+    write_artifact_export_manifest(manifest_path, [output_path])
     write_audit_record(
         audit_path_for(output_path),
         command="artifact-export",
