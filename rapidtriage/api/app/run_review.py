@@ -20,8 +20,8 @@ from ...core.case_db.helpers import parse_json_object, stable_payload_sha256
 from ...core.case_db.review import review_target_match, review_target_rows
 from ...core.case_db.review_conflict import (
     ACTIVE_MARK_SQL,
-    HISTORY_VERSION_SQL,
     ReviewConflictError,
+    history_versions,
 )
 from ...core.case_db.review_undo import TARGET_CARRIED_KEYS, verdict_undos
 from ...core.case_db.review_verdict import verdict_select_sql
@@ -146,8 +146,8 @@ def review_map_entries(
     in the same board order. ``id_range`` (:func:`mark_id_window`) lists one page, still in board
     order, each mark with its ``row_id`` so the pages merge into board order.
 
-    Set-based: the page's target rows, locators and Z-undo records are read in id chunks, never
-    one query per mark. ``preview`` is sent only for a target without a ``title``: the board shows
+    Set-based: the page's target rows, locators, version tokens and Z-undo records are read for the
+    page's targets only, in id chunks, never one query per mark and never for the whole case. ``preview`` is sent only for a target without a ``title``: the board shows
     the title, so a preview beside it would only add bytes to every page.
     """
     index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
@@ -155,7 +155,7 @@ def review_map_entries(
     window, window_params = _id_window_sql(id_range)
     rows = connection.execute(
         "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, updated_at, "
-        f"reviewer, created_at, {verdict_select_sql(connection)}, {HISTORY_VERSION_SQL}, id "
+        f"reviewer, created_at, {verdict_select_sql(connection)}, id "
         f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL}{included}{window} "
         "ORDER BY updated_at DESC, id DESC LIMIT ?",
         (case_id, *window_params, limit + 1),
@@ -172,7 +172,8 @@ def review_map_entries(
         for target_type, ids in by_type.items()
         if target_type != ANALYSIS_ROW_TARGET
     }
-    undos = verdict_undos(connection, case_id)
+    versions = history_versions(connection, case_id, keys)
+    undos = verdict_undos(connection, case_id, keys)
     entries: list[dict[str, object]] = []
     analysis_entries: list[dict[str, object]] = []
     templates = {}
@@ -195,13 +196,13 @@ def review_map_entries(
             "status_by": str(row[10] or ""),
             "status_at": str(row[11] or ""),
             # Listed marks are active, so the token is the newest history version (P3-1).
-            "version": int(row[12] or 0),
+            "version": versions.get((target_type, target_id), 0),
             "collection": "",
             "kind": "",
             "locator": "",
         }
         if id_range is not None:
-            entry["row_id"] = int(row[13])
+            entry["row_id"] = int(row[12])
         # The current verdict came from a Z write: the board says what it undid (re-review P2).
         undo = undos.get((target_type, target_id))
         if undo is not None:
@@ -263,19 +264,19 @@ def hidden_mark_versions(
     index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
     window, window_params = _id_window_sql(id_range)
     rows = connection.execute(
-        f"SELECT target_type, target_id, {HISTORY_VERSION_SQL} "
+        "SELECT target_type, target_id "
         f"FROM review_mark WHERE case_id = ? AND NOT {ACTIVE_MARK_SQL}{window} ORDER BY updated_at DESC, id DESC LIMIT ?",
         (case_id, *window_params, limit + 1),
     ).fetchall()
-    page = rows[:limit]
-    index.prefetch((str(row[0]), str(row[1])) for row in page)
+    keys = [(str(row[0]), str(row[1])) for row in rows[:limit]]
+    index.prefetch(keys)
+    versions = history_versions(connection, case_id, keys)
     entries: list[dict[str, object]] = []
-    for row in page:
-        target_type, target_id = str(row[0]), str(row[1])
+    for target_type, target_id in keys:
         entry: dict[str, object] = {
             "target_type": target_type,
             "target_id": target_id,
-            "version": int(row[2] or 0),
+            "version": versions.get((target_type, target_id), 0),
             "collection": "",
             "kind": "",
             "locator": "",

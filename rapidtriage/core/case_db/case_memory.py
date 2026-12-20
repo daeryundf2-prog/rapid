@@ -47,7 +47,7 @@ from dataclasses import dataclass, field
 from ..report_markdown import markdown_code, markdown_text
 from ..textnorm import normalize_nfc
 from .base import CaseDatabaseError, now_iso
-from .review_conflict import HISTORY_VERSION_SQL, mark_version
+from .review_conflict import history_versions, mark_version
 from .review_verdict import verdict_select_sql
 from .schema import register_schema_extension, sqlite_supports_trigram
 
@@ -1145,16 +1145,21 @@ def _brief_verdicts(connection: sqlite3.Connection, case_id: str) -> _Verdicts:
     """Read the current verdict of each distinct active citation once for the whole snapshot."""
     rows = connection.execute(
         "SELECT cited.target_type, cited.target_id, review_mark.status, "
-        f"{verdict_select_sql(connection)}, {HISTORY_VERSION_SQL} AS version "
+        f"{verdict_select_sql(connection)} "
         "FROM (SELECT DISTINCT s.target_type, s.target_id FROM case_memory_source s "
         "JOIN case_memory_entry e ON e.id = s.entry_id WHERE e.case_id = ? AND e.state = 'active') cited "
         "LEFT JOIN review_mark ON review_mark.case_id = ? AND review_mark.target_type = cited.target_type "
         "AND review_mark.target_id = cited.target_id",
         (case_id, case_id),
+    ).fetchall()
+    # WHY: a cited target without a mark has version 0 (its verdict token), even if it has history.
+    versions = history_versions(
+        connection, case_id, ((row["target_type"], row["target_id"]) for row in rows if row["status"] is not None)
     )
     return {
         (row["target_type"], row["target_id"]): {
-            "status": str(row["status"] or "unreviewed"), "version": int(row["version"] or 0),
+            "status": str(row["status"] or "unreviewed"),
+            "version": versions.get((row["target_type"], row["target_id"]), 0) if row["status"] is not None else 0,
             "by": str(row["status_by"] or ""), "at": str(row["status_at"] or ""),
         } if row["target_type"] != UNRESOLVED_TARGET and row["target_id"] else {
             "status": "", "version": 0, "by": "", "at": "",

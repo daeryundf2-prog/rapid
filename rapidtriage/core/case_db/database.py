@@ -141,6 +141,7 @@ from .review_conflict import (
     EXPECTED_VERSION_KEY,
     RelevantCountChangedError,
     ReviewConflictError,
+    history_versions,
     review_conflicts,
     stored_mark_states,
 )
@@ -190,8 +191,8 @@ from .trusted_diffs import (
 
 __all__ = [
     "CaseDatabase",
+    "append_review_history",
     "case_record_from_row",
-    "insert_review_history",
     "next_citation_id_for_connection",
     "open_case_database",
     "review_changed_fields",
@@ -2721,43 +2722,23 @@ def insert_review_history_rows(connection: sqlite3.Connection, rows: Iterable[tu
         )
 
 
-def insert_review_history(
-    connection: sqlite3.Connection,
-    *,
-    case_id: str,
-    review_citation_id: str,
-    target_type: str,
-    target_id: str,
-    previous_review: Mapping[str, object],
-    current_review: Mapping[str, object],
-    actor: str,
-    changed_at: str,
-    undo: Mapping[str, object] | None = None,
-    kind: str = "",
-) -> None:
-    """Append the mark's next history version (:func:`review_history_row`)."""
-    row = connection.execute(
-        "SELECT COALESCE(MAX(version), 0) FROM review_mark_history WHERE case_id = ? AND target_type = ? AND target_id = ?",
-        (case_id, target_type, target_id),
-    ).fetchone()
-    insert_review_history_rows(
-        connection,
-        [
-            review_history_row(
-                case_id=case_id,
-                review_citation_id=review_citation_id,
-                target_type=target_type,
-                target_id=target_id,
-                version=int(row[0] or 0) + 1,
-                previous_review=previous_review,
-                current_review=current_review,
-                actor=actor,
-                changed_at=changed_at,
-                undo=undo,
-                kind=kind,
-            )
-        ],
+def append_review_history(connection: sqlite3.Connection, case_id: str, entries: Iterable[Mapping[str, object]]) -> None:
+    """Append each target's next history version: one version read and one insert per column set, for all entries.
+
+    ``entries`` are :func:`review_history_row` keyword arguments without ``case_id`` / ``version``, in
+    write order; two entries of one target get consecutive versions. WHY: one path for every history
+    write, batched like the console's review batch (no ``MAX(version)`` query per written mark).
+    """
+    pending = list(entries)
+    versions = history_versions(
+        connection, case_id, ((str(entry["target_type"]), str(entry["target_id"])) for entry in pending)
     )
+    rows: list[tuple[str, tuple[object, ...]]] = []
+    for entry in pending:
+        key = (str(entry["target_type"]), str(entry["target_id"]))
+        versions[key] = versions.get(key, 0) + 1
+        rows.append(review_history_row(case_id=case_id, version=versions[key], **entry))
+    insert_review_history_rows(connection, rows)
 
 
 def review_changed_fields(previous_review: Mapping[str, object], current_review: Mapping[str, object]) -> list[str]:
@@ -2884,16 +2865,20 @@ def merge_duplicate_review_marks(connection: sqlite3.Connection) -> int:
         citation_id = str(kept["citation_id"])
         removed = [str(row["citation_id"]) for row in extra]
         merged = connection.execute("SELECT * FROM review_mark WHERE id = ?", (int(kept["id"]),)).fetchone()
-        insert_review_history(
+        append_review_history(
             connection,
-            case_id=case_id,
-            review_citation_id=citation_id,
-            target_type=target_type,
-            target_id=target_id,
-            previous_review=review_history_snapshot(kept),
-            current_review=review_history_snapshot(merged),
-            actor=REVIEW_MARK_MERGE_ACTOR,
-            changed_at=timestamp,
+            case_id,
+            [
+                {
+                    "review_citation_id": citation_id,
+                    "target_type": target_type,
+                    "target_id": target_id,
+                    "previous_review": review_history_snapshot(kept),
+                    "current_review": review_history_snapshot(merged),
+                    "actor": REVIEW_MARK_MERGE_ACTOR,
+                    "changed_at": timestamp,
+                }
+            ],
         )
         connection.execute(
             """

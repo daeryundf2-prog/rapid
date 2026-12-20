@@ -174,6 +174,8 @@ class ReviewUndoHistoryTests(unittest.TestCase):
     def test_a_db_from_before_the_columns_reads_and_migrates(self) -> None:
         self._batch({}, status="relevant", reviewer="lee")
         with contextlib.closing(sqlite3.connect(self.path)) as connection:
+            # WHY: a SQLite DB from before the undo columns has no index on them either.
+            connection.execute("DROP INDEX IF EXISTS idx_review_mark_history_undo")
             for column in UNDO_COLUMNS:
                 connection.execute(f"ALTER TABLE review_mark_history DROP COLUMN {column}")
             connection.commit()
@@ -195,7 +197,9 @@ class ReviewUndoHistoryTests(unittest.TestCase):
             connection.commit()
         with contextlib.closing(sqlite3.connect(f"{self.path.as_uri()}?mode=ro", uri=True)) as connection:
             newest = review_mark_history_entries(connection, CASE_ID, "file_record", "1")[0]
-            undo = verdict_undos(connection, CASE_ID).get(("file_record", "1"))
+            undo = verdict_undos(connection, CASE_ID, [("file_record", "1")]).get(("file_record", "1"))
+            # WHY: read for the listed targets only (a review-board page of verdicts), not the whole case.
+            self.assertEqual(verdict_undos(connection, CASE_ID, [("file_record", "2")]), {})
         self.assertEqual((newest["kind"], newest["undone_version"], newest["restored_version"]), ("undo", 2, None))
         self.assertEqual(undo and (undo["undone_version"], undo["actor"]), (2, "kim"))
 
@@ -212,7 +216,7 @@ class ReviewUndoHistoryTests(unittest.TestCase):
             self.assertEqual(
                 (entries[0]["undo_of"]["undone_version"], entries[0]["undo_of"]["restored_reviewer"]), (version, "lee")
             )
-            self.assertNotIn(("file_record", "2"), verdict_undos(connection, CASE_ID))
+            self.assertNotIn(("file_record", "2"), verdict_undos(connection, CASE_ID, [("file_record", "1"), ("file_record", "2")]))
         # A new verdict replaces it.
         self._batch({}, status="needs-review", reviewer="lee")
         with contextlib.closing(sqlite3.connect(self.path)) as connection:

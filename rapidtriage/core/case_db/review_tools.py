@@ -16,7 +16,7 @@ from contextlib import contextmanager
 
 from .base import CaseDatabaseError, now_iso
 from .constants import REVIEW_TARGET_TYPES
-from .database import insert_review_history, next_citation_id_for_connection
+from .database import append_review_history, next_citation_id_for_connection
 from .helpers import media_file_hashes, parse_json_object
 from .review import (
     REVIEW_HISTORY_KEYS,
@@ -217,6 +217,7 @@ def _rewrite_mark_names(connection: sqlite3.Connection, case_id: str, tag_id: in
     ).fetchall()
     timestamp = now_iso()
     writer = actor or "local-user"
+    history: list[dict[str, object]] = []
     for row in rows:
         previous = review_history_snapshot(row)
         names = tag_names_for_ids(connection, _tag_ids_of(row["tag_ids_json"]))
@@ -224,17 +225,18 @@ def _rewrite_mark_names(connection: sqlite3.Connection, case_id: str, tag_id: in
             "UPDATE review_mark SET tags_json = ?, reviewer = ?, updated_at = ? WHERE id = ?",
             (json.dumps(names, ensure_ascii=False), writer, timestamp, int(row["id"])),
         )
-        insert_review_history(
-            connection,
-            case_id=case_id,
-            review_citation_id=str(row["citation_id"]),
-            target_type=str(row["target_type"]),
-            target_id=str(row["target_id"]),
-            previous_review=previous,
-            current_review=_snapshot(previous, tags=names, reviewer=writer, updated_at=timestamp),
-            actor=writer,
-            changed_at=timestamp,
+        history.append(
+            {
+                "review_citation_id": str(row["citation_id"]),
+                "target_type": str(row["target_type"]),
+                "target_id": str(row["target_id"]),
+                "previous_review": previous,
+                "current_review": _snapshot(previous, tags=names, reviewer=writer, updated_at=timestamp),
+                "actor": writer,
+                "changed_at": timestamp,
+            }
         )
+    append_review_history(connection, case_id, history)
     return len(rows)
 
 
@@ -383,6 +385,7 @@ def _apply_tag_changes(
     changed = 0
     created = 0
     remove = set(remove_ids)
+    history: list[dict[str, object]] = []
     for target in targets:
         target_type, target_id = str(target["target_type"]), str(target["target_id"])
         existing = connection.execute(
@@ -453,18 +456,19 @@ def _apply_tag_changes(
                 (names_json, json.dumps(new_ids), reviewer, *workflow.values(), timestamp, int(existing["id"])),
             )
             current = _snapshot(previous, tags=names, reviewer=reviewer, updated_at=timestamp, **workflow)
-        insert_review_history(
-            connection,
-            case_id=case_id,
-            review_citation_id=citation_id,
-            target_type=target_type,
-            target_id=target_id,
-            previous_review=previous,
-            current_review=current,
-            actor=actor or "local-user",
-            changed_at=timestamp,
+        history.append(
+            {
+                "review_citation_id": citation_id,
+                "target_type": target_type,
+                "target_id": target_id,
+                "previous_review": previous,
+                "current_review": current,
+                "actor": actor or "local-user",
+                "changed_at": timestamp,
+            }
         )
         changed += 1
+    append_review_history(connection, case_id, history)
     return {"changed_count": changed, "created_count": created}
 
 

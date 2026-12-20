@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 
 from .base import CaseDatabaseError
 from .review_verdict import verdict_select_sql
@@ -32,12 +32,13 @@ __all__ = [
     "EXPECTATION_KEYS",
     "EXPECTED_UPDATED_AT_KEY",
     "EXPECTED_VERSION_KEY",
-    "HISTORY_VERSION_SQL",
     "RelevantCountChangedError",
     "ReviewConflictError",
+    "history_versions",
     "mark_version",
     "review_conflicts",
     "stored_mark_states",
+    "wanted_target_chunks",
 ]
 
 # A mark toggled back to its defaults (status ``unreviewed``, no note/tags,
@@ -58,10 +59,6 @@ EXPECTATION_KEYS = (EXPECTED_VERSION_KEY, EXPECTED_UPDATED_AT_KEY)
 _LOCATOR_KEYS = ("collection", "kind", "locator")
 # History versions a conflict lists (newest first).
 _CHANGES_LIMIT = 20
-HISTORY_VERSION_SQL = (
-    "(SELECT COALESCE(MAX(h.version), 0) FROM review_mark_history h WHERE h.case_id = review_mark.case_id "
-    "AND h.target_type = review_mark.target_type AND h.target_id = review_mark.target_id)"
-)
 
 
 class ReviewConflictError(CaseDatabaseError):
@@ -99,11 +96,47 @@ def _expected_version(value: object) -> int:
     raise CaseDatabaseError("expected_version must be a non-negative integer")
 
 
+# WHY: targets are bound as one JSON list per chunk, so no target count reaches SQLite's variable limit
+# (999 on old builds, lowered on some); the chunk only bounds one statement's JSON text.
+_TARGET_CHUNK = 5000
+_WANTED_SQL = (
+    "WITH wanted(target_type, target_id) AS (SELECT json_extract(value, '$[0]'), json_extract(value, '$[1]') "
+    "FROM json_each(?)) "
+)
+
+
+def wanted_target_chunks(targets: Iterable[tuple[str, str]]) -> Iterator[tuple[str, list[str]]]:
+    """``WITH wanted(target_type, target_id) AS (...)`` and its one parameter (a JSON list), per target chunk."""
+    pairs = list(dict.fromkeys(targets))
+    for start in range(0, len(pairs), _TARGET_CHUNK):
+        yield _WANTED_SQL, [json.dumps(pairs[start : start + _TARGET_CHUNK], ensure_ascii=False)]
+
+
+def history_versions(
+    connection: sqlite3.Connection, case_id: str, targets: Iterable[tuple[str, str]]
+) -> dict[tuple[str, str], int]:
+    """Each target's newest history version (its version token), read for these targets only, in chunks.
+
+    WHY: the review board's pages and the conflict checks need the token of the marks they show or
+    write, not of the whole case: one covering-index seek per listed target, after the page is cut.
+    A target never written is not in the map.
+    """
+    versions: dict[tuple[str, str], int] = {}
+    for wanted, params in wanted_target_chunks(targets):
+        for target_type, target_id, version in connection.execute(
+            f"{wanted}SELECT wanted.target_type, wanted.target_id, (SELECT MAX(h.version) FROM review_mark_history h "
+            "WHERE h.case_id = ? AND h.target_type = wanted.target_type AND h.target_id = wanted.target_id) FROM wanted",
+            (*params, case_id),
+        ):
+            if version is not None:
+                versions[(str(target_type), str(target_id))] = int(version)
+    return versions
+
+
 def _mark_row(connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str) -> sqlite3.Row | None:
     return connection.execute(
         "SELECT status, include_in_report, note, tags_json, reviewer, updated_at, "
-        f"{verdict_select_sql(connection)}, {HISTORY_VERSION_SQL} AS history_version, "
-        f"{ACTIVE_MARK_SQL} AS active FROM review_mark "
+        f"{verdict_select_sql(connection)}, {ACTIVE_MARK_SQL} AS active FROM review_mark "
         "WHERE case_id = ? AND target_type = ? AND target_id = ? LIMIT 1",
         (case_id, target_type, target_id),
     ).fetchone()
@@ -111,12 +144,9 @@ def _mark_row(connection: sqlite3.Connection, case_id: str, target_type: str, ta
 
 def mark_version(connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str) -> int:
     """The mark's version token: its newest history version (cleared or hidden marks too), ``0`` for no mark."""
-    row = _mark_row(connection, case_id, target_type, target_id)
-    return int(row["history_version"] or 0) if row is not None else 0
-
-
-# WHY: two bound values per target: 400 targets stay under SQLite's oldest 999-variable limit.
-_TARGET_PAIR_CHUNK = 400
+    if _mark_row(connection, case_id, target_type, target_id) is None:
+        return 0
+    return history_versions(connection, case_id, [(target_type, target_id)]).get((target_type, target_id), 0)
 
 
 def stored_mark_states(
@@ -130,11 +160,7 @@ def stored_mark_states(
     """
     pairs = list(dict.fromkeys(targets))
     marks: dict[tuple[str, str], dict[str, object]] = {}
-    versions: dict[tuple[str, str], int] = {}
-    for start in range(0, len(pairs), _TARGET_PAIR_CHUNK):
-        chunk = pairs[start : start + _TARGET_PAIR_CHUNK]
-        wanted = f"WITH wanted(target_type, target_id) AS (VALUES {', '.join(['(?, ?)'] * len(chunk))}) "
-        params = [value for pair in chunk for value in pair]
+    for wanted, params in wanted_target_chunks(pairs):
         cursor = connection.execute(
             f"{wanted}SELECT review_mark.* FROM wanted JOIN review_mark ON review_mark.case_id = ? "
             "AND review_mark.target_type = wanted.target_type AND review_mark.target_id = wanted.target_id",
@@ -144,14 +170,7 @@ def stored_mark_states(
         for values in cursor:
             mark = dict(zip(columns, values))
             marks[(str(mark["target_type"]), str(mark["target_id"]))] = mark
-        for target_type, target_id, version in connection.execute(
-            f"{wanted}SELECT wanted.target_type, wanted.target_id, MAX(h.version) FROM wanted "
-            "JOIN review_mark_history h ON h.case_id = ? AND h.target_type = wanted.target_type "
-            "AND h.target_id = wanted.target_id GROUP BY 1, 2",
-            (*params, case_id),
-        ):
-            versions[(str(target_type), str(target_id))] = int(version or 0)
-    return marks, versions
+    return marks, history_versions(connection, case_id, pairs)
 
 
 def _current_mark(connection: sqlite3.Connection, case_id: str, target_type: str, target_id: str) -> dict[str, object]:
@@ -189,7 +208,7 @@ def _current_mark(connection: sqlite3.Connection, case_id: str, target_type: str
         "updated_at": updated_at,
         "status_by": str(row["status_by"] or ""),
         "status_at": str(row["status_at"] or ""),
-        "version": int(row["history_version"] or 0),
+        "version": history_versions(connection, case_id, [(target_type, target_id)]).get((target_type, target_id), 0),
         EXPECTED_UPDATED_AT_KEY: updated_at,
     }
 
