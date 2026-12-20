@@ -177,12 +177,12 @@ def build_case_db_router(
 
         Reads the run's canonical case DB (``rapidtriage-case.db``; the
         persisted run case, or ``run-<run_id>`` from ``/case-db/ensure``) and
-        the case-review JSON without creating either.
+        the case-review JSON without creating either. Like the report summary, a case DB that
+        cannot be read is 503 and a damaged case.json 409, never a zero that reads as "no verdicts".
         """
         job = get_job(store, run_id)
         if job.summary is None:
             raise HTTPException(status_code=409, detail=run_not_finished_message(job))
-        output_dir = served_run_output_dir(job)
         database_path, case_id = canonical_run_case(job.summary, run_id)
         by_status: dict[str, int] = {}
         db_include = 0
@@ -207,24 +207,16 @@ def build_case_db_router(
                             db_include += int(count)
                 finally:
                     connection.close()
-            except sqlite3.Error:
-                by_status = {}
-                db_include = 0
-                cleared = 0
-        bookmarks = 0
-        bookmarks_in_report = 0
-        case_json = output_dir / "rapidtriage-case.json"
-        if case_json.is_file():
-            try:
-                payload = json.loads(case_json.read_text(encoding="utf-8"))
-                items = payload.get("bookmarks") if isinstance(payload, dict) else None
-                if isinstance(items, list):
-                    bookmarks = len(items)
-                    bookmarks_in_report = sum(
-                        1 for item in items if isinstance(item, dict) and bookmark_in_report(item)
-                    )
-            except (OSError, json.JSONDecodeError):
-                pass
+            except sqlite3.Error as exc:
+                raise HTTPException(status_code=503, detail=f"판정 목록을 읽지 못했습니다: {exc}") from exc
+        try:
+            case_payload = load_case_payload_or_empty(default_case_path(store, run_id))
+        except OSError as exc:
+            raise HTTPException(status_code=503, detail=f"사례 파일을 읽지 못했습니다: {exc}") from exc
+        items = case_payload.get("bookmarks")
+        bookmark_items = [item for item in items if isinstance(item, Mapping)] if isinstance(items, list) else []
+        bookmarks = len(bookmark_items)
+        bookmarks_in_report = sum(1 for item in bookmark_items if bookmark_in_report(item))
         return {
             "command": "case-db.review-counts",
             "run_id": run_id,

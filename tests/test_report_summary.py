@@ -96,6 +96,23 @@ class ReportSummaryTests(unittest.TestCase):
         self.assertEqual(response.status_code, 503, response.text)
         self.assertIn("판정 목록을 읽지 못했습니다", response.json()["detail"])
 
+    def test_review_counts_unreadable_review_sources_are_errors_not_zero(self) -> None:
+        url = f"/api/runs/{self.run_id}/review-counts"
+        self.case_json.write_text("{", encoding="utf-8")
+        self.assertEqual(self.client.get(url).status_code, 409)
+        self.case_json.chmod(0)
+        try:
+            response = self.client.get(url)
+        finally:
+            self.case_json.chmod(0o600)
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertIn("사례 파일을 읽지 못했습니다", response.json()["detail"])
+        self.case_json.unlink()
+        self.database.write_bytes(b"not a sqlite database" * 64)
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertIn("판정 목록을 읽지 못했습니다", response.json()["detail"])
+
 
 if __name__ == "__main__":
     unittest.main()

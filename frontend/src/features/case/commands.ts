@@ -24,6 +24,8 @@ export interface CaseCommandFacts {
   reportCandidates: number | undefined;
   /** WHY: the server's per-export cap, from the same response schema as `reportCandidates`. */
   reportMaxItems: number | undefined;
+  /** WHY: an unreadable verdict list must not read as "ready to export" (undefined = still loading). */
+  reportCountsError?: string;
 }
 
 /**
@@ -187,6 +189,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
           runIsActive: ctx.runIsActive,
           reportCandidates: facts.reportCandidates,
           reportMaxItems: facts.reportMaxItems,
+          reportCountsError: facts.reportCountsError,
         }),
       run: async (ctx) => {
         if (!ctx.runId) return;

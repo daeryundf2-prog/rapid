@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { resetAppStore, useAppStore } from "../../state/store";
 import { mockFetch, renderWithQuery } from "../case/testUtils";
@@ -74,4 +74,26 @@ it("does not present an unqueried count as zero or a stale rule as a case findin
     category: "matched",
     report: true,
   });
+});
+it("an unreadable review list is an alert with the server's reason and a retry, not a count", async () => {
+  let reviewCalls = 0;
+  mockFetch({
+    "GET /api/runs/r3/summary": { summary: { counts: { docs: 0 } } },
+    "GET /api/runs/r3/review-counts": () => {
+      reviewCalls += 1;
+      return reviewCalls === 1
+        ? new Response(JSON.stringify({ detail: "판정 목록을 읽지 못했습니다: file is not a database" }), {
+            status: 503,
+            headers: { "content-type": "application/json" },
+          })
+        : { exists: true, by_status: { "needs-review": 2 } };
+    },
+  });
+  renderWithQuery(<FirstLook runId="r3" compact />);
+  const alert = await screen.findByRole("alert");
+  expect(alert.textContent).toContain("판정 목록을 읽지 못했습니다: file is not a database");
+  expect(screen.getByTestId("first-review").textContent).not.toMatch(/\d건/);
+  fireEvent.click(within(alert).getByRole("button", { name: "다시 불러오기" }));
+  await waitFor(() => expect(screen.getByTestId("first-review").textContent).toContain("2건"));
+  expect(screen.queryByRole("alert")).toBeNull();
 });

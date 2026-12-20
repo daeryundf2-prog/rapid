@@ -89,10 +89,13 @@ export function exportDisabledReason(
     runIsActive: boolean;
     reportCandidates: number | undefined;
     reportMaxItems: number | undefined;
+    reportCountsError?: string;
   },
 ): string | undefined {
   if (!state.runId) return "열린 케이스가 없습니다";
   if (state.runIsActive) return "실행이 끝난 뒤에 내보낼 수 있습니다";
+  if (action.needsCandidates && state.reportCountsError !== undefined)
+    return `보고서 포함 건수를 확인하지 못했습니다: ${state.reportCountsError}`;
   if (action.needsCandidates && state.reportCandidates === 0) return NO_CANDIDATES_REASON;
   if (action.needsCandidates) return reportCapNotice(state.reportCandidates, state.reportMaxItems);
   return undefined;

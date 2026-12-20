@@ -138,6 +138,12 @@ export function ReviewPanel() {
   return (
     <div className="stage-panel" data-testid="review-panel">
       <h2 id="review-status-title">판정</h2>
+      {counts.isError ? (
+        <ErrorState
+          message={`판정 건수를 확인하지 못했습니다. ${errorText(counts.error)}`}
+          onRetry={() => void counts.refetch()}
+        />
+      ) : null}
       <ul aria-labelledby="review-status-title">
         <li>
           {link(
