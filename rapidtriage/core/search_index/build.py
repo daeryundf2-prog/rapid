@@ -1366,7 +1366,9 @@ def build_search_index(
         if meta.get("index_version") != INDEX_VERSION or _requires_office_text_rebuild(meta, summary):
             mode = "full"  # WHY: existing document evidence can't be refreshed by analysis-only updates.
         else:
-            return _build_incremental(output_dir, summary, target, list(analysis_ids or []), hooks, domain_of or default_domain_of, started)
+            return _build_incremental(
+                output_dir, summary, target, list(analysis_ids or []), hooks, domain_of or default_domain_of, started, load_state,
+            )
     if mode != "full":
         raise ValueError(f"unknown search index build mode: {mode}")
     outputs = run_outputs(summary)
@@ -1574,12 +1576,20 @@ def _build_incremental(
     hooks: BuildHooks,
     domain_of: Callable[[str, str], str],
     started: float,
+    load_state: Callable[[Path, str], Mapping[str, object] | None] | None,
 ) -> dict[str, object]:
-    """Refresh only persisted terminal states, never an orphaned progress projection."""
+    """Replace the rows of ``analysis_ids`` (every indexable analysis when empty) in place.
+
+    An analysis counts exactly as in the full build and :func:`stale_reasons`: its state as
+    ``load_state`` serves it. One still active keeps its earlier rows and is listed as unrefreshed.
+    """
+    # WHY: a restart serves an orphaned running analysis as failed with its flushed evidence rows, which
+    # review, scan search and the full build already use; reading only the raw checkpoint here left the
+    # index stale until a full rebuild.
     requested = [analysis_id for analysis_id in analysis_ids if ANALYSIS_ID_RE.fullmatch(analysis_id)]
     available = {
         item["analysis_id"]: item
-        for item in indexable_analyses(output_dir, analysis_ids=requested if analysis_ids else None)
+        for item in indexable_analyses(output_dir, load_state, analysis_ids=requested if analysis_ids else None)
     }
     if not analysis_ids:
         requested = list(available)
