@@ -734,8 +734,8 @@ Units are in 512-byte sectors
             progress.set_plan(build_run_plan(mode="fraud"))
             report = image_extract_reporter(progress, interval=0.0)
             # Windows: os.replace onto a file another process has open raises PermissionError.
-            with patch("rapidtriage.core.run.progress.os.replace", side_effect=PermissionError("locked")), patch(
-                "rapidtriage.core.run.progress.time.sleep"
+            with patch("rapidtriage.core.atomic_files.os.replace", side_effect=PermissionError("locked")), patch(
+                "rapidtriage.core.atomic_files.time.sleep"
             ):
                 report({"files": 5, "bytes": 50})
             self.assertEqual(find_task(read_run_progress(output_dir)["plan"], "image-extract")["rows_so_far"], 0)

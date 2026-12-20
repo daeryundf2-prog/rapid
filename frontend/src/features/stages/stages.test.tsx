@@ -736,11 +736,14 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
                 created_at: "2026-12-20T00:00:00Z",
               },
             })
-          : jsonResponse({ detail: "판정 목록을 읽지 못했습니다. (오류 기록 crash-20261220T000000Z-0a1b2c3d)" }, 503),
+          : jsonResponse(
+              { detail: "판정 목록을 읽지 못했습니다. (오류 기록 crash-20261220T000000Z-0a1b2c3d)" },
+              503,
+            ),
       "/output-files": () => jsonResponse({ files: [] }),
     });
     renderWithClient(<ReportPage />);
-    // WHY: without the notice the page silently showed no undo, as if there were nothing to take back.
+    // WHY: without the notice the page silently showed no undo, as if no bulk verdict change were there to take back.
     const notice = await screen.findByTestId("report-include-relevant-last-error");
     expect(notice.textContent).toContain("마지막 일괄 포함 기록을 확인하지 못해");
     available = true;

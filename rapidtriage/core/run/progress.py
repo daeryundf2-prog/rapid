@@ -759,10 +759,10 @@ class RunProgress:
         if not self._active:
             return
         try:
-            # WHY: the run's output folder is made by the run; progress never recreates one that was removed.
+            # WHY: the run's output folder (its artifact outputs) is made by the run; progress never recreates one that was removed.
             if not self.path.parent.is_dir():
                 raise FileNotFoundError(f"run output folder does not exist: {self.path.parent}")
-            # WHY: Windows refuses to replace a file another process (the web API) has open for reading; the helper retries.
+            # WHY: Windows refuses to replace a file another process (the web API) has open for reading; the helper retries and the file's bytes stay whole.
             atomic_write_json(self.path, self._payload, attempts=REPLACE_ATTEMPTS)
         except Exception as exc:  # progress must never fail the run
             if len(self._write_errors) < MAX_PROGRESS_WRITE_ERRORS:

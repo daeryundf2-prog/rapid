@@ -112,7 +112,7 @@ class TamperedPendingRecordTests(unittest.TestCase):
             "token": "1" * 32,
             "written_sha256": hashlib.sha256(current.encode("utf-8")).hexdigest(),
             "previous": {"case_json": json.dumps(_case("restored")), "audit": None},
-            # WHY: extra keys naming paths are not read: what is put back is always derived from the case JSON's own path.
+            # WHY: extra keys naming paths are not part of the record format and are not read: what is put back is always derived from the case JSON's own path.
             "files": [{"path": str(self.outside), "text": "pwned"}],
             "path": str(self.outside),
         }
@@ -276,7 +276,7 @@ class CrashedWriteFolderTests(unittest.TestCase):
         return bool(json.loads(case_path.read_text(encoding="utf-8"))["bookmarks"][0]["review"]["include_in_report"])
 
     def test_a_moved_folder_keeps_a_write_its_db_committed(self) -> None:
-        # WHY: the round-14 record named the DB by absolute path; after a move it was "missing", so a committed write was reverted.
+        # WHY: the round-14 record named the DB by absolute path; after a move it was "missing", so a committed verdict write was reverted.
         _source, case_path, _state = self.copy_of("after-commit", "moved")
         self.assertTrue(pending_case_json_write_path(case_path).exists())
         self.assertTrue(load_case_payload(case_path)["bookmarks"][0]["review"]["include_in_report"])
@@ -293,7 +293,7 @@ class CrashedWriteFolderTests(unittest.TestCase):
         _settle(case_path)
         self.assertEqual(case_path.read_text(encoding="utf-8"), state["case"])
         self.assertEqual(audit_path_for(case_path).read_text(encoding="utf-8"), state["audit"])
-        # WHY: the folder it was moved from is not the case's any more; nothing is written there.
+        # WHY: the folder it was moved from is not the case's any more; no evidence file is written there.
         self.assertEqual(original_case.read_bytes(), original_before)
         self.assertTrue(pending_case_json_write_path(original_case).exists())
 
@@ -337,7 +337,7 @@ class CrashedWriteFolderTests(unittest.TestCase):
         payload = load_case_payload(case_path)
         elapsed = time.monotonic() - started
         self.assertLess(elapsed, 3.0)
-        # WHY: the DB never committed the include, so the read answers the case JSON as it was before it.
+        # WHY: the DB never committed the include verdict, so the read answers the case JSON as it was before it.
         self.assertFalse(payload["bookmarks"][0]["review"]["include_in_report"])
         self.assertEqual(json.loads(state["case"])["bookmarks"][0]["review"], payload["bookmarks"][0]["review"])
         self.assertEqual(case_path.read_bytes(), on_disk)

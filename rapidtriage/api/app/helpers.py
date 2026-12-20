@@ -923,7 +923,7 @@ def failure_detail(exc: BaseException, message: str, *, route: str) -> str:
     """
     try:
         crash_id = write_crash_report(exc, context={"component": "web-api", "route": route})["crash_id"]
-    except Exception:  # the answer must still go out when the crash report cannot be written
+    except Exception:  # WHY: the 503 still goes out when the crash report cannot be written; the log keeps the SQLite or OS error.
         LOGGER.exception("crash report for %s not written", route)
         return message
     return f"{message} (오류 기록 {crash_id})"

@@ -58,11 +58,11 @@ _COMMIT_TABLE_SQL = (
     f"CREATE TABLE IF NOT EXISTS {CASE_JSON_COMMIT_TABLE} (token TEXT PRIMARY KEY, committed_at TEXT NOT NULL) "
     "WITHOUT ROWID"
 )
-# WHY: version 1 (round 14) named absolute paths to restore; such a record is refused, never followed.
+# WHY: the version-1 record format (round 14) named absolute paths to restore; such a record is refused, never followed.
 _PENDING_VERSION = 2
 _TOKEN = re.compile(r"[0-9a-f]{32}")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
-# WHY: a reader that sees the case JSON or its pending record replaced while it reads starts over; a writer
+# WHY: a reader that sees the case JSON (its bookmark verdicts) or its pending record replaced while it reads starts over; a writer
 # replaces each at most a few times per write, so a few attempts (about a second) always find a quiet moment.
 READ_ATTEMPTS = 50
 READ_RETRY_SECONDS = 0.02

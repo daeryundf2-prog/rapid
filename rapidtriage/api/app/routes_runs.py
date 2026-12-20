@@ -1610,7 +1610,7 @@ def build_runs_router(
             manifest["requested_records_basis"] = "client selection, not verified source offsets; whole files"
             for entry in [*manifest["entries"], *manifest["skipped"]]:
                 entry["requested_records"] = requested.get(entry["original_path"], [])
-        # Who exported originals (the server's actor; GAP-5); the manifest is the export's record, so a
+        # WHY: who exported originals (the server's actor; GAP-5); the manifest is the export's evidence record, so a
         # crash mid-write must leave the previous manifest, never a truncated one.
         manifest["requested_by"] = server_actor() or "local-user"
         atomic_write_json(target / DEFAULT_EXTRACT_MANIFEST_NAME, manifest)

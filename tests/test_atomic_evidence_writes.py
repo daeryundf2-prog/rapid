@@ -86,7 +86,7 @@ class EvidenceWritersUseAtomicFilesTests(unittest.TestCase):
 
             with mock.patch.object(artifact_export, "compute_hashes_fresh", fail_on_second), self.assertRaises(OSError):
                 artifact_export.write_artifact_export_manifest(manifest, [first, second])
-            # WHY: written in place, the manifest was truncated to its header and first row.
+            # WHY: written in place, the evidence manifest was truncated to its header and first row.
             self.assertEqual(manifest.read_bytes(), before)
             self.assertEqual(sorted(path.name for path in folder.iterdir()), sorted([first.name, second.name, manifest.name]))
             artifact_export.write_artifact_export_manifest(manifest, [first, second])

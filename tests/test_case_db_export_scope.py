@@ -36,7 +36,7 @@ class CaseDbExportScopeTests(unittest.TestCase):
             include_in_report=True,
             reviewer="kim",
         )
-        # WHY: a second version of one mark, so the export's history read has more than one row per target.
+        # WHY: a second version of one verdict mark, so the export's history read has more than one row per target.
         cls.database.mark_review(
             case_id="run-output", target_type="artifact", target_id=artifacts[0], status="relevant", note="다시 봄",
             include_in_report=True, reviewer="lee",
@@ -51,7 +51,7 @@ class CaseDbExportScopeTests(unittest.TestCase):
         export = self.database.export_reviewed_items(case_id="run-output", max_items=5)
         summary = export["summary"]
         self.assertEqual(len(export["items"]), 5)
-        # WHY: the 5,000 cap used to cut the list silently: the counts described only the exported rows.
+        # WHY: the 5,000 cap used to cut the verdict list silently: the counts described only the exported rows.
         self.assertEqual(
             (summary["exported_item_count"], summary["matched_item_count"], summary["max_items"], summary["truncated"]),
             (5, self.selected, 5, True),
@@ -78,7 +78,7 @@ class CaseDbExportScopeTests(unittest.TestCase):
             export = self.database.export_reviewed_items(case_id="run-output")
         history_reads = [sql for sql in statements if "FROM review_mark_history" in sql or "JOIN review_mark_history" in sql]
         artifact_reads = [sql for sql in statements if "FROM artifact" in sql and "WHERE" in sql and "case_id" in sql]
-        # WHY: two queries per exported mark before (15 marks: 15 history reads, 15 target reads).
+        # WHY: two queries per exported verdict mark before (15 marks: 15 history reads, 15 target reads).
         self.assertLessEqual(len(history_reads), 2)
         self.assertLessEqual(len(artifact_reads), 2)
         histories = {item["target_id"]: item["review_history"] for item in export["items"] if item["target_type"] == "artifact"}

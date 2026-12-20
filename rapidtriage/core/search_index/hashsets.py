@@ -158,7 +158,7 @@ def create_hash_set(*, name: str, label: str, data: bytes, filename: str = "", u
         "rejected_lines": rejected,
         "uploaded_by": uploaded_by or None,
     }
-    # WHY: a crash or full disk while building leaves no half-written set under the final name; the set appears whole or not at all.
+    # WHY: a crash or full disk while building leaves no half-written SQLite set under the final name; the set appears whole or not at all.
     with atomic_output(final) as temporary:
         connection = sqlite3.connect(str(temporary))
         try:

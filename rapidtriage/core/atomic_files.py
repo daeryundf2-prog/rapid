@@ -36,7 +36,7 @@ LOGGER = logging.getLogger(__name__)
 
 REPLACE_ATTEMPTS = 20
 REPLACE_RETRY_SECONDS = 0.05
-# WHY: a waiting replace (``wait_seconds``) backs off to at most this between tries.
+# WHY: a waiting replace (``wait_seconds``) of an evidence file backs off to at most this between tries.
 REPLACE_MAX_BACKOFF_SECONDS = 1.0
 STALE_TEMP_SECONDS = 3600
 # WHY: a large CLI result (tens of MB of JSON) is streamed into the temp file in byte buffers, not built as one string.

@@ -93,7 +93,7 @@ describe("tagged exports", () => {
   });
   it("does not quietly export a partial case after a storage error", async () => {
     installFetch({
-      "/review-map": () => jsonResponse({ error: "unreadable", marks: [] }),
+      "/review-map": () => jsonResponse({ detail: "판정 목록을 읽지 못했습니다." }, 503),
       "/case": () => jsonResponse({ case: null }),
     });
     await expect(fetchReviewRows("r")).rejects.toThrow();

@@ -608,9 +608,9 @@ class KoreanSubstringSearchTests(unittest.TestCase):
         # WHY: SQLite lower() leaves "É" as is while Python folds the term to "é": the old scan found neither document.
         matches = search_indexed_documents(connection, "c", ["ét"], 10)
         self.assertEqual([match["citation_id"] for match in matches], ["C-0", "C-1"])
-        # WHY: the preview is cut around the match in the original text, not at the start of the body.
+        # WHY: the preview is cut around the match offset in the original text, not at the start of the body.
         self.assertTrue(matches[0]["preview"].startswith("x" * 40 + "Été"))
-        # WHY: full case folding: "ß" folds to "ss", which "STRASSE" contains.
+        # WHY: full case folding per the Unicode specification: "ß" folds to "ss", which "STRASSE" contains.
         self.assertEqual([match["citation_id"] for match in search_indexed_documents(connection, "c", ["ß"], 10)], ["C-2"])
 
 

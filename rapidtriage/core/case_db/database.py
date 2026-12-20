@@ -1842,7 +1842,7 @@ class CaseDatabase:
             items = build_review_export_items(
                 connection, normalized_case_id, [review_mark_to_dict(row) for row in review_rows]
             )
-            # WHY: the export lists at most ``max_items`` marks, but its tallies describe every selected mark and
+            # WHY: the export lists at most ``max_items`` verdict marks, but its tallies describe every selected mark and
             # it says how many were left out, so a cut list never reads as the whole selection.
             status_counts: dict[str, int] = {}
             verification_counts: dict[str, int] = {}

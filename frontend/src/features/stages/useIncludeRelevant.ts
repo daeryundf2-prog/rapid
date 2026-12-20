@@ -36,7 +36,7 @@ export interface IncludeRelevant {
   confirm: () => Promise<void>;
   undoLast: () => Promise<void>;
   /**
-   * WHY: the server's last undoable bulk include could not be read (e.g. a 503 while the case DB is busy); the
+   * WHY: the server's last undoable bulk include could not be read (e.g. a 503 while the SQLite case DB is busy); the
    * page says so instead of silently showing no undo, and `recheckLast` asks again.
    */
   lastUnknown: boolean;

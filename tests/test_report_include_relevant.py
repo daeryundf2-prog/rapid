@@ -200,7 +200,7 @@ class IncludeRelevantTests(unittest.TestCase):
         self.assertEqual((self.left_out(), self.versions()), (3, before))
         self.assertFalse(load_case_payload(self.case_json)["bookmarks"][0]["review"]["include_in_report"])
         self.assertTrue(pending.exists())
-        # WHY: the next write to case.json settles the record first.
+        # WHY: the next write to case.json settles the pending verdict record first.
         written = self.client.post(
             f"/api/runs/{self.run_id}/bookmarks",
             json={"source": "files", "pointer": "/candidates/0", "note": "다음 쓰기"},
@@ -299,7 +299,7 @@ class IncludeRelevantTests(unittest.TestCase):
         failure = sqlite3.DatabaseError("database disk image is malformed")
         with mock.patch("rapidtriage.api.app.routes_case_db.review_map_entries", side_effect=failure):
             response = self.client.get(f"/api/runs/{self.run_id}/review-map", params={"limit": 100, "after": 0})
-        # WHY: a 200 with no marks and an "error" field read as "nothing reviewed yet" to any client not checking it.
+        # WHY: a 200 with no verdict marks and an "error" field read as "nothing reviewed yet" to any client not checking it.
         self.assertEqual(response.status_code, 503, response.text)
         self.assertRegex(response.json()["detail"], r"^판정 목록을 읽지 못했습니다\. \(오류 기록 crash-[0-9TZ]+-[0-9a-f]{8}\)$")
         self.assertNotIn("malformed", response.text)
