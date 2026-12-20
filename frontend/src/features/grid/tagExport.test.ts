@@ -68,22 +68,28 @@ describe("tagged exports", () => {
     const value = " \u200B\u0001=1+2";
     expect(csvCell(value)).toBe(`'${value}`);
   });
-  it("lists past 5,000 marks and refuses a partial board beyond the API ceiling", async () => {
-    let truncated = false;
-    installFetch({
-      "/review-map": (url) =>
-        jsonResponse({
-          marks: Array.from(
-            { length: Math.min(5007, Number(url.searchParams.get("limit") || 5000)) },
-            (_, i) => ({ ...raw, target_id: String(i), locator: `/artifacts/${i}` }),
-          ),
-          truncated: truncated || !url.searchParams.get("limit"),
-        }),
+  it("lists every mark past the old 50,000 ceiling by reading the review map in pages", async () => {
+    const total = 60_007;
+    const calls = installFetch({
+      "/review-map": (url) => {
+        const after = Number(url.searchParams.get("after"));
+        const limit = Number(url.searchParams.get("limit"));
+        const end = Math.min(total, after + limit);
+        return jsonResponse({
+          marks: Array.from({ length: end - after }, (_, i) => ({
+            ...raw,
+            target_id: String(after + i),
+            locator: `/artifacts/${after + i}`,
+          })),
+          truncated: false,
+          next_after: end < total ? end : null,
+        });
+      },
       "/case": () => jsonResponse({ case: null }),
     });
-    expect((await fetchReviewRows("r")).total).toBe(5007);
-    truncated = true;
-    await expect(fetchReviewRows("r")).rejects.toThrow();
+    expect((await fetchReviewRows("r")).total).toBe(total);
+    // WHY: 10,000 verdict marks per page, so 60,007 marks are seven page requests and none is left out.
+    expect(calls.filter((call) => call.url.includes("/review-map"))).toHaveLength(7);
   });
   it("does not quietly export a partial case after a storage error", async () => {
     installFetch({
