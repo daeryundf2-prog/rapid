@@ -92,8 +92,8 @@ test("report checklist distinguishes an unavailable review board from zero candi
   expect(bookmark.ok(), await bookmark.text()).toBe(true);
 
   let offline = false;
-  const reviewMap = `**/api/runs/${runId}/review-map?*`;
-  await page.route(reviewMap, (route) =>
+  const summary = `**/api/runs/${runId}/report-summary*`;
+  await page.route(summary, (route) =>
     offline
       ? route.fulfill({ status: 503, json: { detail: "review list temporarily offline" } })
       : route.continue(),
@@ -105,7 +105,7 @@ test("report checklist distinguishes an unavailable review board from zero candi
   const started = performance.now();
   await Promise.all([
     page.waitForResponse(
-      (response) => response.url().includes(`/api/runs/${runId}/review-map?`) && response.status() === 503,
+      (response) => response.url().includes(`/api/runs/${runId}/report-summary`) && response.status() === 503,
     ),
     page.locator('[data-stage="report"]').click(),
   ]);
@@ -137,5 +137,20 @@ test("report checklist distinguishes an unavailable review board from zero candi
   await expect(checklist).toBeFocused();
   const retryMs = performance.now() - retryStarted;
   await page.screenshot({ path: info.outputPath("review-recovered.png") });
-  console.log(JSON.stringify({ flow: "report-review-recovery", failedMs, retryMs }));
+
+  // The formal report generated right after the recovery carries what the recovered page showed.
+  await page.getByTestId("report-export-primary").click();
+  const dialog = page.getByRole("dialog", { name: "보고서 내보내기" });
+  await expect(dialog.getByText("보고서 포함 1건")).toBeVisible();
+  await dialog.getByLabel("보고서 형식").selectOption("md");
+  const [download] = await Promise.all([
+    page.waitForEvent("download"),
+    dialog.getByTestId("export-submit").click(),
+  ]);
+  const report = readFileSync(await download.path()).toString("utf8");
+  expect(report).toContain("- 보고서 포함 후보 수: 1");
+  expect(report).toContain(note);
+  console.log(
+    JSON.stringify({ flow: "report-review-recovery", failedMs, retryMs, reportBytes: report.length }),
+  );
 });

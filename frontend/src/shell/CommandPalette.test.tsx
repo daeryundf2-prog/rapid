@@ -62,7 +62,7 @@ describe("CommandPalette", () => {
     });
     const post = vi.fn(() => request);
     vi.stubGlobal("fetch", post);
-    registerCaseCommands({ reportCandidates: 0 });
+    registerCaseCommands({ reportCandidates: 0, reportMaxItems: 5000 });
     render(
       <>
         <CommandButton command="case.sample" />

@@ -48,7 +48,7 @@ describe("landing card (visual-polish S10)", () => {
   });
 
   it("start actions: 케이스 만들기 first, the quick run labelled 케이스 없이 빠른 처리 작업 (E1)", () => {
-    const unregister = registerCaseCommands({ reportCandidates: undefined });
+    const unregister = registerCaseCommands({ reportCandidates: undefined, reportMaxItems: undefined });
     renderWithQuery(<Landing />);
     const names = screen
       .getAllByRole("button")
@@ -141,7 +141,7 @@ describe("landing card (visual-polish S10)", () => {
   });
 
   it("one primary start; 열기 · 빠른 처리 작업 · 샘플 are one quieter group", () => {
-    const unregister = registerCaseCommands({ reportCandidates: undefined });
+    const unregister = registerCaseCommands({ reportCandidates: undefined, reportMaxItems: undefined });
     renderWithQuery(<Landing />);
     expect(screen.getByTestId("landing-create").className).toContain("primary");
     const group = screen.getByRole("group", { name: "다른 시작 방법" });
@@ -174,7 +174,7 @@ describe("landing card (visual-polish S10)", () => {
   });
 
   it("start actions carry their icons: open = folder, run = play, sample = package (B2 #6)", () => {
-    const unregister = registerCaseCommands({ reportCandidates: undefined });
+    const unregister = registerCaseCommands({ reportCandidates: undefined, reportMaxItems: undefined });
     renderWithQuery(<Landing />);
     const icon = (testId: string) =>
       screen.getByTestId(testId).querySelector("svg")?.getAttribute("data-icon");

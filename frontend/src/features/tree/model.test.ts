@@ -107,6 +107,7 @@ const review: ReviewCounts = {
   include_in_report: 2,
   case_json: { bookmarks: 0, include_in_report: 0 },
   report_candidates: 2,
+  report_max_items: 5000,
 };
 
 describe("routes", () => {

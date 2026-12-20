@@ -313,6 +313,22 @@ describe("처리 stage (Q-IA-3)", () => {
 });
 
 describe("검토 / 보고 stages (Q-IA-5)", () => {
+  /** `GET /report-summary`: the server's tallies, cap and preview rows (zero unless overridden). */
+  const reportSummary = (over: Record<string, unknown> = {}) =>
+    jsonResponse({
+      run_id: RUN,
+      case_id: "c",
+      exists: true,
+      included: 0,
+      included_bookmarks: 0,
+      relevant_left_out: 0,
+      unnamed: 0,
+      unnamed_included: 0,
+      max_items: 5000,
+      preview: { marks: [], bookmarks: [] },
+      ...over,
+    });
+
   it("the review panel lists statuses with counts, bookmarks and tags as board filters", async () => {
     setRoute(`#/case/${RUN}/review/board/relevant`);
     installFetch({
@@ -327,6 +343,7 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
           case_json: { bookmarks: 4, include_in_report: 0 },
           report_candidates: 1,
         }),
+      "/report-summary": () => reportSummary({ relevant_left_out: 1 }),
       "/case": () => jsonResponse({ exists: false, case: null }),
       "/review-map": () =>
         jsonResponse({
@@ -412,63 +429,73 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
         },
       ],
     });
-    installFetch({
-      "/review-counts": () =>
-        jsonResponse({
-          by_status: { relevant: 2 },
-          include_in_report: 1,
-          case_json: { bookmarks: 0, include_in_report: 0 },
-          report_candidates: 1,
+    const leftOutMark = {
+      target_type: "event",
+      target_id: "2",
+      status: "relevant",
+      tags: [],
+      note: "",
+      include_in_report: false,
+      reviewer: "web-ui",
+      status_by: "web-ui",
+      status_at: "2026-11-27T03:28:47+00:00",
+      updated_at: "2026-11-27T03:28:47+00:00",
+      version: 1,
+      collection: "timeline",
+      kind: "",
+      locator: "/events/2",
+    };
+    const calls = installFetch({
+      "/report-summary": () =>
+        reportSummary({
+          included: 1,
+          relevant_left_out: 1,
+          unnamed: 1,
+          preview: {
+            marks: [
+              {
+                target_type: "event",
+                target_id: "1",
+                status: "relevant",
+                tags: [],
+                note: "송금 직전",
+                include_in_report: true,
+                // 김검사 set the verdict; 박검사 wrote last (the note / report flag).
+                reviewer: "박검사",
+                status_by: "김검사",
+                status_at: "2026-11-27T03:20:00+00:00",
+                updated_at: "2026-11-27T03:28:46+00:00",
+                title: "Artifact event: browser-history https://bank.example.test/account",
+                path: "C:/Users/a/History",
+                timestamp: "2026-10-18T08:02:48Z",
+                collection: "timeline",
+                kind: "",
+                locator: "/events/1",
+              },
+            ],
+            bookmarks: [],
+          },
         }),
       "/case": () => jsonResponse({ exists: false, case: null }),
-      "/review-map": () =>
-        jsonResponse({
-          marks: [
-            {
-              target_type: "event",
-              target_id: "1",
-              status: "relevant",
-              tags: [],
-              note: "송금 직전",
-              include_in_report: true,
-              // 김검사 set the verdict; 박검사 wrote last (the note / report flag).
-              reviewer: "박검사",
-              status_by: "김검사",
-              status_at: "2026-11-27T03:20:00+00:00",
-              updated_at: "2026-11-27T03:28:46+00:00",
-              title: "Artifact event: browser-history https://bank.example.test/account",
-              path: "C:/Users/a/History",
-              timestamp: "2026-10-18T08:02:48Z",
-              collection: "timeline",
-              kind: "",
-              locator: "/events/1",
-            },
-            {
-              target_type: "event",
-              target_id: "2",
-              status: "relevant",
-              tags: [],
-              note: "",
-              include_in_report: false,
-              reviewer: "web-ui",
-              status_by: "web-ui",
-              status_at: "2026-11-27T03:28:47+00:00",
-              updated_at: "2026-11-27T03:28:47+00:00",
-              collection: "timeline",
-              kind: "",
-              locator: "/events/2",
-            },
-          ],
-        }),
+      "/review-map": () => jsonResponse({ marks: [leftOutMark] }),
+      "/review-batch": () => jsonResponse({ updated_count: 1, targets: [], marks: [] }),
       "/output-files": () => jsonResponse({ files: [{ name: "a" }, { name: "b" }] }),
     });
     renderWithClient(<ReportPage />);
     const checklist = await screen.findByTestId("report-checklist");
     await waitFor(() => expect(checklist.textContent).toContain("보고서 포함1건"));
     expect(screen.getByTestId("report-check-left-out").textContent).toContain("1건");
-    // X4: inclusion only by an explicit action that names the count.
-    expect(screen.getByRole("button", { name: "관련 있음 1건 보고서에 포함" })).toBeTruthy();
     expect(checklist.textContent).toContain("판정자 이름 없는 판정1건");
+    // The page reads the server's tallies; it does not load the whole review list to show them.
+    expect(calls.some((call) => call.url.includes("/review-map"))).toBe(false);
+    // X4: inclusion only by an explicit action that names the count; its targets are read then.
+    fireEvent.click(screen.getByRole("button", { name: "관련 있음 1건 보고서에 포함" }));
+    await waitFor(() => expect(calls.some((call) => call.url.includes("/review-batch"))).toBe(true));
+    const batch = calls.find((call) => call.url.includes("/review-batch"));
+    expect(batch?.body).toMatchObject({
+      include_in_report: true,
+      targets: [expect.objectContaining({ target_type: "event", target_id: "2" })],
+    });
     const preview = screen.getByRole("table", { name: "보고서에 들어갈 항목" });
     expect(preview.textContent).toContain("browser-history https://bank.example.test/account");
     expect(preview.textContent).not.toContain("Artifact event:");
@@ -507,18 +534,10 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     });
     installFetch({
       "/api/cases/linked-case": () => jsonResponse({ case: { evidence: [{ hash_status: "mismatched" }] } }),
-      "/review-map": () => {
+      "/report-summary": () => {
         attempts += 1;
         return attempts < 3 ? jsonResponse({ detail: `판정 조회 오류 ${attempts}` }, 503) : recovery;
       },
-      "/case": () => jsonResponse({ exists: false }),
-      "/review-counts": () =>
-        jsonResponse({
-          by_status: {},
-          include_in_report: 0,
-          case_json: { bookmarks: 0, include_in_report: 0 },
-          report_candidates: 0,
-        }),
       "/output-files": () => jsonResponse({ files: [] }),
     });
     renderWithClient(
@@ -541,38 +560,23 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
 
     fireEvent.click(check.getByRole("button", { name: "다시 불러오기" }));
     await screen.findByText("판정 목록을 다시 불러오는 중입니다.");
-    await act(async () => finishRecovery?.(jsonResponse({ marks: [] })));
+    await act(async () => finishRecovery?.(reportSummary()));
     await preview.findByText("보고서에 포함한 항목이 없습니다.");
     await screen.findByText("판정 목록을 다시 불러왔습니다.");
     expect(check.getByText(/불일치·실패 1건/)).toBeTruthy();
   });
 
-  it("counts report bookmarks within the preview total even when the separate export count is stale", async () => {
+  it("shows the server's bookmark share of the total and previews only included bookmarks", async () => {
     setRoute(`#/case/${RUN}/report`);
     installFetch({
-      "/review-counts": () =>
-        jsonResponse({
-          by_status: {},
-          include_in_report: 0,
-          case_json: { bookmarks: 3, include_in_report: 3 },
-          report_candidates: 3,
-        }),
-      "/review-map": () => jsonResponse({ marks: [] }),
-      "/case": () =>
-        jsonResponse({
-          exists: true,
-          case: {
+      "/report-summary": () =>
+        reportSummary({
+          included: 1,
+          included_bookmarks: 1,
+          preview: {
+            marks: [],
             bookmarks: [
-              {
-                bookmark_id: "included",
-                summary: "보고용 합성 북마크",
-                review: { include_in_report: true },
-              },
-              {
-                bookmark_id: "not-included",
-                summary: "보고하지 않는 합성 북마크",
-                review: { include_in_report: false },
-              },
+              { bookmark_id: "included", summary: "보고용 합성 북마크", review: { include_in_report: true } },
             ],
           },
         }),
@@ -582,37 +586,33 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     const included = (await screen.findByText("보고서 포함", { exact: true })).closest("li");
     expect(included?.textContent).toContain("보고서 포함1건");
     expect(included?.textContent).toContain("그중 case.json 북마크 1건");
-    expect(included?.textContent).not.toContain("북마크 3건");
     const preview = screen.getByRole("table", { name: "보고서에 들어갈 항목" });
     expect(within(preview).getByText("보고용 합성 북마크")).toBeTruthy();
-    expect(within(preview).queryByText("보고하지 않는 합성 북마크")).toBeNull();
+    expect(within(preview).getAllByRole("row")).toHaveLength(2);
   });
 
-  it("the report page never says 'all' when the included items exceed the export cap", async () => {
+  it("the report page never says 'all' when the included items exceed the server's export cap", async () => {
     setRoute(`#/case/${RUN}/report`);
     const included = 5003;
     installFetch({
-      "/review-counts": () =>
-        jsonResponse({
-          by_status: { relevant: included },
-          include_in_report: included,
-          case_json: { bookmarks: 0, include_in_report: 0 },
-          report_candidates: included,
-        }),
-      "/case": () => jsonResponse({ exists: false, case: null }),
-      "/review-map": () =>
-        jsonResponse({
-          marks: Array.from({ length: included }, (_, index) => ({
-            target_type: "event",
-            target_id: String(index),
-            status: "relevant",
-            tags: [],
-            note: "",
-            include_in_report: true,
-            collection: "timeline",
-            kind: "",
-            locator: `/events/${index}`,
-          })),
+      "/report-summary": () =>
+        reportSummary({
+          included,
+          relevant_left_out: 0,
+          preview: {
+            marks: Array.from({ length: 200 }, (_, index) => ({
+              target_type: "event",
+              target_id: String(index),
+              status: "relevant",
+              tags: [],
+              note: "",
+              include_in_report: true,
+              collection: "timeline",
+              kind: "",
+              locator: `/events/${index}`,
+            })),
+            bookmarks: [],
+          },
         }),
       "/output-files": () => jsonResponse({ files: [] }),
     });
@@ -623,6 +623,9 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(section.textContent).not.toContain("모두");
     expect(section.textContent).toContain("한 번에 5,000건까지");
     expect(section.textContent).toContain("3건의 보고서 포함을 해제");
+    // The primary export refuses with the same answer's count and cap, not a separate query's.
+    const exportSection = screen.getByRole("region", { name: "내보내기" });
+    expect(within(exportSection).getByTestId("disabled-reason").textContent).toContain("5,003건");
   });
 });
 

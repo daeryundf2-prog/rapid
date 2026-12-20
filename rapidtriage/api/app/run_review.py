@@ -26,6 +26,7 @@ from ...core.case_db.review_undo import TARGET_CARRIED_KEYS, verdict_undo
 from ...core.case_db.review_verdict import verdict_select_sql
 from ...core.case_db.run_locator import RunLocatorIndex
 from ...core.case_db.schema import artifact_data_select_sql, artifact_row_data_json
+from ...core.submission import REPORT_MAX_ITEMS, bookmark_in_report
 from .case_workspace import checked_output_path
 
 
@@ -104,21 +105,24 @@ def review_map_entries(
     limit: int,
     output_dir: Path | None = None,
     report: bool = False,
+    included_only: bool = False,
 ) -> tuple[list[dict[str, object]], bool]:
     """Every review mark of the case with its run-output locator (when known).
 
     Each mark names who last wrote it and when (``reviewer``, ``created_at``, ``updated_at``), who
     set its verdict and when (``status_by``, ``status_at``; P2-1), how many times it changed
     (``change_count``, its ``review_mark_history`` versions; F13) and its version token
-    (``version``: a write sends it back as ``expected_version``; F14).
+    (``version``: a write sends it back as ``expected_version``; F14). ``included_only`` keeps the
+    marks in the report, in the same board order.
     """
     index = RunLocatorIndex(connection, case_id, outputs, output_dir=output_dir)
+    included = " AND COALESCE(include_in_report, 0) != 0" if included_only else ""
     rows = connection.execute(
         "SELECT citation_id, target_type, target_id, status, tags_json, note, include_in_report, updated_at, "
         f"reviewer, created_at, {verdict_select_sql(connection)}, "
         "(SELECT COALESCE(MAX(h.version), 0) FROM review_mark_history h WHERE h.case_id = review_mark.case_id "
         "AND h.target_type = review_mark.target_type AND h.target_id = review_mark.target_id) "
-        f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL} ORDER BY updated_at DESC, id DESC LIMIT ?",
+        f"FROM review_mark WHERE case_id = ? AND {ACTIVE_MARK_SQL}{included} ORDER BY updated_at DESC, id DESC LIMIT ?",
         (case_id, limit + 1),
     ).fetchall()
     truncated = len(rows) > limit
@@ -237,6 +241,76 @@ def hidden_mark_versions(
             entry.update(location)
         entries.append(entry)
     return entries, len(rows) > limit
+
+
+# WHY: the 보고 checklist counts marks as the review board reads them: these statuses are a verdict
+# (frontend grid/columns/common.ts toReviewStatus) and these stored names name nobody (review/author.ts).
+VERDICT_STATUSES = frozenset({"relevant", "needs-review", "excluded", "not-relevant"})
+UNNAMED_REVIEWERS = frozenset({"", "web-ui", "local-user"})
+
+
+def _tally(counts: dict[str, int], *, status: str, included: bool, decided_by: str, count: int, bookmark: bool) -> None:
+    if included:
+        counts["included"] += count
+        if bookmark:
+            counts["included_bookmarks"] += count
+    elif status == "relevant":
+        counts["relevant_left_out"] += count
+    if status in VERDICT_STATUSES and decided_by.strip() in UNNAMED_REVIEWERS:
+        counts["unnamed"] += count
+        if included:
+            counts["unnamed_included"] += count
+
+
+def report_summary(
+    connection: sqlite3.Connection | None,
+    case_id: str,
+    outputs: Mapping[str, object],
+    bookmarks: Iterable[Mapping[str, object]],
+    *,
+    preview: int,
+    output_dir: Path | None = None,
+) -> dict[str, object]:
+    """The 보고 page's checklist, export cap and first ``preview`` report items from one read.
+
+    Tallies cover every active mark and case.json bookmark; only the previewed rows are looked up
+    (``review_map_entries`` shape, board order: marks newest first, then bookmarks). The tallies and
+    the preview marks come from one SQLite read transaction, so the total, its bookmark share, the
+    preview and the cap notice never mix two moments. ``connection`` is None when the run has no
+    case DB yet.
+    """
+    counts = dict.fromkeys(("included", "included_bookmarks", "relevant_left_out", "unnamed", "unnamed_included"), 0)
+    marks: list[dict[str, object]] = []
+    if connection is not None:
+        connection.execute("BEGIN")
+        try:
+            for status, include, status_by, _status_at, count in connection.execute(
+                f"SELECT status, include_in_report, {verdict_select_sql(connection)}, COUNT(*) FROM review_mark "
+                f"WHERE case_id = ? AND {ACTIVE_MARK_SQL} GROUP BY 1, 2, 3",
+                (case_id,),
+            ):
+                _tally(
+                    counts, status=str(status), included=bool(include), decided_by=str(status_by or ""),
+                    count=int(count), bookmark=False,
+                )
+            if preview:
+                marks, _ = review_map_entries(
+                    connection, case_id, outputs, limit=preview, output_dir=output_dir, included_only=True
+                )
+        finally:
+            connection.rollback()
+    included_bookmarks: list[dict[str, object]] = []
+    for bookmark in bookmarks:
+        review = bookmark.get("review")
+        review = review if isinstance(review, Mapping) else {}
+        included = bookmark_in_report(bookmark)
+        _tally(
+            counts, status=str(review.get("status") or ""), included=included,
+            decided_by=str(review.get("reviewer") or ""), count=1, bookmark=True,
+        )
+        if included and len(marks) + len(included_bookmarks) < preview:
+            included_bookmarks.append(dict(bookmark))
+    return {**counts, "max_items": REPORT_MAX_ITEMS, "preview": {"marks": marks, "bookmarks": included_bookmarks}}
 
 
 # WHY: Sending full artifact details to the board or its overlays could expose credentials or recovered bodies beyond what the six tagged-report views need.

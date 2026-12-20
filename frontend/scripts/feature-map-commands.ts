@@ -94,7 +94,7 @@ export function commandFeatures() {
       ...popoutCommands(),
       ...explorerCommands(),
       ...caseOpenCommands([{ run_id: "{runId}", status: "completed" }]),
-      ...buildCaseCommands({ reportCandidates: undefined }),
+      ...buildCaseCommands({ reportCandidates: undefined, reportMaxItems: undefined }),
       ...analysisCommands(client),
       ...derivedCommands(client),
       ...viewCommands(),

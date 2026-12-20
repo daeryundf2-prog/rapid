@@ -230,19 +230,22 @@ describe("DoctorDialog", () => {
 });
 
 describe("ReportDialog / export commands", () => {
-  const review = (candidates: number) => ({
+  /** `GET /report-summary`: the dialog reads the 보고 page's answer (count and cap together). */
+  const summary = (included: number) => ({
     run_id: "r1",
-    database: "/o/case.db",
     case_id: "run-r1",
     exists: true,
-    by_status: {},
-    include_in_report: candidates,
-    case_json: { bookmarks: 0, include_in_report: 0 },
-    report_candidates: candidates,
+    included,
+    included_bookmarks: 0,
+    relevant_left_out: 0,
+    unnamed: 0,
+    unnamed_included: 0,
+    max_items: 5000,
+    preview: { marks: [], bookmarks: [] },
   });
 
   it("disables report exports with 보고서 포함 0건 but keeps the validation package", async () => {
-    mockFetch({ "GET /api/runs/r1/review-counts": review(0) });
+    mockFetch({ "GET /api/runs/r1/report-summary": summary(0) });
     renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
     await screen.findByText("보고서 포함 0건");
     // One radio group + one primary 내보내기 carrying the chosen kind's single reason (review #4).
@@ -256,9 +259,34 @@ describe("ReportDialog / export commands", () => {
     expect(screen.queryByLabelText("보고서 형식")).toBeNull();
   });
 
+  it("a failed count says so, keeps the report export refused, and retries in place", async () => {
+    let attempts = 0;
+    mockFetch({
+      "GET /api/runs/r1/report-summary": () => {
+        attempts += 1;
+        return attempts === 1
+          ? new Response(JSON.stringify({ detail: "집계 일시 오류" }), {
+              status: 503,
+              headers: { "content-type": "application/json" },
+            })
+          : summary(2);
+      },
+    });
+    renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("집계 일시 오류");
+    expect(screen.queryByText("보고서 포함 확인 중")).toBeNull();
+    const submit = screen.getByRole("button", { name: "내보내기" });
+    expect(submit.getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "다시 불러오기" }));
+    await screen.findByText("보고서 포함 2건");
+    expect(screen.queryByRole("alert")).toBeNull();
+    await waitFor(() => expect(submit.getAttribute("aria-disabled")).toBeNull());
+  });
+
   it("creates the case report then downloads the chosen format", async () => {
     const { calls } = mockFetch({
-      "GET /api/runs/r1/review-counts": review(3),
+      "GET /api/runs/r1/report-summary": summary(3),
       "POST /api/runs/r1/case-report": { report_path: "/o/r.md", exports: {} },
       "GET /api/runs/r1/case-report/file/docx": new Response("x", {
         status: 200,
@@ -284,7 +312,7 @@ describe("ReportDialog / export commands", () => {
   });
 
   it("export commands carry the same disabled reasons", () => {
-    const withZero = buildCaseCommands({ reportCandidates: 0 });
+    const withZero = buildCaseCommands({ reportCandidates: 0, reportMaxItems: 5000 });
     const reason = (id: string, over = {}) =>
       withZero.find((c) => c.id === id)?.disabledReason?.({ ...ctx, ...over });
     // The three gated exports share one reason, and that reason names the key that lifts it.
@@ -295,7 +323,7 @@ describe("ReportDialog / export commands", () => {
     expect(reason("export.validation-package")).toBeUndefined();
     expect(reason("export.case-report", { runId: null })).toBe("열린 케이스가 없습니다");
     expect(
-      buildCaseCommands({ reportCandidates: 2 })
+      buildCaseCommands({ reportCandidates: 2, reportMaxItems: 5000 })
         .find((c) => c.id === "export.case-report")
         ?.disabledReason?.(ctx),
     ).toBeUndefined();
@@ -303,7 +331,7 @@ describe("ReportDialog / export commands", () => {
 });
 
 describe("case / search commands", () => {
-  const commands = buildCaseCommands({ reportCandidates: 1 });
+  const commands = buildCaseCommands({ reportCandidates: 1, reportMaxItems: 5000 });
   const find = (id: string) => commands.find((c) => c.id === id);
 
   it("registers every action id", () => {

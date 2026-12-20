@@ -6,6 +6,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Callable, Iterable, Mapping
+from contextlib import closing
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
@@ -43,9 +44,10 @@ from ...core.search import (
     SearchError,
     load_run_summary,
 )
-from ...core.submission import bookmark_in_report
+from ...core.submission import REPORT_MAX_ITEMS, bookmark_in_report
 from .case_workspace import checked_output_path, checked_run_summary_path
 from .helpers import (
+    default_case_path,
     get_job,
     resolve_request_reviewer,
     run_not_finished_message,
@@ -70,10 +72,12 @@ from .models import (
 from .routes_review_tools import apply_review_tag_batch
 from .run_review import (
     hidden_mark_versions,
+    report_summary,
     review_conflict_http_error,
     review_map_entries,
     split_batch_targets,
 )
+from .runops import load_case_payload_or_empty
 
 RUN_OUTPUT_REFUSED = (
     f"run_output 경로를 쓸 수 없습니다: 출력 루트({ANALYSIS_OUTPUT_ROOTS_ENV}) 안, 증거 루트 밖에 있는 "
@@ -232,6 +236,46 @@ def build_case_db_router(
             "include_in_report": db_include,
             "case_json": {"bookmarks": bookmarks, "include_in_report": bookmarks_in_report},
             "report_candidates": db_include + bookmarks_in_report,
+            "report_max_items": REPORT_MAX_ITEMS,
+        }
+
+
+    @router.get("/api/runs/{run_id}/report-summary")
+    def run_report_summary(run_id: str, preview: int = Query(200, ge=0, le=500)) -> dict[str, object]:
+        """The 보고 page in one read: checklist tallies, the export cap and the first report items.
+
+        Read-only (never creates the case DB). Unlike the review board it does not load every
+        mark: only ``preview`` included rows are looked up. A case DB that cannot be read is 503
+        and a damaged case.json 409, never a zero that reads as "nothing to report".
+        """
+        job = get_job(store, run_id)
+        if job.summary is None:
+            raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+        database_path, case_id = canonical_run_case(job.summary, run_id)
+        case_payload = load_case_payload_or_empty(default_case_path(store, run_id))
+        raw_bookmarks = case_payload.get("bookmarks")
+        bookmarks = [item for item in raw_bookmarks if isinstance(item, Mapping)] if isinstance(raw_bookmarks, list) else []
+        outputs = job.summary.get("outputs")
+        located_outputs = outputs if isinstance(outputs, dict) else {}
+        output_dir = run_output_dir_or_none(job)
+        try:
+            if not database_path.is_file():
+                summary = report_summary(None, case_id, located_outputs, bookmarks, preview=preview, output_dir=output_dir)
+            else:
+                with closing(sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)) as connection:
+                    connection.row_factory = sqlite3.Row
+                    summary = report_summary(
+                        connection, case_id, located_outputs, bookmarks, preview=preview, output_dir=output_dir
+                    )
+        except sqlite3.Error as exc:
+            raise HTTPException(status_code=503, detail=f"판정 목록을 읽지 못했습니다: {exc}") from exc
+        return {
+            "command": "case-db.report-summary",
+            "run_id": run_id,
+            "database": str(database_path),
+            "case_id": case_id,
+            "exists": database_path.is_file(),
+            **summary,
         }
 
 

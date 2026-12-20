@@ -22,6 +22,8 @@ function caseOfRunReason(runId: string | null): string | undefined {
 export interface CaseCommandFacts {
   /** include-in-report rows (case-db + case json); undefined until loaded. */
   reportCandidates: number | undefined;
+  /** The server's per-export cap, from the same answer as `reportCandidates`. */
+  reportMaxItems: number | undefined;
 }
 
 /**
@@ -184,6 +186,7 @@ export function buildCaseCommands(facts: CaseCommandFacts): Command[] {
           runId: ctx.runId,
           runIsActive: ctx.runIsActive,
           reportCandidates: facts.reportCandidates,
+          reportMaxItems: facts.reportMaxItems,
         }),
       run: async (ctx) => {
         if (!ctx.runId) return;

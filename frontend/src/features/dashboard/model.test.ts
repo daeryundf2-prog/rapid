@@ -95,6 +95,7 @@ describe("reviewSummary", () => {
       include_in_report: 2,
       case_json: { bookmarks: 3, include_in_report: 1 },
       report_candidates: 3,
+      report_max_items: 5000,
     };
     const { rows, total } = reviewSummary(review);
     expect(rows.map((r) => [r.label, r.count, r.status])).toEqual([

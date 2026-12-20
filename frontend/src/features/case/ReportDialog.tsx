@@ -1,7 +1,9 @@
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation } from "@tanstack/react-query";
 import { useId, useState } from "react";
-import { getReviewCounts } from "../../api/caseDb";
 import { pushToast } from "../../components/toastStore";
+import { useReportSummary } from "../review/boardModel";
+import { errorText } from "../viewer/useAsync";
+import { ErrorState } from "../views/ViewState";
 import { caseLinkOf } from "./caseLink";
 import { ErrorText } from "./ErrorText";
 import {
@@ -44,12 +46,8 @@ export function ReportDialog({
   const [caseNumber, setCaseNumber] = useState(() => caseLinkOf(runId)?.caseNumber ?? "");
   const [investigator, setInvestigator] = useState(() => caseLinkOf(runId)?.examiner ?? "");
   const groupId = useId();
-  const counts = useQuery({
-    queryKey: ["review-counts", runId],
-    queryFn: () => getReviewCounts(runId as string),
-    enabled: Boolean(runId),
-    retry: false,
-  });
+  // The same answer as the 보고 page: the count, the cap and the readiness never mix two moments.
+  const summary = useReportSummary(runId);
   const exportMutation = useMutation({
     mutationFn: (chosen: ExportKind) =>
       performExport(chosen, runId as string, { format, meta: { title, caseNumber, investigator } }),
@@ -59,11 +57,14 @@ export function ReportDialog({
     },
   });
   const reasonOf = (action: (typeof EXPORT_ACTIONS)[number]) =>
-    exportDisabledReason(action, {
-      runId,
-      runIsActive,
-      reportCandidates: counts.data?.report_candidates,
-    });
+    action.needsCandidates && summary.isError && !summary.isFetching
+      ? "보고서 포함 건수를 확인하지 못했습니다. 다시 불러오기를 누르세요"
+      : exportDisabledReason(action, {
+          runId,
+          runIsActive,
+          reportCandidates: summary.data?.included,
+          reportMaxItems: summary.data?.max_items,
+        });
   const chosen = EXPORT_ACTIONS.find((action) => action.kind === kind) ?? EXPORT_ACTIONS[0];
   const reason =
     (chosen ? reasonOf(chosen) : "내보낼 항목을 고르세요") ??
@@ -89,9 +90,16 @@ export function ReportDialog({
         </>
       }
     >
-      <p className="case-help">
-        보고서 포함 {counts.data ? `${counts.data.report_candidates.toLocaleString("ko-KR")}건` : "확인 중"}
-      </p>
+      {summary.isError && !summary.isFetching ? (
+        <ErrorState
+          message={`보고서 포함 건수를 확인하지 못했습니다. ${errorText(summary.error)}`}
+          onRetry={() => void summary.refetch()}
+        />
+      ) : (
+        <p className="case-help">
+          보고서 포함 {summary.data ? `${summary.data.included.toLocaleString("ko-KR")}건` : "확인 중"}
+        </p>
+      )}
       <fieldset className="case-field case-choices">
         <legend id={groupId} className="case-label">
           내보낼 항목

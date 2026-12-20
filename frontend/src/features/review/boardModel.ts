@@ -1,10 +1,11 @@
 /**
- * Facts the 검토 panel and the 보고 page read from the review board's rows (design review F12/F16):
- * who set each verdict (판정자 filter), what is in the report, what is 관련 있음 but left out, which
+ * Facts the 검토 panel and the 보고 page read from the review board (design review F12/F16): who
+ * set each verdict (판정자 filter), what is in the report, what is 관련 있음 but left out, which
  * decisions carry no name, and how far the evidence hashes are verified.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { queryOptions, useQuery } from "@tanstack/react-query";
+import { getReportSummary, type ReportSummary } from "../../api/caseDb";
 import type { CaseEvidence } from "../../api/cases";
 import { fetchReviewRows } from "../../api/collections";
 import type { ColumnFilter, GridRow } from "../../contracts/collection";
@@ -15,12 +16,43 @@ import { UNNAMED_REVIEWER_LABEL } from "./author";
  * Every row of the review board (case-DB marks + case.json bookmarks), mapped like the board.
  * The key starts with "review-map" + run id, so every applied mark refreshes it.
  */
-export function useReviewBoardRows(runId: string | null) {
-  return useQuery({
+export function reviewBoardRowsQuery(runId: string) {
+  return queryOptions({
     queryKey: ["review-map", runId, "board-rows"],
-    queryFn: async ({ signal }) => {
-      const page = await fetchReviewRows(runId as string, signal);
-      return page.rows.map((raw, index) => reviewCollection.mapRow(raw, index, { ref: { id: "review" } }));
+    queryFn: async ({ signal }) =>
+      (await fetchReviewRows(runId, signal)).rows.map((raw, index) =>
+        reviewCollection.mapRow(raw, index, { ref: { id: "review" } }),
+      ),
+    retry: false,
+    staleTime: 30_000,
+  });
+}
+
+export function useReviewBoardRows(runId: string | null) {
+  return useQuery({ ...reviewBoardRowsQuery(runId as string), enabled: runId !== null });
+}
+
+/** The 보고 summary with its preview rows mapped like the board's. */
+export type ReportPreviewSummary = Omit<ReportSummary, "preview"> & { preview: GridRow[] };
+
+/**
+ * The 보고 page's tallies, export cap and first included rows from one server read: the page,
+ * the export dialog and the 검토 panel's left-out count share this one answer instead of loading
+ * every mark (the server tallies them). Keyed under "review-map" so every applied mark refreshes it.
+ */
+export function useReportSummary(runId: string | null) {
+  return useQuery({
+    queryKey: ["review-map", runId, "report-summary"],
+    queryFn: async ({ signal }): Promise<ReportPreviewSummary> => {
+      const summary = await getReportSummary(runId as string, signal);
+      const rows = [
+        ...summary.preview.marks.map((mark) => ({ ...mark, _store: "case-db" })),
+        ...summary.preview.bookmarks.map((bookmark) => ({ ...bookmark, _store: "bookmarks" })),
+      ];
+      const preview = rows.map((raw, index) =>
+        reviewCollection.mapRow(raw, index, { ref: { id: "review" } }),
+      );
+      return { ...summary, preview };
     },
     enabled: runId !== null,
     retry: false,
@@ -53,36 +85,9 @@ export function reviewerCounts(rows: readonly GridRow[]): Array<{ label: string;
     });
 }
 
-export interface ReportChecklist {
-  /** Rows in the report (include_in_report). */
-  included: GridRow[];
-  includedBookmarks: number;
-  /** 관련 있음 rows not in the report (X4: never added automatically). */
-  relevantLeftOut: GridRow[];
-  /** Verdicts whose setter names nobody ("" / web-ui / local-user). */
-  unnamed: number;
-  /** Of them, rows in the report (a report item nobody signed). */
-  unnamedIncluded: number;
-}
-
-export function reportChecklist(rows: readonly GridRow[]): ReportChecklist {
-  const included: GridRow[] = [];
-  const relevantLeftOut: GridRow[] = [];
-  let includedBookmarks = 0;
-  let unnamed = 0;
-  let unnamedIncluded = 0;
-  for (const row of rows) {
-    const inReport = row.fields.includeInReport === true;
-    if (inReport) {
-      included.push(row);
-      if (row.fields.store === "bookmarks") includedBookmarks += 1;
-    } else if (row.reviewStatus === "relevant") relevantLeftOut.push(row);
-    if (decidedByText(row) === UNNAMED_REVIEWER_LABEL) {
-      unnamed += 1;
-      if (inReport) unnamedIncluded += 1;
-    }
-  }
-  return { included, includedBookmarks, relevantLeftOut, unnamed, unnamedIncluded };
+/** 관련 있음 rows left out of the report (X4: added only by an explicit action that names the count). */
+export function relevantLeftOut(rows: readonly GridRow[]): GridRow[] {
+  return rows.filter((row) => row.reviewStatus === "relevant" && row.fields.includeInReport !== true);
 }
 
 export interface HashCheck {

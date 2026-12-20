@@ -124,7 +124,7 @@ describe("report item cap", () => {
 
   it("refuses before export above the cap, naming how many fit and how many to remove", async () => {
     const { EXPORT_ACTIONS, exportDisabledReason, reportCapNotice } = await import("./exports");
-    const state = { runId: "run-1", runIsActive: false };
+    const state = { runId: "run-1", runIsActive: false, reportMaxItems: 5000 };
     const report = EXPORT_ACTIONS[0];
     if (!report) throw new Error("no report action");
     expect(exportDisabledReason(report, { ...state, reportCandidates: 5000 })).toBeUndefined();
@@ -133,7 +133,12 @@ describe("report item cap", () => {
     expect(reason).toContain("5,000건");
     expect(reason).toContain("3건");
     expect(reason).not.toContain("모두");
-    expect(reportCapNotice(5000)).toBeUndefined();
+    expect(reportCapNotice(5000, 5000)).toBeUndefined();
+    // The cap is the server's, read with the count: nothing is refused before both are known.
+    expect(reportCapNotice(5003, undefined)).toBeUndefined();
+    expect(exportDisabledReason(report, { ...state, reportCandidates: 120, reportMaxItems: 100 })).toContain(
+      "100건까지",
+    );
     const validation = EXPORT_ACTIONS.find((action) => action.kind === "validation-package");
     if (!validation) throw new Error("no validation action");
     expect(exportDisabledReason(validation, { ...state, reportCandidates: 9000 })).toBeUndefined();

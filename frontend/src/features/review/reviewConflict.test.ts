@@ -18,7 +18,7 @@ import { buildReviewMap, overlayReview } from "../grid/reviewMap";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import type { ColumnSpec } from "../grid/types";
 import { reviewerLabel, undoText } from "./author";
-import { hashCheck, NOT_IN_REPORT_FILTER, reportChecklist, reviewerCounts } from "./boardModel";
+import { hashCheck, NOT_IN_REPORT_FILTER, relevantLeftOut, reviewerCounts } from "./boardModel";
 import {
   currentVersion,
   markWriteSeq,
@@ -328,7 +328,8 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
     reviewCollection.mapRow({ _store: "case-db", ...raw }, 0, { ref: { id: "review" } });
   const column = (id: string) => reviewCollection.columns.find((c) => c.id === id) as ColumnSpec;
 
-  it("checklist: included, 관련 있음 left out (never added automatically), unnamed decisions", () => {
+  it("관련 있음 left out (the include action's targets) and who set each verdict", () => {
+    // The tallies themselves are the server's (tests/test_report_summary.py, same five cases).
     const rows = [
       row({ includeInReport: true, reviewer: "kim" }),
       row({ includeInReport: false, reviewer: "web-ui" }),
@@ -337,10 +338,7 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
       // A report-only mark has no verdict: nobody to name.
       row({ includeInReport: true, reviewer: "" }, "include-in-report"),
     ];
-    const check = reportChecklist(rows);
-    expect(check.included).toHaveLength(3);
-    expect(check.relevantLeftOut).toHaveLength(1);
-    expect([check.unnamed, check.unnamedIncluded]).toEqual([2, 1]);
+    expect(relevantLeftOut(rows)).toEqual([rows[1]]);
     expect(reviewerCounts(rows)).toEqual([
       { label: "kim", count: 2 },
       { label: "이름 없음", count: 2 },

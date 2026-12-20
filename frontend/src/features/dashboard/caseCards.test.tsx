@@ -206,7 +206,7 @@ function renderProcess() {
 
 let unregister: () => void = () => {};
 beforeEach(() => {
-  unregister = registerCaseCommands({ reportCandidates: 0 });
+  unregister = registerCaseCommands({ reportCandidates: 0, reportMaxItems: 5000 });
   window.localStorage.clear();
   // Every card open (a first visit folds all but evidence, problems and the settings summary).
   window.localStorage.setItem("rt.dashboard.layout.v1", JSON.stringify({ collapsed: [], hidden: [] }));

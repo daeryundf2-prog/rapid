@@ -307,7 +307,7 @@ describe("case switcher (케이스 › 증거 › 처리 작업)", () => {
 
 describe("case link: commands and citation prefix", () => {
   it("disables case-scoped commands with Korean reasons until the run is linked", () => {
-    const commands = buildCaseCommands({ reportCandidates: 0 });
+    const commands = buildCaseCommands({ reportCandidates: 0, reportMaxItems: 5000 });
     const find = (id: string) => commands.find((c) => c.id === id);
     expect(find("case.create")?.disabledReason?.(ctx)).toBeUndefined();
     expect(find("case.run")?.label).toBe("케이스 없이 빠른 처리 작업…");

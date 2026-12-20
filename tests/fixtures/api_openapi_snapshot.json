@@ -346,6 +346,9 @@
     "/api/runs/{run_id}/report": {
       "get": "get_run_report_api_runs__run_id__report_get"
     },
+    "/api/runs/{run_id}/report-summary": {
+      "get": "run_report_summary_api_runs__run_id__report_summary_get"
+    },
     "/api/runs/{run_id}/retry": {
       "post": "retry_run_api_runs__run_id__retry_post"
     },

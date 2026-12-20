@@ -806,6 +806,19 @@
   The inclusion checklist counts bookmarks within the total shown in the
   preview, not as additional items from a separate count.
 
+- The Report page, its export dialog and the Review panel's "관련 있음 중 보고서 미포함"
+  count read `GET /api/runs/{id}/report-summary`: one read of the checklist tallies, the
+  server's per-export cap and the first 200 included rows. The page no longer loads every
+  review mark (up to 50,000) to preview 200 of them, and its count, cap notice and export
+  readiness come from the same answer. The export dialog shows a failed count with a retry
+  and keeps the report exports refused until the count is known. `review-counts` also
+  returns `report_max_items`, so the export commands take the cap from the server.
+
+- The macOS system collector reads home folders, browser profiles, QuarantineEventsV2, TCC
+  and LaunchAgent files only inside the evidence root: a link that leads out of it (for
+  example to the examiner's own home) is skipped before it is hashed or parsed, while links
+  that stay inside the root are still read.
+
 - Case-report downloads verify the served bytes against the stored export hash manifest.
   A missing variant is restored only if its hash matches the recorded generation; an
   older report without a usable manifest or an exact match needs explicit regeneration.

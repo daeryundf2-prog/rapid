@@ -10,10 +10,34 @@ export interface ReviewCounts {
   include_in_report: number;
   case_json: { bookmarks: number; include_in_report: number };
   report_candidates: number;
+  /** The server's per-export cap (`REPORT_MAX_ITEMS`), read with `report_candidates`. */
+  report_max_items: number;
 }
 
 export function getReviewCounts(runId: string): Promise<ReviewCounts> {
   return api<ReviewCounts>(`/api/runs/${encodeURIComponent(runId)}/review-counts`);
+}
+
+/**
+ * `GET /api/runs/{id}/report-summary` (read-only): the 보고 page's checklist tallies, the export cap
+ * and the first included rows, from one server read. The preview rows have the review-map mark and
+ * case.json bookmark shapes; the tallies cover every mark, not only the previewed ones.
+ */
+export interface ReportSummary {
+  run_id: string;
+  case_id: string;
+  exists: boolean;
+  included: number;
+  included_bookmarks: number;
+  relevant_left_out: number;
+  unnamed: number;
+  unnamed_included: number;
+  max_items: number;
+  preview: { marks: Record<string, unknown>[]; bookmarks: Record<string, unknown>[] };
+}
+
+export function getReportSummary(runId: string, signal?: AbortSignal): Promise<ReportSummary> {
+  return api<ReportSummary>(`/api/runs/${encodeURIComponent(runId)}/report-summary`, { signal });
 }
 
 export interface EnsureCaseDbResult {
