@@ -537,7 +537,7 @@ class DocumentTextR2Tests(unittest.TestCase):
                 results[encoding] = extract_document_text(path, "pdf")
         self.assertIn("송금 계좌 변경 요청서", results[b"/UniKS-UCS2-H"].text)
         self.assertIn("合同 \U00020000 付款", results[b"/UniGB-UTF16-H"].text)
-        # Identity-H codes are glyph ids: without ToUnicode they are still never guessed as text.
+        # WHY: Identity-H codes are glyph ids: without ToUnicode the PDF text is still never guessed.
         self.assertNotIn("송금", results[b"/Identity-H"].text)
 
     def test_utf16_text_without_bom_is_decoded(self) -> None:

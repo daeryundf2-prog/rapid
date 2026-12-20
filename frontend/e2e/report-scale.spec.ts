@@ -3,7 +3,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test } from "@playwright/test";
 
 /* WHY: the 보고 page's cost grows with the case's review marks, not with the 200 rows it previews.
-   Opt-in (RAPIDTRIAGE_E2E_SCALE=1). The marks are written by seed_review_marks.py, not the API. */
+   Opt-in (RAPIDTRIAGE_E2E_SCALE=1). The marks are written into the case SQLite by seed_review_marks.py, not the API. */
 const MARKS = 50_000;
 const INCLUDED = 10_000;
 const headers = { "X-RapidTriage-Token": "e2e-token" };
@@ -60,7 +60,7 @@ test("report page with 50,000 review marks: time to checklist and 200-row previe
       try {
         transferred[name] = (transferred[name] ?? 0) + (await response.body()).length;
       } catch {
-        // A response without a body (redirect, aborted) adds nothing.
+        // WHY: a response without a body (redirect, aborted) adds no bytes.
       }
     });
     await page.goto("/v2/#token=e2e-token");

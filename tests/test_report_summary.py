@@ -16,13 +16,13 @@ if HAS_FASTAPI:
     from rapidtriage.core.jobs import RunJobStore
     from tests.test_rapidtriage_api import api_test_client
 
-# (artifact id, verdict, in the report, who set the verdict): the board checklist's cases.
+# WHY: (artifact id, verdict, in the report, who set the verdict): the board checklist's cases.
 MARKS = [
     ("1", "relevant", True, "kim"),
     ("2", "relevant", False, "web-ui"),
     ("3", "needs-review", True, "local-user"),
     ("4", "excluded", False, "kim"),
-    # A report-only mark has no verdict: nobody to name.
+    # WHY: a report-only mark has no verdict: nobody to name.
     ("5", None, True, ""),
 ]
 

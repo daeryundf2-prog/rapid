@@ -329,7 +329,7 @@ describe("board model (F12/F16, P2-1, P3-6)", () => {
   const column = (id: string) => reviewCollection.columns.find((c) => c.id === id) as ColumnSpec;
 
   it("관련 있음 left out (the include action's targets) and who set each verdict", () => {
-    // The tallies themselves are the server's (tests/test_report_summary.py, same five cases).
+    // WHY: the verdict tallies themselves are the server's (tests/test_report_summary.py, same five cases).
     const rows = [
       row({ includeInReport: true, reviewer: "kim" }),
       row({ includeInReport: false, reviewer: "web-ui" }),

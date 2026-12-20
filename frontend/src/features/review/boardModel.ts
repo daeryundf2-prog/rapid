@@ -1,6 +1,6 @@
 /**
- * Facts the 검토 panel and the 보고 page read from the review board (design review F12/F16): who
- * set each verdict (판정자 filter), what is in the report, what is 관련 있음 but left out, which
+ * Facts the 검토 panel and the 보고 page read from the review board's rows (design review F12/F16):
+ * who set each verdict (판정자 filter), what is in the report, what is 관련 있음 but left out, which
  * decisions carry no name, and how far the evidence hashes are verified.
  */
 
@@ -32,13 +32,13 @@ export function useReviewBoardRows(runId: string | null) {
   return useQuery({ ...reviewBoardRowsQuery(runId as string), enabled: runId !== null });
 }
 
-/** The 보고 summary with its preview rows mapped like the board's. */
+/** WHY: the summary's preview rows are mapped like the board's, so both show one verdict per artifact. */
 export type ReportPreviewSummary = Omit<ReportSummary, "preview"> & { preview: GridRow[] };
 
 /**
- * The 보고 page's tallies, export cap and first included rows from one server read: the page,
- * the export dialog and the 검토 panel's left-out count share this one answer instead of loading
- * every mark (the server tallies them). Keyed under "review-map" so every applied mark refreshes it.
+ * WHY: the 보고 page's tallies, export cap and first included rows come from one server SQLite read:
+ * the page, the export dialog and the 검토 panel's left-out count share this one answer instead of
+ * loading every mark. Keyed under "review-map" so every applied mark refreshes it.
  */
 export function useReportSummary(runId: string | null) {
   return useQuery({
@@ -85,7 +85,7 @@ export function reviewerCounts(rows: readonly GridRow[]): Array<{ label: string;
     });
 }
 
-/** 관련 있음 rows left out of the report (X4: added only by an explicit action that names the count). */
+/** WHY: 관련 있음 verdicts left out of the report are added only by an explicit action that names the count (X4). */
 export function relevantLeftOut(rows: readonly GridRow[]): GridRow[] {
   return rows.filter((row) => row.reviewStatus === "relevant" && row.fields.includeInReport !== true);
 }

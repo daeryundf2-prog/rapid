@@ -10,7 +10,7 @@ export interface ReviewCounts {
   include_in_report: number;
   case_json: { bookmarks: number; include_in_report: number };
   report_candidates: number;
-  /** The server's per-export cap (`REPORT_MAX_ITEMS`), read with `report_candidates`. */
+  /** WHY: the server's per-export cap (`REPORT_MAX_ITEMS`) comes in the same response schema as `report_candidates`. */
   report_max_items: number;
 }
 
@@ -19,9 +19,9 @@ export function getReviewCounts(runId: string): Promise<ReviewCounts> {
 }
 
 /**
- * `GET /api/runs/{id}/report-summary` (read-only): the 보고 page's checklist tallies, the export cap
- * and the first included rows, from one server read. The preview rows have the review-map mark and
- * case.json bookmark shapes; the tallies cover every mark, not only the previewed ones.
+ * WHY: `GET /api/runs/{id}/report-summary` (read-only) returns the 보고 page's checklist tallies, the
+ * export cap and the first included rows from one SQLite read. The preview rows have the review-map
+ * mark and case.json bookmark schema; the tallies cover every mark, not only the previewed ones.
  */
 export interface ReportSummary {
   run_id: string;

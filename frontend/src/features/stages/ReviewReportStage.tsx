@@ -383,7 +383,7 @@ export function ReportPage() {
   const { timezone } = useTimezone();
   const runId = route.runId;
   const records = useExportHistory((s) => s.records);
-  // Checklist, preview, cap notice and export readiness all read this one server answer.
+  // WHY: checklist, preview, cap notice and export readiness all read this one server SQLite answer.
   const summary = useReportSummary(runId);
   const queryClient = useQueryClient();
   const outputs = useQuery({
@@ -429,7 +429,7 @@ export function ReportPage() {
     setIncluding(true);
     setMessage(null);
     try {
-      // The targets (with their versions) are read now: the summary only counts them.
+      // WHY: the targets (with their verdict versions) are read now: the summary only counts them.
       const targets = relevantLeftOut(await queryClient.fetchQuery(reviewBoardRowsQuery(runId)));
       const result = targets.length
         ? await applyReviewAction(runId, targets, "include-in-report")

@@ -46,7 +46,7 @@ export function ReportDialog({
   const [caseNumber, setCaseNumber] = useState(() => caseLinkOf(runId)?.caseNumber ?? "");
   const [investigator, setInvestigator] = useState(() => caseLinkOf(runId)?.examiner ?? "");
   const groupId = useId();
-  // The same answer as the 보고 page: the count, the cap and the readiness never mix two moments.
+  // WHY: the 보고 page's SQLite answer: the count, the cap and the readiness never mix two moments.
   const summary = useReportSummary(runId);
   const exportMutation = useMutation({
     mutationFn: (chosen: ExportKind) =>

@@ -138,7 +138,7 @@ test("report checklist distinguishes an unavailable review board from zero candi
   const retryMs = performance.now() - retryStarted;
   await page.screenshot({ path: info.outputPath("review-recovered.png") });
 
-  // The formal report generated right after the recovery carries what the recovered page showed.
+  // WHY: the formal report generated right after the recovery carries the verdict the recovered page showed.
   await page.getByTestId("report-export-primary").click();
   const dialog = page.getByRole("dialog", { name: "보고서 내보내기" });
   await expect(dialog.getByText("보고서 포함 1건")).toBeVisible();

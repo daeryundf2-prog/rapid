@@ -313,7 +313,7 @@ describe("처리 stage (Q-IA-3)", () => {
 });
 
 describe("검토 / 보고 stages (Q-IA-5)", () => {
-  /** `GET /report-summary`: the server's tallies, cap and preview rows (zero unless overridden). */
+  /** WHY: `GET /report-summary` schema: the server's tallies, cap and preview rows (zero unless overridden). */
   const reportSummary = (over: Record<string, unknown> = {}) =>
     jsonResponse({
       run_id: RUN,
@@ -486,9 +486,9 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     await waitFor(() => expect(checklist.textContent).toContain("보고서 포함1건"));
     expect(screen.getByTestId("report-check-left-out").textContent).toContain("1건");
     expect(checklist.textContent).toContain("판정자 이름 없는 판정1건");
-    // The page reads the server's tallies; it does not load the whole review list to show them.
+    // WHY: the page reads the server's verdict tallies; it does not load the whole review list to show them.
     expect(calls.some((call) => call.url.includes("/review-map"))).toBe(false);
-    // X4: inclusion only by an explicit action that names the count; its targets are read then.
+    // WHY: X4: a verdict is included only by an explicit action that names the count; its targets are read then.
     fireEvent.click(screen.getByRole("button", { name: "관련 있음 1건 보고서에 포함" }));
     await waitFor(() => expect(calls.some((call) => call.url.includes("/review-batch"))).toBe(true));
     const batch = calls.find((call) => call.url.includes("/review-batch"));
@@ -623,7 +623,7 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(section.textContent).not.toContain("모두");
     expect(section.textContent).toContain("한 번에 5,000건까지");
     expect(section.textContent).toContain("3건의 보고서 포함을 해제");
-    // The primary export refuses with the same answer's count and cap, not a separate query's.
+    // WHY: the primary export refuses with the same response schema's count and cap, not a separate query's.
     const exportSection = screen.getByRole("region", { name: "내보내기" });
     expect(within(exportSection).getByTestId("disabled-reason").textContent).toContain("5,003건");
   });

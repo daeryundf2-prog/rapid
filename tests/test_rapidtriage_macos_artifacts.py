@@ -201,7 +201,7 @@ class RapidTriageMacOsArtifactsTests(unittest.TestCase):
                 if link.exists():
                     link.unlink()
                 link.symlink_to(target)
-            # A home linked to another folder inside the evidence root is evidence and is still read.
+            # WHY: a home linked to another folder inside the evidence root is evidence and is still read.
             inside_home = root / "copies" / "bob"
             (inside_home / "Library" / "Application Support" / "com.apple.TCC").mkdir(parents=True)
             create_tcc_db(inside_home / "Library" / "Application Support" / "com.apple.TCC" / "TCC.db")

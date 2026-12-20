@@ -134,7 +134,7 @@ describe("report item cap", () => {
     expect(reason).toContain("3건");
     expect(reason).not.toContain("모두");
     expect(reportCapNotice(5000, 5000)).toBeUndefined();
-    // The cap is the server's, read with the count: nothing is refused before both are known.
+    // WHY: the cap is the server's, in the same response schema as the count: nothing is refused before both are known.
     expect(reportCapNotice(5003, undefined)).toBeUndefined();
     expect(exportDisabledReason(report, { ...state, reportCandidates: 120, reportMaxItems: 100 })).toContain(
       "100건까지",

@@ -230,7 +230,7 @@ describe("DoctorDialog", () => {
 });
 
 describe("ReportDialog / export commands", () => {
-  /** `GET /report-summary`: the dialog reads the 보고 page's answer (count and cap together). */
+  /** WHY: `GET /report-summary` schema: the dialog reads the 보고 page's answer (count and cap together). */
   const summary = (included: number) => ({
     run_id: "r1",
     case_id: "run-r1",

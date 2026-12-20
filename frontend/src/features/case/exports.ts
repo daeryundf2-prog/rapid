@@ -73,7 +73,7 @@ export const NO_CANDIDATES_REASON = `보고서에 포함한 항목이 0건입니
 
 const count = (value: number) => value.toLocaleString("ko-KR");
 
-/** Why the included items do not fit one export; `maxItems` is the server's cap from the same answer as `included`. */
+/** WHY: included items above the server's cap do not fit one export; `maxItems` comes in the same response schema as `included`. */
 export function reportCapNotice(
   included: number | undefined,
   maxItems: number | undefined,
