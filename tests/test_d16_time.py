@@ -561,7 +561,7 @@ def console_source_digest(frontend: Path) -> str:
             if path.startswith("src/schemas/") or re.search(r"\.test\.tsx?$", path) or path == "src/testSetup.ts":
                 continue
             files.append(path)
-    files.extend(["index.html", "vite.config.ts", "package.json", "package-lock.json"])
+    files.extend(["index.html", "vite.config.ts", "package.json", "package-lock.json", "../rapidtriage/core/review_vocabulary.json"])
     digest = hashlib.sha256()
     for path in sorted(files):
         digest.update(f"{path}\0{hashlib.sha256((frontend / path).read_bytes()).hexdigest()}\n".encode())

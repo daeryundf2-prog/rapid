@@ -26,6 +26,7 @@ from ...core.case_db.review_undo import TARGET_CARRIED_KEYS, verdict_undo
 from ...core.case_db.review_verdict import verdict_select_sql
 from ...core.case_db.run_locator import RunLocatorIndex
 from ...core.case_db.schema import artifact_data_select_sql, artifact_row_data_json
+from ...core.review_vocabulary import UNNAMED_REVIEWERS, VERDICT_STATUSES
 from ...core.submission import REPORT_MAX_ITEMS, bookmark_in_report
 from .case_workspace import checked_output_path
 
@@ -243,20 +244,27 @@ def hidden_mark_versions(
     return entries, len(rows) > limit
 
 
-# WHY: the 보고 checklist counts marks as the review board reads them: these statuses are a verdict
-# (frontend grid/columns/common.ts toReviewStatus) and these stored names name nobody (review/author.ts).
-VERDICT_STATUSES = frozenset({"relevant", "needs-review", "excluded", "not-relevant"})
-UNNAMED_REVIEWERS = frozenset({"", "web-ui", "local-user"})
-
-
-def _tally(counts: dict[str, int], *, status: str, included: bool, decided_by: str, count: int, bookmark: bool) -> None:
+def _tally(
+    counts: dict[str, int],
+    reviewers: dict[str, int],
+    *,
+    status: str,
+    included: bool,
+    decided_by: str,
+    count: int,
+    bookmark: bool,
+) -> None:
     if included:
         counts["included"] += count
         if bookmark:
             counts["included_bookmarks"] += count
     elif status == "relevant":
         counts["relevant_left_out"] += count
-    if status in VERDICT_STATUSES and decided_by.strip() in UNNAMED_REVIEWERS:
+    if status not in VERDICT_STATUSES:
+        return
+    name = "" if decided_by.strip() in UNNAMED_REVIEWERS else decided_by.strip()
+    reviewers[name] = reviewers.get(name, 0) + count
+    if not name:
         counts["unnamed"] += count
         if included:
             counts["unnamed_included"] += count
@@ -276,11 +284,13 @@ def report_summary(
     Tallies cover every active mark and case.json bookmark; only the previewed rows are looked up
     (``review_map_entries`` shape, board order: marks newest first, then bookmarks). The tallies and
     the preview marks come from one SQLite read transaction, so the total, its bookmark share, the
-    preview and the cap notice never mix two moments. ``connection`` is None when the run has no
-    case DB yet.
+    preview and the cap notice never mix two moments. ``reviewers`` counts the verdicts per person
+    who set them (``""``: nobody named), the 검토 panel's 판정자 filter. ``connection`` is None when
+    the run has no case DB yet.
     """
     counts = dict.fromkeys(("included", "included_bookmarks", "relevant_left_out", "unnamed", "unnamed_included"), 0)
     marks: list[dict[str, object]] = []
+    reviewers: dict[str, int] = {}
     if connection is not None:
         connection.execute("BEGIN")
         try:
@@ -290,7 +300,7 @@ def report_summary(
                 (case_id,),
             ):
                 _tally(
-                    counts, status=str(status), included=bool(include), decided_by=str(status_by or ""),
+                    counts, reviewers, status=str(status), included=bool(include), decided_by=str(status_by or ""),
                     count=int(count), bookmark=False,
                 )
             if preview:
@@ -305,12 +315,17 @@ def report_summary(
         review = review if isinstance(review, Mapping) else {}
         included = bookmark_in_report(bookmark)
         _tally(
-            counts, status=str(review.get("status") or ""), included=included,
+            counts, reviewers, status=str(review.get("status") or ""), included=included,
             decided_by=str(review.get("reviewer") or ""), count=1, bookmark=True,
         )
         if included and len(marks) + len(included_bookmarks) < preview:
             included_bookmarks.append(dict(bookmark))
-    return {**counts, "max_items": REPORT_MAX_ITEMS, "preview": {"marks": marks, "bookmarks": included_bookmarks}}
+    return {
+        **counts,
+        "reviewers": [{"reviewer": name, "count": count} for name, count in reviewers.items()],
+        "max_items": REPORT_MAX_ITEMS,
+        "preview": {"marks": marks, "bookmarks": included_bookmarks},
+    }
 
 
 # WHY: Sending full artifact details to the board or its overlays could expose credentials or recovered bodies beyond what the six tagged-report views need.

@@ -38,6 +38,7 @@ import json
 import sqlite3
 from collections.abc import Iterable, Mapping
 
+from ..review_vocabulary import VERDICT_SHOWN_AS
 from .base import CaseDatabaseError
 from .review_conflict import EXPECTATION_KEYS, mark_version
 from .schema import register_schema_extension
@@ -128,15 +129,11 @@ _RESTORED_DEFAULTS: Mapping[str, object] = {
     "note": "",
     "tags": (),
 }
-# Stored statuses the console shows (and so sends back) as another one: ``not-relevant`` reads as
-# ``excluded`` (frontend ``toReviewStatus``). A console Z naming ``excluded`` for a stored
-# ``not-relevant`` asks for that same verdict; the write stores the exact prior value.
-_STATUS_SHOWN_AS = {"not-relevant": "excluded"}
 
 
 def _same_value(field: str, asked: object, before: object) -> bool:
     if field == "status":
-        return _STATUS_SHOWN_AS.get(str(asked), str(asked)) == _STATUS_SHOWN_AS.get(str(before), str(before))
+        return VERDICT_SHOWN_AS.get(str(asked), str(asked)) == VERDICT_SHOWN_AS.get(str(before), str(before))
     if field == "tags":
         return set(asked) == set(before)
     return asked == before

@@ -2,6 +2,7 @@ import { createElement, type ReactNode } from "react";
 import type { ChipStatus } from "../../../components/StatusChip";
 import { ZoneTime } from "../../../components/ZoneTime";
 import type { CollectionId, GridRow, ReviewStatus } from "../../../contracts/collection";
+import { VERDICT_SHOWN_AS } from "../../../contracts/reviewVocabulary";
 import type { RowRef } from "../../../contracts/rowRef";
 import { runEvidenceTimezone } from "../../../state/hooks";
 import { currentRun } from "../../../state/slices/runs";
@@ -136,10 +137,8 @@ export function sha256Of(...candidates: unknown[]): string | null {
 }
 
 export function toReviewStatus(status: unknown, includeInReport?: unknown): ReviewStatus | null {
-  const value = str(status);
-  if (value === "relevant") return "relevant";
-  if (value === "needs-review") return "needs-review";
-  if (value === "excluded" || value === "not-relevant") return "excluded";
+  const verdict = VERDICT_SHOWN_AS.get(str(status));
+  if (verdict) return verdict;
   if (includeInReport === true) return "include-in-report";
   return null;
 }

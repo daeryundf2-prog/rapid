@@ -1,0 +1,10 @@
+{
+  "description": "Review vocabulary shared by the server (rapidtriage/core/review_vocabulary.py) and the console (frontend/src/contracts/reviewVocabulary.ts). verdict_statuses: each stored review status that is a verdict, mapped to the verdict the console shows for it. unnamed_reviewers: stored reviewer names that name nobody (shown as 이름 없음).",
+  "verdict_statuses": {
+    "relevant": "relevant",
+    "needs-review": "needs-review",
+    "excluded": "excluded",
+    "not-relevant": "excluded"
+  },
+  "unnamed_reviewers": ["", "web-ui", "local-user"]
+}

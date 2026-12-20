@@ -24,7 +24,15 @@ function sourceFiles(): string[] {
       (path) =>
         !path.startsWith("src/schemas/") && !/\.test\.tsx?$/.test(path) && path !== "src/testSetup.ts",
     );
-  return [...files, "index.html", "vite.config.ts", "package.json", "package-lock.json"].sort();
+  return [
+    ...files,
+    "index.html",
+    "vite.config.ts",
+    "package.json",
+    "package-lock.json",
+    // WHY: src/contracts/reviewVocabulary.ts bundles this server file, so it belongs in the source digest.
+    "../rapidtriage/core/review_vocabulary.json",
+  ].sort();
 }
 
 /** sha256 over `path NUL sha256(bytes) LF` of every source file, sorted by path. */

@@ -4,6 +4,7 @@
  * same default the console used before.
  */
 
+import { UNNAMED_REVIEWERS } from "../../contracts/reviewVocabulary";
 import { readStored, writeStored } from "../../state/storage";
 
 export const REVIEWER_STORAGE_KEY = "rapidtriage.reviewer";
@@ -23,9 +24,6 @@ export function setReviewer(name: string): void {
 
 /** Shown for a mark whose stored reviewer names nobody (F13). */
 export const UNNAMED_REVIEWER_LABEL = "이름 없음";
-
-/** Stored reviewer values that name no person: unset, the console's old default, the server's actor fallback. */
-const UNNAMED_REVIEWERS = new Set(["", DEFAULT_REVIEWER, "local-user"]);
 
 /** The reviewer as the board shows it: the stored name, or "이름 없음" for an empty / legacy default value. */
 export function reviewerLabel(name: string | null | undefined): string {
