@@ -22,7 +22,10 @@ if HAS_FASTAPI:
     from rapidtriage.core.audit import audit_path_for
     from rapidtriage.core.case import load_case_payload
     from rapidtriage.core.case_db import CaseDatabase
-    from rapidtriage.core.case_json_store import pending_case_json_write_path
+    from rapidtriage.core.case_json_store import (
+        locked_case_json,
+        pending_case_json_write_path,
+    )
     from rapidtriage.core.jobs import RunJobStore
     from tests.test_rapidtriage_api import api_test_client
 
@@ -126,7 +129,9 @@ class IncludeRelevantTests(unittest.TestCase):
 
     def test_a_failed_case_json_save_rolls_the_marks_back(self) -> None:
         before = self.versions()
-        with mock.patch("rapidtriage.api.app.routes_case_db.save_case_payload", side_effect=OSError(28, "No space")):
+        with mock.patch(
+            "rapidtriage.api.app.routes_case_db.save_case_json_pending_commit", side_effect=OSError(28, "No space")
+        ):
             response = self.include(3)
         self.assertEqual(response.status_code, 503, response.text)
         self.assertIn("아무것도 바꾸지 않았습니다", response.json()["detail"])
@@ -167,28 +172,43 @@ class IncludeRelevantTests(unittest.TestCase):
         # WHY: "nothing changed" is now true: the DB rolled back and case.json and its receipt were restored.
         self.assertEqual(response.status_code, 503, response.text)
         self.assertIn("아무것도 바꾸지 않았습니다", response.json()["detail"])
+        # WHY: the examiner reads Korean and a crash report id; the raw SQLite text stays in that local crash report.
+        self.assertRegex(response.json()["detail"], r"\(오류 기록 crash-[0-9TZ]+-[0-9a-f]{8}\)$")
+        self.assertNotIn("disk I/O error", response.json()["detail"])
         self.assertEqual(self.case_json.read_bytes(), case_before)
         self.assertEqual(audit.read_bytes(), audit_before)
         self.assertFalse(pending_case_json_write_path(self.case_json).exists())
         self.assertEqual((self.left_out(), self.versions()), (3, before))
 
-    def test_a_case_json_that_cannot_be_put_back_at_once_is_settled_on_the_next_access(self) -> None:
+    def test_a_case_json_that_cannot_be_put_back_at_once_reads_as_committed_and_is_settled_by_the_next_write(self) -> None:
         before = self.versions()
         with (
             self.fail_after_case_json_saved(sqlite3.OperationalError("disk I/O error")),
-            mock.patch("rapidtriage.core.case_json_store.atomic_write_text", side_effect=OSError(28, "No space")),
+            mock.patch("rapidtriage.core.case_json_store._restore", side_effect=OSError(28, "No space")),
         ):
             response = self.include(3)
         self.assertEqual(response.status_code, 503, response.text)
         detail = response.json()["detail"]
         self.assertEqual(detail["code"], "case-json-recovery-pending")
         self.assertRegex(detail["action_id"], r"^[0-9a-f]{32}$")
-        # WHY: until then case.json still says "included" while the SQLite DB does not; the pending record says so.
-        self.assertTrue(pending_case_json_write_path(self.case_json).exists())
-        # WHY: the next read of case.json settles it from the SQLite DB before answering.
+        self.assertNotIn("No space", detail["message"])
+        # WHY: until then case.json on disk still says "included" while the SQLite DB does not; the pending record says so.
+        pending = pending_case_json_write_path(self.case_json)
+        self.assertTrue(pending.exists())
+        self.assertTrue(self.bookmark_included())
+        # WHY: a read answers what the SQLite DB committed, and writes nothing.
         self.assertEqual((self.left_out(), self.versions()), (3, before))
+        self.assertFalse(load_case_payload(self.case_json)["bookmarks"][0]["review"]["include_in_report"])
+        self.assertTrue(pending.exists())
+        # WHY: the next write to case.json settles the record first.
+        written = self.client.post(
+            f"/api/runs/{self.run_id}/bookmarks",
+            json={"source": "files", "pointer": "/candidates/0", "note": "다음 쓰기"},
+        )
+        self.assertEqual(written.status_code, 200, written.text)
+        self.assertFalse(pending.exists())
         self.assertFalse(self.bookmark_included())
-        self.assertFalse(pending_case_json_write_path(self.case_json).exists())
+        self.assertEqual(self.left_out(), 3)
 
     def test_a_write_that_committed_before_failing_says_so_and_keeps_its_undo(self) -> None:
         with self.fail_after_case_json_saved(RuntimeError("late failure"), commit=True):
@@ -274,6 +294,15 @@ class IncludeRelevantTests(unittest.TestCase):
         # these verdict fields.
         self.assertNotIn("review_reporting_qc_contract", json.loads(previous))
         self.assertEqual((json.loads(previous)["include_in_report"], json.loads(current)["include_in_report"]), (False, True))
+
+    def test_an_unreadable_review_map_is_503_with_a_crash_id_not_an_empty_200(self) -> None:
+        failure = sqlite3.DatabaseError("database disk image is malformed")
+        with mock.patch("rapidtriage.api.app.routes_case_db.review_map_entries", side_effect=failure):
+            response = self.client.get(f"/api/runs/{self.run_id}/review-map", params={"limit": 100, "after": 0})
+        # WHY: a 200 with no marks and an "error" field read as "nothing reviewed yet" to any client not checking it.
+        self.assertEqual(response.status_code, 503, response.text)
+        self.assertRegex(response.json()["detail"], r"^판정 목록을 읽지 못했습니다\. \(오류 기록 crash-[0-9TZ]+-[0-9a-f]{8}\)$")
+        self.assertNotIn("malformed", response.text)
 
     def test_review_map_pages_list_every_mark_once_without_a_total_cap(self) -> None:
         # WHY: a cleared verdict mark is hidden; it must come back in a page's hidden half, not be lost.
@@ -391,8 +420,12 @@ class CrashBetweenCaseJsonAndDbTests(unittest.TestCase):
         self.assertTrue(pending_case_json_write_path(case_path).exists())
         self.assertTrue(self.bookmark_included(case_path))
         self.assertEqual(self.included_marks(state["database"]), 0)
-        # WHY: the next process to read case.json settles it first: back to what the SQLite DB holds.
+        # WHY: the next process to read case.json gets what the SQLite DB holds, without writing anything.
         self.assertFalse(load_case_payload(case_path)["bookmarks"][0]["review"]["include_in_report"])
+        self.assertTrue(self.bookmark_included(case_path))
+        # WHY: the next writer settles it first: case.json and its receipt are back to what the SQLite DB holds.
+        with locked_case_json(case_path):
+            pass
         self.assertEqual(case_path.read_text(encoding="utf-8"), state["case"])
         self.assertEqual(audit_path_for(case_path).read_text(encoding="utf-8"), state["audit"])
         self.assertFalse(pending_case_json_write_path(case_path).exists())
@@ -403,6 +436,9 @@ class CrashBetweenCaseJsonAndDbTests(unittest.TestCase):
         self.assertTrue(pending_case_json_write_path(case_path).exists())
         self.assertEqual(self.included_marks(state["database"]), 2)
         self.assertTrue(load_case_payload(case_path)["bookmarks"][0]["review"]["include_in_report"])
+        with locked_case_json(case_path):
+            pass
+        self.assertTrue(self.bookmark_included(case_path))
         self.assertFalse(pending_case_json_write_path(case_path).exists())
 
 

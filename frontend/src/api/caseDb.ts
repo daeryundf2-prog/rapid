@@ -154,7 +154,7 @@ export interface ReviewMapPayload {
 /** WHY: one review-map page is at most this many verdict marks; a page of the 50,000-mark sample is ~4 MB. */
 export const REVIEW_MAP_PAGE = 10_000;
 
-type ReviewMapPage = ReviewMapPayload & { error?: string; next_after?: number | null };
+type ReviewMapPage = ReviewMapPayload & { next_after?: number | null };
 type PagedMark = ReviewMapMark & { row_id?: number };
 
 /** WHY: board order of verdict rows: last change newest first, then the newer row (`updated_at DESC, id DESC`). */
@@ -185,8 +185,7 @@ export async function getReviewMap(
       `/api/runs/${encodeURIComponent(runId)}/review-map?${query}`,
       { signal },
     );
-    if (page.error || (page.run_id && page.run_id !== runId))
-      throw new Error("검토 목록을 확인할 수 없습니다.");
+    if (page.run_id && page.run_id !== runId) throw new Error("검토 목록을 확인할 수 없습니다.");
     first ??= page;
     for (const mark of page.marks ?? []) marks.push(mark);
     for (const entry of page.hidden ?? []) hidden.push(entry);

@@ -24,6 +24,7 @@ from concurrent.futures import Future
 from pathlib import Path
 from typing import Any
 
+from .atomic_files import atomic_write_text
 from .e01_extract_engine import E01_MATERIALIZE_ENV, load_extract_extension
 from .projfs import (
     ProjectedTree,
@@ -454,10 +455,7 @@ def _write_stats(extract_dir: Path, provider: ProjectedTree, base: Mapping[str, 
     stats = provider.stats
     counts = {"placeholders": stats.placeholders, "files_read": stats.files_read, "bytes_read": stats.bytes_read, "read_errors": stats.read_errors, "short_reads": stats.short_reads}
     payload = {key: int((base or {}).get(key, 0)) + value for key, value in counts.items()}
-    target = extract_dir.parent / STATS_FILE_NAME
-    temporary = target.with_name(target.name + ".tmp")
-    temporary.write_text(json.dumps(payload), encoding="utf-8")
-    os.replace(temporary, target)
+    atomic_write_text(extract_dir.parent / STATS_FILE_NAME, json.dumps(payload))
 
 
 def serve(extract_dir: Path, early_meta: Mapping[str, object] | None = None) -> int:

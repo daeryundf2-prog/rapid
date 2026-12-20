@@ -53,6 +53,7 @@ from ..artifact_profiles import (
     read_artifact_output_head,
     resolve_records_path,
 )
+from ..atomic_files import publish_file
 from ..docs import (
     MAX_EXTRACT_TEXT_BYTES,
     OFFICE_SEARCH_TEXT_KINDS,
@@ -1520,24 +1521,12 @@ class IndexSwapFailed(RuntimeError):
 
 
 def replace_index(building: Path, target: Path, *, wait_seconds: float | None = None) -> None:
-    """``os.replace`` with retries and backoff (Windows refuses while a reader holds the old file).
+    """:func:`publish_file` of the finished index (flushed, replaced, folder flushed) with a long wait.
 
-    Waits up to ``wait_seconds`` (default ``SWAP_WAIT_SECONDS`` = query budget + grace + 5 s:
-    a reader opens the index per query and lets go within that); the last error is raised.
+    Waits up to ``wait_seconds`` (default ``SWAP_WAIT_SECONDS`` = query budget + grace + 5 s: a reader
+    opens the index per query and lets go within that) while Windows refuses; the last error is raised.
     """
-    limit = SWAP_WAIT_SECONDS if wait_seconds is None else wait_seconds
-    deadline = time.monotonic() + limit
-    delay = 0.05
-    while True:
-        try:
-            os.replace(building, target)
-            return
-        except PermissionError:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise
-            time.sleep(min(delay, remaining))
-            delay = min(delay * 2, 1.0)
+    publish_file(building, target, wait_seconds=SWAP_WAIT_SECONDS if wait_seconds is None else wait_seconds)
 
 
 def skipped_fields_payload(fields: Mapping[str, Counter[str]]) -> dict[str, dict[str, int]]:

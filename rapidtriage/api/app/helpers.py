@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import logging
 import mimetypes
 import os
 import stat
@@ -24,6 +25,7 @@ from ...core.case import (
 )
 from ...core.case_catalog import default_case_catalog_path
 from ...core.compare import stable_payload_sha256  # noqa: F401 - re-exported
+from ...core.crash import write_crash_report
 from ...core.disk_image import is_raw_image_path, missing_raw_image_tools
 from ...core.e01 import (
     is_e01_path,
@@ -61,6 +63,8 @@ from .constants import (
     SQLITE_HEADER,
     SQLITE_PREVIEW_EXTS,
 )
+
+LOGGER = logging.getLogger(__name__)
 
 
 def truthy_env(name: str) -> bool:
@@ -909,3 +913,17 @@ def default_case_path(store: RunJobStore, run_id: str) -> Path:
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail="run summary does not include output_dir") from exc
     return output_dir / "rapidtriage-case.json"
+
+
+def failure_detail(exc: BaseException, message: str, *, route: str) -> str:
+    """``message`` (Korean, for the examiner) plus the id of the local crash report that keeps ``exc``.
+
+    WHY: the raw SQLite or OS error text (paths, SQL) is not an answer an examiner can act on; the
+    crash report under ``~/.rapidtriage/crash-reports`` keeps it for whoever looks into the failure.
+    """
+    try:
+        crash_id = write_crash_report(exc, context={"component": "web-api", "route": route})["crash_id"]
+    except Exception:  # the answer must still go out when the crash report cannot be written
+        LOGGER.exception("crash report for %s not written", route)
+        return message
+    return f"{message} (오류 기록 {crash_id})"

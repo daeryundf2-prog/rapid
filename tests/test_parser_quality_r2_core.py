@@ -591,6 +591,28 @@ class KoreanSubstringSearchTests(unittest.TestCase):
         self.assertTrue(all(match["match_method"] == "substring-scan" for match in matches))
         self.assertIn("계약", matches[0]["preview"])
 
+    def test_case_db_short_term_scan_folds_case_the_same_way_on_both_sides(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        apply_schema(connection)
+        connection.execute(
+            "INSERT INTO case_record (case_id, name, citation_prefix, created_at, updated_at) VALUES ('c', 'c', 'C', 'now', 'now')"
+        )
+        bodies = ("x" * 80 + "Été 보고서", "ÉTÉ 보고", "STRASSE 주소", "관계없는 문서")
+        for number, body in enumerate(bodies):
+            cursor = connection.execute(
+                "INSERT INTO indexed_document (citation_id, case_id, source_type, title, body, indexed_at) VALUES (?, 'c', 'document', 't', ?, 'now')",
+                (f"C-{number}", body),
+            )
+            connection.execute("INSERT INTO indexed_document_fts(rowid, title, body) VALUES (?, 't', ?)", (cursor.lastrowid, body))
+        # WHY: SQLite lower() leaves "É" as is while Python folds the term to "é": the old scan found neither document.
+        matches = search_indexed_documents(connection, "c", ["ét"], 10)
+        self.assertEqual([match["citation_id"] for match in matches], ["C-0", "C-1"])
+        # WHY: the preview is cut around the match in the original text, not at the start of the body.
+        self.assertTrue(matches[0]["preview"].startswith("x" * 40 + "Été"))
+        # WHY: full case folding: "ß" folds to "ss", which "STRASSE" contains.
+        self.assertEqual([match["citation_id"] for match in search_indexed_documents(connection, "c", ["ß"], 10)], ["C-2"])
+
 
 # --- checkpoints / tree -----------------------------------------------------------------
 

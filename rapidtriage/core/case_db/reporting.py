@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 from ...artifacts.synthetic_media import (
     SYNTHETIC_MEDIA_SCORE_GUIDANCE,
@@ -38,10 +38,12 @@ from .integrity import (
 )
 from .review import (
     build_source_review_handoff,
-    load_review_target_match,
     normalize_source_citation_package,
+    review_target_match,
+    review_target_rows,
     source_citation_package_hash,
 )
+from .review_conflict import wanted_target_chunks
 from .schema import artifact_data_select_sql, artifact_row_data_json
 from .search import (
     enrich_case_search_matches,
@@ -76,7 +78,7 @@ __all__ = [
     "build_report_quality_matrix",
     "build_report_warning_display_profile",
     "build_report_warning_display_summary",
-    "build_review_export_item",
+    "build_review_export_items",
     "build_synthetic_media_summary",
     "case_report_commercial_uplift_evidence",
     "case_report_reportability_decision",
@@ -89,19 +91,44 @@ __all__ = [
     "evidence_history_row_hash",
     "evidence_history_viewer_locator",
     "evidence_selection_core_accuracy_gates",
-    "load_review_history",
+    "load_review_histories",
     "render_case_db_report_markdown",
     "report_citation_source_viewer_locator",
 ]
 
-def build_review_export_item(
+def build_review_export_items(
     connection: sqlite3.Connection,
     case_id: str,
+    reviews: Sequence[Mapping[str, object]],
+) -> list[dict[str, object]]:
+    """One report export item per review mark, in order.
+
+    WHY: the targets are read per target type and the version histories per chunk of targets, not two
+    queries per mark (5,000 exported marks were 10,000 queries). ``connection`` must return ``sqlite3.Row``.
+    """
+    targets = [(str(review.get("target_type") or ""), str(review.get("target_id") or "")) for review in reviews]
+    ids_by_type: dict[str, list[str]] = {}
+    for target_type, target_id in targets:
+        ids_by_type.setdefault(target_type, []).append(target_id)
+    rows = {
+        target_type: review_target_rows(connection, case_id, target_type, ids) for target_type, ids in ids_by_type.items()
+    }
+    histories = load_review_histories(connection, case_id, targets)
+    items = []
+    for review, (target_type, target_id) in zip(reviews, targets, strict=True):
+        row = rows[target_type].get(target_id)
+        match = review_target_match(target_type, row) if row is not None else None
+        items.append(_review_export_item(review, target_type, target_id, match, histories.get((target_type, target_id), [])))
+    return items
+
+
+def _review_export_item(
     review: Mapping[str, object],
+    target_type: str,
+    target_id: str,
+    match: dict[str, object] | None,
+    history: list[dict[str, object]],
 ) -> dict[str, object]:
-    target_type = str(review.get("target_type") or "")
-    target_id = str(review.get("target_id") or "")
-    match = load_review_target_match(connection, case_id, target_type=target_type, target_id=target_id)
     if match is None:
         match = {
             "source": "unknown",
@@ -137,7 +164,7 @@ def build_review_export_item(
         "path": str(enriched.get("path") or ""),
         "preview": str(enriched.get("preview") or ""),
         "review": dict(review),
-        "review_history": load_review_history(connection, case_id, target_type=target_type, target_id=target_id),
+        "review_history": history,
         "source_citation_package": source_citation_package,
         "source_citation_package_hash": source_citation_package_hash(source_citation_package),
         "source_review_handoff": build_source_review_handoff(source_citation_package),
@@ -155,42 +182,39 @@ def build_review_export_item(
     }
 
 
-def load_review_history(
+def load_review_histories(
     connection: sqlite3.Connection,
     case_id: str,
-    *,
-    target_type: str,
-    target_id: str,
-) -> list[dict[str, object]]:
-    rows = connection.execute(
-        """
-        SELECT *
-        FROM review_mark_history
-        WHERE case_id = ? AND target_type = ? AND target_id = ?
-        ORDER BY version ASC, id ASC
-        """,
-        (case_id, target_type, target_id),
-    ).fetchall()
-    history = []
-    for row in rows:
-        history_row = {
-            "version": int(row["version"]),
-            "review_citation_id": str(row["review_citation_id"]),
-            "target_type": str(row["target_type"] or ""),
-            "target_id": str(row["target_id"] or ""),
-            "changed_at": str(row["changed_at"]),
-            "actor": str(row["actor"] or ""),
-            "changed_fields": parse_json_list(row["changed_fields_json"]),
-            "previous": parse_json_object(row["previous_json"]),
-            "current": parse_json_object(row["current_json"]),
-            "commercial_gap_ids": ["#65"],
-            "history_status": "immutable-version-row",
-        }
-        history_row["history_viewer_locator"] = evidence_history_viewer_locator(history_row)
-        history_row["row_hash"] = evidence_history_row_hash(history_row)
-        history_row["core_accuracy_gates"] = evidence_selection_core_accuracy_gates(history_rows=[history_row])
-        history.append(history_row)
-    return history
+    targets: Iterable[tuple[str, str]],
+) -> dict[tuple[str, str], list[dict[str, object]]]:
+    """Each target's review history rows (version order), read in target chunks; a target never written is absent."""
+    histories: dict[tuple[str, str], list[dict[str, object]]] = {}
+    for wanted, params in wanted_target_chunks(targets):
+        rows = connection.execute(
+            f"{wanted}SELECT h.* FROM wanted JOIN review_mark_history h "
+            "ON h.case_id = ? AND h.target_type = wanted.target_type AND h.target_id = wanted.target_id "
+            "ORDER BY h.target_type, h.target_id, h.version ASC, h.id ASC",
+            (*params, case_id),
+        ).fetchall()
+        for row in rows:
+            history_row = {
+                "version": int(row["version"]),
+                "review_citation_id": str(row["review_citation_id"]),
+                "target_type": str(row["target_type"] or ""),
+                "target_id": str(row["target_id"] or ""),
+                "changed_at": str(row["changed_at"]),
+                "actor": str(row["actor"] or ""),
+                "changed_fields": parse_json_list(row["changed_fields_json"]),
+                "previous": parse_json_object(row["previous_json"]),
+                "current": parse_json_object(row["current_json"]),
+                "commercial_gap_ids": ["#65"],
+                "history_status": "immutable-version-row",
+            }
+            history_row["history_viewer_locator"] = evidence_history_viewer_locator(history_row)
+            history_row["row_hash"] = evidence_history_row_hash(history_row)
+            history_row["core_accuracy_gates"] = evidence_selection_core_accuracy_gates(history_rows=[history_row])
+            histories.setdefault((str(row["target_type"]), str(row["target_id"])), []).append(history_row)
+    return histories
 
 
 def attach_report_citation_profile(item: Mapping[str, object]) -> dict[str, object]:
@@ -547,6 +571,7 @@ def build_case_db_report_generation_package(
     *,
     case_id: str,
     items: Sequence[Mapping[str, object]],
+    matched_count: int,
     citation_index: Sequence[Mapping[str, object]],
     status_counts: Mapping[str, int],
     verification_counts: Mapping[str, int],
@@ -556,6 +581,7 @@ def build_case_db_report_generation_package(
     markdown_document, markdown_truncated = render_case_db_report_markdown(
         case_id=case_id,
         items=items,
+        matched_count=matched_count,
         citation_index=citation_index,
         status_counts=status_counts,
         verification_counts=verification_counts,
@@ -633,17 +659,24 @@ def render_case_db_report_markdown(
     *,
     case_id: str,
     items: Sequence[Mapping[str, object]],
+    matched_count: int,
     citation_index: Sequence[Mapping[str, object]],
     status_counts: Mapping[str, int],
     verification_counts: Mapping[str, int],
     item_preview_limit: int,
     synthetic_media_summary: Mapping[str, object] | None = None,
 ) -> tuple[str, bool]:
+    """``matched_count``: every selected mark; ``items`` the ones exported (at most the export cap)."""
+    selected = (
+        f"{matched_count} (this export lists the first {len(items)}; the status counts below cover all {matched_count})"
+        if matched_count > len(items)
+        else str(len(items))
+    )
     lines = [
         "# RapidForensic Case DB Report Export",
         "",
         f"- Case ID: `{case_id}`",
-        f"- Selected report candidates: {len(items)}",
+        f"- Selected report candidates: {selected}",
         f"- Citation rows: {len(citation_index)}",
         f"- Review status counts: `{json.dumps(dict(sorted(status_counts.items())), ensure_ascii=False, sort_keys=True)}`",
         f"- Verification status counts: `{json.dumps(dict(sorted(verification_counts.items())), ensure_ascii=False, sort_keys=True)}`",

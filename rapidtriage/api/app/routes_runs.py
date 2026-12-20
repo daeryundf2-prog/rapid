@@ -23,6 +23,7 @@ from starlette.concurrency import run_in_threadpool
 
 from ...core import telemetry
 from ...core.artifact_profiles import payload_record_count
+from ...core.atomic_files import atomic_write_json
 from ...core.case_db.run_locator import canonical_run_case
 from ...core.case_db.search import case_search_hit_type
 from ...core.columnar_store import query_columnar_artifact_records
@@ -1609,11 +1610,10 @@ def build_runs_router(
             manifest["requested_records_basis"] = "client selection, not verified source offsets; whole files"
             for entry in [*manifest["entries"], *manifest["skipped"]]:
                 entry["requested_records"] = requested.get(entry["original_path"], [])
-        # Who exported originals (the server's actor; GAP-5); the manifest is the export's record.
+        # Who exported originals (the server's actor; GAP-5); the manifest is the export's record, so a
+        # crash mid-write must leave the previous manifest, never a truncated one.
         manifest["requested_by"] = server_actor() or "local-user"
-        (target / DEFAULT_EXTRACT_MANIFEST_NAME).write_text(
-            json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
+        atomic_write_json(target / DEFAULT_EXTRACT_MANIFEST_NAME, manifest)
         manifest["name"] = name
         manifest["download_url"] = f"/api/runs/{run_id}/extract/{name}/file"
         return manifest

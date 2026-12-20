@@ -18,14 +18,20 @@ from ..core.case import (
 from ..core.case_catalog import CaseCatalog, CaseCatalogError
 from ..core.case_db import CaseDatabaseError, open_case_database
 from ..core.case_export import CaseExportError, export_case_uco_jsonld
-from ..core.case_json_store import locked_case_json
+from ..core.case_json_store import (
+        CaseJsonLinkError,
+        CaseJsonRecoveryError,
+        case_json_path,
+        locked_case_json,
+)
 from ..core.cross_case import (
-    CrossCaseError,
-    correlate_case_databases,
-    resolve_cross_case_output,
-    write_cross_case_report,
+        CrossCaseError,
+        correlate_case_databases,
+        resolve_cross_case_output,
+        write_cross_case_report,
 )
 from ..core.docs import write_result
+from ..core.file_lock import FileLockTimeout
 from ..core.keyword_packs import KeywordPackError, resolve_keyword_packs
 from ..core.report_number_check import check_report_numbers
 from ..core.run import RunModeError
@@ -38,7 +44,7 @@ from .helpers import (
 
 
 def handle_case(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        case_path = Path(args.case_json).expanduser().resolve()
+        case_path = case_json_path(Path(args.case_json))
         if args.show:
             try:
                 payload = load_case_payload(case_path)
@@ -48,42 +54,46 @@ def handle_case(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
             return 0
 
         source_path = Path(args.source).expanduser().resolve() if args.source else None
-        # WHY: the console server writes this file too; the lock is shared across processes so
-        # neither drops the other's bookmark verdict change.
-        with locked_case_json(case_path):
-            try:
-                payload = create_or_update_case_payload(
-                    case_path,
-                    case_id=args.case_id,
-                    title=args.title,
-                    source_path=source_path,
-                    source_pointer=args.pointer,
-                    bookmark_id=args.bookmark_id,
-                    tags=args.tag or [],
-                    note=args.note,
-                    review_status=args.review_status,
-                    include_in_report=args.include_in_report if args.include_in_report else None,
-                )
-            except (FileNotFoundError, CaseBookmarkError) as exc:
-                parser.error(str(exc))
-            save_case_payload(case_path, payload)
         audit_output = audit_path_for(case_path)
-        write_audit_record(
-            audit_output,
-            command="case",
-            options={
-                "case_id": args.case_id,
-                "title": args.title,
-                "source": str(source_path) if source_path else None,
-                "pointer": args.pointer,
-                "bookmark_id": args.bookmark_id,
-                "tags": args.tag or [],
-                "review_status": args.review_status,
-                "include_in_report": args.include_in_report,
-            },
-            input_files=[("source-json", source_path)] if source_path else [],
-            output_files=[("case-json", case_path)],
-        )
+        # WHY: the console server writes this file too; the lock is shared across processes so
+        # neither drops the other's bookmark verdict change. The audit receipt is written under the
+        # same lock: outside it, another writer's receipt could land between this save and its receipt.
+        try:
+            with locked_case_json(case_path):
+                try:
+                    payload = create_or_update_case_payload(
+                        case_path,
+                        case_id=args.case_id,
+                        title=args.title,
+                        source_path=source_path,
+                        source_pointer=args.pointer,
+                        bookmark_id=args.bookmark_id,
+                        tags=args.tag or [],
+                        note=args.note,
+                        review_status=args.review_status,
+                        include_in_report=args.include_in_report if args.include_in_report else None,
+                    )
+                except (FileNotFoundError, CaseBookmarkError) as exc:
+                    parser.error(str(exc))
+                save_case_payload(case_path, payload)
+                write_audit_record(
+                    audit_output,
+                    command="case",
+                    options={
+                        "case_id": args.case_id,
+                        "title": args.title,
+                        "source": str(source_path) if source_path else None,
+                        "pointer": args.pointer,
+                        "bookmark_id": args.bookmark_id,
+                        "tags": args.tag or [],
+                        "review_status": args.review_status,
+                        "include_in_report": args.include_in_report,
+                    },
+                    input_files=[("source-json", source_path)] if source_path else [],
+                    output_files=[("case-json", case_path)],
+                )
+        except (CaseJsonLinkError, CaseJsonRecoveryError, FileLockTimeout) as exc:
+            parser.error(str(exc))
         print(f"Saved case JSON: {case_path}")
         print(f"Saved audit JSON: {audit_output}")
         print(f"Bookmarks: {payload['summary']['bookmark_count']}")
@@ -391,7 +401,12 @@ def handle_case_db_report(args: argparse.Namespace, parser: argparse.ArgumentPar
         if args.json or args.output:
             print(json.dumps(payload, ensure_ascii=False, indent=2))
         else:
-            print(f"Case DB report candidates: {payload['summary']['exported_item_count']}")
+            summary = payload["summary"]
+            print(f"Case DB report candidates: {summary['exported_item_count']}")
+            if summary["truncated"]:
+                print(
+                    f"  (of {summary['matched_item_count']} selected; only the first {summary['max_items']} are exported)"
+                )
             for item in payload["items"]:
                 print(
                     f"- {item['review_citation_id']} -> {item['target_citation_id']} "

@@ -13,7 +13,7 @@ from pathlib import Path
 from fastapi import HTTPException
 
 from ...core.case_json_store import locked_case_json
-from .helpers import resolve_request_reviewer
+from .helpers import failure_detail, resolve_request_reviewer
 
 
 @contextmanager
@@ -29,7 +29,10 @@ def case_json_write_lock(case_path: Path) -> Iterator[None]:
             stack.enter_context(locked_case_json(case_path))
         except OSError as exc:
             raise HTTPException(
-                status_code=503, detail=f"case.json 쓰기 잠금을 얻지 못해 아무것도 바꾸지 않았습니다: {exc}"
+                status_code=503,
+                detail=failure_detail(
+                    exc, "case.json 쓰기 잠금을 얻지 못해 아무것도 바꾸지 않았습니다.", route="case-json-lock"
+                ),
             ) from exc
         yield
 

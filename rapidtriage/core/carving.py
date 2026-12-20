@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from . import carving_formats as formats
+from .atomic_files import atomic_write_text
 from .docs import write_result
 from .input_root import InputRoot, resolve_input_root
 from .recovery import (
@@ -579,8 +580,7 @@ def run_bounded_carving(
         "entries": entries,
         "skipped": report_skipped,
     }
-    with _atomic_output(output_dir / "rapidtriage-carve.json") as tmp:
-        write_result(payload, tmp)
+    write_result(payload, output_dir / "rapidtriage-carve.json")
     # WHY: If cleanup is interrupted, the new generation prevents replaying JSONL records already in the checkpoint.
     generation = uuid.uuid4().hex
     save_progress(complete=not partial)
@@ -670,19 +670,6 @@ def _sync_directory(path: Path) -> None:
             os.fsync(fd)
         finally:
             os.close(fd)
-
-
-@contextmanager
-def _atomic_output(path: Path):
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    try:
-        yield tmp
-        with tmp.open("r+b") as handle:
-            os.fsync(handle.fileno())
-        os.replace(tmp, path)
-        _sync_directory(path.parent)
-    finally:
-        tmp.unlink(missing_ok=True)
 
 
 def _verify_extract(path: Path, entry: dict[str, object], *, sync: bool = False) -> None:
@@ -1658,8 +1645,7 @@ def _write_checkpoint(
         "scanned_files": scanned_files,
         "scanned_bytes": scanned_bytes,
     }
-    with _atomic_output(checkpoint_path) as tmp:
-        tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+    atomic_write_text(checkpoint_path, json.dumps(state, ensure_ascii=False))
 
 
 def count_kinds(entries: Sequence[dict[str, object]]) -> dict[str, int]:

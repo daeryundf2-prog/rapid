@@ -1,10 +1,20 @@
 """Replace a file so a reader, a crash or a power cut leaves the old file or the new one, never a partial one.
 
-WHY: case.json, report exports, audit receipts and analysis checkpoints were each written either in
-place (a crash mid-write left a truncated file) or through one of two temp-file helpers with
-different durability. Every one of them now goes through :func:`atomic_write`: a uniquely named
-temp file in the same folder, flushed and fsync-ed, ``os.replace``-d over the target (retried
-while Windows refuses because a reader holds it), then the folder entry fsync-ed on POSIX.
+WHY: evidence records (case.json, report exports and their manifests, audit receipts, export and
+extract manifests, carving and extraction records, analysis checkpoints, run progress and control
+files, search indexes and hash sets) were each written either in place (a crash mid-write left a
+truncated file) or through one of several hand-rolled temp-file helpers with different durability
+and retry rules. Every one of them now goes through this module:
+
+* :func:`atomic_write` (and its ``_bytes`` / ``_text`` / ``_json`` forms) for a writer that writes
+  into a file handle;
+* :func:`atomic_output` for a writer that needs a file name (SQLite, a carving tool);
+* :func:`publish_file` underneath both: a finished temp file in the target's folder is flushed to
+  disk, ``os.replace``-d over the target (retried while Windows refuses because a reader holds it),
+  then the folder entry is flushed on POSIX.
+
+Temp files are uniquely named in the target's folder, so concurrent writers never share one, and are
+removed when anything fails.
 """
 
 from __future__ import annotations
@@ -15,7 +25,8 @@ import os
 import re
 import time
 import uuid
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import IO, Any
 
@@ -25,6 +36,8 @@ LOGGER = logging.getLogger(__name__)
 
 REPLACE_ATTEMPTS = 20
 REPLACE_RETRY_SECONDS = 0.05
+# WHY: a waiting replace (``wait_seconds``) backs off to at most this between tries.
+REPLACE_MAX_BACKOFF_SECONDS = 1.0
 STALE_TEMP_SECONDS = 3600
 # WHY: a large CLI result (tens of MB of JSON) is streamed into the temp file in byte buffers, not built as one string.
 WRITE_BUFFER_BYTES = 4 * 1024 * 1024
@@ -65,36 +78,93 @@ def fsync_folder(folder: Path) -> None:
         LOGGER.warning("folder fsync failed after writing in %s: %s", folder, exc)
 
 
+def _temporary_for(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    _remove_stale_temps(path)
+    return path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+
+
+def _replace(temporary: Path, path: Path, *, attempts: int, wait_seconds: float | None) -> None:
+    deadline = None if wait_seconds is None else time.monotonic() + wait_seconds
+    delay = REPLACE_RETRY_SECONDS
+    attempt = 0
+    while True:
+        try:
+            os.replace(temporary, path)
+            return
+        except PermissionError:
+            # WHY: Windows refuses to replace an evidence file another reader holds open.
+            attempt += 1
+            if deadline is None:
+                if attempt >= attempts:
+                    raise
+                time.sleep(REPLACE_RETRY_SECONDS)
+                continue
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(delay, remaining))
+            delay = min(delay * 2, REPLACE_MAX_BACKOFF_SECONDS)
+
+
+def publish_file(
+    temporary: Path, path: Path, *, attempts: int = REPLACE_ATTEMPTS, wait_seconds: float | None = None
+) -> None:
+    """Make the finished file ``temporary`` (in ``path``'s folder) replace ``path`` durably.
+
+    ``temporary`` is flushed to disk, ``os.replace``-d over ``path`` (``attempts`` tries 50 ms apart
+    while Windows refuses, or with ``wait_seconds`` tries backing off up to that long), then the folder
+    entry is flushed. On failure ``temporary`` is left for the caller to remove.
+    """
+    with temporary.open("r+b") as handle:
+        os.fsync(handle.fileno())
+    _replace(temporary, path, attempts=attempts, wait_seconds=wait_seconds)
+    fsync_folder(path.parent)
+
+
+@contextmanager
+def atomic_output(
+    path: Path, *, attempts: int = REPLACE_ATTEMPTS, wait_seconds: float | None = None
+) -> Iterator[Path]:
+    """A temp file name next to ``path`` for a writer that needs a name; on a clean exit it replaces ``path``.
+
+    The temp file is published with :func:`publish_file`; it is removed when the writer or the
+    replace fails (``path`` then keeps its previous content). The parent folder is created when missing.
+    """
+    temporary = _temporary_for(path)
+    try:
+        yield temporary
+        publish_file(temporary, path, attempts=attempts, wait_seconds=wait_seconds)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
 def atomic_write(
-    path: Path, fill: Callable[[IO[Any]], None], *, binary: bool = False, attempts: int = REPLACE_ATTEMPTS
+    path: Path,
+    fill: Callable[[IO[Any]], None],
+    *,
+    binary: bool = False,
+    newline: str | None = None,
+    attempts: int = REPLACE_ATTEMPTS,
 ) -> None:
     """Replace ``path`` with what ``fill`` writes to a temp file handle (UTF-8 text, or bytes when ``binary``).
 
-    The temp file is uniquely named in ``path``'s folder (concurrent writers never share it) and is
-    removed when anything fails; temp files of ``path`` older than :data:`STALE_TEMP_SECONDS` (a
-    killed writer's) are removed first. The parent folder is created when missing.
+    ``newline`` is the text handle's ``newline`` (``None``: the platform's line ending). Temp files of
+    ``path`` older than :data:`STALE_TEMP_SECONDS` (a killed writer's) are removed first. The parent
+    folder is created when missing.
     """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _remove_stale_temps(path)
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    temporary = _temporary_for(path)
     try:
         if binary:
             handle: IO[Any] = temporary.open("xb", buffering=WRITE_BUFFER_BYTES)
         else:
-            handle = temporary.open("x", encoding="utf-8", buffering=WRITE_BUFFER_BYTES)
+            handle = temporary.open("x", encoding="utf-8", newline=newline, buffering=WRITE_BUFFER_BYTES)
         with handle:
             fill(handle)
             handle.flush()
             os.fsync(handle.fileno())
-        for attempt in range(attempts):
-            try:
-                os.replace(temporary, path)
-                break
-            except PermissionError:
-                # WHY: Windows refuses to replace an evidence file another reader holds open.
-                if attempt == attempts - 1:
-                    raise
-                time.sleep(REPLACE_RETRY_SECONDS)
+        _replace(temporary, path, attempts=attempts, wait_seconds=None)
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise

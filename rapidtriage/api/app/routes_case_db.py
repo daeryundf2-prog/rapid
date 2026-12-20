@@ -42,8 +42,8 @@ from ...core.case_db.run_locator import (
 )
 from ...core.case_json_store import (
     CaseJsonRecoveryError,
-    begin_case_json_write,
     end_case_json_write,
+    save_case_json_pending_commit,
     settle_pending_case_json_write,
 )
 from ...core.jobs import RunJobStore
@@ -67,6 +67,7 @@ from .case_json_writes import case_json_write_lock, recorded_actor
 from .case_workspace import checked_output_path, checked_run_summary_path
 from .helpers import (
     default_case_path,
+    failure_detail,
     get_job,
     resolve_request_reviewer,
     run_not_finished_message,
@@ -230,11 +231,15 @@ def build_case_db_router(
                 finally:
                     connection.close()
             except sqlite3.Error as exc:
-                raise HTTPException(status_code=503, detail=f"판정 목록을 읽지 못했습니다: {exc}") from exc
+                raise HTTPException(
+                    status_code=503, detail=failure_detail(exc, "판정 목록을 읽지 못했습니다.", route="review-counts")
+                ) from exc
         try:
             case_payload = load_case_payload_or_empty(default_case_path(store, run_id))
         except OSError as exc:
-            raise HTTPException(status_code=503, detail=f"사례 파일을 읽지 못했습니다: {exc}") from exc
+            raise HTTPException(
+                status_code=503, detail=failure_detail(exc, "사례 파일을 읽지 못했습니다.", route="review-counts")
+            ) from exc
         items = case_payload.get("bookmarks")
         bookmark_items = [item for item in items if isinstance(item, Mapping)] if isinstance(items, list) else []
         bookmarks = len(bookmark_items)
@@ -282,7 +287,9 @@ def build_case_db_router(
                         connection, case_id, located_outputs, bookmarks, preview=preview, output_dir=output_dir
                     )
         except sqlite3.Error as exc:
-            raise HTTPException(status_code=503, detail=f"판정 목록을 읽지 못했습니다: {exc}") from exc
+            raise HTTPException(
+                status_code=503, detail=failure_detail(exc, "판정 목록을 읽지 못했습니다.", route="report-summary")
+            ) from exc
         return {
             "command": "case-db.report-summary",
             "run_id": run_id,
@@ -298,7 +305,10 @@ def build_case_db_router(
         try:
             return load_case_payload_or_empty(case_path)
         except OSError as exc:
-            raise HTTPException(status_code=503, detail=f"case.json을 읽지 못해 아무것도 바꾸지 않았습니다: {exc}") from exc
+            raise HTTPException(
+                status_code=503,
+                detail=failure_detail(exc, "case.json을 읽지 못해 아무것도 바꾸지 않았습니다.", route="case-json-read"),
+            ) from exc
 
     def _bulk_report_write(write: Callable[[], int]) -> int:
         """Run a bulk report-inclusion write; a store that cannot be written is 503 and nothing changed."""
@@ -320,10 +330,16 @@ def build_case_db_router(
                 detail={"code": "bulk-action-changed", "message": str(exc), "changed": exc.changed},
             ) from exc
         except sqlite3.Error as exc:
-            raise HTTPException(status_code=503, detail=f"판정 목록에 쓰지 못해 아무것도 바꾸지 않았습니다: {exc}") from exc
+            raise HTTPException(
+                status_code=503,
+                detail=failure_detail(exc, "판정 목록에 쓰지 못해 아무것도 바꾸지 않았습니다.", route="bulk-report-write"),
+            ) from exc
         except OSError as exc:
             raise HTTPException(
-                status_code=503, detail=f"case.json 북마크를 저장하지 못해 아무것도 바꾸지 않았습니다: {exc}"
+                status_code=503,
+                detail=failure_detail(
+                    exc, "case.json 북마크를 저장하지 못해 아무것도 바꾸지 않았습니다.", route="bulk-report-write"
+                ),
             ) from exc
         except CaseDatabaseError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -342,12 +358,12 @@ def build_case_db_router(
         Then the files as they were are kept in a pending record first (``case_json_store``), so a
         DB commit that fails or never happens puts them back.
         """
-        audit_path = audit_path_for(case_path)
-        if commit is not None:
-            begin_case_json_write(case_path, database=commit[0], token=commit[1], files=(case_path, audit_path))
-        save_case_payload(case_path, payload)
+        if commit is None:
+            save_case_payload(case_path, payload)
+        else:
+            save_case_json_pending_commit(case_path, payload, database=commit[0], token=commit[1])
         write_audit_record(
-            audit_path,
+            audit_path_for(case_path),
             command="case",
             options={"action": action, "bookmarks": count, "actor": actor},
             output_files=[("case-json", case_path)],
@@ -359,7 +375,7 @@ def build_case_db_router(
         A failure settles the pending record at once: the DB did not commit, so case.json and its
         audit receipt are put back and the error stands ("nothing changed" is then true). If they
         cannot be put back now, or the DB did commit, the answer says so (503 / 500 with ``action_id``);
-        the next access to case.json settles the record.
+        until the next write settles the record, a read of case.json answers what the DB committed.
         """
         try:
             marks = write()
@@ -371,8 +387,26 @@ def build_case_db_router(
                     status_code=503,
                     detail={
                         "code": "case-json-recovery-pending",
-                        "message": "판정 목록 저장이 실패했고 case.json을 아직 되돌리지 못했습니다. "
-                        f"다음에 case.json을 열 때 판정 목록에 맞춰 자동으로 되돌립니다: {exc}",
+                        "message": failure_detail(
+                            exc,
+                            "판정 목록 저장이 실패했고 case.json을 아직 되돌리지 못했습니다. 읽을 때는 판정 목록에 "
+                            "저장된 상태를 보여 주고, 다음에 case.json에 쓸 때 판정 목록에 맞춰 되돌립니다.",
+                            route="bulk-report-recovery",
+                        ),
+                        "action_id": action_id,
+                    },
+                ) from failure
+            if outcome == "rejected":
+                raise HTTPException(
+                    status_code=503,
+                    detail={
+                        "code": "case-json-recovery-rejected",
+                        "message": failure_detail(
+                            failure,
+                            "판정 목록 저장이 실패했고 case.json을 되돌리지 못했습니다. 되돌릴 기록이 이 case.json과 "
+                            "맞지 않아 case.json 옆에 따로 두었습니다.",
+                            route="bulk-report-recovery",
+                        ),
                         "action_id": action_id,
                     },
                 ) from failure
@@ -381,7 +415,11 @@ def build_case_db_router(
                     status_code=500,
                     detail={
                         "code": "bulk-write-committed",
-                        "message": f"저장은 끝났지만 마무리 중 오류가 났습니다. 화면을 새로 고쳐 확인하세요: {failure}",
+                        "message": failure_detail(
+                            failure,
+                            "저장은 끝났지만 마무리 중 오류가 났습니다. 화면을 새로 고쳐 확인하세요.",
+                            route="bulk-report-write",
+                        ),
                         "action_id": action_id,
                     },
                 ) from failure
@@ -485,7 +523,9 @@ def build_case_db_router(
             try:
                 logged = open_request_case_database(database_path).last_report_bulk_include(case_id)
             except sqlite3.Error as exc:
-                raise HTTPException(status_code=503, detail=f"판정 목록을 읽지 못했습니다: {exc}") from exc
+                raise HTTPException(
+                    status_code=503, detail=failure_detail(exc, "판정 목록을 읽지 못했습니다.", route="report-include-last")
+                ) from exc
             if logged is None:
                 return answer
             action_id = str(logged["action_id"])
@@ -760,8 +800,10 @@ def build_case_db_router(
             finally:
                 connection.close()
         except sqlite3.Error as exc:
-            payload["error"] = str(exc)
-            return payload
+            # WHY: an unreadable verdict list is not an empty one; a 200 with no marks read as "nothing reviewed yet".
+            raise HTTPException(
+                status_code=503, detail=failure_detail(exc, "판정 목록을 읽지 못했습니다.", route="review-map")
+            ) from exc
         payload["marks"] = marks
         payload["truncated"] = truncated
         payload["hidden"] = hidden

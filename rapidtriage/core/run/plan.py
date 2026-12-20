@@ -51,7 +51,7 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from ..ai_agent_kinds import AI_AGENT_LABELS
-from ..json_safe import json_default
+from ..atomic_files import atomic_write_json
 from .profiles import RUN_PROFILES
 
 __all__ = [
@@ -927,17 +927,7 @@ def append_control_request(
         }
         requests.append(request)
         payload = {"version": CONTROL_VERSION, "requests": requests}
-        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8")
-        for attempt in range(REPLACE_ATTEMPTS):
-            try:
-                os.replace(tmp, path)
-                break
-            except PermissionError:
-                if attempt == REPLACE_ATTEMPTS - 1:
-                    tmp.unlink(missing_ok=True)
-                    raise
-                time.sleep(0.05)
+        atomic_write_json(path, payload, attempts=REPLACE_ATTEMPTS)
     return request
 
 

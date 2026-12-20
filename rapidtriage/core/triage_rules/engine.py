@@ -21,8 +21,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import os
-import threading
 import time
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -30,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from ..atomic_files import atomic_write
 from ..json_safe import json_default
 from ..json_stream import iter_array_items
 from . import RULE_CLASSES
@@ -417,29 +416,8 @@ class _Collector:
 
 
 def _write_atomic(path: Path, write: Callable[[Any], None]) -> None:
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    try:
-        with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
-            write(handle)
-        replace_with_retry(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
-
-
-REPLACE_ATTEMPTS = 20
-
-
-def replace_with_retry(source: Path, target: Path, *, attempts: int = REPLACE_ATTEMPTS) -> None:
-    """``os.replace`` retried briefly: Windows refuses while a reader holds ``target`` open."""
-    for attempt in range(attempts):
-        try:
-            os.replace(source, target)
-            return
-        except PermissionError:
-            if attempt == attempts - 1:
-                raise
-            time.sleep(0.05)
+    """Replace ``path`` with what ``write`` writes (LF line ends), atomically; a failure keeps the old file."""
+    atomic_write(path, write, newline="\n")
 
 
 def run_triage_flags(

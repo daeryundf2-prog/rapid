@@ -35,6 +35,13 @@ export interface IncludeRelevant {
   cancel: () => void;
   confirm: () => Promise<void>;
   undoLast: () => Promise<void>;
+  /**
+   * WHY: the server's last undoable bulk include could not be read (e.g. a 503 while the case DB is busy); the
+   * page says so instead of silently showing no undo, and `recheckLast` asks again.
+   */
+  lastUnknown: boolean;
+  lastChecking: boolean;
+  recheckLast: () => void;
 }
 
 /**
@@ -58,6 +65,7 @@ export function useIncludeRelevant(
     retry: false,
   });
   const lastAction = last.data?.action ?? null;
+  const lastUnknown = last.isError && !undo;
   useEffect(() => {
     // WHY: after a reload the undo of the last bulk include is still offered; a verdict write this page made wins.
     if (lastAction)
@@ -133,5 +141,17 @@ export function useIncludeRelevant(
       setPhase("idle");
     }
   };
-  return { phase, asked, message, undo, ask, cancel, confirm, undoLast };
+  return {
+    phase,
+    asked,
+    message,
+    undo,
+    ask,
+    cancel,
+    confirm,
+    undoLast,
+    lastUnknown,
+    lastChecking: last.isFetching,
+    recheckLast: () => void last.refetch(),
+  };
 }

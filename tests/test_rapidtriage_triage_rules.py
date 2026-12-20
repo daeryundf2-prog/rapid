@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import tempfile
 import unittest
@@ -274,13 +275,11 @@ class EngineTests(unittest.TestCase):
         generations = sorted(path.name for path in (self.root / "analyses").iterdir())
         self.assertEqual(generations, [str(third["analysis_id"])])  # older generations are removed once closed
 
-    def test_replace_with_retry_waits_for_a_reader(self) -> None:
-        source = self.root / "new.tmp"
+    def test_an_atomic_write_waits_for_a_reader_holding_the_old_file(self) -> None:
         target = self.root / "target"
-        source.write_text("new", encoding="utf-8")
         target.write_text("old", encoding="utf-8")
         calls = []
-        real = triage_engine.os.replace
+        real = os.replace
 
         def flaky(src, dst):
             calls.append(src)
@@ -288,10 +287,11 @@ class EngineTests(unittest.TestCase):
                 raise PermissionError("in use")
             return real(src, dst)
 
-        with patch.object(triage_engine.os, "replace", flaky):
-            triage_engine.replace_with_retry(source, target)
-        self.assertEqual(target.read_text(encoding="utf-8"), "new")
+        with patch.object(os, "replace", flaky):
+            triage_engine._write_atomic(target, lambda handle: handle.write("new\n"))
+        self.assertEqual(target.read_bytes(), b"new\n")
         self.assertEqual(len(calls), 3)
+        self.assertEqual([path.name for path in self.root.iterdir()], ["target"])
 
     def test_unreadable_or_short_source_makes_the_set_partial(self) -> None:
         inputs = tiny_run(self.root)

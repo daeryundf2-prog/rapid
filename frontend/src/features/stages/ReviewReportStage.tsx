@@ -563,6 +563,19 @@ export function ReportPage() {
             ) : null}
           </p>
         ) : null}
+        {include.lastUnknown ? (
+          <p className="report-check-message is-error" data-testid="report-include-relevant-last-error">
+            마지막 일괄 포함 기록을 확인하지 못해, 되돌릴 수 있는 일괄 포함이 있어도 여기에 보이지 않습니다.
+            <button
+              type="button"
+              className="button"
+              disabled={include.lastChecking}
+              onClick={include.recheckLast}
+            >
+              다시 확인
+            </button>
+          </p>
+        ) : null}
       </section>
 
       <section

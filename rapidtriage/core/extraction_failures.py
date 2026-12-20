@@ -43,6 +43,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
+from .atomic_files import atomic_write
+
 E01_EXTRACT_DIR_NAME = "fs"
 E01_LEGACY_EXTRACT_DIR_NAMES = ("filesystem",)
 E01_STAGE_STATUS_NAME = "rapidtriage-e01-stage-status.json"
@@ -689,11 +691,13 @@ def extraction_path_too_long(extract_dir: Path, relative_hint: str) -> bool:
 
 
 def _write_json(path: Path, payload: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with open(extended_length_path(tmp), "w", encoding="utf-8", errors="surrogateescape") as handle:
-        json.dump(payload, handle, ensure_ascii=False, indent=1)
-    os.replace(extended_length_path(tmp), extended_length_path(path))
+    """Replace ``path`` atomically (long Windows paths through the extended-length form)."""
+    text = json.dumps(payload, ensure_ascii=False, indent=1)
+    atomic_write(
+        Path(extended_length_path(path)),
+        lambda handle: handle.write(text.encode("utf-8", errors="surrogateescape")),
+        binary=True,
+    )
 
 
 def _json_text(value: str) -> str:

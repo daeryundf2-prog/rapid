@@ -19,21 +19,18 @@ joined but the step reports a warning.
 from __future__ import annotations
 
 import datetime as dt
-import json
 import logging
-import os
 import shutil
 import time
 from collections.abc import Mapping
 from pathlib import Path
 
 from ..analysis_state import STATE_FILE_NAME
-from ..json_safe import json_default
+from ..atomic_files import atomic_write_json
 from .engine import (
     FLAGS_FILE_NAME,
     Progress,
     TriageInputs,
-    replace_with_retry,
     run_triage_flags,
 )
 
@@ -72,13 +69,7 @@ def _utc_now() -> str:
 
 
 def _write_state(path: Path, state: Mapping[str, object]) -> None:
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
-    try:
-        tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8")
-        replace_with_retry(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    atomic_write_json(path, state)
 
 
 def _remove_older_generations(root: Path, *, keep: str) -> None:

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import IO, Any
 
+from .atomic_files import atomic_write_json
 from .json_safe import json_default
 
 ARTIFACT_RECORD_SCHEMA = "ArtifactRecordV1"
@@ -275,7 +276,7 @@ def write_jsonl_artifact_manifest(
         "storage_role": "worker-jsonl-staging-before-parquet",
         "errors": errors[:100],
     }
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2, default=json_default) + "\n", encoding="utf-8")
+    atomic_write_json(manifest_path, manifest)
     return result
 
 

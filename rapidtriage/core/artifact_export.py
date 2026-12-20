@@ -15,13 +15,14 @@ import hashlib
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import IO, TYPE_CHECKING, Any
 
 from openpyxl import Workbook
 from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ERROR_CODES, ILLEGAL_CHARACTERS_RE
 
 from .. import __version__
+from .atomic_files import atomic_write
 from .hash_cache import compute_hashes_fresh
 
 if TYPE_CHECKING:
@@ -287,8 +288,14 @@ def infer_header_pairs(sample_row: Mapping[str, object]) -> list[tuple[str, str]
 
 
 def write_artifact_export_manifest(manifest_path: Path, produced_files: Sequence[Path]) -> None:
-    """Write the "생성된 전자정보.csv" manifest: name, size, MD5, SHA-1, SHA-256 of each produced file."""
-    with manifest_path.open("w", encoding="utf-8-sig", newline="") as handle:
+    """Write the "생성된 전자정보.csv" manifest: name, size, MD5, SHA-1, SHA-256 of each produced file.
+
+    Replaced atomically: a failure while hashing or writing keeps the previous manifest whole.
+    """
+
+    def fill(handle: IO[Any]) -> None:
+        # WHY: the byte order mark tells spreadsheet programs the CSV is UTF-8 (Korean headers).
+        handle.write("\ufeff")
         writer = csv.writer(handle)
         writer.writerow(["파일명", "크기(byte)", "MD5", "SHA-1", "SHA-256"])
         for path in produced_files:
@@ -298,3 +305,5 @@ def write_artifact_export_manifest(manifest_path: Path, produced_files: Sequence
             writer.writerow(
                 [path.name, stat_result.st_size, hashes["md5"], hashes["sha1"], hashes["sha256"]]
             )
+
+    atomic_write(manifest_path, fill, newline="")

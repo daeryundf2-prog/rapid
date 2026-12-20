@@ -8,6 +8,7 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .atomic_files import atomic_write_text
 from .audit import keep_previous_version
 from .case import load_case_payload
 from .case_report import (
@@ -126,7 +127,7 @@ def build_submission_bundle(
         metadata={"title": title or case_payload.get("title") or "RapidTriage submission bundle"},
     )
     report_exports = write_case_report_exports(report_markdown, report_path, generated_by=generated_by)
-    reviewer_path.write_text(render_reviewer_html(manifest, selected, report_markdown), encoding="utf-8")
+    atomic_write_text(reviewer_path, render_reviewer_html(manifest, selected, report_markdown))
     audit = {
         "command": "bundle",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),

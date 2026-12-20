@@ -22,6 +22,7 @@ import uuid
 from collections import Counter
 from pathlib import Path
 
+from ..atomic_files import atomic_output
 from ..files import HASH_TOKEN_RE, parse_known_good_hash_feed
 from .textutil import normalize_hash
 
@@ -142,9 +143,7 @@ def create_hash_set(*, name: str, label: str, data: bytes, filename: str = "", u
     counts = Counter(algorithm for algorithm, _value in unique)
     hash_set_id = f"hs-{uuid.uuid4().hex[:12]}"
     directory = hash_set_dir()
-    directory.mkdir(parents=True, exist_ok=True)
     final = directory / f"{hash_set_id}.sqlite"
-    temporary = directory / f"{hash_set_id}.sqlite.tmp"
     summary = {
         "id": hash_set_id,
         "name": clean_name,
@@ -159,16 +158,17 @@ def create_hash_set(*, name: str, label: str, data: bytes, filename: str = "", u
         "rejected_lines": rejected,
         "uploaded_by": uploaded_by or None,
     }
-    connection = sqlite3.connect(str(temporary))
-    try:
-        connection.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
-        connection.execute("CREATE TABLE hash_entry (algorithm TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (algorithm, value)) WITHOUT ROWID")
-        connection.executemany("INSERT INTO hash_entry VALUES (?, ?)", unique)
-        connection.execute("INSERT INTO meta VALUES ('summary', ?)", (json.dumps(summary, ensure_ascii=False),))
-        connection.commit()
-    finally:
-        connection.close()
-    os.replace(temporary, final)
+    # WHY: a crash or full disk while building leaves no half-written set under the final name; the set appears whole or not at all.
+    with atomic_output(final) as temporary:
+        connection = sqlite3.connect(str(temporary))
+        try:
+            connection.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
+            connection.execute("CREATE TABLE hash_entry (algorithm TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY (algorithm, value)) WITHOUT ROWID")
+            connection.executemany("INSERT INTO hash_entry VALUES (?, ?)", unique)
+            connection.execute("INSERT INTO meta VALUES ('summary', ?)", (json.dumps(summary, ensure_ascii=False),))
+            connection.commit()
+        finally:
+            connection.close()
     return summary
 
 

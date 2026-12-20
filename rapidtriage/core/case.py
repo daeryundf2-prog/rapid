@@ -9,8 +9,13 @@ from pathlib import Path
 from typing import Any
 
 from .artifact_profiles import iter_payload_records
-from .atomic_files import atomic_write_json
-from .case_json_store import settle_if_pending
+from .atomic_files import atomic_write_text
+from .case_json_store import (
+    case_json_path,
+    dump_case_json,
+    read_committed_case_json,
+    refuse_linked_case_json,
+)
 from .schema_validation import SchemaValidationError, load_schema, validate
 from .submission import bookmark_in_report, relevant_left_out
 
@@ -93,14 +98,14 @@ CASE_SOURCE_SCHEMAS = {
 
 
 def load_case_payload(path: Path) -> dict[str, object]:
-    resolved = path.expanduser().resolve()
+    resolved = case_json_path(path)
     # WHY: a bulk report write that died between saving this file and committing the case DB left a
-    # pending record; settling it first means no reader sees a verdict change the SQLite DB never committed.
-    settle_if_pending(resolved)
-    if not resolved.is_file():
+    # pending record; the read answers what the SQLite DB committed, without waiting for a writer's lock.
+    text = read_committed_case_json(resolved)
+    if text is None:
         raise FileNotFoundError(f"case JSON does not exist: {resolved}")
     try:
-        payload = json.loads(resolved.read_text(encoding="utf-8"))
+        payload = json.loads(text)
     except json.JSONDecodeError as exc:
         raise CaseBookmarkError(f"case JSON is not valid JSON: {resolved}") from exc
     if not isinstance(payload, dict):
@@ -114,8 +119,13 @@ def load_case_payload(path: Path) -> dict[str, object]:
 
 
 def save_case_payload(path: Path, payload: Mapping[str, object]) -> None:
-    """Replace the case JSON atomically and durably; a crash mid-save leaves the previous file whole."""
-    atomic_write_json(path.expanduser().resolve(), payload)
+    """Replace the case JSON atomically and durably; a crash mid-save leaves the previous file whole.
+
+    A case JSON that is a symbolic link is refused (``CaseJsonLinkError``), never written through.
+    """
+    target = case_json_path(path)
+    refuse_linked_case_json(target)
+    atomic_write_text(target, dump_case_json(payload))
 
 
 def create_or_update_case_payload(

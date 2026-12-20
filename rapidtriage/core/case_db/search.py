@@ -6,6 +6,7 @@ import base64
 import hashlib
 import json
 import sqlite3
+from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -145,6 +146,34 @@ def search_indexed_documents(
 # Documents scanned by the short-term substring fallback (newest rows past
 # the budget are not scanned; the match rows say so in ``recall_note``).
 DOCUMENT_SUBSTRING_SCAN_BUDGET = 200_000
+SNIPPET_BEFORE = 40
+SNIPPET_LENGTH = 120
+
+
+def _sql_casefold_contains(text: object, needle: object) -> int:
+    """SQL ``rt_casefold_contains(text, needle)``: ``needle`` (already case-folded) occurs in ``text`` case-folded."""
+    return int(isinstance(text, str) and isinstance(needle, str) and needle in text.casefold())
+
+
+def _casefold_snippet(text: str, needle: str) -> str | None:
+    """About :data:`SNIPPET_LENGTH` characters of ``text`` around the first case-folded ``needle``, or ``None``.
+
+    WHY: folding can lengthen a character ("ß" -> "ss"), so the position is found per character and
+    mapped back to ``text`` rather than read off the folded string.
+    """
+    folded: list[str] = []
+    starts: list[int] = []
+    length = 0
+    for character in text:
+        starts.append(length)
+        piece = character.casefold()
+        folded.append(piece)
+        length += len(piece)
+    found = "".join(folded).find(needle)
+    if found < 0:
+        return None
+    begin = max(0, bisect_right(starts, found) - 1 - SNIPPET_BEFORE)
+    return text[begin : begin + SNIPPET_LENGTH]
 
 
 def _document_substring_matches(
@@ -162,17 +191,19 @@ def _document_substring_matches(
         f"1~2글자 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
         + (f": 전체 {total}건 중 {budget}건만 검사해 일부 누락될 수 있습니다." if capped else ".")
     )
+    # WHY: SQLite's lower() folds ASCII only while the term was folded by Python, so "É" never found "é"
+    # (nor "STRASSE" "straße"); both sides are now case-folded by the same Python function.
+    connection.create_function("rt_casefold_contains", 2, _sql_casefold_contains, deterministic=True)
     matches: list[dict[str, object]] = []
     seen: set[str] = set()
     for term in terms:
         needle = normalize_nfc(term.strip())
         if not needle:
             continue
-        lowered = needle.lower()
+        folded = needle.casefold()
         rows = connection.execute(
             """
-            SELECT id, citation_id, field_name, title,
-                   substr(body, max(1, instr(lower(body), ?) - 40), 120) AS snippet
+            SELECT id, citation_id, field_name, title, body
             FROM (
                 SELECT id, citation_id, field_name, title, body
                 FROM indexed_document
@@ -180,18 +211,19 @@ def _document_substring_matches(
                 ORDER BY id
                 LIMIT ?
             )
-            WHERE instr(lower(body), ?) > 0 OR instr(lower(title), ?) > 0
+            WHERE rt_casefold_contains(body, ?) OR rt_casefold_contains(title, ?)
             ORDER BY id
             LIMIT ?
             """,
-            (lowered, case_id, budget, lowered, lowered, limit or -1),
+            (case_id, budget, folded, folded, limit or -1),
         ).fetchall()
         for row in rows:
             target_id = str(row["id"])
             if target_id in seen:
                 continue
             seen.add(target_id)
-            snippet = str(row["snippet"] or row["title"] or "")
+            body = row["body"] if isinstance(row["body"], str) else ""
+            snippet = _casefold_snippet(body, folded) or body[:SNIPPET_LENGTH] or str(row["title"] or "")
             matches.append(
                 {
                     "source": "documents",

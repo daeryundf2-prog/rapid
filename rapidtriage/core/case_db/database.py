@@ -122,7 +122,7 @@ from .reporting import (
     build_report_citation_workflow_summary,
     build_report_quality_matrix,
     build_report_warning_display_summary,
-    build_review_export_item,
+    build_review_export_items,
     build_synthetic_media_summary,
 )
 from .review import (
@@ -1839,10 +1839,28 @@ class CaseDatabase:
                 """,
                 (normalized_case_id, 1 if include_all else 0, bounded_limit),
             ).fetchall()
-            items = [
-                build_review_export_item(connection, normalized_case_id, review_mark_to_dict(row))
-                for row in review_rows
-            ]
+            items = build_review_export_items(
+                connection, normalized_case_id, [review_mark_to_dict(row) for row in review_rows]
+            )
+            # WHY: the export lists at most ``max_items`` marks, but its tallies describe every selected mark and
+            # it says how many were left out, so a cut list never reads as the whole selection.
+            status_counts: dict[str, int] = {}
+            verification_counts: dict[str, int] = {}
+            matched_count = 0
+            for status, verification, count in connection.execute(
+                """
+                SELECT COALESCE(NULLIF(status, ''), 'unreviewed'), COALESCE(NULLIF(verification_status, ''), 'unverified'),
+                       COUNT(*)
+                FROM review_mark
+                WHERE case_id = ?
+                  AND (? OR include_in_report = 1)
+                GROUP BY 1, 2
+                """,
+                (normalized_case_id, 1 if include_all else 0),
+            ):
+                status_counts[str(status)] = status_counts.get(str(status), 0) + int(count)
+                verification_counts[str(verification)] = verification_counts.get(str(verification), 0) + int(count)
+                matched_count += int(count)
             items = [attach_report_citation_profile(item) for item in items]
             items = [attach_report_warning_display_profile(item) for item in items]
             custody_workflow = build_custody_workflow(connection, normalized_case_id)
@@ -1856,14 +1874,6 @@ class CaseDatabase:
             # WHY: opt-in appendix "분석 메모(참고)": the notes and their verdict checks (the run report
             # also re-reads the cited rows from the run output; the case DB alone cannot).
             case_memory = case_memory_report(connection, normalized_case_id) if include_case_memory else None
-        status_counts: dict[str, int] = {}
-        verification_counts: dict[str, int] = {}
-        for item in items:
-            review = item.get("review") if isinstance(item.get("review"), Mapping) else {}
-            status = str(review.get("status") or "unreviewed")
-            verification = str(review.get("verification_status") or "unverified")
-            status_counts[status] = status_counts.get(status, 0) + 1
-            verification_counts[verification] = verification_counts.get(verification, 0) + 1
         validation_warning_count = sum(
             len(assessment.get("warnings") or [])
             for item in items
@@ -1880,6 +1890,7 @@ class CaseDatabase:
         report_generation_package = build_case_db_report_generation_package(
             case_id=normalized_case_id,
             items=items,
+            matched_count=matched_count,
             citation_index=citation_index,
             status_counts=status_counts,
             verification_counts=verification_counts,
@@ -1917,6 +1928,9 @@ class CaseDatabase:
         )
         summary = {
             "exported_item_count": len(items),
+            "matched_item_count": matched_count,
+            "max_items": bounded_limit,
+            "truncated": matched_count > len(items),
             "review_status_counts": status_counts,
             "verification_status_counts": verification_counts,
             "review_workflow_gap_ids": ["#51"],

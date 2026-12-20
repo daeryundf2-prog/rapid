@@ -720,6 +720,36 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     await waitFor(() => expect(screen.queryByRole("button", { name: /되돌리기$/ })).toBeNull());
   });
 
+  it("a failed read of the last bulk include is said on the page and can be asked again", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    let available = false;
+    const calls = installFetch({
+      "/report-summary": () => reportSummary({ included: 3, relevant_left_out: 0 }),
+      "/report-include-relevant/last": () =>
+        available
+          ? jsonResponse({
+              action: {
+                action_id: "d".repeat(32),
+                count: 3,
+                marks: 3,
+                bookmarks: 0,
+                created_at: "2026-12-20T00:00:00Z",
+              },
+            })
+          : jsonResponse({ detail: "판정 목록을 읽지 못했습니다. (오류 기록 crash-20261220T000000Z-0a1b2c3d)" }, 503),
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(<ReportPage />);
+    // WHY: without the notice the page silently showed no undo, as if there were nothing to take back.
+    const notice = await screen.findByTestId("report-include-relevant-last-error");
+    expect(notice.textContent).toContain("마지막 일괄 포함 기록을 확인하지 못해");
+    available = true;
+    fireEvent.click(within(notice).getByRole("button", { name: "다시 확인" }));
+    expect(await screen.findByRole("button", { name: "마지막으로 포함한 3건 되돌리기" })).toBeTruthy();
+    expect(screen.queryByTestId("report-include-relevant-last-error")).toBeNull();
+    expect(calls.filter((call) => call.url.includes("/report-include-relevant/last")).length).toBe(2);
+  });
+
   it("the report page never says 'all' when the included items exceed the server's export cap", async () => {
     setRoute(`#/case/${RUN}/report`);
     const included = 5003;
