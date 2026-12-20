@@ -171,7 +171,7 @@ class RapidTriageMobileExportTests(unittest.TestCase):
         )
 
     def test_out_of_range_epoch_keeps_the_raw_value_and_later_messages(self) -> None:
-        # WHY: chat.db stores nanoseconds since 2001; a raw copy of it in an export overflows a Unix epoch.
+        # WHY: chat.db stores nanoseconds since 2001; that raw timestamp in an export overflows a Unix epoch.
         with tempfile.TemporaryDirectory() as tmp_dir:
             source = Path(tmp_dir) / "Messages.csv"
             source.write_text(

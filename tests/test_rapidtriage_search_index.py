@@ -665,7 +665,7 @@ class CandidateQueryTests(unittest.TestCase):
         self.assertIsNone(plan_needles(["powershell", r"\d+"], search_mode="regex"))
 
     def test_regex_literal_inside_an_optional_group_is_not_required(self) -> None:
-        # WHY: the index keeps only rows holding the literal, so the literal must occur in every match.
+        # WHY: the index keeps only evidence rows holding the literal, so the literal must occur in every match.
         texts = ["visited evil.com at night", "www.evil.com", "https://evil.com/x", "xyz", "abc1xyz"]
         for pattern, expected in (
             (r"(?:www\.)?evil\.com", None),

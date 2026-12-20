@@ -808,8 +808,8 @@ def docx_document_xml(markdown: str) -> str:
     )
 
 
-# WHY: XML 1.0 forbids C0 controls other than tab, LF and CR, and Word refuses a document.xml
-# that carries one. Show them as control pictures, as markdown_code does, instead of dropping them.
+# WHY: XML 1.0 forbids C0 controls other than tab, LF and CR, and Word refuses a document.xml that carries
+# one. Evidence names keep them visible as control pictures, as markdown_code does, instead of dropping them.
 DOCX_CONTROL_PICTURES = {code: picture for code, picture in CONTROL_PICTURES.items() if code < 0x20 and code not in (0x09, 0x0A, 0x0D)}
 
 

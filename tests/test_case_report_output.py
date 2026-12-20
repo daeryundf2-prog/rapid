@@ -54,8 +54,8 @@ class CaseReportOutputTests(unittest.TestCase):
                 self.assertIn(f"- 파일명: {name}", [line for line, _ in markdown_to_pdf_lines(document)])
 
     def test_control_characters_in_a_file_name_keep_the_docx_well_formed(self) -> None:
-        # WHY: form feed and vertical tab used to split report lines. Kept inside the heading that
-        # names the file, they must not reach document.xml raw: XML 1.0 forbids them and Word refuses it.
+        # WHY: form feed and vertical tab used to split report lines. Kept inside the heading that names the
+        # evidence file, they must not reach document.xml raw: XML 1.0 forbids them and Word refuses it.
         name = "쪽1\x0c쪽2\x0b\x01.txt"
         markdown = build_case_report_markdown(
             run_summary={},

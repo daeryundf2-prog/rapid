@@ -5552,7 +5552,7 @@ def normalize_timestamp(value: object) -> str:
                 timestamp = timestamp // 1000
             return dt.datetime.fromtimestamp(timestamp, dt.timezone.utc).isoformat()
         except (OverflowError, OSError, ValueError):
-            # WHY: an out-of-range epoch must keep its row and the rest of the export verbatim.
+            # WHY: an out-of-range epoch timestamp keeps its evidence row, verbatim, and the rest of the export.
             return text
     try:
         return dt.datetime.fromisoformat(text.replace("Z", "+00:00")).isoformat()

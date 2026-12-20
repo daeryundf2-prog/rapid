@@ -386,7 +386,7 @@ class MediaWavChunkTests(unittest.TestCase):
         self.assertEqual(waveform["peaks"][0]["peak"], 1200)
 
     def test_unfinalized_riff_size_still_reads_format_and_audio(self) -> None:
-        # WHY: a recorder stopped before finalizing leaves the RIFF size field 0 (and often the data size).
+        # WHY: a recorder stopped before finalizing leaves the RIFF size field 0 bytes (often the data size too).
         fmt = struct.pack("<HHIIHH", 1, 1, 8000, 16000, 2, 16)
         pcm = struct.pack("<h", -1200) * 8000
         for data_size, duration, scanned in ((len(pcm), 1.0, 8000), (0, 0.0, 0)):
