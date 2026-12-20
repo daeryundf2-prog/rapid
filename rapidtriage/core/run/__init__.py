@@ -723,7 +723,9 @@ def run_triage_mode(
         cache_enabled = False
         try:
             if not use_index:
-                enable_evidence_path_cache()
+                # WHY: without an index the scope still names the evidence root, so private snapshot
+                # copies never land in a TEMP folder inside it (live triage of C:\Users).
+                enable_evidence_path_cache(scratch_root=input_root.root_path, scratch_parent=output_dir.parent)
             else:
                 enable_evidence_path_cache(
                     input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),

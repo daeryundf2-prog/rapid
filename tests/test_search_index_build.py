@@ -250,6 +250,42 @@ class SearchIndexMutationTests(unittest.TestCase):
             self.assertEqual(result["analysis_ids"], [])
             self.assertEqual(result["unrefreshed_analysis_ids"], [analysis_id])
 
+    def test_incremental_refresh_counts_analyses_the_way_the_full_build_and_stale_check_do(self) -> None:
+        # WHY: a server restart serves a running analysis as failed with its flushed evidence rows; review,
+        # scan search and the full build use them, so an incremental refresh must clear the stale warning too.
+        from rapidtriage.api.app.analyses import ANALYSIS_RUNNER
+        from rapidtriage.core.run.plan import boot_id
+
+        with tempfile.TemporaryDirectory() as work:
+            fixture = build_fixture_run(Path(work))
+            run_dir, summary = fixture["run_dir"], fixture["summary"]
+            build_search_index(run_dir, summary, load_state=ANALYSIS_RUNNER.load_state)
+            row = {"artifact_type": "carve-row", "path": "C:\\synthetic\\partial.bin", "details": {"signature_kind": "zip"}}
+            owners = {
+                "20251015T000000-cccccccc": {"pid": 0, "boot_id": 0, "heartbeat_at": 0},
+                "20251015T000001-dddddddd": {"pid": os.getppid(), "boot_id": boot_id(), "heartbeat_at": time.time()},
+            }
+            for analysis_id, owner in owners.items():
+                directory = write_analysis(run_dir, analysis_id, "carve", [row], status="running")
+                state = json.loads((directory / "analysis.json").read_text(encoding="utf-8"))
+                (directory / "analysis.json").write_text(json.dumps({**state, "_owner": owner}), encoding="utf-8")
+            orphan, live = owners
+            self.assertEqual(ANALYSIS_RUNNER.load_state(run_dir, orphan)["status"], "failed")
+            self.assertEqual(ANALYSIS_RUNNER.load_state(run_dir, live)["status"], "running")
+
+            result = build_search_index(
+                run_dir, summary, mode="incremental", analysis_ids=[orphan, live], load_state=ANALYSIS_RUNNER.load_state,
+            )
+            stale = stale_reasons(index_meta(run_dir / INDEX_FILE_NAME), summary, run_dir, ANALYSIS_RUNNER.load_state)
+            with closing(sqlite3.connect(run_dir / INDEX_FILE_NAME)) as connection:
+                indexed = connection.execute(
+                    "SELECT analysis_id FROM search_doc WHERE analysis_id IN (?, ?)", (orphan, live),
+                ).fetchall()
+        self.assertEqual(result["analysis_ids"], [orphan])
+        self.assertEqual(result["unrefreshed_analysis_ids"], [live])
+        self.assertEqual(indexed, [(orphan,)])
+        self.assertEqual(stale, [])
+
     def test_targeted_incremental_refresh_isolated_from_a_damaged_unrelated_checkpoint(self) -> None:
         with tempfile.TemporaryDirectory() as work:
             fixture = build_fixture_run(Path(work))

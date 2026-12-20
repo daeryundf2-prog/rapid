@@ -691,6 +691,24 @@
 
 ### Fixed
 
+- Private snapshot copies of evidence (large MBOX, Volatility, APK and archive inputs, synthetic
+  media, MFT/USN exports) go outside the run's evidence root also when the run builds no
+  collection index, which is the default. Before, only the file's own folder was avoided, so a
+  live triage of `C:\Users` could write the copies to a TEMP folder inside the evidence tree.
+  The run's scratch folder (next to its output) is a candidate as well; with no folder outside
+  the evidence root a large input is refused with `no-scratch-space`, as in indexed runs.
+
+- `GET /api/runs/{id}/validation-package/file` serves the package the last
+  `GET …/validation-package` wrote and builds one only when none exists, like
+  `reviewer-bundle/file`. The console's export click fresh-hashed the evidence source twice
+  (a 2 GiB synthetic image: about 15 s per click before, about 7 s after).
+
+- An incremental search-index refresh counts an analysis the way the full build and the stale
+  check do. An analysis left `running` by a restarted server is served as failed with its
+  flushed rows, so the refresh now indexes those rows and clears the "색인에 없는 분석 결과"
+  warning. An analysis that another live server still runs, or whose `analysis.terminal.json`
+  exists but cannot be read at that moment, keeps its earlier rows.
+
 - Case DB review marks refuse a target row of another case and an unsupported target type,
   in single and batch marks and in tag batches. They refuse review and verification statuses
   outside the supported lists, keep a bare-string tag or keyword as one term, and read marks

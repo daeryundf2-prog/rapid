@@ -44,7 +44,12 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..analysis_state import STATE_FILE_NAME, TERMINAL_STATUSES, read_analysis_state
+from ..analysis_state import (
+    STATE_FILE_NAME,
+    TERMINAL_STATE_FILE_NAME,
+    TERMINAL_STATUSES,
+    read_analysis_state,
+)
 from ..artifact_profiles import (
     PROFILE_REF_KEY,
     PROFILES_PAYLOAD_KEY,
@@ -1366,7 +1371,9 @@ def build_search_index(
         if meta.get("index_version") != INDEX_VERSION or _requires_office_text_rebuild(meta, summary):
             mode = "full"  # WHY: existing document evidence can't be refreshed by analysis-only updates.
         else:
-            return _build_incremental(output_dir, summary, target, list(analysis_ids or []), hooks, domain_of or default_domain_of, started)
+            return _build_incremental(
+                output_dir, summary, target, list(analysis_ids or []), hooks, domain_of or default_domain_of, started, load_state,
+            )
     if mode != "full":
         raise ValueError(f"unknown search index build mode: {mode}")
     outputs = run_outputs(summary)
@@ -1566,6 +1573,17 @@ def truncated_by_domain(connection: sqlite3.Connection) -> dict[str, int]:
     }
 
 
+def _terminal_checkpoint_unread(output_dir: Path, analysis_id: str) -> bool:
+    """A terminal checkpoint is on disk, but reading the analysis still yields only progress."""
+    # WHY: a Windows sharing lock can hide analysis.terminal.json for a moment. The progress checkpoint
+    # then served as an interrupted failure holds fewer evidence rows than the finished analysis.
+    directory = Path(output_dir) / "analyses" / analysis_id
+    if not (directory / TERMINAL_STATE_FILE_NAME).is_file():
+        return False
+    state = read_analysis_state(directory / STATE_FILE_NAME)
+    return not isinstance(state, Mapping) or state.get("status") not in TERMINAL_STATUSES
+
+
 def _build_incremental(
     output_dir: Path,
     summary: Mapping[str, object],
@@ -1574,15 +1592,27 @@ def _build_incremental(
     hooks: BuildHooks,
     domain_of: Callable[[str, str], str],
     started: float,
+    load_state: Callable[[Path, str], Mapping[str, object] | None] | None,
 ) -> dict[str, object]:
-    """Refresh only persisted terminal states, never an orphaned progress projection."""
+    """Replace the rows of ``analysis_ids`` (every indexable analysis when empty) in place.
+
+    An analysis counts as in the full build and :func:`stale_reasons`: its state as ``load_state``
+    serves it. It keeps its earlier rows, listed as unrefreshed, while it is still active or while
+    its terminal checkpoint exists but cannot be read.
+    """
+    # WHY: a restart serves an orphaned running analysis as failed with its flushed evidence rows, which
+    # review, scan search and the full build already use; reading only the raw checkpoint here left the
+    # index stale until a full rebuild.
     requested = [analysis_id for analysis_id in analysis_ids if ANALYSIS_ID_RE.fullmatch(analysis_id)]
-    available = {
+    served = {
         item["analysis_id"]: item
-        for item in indexable_analyses(output_dir, analysis_ids=requested if analysis_ids else None)
+        for item in indexable_analyses(output_dir, load_state, analysis_ids=requested if analysis_ids else None)
     }
     if not analysis_ids:
-        requested = list(available)
+        requested = list(served)
+    available = {
+        analysis_id: item for analysis_id, item in served.items() if not _terminal_checkpoint_unread(output_dir, analysis_id)
+    }
     wanted = [analysis_id for analysis_id in requested if analysis_id in available]
     unrefreshed = [analysis_id for analysis_id in requested if analysis_id not in available]
     hooks.set_total(len(requested))

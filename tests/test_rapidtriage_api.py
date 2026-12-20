@@ -1700,6 +1700,57 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(file_response.status_code, 200)
             self.assertIn("run.validation-package", file_response.text)
 
+    def test_validation_package_download_reuses_the_package_without_rehashing_the_source(self) -> None:
+        # WHY: the console fetches the package and then its file; for an E01 source each fresh SHA-256
+        # pass reads the whole evidence image, so one click must hash it once.
+        from rapidtriage.api.app import viewer_core
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir).resolve()
+            source = root / "disk.E01"
+            source.write_bytes(b"synthetic evidence image " * 4096)
+            run_dir = root / "run"
+            run_dir.mkdir()
+            summary_path = run_dir / "rapidtriage-run-summary.json"
+            summary_path.write_text(
+                json.dumps({
+                    "profile_version": "rapidtriage-run-summary-v1", "mode": "fraud", "root": str(source),
+                    "output_dir": str(run_dir), "outputs": {"summary": str(summary_path)},
+                }),
+                encoding="utf-8",
+            )
+            store = RunJobStore()
+            job = store.import_completed_run(run_dir)
+            client = api_test_client(store)
+            hashed: list[Path] = []
+            fresh = viewer_core.compute_hashes_fresh
+
+            def counting(path: Path, *args: object, **kwargs: object) -> dict[str, str]:
+                hashed.append(Path(path))
+                return fresh(path, *args, **kwargs)
+
+            with patch.object(viewer_core, "compute_hashes_fresh", counting):
+                package = client.get(f"/api/runs/{job.run_id}/validation-package")
+                download = client.get(f"/api/runs/{job.run_id}/validation-package/file")
+                written = (run_dir / "rapidforensic-run-validation-package.json").read_bytes()
+                hashed_per_click = hashed.count(source)
+                (run_dir / "rapidforensic-run-validation-package.json").unlink()
+                rebuilt = client.get(f"/api/runs/{job.run_id}/validation-package/file")
+
+        self.assertEqual(package.status_code, 200, package.text)
+        self.assertEqual(download.status_code, 200, download.text)
+        self.assertEqual(hashed_per_click, 1)
+        self.assertEqual(rebuilt.status_code, 200, rebuilt.text)
+        self.assertEqual(json.loads(rebuilt.content)["source_integrity"], package.json()["source_integrity"])
+        self.assertEqual(hashed.count(source), 2)
+        self.assertEqual(download.content, written)
+        self.assertEqual(json.loads(download.content), package.json())
+        self.assertIn('filename="rapidforensic-run-validation-package.json"', download.headers["content-disposition"])
+        self.assertEqual(
+            package.json()["source_integrity"]["hashes"]["sha256"],
+            hashlib.sha256(b"synthetic evidence image " * 4096).hexdigest(),
+        )
+
     def test_run_validation_diff_inventory_summarizes_usn_state_replay_cross_tool_output(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

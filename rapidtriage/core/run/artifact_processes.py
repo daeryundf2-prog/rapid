@@ -64,6 +64,9 @@ def init_worker(state: WorkerState, cancel: Mapping[str, Any] | None = None) -> 
     collection_index.restore_e01_image_sources(state.image_sources)
     if state.scope_root is not None:
         files.enable_evidence_path_cache(Path(state.scope_root), **state.build_options)  # type: ignore[arg-type]
+    elif state.build_options.get("scratch_root") is not None:
+        # WHY: a worker of a run without an index still keeps snapshot copies outside the evidence root.
+        files.enable_evidence_path_cache(**state.build_options)  # type: ignore[arg-type]
 
 
 def _take_scope_records() -> dict[str, Any]:

@@ -100,6 +100,28 @@ def scratch_directory(root: Path, scratch_parent: Path | None) -> Path | None:
     return None
 
 
+def snapshot_scratch_directory(path: Path, root: Path | None = None) -> Path | None:
+    """Scratch for a private copy of evidence ``path``, outside the run's evidence root.
+
+    The root is ``root`` when given, else the indexed or declared root of the current
+    collection that holds ``path``, else the file's own folder. The run's
+    ``scratch_parent`` is a candidate too.
+    """
+    scope = current_scope()
+    options = scope.build_options if scope is not None else {}
+    if root is None:
+        index = index_for(path)
+        declared = options.get("scratch_root") or (scope.root if scope is not None else None)
+        if index is not None:
+            root = index.root
+        # WHY: live triage of C:\Users finds TEMP inside the evidence root, and a copy there joins the evidence tree.
+        elif declared is not None and path.resolve().is_relative_to(Path(declared).resolve()):
+            root = Path(declared)
+        else:
+            root = path.parent
+    return scratch_directory(root, options.get("scratch_parent"))
+
+
 def _worker_count() -> int:
     try:
         count = int(os.environ.get("RAPIDTRIAGE_COLLECT_THREADS", "8"))
