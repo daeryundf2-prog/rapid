@@ -9,6 +9,7 @@ import time
 from collections.abc import Sequence
 from pathlib import Path
 
+from .atomic_files import atomic_write_text
 from .benchmark import (
     BENCHMARK_SCALE_TARGETS,
     DEFAULT_BENCHMARK_KEYWORD,
@@ -177,7 +178,7 @@ def run_sqlite_fts_benchmark(
         "outputs": {"json": str(json_path), "markdown": str(markdown_path), "database": str(db_path)},
     }
     write_result(payload, json_path)
-    markdown_path.write_text(render_sqlite_fts_benchmark_markdown(payload), encoding="utf-8")
+    atomic_write_text(markdown_path, render_sqlite_fts_benchmark_markdown(payload))
     return payload
 
 

@@ -1,17 +1,30 @@
 """Replace a file so a reader, a crash or a power cut leaves the old file or the new one, never a partial one.
 
 WHY: evidence records (case.json, report exports and their manifests, audit receipts, export and
-extract manifests, carving and extraction records, analysis checkpoints, run progress and control
-files, search indexes and hash sets) were each written either in place (a crash mid-write left a
-truncated file) or through one of several hand-rolled temp-file helpers with different durability
-and retry rules. Every one of them now goes through this module:
+extract manifests, artifact record JSONL, backup/columnar/NTFS manifests, the case catalog, job
+state, E01/raw-image checkpoints, carving and extraction records, run progress and control files,
+search indexes and hash sets) were each written either in place (a crash mid-write left a truncated
+file) or through one of several hand-rolled temp-file helpers with different durability and retry
+rules. Every whole-file write the ``rapidtriage`` package makes itself now goes through this module:
 
 * :func:`atomic_write` (and its ``_bytes`` / ``_text`` / ``_json`` forms) for a writer that writes
   into a file handle;
-* :func:`atomic_output` for a writer that needs a file name (SQLite, a carving tool);
+* :func:`atomic_output` for a writer that needs a file name (SQLite, a carving tool, a stream);
 * :func:`publish_file` underneath both: a finished temp file in the target's folder is flushed to
   disk, ``os.replace``-d over the target (retried while Windows refuses because a reader holds it),
   then the folder entry is flushed on POSIX.
+
+The only other such writes are the append-only journals, scratch spools that are deleted after use,
+exclusive-create files and rename-asides listed with a reason in
+``tests/test_atomic_evidence_writes.py`` (``EXCEPTIONS``); that test scans every module of the
+package for ``write_text``/``write_bytes``/write-mode ``open``/``fdopen``/``os.replace``/
+``os.rename``/``Path.replace``/``Path.rename`` and fails on any other. Outside what that scan can
+see: ``shutil`` copies of source files into a work or backup folder, SQLite databases opened by
+name, and files a third-party library writes by name (pyarrow Parquet in the columnar benchmark);
+the artifact export workbook is saved by openpyxl into an :func:`atomic_output` temp name.
+
+Text is written as UTF-8 with ``\\n`` line endings on every platform (``newline="\\n"`` unless a
+caller asks otherwise), so the bytes on disk, and a hash taken of them, do not depend on the OS.
 
 Temp files are uniquely named in the target's folder, so concurrent writers never share one, and are
 removed when anything fails.
@@ -39,13 +52,29 @@ REPLACE_RETRY_SECONDS = 0.05
 # WHY: a waiting replace (``wait_seconds``) of an evidence file backs off to at most this between tries.
 REPLACE_MAX_BACKOFF_SECONDS = 1.0
 STALE_TEMP_SECONDS = 3600
+# WHY: a folder that receives thousands of evidence files (carved extracts, recovered streams) was rescanned on every write
+# (quadratic); a folder is now scanned at most once per this interval, removing the stale temps of the file being written.
+STALE_SWEEP_INTERVAL_SECONDS = 600.0
+_SWEPT_FOLDERS_LIMIT = 4096
 # WHY: a large CLI result (tens of MB of JSON) is streamed into the temp file in byte buffers, not built as one string.
 WRITE_BUFFER_BYTES = 4 * 1024 * 1024
 _ATOMIC_TEMP_SUFFIX = re.compile(r"\.[0-9a-f]{32}\.tmp")
+_swept_folders: dict[str, float] = {}
 
 
 def _remove_stale_temps(path: Path) -> None:
-    """Best-effort removal of ``.<name>.<uuid>.tmp`` files a killed writer of ``path`` left behind."""
+    """Best-effort removal of ``.<name>.<uuid>.tmp`` files a killed writer of ``path`` left (each folder at most once per interval).
+
+    Only ``path``'s own temps are removed: another file's temp may belong to a long write still running.
+    """
+    now = time.monotonic()
+    key = str(path.parent)
+    last = _swept_folders.get(key)
+    if last is not None and now - last < STALE_SWEEP_INTERVAL_SECONDS:
+        return
+    if len(_swept_folders) >= _SWEPT_FOLDERS_LIMIT:
+        _swept_folders.clear()
+    _swept_folders[key] = now
     prefix = f".{path.name}"
     cutoff = time.time() - STALE_TEMP_SECONDS
     try:
@@ -145,14 +174,15 @@ def atomic_write(
     fill: Callable[[IO[Any]], None],
     *,
     binary: bool = False,
-    newline: str | None = None,
+    newline: str | None = "\n",
     attempts: int = REPLACE_ATTEMPTS,
 ) -> None:
     """Replace ``path`` with what ``fill`` writes to a temp file handle (UTF-8 text, or bytes when ``binary``).
 
-    ``newline`` is the text handle's ``newline`` (``None``: the platform's line ending). Temp files of
-    ``path`` older than :data:`STALE_TEMP_SECONDS` (a killed writer's) are removed first. The parent
-    folder is created when missing.
+    ``newline`` is the text handle's ``newline``: ``"\\n"`` by default, so a text file has the same bytes
+    on Windows as on POSIX; ``""`` for a ``csv`` writer that writes its own ``\\r\\n``. ``path``'s own temp
+    files older than :data:`STALE_TEMP_SECONDS` (a killed writer's) are removed first (its folder is scanned
+    at most once per :data:`STALE_SWEEP_INTERVAL_SECONDS`). The parent folder is created when missing.
     """
     temporary = _temporary_for(path)
     try:
@@ -177,7 +207,7 @@ def atomic_write_bytes(path: Path, data: bytes, *, attempts: int = REPLACE_ATTEM
 
 
 def atomic_write_text(path: Path, text: str, *, attempts: int = REPLACE_ATTEMPTS) -> None:
-    """:func:`atomic_write` of ``text`` as UTF-8."""
+    """:func:`atomic_write` of ``text`` as UTF-8 with ``\\n`` line endings (the same bytes on every platform)."""
     atomic_write(path, lambda handle: handle.write(text), attempts=attempts)
 
 

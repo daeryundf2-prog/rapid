@@ -9,6 +9,7 @@ from concurrent.futures import Executor, Future
 from pathlib import Path
 
 from . import collection_index
+from .atomic_files import atomic_write_text
 from .forensic_accuracy import build_accuracy_gate
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
@@ -436,7 +437,7 @@ def export_hash_cache_snapshot(path: Path, *, max_entries: int = 1000) -> dict[s
         **snapshot_core,
         "snapshot_hash": hashlib.sha256(json.dumps(snapshot_core, sort_keys=True).encode("utf-8")).hexdigest(),
     }
-    snapshot_path.write_text(json.dumps(snapshot, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
+    atomic_write_text(snapshot_path, json.dumps(snapshot, ensure_ascii=False, indent=2, sort_keys=True))
     return {
         "profile_version": "hash-cache-snapshot-export-report-v1",
         "path": str(snapshot_path),

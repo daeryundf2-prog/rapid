@@ -29,6 +29,7 @@ from ..artifacts.kakaotalk_windows import (
 from ..artifacts.windows.registry import (
     registry_value_data_preview,
 )
+from .atomic_files import atomic_output, atomic_write_bytes
 from .docs import write_result
 from .kakaotalk_residue_memory import (
     RESIDUE_CONFIDENCE,
@@ -676,7 +677,7 @@ def write_collection_hash_manifest(root: Path, output: Path) -> list[dict[str, o
                 "sha256": hashes.get("sha256", ""),
             }
         )
-    with output.open("w", encoding="utf-8-sig", newline="") as handle:
+    with atomic_output(output) as temporary, temporary.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=["relative_path", "size", "mtime_utc", "sha256"])
         writer.writeheader()
         writer.writerows(rows)
@@ -684,10 +685,10 @@ def write_collection_hash_manifest(root: Path, output: Path) -> list[dict[str, o
 
 
 def create_zip_from_directory(source_dir: Path, output_zip: Path) -> None:
-    output_zip.parent.mkdir(parents=True, exist_ok=True)
-    if output_zip.exists():
-        output_zip.unlink()
-    with zipfile.ZipFile(output_zip, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with (
+        atomic_output(output_zip) as temporary,
+        zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive,
+    ):
         for path in sorted(source_dir.rglob("*"), key=lambda item: str(item).lower()):
             if path.is_file():
                 archive.write(path, path.relative_to(source_dir).as_posix())
@@ -4680,7 +4681,7 @@ def carve_memory_sqlite(
         if write_carves and carve_dir is not None:
             carve_dir.mkdir(parents=True, exist_ok=True)
             temp_path = carve_dir / f"{stem}-sqlite-{offset}.sqlite"
-            temp_path.write_bytes(carved)
+            atomic_write_bytes(temp_path, carved)
             entry["carved_path"] = str(temp_path)
         else:
             temp_file = tempfile.NamedTemporaryFile(prefix=f"{stem}-sqlite-{offset}-", suffix=".sqlite", delete=False)
@@ -6173,7 +6174,7 @@ def analyze_chatlog_database(
 
         if write_decrypted:
             decrypted_path = decrypted_dir / f"{path.stem}.sqlite"
-            decrypted_path.write_bytes(decrypted)
+            atomic_write_bytes(decrypted_path, decrypted)
             temp_path = decrypted_path
             entry["decrypted_path"] = str(decrypted_path)
         else:

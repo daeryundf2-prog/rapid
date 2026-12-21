@@ -135,7 +135,7 @@ Completed Mac-local hardening areas:
 | --- | --- | --- |
 | Baseline tests | PASS | 2026-12-21 local run on `saessak/rapid-9b-r15` (macOS arm64, Python 3.12, FastAPI extras installed, Rust extension not built): `python -m unittest discover -s tests` ran 4,988 tests; OK (skipped=191, expected failures=5). The 2026-05-31 pass ran 753 tests (skipped=59). |
 | Python syntax | PASS | `python3.12 -m compileall -q rapidtriage tests scripts` |
-| JavaScript syntax | PASS | `node --check rapidtriage/web/static/app_workbench_config.js`, `app_state.js`, `app.js` |
+| Console syntax | PASS | `npm run typecheck` and `npm run lint` in `frontend` (2026-12-21 round-15 gate). The old `rapidtriage/web/static/app*.js` files no longer exist (the console is the built `rapidtriage/web/static/v2` bundle), so the earlier `node --check` row named files that are gone. |
 | Rust engine build | PASS | `cargo check --workspace --all-targets --locked` in `engines/rust` |
 | Static analysis | PASS | `ruff check rapidtriage tests scripts`; `vulture rapidtriage tests scripts --min-confidence 80` |
 | Dependency audit | PASS | `pip-audit .`: no known vulnerabilities found |

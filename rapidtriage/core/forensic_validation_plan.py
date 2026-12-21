@@ -7,6 +7,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from .artifact_store import sha256_file as file_sha256
+from .atomic_files import atomic_write_bytes, atomic_write_text
 from .commercial_readiness import build_commercial_readiness_report, parse_item_range
 from .docs import write_result
 from .forensic_accuracy import accuracy_profile_for_item
@@ -172,9 +173,9 @@ def write_forensic_validation_batches(
     }
     index = {**index_core, "batch_index_hash": stable_plan_hash(index_core)}
     write_result(index, output_dir / "rapidtriage-forensic-validation-batches.json")
-    (output_dir / "rapidtriage-forensic-validation-batches.md").write_text(
+    atomic_write_text(
+        output_dir / "rapidtriage-forensic-validation-batches.md",
         render_forensic_validation_batches_markdown(index),
-        encoding="utf-8",
     )
     index["outputs"] = {
         "json": str(output_dir / "rapidtriage-forensic-validation-batches.json"),
@@ -416,23 +417,15 @@ def write_smoke_fixture_for_dataset(batch_dir: Path, dataset: Mapping[str, objec
     reference_path = fixture_dir / "trusted-reference.csv"
     diff_path = fixture_dir / "row-level-diff.json"
     signoff_path = fixture_dir / "reviewer-signoff.md"
-    source_path.write_bytes(f"RapidTriage smoke source for item {item_number}: {dataset.get('title')}\n".encode())
-    rapid_path.write_text(
-        json.dumps(build_smoke_rapid_output(dataset), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    reference_path.write_text(build_smoke_reference_csv(dataset), encoding="utf-8")
-    diff_path.write_text(
-        json.dumps(build_smoke_diff_output(dataset), ensure_ascii=False, indent=2),
-        encoding="utf-8",
-    )
-    signoff_path.write_text(
-        (
-            f"# Internal smoke sign-off for {dataset_id}\n\n"
-            "This synthetic fixture verifies validation-pack plumbing only. "
-            "It must not be cited as external forensic parser validation.\n"
-        ),
-        encoding="utf-8",
+    atomic_write_bytes(source_path, f"RapidTriage smoke source for item {item_number}: {dataset.get('title')}\n".encode())
+    atomic_write_text(rapid_path, json.dumps(build_smoke_rapid_output(dataset), ensure_ascii=False, indent=2))
+    atomic_write_text(reference_path, build_smoke_reference_csv(dataset))
+    atomic_write_text(diff_path, json.dumps(build_smoke_diff_output(dataset), ensure_ascii=False, indent=2))
+    atomic_write_text(
+        signoff_path,
+        f"# Internal smoke sign-off for {dataset_id}\n\n"
+        "This synthetic fixture verifies validation-pack plumbing only. "
+        "It must not be cited as external forensic parser validation.\n",
     )
     evidence_paths = {
         "source_evidence": str(source_path),
@@ -1121,7 +1114,7 @@ def write_forensic_validation_plan(plan: dict[str, object], output_dir: Path) ->
     json_path = output_dir / "rapidtriage-forensic-validation-plan.json"
     md_path = output_dir / "rapidtriage-forensic-validation-plan.md"
     write_result(plan, json_path)
-    md_path.write_text(render_forensic_validation_plan_markdown(plan), encoding="utf-8")
+    atomic_write_text(md_path, render_forensic_validation_plan_markdown(plan))
     return {"json": str(json_path), "markdown": str(md_path)}
 
 
@@ -1133,7 +1126,7 @@ def write_forensic_validation_pack(pack: dict[str, object], output_dir: Path) ->
     dataset_path = output_dir / "known-answer-datasets.template.json"
     commands_path = output_dir / "trusted-reference-commands.md"
     write_result(pack, json_path)
-    md_path.write_text(render_forensic_validation_pack_markdown(pack), encoding="utf-8")
+    atomic_write_text(md_path, render_forensic_validation_pack_markdown(pack))
     write_result(
         {
             "profile_version": pack.get("profile_version"),
@@ -1143,7 +1136,7 @@ def write_forensic_validation_pack(pack: dict[str, object], output_dir: Path) ->
         },
         dataset_path,
     )
-    commands_path.write_text(render_reference_commands_markdown(pack), encoding="utf-8")
+    atomic_write_text(commands_path, render_reference_commands_markdown(pack))
     return {
         "json": str(json_path),
         "markdown": str(md_path),

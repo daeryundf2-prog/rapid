@@ -6,6 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
+from ..core.atomic_files import atomic_write_text
 from ..core.cross_tool import (
         CrossToolValidationError,
         build_cross_tool_validation_report,
@@ -190,8 +191,7 @@ def handle_image_workflow_validate(args: argparse.Namespace, parser: argparse.Ar
             payload["trusted_row_count"] = len(trusted_rows)
             if args.output:
                 output_path = Path(args.output).expanduser().resolve()
-                output_path.parent.mkdir(parents=True, exist_ok=True)
-                output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+                atomic_write_text(output_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
                 payload["output"] = str(output_path)
         except (CrossToolValidationError, OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             parser.error(str(exc))

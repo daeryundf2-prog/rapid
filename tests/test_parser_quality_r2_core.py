@@ -27,8 +27,16 @@ from rapidtriage.cli import build_parser
 from rapidtriage.core import doc_text
 from rapidtriage.core.artifact_taxonomy import KNOWN_DYNAMIC_ARTIFACT_TYPES
 from rapidtriage.core.case_db import CaseDatabase
-from rapidtriage.core.case_db.schema import apply_schema
-from rapidtriage.core.case_db.search import search_indexed_documents
+from rapidtriage.core.case_db.schema import (
+    apply_schema,
+    ensure_document_trigram_index,
+    insert_document_trigram_row,
+    sqlite_supports_trigram,
+)
+from rapidtriage.core.case_db.search import (
+    _document_substring_matches,
+    search_indexed_documents,
+)
 from rapidtriage.core.docs import (
     build_docs_size_cap_disclosure,
     extract_document_text,
@@ -598,7 +606,7 @@ class KoreanSubstringSearchTests(unittest.TestCase):
         connection.execute(
             "INSERT INTO case_record (case_id, name, citation_prefix, created_at, updated_at) VALUES ('c', 'c', 'C', 'now', 'now')"
         )
-        bodies = ("x" * 80 + "Été 보고서", "ÉTÉ 보고", "STRASSE 주소", "관계없는 문서")
+        bodies = ("x" * 80 + "Été 보고서", "ÉTÉ 보고", "STRASSE 주소", "관계없는 문서", "class room", "Straße 7")
         for number, body in enumerate(bodies):
             cursor = connection.execute(
                 "INSERT INTO indexed_document (citation_id, case_id, source_type, title, body, indexed_at) VALUES (?, 'c', 'document', 't', ?, 'now')",
@@ -610,8 +618,42 @@ class KoreanSubstringSearchTests(unittest.TestCase):
         self.assertEqual([match["citation_id"] for match in matches], ["C-0", "C-1"])
         # WHY: the preview is cut around the match offset in the original text, not at the start of the body.
         self.assertTrue(matches[0]["preview"].startswith("x" * 40 + "Été"))
-        # WHY: full case folding per the Unicode specification: "ß" folds to "ss", which "STRASSE" contains.
-        self.assertEqual([match["citation_id"] for match in search_indexed_documents(connection, "c", ["ß"], 10)], ["C-2"])
+        # WHY: one code point folds to one (the trigram index's rule, SQLite FTS5): "ß" is not "ss", so it finds "Straße" and
+        # not "class" or "STRASSE" (Python's casefold made it find both).
+        self.assertEqual([match["citation_id"] for match in search_indexed_documents(connection, "c", ["ß"], 10)], ["C-5"])
+        self.assertEqual([match["citation_id"] for match in search_indexed_documents(connection, "c", ["SS"], 10)], ["C-2", "C-4"])
+        # WHY: the Kelvin sign lowercases to an ASCII "k", which SQLite's lower() alone would not see.
+        connection.execute(
+            "INSERT INTO indexed_document (citation_id, case_id, source_type, title, body, indexed_at) VALUES ('C-6', 'c', 'document', 't', ?, 'now')",
+            ("\u212a\u212a 등급",),
+        )
+        self.assertEqual([match["citation_id"] for match in search_indexed_documents(connection, "c", ["kk"], 10)], ["C-6"])
+
+    @unittest.skipUnless(sqlite_supports_trigram(), "SQLite without the FTS5 trigram tokenizer")
+    def test_short_term_scan_and_trigram_index_match_the_same_documents(self) -> None:
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        apply_schema(connection)
+        self.assertTrue(ensure_document_trigram_index(connection))
+        connection.execute(
+            "INSERT INTO case_record (case_id, name, citation_prefix, created_at, updated_at) VALUES ('c', 'c', 'C', 'now', 'now')"
+        )
+        bodies = ("STRASSE 1", "straße 2", "Éclair", "éCLAIR", "class room", "\u212aab unit", "ΣΊΣΥΦΟΣ", "계약서를 보냄", "İstanbul")
+        for number, body in enumerate(bodies):
+            cursor = connection.execute(
+                "INSERT INTO indexed_document (citation_id, case_id, source_type, title, body, indexed_at) VALUES (?, 'c', 'document', 't', ?, 'now')",
+                (f"C-{number}", body),
+            )
+            insert_document_trigram_row(connection, int(cursor.lastrowid), "t", body)
+        for term in ("STRASSE", "straße", "ass", "ÉCL", "éclair", "KAB", "kab", "σίσ", "ΣΊΣ", "계약서", "ist", "İst"):
+            with self.subTest(term=term):
+                indexed = {match["citation_id"] for match in search_indexed_documents(connection, "c", [term], 50)}
+                scanned = {
+                    match["citation_id"]
+                    for match in _document_substring_matches(connection, "c", [term], [term], 50)
+                }
+                # WHY: a 3+ character term goes to the SQLite trigram index; the 1-2 character scan must apply the same rule.
+                self.assertEqual(scanned, indexed)
 
 
 # --- checkpoints / tree -----------------------------------------------------------------

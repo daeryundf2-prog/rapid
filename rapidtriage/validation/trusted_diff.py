@@ -5,6 +5,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Final
 
+from rapidtriage.core.atomic_files import atomic_write_text
 from rapidtriage.validation.json_fields import int_field, list_field, object_field
 from rapidtriage.validation.known_answer_schema import (
     load_json_document,
@@ -99,7 +100,7 @@ def write_summary(result: TrustedDiffResult, path: Path) -> None:
             "",
         ],
     )
-    _ = path.write_text(content, encoding="utf-8")
+    atomic_write_text(path, content)
 
 
 def validate_result_schema(document: JsonObject) -> list[ManifestValidationError]:

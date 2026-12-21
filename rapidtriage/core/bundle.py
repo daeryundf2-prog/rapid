@@ -8,7 +8,7 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from .atomic_files import atomic_write_text
+from .atomic_files import atomic_output, atomic_write_text
 from .audit import keep_previous_version
 from .case import load_case_payload
 from .case_report import (
@@ -232,7 +232,10 @@ def build_submission_bundle(
         },
     }
     write_result(preliminary_manifest, bundle_manifest_path)
-    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with (
+        atomic_output(zip_path) as temporary,
+        zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive,
+    ):
         for path in (
             manifest_path,
             selected_path,

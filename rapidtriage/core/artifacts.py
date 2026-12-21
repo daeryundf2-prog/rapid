@@ -9,7 +9,7 @@ import time
 from collections import Counter, deque
 from collections.abc import Callable, Iterator, Mapping
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
 
 from ..artifacts import (
     PARTIAL_ROWS_ATTR,
@@ -30,6 +30,7 @@ from .artifact_store import (
     artifact_record_contract_summary,
     attach_artifact_record_contracts,
 )
+from .atomic_files import atomic_output, atomic_write
 from .collection_scope import current_scope, provider_decoders, record_decoder_execution
 from .collection_scope import scopes as collection_scopes
 from .collector_errors import (
@@ -659,7 +660,10 @@ def stream_artifact_collection(
     finished and closed right away, the provider thread gets a bounded join
     (``PROVIDER_STOP_GRACE_SECONDS``) and one that is still running is
     disclosed as ``provider_stop_timeout``/``provider_thread``. Any failure
-    removes the ``.raw.tmp``/``.tmp`` files instead of leaving them behind.
+    removes the ``.raw.tmp`` scratch file and the final temp file instead of
+    leaving them behind; ``records_path`` is published through
+    :func:`~rapidtriage.core.atomic_files.atomic_output`, so it holds the
+    previous rows or the new ones, never a partial file.
 
     Pass 1 consumes ``collector.collect`` one row at a time, attaches the
     ArtifactRecordV1 envelope (and rule annotations), feeds the per-type
@@ -674,8 +678,8 @@ def stream_artifact_collection(
     provider = _provider_header(collector)
     records_path = records_path.expanduser()
     records_path.parent.mkdir(parents=True, exist_ok=True)
+    # WHY: pass 1 spools un-hoisted rows to this scratch file, read twice and deleted; it is never evidence output.
     raw_path = records_path.with_name(records_path.name + ".raw.tmp")
-    final_tmp = records_path.with_name(records_path.name + ".tmp")
     module = _native_row_kernels(collector, collector_kind)
     native = _CollectionRowKernels(module) if module is not None else None
     builder = StreamingProfileBuilder(native=native)
@@ -793,7 +797,7 @@ def stream_artifact_collection(
         # the provider thread and leave no temporary file behind.
         if pump is not None:
             pump.request_stop()
-        _remove_temp_files(raw_path, final_tmp)
+        _remove_temp_files(raw_path)
         raise
     preview: list[object] = []
     try:
@@ -807,9 +811,11 @@ def stream_artifact_collection(
                     builder.strip_type(row)
                     builder.observe_context(row)
         builder.finish_contexts()
-        with raw_path.open("r", encoding="utf-8", buffering=_STREAM_BUFFER_BYTES) as raw, final_tmp.open(
-            "w", encoding="utf-8", newline="\n", buffering=_STREAM_BUFFER_BYTES
-        ) as final:
+        with (
+            atomic_output(records_path) as final_tmp,
+            raw_path.open("r", encoding="utf-8", buffering=_STREAM_BUFFER_BYTES) as raw,
+            final_tmp.open("w", encoding="utf-8", newline="\n", buffering=_STREAM_BUFFER_BYTES) as final,
+        ):
             for line in raw:
                 row = json.loads(line)
                 if isinstance(row, dict):
@@ -819,9 +825,8 @@ def stream_artifact_collection(
                     preview.append(row)
                 final.write(dump_row(row) + "\n")
         raw_path.unlink()
-        final_tmp.replace(records_path)
     except BaseException:
-        _remove_temp_files(raw_path, final_tmp)
+        _remove_temp_files(raw_path)
         raise
     if collector_kind in ROW_KERNEL_KINDS and record_count:
         if native is not None:
@@ -955,15 +960,15 @@ def materialize_artifact_payload(
 
 
 def write_artifact_records_jsonl(rows: list[object], records_path: Path) -> int:
-    """Stream artifact rows to ``records_path`` (one compact JSON object per line)."""
-    records_path = records_path.expanduser()
-    records_path.parent.mkdir(parents=True, exist_ok=True)
-    temporary = records_path.with_name(records_path.name + ".tmp")
+    """Stream artifact rows to ``records_path`` (one compact JSON object per line), published atomically."""
     count = 0
-    with temporary.open("w", encoding="utf-8", newline="\n") as handle:
+
+    def fill(handle: IO[Any]) -> None:
+        nonlocal count
         for row in rows:
             handle.write(json.dumps(row, ensure_ascii=False, separators=(",", ":"), default=json_default))
             handle.write("\n")
             count += 1
-    temporary.replace(records_path)
+
+    atomic_write(records_path.expanduser(), fill)
     return count

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .artifact_profiles import iter_payload_records
-from .atomic_files import atomic_write_text
+from .atomic_files import atomic_write_bytes
 from .case_json_store import (
     case_json_path,
     dump_case_json,
@@ -125,7 +125,7 @@ def save_case_payload(path: Path, payload: Mapping[str, object]) -> None:
     """
     target = case_json_path(path)
     refuse_linked_case_json(target)
-    atomic_write_text(target, dump_case_json(payload))
+    atomic_write_bytes(target, dump_case_json(payload).encode("utf-8"))
 
 
 def create_or_update_case_payload(

@@ -18,6 +18,7 @@ from .artifact_store import (
     read_jsonl_artifacts,
     validate_artifact_record,
 )
+from .atomic_files import atomic_write_text
 
 
 class ColumnarStoreUnavailable(RuntimeError):
@@ -209,8 +210,8 @@ def run_columnar_benchmark(
             "parquet": str(parquet_path) if parquet_path.exists() else "",
         },
     }
-    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    markdown_path.write_text(render_columnar_benchmark_markdown(payload), encoding="utf-8")
+    atomic_write_text(json_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    atomic_write_text(markdown_path, render_columnar_benchmark_markdown(payload))
     return payload
 
 
@@ -261,7 +262,7 @@ def convert_jsonl_to_parquet(
             ],
         },
     }
-    manifest_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(manifest_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     return payload
 
 

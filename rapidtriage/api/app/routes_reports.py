@@ -100,10 +100,10 @@ def build_reports_router(
     @router.get("/api/runs/{run_id}/case")
     def get_run_case(run_id: str) -> dict[str, object]:
         case_path = default_case_path(store, run_id)
-        if not case_path.is_file():
-            return {"exists": False, "case_path": str(case_path), "case": None}
         try:
             return {"exists": True, "case_path": str(case_path), "case": load_case_payload(case_path)}
+        except FileNotFoundError:
+            return {"exists": False, "case_path": str(case_path), "case": None}
         except CaseBookmarkError as exc:
             raise HTTPException(status_code=409, detail=str(exc))
 

@@ -43,7 +43,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from .atomic_files import atomic_write
+from .atomic_files import atomic_output, atomic_write, atomic_write_bytes
 
 E01_EXTRACT_DIR_NAME = "fs"
 E01_LEGACY_EXTRACT_DIR_NAMES = ("filesystem",)
@@ -585,9 +585,7 @@ def default_stream_runner(command: Sequence[str], dest: Path, *, timeout_seconds
             env = {**os.environ, "TZ": "UTC"}
     if timeout_seconds is None:
         timeout_seconds = FLS_TIMEOUT_SECONDS if tool == "fls" else ICAT_TIMEOUT_SECONDS
-    dest_text = extended_length_path(dest)
-    os.makedirs(os.path.dirname(dest_text), exist_ok=True)
-    with open(dest_text, "wb") as handle:
+    with atomic_output(Path(extended_length_path(dest))) as temporary, temporary.open("wb") as handle:
         try:
             completed = subprocess.run(
                 command,
@@ -613,10 +611,7 @@ def text_runner_stream_adapter(runner: Callable[[Sequence[str]], subprocess.Comp
         payload = result.stdout or b""
         if isinstance(payload, str):
             payload = payload.encode("utf-8", errors="surrogateescape")
-        dest_text = extended_length_path(dest)
-        os.makedirs(os.path.dirname(dest_text), exist_ok=True)
-        with open(dest_text, "wb") as handle:
-            handle.write(payload)
+        atomic_write_bytes(Path(extended_length_path(dest)), payload)
         return subprocess.CompletedProcess(list(command), result.returncode, b"", result.stderr or "")
 
     return stream
@@ -986,7 +981,7 @@ def write_extraction_inode_map(
 ) -> dict[str, int]:
     counts: dict[str, int] = {}
     path = stage / EXTRACTION_INODE_MAP_NAME
-    with open(extended_length_path(path), "w", encoding="utf-8") as handle:
+    with atomic_output(Path(extended_length_path(path))) as temporary, temporary.open("w", encoding="utf-8") as handle:
         for rel, (entry, method) in matches.items():
             counts[method] = counts.get(method, 0) + 1
             handle.write(
@@ -1011,8 +1006,7 @@ def write_extraction_inode_map(
 def record_tsk_recover_stderr(stage: Path, extract_dir: Path, stderr: str) -> list[dict[str, object]]:
     """Persist the full ``tsk_recover`` stderr and its parsed failure rows."""
     stage.mkdir(parents=True, exist_ok=True)
-    with open(extended_length_path(stage / TSK_RECOVER_STDERR_LOG_NAME), "w", encoding="utf-8", errors="surrogateescape") as handle:
-        handle.write(stderr)
+    atomic_write_bytes(Path(extended_length_path(stage / TSK_RECOVER_STDERR_LOG_NAME)), stderr.encode("utf-8", errors="surrogateescape"))
     failures = parse_tsk_recover_stderr(stderr, extract_root=extract_dir)
     _write_json(
         stage / EXTRACTION_FAILURES_NAME,

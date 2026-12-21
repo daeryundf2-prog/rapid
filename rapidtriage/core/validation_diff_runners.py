@@ -9,6 +9,8 @@ import subprocess
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .atomic_files import atomic_write_text
+
 VERSION_PROBE_TIMEOUT_SECONDS = 3.0
 VERSION_PROBE_ARGUMENTS: tuple[tuple[str, ...], ...] = (
     ("--version",),
@@ -534,8 +536,7 @@ def build_validation_diff_runner_matrix(
 
 def write_validation_diff_runner_matrix(payload: Mapping[str, object], output: Path) -> dict[str, object]:
     output = output.expanduser().resolve()
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(output, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
     return {
         "output": str(output),
         "sha256": hashlib.sha256(output.read_bytes()).hexdigest(),

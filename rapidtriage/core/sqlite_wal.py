@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .artifact_store import sha256_file as file_sha256
+from .atomic_files import atomic_write_text
 from .docs import write_result
 
 SQLITE_WAL_PREVIEW_VERSION = "sqlite-wal-recovery-mvp-preview-v1"
@@ -135,7 +136,7 @@ def build_sqlite_wal_preview(
         json_path = output_dir / "sqlite-wal-preview.json"
         markdown_path = output_dir / "sqlite-wal-preview.md"
         write_result(payload, json_path)
-        markdown_path.write_text(render_sqlite_wal_preview_markdown(payload), encoding="utf-8")
+        atomic_write_text(markdown_path, render_sqlite_wal_preview_markdown(payload))
         payload["outputs"] = {"json": str(json_path), "markdown": str(markdown_path)}
     return payload
 

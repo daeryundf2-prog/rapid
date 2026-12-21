@@ -639,6 +639,70 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     expect(await screen.findByRole("button", { name: "관련 있음 3건 보고서에 포함" })).toBeTruthy();
   });
 
+  it("a 500 bulk-write-committed is a saved include: the tallies reload and its undo is offered", async () => {
+    setRoute(`#/case/${RUN}/report`);
+    let committed = false;
+    let summaries = 0;
+    const calls = installFetch({
+      "/report-summary": () => {
+        summaries += 1;
+        return reportSummary(
+          committed ? { included: 2, relevant_left_out: 0 } : { included: 0, relevant_left_out: 2 },
+        );
+      },
+      "/report-include-relevant/last": () =>
+        jsonResponse({
+          action: committed
+            ? {
+                action_id: "e".repeat(32),
+                count: 2,
+                marks: 2,
+                bookmarks: 0,
+                created_at: "2026-12-22T00:00:00Z",
+              }
+            : null,
+        }),
+      "/report-include-relevant/undo": () =>
+        jsonResponse({ updated_count: 2, marks: 2, bookmarks: 0, action_id: "e".repeat(32) }),
+      "/report-include-relevant": () => {
+        committed = true;
+        return jsonResponse(
+          {
+            detail: {
+              code: "bulk-write-committed",
+              message:
+                "저장은 끝났지만 마무리 중 오류가 났습니다. 화면을 새로 고쳐 확인하세요. (오류 기록 crash-20261222T000000Z-0a1b2c3d)",
+              action_id: "e".repeat(32),
+            },
+          },
+          500,
+        );
+      },
+      "/output-files": () => jsonResponse({ files: [] }),
+    });
+    renderWithClient(
+      <>
+        <LiveRegion />
+        <ReportPage />
+      </>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "관련 있음 2건 보고서에 포함" }));
+    fireEvent.click(screen.getByRole("button", { name: "2건 포함" }));
+    // WHY: the case DB committed the verdict include; telling the examiner it failed (with no undo) invited a second write.
+    const saved = await screen.findAllByText(
+      "관련 있음 2건을 보고서에 포함했습니다. 마무리 중 오류가 나 집계와 되돌리기를 다시 읽었습니다. (오류 기록 crash-20261222T000000Z-0a1b2c3d)",
+    );
+    expect(saved.length).toBeGreaterThan(0);
+    expect(screen.queryByText(/포함하지 못했습니다/)).toBeNull();
+    expect(document.querySelector(".report-check-message.is-error")).toBeNull();
+    await waitFor(() => expect(summaries).toBeGreaterThan(1));
+    fireEvent.click(await screen.findByRole("button", { name: "방금 포함한 2건 되돌리기" }));
+    await screen.findAllByText("방금 포함한 2건을 보고서에서 다시 뺐습니다.");
+    expect(
+      calls.filter((call) => call.url.endsWith("/report-include-relevant/undo")).map((c) => c.body),
+    ).toEqual([{ action_id: "e".repeat(32), reviewer: "web-ui" }]);
+  });
+
   it("a cancelled confirmation writes nothing; a refused undo says why and offers no second try", async () => {
     setRoute(`#/case/${RUN}/report`);
     const calls = installFetch({

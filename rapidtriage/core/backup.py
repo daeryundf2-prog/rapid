@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 
+from .atomic_files import atomic_write_text
 from .case_db import SCHEMA_VERSION
 from .forensic_accuracy import build_accuracy_gate
 from .submission import compute_hashes
@@ -143,7 +144,7 @@ def build_case_backup(
         continuity_manifest=continuity_manifest,
         report_grade_validation_plan=report_grade_plan,
     )
-    (destination_dir / BACKUP_MANIFEST_NAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(destination_dir / BACKUP_MANIFEST_NAME, json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     return manifest
 
 

@@ -6,6 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
+from ..core.atomic_files import atomic_write_text
 from ..core.audit import audit_path_for, write_audit_record
 from ..core.docs import write_result
 from ..core.evidence import identify_evidence
@@ -48,8 +49,7 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
         except TimelineError as exc:
             parser.error(str(exc))
         write_result(payload, output)
-        report_output.parent.mkdir(parents=True, exist_ok=True)
-        report_output.write_text(build_timeline_report(payload), encoding="utf-8")
+        atomic_write_text(report_output, build_timeline_report(payload))
         audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,

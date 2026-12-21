@@ -6,7 +6,11 @@ import json
 import logging
 import mimetypes
 import os
+import sqlite3
 import stat
+import threading
+import time
+import uuid
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -25,7 +29,7 @@ from ...core.case import (
 )
 from ...core.case_catalog import default_case_catalog_path
 from ...core.compare import stable_payload_sha256  # noqa: F401 - re-exported
-from ...core.crash import write_crash_report
+from ...core.crash import crash_log_dir, write_crash_report
 from ...core.disk_image import is_raw_image_path, missing_raw_image_tools
 from ...core.e01 import (
     is_e01_path,
@@ -34,6 +38,7 @@ from ...core.e01 import (
     sleuthkit_direct_fs_probe,
 )
 from ...core.evidence import identify_evidence
+from ...core.file_lock import FileLockTimeout
 from ...core.forensic_accuracy import build_accuracy_gate
 from ...core.jobs import (
     UNCONFINED_IMPORT_MESSAGE,
@@ -915,15 +920,79 @@ def default_case_path(store: RunJobStore, run_id: str) -> Path:
     return output_dir / "rapidtriage-case.json"
 
 
-def failure_detail(exc: BaseException, message: str, *, route: str) -> str:
-    """``message`` (Korean, for the examiner) plus the id of the local crash report that keeps ``exc``.
+# WHY: SQLite BUSY (5) and LOCKED (6) primary result codes: another writer held the case DB; the request can simply be retried.
+_SQLITE_BUSY_CODES = frozenset({5, 6})
+_SQLITE_BUSY_TEXT = ("database is locked", "database table is locked", "database is busy")
+# WHY: one transient failure kind on one route is logged (with the error number the examiner sees for the verdict list) at most this often;
+# the same real failure repeated within it reuses its crash report, so a burst cannot push older reports past the cap.
+FAILURE_REPEAT_SECONDS = 60.0
+_FAILURE_MEMORY_LIMIT = 256
+_failure_lock = threading.Lock()
+_transient_windows: dict[tuple[str, str], list] = {}
+_recent_crash_reports: dict[tuple[str, str, str, str], tuple[float, str]] = {}
 
-    WHY: the raw SQLite or OS error text (paths, SQL) is not an answer an examiner can act on; the
-    crash report under ``~/.rapidtriage/crash-reports`` keeps it for whoever looks into the failure.
+
+def transient_failure_kind(exc: BaseException) -> str | None:
+    """``"sqlite-busy"`` / ``"lock-timeout"`` for a failure that clears once the other writer is done, else ``None``."""
+    if isinstance(exc, FileLockTimeout):
+        return "lock-timeout"
+    if isinstance(exc, sqlite3.OperationalError):
+        code = getattr(exc, "sqlite_errorcode", None)
+        if (isinstance(code, int) and code & 0xFF in _SQLITE_BUSY_CODES) or any(
+            text in str(exc).lower() for text in _SQLITE_BUSY_TEXT
+        ):
+            return "sqlite-busy"
+    return None
+
+
+def _transient_error_id(exc: BaseException, kind: str, route: str) -> str:
+    """The error number of this route's current window of ``kind`` failures; the first one of a window is logged."""
+    now = time.monotonic()
+    with _failure_lock:
+        window = _transient_windows.get((route, kind))
+        if window is not None and now - window[0] < FAILURE_REPEAT_SECONDS:
+            window[2] += 1
+            return str(window[1])
+        repeats = int(window[2]) if window is not None else 0
+        error_id = f"busy-{uuid.uuid4().hex[:8]}"
+        _transient_windows[(route, kind)] = [now, error_id, 0]
+    LOGGER.warning(
+        "%s on %s (error %s; %d more in the previous %.0f s window): %s",
+        kind, route, error_id, repeats, FAILURE_REPEAT_SECONDS, exc,
+    )
+    return error_id
+
+
+def failure_detail(exc: BaseException, message: str, *, route: str) -> str:
+    """``message`` (Korean, for the examiner) plus an error number the server keeps ``exc`` under.
+
+    WHY: the raw SQLite or OS error text (paths, SQL) is not an answer an examiner can act on. A real
+    failure is kept in a local crash report under ``~/.rapidtriage/crash-reports``; a busy or locked
+    case DB or a lock wait that timed out is transient, so it is logged (once per route and kind every
+    :data:`FAILURE_REPEAT_SECONDS`) under a ``busy-…`` number instead of filling the crash reports.
     """
+    kind = transient_failure_kind(exc)
+    if kind is not None:
+        return f"{message} 다른 작업이 쓰는 중이었습니다. 잠시 뒤 다시 시도하세요. (오류 번호 {_transient_error_id(exc, kind, route)})"
+    key = (str(crash_log_dir()), route, type(exc).__name__, str(exc)[:200])
+    now = time.monotonic()
+    with _failure_lock:
+        recent = _recent_crash_reports.get(key)
+    if recent is not None and now - recent[0] < FAILURE_REPEAT_SECONDS:
+        return f"{message} (오류 기록 {recent[1]})"
     try:
         crash_id = write_crash_report(exc, context={"component": "web-api", "route": route})["crash_id"]
     except Exception:  # WHY: the 503 still goes out when the crash report cannot be written; the log keeps the SQLite or OS error.
         LOGGER.exception("crash report for %s not written", route)
         return message
+    with _failure_lock:
+        if len(_recent_crash_reports) >= _FAILURE_MEMORY_LIMIT:
+            _recent_crash_reports.clear()
+        _recent_crash_reports[key] = (now, str(crash_id))
     return f"{message} (오류 기록 {crash_id})"
+
+
+CASE_JSON_LINK_DETAIL = (
+    "case.json이 심볼릭 링크(Windows에서는 재분석 지점)라 따라가 읽거나 쓰지 않았습니다. "
+    "링크를 지우고 사례 폴더 안의 실제 파일로 두세요."
+)

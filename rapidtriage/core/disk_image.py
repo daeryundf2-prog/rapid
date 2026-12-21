@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .atomic_files import atomic_write_text
 from .e01 import (
     TSK_RECOVER_SCOPE_FLAGS,
     E01ExtractionError,
@@ -774,10 +775,7 @@ def load_raw_image_stage_checkpoint(path: Path) -> dict[str, object]:
 
 
 def write_raw_image_stage_checkpoint(path: Path, payload: Mapping[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = path.with_suffix(path.suffix + ".tmp")
-    temp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
-    temp_path.replace(path)
+    atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
 
 
 def raw_image_checkpoint_resume_ready(

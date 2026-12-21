@@ -41,6 +41,7 @@ from ...core.case_db.run_locator import (
     canonical_run_case,
 )
 from ...core.case_json_store import (
+    CaseJsonLinkError,
     CaseJsonRecoveryError,
     end_case_json_write,
     save_case_json_pending_commit,
@@ -66,6 +67,7 @@ from ...core.submission import REPORT_MAX_ITEMS, bookmark_in_report
 from .case_json_writes import case_json_write_lock, recorded_actor
 from .case_workspace import checked_output_path, checked_run_summary_path
 from .helpers import (
+    CASE_JSON_LINK_DETAIL,
     default_case_path,
     failure_detail,
     get_job,
@@ -334,6 +336,8 @@ def build_case_db_router(
                 status_code=503,
                 detail=failure_detail(exc, "판정 목록에 쓰지 못해 아무것도 바꾸지 않았습니다.", route="bulk-report-write"),
             ) from exc
+        except CaseJsonLinkError as exc:
+            raise HTTPException(status_code=409, detail=CASE_JSON_LINK_DETAIL) from exc
         except OSError as exc:
             raise HTTPException(
                 status_code=503,

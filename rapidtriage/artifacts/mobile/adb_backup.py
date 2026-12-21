@@ -51,6 +51,7 @@ import zlib
 from collections.abc import Callable, Iterator
 from pathlib import Path, PurePosixPath
 
+from ...core.atomic_files import atomic_write_text
 from ...core.files import MOBILE_INNER_INDEX_NAME, MOBILE_INNER_MARKER_NAME
 from ...core.models import ArtifactRecord
 
@@ -276,7 +277,7 @@ def write_inner_marker(inner_root: Path) -> None:
     inner_root.mkdir(parents=True, exist_ok=True)
     marker = inner_root / MOBILE_INNER_MARKER_NAME
     if not marker.exists():
-        marker.write_text(INNER_MARKER_TEXT, encoding="utf-8")
+        atomic_write_text(marker, INNER_MARKER_TEXT)
 
 
 def _previous_index_copies(index: Path) -> list[dict[str, object]]:
@@ -312,7 +313,7 @@ def write_inner_index(inner_root: Path, copies: list[dict[str, object]]) -> Path
         "copy_count": len(copies),
         "copies": copies,
     }
-    index.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_text(index, json.dumps(payload, ensure_ascii=False, indent=2))
     return index
 
 

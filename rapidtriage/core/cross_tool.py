@@ -7,7 +7,9 @@ import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import IO, Any
 
+from .atomic_files import atomic_write, atomic_write_text
 from .docs import write_result
 from .validation_qc_controls import build_validation_qc_contract
 
@@ -700,19 +702,23 @@ def write_usn_state_replay_known_answer_template(
     output.parent.mkdir(parents=True, exist_ok=True)
     payload = build_usn_state_replay_known_answer_template(include_examples=include_examples)
     rows = payload.get("rows") if isinstance(payload.get("rows"), list) else []
-    with output.open("w", encoding="utf-8-sig", newline="") as handle:
+
+    def fill(handle: IO[Any]) -> None:
+        handle.write("\ufeff")
         writer = csv.DictWriter(handle, fieldnames=USN_STATE_REPLAY_TEMPLATE_COLUMNS, extrasaction="ignore")
         writer.writeheader()
         for row in rows:
             if isinstance(row, Mapping):
                 writer.writerow(row)
+
+    atomic_write(output, fill, newline="")
     manifest = output.with_suffix(output.suffix + ".manifest.json")
     manifest_payload = {
         **payload,
         "csv_path": str(output),
         "csv_sha256": file_sha256(output),
     }
-    manifest.write_text(json.dumps(manifest_payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(manifest, json.dumps(manifest_payload, ensure_ascii=False, indent=2) + "\n")
     return {
         **manifest_payload,
         "manifest_path": str(manifest),

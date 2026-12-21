@@ -24,8 +24,12 @@ its pending record is input, not our own state. The record names no path: the fi
 always this case JSON and its audit receipt, the DB is a plain file name in the same folder (so a
 moved case folder still finds it). A record is used only when its digest matches its contents, it
 names this case JSON, and the case JSON on disk is the one it saved or the one it wrote; a symbolic
-link in place of the case JSON, its audit receipt, the DB or the record is refused. A refused record
-is renamed aside (``<case JSON>.pending.rejected-<time>-<id>.json``), never acted on.
+link (or, on Windows, any reparse point) in place of the case JSON, its audit receipt, the DB or the
+record is refused. A refused record is renamed aside (``<case JSON>.pending.rejected-<time>-<id>.json``),
+never acted on.
+
+The case JSON is written and hashed as the same bytes (UTF-8, ``\\n`` line endings, no newline
+translation on any platform), so the SHA-256 a pending record holds matches the file on Windows too.
 """
 
 from __future__ import annotations
@@ -37,6 +41,7 @@ import logging
 import os
 import re
 import sqlite3
+import stat
 import threading
 import time
 import uuid
@@ -44,7 +49,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import closing, contextmanager
 from pathlib import Path
 
-from .atomic_files import atomic_write_json, atomic_write_text, fsync_folder
+from .atomic_files import atomic_write_bytes, atomic_write_json, fsync_folder
 from .audit import audit_path_for
 from .file_lock import exclusive_file_lock
 from .json_safe import json_default
@@ -75,7 +80,7 @@ class CaseJsonRecoveryError(OSError):
 
 
 class CaseJsonLinkError(OSError):
-    """The case JSON is a symbolic link; it is never written through."""
+    """The case JSON is a symbolic link (or, on Windows, a reparse point); it is never read or written through."""
 
 
 class _UntrustedRecord(Exception):
@@ -101,9 +106,52 @@ def dump_case_json(payload: Mapping[str, object]) -> str:
     return json.dumps(payload, ensure_ascii=False, indent=2, default=json_default) + "\n"
 
 
+# WHY: FILE_ATTRIBUTE_REPARSE_POINT, the Windows attribute bit of a junction or symbolic link (Win32 file attribute specification).
+_REPARSE_POINT = 0x400
+
+
+class _Replaced(OSError):
+    """The file was replaced between its lstat and its open (a writer's atomic replace)."""
+
+
+def _is_link(status: os.stat_result) -> bool:
+    # WHY: O_NOFOLLOW is 0 on Windows, so a symbolic link or junction (a reparse point) standing in for the case JSON evidence file or
+    # its pending record must be recognised from its own lstat; open() would follow it out of the case folder.
+    return stat.S_ISLNK(status.st_mode) or bool(getattr(status, "st_file_attributes", 0) & _REPARSE_POINT)
+
+
+def _open_unlinked(path: Path) -> tuple[int, os.stat_result]:
+    """A read-only descriptor of the file ``path`` itself and its lstat.
+
+    ``FileNotFoundError`` when nothing is there; :class:`CaseJsonLinkError` at once when a link or
+    reparse point is (a dangling one too); :class:`_Replaced` when another file took the name
+    between the lstat and the open.
+    """
+    status = os.lstat(path)
+    if _is_link(status):
+        raise CaseJsonLinkError(f"{path.name} is a symbolic link or reparse point and is not followed: {path}")
+    try:
+        descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    except FileNotFoundError as exc:
+        raise _Replaced(str(exc)) from exc
+    except OSError as exc:
+        if os.path.islink(path):
+            raise CaseJsonLinkError(f"{path.name} is a symbolic link and is not followed: {path}") from exc
+        raise
+    opened = os.fstat(descriptor)
+    if (opened.st_dev, opened.st_ino) != (status.st_dev, status.st_ino):
+        os.close(descriptor)
+        raise _Replaced(f"{path} was replaced while it was opened")
+    return descriptor, status
+
+
 def refuse_linked_case_json(case_path: Path) -> None:
-    """:class:`CaseJsonLinkError` when ``case_path`` is a symbolic link (a write would land outside the case folder)."""
-    if case_path.is_symlink():
+    """:class:`CaseJsonLinkError` when ``case_path`` is a symbolic link or reparse point (a write would land outside the case folder)."""
+    try:
+        status = os.lstat(case_path)
+    except FileNotFoundError:
+        return
+    if _is_link(status):
         raise CaseJsonLinkError(f"case JSON is a symbolic link and is not written through: {case_path}")
 
 
@@ -162,8 +210,9 @@ def case_json_commit_recorded(database: Path, token: str) -> bool:
 
 
 def _read_text_or_none(path: Path) -> str | None:
+    """The file's exact bytes as text (no newline translation: ``\\r\\n`` stays), ``None`` when missing."""
     try:
-        return path.read_text(encoding="utf-8")
+        return path.read_bytes().decode("utf-8")
     except FileNotFoundError:
         return None
 
@@ -205,7 +254,7 @@ def save_case_json_pending_commit(
         },
     }
     atomic_write_json(pending_case_json_write_path(case_path), {**body, "digest": _record_digest(body)})
-    atomic_write_text(case_path, text)
+    atomic_write_bytes(case_path, text.encode("utf-8"))
 
 
 def end_case_json_write(case_path: Path) -> None:
@@ -237,12 +286,14 @@ def _read_pending(case_path: Path) -> dict[str, object] | None:
     """
     pending = pending_case_json_write_path(case_path)
     try:
-        descriptor = os.open(pending, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        descriptor, _status = _open_unlinked(pending)
     except FileNotFoundError:
         return None
+    except CaseJsonLinkError as exc:
+        raise _UntrustedRecord("the pending record is a symbolic link") from exc
+    except _Replaced:
+        raise
     except OSError as exc:
-        if pending.is_symlink():
-            raise _UntrustedRecord("the pending record is a symbolic link") from exc
         raise CaseJsonRecoveryError(f"pending case JSON write record unreadable ({pending}): {exc}") from exc
     with os.fdopen(descriptor, "rb") as handle:
         data = handle.read()
@@ -310,7 +361,7 @@ def _restore(case_path: Path, record: Mapping[str, object]) -> None:
     previous = _previous(record)
     for path, text in ((case_path, previous.get("case_json")), (audit_path, previous.get("audit"))):
         if isinstance(text, str):
-            atomic_write_text(path, text)
+            atomic_write_bytes(path, text.encode("utf-8"))
         else:
             path.unlink(missing_ok=True)
 
@@ -365,16 +416,21 @@ def _identity(path: Path) -> tuple[int, int, int] | None:
 
 
 def _read_unchanged(case_path: Path) -> tuple[str | None, bool]:
-    """The case JSON's text and whether one file was read whole (not replaced between open and the end)."""
+    """The case JSON's exact text and whether one file was read whole (not replaced between open and the end).
+
+    :class:`CaseJsonLinkError` at once when the case JSON is a link (dangling or not); a link is never read.
+    """
     try:
-        before = os.stat(case_path)
+        descriptor, before = _open_unlinked(case_path)
     except FileNotFoundError:
-        return None, not os.path.lexists(case_path)
+        return None, True
+    except _Replaced:
+        return None, False
+    with os.fdopen(descriptor, "rb") as handle:
+        opened = os.fstat(handle.fileno())
+        data = handle.read()
     try:
-        with case_path.open("rb") as handle:
-            opened = os.fstat(handle.fileno())
-            data = handle.read()
-        after = os.stat(case_path)
+        after = os.lstat(case_path)
     except FileNotFoundError:
         return None, False
     same = {(item.st_ino, item.st_mtime_ns, item.st_size) for item in (before, opened, after)}
@@ -408,6 +464,9 @@ def read_committed_case_json(case_path: Path) -> str | None:
                 continue
             _check_bound(record, text)
             committed = _record_committed(case_path, record)
+        except _Replaced:
+            time.sleep(READ_RETRY_SECONDS)
+            continue
         except _UntrustedRecord as reason:
             LOGGER.warning("ignored the pending case JSON write record of %s: %s", case_path, reason)
             return text

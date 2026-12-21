@@ -38,6 +38,7 @@ from typing import NamedTuple
 
 from .artifact_profiles import iter_payload_records
 from .artifacts import SUPPORTED_ARTIFACT_KINDS, run_artifact_collection
+from .atomic_files import atomic_output
 from .docs import scan_document_candidates
 from .files import run_files_scan
 from .filetime import (
@@ -2424,7 +2425,7 @@ def write_timeline_result(payload: Mapping[str, object], output: Path) -> None:
     events = payload.get("events") if isinstance(payload.get("events"), list) else []
     head_text = json.dumps(head, ensure_ascii=False, indent=2, default=str)
     encode_event = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), default=str).encode
-    with output.open("w", encoding="utf-8", newline="\n", buffering=4 * 1024 * 1024) as handle:
+    with atomic_output(output) as temporary, temporary.open("w", encoding="utf-8", newline="\n", buffering=4 * 1024 * 1024) as handle:
         handle.write(head_text[:-1].rstrip())
         handle.write(',\n  "events": [')
         for index, event in enumerate(events):

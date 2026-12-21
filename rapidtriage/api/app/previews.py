@@ -10,6 +10,7 @@ from xml.etree import ElementTree as ET
 from xml.parsers.expat import ExpatError
 
 from ...artifacts.windows.system_extras import WITHHELD_TEXT, is_secret_store_path
+from ...core.atomic_files import atomic_write_text
 from ...core.doc_text import decode_text_bytes
 from ...core.docs import redact_document_text
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
@@ -24,8 +25,7 @@ from .viewer_core import (
 
 
 def write_json_file(path: Path, payload: dict[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
 
 
 def _plist_children(value: dict | list, *, keys_first: bool) -> Iterator[object]:

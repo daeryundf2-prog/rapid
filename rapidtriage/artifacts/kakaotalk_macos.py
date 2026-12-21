@@ -18,6 +18,7 @@ from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 
+from ..core.atomic_files import atomic_output, atomic_write_text
 from ..core.models import ArtifactRecord
 from ..core.spreadsheet_cells import spreadsheet_csv_cell
 from ..core.submission import compute_hashes
@@ -1290,8 +1291,8 @@ def run_kakaotalk_macos_report(
             "known-answer counts before using as report-defensible message testimony."
         ),
     }
-    report_json.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    summary_json.write_text(json.dumps(payload["summary"], ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_text(report_json, json.dumps(payload, ensure_ascii=False, indent=2))
+    atomic_write_text(summary_json, json.dumps(payload["summary"], ensure_ascii=False, indent=2))
     return payload
 
 
@@ -1810,7 +1811,7 @@ def media_csv_fields(*, include_text: bool) -> list[str]:
 
 
 def write_dict_csv(path: Path, rows: Sequence[Mapping[str, object]], fieldnames: Sequence[str]) -> None:
-    with path.open("w", encoding="utf-8-sig", newline="") as handle:
+    with atomic_output(path) as temporary, temporary.open("w", encoding="utf-8-sig", newline="") as handle:
         writer = csv.DictWriter(handle, fieldnames=list(fieldnames), extrasaction="ignore")
         writer.writeheader()
         for row in rows:
@@ -1910,7 +1911,7 @@ def render_kakaotalk_macos_viewer(
             "</main></body></html>",
         ]
     )
-    path.write_text(html_text, encoding="utf-8")
+    atomic_write_text(path, html_text)
 
 
 def escape_html(value: object) -> str:

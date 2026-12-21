@@ -12,6 +12,8 @@ from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
 
+from .atomic_files import atomic_write_bytes
+
 LEGACY_PAGE_SIZE = 4096
 LEGACY_BLOCK_SIZE = 16
 POSTPATCH_V2_INFO_PREFIX = "v2:"
@@ -148,8 +150,7 @@ def decrypt_legacy_file(
     key_iv = derive_legacy_key_iv(pragma, user_id)
     plaintext = decrypt_legacy_pages(edb_path.read_bytes(), key_iv=key_iv)
     if output_path is not None:
-        output_path.parent.mkdir(parents=True, exist_ok=True)
-        output_path.write_bytes(plaintext)
+        atomic_write_bytes(output_path, plaintext)
     return {
         "algorithm": "legacy-md5-pragma-userid-aes-cbc-page",
         "input": str(edb_path.resolve()),

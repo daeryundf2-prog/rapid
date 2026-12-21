@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 
 from .approved_inputs import open_approved
 from .archive_entry import is_unsafe_entry_name
+from .atomic_files import publish_file
 from .extract import DEFAULT_EXTRACT_MANIFEST_NAME
 
 _MANIFEST_LIMIT = 64 * 1024 * 1024
@@ -116,7 +117,7 @@ def verified_extract_zip(folder: Path, *, max_bytes: int) -> Path:
                 _write_verified_member(bundle, folder, name, size, digest)
             bundle.writestr(DEFAULT_EXTRACT_MANIFEST_NAME, raw)
         archive = folder.parent / f"{prefix}{_archive_digest(temporary, maximum)}.zip"
-        temporary.replace(archive)
+        publish_file(temporary, archive)
         return archive
     finally:
         temporary.unlink(missing_ok=True)

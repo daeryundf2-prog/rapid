@@ -15,6 +15,7 @@ import json
 from collections import Counter
 from pathlib import Path
 
+from ..atomic_files import atomic_write_text
 from .recorder import iter_events, privacy_violations
 from .schema import SCHEMA_VERSION
 
@@ -37,7 +38,7 @@ def export_bundle(out_dir: Path, *, source_dir: Path | None = None) -> dict[str,
             raise TelemetryExportError(f"event {number} fails the privacy check: {'; '.join(problems)}")
     out_dir.mkdir(parents=True, exist_ok=True)
     body = "".join(json.dumps(event, ensure_ascii=True, separators=(",", ":")) + "\n" for event in events)
-    (out_dir / BUNDLE_EVENTS).write_text(body, encoding="utf-8")
+    atomic_write_text(out_dir / BUNDLE_EVENTS, body)
     stamps = sorted(str(event.get("ts")) for event in events)
     manifest = {
         "command": "telemetry.export",
@@ -50,5 +51,5 @@ def export_bundle(out_dir: Path, *, source_dir: Path | None = None) -> dict[str,
         "events_sha256": hashlib.sha256(body.encode("utf-8")).hexdigest(),
         "salt_included": False,
     }
-    (out_dir / BUNDLE_MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(out_dir / BUNDLE_MANIFEST, json.dumps(manifest, indent=2) + "\n")
     return manifest

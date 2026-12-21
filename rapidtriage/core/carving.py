@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TypedDict
 
 from . import carving_formats as formats
-from .atomic_files import atomic_write_text
+from .atomic_files import atomic_write_bytes, atomic_write_text, fsync_folder
 from .docs import write_result
 from .input_root import InputRoot, resolve_input_root
 from .recovery import (
@@ -662,22 +662,10 @@ def _hash_window(handle, remaining: int, *, copy_to=None) -> str:
     return digest.hexdigest()
 
 
-def _sync_directory(path: Path) -> None:
-    # WHY: Windows supports flushing the artifact file handle, but os.open cannot open its parent directory for fsync.
-    if os.name != "nt":
-        fd = os.open(path, os.O_RDONLY)
-        try:
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-
-
-def _verify_extract(path: Path, entry: dict[str, object], *, sync: bool = False) -> None:
+def _verify_extract(path: Path, entry: dict[str, object]) -> None:
     if path.is_symlink() or not path.is_file():
         raise OSError(f"missing or invalid carved extract: {path}")
-    with path.open("r+b" if sync else "rb") as handle:
-        if sync:
-            os.fsync(handle.fileno())
+    with path.open("rb") as handle:
         size = os.fstat(handle.fileno()).st_size
         if size != entry.get("size") or _hash_window(handle, size) != entry.get("sha256"):
             raise OSError(f"carved extract failed verification: {path}")
@@ -698,7 +686,7 @@ def _stage_extracts(output_dir: Path, entries: list[dict[str, object]], enabled:
                 staged = Path(str(entry["extracted_path"]))
                 target = output_dir / staged.name
                 if staged not in pending:
-                    _verify_extract(staged, entry, sync=True)
+                    _verify_extract(staged, entry)
                     pending[staged] = (target, entry)
                 entry["extracted_path"] = str(target)
 
@@ -709,10 +697,12 @@ def _stage_extracts(output_dir: Path, entries: list[dict[str, object]], enabled:
                     # Its size and digest must match before the extract can be reused.
                     _verify_extract(target, entry)
                     continue
+                # WHY: each staged extract was already fsynced by atomic_write_bytes and verified above; the batch moves
+                # into place with one rollback and one folder flush instead of a flush per carved file.
                 os.replace(staged, target)
                 rollback.callback(target.unlink)
             if pending:
-                _sync_directory(output_dir)
+                fsync_folder(output_dir)
             rollback.pop_all()
 
 
@@ -985,8 +975,7 @@ def _build_candidate_entry(
         entry[_CLAIM_END] = claim_end
     if extract:
         output_path = output_dir / f"{path.stem}-{offset:012x}-{digest[:12]}{signature.extension}"
-        if output_path.write_bytes(carved) != len(carved):
-            raise OSError(f"short write in carved extract: {output_path}")
+        atomic_write_bytes(output_path, carved)
         entry["extracted_path"] = str(output_path)
     return entry
 
@@ -1569,7 +1558,7 @@ def _append_progress(
         handle.flush()
         os.fsync(handle.fileno())
     if first:
-        _sync_directory(journal.parent)
+        fsync_folder(journal.parent)
 
 
 def _replay_progress(journal: Path, state: dict, root: Path) -> bool:

@@ -22,7 +22,7 @@ from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ERROR_CODES, ILLEGAL_CHARACTERS_RE
 
 from .. import __version__
-from .atomic_files import atomic_write
+from .atomic_files import atomic_output, atomic_write
 from .hash_cache import compute_hashes_fresh
 
 if TYPE_CHECKING:
@@ -255,7 +255,9 @@ def build_artifact_export_workbook(
 
     # WHY: the count is known only after every evidence row streamed; write-only mode still accepts a late row on the earlier cover sheet.
     cover_sheet.append([CONTROL_CHARS_COVER_KEY, _control_chars_note(altered)])
-    workbook.save(output_path)
+    # WHY: a crash while openpyxl zips the artifact export must not leave a truncated .xlsx where the previous export was.
+    with atomic_output(output_path) as temporary:
+        workbook.save(temporary)
     if progress is not None:
         progress(total_rows)
     return {"sheets": sheet_stats, "total_rows": total_rows, "control_char_cells": sum(altered.values())}

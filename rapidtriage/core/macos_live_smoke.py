@@ -17,6 +17,7 @@ from ..artifacts.macos import (
     collect_tcc_permissions,
 )
 from .artifact_store import sha256_file
+from .atomic_files import atomic_write_text
 from .benchmark import DEFAULT_BENCHMARK_KEYWORD, run_benchmark
 from .benchmark_fts import run_sqlite_fts_benchmark
 from .collect_plan import build_collect_plan
@@ -130,7 +131,7 @@ def run_macos_live_smoke(
         },
     }
     write_result(payload, output_dir / "macos-live-smoke.json")
-    (output_dir / "macos-live-smoke.md").write_text(render_macos_live_smoke_markdown(payload), encoding="utf-8")
+    atomic_write_text(output_dir / "macos-live-smoke.md", render_macos_live_smoke_markdown(payload))
     write_readiness_attachment_script(payload, output_dir / "attach-mac-evidence-to-readiness.sh")
     return payload
 
@@ -184,7 +185,7 @@ def write_readiness_attachment_script(payload: Mapping[str, object], path: Path)
             "",
         ]
     )
-    path.write_text(script, encoding="utf-8")
+    atomic_write_text(path, script)
     path.chmod(0o755)
 
 

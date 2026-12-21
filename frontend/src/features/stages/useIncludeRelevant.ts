@@ -19,6 +19,14 @@ import { currentReviewer } from "../review/author";
 
 const n = (value: number) => value.toLocaleString("ko-KR");
 
+/** WHY: the `action_id` of a 500 `bulk-write-committed` answer (the verdict include was saved), else null. */
+function committedActionId(error: unknown): string | null {
+  if (!(error instanceof ApiError) || error.status !== 500) return null;
+  const detail = error.detail as { code?: unknown; action_id?: unknown } | null;
+  if (!detail || typeof detail !== "object" || detail.code !== "bulk-write-committed") return null;
+  return typeof detail.action_id === "string" && detail.action_id ? detail.action_id : null;
+}
+
 export type IncludeRelevantPhase = "idle" | "confirm" | "writing" | "undoing";
 
 export interface IncludeRelevant {
@@ -113,7 +121,24 @@ export function useIncludeRelevant(
       setUndo({ actionId: result.action_id, count: result.updated_count, earlier: false });
       report(`관련 있음 ${n(result.updated_count)}건을 보고서에 포함했습니다.`, "info");
     } catch (error) {
-      failed("보고서에 포함하지 못했습니다.", error);
+      const committed = committedActionId(error);
+      if (!committed) {
+        failed("보고서에 포함하지 못했습니다.", error);
+        return;
+      }
+      // WHY: a 500 `bulk-write-committed` means the case DB committed the verdict include (only a finishing step failed), so the write stands: reload the tallies and offer its undo.
+      notifyReviewApplied(runId);
+      refetchSummary();
+      const refreshed = await last.refetch();
+      const action = refreshed.data?.action;
+      const count = action?.action_id === committed ? action.count : asked;
+      setUndo({ actionId: committed, count, earlier: false });
+      const errorId =
+        error instanceof Error ? (error.message.match(/\((오류 (?:기록|번호) [^)]+)\)\s*$/)?.[0] ?? "") : "";
+      report(
+        `관련 있음 ${n(count)}건을 보고서에 포함했습니다. 마무리 중 오류가 나 집계와 되돌리기를 다시 읽었습니다.${errorId ? ` ${errorId}` : ""}`,
+        "info",
+      );
     } finally {
       setPhase("idle");
     }

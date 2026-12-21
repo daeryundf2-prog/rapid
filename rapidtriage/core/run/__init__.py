@@ -52,6 +52,7 @@ from ..artifacts import (
     media_hash_audit_files,
     run_artifact_collection,
 )
+from ..atomic_files import atomic_write_text
 from ..audit import (
     compute_sha256,
     describe_file,
@@ -1535,7 +1536,7 @@ def _run_triage_stages(
         plan_reason=timeline_planned[1] if timeline_planned else None,
     )
     write_timeline_result(timeline_payload, timeline_path)
-    timeline_report_path.write_text(build_timeline_report(timeline_payload), encoding="utf-8")
+    atomic_write_text(timeline_report_path, build_timeline_report(timeline_payload))
     finish_stage("timeline")
 
     progress.begin_stage("indicators")
@@ -1833,7 +1834,8 @@ def _run_triage_stages(
     )
     if isinstance(memory_cap_manifest, Mapping):
         write_result(dict(memory_cap_manifest), memory_cap_ledger_path)
-    report_path.write_text(
+    atomic_write_text(
+        report_path,
         build_markdown_report(
             summary_payload,
             docs_payload=docs_payload,
@@ -1844,7 +1846,6 @@ def _run_triage_stages(
             timeline_payload=timeline_payload,
             indicators_payload=indicators_payload,
         ),
-        encoding="utf-8",
     )
     write_result(summary_payload, summary_path)
     run_stage_output_files: list[tuple[str, Path]] = [

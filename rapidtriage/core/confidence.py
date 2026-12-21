@@ -6,6 +6,7 @@ import json
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
+from .atomic_files import atomic_write_text
 from .docs import write_result
 
 VOLATILE_KEYS = {
@@ -103,8 +104,7 @@ def build_parser_explainability(
         payload["output"] = str(output.expanduser().resolve())
     if markdown_output is not None:
         resolved = markdown_output.expanduser().resolve()
-        resolved.parent.mkdir(parents=True, exist_ok=True)
-        resolved.write_text(render_explainability_markdown(payload), encoding="utf-8")
+        atomic_write_text(resolved, render_explainability_markdown(payload))
         payload["markdown_output"] = str(resolved)
     return payload
 
@@ -157,7 +157,7 @@ def build_reproducibility_kit(
     json_path = output_dir / "rapidtriage-reproducibility-kit.json"
     markdown_path = output_dir / "rapidtriage-reproducibility-kit.md"
     write_result(payload, json_path)
-    markdown_path.write_text(render_reproducibility_markdown(payload), encoding="utf-8")
+    atomic_write_text(markdown_path, render_reproducibility_markdown(payload))
     payload["outputs"] = {"json": str(json_path), "markdown": str(markdown_path)}
     return payload
 

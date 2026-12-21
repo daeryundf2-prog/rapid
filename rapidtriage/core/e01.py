@@ -11,6 +11,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .atomic_files import atomic_write_text
 from .audit import compute_sha256
 from .e01_extract_engine import E01_CATALOG_FILE_NAME
 from .e01_lazy import ensure_lazy_tree, lazy_requested
@@ -2486,10 +2487,7 @@ def load_e01_stage_checkpoint(path: Path) -> dict[str, object]:
 
 
 def write_e01_stage_checkpoint(path: Path, payload: Mapping[str, object]) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path = path.with_suffix(path.suffix + ".tmp")
-    temp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True), encoding="utf-8")
-    temp_path.replace(path)
+    atomic_write_text(path, json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True))
 
 
 def tsk_recover_tool_inputs_match(tool_inputs: Mapping[str, object]) -> bool:

@@ -30,6 +30,7 @@ from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from ... import __version__
+from ..atomic_files import atomic_write_text
 from ..doctor import default_app_data_dir
 from .schema import EVENTS, FORBIDDEN_NAME_WORDS, SCHEMA_VERSION, clean_props
 
@@ -78,9 +79,8 @@ def read_settings(directory: Path | None = None) -> dict[str, object]:
 
 def write_settings(*, enabled: bool, directory: Path | None = None) -> Path:
     target = directory or telemetry_dir()
-    target.mkdir(parents=True, exist_ok=True)
     path = target / SETTINGS_FILE
-    path.write_text(json.dumps({"enabled": enabled}) + "\n", encoding="utf-8")
+    atomic_write_text(path, json.dumps({"enabled": enabled}) + "\n")
     return path
 
 

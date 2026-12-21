@@ -4,11 +4,13 @@ import datetime as dt
 import hashlib
 import json
 from collections.abc import Iterable, Iterator, Mapping
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import TracebackType
 from typing import IO, Any
 
-from .atomic_files import atomic_write_json
+from .atomic_files import atomic_output, atomic_write_json
 from .json_safe import json_default
 
 ARTIFACT_RECORD_SCHEMA = "ArtifactRecordV1"
@@ -145,22 +147,29 @@ class JsonlArtifactStreamWriter:
         self.errors: list[dict[str, object]] = []
         self._record_index = 0
         self._handle: IO[str] | None = None
+        # WHY: a run killed mid-stream left a truncated JSONL at output_path; records now go to an atomic_output temp that close() publishes.
+        self._stack: ExitStack | None = None
         self._closed = False
 
     def __enter__(self) -> JsonlArtifactStreamWriter:
         self.open()
         return self
 
-    def __exit__(self, _exc_type: object, _exc: object, _traceback: object) -> None:
-        if not self._closed and self._handle is not None:
-            self._handle.close()
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc: BaseException | None, traceback: TracebackType | None
+    ) -> None:
+        if not self._closed and self._stack is not None:
+            stack, self._stack, self._handle = self._stack, None, None
+            stack.__exit__(exc_type, exc, traceback)
 
     def open(self) -> None:
         if self._handle is not None:
             return
-        self.output_path.parent.mkdir(parents=True, exist_ok=True)
         self.manifest_path.parent.mkdir(parents=True, exist_ok=True)
-        self._handle = self.output_path.open("w", encoding="utf-8")
+        with ExitStack() as stack:
+            temporary = stack.enter_context(atomic_output(self.output_path))
+            self._handle = stack.enter_context(temporary.open("w", encoding="utf-8"))
+            self._stack = stack.pop_all()
 
     def write(self, record: Mapping[str, object]) -> None:
         if self._closed:
@@ -198,8 +207,9 @@ class JsonlArtifactStreamWriter:
             )
         if self._handle is None:
             self.open()
-        assert self._handle is not None
-        self._handle.close()
+        assert self._stack is not None
+        stack, self._stack, self._handle = self._stack, None, None
+        stack.close()
         self._closed = True
         return write_jsonl_artifact_manifest(
             output_path=self.output_path,

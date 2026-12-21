@@ -15,6 +15,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from .approved_inputs import FileIdentity
+from .atomic_files import atomic_write_text
 from .files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
 from .forensic_accuracy import build_accuracy_gate
 from .rules import RuleConfigError, load_rule_set
@@ -1296,10 +1297,7 @@ class RunJobStore:
             "updated_at": now_iso(),
             "runs": [job.to_record() for job in self.list_locked()],
         }
-        self._state_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary_path = self._state_path.with_name(f"{self._state_path.name}.tmp")
-        temporary_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        temporary_path.replace(self._state_path)
+        atomic_write_text(self._state_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
 
     def list_locked(self) -> builtins.list[RunJob]:
         return sorted(self._jobs.values(), key=lambda item: item.created_at, reverse=True)

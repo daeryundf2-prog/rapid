@@ -8,6 +8,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from .artifact_store import sha256_file
+from .atomic_files import atomic_write_text
 from .docs import write_result
 
 COMMERCIAL_READINESS_JSON_NAME = "rapidtriage-commercial-readiness.json"
@@ -1269,7 +1270,7 @@ def write_known_answer_manifest_template(template: dict[str, object], output: Pa
     output.parent.mkdir(parents=True, exist_ok=True)
     write_result(template, output)
     markdown_path = output.with_suffix(KNOWN_ANSWER_TEMPLATE_MARKDOWN_SUFFIX)
-    markdown_path.write_text(render_known_answer_template_markdown(template), encoding="utf-8")
+    atomic_write_text(markdown_path, render_known_answer_template_markdown(template))
     return {"json": str(output), "markdown": str(markdown_path)}
 
 
@@ -1308,7 +1309,7 @@ def write_known_answer_template_batches(batch_payload: dict[str, object], output
     index_json = output_dir / "known-answer-template-batches.index.json"
     index_md = output_dir / "known-answer-template-batches.index.md"
     write_result(index_payload, index_json)
-    index_md.write_text(render_known_answer_batch_index_markdown(index_payload), encoding="utf-8")
+    atomic_write_text(index_md, render_known_answer_batch_index_markdown(index_payload))
     return {
         "directory": str(output_dir),
         "index_json": str(index_json),
@@ -1597,7 +1598,7 @@ def build_commercial_readiness_report(
         json_path = output_dir / COMMERCIAL_READINESS_JSON_NAME
         markdown_path = output_dir / COMMERCIAL_READINESS_MARKDOWN_NAME
         write_result(payload, json_path)
-        markdown_path.write_text(render_commercial_readiness_markdown(payload), encoding="utf-8")
+        atomic_write_text(markdown_path, render_commercial_readiness_markdown(payload))
         payload["outputs"] = {
             "json": str(json_path),
             "markdown": str(markdown_path),

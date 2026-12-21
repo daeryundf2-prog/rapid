@@ -27,6 +27,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from ...core import telemetry
 from ...core.case_access_policy import CASE_ACCESS_ENV
 from ...core.case_db import open_case_database
+from ...core.case_json_store import CaseJsonLinkError
 from ...core.crash import write_crash_report
 from ...core.e01_lazy import ensure_lazy_trees_below
 from ...core.jobs import RunJobStore, default_job_store
@@ -42,6 +43,7 @@ from .case_access import case_access_dependency
 from .case_workspace import CaseWorkspace, run_output_write_problem
 from .constants import MUTATING_METHODS
 from .helpers import (
+    CASE_JSON_LINK_DETAIL,
     REQUEST_TOKEN_ACTOR,
     allowed_api_hosts,
     job_output_dir,
@@ -373,6 +375,11 @@ def create_app(
         )
         if auto_incremental_after_analysis not in TERMINAL_HOOKS:
             TERMINAL_HOOKS.append(auto_incremental_after_analysis)
+
+    @api.exception_handler(CaseJsonLinkError)
+    async def case_json_link_conflict(request: Request, exc: CaseJsonLinkError):
+        """A case.json that is a link is never read or written through: a 409 naming why, not a 500 or a 503 retry."""
+        return JSONResponse(status_code=409, content={"detail": CASE_JSON_LINK_DETAIL})
 
     @api.exception_handler(RequestValidationError)
     async def korean_analysis_body_errors(request: Request, exc: RequestValidationError):

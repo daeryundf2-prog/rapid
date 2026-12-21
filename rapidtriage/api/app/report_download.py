@@ -22,6 +22,7 @@ from fastapi.responses import FileResponse
 from starlette.types import Receive, Scope, Send
 
 from ...core.approved_inputs import open_approved
+from ...core.atomic_files import publish_file
 from ...core.case_report import write_case_report_variant
 
 _LOGGER = logging.getLogger(__name__)
@@ -153,7 +154,7 @@ def _restore_variant(source: Path, path: Path, variant: str, files: dict) -> Non
             with TextIOWrapper(verified_md, encoding="utf-8") as markdown:
                 write_case_report_variant(markdown.read(), restored, variant)
         _verify(restored, files.get(variant))
-        restored.replace(path)
+        publish_file(restored, path)
 
 
 def verified_case_report_response(paths: dict[str, Path], variant: str, media_type: str) -> FileResponse:

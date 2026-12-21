@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from email import policy
 from pathlib import Path
 
+from ..core.atomic_files import atomic_write_text
 from ..core.docs import write_result
 from ..core.submission import compute_hashes
 from ._walk import sorted_evidence_files
@@ -219,7 +220,7 @@ def run_email_external_parse(
         "outputs": {"json": str(json_path), "markdown": str(markdown_path), "export_dir": str(export_dir)},
     }
     write_result(payload, json_path)
-    markdown_path.write_text(render_email_external_parse_markdown(payload), encoding="utf-8")
+    atomic_write_text(markdown_path, render_email_external_parse_markdown(payload))
     return payload
 
 

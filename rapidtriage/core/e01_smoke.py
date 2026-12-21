@@ -6,6 +6,7 @@ import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .atomic_files import atomic_write_text
 from .audit import compute_sha256
 from .docs import write_result
 from .e01 import (
@@ -56,10 +57,7 @@ def register_stage_status_with_run(run_dir: Path, stage_status_path: Path) -> Pa
         outputs = {}
     outputs[E01_STAGE_STATUS_RUN_OUTPUT_KEY] = E01_STAGE_STATUS_RUN_COPY_NAME
     summary["outputs"] = outputs
-    summary_path.write_text(
-        json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
-    )
+    atomic_write_text(summary_path, json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     return copy_path
 
 

@@ -8,6 +8,7 @@ import sqlite3
 import zipfile
 from pathlib import Path
 
+from .atomic_files import atomic_output, atomic_write_bytes, atomic_write_text
 from .run import run_triage_mode
 
 DEFAULT_SAMPLE_DIR = "rapidtriage-sample"
@@ -42,11 +43,11 @@ def create_sample_case(output_dir: Path, *, overwrite: bool = False) -> dict[str
             raise SampleCaseError(f"refusing to overwrite a non-empty folder that is not a sample case: {root}")
         shutil.rmtree(root)
     root.mkdir(parents=True, exist_ok=True)
-    (root / SAMPLE_MARKER_NAME).write_text("RapidTriage synthetic sample case folder\n", encoding="utf-8")
+    atomic_write_text(root / SAMPLE_MARKER_NAME, "RapidTriage synthetic sample case folder\n")
 
     build_sample_evidence(evidence_root)
     expected = build_expected_payload(root, evidence_root)
-    expected_path.write_text(json.dumps(expected, ensure_ascii=False, indent=2), encoding="utf-8")
+    atomic_write_text(expected_path, json.dumps(expected, ensure_ascii=False, indent=2))
     return {
         "command": "sample",
         "sample_root": str(root),
@@ -81,7 +82,7 @@ def run_sample_workflow(
     )
     training_lab_manifest = build_training_lab_manifest(sample_payload, run_payload, mode=mode, read_only=read_only)
     training_lab_path = sample_root / "rapidtriage-training-lab-manifest.json"
-    training_lab_path.write_text(json.dumps(training_lab_manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(training_lab_path, json.dumps(training_lab_manifest, ensure_ascii=False, indent=2) + "\n")
     return {
         **sample_payload,
         "run": {
@@ -207,35 +208,29 @@ def build_sample_evidence(root: Path) -> None:
         "account review, password reset, credential exposure, browser download, "
         "PowerShell persistence, and recovery of a deleted note."
     )
-    (docs_dir / "invoice-wire-transfer.txt").write_text(sample_text, encoding="utf-8")
-    (docs_dir / "incident-notes.log").write_text(
+    atomic_write_text(docs_dir / "invoice-wire-transfer.txt", sample_text)
+    atomic_write_text(
+        docs_dir / "incident-notes.log",
         "2026-04-24T09:12:00Z login failure\n"
         "2026-04-24T09:15:00Z password reset requested\n"
         "2026-04-24T09:20:00Z suspicious powershell persistence observed\n",
-        encoding="utf-8",
     )
     write_minimal_docx(docs_dir / "breach-summary.docx", sample_text)
     write_minimal_pdf(docs_dir / "attacker-activity.pdf", sample_text)
 
-    (downloads_dir / "payload-installer.exe").write_bytes(b"MZ\x90\x00" + b"rapidtriage sample executable")
-    (downloads_dir / "evidence-bundle.zip").write_bytes(b"PK\x03\x04" + b"rapidtriage sample archive")
-    (desktop_dir / "persistence-runner.ps1").write_text(
-        "Write-Host 'sample persistence command'\n",
-        encoding="utf-8",
-    )
-    (desktop_dir / "screen-capture.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"rapidtriage sample image")
-    (logs_dir / "web-activity.log").write_text(
+    atomic_write_bytes(downloads_dir / "payload-installer.exe", b"MZ\x90\x00" + b"rapidtriage sample executable")
+    atomic_write_bytes(downloads_dir / "evidence-bundle.zip", b"PK\x03\x04" + b"rapidtriage sample archive")
+    atomic_write_text(desktop_dir / "persistence-runner.ps1", "Write-Host 'sample persistence command'\n")
+    atomic_write_bytes(desktop_dir / "screen-capture.png", b"\x89PNG\r\n\x1a\n" + b"rapidtriage sample image")
+    atomic_write_text(
+        logs_dir / "web-activity.log",
         "download https://example.test/tools/payload-installer.exe\n"
         "login https://bank.example.test/account\n",
-        encoding="utf-8",
     )
-    (recent_dir / "Invoice Review.lnk").write_bytes(b"L\x00\x00\x00rapidtriage sample shortcut")
-    (automatic_destinations / "5f7b5f1e01b83767.automaticDestinations-ms").write_bytes(b"automatic destinations")
-    (custom_destinations / "9b9cdc69c1c24e2b.customDestinations-ms").write_bytes(b"custom destinations")
-    (recycle_dir / "deleted-wallet-note.txt").write_text(
-        "deleted recovery note with wallet transfer and account clues",
-        encoding="utf-8",
-    )
+    atomic_write_bytes(recent_dir / "Invoice Review.lnk", b"L\x00\x00\x00rapidtriage sample shortcut")
+    atomic_write_bytes(automatic_destinations / "5f7b5f1e01b83767.automaticDestinations-ms", b"automatic destinations")
+    atomic_write_bytes(custom_destinations / "9b9cdc69c1c24e2b.customDestinations-ms", b"custom destinations")
+    atomic_write_text(recycle_dir / "deleted-wallet-note.txt", "deleted recovery note with wallet transfer and account clues")
     create_chromium_history(chrome_profile / "History")
 
 
@@ -332,7 +327,7 @@ def write_minimal_docx(path: Path, text: str) -> None:
         '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
         f"<w:body><w:p><w:r><w:t>{escape_xml(text)}</w:t></w:r></w:p></w:body></w:document>"
     )
-    with zipfile.ZipFile(path, "w") as archive:
+    with atomic_output(path) as temporary, zipfile.ZipFile(temporary, "w") as archive:
         archive.writestr("[Content_Types].xml", "")
         archive.writestr("word/document.xml", xml)
 
@@ -362,7 +357,7 @@ def write_minimal_pdf(path: Path, text: str) -> None:
             f"startxref\n{xref_offset}\n%%EOF\n"
         ).encode("latin-1")
     )
-    path.write_bytes(bytes(output))
+    atomic_write_bytes(path, bytes(output))
 
 
 def escape_xml(text: str) -> str:

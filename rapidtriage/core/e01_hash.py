@@ -6,6 +6,7 @@ import time
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
+from .atomic_files import atomic_write_text
 from .docs import write_result
 from .e01 import (
     build_e01_segment_set_profile,
@@ -248,7 +249,7 @@ def run_e01_streaming_hash(
     }
     payload = {**payload_core, "manifest_sha256": stable_manifest_sha256(payload_core)}
     write_result(payload, json_path)
-    markdown_path.write_text(render_e01_streaming_hash_markdown(payload), encoding="utf-8")
+    atomic_write_text(markdown_path, render_e01_streaming_hash_markdown(payload))
     return payload
 
 

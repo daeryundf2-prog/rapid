@@ -3,13 +3,18 @@ from __future__ import annotations
 import datetime as dt
 import json
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 
+from .atomic_files import atomic_output, atomic_write_text
 from .case_db import normalize_identifier
+from .file_lock import FileLockTimeout, exclusive_file_lock
 from .search import load_run_summary
 
 CATALOG_VERSION = 1
+# WHY: every catalog change holds the lock only for one load-change-save of the evidence catalog (milliseconds); a waiter past this is a stuck writer.
+CATALOG_LOCK_TIMEOUT_SECONDS = 30.0
 
 
 class CaseCatalogError(ValueError):
@@ -36,16 +41,24 @@ class CaseCatalog:
             raise CaseCatalogError("case catalog does not contain a cases list")
         return {"version": CATALOG_VERSION, "updated_at": str(payload.get("updated_at") or now_iso()), "cases": cases}
 
-    def save(self, payload: Mapping[str, object]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        """Hold the catalog's cross-process lock for one load-change-save."""
+        # WHY: the console and the CLI both load, change and save this evidence catalog; without one lock concurrent saves shared a
+        # fixed ``.tmp`` name (FileNotFoundError) and the later save dropped the earlier one's case (round-15 review: 448 of 800).
+        try:
+            with exclusive_file_lock(self.path.with_name(f"{self.path.name}.lock"), timeout=CATALOG_LOCK_TIMEOUT_SECONDS):
+                yield
+        except FileLockTimeout as exc:
+            raise CaseCatalogError(f"case catalog is busy: {self.path}") from exc
+
+    def _save_locked(self, payload: Mapping[str, object]) -> None:
         output = {
             "version": CATALOG_VERSION,
             "updated_at": now_iso(),
             "cases": payload.get("cases", []),
         }
-        temporary_path = self.path.with_name(f"{self.path.name}.tmp")
-        temporary_path.write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-        temporary_path.replace(self.path)
+        atomic_write_text(self.path, json.dumps(output, ensure_ascii=False, indent=2) + "\n")
 
     def list_cases(self) -> list[dict[str, object]]:
         payload = self.load()
@@ -67,46 +80,50 @@ class CaseCatalog:
     ) -> dict[str, object]:
         summary = load_run_summary(run_output)
         normalized_case_id = normalize_identifier(case_id, fallback="case")
-        payload = self.load()
-        cases = [case for case in payload["cases"] if isinstance(case, dict)]
-        timestamp = now_iso()
-        case = next((item for item in cases if item.get("case_id") == normalized_case_id), None)
-        if case is None:
-            case = {
-                "case_id": normalized_case_id,
-                "name": name or normalized_case_id,
-                "description": description,
-                "examiner": examiner,
-                "organization": organization,
-                "created_at": timestamp,
-                "updated_at": timestamp,
-                "runs": [],
-                "evidence_sources": [],
-            }
-            cases.append(case)
-        else:
-            case["name"] = name or case.get("name") or normalized_case_id
-            case["description"] = description or case.get("description", "")
-            case["examiner"] = examiner or case.get("examiner", "")
-            case["organization"] = organization or case.get("organization", "")
-            case["updated_at"] = timestamp
+        with self._locked():
+            payload = self.load()
+            cases = [case for case in payload["cases"] if isinstance(case, dict)]
+            timestamp = now_iso()
+            case = next((item for item in cases if item.get("case_id") == normalized_case_id), None)
+            if case is None:
+                case = {
+                    "case_id": normalized_case_id,
+                    "name": name or normalized_case_id,
+                    "description": description,
+                    "examiner": examiner,
+                    "organization": organization,
+                    "created_at": timestamp,
+                    "updated_at": timestamp,
+                    "runs": [],
+                    "evidence_sources": [],
+                }
+                cases.append(case)
+            else:
+                case["name"] = name or case.get("name") or normalized_case_id
+                case["description"] = description or case.get("description", "")
+                case["examiner"] = examiner or case.get("examiner", "")
+                case["organization"] = organization or case.get("organization", "")
+                case["updated_at"] = timestamp
 
-        run_record = build_run_record(summary)
-        runs = case.setdefault("runs", [])
-        if not isinstance(runs, list):
-            runs = []
-            case["runs"] = runs
-        runs[:] = [item for item in runs if not isinstance(item, dict) or item.get("summary_path") != run_record["summary_path"]]
-        runs.append(run_record)
+            run_record = build_run_record(summary)
+            runs = case.setdefault("runs", [])
+            if not isinstance(runs, list):
+                runs = []
+                case["runs"] = runs
+            runs[:] = [
+                item for item in runs if not isinstance(item, dict) or item.get("summary_path") != run_record["summary_path"]
+            ]
+            runs.append(run_record)
 
-        evidence_sources = case.setdefault("evidence_sources", [])
-        if isinstance(evidence_sources, list):
-            source = summary.get("source") if isinstance(summary.get("source"), Mapping) else {}
-            source_path = str(source.get("source_path") or summary.get("root") or "")
-            if source_path and source_path not in [str(item.get("path")) for item in evidence_sources if isinstance(item, dict)]:
-                evidence_sources.append({"path": source_path, "type": source.get("type") or summary.get("input_kind") or ""})
+            evidence_sources = case.setdefault("evidence_sources", [])
+            if isinstance(evidence_sources, list):
+                source = summary.get("source") if isinstance(summary.get("source"), Mapping) else {}
+                source_path = str(source.get("source_path") or summary.get("root") or "")
+                known = [str(item.get("path")) for item in evidence_sources if isinstance(item, dict)]
+                if source_path and source_path not in known:
+                    evidence_sources.append({"path": source_path, "type": source.get("type") or summary.get("input_kind") or ""})
 
-        self.save({"cases": cases})
+            self._save_locked({"cases": cases})
         return case
 
     def export_case(self, *, case_id: str, output_zip: Path) -> dict[str, object]:
@@ -115,8 +132,10 @@ class CaseCatalog:
         if case is None:
             raise CaseCatalogError(f"case not found: {normalized_case_id}")
         output_zip = output_zip.expanduser().resolve()
-        output_zip.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(output_zip, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        with (
+            atomic_output(output_zip) as temporary,
+            zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive,
+        ):
             archive.writestr("case-catalog-entry.json", json.dumps(case, ensure_ascii=False, indent=2))
             for run in case.get("runs", []):
                 if not isinstance(run, Mapping):
@@ -137,12 +156,13 @@ class CaseCatalog:
                 raise CaseCatalogError("archive does not contain a valid case-catalog-entry.json") from exc
         if not isinstance(case, dict) or not case.get("case_id"):
             raise CaseCatalogError("archive case entry is invalid")
-        payload = self.load()
-        cases = [item for item in payload["cases"] if isinstance(item, dict) and item.get("case_id") != case["case_id"]]
-        case["imported_at"] = now_iso()
-        case["updated_at"] = now_iso()
-        cases.append(case)
-        self.save({"cases": cases})
+        with self._locked():
+            payload = self.load()
+            cases = [item for item in payload["cases"] if isinstance(item, dict) and item.get("case_id") != case["case_id"]]
+            case["imported_at"] = now_iso()
+            case["updated_at"] = now_iso()
+            cases.append(case)
+            self._save_locked({"cases": cases})
         return case
 
 

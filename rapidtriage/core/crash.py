@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .. import __version__
 from . import telemetry
+from .atomic_files import atomic_output
 from .forensic_accuracy import build_accuracy_gate
 from .telemetry.derive import crash_component
 
@@ -129,7 +130,10 @@ def export_crash_report_bundle(
         "blockers": sorted({CRASH_REPORT_TRUSTED_DIFF_BLOCKER_105, *CRASH_REPORT_GRADE_BLOCKERS}),
     }
     manifest["manifest_hash"] = stable_crash_sha256(manifest)
-    with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+    with (
+        atomic_output(bundle_path) as temporary,
+        zipfile.ZipFile(temporary, "w", compression=zipfile.ZIP_DEFLATED) as archive,
+    ):
         archive.write(report_path, arcname=report_path.name)
         archive.writestr("crash-export-manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     manifest["bundle_path"] = str(bundle_path)

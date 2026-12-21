@@ -6,8 +6,8 @@ import base64
 import hashlib
 import json
 import sqlite3
-from bisect import bisect_right
 from collections.abc import Mapping, Sequence
+from functools import cache
 from pathlib import Path
 
 from ..forensic_accuracy import build_accuracy_gate
@@ -150,29 +150,64 @@ SNIPPET_BEFORE = 40
 SNIPPET_LENGTH = 120
 
 
-def _sql_casefold_contains(text: object, needle: object) -> int:
-    """SQL ``rt_casefold_contains(text, needle)``: ``needle`` (already case-folded) occurs in ``text`` case-folded."""
-    return int(isinstance(text, str) and isinstance(needle, str) and needle in text.casefold())
+@cache
+def _simple_lowercase() -> dict[int, int]:
+    """Code point -> its one-code-point lowercase: the case rule of SQLite's FTS5 ``trigram`` tokenizer.
 
-
-def _casefold_snippet(text: str, needle: str) -> str | None:
-    """About :data:`SNIPPET_LENGTH` characters of ``text`` around the first case-folded ``needle``, or ``None``.
-
-    WHY: folding can lengthen a character ("ß" -> "ss"), so the position is found per character and
-    mapped back to ``text`` rather than read off the folded string.
+    WHY: 3+ character terms are matched by the trigram index, which lowercases one code point to one
+    ("É" -> "é", "K" Kelvin sign -> "k") and never expands one ("ß" stays "ß", "İ" stays "İ"). The 1-2
+    character scan uses the same rule, so a term finds the same documents whichever path serves it;
+    Python's ``casefold`` ("ß" -> "ss") made a 1-2 character "ß" find "class" while a 3+ character
+    "straße" never found "STRASSE".
     """
-    folded: list[str] = []
-    starts: list[int] = []
-    length = 0
-    for character in text:
-        starts.append(length)
-        piece = character.casefold()
-        folded.append(piece)
-        length += len(piece)
-    found = "".join(folded).find(needle)
+    table: dict[int, int] = {}
+    for code in range(0x20000):
+        lowered = chr(code).lower()
+        if len(lowered) == 1 and lowered != chr(code):
+            table[code] = ord(lowered)
+    return table
+
+
+def fold_case(text: str) -> str:
+    """``text`` lowercased code point by code point (:func:`_simple_lowercase`); the length never changes."""
+    return text.translate(_simple_lowercase())
+
+
+def _sql_fold_contains(text: object, needle: object) -> int:
+    """SQL ``rt_fold_contains(text, needle)``: ``needle`` (already folded) occurs in :func:`fold_case` of ``text``."""
+    return int(isinstance(text, str) and isinstance(needle, str) and needle in fold_case(text))
+
+
+def _fold_match_sql(column: str, folded: str) -> tuple[str, bool]:
+    """SQL that is true when ``folded`` occurs in ``column`` folded, and whether it needs ``rt_fold_contains``.
+
+    WHY: a Python function per row was 2.5-3.5x slower than SQLite's own ``instr``; it is now used only for
+    a term with a cased non-ASCII letter ("é"). An ASCII term uses ``instr(lower(...))`` (SQLite's
+    ``lower`` folds ASCII; the only other letter whose lowercase is ASCII, the Kelvin sign, is replaced
+    first); a term no other letter lowercases into (Korean, digits) is a plain ``instr``.
+    """
+    table = _simple_lowercase()
+    if folded.isascii():
+        source = column
+        for code, lowered in table.items():
+            if code > 0x7F and lowered <= 0x7F and chr(lowered) in folded:
+                source = f"replace({source}, char({code}), char({lowered}))"
+        return f"instr(lower({source}), ?) > 0", False
+    targets = set(table.values())
+    if not any(ord(character) in targets for character in folded):
+        return f"instr({column}, ?) > 0", False
+    return f"rt_fold_contains({column}, ?)", True
+
+
+def _fold_snippet(text: str, needle: str) -> str | None:
+    """About :data:`SNIPPET_LENGTH` characters of ``text`` around the first folded ``needle``, or ``None``.
+
+    Folding keeps every character's position (one code point to one), so the folded index is the index in ``text``.
+    """
+    found = fold_case(text).find(needle)
     if found < 0:
         return None
-    begin = max(0, bisect_right(starts, found) - 1 - SNIPPET_BEFORE)
+    begin = max(0, found - SNIPPET_BEFORE)
     return text[begin : begin + SNIPPET_LENGTH]
 
 
@@ -191,18 +226,19 @@ def _document_substring_matches(
         f"1~2글자 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
         + (f": 전체 {total}건 중 {budget}건만 검사해 일부 누락될 수 있습니다." if capped else ".")
     )
-    # WHY: SQLite's lower() folds ASCII only while the term was folded by Python, so "É" never found "é"
-    # (nor "STRASSE" "straße"); both sides are now case-folded by the same Python function.
-    connection.create_function("rt_casefold_contains", 2, _sql_casefold_contains, deterministic=True)
     matches: list[dict[str, object]] = []
     seen: set[str] = set()
     for term in terms:
         needle = normalize_nfc(term.strip())
         if not needle:
             continue
-        folded = needle.casefold()
+        folded = fold_case(needle)
+        body_match, uses_function = _fold_match_sql("body", folded)
+        title_match, _ = _fold_match_sql("title", folded)
+        if uses_function:
+            connection.create_function("rt_fold_contains", 2, _sql_fold_contains, deterministic=True)
         rows = connection.execute(
-            """
+            f"""
             SELECT id, citation_id, field_name, title, body
             FROM (
                 SELECT id, citation_id, field_name, title, body
@@ -211,7 +247,7 @@ def _document_substring_matches(
                 ORDER BY id
                 LIMIT ?
             )
-            WHERE rt_casefold_contains(body, ?) OR rt_casefold_contains(title, ?)
+            WHERE {body_match} OR {title_match}
             ORDER BY id
             LIMIT ?
             """,
@@ -223,7 +259,7 @@ def _document_substring_matches(
                 continue
             seen.add(target_id)
             body = row["body"] if isinstance(row["body"], str) else ""
-            snippet = _casefold_snippet(body, folded) or body[:SNIPPET_LENGTH] or str(row["title"] or "")
+            snippet = _fold_snippet(body, folded) or body[:SNIPPET_LENGTH] or str(row["title"] or "")
             matches.append(
                 {
                     "source": "documents",

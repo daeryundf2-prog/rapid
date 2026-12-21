@@ -10,6 +10,7 @@ import sys
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .atomic_files import atomic_write_text
 from .audit import compute_sha256
 from .commercial_readiness import build_commercial_readiness_report
 from .docs import write_result
@@ -338,7 +339,7 @@ def build_validation_package(
         },
     }
     write_result(payload, json_path)
-    markdown_path.write_text(render_validation_markdown(payload), encoding="utf-8")
+    atomic_write_text(markdown_path, render_validation_markdown(payload))
     artifact_manifest = build_validation_artifact_manifest(output_dir, (json_path, markdown_path))
     write_result(artifact_manifest, artifacts_path)
     final_output_presence = {
@@ -359,7 +360,7 @@ def build_validation_package(
         core_forensics_accuracy_profiles=core_forensics_accuracy_profiles,
     )
     write_result(payload, json_path)
-    markdown_path.write_text(render_validation_markdown(payload), encoding="utf-8")
+    atomic_write_text(markdown_path, render_validation_markdown(payload))
     artifact_manifest = build_validation_artifact_manifest(output_dir, (json_path, markdown_path))
     write_result(artifact_manifest, artifacts_path)
     return payload

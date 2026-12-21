@@ -9,8 +9,6 @@ from __future__ import annotations
 
 import hashlib
 import io
-import os
-import tempfile
 import threading
 import time
 import warnings
@@ -21,6 +19,7 @@ from typing import Any
 from fastapi import HTTPException
 
 from ...core.archive_entry import ArchiveEntry, SourceFile, open_source, source_size
+from ...core.atomic_files import atomic_write_bytes
 from ...core.image_io import (
     IMAGE_MAX_PIXELS,
     IMAGE_MAX_SOURCE_BYTES,
@@ -258,11 +257,7 @@ def cached_thumbnail(
             return cache_path, None
         data = render(source_path, size)
         try:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            fd, temp_name = tempfile.mkstemp(dir=cache_path.parent, suffix=".tmp")
-            with os.fdopen(fd, "wb") as handle:
-                handle.write(data)
-            os.replace(temp_name, cache_path)
+            atomic_write_bytes(cache_path, data)
             return cache_path, None
         except OSError:
             return None, data

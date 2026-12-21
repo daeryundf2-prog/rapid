@@ -36,6 +36,7 @@ from .artifact_store import (
     ARTIFACT_ID_ENGINE_PROVENANCE_PREFIXES,
     evidence_details,
 )
+from .atomic_files import atomic_write_text
 from .case import (
     CASE_SOURCE_EXTRA_ROWS,
     CASE_SOURCE_ROWS,
@@ -482,7 +483,7 @@ def carry_review_decisions(
         "case_bookmarks": bookmarks,
         "case_memory": memory,
     }
-    (replay_output / CARRYOVER_FILE_NAME).write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    atomic_write_text(replay_output / CARRYOVER_FILE_NAME, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
     return record
 
 
