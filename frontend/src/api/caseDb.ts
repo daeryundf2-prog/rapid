@@ -140,7 +140,6 @@ export type MarkVersionEntry = Pick<
 
 export interface ReviewMapPayload {
   run_id: string;
-  database: string;
   case_id: string;
   exists: boolean;
   marks: ReviewMapMark[];

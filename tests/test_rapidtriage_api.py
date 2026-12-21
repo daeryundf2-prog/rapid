@@ -4860,6 +4860,9 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(review_map_response.status_code, 200, review_map_response.text)
             review_map = review_map_response.json()
             self.assertEqual(review_map["case_id"], handle["case_id"])
+            # WHY: the board never reopens the evidence case DB by path, so the answer names no server file path (r16 #8).
+            self.assertNotIn("database", review_map)
+            self.assertNotIn(Path(handle["database"]).name, review_map_response.text)
             by_locator = {(m["collection"], m["kind"], m["locator"]): m for m in review_map["marks"]}
             self.assertEqual(
                 set(by_locator),

@@ -54,12 +54,15 @@ from fastapi import HTTPException, Query
 from pydantic import BaseModel, ValidationError
 
 from ...core.analysis_state import (
-    REPLACE_ATTEMPTS,
     STATE_FILE_NAME,
     TERMINAL_STATE_FILE_NAME,
     read_analysis_state,
 )
-from ...core.atomic_files import atomic_write_json
+from ...core.atomic_files import (
+    PROGRESS_REPLACE_ATTEMPTS,
+    TERMINAL_REPLACE_ATTEMPTS,
+    atomic_write_json,
+)
 from ...core.jobs import RunJob, RunJobStore, is_relative_to
 from ...core.json_safe import json_default
 from ...core.local_paths import (
@@ -86,7 +89,6 @@ HEARTBEAT_INTERVAL_SECONDS = 15.0
 HEARTBEAT_STALE_SECONDS = 90.0
 BOOT_ID_TOLERANCE_SECONDS = 120
 ANALYSIS_MAX_WORKERS = 2
-TERMINAL_REPLACE_ATTEMPTS = 40
 RUNNING_PERCENT_CAP = 99.9
 _BACKSLASH = "\\"
 
@@ -104,7 +106,7 @@ def write_terminal_json(path: Path, payload: Mapping[str, object]) -> None:
     try:
         atomic_write_json(path, payload, attempts=TERMINAL_REPLACE_ATTEMPTS)
     except PermissionError:
-        atomic_write_json(path.with_name(TERMINAL_STATE_FILE_NAME), payload, attempts=REPLACE_ATTEMPTS)
+        atomic_write_json(path.with_name(TERMINAL_STATE_FILE_NAME), payload, attempts=PROGRESS_REPLACE_ATTEMPTS)
 
 
 # --- process ownership ----------------------------------------------------------
@@ -652,7 +654,7 @@ class AnalysisContext:
                 if terminal:
                     write_terminal_json(self.state_path, self.state)
                 else:
-                    atomic_write_json(self.state_path, self.state, attempts=REPLACE_ATTEMPTS)
+                    atomic_write_json(self.state_path, self.state, attempts=PROGRESS_REPLACE_ATTEMPTS)
             except OSError as exc:  # state bookkeeping must not kill the analysis
                 LOGGER.warning("analysis state write failed for %s: %s", self.state_path, exc)
                 return False

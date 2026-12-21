@@ -771,7 +771,7 @@ def build_case_db_router(
         payload: dict[str, object] = {
             "command": "case-db.review-map",
             "run_id": run_id,
-            "database": str(database_path),
+            # WHY: the board never reopens the case DB by path, so the evidence store's absolute path stays on the server.
             "case_id": case_id,
             "exists": database_path.is_file(),
             "marks": [],

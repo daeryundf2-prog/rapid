@@ -668,20 +668,20 @@ def render_case_db_report_markdown(
 ) -> tuple[str, bool]:
     """``matched_count``: every selected mark; ``items`` the ones exported (at most the export cap)."""
     selected = (
-        f"{matched_count} (this export lists the first {len(items)}; the status counts below cover all {matched_count})"
+        f"{matched_count}건 (이 내보내기에는 앞의 {len(items)}건만 담음; 아래 상태 집계는 {matched_count}건 전체 기준)"
         if matched_count > len(items)
-        else str(len(items))
+        else f"{len(items)}건"
     )
     lines = [
-        "# RapidForensic Case DB Report Export",
+        "# RapidForensic 사례 DB 보고서 내보내기",
         "",
-        f"- Case ID: `{case_id}`",
-        f"- Selected report candidates: {selected}",
-        f"- Citation rows: {len(citation_index)}",
-        f"- Review status counts: `{json.dumps(dict(sorted(status_counts.items())), ensure_ascii=False, sort_keys=True)}`",
-        f"- Verification status counts: `{json.dumps(dict(sorted(verification_counts.items())), ensure_ascii=False, sort_keys=True)}`",
+        f"- 사례 ID: `{case_id}`",
+        f"- 선택된 보고서 후보: {selected}",
+        f"- 인용 행: {len(citation_index)}건",
+        f"- 검토 상태 집계: `{json.dumps(dict(sorted(status_counts.items())), ensure_ascii=False, sort_keys=True)}`",
+        f"- 검증 상태 집계: `{json.dumps(dict(sorted(verification_counts.items())), ensure_ascii=False, sort_keys=True)}`",
         "",
-        "## Report Candidates",
+        "## 보고서 후보",
         "",
     ]
     for index, item in enumerate(items[:item_preview_limit], start=1):
@@ -690,16 +690,16 @@ def render_case_db_report_markdown(
         blockers = profile.get("blockers") if isinstance(profile.get("blockers"), list) else []
         lines.extend(
             [
-                f"### {index}. {item.get('title') or item.get('target_citation_id') or 'report candidate'!s}",
+                f"### {index}. {item.get('title') or item.get('target_citation_id') or '보고서 후보'!s}",
                 "",
-                f"- Review citation: `{item.get('review_citation_id', '')}`",
-                f"- Source citation: `{item.get('target_citation_id', '')}`",
-                f"- Source path: `{profile.get('source_path') or item.get('path') or ''}`",
-                f"- Review status: `{review.get('status', '')}` / verification `{review.get('verification_status', '')}`",
-                f"- Parser: `{profile.get('parser', '')}` version `{profile.get('parser_version', '')}` confidence `{profile.get('parser_confidence', '')}`",
-                f"- Source hash: `{profile.get('source_hash_status', 'missing')}`; locator: `{profile.get('source_locator_status', 'missing')}`",
-                f"- Legal limitation: `{profile.get('legal_limitation_status', 'missing')}`",
-                f"- Blockers: {', '.join(str(blocker) for blocker in blockers[:8]) or 'none'}",
+                f"- 검토 인용: `{item.get('review_citation_id', '')}`",
+                f"- 출처 인용: `{item.get('target_citation_id', '')}`",
+                f"- 출처 경로: `{profile.get('source_path') or item.get('path') or ''}`",
+                f"- 검토 상태: `{review.get('status', '')}` / 검증 `{review.get('verification_status', '')}`",
+                f"- 파서: `{profile.get('parser', '')}` 버전 `{profile.get('parser_version', '')}` 신뢰도 `{profile.get('parser_confidence', '')}`",
+                f"- 출처 해시: `{profile.get('source_hash_status', 'missing')}`; 위치: `{profile.get('source_locator_status', 'missing')}`",
+                f"- 법적 한계: `{profile.get('legal_limitation_status', 'missing')}`",
+                f"- 막는 항목: {', '.join(str(blocker) for blocker in blockers[:8]) or '없음'}",
                 "",
             ]
         )
@@ -707,30 +707,30 @@ def render_case_db_report_markdown(
     if truncated:
         lines.extend(
             [
-                f"> Markdown preview is bounded to {item_preview_limit} items for large-case safety.",
-                "> The full selected item rows remain available in the JSON report export.",
+                f"> 큰 사례에서도 안전하도록 Markdown 미리보기는 {item_preview_limit}건까지만 보인다.",
+                "> 선택된 항목 전체 행은 JSON 보고서 내보내기에 그대로 있다.",
                 "",
             ]
         )
     if synthetic_media_summary is not None:
         lines.extend(
             [
-                "## Synthetic-Media Summary",
+                "## 합성 미디어 요약",
                 "",
-                f"- Artifact rows: {synthetic_media_summary.get('artifact_count', 0)}",
-                f"- Scanned files: {synthetic_media_summary.get('scanned_file_count', 0)}",
-                f"- High-band review hits: {synthetic_media_summary.get('high_band_count', 0)}",
-                f"- Scan errors: {synthetic_media_summary.get('scan_error_count', 0)}",
-                f"- Provider unavailable: `{bool(synthetic_media_summary.get('provider_unavailable'))}`",
-                f"- Band counts: `{json.dumps(synthetic_media_summary.get('band_counts') or {}, ensure_ascii=False, sort_keys=True)}`",
-                f"- Score semantics: `{synthetic_media_summary.get('score_semantics', '')}`",
-                f"- Guidance: {synthetic_media_summary.get('score_guidance', '')}",
+                f"- 아티팩트 행: {synthetic_media_summary.get('artifact_count', 0)}건",
+                f"- 검사한 파일: {synthetic_media_summary.get('scanned_file_count', 0)}개",
+                f"- 높은 구간 검토 대상: {synthetic_media_summary.get('high_band_count', 0)}건",
+                f"- 검사 오류: {synthetic_media_summary.get('scan_error_count', 0)}건",
+                f"- 제공자 사용 불가: {'예' if synthetic_media_summary.get('provider_unavailable') else '아니요'}",
+                f"- 구간별 집계: `{json.dumps(synthetic_media_summary.get('band_counts') or {}, ensure_ascii=False, sort_keys=True)}`",
+                f"- 점수 의미: `{synthetic_media_summary.get('score_semantics', '')}`",
+                f"- 안내: {synthetic_media_summary.get('score_guidance', '')}",
                 "",
             ]
         )
     lines.extend(
         [
-            "## Citation Index",
+            "## 인용 색인",
             "",
         ]
     )
@@ -739,7 +739,7 @@ def render_case_db_report_markdown(
             f"- `{citation.get('citation_id', '')}` {citation.get('role', '')}: {citation.get('copy_safe_citation', '')}"
         )
     if len(citation_index) > item_preview_limit:
-        lines.append(f"- ... truncated after {item_preview_limit} citation rows; full citation index remains in JSON.")
+        lines.append(f"- … 인용 행 {item_preview_limit}건 뒤는 생략; 인용 색인 전체는 JSON에 있다.")
     lines.append("")
     return "\n".join(lines), truncated
 

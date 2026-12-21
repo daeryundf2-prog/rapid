@@ -47,8 +47,14 @@ from .json_safe import json_default
 
 LOGGER = logging.getLogger(__name__)
 
+# WHY: every replace/read retry budget lives here so evidence, progress, and terminal checkpoint writers cannot drift apart.
 REPLACE_ATTEMPTS = 20
 REPLACE_RETRY_SECONDS = 0.05
+# WHY: a progress checkpoint is rewritten about once a second; when a reader holds it open (Windows) a few tries then skipping
+# that update keeps evidence processing moving, and the next write carries the same counts. Checkpoint reads use the same budget.
+PROGRESS_REPLACE_ATTEMPTS = 5
+# WHY: a terminal analysis checkpoint is the run's final verdict record, so it retries longer before falling back to a side file.
+TERMINAL_REPLACE_ATTEMPTS = 40
 # WHY: a waiting replace (``wait_seconds``) of an evidence file backs off to at most this between tries.
 REPLACE_MAX_BACKOFF_SECONDS = 1.0
 STALE_TEMP_SECONDS = 3600

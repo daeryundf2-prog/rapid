@@ -198,6 +198,19 @@ class EvidenceWritersUseAtomicFilesTests(unittest.TestCase):
         # WHY: only the open of the atomic_output temp (line 10) is allowed; the rest write evidence files in place or read.
         self.assertEqual([node.lineno for node in opened if _opens_atomic_temp(node, "open", _call_name(node)[2], temps)], [10])
 
+    def test_replace_retry_budgets_are_defined_only_in_atomic_files(self) -> None:
+        # WHY: four modules once kept their own REPLACE_ATTEMPTS (20, 3, 5, 40) for the same evidence replace; one source keeps them in step.
+        own = sorted(
+            f"{path.relative_to(PACKAGE).as_posix()}:{target.id}"
+            for path in PACKAGE.rglob("*.py")
+            if path.relative_to(PACKAGE).as_posix() != IMPLEMENTATION
+            for node in ast.parse(path.read_text(encoding="utf-8")).body
+            if isinstance(node, (ast.Assign, ast.AnnAssign))
+            for target in (node.targets if isinstance(node, ast.Assign) else [node.target])
+            if isinstance(target, ast.Name) and "REPLACE_" in target.id and ("ATTEMPTS" in target.id or "RETRY" in target.id)
+        )
+        self.assertEqual(own, [])
+
     def test_artifact_records_that_fail_mid_stream_keep_the_previous_file_and_no_temp(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             records = Path(temp) / "artifacts.records.jsonl"

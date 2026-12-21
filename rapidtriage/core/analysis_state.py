@@ -6,13 +6,14 @@ import json
 import time
 from pathlib import Path
 
+from .atomic_files import PROGRESS_REPLACE_ATTEMPTS, REPLACE_RETRY_SECONDS
+
 STATE_FILE_NAME = "analysis.json"
 TERMINAL_STATE_FILE_NAME = "analysis.terminal.json"
 TERMINAL_STATUSES = ("completed", "cancelled", "failed")
-REPLACE_ATTEMPTS = 5
 
 
-def read_analysis_state(path: Path, *, attempts: int = REPLACE_ATTEMPTS) -> dict[str, object] | None:
+def read_analysis_state(path: Path, *, attempts: int = PROGRESS_REPLACE_ATTEMPTS) -> dict[str, object] | None:
     """Prefer a finished primary checkpoint, then a finished alternate, then progress."""
     state = _read_checkpoint(path, attempts=attempts)
     if state is not None and state.get("status") in TERMINAL_STATUSES:
@@ -30,7 +31,7 @@ def _read_checkpoint(path: Path, *, attempts: int) -> dict[str, object] | None:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except PermissionError:
             if attempt + 1 < attempts:
-                time.sleep(0.05)
+                time.sleep(REPLACE_RETRY_SECONDS)
         except (OSError, ValueError):
             return None
         else:

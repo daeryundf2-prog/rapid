@@ -59,7 +59,9 @@ class CaseDbExportScopeTests(unittest.TestCase):
         self.assertEqual(summary["review_status_counts"], {"relevant": 11, "needs-review": 4})
         self.assertEqual(sum(summary["verification_status_counts"].values()), self.selected)
         markdown = export["report_generation_package"]["markdown_document"]
-        self.assertIn(f"Selected report candidates: {self.selected} (this export lists the first 5;", markdown)
+        self.assertIn(f"선택된 보고서 후보: {self.selected}건 (이 내보내기에는 앞의 5건만 담음;", markdown)
+        # WHY: the examiner reads this evidence report body; its labels are Korean like the rest of the report (r16 #8).
+        self.assertNotIn("Selected report candidates", markdown)
 
     def test_an_uncut_export_says_so(self) -> None:
         summary = self.database.export_reviewed_items(case_id="run-output")["summary"]
