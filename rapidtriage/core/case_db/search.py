@@ -170,7 +170,11 @@ def _simple_lowercase() -> dict[int, int]:
 
 def fold_case(text: str) -> str:
     """``text`` lowercased code point by code point (:func:`_simple_lowercase`); the length never changes."""
-    return text.translate(_simple_lowercase())
+    # WHY: str.lower() is the same per-code-point rule except for "İ" (two code points) and a word-final "Σ" ("ς");
+    # it runs in C, so the translate table is used only for evidence text that holds one of those two.
+    if "\u0130" in text or "\u03a3" in text:
+        return text.translate(_simple_lowercase())
+    return text.lower()
 
 
 def _sql_fold_contains(text: object, needle: object) -> int:
