@@ -8,6 +8,8 @@ from collections.abc import Mapping
 
 from ...core.mail_decoding import MAIL_POLICY, part_content
 from .._shared import mapping_field, optional_text, sha256_text
+from ..email.message_parts import message_body_parts
+from ..email.values import strip_html
 from .classification import service_from_path
 from .constants import CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
@@ -41,24 +43,24 @@ def extract_mbox_message_rows(data: bytes) -> list[Mapping[str, object]]:
 
 
 def extract_email_text_body(message: email.message.Message) -> str:
+    """The first text/plain part of the message's own body that has text, else its HTML part without markup."""
     if message.is_multipart():
-        for part in message.walk():
-            content_disposition = str(part.get("content-disposition", "")).lower()
-            if "attachment" in content_disposition:
-                continue
-            if part.get_content_type() != "text/plain":
+        parts = list(message_body_parts(message))
+    else:
+        parts = [message] if message.get_content_type() in {"text/plain", "text/html"} else []
+    for content_type in ("text/plain", "text/html"):
+        for part in parts:
+            if part.get_content_type() != content_type:
                 continue
             try:
-                return optional_text(part_content(part))
+                text = optional_text(part_content(part))
             except (LookupError, UnicodeDecodeError, AttributeError):
-                payload = part.get_payload(decode=True)
-                return decode_email_payload(payload)
-        return ""
-    try:
-        return optional_text(part_content(message))
-    except (LookupError, UnicodeDecodeError, AttributeError):
-        payload = message.get_payload(decode=True)
-        return decode_email_payload(payload)
+                text = decode_email_payload(part.get_payload(decode=True))
+            if content_type == "text/html":
+                text = strip_html(text)
+            if text.strip():
+                return text
+    return ""
 
 
 def decode_email_payload(payload: object) -> str:

@@ -121,11 +121,46 @@ class BodyTests(unittest.TestCase):
         )
         self.assertEqual(extract_email_text_body(parse(raw)).strip(), "한글")
 
+    def test_cloud_body_of_an_html_mail(self) -> None:
+        """RFC 2046 5.1.4: a sender may offer HTML alone, or beside an empty plain part."""
+        head = b"MIME-Version: 1.0\nContent-Type: multipart/alternative; boundary=X\n\n"
+        html = b"--X\nContent-Type: text/html\n\n<p>hello <b>there</b></p>\n--X--\n"
+        for raw in (head + html, head + b"--X\nContent-Type: text/plain\n\n \n" + html, b"Content-Type: text/html\n\n<p>hello <b>there</b></p>\n"):
+            with self.subTest(raw=raw):
+                self.assertEqual(extract_email_text_body(parse(raw)).split(), ["hello", "there"])
+
+    def test_cloud_body_is_not_taken_from_an_enclosed_message(self) -> None:
+        """RFC 2046 5.2.1: an enclosed message is a message of its own."""
+        head = b"MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=X\n\n"
+        enclosed = b"--X\nContent-Type: message/rfc822\n\nSubject: in\n\ninner text\n--X--\n"
+        self.assertEqual(extract_email_text_body(parse(head + b"--X\nContent-Type: text/html\n\n<p>outer</p>\n" + enclosed)).strip(), "outer")
+        self.assertEqual(extract_email_text_body(parse(head + enclosed)), "")
+
+    def test_cloud_mail_that_is_one_file_has_no_text_body(self) -> None:
+        raw = b"Content-Type: application/pdf\nContent-Transfer-Encoding: base64\n\nJVBERi0=\n"
+        self.assertEqual(extract_email_text_body(parse(raw)), "")
+
     def test_cloud_body_with_an_unknown_charset_is_read_as_utf8(self) -> None:
         for head in (b"", b"MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=M\n\n--M\n"):
             raw = head + b"Content-Type: text/plain; charset=x-no-such-charset\nContent-Transfer-Encoding: base64\n\n7ZWc6riA\n"
             with self.subTest(multipart=bool(head)):
                 self.assertEqual(extract_email_text_body(parse(raw)).strip(), "한글")
+
+
+class AttachmentTests(unittest.TestCase):
+    def test_a_named_part_is_an_attachment_whatever_its_disposition(self) -> None:
+        """RFC 2183 2: Content-Disposition is optional; 2.3: the file name serves a part "detached and stored in a
+        separate file", inline or not. RFC 2045 5.1 ``name`` is the older place for it."""
+        raw = (
+            b"MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=x\n\n--x\nContent-Type: text/plain\n\nhi\n"
+            b"--x\nContent-Type: application/pdf; name=a.pdf\n\n%PDF\n"
+            b"--x\nContent-Type: application/pdf\nContent-Disposition: inline; filename=b.pdf\n\n%PDF-2\n"
+            b"--x\nContent-Type: image/png; name=image001.png\nContent-ID: <image001.png@01DA>\nContent-Transfer-Encoding: base64\n\niVBORw==\n--x--\n"
+        )
+        entries = attachment_summaries(parse(raw), raw=raw)
+        self.assertEqual([(entry["index"], entry["filename"], entry["inline"]) for entry in entries], [(1, "a.pdf", False), (2, "b.pdf", False), (3, "image001.png", True)])
+        self.assertEqual([entry["sha256"] for entry in entries], [hashlib.sha256(data).hexdigest() for data in (b"%PDF", b"%PDF-2", b"\x89PNG")])
+        self.assertEqual(message_body_summary(parse(raw))[0], "hi")
 
 
 class DamagedMimeTests(unittest.TestCase):
