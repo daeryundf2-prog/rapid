@@ -355,6 +355,9 @@ def _source_warnings(row: sqlite3.Row, metadata: Mapping[str, object]) -> list[d
             metadata_citation_id=str(metadata.get("citation_id") or ""),
         )
     try:
+        if str(row["original_path"] or ""):
+            # WHY: exists() is False for an unplugged or deleted source, so without this stat the evidence would pass every check below unseen.
+            original.stat()
         if original.exists() and os.access(original, os.W_OK):
             warn("writable-source-permission", original)
         if original.exists() and original.is_dir() and (original / "rapidtriage-run-summary.json").exists():

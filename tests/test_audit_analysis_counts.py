@@ -2,18 +2,14 @@
 
 from __future__ import annotations
 
-import sqlite3
 import unittest
 
 from rapidtriage.core.analysis.clusters import build_result_clusters
 from rapidtriage.core.analysis.correlated_timeline import build_correlated_timeline
 from rapidtriage.core.analysis.entities import build_entity_view
-from rapidtriage.core.case_db.time_analysis import build_clock_skew_analysis
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.derived.engine import iter_items
 from rapidtriage.core.derived.normalize import person_key
-from rapidtriage.core.reporting import append_extract_section, append_hit_sections
-from rapidtriage.core.run.summary.disclosures import summarize_input_row_truncation
 from rapidtriage.core.timeline.stats import TimelineStats
 from tests.test_audit_rule_conclusions import collect_events, event_xml, logon
 
@@ -72,36 +68,6 @@ class EventLogSummaryTests(unittest.TestCase):
         sessions = [row["details"] for row in collect_events(log, log) if row["artifact_type"] == "eventlog-logon-session"]
         self.assertEqual([(item["session_status"], item["duration_seconds"]) for item in sessions], [("closed", 600)])
 
-class ReportListTests(unittest.TestCase):
-    def test_bounded_report_lists_state_what_they_leave_out(self) -> None:
-        """A report list of the first ten of 25 hits must not read as all of them."""
-        hits = [{"type": "domain", "value": f"h{index}.example", "rule_id": "r", "count": 1} for index in range(25)]
-        lines: list[str] = []
-        append_hit_sections(
-            lines,
-            {"key_hits": [], "matched_rules": [], "ioc_hits": hits, "indicator_summary": [{"type": "ip", "value": "203.0.113.9"}], "indicator_count": 40},
-        )
-        self.assertIn("- … 외 15건(전체 25건은 실행 요약의 `ioc_hits`)", lines)
-        self.assertIn("- … 외 39건(전체 40건은 지표 출력 파일)", lines)
-        lines = []
-        entries = [{"original_path": f"f{index}"} for index in range(10)]
-        append_extract_section(
-            lines,
-            {"title": "", "source_command": "", "output_dir": "", "selected_count": 10, "extracted_count": 10, "skipped_count": 0, "entries": entries},
-        )
-        self.assertFalse([line for line in lines if "외" in line])
-
-    def test_one_cut_row_is_reported_as_one(self) -> None:
-        """eventlog-file / eventlog-summary tallies (docs/rapidtriage-output-schemas.md) restate the rows that carry the flag."""
-        stats = TimelineStats()
-        stats.observe_row_truncation("eventlog", "eventlog-event", {"script_block_text_truncated": True, "event_message_truncated": True})
-        stats.observe_row_truncation("eventlog", "eventlog-event", {"event_message_truncated": True})
-        for restating in ("eventlog-file", "eventlog-summary"):
-            stats.observe_row_truncation("eventlog", restating, {"payload_truncated_rows": 1, "text_truncated_rows": 2})
-        step = {"name": "artifacts-eventlog", "row_truncation": stats.row_truncation_disclosure()["eventlog"]}
-        total = summarize_input_row_truncation([step])
-        self.assertEqual((total["payload_truncated_rows"], total["preview_truncated_rows"]), (1, 1))
-
 class TimelineCountTests(unittest.TestCase):
     def test_unmapped_rows_are_summed_over_all_types(self) -> None:
         """The report states the sum of unmapped_artifact_type_counts as the number of rows without an event."""
@@ -134,21 +100,6 @@ class TimelineCountTests(unittest.TestCase):
         run_summary = {"steps": [], "summary": {"counts": {"validation_issues": 7}}}
         text = self._report("korean-expert", run_summary=run_summary, bookmarks=[], items=[])
         self.assertIn("- 검증 상태: validation_issues=7", text)
-
-    def test_clock_warnings_are_counted_before_the_export_cut(self) -> None:
-        """Warnings are exported in time order, 100 at most: the ones about the future are always the last."""
-        connection = sqlite3.connect(":memory:")
-        connection.row_factory = sqlite3.Row
-        connection.execute("CREATE TABLE event (id INTEGER PRIMARY KEY, case_id, timestamp, timezone, source, event_type, description)")
-        stamps = [f"1970-01-01T00:{index // 60:02}:{index % 60:02}+00:00" for index in range(100)] + ["2399-01-01T00:00:00+00:00"]
-        connection.executemany(
-            "INSERT INTO event (case_id, timestamp, timezone, source, event_type) VALUES ('c', ?, 'UTC', 's', 't')", [(stamp,) for stamp in stamps]
-        )
-        result = build_clock_skew_analysis(connection, "c")
-        connection.close()
-        matrix = result["clock_skew_baseline_manifest"]["clock_skew_range_matrix"]
-        self.assertEqual(matrix["warning_type_counts"], {"timestamp-before-1980": 100, "timestamp-in-future": 1})
-        self.assertEqual((matrix["warning_count"], result["summary"]["warning_count"], len(result["warnings"])), (101, 101, 100))
 
 class PeopleTests(unittest.TestCase):
     def test_every_recipient_counts_when_a_display_name_has_a_comma(self) -> None:

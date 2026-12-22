@@ -117,9 +117,37 @@ class ArtifactExportJobTests(unittest.TestCase):
                         self.assertEqual(second[headers.index("경로")], "second.txt")
                         self.assertIsNone(first[headers.index("matched_rules")])
                         self.assertIn("synthetic-hit", second[headers.index("matched_rules")])
-                self.assertIn(("범위", "전체 아티팩트 (4건)"), list(workbook["표지"].values))
+                cover = {row[0]: row[1] for row in workbook["표지"].values}
+                self.assertEqual(cover["범위"], "전체 아티팩트 (4건)")
+                self.assertEqual(cover["읽지 못한 산출물"], "없음")
             finally:
                 workbook.close()
+
+    def test_missing_and_damaged_outputs_are_named_on_the_cover_and_hide_no_other_rows(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "rows.jsonl").write_text('{"path": "a.txt"}\n{"path": "b.t\n{"path": "c.txt"}\n', encoding="utf-8")
+            (root / "damaged.json").write_text(json.dumps({"artifacts": [], "records_file": "rows.jsonl"}), encoding="utf-8")
+            (root / "whole.json").write_text(json.dumps({"artifacts": [{"path": "w.txt"}]}), encoding="utf-8")
+            outputs = {f"artifacts_{name}": str(root / f"{name}.json") for name in ("damaged", "gone", "whole")}
+            (root / "rapidtriage-run-summary.json").write_text(
+                json.dumps({"output_dir": str(root), "outputs": outputs}), encoding="utf-8",
+            )
+            store = RunJobStore()
+            job = store.import_completed_run(root)
+
+            result = build_run_artifact_export(store, job.run_id, generated_by=None)
+
+            workbook = load_workbook(result["output"])
+            try:
+                self.assertEqual([row[0] for row in workbook["damaged"].values][2:], ["a.txt"])
+                self.assertEqual([row[0] for row in workbook["whole"].values][2:], ["w.txt"])
+                cover = {row[0]: row[1] for row in workbook["표지"].values}
+            finally:
+                workbook.close()
+            self.assertEqual(cover["범위"], "전체 아티팩트 (2건)")
+            self.assertEqual(cover["읽지 못한 산출물"], "damaged: 1행까지만 읽음 (JsonStreamError); gone: 파일 없음")
+            self.assertEqual(len(result["unread_outputs"]), 2)
 
     def test_export_manifest_hashes_match_every_listed_file_after_close(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

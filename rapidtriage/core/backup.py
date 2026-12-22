@@ -4,14 +4,16 @@ import contextlib
 import datetime as dt
 import hashlib
 import json
+import os
 import shutil
 import sqlite3
+import uuid
 from collections.abc import Mapping
 from pathlib import Path
 
 from .case_db import SCHEMA_VERSION
 from .forensic_accuracy import build_accuracy_gate
-from .submission import compute_hashes
+from .hash_cache import compute_hashes_fresh
 from .trusted_diff import canonical_mismatches, trusted_diff_result
 
 
@@ -33,6 +35,7 @@ BACKUP_RESTORE_REPORT_GRADE_BLOCKERS = [
     "release-host-backup-restore-smoke-required",
     "independent-backup-restore-review-required",
 ]
+DATABASE_BUSY_TIMEOUT_SECONDS = 30.0
 FUNCTIONAL_OPS_BATCH_ID = "commercial-uplift-061-065"
 
 
@@ -50,21 +53,19 @@ def build_case_backup(
     if destination_dir.exists() and any(destination_dir.iterdir()) and not overwrite:
         raise BackupError(f"backup output directory is not empty: {destination_dir}")
     destination_dir.mkdir(parents=True, exist_ok=True)
-    copied = []
-    for path in [source, source.with_name(source.name + "-wal"), source.with_name(source.name + "-shm")]:
-        if not path.is_file():
-            continue
-        destination = destination_dir / path.name
-        shutil.copy2(path, destination)
-        copied.append(
-            {
-                "label": "case_database" if path == source else path.name.rsplit("-", 1)[-1],
-                "source_path": str(path),
-                "backup_path": str(destination),
-                "hashes": compute_hashes(destination),
-                "size_bytes": destination.stat().st_size,
-            }
-        )
+    destination = destination_dir / source.name
+    if destination == source:
+        raise BackupError(f"backup output directory holds the case database itself: {destination_dir}")
+    _snapshot_database(source, destination)
+    copied = [
+        {
+            "label": "case_database",
+            "source_path": str(source),
+            "backup_path": str(destination),
+            "hashes": compute_hashes_fresh(destination),
+            "size_bytes": destination.stat().st_size,
+        }
+    ]
     if trusted_diff is None:
         trusted_diff = missing_backup_restore_trusted_diff()
     blockers = []
@@ -114,6 +115,34 @@ def build_case_backup(
     return manifest
 
 
+def _snapshot_database(source: Path, destination: Path) -> None:
+    """One committed state of ``source`` as a single database file.
+
+    SQLite's online backup reads through a transaction, so commits still in the ``-wal`` file are
+    in the copy and a writer or a checkpoint during the backup cannot mix two states.
+    """
+    temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with (
+            contextlib.closing(sqlite3.connect(source, timeout=DATABASE_BUSY_TIMEOUT_SECONDS)) as original,
+            contextlib.closing(sqlite3.connect(temporary)) as copy,
+        ):
+            original.backup(copy)
+        _remove_sqlite_sidecars(destination)
+        os.replace(temporary, destination)
+    except sqlite3.DatabaseError as exc:
+        raise BackupError(f"case database cannot be read: {source}: {exc}") from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+        _remove_sqlite_sidecars(temporary)
+
+
+def _remove_sqlite_sidecars(database: Path) -> None:
+    # WHY: SQLite replays a -wal or -journal beside a database file whatever database it was written for (https://www.sqlite.org/howtocorrupt.html, 1.4).
+    for suffix in ("-wal", "-shm", "-journal"):
+        database.with_name(database.name + suffix).unlink(missing_ok=True)
+
+
 def restore_case_backup(
     *,
     manifest_path: Path,
@@ -139,16 +168,27 @@ def restore_case_backup(
     if destination.exists() and not overwrite:
         raise BackupError(f"restore output already exists: {destination}")
     destination.parent.mkdir(parents=True, exist_ok=True)
+    # WHY: a backup made before the single-file format keeps the case's last commits in its own -wal file.
+    wal_file = next((item for item in files if isinstance(item, dict) and item.get("label") == "wal"), None)
+    backup_wal = Path(str(wal_file.get("backup_path") or "")).expanduser().resolve() if wal_file is not None else None
+    if backup_wal is not None and not backup_wal.is_file():
+        raise BackupError(f"backup WAL file not found, its last commits would be lost: {backup_wal}")
+    _remove_sqlite_sidecars(destination)
     shutil.copy2(source, destination)
-    hashes = compute_hashes(destination)
+    hashes = compute_hashes_fresh(destination)
     source_hashes = dict(database_file.get("hashes", {}))
+    hash_verified = hashes.get("sha256") == source_hashes.get("sha256")
+    if wal_file is not None and backup_wal is not None:
+        restored_wal = destination.with_name(destination.name + "-wal")
+        shutil.copy2(backup_wal, restored_wal)
+        wal_hashes = wal_file.get("hashes") if isinstance(wal_file.get("hashes"), Mapping) else {}
+        hash_verified = hash_verified and compute_hashes_fresh(restored_wal)["sha256"] == wal_hashes.get("sha256")
     if trusted_diff is None:
         trusted_diff = missing_backup_restore_trusted_diff()
     blockers = []
     if trusted_diff.get("status") != "pass":
         blockers.append(BACKUP_RESTORE_TRUSTED_DIFF_BLOCKER_111)
     schema = inspect_case_database_schema(destination)
-    hash_verified = hashes.get("sha256") == source_hashes.get("sha256")
     payload = {
         "command": "case-restore",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
