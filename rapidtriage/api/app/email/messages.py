@@ -32,20 +32,6 @@ class EmailSource(NamedTuple):
     raw_offset: int
 
 
-def first_email_attachment_count(source_path: Path) -> int:
-    suffix = source_path.suffix.lower()
-    if suffix not in {".eml", ".mbox"}:
-        return 0
-    try:
-        sources, _diagnostics = read_email_messages_with_diagnostics(source_path, suffix)
-    except (OSError, LookupError, UnicodeDecodeError, ValueError):
-        return 0
-    for index, source in enumerate(sources[:1], start=1):
-        summary = summarize_email_message(source, index, source_path=source_path)
-        return int(summary.get("attachment_count") or 0)
-    return 0
-
-
 def read_bounded_email_bytes(source_path: Path, *, max_bytes: int | None = None) -> tuple[bytes, dict[str, object]]:
     max_bytes = EMAIL_PREVIEW_MAX_BYTES if max_bytes is None else max_bytes
     stat = source_path.stat()

@@ -99,17 +99,11 @@
     "/api/doctor": {
       "get": "doctor_api_doctor_get"
     },
-    "/api/enterprise/policy": {
-      "get": "enterprise_policy_api_enterprise_policy_get"
-    },
     "/api/evidence/formats": {
       "get": "evidence_formats_api_evidence_formats_get"
     },
     "/api/evidence/identify": {
       "post": "identify_evidence_path_api_evidence_identify_post"
-    },
-    "/api/forensic-capabilities": {
-      "get": "get_forensic_capabilities_api_forensic_capabilities_get"
     },
     "/api/hash-sets": {
       "get": "get_hash_sets_api_hash_sets_get",
@@ -193,9 +187,6 @@
     },
     "/api/runs/{run_id}/cancel": {
       "post": "cancel_run_api_runs__run_id__cancel_post"
-    },
-    "/api/runs/{run_id}/capabilities": {
-      "get": "get_run_capabilities_api_runs__run_id__capabilities_get"
     },
     "/api/runs/{run_id}/case": {
       "get": "get_run_case_api_runs__run_id__case_get"
@@ -466,9 +457,6 @@
     "/api/runs/{run_id}/validation-package/file": {
       "get": "download_run_validation_package_api_runs__run_id__validation_package_file_get"
     },
-    "/api/runs/{run_id}/viewer-workflow-validation": {
-      "get": "get_run_viewer_workflow_validation_api_runs__run_id__viewer_workflow_validation_get"
-    },
     "/api/sample-case/run": {
       "post": "run_sample_case_api_sample_case_run_post"
     },
@@ -480,12 +468,6 @@
     },
     "/api/whoami": {
       "get": "whoami_api_whoami_get"
-    },
-    "/api/workbench/large-result-evidence": {
-      "get": "workbench_large_result_evidence_api_workbench_large_result_evidence_get"
-    },
-    "/api/workbench/smoke-contract": {
-      "get": "workbench_smoke_contract_api_workbench_smoke_contract_get"
     }
   }
 }

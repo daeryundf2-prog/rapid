@@ -3,10 +3,6 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from rapidtriage.core.visible_capabilities import (
-    build_visible_capability_response,
-    validate_visible_capability_contract,
-)
 from tests import crash_log_sandbox  # noqa: F401 - crash reports stay in a temp dir
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -48,7 +44,7 @@ class RapidTriageConsoleTests(unittest.TestCase):
 
     def test_console_keeps_api_auth_gate(self) -> None:
         unauthenticated = TestClient(self._client().app)
-        response = unauthenticated.get("/api/forensic-capabilities")
+        response = unauthenticated.get("/api/runs")
         self.assertEqual(response.status_code, 401)
 
     def test_bundle_assets_are_gzipped_when_accepted(self) -> None:
@@ -86,64 +82,6 @@ class RapidTriageConsoleTests(unittest.TestCase):
         font = next(assets.glob("*.woff2"))
         binary = client.get(f"/v2/assets/{font.name}", headers={"Accept-Encoding": "gzip"})
         self.assertNotIn("content-encoding", binary.headers)
-
-
-class VisibleCapabilityContractTests(unittest.TestCase):
-    def test_visible_capability_registry_has_gui_contract_for_every_feature(self) -> None:
-        issues = validate_visible_capability_contract()
-        payload = build_visible_capability_response()
-        capabilities = {
-            capability["id"]: capability
-            for group in payload["groups"]
-            for capability in group["capabilities"]
-        }
-
-        self.assertEqual(issues, [])
-        self.assertTrue(payload["summary"]["gui_contract_pass"])
-        self.assertEqual(payload["gui_contract"]["issue_count"], 0)
-        self.assertEqual(capabilities["media-audio"]["status"], "partial")
-        self.assertIn("media-audio", capabilities["media-audio"]["artifact_types"])
-        self.assertEqual(capabilities["dfir-webshell-log"]["status"], "partial")
-        self.assertIn("webshell-source-candidate", capabilities["dfir-webshell-log"]["artifact_types"])
-        self.assertIn("web-server-log", capabilities["dfir-webshell-log"]["artifact_types"])
-        for capability_id in (
-            "windows-search-edb-row-candidate",
-            "browser-storage-inventory",
-            "kakaotalk-macos-inventory",
-            "messenger-whatsapp-telegram-signal-line",
-            "cloud-icloud-export",
-            "cloud-message",
-            "image-vm-disk",
-            "image-export-only",
-            "browser-ai-export-parser",
-            "eventlog-provider-message-rendering",
-            "eventlog-corrupt-recovery",
-            "registry-deleted-candidate",
-            "email-pst-ost-import",
-        ):
-            self.assertEqual(capabilities[capability_id]["status"], "partial")
-        self.assertIn("virtual-disk-workflow", capabilities["image-vm-disk"]["artifact_types"])
-        self.assertIn("forensic-container-workflow", capabilities["image-export-only"]["artifact_types"])
-        self.assertIn("ai-service-export-conversation", capabilities["browser-ai-export-parser"]["artifact_types"])
-        self.assertIn("eventlog-event", capabilities["eventlog-provider-message-rendering"]["artifact_types"])
-        self.assertIn("eventlog-record-candidate", capabilities["eventlog-corrupt-recovery"]["artifact_types"])
-        self.assertIn("registry-deleted-cell-candidate", capabilities["registry-deleted-candidate"]["artifact_types"])
-        self.assertIn("registry-value-recovery-candidate", capabilities["registry-deleted-candidate"]["artifact_types"])
-        self.assertIn("email-mailbox", capabilities["email-pst-ost-import"]["artifact_types"])
-        self.assertEqual(capabilities["evidence-fde-unlock"]["status"], "external-required")
-        self.assertIn("fde_operator_runbook", capabilities["evidence-fde-unlock"]["terms"])
-        self.assertIn("decrypted root", capabilities["evidence-fde-unlock"]["next_action"].lower())
-        for group in payload["groups"]:
-            self.assertIn("tab", group)
-            self.assertIn("workflow_stage", group)
-            for capability in group["capabilities"]:
-                self.assertTrue(capability["id"])
-                self.assertTrue(capability["tab"])
-                self.assertTrue(capability["viewer"])
-                self.assertTrue(capability["artifact_types"])
-                self.assertTrue(capability["workflow_stage"])
-                self.assertTrue(capability["next_action"])
-                self.assertTrue(capability["gui_surfaces"])
 
 
 if __name__ == "__main__":

@@ -18,7 +18,6 @@ from .conversation import (
 from .messages import (
     MAX_SHARE_LINKS_PER_MESSAGE,
     body_share_links,
-    first_email_attachment_count,
     parse_mbox_messages_with_diagnostics,
     read_bounded_email_bytes,
     read_email_messages_with_diagnostics,
@@ -47,7 +46,6 @@ __all__ = [
     "email_attachment_package_profile",
     "email_thread_key",
     "email_viewer_core_accuracy_gates",
-    "first_email_attachment_count",
     "parse_mbox_messages_with_diagnostics",
     "read_bounded_email_bytes",
     "read_email_messages_with_diagnostics",

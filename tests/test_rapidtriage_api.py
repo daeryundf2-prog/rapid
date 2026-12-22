@@ -67,7 +67,6 @@ from rapidtriage.core.keyword_packs import (
     build_keyword_pack_trusted_diff,
     keyword_pack_core_accuracy_gates,
 )
-from rapidtriage.core.large_case_controls import build_large_case_resilience_contract
 from rapidtriage.core.run import run_triage_mode
 from rapidtriage.core.submission import REPORT_MAX_ITEMS
 from tests.schema_validation import validate
@@ -1176,23 +1175,6 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertEqual(payload["summary"]["match_count"], 0)
         self.assertIn("pdf stream expands beyond text extraction size limit", payload["message"])
 
-    def test_large_case_resilience_contract_covers_items_56_to_60(self) -> None:
-        contract = build_large_case_resilience_contract(requested_cap_bytes=512 * 1024 * 1024)
-
-        self.assertEqual(contract["qc_prep_item_numbers"], [56, 57, 58, 59, 60])
-        self.assertEqual(contract["source_search_full_cursor_contract"]["qc_prep_item_number"], 56)
-        self.assertTrue(
-            contract["source_search_full_cursor_contract"]["result_limit_policy"]["must_emit_resume_state_when_limit_reached"]
-        )
-        self.assertEqual(contract["hash_cache_persistence_contract"]["qc_prep_item_number"], 57)
-        self.assertTrue(contract["hash_cache_persistence_contract"]["required_behaviors"]["invalidate_on_mtime_change"])
-        self.assertEqual(contract["duplicate_grouping_contract"]["qc_prep_item_number"], 58)
-        self.assertIn("perceptual-image-hash", contract["duplicate_grouping_contract"]["grouping_modes"])
-        self.assertEqual(contract["parser_isolation_contract"]["qc_prep_item_number"], 59)
-        self.assertTrue(contract["parser_isolation_contract"]["required_behaviors"]["partial_output_quarantine"])
-        self.assertEqual(contract["memory_cap_contract"]["qc_prep_item_number"], 60)
-        self.assertEqual(contract["memory_cap_contract"]["requested_cap_bytes"], 512 * 1024 * 1024)
-
     def test_web_entrypoint_parser_supports_direct_launch_options(self) -> None:
         args = build_web_parser().parse_args(["--host", "0.0.0.0", "--port", "9000"])
 
@@ -1216,7 +1198,6 @@ class RapidTriageApiTests(unittest.TestCase):
         client = api_test_client(RunJobStore())
 
         self.assertEqual(client.get("/api/health").json(), {"status": "ok"})
-        self.assertFalse(client.get("/api/enterprise/policy").json()["telemetry"]["enabled"])
         keyword_packs = client.get("/api/keyword-packs").json()
         library_assessment = keyword_packs["keyword_pack_library_assessment"]
         self.assertIn("#62", library_assessment["commercial_gap_ids"])
@@ -1317,103 +1298,6 @@ class RapidTriageApiTests(unittest.TestCase):
         self.assertEqual(favicon_response.status_code, 200)
         self.assertEqual(favicon_response.headers["content-type"].split(";")[0], "image/svg+xml")
 
-    def test_visible_forensic_capabilities_api_exposes_hidden_feature_status_and_run_signals(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            run_dir = Path(tmp_dir) / "run-out"
-            run_dir.mkdir()
-            artifacts_path = run_dir / "artifacts_browser.json"
-            artifacts_path.write_text(
-                json.dumps(
-                    {
-                        "artifacts": [
-                            {
-                                "artifact_type": "browser-history",
-                                "url": "https://chatgpt.com/c/example",
-                                "provider": "Chrome",
-                            },
-                            {
-                                "artifact_type": "kakaotalk-message",
-                                "path": "users/123/chatLogs_1.edb",
-                                "details": {"service": "KakaoTalk"},
-                            },
-                            {
-                                "artifact_type": "remote-control-log",
-                                "path": "ProgramData/AnyDesk/service.trace",
-                                "details": {"tool": "AnyDesk", "remote_id": "redacted"},
-                            },
-                            {
-                                "artifact_type": "usb-device",
-                                "path": "Windows/inf/setupapi.dev.log",
-                                "details": {"registry": "USBSTOR", "serial": "redacted"},
-                            },
-                            {
-                                "artifact_type": "print-spooler",
-                                "path": "Windows/System32/spool/PRINTERS/job.SHD",
-                                "details": {"printer": "Office Printer"},
-                            },
-                        ]
-                    }
-                ),
-                encoding="utf-8",
-            )
-            summary_path = run_dir / "rapidtriage-run-summary.json"
-            summary_path.write_text(
-                json.dumps(
-                    {
-                        "profile_version": "rapidtriage-run-summary-v1",
-                        "mode": "fraud",
-                        "root": str(run_dir),
-                        "output_dir": str(run_dir),
-                        "summary": {"browser_history_count": 1},
-                        "outputs": {
-                            "summary": str(summary_path),
-                            "artifacts_browser": str(artifacts_path),
-                        },
-                    }
-                ),
-                encoding="utf-8",
-            )
-            store = RunJobStore()
-            job = store.import_completed_run(run_dir)
-            client = api_test_client(store)
-
-            static_response = client.get("/api/forensic-capabilities")
-            run_response = client.get(f"/api/runs/{job.run_id}/capabilities")
-
-        self.assertEqual(static_response.status_code, 200, static_response.text)
-        static_payload = static_response.json()
-        self.assertEqual(static_payload["profile_version"], "visible-forensic-capabilities-v1")
-        self.assertIn("validation-required", static_payload["status_labels"])
-        self.assertGreaterEqual(static_payload["summary"]["capability_count"], 80)
-        self.assertTrue(static_payload["summary"]["gui_contract_pass"])
-        self.assertEqual(static_payload["gui_contract"]["issue_count"], 0)
-        first_capability = static_payload["groups"][0]["capabilities"][0]
-        self.assertIn("tab", first_capability)
-        self.assertIn("viewer", first_capability)
-        self.assertIn("artifact_types", first_capability)
-        self.assertIn("workflow_stage", first_capability)
-        self.assertIn("next_action", first_capability)
-        self.assertIn("gui_surfaces", first_capability)
-
-        self.assertEqual(run_response.status_code, 200, run_response.text)
-        run_payload = run_response.json()
-        self.assertTrue(run_payload["summary"]["gui_contract_pass"])
-        capabilities = {
-            capability["id"]: capability
-            for group in run_payload["groups"]
-            for capability in group["capabilities"]
-        }
-        self.assertGreater(capabilities["browser-ai-usage"]["signal_count"], 0)
-        self.assertGreater(capabilities["kakaotalk-windows-app-database"]["signal_count"], 0)
-        self.assertGreater(capabilities["remote-control-anydesk-teamviewer-rustdesk"]["signal_count"], 0)
-        self.assertGreater(capabilities["usb-external-device-history"]["signal_count"], 0)
-        self.assertGreater(capabilities["print-spooler-spl-shd"]["signal_count"], 0)
-        self.assertIn("windows-copilot-recall", capabilities)
-        self.assertIn("super-timeline-plaso-style", capabilities)
-        self.assertIn("yara-ioc-scanner", capabilities)
-        self.assertTrue(capabilities["browser-ai-usage"]["has_signals"])
-        self.assertTrue(run_payload["summary"]["run_bound"])
-
     def test_crash_report_api_lists_details_and_exports_local_bundle(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             with patch.dict("os.environ", {"RAPIDTRIAGE_CRASH_LOG_DIR": tmp_dir}, clear=False):
@@ -1466,84 +1350,6 @@ class RapidTriageApiTests(unittest.TestCase):
                     names = set(bundle.namelist())
                     self.assertIn("crash-export-manifest.json", names)
                     self.assertIn(f"{report['crash_id']}.json", names)
-
-    def test_workbench_smoke_contract_exposes_browser_test_flow(self) -> None:
-        client = api_test_client(RunJobStore())
-
-        response = client.get("/api/workbench/smoke-contract")
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload["profile_version"], "single-case-workbench-smoke-v1")
-        self.assertEqual(payload["qc_prep_item"], 5)
-        self.assertEqual(len(payload["manifest_sha256"]), 64)
-        self.assertEqual(payload["immediate_queue_item"], 7)
-        self.assertTrue(payload["browser_test_ready"])
-        self.assertFalse(payload["commercial_grade_ready"])
-        self.assertIn("fresh_gui_launch_evidence", payload)
-        self.assertEqual(payload["fresh_gui_launch_evidence"]["required_platforms"], ["windows", "macos"])
-        self.assertTrue(payload["implemented_controls"]["platform_smoke_scripts"])
-        self.assertEqual(payload["functional_priority_profile"]["queue_item_number"], 7)
-        self.assertIn("playwright-browser-smoke-log-not-attached", payload["functional_priority_profile"]["failed_validation_check_ids"])
-        self.assertIn("fresh-macos-browser-run-not-attached", payload["functional_priority_profile"]["failed_validation_check_ids"])
-        platforms = {row["platform"]: row for row in payload["platform_evidence"]}
-        self.assertIn("windows", platforms)
-        self.assertIn("macos", platforms)
-        self.assertIn("smoke-test-rapidtriage.ps1", platforms["windows"]["script"])
-        self.assertIn("smoke-test-rapidtriage.sh", platforms["macos"]["script"])
-        self.assertIn("source_viewer", payload["selectors"])
-        self.assertIn("viewer_review", payload["selectors"])
-        self.assertIn("case_report", payload["api_routes"])
-        step_ids = {step["id"] for step in payload["required_steps"]}
-        self.assertEqual(
-            step_ids,
-            {
-                "open-workbench",
-                "create-or-import-run",
-                "select-run",
-                "search-case",
-                "open-source-viewer",
-                "mark-evidence",
-                "export-report",
-            },
-        )
-
-    def test_workbench_large_result_evidence_profiles_100k_ui_windowing(self) -> None:
-        client = api_test_client(RunJobStore())
-
-        response = client.get("/api/workbench/large-result-evidence", params={"record_count": 100_000})
-
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload["profile_version"], "large-result-ui-evidence-v1")
-        self.assertEqual(payload["immediate_queue_item"], 8)
-        self.assertEqual(payload["record_count"], 100_000)
-        self.assertLessEqual(payload["visible_rows"], 300)
-        self.assertTrue(payload["dom_budget"]["dom_budget_pass"])
-        self.assertGreaterEqual(payload["window_count"], 2)
-        self.assertTrue(all(len(item["manifest"]["manifest_hash"]) == 64 for item in payload["window_manifests"]))
-        self.assertEqual(payload["performance_contract"]["profile_version"], "browser-e2e-performance-contract-v1")
-        self.assertEqual(payload["performance_contract"]["item_number"], 25)
-        self.assertEqual(len(payload["performance_contract"]["contract_hash"]), 64)
-        self.assertIn("virtual_window_card", payload["performance_contract"]["selectors"])
-        self.assertGreaterEqual(len(payload["performance_contract"]["required_steps"]), 6)
-        self.assertIn("playwright-trace.zip", payload["performance_contract"]["required_artifacts"])
-        self.assertEqual(payload["performance_contract"]["performance_budgets"]["dom_node_budget"], payload["dom_budget"]["dom_node_budget"])
-        self.assertEqual(payload["evidence_manifest"]["profile_version"], "large-result-ui-evidence-manifest-v1")
-        self.assertEqual(payload["evidence_manifest"]["performance_contract_hash"], payload["performance_contract"]["contract_hash"])
-        self.assertEqual(len(payload["evidence_manifest_hash"]), 64)
-        self.assertEqual(payload["evidence_manifest_hash"], payload["evidence_manifest"]["manifest_hash"])
-        self.assertEqual(payload["functional_priority_profile"]["queue_item_number"], 8)
-        self.assertEqual(
-            payload["functional_priority_profile"]["controls"]["performance_contract_hash"],
-            payload["performance_contract"]["contract_hash"],
-        )
-        self.assertEqual(
-            payload["functional_priority_profile"]["controls"]["evidence_manifest_hash"],
-            payload["evidence_manifest_hash"],
-        )
-        self.assertIn("playwright-100k-browser-trace-not-attached", payload["functional_priority_profile"]["failed_validation_check_ids"])
-        self.assertFalse(payload["commercial_grade_ready"])
 
     def test_sample_case_api_creates_and_imports_practice_run(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -3223,47 +3029,6 @@ class RapidTriageApiTests(unittest.TestCase):
             self.assertEqual(media_cue["media_transcript_report_grade_validation_plan"]["blocking_slot_count"], 6)
             self.assertIn("media transcript report-grade validation plan", media_cue["core_accuracy_gates"][0]["satisfied_checks"])
             self.assertIn("text_sha256", media_cue["copy_safe_citation"]["text"])
-            viewer_validation_response = client.get(f"/api/runs/{run_id}/viewer-workflow-validation")
-            self.assertEqual(viewer_validation_response.status_code, 200, viewer_validation_response.text)
-            viewer_validation = viewer_validation_response.json()
-            self.assertEqual(viewer_validation["command"], "viewer-workflow-validation")
-            self.assertEqual(viewer_validation["profile_version"], "run-viewer-workflow-validation-v1")
-            self.assertEqual(viewer_validation["item_numbers"], list(range(51, 61)))
-            self.assertRegex(viewer_validation["manifest_hash"], r"^[0-9a-f]{64}$")
-            self.assertGreaterEqual(viewer_validation["candidate_summary"]["total_candidate_count"], 6)
-            route_coverage = viewer_validation["route_coverage_by_id"]
-            for route_id in (
-                "source-preview",
-                "source-hex-range",
-                "source-sqlite-table",
-                "source-email-attachment",
-                "source-image-gallery",
-                "source-media-cue",
-                "source-ocr-queue",
-                "source-ocr-translation",
-            ):
-                self.assertIn(route_id, route_coverage)
-                self.assertTrue(route_coverage[route_id]["implemented"])
-                self.assertGreaterEqual(route_coverage[route_id]["candidate_count"], 1)
-            self.assertTrue(route_coverage["source-sqlite-table"]["sample_ready"])
-            self.assertTrue(route_coverage["source-email-attachment"]["sample_ready"])
-            self.assertTrue(route_coverage["source-media-cue"]["sample_ready"])
-            self.assertIn(
-                "browser-e2e-viewer-route-run-required",
-                viewer_validation["commercial_grade_blockers"],
-            )
-            self.assertFalse(viewer_validation["commercial_grade_ready"])
-            self.assertTrue(viewer_validation["large_data_controls"]["source_candidate_collection_bounded"])
-            self.assertFalse(viewer_validation["browser_e2e_contract"]["workbench_smoke_contract_hash"] == "")
-            item_coverage = {row["item_number"]: row for row in viewer_validation["item_coverage"]}
-            for item_number in range(51, 61):
-                self.assertTrue(item_coverage[item_number]["implemented"])
-            self.assertTrue(item_coverage[54]["validated_in_this_run"])
-            self.assertTrue(item_coverage[57]["validated_in_this_run"])
-            self.assertIn(
-                "source locator validation emitted",
-                viewer_validation["core_accuracy_gates"][0]["satisfied_checks"],
-            )
             filtered_search_response = client.get(
                 f"/api/runs/{run_id}/search",
                 params={

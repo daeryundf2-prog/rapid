@@ -106,15 +106,3 @@ def child_process_boundary_profile() -> dict[str, object]:
         ),
         "commercial_claim_allowed": False,
     }
-
-
-def run_bounded_paths() -> dict[str, object]:
-    return {
-        "runners": [
-            "rapidtriage.core.e01.default_runner",
-            "rapidtriage.core.disk_image.default_runner",
-            "rapidtriage.core.virtual_disk.default_runner",
-            "rapidtriage.core.archive_image.default_runner",
-        ],
-        "tools": ["ewfmount", "mmls", "tsk_recover", "ewfverify", "fsstat", "qemu-img", "umount", "fusermount"],
-    }

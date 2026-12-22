@@ -388,29 +388,6 @@ def get_named_output(store: RunJobStore, run_id: str, output_name: str) -> dict[
         raise HTTPException(status_code=404, detail=str(exc))
 
 
-def read_run_artifacts_for_capabilities(
-    store: RunJobStore,
-    run_id: str,
-    summary: Mapping[str, object],
-) -> dict[str, object]:
-    outputs = summary.get("outputs")
-    if not isinstance(outputs, Mapping):
-        return {}
-    artifacts: dict[str, object] = {}
-    for output_name in outputs:
-        name = str(output_name)
-        if not name.startswith("artifacts_"):
-            continue
-        try:
-            artifacts[name.removeprefix("artifacts_")] = store.read_output(run_id, name)
-        except (KeyError, RuntimeError, PermissionError, FileNotFoundError, OSError):
-            artifacts[name.removeprefix("artifacts_")] = {
-                "artifacts": [],
-                "capability_load_error": True,
-            }
-    return artifacts
-
-
 def get_output_path(store: RunJobStore, run_id: str, output_name: str) -> Path:
     try:
         return store.output_path(run_id, output_name)

@@ -220,39 +220,6 @@ STAGE10_CAPABILITY_SPECS: tuple[dict[str, object], ...] = (
 )
 
 
-RUN_VIEWER_WORKFLOW_VALIDATION_VERSION = "run-viewer-workflow-validation-v1"
-
-
-RUN_VIEWER_WORKFLOW_CANDIDATE_LIMIT = 80
-
-
-RUN_VIEWER_WORKFLOW_SUPPLEMENTAL_SCAN_LIMIT = 300
-
-
-RUN_VIEWER_WORKFLOW_REQUIRED_ROUTES = (
-    "source-preview",
-    "source-hex-range",
-    "source-sqlite-table",
-    "source-email-attachment",
-    "source-image-gallery",
-    "source-media-cue",
-    "source-ocr-queue",
-    "source-ocr-translation",
-)
-
-
-RUN_VIEWER_WORKFLOW_FAMILY_PRIORITY = {
-    "sqlite-table-preview": 0,
-    "email-thread-preview": 1,
-    "image-gallery-preview": 2,
-    "media-preview": 3,
-    "document-text-preview": 4,
-    "text-or-hex-preview": 5,
-    "json-structured-preview": 6,
-    "xml-structured-preview": 7,
-}
-
-
 HEX_VIEWER_TRUSTED_DIFF_BLOCKER = "hex-viewer-trusted-offset-manifest-required"
 
 
@@ -411,34 +378,6 @@ UI_VIRTUALIZATION_REPORT_GRADE_BLOCKERS = [
     "browser-memory-profile-required",
     "cross-client-virtualization-compatibility-required",
 ]
-
-
-WORKBENCH_SMOKE_CONTRACT_VERSION = "single-case-workbench-smoke-v1"
-
-
-BROWSER_E2E_PERFORMANCE_CONTRACT_VERSION = "browser-e2e-performance-contract-v1"
-
-
-WORKBENCH_SMOKE_SELECTORS = {
-    "shell": "[data-testid='workbench-shell']",
-    "sample_run": "[data-testid='start-choice-sample']",
-    "evidence_root": "[data-testid='evidence-root-input']",
-    "evidence_support": "[data-testid='evidence-support-button']",
-    "run_submit": "[data-testid='run-submit-button']",
-    "run_list": "[data-testid='run-list']",
-    "detail_panel": "[data-testid='detail-panel']",
-    "case_hero": "[data-testid='case-hero']",
-    "artifact_validation_summary": "[data-testid='artifact-validation-summary']",
-    "global_search": "[data-testid='global-case-search']",
-    "search_view": ".forensic-view-mode[data-tab='search']",
-    "search_tab": "[data-testid='tab-search']",
-    "source_viewer": "[data-testid='source-viewer']",
-    "source_verification": "[data-testid='source-verification-trail']",
-    "viewer_review": "[data-testid='viewer-review-form']",
-    "review_view": ".forensic-view-mode[data-tab='review']",
-    "report_view": ".forensic-view-mode[data-tab='report']",
-    "report_tab": "[data-testid='tab-report']",
-}
 
 
 LOCAL_API_HOSTS = {"127.0.0.1", "localhost", "::1"}

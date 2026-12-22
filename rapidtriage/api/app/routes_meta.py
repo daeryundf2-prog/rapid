@@ -18,7 +18,6 @@ from ...core.crash import (
     read_crash_report,
 )
 from ...core.doctor import run_doctor
-from ...core.enterprise import build_enterprise_policy
 from ...core.evidence import identify_evidence, supported_evidence_formats
 from ...core.jobs import RunJobStore
 from ...core.keyword_packs import (
@@ -26,16 +25,11 @@ from ...core.keyword_packs import (
     list_keyword_packs,
 )
 from ...core.question_packs import QuestionPackError, question_pack_catalog
-from ...core.visible_capabilities import build_visible_capability_response
 from .analyses import browse_server_roots
 from .case_workspace import checked_local_path
 from .models import (
     CollectPlanRequest,
     EvidenceIdentifyRequest,
-)
-from .viewer_core import (
-    build_workbench_large_result_evidence,
-    build_workbench_smoke_contract,
 )
 
 
@@ -45,16 +39,6 @@ def _register_status_routes(router: APIRouter) -> None:
     @router.get("/api/health")
     def health() -> dict[str, str]:
         return {"status": "ok"}
-
-
-    @router.get("/api/workbench/smoke-contract")
-    def workbench_smoke_contract() -> dict[str, object]:
-        return build_workbench_smoke_contract()
-
-
-    @router.get("/api/workbench/large-result-evidence")
-    def workbench_large_result_evidence(record_count: int = Query(100_000, ge=1, le=10_000_000)) -> dict[str, object]:
-        return build_workbench_large_result_evidence(record_count=record_count)
 
 
     @router.get("/api/doctor")
@@ -84,12 +68,7 @@ def _register_status_routes(router: APIRouter) -> None:
 
 
 def _register_evidence_routes(router: APIRouter, store: RunJobStore | None) -> None:
-    """Policy, evidence formats, folder browsing and evidence identification."""
-
-    @router.get("/api/enterprise/policy")
-    def enterprise_policy() -> dict[str, object]:
-        return build_enterprise_policy()
-
+    """Evidence formats, folder browsing and evidence identification."""
 
     @router.get("/api/evidence/formats")
     def evidence_formats() -> dict[str, object]:
@@ -175,11 +154,6 @@ def _register_catalog_routes(router: APIRouter) -> None:
             )
         except (CollectPlanError, OSError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
-
-
-    @router.get("/api/forensic-capabilities")
-    def get_forensic_capabilities() -> dict[str, object]:
-        return build_visible_capability_response()
 
 
 def build_meta_router(store: RunJobStore | None = None) -> APIRouter:
