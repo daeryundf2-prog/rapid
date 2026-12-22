@@ -147,7 +147,10 @@ class BuildContext:
         for root in self.roots:
             if root and lowered.startswith(root):
                 rest = text[len(root):]
-                return rest if rest.startswith(("\\", "/")) else "\\" + rest
+                if not rest:
+                    return "\\"
+                if rest.startswith(("\\", "/")):
+                    return rest
         return text
 
 

@@ -67,6 +67,10 @@ class PathQueryTests(IndexedRowsCase):
                 self.assertEqual(self.found(query), expected)
                 self.assertEqual(self.found(query, aggregates=False), expected)
 
+    def test_a_row_outside_the_evidence_folder_keeps_its_own_path(self) -> None:
+        self.build([{"path": "/ev/a.txt"}, {"path": "/ev-copy/b.txt"}])
+        self.assertEqual([row["path"] for row in self.query("type:sample-row")["rows"]], ["/a.txt", "/ev-copy/b.txt"])
+
 
 if __name__ == "__main__":
     unittest.main()
