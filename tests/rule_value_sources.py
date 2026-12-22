@@ -336,6 +336,7 @@ def collector_values() -> Domains:
     return {
         **_upload_domains(),
         **_signature_domains(),
+        "parser": literal_field_values(filesystem.build_filesystem_record, "parser"),
         "redirect_kind": _returns(system.hosts_redirect_kind),
         "state_source": literal_field_values(registry_depth.install_state_rows, "state_source"),
         "scope": literal_field_values(registry_depth.startup_approved_rows, "scope"),
