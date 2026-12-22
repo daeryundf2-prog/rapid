@@ -6,9 +6,11 @@ Sources: libfsntfs "New Technologies File System (NTFS)", [MS-FSCC], winioctl.h 
 
 from __future__ import annotations
 
+import hashlib
 import struct
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from rapidtriage.artifacts.windows import filesystem
@@ -585,6 +587,25 @@ class LogFileInventoryTests(unittest.TestCase):
         name = "C:\\Users\\kim\\Deleted items\\Removed clients.docx"
         (hint,) = self.inventory(b"RCRD" + bytes(60) + name.encode("utf-16le") + bytes(64))["transaction_operation_hints"]
         self.assertEqual((hint["operation_candidate"], hint["operation_keyword_hits"], hint["confidence"]), ("unknown", [], "low"))
+
+
+class AlternateStreamTests(unittest.TestCase):
+    """The stream rows of the windows-filesystem collector; exported streams are files named ``host:stream``."""
+
+    def live_row(self, content: bytes, stream: str) -> dict[str, object]:
+        with tempfile.TemporaryDirectory() as tmp:
+            host = Path(tmp, "note.txt")
+            host.write_bytes(b"note")
+            Path(f"{host}:{stream}:$DATA").write_bytes(content)
+            found = [{"FileName": str(host), "Stream": stream, "Length": len(content)}]
+            with unittest.mock.patch.object(filesystem.ads, "_live_ads_rows", return_value=found):
+                (row,) = filesystem.ads.collect_native_ads_stream_artifacts(Path(tmp))
+        return row.details
+
+    def test_hash_is_of_the_whole_stream(self) -> None:
+        content = b"MZ" + bytes(range(256)) * 40
+        details = self.live_row(content, "svc.bin")
+        self.assertEqual((details["source_size"], details["source_hashes"]), (len(content), {"sha256": hashlib.sha256(content).hexdigest()}))
 
 
 if __name__ == "__main__":

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import json
 import os
 import subprocess
@@ -345,7 +344,7 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             coverage_status="native-ads-dir-r-inventory",
             source_path=str(stream_path),
             source_format="native-ntfs-ads",
-            source_hashes={"sha256": hashlib.sha256(blob).hexdigest()} if blob else {},
+            source_hashes=file_hashes(stream_path),
             source_size=source_size,
             modified_at=modified_at,
             host_path=host_path,
