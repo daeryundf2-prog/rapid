@@ -13,6 +13,7 @@ import hashlib
 import io
 import json
 import os
+import shutil
 import sqlite3
 import subprocess
 import tempfile
@@ -22,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
-from rapidtriage.cli import build_parser, main
+from rapidtriage.cli import build_parser, main, validation
 from rapidtriage.core import telemetry
 from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata
 from rapidtriage.core.recovery import (
@@ -196,6 +197,63 @@ class SearchIndexCommandTests(_CliCase):
                 self.assertEqual(code, 2)
                 self.assertIn("run summary not readable", err)
         self.assertEqual(list(run.glob("*search*")), [])
+
+
+    def test_a_copied_run_is_indexed_in_the_copy(self) -> None:
+        """The copy's summary still names the original output_dir; the original must not change."""
+        run = build_fixture_run(self.dir)["run_dir"]
+        copy = self.dir / "copy"
+        shutil.copytree(run, copy)
+        for named in (copy, copy / "rapidtriage-run-summary.json"):
+            with self.subTest(named.name):
+                self.assertEqual(self.run_cli("search-index", named)[0], 0)
+                self.assertEqual([(folder / "rapidtriage-search.db").exists() for folder in (run, copy)], [False, True])
+                (copy / "rapidtriage-search.db").unlink()
+
+    def test_a_validation_diff_is_attached_to_the_named_copy(self) -> None:
+        run = build_fixture_run(self.dir)["run_dir"]
+        copy = self.dir / "copy"
+        shutil.copytree(run, copy)
+        diff = self.write_json("diff.json", {"command": "cross-tool-validate", "status": "pass"})
+        code, out, err = self.run_cli("run-attach-validation-diff", copy, "--diff-output", f"usn={diff}", "--json")
+        self.assertEqual(code, 0, err)
+        attached = Path(json.loads(out)["attached_outputs"][0]["attached_path"])
+        self.assertEqual((attached.parent, (run / "validation-diffs").exists()), ((copy / "validation-diffs").resolve(), False))
+
+
+class ImageWorkflowCommandTests(_CliCase):
+    def compare(self, rapid_rows: int, trusted_rows: int, *, last_hash: str = "a") -> dict:
+        paths = []
+        for name, count, last in (("rapid", rapid_rows, "a"), ("trusted", trusted_rows, last_hash)):
+            hashes = ["a"] * (count - 1) + [last]
+            path = self.dir / f"{name}.csv"
+            path.write_text(
+                "source_path,partition_start_sector,extracted_sha256\n" + "".join(f"f{i},63,{h * 64}\n" for i, h in enumerate(hashes)),
+                encoding="utf-8",
+            )
+            paths.append(path)
+        code, out, err = self.run_cli(
+            "image-workflow-validate", "--item-number", "24", "--rapid-output", paths[0], "--trusted-output", paths[1],
+            "--trusted-tool", "fls", "--json",
+        )
+        self.assertEqual(code, 0, err)
+        return json.loads(out)
+
+    def test_rows_behind_the_cap_are_never_a_pass(self) -> None:
+        cut = ["rapid-output-row-cap-truncated", "reference-output-row-cap-truncated"]
+        gap = "virtual-disk-trusted-conversion-diff-required"
+        with mock.patch.object(validation, "IMAGE_WORKFLOW_MAX_ROWS", 2):
+            for name, rows, last, status, blockers in (
+                ("exactly the cap", (2, 2), "a", "pass", []),
+                ("mismatch behind the cap", (3, 3), "b", "incomplete-row-cap-reached", [gap, *cut]),
+                ("one file cut", (2, 3), "a", "incomplete-row-cap-reached", [gap, cut[1]]),
+                ("mismatch before the cap", (2, 2), "b", "diffs-present", [gap]),
+            ):
+                with self.subTest(name):
+                    result = self.compare(*rows, last_hash=last)
+                    self.assertEqual((result["status"], result["commercial_grade_evidence"]), (status, status == "pass"))
+                    self.assertEqual(result["reportability_decision"]["blockers"], blockers)
+                    self.assertEqual((result["row_cap"], result["rapid_row_count"], result["trusted_row_count"]), (2, 2, 2))
 
 
 class TelemetryCommandTests(_CliCase):

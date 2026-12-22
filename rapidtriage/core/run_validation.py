@@ -32,8 +32,8 @@ def attach_validation_diff_outputs(
     outputs = summary.get("outputs")
     if not isinstance(outputs, dict):
         raise RunValidationAttachmentError("run summary does not include outputs")
-    output_dir = Path(str(summary.get("output_dir") or summary_path.parent)).expanduser().resolve()
-    output_dir.mkdir(parents=True, exist_ok=True)
+    # WHY: a copied or moved run still records the original output_dir; writing there would change another evidence run.
+    output_dir = summary_path.parent
     attachment_dir = output_dir / "validation-diffs"
     attachment_dir.mkdir(parents=True, exist_ok=True)
 

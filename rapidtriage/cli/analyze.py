@@ -119,7 +119,8 @@ def handle_search_index(args: argparse.Namespace, parser: argparse.ArgumentParse
             summary = json.loads(summary_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             parser.error(f"run summary not readable: {exc}")
-        output_dir = Path(str(summary.get("output_dir") or summary_path.parent)).expanduser().resolve()
+        # WHY: a copied or moved run still records the original output_dir; writing there would change another evidence run.
+        output_dir = summary_path.parent
         quiet = bool(args.json)
 
         def progress(message: str) -> None:
