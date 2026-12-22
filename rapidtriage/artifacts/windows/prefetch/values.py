@@ -68,6 +68,12 @@ def resolved_path_text(path: Path) -> str:
     return str(path.resolve())
 
 
+def mapping_field(row: Mapping[str, object], key: str) -> Mapping[str, object]:
+    """``row[key]`` when it holds a mapping, else an empty dict."""
+    value = row.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
 def first_alias(row: Mapping[str, object], *aliases: str) -> object:
     normalized = {normalize_key(key): value for key, value in row.items()}
     for alias in aliases:
@@ -151,10 +157,6 @@ def extract_utf16le_strings(blob: bytes, *, min_chars: int = 4) -> list[str]:
     if len(current) >= min_chars * 2:
         strings.append(current.decode("utf-16le", errors="ignore").strip("\x00"))
     return [item for item in strings if item]
-
-
-def windows_filetime_to_iso(value: int) -> str:
-    return filetime_to_iso(value)
 
 
 def parse_iso_datetime(value: str) -> datetime | None:

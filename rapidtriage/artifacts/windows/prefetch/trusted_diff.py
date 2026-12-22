@@ -8,6 +8,7 @@ from .constants import PREFETCH_TRUSTED_TOOLS
 from .values import (
     first_alias,
     first_present,
+    mapping_field,
     normalized_diff_list,
     normalized_diff_value,
     normalized_int_text,
@@ -48,21 +49,9 @@ def index_prefetch_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[
     grouped: dict[str, list[dict[str, str]]] = {}
     for row in rows:
         payload = prefetch_diff_row_payload(row)
-        version_metadata = (
-            payload.get("prefetch_version_metadata")
-            if isinstance(payload.get("prefetch_version_metadata"), Mapping)
-            else {}
-        )
-        compression = (
-            payload.get("prefetch_compression")
-            if isinstance(payload.get("prefetch_compression"), Mapping)
-            else {}
-        )
-        section_profile = (
-            payload.get("prefetch_section_bounds_profile")
-            if isinstance(payload.get("prefetch_section_bounds_profile"), Mapping)
-            else {}
-        )
+        version_metadata = mapping_field(payload, "prefetch_version_metadata")
+        compression = mapping_field(payload, "prefetch_compression")
+        section_profile = mapping_field(payload, "prefetch_section_bounds_profile")
         executable = normalized_diff_value(
             first_alias(payload, "executable_hint", "executable", "filename", "application_name", "executable_name")
         )
@@ -70,7 +59,7 @@ def index_prefetch_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[
         key = "|".join(item for item in (executable, pf_hash) if item)
         if not key:
             continue
-        source_hashes = payload.get("source_hashes") if isinstance(payload.get("source_hashes"), Mapping) else {}
+        source_hashes = mapping_field(payload, "source_hashes")
         grouped.setdefault(key, []).append({
             "executable": executable,
             "prefetch_hash": pf_hash,

@@ -26,7 +26,12 @@ from .review import (
     with_prefetch_depth_manifest,
 )
 from .scca import prefetch_volume_device_path
-from .values import executable_hint, prefetch_hash_hint, resolved_path_text
+from .values import (
+    executable_hint,
+    mapping_field,
+    prefetch_hash_hint,
+    resolved_path_text,
+)
 
 
 def build_prefetch_invalid_content_record(
@@ -56,7 +61,7 @@ def build_prefetch_invalid_content_record(
             return source
         prefix, source_hashes = source.read(), source.hashes
     content = sniff_content_kind(prefix)
-    decompression = header.get("prefetch_decompression") if isinstance(header.get("prefetch_decompression"), Mapping) else {}
+    decompression = mapping_field(header, "prefetch_decompression")
     content_kind = str(content["kind"])
     size_exceeded = bool(header.get("prefetch_size_exceeded"))
     incomplete = header.get("prefetch_incomplete_input") if isinstance(header.get("prefetch_incomplete_input"), Mapping) else None
