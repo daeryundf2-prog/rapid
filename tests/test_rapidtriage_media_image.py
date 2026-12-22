@@ -79,7 +79,7 @@ class RapidTriageExifGpsProfileTests(unittest.TestCase):
             path = Path(tmp_dir) / "gps.jpg"
             path.write_bytes(b"\xff\xd8\xff\xd9")
 
-            with patch("rapidtriage.artifacts.media.Image", FakeImageModule):
+            with patch("rapidtriage.artifacts.media.pixels.Image", FakeImageModule):
                 profile = extract_exif_gps_profile(path)
 
             self.assertEqual(profile["status"], "parsed")
@@ -358,7 +358,7 @@ class RapidTriageMediaImageTests(unittest.TestCase):
     def test_average_hash_does_not_require_numpy_mean_or_flatten(self) -> None:
         image = FakeMatrix()
 
-        with patch("rapidtriage.artifacts.media.cv2.resize", return_value=FakeMatrix()):
+        with patch("rapidtriage.artifacts.media.pixels.cv2.resize", return_value=FakeMatrix()):
             perceptual_hash = average_hash(image)
 
         self.assertEqual(len(perceptual_hash), 16)
@@ -418,7 +418,7 @@ class RapidTriageMediaImageTests(unittest.TestCase):
             (root / "sample.jpg").write_bytes(b"jpg")
             os.utime(root, (old, old))  # FAT on Windows may not update a folder's mtime at all
             with patch(
-                "rapidtriage.artifacts.media.build_image_record", side_effect=lambda path, **_: load_ocr_sidecar(path)
+                "rapidtriage.artifacts.media.provider.build_image_record", side_effect=lambda path, **_: load_ocr_sidecar(path)
             ):
                 sidecars = list(MediaImageProvider().collect(root))
             self.assertEqual(sidecars, [{}, {}])
@@ -439,7 +439,7 @@ class RapidTriageMediaImageTests(unittest.TestCase):
                 listed.append(path)
                 return real_listdir(path)
 
-            with patch("rapidtriage.artifacts.media.os.listdir", side_effect=counting_listdir):
+            with patch("rapidtriage.artifacts.media.text_sidecars.os.listdir", side_effect=counting_listdir):
                 texts = [load_ocr_sidecar(root / f"img{n}.png").get("text") for n in range(200)]
             self.assertEqual(texts, [f"text {n}" for n in range(100)] + [None] * 100)
             self.assertEqual(len(listed), 1)  # one listing for the folder, not one per image

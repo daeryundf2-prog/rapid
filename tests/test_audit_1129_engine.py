@@ -172,7 +172,7 @@ class SixteenBitColourTests(unittest.TestCase):
             path = Path(temp) / "neutral.png"
             Image.new("I;16", (16, 16), 16448).save(path)  # 16448 / 257 = 64 = 0x40
             signatures = {"default": media.build_image_record(path).details["color_signature"]}
-            with patch.object(media, "cv2", media.PillowCv2Compat()):
+            with patch.object(media.pixels, "cv2", media.PillowCv2Compat()):
                 signatures["pillow-shim"] = media.build_image_record(path).details["color_signature"]
             image, error = media.pillow_decode_as_bgr(path)
             self.assertEqual(error, "")

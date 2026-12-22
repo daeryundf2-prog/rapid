@@ -121,7 +121,9 @@ class MediaCollectorRegressionTests(unittest.TestCase):
         Image.new("RGB", (4, 3)).save(image)
         (self.root / "clip.mp4").write_bytes(b"synthetic")
         for limit, value in (("IMAGE_MAX_PIXELS", 10), ("IMAGE_MAX_SOURCE_BYTES", image.stat().st_size - 1)):
-            with self.subTest(limit=limit), patch.object(media, limit, value):
+            with self.subTest(limit=limit), patch.object(media.pixels, limit, value), patch.object(
+                media.records, limit, value, create=True
+            ):
                 video, still = media.MediaImageProvider().collect(self.root)
                 preview = video.details["preview_sidecars"][0]["image_profile"]
                 self.assertEqual(still.details["decode_status"], "skipped-too-large")
@@ -136,8 +138,10 @@ class MediaCollectorRegressionTests(unittest.TestCase):
         Image.new("RGB", (4, 3)).save(poster)
         (self.root / "clip.mp4").write_bytes(b"synthetic video")
         with (
-            patch.object(media, "IMAGE_MAX_SOURCE_BYTES", poster.stat().st_size - 1),
-            patch.object(media, "open_evidence_image", side_effect=AssertionError("opened over the byte cap")),
+            patch.object(media.pixels, "IMAGE_MAX_SOURCE_BYTES", poster.stat().st_size - 1),
+            patch.object(media.records, "IMAGE_MAX_SOURCE_BYTES", poster.stat().st_size - 1),
+            patch.object(media.pixels, "open_evidence_image", side_effect=AssertionError("opened over the byte cap")),
+            patch.object(media.exif_profile, "open_evidence_image", side_effect=AssertionError("opened over the byte cap")),
         ):
             video, still = media.MediaImageProvider().collect(self.root)
         profile = video.details["preview_sidecars"][0]["image_profile"]
@@ -151,11 +155,15 @@ class MediaCollectorRegressionTests(unittest.TestCase):
         Image.new("RGB", (4, 3), "blue").save(source, lossless=True)
         if not media.image_decoder_available() or isinstance(media.cv2, media.PillowCv2Compat):
             self.skipTest("OpenCV is not installed")
-        with patch.object(media, "pillow_image", return_value=None):
+        with (
+            patch.object(media.pixels, "pillow_image", return_value=None),
+            patch.object(media.exif_profile, "pillow_image", return_value=None),
+            patch.object(media.records, "pillow_image", return_value=None),
+        ):
             still, = media.MediaImageProvider().collect(self.root)
             self.assertTrue(still.details["decoded"])
             self.assertEqual((still.details["width"], still.details["height"]), (4, 3))
-            with patch.object(media, "IMAGE_MAX_PIXELS", 10):
+            with patch.object(media.pixels, "IMAGE_MAX_PIXELS", 10):
                 capped, = media.MediaImageProvider().collect(self.root)
             self.assertFalse(capped.details["decoded"])
             self.assertEqual(capped.details["decode_status"], "skipped-too-large")
@@ -165,8 +173,10 @@ class MediaCollectorRegressionTests(unittest.TestCase):
         source = self.root / "broken.jpg"
         source.write_bytes(b"\xff\xd8\xffsynthetic broken JPEG")
         for byte_limit in (media.IMAGE_MAX_SOURCE_BYTES, source.stat().st_size - 1):
-            with self.subTest(byte_limit=byte_limit), patch.object(media, "IMAGE_MAX_SOURCE_BYTES", byte_limit), patch.object(
-                media, "decode_image", side_effect=AssertionError("entered pixel decoder after header failure")
+            with self.subTest(byte_limit=byte_limit), patch.object(
+                media.pixels, "IMAGE_MAX_SOURCE_BYTES", byte_limit
+            ), patch.object(media.records, "IMAGE_MAX_SOURCE_BYTES", byte_limit), patch.object(
+                media.records, "decode_image", side_effect=AssertionError("entered pixel decoder after header failure")
             ):
                 row, = media.MediaImageProvider().collect(self.root)
                 self.assertEqual(row.artifact_type, "media-image-unreadable")
@@ -185,7 +195,9 @@ class MediaCollectorRegressionTests(unittest.TestCase):
             box(b"ftyp", b"heic" + bytes(4) + b"mif1heic")
             + box(b"meta", bytes(4) + box(b"iprp", box(b"ipco", extent)))
         )
-        with patch.object(media, "IMAGE_MAX_SOURCE_BYTES", 12), patch.object(media.Image, "open", side_effect=OSError):
+        with patch.object(media.pixels, "IMAGE_MAX_SOURCE_BYTES", 12), patch.object(
+            media.records, "IMAGE_MAX_SOURCE_BYTES", 12
+        ), patch.object(media.Image, "open", side_effect=OSError):
             row, = media.MediaImageProvider().collect(self.root)
         self.assertEqual(row.artifact_type, "media-image")
         self.assertEqual(row.details["decode_status"], "skipped-too-large")
@@ -196,10 +208,10 @@ class MediaCollectorRegressionTests(unittest.TestCase):
         # a genuinely missing header reader, not the late-availability case in test_web_pillow.py.
         source = self.root / "frame.png"
         Image.new("RGB", (4, 3)).save(source)
-        with patch.object(media, "IMAGE_MAX_PIXELS", 10), patch.object(media, "Image", None), patch.dict(
+        with patch.object(media.pixels, "IMAGE_MAX_PIXELS", 10), patch.object(media.pixels, "Image", None), patch.dict(
             sys.modules, {"PIL": None, "PIL.Image": None}
         ), patch.object(
-            media, "decode_image", side_effect=AssertionError("entered pixel decoder without checking dimensions")
+            media.records, "decode_image", side_effect=AssertionError("entered pixel decoder without checking dimensions")
         ):
             row = media.build_image_record(source, media_hash_profile="evidence")
         self.assertFalse(row.details["decoded"])

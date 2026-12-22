@@ -49,5 +49,5 @@ class GrayscaleProperties(unittest.TestCase):
             image, error = media.pillow_decode_as_bgr(path)
             self.assertEqual(error, "")
             self.assertEqual(media.color_signature(image), signature)
-            with patch.object(media, "cv2", media.PillowCv2Compat()):
+            with patch.object(media.pixels, "cv2", media.PillowCv2Compat()):
                 self.assertEqual(media.build_image_record(path).details["color_signature"], signature)

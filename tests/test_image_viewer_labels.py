@@ -62,7 +62,7 @@ class ColourSignatureTests(unittest.TestCase):
 
     def test_signature_is_the_same_through_the_pillow_shim(self) -> None:
         opencv = self.details(self.blue)["color_signature"]
-        with patch.object(media, "cv2", media.PillowCv2Compat()):
+        with patch.object(media.pixels, "cv2", media.PillowCv2Compat()):
             pillow = self.details(self.blue)["color_signature"]
         self.assertEqual(opencv, pillow)
         self.assertEqual(len(str(pillow)), 24)

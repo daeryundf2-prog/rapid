@@ -114,11 +114,11 @@ class MediaScanParityTests(unittest.TestCase):
             structure = media.scan_image_structure(path)
         options = dict(width=7, height=5, structure=structure, classification={"label": "합성"})
         with patch.dict(os.environ, {ENGINE: "python"}):
-            with patch.object(media, "read_prefix_tail", wraps=media.read_prefix_tail) as reference_read:
+            with patch.object(media.byte_scan, "read_prefix_tail", wraps=media.read_prefix_tail) as reference_read:
                 expected = media.image_byte_profiles(path, **options)
             reference_read.assert_called()
         with patch.dict(os.environ, {ENGINE: "rust"}):
-            with patch.object(media, "read_prefix_tail", side_effect=AssertionError("fell back to Python")):
+            with patch.object(media.byte_scan, "read_prefix_tail", side_effect=AssertionError("fell back to Python")):
                 actual = media.image_byte_profiles(path, **options)
         # WHY: Compare the JSON bytes so key order, float representation and Unicode all count.
         self.assertEqual(json.dumps(actual, ensure_ascii=False).encode(), json.dumps(expected, ensure_ascii=False).encode())
@@ -161,7 +161,7 @@ class MediaScanParityTests(unittest.TestCase):
             )
         with (
             patch.dict(os.environ, {ENGINE: "rust"}),
-            patch.object(media, "read_prefix_tail", side_effect=AssertionError("fell back to Python")),
+            patch.object(media.byte_scan, "read_prefix_tail", side_effect=AssertionError("fell back to Python")),
         ):
             actual = (
                 media.steganography_suspicion_profile(path, width=7, height=5),
@@ -204,11 +204,11 @@ class MediaScanParityTests(unittest.TestCase):
         source.mkdir()
         original = source / "first.jpg"
         original.write_bytes(b"\xff\xd8\xff\xd9")
-        with patch.object(media, "_media_scanner") as scanner:
+        with patch.object(media.byte_scan, "_media_scanner") as scanner:
             scanner.return_value.scan.side_effect = OSError("synthetic read error")
             first = self.run_image_stage("rust")
         self.assertEqual(first["executed"], "python")
-        with patch.object(media, "image_byte_profiles", wraps=media.image_byte_profiles) as scan:
+        with patch.object(media.records, "image_byte_profiles", wraps=media.image_byte_profiles) as scan:
             reused = self.run_image_stage("rust")
             scan.assert_not_called()
         self.assertEqual((reused["selected"], reused["executed"]), ("rust", "python"))
@@ -269,7 +269,7 @@ class MediaScanParityTests(unittest.TestCase):
         original_id = payload["artifacts"][0]["artifact_record"]["artifact_id"]
         payload.pop("media_scan_builds", None)
         checkpoint.write_text(json.dumps(payload), encoding="utf-8")
-        with patch.object(media, "image_byte_profiles", wraps=media.image_byte_profiles) as scan:
+        with patch.object(media.records, "image_byte_profiles", wraps=media.image_byte_profiles) as scan:
             receipt = self.run_image_stage("rust")
             scan.assert_called_once()
         self.assertEqual(receipt["executed"], "rust")
@@ -293,7 +293,7 @@ class MediaScanParityTests(unittest.TestCase):
                     payload = json.loads(checkpoint.read_bytes())
                     payload["media_scan_builds"] = {"missing-reference": {}, "legacy-array": [], "malformed-array": [{}]}[damage]
                     checkpoint.write_text(json.dumps(payload), encoding="utf-8")
-                with patch.object(media, "image_byte_profiles", wraps=media.image_byte_profiles) as scan:
+                with patch.object(media.records, "image_byte_profiles", wraps=media.image_byte_profiles) as scan:
                     receipt = self.run_image_stage("rust")
                 self.assertEqual(scan.call_count, 2)
                 self.assertEqual([(b["engine"], b["row_count"]) for b in receipt["row_builds"]], [("rust", 2)])
@@ -307,7 +307,7 @@ class MediaScanParityTests(unittest.TestCase):
         with patch.dict(os.environ, {ENGINE: "rust"}):
             files.enable_evidence_path_cache()
             self.addCleanup(files.disable_evidence_path_cache)
-            with patch.object(media, "_media_scanner") as factory:
+            with patch.object(media.byte_scan, "_media_scanner") as factory:
                 factory.return_value.scan.side_effect = OSError("synthetic descriptor read failure", str(path))
                 actual = media.image_byte_profiles(path, **options)
             factory.return_value.scan.assert_called_once()
@@ -324,7 +324,7 @@ class MediaScanParityTests(unittest.TestCase):
         options = dict(width=None, height=None, structure={}, classification={})
         with patch.dict(os.environ, {ENGINE: "python"}):
             expected = media.image_byte_profiles(path, **options)
-        with patch.dict(os.environ, {ENGINE: "rust"}), patch.object(media, "_media_scanner") as factory:
+        with patch.dict(os.environ, {ENGINE: "rust"}), patch.object(media.byte_scan, "_media_scanner") as factory:
             factory.return_value.scan.side_effect = PanicException("synthetic panic")
             self.assertEqual(json.dumps(media.image_byte_profiles(path, **options)), json.dumps(expected))
             factory.return_value.scan.side_effect = KeyboardInterrupt()
@@ -347,7 +347,7 @@ class MediaScanParityTests(unittest.TestCase):
                     stream.write(b"x")
                 return result
 
-            with patch.object(media, "_media_scanner", return_value=SimpleNamespace(scan=change_after_read)):
+            with patch.object(media.byte_scan, "_media_scanner", return_value=SimpleNamespace(scan=change_after_read)):
                 stego, authenticity = media.image_byte_profiles(
                     snapshot, width=None, height=None, structure={}, classification={},
                 )

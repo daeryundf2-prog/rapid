@@ -1,0 +1,212 @@
+"""ISO base media boxes: HEIF brands and the MP4 movie header."""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import mmap
+import os
+import struct
+from collections.abc import Iterator, Mapping
+from pathlib import Path
+
+from .constants import (
+    AVIF_BRANDS,
+    HEIC_BRANDS,
+    HEIF_GENERIC_BRANDS,
+    MP4_BOX_INVENTORY_LIMIT,
+    MP4_EPOCH,
+    MP4_MOOV_MAX_BYTES,
+    MP4_TOP_LEVEL_BOX_LIMIT,
+)
+
+
+def fourcc_text(raw: bytes) -> str:
+    return raw.decode("latin-1")
+
+
+def parse_ftyp_box(blob: bytes) -> dict[str, object] | None:
+    """Parse an ``ftyp`` box at offset 0 honoring its declared size."""
+    if len(blob) < 16 or blob[4:8] != b"ftyp":
+        return None
+    size = int.from_bytes(blob[0:4], "big")
+    header = 8
+    if size == 1:
+        size = int.from_bytes(blob[8:16], "big")
+        header = 16
+    elif size == 0:
+        size = len(blob)
+    if size < header + 8:
+        return {"status": "truncated-or-invalid", "box_size": size, "major_brand": "", "minor_version": None, "compatible_brands": []}
+    end = min(size, len(blob))
+    major = fourcc_text(blob[header : header + 4])
+    minor = int.from_bytes(blob[header + 4 : header + 8], "big")
+    compatible = [fourcc_text(blob[offset : offset + 4]) for offset in range(header + 8, end - 3, 4)]
+    return {
+        "status": "parsed" if size <= len(blob) else "truncated-in-scan-window",
+        "box_size": size,
+        "major_brand": major,
+        "minor_version": minor,
+        "compatible_brands": compatible,
+    }
+
+
+def heif_brand_format(ftyp: Mapping[str, object] | None) -> str:
+    if not ftyp:
+        return ""
+    major = str(ftyp.get("major_brand") or "")
+    compatible = [str(item) for item in ftyp.get("compatible_brands") or []]
+    if major in AVIF_BRANDS:
+        return "avif"
+    if major in HEIC_BRANDS:
+        return "heic"
+    if major in HEIF_GENERIC_BRANDS:
+        if any(brand in HEIC_BRANDS for brand in compatible):
+            return "heic"
+        if any(brand in AVIF_BRANDS for brand in compatible):
+            return "avif"
+        return "heif"
+    if any(brand in HEIC_BRANDS for brand in compatible):
+        return "heic"
+    if any(brand in AVIF_BRANDS for brand in compatible):
+        return "avif"
+    return ""
+
+
+@contextlib.contextmanager
+def mapped_file(path: Path) -> Iterator[bytes]:
+    """Read-only memory map of ``path`` (``b""`` for empty/unreadable files)."""
+    handle = None
+    mapped = None
+    try:
+        try:
+            handle = path.open("rb")
+            if os.fstat(handle.fileno()).st_size > 0:
+                mapped = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
+        except (OSError, ValueError):
+            mapped = None
+        yield mapped if mapped is not None else b""  # type: ignore[misc]
+    finally:
+        if mapped is not None:
+            mapped.close()
+        if handle is not None:
+            handle.close()
+
+
+def iter_bmff_boxes(buf: bytes, start: int, end: int, *, limit: int) -> list[dict[str, object]]:
+    """Walk sibling ISO-BMFF boxes in ``buf[start:end]`` honoring 64-bit and 0 sizes."""
+    boxes: list[dict[str, object]] = []
+    offset = start
+    end = min(end, len(buf))
+    while offset + 8 <= end and len(boxes) < limit:
+        size = int.from_bytes(buf[offset : offset + 4], "big")
+        box_type = fourcc_text(bytes(buf[offset + 4 : offset + 8]))
+        header_size = 8
+        if size == 1:
+            if offset + 16 > end:
+                boxes.append({"offset": offset, "type": box_type, "size": size, "header_size": 16, "parse_status": "truncated-or-invalid"})
+                break
+            size = int.from_bytes(buf[offset + 8 : offset + 16], "big")
+            header_size = 16
+        elif size == 0:
+            size = end - offset
+        if size < header_size or offset + size > end or not all(32 <= ord(ch) <= 126 for ch in box_type):
+            boxes.append({"offset": offset, "type": box_type, "size": size, "header_size": header_size, "parse_status": "truncated-or-invalid"})
+            break
+        boxes.append(
+            {
+                "offset": offset,
+                "type": box_type,
+                "size": size,
+                "header_size": header_size,
+                "payload_offset": offset + header_size,
+                "payload_size": size - header_size,
+                "parse_status": "bounded",
+            }
+        )
+        offset += size
+    return boxes
+
+
+def mp4_time_iso(seconds: int) -> str:
+    if seconds <= 0:
+        return ""
+    try:
+        value = MP4_EPOCH + dt.timedelta(seconds=seconds)
+    except OverflowError:
+        return ""
+    if value > dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=1):
+        return ""
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def parse_mvhd_payload(payload: bytes, *, box_offset: int, box_size: int) -> dict[str, object]:
+    if len(payload) < 4:
+        return {"status": "truncated-or-invalid", "box_offset": box_offset, "box_size": box_size}
+    version = payload[0]
+    if version == 0 and len(payload) >= 20:
+        creation, modification, timescale, duration = struct.unpack(">IIII", payload[4:20])
+    elif version == 1 and len(payload) >= 32:
+        creation, modification = struct.unpack(">QQ", payload[4:20])
+        timescale = int.from_bytes(payload[20:24], "big")
+        duration = int.from_bytes(payload[24:32], "big")
+    else:
+        return {"status": "unsupported-version", "version": version, "box_offset": box_offset}
+    seconds = round(duration / timescale, 6) if timescale else None
+    return {
+        "status": "parsed" if seconds is not None else "timescale-zero",
+        "box_offset": box_offset,
+        "box_size": box_size,
+        "version": version,
+        "creation_time_raw": creation,
+        "modification_time_raw": modification,
+        "creation_time": mp4_time_iso(creation),
+        "modification_time": mp4_time_iso(modification),
+        "time_basis": "mp4-1904-epoch-utc-by-spec",
+        "timescale": timescale,
+        "duration_units": duration,
+        "estimated_duration_seconds": seconds,
+        "validation_status": "triage-container-metadata",
+    }
+
+
+def mp4_file_profile(path: Path, *, media_kind: str) -> dict[str, object]:
+    suffix = path.suffix.lower()
+    with mapped_file(path) as buf:
+        size = len(buf)
+        boxes = iter_bmff_boxes(buf, 0, size, limit=MP4_TOP_LEVEL_BOX_LIMIT)
+        ftyp = parse_ftyp_box(bytes(buf[:4096])) or {}
+        mvhd: dict[str, object] = {"status": "not-found"}
+        moov = next((box for box in boxes if box.get("type") == "moov" and box.get("parse_status") == "bounded"), None)
+        if moov is not None:
+            moov_start = int(moov["payload_offset"])
+            moov_end = moov_start + min(int(moov["payload_size"]), MP4_MOOV_MAX_BYTES)
+            children = iter_bmff_boxes(buf, moov_start, moov_end, limit=4096)
+            child = next((box for box in children if box.get("type") == "mvhd" and box.get("parse_status") == "bounded"), None)
+            if child is not None:
+                payload = bytes(buf[int(child["payload_offset"]) : int(child["payload_offset"]) + min(int(child["payload_size"]), 256)])
+                mvhd = parse_mvhd_payload(payload, box_offset=int(child["offset"]), box_size=int(child["size"]))
+            elif any(box.get("parse_status") != "bounded" for box in children):
+                mvhd = {"status": "moov-children-truncated"}
+    truncated = bool(boxes) and boxes[-1].get("parse_status") != "bounded"
+    return {
+        "profile_version": "media-container-profile-v2",
+        "media_kind": media_kind,
+        "container_hint": "mp4-family" if suffix in {".mp4", ".m4v", ".mov", ".m4a", ".3gp"} else suffix.lstrip("."),
+        "parse_status": "ftyp-header-parsed" if ftyp else "bmff-boxes-parsed",
+        "major_brand": ftyp.get("major_brand", ""),
+        "minor_version": ftyp.get("minor_version"),
+        "compatible_brands": list(ftyp.get("compatible_brands") or []),
+        "ftyp_box_size": ftyp.get("box_size"),
+        "box_inventory": boxes[:MP4_BOX_INVENTORY_LIMIT],
+        "box_count": len(boxes),
+        "box_inventory_truncated": len(boxes) > MP4_BOX_INVENTORY_LIMIT,
+        "box_walk_status": "truncated-or-invalid-box" if truncated else "complete",
+        "box_walk_limit_reached": len(boxes) >= MP4_TOP_LEVEL_BOX_LIMIT,
+        "mvhd_profile": mvhd,
+        "file_size": size,
+    }
+
+
+def is_bmff_header(blob: bytes) -> bool:
+    return len(blob) >= 8 and blob[4:8] in {b"ftyp", b"moov", b"mdat", b"wide", b"free", b"skip", b"pnot"}
