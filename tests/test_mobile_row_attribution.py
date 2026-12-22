@@ -1,0 +1,42 @@
+"""Rows of mobile exports and backups say only what the source states: service, place, duration, direction and time."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from rapidtriage.artifacts.mobile.detect import detect_artifact_type
+from rapidtriage.artifacts.mobile.helpers import normalize_keys
+from rapidtriage.artifacts.mobile.normalize import normalize_mobile_row
+
+
+def normalized(row: dict[str, object], name: str) -> tuple[str, dict[str, object]]:
+    keys = normalize_keys(row)
+    kind = detect_artifact_type(keys, Path(name))
+    return kind, normalize_mobile_row(kind, keys, Path(name))
+
+
+class MobileRowAttributionTests(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def test_the_words_of_a_message_do_not_name_its_service(self) -> None:
+        """Android Telephony.TextBasedSmsColumns: ``address`` and ``body`` are free text; services send their login codes
+        by text message under their own name (3GPP TS 23.040, 9.1.2.5: alphanumeric sender)."""
+        sms = {"Date": "2024-01-01T00:00:00Z", "From": "+821012345678", "To": "+821087654321", "Body": "install WhatsApp now"}
+        for change in ({}, {"From": "Telegram", "Body": "Login code: 12345"}, {"Participants": "Kim; Line Lee"}, {"Chat Name": "Discord"}):
+            with self.subTest(change):
+                kind, details = normalized({**sms, **change}, "sms.csv")
+                self.assertEqual((kind, details["service"], details["service_family"]), ("mobile-message", "", "unknown-chat"))
+                self.assertNotIn("messenger-app-conversation", details["risk_flags"])
+        for change in ({"Application": "com.whatsapp"}, {"From": "821012345678@s.whatsapp.net"}, {"Service": "WhatsApp"}):
+            with self.subTest(change):
+                self.assertEqual(normalized({**sms, **change}, "sms.csv")[1]["service"], "WhatsApp")
+        self.assertEqual(normalized(sms, "WhatsApp/messages.csv")[1]["service"], "WhatsApp")
+
+
+if __name__ == "__main__":
+    unittest.main()

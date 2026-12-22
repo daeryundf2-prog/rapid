@@ -8,6 +8,7 @@ from .._shared import normalize_key, optional_text
 from .constants import (
     MEDIA_REFERENCE_KEYS,
     MESSAGE_ID_KEYS,
+    MESSAGE_TEXT_KEYS,
     REACTION_KEYS,
     TIMESTAMP_KEYS,
 )
@@ -89,7 +90,7 @@ DISAPPEARING_TIMER_KEYS = ("expiresin", "expiretimer", "ephemeralduration", "dis
 
 
 def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object]:
-    text = optional_text(first_value(row, ("messagetext", "messagebody", "body", "message", "content", "text", "snippet", "chat")))
+    text = optional_text(first_value(row, MESSAGE_TEXT_KEYS))
     # Participant lists establish membership, not who sent or received this record.
     sender = optional_text(first_value(row, ("sender", "from", "fromphone", "author")))
     recipient = optional_text(first_value(row, ("recipient", "to", "tophone", "destination")))
