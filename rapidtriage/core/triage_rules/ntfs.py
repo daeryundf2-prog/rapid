@@ -165,20 +165,31 @@ class _UsnMftJoin(Rule):
 
 @register("ntfs.fn_manipulation")
 class FnManipulation(_UsnMftJoin):
-    """After a USN RENAME_NEW_NAME the $FN change time should follow the rename; a $FN time far from it suggests $FN timestomping."""
+    """$FN Created of a renamed file earlier than its creation in the journal: $SI was set back before the rename.
+
+    A rename copies the $SI times, as they were before it, to $FN; they lie before the rename for every file. Only a
+    creation time that is also earlier than the USN FILE_CREATE of the file was set by a program.
+    """
 
     def wants(self, reasons: str) -> bool:
-        return "RENAME_NEW_NAME" in reasons
+        return "FILE_CREATE" in reasons or "RENAME_NEW_NAME" in reasons
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         tolerance = dt.timedelta(seconds=float(self.param("tolerance_seconds", 2)))
-        latest: dict[EntryKey, tuple[RowRef, dt.datetime, str, dt.datetime | None]] = {}
-        for ref, key, moment, _reasons, path, times in self.joined():
-            if key not in latest or moment > latest[key][1]:
-                latest[key] = (ref, moment, path, times.get("fn_mft_modified_at"))
-        for ref, moment, path, fn_changed in latest.values():
-            if fn_changed is not None and fn_changed < moment - tolerance:
-                yield ref, RuleResult(evidence(path=path, rename_at=moment, fn_mft_modified_at=fn_changed), note="마지막 이름 변경보다 $FN 변경 시각이 앞섬")
+        created: dict[EntryKey, dt.datetime] = {}
+        renamed: dict[EntryKey, tuple[RowRef, dt.datetime, str, dt.datetime | None]] = {}
+        for ref, key, moment, reasons, path, times in self.joined():
+            if "FILE_CREATE" in reasons:
+                created[key] = min(moment, created.get(key, moment))
+            if "RENAME_NEW_NAME" in reasons and (key not in renamed or moment > renamed[key][1]):
+                renamed[key] = (ref, moment, path, times.get("fn_created_at"))
+        for key, (ref, moment, path, fn_created) in renamed.items():
+            usn_created = created.get(key)
+            if usn_created is not None and fn_created is not None and usn_created <= moment and fn_created < usn_created - tolerance:
+                yield ref, RuleResult(
+                    evidence(path=path, usn_created_at=usn_created, rename_at=moment, fn_created_at=fn_created),
+                    note="USN에 기록된 파일 생성보다 $FN 생성 시각이 앞섬",
+                )
 
 
 @register("ntfs.usn_basic_info_change")

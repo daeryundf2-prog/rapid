@@ -1,5 +1,5 @@
 {
- "version": "151392b422947546",
+ "version": "0e79ebbff74c680d",
  "families": [
   {
    "id": "sam-account",
@@ -20880,16 +20880,13 @@
    "family": "mft",
    "grade": "B",
    "label_ko": "$FN 시각 조작 의심",
-   "rationale_ko": "USN RENAME_NEW_NAME 이후에도 $FN 변경 시각이 이름 변경보다 앞섬: 고급 타임스톰핑.",
-   "false_positive_ko": "정상 이동, USN 보존 범위.",
+   "rationale_ko": "이름이 바뀐 파일의 $FN 생성 시각이 USN에 기록된 생성(FILE_CREATE)보다 앞섬: 이름 변경 때 $SI 시각이 $FN에 복사되므로, 그 전에 $SI 생성 시각이 과거로 설정됨.",
+   "false_positive_ko": "원본 시각을 넣은 뒤 이름을 바꾸는 압축 해제·설치·동기화 프로그램, 같은 이름을 15초 안에 다시 만든 파일(터널링).",
    "sources": [
-    "https://www.inversecos.com/2022/04/defence-evasion-technique-timestomping.html",
-    "https://opus.bibliothek.uni-augsburg.de/opus4/117569",
-    "https://andreafortuna.org/2017/10/18/windows-forensics-usn-journal/",
-    "https://www.sans.org/blog/ntfs-i30-index-attributes-evidence-of-deleted-and-overwritten-files/",
-    "https://andreafortuna.org/2019/09/26/windows-forensics-analysis-of-recycle-bin-artifacts/"
+    "https://doi.org/10.1145/3465481.3470016",
+    "https://www.inversecos.com/2022/04/defence-evasion-technique-timestomping.html"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "tolerance_seconds": 2

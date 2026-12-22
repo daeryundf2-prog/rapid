@@ -284,11 +284,11 @@ class UsnReasonTests(unittest.TestCase):
                 self.assertEqual((details["reason"], details["raw"]["UpdateReasons"]), (text, text))
 
     def test_rename_rule_joins_the_mft_and_usn_exports(self) -> None:
-        """The $FN change time (6 January) lies before the rename (9 January)."""
-        rows = self.collect(["RenameNewName|Close", "DataExtend|Close"], {**LIVE, **BLANK})
+        """The journal has the creation and the rename on 9 January, $FN says that the file was created on 1 January."""
+        rows = self.collect(["FileCreate", "RenameNewName|Close", "DataExtend|Close"], {**LIVE, **BLANK})
         self.assertEqual(self.flagged(rows, "ntfs.fn_manipulation"), ["RenameNewName|Close"])
-        followed = self.collect(["RenameNewName|Close"], {**LIVE, **BLANK, "LastRecordChange0x30": stamp(9)})
-        self.assertEqual(self.flagged(followed, "ntfs.fn_manipulation"), [])
+        renamed = self.collect(["RenameNewName|Close"], {**LIVE, **BLANK})
+        self.assertEqual(self.flagged(renamed, "ntfs.fn_manipulation"), [])
 
     def test_exports_are_joined_by_file_reference_and_volume(self) -> None:
         """$SI modified is 5 January, the attribute change 9 January. NTFS raises the sequence number when it frees a record."""
