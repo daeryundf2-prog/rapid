@@ -87,6 +87,7 @@ def load_known_good_hash_feeds(
     feed_summaries: list[dict[str, object]] = []
     duplicate_count = 0
     rejected_token_count = 0
+    malicious: set[tuple[str, str]] = set()
 
     for feed_path, parsed_feed in _parsed_feeds(paths, archived):
         feed_paths.append(feed_path)
@@ -95,6 +96,12 @@ def load_known_good_hash_feeds(
         accepted_for_feed = 0
         rejected_for_feed = 0
         duplicates_for_feed = 0
+        # WHY: the NSRL RDS also lists malicious files (NIST, FILE record, SpecialCode M); no feed can make them known good.
+        malicious_in_feed = nsrl_malicious_hashes(raw_records)
+        malicious |= malicious_in_feed
+        for algorithm, value in malicious_in_feed:
+            index[algorithm].discard(value)
+            source_index[algorithm].pop(value, None)
         for record in raw_records:
             if not isinstance(record, Mapping):
                 rejected_for_feed += 1
@@ -104,6 +111,8 @@ def load_known_good_hash_feeds(
                 rejected_for_feed += 1
                 continue
             algorithm, value = normalized
+            if normalized in malicious:
+                continue
             if value in index[algorithm]:
                 duplicates_for_feed += 1
                 continue
@@ -125,6 +134,7 @@ def load_known_good_hash_feeds(
             "accepted_hash_count": accepted_for_feed,
             "duplicate_hash_count": duplicates_for_feed,
             "rejected_token_count": rejected_for_feed,
+            "malicious_hash_count": len(malicious_in_feed),
             "cumulative_hash_count_before": before_count,
             "cumulative_hash_count_after": after_count,
         }
@@ -147,6 +157,18 @@ def load_known_good_hash_feeds(
         "duplicate_count": duplicate_count,
         "rejected_token_count": rejected_token_count,
     }
+
+
+def nsrl_malicious_hashes(records: Sequence[object]) -> set[tuple[str, str]]:
+    """``(algorithm, hash)`` of every NSRL file that a row marks malicious (SpecialCode M), whatever its other rows say."""
+    marked = set()
+    for record in records:
+        source = record.get("source") if isinstance(record, Mapping) else None
+        if isinstance(source, Mapping) and str(source.get("nsrl_special_code") or "").strip().upper() == "M":
+            normalized = normalize_known_good_hash(str(record.get("token") or ""))  # type: ignore[union-attr]
+            if normalized is not None:
+                marked.add(normalized)
+    return marked
 
 
 def expand_known_good_hash_feed_paths(paths: Sequence[str | Path]) -> list[Path]:
