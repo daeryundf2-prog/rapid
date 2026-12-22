@@ -14,7 +14,6 @@ from .cells import (
     parse_registry_nk_cell,
     parse_registry_vk_cell,
     registry_hbin_offset_for_cell,
-    registry_relative_to_file_offset,
 )
 from .constants import (
     HIVE_BIN_BASE_OFFSET,
@@ -577,18 +576,8 @@ def iter_registry_free_cell_candidates(hive: NativeRegistryHive) -> tuple[list[d
                     candidate["hbin_offset"] = offset
                     candidate["cell_index"] = len(candidates)
                     if signature == b"nk":
-                        relative_parent = int(candidate.get("parent_cell_relative_offset") or 0)
-                        candidate["parent_cell_offset"] = registry_relative_to_file_offset(relative_parent)
                         candidate["stable_subkey_list_offset"] = 0
                         candidate["volatile_subkey_list_offset"] = 0
-                        candidate["value_list_offset"] = registry_relative_to_file_offset(
-                            int(candidate.get("value_list_relative_offset") or 0)
-                        )
-                    else:
-                        if not candidate.get("value_data_inline"):
-                            candidate["value_data_offset"] = registry_relative_to_file_offset(
-                                int(candidate.get("value_data_relative_offset") or 0)
-                            )
                     candidates.append(candidate)
             cursor += align_registry_cell_size(size)
         offset += hbin_size

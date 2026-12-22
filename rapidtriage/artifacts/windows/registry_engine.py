@@ -2,7 +2,7 @@
 
 The hive-reading layer (``NativeRegistryHive``) has two interchangeable engines:
 
-- ``python``: the pure-Python reader in ``registry.py`` (the reference);
+- ``python``: the pure-Python reader in ``registry/hive.py`` (the reference);
 - ``rust``: the ``rapid_registry_native`` PyO3 extension built from
   ``engines/rust/crates/rapid-registry`` (``python scripts/build-native-accel.py --crate rapid-registry``).
 
