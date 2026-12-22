@@ -5,6 +5,7 @@ YARA syntax: "Writing YARA rules" (strings, escapes, comments, conditions). YAML
 
 from __future__ import annotations
 
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -154,6 +155,18 @@ rules:
     def test_wrong_hash_is_an_error(self) -> None:
         with self.assertRaises(RuleConfigError):
             self.load("rules.yaml", "- id: a\n  sha256: " + "ab" * 31 + "\n")
+
+    def test_the_word_rule_in_a_description_does_not_change_the_format(self) -> None:
+        text = "this rule finds x"
+        rows = [{"id": "a", "description": text, "keyword": "k"}, {"id": "b", "keyword": "k"}]
+        for name in ("r.json", "r.yaml", "r.txt"):
+            with self.subTest(name=name):
+                rule_set = self.load(name, json.dumps(rows))
+                self.assertEqual((rule_set.format, [rule.id for rule in rule_set.rules]), ("json", ["a", "b"]))
+        for name in ("r.yaml", "r.txt"):
+            with self.subTest(name=name):
+                rule_set = self.load(name, f"- id: a\n  description: {text}\n  keyword: 'if (k) {{'\n")
+                self.assertEqual((rule_set.format, rule_set.rules[0].keywords), ("yaml", ("if (k) {",)))
 
     def test_format_follows_the_content_when_the_name_does_not_tell(self) -> None:
         for name, text, expected in (

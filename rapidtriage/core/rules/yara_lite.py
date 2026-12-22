@@ -10,7 +10,10 @@ from pathlib import Path
 from .model import Rule, RuleConfigError
 from .values import HASH_RE, URL_RE, dedupe_rules, is_domain_literal, rule_has_terms
 
-YARA_RULE_RE = re.compile(r"\brule\s+([A-Za-z_][A-Za-z0-9_]*)\b[^{]*\{", re.IGNORECASE)
+YARA_RULE_RE = re.compile(
+    r"^[ \t]*(?:(?:private|global)\s+)*rule\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^{]*)?\{", re.IGNORECASE | re.MULTILINE
+)
+YARA_BLOCK_RE = re.compile(r"\brule\s+([A-Za-z_][A-Za-z0-9_]*)\b[^{]*\{", re.IGNORECASE)
 YARA_SECTION_RE = re.compile(r"(?m)^\s*(meta|strings|condition)\s*:", re.IGNORECASE)
 YARA_STRING_RE = re.compile(
     r"\$(?P<name>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?P<literal>\"(?:\\.|[^\"\\])*\")(?P<modifiers>[^\r\n]*)",
@@ -107,7 +110,7 @@ def strip_yara_comments(text: str) -> str:
 def iter_yara_rule_blocks(text: str) -> Iterable[tuple[str, str]]:
     search_pos = 0
     while True:
-        match = YARA_RULE_RE.search(text, search_pos)
+        match = YARA_BLOCK_RE.search(text, search_pos)
         if match is None:
             return
         open_brace = text.find("{", match.end() - 1)

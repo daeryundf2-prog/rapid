@@ -53,7 +53,7 @@ def parse_rule_set(rule_path: Path, text: str, *, source_record: dict[str, objec
 def detect_rule_format(path: Path, text: str) -> str:
     suffix = path.suffix.lower()
     stripped = text.lstrip()
-    if suffix in YARA_RULE_EXTS or YARA_RULE_RE.search(stripped):
+    if suffix in YARA_RULE_EXTS:
         return "yara-lite"
     if suffix == ".json":
         return "json"
@@ -63,6 +63,8 @@ def detect_rule_format(path: Path, text: str) -> str:
         return "yaml"
     if stripped.startswith("{") or stripped.startswith("["):
         return "json"
+    if YARA_RULE_RE.search(stripped):
+        return "yara-lite"
     return "yaml"
 
 
