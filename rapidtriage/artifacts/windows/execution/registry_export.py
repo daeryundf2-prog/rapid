@@ -21,6 +21,7 @@ from .amcache_evidence import (
     amcache_schema_profile,
     amcache_schema_version_profile,
 )
+from .amcache_rows import amcache_file_id_sha1
 from .bam_dam_evidence import (
     bam_dam_decode_profile,
     bam_dam_entry_evidence,
@@ -299,7 +300,7 @@ def build_execution_registry_record(
     )
     source_path = str(path.resolve())
     execution_fields = extract_execution_fields(artifact_type, key, decoded_values)
-    executable_path = program or extract_executable_path(key, decoded_values) or str(execution_fields.get("executable_path") or "")
+    executable_path = program or str(execution_fields.get("executable_path") or "") or extract_executable_path(key, decoded_values)
     if artifact_type == "userassist-entry":
         executable_path = without_userassist_event(executable_path)
     device_path = execution_device_path(executable_path)
@@ -488,10 +489,12 @@ def extract_execution_fields(artifact_type: str, key: str, values: Mapping[str, 
     lowered = {normalize_key(name): value for name, value in values.items()}
     if artifact_type == "amcache-entry":
         return {
-            "executable_path": str(first_value(lowered, "path", "fullpath", "filepath", "filename") or ""),
+            "executable_path": str(
+                first_value(lowered, "lowercaselongpath", "path", "fullpath", "filepath", "filename") or ""
+            ),
             "program_name": str(first_value(lowered, "name", "programname", "filename") or display_name_for_execution_key(key)),
             "publisher": str(first_value(lowered, "publisher", "companyname", "company") or ""),
-            "sha1": first_hash_value(values, 40),
+            "sha1": amcache_file_id_sha1(str(lowered.get("fileid") or "")) or first_hash_value(values, 40),
             "file_description": str(first_value(lowered, "filedescription", "description") or ""),
             "product_name": str(first_value(lowered, "productname", "product") or ""),
         }
@@ -554,7 +557,7 @@ def parse_reg_value(line: str) -> tuple[str, str]:
 def extract_executable_path(key: str, values: Mapping[str, str]) -> str:
     for name, value in values.items():
         lowered = name.lower()
-        if lowered in {"path", "fullpath", "filename", "programid", "name"} and value:
+        if lowered in {"path", "fullpath", "filename", "name"} and value:
             return value
         if looks_like_executable_path(name):
             return name

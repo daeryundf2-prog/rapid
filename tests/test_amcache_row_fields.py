@@ -11,6 +11,9 @@ import unittest
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.execution.amcache import build_native_amcache_records
+from rapidtriage.artifacts.windows.execution.registry_export import (
+    collect_execution_reg_exports,
+)
 from tests.registry_hive_gen import REG_QWORD
 from tests.test_parser_quality_registry import (
     REG_DWORD,
@@ -74,6 +77,28 @@ class LegacyAmcacheTests(unittest.TestCase):
         self.assertEqual(
             [row[name] for name in ("program_name", "version", "publisher", "program_id", "product_name", "link_date")],
             ["Example Tool", "7.1", "Example Corp", PROGRAM_ID, "", ""],
+        )
+
+
+class AmcacheExportTests(unittest.TestCase):
+    def test_exported_inventory_entry_keeps_path_and_hash(self) -> None:
+        """AmcacheParser ``AmcacheNew.cs``: LowerCaseLongPath is the file, ProgramId its program, FileId ``0000`` + SHA-1."""
+        key = "HKEY_LOCAL_MACHINE\\AMCACHE\\Root\\InventoryApplicationFile\\a.exe|1234567890abcdef"
+        lines = [
+            "Windows Registry Editor Version 5.00",
+            "",
+            f"[{key}]",
+            f'"ProgramId"="{PROGRAM_ID}"',
+            f'"FileId"="0000{SHA1}"',
+            '"LowerCaseLongPath"="c:\\\\tools\\\\a.exe"',
+            '"Name"="a.exe"',
+            "",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "export.reg").write_text("\r\n".join(lines), encoding="utf-16", newline="")
+            [row] = [record.details for record in collect_execution_reg_exports(Path(tmp))]
+        self.assertEqual(
+            (row["executable_path"], row["sha1"], row["program_name"]), ("c:\\tools\\a.exe", SHA1, "a.exe")
         )
 
 
