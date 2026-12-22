@@ -402,6 +402,20 @@ class DriveLetterTests(unittest.TestCase):
         flags, _ = run_rows({"windows-shellbags": [bag], "windows-registry": [mounted]})
         self.assertEqual(flags["registry.shellbag_removable_network"][0]["evidence"]["reason"], "이동식 드라이브 D:")
 
+RDP_CLIENT = ("Microsoft-Windows-TerminalServices-RDPClient/Operational", "Microsoft-Windows-TerminalServices-ClientActiveXCore")
+RDP_RCM = ("Microsoft-Windows-TerminalServices-RemoteConnectionManager/Operational", "Microsoft-Windows-TerminalServices-RemoteConnectionManager")
+RDP_LSM = ("Microsoft-Windows-TerminalServices-LocalSessionManager/Operational", "Microsoft-Windows-TerminalServices-LocalSessionManager")
+
+
+class RemoteDesktopTests(unittest.TestCase):
+    def test_credentials_for_another_server_are_not_the_rdp_logon(self) -> None:
+        """MS event 4648: TargetServerName / TargetInfo name the server the credentials were used for (TERMSRV/host for RDP)."""
+        client = event_xml(1024, 1, 0, [("Name", "Server Name"), ("Value", "srv01.corp.example"), ("CustomLevel", "Info")], source=RDP_CLIENT)
+        for server, info, flagged in (("localhost", "localhost", 0), ("srv01", "TERMSRV/srv01", 1), ("-", "TERMSRV/srv01.corp.example", 1)):
+            used = event_xml(4648, 2, 30, [("TargetUserName", "kim"), ("TargetServerName", server), ("TargetInfo", info)])
+            flags, _ = run_rows({"eventlog": collect_events([client, used])})
+            self.assertEqual(len(flags.get("rdp.outbound", [])), flagged, server)
+
 
 if __name__ == "__main__":
     unittest.main()

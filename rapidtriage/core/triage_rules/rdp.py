@@ -31,6 +31,12 @@ def _user_part(value: str) -> str:
     return value.replace("/", "\\").rsplit("\\", 1)[-1].strip().lower()
 
 
+def _server_name(value: str) -> str:
+    """``TERMSRV/srv01.corp.example`` -> ``srv01``; an address stays whole."""
+    name = value.rsplit("/", 1)[-1].strip().lower()
+    return clean_ip(name) or name.split(".")[0]
+
+
 def rdp_ip(row: RowView) -> str:
     """Client address of an RDP event (1149 Param3, 21/24/25 Address, 131 ClientIP, 4778 ClientAddress)."""
     return clean_ip(
@@ -148,14 +154,14 @@ class SessionHijack(Rule):
 
 @register("rdp.outbound")
 class OutboundRdp(Rule):
-    """Source-side RDPClient 1024 with a 4648 (explicit credentials) within ``window_minutes``."""
+    """Source-side RDPClient 1024 with a 4648 (explicit credentials) for the same server within ``window_minutes``."""
 
     selector = EVENTLOG
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
         self.clients: list[tuple[dt.datetime, RowRef, str]] = []
-        self.explicit: list[tuple[dt.datetime, str]] = []
+        self.explicit: list[tuple[dt.datetime, str, set[str]]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         event_id = row.event_id()
@@ -165,13 +171,15 @@ class OutboundRdp(Rule):
         if event_id == "1024" and row.channel() == CLIENT_CHANNEL:
             self.clients.append((moment, row.ref, row.ev_text("Value", "ServerName") or row.text("destination_hostname")))
         elif event_id == "4648":
-            self.explicit.append((moment, row.ev_text("TargetServerName")))
+            server = row.ev_text("TargetServerName")
+            self.explicit.append((moment, server, {_server_name(server), _server_name(row.ev_text("TargetInfo"))} - {""}))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(minutes=float(self.param("window_minutes", 5)))
         for moment, ref, server in self.clients:
-            match = next(((at, target) for at, target in self.explicit if abs(at - moment) <= window), None)
+            name = _server_name(server)
+            match = next(((at, target) for at, target, names in self.explicit if abs(at - moment) <= window and name in names), None)
             if match is not None:
                 yield ref, RuleResult(evidence(rdp_target=server, explicit_credential_at=match[0], explicit_target_server=match[1]))
 
