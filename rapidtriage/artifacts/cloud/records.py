@@ -214,7 +214,7 @@ def build_record(
             "commercial_grade_ready": False,
             "commercial_gap_ids": gap_ids,
             "cloud_family": family,
-            "cloud_validation_matrix": cloud_validation_matrix(validation_checks),
+            "cloud_validation_matrix": cloud_validation_matrix(validation_checks, source_hashes),
             "cloud_report_grade_assessment": report_grade,
             "commercial_uplift_evidence": cloud_commercial_uplift_evidence(
                 gap_ids=gap_ids,

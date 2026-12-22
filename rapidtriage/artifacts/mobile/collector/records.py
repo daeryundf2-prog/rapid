@@ -152,6 +152,7 @@ def build_record(
         source_tool=source_tool,
         gap_ids=gap_ids,
         validation_checks=validation_checks,
+        source_hashes=source_hashes,
     )
     core_accuracy_gates = [
         *mobile_core_accuracy_gates(**row, details=detail_payload),
@@ -178,6 +179,7 @@ def build_record(
                 artifact_type=artifact_type,
                 source_tool=source_tool,
                 validation_checks=validation_checks,
+                source_hashes=source_hashes,
             ),
             "mobile_report_grade_assessment": report_grade,
             "commercial_uplift_evidence": mobile_commercial_uplift_evidence(

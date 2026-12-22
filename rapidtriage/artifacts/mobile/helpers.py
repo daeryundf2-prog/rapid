@@ -465,12 +465,13 @@ def mobile_validation_matrix(
     artifact_type: str,
     source_tool: str,
     validation_checks: Mapping[str, object],
+    source_hashes: Mapping[str, object],
 ) -> list[dict[str, object]]:
     return [
         {
             "id": "source-hash-present",
             "label": "Source export or database hash is recorded",
-            "passed": True,
+            "passed": bool(source_hashes.get("sha256")),
             "severity": "critical",
         },
         {
@@ -482,7 +483,7 @@ def mobile_validation_matrix(
         {
             "id": "core-fields-normalized",
             "label": "Core artifact fields are normalized into reviewable output",
-            "passed": bool(validation_checks.get("has_required_field_candidate", True)),
+            "passed": bool(validation_checks.get("has_required_field_candidate")),
             "severity": "high",
         },
         {

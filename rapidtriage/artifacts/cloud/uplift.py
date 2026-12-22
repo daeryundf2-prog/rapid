@@ -137,7 +137,7 @@ def cloud_commercial_uplift_evidence(
     details: Mapping[str, object],
     source_path: str,
 ) -> dict[str, object]:
-    matrix = cloud_validation_matrix(validation_checks)
+    matrix = cloud_validation_matrix(validation_checks, source_hashes)
     trusted_diff = mapping_field(details, "cloud_trusted_diff")
     item_numbers = sorted(
         int(gap_id.lstrip("#"))
