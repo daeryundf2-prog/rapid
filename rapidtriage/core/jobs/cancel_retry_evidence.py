@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
@@ -12,6 +11,7 @@ from .profiles import (
     job_partial_output_policy,
     job_retry_lineage_profile,
     job_transition_log_profile,
+    json_sha256,
 )
 from .statuses import LONG_RUNNING_JOB_GAP_ID
 
@@ -243,7 +243,7 @@ def cancellation_retry_report_grade_validation_plan(
         "ready_for_court_report": False,
         "report_use_warning": "Use as local cancellation/retry control evidence only; do not claim commercial-grade long-running parser cancellation until blocking slots are satisfied.",
     }
-    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_hash = json_sha256(plan_core)
     return {**plan_core, "validation_plan_hash": validation_plan_hash}
 
 
@@ -339,7 +339,7 @@ def cancellation_retry_manifest(job: Mapping[str, object]) -> dict[str, object]:
     retry_lineage_hash = ""
     if isinstance(retry_lineage, Mapping):
         retry_lineage_hash = str(retry_lineage.get("lineage_hash") or "")
-    step_status_head_hash = hashlib.sha256(json.dumps(step_statuses, sort_keys=True).encode("utf-8")).hexdigest()
+    step_status_head_hash = json_sha256(step_statuses)
     manifest_core = {
         "profile": "cancellation-retry-manifest-v1",
         "profile_version": "cancellation-retry-manifest-v1",
@@ -376,9 +376,7 @@ def cancellation_retry_manifest(job: Mapping[str, object]) -> dict[str, object]:
         "commercial_gap_ids": [LONG_RUNNING_JOB_GAP_ID],
         "commercial_claim_allowed": False,
     }
-    manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
-    ).hexdigest()
+    manifest_hash = json_sha256(manifest_core, ensure_ascii=False)
     return {**manifest_core, "manifest_hash": manifest_hash}
 
 

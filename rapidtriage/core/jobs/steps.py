@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 from .queue_evidence import (
@@ -23,31 +23,39 @@ def now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat()
 
 
+def _pending_step(name: str, steps: Sequence[Mapping[str, object]], large_data_controls: Sequence[str]) -> dict[str, object]:
+    return {
+        "name": name,
+        "status": "pending",
+        "retry_count": 0,
+        "started_at": None,
+        "completed_at": None,
+        "message": "",
+        "commercial_gap_ids": [BACKGROUND_JOB_GAP_ID],
+        "operational_gap_ids": [BACKGROUND_JOB_GAP_ID, LONG_RUNNING_JOB_GAP_ID],
+        "core_accuracy_gates": job_queue_core_accuracy_gates(
+            status="pending",
+            steps=steps,
+            state_persisted=False,
+            cancellation_requested=False,
+        ),
+        "commercial_uplift_evidence": job_queue_commercial_uplift_evidence(
+            validation_ids=["job status persisted"],
+            large_data_controls=large_data_controls,
+        ),
+    }
+
+
 def default_job_steps() -> list[dict[str, object]]:
     return [
-        {
-            "name": name,
-            "status": "pending",
-            "retry_count": 0,
-            "started_at": None,
-            "completed_at": None,
-            "message": "",
-            "commercial_gap_ids": [BACKGROUND_JOB_GAP_ID],
-            "operational_gap_ids": [BACKGROUND_JOB_GAP_ID, LONG_RUNNING_JOB_GAP_ID],
-            "core_accuracy_gates": job_queue_core_accuracy_gates(
-                status="pending",
-                steps=[],
-                state_persisted=False,
-                cancellation_requested=False,
-            ),
-            "commercial_uplift_evidence": job_queue_commercial_uplift_evidence(
-                validation_ids=["job status persisted"],
-                large_data_controls=[
-                    "pending step is initialized before execution",
-                    "step metadata survives state-file persistence",
-                ],
-            ),
-        }
+        _pending_step(
+            name,
+            [],
+            [
+                "pending step is initialized before execution",
+                "step metadata survives state-file persistence",
+            ],
+        )
         for name in JOB_STEP_NAMES
     ]
 
@@ -58,29 +66,14 @@ def update_step(steps: list[dict[str, object]], name: str, status: str, *, messa
     for missing in JOB_STEP_NAMES:
         if missing not in existing_names:
             output.append(
-                {
-                    "name": missing,
-                    "status": "pending",
-                    "retry_count": 0,
-                    "started_at": None,
-                    "completed_at": None,
-                    "message": "",
-                    "commercial_gap_ids": [BACKGROUND_JOB_GAP_ID],
-                    "operational_gap_ids": [BACKGROUND_JOB_GAP_ID, LONG_RUNNING_JOB_GAP_ID],
-                    "core_accuracy_gates": job_queue_core_accuracy_gates(
-                        status="pending",
-                        steps=output,
-                        state_persisted=False,
-                        cancellation_requested=False,
-                    ),
-                    "commercial_uplift_evidence": job_queue_commercial_uplift_evidence(
-                        validation_ids=["job status persisted"],
-                        large_data_controls=[
-                            f"missing step `{missing}` is restored with queue metadata",
-                            "restored step remains visible for retry/cancel auditing",
-                        ],
-                    ),
-                }
+                _pending_step(
+                    missing,
+                    output,
+                    [
+                        f"missing step `{missing}` is restored with queue metadata",
+                        "restored step remains visible for retry/cancel auditing",
+                    ],
+                )
             )
     timestamp = now_iso()
     for step in output:

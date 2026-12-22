@@ -57,24 +57,25 @@ def resolve_run_summary_path(output_dir_or_summary: Path) -> Path:
     return candidate
 
 
-def imported_summary_sha256(job: RunJob) -> str | None:
-    """SHA-256 of the summary bytes the run's latest import read (``None``: imported before digests were recorded)."""
+def _latest_import_detail(job: RunJob, key: str) -> str | None:
+    """``details[key]`` of the run's latest import transition (``None`` when it recorded none)."""
     for entry in reversed(job.transition_log):
         if entry.get("event_type") in {"job-imported", "job-reimported"}:
             details = entry.get("details")
-            digest = details.get("summary_sha256") if isinstance(details, Mapping) else None
-            return str(digest) if digest else None
+            value = details.get(key) if isinstance(details, Mapping) else None
+            return str(value) if value else None
     return None
+
+
+def imported_summary_sha256(job: RunJob) -> str | None:
+    """SHA-256 of the summary bytes the run's latest import read (``None``: imported before digests were recorded)."""
+    return _latest_import_detail(job, "summary_sha256")
 
 
 def imported_summary_path(job: RunJob) -> Path | None:
     """Resolved summary file the run's latest import read (``None``: no import recorded its path)."""
-    for entry in reversed(job.transition_log):
-        if entry.get("event_type") in {"job-imported", "job-reimported"}:
-            details = entry.get("details")
-            path = details.get("summary_path") if isinstance(details, Mapping) else None
-            return Path(str(path)) if path else None
-    return None
+    path = _latest_import_detail(job, "summary_path")
+    return Path(path) if path is not None else None
 
 
 def confine_imported_output_dir(summary: dict[str, object], import_dir: Path) -> bool:

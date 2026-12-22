@@ -93,6 +93,34 @@ class RunOutputDirBusy(ValueError):
         self.run_id = run_id
 
 
+def _imported_run_request(summary: Mapping[str, object]) -> RunRequest:
+    """The request an imported run's summary describes, from its recorded safety options."""
+    safety = summary.get("safety")
+    safety_options = safety if isinstance(safety, Mapping) else {}
+    return RunRequest(
+        root=summary_evidence_root(summary),
+        mode=str(summary.get("mode") or ""),
+        output_dir=str(summary["output_dir"]),
+        input_kind=str(summary["input_kind"]) if summary.get("input_kind") else None,
+        dry_run=bool(safety_options.get("dry_run", False)),
+        read_only=bool(safety_options.get("read_only", False)),
+        memory_residue=bool(safety_options.get("memory_residue", True)),
+        media_hash_profile=str(safety_options.get("media_hash_profile", "full")),
+        skip_groups=string_tuple(safety_options.get("skip_groups", [])),
+        skip_tasks=string_tuple(safety_options.get("skip_tasks", [])),
+        max_extract_size_bytes=int(safety_options.get("max_extract_size_bytes") or 0),
+        max_file_count=int(safety_options.get("max_file_count") or 0),
+        memory_cap_bytes=int(safety_options.get("memory_cap_bytes") or 0),
+        overwrite=bool(safety_options.get("overwrite", False)),
+        known_good_hash_feeds=string_tuple(safety_options.get("known_good_hash_feeds", [])),
+        hide_known_good=bool(safety_options.get("hide_known_good", False)),
+        known_good_max_hash_bytes=int_or_default(
+            safety_options.get("known_good_max_hash_bytes"),
+            DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
+        ),
+    )
+
+
 class RunJobStore:
     def __init__(self, *, max_workers: int = 2, state_path: Path | None = None) -> None:
         self._jobs: dict[str, RunJob] = {}
@@ -176,7 +204,7 @@ class RunJobStore:
 
     def list(self) -> builtins.list[RunJob]:
         with self._lock:
-            return sorted(self._jobs.values(), key=lambda item: item.created_at, reverse=True)
+            return self.list_locked()
 
     def busy_output_dir_job(self, output_dir: Path | str | None) -> str | None:
         """Run id of a queued/running job writing into ``output_dir`` (``None`` when free)."""
@@ -350,30 +378,7 @@ class RunJobStore:
         output_dir_replaced = confine_imported_output_dir(summary, summary_path.parent)
 
         run_id = imported_run_id(str(summary_path.resolve()))
-        safety = summary.get("safety")
-        safety_options = safety if isinstance(safety, Mapping) else {}
-        request = RunRequest(
-            root=summary_evidence_root(summary),
-            mode=str(summary.get("mode") or ""),
-            output_dir=str(summary["output_dir"]),
-            input_kind=str(summary["input_kind"]) if summary.get("input_kind") else None,
-            dry_run=bool(safety_options.get("dry_run", False)),
-            read_only=bool(safety_options.get("read_only", False)),
-            memory_residue=bool(safety_options.get("memory_residue", True)),
-            media_hash_profile=str(safety_options.get("media_hash_profile", "full")),
-            skip_groups=string_tuple(safety_options.get("skip_groups", [])),
-            skip_tasks=string_tuple(safety_options.get("skip_tasks", [])),
-            max_extract_size_bytes=int(safety_options.get("max_extract_size_bytes") or 0),
-            max_file_count=int(safety_options.get("max_file_count") or 0),
-            memory_cap_bytes=int(safety_options.get("memory_cap_bytes") or 0),
-            overwrite=bool(safety_options.get("overwrite", False)),
-            known_good_hash_feeds=string_tuple(safety_options.get("known_good_hash_feeds", [])),
-            hide_known_good=bool(safety_options.get("hide_known_good", False)),
-            known_good_max_hash_bytes=int_or_default(
-                safety_options.get("known_good_max_hash_bytes"),
-                DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
-            ),
-        )
+        request = _imported_run_request(summary)
         imported_at = now_iso()
         job = RunJob(
             run_id=run_id,
@@ -405,45 +410,7 @@ class RunJobStore:
                 prior_digest = imported_summary_sha256(existing)
                 if prior_digest == digest and imported_summary_path(existing) is not None:
                     return existing  # the same bytes again: nothing to record
-                # WHY: a run imported before digests or the summary path were recorded cannot be shown to hold the
-                # same summary bytes from a known folder, so its next import is recorded as a revision too.
-                job.created_at = existing.created_at
-                job.started_at = existing.started_at
-                job.completed_at = existing.completed_at
-                job.owner = existing.owner  # ownership stays with the first import (also when it named nobody)
-                job.transition_log = list(existing.transition_log)
-                revision_id = uuid.uuid4().hex
-                append_job_transition(
-                    job,
-                    event_type="job-reimported",
-                    status="completed",
-                    message=(
-                        "Completed run re-imported; the registered import had no recorded summary path"
-                        if prior_digest == digest
-                        else "Completed run re-imported with a changed summary"
-                        if prior_digest is not None
-                        else "Completed run re-imported; the registered summary had no recorded digest"
-                    ),
-                    details={**details, "prior_summary_sha256": prior_digest, "revision_id": revision_id},
-                )
-                # The registered summary is archived before runs.json names the new one. The
-                # archive says which re-import it was taken for (``revision_id``); whether that
-                # re-import took effect is the run's ``job-reimported`` entry with the same id.
-                self._append_jsonl_locked(
-                    self.import_revisions_log_path,
-                    self._import_revisions,
-                    [
-                        {
-                            "run_id": run_id,
-                            "summary_sha256": prior_digest,
-                            "summary": existing.summary,
-                            "archived_at": imported_at,
-                            "revision_id": revision_id,
-                            "reimport_actor": owner,
-                            "reimport_summary_sha256": digest,
-                        }
-                    ],
-                )
+                self._record_reimport_locked(job, existing, prior_digest=prior_digest, details=details, archived_at=imported_at)
             self._jobs[run_id] = job
             try:
                 self._write_state_locked()
@@ -456,6 +423,56 @@ class RunJobStore:
                 raise
         _invalidate_summary_outputs(summary)
         return job
+
+    def _record_reimport_locked(
+        self,
+        job: RunJob,
+        existing: RunJob,
+        *,
+        prior_digest: str | None,
+        details: Mapping[str, object],
+        archived_at: str,
+    ) -> None:
+        """Carry the first import's history over to ``job`` and archive the summary it replaces."""
+        # WHY: a run imported before digests or the summary path were recorded cannot be shown to hold the
+        # same summary bytes from a known folder, so its next import is recorded as a revision too.
+        job.created_at = existing.created_at
+        job.started_at = existing.started_at
+        job.completed_at = existing.completed_at
+        job.owner = existing.owner  # ownership stays with the first import (also when it named nobody)
+        job.transition_log = list(existing.transition_log)
+        revision_id = uuid.uuid4().hex
+        append_job_transition(
+            job,
+            event_type="job-reimported",
+            status="completed",
+            message=(
+                "Completed run re-imported; the registered import had no recorded summary path"
+                if prior_digest == details["summary_sha256"]
+                else "Completed run re-imported with a changed summary"
+                if prior_digest is not None
+                else "Completed run re-imported; the registered summary had no recorded digest"
+            ),
+            details={**details, "prior_summary_sha256": prior_digest, "revision_id": revision_id},
+        )
+        # The registered summary is archived before runs.json names the new one. The
+        # archive says which re-import it was taken for (``revision_id``); whether that
+        # re-import took effect is the run's ``job-reimported`` entry with the same id.
+        self._append_jsonl_locked(
+            self.import_revisions_log_path,
+            self._import_revisions,
+            [
+                {
+                    "run_id": job.run_id,
+                    "summary_sha256": prior_digest,
+                    "summary": existing.summary,
+                    "archived_at": archived_at,
+                    "revision_id": revision_id,
+                    "reimport_actor": details["actor"],
+                    "reimport_summary_sha256": details["summary_sha256"],
+                }
+            ],
+        )
 
     def import_revisions(self, run_id: str) -> builtins.list[dict[str, object]]:
         """Summaries archived for ``run_id`` before a changed re-import, oldest first.

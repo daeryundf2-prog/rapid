@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..rules import RuleConfigError, load_rule_set
-from ..run import RunModeError, run_triage_mode
+from ..rules import load_rule_set
+from ..run import run_triage_mode
 from ..run.plan import parse_utc
 from ..run.progress import active_run_progress, load_run_progress_view
 from .output_dirs import default_run_output_dir
@@ -73,37 +73,34 @@ def execute_run_request(
     if request.rules:
         expected = request.approved_inputs[request.rules] if request.approved_inputs else None
         rule_set = load_rule_set(Path(request.rules), expected=expected)
-    try:
-        return run_triage_mode(
-            root,
-            mode=request.mode,
-            output_dir=output_dir,
-            input_kind=request.input_kind,
-            dry_run=request.dry_run,
-            read_only=request.read_only,
-            max_extract_size_bytes=request.max_extract_size_bytes,
-            max_file_count=request.max_file_count,
-            memory_cap_bytes=request.memory_cap_bytes,
-            e01_partition_start_sector=request.e01_partition_start_sector,
-            overwrite=request.overwrite,
-            resume=request.resume,
-            extract_enabled=request.extract,
-            approved_inputs=request.approved_inputs,
-            known_good_hash_feeds=request.known_good_hash_feeds,
-            hide_known_good=request.hide_known_good,
-            known_good_max_hash_bytes=request.known_good_max_hash_bytes,
-            rule_set=rule_set,
-            case_db=request.case_db,
-            media_hash_profile=request.media_hash_profile,
-            skip_groups=request.skip_groups,
-            skip_tasks=request.skip_tasks,
-            memory_residue=request.memory_residue,
-            actor=actor,
-            control_since=control_since,
-            run_id=run_id,
-        )
-    except (FileNotFoundError, OSError, RuleConfigError, RunModeError, ValueError):
-        raise
+    return run_triage_mode(
+        root,
+        mode=request.mode,
+        output_dir=output_dir,
+        input_kind=request.input_kind,
+        dry_run=request.dry_run,
+        read_only=request.read_only,
+        max_extract_size_bytes=request.max_extract_size_bytes,
+        max_file_count=request.max_file_count,
+        memory_cap_bytes=request.memory_cap_bytes,
+        e01_partition_start_sector=request.e01_partition_start_sector,
+        overwrite=request.overwrite,
+        resume=request.resume,
+        extract_enabled=request.extract,
+        approved_inputs=request.approved_inputs,
+        known_good_hash_feeds=request.known_good_hash_feeds,
+        hide_known_good=request.hide_known_good,
+        known_good_max_hash_bytes=request.known_good_max_hash_bytes,
+        rule_set=rule_set,
+        case_db=request.case_db,
+        media_hash_profile=request.media_hash_profile,
+        skip_groups=request.skip_groups,
+        skip_tasks=request.skip_tasks,
+        memory_residue=request.memory_residue,
+        actor=actor,
+        control_since=control_since,
+        run_id=run_id,
+    )
 
 
 def persist_step_message(summary: Mapping[str, object]) -> str:

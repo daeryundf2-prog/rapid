@@ -17,6 +17,11 @@ if TYPE_CHECKING:
 JOB_QUEUE_TRUSTED_DIFF_BLOCKER_69 = "trusted-job-transition-log-diff-missing"
 
 
+def json_sha256(payload: object, *, ensure_ascii: bool = True) -> str:
+    """SHA-256 of ``payload`` as key-sorted JSON."""
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=ensure_ascii, sort_keys=True).encode("utf-8")).hexdigest()
+
+
 def job_transition_log_profile(transition_log: Sequence[Mapping[str, object]]) -> dict[str, object]:
     normalized = [
         {
@@ -31,7 +36,7 @@ def job_transition_log_profile(transition_log: Sequence[Mapping[str, object]]) -
         for index, item in enumerate(transition_log)
         if isinstance(item, Mapping)
     ]
-    digest = hashlib.sha256(json.dumps(normalized, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    digest = json_sha256(normalized, ensure_ascii=False)
     event_counts = Counter(item["event_type"] for item in normalized)
     return {
         "profile_version": "job-transition-log-profile-v1",
@@ -55,14 +60,14 @@ def job_retry_lineage_profile(job: RunJob) -> dict[str, object]:
         "commercial_gap_ids": [LONG_RUNNING_JOB_GAP_ID],
         "commercial_claim_allowed": False,
     }
-    lineage_hash = hashlib.sha256(json.dumps(lineage_core, sort_keys=True).encode("utf-8")).hexdigest()
+    lineage_hash = json_sha256(lineage_core)
     return {**lineage_core, "lineage_hash": lineage_hash}
 
 
 def job_partial_output_policy(job: RunJob) -> dict[str, object]:
     outputs = job.summary.get("outputs") if isinstance(job.summary, Mapping) else None
     output_paths = sorted(str(path) for path in outputs.values()) if isinstance(outputs, Mapping) else []
-    output_head_hash = hashlib.sha256(json.dumps(output_paths, sort_keys=True).encode("utf-8")).hexdigest()
+    output_head_hash = json_sha256(output_paths)
     policy_core = {
         "profile_version": "job-partial-output-policy-v1",
         "job_status": job.status,
@@ -85,7 +90,7 @@ def job_partial_output_policy(job: RunJob) -> dict[str, object]:
         "commercial_gap_ids": [LONG_RUNNING_JOB_GAP_ID],
         "commercial_claim_allowed": False,
     }
-    policy_hash = hashlib.sha256(json.dumps(policy_core, sort_keys=True).encode("utf-8")).hexdigest()
+    policy_hash = json_sha256(policy_core)
     return {**policy_core, "policy_hash": policy_hash}
 
 
@@ -125,7 +130,7 @@ def job_persistence_manifest(job: RunJob) -> dict[str, object]:
             JOB_QUEUE_TRUSTED_DIFF_BLOCKER_69,
         ],
     }
-    manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
+    manifest_hash = json_sha256(manifest_core)
     return {**manifest_core, "manifest_hash": manifest_hash}
 
 
@@ -144,7 +149,7 @@ def job_queue_execution_manifest(job: RunJob) -> dict[str, object]:
         transition_rows.append(
             {
                 **row_core,
-                "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8")).hexdigest(),
+                "row_hash": json_sha256(row_core),
             }
         )
     step_rows: list[dict[str, object]] = []
@@ -153,7 +158,7 @@ def job_queue_execution_manifest(job: RunJob) -> dict[str, object]:
         step_rows.append(
             {
                 **row_core,
-                "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8")).hexdigest(),
+                "row_hash": json_sha256(row_core),
             }
         )
     transition_head_hash = hashlib.sha256(
@@ -192,7 +197,7 @@ def job_queue_execution_manifest(job: RunJob) -> dict[str, object]:
             JOB_QUEUE_TRUSTED_DIFF_BLOCKER_69,
         ],
     }
-    manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
+    manifest_hash = json_sha256(manifest_core)
     return {**manifest_core, "manifest_hash": manifest_hash}
 
 

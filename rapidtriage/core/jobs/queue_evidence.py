@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import hashlib
-import json
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
@@ -13,6 +12,7 @@ from .profiles import (
     job_persistence_manifest,
     job_queue_execution_manifest,
     job_transition_log_profile,
+    json_sha256,
 )
 from .statuses import BACKGROUND_JOB_GAP_ID
 
@@ -46,9 +46,7 @@ def job_queue_report_grade_validation_plan(
         "retry_attempt": int(job.retry_attempt or 0),
         "status": job.status,
     }
-    cancel_retry_state_hash = hashlib.sha256(
-        json.dumps(cancel_retry_state, sort_keys=True).encode("utf-8")
-    ).hexdigest()
+    cancel_retry_state_hash = json_sha256(cancel_retry_state)
     limitation_hash = hashlib.sha256(b"local-threadpool-state-file").hexdigest()
     ready_slots: list[dict[str, object]] = [
         {
@@ -160,7 +158,7 @@ def job_queue_report_grade_validation_plan(
         "ready_for_court_report": False,
         "report_use_warning": "Use as local background-job triage evidence only; do not claim distributed parser scheduling until blocking slots are satisfied.",
     }
-    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_hash = json_sha256(plan_core)
     return {**plan_core, "validation_plan_hash": validation_plan_hash}
 
 
@@ -173,6 +171,12 @@ def job_queue_assessment(job: RunJob) -> dict[str, object]:
         persistence_manifest=persistence_manifest,
         execution_manifest=execution_manifest,
         transition_profile=transition_profile,
+    )
+    functional_priority_profile = job_queue_functional_priority_profile(
+        job,
+        persistence_manifest=persistence_manifest,
+        execution_manifest=execution_manifest,
+        validation_plan=validation_plan,
     )
     return {
         "component": "background-job-queue",
@@ -228,7 +232,7 @@ def job_queue_assessment(job: RunJob) -> dict[str, object]:
                 "local-threadpool limitation is explicit to prevent distributed-scale overclaims",
             ],
         ),
-        "functional_priority_profile": job_queue_functional_priority_profile(job),
+        "functional_priority_profile": functional_priority_profile,
         "core_accuracy_gates": job_queue_core_accuracy_gates(
             status=job.status,
             steps=job.steps,
@@ -242,16 +246,13 @@ def job_queue_assessment(job: RunJob) -> dict[str, object]:
     }
 
 
-def job_queue_functional_priority_profile(job: RunJob) -> dict[str, object]:
-    transition_profile = job_transition_log_profile(job.transition_log)
-    persistence_manifest = job_persistence_manifest(job)
-    execution_manifest = job_queue_execution_manifest(job)
-    validation_plan = job_queue_report_grade_validation_plan(
-        job,
-        persistence_manifest=persistence_manifest,
-        execution_manifest=execution_manifest,
-        transition_profile=transition_profile,
-    )
+def job_queue_functional_priority_profile(
+    job: RunJob,
+    *,
+    persistence_manifest: Mapping[str, object],
+    execution_manifest: Mapping[str, object],
+    validation_plan: Mapping[str, object],
+) -> dict[str, object]:
     return {
         "batch_id": FUNCTIONAL_JOB_BATCH_ID,
         "item_number": 27,
