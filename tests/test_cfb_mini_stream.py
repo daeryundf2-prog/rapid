@@ -55,6 +55,35 @@ class MiniStreamTests(unittest.TestCase):
             )
 
 
+    def test_broken_mini_chain_hashes_only_the_bytes_it_reached(self) -> None:
+        """[MS-CFB] §2.4: the stream's chain is in the mini FAT; the regular sector of the same number is another stream's."""
+        data = bytes(range(200))
+        blob = bytearray(compound_file([("DestList", data, [4, 2, 7, 1])]))
+        struct.pack_into("<I", blob, 512 * 3 + 4 * 2, FREESECT)
+        (stream,) = parse_ole_compound_streams(bytes(blob))
+        self.assertEqual((stream["data"], stream["hashed_bytes"], stream["sha256"]), (data[:128], 128, ""))
+        self.assertEqual(
+            (stream["sha256_scope"], stream["readable_prefix_sha256"]), ("readable-prefix-only", hashlib.sha256(data[:128]).hexdigest())
+        )
+
+    def test_lost_mini_stream_does_not_yield_a_regular_sector(self) -> None:
+        """[MS-CFB] §2.6.3: a stream below the cutoff is in the mini stream, never in the regular sector of that number."""
+        for name, offset in (("mini stream start", 512 * 2 + 116), ("mini FAT start", 0x3C)):
+            blob = bytearray(compound_file([("DestList", bytes(range(200)), [4, 2, 7, 1])]))
+            struct.pack_into("<I", blob, offset, ENDOFCHAIN)
+            with self.subTest(lost=name):
+                (stream,) = parse_ole_compound_streams(bytes(blob))
+                self.assertEqual((stream["data"], stream["size"], stream["sha256"], stream["hashed_bytes"]), (b"", 200, "", 0))
+
+    def test_high_size_bits_of_a_version_3_file_are_ignored(self) -> None:
+        """[MS-CFB] §2.6.1, Stream Size: older version 3 writers did not initialize the most significant 32 bits."""
+        data = bytes(range(200))
+        blob = bytearray(compound_file([("DestList", data, [4, 2, 7, 1])]))
+        struct.pack_into("<I", blob, 512 * 2 + 128 + 124, 1)
+        (stream,) = parse_ole_compound_streams(bytes(blob))
+        self.assertEqual((stream["data"], stream["size"], stream["sha256_scope"]), (data, 200, "full-stream"))
+
+
 class MiniChainTests(unittest.TestCase):
     STREAM = b"".join(bytes([value]) * MINI_SECTOR for value in b"ABCD")
 
@@ -74,6 +103,7 @@ class MiniChainTests(unittest.TestCase):
 
     def test_mini_stream_shorter_than_its_mini_fat(self) -> None:
         self.assertEqual(read_cfb_mini_chain(self.STREAM[:100], [1, 2, ENDOFCHAIN], 0, MINI_SECTOR, 192), b"A" * 64 + b"B" * 36)
+        self.assertEqual(read_cfb_mini_chain(self.STREAM[:128], [3, ENDOFCHAIN, ENDOFCHAIN, 1], 0, MINI_SECTOR, 192), b"A" * 64)
 
     def test_stream_without_a_start_sector_is_empty(self) -> None:
         """[MS-CFB] §2.6.1: an empty stream has ENDOFCHAIN as its starting sector."""
