@@ -12,7 +12,7 @@ import { useAppStore } from "../../state/store";
 import { PivotStrip } from "./PivotStrip";
 import { RECORD_HEAD_MORE, RecordHead, resetRecordHeadFold } from "./RecordHead";
 import type { RecordHeadModel } from "./recordHeadModel";
-import { EvidenceTail } from "./views/MetaView";
+import { EvidenceTail } from "./views/meta/EvidenceTail";
 
 const TARGET: ViewerTarget = {
   runId: "r1",
