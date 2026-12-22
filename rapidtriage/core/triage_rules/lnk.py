@@ -23,7 +23,8 @@ from .base import (
 )
 from .registry import removable_letters
 
-SHORTCUT = select(types={"recent-shortcut", "shell-shortcut"}, kinds={"recent-files", "windows-system", "windows-filesystem"})
+SHORTCUT_TYPES = ("recent-shortcut", "shell-shortcut")
+SHORTCUT = select(types=SHORTCUT_TYPES, kinds={"recent-files", "windows-system", "windows-filesystem"})
 EXECUTABLE_EXTENSIONS = frozenset({"exe", "scr", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "hta", "msi", "com", "pif", "wsf", "dll", "cpl"})
 
 
@@ -76,9 +77,9 @@ def machine_id(row: RowView) -> str:
 
 @register("lnk.removable_target")
 class RemovableTarget(Rule):
-    """Shortcut target on a removable drive (LinkInfo DriveType, a known removable letter, or a removable volume serial)."""
+    """Shortcut or jump-list target on a removable drive (LinkInfo DriveType, a known removable letter, or a removable volume serial)."""
 
-    selector = SHORTCUT
+    selector = select(types={*SHORTCUT_TYPES, "jumplist-entry"}, kinds=SHORTCUT.kinds)
 
     def __init__(self, params=None) -> None:
         super().__init__(params)

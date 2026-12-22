@@ -39,8 +39,9 @@ TRACE_SOURCES = {
     "shimcache-entry": "shimcache",
     "bam-schema-entry": "bam",
     "bam-entry": "bam",
+    "recent-apps-entry": "recent-apps",
 }
-TRACES = select(types=TRACE_SOURCES, kinds={"windows-prefetch", "windows-execution"})
+TRACES = select(types=TRACE_SOURCES, kinds={"windows-prefetch", "windows-execution", "windows-registry"})
 SUSPICIOUS_EXEC_MARKERS = (
     "\\temp\\",
     "\\tmp\\",
@@ -177,7 +178,7 @@ class DeletedExecutable(Rule):
     """Prefetch/Amcache/BAM executable absent from the file listing although its folder was listed."""
 
     selector = select(
-        types=[name for name, source in TRACE_SOURCES.items() if source != "shimcache"], kinds={"windows-prefetch", "windows-execution"}
+        types=[name for name, source in TRACE_SOURCES.items() if source != "shimcache"], kinds=TRACES.kinds
     )
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
