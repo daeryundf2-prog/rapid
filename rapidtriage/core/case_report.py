@@ -19,6 +19,7 @@ from .report_markdown import (
     markdown_code,
     markdown_text,
 )
+from .reporting import append_omitted_line
 
 CASE_REPORT_EXPORTS = {
     "md": "rapidtriage-case-report.md",
@@ -277,6 +278,7 @@ def _technical_appendix_lines(run_summary: Mapping[str, object]) -> list[str]:
                     f"- {markdown_code(item.get('step', ''))} [{markdown_text(item.get('level', ''))}]: "
                     f"{markdown_text(item.get('message', ''))}"
                 )
+        append_omitted_line(lines, shown=min(len(warnings), 20), total=len(warnings), source="실행 요약의 `processing.warnings`")
         lines.append("")
     return lines
 

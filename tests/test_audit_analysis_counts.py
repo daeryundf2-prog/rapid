@@ -9,6 +9,7 @@ from tests.test_audit_rule_conclusions import collect_events, event_xml, logon
 from rapidtriage.core.analysis.clusters import build_result_clusters
 from rapidtriage.core.analysis.correlated_timeline import build_correlated_timeline
 from rapidtriage.core.analysis.entities import build_entity_view
+from rapidtriage.core.reporting import append_extract_section, append_hit_sections
 
 
 class SearchAnalysisTests(unittest.TestCase):
@@ -64,6 +65,25 @@ class EventLogSummaryTests(unittest.TestCase):
         log = [event_xml(4624, 1, 0, data), event_xml(4634, 2, 600, data[:3])]
         sessions = [row["details"] for row in collect_events(log, log) if row["artifact_type"] == "eventlog-logon-session"]
         self.assertEqual([(item["session_status"], item["duration_seconds"]) for item in sessions], [("closed", 600)])
+
+class ReportListTests(unittest.TestCase):
+    def test_bounded_report_lists_state_what_they_leave_out(self) -> None:
+        """A report list of the first ten of 25 hits must not read as all of them."""
+        hits = [{"type": "domain", "value": f"h{index}.example", "rule_id": "r", "count": 1} for index in range(25)]
+        lines: list[str] = []
+        append_hit_sections(
+            lines,
+            {"key_hits": [], "matched_rules": [], "ioc_hits": hits, "indicator_summary": [{"type": "ip", "value": "203.0.113.9"}], "indicator_count": 40},
+        )
+        self.assertIn("- … 외 15건(전체 25건은 실행 요약의 `ioc_hits`)", lines)
+        self.assertIn("- … 외 39건(전체 40건은 지표 출력 파일)", lines)
+        lines = []
+        entries = [{"original_path": f"f{index}"} for index in range(10)]
+        append_extract_section(
+            lines,
+            {"title": "", "source_command": "", "output_dir": "", "selected_count": 10, "extracted_count": 10, "skipped_count": 0, "entries": entries},
+        )
+        self.assertFalse([line for line in lines if "외" in line])
 
 
 if __name__ == "__main__":
