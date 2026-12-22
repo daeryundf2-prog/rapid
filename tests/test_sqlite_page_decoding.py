@@ -461,6 +461,7 @@ class WalFrameTests(DatabaseCase):
             connection.execute("PRAGMA wal_autocheckpoint=0")
             connection.execute("CREATE TABLE t(id INTEGER PRIMARY KEY, a TEXT)")
             connection.execute("INSERT INTO t VALUES(5, 'first')")
+            self.main_file = self.path.read_bytes()
             return Path(f"{self.path}-wal").read_bytes()
 
     def test_magic_names_the_byte_order_of_the_checksums(self) -> None:
@@ -479,6 +480,42 @@ class WalFrameTests(DatabaseCase):
         wal.write_bytes((magic ^ 1).to_bytes(4, "big") + data[4:])
         other = {"little-endian": "big-endian", "big-endian": "little-endian"}[order]
         self.assertEqual(parse_sqlite_wal_file(wal, max_frames=1)["header"]["endianness"], other)
+
+    def test_frames_that_sqlite_would_not_apply_are_marked(self) -> None:
+        """4.2: a frame is valid when its salts match and the running checksum of all frames up to it matches."""
+        data = self.wal_of_a_database()
+        size = 24 + PAGE
+        count = (len(data) - 32) // size
+        self.assertGreater(count, 2)
+        wal = self.root / "x-wal"
+
+        def states(content: bytes) -> tuple[bool, list[bool]]:
+            wal.write_bytes(content)
+            parsed = parse_sqlite_wal_file(wal, max_frames=50)
+            return parsed["header"]["checksum_valid"], [frame["checksum_valid"] for frame in parsed["frames"]]
+
+        self.assertEqual(states(data), (True, [True] * count))
+        damaged = bytearray(data)
+        damaged[32 + size + 24 + 500] ^= 0x01
+        self.assertEqual(states(bytes(damaged)), (True, [True] + [False] * (count - 1)))
+        swapped = data[:32] + data[32 + size : 32 + 2 * size] + data[32 : 32 + size] + data[32 + 2 * size :]
+        self.assertEqual(states(swapped), (True, [False] * count))
+        header = bytearray(data)
+        header[15] ^= 0x01
+        self.assertEqual(states(bytes(header)), (False, [False] * count))
+
+        # WHY: the reference is SQLite itself: it recovers the database from the frames before the damage.
+        database = self.root / "x"
+        for content, rows in ((data, [(5, "first")]), (bytes(damaged), None)):
+            database.write_bytes(self.main_file)
+            wal.write_bytes(content)
+            (self.root / "x-shm").unlink(missing_ok=True)
+            with contextlib.closing(sqlite3.connect(database)) as connection:
+                if rows is None:
+                    with self.assertRaises(sqlite3.OperationalError):
+                        connection.execute("SELECT id, a FROM t").fetchall()
+                else:
+                    self.assertEqual(connection.execute("SELECT id, a FROM t").fetchall(), rows)
 
     def test_damaged_page_size_gives_no_frames(self) -> None:
         """4.1: the page size field is the size itself (65536 included); SQLite ignores a WAL with another value."""
