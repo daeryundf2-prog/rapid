@@ -117,15 +117,11 @@ def _pdf_literal_bytes(token: bytes) -> bytes:
         if nxt in _PDF_ESCAPES:
             out += _PDF_ESCAPES[nxt]
             index += 2
-        elif nxt.isdigit():
-            octal = re.match(rb"[0-7]{1,3}", body[index + 1 : index + 4])
-            if octal:
-                out.append(int(octal.group(0), 8) & 0xFF)
-                index += 1 + len(octal.group(0))
-            else:
-                index += 2
+        elif octal := re.match(rb"[0-7]{1,3}", body[index + 1 : index + 4]):
+            out.append(int(octal.group(0), 8) & 0xFF)
+            index += 1 + len(octal.group(0))
         elif nxt in (b"\r", b"\n"):
-            index += 2
+            index += 3 if body[index + 1 : index + 3] == b"\r\n" else 2
         else:
             out += nxt
             index += 2

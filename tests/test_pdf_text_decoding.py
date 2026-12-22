@@ -50,7 +50,8 @@ def one_page(content: bytes) -> str:
 
 class StringTests(unittest.TestCase):
     def test_literal_string_escapes(self) -> None:
-        """7.3.4.2 Table 3 and its examples: octal takes at most three digits, an unknown escape keeps its character."""
+        """7.3.4.2 Table 3 and its examples: octal takes at most three digits, an unknown escape
+        keeps its character (8 and 9 are no octal digits), an escaped CR, LF or CR LF ends no line."""
         for token, expected in (
             (rb"(\n\r\t\b\f\(\)\\)", b"\n\r\t\b\f()\\"),
             (rb"(\0053)", b"\x053"),
@@ -59,6 +60,8 @@ class StringTests(unittest.TestCase):
             (rb"(\q\\n)", rb"q\n"),
             (b"(These two strings \\\nare the same.)", b"These two strings are the same."),
             (rb"(\377\376)", b"\xff\xfe"),
+            (b"(ab\\\r\ncd\\\ref\\\ngh)", b"abcdefgh"),
+            (rb"(\8\9\18)", b"89\x018"),
         ):
             with self.subTest(token=token):
                 self.assertEqual(_pdf_string_bytes(token), expected)
