@@ -351,20 +351,19 @@ def search_ioc_scanner_hits(
     return matches
 
 
-def search_ocr(
+def _match_ocr_sidecars(
     outputs: Mapping[str, object],
     keywords: Sequence[str],
+    matches: list[dict[str, object]],
+    errors: list[dict[str, str]],
     *,
     limit: int,
-    search_options: Mapping[str, object] | None = None,
-    scan: SourceScan | None = None,
-    live_ocr: bool = True,
-) -> tuple[list[dict[str, object]], list[dict[str, str]]]:
-    """OCR sidecar text first, then (``live_ocr``) Tesseract on each image."""
-    matches = []
-    errors: list[dict[str, str]] = []
-    sidecar_matched_candidate_indices: set[int] = set()
-    plan = build_keyword_match_plan(keywords, search_options=search_options)
+    search_options: Mapping[str, object] | None,
+    scan: SourceScan | None,
+    plan: Sequence[Mapping[str, object]],
+) -> set[int] | None:
+    """Append sidecar hits; candidate indices that hit, or ``None`` when the budget or ``limit`` ended the search."""
+    matched_indices: set[int] = set()
     for index, candidate in enumerate(iter_output_array(outputs, "files", "candidates")):
         if not isinstance(candidate, Mapping):
             continue
@@ -372,7 +371,7 @@ def search_ocr(
         if path.suffix.lower() not in IMAGE_EXTS:
             continue
         if scan is not None and not scan.tick():
-            return matches, errors
+            return None
         for sidecar in find_ocr_sidecars(path):
             try:
                 text = sidecar.read_text(encoding="utf-8", errors="replace")
@@ -399,10 +398,29 @@ def search_ocr(
                     },
                 }
             )
-            sidecar_matched_candidate_indices.add(index)
+            matched_indices.add(index)
             if limit and len(matches) >= limit:
-                return matches, errors
-    if not live_ocr:
+                return None
+    return matched_indices
+
+
+def search_ocr(
+    outputs: Mapping[str, object],
+    keywords: Sequence[str],
+    *,
+    limit: int,
+    search_options: Mapping[str, object] | None = None,
+    scan: SourceScan | None = None,
+    live_ocr: bool = True,
+) -> tuple[list[dict[str, object]], list[dict[str, str]]]:
+    """OCR sidecar text first, then (``live_ocr``) Tesseract on each image."""
+    matches: list[dict[str, object]] = []
+    errors: list[dict[str, str]] = []
+    plan = build_keyword_match_plan(keywords, search_options=search_options)
+    sidecar_matched_candidate_indices = _match_ocr_sidecars(
+        outputs, keywords, matches, errors, limit=limit, search_options=search_options, scan=scan, plan=plan
+    )
+    if sidecar_matched_candidate_indices is None or not live_ocr:
         return matches, errors
     try:
         import cv2

@@ -102,59 +102,25 @@ def run_unified_search(
         "proximity_window": normalized_proximity_window,
     }
     budget = SearchBudget(resolve_scan_budget_seconds(scan_budget_seconds))
-    backend = SEARCH_BACKEND_SCAN
-    index_error = ""
-    index_path = None
+    case_db = None
     if use_case_db:
         from ..search_fts import resolve_run_case_db
 
-        index_path = Path(case_db_path) if case_db_path is not None else resolve_run_case_db(summary)
-    fts_result = None
-    if index_path is not None and index_path.is_file():
-        from ..search_fts import CaseIndexError, fts_unified_matches
-
-        try:
-            fts_result = fts_unified_matches(
-                index_path,
-                summary,
-                normalized,
-                search_options=search_options,
-                sources=normalized_sources,
-                extensions=normalized_extensions,
-                path_fragment=normalized_path_fragment,
-                hide_known_good=hide_known_good,
-                include_ocr=include_ocr,
-                limit=limit,
-                budget=budget,
-                # Index backend: OCR sidecars only; live Tesseract over every
-                # image runs only when the OCR source is requested explicitly.
-                ocr_search=lambda remaining, scan: search_ocr(
-                    outputs,
-                    normalized,
-                    limit=remaining,
-                    search_options=search_options,
-                    scan=scan,
-                    live_ocr="ocr" in normalized_sources,
-                ),
-            )
-        except CaseIndexError as exc:
-            index_error = str(exc)
-            budget = SearchBudget(budget.seconds)
-    if fts_result is not None:
-        backend = SEARCH_BACKEND_FTS
-        matches, document_errors, ocr_errors = fts_result
-    else:
-        matches, document_errors, ocr_errors = scan_unified_matches(
-            outputs,
-            normalized,
-            search_options=search_options,
-            sources=normalized_sources,
-            extensions=normalized_extensions,
-            path_fragment=normalized_path_fragment,
-            include_ocr=include_ocr,
-            limit=limit,
-            budget=budget,
-        )
+        case_db = Path(case_db_path) if case_db_path is not None else resolve_run_case_db(summary)
+    backend, budget, index_error, (matches, document_errors, ocr_errors) = _collect_matches(
+        summary,
+        outputs,
+        normalized,
+        case_db=case_db,
+        budget=budget,
+        search_options=search_options,
+        sources=normalized_sources,
+        extensions=normalized_extensions,
+        path_fragment=normalized_path_fragment,
+        hide_known_good=hide_known_good,
+        include_ocr=include_ocr,
+        limit=limit,
+    )
     matches = filter_matches(
         matches,
         sources=normalized_sources,
@@ -175,17 +141,159 @@ def run_unified_search(
         options=search_options,
         limit=limit,
     )
+    source_counts, keyword_counts = _count_matches(matches, normalized)
+    payload: dict[str, object] = {
+        "command": "search",
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "run_summary": str(summary.get("outputs", {}).get("summary", "")),
+        "keywords": normalized,
+        "options": {
+            "include_ocr": include_ocr,
+            "limit": limit,
+            "sources": sorted(normalized_sources),
+            "extensions": sorted(normalized_extensions),
+            "path_contains": normalized_path_fragment,
+            "hide_known_good": bool(hide_known_good),
+            **search_options,
+        },
+        "summary": {
+            "match_count": len(matches),
+            "source_counts": source_counts,
+            "keyword_counts": keyword_counts,
+            "known_good_match_count": known_good_search_profile["known_good_match_count"],
+            "known_good_suppressed_count": known_good_search_profile["suppressed_match_count"],
+            "document_error_count": len(document_errors),
+            "ocr_error_count": len(ocr_errors),
+            "commercial_gap_ids": [SEARCH_FEATURE_GAP_ID],
+            "commercial_grade_ready": False,
+        },
+        "matches": matches,
+        "documents": {
+            "errors": document_errors,
+        },
+        "ocr": {
+            "enabled": include_ocr,
+            "errors": ocr_errors,
+        },
+        **_review_sections(
+            matches,
+            normalized,
+            search_options=search_options,
+            source_counts=source_counts,
+            query_hit_manifest=query_hit_manifest,
+            known_good_search_profile=known_good_search_profile,
+            include_ocr=include_ocr,
+            include_analysis=include_analysis,
+            limit=limit,
+        ),
+    }
+    if include_analysis:
+        payload["analysis"] = build_search_analysis(matches, normalized)
+    payload["backend"] = backend
+    payload["truncated"] = budget.truncated
+    payload["scanned"] = budget.scanned()
+    payload["scan_budget_seconds"] = budget.seconds
+    if index_error:
+        payload["index_error"] = index_error
+    payload["elapsed_ms"] = budget.elapsed_ms()
+    return payload
+
+
+def _collect_matches(
+    summary: Mapping[str, object],
+    outputs: Mapping[str, object],
+    keywords: Sequence[str],
+    *,
+    case_db: Path | None,
+    budget: SearchBudget,
+    search_options: Mapping[str, object],
+    sources: set[str],
+    extensions: set[str],
+    path_fragment: str,
+    hide_known_good: bool,
+    include_ocr: bool,
+    limit: int,
+) -> tuple[str, SearchBudget, str, tuple[list[dict[str, object]], list[dict[str, object]], list[dict[str, str]]]]:
+    """``(backend, budget, index error, (matches, document errors, OCR errors))`` from the index, else the scan.
+
+    The scan after a failed index query gets a fresh budget, which is the one returned.
+    """
+    index_error = ""
+    if case_db is not None and case_db.is_file():
+        from ..search_fts import CaseIndexError, fts_unified_matches
+
+        try:
+            found = fts_unified_matches(
+                case_db,
+                summary,
+                keywords,
+                search_options=search_options,
+                sources=sources,
+                extensions=extensions,
+                path_fragment=path_fragment,
+                hide_known_good=hide_known_good,
+                include_ocr=include_ocr,
+                limit=limit,
+                budget=budget,
+                # Index backend: OCR sidecars only; live Tesseract over every
+                # image runs only when the OCR source is requested explicitly.
+                ocr_search=lambda remaining, scan: search_ocr(
+                    outputs,
+                    keywords,
+                    limit=remaining,
+                    search_options=search_options,
+                    scan=scan,
+                    live_ocr="ocr" in sources,
+                ),
+            )
+            return SEARCH_BACKEND_FTS, budget, index_error, found
+        except CaseIndexError as exc:
+            index_error = str(exc)
+            budget = SearchBudget(budget.seconds)
+    found = scan_unified_matches(
+        outputs,
+        keywords,
+        search_options=search_options,
+        sources=sources,
+        extensions=extensions,
+        path_fragment=path_fragment,
+        include_ocr=include_ocr,
+        limit=limit,
+        budget=budget,
+    )
+    return SEARCH_BACKEND_SCAN, budget, index_error, found
+
+
+def _count_matches(
+    matches: Sequence[Mapping[str, object]], keywords: Sequence[str]
+) -> tuple[dict[str, int], dict[str, int]]:
+    """Matches per source and per keyword (every requested keyword is listed, also with 0)."""
     source_counts: dict[str, int] = {}
-    keyword_counts: dict[str, int] = {keyword: 0 for keyword in normalized}
+    keyword_counts: dict[str, int] = {keyword: 0 for keyword in keywords}
     for match in matches:
         source = str(match.get("source", "unknown"))
         source_counts[source] = source_counts.get(source, 0) + 1
         for keyword in match.get("matched_keywords", []):
             keyword_counts[str(keyword)] = keyword_counts.get(str(keyword), 0) + 1
+    return source_counts, keyword_counts
 
+
+def _review_sections(
+    matches: Sequence[Mapping[str, object]],
+    keywords: Sequence[str],
+    *,
+    search_options: Mapping[str, object],
+    source_counts: Mapping[str, int],
+    query_hit_manifest: Mapping[str, object],
+    known_good_search_profile: Mapping[str, object],
+    include_ocr: bool,
+    include_analysis: bool,
+    limit: int,
+) -> dict[str, object]:
+    """The payload's manifests, validation plan, accuracy gates and reportability evidence."""
     report_grade = search_report_grade_assessment()
     advanced_profile = advanced_search_profile(
-        keywords=normalized,
+        keywords=keywords,
         matches=matches,
         options=search_options,
         include_ocr=include_ocr,
@@ -194,7 +302,7 @@ def run_unified_search(
         query_hit_manifest=query_hit_manifest,
     )
     validation_plan = build_advanced_search_report_grade_validation_plan(
-        keywords=normalized,
+        keywords=keywords,
         matches=matches,
         options=search_options,
         limit=limit,
@@ -212,7 +320,7 @@ def run_unified_search(
         validation_plan=validation_plan,
     )
     search_backend_contract = build_search_backend_contract(
-        keywords=normalized,
+        keywords=keywords,
         limit=limit,
         corpus_estimate={
             "document_rows": len(source_counts),
@@ -220,39 +328,7 @@ def run_unified_search(
             "target_rows": 1_000_000,
         },
     )
-    payload: dict[str, object] = {
-        "command": "search",
-        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "run_summary": str(summary.get("outputs", {}).get("summary", "")),
-        "keywords": normalized,
-        "options": {
-            "include_ocr": include_ocr,
-            "limit": limit,
-            "sources": sorted(normalized_sources),
-            "extensions": sorted(normalized_extensions),
-            "path_contains": normalized_path_fragment,
-            "hide_known_good": bool(hide_known_good),
-            **search_options,
-        },
-            "summary": {
-                "match_count": len(matches),
-                "source_counts": source_counts,
-                "keyword_counts": keyword_counts,
-                "known_good_match_count": known_good_search_profile["known_good_match_count"],
-                "known_good_suppressed_count": known_good_search_profile["suppressed_match_count"],
-                "document_error_count": len(document_errors),
-                "ocr_error_count": len(ocr_errors),
-                "commercial_gap_ids": [SEARCH_FEATURE_GAP_ID],
-                "commercial_grade_ready": False,
-            },
-            "matches": matches,
-            "documents": {
-                "errors": document_errors,
-            },
-            "ocr": {
-                "enabled": include_ocr,
-                "errors": ocr_errors,
-        },
+    return {
         "known_good_search_suppression_profile": known_good_search_profile,
         "advanced_search_profile": advanced_profile,
         "advanced_search_query_hit_manifest": query_hit_manifest,
@@ -283,16 +359,6 @@ def run_unified_search(
             validation_plan=validation_plan,
         ),
     }
-    if include_analysis:
-        payload["analysis"] = build_search_analysis(matches, normalized)
-    payload["backend"] = backend
-    payload["truncated"] = budget.truncated
-    payload["scanned"] = budget.scanned()
-    payload["scan_budget_seconds"] = budget.seconds
-    if index_error:
-        payload["index_error"] = index_error
-    payload["elapsed_ms"] = budget.elapsed_ms()
-    return payload
 
 
 def scan_unified_matches(

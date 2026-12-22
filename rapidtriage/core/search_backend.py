@@ -4,17 +4,6 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 
-QC_SEARCH_BACKEND_ITEMS = {
-    48: "Add a SearchBackend abstraction so the UI and CLI can target different indexing engines consistently.",
-    49: "Keep SQLite FTS as the default local backend with explicit limits and query-plan metadata.",
-    50: "Evaluate a local Lucene/Tantivy-style backend for million-row text/artifact search.",
-    51: "Add optional Elasticsearch/OpenSearch adapter for lab/server deployments without making it mandatory.",
-    52: "Normalize index schema across documents, file metadata, EVTX, Registry, OCR, email, messenger, browser, AI, and timeline rows.",
-    53: "Add 100k, 1M, and 10M synthetic benchmark generators with reproducible manifests.",
-    54: "Make cursor pagination uniform across files, docs, artifacts, search, timeline, report candidates, and review queues.",
-    55: "Enforce true UI virtualization and persisted viewport for massive tables.",
-}
-
 DEFAULT_SEARCH_BACKEND_ID = "sqlite-fts-local"
 
 

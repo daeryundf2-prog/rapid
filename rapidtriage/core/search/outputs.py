@@ -42,13 +42,6 @@ def load_run_summary(run_summary: Mapping[str, object] | Path) -> Mapping[str, o
         raise SearchError(f"invalid run summary JSON: {path}") from exc
 
 
-def read_json_output(outputs: Mapping[str, object], name: str) -> Mapping[str, object] | None:
-    raw_path = outputs.get(name)
-    if not raw_path:
-        return None
-    return read_json_path(Path(str(raw_path)))
-
-
 def iter_output_array(
     outputs: Mapping[str, object], name: str, member: str
 ):
@@ -58,8 +51,7 @@ def iter_output_array(
     thousands of rows; iterating them keeps peak RSS bounded to one row
     instead of materializing the whole payload. Missing files, missing
     members, and malformed JSON yield an empty iterator rather than
-    raising so a damaged output degrades to zero matches, consistent
-    with ``read_json_output`` returning ``None``.
+    raising so a damaged output degrades to zero matches.
     """
     raw_path = outputs.get(name)
     if not raw_path:
@@ -93,14 +85,6 @@ def iter_path_array(path: Path, member: str):
         yield from iter_array_items(path, member)
     except (JsonStreamError, OSError):
         return
-
-
-def read_json_path(path: Path) -> Mapping[str, object] | None:
-    try:
-        payload = json.loads(path.expanduser().resolve().read_text(encoding="utf-8"))
-    except (FileNotFoundError, OSError, json.JSONDecodeError):
-        return None
-    return payload if isinstance(payload, Mapping) else None
 
 
 def compact_json_preview(value: Any, *, limit: int = 240) -> str:
