@@ -333,7 +333,7 @@ class WalSidecarTests(_DatabaseCase):
         stored = struct.unpack(">2I", real[24:32])
         (actual,) = [name for name, words in orders.items() if checksum(struct.unpack(words, real[:24])) == stored]
         for name, words in orders.items():
-            # The other order: the same header with the other magic and the checksum recomputed in that order.
+            # WHY: this SQLite build writes one byte order; the other header is the same bytes with its magic and checksum.
             start = struct.pack(">I", {"little-endian": 0x377F0682, "big-endian": 0x377F0683}[name]) + real[4:24]
             header = start + struct.pack(">2I", *checksum(struct.unpack(words, start)))
             self.assertEqual(header == real[:32], name == actual)

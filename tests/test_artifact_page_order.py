@@ -144,6 +144,7 @@ class FilterPageTests(_RecordsCase):
                 parse_field_filters(values)
 
     def test_a_sorted_filter_that_stops_at_its_cap_gives_no_exact_total(self) -> None:
+        """Field filters are scanned for each page; row conditions are cached between pages. Both must say so."""
         rows = [{"path": str(n), "details": {"browser": "c", "timestamp": f"2024-01-0{n + 1}T00:00:00Z"}} for n in range(6)]
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -158,7 +159,7 @@ class FilterPageTests(_RecordsCase):
                 time.sleep(0.05)
             raise AssertionError("sort index never ready")
 
-        for query in ("browser=c", "from=2024-01-01T00:00:00Z"):  # the second kind of filter is cached between pages
+        for query in ("browser=c", "from=2024-01-01T00:00:00Z"):
             for cap, matched in ((6, 6), (3, None)):
                 MATCH_CACHE.clear()
                 scan = functools.partial(field_matching_records, scan_cap=cap)
