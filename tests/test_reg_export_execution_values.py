@@ -7,6 +7,7 @@ FILETIME: [MS-DTYP] §2.3.3.
 
 from __future__ import annotations
 
+import codecs
 import tempfile
 import unittest
 from pathlib import Path
@@ -79,6 +80,28 @@ class ExecutionExportTests(unittest.TestCase):
     def test_damaged_octets_are_shown_as_written(self) -> None:
         row = self.bam("hex:00,1ff,00")
         self.assertIn("hex:00,1ff,00", row["values"].values())
+
+    def userassist(self, name: str) -> dict[str, object]:
+        """The ``userassist-schema-entry`` row of one Count value named ``name`` (plain text)."""
+        literal = codecs.encode(name, "rot_13").replace("\\", "\\\\")
+        rows = self.collect(COUNT_KEY, (literal, binary(bytes(16))))
+        return next(row for row in rows if row["artifact_type"] == "userassist-schema-entry")
+
+    def test_userassist_folder_ids_become_their_documented_paths(self) -> None:
+        """Microsoft Learn KNOWNFOLDERID: UserPinned and Programs lie directly below %APPDATA%, which already ends in Roaming."""
+        for name, path in (
+            ("{9E3995AB-1F9C-4F13-B827-48B24B6C7174}\\TaskBar\\a.lnk", "%AppData%\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar\\a.lnk"),
+            ("{A77F5D77-2E2B-44C3-A6A2-ABA601054A51}\\a.lnk", "%AppData%\\Microsoft\\Windows\\Start Menu\\Programs\\a.lnk"),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(self.userassist(name)["display_path"], path)
+
+    def test_userassist_event_name_is_not_part_of_the_program_path(self) -> None:
+        """winreg-kb "User Assist": version 3 names are ``UEME_RUNPATH:<path>`` (executed programs)."""
+        row = self.userassist("UEME_RUNPATH:C:\\Tools\\a.exe")
+        self.assertEqual((row["decoded_name"], row["executable_path"]), ("UEME_RUNPATH:C:\\Tools\\a.exe", "C:\\Tools\\a.exe"))
+        rows = self.collect(COUNT_KEY, ("HRZR_EHACNGU:P:\\\\Gbbyf\\\\n.rkr", binary(bytes(16))))
+        self.assertEqual({row["executable_path"] for row in rows}, {"C:\\Tools\\a.exe"})
 
     def test_damaged_userassist_value_keeps_its_row(self) -> None:
         rows = self.collect(COUNT_KEY, ("P:\\\\n.rkr", "hex:00,1ff"), ("P:\\\\o.rkr", binary(bytes(16))))

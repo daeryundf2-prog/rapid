@@ -65,6 +65,7 @@ from .values import (
     first_hash_value,
     looks_like_executable_path,
     parse_timestamp_value,
+    without_userassist_event,
 )
 
 
@@ -299,6 +300,8 @@ def build_execution_registry_record(
     source_path = str(path.resolve())
     execution_fields = extract_execution_fields(artifact_type, key, decoded_values)
     executable_path = program or extract_executable_path(key, decoded_values) or str(execution_fields.get("executable_path") or "")
+    if artifact_type == "userassist-entry":
+        executable_path = without_userassist_event(executable_path)
     device_path = execution_device_path(executable_path)
     if program:
         timestamp = bam_value_timestamp(values[program])

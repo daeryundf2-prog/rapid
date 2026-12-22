@@ -165,6 +165,11 @@ def execution_device_path(path: str) -> str:
     return path if path.lower().startswith("\\device\\") else ""
 
 
+def without_userassist_event(name: str) -> str:
+    """The program of a Windows 2000-Vista UserAssist name (``UEME_RUNPATH:C:\\...``); other names as they are."""
+    return re.sub(r"^UEME_[A-Z]+:", "", name)
+
+
 def looks_like_executable_path(value: str) -> bool:
     lowered = value.lower()
     return any(token in lowered for token in (".exe", ".dll", ".ps1", ".bat", ".cmd", ".scr"))
