@@ -8,8 +8,7 @@ from ..constants import (
     MOBILE_CORRELATION_TRUSTED_DIFF_BLOCKERS,
     MOBILE_CORRELATION_TRUSTED_TOOLS,
 )
-from ..detect import first_mobile_alias
-from ..helpers import normalized_mobile_diff_value
+from ..detect import trusted_field_reader
 
 
 def build_mobile_correlation_trusted_diff(
@@ -66,13 +65,14 @@ def build_mobile_correlation_trusted_diff(
 def index_mobile_correlation_rows(rows: list[Mapping[str, object]]) -> dict[str, dict[str, str]]:
     indexed: dict[str, dict[str, str]] = {}
     for row in rows:
-        kind = normalized_mobile_diff_value(first_mobile_alias(row, "kind", "artifact_type", "event_type", "type"))
-        service = normalized_mobile_diff_value(first_mobile_alias(row, "service", "app_identifier", "app"))
-        message_id = normalized_mobile_diff_value(first_mobile_alias(row, "message_id", "msg_id", "id"))
-        actor = normalized_mobile_diff_value(first_mobile_alias(row, "actor", "participant", "phone", "email"))
-        media_sha256 = normalized_mobile_diff_value(first_mobile_alias(row, "media_sha256", "sha256", "attachment_sha256"))
-        schema_version = normalized_mobile_diff_value(first_mobile_alias(row, "schema_or_app_version", "schema_version", "app_version", "version"))
-        timestamp = normalized_mobile_diff_value(first_mobile_alias(row, "timestamp", "message_timestamp", "date"))
+        field = trusted_field_reader(row)
+        kind = field("kind", "artifact_type", "event_type", "type")
+        service = field("service", "app_identifier", "app")
+        message_id = field("message_id", "msg_id", "id")
+        actor = field("actor", "participant", "phone", "email")
+        media_sha256 = field("media_sha256", "sha256", "attachment_sha256")
+        schema_version = field("schema_or_app_version", "schema_version", "app_version", "version")
+        timestamp = field("timestamp", "message_timestamp", "date")
         key = "|".join(item for item in (kind, service, message_id, actor, media_sha256, schema_version, timestamp) if item)
         if not key:
             continue

@@ -5,8 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ..constants import CHAT_APP_TRUSTED_DIFF_CHECKS, CHAT_APP_TRUSTED_TOOLS
-from ..detect import first_mobile_alias
-from ..helpers import normalized_mobile_diff_value
+from ..detect import trusted_field_reader
 
 
 def build_chat_app_trusted_diff(
@@ -66,16 +65,17 @@ def build_chat_app_trusted_diff(
 def index_chat_app_trusted_rows(rows: list[Mapping[str, object]]) -> dict[str, dict[str, str]]:
     indexed: dict[str, dict[str, str]] = {}
     for row in rows:
-        service = normalized_mobile_diff_value(first_mobile_alias(row, "service", "app", "platform"))
-        conversation_id = normalized_mobile_diff_value(first_mobile_alias(row, "conversation_id", "chat_id", "room_id", "thread_id"))
-        message_id = normalized_mobile_diff_value(first_mobile_alias(row, "message_id", "msg_id", "guid", "id"))
-        timestamp = normalized_mobile_diff_value(first_mobile_alias(row, "timestamp", "date", "sent_at", "created_at"))
-        sender = normalized_mobile_diff_value(first_mobile_alias(row, "sender", "from", "author"))
-        recipient = normalized_mobile_diff_value(first_mobile_alias(row, "recipient", "to"))
-        text_hash = normalized_mobile_diff_value(first_mobile_alias(row, "message_text_sha256", "text_sha256", "body_sha256"))
-        media_hash = normalized_mobile_diff_value(first_mobile_alias(row, "media_reference_sha256", "attachment_sha256", "media_sha256"))
-        reaction = normalized_mobile_diff_value(first_mobile_alias(row, "reaction", "emoji", "reactions"))
-        deleted_state = normalized_mobile_diff_value(first_mobile_alias(row, "deleted_state", "deleted", "is_deleted"))
+        field = trusted_field_reader(row)
+        service = field("service", "app", "platform")
+        conversation_id = field("conversation_id", "chat_id", "room_id", "thread_id")
+        message_id = field("message_id", "msg_id", "guid", "id")
+        timestamp = field("timestamp", "date", "sent_at", "created_at")
+        sender = field("sender", "from", "author")
+        recipient = field("recipient", "to")
+        text_hash = field("message_text_sha256", "text_sha256", "body_sha256")
+        media_hash = field("media_reference_sha256", "attachment_sha256", "media_sha256")
+        reaction = field("reaction", "emoji", "reactions")
+        deleted_state = field("deleted_state", "deleted", "is_deleted")
         key = "|".join(
             item
             for item in (

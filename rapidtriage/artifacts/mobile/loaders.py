@@ -16,22 +16,7 @@ from .helpers import (
 
 
 def load_rows(path: Path, *, stream: TextIO | None = None) -> list[Mapping[str, object]]:
-    return _load_rows(path, path.suffix.lower(), stream)
-
-
-def load_csv_rows(path: Path) -> list[Mapping[str, object]]:
-    return _load_rows(path, ".csv")
-
-
-def load_jsonl_rows(path: Path) -> list[Mapping[str, object]]:
-    return _load_rows(path, ".jsonl")
-
-
-def load_json_rows(path: Path) -> list[Mapping[str, object]]:
-    return _load_rows(path, ".json")
-
-
-def _load_rows(path: Path, suffix: str, stream: TextIO | None = None) -> list[Mapping[str, object]]:
+    suffix = path.suffix.lower()
     try:
         source = nullcontext(stream) if stream is not None else path.open(
             "r", encoding="utf-8-sig", errors="replace", newline="" if suffix == ".csv" else None,

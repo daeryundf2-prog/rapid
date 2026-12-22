@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 
 from .constants import (
@@ -26,17 +26,23 @@ from .helpers import (
     mapping_or_empty,
     mobile_artifact_goal,
     normalize_key,
+    normalized_mobile_diff_value,
     optional_text,
 )
 
 
-def first_mobile_alias(row: Mapping[str, object], *aliases: str) -> object:
+def trusted_field_reader(row: Mapping[str, object]) -> Callable[..., str]:
+    """Reader of a trusted-diff row: the first non-empty field among some aliases, normalized for comparison."""
     normalized = {normalize_key(key): value for key, value in row.items()}
-    for alias in aliases:
-        value = normalized.get(normalize_key(alias))
-        if value not in (None, ""):
-            return value
-    return ""
+
+    def field(*aliases: str) -> str:
+        for alias in aliases:
+            value = normalized.get(normalize_key(alias))
+            if value not in (None, ""):
+                return normalized_mobile_diff_value(value)
+        return ""
+
+    return field
 
 
 _HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
