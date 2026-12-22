@@ -86,6 +86,11 @@
   last 8,192 characters. It also reports pane starts and exits, workspace, tab, save
   and API events, warnings, plugins, storage settings and the last detection-rule
   check. See `docs/ai-agent-artifacts.md` (#87).
+- Mail and rows inside Takeout and other export ZIPs are read up to 200,000 messages per mbox
+  (was 50; 200 for a loose mbox) and 200,000 CSV or JSON rows; CP949 and UTF-16 files are read,
+  with the encoding on each row. SRUM is read up to 1,000,000 rows (was 20,000).
+- A file that could not be read, or was cut at a limit, appears with its Korean reason and next
+  step as a `collection-error` row, in the run summary and in the report.
 - The `orca-bots` collector reads `profiles/<id>/profile-state.db`, legacy
   `orca-data.json` and bot homes in `.orca/bots`. Records cover bot identity, agent,
   model, permission mode, request channels, chat session and member count.
@@ -740,6 +745,8 @@
 ### Fixed
 
 - Rapid starts from a folder with Korean characters in its path on Python 3.11.
+- One user folder that cannot be read no longer ends a collector: the next user is collected and
+  the folder is reported.
 - Event logs no longer crash the program on Python 3.11.0–3.11.4. `mmap.find` in those releases
   reads one byte past the searched range (CPython gh-105235), which killed the process on an
   undamaged EVTX whose last 64 KiB chunk was preallocated and empty, on records whose declared

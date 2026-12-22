@@ -7,6 +7,12 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._coverage import (
+    failed_source_record,
+    truncated_source_record,
+    unreadable_path_record,
+    without_repeated_refusals,
+)
 from ..._walk import iter_evidence_paths
 from .credential_stores import collect_credential_store_presence
 from .mcafee import MCAFEE_LOG_NAMES, mcafee_log_records
@@ -54,18 +60,23 @@ class _Counter:
     """Rows per type across one collector run (``MAX_ROWS_PER_TYPE``)."""
 
     def __init__(self) -> None:
-        self.counts: Counter[str] = Counter()
+        self.seen: Counter[str] = Counter()
 
     def allow(self, artifact_type: str) -> bool:
-        if self.counts[artifact_type] >= MAX_ROWS_PER_TYPE:
-            return False
-        self.counts[artifact_type] += 1
-        return True
+        self.seen[artifact_type] += 1
+        return self.seen[artifact_type] <= MAX_ROWS_PER_TYPE
+
+    def capped(self) -> dict[str, int]:
+        return {artifact_type: total for artifact_type, total in self.seen.items() if total > MAX_ROWS_PER_TYPE}
 
 
 
 def collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord]:
-    """All ``windows-system`` R5 L2 rows of an evidence root (each collector isolated)."""
+    """All ``windows-system`` R5 L2 rows of an evidence root (each collector isolated, each stop disclosed)."""
+    return without_repeated_refusals(_collect_system_extras(root, provider))
+
+
+def _collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     # R6 S2 lane A (lazy: av_ahnlab imports this module).
     from ..av_ahnlab import collect_ahnlab_v3
 
@@ -84,8 +95,27 @@ def collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord]
             for record in collector(root, provider):
                 if counter.allow(record.artifact_type):
                     yield record
-        except Exception:  # pragma: no cover - one collector failing never stops the others
-            continue
+        except OSError as exc:
+            yield unreadable_path_record(provider, root, exc, subject_ko="시스템 항목 폴더를")
+        except Exception as exc:
+            yield failed_source_record(
+                provider,
+                root,
+                f"시스템 항목 수집기({collector.__name__})가 멈춰 그 뒤의 항목이 빠졌습니다({type(exc).__name__}). "
+                "이 오류를 개발사에 알리고 해당 항목은 원본에서 직접 확인하세요.",
+                collector=collector.__name__,
+                error_type=type(exc).__name__,
+            )
+    for artifact_type, total in counter.capped().items():
+        yield truncated_source_record(
+            provider,
+            root,
+            f"{artifact_type} 행이 상한 {MAX_ROWS_PER_TYPE:,}개를 넘어 {total:,}개 중 앞부분만 남겼습니다. "
+            "사용자 폴더 단위로 나누어 다시 수집하세요.",
+            rows_read=MAX_ROWS_PER_TYPE,
+            rows_total=total,
+            row_type=artifact_type,
+        )
 
 
 

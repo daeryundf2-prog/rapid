@@ -67,14 +67,6 @@
     2,
     "The native extraction result supplies the active label after the extractor returns."
   ],
-  "split-open|rapidtriage/artifacts/cloud/collection.py|collect_cloud_csv|0f5b4bcdab751815f079": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/cloud/collection.py|collect_cloud_json|0b464f30e84c5e460f0d": [
-    1,
-    "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
-  ],
   "split-open|rapidtriage/artifacts/generic/documents.py|collect_document_metadata_risk|18001c59c433ba37c3fe": [
     1,
     "The owner-lock prefix probe may decline a file before the general document inventory hashes it."
@@ -154,10 +146,6 @@
   "split-open|rapidtriage/artifacts/windows/execution/bam_dam.py|build_native_bam_dam_records|cbbeece60de47abc8502": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/windows/execution/powershell_history.py|collect_powershell_history|396ddce95447d54699c1": [
-    1,
-    "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
   ],
   "split-open|rapidtriage/artifacts/windows/execution/shimcache.py|build_native_shimcache_records|cbbeece60de47abc8502": [
     1,

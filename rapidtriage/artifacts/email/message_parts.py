@@ -79,6 +79,20 @@ def attachment_payloads(
     return _attachment_payloads(message, raw, raw_offset, stored_enclosure_spans(message, raw))
 
 
+def attachment_parts(message: EmailMessage) -> Iterable[EmailMessage]:
+    for part in own_message_parts(message):
+        if part is not message and (part.get_content_disposition() == "attachment" or is_enclosed_message(part)):
+            yield part
+
+
+def attachment_limit_fields(message: EmailMessage, attachments: list[dict[str, object]]) -> dict[str, object]:
+    """``attachments_truncated`` and the real count, only for a message with more than the listed attachments."""
+    if len(attachments) < MAX_MESSAGE_ATTACHMENTS:
+        return {}
+    total = sum(1 for _ in attachment_parts(message))
+    return {"attachments_truncated": True, "attachment_total": total} if total > len(attachments) else {}
+
+
 def stored_enclosure_spans(message: EmailMessage, raw: bytes | None) -> dict[int, tuple[int, int]]:
     stored: dict[int, tuple[int, int]] = {}
     if raw is not None:
@@ -90,9 +104,7 @@ def _attachment_payloads(
     message: EmailMessage, raw: bytes | None, raw_offset: int, stored: Mapping[int, tuple[int, int]]
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     entries: list[tuple[EmailMessage, bytes, dict[str, object]]] = []
-    for part in own_message_parts(message):
-        if part is message or not (part.get_content_disposition() == "attachment" or is_enclosed_message(part)):
-            continue
+    for part in attachment_parts(message):
         if len(entries) >= MAX_MESSAGE_ATTACHMENTS:
             break
         if is_enclosed_message(part):

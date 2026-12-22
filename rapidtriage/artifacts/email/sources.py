@@ -6,16 +6,18 @@ import email
 import hashlib
 import plistlib
 import re
-from collections.abc import Iterable, Iterator, Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime
 from email import policy
 from pathlib import Path
-from typing import BinaryIO
+from typing import Any
 from xml.parsers.expat import ExpatError
 
 from ...core.models import ArtifactRecord
+from .._coverage import failed_source_record, truncated_source_record
+from .._mbox import MESSAGE_PARSE_ERRORS, MboxReader
 from .._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal, read_prefix
-from ..email_pst import collect_ics_file, collect_outlook_container
+from ..email_pst import collect_outlook_container
 from .constants import (
     CACHE_LIKE_DIRS,
     CONTAINER_SCAN_LIMIT,
@@ -28,7 +30,6 @@ from .constants import (
     MAILDIR_HEADER_PROBE_BYTES,
     MAILDIR_REQUIRED_HEADERS,
     MAX_CONTAINER_CANDIDATES,
-    MAX_EXTENSIONLESS_MBOX_BYTES,
     MAX_MBOX_MESSAGES,
     PROVIDER_NAME,
     SUBJECT_RE,
@@ -56,16 +57,16 @@ def collect_outlook_rows(path: Path, *, source_hashes: Mapping[str, str] | None 
     """r2 M2: PST/OST rows through pffexport/readpst, else one ``email-container-inventory`` row."""
     try:
         return collect_outlook_container(path, source_hashes=source_hashes)
-    except (OSError, ValueError, UnicodeError, LookupError):
-        return []
-
-
-def collect_calendar_file(path: Path) -> list[ArtifactRecord]:
-    """r2 M2: RFC 5545 VEVENT rows; a damaged file yields no rows and the run continues."""
-    try:
-        return collect_ics_file(path)
-    except (OSError, ValueError, UnicodeError, LookupError):
-        return []
+    except (OSError, ValueError, UnicodeError, LookupError) as exc:
+        return [
+            failed_source_record(
+                PROVIDER_NAME,
+                path,
+                f"{path.name}의 메일을 풀다가 멈춰 메일·일정 행을 만들지 못했습니다({type(exc).__name__}: {exc}). "
+                "Outlook이나 전용 도구로 메일을 내보낸 뒤 그 폴더를 다시 분석하세요.",
+                error_type=type(exc).__name__,
+            )
+        ]
 
 
 def collect_email_path(path: Path) -> Iterable[ArtifactRecord]:
@@ -80,14 +81,33 @@ def collect_email_path(path: Path) -> Iterable[ArtifactRecord]:
         yield collect_mail_container(path)
 
 
+def _message_rows(
+    path: Path, source_hashes: dict[str, str], source_index: int, raw: bytes, **fields: Any
+) -> Iterable[ArtifactRecord]:
+    """The row of one message, or the row that says why it could not be parsed: the next message still follows."""
+    try:
+        message = email.message_from_bytes(raw, policy=policy.default)
+        record = build_message_record(path, source_hashes, source_index, message, raw=raw, **fields)
+    except MESSAGE_PARSE_ERRORS as exc:
+        record = failed_source_record(
+            PROVIDER_NAME,
+            path,
+            f"{path.name}의 {source_index + 1:,}번째 메일을 해석하지 못해 건너뛰었습니다({type(exc).__name__}). "
+            "메일 프로그램에서 원본을 열어 확인하세요.",
+            error_type=type(exc).__name__,
+            source_index=source_index,
+            source_offset=fields.get("raw_offset", 0),
+            source_hashes=source_hashes,
+        )
+    yield record
+
+
 def collect_eml(path: Path) -> Iterable[ArtifactRecord]:
     source = hashed_source_or_refusal(PROVIDER_NAME, path)
     if isinstance(source, ArtifactRecord):
         yield source
         return
-    data = source.read()
-    message = email.message_from_bytes(data, policy=policy.default)
-    yield build_message_record(path, source.hashes, 0, message, source_format="eml", raw=data)
+    yield from _message_rows(path, source.hashes, 0, source.read(), source_format="eml")
 
 
 def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
@@ -96,14 +116,12 @@ def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
         yield source
         return
     data, container = split_emlx(source.read())
-    message = email.message_from_bytes(data, policy=policy.default)
-    yield build_message_record(
+    yield from _message_rows(
         path,
         source.hashes,
         0,
-        message,
+        data,
         source_format="emlx",
-        raw=data,
         raw_offset=int(container["message_offset"]),
         extra_details={"emlx_container": container},
     )
@@ -114,27 +132,7 @@ def collect_maildir_message(path: Path) -> Iterable[ArtifactRecord]:
     if isinstance(source, ArtifactRecord):
         yield source
         return
-    data = source.read()
-    message = email.message_from_bytes(data, policy=policy.default)
-    yield build_message_record(path, source.hashes, 0, message, source_format="maildir", raw=data)
-
-
-def iter_mbox_chunks(handle: BinaryIO) -> Iterator[tuple[int, bytes]]:
-    """The first ``MAX_MBOX_MESSAGES`` pieces of ``re.split(rb"\\n(?=From [^\\n]+\\n)", data)`` with their
-    byte offsets, read line by line so a large mailbox is never held whole."""
-    lines: list[bytes] = []
-    start = offset = count = 0
-    for line in handle:
-        if lines and len(line) > 6 and line.startswith(b"From ") and line.endswith(b"\n"):
-            # WHY: the split consumes the "\n" byte before "From ", so it is not part of either chunk.
-            yield start, b"".join(lines)[:-1]
-            count += 1
-            if count >= MAX_MBOX_MESSAGES:
-                return
-            lines, start = [], offset
-        lines.append(line)
-        offset += len(line)
-    yield start, b"".join(lines)
+    yield from _message_rows(path, source.hashes, 0, source.read(), source_format="maildir")
 
 
 def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
@@ -142,43 +140,42 @@ def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
     if isinstance(source, ArtifactRecord):
         yield source
         return
-    emitted = 0
+    path = path.resolve()
     with source, source.open() as handle:
-        for chunk_offset, chunk in iter_mbox_chunks(handle):
-            if chunk.startswith(b"From "):
-                line_end = chunk.find(b"\n")
-                chunk_offset += line_end + 1 if line_end >= 0 else len(chunk)
-                chunk = chunk[line_end + 1 :] if line_end >= 0 else b""
-            if not chunk.strip():
-                continue
-            message = email.message_from_bytes(chunk, policy=policy.default)
-            yield build_message_record(
-                path, source.hashes, emitted, message, source_format="mbox", raw=chunk, raw_offset=chunk_offset
+        reader = MboxReader(handle, message_limit=MAX_MBOX_MESSAGES)
+        for index, message in enumerate(reader):
+            extra = {"message_bytes_truncated": True, "message_size": message.size} if message.truncated else None
+            yield from _message_rows(
+                path,
+                source.hashes,
+                index,
+                message.raw,
+                source_format="mbox",
+                raw_offset=message.offset,
+                extra_details=extra,
             )
-            emitted += 1
     yield build_mailbox_record(
         path,
         source.hashes,
         source_format="mbox",
-        message_count=emitted,
+        message_count=reader.read,
         validation_checks={
-            "parsed_message_count": emitted,
+            "parsed_message_count": reader.read,
             "message_limit": MAX_MBOX_MESSAGES,
             "container_decoder": "python-email-bounded-mbox",
             "commercial_parser_validated": False,
         },
+        extra_details={"message_total": reader.total},
     )
-
-
-def collect_extensionless_mbox(path: Path) -> Iterable[ArtifactRecord]:
-    try:
-        size = path.stat().st_size
-    except OSError:
-        return
-    if size > MAX_EXTENSIONLESS_MBOX_BYTES:
-        yield collect_mail_container(path)
-        return
-    yield from collect_mbox(path)
+    if reader.total > reader.read:
+        yield truncated_source_record(
+            PROVIDER_NAME,
+            path,
+            f"{path.name}의 메일 {reader.total:,}통 중 상한인 {reader.read:,}통까지만 읽었습니다. "
+            "mbox를 나누어 다시 분석하세요.",
+            rows_read=reader.read,
+            rows_total=reader.total,
+        )
 
 
 def collect_mail_container(

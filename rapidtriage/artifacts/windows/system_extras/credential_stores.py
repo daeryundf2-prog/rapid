@@ -7,7 +7,8 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..common import iter_windows_user_homes
+from ..._coverage import isolated_rows
+from ..common import collect_user_homes
 from .values import (
     APPDATA_LOCAL,
     APPDATA_ROAMING,
@@ -80,38 +81,48 @@ CREDENTIAL_KIND_LABELS = {
 
 
 def collect_credential_store_presence(root: Path, provider: str) -> Iterable[ArtifactRecord]:
-    homes: list[tuple[Path, str, tuple[tuple[tuple[str, ...], str, str], ...]]] = [
-        (home, home.name, CREDENTIAL_ROOTS) for home in iter_windows_user_homes(root)
-    ]
-    homes.extend((root.joinpath(*parts), parts[-1], CREDENTIAL_ROOTS) for parts in SYSTEM_PROFILE_HOMES)
-    homes.append((root, "(시스템)", SYSTEM_CREDENTIAL_ROOTS))
-    for home, owner, roots in homes:
-        for parts, family, family_label in roots:
-            base = home.joinpath(*parts)
-            if not base.is_dir():
-                continue
-            for path, kind, sid, container in _credential_entries(base, family):
-                size = file_size(path)
-                details = base_details(path, source_format="windows-credential-store", recovery_method="inventory")
-                guid = path.name if _is_guid(path.name) or re.fullmatch(r"[0-9A-Fa-f]{32}", path.name) else ""
-                details.update(
-                    {
-                        "user": owner,
-                        "store_family": family,
-                        "store_family_label": family_label,
-                        "store_kind": kind,
-                        "store_kind_label": CREDENTIAL_KIND_LABELS.get(kind, kind),
-                        "file_name": path.name,
-                        "file_guid": guid,
-                        "vault_guid": container,
-                        "user_sid": sid,
-                        "file_size": size,
-                        "source_file_mtime": file_mtime(path),
-                        "contents_stored": False,
-                        "dpapi_decrypted": False,
-                        "label": "Windows 저장된 자격 증명(존재만)",
-                        "evidence_note": "정책상 DPAPI 복호와 blob 내용 해석은 하지 않습니다. 존재·크기·위치·GUID만 기록합니다.",
-                        "raw_preview": f"{owner} {CREDENTIAL_KIND_LABELS.get(kind, kind)} {path.name} ({size or 0} bytes)",
-                    }
-                )
-                yield make_record(provider, "credential-store-presence", path, details)
+    yield from collect_user_homes(
+        provider, root, lambda home: _credential_home_rows(home, home.name, CREDENTIAL_ROOTS, provider)
+    )
+    system_homes = [(root.joinpath(*parts), parts[-1], CREDENTIAL_ROOTS) for parts in SYSTEM_PROFILE_HOMES]
+    for home, owner, roots in (*system_homes, (root, "(시스템)", SYSTEM_CREDENTIAL_ROOTS)):
+        yield from isolated_rows(
+            provider,
+            home,
+            lambda home=home, owner=owner, roots=roots: _credential_home_rows(home, owner, roots, provider),
+            subject_ko="시스템 자격 증명 폴더를",
+        )
+
+
+def _credential_home_rows(
+    home: Path, owner: str, roots: tuple[tuple[tuple[str, ...], str, str], ...], provider: str
+) -> Iterable[ArtifactRecord]:
+    for parts, family, family_label in roots:
+        base = home.joinpath(*parts)
+        if not base.is_dir():
+            continue
+        for path, kind, sid, container in _credential_entries(base, family):
+            size = file_size(path)
+            details = base_details(path, source_format="windows-credential-store", recovery_method="inventory")
+            guid = path.name if _is_guid(path.name) or re.fullmatch(r"[0-9A-Fa-f]{32}", path.name) else ""
+            details.update(
+                {
+                    "user": owner,
+                    "store_family": family,
+                    "store_family_label": family_label,
+                    "store_kind": kind,
+                    "store_kind_label": CREDENTIAL_KIND_LABELS.get(kind, kind),
+                    "file_name": path.name,
+                    "file_guid": guid,
+                    "vault_guid": container,
+                    "user_sid": sid,
+                    "file_size": size,
+                    "source_file_mtime": file_mtime(path),
+                    "contents_stored": False,
+                    "dpapi_decrypted": False,
+                    "label": "Windows 저장된 자격 증명(존재만)",
+                    "evidence_note": "정책상 DPAPI 복호와 blob 내용 해석은 하지 않습니다. 존재·크기·위치·GUID만 기록합니다.",
+                    "raw_preview": f"{owner} {CREDENTIAL_KIND_LABELS.get(kind, kind)} {path.name} ({size or 0} bytes)",
+                }
+            )
+            yield make_record(provider, "credential-store-presence", path, details)

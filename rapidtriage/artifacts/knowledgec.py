@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ..core.models import ArtifactRecord
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
+from ._coverage import collect_homes
 from .macos import isoformat_from_macos_absolute
 
 SYSTEM_DB = Path("private/var/db/CoreDuet/Knowledge/knowledgeC.db")
@@ -49,9 +50,12 @@ class KnowledgeCProvider:
         yield from _collect_database(root, root / SYSTEM_DB, "system", "system")
         users = root / "Users"
         if not users.is_symlink() and users.is_dir():
-            for home in sorted(users.iterdir()):
-                if not home.is_symlink() and home.is_dir():
-                    yield from _collect_database(root, home / USER_DB, "user", home.name)
+            yield from collect_homes(
+                self.name,
+                users,
+                lambda: sorted(users.iterdir()),
+                lambda home: () if home.is_symlink() else _collect_database(root, home / USER_DB, "user", home.name),
+            )
         else:
             # The selected evidence may itself be an extracted home directory.
             yield from _collect_database(root, root / USER_DB, "user", root.name)

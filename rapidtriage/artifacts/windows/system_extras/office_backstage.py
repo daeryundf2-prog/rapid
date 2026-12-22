@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._walk import iter_evidence_paths
-from ..common import iter_windows_user_homes
+from ..common import collect_user_homes
 from .values import (
     APPDATA_LOCAL,
     MAX_DIR_FILES,
@@ -30,17 +30,20 @@ BACKSTAGE_MODIFIED_BY_KEYS = ("lastmodifiedby", "modifiedby", "editor", "author"
 
 
 def collect_office_backstage(root: Path, provider: str) -> Iterable[ArtifactRecord]:
-    for home in iter_windows_user_homes(root):
-        office = home.joinpath(*APPDATA_LOCAL, "Microsoft", "Office")
-        if not office.is_dir():
+    return collect_user_homes(provider, root, lambda home: _user_backstage_items(home, provider))
+
+
+def _user_backstage_items(home: Path, provider: str) -> Iterable[ArtifactRecord]:
+    office = home.joinpath(*APPDATA_LOCAL, "Microsoft", "Office")
+    if not office.is_dir():
+        return
+    for version in sorted(office.iterdir(), key=lambda item: item.name):
+        cache = version / "BackstageInAppNavCache"
+        if not cache.is_dir():
             continue
-        for version in sorted(office.iterdir(), key=lambda item: item.name):
-            cache = version / "BackstageInAppNavCache"
-            if not cache.is_dir():
-                continue
-            files = sorted((item for item in iter_evidence_paths(cache, "*.json") if item.is_file()), key=lambda item: str(item).lower())
-            for path in files[:MAX_DIR_FILES]:
-                yield from parse_backstage_json(path, provider, user=home.name, office_version=version.name)
+        files = sorted((item for item in iter_evidence_paths(cache, "*.json") if item.is_file()), key=lambda item: str(item).lower())
+        for path in files[:MAX_DIR_FILES]:
+            yield from parse_backstage_json(path, provider, user=home.name, office_version=version.name)
 
 
 def _first(mapping: Mapping[str, object], keys: tuple[str, ...]) -> str:

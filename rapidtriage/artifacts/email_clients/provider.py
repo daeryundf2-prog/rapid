@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
+from .._coverage import isolated_rows, unreadable_path_record
 from ..email_pst import (
     HEADER_POLICY,
     base_details,
@@ -18,7 +19,7 @@ from ..email_pst import (
     mbox_message,
     message_records,
 )
-from ..windows.common import iter_windows_user_homes, open_sqlite_snapshot
+from ..windows.common import collect_user_homes, open_sqlite_snapshot
 from .constants import (
     _SECRET_MARKERS,
     CLIENT_IDS,
@@ -58,6 +59,7 @@ from .mail_stores import (
 )
 from .readers import (
     _child_dirs,
+    _existing_dir,
     _folder_name,
     _gloda_texts,
     _mbox_files,
@@ -109,21 +111,40 @@ class EmailClientsProvider:
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
         self.collection_notes = []
         found = False
-        for user_home in iter_windows_user_homes(root):
-            profiles_dir = user_home / "AppData" / "Roaming" / "Thunderbird" / "Profiles"
-            for profile in _child_dirs(profiles_dir):
-                found = True
-                yield from self._finish(self._thunderbird(_ClientRun(THUNDERBIRD, user_home.name, profile)))
-            livecomm = user_home.joinpath(*LIVECOMM_PARTS)
-            if livecomm.is_dir():
-                found = True
-                yield from self._finish(self._windows_mail(_ClientRun(WINDOWS_MAIL, user_home.name, livecomm)))
-            live_mail = user_home / "AppData" / "Local" / "Microsoft" / "Windows Live Mail"
-            if live_mail.is_dir():
-                found = True
-                yield from self._finish(self._live_mail(_ClientRun(WINDOWS_LIVE_MAIL, user_home.name, live_mail)))
+        for record in collect_user_homes(self.name, root, self._collect_user):
+            found = True
+            yield record
         if not found:
             self.collection_notes.append("메일 클라이언트(Thunderbird·Windows 메일·Windows Live Mail) 폴더가 사용자 프로필에서 발견되지 않았습니다.")
+
+    def _collect_user(self, user_home: Path) -> Iterator[ArtifactRecord]:
+        profiles_dir = user_home / "AppData" / "Roaming" / "Thunderbird" / "Profiles"
+        livecomm = user_home.joinpath(*LIVECOMM_PARTS)
+        live_mail = user_home / "AppData" / "Local" / "Microsoft" / "Windows Live Mail"
+        for client, folder, list_roots, read in (
+            (THUNDERBIRD, profiles_dir, _child_dirs, self._thunderbird),
+            (WINDOWS_MAIL, livecomm, _existing_dir, self._windows_mail),
+            (WINDOWS_LIVE_MAIL, live_mail, _existing_dir, self._live_mail),
+        ):
+            yield from isolated_rows(
+                self.name,
+                folder,
+                lambda client=client, folder=folder, list_roots=list_roots, read=read: (
+                    record
+                    for client_root in list_roots(folder)
+                    for record in self._collect_client(_ClientRun(client, user_home.name, client_root), read)
+                ),
+                subject_ko=f"{CLIENT_LABELS_KO[client]} 폴더를",
+            )
+
+    def _collect_client(self, run: _ClientRun, read: Callable[[_ClientRun], _ClientRun]) -> Iterator[ArtifactRecord]:
+        try:
+            read(run)
+        except OSError as exc:
+            run.errors.append(
+                unreadable_path_record(self.name, run.root, exc, subject_ko=f"{CLIENT_LABELS_KO[run.client]} 폴더를")
+            )
+        yield from self._finish(run)
 
     def _finish(self, run: _ClientRun) -> Iterator[ArtifactRecord]:
         yield self._profile_row(run)

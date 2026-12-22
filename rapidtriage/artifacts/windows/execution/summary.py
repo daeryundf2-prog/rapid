@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._coverage import COLLECTION_ERROR_TYPE
 from .constants import (
     EXECUTION_NATIVE_CAPABILITIES,
     EXECUTION_REPORT_GRADE_BLOCKERS,
@@ -21,10 +22,18 @@ from .values import (
 )
 
 
-def build_execution_summary(root: Path, records: Iterable[ArtifactRecord]) -> ArtifactRecord | None:
-    groups: dict[str, dict[str, object]] = {}
-    report_grade_status_counts: dict[str, int] = {}
-    for record in records:
+class ExecutionSummaryBuilder:
+    """Groups the execution rows by program as they are yielded, so the rows themselves need not be kept."""
+
+    def __init__(self) -> None:
+        self._groups: dict[str, dict[str, object]] = {}
+        self._report_grade_status_counts: dict[str, int] = {}
+
+    def observe(self, record: ArtifactRecord) -> None:
+        if record.artifact_type == COLLECTION_ERROR_TYPE:
+            return
+        groups = self._groups
+        report_grade_status_counts = self._report_grade_status_counts
         details = record.details
         assessment = (
             details.get("execution_report_grade_assessment")
@@ -36,13 +45,20 @@ def build_execution_summary(root: Path, records: Iterable[ArtifactRecord]) -> Ar
             report_grade_status_counts[status] = report_grade_status_counts.get(status, 0) + 1
         key = execution_group_key(record.artifact_type, details)
         if not key:
-            continue
+            return
         if key not in groups:
             groups[key] = new_execution_group(key)
         add_execution_signal(groups[key], record.artifact_type, details)
-    if not groups:
-        return None
 
+    def build(self, root: Path) -> ArtifactRecord | None:
+        if not self._groups:
+            return None
+        return _execution_summary_record(root, self._groups, self._report_grade_status_counts)
+
+
+def _execution_summary_record(
+    root: Path, groups: Mapping[str, Mapping[str, object]], report_grade_status_counts: Mapping[str, int]
+) -> ArtifactRecord:
     normalized_groups = [normalize_execution_group(group) for group in groups.values()]
     normalized_groups.sort(key=lambda item: (-int(item["signal_count"]), str(item["display_name"]).lower()))
     correlation_profile = execution_summary_correlation_profile(normalized_groups)

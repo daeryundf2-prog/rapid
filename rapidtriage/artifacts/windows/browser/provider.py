@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from ....core.link_safe_walk import RootLinkGuard
 from ....core.models import ArtifactRecord
+from ..._coverage import isolated_rows
 from ..browser_cache import MAX_CACHE_ENTRIES, CacheBudget
 from ..browser_webstorage import MAX_WEB_STORAGE_ENTRIES, WebStorageBudget
-from ..common import iter_windows_user_homes
+from ..common import collect_user_homes
 from ..location_urls import LocationUrlScanner
 from ..web_upload import WebUploadScanner
 from .ai_exports import collect_ai_service_export_artifacts
@@ -75,68 +76,128 @@ class WindowsBrowserArtifactsProvider:
         cache_budget = CacheBudget(MAX_CACHE_ENTRIES)
         storage_budget = WebStorageBudget(MAX_WEB_STORAGE_ENTRIES)
         storage_guard = RootLinkGuard(root)
-        for user_root in iter_windows_user_homes(root):
-            user_name = user_root.name
-            for browser_name, relative_parts in CHROMIUM_BROWSER_ROOTS:
-                user_data_root = user_root.joinpath(*relative_parts)
-                if not user_data_root.is_dir():
-                    continue
-                yield from chromium_local_state_rows(
-                    provider=self.name, user=user_name, browser=browser_name, user_data_root=user_data_root
-                )
-                for profile_dir in sorted(user_data_root.iterdir(), key=lambda item: item.name.lower()):
-                    if not profile_dir.is_dir():
-                        continue
-                    yield from self._collect_chromium_profile(
-                        user_name, browser_name, profile_dir, cache_budget, storage_budget, storage_guard
-                    )
-            for browser_name, roaming_parts, local_parts in CHROMIUM_SINGLE_PROFILE_ROOTS:
-                profile_dir = user_root.joinpath(*roaming_parts)
-                if not profile_dir.is_dir():
-                    continue
-                yield from chromium_local_state_rows(
-                    provider=self.name, user=user_name, browser=browser_name, user_data_root=profile_dir
-                )
-                local_root = user_root.joinpath(*local_parts)
-                yield from self._collect_chromium_profile(
-                    user_name,
-                    browser_name,
-                    profile_dir,
-                    cache_budget,
-                    storage_budget,
-                    storage_guard,
-                    extra_cache_roots=(local_root,) if local_root.is_dir() else (),
+        yield from collect_user_homes(
+            self.name,
+            root,
+            lambda user_root: self._collect_user(user_root, cache_budget, storage_budget, storage_guard),
+        )
+        for collector in (
+            collect_webcachev01_artifacts,
+            collect_desktop_cloud_sync_db_artifacts,
+            collect_ai_service_export_artifacts,
+        ):
+            yield from self._isolated(root, lambda collector=collector: collector(root))
+
+    def _isolated(self, path: Path, collect: Callable[[], Iterable[ArtifactRecord]]) -> Iterable[ArtifactRecord]:
+        return isolated_rows(self.name, path, collect, subject_ko="브라우저 폴더를")
+
+    def _collect_user(
+        self,
+        user_root: Path,
+        cache_budget: CacheBudget,
+        storage_budget: WebStorageBudget,
+        storage_guard: RootLinkGuard,
+    ) -> Iterable[ArtifactRecord]:
+        budgets = (cache_budget, storage_budget, storage_guard)
+        for browser_name, relative_parts in CHROMIUM_BROWSER_ROOTS:
+            user_data_root = user_root.joinpath(*relative_parts)
+            yield from self._isolated(
+                user_data_root,
+                lambda name=browser_name, path=user_data_root: self._collect_chromium_root(
+                    user_root.name, name, path, *budgets
+                ),
+            )
+        for browser_name, roaming_parts, local_parts in CHROMIUM_SINGLE_PROFILE_ROOTS:
+            profile_dir = user_root.joinpath(*roaming_parts)
+            local_root = user_root.joinpath(*local_parts)
+            yield from self._isolated(
+                profile_dir,
+                lambda name=browser_name, path=profile_dir, local=local_root: self._collect_single_profile_root(
+                    user_root.name, name, path, local, *budgets
+                ),
+            )
+        yield from self._collect_firefox_root(user_root)
+
+    def _collect_chromium_root(
+        self,
+        user_name: str,
+        browser_name: str,
+        user_data_root: Path,
+        cache_budget: CacheBudget,
+        storage_budget: WebStorageBudget,
+        storage_guard: RootLinkGuard,
+    ) -> Iterable[ArtifactRecord]:
+        if not user_data_root.is_dir():
+            return
+        yield from chromium_local_state_rows(
+            provider=self.name, user=user_name, browser=browser_name, user_data_root=user_data_root
+        )
+        for profile_dir in sorted(user_data_root.iterdir(), key=lambda item: item.name.lower()):
+            if not profile_dir.is_dir():
+                continue
+            yield from self._isolated(
+                profile_dir,
+                lambda path=profile_dir: self._collect_chromium_profile(
+                    user_name, browser_name, path, cache_budget, storage_budget, storage_guard
+                ),
+            )
+
+    def _collect_single_profile_root(
+        self,
+        user_name: str,
+        browser_name: str,
+        profile_dir: Path,
+        local_root: Path,
+        cache_budget: CacheBudget,
+        storage_budget: WebStorageBudget,
+        storage_guard: RootLinkGuard,
+    ) -> Iterable[ArtifactRecord]:
+        if not profile_dir.is_dir():
+            return
+        yield from chromium_local_state_rows(
+            provider=self.name, user=user_name, browser=browser_name, user_data_root=profile_dir
+        )
+        yield from self._collect_chromium_profile(
+            user_name,
+            browser_name,
+            profile_dir,
+            cache_budget,
+            storage_budget,
+            storage_guard,
+            extra_cache_roots=(local_root,) if local_root.is_dir() else (),
+        )
+
+    def _collect_firefox_root(self, user_root: Path) -> Iterable[ArtifactRecord]:
+        firefox_root = user_root.joinpath(*FIREFOX_PROFILE_ROOT)
+        if not firefox_root.is_dir():
+            firefox_root = user_root / "Application Data" / "Mozilla" / "Firefox" / "Profiles"
+        if not firefox_root.is_dir():
+            return
+        for profile_dir in sorted(firefox_root.iterdir(), key=lambda item: item.name.lower()):
+            if profile_dir.is_dir():
+                yield from self._isolated(
+                    profile_dir, lambda path=profile_dir: self._collect_firefox_profile(user_root.name, path)
                 )
 
-            firefox_root = user_root.joinpath(*FIREFOX_PROFILE_ROOT)
-            if not firefox_root.is_dir():
-                firefox_root = user_root / "Application Data" / "Mozilla" / "Firefox" / "Profiles"
-            if not firefox_root.is_dir():
-                continue
-            for profile_dir in sorted(firefox_root.iterdir(), key=lambda item: item.name.lower()):
-                if not profile_dir.is_dir():
-                    continue
-                places_path = profile_dir / "places.sqlite"
-                # WHY: a partial Firefox collection can contain independent SQLite
-                # files for cookies, forms and legacy downloads without places.sqlite.
-                history_rows = extract_firefox_history(places_path) if places_path.is_file() else []
-                if history_rows:
-                    yield from build_browser_artifacts(
-                        provider=self.name,
-                        artifact_type="browser-history",
-                        user=user_name,
-                        browser="firefox",
-                        profile=profile_dir.name,
-                        source_path=places_path,
-                        history_rows=history_rows,
-                        download_rows=[],
-                    )
-                yield from collect_firefox_profile_rows(
-                    provider=self.name, user=user_name, profile=profile_dir.name, places_path=places_path
-                )
-        yield from collect_webcachev01_artifacts(root)
-        yield from collect_desktop_cloud_sync_db_artifacts(root)
-        yield from collect_ai_service_export_artifacts(root)
+    def _collect_firefox_profile(self, user_name: str, profile_dir: Path) -> Iterable[ArtifactRecord]:
+        places_path = profile_dir / "places.sqlite"
+        # WHY: a partial Firefox collection can contain independent SQLite
+        # files for cookies, forms and legacy downloads without places.sqlite.
+        history_rows = extract_firefox_history(places_path) if places_path.is_file() else []
+        if history_rows:
+            yield from build_browser_artifacts(
+                provider=self.name,
+                artifact_type="browser-history",
+                user=user_name,
+                browser="firefox",
+                profile=profile_dir.name,
+                source_path=places_path,
+                history_rows=history_rows,
+                download_rows=[],
+            )
+        yield from collect_firefox_profile_rows(
+            provider=self.name, user=user_name, profile=profile_dir.name, places_path=places_path
+        )
 
     def _collect_chromium_profile(
         self,

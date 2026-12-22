@@ -5,10 +5,11 @@ import hashlib
 import json
 import re
 import shlex
-from collections.abc import Generator, Iterable
+from collections.abc import Callable, Generator, Iterable
 from pathlib import Path
 
 from ..core.models import ArtifactRecord
+from ._coverage import collect_homes
 from ._shared import hashed_source_or_refusal
 from ._walk import sorted_evidence_files
 from .linux_login import collect_login_accounting
@@ -80,9 +81,7 @@ class LinuxSystemArtifactsProvider:
         if not looks_like_linux_evidence(root):
             return
         yield from collect_linux_users(root)
-        for user_root in iter_linux_user_homes(root):
-            yield from collect_shell_history(user_root)
-            yield from collect_ssh_artifacts(user_root)
+        yield from collect_linux_homes(root, collect_home_artifacts)
         yield from collect_auth_logs(root)
         yield from collect_auditd_logs(root)
         yield from collect_package_artifacts(root)
@@ -135,8 +134,9 @@ def source_record(
 def collect_linux_users(root: Path) -> Iterable[ArtifactRecord]:
     passwd_path = root / "etc" / "passwd"
     if not passwd_path.is_file():
-        for user_root in iter_linux_user_homes(root):
-            yield linux_user_record(user_root.name, str(user_root), "", "", source_path=user_root)
+        yield from collect_linux_homes(
+            root, lambda home: [linux_user_record(home.name, str(home), "", "", source_path=home)]
+        )
         return
     source_hashes, lines = yield from hashed_text_lines(passwd_path)
     for index, line in enumerate(lines):
@@ -209,15 +209,26 @@ def linux_user_risk_flags(*, uid: str, shell: str) -> list[str]:
     return flags
 
 
-def iter_linux_user_homes(root: Path) -> Iterable[Path]:
+def collect_linux_homes(root: Path, collect_home: Callable[[Path], Iterable[ArtifactRecord]]) -> Iterable[ArtifactRecord]:
+    """``collect_home`` rows of ``/home/*`` and ``/root``; an unreadable home gives one row and the next user follows."""
     home_root = root / "home"
-    if home_root.is_dir():
-        for candidate in sorted(home_root.iterdir(), key=lambda item: item.name.lower()):
-            if candidate.is_dir() and candidate.name.lower() not in SKIP_USERS:
-                yield candidate
-    root_home = root / "root"
-    if root_home.is_dir():
-        yield root_home
+    provider = LinuxSystemArtifactsProvider.name
+    yield from collect_homes(
+        provider,
+        home_root,
+        lambda: sorted(
+            (item for item in home_root.iterdir() if item.name.lower() not in SKIP_USERS), key=lambda item: item.name.lower()
+        )
+        if home_root.is_dir()
+        else (),
+        collect_home,
+    )
+    yield from collect_homes(provider, root, lambda: (root / "root",), collect_home)
+
+
+def collect_home_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
+    yield from collect_shell_history(user_root)
+    yield from collect_ssh_artifacts(user_root)
 
 
 def collect_shell_history(user_root: Path) -> Iterable[ArtifactRecord]:

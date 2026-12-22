@@ -27,6 +27,7 @@ from rapidtriage.artifacts.windows import (
     system_extras,
     web_upload,
 )
+from rapidtriage.artifacts.windows.system_extras import startup
 from rapidtriage.core.models import ArtifactRecord
 from tests.rule_value_reads import Comparison
 
@@ -163,7 +164,7 @@ def _returns(producer: Callable) -> set[str]:
 
 
 def _startup_kinds() -> set[str]:
-    producer = system_extras.collect_startup_folder_items
+    producer = startup._startup_folder_rows
     kinds = literal_field_values(producer, "item_kind")
     # Non-shortcuts assign (kind, label) before writing item_kind=kind.
     for node in _nodes(producer):

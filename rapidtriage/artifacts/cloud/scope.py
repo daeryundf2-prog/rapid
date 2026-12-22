@@ -15,14 +15,14 @@ from .classification import (
     is_m365_unified_audit_row,
 )
 from .constants import (
-    CLOUD_ARCHIVE_PARSE_ENTRY_MAX_BYTES,
+    CLOUD_ARCHIVE_JSON_MAX_BYTES,
     CLOUD_COLLECT_PROVIDER_FAMILY,
     CLOUD_EXCLUDED_SEGMENTS,
     CLOUD_SIGNATURE_HEAD_BYTES,
     ICLOUD_EXPORT_SEGMENT_RE,
     TAKEOUT_SPLIT_ARCHIVE_RE,
 )
-from .values import load_json, load_json_bytes
+from .values import load_json, parse_json_export
 
 
 @dataclass(frozen=True)
@@ -175,9 +175,9 @@ def _zip_json_rows_have_key(archive: zipfile.ZipFile, name: str, key: str) -> bo
         info = archive.getinfo(name)
     except KeyError:
         return False
-    if info.file_size > CLOUD_ARCHIVE_PARSE_ENTRY_MAX_BYTES:
-        return False
-    payload = load_json_bytes(_read_zip_head(archive, name, CLOUD_ARCHIVE_PARSE_ENTRY_MAX_BYTES))
+    if info.file_size > CLOUD_ARCHIVE_JSON_MAX_BYTES:
+        return f'"{key}"'.encode() in _read_zip_head(archive, name)
+    payload, _encoding, _error = parse_json_export(_read_zip_head(archive, name, CLOUD_ARCHIVE_JSON_MAX_BYTES))
     rows = payload if isinstance(payload, list) else []
     return any(isinstance(row, Mapping) and key in row for row in rows[:5])
 

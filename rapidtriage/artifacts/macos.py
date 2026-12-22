@@ -9,6 +9,7 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from ..core.models import ArtifactRecord
+from ._coverage import collect_homes, without_repeated_refusals
 from ._shared import file_hashes, hashed_source_or_refusal, regex_candidates
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .windows.browser import (
@@ -86,25 +87,14 @@ class MacOsSystemArtifactsProvider:
         return True
 
     def collect(self, root: Path) -> Iterable[ArtifactRecord]:
-        refused: set[str] = set()
-        for record in self.collect_records(root):
-            # WHY: an evidence root holding Library/ is walked as a user home and as the system root;
-            # one unreadable plist gets one refusal row, not one per walk.
-            if record.artifact_type == "collection-error":
-                if record.path in refused:
-                    continue
-                refused.add(record.path)
-            yield record
+        # WHY: an evidence root holding Library/ is walked as a user home and as the system root;
+        # one unreadable plist gets one refusal row, not one per walk.
+        return without_repeated_refusals(self.collect_records(root))
 
     def collect_records(self, root: Path) -> Iterable[ArtifactRecord]:
         if not looks_like_macos_evidence(root):
             return
-        for user_root in iter_macos_user_homes(root):
-            yield user_profile_record(user_root)
-            yield from collect_macos_browsers(user_root)
-            yield from collect_quarantine_events(user_root)
-            yield from collect_tcc_permissions(user_root.joinpath(*USER_TCC_DB), owner=user_root.name, scope="user")
-            yield from collect_launch_agents(user_root)
+        yield from collect_homes(self.name, root / "Users", lambda: macos_home_candidates(root), collect_macos_home)
         yield from collect_tcc_permissions(root.joinpath(*SYSTEM_TCC_DB), owner="system", scope="system")
         yield from collect_system_launch_agents(root)
         yield from collect_macos_native_inventory(root)
@@ -118,18 +108,32 @@ class MacOsSystemArtifactsProvider:
 def looks_like_macos_evidence(root: Path) -> bool:
     if (root / "System" / "Library").is_dir() or (root / "private" / "var" / "db").is_dir():
         return True
-    return any((candidate / "Library").is_dir() for candidate in iter_macos_user_homes(root))
+    return any(_has_library(candidate) for candidate in macos_home_candidates(root))
 
 
-def iter_macos_user_homes(root: Path) -> Iterable[Path]:
+def _has_library(home: Path) -> bool:
+    try:
+        return (home / "Library").is_dir()
+    except OSError:
+        return False
+
+
+def macos_home_candidates(root: Path) -> list[Path]:
+    """Entries of ``Users`` (or ``root`` itself when it is one home), not checked to be folders."""
     users_dir = root / "Users"
     if users_dir.is_dir():
-        for candidate in sorted(users_dir.iterdir(), key=lambda item: item.name.lower()):
-            if candidate.is_dir() and candidate.name.lower() not in SKIP_USERS:
-                yield candidate
-        return
-    if (root / "Library").is_dir():
-        yield root
+        return sorted(
+            (item for item in users_dir.iterdir() if item.name.lower() not in SKIP_USERS), key=lambda item: item.name.lower()
+        )
+    return [root] if (root / "Library").is_dir() else []
+
+
+def collect_macos_home(user_root: Path) -> Iterable[ArtifactRecord]:
+    yield user_profile_record(user_root)
+    yield from collect_macos_browsers(user_root)
+    yield from collect_quarantine_events(user_root)
+    yield from collect_tcc_permissions(user_root.joinpath(*USER_TCC_DB), owner=user_root.name, scope="user")
+    yield from collect_launch_agents(user_root)
 
 
 def user_profile_record(user_root: Path) -> ArtifactRecord:

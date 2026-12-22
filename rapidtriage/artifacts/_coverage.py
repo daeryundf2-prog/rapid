@@ -1,0 +1,170 @@
+"""Rows for what a collector could not read, or stopped reading at a limit.
+
+Both kinds use the ``collection-error`` type the shared refusal rows already use. An
+unreadable path or undecodable file carries ``parser_error`` (the run summary counts it with
+its reason); a reached limit carries ``truncated`` with the read and total row counts (the run
+summary turns it into a step warning). ``reason_ko`` says why and what to do next.
+"""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Callable, Iterable, Iterator
+from pathlib import Path
+
+from ..core.collection_index import ChangedDuringCollectionError
+from ..core.collector_errors import (
+    REASON_LABELS_KO,
+    REASON_LOCKED,
+    REASON_PERMISSION,
+    classify_collector_error,
+)
+from ..core.link_safe_walk import info_is_link
+from ..core.models import ArtifactRecord
+from ._shared import (
+    SnapshotScratchError,
+    changed_source_record,
+    unreadable_source_record,
+)
+
+COLLECTION_ERROR_TYPE = "collection-error"
+_NEXT_STEP_KO = {
+    REASON_PERMISSION: "관리자 권한으로 다시 수집하거나 디스크 이미지로 분석하세요.",
+    REASON_LOCKED: "볼륨 섀도 복사본이나 디스크 이미지로 다시 수집하세요.",
+}
+_NO_SCRATCH_NEXT_STEP_KO = "임시 폴더의 여유 공간을 확보한 뒤 다시 분석하세요."
+_DEFAULT_NEXT_STEP_KO = "원본 매체와 파일 상태를 확인한 뒤 다시 수집하세요."
+
+
+def unreadable_path_record(
+    provider: str, path: Path, exc: OSError, *, subject_ko: str = "이 경로를"
+) -> ArtifactRecord:
+    """The refusal row of ``path`` (or of the path below it that ``exc`` names), with the Korean reason.
+
+    ``subject_ko`` names what was given up, with its object particle. An access denial is reported at the
+    topmost folder that refuses to be listed, so one denied profile is one row however many stores it holds.
+    """
+    failed = Path(exc.filename) if isinstance(exc.filename, str) and exc.filename else path
+    if isinstance(exc, PermissionError):
+        failed = _topmost_denied_folder(failed)
+    if isinstance(exc, ChangedDuringCollectionError):
+        record = changed_source_record(provider, failed)
+    else:
+        record = unreadable_source_record(provider, failed, exc)
+    reason = classify_collector_error(exc)
+    next_step = (
+        _NO_SCRATCH_NEXT_STEP_KO
+        if isinstance(exc, SnapshotScratchError)
+        else _NEXT_STEP_KO.get(reason, _DEFAULT_NEXT_STEP_KO)
+    )
+    record.details.update(
+        {
+            "error_type": type(exc).__name__,
+            "scope_path": str(path.absolute()),
+            "os_error": exc.strerror or str(exc),
+            "reason_ko": f"{subject_ko} 끝까지 읽지 못해 남은 항목을 건너뛰고 다음 항목부터 계속 수집했습니다: "
+            f"{REASON_LABELS_KO[reason]}. {next_step}",
+        }
+    )
+    record.details["error"] = record.details["reason_ko"]
+    return record
+
+
+def _topmost_denied_folder(path: Path) -> Path:
+    denied = path
+    for parent in path.parents:
+        try:
+            with os.scandir(parent):
+                break
+        except PermissionError:
+            denied = parent
+        except OSError:
+            break
+    return denied
+
+
+def failed_source_record(provider: str, path: Path, reason_ko: str, **details: object) -> ArtifactRecord:
+    """A source (or archive member) that was reached but could not be read as its format."""
+    return _coverage_record(
+        provider, path, reason_ko, {"parser_error": True, "collection_status": "unreadable-partial", **details}
+    )
+
+
+def truncated_source_record(
+    provider: str, path: Path, reason_ko: str, *, rows_read: int, rows_total: int | None = None, **details: object
+) -> ArtifactRecord:
+    """A source of which only the first ``rows_read`` rows were kept (``rows_total`` when it is known)."""
+    counts: dict[str, object] = {"truncated": True, "rows_read": rows_read}
+    if rows_total is not None:
+        counts.update({"rows_total": rows_total, "truncated_rows": rows_total - rows_read})
+    return _coverage_record(provider, path, reason_ko, {**counts, **details})
+
+
+def _coverage_record(provider: str, path: Path, reason_ko: str, details: dict[str, object]) -> ArtifactRecord:
+    source_path = str(path.absolute())
+    return ArtifactRecord(
+        provider=provider,
+        artifact_type=COLLECTION_ERROR_TYPE,
+        path=source_path,
+        supported=True,
+        details={"source_path": source_path, "reason_ko": reason_ko, "error": reason_ko, **details},
+    )
+
+
+def isolated_rows(
+    provider: str, path: Path, collect: Callable[[], Iterable[ArtifactRecord]], *, subject_ko: str = "이 경로를"
+) -> Iterator[ArtifactRecord]:
+    """Rows of ``collect()``; an unreadable path ends them with one refusal row instead of the whole collector."""
+    try:
+        yield from collect()
+    except OSError as exc:
+        yield unreadable_path_record(provider, path, exc, subject_ko=subject_ko)
+
+
+def collect_homes(
+    provider: str,
+    parent: Path,
+    list_homes: Callable[[], Iterable[Path]],
+    collect_home: Callable[[Path], Iterable[ArtifactRecord]],
+) -> Iterator[ArtifactRecord]:
+    """``collect_home`` for every user folder, so one denied profile never hides the other users.
+
+    ``list_homes`` gives the entries of ``parent`` unchecked; entries that are not folders are skipped.
+    A home whose listing is denied still has its known paths tried: on Windows they can stay reachable.
+    """
+    try:
+        homes = list(list_homes())
+    except OSError as exc:
+        yield unreadable_path_record(provider, parent, exc, subject_ko="사용자 폴더 목록을")
+        return
+    for home in homes:
+        yield from without_repeated_refusals(_home_rows(provider, home, collect_home))
+
+
+def _home_rows(
+    provider: str, home: Path, collect_home: Callable[[Path], Iterable[ArtifactRecord]]
+) -> Iterator[ArtifactRecord]:
+    subject_ko = "사용자 폴더를"
+    try:
+        if not home.is_dir():
+            return
+        # WHY: Windows keeps "Default User"/"All Users" as junctions that refuse listing to everyone;
+        # their target folder is collected under its own name, so that refusal hides no evidence.
+        if not info_is_link(os.lstat(home)):
+            with os.scandir(home):
+                pass
+    except OSError as exc:
+        yield unreadable_path_record(provider, home, exc, subject_ko=subject_ko)
+    yield from isolated_rows(provider, home, lambda: collect_home(home), subject_ko=subject_ko)
+
+
+def without_repeated_refusals(records: Iterable[ArtifactRecord]) -> Iterator[ArtifactRecord]:
+    """Keep one refusal row per path and cause, for a provider that walks the same folder more than once."""
+    refused: set[tuple[str, object]] = set()
+    for record in records:
+        if record.artifact_type == COLLECTION_ERROR_TYPE:
+            key = (record.path, record.details.get("errno") or record.details.get("reason_ko"))
+            if key in refused:
+                continue
+            refused.add(key)
+        yield record
