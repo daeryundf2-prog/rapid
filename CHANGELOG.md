@@ -59,6 +59,11 @@
   no LLM summaries or embeddings. See `docs/ai-action-api.md` (#211).
 - Prefetch uses the staged rapid-memscan XPRESS Huffman decoder for bounded MAM streams. The Python decoder remains available through `RAPIDTRIAGE_MEMSCAN_ENGINE=python`. The run audit's `memscan` entry reports `segment_scan` and `prefetch_xpress` separately; a residue pass the Rust engine fails partway is recorded only as its Python redo, with the failure as fallback reason, as its rows say.
 - The streaming Prefetch, registry, recent-files and shellbags collectors can use rapidcore for JSONL encoding and profile folding. Select the Python writer with `RAPIDTRIAGE_ROW_ENGINE=python`. A kernel that fails at run time hands the rest of the collection to the Python writer; the artifact summary (`row_kernel_fallback_reason`) and the run audit's `row-pipeline` entry (`executed`, fallback counts) record it. A value a kernel declines (outside the exact JSON shapes it reproduces) is written by the Python reference within the Rust writer and is not counted as a fallback.
+- Self-contained Windows bundle `rapidtriage-<version>-windows-x64.zip`
+  (`scripts/build-windows-bundle.py`): unpack it and start `start-rapidtriage.bat`; no Python,
+  internet or administrator rights needed. `check-rapidtriage.bat` checks the files and runs
+  doctor. `installer.iss` builds a per-user installer from it.
+- `rapidtriage --version`; `/api/health` and doctor show the version too.
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
   copies. Each pane identifies its workspace, tab, working directory, worktree and
   detected agent from `session.json`, its `session-snapshots/` and `session-backups/`
@@ -380,6 +385,8 @@
   local machine paths. `PROJECT_STATUS.md` now describes the current state only.
 - Image arrays read pixels through Pillow's `get_flattened_data` when it exists
   (`getdata` is deprecated for removal in Pillow 14).
+- The source launcher uses pip and the internet only when the installed version or a dependency
+  does not match.
 - Several Python parsers avoid repeated work; output is byte-identical (old-vs-new
   parity tests `tests/test_perf_parity_*.py`). ESE string scans stop at their cap
   instead of decoding the whole 8 MiB window (1.19 s → 0.002 s per scan). MFTECmd
@@ -678,6 +685,8 @@
 
 ### Removed
 
+- `rapidtriage-portable.zip`: it held no program. The Windows bundle replaces it.
+
 - Root-level legacy scripts outside the package: the old dashcam renamer and
   ingester (`dashcam-rename` and `dashcam-ingest` replace them), `hash_videos.py`,
   `requirements-rename-dashcam.txt` (the `[dashcam]` extra replaces it) and the
@@ -700,6 +709,7 @@
 
 ### Fixed
 
+- Rapid starts from a folder with Korean characters in its path on Python 3.11.
 - Run search `re:` terms no longer match at the guard's internal slice boundaries
   (`rapidtriage/core/search_index/regex_guard.py`). Each 384-character window is now
   searched in place on the whole row (`pos`/`endpos`), so `^`, `\b` and lookbehinds see the
