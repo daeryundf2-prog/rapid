@@ -611,14 +611,16 @@ def _evtx_flatten_text(items: Iterable[object]) -> list[str]:
     return texts
 
 
-def _evtx_leaf_fields(element: EvtxElement, output: list[tuple[str, EvtxValue, bool]], prefix: str = "") -> None:
+def _evtx_leaf_fields(element: EvtxElement, output: list[tuple[str, str, EvtxValue, bool]]) -> None:
+    """``(name, path, value, omitted)`` of the attributes and the text of ``element`` and the elements below it."""
+    for attribute, value in element.attrs:
+        if attribute != "xmlns" and not attribute.startswith("xmlns:"):
+            output.append((f"{element.name}.{attribute}", f"{element.name}/@{attribute}", value, element.omitted))
     children = element.elements()
     if not children:
-        value = element.text_value()
-        output.append((element.name, value, element.omitted))
-        return
+        output.append((element.name, element.name, element.text_value(), element.omitted))
     for child in children:
-        _evtx_leaf_fields(child, output, prefix)
+        _evtx_leaf_fields(child, output)
 
 
 def _evtx_unique_key(fields: Container[str], key: str) -> str:
@@ -673,16 +675,16 @@ def extract_evtx_event_fields(event: EvtxElement) -> dict[str, object]:
                         key = f"data_{unnamed}"
                     pairs.append((key, child.text_value(), f"Event/EventData/Data[{key}]", child.omitted))
                 else:
-                    leaves: list[tuple[str, EvtxValue, bool]] = []
+                    leaves: list[tuple[str, str, EvtxValue, bool]] = []
                     _evtx_leaf_fields(child, leaves)
-                    pairs.extend((name, value, f"Event/EventData/{name}", omitted) for name, value, omitted in leaves)
+                    pairs.extend((name, value, f"Event/EventData/{path}", omitted) for name, path, value, omitted in leaves)
         else:
             leaves = []
             for child in section.elements():
                 _evtx_leaf_fields(child, leaves)
             if not section.elements():
-                leaves.append((section_name, section.text_value(), False))
-            pairs.extend((name, value, f"Event/{section_name}/{name}", omitted) for name, value, omitted in leaves)
+                leaves.append((section_name, section_name, section.text_value(), False))
+            pairs.extend((name, value, f"Event/{section_name}/{path}", omitted) for name, path, value, omitted in leaves)
         for key, value, path, omitted in pairs:
             unique = _evtx_unique_key(names, key)
             names.add(unique)

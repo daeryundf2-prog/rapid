@@ -167,9 +167,15 @@ def event_data_tree(names: list[str | None], first_index: int = SYSTEM_VALUE_COU
 
 
 def user_data_tree(wrapper: str, names: list[str], first_index: int = SYSTEM_VALUE_COUNT) -> El:
+    """``name`` is an element with a text value, ``name@attribute`` an element with the value in that attribute."""
+
+    def leaf(name: str, value: Sub) -> El:
+        element, _, attribute = name.partition("@")
+        return El(element, attrs=[(attribute, value)]) if attribute else El(element, children=[value])
+
     return El(
         "UserData",
-        children=[El(wrapper, children=[El(name, children=[Sub(first_index + i, 0x01)]) for i, name in enumerate(names)])],
+        children=[El(wrapper, children=[leaf(name, Sub(first_index + i, 0x01)) for i, name in enumerate(names)])],
     )
 
 
@@ -617,6 +623,25 @@ class NativeEvtxDecodeTests(unittest.TestCase):
         self.assertEqual(cleared["binxml_user_data_fields"]["UserData.SubjectUserName"], "관리자")
         self.assertEqual(cleared["user_name"], "관리자")
         self.assertEqual(cleared["event_category"], "audit-log-cleared")
+
+    def test_attributes_of_user_data_elements_are_values(self) -> None:
+        """Microsoft-Windows-CAPI2/Operational writes ``<EventAuxInfo ProcessName="Setup.exe"/>`` (public sample
+        "...CAPI2%4Operational.evtx" of omerbenamram/evtx; dissect.eventlog gives EventAuxInfo_ProcessName). The row had an
+        empty EventAuxInfo and no process name."""
+        event = Event(
+            record_id=11,
+            provider="Microsoft-Windows-CAPI2",
+            event_id=10,
+            channel="Microsoft-Windows-CAPI2/Operational",
+            when=filetime(BASE_TIME),
+            user_data=("CertGetCertificateChainStart", [("EventAuxInfo@ProcessName", wstr("Setup.exe")), ("Text", wstr("t"))]),
+        )
+        details = self._single(event)
+        self.assertEqual(
+            details["binxml_user_data_fields"],
+            {"UserData.EventAuxInfo.ProcessName": "Setup.exe", "UserData.EventAuxInfo": "", "UserData.Text": "t"},
+        )
+        self.assertEqual(details["binxml_event_data_sequence"][0]["path"], "Event/UserData/EventAuxInfo/@ProcessName")
 
     def test_filetime_keeps_100ns_and_raw_value(self) -> None:
         raw = filetime(BASE_TIME, 4109)
