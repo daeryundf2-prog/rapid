@@ -386,7 +386,9 @@ class NormalizationTests(unittest.TestCase):
         self.check(normalize_ntfs_list, (("A|b", "b, a", "a;B;a"),), (("a", "a|b"),))
         self.check(normalize_mobile_phone, (("+82 10-1234-5678", "+82(10)12345678"), ("010-1234-5678", "010 1234 5678")),
                    (("+82 10-1234-5678", "+82 10-1234-5679"),))
-        self.check(normalize_mobile_actor, (("010-1234-5678", "01012345678"), ("Kim  Chul", "kim chul")), (("kim", "lee"),))
+        self.check(normalize_mobile_actor, (("010-1234-5678", "01012345678", "tel:010-1234-5678"), ("Kim  Chul", "kim chul"),
+                                            ("821012345678@s.whatsapp.net", "821012345678")),
+                   (("kim", "lee"), ("kim19901231@a.example", "lee19901231@b.example"), ("kim19901231", "19901231"), ("+82 10-1234-5678", "+82 10-1234-5679")))
 
     def test_paths_that_are_not_registry_keys(self) -> None:
         for value in ("C:\\Windows\\System32", "/home/kim", "Software", ""):

@@ -109,8 +109,9 @@ def normalize_mobile_actor(value: object) -> str:
     text = str(value).strip()
     if not text:
         return ""
+    text = re.sub(r"^tel:|(?<=\d)@(?:s\.whatsapp\.net|c\.us)$", "", text, flags=re.IGNORECASE)
     digits = re.sub(r"\D+", "", text)
-    if text.startswith("+") or len(digits) >= 7:
+    if text.startswith("+") or (len(digits) >= 7 and not any(char.isalpha() for char in text)):
         return normalize_mobile_phone(text)
     return normalize_mobile_identifier(text)
 
