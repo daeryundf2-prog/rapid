@@ -174,7 +174,7 @@ class DefenderExclusionTests(unittest.TestCase):
         self.assertEqual([flag["evidence"]["new_value"] for flag in flags["eventlog.defender_exclusion_added"]], [new_value] )
 
 class ScheduledTaskEventTests(unittest.TestCase):
-    #: Element order and names of MS-TSCH 2.4 (taskType: RegistrationInfo, Triggers, Principals, Settings, Actions).
+    # WHY: element order and names of the MS-TSCH 2.4 schema (RegistrationInfo, Triggers, Principals, Settings, Actions).
     TASK = """<?xml version="1.0" encoding="UTF-16"?>
 <Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
   <RegistrationInfo><Date>2024-05-01T19:00:00.0000000</Date><Author>WS01\\kim</Author><URI>\\Updater</URI></RegistrationInfo>
@@ -274,7 +274,7 @@ class ExecutionTraceTests(unittest.TestCase):
         suspicious = {flag["evidence"]["source"]: flag for flag in flags["execution.suspicious_path"]}
         self.assertEqual(sorted(suspicious), ["amcache", "bam", "prefetch", "shimcache"])
         self.assertEqual(suspicious["bam"]["evidence"]["last_run_at"], "2024-05-01T10:00:00Z")
-        # libyal AppCompatCache: the entry's FILETIME is the file's modification time.
+        # WHY: libyal AppCompatCache format: the entry's FILETIME is the file's modification time.
         self.assertNotIn("last_run_at", suspicious["shimcache"]["evidence"])
         self.assertEqual(suspicious["shimcache"]["evidence"]["timestamp_label"], "file_last_modified")
         self.assertEqual({tuple(flag["evidence"]["sources"]) for flag in flags["execution.multi_source"]}, {("amcache", "bam", "prefetch")})
@@ -320,7 +320,7 @@ class LinuxServiceTests(unittest.TestCase):
         self.assertEqual([item["schedule"] for item in found], ["multi-user.target"])
 
 class CatalogueCoverageTests(unittest.TestCase):
-    #: Families whose own rows name no executable: the listed rules read other rows of the same subject.
+    # WHY: families whose own artifact rows name no executable: the listed rules read other rows of the same subject.
     NO_READER = frozenset({"antiforensics", "archive", "superfetch"})
 
     def test_a_family_lists_only_rules_that_read_its_rows(self) -> None:

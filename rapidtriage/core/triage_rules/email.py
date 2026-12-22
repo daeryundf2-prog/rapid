@@ -373,7 +373,7 @@ class ExternalForward(_OwnerDomainRule):
                 if org_domain(target.rsplit("@", 1)[-1]) != owner:
                     sent[(mailbox, target)].append((ref, key))
         for (_mailbox, target), copies in sent.items():
-            messages = len({key for _ref, key in copies})  # copies of one message in several folders are one
+            messages = len({key for _ref, key in copies})  # WHY: copies of one message in several folders are one evidence item.
             if messages >= int(self.param("min_count", 20)):
                 for ref, _key in copies:
                     yield ref, RuleResult(evidence(external_recipient=target, messages=messages))

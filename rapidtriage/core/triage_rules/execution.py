@@ -27,10 +27,10 @@ from .base import (
 )
 from .registry import removable_letters, removable_or_network, squirrel_autostart
 
-# A Prefetch header holds 30 UTF-16 units: 29 characters of the executable's name and the terminator.
+# WHY: the Prefetch header format holds 30 UTF-16 units: 29 characters of the executable's name and the terminator.
 PREFETCH_NAME_LENGTH = 29
 PREFETCH = select(types={"prefetch-file"}, kinds={"windows-prefetch"})
-# Row types of a hive (``*-schema-*``) and of a .reg export (``*-entry``) -> the source they belong to.
+# WHY: artifact types of a hive (``*-schema-*``) and of a .reg export (``*-entry``) -> the source they belong to.
 TRACE_SOURCES = {
     "prefetch-file": "prefetch",
     "amcache-schema-row": "amcache",
@@ -126,7 +126,7 @@ class SuspiciousPath(Rule):
             return None
         source = source_label(row)
         if source in {"amcache", "shimcache"}:
-            # Their time is the key's last write or the file's modification, and neither proves a run.
+            # WHY: their timestamp is the key's last write or the file's modification, and neither proves a run.
             return RuleResult(
                 evidence(source=source, path=path, reason=reason, timestamp=row.text("timestamp"), timestamp_label=row.text("timestamp_label")),
                 note="Amcache·ShimCache는 존재 흔적: 실행 증거가 아님",

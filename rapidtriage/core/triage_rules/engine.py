@@ -207,7 +207,7 @@ class FilesOutput:
         if self.payload is not None:
             summary = self.payload.get("summary")
         elif self.path is not None:
-            with suppress(JsonStreamError):  # an output without a summary makes no statement about left-out files
+            with suppress(JsonStreamError):  # WHY: an evidence listing without a summary makes no statement about left-out files.
                 summary = read_member(self.path, "summary")
         if not isinstance(summary, Mapping):
             return 0

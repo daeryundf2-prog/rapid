@@ -146,7 +146,7 @@ class ExternalShare(Rule):
         op = operation(row)
         shared = row.text("shared_with", "target_user", "recipient").lower()
         if "removed" in op or "revoked" in op:
-            return None  # the link or invitation was taken back
+            return None  # WHY: evidence of the opposite: the link or invitation was taken back.
         anyone = "anyone" in shared or "anonymous" in op
         if not _matches(op, SHARE_OPERATIONS) and not anyone and not row.number("sharing_link_count"):
             return None

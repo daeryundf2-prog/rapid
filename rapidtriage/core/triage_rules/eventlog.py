@@ -110,7 +110,7 @@ def logon_buckets(row: RowView) -> list[LogonBucket]:
     ip, user = logon_ip(row), target_user(row).lower()
     buckets = [(f"ip:{ip}", "")] if ip else []
     if user:
-        # A logon without a source address happened at that computer: the same name elsewhere is another account.
+        # WHY: a logon artifact without a source address happened at that computer: the same name elsewhere is another account.
         buckets.append((f"user:{user}", row.text("computer").lower()))
     return buckets
 
@@ -244,7 +244,7 @@ class RecordIdGap(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row.text("evtx_record_state") != "live":
-            return None  # recovered record, or a row of an export: a query leaves numbers out by itself
+            return None  # WHY: recovered record, or an export format whose query leaves numbers out by itself.
         record_id = row.number("record_id", "event_record_id")
         if record_id is None:
             return None
@@ -566,7 +566,7 @@ class DefenderExclusionAdded(Rule):
             excluded = sorted(name for name in values if name != "(default)") if isinstance(values, Mapping) else []
             value_name = row.text("value_name", "name")
             if not excluded and not value_name:
-                return None  # Windows creates the Exclusions keys itself: an empty key excludes nothing
+                return None  # WHY: Windows creates the Exclusions keys itself: an empty key is no evidence of an exclusion.
             return RuleResult(evidence(key_path=key_path, value_name=value_name, value=row.text("value_data", "data"), excluded=excluded))
         if row.event_id() != "5007" or not is_defender(row):
             return None
@@ -656,8 +656,7 @@ class SuspiciousPowerShell(Rule):
         if event_id not in {"4103", "4104", "400", "800"}:
             return None
         if event_id in {"400", "800"}:
-            # The classic log has no field names: the host's command line is a "HostApplication=" line
-            # inside one of the values.
+            # WHY: the classic log format has no field names: the command line is a "HostApplication=" line inside a value.
             if "powershell" not in row.provider() and row.channel() != "windows powershell":
                 return None
             text = "\n".join(value for value in row.event_fields().values() if isinstance(value, str))

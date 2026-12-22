@@ -25,7 +25,7 @@ GRADE_RANK = {"A": 0, "B": 1, "C": 2}
 EVIDENCE_TEXT_MAX = 300
 EVENT_DATA_KEYS = ("event_data", "data", "user_data", "binxml_event_data_values_by_name", "event_data_values_by_name")
 
-# ``parser`` of the rows ``artifacts.windows.eventlog.detections`` derives from an event of the same output.
+# WHY: ``parser`` of the artifact rows derived from an event of the same output (``eventlog.detections``).
 BUILTIN_DETECTION_PARSER = "windows-eventlog-builtin-rulepack"
 
 RowRef = tuple[str, int]
@@ -98,7 +98,7 @@ class RowView:
                     for name, value in data.items():
                         if isinstance(value, list) and len(value) == 1:
                             value = value[0]
-                        # Some providers' manifests name fields with spaces (Defender 5007 "New Value").
+                        # WHY: some providers' event schema names fields with spaces (Defender 5007 "New Value").
                         merged.setdefault(str(name).lower().replace(" ", ""), value)
             self._lower_event = merged
         return self._lower_event
@@ -575,8 +575,7 @@ LOLBINS = (
     "hh.exe",
     "cmstp",
 )
-# powershell.exe takes "-e", "-ec" and every prefix of "-encodedcommand", after any dash or "/"
-# ("/e" alone is left out: it is a common switch of other programs).
+# WHY: argument format of powershell.exe: "-e", "-ec", every prefix of "-encodedcommand", any dash or "/" ("/e" alone is a common switch of others).
 _ENCODED_NAMES = "|".join(["encodedcommand"[:length] for length in range(14, 1, -1)] + ["ec"])
 ENCODED_COMMAND = re.compile(
     rf"(?:^|[\s\"'])(?:[-\u2013\u2014\u2015](?:{_ENCODED_NAMES}|e)|/(?:{_ENCODED_NAMES}))\s+[\"']?[A-Za-z0-9+/=]{{16,}}", re.IGNORECASE

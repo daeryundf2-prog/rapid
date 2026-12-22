@@ -5,16 +5,15 @@ from __future__ import annotations
 import sqlite3
 import unittest
 
-from tests.test_audit_rule_conclusions import collect_events, event_xml, logon
-
 from rapidtriage.core.analysis.clusters import build_result_clusters
 from rapidtriage.core.analysis.correlated_timeline import build_correlated_timeline
 from rapidtriage.core.analysis.entities import build_entity_view
-from rapidtriage.core.run.summary.disclosures import summarize_input_row_truncation
-from rapidtriage.core.timeline.stats import TimelineStats
 from rapidtriage.core.case_db.time_analysis import build_clock_skew_analysis
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.reporting import append_extract_section, append_hit_sections
+from rapidtriage.core.run.summary.disclosures import summarize_input_row_truncation
+from rapidtriage.core.timeline.stats import TimelineStats
+from tests.test_audit_rule_conclusions import collect_events, event_xml, logon
 
 
 class SearchAnalysisTests(unittest.TestCase):

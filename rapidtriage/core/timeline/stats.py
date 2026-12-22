@@ -108,7 +108,7 @@ class TimelineStats:
         ``payload_truncated_rows``): only the latter become step warnings.
         """
         if artifact_type == "eventlog-summary":
-            return  # restates the tallies of the eventlog-file rows
+            return  # WHY: this artifact restates the tallies of the eventlog-file rows.
         flagged = False
         previewed = False
         unscanned = details.get("unscanned_candidate_count")

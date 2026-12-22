@@ -46,7 +46,7 @@ def removable_or_network(path: str, removable_letters: set[str]) -> str:
         return ""
     if drive in removable_letters:
         return f"이동식 드라이브 {drive.upper()}:"
-    # Without a removable letter in MountedDevices the drive may as well be a fixed data disk.
+    # WHY: without a removable letter in MountedDevices there is no evidence that the drive is not a fixed data disk.
     return "" if removable_letters else f"시스템 볼륨이 아닌 드라이브 {drive.upper()}:(종류 미상)"
 
 
