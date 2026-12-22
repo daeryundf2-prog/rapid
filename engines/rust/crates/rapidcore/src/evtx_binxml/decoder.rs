@@ -167,6 +167,16 @@ impl ChunkDecoder {
         Ok((name, length))
     }
 
+    /// The name a token's offset field at `field` points to, and where the token goes on: a name
+    /// stored right after the field belongs to the token.
+    fn name_reference(&mut self, field: i64) -> Res<(Arc<str>, i64)> {
+        let name_offset = self.u32_at(field)?;
+        let after = field + 4;
+        let (name, name_length) = self.name(name_offset)?;
+        let inline = if name_offset == after { name_length } else { 0 };
+        Ok((name, after + inline))
+    }
+
     fn value(&mut self, offset: i64, size: i64, value_type: u8, depth: u32) -> Res<ValueRef> {
         let end = offset + size;
         if size < 0 || end > self.len() {
@@ -224,12 +234,7 @@ impl ChunkDecoder {
                 }
                 0x0F => pos += 4,
                 0x01 => {
-                    let name_offset = self.u32_at(pos + 7)?;
-                    let mut after = pos + 11;
-                    let (name, name_length) = self.name(name_offset)?;
-                    if name_offset == after {
-                        after += name_length;
-                    }
+                    let (name, mut after) = self.name_reference(pos + 7)?;
                     if token & 0x40 != 0 {
                         after += 4;
                     }
@@ -238,12 +243,7 @@ impl ChunkDecoder {
                     pos = after;
                 }
                 0x06 => {
-                    let name_offset = self.u32_at(pos + 1)?;
-                    let mut after = pos + 5;
-                    let (name, name_length) = self.name(name_offset)?;
-                    if name_offset == after {
-                        after += name_length;
-                    }
+                    let (name, after) = self.name_reference(pos + 1)?;
                     if let Some(top) = stack.last_mut() {
                         top.attrs.push((name, Vec::new()));
                     }
@@ -265,25 +265,23 @@ impl ChunkDecoder {
                     } else {
                         0
                     };
-                    let (value_offset, size, next) = if value_type == 0x01 {
-                        let count = self.u16_at(pos + 2)?;
-                        (pos + 4, count * 2, pos + 4 + count * 2)
+                    let (value_offset, size) = if value_type == 0x01 {
+                        (pos + 4, self.u16_at(pos + 2)? * 2)
                     } else if let Some(size) = fixed_size(value_type) {
-                        (pos + 2, size, pos + 2 + size)
+                        (pos + 2, size)
                     } else if value_type == 0x13 {
                         let subs = if pos + 3 < end {
                             i64::from(self.chunk[(pos + 3) as usize]) * 4
                         } else {
                             0
                         };
-                        (pos + 2, 8 + subs, pos + 2 + 8 + subs)
+                        (pos + 2, 8 + subs)
                     } else {
-                        let count = self.u16_at(pos + 2)?;
-                        (pos + 4, count, pos + 4 + count)
+                        (pos + 4, self.u16_at(pos + 2)?)
                     };
                     let item = self.value(value_offset, size, value_type, depth)?;
                     push_node(&mut stack, in_attr, TemplateNode::Val(item));
-                    pos = next;
+                    pos = value_offset + size;
                 }
                 0x07 => {
                     let count = self.u16_at(pos + 1)?;
@@ -300,25 +298,12 @@ impl ChunkDecoder {
                     pos += 3;
                 }
                 0x09 => {
-                    let name_offset = self.u32_at(pos + 1)?;
-                    let mut after = pos + 5;
-                    let (name, name_length) = self.name(name_offset)?;
-                    if name_offset == after {
-                        after += name_length;
-                    }
+                    let (name, after) = self.name_reference(pos + 1)?;
                     let item = value(entity_text(&name), Raw::Str(name.to_string()), 0x01);
                     push_node(&mut stack, in_attr, TemplateNode::Val(item));
                     pos = after;
                 }
-                0x0A => {
-                    let name_offset = self.u32_at(pos + 1)?;
-                    let mut after = pos + 5;
-                    let (_, name_length) = self.name(name_offset)?;
-                    if name_offset == after {
-                        after += name_length;
-                    }
-                    pos = after;
-                }
+                0x0A => (_, pos) = self.name_reference(pos + 1)?,
                 0x0B => {
                     let count = self.u16_at(pos + 1)?;
                     pos += 3 + count * 2;
@@ -425,32 +410,9 @@ impl ChunkDecoder {
             if let TemplateNode::Elem(template) = node {
                 let mut attrs = Vec::with_capacity(template.attrs.len());
                 for (name, parts) in &template.attrs {
-                    let mut resolved: Vec<ValueRef> = Vec::new();
-                    let mut items = Vec::new();
-                    for part in parts {
-                        resolve_into(part, values, &mut items);
+                    if let Some(attribute) = attribute_value(parts, values) {
+                        attrs.push((Arc::clone(name), attribute));
                     }
-                    for item in items {
-                        match item {
-                            Item::Val(found) => resolved.push(found),
-                            Item::Elem(element) => resolved.push(value(
-                                flatten_text(&element.children).join(" "),
-                                Raw::None,
-                                0x01,
-                            )),
-                        }
-                    }
-                    let attribute = match resolved.len() {
-                        // Optional/NULL substitution: the attribute is not rendered.
-                        0 => continue,
-                        1 => resolved.pop().expect("one value"),
-                        _ => value(
-                            resolved.iter().map(|item| item.text.as_str()).collect(),
-                            Raw::None,
-                            0x01,
-                        ),
-                    };
-                    attrs.push((Arc::clone(name), attribute));
                 }
                 let children = self.instantiate(&template.children, values, depth)?;
                 output.push(Item::Elem(Arc::new(Element {
@@ -506,6 +468,26 @@ impl ChunkDecoder {
     }
 }
 
+fn attribute_value(parts: &[TemplateNode], values: &[ValueRef]) -> Option<ValueRef> {
+    let mut items = Vec::new();
+    for part in parts {
+        resolve_into(part, values, &mut items);
+    }
+    let mut resolved = items.into_iter().map(|item| match item {
+        Item::Val(found) => found,
+        Item::Elem(element) => value(flatten_text(&element.children).join(" "), Raw::None, 0x01),
+    });
+    // Optional/NULL substitution: the attribute is not rendered.
+    let first = resolved.next()?;
+    let Some(second) = resolved.next() else {
+        return Some(first);
+    };
+    let mut text = first.text.clone();
+    text.push_str(&second.text);
+    resolved.for_each(|item| text.push_str(&item.text));
+    Some(value(text, Raw::None, 0x01))
+}
+
 fn resolve_into(node: &TemplateNode, values: &[ValueRef], output: &mut Vec<Item>) {
     match node {
         TemplateNode::Sub(index) => {
@@ -531,13 +513,13 @@ fn resolve_into(node: &TemplateNode, values: &[ValueRef], output: &mut Vec<Item>
     }
 }
 
-fn flatten_text(items: &[Item]) -> Vec<String> {
+fn flatten_text(items: &[Item]) -> Vec<&str> {
     let mut texts = Vec::new();
     for item in items {
         match item {
             Item::Val(found) => {
                 if !found.text.is_empty() {
-                    texts.push(found.text.clone());
+                    texts.push(found.text.as_str());
                 }
             }
             Item::Elem(element) => texts.extend(flatten_text(&element.children)),

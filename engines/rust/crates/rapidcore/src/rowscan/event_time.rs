@@ -40,6 +40,50 @@ fn days_since_1601(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 584_694
 }
 
+/// The 100 ns ticks of the digits after a decimal mark, and where they end; digits past the seventh
+/// are dropped.
+fn fraction_ticks(bytes: &[u8], start: usize) -> Option<(i64, usize)> {
+    let digits = bytes[start..]
+        .iter()
+        .take_while(|byte| byte.is_ascii_digit())
+        .count();
+    if digits == 0 {
+        return None;
+    }
+    let mut fraction: i64 = 0;
+    for index in 0..7 {
+        let digit = if index < digits {
+            i64::from(bytes[start + index] - b'0')
+        } else {
+            0
+        };
+        fraction = fraction * 10 + digit;
+    }
+    Some((fraction, start + digits))
+}
+
+/// The UTC offset in seconds written at `position` (`Z` or `+09:00`, the colon optional), and where
+/// it ends.
+fn zone_seconds(bytes: &[u8], mut position: usize) -> Option<(i64, usize)> {
+    let sign = match bytes[position] {
+        b'Z' | b'z' => return Some((0, position + 1)),
+        b'+' => 1,
+        b'-' => -1,
+        _ => return None,
+    };
+    let hours = bytes.get(position + 1..position + 3).and_then(two_digits)?;
+    position += 3;
+    if bytes.get(position) == Some(&b':') {
+        position += 1;
+    }
+    let minutes = bytes.get(position..position + 2).and_then(two_digits)?;
+    // `filetime._iso_offset_seconds`: an offset past 23:59 is "unparsed".
+    if hours > 23 || minutes > 59 {
+        return None;
+    }
+    Some(((hours * 3600 + minutes * 60) * sign, position + 2))
+}
+
 /// `filetime.event_timestamp_utc_ticks` on ASCII text: `(UTC 100 ns ticks, has offset)`, `None`
 /// for "unparsed". Non-ASCII text and `24:00:00` (read differently across CPython versions) go to
 /// Python.
@@ -76,52 +120,21 @@ pub(super) fn event_ticks(text: &str) -> Result<Option<(i64, bool)>, Defer> {
     let mut position = 19;
     let mut fraction: i64 = 0;
     if position < bytes.len() && matches!(bytes[position], b'.' | b',') {
-        let digits = bytes[position + 1..]
-            .iter()
-            .take_while(|byte| byte.is_ascii_digit())
-            .count();
-        if digits == 0 {
+        let Some(parsed) = fraction_ticks(bytes, position + 1) else {
             return Ok(None);
-        }
-        for index in 0..7 {
-            let digit = if index < digits {
-                i64::from(bytes[position + 1 + index] - b'0')
-            } else {
-                0
-            };
-            fraction = fraction * 10 + digit;
-        }
-        position += 1 + digits;
+        };
+        (fraction, position) = parsed;
     }
     while position < bytes.len() && is_py_ascii_space(bytes[position]) {
         position += 1;
     }
     let mut offset_seconds: i64 = 0;
-    let mut has_zone = false;
-    if position < bytes.len() {
-        match bytes[position] {
-            b'Z' | b'z' => position += 1,
-            sign @ (b'+' | b'-') => {
-                let Some(hours) = bytes.get(position + 1..position + 3).and_then(two_digits) else {
-                    return Ok(None);
-                };
-                position += 3;
-                if bytes.get(position) == Some(&b':') {
-                    position += 1;
-                }
-                let Some(minutes) = bytes.get(position..position + 2).and_then(two_digits) else {
-                    return Ok(None);
-                };
-                position += 2;
-                // `filetime._iso_offset_seconds`: an offset past 23:59 is "unparsed".
-                if hours > 23 || minutes > 59 {
-                    return Ok(None);
-                }
-                offset_seconds = (hours * 3600 + minutes * 60) * if sign == b'-' { -1 } else { 1 };
-            }
-            _ => return Ok(None),
-        }
-        has_zone = true;
+    let has_zone = position < bytes.len();
+    if has_zone {
+        let Some(parsed) = zone_seconds(bytes, position) else {
+            return Ok(None);
+        };
+        (offset_seconds, position) = parsed;
     }
     if position != bytes.len() {
         return Ok(None);

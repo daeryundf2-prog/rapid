@@ -94,28 +94,85 @@ fn leaf_fields(element: &Element, output: &mut Vec<(String, ValueRef)>) {
     }
 }
 
-/// Python `extract_evtx_event_fields`.
-pub(super) fn extract_event_fields(event: &Element) -> DecodedRecord {
-    let mut system_fields: Vec<(&'static str, String)> = Vec::new();
-    let mut system_raw: Vec<(&'static str, Raw)> = Vec::new();
-    if let Some(system) = event.child("System") {
-        for element in system.elements() {
-            if let Some(text_key) = system_text_field(&element.name) {
-                let found = element.text_value();
-                let present = system_fields.iter().any(|(key, _)| *key == text_key);
-                if !found.text.is_empty() || !present {
-                    dict_set(&mut system_fields, text_key, found.text.clone());
-                    dict_set(&mut system_raw, text_key, owned_raw(&found));
-                }
+/// The System texts and raw values, in the order the Python dicts gain their keys.
+type SystemFields = (Vec<(&'static str, String)>, Vec<(&'static str, Raw)>);
+
+fn system_fields(system: &Element) -> SystemFields {
+    let mut fields: Vec<(&'static str, String)> = Vec::new();
+    let mut raws: Vec<(&'static str, Raw)> = Vec::new();
+    for element in system.elements() {
+        if let Some(text_key) = system_text_field(&element.name) {
+            let found = element.text_value();
+            let present = fields.iter().any(|(key, _)| *key == text_key);
+            if !found.text.is_empty() || !present {
+                dict_set(&mut fields, text_key, found.text.clone());
+                dict_set(&mut raws, text_key, owned_raw(&found));
             }
-            for (attribute, found) in &element.attrs {
-                if let Some(key) = system_attribute_field(&element.name, attribute) {
-                    dict_set(&mut system_fields, key, found.text.clone());
-                    dict_set(&mut system_raw, key, owned_raw(found));
-                }
+        }
+        for (attribute, found) in &element.attrs {
+            if let Some(key) = system_attribute_field(&element.name, attribute) {
+                dict_set(&mut fields, key, found.text.clone());
+                dict_set(&mut raws, key, owned_raw(found));
             }
         }
     }
+    (fields, raws)
+}
+
+/// `(name, value, path)` of every leaf below `section`, before names are made unique.
+fn section_values(section_name: &str, section: &Element) -> Vec<(String, ValueRef, String)> {
+    let with_path = |(name, found): (String, ValueRef)| {
+        let path = format!("Event/{section_name}/{name}");
+        (name, found, path)
+    };
+    let mut leaves = Vec::new();
+    if section_name != "EventData" {
+        for child in section.elements() {
+            leaf_fields(child, &mut leaves);
+        }
+        if section.elements().next().is_none() {
+            leaves.push((section_name.to_string(), section.text_value()));
+        }
+        return leaves.into_iter().map(with_path).collect();
+    }
+    let mut pairs = Vec::new();
+    let mut unnamed = 0;
+    for child in section.elements() {
+        if &*child.name == "Data" {
+            let key = match child.attr("Name") {
+                Some(name) if !name.text.is_empty() => name.text.clone(),
+                _ => {
+                    unnamed += 1;
+                    format!("data_{unnamed}")
+                }
+            };
+            let path = format!("Event/EventData/Data[{key}]");
+            pairs.push((key, child.text_value(), path));
+        } else {
+            leaf_fields(child, &mut leaves);
+            pairs.extend(leaves.drain(..).map(with_path));
+        }
+    }
+    pairs
+}
+
+fn unique_name(taken: &HashSet<String>, key: String) -> String {
+    if !taken.contains(&key) {
+        return key;
+    }
+    let mut index = 2;
+    loop {
+        let candidate = format!("{key}_{index}");
+        if !taken.contains(&candidate) {
+            return candidate;
+        }
+        index += 1;
+    }
+}
+
+/// Python `extract_evtx_event_fields`.
+pub(super) fn extract_event_fields(event: &Element) -> DecodedRecord {
+    let (system_fields, system_raw) = event.child("System").map(system_fields).unwrap_or_default();
     // Unique EventData names (the `event_data` dict keys).
     let mut taken: HashSet<String> = HashSet::new();
     let mut sequence: Vec<SequenceItem> = Vec::new();
@@ -133,52 +190,8 @@ pub(super) fn extract_event_fields(event: &Element) -> DecodedRecord {
         if source.is_empty() {
             source = section_name;
         }
-        let mut pairs: Vec<(String, ValueRef, String)> = Vec::new();
-        if section_name == "EventData" {
-            let mut unnamed = 0;
-            for child in section.elements() {
-                if &*child.name == "Data" {
-                    let key = match child.attr("Name") {
-                        Some(name) if !name.text.is_empty() => name.text.clone(),
-                        _ => {
-                            unnamed += 1;
-                            format!("data_{unnamed}")
-                        }
-                    };
-                    let path = format!("Event/EventData/Data[{key}]");
-                    pairs.push((key, child.text_value(), path));
-                } else {
-                    let mut leaves = Vec::new();
-                    leaf_fields(child, &mut leaves);
-                    pairs.extend(leaves.into_iter().map(|(name, found)| {
-                        let path = format!("Event/EventData/{name}");
-                        (name, found, path)
-                    }));
-                }
-            }
-        } else {
-            let mut leaves = Vec::new();
-            for child in section.elements() {
-                leaf_fields(child, &mut leaves);
-            }
-            if section.elements().next().is_none() {
-                leaves.push((section_name.to_string(), section.text_value()));
-            }
-            pairs.extend(leaves.into_iter().map(|(name, found)| {
-                let path = format!("Event/{section_name}/{name}");
-                (name, found, path)
-            }));
-        }
-        for (key, found, path) in pairs {
-            let unique = if taken.contains(&key) {
-                let mut index = 2;
-                while taken.contains(&format!("{key}_{index}")) {
-                    index += 1;
-                }
-                format!("{key}_{index}")
-            } else {
-                key
-            };
+        for (key, found, path) in section_values(section_name, section) {
+            let unique = unique_name(&taken, key);
             taken.insert(unique.clone());
             sequence.push(SequenceItem {
                 name: unique,
