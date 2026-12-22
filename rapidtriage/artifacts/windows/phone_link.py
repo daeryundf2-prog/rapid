@@ -320,29 +320,8 @@ class WindowsPhoneLinkProvider:
                     table_rows[lowered] = self._select(run, connection, tables[lowered])
                 return table_rows[lowered]
 
-            threads: dict[str, str] = {}
-            for lowered in tables:
-                if lowered in CONVERSATION_TABLES:
-                    for row in rows_of(lowered):
-                        thread_key, thread = _pick(row, THREAD_ALIASES + ("id", "_id"))
-                        _rk, recipients = _pick(row, TO_ALIASES + ("display_name", "name"))
-                        if thread is not None and recipients is not None:
-                            threads[str(thread)] = _text(recipients)
-            parts: dict[str, dict[str, list[str]]] = {}
-            for lowered in tables:
-                if lowered in MMS_PART_TABLES:
-                    for row in rows_of(lowered):
-                        _ik, message_id = _pick(row, ("message_id", "mms_id", "msg_id", "mid"))
-                        if message_id is None:
-                            continue
-                        bucket = parts.setdefault(str(message_id), {"text": [], "files": []})
-                        content_type = _text(row.get("content_type") or row.get("ct"))
-                        _tk, text = _pick(row, ("text", "body", "content"))
-                        if text is not None and (not content_type or content_type.startswith("text/")):
-                            bucket["text"].append(_text(text, MAX_TEXT_CHARS))
-                        elif content_type and not content_type.startswith(("text/", "application/smil")):
-                            _nk, file_name = _pick(row, ("name", "file_name", "filename", "cl", "fn"))
-                            bucket["files"].append(_text(file_name) or content_type)
+            threads = self._thread_names(rows_of, tables)
+            parts = self._mms_parts(rows_of, tables)
             read_tables: list[str] = []
             for lowered, original in tables.items():
                 columns = {str(item[1]).lower() for item in connection.execute(f'PRAGMA table_info("{original}")').fetchall()}
@@ -385,6 +364,41 @@ class WindowsPhoneLinkProvider:
             run.cap(f"table-row-cap:{table}")
             rows = rows[:MAX_ROWS_PER_TABLE]
         return rows
+
+    @staticmethod
+    def _thread_names(rows_of, tables: Mapping[str, str]) -> dict[str, str]:
+        """Thread id → recipients text of the conversation tables."""
+        threads: dict[str, str] = {}
+        for lowered in tables:
+            if lowered not in CONVERSATION_TABLES:
+                continue
+            for row in rows_of(lowered):
+                _tk, thread = _pick(row, THREAD_ALIASES + ("id", "_id"))
+                _rk, recipients = _pick(row, TO_ALIASES + ("display_name", "name"))
+                if thread is not None and recipients is not None:
+                    threads[str(thread)] = _text(recipients)
+        return threads
+
+    @staticmethod
+    def _mms_parts(rows_of, tables: Mapping[str, str]) -> dict[str, dict[str, list[str]]]:
+        """MMS message id → its text parts and attached file names."""
+        parts: dict[str, dict[str, list[str]]] = {}
+        for lowered in tables:
+            if lowered not in MMS_PART_TABLES:
+                continue
+            for row in rows_of(lowered):
+                _ik, message_id = _pick(row, ("message_id", "mms_id", "msg_id", "mid"))
+                if message_id is None:
+                    continue
+                bucket = parts.setdefault(str(message_id), {"text": [], "files": []})
+                content_type = _text(row.get("content_type") or row.get("ct"))
+                _tk, text = _pick(row, ("text", "body", "content"))
+                if text is not None and (not content_type or content_type.startswith("text/")):
+                    bucket["text"].append(_text(text, MAX_TEXT_CHARS))
+                elif content_type and not content_type.startswith(("text/", "application/smil")):
+                    _nk, file_name = _pick(row, ("name", "file_name", "filename", "cl", "fn"))
+                    bucket["files"].append(_text(file_name) or content_type)
+        return parts
 
     @staticmethod
     def _contact_values(rows_of, tables: Mapping[str, str], names: frozenset[str], aliases: Sequence[str]) -> dict[str, list[str]]:

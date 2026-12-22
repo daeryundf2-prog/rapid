@@ -634,15 +634,6 @@ def text_detection_records(
         rest = line[match.end() :].strip()
         fields = [field.strip() for field in rest.split("\t")] if "\t" in rest else []
         paths = [field for field in fields if WINDOWS_PATH.match(field)] if fields else TEXT_PATH.findall(rest)
-        threat = ""
-        for pattern in AV_THREAT_PATTERNS:
-            found = pattern.search(rest)
-            if found:
-                threat = found.group("threat").strip()
-                break
-        if not threat:
-            found = re.search(r"(?:악성\s*코드|위협|진단명|바이러스)\s*(?:이름|명)?\s*[:=]\s*(?P<threat>[^\t,;]+)", rest)
-            threat = found.group("threat").strip() if found else ""
         user_match = AV_USER.search(rest)
         user = (user_match.group("angle") or user_match.group("domain") or "") if user_match else ""
         action, action_label = _action(lowered)
@@ -656,7 +647,7 @@ def text_detection_records(
                 "detected_at": stamp,
                 "action": action,
                 "action_label": action_label,
-                "threat_name": threat[:200],
+                "threat_name": _threat_name(rest)[:200],
                 "object_path": paths[-1] if paths else "",
                 "process_path": paths[0] if len(paths) > 1 else "",
                 "account": user[:130],
@@ -670,6 +661,20 @@ def text_detection_records(
         )
         produced += 1
         yield _row(provider, resolved, details)
+
+
+def _threat_name(rest: str) -> str:
+    """Threat name of a log line: the first matching shared pattern, else a Korean ``위협명:`` style label."""
+    threat = ""
+    for pattern in AV_THREAT_PATTERNS:
+        found = pattern.search(rest)
+        if found:
+            threat = found.group("threat").strip()
+            break
+    if not threat:
+        found = re.search(r"(?:악성\s*코드|위협|진단명|바이러스)\s*(?:이름|명)?\s*[:=]\s*(?P<threat>[^\t,;]+)", rest)
+        threat = found.group("threat").strip() if found else ""
+    return threat
 
 
 def _quote(name: str) -> str:
