@@ -5,17 +5,11 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import NamedTuple
 
 from ...artifacts import all_providers, clear_collect_cache
-from ...artifacts.media import MEDIA_HASH_ALGORITHMS_BY_PROFILE
-from .. import collection_index
-from ..approved_inputs import FileIdentity
-from ..archive_image import ArchiveImageExtractionResult
-from ..artifacts import media_hash_audit_files
-from ..audit import describe_file, write_audit_record
 from ..carving import CarvingError, run_bounded_carving
 from ..derived.stage import run_derived_stage
-from ..disk_image import DiskImageExtractionResult
 from ..docs import (
     build_manifest,
     build_manifest_summary,
@@ -23,72 +17,24 @@ from ..docs import (
     run_docs_search,
     write_result,
 )
-from ..e01 import E01ExtractionResult
-from ..extract import (
-    DEFAULT_EXTRACT_MANIFEST_NAME,
-    build_disabled_extract_payload,
-    run_extract,
-)
-from ..files import (
-    DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
-    MOBILE_INNER_DIR_NAME,
-    MOBILE_INNER_INDEX_NAME,
-    run_files_scan,
-)
-from ..hash_cache import invalidate_hash_cache_paths
-from ..incremental import (
-    EVIDENCE_DELTA_MANIFEST_NAME,
-    EVIDENCE_DELTA_SCOPE_DIR_NAME,
-    EvidenceDeltaContext,
-    build_evidence_delta,
-    build_evidence_delta_manifest,
-    materialize_delta_scope,
-    merge_delta_files_payload,
-    qualify_legacy_delta_report,
-)
+from ..extract import build_disabled_extract_payload, run_extract
+from ..files import run_files_scan
+from ..incremental import merge_delta_files_payload, qualify_legacy_delta_report
 from ..indicators import build_indicator_summary
 from ..input_root import InputRoot, derive_child_input_root
-from ..mediascan_engine import execution_outcome as mediascan_execution_outcome
-from ..mediascan_engine import receipt_builds
-from ..rules import RuleSet
 from ..timeline import build_timeline_report, run_timeline, write_timeline_result
 from ..triage_rules.stage import run_triage_stage
-from ..virtual_disk import VirtualDiskExtractionResult
 from .artifact_collection import (
     artifact_payload_cancelled,
     artifact_payload_count,
     collect_artifact_stages,
 )
-from .checkpoints import record_run_checkpoint, write_run_checkpoints
-from .columnar_sidecar import (
-    COLUMNAR_ARTIFACTS_SIDECAR_NAME,
-    build_columnar_artifacts_sidecar,
-)
-from .constants import PARALLEL_PARSER_SCHEDULER_GAP_ID
-from .feed_archive import FEED_CHANGED_NOTE, verified_feed_outputs
-from .incremental_indexing import (
-    build_incremental_reuse_plan,
-    build_run_evidence_identity,
-    build_run_input_fingerprint,
-    compare_replay_input_fingerprint,
-    fingerprint_reuse_blockers,
-    incremental_fingerprints_equivalent,
-    incremental_indexing_core_accuracy_gates,
-    load_or_build_json,
-    load_reusable_json,
-    refresh_incremental_fingerprint_manifest,
-)
-from .markdown import build_markdown_report
-from .memory import memory_cap_source
+from .incremental_indexing import load_or_build_json, load_reusable_json
+from .input_preparation import ImageExtraction, image_metadata_output
+from .input_proof import InputProof, prove_run_input
 from .parser_isolation import build_parser_crash_isolation_ledger
-from .persist import (
-    CASE_DB_FILE_NAME,
-    DOCS_TEXT_SPOOL_NAME,
-    DocumentTextSpool,
-    build_run_case_db,
-    skipped_case_db_record,
-)
-from .plan import PLAN_FILE_NAME, REASON_OPTION_OFF
+from .persist import DocumentTextSpool, build_run_case_db, skipped_case_db_record
+from .plan import REASON_OPTION_OFF
 from .planned_out import (
     mark_inputs_partial,
     partial_provider_kinds,
@@ -99,27 +45,14 @@ from .planned_out import (
     planned_out_step,
     planned_out_timeline_payload,
 )
-from .preview_sandbox import build_preview_sandbox_run_policy_manifest
-from .profiles import RUN_PROFILES, RunModeError, RunProfile, resolve_scan_root
-from .progress import RUN_PROGRESS_FILE_NAME, RunProgress
-from .receipt import (
-    AUDIT_OUTPUT_SNAPSHOT_NOTE,
-    audited_run_outputs,
-    native_engine_executions,
-    plan_audit_notes,
-    plan_control_requests,
-    run_tool_build_identity,
-    short_read_audit_notes,
-)
-from .scheduler import artifact_scheduler_workers, parallel_parser_scheduler_assessment
-from .source import build_run_source_record
-from .sqlite_fts import build_sqlite_fts_run_optimization_manifest
+from .profiles import RUN_PROFILES, RunModeError, resolve_scan_root
+from .report_stage import StageResults, run_report_stage
 from .stage_reuse import (
     artifact_records_path,
     output_decoder_history,
     run_stage_reuse_bindings,
 )
-from .summary import build_run_summary
+from .stage_state import RunOptions, StageState
 from .timeline_reference import timeline_reference_time
 
 # Run-pipeline indicator cap: ``None`` = uncapped (the CLI ``indicators
@@ -127,1180 +60,715 @@ from .timeline_reference import timeline_reference_time
 RUN_MAX_INDICATORS: int | None = None
 
 
+class CollectedArtifacts(NamedTuple):
+    """What the artifacts stage leaves for the later stages, by provider kind."""
+
+    outputs: dict[str, Path]
+    payloads: dict[str, dict[str, object]]
+    scheduler_manifest: dict[str, object]
+    parser_crash_ledger: dict[str, object]
+
+
+class StageReuse(NamedTuple):
+    """Whether stage outputs may be reused, and the cache key of each stage."""
+
+    resume: bool
+    bindings: Mapping[str, Mapping[str, str]]
+
+
 def _run_triage_stages(
     input_root: InputRoot,
-    image_result: E01ExtractionResult
-    | DiskImageExtractionResult
-    | ArchiveImageExtractionResult
-    | VirtualDiskExtractionResult
-    | None,
+    image_result: ImageExtraction | None,
     *,
-    profile: RunProfile,
-    normalized_mode: str,
-    output_dir: Path,
-    progress: RunProgress,
-    record_memory_cap: Callable[[str], None],
+    options: RunOptions,
+    state: StageState,
     memory_cap_stage_checks: list[dict[str, object]],
-    effective_memory_cap: int,
-    dry_run: bool,
-    read_only: bool,
-    max_extract_size_bytes: int,
-    max_file_count: int,
-    memory_cap_bytes: int,
-    overwrite: bool,
-    resume: bool,
-    live_fingerprint_listing: bool,
-    extract_enabled: bool,
-    known_good_hash_feeds: Sequence[str | Path],
-    known_good_feed_records: Sequence[Mapping[str, object]],
-    feed_identities: Mapping[Path, FileIdentity],
-    feed_skipped_links: Sequence[str],
-    approved_inputs: Mapping[str, FileIdentity] | None,
-    hide_known_good: bool,
-    known_good_max_hash_bytes: int,
-    rule_set: RuleSet | None,
-    columnar_store: bool,
-    carve: bool,
-    collector_options: Mapping[str, Mapping[str, object]] | None = None,
-    case_db: bool = True,
     stage_reuse_blocked: bool = False,
     live_output: bool = False,
-    skip_groups: Sequence[str] = (),
-    skip_tasks: Sequence[str] = (),
-    e01_partition_start_sector: int | None = None,
-    source_image: Mapping[str, object] | None = None,
     replay_of: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Run every stage after the input root is prepared (see run_triage_mode)."""
-
-    def finish_stage(stage: str, details: Mapping[str, object] | None = None) -> None:
-        record_memory_cap(stage)
-        progress.complete_stage(stage, details)
-
-    def stage_planned_out(task_id: str) -> tuple[str, str] | None:
-        """``(status, reason)`` when the plan skipped/cancelled ``task_id`` (cancel_all, skip, finish)."""
-        if progress.task_should_run(task_id):
-            return None
-        task = progress.task_record(task_id) or {}
-        return str(task.get("status") or "skipped"), str(task.get("reason") or "")
-
-    planned_out_steps: list[dict[str, object]] = []
-
+    progress, paths = state.progress, state.paths
     progress.register_providers(
-        [*profile.artifacts_kinds, *(provider_progress_key(provider) for provider in all_providers())]
+        [*options.profile.artifacts_kinds, *(provider_progress_key(provider) for provider in all_providers())]
     )
     progress.begin_stage("fingerprint")
     run_started_at = dt.datetime.now(dt.timezone.utc)
-    scan_root = resolve_scan_root(input_root.root_path, profile)
+    scan_root = resolve_scan_root(input_root.root_path, options.profile)
     scan_input_root = derive_child_input_root(input_root, scan_root)
-    run_scan_limit = max(0, max_file_count)
-
-    manifest_path = output_dir / "rapidtriage-manifest.json"
-    docs_path = output_dir / "rapidtriage-docs.json"
-    docs_index_path = output_dir / "rapidtriage-docs-index.json"
-    files_path = output_dir / "rapidtriage-files.json"
-    artifacts_dir = output_dir / "artifacts"
-    docs_extract_dir = output_dir / "docs-extract"
-    files_extract_dir = output_dir / "files-extract"
-    docs_extract_manifest = docs_extract_dir / DEFAULT_EXTRACT_MANIFEST_NAME
-    files_extract_manifest = files_extract_dir / DEFAULT_EXTRACT_MANIFEST_NAME
-    timeline_path = output_dir / "rapidtriage-timeline.json"
-    timeline_report_path = output_dir / "rapidtriage-timeline-report.md"
-    indicators_path = output_dir / "rapidtriage-indicators.json"
-    summary_path = output_dir / "rapidtriage-run-summary.json"
-    report_path = output_dir / "rapidtriage-run-report.md"
-    e01_metadata_path = output_dir / "rapidtriage-e01.json"
-    disk_image_metadata_path = output_dir / "rapidtriage-disk-image.json"
-    archive_image_metadata_path = output_dir / "rapidtriage-archive-image.json"
-    virtual_disk_metadata_path = output_dir / "rapidtriage-virtual-disk.json"
-    fingerprint_path = output_dir / "rapidtriage-run-fingerprint.json"
-    checkpoint_path = output_dir / "rapidtriage-run-checkpoints.json"
-    scheduler_path = output_dir / "rapidtriage-parser-scheduler.json"
-    parser_crash_ledger_path = output_dir / "rapidtriage-parser-crash-isolation.json"
-    memory_cap_ledger_path = output_dir / "rapidtriage-memory-cap-enforcement.json"
-    preview_sandbox_policy_path = output_dir / "rapidtriage-preview-sandbox-policy.json"
-    sqlite_fts_optimization_path = output_dir / "rapidtriage-sqlite-fts-optimization.json"
-
-    if isinstance(image_result, E01ExtractionResult):
-        write_result(image_result.to_dict(), e01_metadata_path)
-    if isinstance(image_result, DiskImageExtractionResult):
-        write_result(image_result.to_dict(), disk_image_metadata_path)
-    if isinstance(image_result, ArchiveImageExtractionResult):
-        write_result(image_result.to_dict(), archive_image_metadata_path)
-    if isinstance(image_result, VirtualDiskExtractionResult):
-        write_result(image_result.to_dict(), virtual_disk_metadata_path)
-
-    # WHY: the default resume fingerprint hashes evidence bytes (bounded per file) so that a later
-    # invocation can verify the same content. The fingerprint is
-    # also bound to the evidence identity (input path, kind, scan root).
-    # It covers the input root, not the profile's narrower scan scope: the
-    # artifact providers read the whole input (event logs, registry hives...),
-    # so a file they read must be part of the proof, or a revised log outside
-    # the scan scope would leave the previous run's rows in a resumed run.
-    progress.task_set_message(
-        "fingerprint",
-        "입력 지문 계산 중 (파일 메타데이터)" if live_fingerprint_listing else "입력 지문 계산 중 (파일 내용 해시, 파일당 16 MB 상한)",
-    )
-    evidence_identity = build_run_evidence_identity(
-        input_root.source_path,
-        input_kind=input_root.kind,
+    if image_result is not None:
+        write_result(image_result.to_dict(), image_metadata_output(image_result, paths.output_dir).path)
+    proof = prove_run_input(
+        input_root,
         scan_root=scan_root,
+        options=options,
+        state=state,
+        stage_reuse_blocked=stage_reuse_blocked,
+        replay_of=replay_of,
     )
-    fingerprint_root = input_root.root_path
-    current_fingerprint = build_run_input_fingerprint(
-        fingerprint_root, evidence_identity=evidence_identity, live_listing=live_fingerprint_listing
-    )
-    replay_comparison = None
-    if replay_of:
-        replay_comparison = compare_replay_input_fingerprint(replay_of, current_fingerprint)
-        replay_of = {**replay_of, "input_comparison": replay_comparison}
-    finish_stage("fingerprint")
-    previous_fingerprint = (
-        load_reusable_json(
-            fingerprint_path,
-            expected_command="run-fingerprint",
-            required_keys=("fingerprint",),
-        )
-        if fingerprint_path.is_file()
-        else None
-    )
-    identity_blockers = (
-        fingerprint_reuse_blockers(previous_fingerprint, current_fingerprint)
-        if previous_fingerprint is not None else ["previous fingerprint is missing or unreadable"]
-    )
-    fingerprint_changed = previous_fingerprint is None or not incremental_fingerprints_equivalent(
-        previous_fingerprint,
-        current_fingerprint,
-    )
-    resume_disabled_reason = ""
-    effective_resume = resume and not live_fingerprint_listing
-    if resume and live_fingerprint_listing:
-        resume_disabled_reason = "metadata-only fingerprint cannot prove evidence content"
-    if effective_resume and stage_reuse_blocked and not fingerprint_changed:
-        resume_disabled_reason = (
-            "previous run plan did not end complete (partial/cancelled/failed/interrupted); "
-            "stage outputs are rebuilt, completed provider outputs are reused"
-        )
-    if resume and fingerprint_changed:
-        effective_resume = False
-        resume_disabled_reason = (
-            f"evidence identity not proven ({'; '.join(identity_blockers)}); rebuilding stage outputs"
-            if identity_blockers
-            else "input fingerprint changed; rebuilding stage outputs"
-        )
-        current_fingerprint["core_accuracy_gates"] = incremental_indexing_core_accuracy_gates(
-            scanned_files=int(current_fingerprint.get("summary", {}).get("scanned_file_count", 0))
-            if isinstance(current_fingerprint.get("summary"), Mapping)
-            else 0,
-            max_files=int(current_fingerprint.get("summary", {}).get("max_files", 0))
-            if isinstance(current_fingerprint.get("summary"), Mapping)
-            else 0,
-            truncated=bool(current_fingerprint.get("summary", {}).get("truncated", False))
-            if isinstance(current_fingerprint.get("summary"), Mapping)
-            else False,
-            fingerprint=str(current_fingerprint.get("fingerprint") or ""),
-            reuse_disabled=True,
-            content_hashed_files=int(current_fingerprint.get("summary", {}).get("content_hashed_file_count", 0))
-            if isinstance(current_fingerprint.get("summary"), Mapping)
-            else 0,
-        )
-    if previous_fingerprint:
-        current_fingerprint["incremental_reuse_plan"] = build_incremental_reuse_plan(
-            previous_fingerprint,
-            current_fingerprint,
-            resume_requested=resume,
-            resume_effective=effective_resume,
-            resume_disabled_reason=resume_disabled_reason,
-        )
-        refresh_incremental_fingerprint_manifest(
-            current_fingerprint,
-            reuse_disabled=bool(resume_disabled_reason),
-        )
-    write_result(current_fingerprint, fingerprint_path)
-
-    # R-7c: when --resume is requested but the input fingerprint changed,
-    # compute a per-file delta so unchanged evidence paths can keep their
-    # prior files/artifact stage rows instead of being recollected.
-    evidence_delta: dict[str, object] | None = None
-    evidence_delta_context: EvidenceDeltaContext | None = None
-    if resume and not live_fingerprint_listing and fingerprint_changed and previous_fingerprint:
-        evidence_delta = build_evidence_delta(previous_fingerprint, current_fingerprint)
-        # WHY: The in-process digest cache keys on size/mtime/inode/device, which an in-place rewrite can
-        # keep; the content fingerprint proved these paths changed, so any source-tree recollection
-        # (media with sidecars, unusable deltas) must read their current bytes. relative_path folds "\\"
-        # into "/", so the cache key of a POSIX name containing a backslash needs relative_path_exact.
-        delta_paths = {str(path) for key in ("added", "changed") for path in evidence_delta.get(key) or []}
-        invalidate_hash_cache_paths(
-            fingerprint_root / str(record.get("relative_path_exact") or record["relative_path"])
-            for record in current_fingerprint.get("files") or []
-            if isinstance(record, Mapping) and record.get("relative_path") in delta_paths
-        )
-        if evidence_delta.get("usable"):
-            blockers = [str(item) for item in evidence_delta.get("blockers") or []]
-            scope_manifest = materialize_delta_scope(
-                fingerprint_root,
-                output_dir / EVIDENCE_DELTA_SCOPE_DIR_NAME,
-                evidence_delta.get("scope_paths") or [],
-            )
-            files_delta_enabled = (
-                not known_good_hash_feeds
-                and not hide_known_good
-                and known_good_max_hash_bytes == DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
-            )
-            if not files_delta_enabled:
-                blockers.append(
-                    "known-good feeds change candidate classification; files stage delta disabled"
-                )
-            # WHY: The file cap applies to the whole evidence tree. A change can displace an unchanged
-            # row or admit a previously omitted file that has no saved row to reuse.
-            if run_scan_limit and any(
-                len(fingerprint["files"]) > run_scan_limit
-                for fingerprint in (previous_fingerprint, current_fingerprint)
-            ):
-                files_delta_enabled = False
-                blockers.append("file collection cap may affect candidate selection; files stage delta disabled")
-            if scan_root != fingerprint_root:
-                files_delta_enabled = False
-                blockers.append(
-                    "scan scope narrower than the fingerprinted input root; files stage delta disabled"
-                )
-            evidence_delta_context = EvidenceDeltaContext(
-                scope_root=Path(str(scope_manifest["scope_root"])),
-                source_root=fingerprint_root,
-                scope_file_count=int(scope_manifest.get("file_count") or 0),
-                added=frozenset(str(path) for path in (evidence_delta.get("added") or [])),
-                removed=frozenset(str(path) for path in (evidence_delta.get("removed") or [])),
-                changed=frozenset(str(path) for path in (evidence_delta.get("changed") or [])),
-                unchanged=frozenset(str(path) for path in (evidence_delta.get("unchanged_paths") or [])),
-                files_delta_enabled=files_delta_enabled,
-                # Fingerprint and providers share the input root.
-                artifacts_delta_enabled=True,
-                blockers=tuple(blockers),
-                scope_manifest=scope_manifest,
-            )
-            if blockers:
-                evidence_delta["blockers"] = blockers
-
-    reused_outputs: set[str] = set()
-    reused_decoder_history: dict[str, object] = {}
-    delta_applied_outputs: set[str] = set()
-    checkpoint_records: list[dict[str, object]] = []
     # Per-stage cache keys: a stage output is reused only with the same
     # evidence identity, the same content-hashed input fingerprint and the
     # same output-affecting options (e.g. --max-file-count).
-    stage_bindings = run_stage_reuse_bindings(
-        evidence_identity=evidence_identity,
-        input_fingerprint=str(current_fingerprint.get("fingerprint") or ""),
-        mode=normalized_mode,
+    bindings = _stage_bindings(input_root, options, proof)
+
+    artifacts = _run_artifacts_stage(input_root, options, state, proof, bindings)
+    # Stage outputs (manifest .. indicators) are reused only after a run whose
+    # plan finished without cancels/skips (they are built from all providers).
+    reuse = StageReuse(proof.resume and not stage_reuse_blocked, bindings)
+    manifest_payload = _run_manifest_stage(input_root, options, state, artifacts, reuse)
+    docs_payload = _run_docs_stage(scan_input_root, options, state, manifest_payload, reuse)
+    files_payload, files_profile_reused = _run_files_stage(input_root, scan_input_root, options, state, proof, reuse)
+    carve_payload, carve_step = _run_carve_stage(scan_input_root, options, state) if options.carve else (None, None)
+
+    write_result(docs_payload, paths.docs)
+    write_result(files_payload, paths.files)
+
+    docs_extract_payload, files_extract_payload = _run_extract_stage(options, state, docs_payload, files_payload, reuse)
+    timeline_payload, partial_kinds = _run_timeline_stage(
+        input_root, options, state, artifacts, docs_payload, files_payload, reuse,
+        input_fingerprint=proof.fingerprint, run_started_at=run_started_at,
+    )
+    stage_outputs = {
+        "manifest": paths.manifest,
+        "docs": paths.docs,
+        "docs_index": paths.docs_index,
+        "files": paths.files,
+        "docs_extract_manifest": paths.docs_extract_manifest,
+        "files_extract_manifest": paths.files_extract_manifest,
+        "timeline": paths.timeline,
+        "timeline_report": paths.timeline_report,
+        **{f"artifacts_{kind}": path for kind, path in artifacts.outputs.items()},
+    }
+    indicators_payload = _run_indicators_stage(
+        options, state, stage_outputs, partial_kinds, reuse,
+        output_payloads={
+            "docs": docs_payload,
+            "files": files_payload,
+            "timeline": timeline_payload,
+            **{f"artifacts_{kind}": payload for kind, payload in artifacts.payloads.items()},
+        },
+    )
+    case_db_record = _run_persist_stage(input_root, options, state, proof, stage_outputs, partial_kinds)
+    # triage-flags (plan viewer-families §3.1): rule engine over the run's own outputs into
+    # a new analyses/run-triage-flags-<time>/ generation under the output dir; a failure is isolated to the step row.
+    triage_step = _run_analysis_stage(
+        "triage-flags", run_triage_stage, state, artifacts, files_payload,
+        details=("status", "flagged_rows", "flag_count", "elapsed_seconds"),
+    )
+    # derived (통합 보기, plan axiom-adoption §3.2): semantic-tagged column values of every output into
+    # a new analyses/run-derived-<time>/ generation; a failure is isolated to the step row.
+    derived_step = _run_analysis_stage(
+        "derived", run_derived_stage, state, artifacts, files_payload,
+        details=("status", "table_rows", "elapsed_seconds"),
+    )
+    return run_report_stage(
+        input_root,
+        scan_input_root,
+        image_result,
+        options=options,
+        state=state,
+        proof=proof,
+        results=StageResults(
+            manifest=manifest_payload,
+            docs=docs_payload,
+            files=files_payload,
+            files_profile_reused=files_profile_reused,
+            carve=carve_payload,
+            docs_extract=docs_extract_payload,
+            files_extract=files_extract_payload,
+            artifact_outputs=artifacts.outputs,
+            artifacts=artifacts.payloads,
+            artifact_scheduler=artifacts.scheduler_manifest,
+            parser_crash_ledger=artifacts.parser_crash_ledger,
+            timeline=timeline_payload,
+            indicators=indicators_payload,
+            case_db_record=case_db_record,
+            extra_steps=[*([carve_step] if carve_step is not None else []), triage_step, derived_step],
+        ),
+        memory_cap_stage_checks=memory_cap_stage_checks,
+        live_output=live_output,
+    )
+
+
+def _stage_bindings(
+    input_root: InputRoot, options: RunOptions, proof: InputProof
+) -> Mapping[str, Mapping[str, str]]:
+    return run_stage_reuse_bindings(
+        evidence_identity=proof.evidence_identity,
+        input_fingerprint=str(proof.fingerprint.get("fingerprint") or ""),
+        mode=options.mode,
         input_kind=input_root.kind,
-        artifact_kinds=profile.artifacts_kinds,
-        max_file_count=run_scan_limit,
-        rule_set=rule_set,
-        collector_options=collector_options,
+        artifact_kinds=options.profile.artifacts_kinds,
+        max_file_count=options.scan_limit,
+        rule_set=options.rule_set,
+        collector_options=options.collector_options,
         known_good={
-            "feeds": [record["path"] for record in known_good_feed_records],
+            "feeds": [record["path"] for record in options.known_good_feed_records],
             # Content, not just path: revising a feed in place changes which
             # files are hidden/skipped, so files and files-extract must rebuild.
-            "feed_sha256": [record["sha256"] for record in known_good_feed_records],
-            "hide": hide_known_good,
-            "max_hash_bytes": known_good_max_hash_bytes,
+            "feed_sha256": [record["sha256"] for record in options.known_good_feed_records],
+            "hide": options.hide_known_good,
+            "max_hash_bytes": options.known_good_max_hash_bytes,
         },
         extract={
-            "enabled": extract_enabled,
-            "dry_run": dry_run,
-            "read_only": read_only,
-            "max_extract_size_bytes": max_extract_size_bytes,
-            "overwrite": overwrite,
+            "enabled": options.extract_enabled,
+            "dry_run": options.dry_run,
+            "read_only": options.read_only,
+            "max_extract_size_bytes": options.max_extract_size_bytes,
+            "overwrite": options.overwrite,
         },
     )
 
+
+def _run_artifacts_stage(
+    input_root: InputRoot,
+    options: RunOptions,
+    state: StageState,
+    proof: InputProof,
+    bindings: Mapping[str, Mapping[str, str]],
+) -> CollectedArtifacts:
+    """Collect every provider of the profile and record one checkpoint per kind."""
+    progress, paths = state.progress, state.paths
     # Artifact providers run first, in parallel on the scheduler's worker
     # pool, and each provider's output file is written the moment it
     # completes (collect_artifact_stages). The manifest stage afterwards only
     # assembles cached collections plus providers outside the profile.
     progress.begin_stage("artifacts")
-    artifact_outputs: dict[str, Path] = {}
-    artifact_payloads: dict[str, dict[str, object]] = {}
-    artifact_results, artifact_scheduler_manifest = collect_artifact_stages(
+    outputs: dict[str, Path] = {}
+    payloads: dict[str, dict[str, object]] = {}
+    results, scheduler_manifest = collect_artifact_stages(
         input_root,
-        profile.artifacts_kinds,
-        artifacts_dir=artifacts_dir,
-        resume=effective_resume,
-        rule_set=rule_set,
+        options.profile.artifacts_kinds,
+        artifacts_dir=paths.artifacts_dir,
+        resume=proof.resume,
+        rule_set=options.rule_set,
         delta=(
-            evidence_delta_context
-            if evidence_delta_context is not None and evidence_delta_context.artifacts_delta_enabled
+            proof.delta_context
+            if proof.delta_context is not None and proof.delta_context.artifacts_delta_enabled
             else None
         ),
         progress=progress,
-        memory_check=record_memory_cap,
-        collector_options=collector_options,
-        reuse_bindings=stage_bindings,
+        memory_check=state.record_memory_cap,
+        collector_options=options.collector_options,
+        reuse_bindings=bindings,
     )
-    write_result(artifact_scheduler_manifest, scheduler_path)
-    for kind in RUN_PROFILES[normalized_mode].artifacts_kinds:
-        if kind not in artifact_results:
-            planned = stage_planned_out(kind) or ("skipped", "")
-            artifact_path = artifacts_dir / f"rapidtriage-artifacts-{kind}.json"
+    write_result(scheduler_manifest, paths.scheduler)
+    for kind in RUN_PROFILES[options.mode].artifacts_kinds:
+        stage = f"artifacts-{kind}"
+        if kind not in results:
+            planned = state.planned_out(kind) or ("skipped", "")
+            path = paths.artifact(kind)
             if planned == ("skipped", REASON_OPTION_OFF):
                 # WHY: plan and receipt record the disabled option, but there is no collection checkpoint.
-                payload = planned_out_artifact_payload(input_root, kind, artifact_records_path(artifact_path))
-                write_result(payload, artifact_path)
-                artifact_outputs[kind] = artifact_path
-                artifact_payloads[kind] = payload
+                payload = planned_out_artifact_payload(input_root, kind, artifact_records_path(path))
+                write_result(payload, path)
+                outputs[kind] = path
+                payloads[kind] = payload
                 continue
-            record_run_checkpoint(
-                checkpoint_records,
-                f"artifacts-{kind}",
-                artifact_path,
-                reused=False,
-                plan_status=planned[0],
-                plan_reason=planned[1],
-            )
+            state.checkpoint(stage, path, reused=False, planned=planned)
             continue
-        artifact_payload, artifact_path, reused, delta_merged = artifact_results[kind]
+        payload, path, reused, delta_merged = results[kind]
         if reused:
-            reused_outputs.add(f"artifacts-{kind}")
-            reused_decoder_history[f"artifacts-{kind}"] = output_decoder_history(artifact_payload)
+            state.reused_outputs.add(stage)
+            state.reused_decoder_history[stage] = output_decoder_history(payload)
         if delta_merged:
-            delta_applied_outputs.add(f"artifacts-{kind}")
-            if artifact_payload.get("reused_decoder_history"):
-                reused_decoder_history[f"artifacts-{kind}"] = artifact_payload["reused_decoder_history"]
-        partial = artifact_payload_cancelled(artifact_payload)
-        record_run_checkpoint(
-            checkpoint_records,
-            f"artifacts-{kind}",
-            artifact_path,
+            state.delta_applied_outputs.add(stage)
+            if payload.get("reused_decoder_history"):
+                state.reused_decoder_history[stage] = payload["reused_decoder_history"]
+        state.checkpoint(
+            stage,
+            path,
             reused=reused,
             delta_merged=delta_merged,
-            plan_status=("partial" if artifact_payload_count(artifact_payload) else "cancelled") if partial else None,
-            plan_reason=str((progress.task_record(kind) or {}).get("reason") or "") if partial else None,
+            planned=(
+                "partial" if artifact_payload_count(payload) else "cancelled",
+                str((progress.task_record(kind) or {}).get("reason") or ""),
+            ) if artifact_payload_cancelled(payload) else None,
         )
-        artifact_outputs[kind] = artifact_path
-        artifact_payloads[kind] = artifact_payload
+        outputs[kind] = path
+        payloads[kind] = payload
     parser_crash_ledger = build_parser_crash_isolation_ledger(
-        artifact_payloads=artifact_payloads,
-        scheduler_manifest=artifact_scheduler_manifest,
+        artifact_payloads=payloads,
+        scheduler_manifest=scheduler_manifest,
     )
-    write_result(parser_crash_ledger, parser_crash_ledger_path)
-    finish_stage("artifacts")
+    write_result(parser_crash_ledger, paths.parser_crash_ledger)
+    state.finish("artifacts")
+    return CollectedArtifacts(outputs, payloads, scheduler_manifest, parser_crash_ledger)
 
-    # Stage outputs (manifest .. indicators) are reused only after a run whose
-    # plan finished without cancels/skips (they are built from all providers).
-    stage_resume = effective_resume and not stage_reuse_blocked
+
+def _run_manifest_stage(
+    input_root: InputRoot, options: RunOptions, state: StageState, artifacts: CollectedArtifacts, reuse: StageReuse
+) -> dict[str, object]:
+    progress, paths = state.progress, state.paths
     progress.begin_stage("manifest")
-    manifest_payload, reused = load_or_build_json(
-        manifest_path,
-        resume=stage_resume,
+    payload, reused = load_or_build_json(
+        paths.manifest,
+        resume=reuse.resume,
         required_keys=("providers",),
-        reuse_binding=stage_bindings["manifest"],
+        reuse_binding=reuse.bindings["manifest"],
         producer=lambda: build_manifest(
             input_root,
-            profile.keywords,
+            options.profile.keywords,
             progress=progress,
-            artifact_payloads=artifact_payloads,
-            artifact_outputs=artifact_outputs,
-            records_dir=artifacts_dir,
+            artifact_payloads=artifacts.payloads,
+            artifact_outputs=artifacts.outputs,
+            records_dir=paths.artifacts_dir,
         ),
     )
     # Every provider row is now a summary pointing at its per-kind JSONL;
     # nothing later in the run needs memoized provider collections.
     clear_collect_cache()
     if reused:
-        reused_outputs.add("manifest")
+        state.reused_outputs.add("manifest")
         progress.mark_unfinished_reused()
     else:
         # Built after a cancelled/skipped provider: never reused by a later --resume.
-        mark_inputs_partial(manifest_payload, partial_provider_kinds(progress.plan_snapshot()))
-    write_result(manifest_payload, manifest_path)
-    record_run_checkpoint(checkpoint_records, "manifest", manifest_path, reused=reused)
-    finish_stage("manifest")
+        mark_inputs_partial(payload, partial_provider_kinds(progress.plan_snapshot()))
+    write_result(payload, paths.manifest)
+    state.checkpoint("manifest", paths.manifest, reused=reused)
+    state.finish("manifest")
+    return payload
+
+
+def _run_docs_stage(
+    scan_input_root: InputRoot,
+    options: RunOptions,
+    state: StageState,
+    manifest_payload: Mapping[str, object],
+    reuse: StageReuse,
+) -> dict[str, object]:
+    """Search the documents below the scan root and spool their text for the persist stage."""
+    progress, paths = state.progress, state.paths
     # docs.json carries only per-provider counts; the full artifact rows live
     # in manifest.json and artifacts/rapidtriage-artifacts-<kind>.json.
     manifest_summary = build_manifest_summary(manifest_payload)
-
     progress.begin_stage("docs")
     # The docs stage spools each document's extracted text for the persist
     # step's case DB (documents are not extracted twice); a stale spool from
     # an interrupted run is dropped first.
-    docs_text_spool_path = output_dir / DOCS_TEXT_SPOOL_NAME
-    docs_text_spool_path.unlink(missing_ok=True)
+    paths.docs_text_spool.unlink(missing_ok=True)
 
     def report_docs(documents: int, message: str) -> None:
         progress.task_progress("docs", rows=documents, message=message)
 
-    def produce_docs_payload() -> dict[str, object]:
-        if not case_db:
-            return run_docs_search(
-                scan_input_root,
-                profile.keywords,
-                limit=run_scan_limit,
-                rule_set=rule_set,
-                index_output=docs_index_path,
-                manifest=manifest_payload,
-                on_progress=report_docs,
-            )
-        with DocumentTextSpool(docs_text_spool_path) as spool:
-            return run_docs_search(
-                scan_input_root,
-                profile.keywords,
-                limit=run_scan_limit,
-                rule_set=rule_set,
-                index_output=docs_index_path,
-                manifest=manifest_payload,
-                text_sink=spool.write,
-                on_progress=report_docs,
-            )
-
-    docs_planned = stage_planned_out("docs")
-    if docs_planned is not None:
-        docs_payload = planned_out_docs_payload(
+    def search(**sink: Callable[..., None]) -> dict[str, object]:
+        return run_docs_search(
             scan_input_root,
-            profile.keywords,
-            index_output=docs_index_path,
+            options.profile.keywords,
+            limit=options.scan_limit,
+            rule_set=options.rule_set,
+            index_output=paths.docs_index,
             manifest=manifest_payload,
-            status=docs_planned[0],
-            reason=docs_planned[1],
+            on_progress=report_docs,
+            **sink,
+        )
+
+    def produce() -> dict[str, object]:
+        if not options.case_db:
+            return search()
+        with DocumentTextSpool(paths.docs_text_spool) as spool:
+            return search(text_sink=spool.write)
+
+    planned = state.planned_out("docs")
+    if planned is not None:
+        payload = planned_out_docs_payload(
+            scan_input_root,
+            options.profile.keywords,
+            index_output=paths.docs_index,
+            manifest=manifest_payload,
+            status=planned[0],
+            reason=planned[1],
         )
         reused = False
     else:
-        docs_payload, reused = load_or_build_json(
-            docs_path,
-            resume=stage_resume and docs_index_path.is_file(),
+        payload, reused = load_or_build_json(
+            paths.docs,
+            resume=reuse.resume and paths.docs_index.is_file(),
             expected_command="docs",
             required_keys=("summary", "results"),
-            reuse_binding=stage_bindings["docs"],
-            producer=produce_docs_payload,
+            reuse_binding=reuse.bindings["docs"],
+            producer=produce,
         )
     if reused:
-        reused_outputs.update({"docs", "docs-index"})
-    record_run_checkpoint(
-        checkpoint_records,
-        "docs",
-        docs_path,
-        reused=reused,
-        plan_status=docs_planned[0] if docs_planned else None,
-        plan_reason=docs_planned[1] if docs_planned else None,
-    )
-    docs_payload["manifest"] = manifest_summary
-    docs_payload["scan_scope_root"] = str(scan_input_root.root_path)
-    finish_stage("docs")
+        state.reused_outputs.update({"docs", "docs-index"})
+    state.checkpoint("docs", paths.docs, reused=reused, planned=planned)
+    payload["manifest"] = manifest_summary
+    payload["scan_scope_root"] = str(scan_input_root.root_path)
+    state.finish("docs")
+    return payload
 
-    progress.begin_stage("files")
 
-    files_planned = stage_planned_out("files")
-    files_scan_resume = (
-        stage_resume
-        and not known_good_hash_feeds
-        and not hide_known_good
-        and known_good_max_hash_bytes == DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
-    )
-    files_payload: dict[str, object] | None = None
-    files_profile_reused = False
-    if files_planned is not None:
-        files_payload = planned_out_files_payload(scan_input_root, status=files_planned[0], reason=files_planned[1])
-    elif evidence_delta_context is not None and evidence_delta_context.files_delta_enabled:
-        previous_files_payload = load_reusable_json(
-            files_path,
+def _run_files_stage(
+    input_root: InputRoot,
+    scan_input_root: InputRoot,
+    options: RunOptions,
+    state: StageState,
+    proof: InputProof,
+    reuse: StageReuse,
+) -> tuple[dict[str, object], bool]:
+    """The files payload, and whether its duplicate-text profile comes from an earlier run."""
+    paths, profile = state.paths, options.profile
+    binding = reuse.bindings["files"]
+    state.progress.begin_stage("files")
+
+    planned = state.planned_out("files")
+    payload: dict[str, object] | None = None
+    reused = profile_reused = False
+    if planned is not None:
+        payload = planned_out_files_payload(scan_input_root, status=planned[0], reason=planned[1])
+    elif proof.delta_context is not None and proof.delta_context.files_delta_enabled:
+        payload, profile_reused = _merge_files_delta(input_root, options, state, proof, binding)
+    if payload is None:
+        payload, reused = load_or_build_json(
+            paths.files,
+            resume=reuse.resume and options.known_good_unset,
             expected_command="files",
             required_keys=("summary", "candidates"),
-            reuse_binding=stage_bindings["files"],
-            same_input=False,
-        )
-        if previous_files_payload is not None:
-            delta_files_payload = (
-                run_files_scan(
-                    derive_child_input_root(input_root, evidence_delta_context.scope_root),
-                    duplicate_report_root=evidence_delta_context.source_root,
-                    categories=profile.file_scan_categories,
-                    path_contains=profile.file_scan_path_contains or None,
-                    limit=run_scan_limit,
-                    rule_set=rule_set,
-                )
-                if evidence_delta_context.scope_file_count
-                else None
-            )
-            files_payload = merge_delta_files_payload(
-                previous_files_payload,
-                delta_files_payload,
-                delta=evidence_delta_context,
-                current_fingerprint=stage_bindings["files"]["input_fingerprint"],
-            )
-            files_payload["stage_reuse"] = dict(stage_bindings["files"])
-            files_profile_reused = delta_files_payload is None
-            delta_applied_outputs.add("files")
-    if files_payload is None:
-        files_payload, reused = load_or_build_json(
-            files_path,
-            resume=files_scan_resume,
-            expected_command="files",
-            required_keys=("summary", "candidates"),
-            reuse_binding=stage_bindings["files"],
+            reuse_binding=binding,
             producer=lambda: run_files_scan(
                 scan_input_root,
                 categories=profile.file_scan_categories,
                 path_contains=profile.file_scan_path_contains or None,
-                limit=run_scan_limit,
-                rule_set=rule_set,
-                known_good_hash_feeds=known_good_hash_feeds,
-                known_good_feed_records=known_good_feed_records,
-                hide_known_good=hide_known_good,
-                known_good_max_hash_bytes=known_good_max_hash_bytes,
+                limit=options.scan_limit,
+                rule_set=options.rule_set,
+                known_good_hash_feeds=options.known_good_hash_feeds,
+                known_good_feed_records=options.known_good_feed_records,
+                hide_known_good=options.hide_known_good,
+                known_good_max_hash_bytes=options.known_good_max_hash_bytes,
                 inventory_all_files=profile.inventory_all_files,
             ),
         )
-    else:
-        reused = False
     if reused:
-        qualify_legacy_delta_report(files_payload, stage_bindings["files"]["input_fingerprint"])
-        reused_outputs.add("files")
-        files_profile_reused = True
-    record_run_checkpoint(
-        checkpoint_records,
+        qualify_legacy_delta_report(payload, binding["input_fingerprint"])
+        state.reused_outputs.add("files")
+        profile_reused = True
+    state.checkpoint(
         "files",
-        files_path,
+        paths.files,
         reused=reused,
-        delta_merged="files" in delta_applied_outputs,
-        plan_status=files_planned[0] if files_planned else None,
-        plan_reason=files_planned[1] if files_planned else None,
+        delta_merged="files" in state.delta_applied_outputs,
+        planned=planned,
     )
-    files_payload["scan_scope_root"] = str(scan_input_root.root_path)
-    finish_stage("files")
+    payload["scan_scope_root"] = str(scan_input_root.root_path)
+    state.finish("files")
+    return payload, profile_reused
 
-    carve_payload: dict[str, object] | None = None
-    carve_output_path = output_dir / "carving" / "rapidtriage-carve.json"
-    carve_planned = stage_planned_out("carve") if carve else None
-    if carve and carve_planned is not None:
-        planned_out_steps.append(planned_out_step("carve", status=carve_planned[0], reason=carve_planned[1]))
-    if carve and carve_planned is None:
-        progress.begin_stage("carve")
-        # Opt-in bounded carving over the same scan root. The carve stage
-        # keeps its own checkpoint so --resume continues mid-scan rather
-        # than re-running completed sources.
-        try:
-            carve_payload = run_bounded_carving(
-                scan_input_root,
-                carve_output_path.parent,
-                resume=resume,
-            )
-        except CarvingError as exc:
-            raise RunModeError(f"carve stage failed: {exc}") from exc
-        partial = carve_payload["status"] == "partial"
-        reason = "카빙 중 입출력 오류" if partial else None
-        record_run_checkpoint(
-            checkpoint_records, "carve", carve_output_path, reused=False,
-            plan_status="partial" if partial else None, plan_reason=reason,
+
+def _merge_files_delta(
+    input_root: InputRoot, options: RunOptions, state: StageState, proof: InputProof, binding: Mapping[str, str]
+) -> tuple[dict[str, object] | None, bool]:
+    """The previous files payload with the changed paths rescanned (``None`` when it cannot be reused)."""
+    context = proof.delta_context
+    assert context is not None
+    previous = load_reusable_json(
+        state.paths.files,
+        expected_command="files",
+        required_keys=("summary", "candidates"),
+        reuse_binding=binding,
+        same_input=False,
+    )
+    if previous is None:
+        return None, False
+    rescanned = (
+        run_files_scan(
+            derive_child_input_root(input_root, context.scope_root),
+            duplicate_report_root=context.source_root,
+            categories=options.profile.file_scan_categories,
+            path_contains=options.profile.file_scan_path_contains or None,
+            limit=options.scan_limit,
+            rule_set=options.rule_set,
         )
-        finish_stage("carve", {
-            "status": "partial" if partial else "completed",
-            "artifact_count": carve_payload["summary"]["candidate_count"],
-            "output": {"path": str(carve_output_path.relative_to(output_dir))},
-            "reason": reason,
-        })
-
-    write_result(docs_payload, docs_path)
-    write_result(files_payload, files_path)
-
-    progress.begin_stage("extract")
-    extract_planned = (
-        stage_planned_out("docs-extract") and stage_planned_out("files-extract") if extract_enabled else None
+        if context.scope_file_count
+        else None
     )
-    if extract_enabled and extract_planned is None:
-        docs_extract_payload, reused = load_or_build_json(
-            docs_extract_manifest,
-            resume=stage_resume,
+    payload = merge_delta_files_payload(
+        previous,
+        rescanned,
+        delta=context,
+        current_fingerprint=binding["input_fingerprint"],
+    )
+    payload["stage_reuse"] = dict(binding)
+    state.delta_applied_outputs.add("files")
+    return payload, rescanned is None
+
+
+def _run_carve_stage(
+    scan_input_root: InputRoot, options: RunOptions, state: StageState
+) -> tuple[dict[str, object] | None, dict[str, object] | None]:
+    """``(carve payload, step row)``; the step row only when the plan left carving out."""
+    paths = state.paths
+    planned = state.planned_out("carve")
+    if planned is not None:
+        return None, planned_out_step("carve", status=planned[0], reason=planned[1])
+    state.progress.begin_stage("carve")
+    # Opt-in bounded carving over the same scan root. The carve stage
+    # keeps its own checkpoint so --resume continues mid-scan rather
+    # than re-running completed sources.
+    try:
+        payload = run_bounded_carving(
+            scan_input_root,
+            paths.carve.parent,
+            resume=options.resume,
+        )
+    except CarvingError as exc:
+        raise RunModeError(f"carve stage failed: {exc}") from exc
+    partial = payload["status"] == "partial"
+    reason = "카빙 중 입출력 오류" if partial else None
+    state.checkpoint("carve", paths.carve, reused=False, planned=("partial", reason) if partial else None)
+    state.finish("carve", {
+        "status": "partial" if partial else "completed",
+        "artifact_count": payload["summary"]["candidate_count"],
+        "output": {"path": str(paths.carve.relative_to(paths.output_dir))},
+        "reason": reason,
+    })
+    return payload, None
+
+
+def _run_extract_stage(
+    options: RunOptions,
+    state: StageState,
+    docs_payload: dict[str, object],
+    files_payload: dict[str, object],
+    reuse: StageReuse,
+) -> tuple[dict[str, object], dict[str, object]]:
+    """Copy the selected documents and files out (opt-in); the two extract manifests."""
+    paths = state.paths
+    state.progress.begin_stage("extract")
+
+    def extract(
+        stage: str, source: Path, payload: dict[str, object], directory: Path, manifest: Path, **selection: Sequence[str]
+    ) -> dict[str, object]:
+        extracted, reused = load_or_build_json(
+            manifest,
+            resume=reuse.resume,
             expected_command="extract",
             required_keys=("summary", "entries", "skipped"),
-            reuse_binding=stage_bindings["docs-extract"],
+            reuse_binding=reuse.bindings[stage],
             producer=lambda: run_extract(
-                docs_path,
-                docs_extract_dir,
-                kinds=profile.docs_extract_kinds,
-                dry_run=dry_run,
-                read_only=read_only,
-                max_extract_size_bytes=max_extract_size_bytes,
-                max_file_count=max_file_count,
-                overwrite=overwrite,
-                payload=docs_payload,
+                source,
+                directory,
+                dry_run=options.dry_run,
+                read_only=options.read_only,
+                max_extract_size_bytes=options.max_extract_size_bytes,
+                max_file_count=options.max_file_count,
+                overwrite=options.overwrite,
+                payload=payload,
+                **selection,
             ),
         )
         if reused:
-            reused_outputs.add("docs-extract")
-        record_run_checkpoint(checkpoint_records, "docs-extract", docs_extract_manifest, reused=reused)
-        files_extract_payload, reused = load_or_build_json(
-            files_extract_manifest,
-            resume=stage_resume,
-            expected_command="extract",
-            required_keys=("summary", "entries", "skipped"),
-            reuse_binding=stage_bindings["files-extract"],
-            producer=lambda: run_extract(
-                files_path,
-                files_extract_dir,
-                categories=profile.file_extract_categories,
-                dry_run=dry_run,
-                read_only=read_only,
-                max_extract_size_bytes=max_extract_size_bytes,
-                max_file_count=max_file_count,
-                overwrite=overwrite,
-                payload=files_payload,
-            ),
+            state.reused_outputs.add(stage)
+        state.checkpoint(stage, manifest, reused=reused)
+        return extracted
+
+    planned = (
+        state.planned_out("docs-extract") and state.planned_out("files-extract") if options.extract_enabled else None
+    )
+    if options.extract_enabled and planned is None:
+        docs_extract = extract(
+            "docs-extract", paths.docs, docs_payload, paths.docs_extract_dir, paths.docs_extract_manifest,
+            kinds=options.profile.docs_extract_kinds,
         )
-        if reused:
-            reused_outputs.add("files-extract")
-        record_run_checkpoint(checkpoint_records, "files-extract", files_extract_manifest, reused=reused)
-        write_result(docs_extract_payload, docs_extract_manifest)
-        write_result(files_extract_payload, files_extract_manifest)
+        files_extract = extract(
+            "files-extract", paths.files, files_payload, paths.files_extract_dir, paths.files_extract_manifest,
+            categories=options.profile.file_extract_categories,
+        )
     else:
         # Extraction is opt-in: write manifest-shaped placeholders so output
         # paths stay present and downstream summary/report consumers see the
         # same keys with zero counts — only the copy+hash work is skipped.
-        docs_extract_payload = build_disabled_extract_payload(
-            docs_path,
-            docs_extract_dir,
+        docs_extract = build_disabled_extract_payload(
+            paths.docs,
+            paths.docs_extract_dir,
             source_command="docs",
         )
-        files_extract_payload = build_disabled_extract_payload(
-            files_path,
-            files_extract_dir,
+        files_extract = build_disabled_extract_payload(
+            paths.files,
+            paths.files_extract_dir,
             source_command="files",
         )
-        write_result(docs_extract_payload, docs_extract_manifest)
-        write_result(files_extract_payload, files_extract_manifest)
-    finish_stage("extract")
+    write_result(docs_extract, paths.docs_extract_manifest)
+    write_result(files_extract, paths.files_extract_manifest)
+    state.finish("extract")
+    return docs_extract, files_extract
 
-    progress.begin_stage("timeline")
-    timeline_reference = timeline_reference_time(current_fingerprint, run_started_at, files_payload)
 
-    timeline_planned = stage_planned_out("timeline")
+def _run_timeline_stage(
+    input_root: InputRoot,
+    options: RunOptions,
+    state: StageState,
+    artifacts: CollectedArtifacts,
+    docs_payload: dict[str, object],
+    files_payload: dict[str, object],
+    reuse: StageReuse,
+    *,
+    input_fingerprint: Mapping[str, object],
+    run_started_at: dt.datetime,
+) -> tuple[dict[str, object], list[str]]:
+    """The timeline payload, and the provider kinds whose rows were incomplete when it was built."""
+    paths = state.paths
+    state.progress.begin_stage("timeline")
+    reference_time, reference_basis = timeline_reference_time(input_fingerprint, run_started_at, files_payload)
+
+    planned = state.planned_out("timeline")
     # Stage outputs built from incomplete provider inputs say so (P2 U-P2-6).
-    partial_kinds = partial_provider_kinds(progress.plan_snapshot())
-    timeline_payload, reused = (planned_out_timeline_payload(
-        input_root, status=timeline_planned[0], reason=timeline_planned[1]
-    ), False) if timeline_planned is not None else load_or_build_json(
-        timeline_path,
-        resume=stage_resume,
-        expected_command="timeline",
-        required_keys=("summary", "events"),
-        reuse_binding=stage_bindings["timeline"],
-        producer=lambda: run_timeline(
-            root=input_root.root_path,
-            input_kind=input_root.kind,
-            files_inputs=[files_path],
-            docs_inputs=[docs_path],
-            artifacts_inputs=list(artifact_outputs.values()),
-            rule_set=rule_set,
-            reference_time=timeline_reference[0],
-            reference_basis=timeline_reference[1],
-            input_payloads={
-                str(files_path.expanduser().resolve()): files_payload,
-                str(docs_path.expanduser().resolve()): docs_payload,
-                **{
-                    str(path.expanduser().resolve()): artifact_payloads[kind]
-                    for kind, path in artifact_outputs.items()
+    partial_kinds = partial_provider_kinds(state.progress.plan_snapshot())
+    if planned is not None:
+        payload, reused = planned_out_timeline_payload(input_root, status=planned[0], reason=planned[1]), False
+    else:
+        payload, reused = load_or_build_json(
+            paths.timeline,
+            resume=reuse.resume,
+            expected_command="timeline",
+            required_keys=("summary", "events"),
+            reuse_binding=reuse.bindings["timeline"],
+            producer=lambda: run_timeline(
+                root=input_root.root_path,
+                input_kind=input_root.kind,
+                files_inputs=[paths.files],
+                docs_inputs=[paths.docs],
+                artifacts_inputs=list(artifacts.outputs.values()),
+                rule_set=options.rule_set,
+                reference_time=reference_time,
+                reference_basis=reference_basis,
+                input_payloads={
+                    str(paths.files.expanduser().resolve()): files_payload,
+                    str(paths.docs.expanduser().resolve()): docs_payload,
+                    **{
+                        str(path.expanduser().resolve()): artifacts.payloads[kind]
+                        for kind, path in artifacts.outputs.items()
+                    },
                 },
-            },
-        ),
-    )
-    if reused:
-        reused_outputs.add("timeline")
-    if timeline_planned is None:
-        mark_inputs_partial(timeline_payload, partial_kinds)
-    record_run_checkpoint(
-        checkpoint_records,
-        "timeline",
-        timeline_path,
-        reused=reused,
-        plan_status=timeline_planned[0] if timeline_planned else None,
-        plan_reason=timeline_planned[1] if timeline_planned else None,
-    )
-    write_timeline_result(timeline_payload, timeline_path)
-    timeline_report_path.write_text(build_timeline_report(timeline_payload), encoding="utf-8")
-    finish_stage("timeline")
+            ),
+        )
+        if reused:
+            state.reused_outputs.add("timeline")
+        mark_inputs_partial(payload, partial_kinds)
+    state.checkpoint("timeline", paths.timeline, reused=reused, planned=planned)
+    write_timeline_result(payload, paths.timeline)
+    paths.timeline_report.write_text(build_timeline_report(payload), encoding="utf-8")
+    state.finish("timeline")
+    return payload, partial_kinds
 
-    progress.begin_stage("indicators")
 
-    provisional_outputs = {
-        "manifest": manifest_path,
-        "docs": docs_path,
-        "docs_index": docs_index_path,
-        "files": files_path,
-        "docs_extract_manifest": docs_extract_manifest,
-        "files_extract_manifest": files_extract_manifest,
-        "timeline": timeline_path,
-        "timeline_report": timeline_report_path,
-        **{f"artifacts_{kind}": path for kind, path in artifact_outputs.items()},
-    }
-    indicators_planned = stage_planned_out("indicators")
-    indicators_payload, reused = (planned_out_indicators_payload(
-        status=indicators_planned[0], reason=indicators_planned[1]
-    ), False) if indicators_planned is not None else load_or_build_json(
-        indicators_path,
-        resume=stage_resume,
-        expected_command="indicators",
-        required_keys=("summary", "indicators"),
-        reuse_binding=stage_bindings["indicators"],
-        producer=lambda: build_indicator_summary(
-            {"outputs": {key: str(path) for key, path in provisional_outputs.items()}},
-            rule_set=rule_set,
-            # Uncapped in a run (parser-quality r2): the CLI ``indicators
-            # --limit`` caps explicitly; the cap policy is disclosed.
-            max_indicators=RUN_MAX_INDICATORS,
-            output_payloads={
-                "docs": docs_payload,
-                "files": files_payload,
-                "timeline": timeline_payload,
-                **{f"artifacts_{kind}": payload for kind, payload in artifact_payloads.items()},
-            },
-        ),
-    )
-    if reused:
-        reused_outputs.add("indicators")
-    if indicators_planned is None:
-        mark_inputs_partial(indicators_payload, partial_kinds)
-    record_run_checkpoint(
-        checkpoint_records,
-        "indicators",
-        indicators_path,
-        reused=reused,
-        plan_status=indicators_planned[0] if indicators_planned else None,
-        plan_reason=indicators_planned[1] if indicators_planned else None,
-    )
-    write_result(indicators_payload, indicators_path)
-    finish_stage("indicators")
+def _run_indicators_stage(
+    options: RunOptions,
+    state: StageState,
+    stage_outputs: Mapping[str, Path],
+    partial_kinds: Sequence[str],
+    reuse: StageReuse,
+    *,
+    output_payloads: Mapping[str, dict[str, object]],
+) -> dict[str, object]:
+    paths = state.paths
+    state.progress.begin_stage("indicators")
 
+    planned = state.planned_out("indicators")
+    if planned is not None:
+        payload, reused = planned_out_indicators_payload(status=planned[0], reason=planned[1]), False
+    else:
+        payload, reused = load_or_build_json(
+            paths.indicators,
+            resume=reuse.resume,
+            expected_command="indicators",
+            required_keys=("summary", "indicators"),
+            reuse_binding=reuse.bindings["indicators"],
+            producer=lambda: build_indicator_summary(
+                {"outputs": {key: str(path) for key, path in stage_outputs.items()}},
+                rule_set=options.rule_set,
+                # Uncapped in a run (parser-quality r2): the CLI ``indicators
+                # --limit`` caps explicitly; the cap policy is disclosed.
+                max_indicators=RUN_MAX_INDICATORS,
+                output_payloads=output_payloads,
+            ),
+        )
+        if reused:
+            state.reused_outputs.add("indicators")
+        mark_inputs_partial(payload, partial_kinds)
+    state.checkpoint("indicators", paths.indicators, reused=reused, planned=planned)
+    write_result(payload, paths.indicators)
+    state.finish("indicators")
+    return payload
+
+
+def _run_persist_stage(
+    input_root: InputRoot,
+    options: RunOptions,
+    state: StageState,
+    proof: InputProof,
+    stage_outputs: Mapping[str, Path],
+    partial_kinds: Sequence[str],
+) -> dict[str, object]:
+    """Build the run-local case DB; its record, also when it was skipped or failed."""
+    progress, paths = state.progress, state.paths
     # persist: build the run-local case DB (SQLite FTS5) that unified search
     # queries instead of rescanning every output. A failure leaves the run
     # completed and searchable through the bounded scan backend.
     progress.begin_stage("persist")
-    persist_planned = stage_planned_out("persist") if case_db else None
-    if case_db and persist_planned is not None:
-        docs_text_spool_path.unlink(missing_ok=True)
-        case_db_record = skipped_case_db_record(f"run plan: {persist_planned[0]} ({persist_planned[1]})")
-        case_db_record["plan_status"] = persist_planned[0]
-        case_db_record["plan_reason"] = persist_planned[1]
-    elif case_db:
-        case_db_record = build_run_case_db(
-            output_dir,
-            {**provisional_outputs, "indicators": indicators_path},
+    planned = state.planned_out("persist") if options.case_db else None
+    if planned is not None:
+        paths.docs_text_spool.unlink(missing_ok=True)
+        record = skipped_case_db_record(f"run plan: {planned[0]} ({planned[1]})")
+        record["plan_status"] = planned[0]
+        record["plan_reason"] = planned[1]
+    elif options.case_db:
+        record = build_run_case_db(
+            paths.output_dir,
+            {**stage_outputs, "indicators": paths.indicators},
             root=str(input_root.root_path),
             run_id=progress.run_id,
-            input_fingerprint=str(current_fingerprint["fingerprint"]),
-            same_evidence=not fingerprint_changed,
-            docs_reused="docs" in reused_outputs,
+            input_fingerprint=str(proof.fingerprint["fingerprint"]),
+            same_evidence=not proof.changed,
+            docs_reused="docs" in state.reused_outputs,
             source={"type": input_root.kind, "analysis_root": str(input_root.root_path)},
-            docs_text_spool=docs_text_spool_path,
+            docs_text_spool=paths.docs_text_spool,
             on_progress=lambda rows, message: progress.task_progress("persist", rows=rows, message=message),
         )
     else:
-        docs_text_spool_path.unlink(missing_ok=True)
-        case_db_record = skipped_case_db_record("disabled by --no-case-db")
-    if case_db_record.get("status") == "completed":
+        paths.docs_text_spool.unlink(missing_ok=True)
+        record = skipped_case_db_record("disabled by --no-case-db")
+    if record.get("status") == "completed":
         if partial_kinds:
-            case_db_record["inputs_partial"] = True
-            case_db_record["partial_kinds"] = list(partial_kinds)
-        reused = bool(case_db_record.get("reused"))
+            record["inputs_partial"] = True
+            record["partial_kinds"] = list(partial_kinds)
+        reused = bool(record.get("reused"))
         if reused:
-            reused_outputs.add("persist")
-        record_run_checkpoint(checkpoint_records, "persist", output_dir / CASE_DB_FILE_NAME, reused=reused)
-    elif persist_planned is not None:
-        record_run_checkpoint(
-            checkpoint_records,
-            "persist",
-            output_dir / CASE_DB_FILE_NAME,
-            reused=False,
-            plan_status=persist_planned[0],
-            plan_reason=persist_planned[1],
-        )
-    finish_stage(
+            state.reused_outputs.add("persist")
+        state.checkpoint("persist", paths.case_db, reused=reused)
+    elif planned is not None:
+        state.checkpoint("persist", paths.case_db, reused=False, planned=planned)
+    state.finish(
         "persist",
         {
-            key: case_db_record[key]
+            key: record[key]
             for key in ("started_at", "status", "search_backend", "counts", "elapsed_seconds", "error", "reason")
-            if key in case_db_record
+            if key in record
         },
     )
-    # triage-flags (plan viewer-families §3.1): rule engine over the run's own outputs into
-    # a new analyses/run-triage-flags-<time>/ generation under the output dir; a failure is isolated to the step row.
-    progress.begin_stage("triage-flags")
-    triage_planned = stage_planned_out("triage-flags")
-    triage_step = planned_out_step(
-        "triage-flags", status=triage_planned[0], reason=triage_planned[1]
-    ) if triage_planned is not None else run_triage_stage(
-        output_dir,
-        artifact_outputs=artifact_outputs,
-        artifact_payloads=artifact_payloads,
-        files_path=files_path,
-        files_payload=files_payload,
-    )
-    finish_stage(
-        "triage-flags",
-        {key: triage_step[key] for key in ("status", "flagged_rows", "flag_count", "elapsed_seconds") if key in triage_step},
-    )
-    # derived (통합 보기, plan axiom-adoption §3.2): semantic-tagged column values of every output into
-    # a new analyses/run-derived-<time>/ generation; a failure is isolated to the step row.
-    progress.begin_stage("derived")
-    derived_planned = stage_planned_out("derived")
-    derived_step = planned_out_step(
-        "derived", status=derived_planned[0], reason=derived_planned[1]
-    ) if derived_planned is not None else run_derived_stage(
-        output_dir,
-        artifact_outputs=artifact_outputs,
-        artifact_payloads=artifact_payloads,
-        files_path=files_path,
-        files_payload=files_payload,
-    )
-    finish_stage(
-        "derived",
-        {key: derived_step[key] for key in ("status", "table_rows", "elapsed_seconds") if key in derived_step},
-    )
-    progress.begin_stage("report")
-    write_run_checkpoints(
-        checkpoint_path,
-        output_dir=output_dir,
-        input_fingerprint=current_fingerprint,
-        resume_requested=resume,
-        resume_effective=effective_resume,
-        resume_disabled_reason=resume_disabled_reason,
-        checkpoints=checkpoint_records,
-    )
-    evidence_delta_manifest: dict[str, object] | None = None
-    if evidence_delta is not None:
-        evidence_delta_manifest = build_evidence_delta_manifest(
-            delta=evidence_delta,
-            context=evidence_delta_context,
-            output_dir=output_dir,
-            files_stage=files_payload,
-            artifact_stages=artifact_payloads,
-            resume_requested=resume,
-        )
+    return record
 
-    outputs = {
-        "fingerprint": fingerprint_path,
-        "checkpoints": checkpoint_path,
-        "parser_scheduler": scheduler_path,
-        "parser_crash_isolation": parser_crash_ledger_path,
-        "memory_cap_enforcement": memory_cap_ledger_path,
-        "preview_sandbox_policy": preview_sandbox_policy_path,
-        "sqlite_fts_optimization": sqlite_fts_optimization_path,
-        "manifest": manifest_path,
-        "docs": docs_path,
-        "docs_index": docs_index_path,
-        "files": files_path,
-        "docs_extract_manifest": docs_extract_manifest,
-        "files_extract_manifest": files_extract_manifest,
-        "timeline": timeline_path,
-        "timeline_report": timeline_report_path,
-        "indicators": indicators_path,
-        **{f"artifacts_{kind}": path for kind, path in artifact_outputs.items()},
-        "summary": summary_path,
-        "report": report_path,
-        "plan": output_dir / PLAN_FILE_NAME,
-    }
-    if case_db_record.get("status") == "completed":
-        outputs["case_db"] = output_dir / CASE_DB_FILE_NAME
-    elif case_db_record.get("status") == "failed" and (output_dir / CASE_DB_FILE_NAME).is_file():
-        outputs["previous_case_db"] = output_dir / CASE_DB_FILE_NAME
-    if evidence_delta_manifest is not None:
-        outputs["evidence_delta"] = output_dir / EVIDENCE_DELTA_MANIFEST_NAME
-    if carve_payload is not None:
-        outputs["carve"] = carve_output_path
-    mobile_inner_index = output_dir / MOBILE_INNER_DIR_NAME / MOBILE_INNER_INDEX_NAME
-    if mobile_inner_index.is_file():
-        # R6 S2: index of the adb inner-database copies (label_ko "해제 사본, 증거 아님").
-        outputs["mobile_inner_copies"] = mobile_inner_index
-    if isinstance(image_result, E01ExtractionResult):
-        outputs = {"e01": e01_metadata_path, **outputs}
-    if isinstance(image_result, DiskImageExtractionResult):
-        outputs = {"disk_image": disk_image_metadata_path, **outputs}
-    if isinstance(image_result, ArchiveImageExtractionResult):
-        outputs = {"archive_image": archive_image_metadata_path, **outputs}
-    if isinstance(image_result, VirtualDiskExtractionResult):
-        outputs = {"virtual_disk": virtual_disk_metadata_path, **outputs}
-    preview_sandbox_policy = build_preview_sandbox_run_policy_manifest(outputs=outputs)
-    write_result(preview_sandbox_policy, preview_sandbox_policy_path)
-    sqlite_fts_optimization = build_sqlite_fts_run_optimization_manifest(outputs=outputs)
-    write_result(sqlite_fts_optimization, sqlite_fts_optimization_path)
-    columnar_artifacts_sidecar: dict[str, object] | None = None
-    if columnar_store:
-        columnar_artifacts_sidecar = build_columnar_artifacts_sidecar(outputs=outputs, output_dir=output_dir)
-        write_result(columnar_artifacts_sidecar, output_dir / COLUMNAR_ARTIFACTS_SIDECAR_NAME)
-        if columnar_artifacts_sidecar.get("parquet_path"):
-            outputs["columnar_artifacts"] = Path(str(columnar_artifacts_sidecar["parquet_path"]))
-        if columnar_artifacts_sidecar.get("jsonl_path"):
-            outputs["columnar_artifacts_jsonl"] = Path(str(columnar_artifacts_sidecar["jsonl_path"]))
-    final_plan = progress.finalize_plan()
-    summary_payload = build_run_summary(
-        root=input_root.root_path,
-        output_dir=output_dir,
-        profile=profile,
-        manifest_payload=manifest_payload,
-        docs_payload=docs_payload,
-        files_payload=files_payload,
-        docs_extract_payload=docs_extract_payload,
-        files_extract_payload=files_extract_payload,
-        artifact_payloads=artifact_payloads,
-        timeline_payload=timeline_payload,
-        indicators_payload=indicators_payload,
-        outputs=outputs,
-        safety={
-            "dry_run": dry_run,
-            "read_only": read_only,
-            "max_extract_size_bytes": max_extract_size_bytes,
-            "max_file_count": max_file_count,
-            "memory_cap_bytes": effective_memory_cap,
-            "memory_cap_source": memory_cap_source(memory_cap_bytes),
-            "media_hash_profile": collector_options["media-image"]["media_hash_profile"],
-            "overwrite": overwrite,
-            "resume": resume,
-            "extract": extract_enabled,
-            "resume_effective": effective_resume,
-            "resume_disabled_reason": resume_disabled_reason,
-            "known_good_hash_feeds": [str(path) for path in known_good_hash_feeds],
-            "hide_known_good": hide_known_good,
-            "known_good_max_hash_bytes": known_good_max_hash_bytes,
-            "skip_groups": list(skip_groups),
-            "skip_tasks": list(skip_tasks),
-            "memory_residue": final_plan["options"]["memory_residue"],
-            "reused_outputs": sorted(reused_outputs),
-            "delta_applied_outputs": sorted(delta_applied_outputs),
-            "evidence_delta": evidence_delta_manifest or {},
-            "input_fingerprint": current_fingerprint,
-            "artifact_scheduler": {
-                "strategy": "parallel-threaded-deterministic-output",
-                "max_workers": artifact_scheduler_workers(profile.artifacts_kinds),
-                "scheduled_count": len(profile.artifacts_kinds),
-                "commercial_gap_ids": [PARALLEL_PARSER_SCHEDULER_GAP_ID],
-                "manifest": artifact_scheduler_manifest,
-                "assessment": parallel_parser_scheduler_assessment(
-                    profile.artifacts_kinds,
-                    scheduler_manifest=artifact_scheduler_manifest,
-                ),
-            },
-            "parser_crash_isolation_ledger": parser_crash_ledger,
-            "memory_cap_stage_checks": memory_cap_stage_checks,
-            "preview_sandbox_policy": preview_sandbox_policy,
-            "sqlite_fts_optimization": sqlite_fts_optimization,
-        },
-        rule_set=rule_set,
-        source=build_run_source_record(input_root, image_result=image_result, outputs=outputs),
-        extra_steps=[*planned_out_steps, triage_step, derived_step],
-        plan=final_plan,
-    )
-    if changes := collection_index.collection_errors():
-        summary_payload["collection_errors"] = changes
-    audit_output = output_dir / "rapidtriage-run-audit.json"
-    if replay_comparison:
-        summary_payload["replay_input_comparison"] = replay_comparison
-    summary_payload["audit"] = str(audit_output)
-    summary_payload["search_backend"] = str(case_db_record["search_backend"])
-    summary_payload["case_db"] = dict(case_db_record)
-    if carve_payload is not None:
-        summary_payload["carving"] = {
-            "enabled": True,
-            "status": carve_payload["status"],
-            "output": str(carve_output_path),
-            "skipped": carve_payload["skipped"],
-            "summary": carve_payload.get("summary", {}),
-            "limitation": (
-                "Signature carving over the scan root is a bounded triage aid; "
-                "candidates are not validated against unallocated space."
-            ),
-        }
-    memory_cap_manifest = summary_payload.get("processing", {}).get("memory_cap_enforcement", {}).get(
-        "memory_cap_enforcement_manifest",
-        {},
-    )
-    if isinstance(memory_cap_manifest, Mapping):
-        write_result(dict(memory_cap_manifest), memory_cap_ledger_path)
-    report_path.write_text(
-        build_markdown_report(
-            summary_payload,
-            docs_payload=docs_payload,
+
+def _run_analysis_stage(
+    stage: str,
+    analyse: Callable[..., dict[str, object]],
+    state: StageState,
+    artifacts: CollectedArtifacts,
+    files_payload: Mapping[str, object],
+    *,
+    details: Sequence[str],
+) -> dict[str, object]:
+    """Step row of an analysis over the run's outputs; ``details`` names its fields the progress entry keeps."""
+    state.progress.begin_stage(stage)
+    planned = state.planned_out(stage)
+    if planned is not None:
+        step = planned_out_step(stage, status=planned[0], reason=planned[1])
+    else:
+        step = analyse(
+            state.paths.output_dir,
+            artifact_outputs=artifacts.outputs,
+            artifact_payloads=artifacts.payloads,
+            files_path=state.paths.files,
             files_payload=files_payload,
-            docs_extract_payload=docs_extract_payload,
-            files_extract_payload=files_extract_payload,
-            artifact_payloads=artifact_payloads,
-            timeline_payload=timeline_payload,
-            indicators_payload=indicators_payload,
-        ),
-        encoding="utf-8",
-    )
-    write_result(summary_payload, summary_path)
-    run_stage_output_files: list[tuple[str, Path]] = [
-        *([("e01-metadata", e01_metadata_path)] if isinstance(image_result, E01ExtractionResult) else []),
-        *(
-            [("disk-image-metadata", disk_image_metadata_path)]
-            if isinstance(image_result, DiskImageExtractionResult)
-            else []
-        ),
-        *(
-            [("archive-image-metadata", archive_image_metadata_path)]
-            if isinstance(image_result, ArchiveImageExtractionResult)
-            else []
-        ),
-        *(
-            [("virtual-disk-metadata", virtual_disk_metadata_path)]
-            if isinstance(image_result, VirtualDiskExtractionResult)
-            else []
-        ),
-        ("manifest", manifest_path),
-        ("docs", docs_path),
-        ("docs-index", docs_index_path),
-        ("files", files_path),
-        ("parser-scheduler", scheduler_path),
-        ("parser-crash-isolation", parser_crash_ledger_path),
-        ("memory-cap-enforcement", memory_cap_ledger_path),
-        ("preview-sandbox-policy", preview_sandbox_policy_path),
-        ("sqlite-fts-optimization", sqlite_fts_optimization_path),
-        ("docs-extract-manifest", docs_extract_manifest),
-        ("files-extract-manifest", files_extract_manifest),
-        ("timeline-json", timeline_path),
-        ("timeline-report", timeline_report_path),
-        ("indicators", indicators_path),
-        *[(f"artifacts-{kind}", path) for kind, path in artifact_outputs.items()],
-        # Row files carry the records the JSON summaries point to; their
-        # final bytes must be re-verifiable from the audit alone.
-        *[
-            (f"artifacts-{kind}-jsonl", artifact_records_path(path))
-            for kind, path in artifact_outputs.items()
-        ],
-        *([("evidence-delta", output_dir / EVIDENCE_DELTA_MANIFEST_NAME)] if evidence_delta_manifest else []),
-        *([("carve", carve_output_path)] if carve_payload is not None else []),
-        ("run-summary", summary_path),
-        ("run-report", report_path),
-        ("run-plan", output_dir / PLAN_FILE_NAME),
-        *[
-            (f"docs-extract:{entry['relative_path']}", Path(entry["extracted_path"]).resolve())
-            for entry in docs_extract_payload.get("entries", [])
-        ],
-        *[
-            (f"files-extract:{entry['relative_path']}", Path(entry["extracted_path"]).resolve())
-            for entry in files_extract_payload.get("entries", [])
-        ],
-    ]
-    listed_outputs: list[tuple[str, Path]] = [
-        ("run-fingerprint", fingerprint_path),
-        ("run-checkpoints", checkpoint_path),
-        *([("case-db", output_dir / CASE_DB_FILE_NAME)] if "case_db" in outputs else []),
-        *(
-            [("columnar-artifacts-sidecar", output_dir / COLUMNAR_ARTIFACTS_SIDECAR_NAME)]
-            if columnar_artifacts_sidecar is not None
-            else []
-        ),
-        *([("columnar-artifacts-parquet", outputs["columnar_artifacts"])] if "columnar_artifacts" in outputs else []),
-        *(
-            [("columnar-artifacts-jsonl", outputs["columnar_artifacts_jsonl"])]
-            if "columnar_artifacts_jsonl" in outputs
-            else []
-        ),
-    ]
-    approved_image_identity = (approved_inputs or {}).get(str(image_result.source_path)) if image_result else None
-    rule_record = rule_set.source_record if rule_set else None
-    media_profile = collector_options["media-image"]["media_hash_profile"]
-    audit_payload = write_audit_record(
-        audit_output,
-        command="run",
-        media_hash_files=media_hash_audit_files(
-            artifact_payloads.get("media-image", {}),
-            payload_path=artifact_outputs.get("media-image"),
-            reused="artifacts-media-image" in reused_outputs,
-        ),
-        options={
-            "mode": normalized_mode,
-            "media_hash_profile": media_profile,
-            "image_video_hash_algorithms": list(MEDIA_HASH_ALGORITHMS_BY_PROFILE[media_profile]),
-            "output_dir": str(output_dir),
-            "input_kind": input_root.kind,
-            "scan_scope_root": str(scan_input_root.root_path),
-            "rules": rule_set.path if rule_set else None,
-            "dry_run": dry_run,
-            "read_only": read_only,
-            "max_extract_size_bytes": max_extract_size_bytes,
-            "max_file_count": max_file_count,
-            "memory_cap_bytes": effective_memory_cap,
-            "memory_cap_bytes_requested": memory_cap_bytes,
-            "e01_partition_start_sector": e01_partition_start_sector,
-            "overwrite": overwrite,
-            "resume": resume,
-            "resume_effective": effective_resume,
-            "resume_disabled_reason": resume_disabled_reason,
-            "fingerprint_listing": current_fingerprint["listing"],
-            "extract": extract_enabled,
-            "known_good_hash_feeds": [str(path) for path in known_good_hash_feeds],
-            # Path, SHA-256, size and the archived copy of each feed revision used.
-            "known_good_hash_feed_files": known_good_feed_records,
-            "known_good_feed_snapshot_version": 1,
-            # Links inside feed folders whose names are not feeds: neither followed nor read.
-            "known_good_feed_skipped_links": list(feed_skipped_links),
-            "hide_known_good": hide_known_good,
-            "known_good_max_hash_bytes": known_good_max_hash_bytes,
-            "columnar_store": columnar_store,
-            "case_db": case_db,
-            "carve": carve,
-            "collector_options": {str(kind): dict(value) for kind, value in (collector_options or {}).items()},
-            "reused_decoder_history": reused_decoder_history,
-            "reused_outputs": sorted(reused_outputs),
-            "skip_groups": list(skip_groups),
-            "skip_tasks": list(skip_tasks),
-            "memory_residue": final_plan["options"]["memory_residue"],
-            "plan_control": plan_control_requests(final_plan),
-            "plan_outcome": (final_plan or {}).get("outcome"),
-            "image_source": str(image_result.source_path) if image_result else None,
-            "source_image": dict(source_image) if source_image else None,
-            "replay_of": dict(replay_of) if replay_of else None,
-            "image_extracted_root": str(image_result.extract_dir) if image_result else None,
-            "image_extraction_command": str(image_result.to_dict().get("command")) if image_result else None,
-            # native_e01_extract_engine* when the Rust E01 extraction engine ran or a requested one fell back.
-            **{
-                key: value
-                for key, value in (getattr(image_result, "recovered_root_manifest", None) or {}).items()
-                if key.startswith("native_e01_extract_engine")
-            },
-            "tool_build": run_tool_build_identity(
-                ((collector_options or {}).get("eventlog") or {}).get("evtx_engine"),
-                executed={
-                    **native_engine_executions(
-                        getattr(image_result, "recovered_root_manifest", None),
-                        files_payload=files_payload,
-                        files_profile_reused=files_profile_reused,
-                    ),
-                    **mediascan_execution_outcome(),
-                },
-                media_scan_builds=receipt_builds(artifact_payloads.get("media-image", {}).get("media_scan_builds", {})),
-                live_output=live_output,
-            ),
-        },
-        input_root=input_root,
-        notes=[
-            *plan_audit_notes(final_plan),
-            *short_read_audit_notes(artifact_payloads),
-            AUDIT_OUTPUT_SNAPSHOT_NOTE,
-        ],
-        input_records=[
-            *([describe_file(image_result.source_path, label="image-source", expected=approved_image_identity)]
-              if image_result and approved_image_identity else []),
-            *[{k: record[k] for k in ("label", "path", "sha256", "size", "modified_at")}
-              for record in known_good_feed_records if record["archived_copy"]],
-            *([rule_record] if rule_record else []),
-        ],
-        input_files=[
-            *([("image-source", image_result.source_path)] if image_result and not approved_image_identity else []),
-            *([("rules", Path(str(rule_set.path)))] if rule_set and rule_set.path and not rule_record else []),
-        ],
-        verify_outputs=lambda: verified_feed_outputs(known_good_feed_records, feed_identities),
-        output_files=audited_run_outputs(
-            output_dir,
-            [*listed_outputs, *run_stage_output_files],
-            live_files=(
-                audit_output, output_dir / RUN_PROGRESS_FILE_NAME,
-                *(Path(str(row["archived_copy"])) for row in known_good_feed_records),
-            ),
-        ),
-    )
-    # The receipt names what the run classified with (the archived feed bytes) and, in
-    # its notes, any feed original that changed meanwhile; such a run is not reported
-    # as completed against a feed revision that no longer exists.
-    feed_changes = [note for note in audit_payload["provenance"]["notes"] if note.startswith(FEED_CHANGED_NOTE)]
-    if feed_changes:
-        raise OSError("; ".join(feed_changes))
-    return summary_payload
+        )
+    state.finish(stage, {key: step[key] for key in details if key in step})
+    return step

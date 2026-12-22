@@ -195,7 +195,7 @@ class FolderFeedTests(unittest.TestCase):
             self.feeds[0].write_text("1" * 64 + "\n", encoding="utf-8")
             return result
 
-        with patch.object(run.stages, "audited_run_outputs", side_effect=inventory_with_revision):
+        with patch.object(run.report_stage, "audited_run_outputs", side_effect=inventory_with_revision):
             with self.assertRaisesRegex(OSError, "changed"):
                 self.run_case()
         self.assertEqual(self.read_output("rapidtriage-run-progress.json")["status"], "failed")
@@ -212,7 +212,7 @@ class FolderFeedTests(unittest.TestCase):
             (self.folder / "subdir" / ".DS_Store").write_bytes(b"synthetic finder state")
             return result
 
-        with patch.object(run.stages, "audited_run_outputs", side_effect=inventory_with_finder):
+        with patch.object(run.report_stage, "audited_run_outputs", side_effect=inventory_with_finder):
             self.run_case()
         self.assertEqual(self.read_output("rapidtriage-run-progress.json")["status"], "completed")
         notes = self.read_output("rapidtriage-run-audit.json")["provenance"]["notes"]

@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -41,10 +42,13 @@ from .plan import (
     iter_tasks,
     utc_now,
 )
-from .profiles import RUN_PROFILES, RunModeError, resolve_scan_root
+from .profiles import RUN_PROFILES, RunModeError, RunProfile, resolve_scan_root
 from .progress import RunProgress, read_run_progress
 from .stage_reuse import known_good_feed_sha256
+from .stage_state import RunOptions, RunPaths, StageState
 from .stages import _run_triage_stages
+
+KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME = "rapidtriage-known-good-feeds"
 
 
 def run_triage_mode(
@@ -119,16 +123,7 @@ def run_triage_mode(
         available = ", ".join(sorted(IMPLEMENTED_RUN_MODES))
         raise RunModeError(f"run mode '{normalized_mode}' is not implemented yet (currently available: {available})")
 
-    eventlog_options = (collector_options or {}).get("eventlog") or {}
-    if eventlog_options.get("message_catalog_path"):
-        catalog_path = Path(str(eventlog_options["message_catalog_path"])).expanduser().resolve()
-        revision = known_good_feed_sha256(catalog_path)
-        if not revision or eventlog_options.get("message_catalog_sha256", revision) != revision:
-            raise RunModeError(f"message_catalog_path: cannot verify the message catalog at {catalog_path}")
-        collector_options = {
-            **collector_options,
-            "eventlog": {**eventlog_options, "message_catalog_path": str(catalog_path), "message_catalog_sha256": revision},
-        }
+    collector_options = _with_verified_message_catalog(collector_options)
 
     profile = RUN_PROFILES[normalized_mode]
     media_options = dict((collector_options or {}).get("media-image", {}))
@@ -185,22 +180,7 @@ def run_triage_mode(
     if isinstance(previous_plan, Mapping):
         # The new progress file replaces the old one: keep the earlier run's
         # cancel/skip requests and how it ended as evidence in this plan.
-        previous_control = previous_plan.get("control") if isinstance(previous_plan.get("control"), Mapping) else {}
-        plan["resumed_from"] = {
-            "outcome": previous_plan.get("outcome")
-            or ("interrupted" if isinstance(previous_progress, Mapping) and previous_progress.get("status") == "running" else None),
-            "status": previous_progress.get("status") if isinstance(previous_progress, Mapping) else None,
-            "started_at": previous_plan.get("started_at"),
-            "updated_at": previous_plan.get("updated_at"),
-            "control_requests": list(previous_control.get("requests") or []) if isinstance(previous_control, Mapping) else [],
-            "partial_or_cancelled_tasks": [
-                {"id": task.get("id"), "status": task.get("status"), "reason": task.get("reason"), "requested_by": task.get("requested_by")}
-                for group in previous_plan.get("groups") or []
-                if isinstance(group, Mapping)
-                for task in group.get("tasks") or []
-                if isinstance(task, Mapping) and task.get("status") in {"partial", "cancelled", "running"}
-            ],
-        }
+        plan["resumed_from"] = _resumed_plan_evidence(previous_progress, previous_plan)
     # The collect cache lets the manifest stage and the artifacts stage share
     # one provider collection per run; clearing here guarantees a long-lived
     # server process never reuses stale results for a changed root.
@@ -271,80 +251,46 @@ def run_triage_mode(
         if image_result is None:
             progress.task_finished("image-extract", status="skipped", reason=REASON_FOLDER_INPUT)
         progress.complete_stage("prepare")
-        # Every provider walks the same evidence tree; the run-scoped path
-        # cache makes each tree walk happen once per run (see core/files.py).
-        # R6 S2: this run's own adb copy folder is the only ``mobile-inner`` pruned from walks.
-        own_inner_dir = output_dir / MOBILE_INNER_DIR_NAME
-        register_tool_output_dir(own_inner_dir)
-        register_run_output_dir(output_dir)
-        # A writable run can intentionally include its own changing output as evidence.
-        # Retain the original lazy provider snapshot and live files/docs reads in this layout.
-        live_output = (
-            path_is_within(output_dir, input_root.root_path)
-            and not inner_dir_pruned_below(input_root.root_path, output_dir)
-        )
-        use_index = not live_output and collection_index_enabled()
-        cache_enabled = False
-        try:
-            if not use_index:
-                # WHY: without an index the scope still names the evidence root, so private snapshot
-                # copies never land in a TEMP folder inside it (live triage of C:\Users).
-                enable_evidence_path_cache(scratch_root=input_root.root_path, scratch_parent=output_dir.parent)
-            else:
-                enable_evidence_path_cache(
-                    input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
-                    # Fingerprint, media and duplicate digests belong to their tasks,
-                    # where progress and cooperative cancellation are available.
-                    prefetch_hashes=False,
-                    files_enabled=progress.task_should_run("files"),
-                    scratch_parent=output_dir.parent,
-                    signature_scan=progress.task_should_run("windows-filesystem"),
-                )
-            cache_enabled = True
+        with _evidence_scope(input_root, profile, output_dir, progress) as live_output:
             summary_payload = _run_triage_stages(
                 input_root,
                 image_result,
-                profile=profile,
-                normalized_mode=normalized_mode,
-                output_dir=output_dir,
-                progress=progress,
-                record_memory_cap=record_memory_cap,
+                options=RunOptions(
+                    profile=profile,
+                    mode=normalized_mode,
+                    dry_run=dry_run,
+                    read_only=read_only,
+                    max_extract_size_bytes=max_extract_size_bytes,
+                    max_file_count=max_file_count,
+                    memory_cap_bytes=memory_cap_bytes,
+                    effective_memory_cap=effective_memory_cap,
+                    overwrite=overwrite,
+                    resume=resume,
+                    live_fingerprint_listing=live_fingerprint_listing,
+                    extract_enabled=extract_enabled,
+                    known_good_hash_feeds=known_good_hash_feeds,
+                    known_good_feed_records=known_good_feed_records,
+                    feed_identities=feed_identities,
+                    feed_skipped_links=feed_skipped_links,
+                    approved_inputs=approved_inputs,
+                    hide_known_good=hide_known_good,
+                    known_good_max_hash_bytes=known_good_max_hash_bytes,
+                    rule_set=rule_set,
+                    columnar_store=columnar_store,
+                    carve=carve,
+                    collector_options=collector_options,
+                    case_db=case_db,
+                    skip_groups=plan["options"]["skip_groups"],
+                    skip_tasks=plan["options"]["skip_tasks"],
+                    e01_partition_start_sector=e01_partition_start_sector,
+                    source_image=source_image,
+                ),
+                state=StageState(progress, record_memory_cap, RunPaths(output_dir)),
                 memory_cap_stage_checks=memory_cap_stage_checks,
-                effective_memory_cap=effective_memory_cap,
-                dry_run=dry_run,
-                read_only=read_only,
-                max_extract_size_bytes=max_extract_size_bytes,
-                max_file_count=max_file_count,
-                memory_cap_bytes=memory_cap_bytes,
-                overwrite=overwrite,
-                resume=resume,
-                live_fingerprint_listing=live_fingerprint_listing,
-                extract_enabled=extract_enabled,
-                known_good_hash_feeds=known_good_hash_feeds,
-                known_good_feed_records=known_good_feed_records,
-                feed_identities=feed_identities,
-                feed_skipped_links=feed_skipped_links,
-                approved_inputs=approved_inputs,
-                hide_known_good=hide_known_good,
-                known_good_max_hash_bytes=known_good_max_hash_bytes,
-                rule_set=rule_set,
-                columnar_store=columnar_store,
-                carve=carve,
-                collector_options=collector_options,
-                case_db=case_db,
                 stage_reuse_blocked=stage_reuse_blocked,
                 live_output=live_output,
-                skip_groups=plan["options"]["skip_groups"],
-                skip_tasks=plan["options"]["skip_tasks"],
-                e01_partition_start_sector=e01_partition_start_sector,
-                source_image=source_image,
                 replay_of=replay_of,
             )
-        finally:
-            unregister_tool_output_dir(own_inner_dir)
-            unregister_run_output_dir(output_dir)
-            if cache_enabled:
-                disable_evidence_path_cache(input_root.root_path if use_index else None)
     except BaseException as exc:
         control_watcher.stop()
         progress.fail(exc)
@@ -355,4 +301,83 @@ def run_triage_mode(
     return summary_payload
 
 
-KNOWN_GOOD_FEED_ARCHIVE_DIR_NAME = "rapidtriage-known-good-feeds"
+def _with_verified_message_catalog(
+    collector_options: Mapping[str, Mapping[str, object]] | None,
+) -> Mapping[str, Mapping[str, object]] | None:
+    """The collector options with the eventlog message catalog's resolved path and SHA-256, when one is set."""
+    eventlog_options = (collector_options or {}).get("eventlog") or {}
+    if not eventlog_options.get("message_catalog_path"):
+        return collector_options
+    catalog_path = Path(str(eventlog_options["message_catalog_path"])).expanduser().resolve()
+    revision = known_good_feed_sha256(catalog_path)
+    if not revision or eventlog_options.get("message_catalog_sha256", revision) != revision:
+        raise RunModeError(f"message_catalog_path: cannot verify the message catalog at {catalog_path}")
+    return {
+        **collector_options,
+        "eventlog": {**eventlog_options, "message_catalog_path": str(catalog_path), "message_catalog_sha256": revision},
+    }
+
+
+def _resumed_plan_evidence(
+    previous_progress: Mapping[str, object], previous_plan: Mapping[str, object]
+) -> dict[str, object]:
+    """How the run being resumed ended, and its cancel/skip requests."""
+    previous_control = previous_plan.get("control") if isinstance(previous_plan.get("control"), Mapping) else {}
+    return {
+        "outcome": previous_plan.get("outcome")
+        or ("interrupted" if previous_progress.get("status") == "running" else None),
+        "status": previous_progress.get("status"),
+        "started_at": previous_plan.get("started_at"),
+        "updated_at": previous_plan.get("updated_at"),
+        "control_requests": list(previous_control.get("requests") or []),
+        "partial_or_cancelled_tasks": [
+            {"id": task.get("id"), "status": task.get("status"), "reason": task.get("reason"), "requested_by": task.get("requested_by")}
+            for group in previous_plan.get("groups") or []
+            if isinstance(group, Mapping)
+            for task in group.get("tasks") or []
+            if isinstance(task, Mapping) and task.get("status") in {"partial", "cancelled", "running"}
+        ],
+    }
+
+
+@contextmanager
+def _evidence_scope(
+    input_root: InputRoot, profile: RunProfile, output_dir: Path, progress: RunProgress
+) -> Iterator[bool]:
+    """Share one evidence walk between the stages; yields whether the output lies in the walked evidence."""
+    # Every provider walks the same evidence tree; the run-scoped path
+    # cache makes each tree walk happen once per run (see core/files.py).
+    # R6 S2: this run's own adb copy folder is the only ``mobile-inner`` pruned from walks.
+    own_inner_dir = output_dir / MOBILE_INNER_DIR_NAME
+    register_tool_output_dir(own_inner_dir)
+    register_run_output_dir(output_dir)
+    # A writable run can intentionally include its own changing output as evidence.
+    # Retain the original lazy provider snapshot and live files/docs reads in this layout.
+    live_output = (
+        path_is_within(output_dir, input_root.root_path)
+        and not inner_dir_pruned_below(input_root.root_path, output_dir)
+    )
+    use_index = not live_output and collection_index_enabled()
+    cache_enabled = False
+    try:
+        if not use_index:
+            # WHY: without an index the scope still names the evidence root, so private snapshot
+            # copies never land in a TEMP folder inside it (live triage of C:\Users).
+            enable_evidence_path_cache(scratch_root=input_root.root_path, scratch_parent=output_dir.parent)
+        else:
+            enable_evidence_path_cache(
+                input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
+                # Fingerprint, media and duplicate digests belong to their tasks,
+                # where progress and cooperative cancellation are available.
+                prefetch_hashes=False,
+                files_enabled=progress.task_should_run("files"),
+                scratch_parent=output_dir.parent,
+                signature_scan=progress.task_should_run("windows-filesystem"),
+            )
+        cache_enabled = True
+        yield live_output
+    finally:
+        unregister_tool_output_dir(own_inner_dir)
+        unregister_run_output_dir(output_dir)
+        if cache_enabled:
+            disable_evidence_path_cache(input_root.root_path if use_index else None)

@@ -55,7 +55,7 @@ class ReplayFingerprintTests(unittest.TestCase):
     def test_truncated_fingerprint_discloses_scope(self):
         (self.source / "two.txt").write_bytes(b"second")
         bounded = partial(build_run_input_fingerprint, max_files=1)
-        with patch("rapidtriage.core.run.stages.build_run_input_fingerprint", bounded):
+        with patch("rapidtriage.core.run.input_proof.build_run_input_fingerprint", bounded):
             self.run_original()
             comparison = self.replay("partial", "inconclusive")
         self.assertIn("truncated", " ".join(comparison["reasons"]))

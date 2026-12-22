@@ -7,6 +7,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from pathlib import Path
+from typing import NamedTuple
 
 from .. import telemetry
 from ..approved_inputs import FileIdentity
@@ -40,6 +41,31 @@ from ..virtual_disk import (
 from .approved_image import approved_image, check_approved_root
 from .profiles import RunModeError
 from .progress import RunProgress
+
+ImageExtraction = (
+    E01ExtractionResult | DiskImageExtractionResult | ArchiveImageExtractionResult | VirtualDiskExtractionResult
+)
+
+
+class ImageMetadataOutput(NamedTuple):
+    """The extraction record of an image input: its output name, audit label and file."""
+
+    name: str
+    label: str
+    path: Path
+
+
+_IMAGE_METADATA = {
+    E01ExtractionResult: ("e01", "e01-metadata", "rapidtriage-e01.json"),
+    DiskImageExtractionResult: ("disk_image", "disk-image-metadata", "rapidtriage-disk-image.json"),
+    ArchiveImageExtractionResult: ("archive_image", "archive-image-metadata", "rapidtriage-archive-image.json"),
+    VirtualDiskExtractionResult: ("virtual_disk", "virtual-disk-metadata", "rapidtriage-virtual-disk.json"),
+}
+
+
+def image_metadata_output(image_result: ImageExtraction, output_dir: Path) -> ImageMetadataOutput:
+    name, label, file_name = _IMAGE_METADATA[type(image_result)]
+    return ImageMetadataOutput(name, label, output_dir / file_name)
 
 
 class _ImageExtractReporter:
@@ -96,7 +122,7 @@ def prepare_run_input_root(
     run_id: str | None = None,
 ) -> tuple[
     InputRoot,
-    E01ExtractionResult | DiskImageExtractionResult | ArchiveImageExtractionResult | VirtualDiskExtractionResult | None,
+    ImageExtraction | None,
 ]:
     if isinstance(root, InputRoot):
         return resolve_input_root(root, kind=input_kind), None

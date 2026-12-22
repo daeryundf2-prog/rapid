@@ -40,7 +40,7 @@ class NestedOutputTests(unittest.TestCase):
             self.assertIsNone(collect.indexed_hashes(early, early.stat()))
             return result
 
-        with patch.object(run.stages, "build_run_input_fingerprint", side_effect=observe) as observed:
+        with patch.object(run.input_proof, "build_run_input_fingerprint", side_effect=observe) as observed:
             run.run_triage_mode(self.root, mode="fraud", output_dir=output, overwrite=True)
         observed.assert_called_once()
         inventory = json.loads((output / "rapidtriage-files.json").read_bytes())

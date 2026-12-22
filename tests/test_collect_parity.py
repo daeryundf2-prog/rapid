@@ -49,7 +49,7 @@ def run_case(root: Path, output: Path, engine: str, mode: str = "fraud", *, cros
         if engine in ("python", "rust"):
             from rapidtriage.core import collect_engine, collection_index
 
-            backend = collect_engine.selected_module() if engine == "rust" else collection_index
+            backend = collect_engine.selected_module() if engine == "rust" else collection_index.index
             if backend is None:
                 raise AssertionError("Rust collection pass fell back to Python")
             operations = ("list_entries", "scan_files") if engine == "rust" else ("_list_dir", "_scan_file")

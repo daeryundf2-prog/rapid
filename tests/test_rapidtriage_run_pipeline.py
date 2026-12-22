@@ -135,6 +135,8 @@ class RunPipelineTests(unittest.TestCase):
             with mock.patch.object(
                 run_module.stages, "write_result", side_effect=recording_write
             ), mock.patch.object(
+                run_module.report_stage, "write_result", side_effect=recording_write
+            ), mock.patch.object(
                 run_module.artifact_collection, "write_result", side_effect=recording_write
             ), mock.patch.object(
                 run_module.artifact_collection, "timed_artifact_collection", side_effect=spy_timed
