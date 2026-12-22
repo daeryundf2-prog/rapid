@@ -442,6 +442,10 @@ def local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1]
 
 
+# WHY: evidence paths name the LINE messenger "jp.naver.line" or "group.com.linecorp.line"; "timeline" and "online" are other words.
+LINE_APP_NAME_RE = re.compile(r"(?<![a-z])line(?:corp)?(?![a-z])")
+
+
 def iter_csv_rows(path: Path) -> Iterable[Mapping[str, object]]:
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as handle:

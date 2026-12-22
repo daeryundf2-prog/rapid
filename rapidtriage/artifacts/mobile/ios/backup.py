@@ -25,6 +25,7 @@ from ..helpers import (
     compute_file_sha256,
     first_truthy,
     ios_backup_file_risk_flags,
+    is_message_store_name,
     looks_like_ios_backup_path,
     normalize_timestamp,
     sha256_text,
@@ -488,7 +489,7 @@ def build_ios_backup_file_profile(
 ) -> dict[str, object]:
     lowered = f"{domain}/{relative_path}".lower()
     category = "other"
-    if any(token in lowered for token in ("sms", "message", "chat", "whatsapp", "telegram", "line", "kakao")):
+    if is_message_store_name(lowered):
         category = "message-or-chat-store"
     elif any(token in lowered for token in ("photo", "camera", "dcim", ".jpg", ".mov", ".mp4")):
         category = "media"

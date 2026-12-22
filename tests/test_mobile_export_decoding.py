@@ -15,6 +15,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.android.app_data_profile import (
+    build_android_app_data_profile,
+)
 from rapidtriage.artifacts.mobile import adb_backup, detect, helpers, loaders, roots
 from rapidtriage.artifacts.mobile.collector.exports import collect_mobile_export
 from rapidtriage.artifacts.mobile.collector.ios_sources import (
@@ -86,6 +89,16 @@ class NormalizerTests(unittest.TestCase):
         self.assertEqual(helpers.normalize_timestamp("2023-11-15T07:13:20+09:00"), "2023-11-15T07:13:20+09:00")
         self.assertEqual(helpers.normalize_timestamp("yesterday"), "yesterday")
         self.assertEqual(helpers.normalize_timestamp(None), "")
+
+    def test_app_names_that_contain_tor(self) -> None:
+        for name, package, expected in (
+            ("Tor Browser", "org.torproject.torbrowser", ["privacy-or-evasion-app"]),
+            ("Orbot", "org.torproject.android", ["privacy-or-evasion-app"]),
+            ("Play Store", "com.android.vending", []),
+            ("Photo Editor", "com.example.storage", []),
+        ):
+            with self.subTest(name=name):
+                self.assertEqual(helpers.app_risk_flags(name, package), expected)
 
     def test_compact_calendar_time_is_checked_as_a_date(self) -> None:
         good = helpers.csv_message_timestamp("20231114221320")
@@ -218,9 +231,20 @@ class IosBackupTests(_Temp):
             ("CameraRollDomain", "Media/DCIM/100APPLE/IMG_0001.HEIC", "media"),
             ("HomeDomain", "Library/Accounts/Accounts3.sqlite", "credential-or-account-candidate"),
             ("HomeDomain", "Library/Preferences/com.example.plist", "other"),
+            ("CameraRollDomain", "Media/DCIM/100APPLE/Timeline.MOV", "media"),
+            ("AppDomain-com.example.news", "Documents/offline.db", "other"),
+            ("AppDomainGroup-group.com.linecorp.line", "Library/Application Support/Messages/Line.sqlite", "message-or-chat-store"),
+            ("AppDomain-jp.naver.line", "Documents/a.db", "message-or-chat-store"),
         ):
             with self.subTest(path=path):
                 self.assertEqual(ios_backup.build_ios_backup_file_profile(domain, path, "00" * 20, 1)["category"], expected)
+                self.assertEqual("message-store-candidate" in helpers.ios_backup_file_risk_flags(domain, path), expected == "message-or-chat-store")
+
+    def test_android_store_family(self) -> None:
+        for name, expected in (("com.example.news/databases/timeline.db", "other"), ("jp.naver.line.android/databases/naver_line", "communication")):
+            with self.subTest(name=name):
+                path = self.write(name, b"x")
+                self.assertEqual(build_android_app_data_profile(Path(name), "p", "database")["candidate_store_family"], expected, path)
 
     def test_plist_metadata_in_both_encodings_and_damaged(self) -> None:
         """Info.plist keys written by iTunes / Finder; Status.plist holds the snapshot state. A binary plist cut

@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 
 from ...core.sqlite_snapshot import open_sqlite_snapshot
-from .._shared import read_prefix, sqlite_table_names
+from .._shared import LINE_APP_NAME_RE, read_prefix, sqlite_table_names
 from .constants import MAX_ANDROID_SQLITE_COLUMNS, MAX_ANDROID_SQLITE_TABLES
 
 
@@ -31,7 +31,9 @@ def looks_like_android_package(value: str) -> bool:
 def build_android_app_data_profile(path: Path, package: str, category: str) -> dict[str, object]:
     lowered = str(path).lower()
     candidate_family = "other"
-    if any(token in lowered for token in ("sms", "message", "chat", "conversation", "whatsapp", "kakao", "telegram", "line")):
+    if any(
+        token in lowered for token in ("sms", "message", "chat", "conversation", "whatsapp", "kakao", "telegram")
+    ) or LINE_APP_NAME_RE.search(lowered):
         candidate_family = "communication"
     elif any(token in lowered for token in ("browser", "history", "cookie", "webview", "cache")):
         candidate_family = "browser"
