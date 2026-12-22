@@ -83,6 +83,51 @@ def dry_run_request_row(
     return row
 
 
+def collect_request_rows(
+    requests: list[object],
+    *,
+    output_dir: Path,
+    responses_dir: Path,
+    bearer_token_env: str,
+    timeout_seconds: int,
+    max_response_bytes: int,
+    allow_insecure_http: bool,
+    dry_run: bool,
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    """``(collected, skipped)`` rows of the manifest requests, in manifest order."""
+    collected: list[dict[str, object]] = []
+    skipped: list[dict[str, object]] = []
+    for index, request_def in enumerate(requests, start=1):
+        if not isinstance(request_def, Mapping):
+            skipped.append({"index": index, "reason": "request is not an object"})
+            continue
+        prepared = prepare_request(
+            request_def,
+            default_bearer_token_env=bearer_token_env,
+            allow_insecure_http=allow_insecure_http,
+        )
+        if dry_run:
+            collected.append(
+                dry_run_request_row(
+                    index,
+                    prepared,
+                    output_dir=output_dir,
+                    max_response_bytes=max_response_bytes,
+                    timeout_seconds=timeout_seconds,
+                )
+            )
+            continue
+        row = execute_request(
+            index=index,
+            prepared=prepared,
+            responses_dir=responses_dir,
+            timeout_seconds=timeout_seconds,
+            max_response_bytes=max_response_bytes,
+        )
+        collected.append(row)
+    return collected, skipped
+
+
 def collection_credential_handling(
     *,
     manifest: Mapping[str, object],
@@ -179,36 +224,16 @@ def run_cloud_api_collection(
     if not dry_run:
         responses_dir.mkdir(parents=True, exist_ok=True)
 
-    collected: list[dict[str, object]] = []
-    skipped: list[dict[str, object]] = []
-    for index, request_def in enumerate(requests, start=1):
-        if not isinstance(request_def, Mapping):
-            skipped.append({"index": index, "reason": "request is not an object"})
-            continue
-        prepared = prepare_request(
-            request_def,
-            default_bearer_token_env=bearer_token_env,
-            allow_insecure_http=allow_insecure_http,
-        )
-        if dry_run:
-            collected.append(
-                dry_run_request_row(
-                    index,
-                    prepared,
-                    output_dir=output_dir,
-                    max_response_bytes=max_response_bytes,
-                    timeout_seconds=timeout_seconds,
-                )
-            )
-            continue
-        row = execute_request(
-            index=index,
-            prepared=prepared,
-            responses_dir=responses_dir,
-            timeout_seconds=timeout_seconds,
-            max_response_bytes=max_response_bytes,
-        )
-        collected.append(row)
+    collected, skipped = collect_request_rows(
+        requests,
+        output_dir=output_dir,
+        responses_dir=responses_dir,
+        bearer_token_env=bearer_token_env,
+        timeout_seconds=timeout_seconds,
+        max_response_bytes=max_response_bytes,
+        allow_insecure_http=allow_insecure_http,
+        dry_run=dry_run,
+    )
 
     summary = {
         "request_count": len(requests),

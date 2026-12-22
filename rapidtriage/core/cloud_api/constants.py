@@ -31,18 +31,6 @@ CLOUD_API_REPORT_GRADE_BLOCKERS = [
     "known-answer-cloud-api-corpus-required",
 ]
 CLOUD_API_REPORT_GRADE_VALIDATION_PLAN_VERSION = "cloud-api-report-grade-validation-plan-v1"
-CLOUD_API_REPORT_GRADE_VALIDATION_BLOCKERS = [
-    "cloud-api-provider-oauth-device-flow-required",
-    "cloud-api-provider-scope-consent-legal-authority-required",
-    "cloud-api-original-manifest-hash-required",
-    "cloud-api-response-hash-and-sidecar-required",
-    "cloud-api-pagination-delta-execution-required",
-    "cloud-api-retry-throttle-backoff-validation-required",
-    "cloud-api-provider-native-response-diff-required",
-    "cloud-api-legal-hold-export-package-required",
-    "cloud-api-provider-schema-version-tracking-required",
-    "independent-cloud-api-acquisition-review-required",
-]
 CLOUD_API_TRUSTED_DIFF_BLOCKER = "cloud-api-provider-response-diff-required"
 CLOUD_API_TRUSTED_DIFF_TOOLS = {
     "provider-native-export",
@@ -61,17 +49,6 @@ CLOUD_CREDENTIAL_SECURITY_BLOCKERS = [
     "legal-authority-review-required-before-cloud-collection",
 ]
 CLOUD_CREDENTIAL_REPORT_GRADE_VALIDATION_PLAN_VERSION = "cloud-credential-report-grade-validation-plan-v1"
-CLOUD_CREDENTIAL_REPORT_GRADE_VALIDATION_BLOCKERS = [
-    "cloud-credential-oauth-consent-record-required",
-    "cloud-credential-provider-scope-inventory-required",
-    "cloud-credential-legal-authority-record-required",
-    "cloud-credential-enterprise-token-vault-required",
-    "cloud-credential-token-rotation-revocation-audit-required",
-    "cloud-credential-controlled-reveal-workflow-required",
-    "cloud-credential-rbac-enforcement-required",
-    "cloud-credential-authority-audit-diff-required",
-    "cloud-credential-independent-review-required",
-]
 CLOUD_CREDENTIAL_TRUSTED_DIFF_BLOCKER = "cloud-credential-authority-audit-diff-required"
 CLOUD_CREDENTIAL_TRUSTED_TOOLS = {
     "provider-oauth-consent-record",
