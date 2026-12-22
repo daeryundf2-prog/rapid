@@ -114,7 +114,8 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
         "ese_page_map_built": bool(page_map.get("page_map_available")),
         "page_level_marker_correlation_available": bool(page_map.get("candidate_page_count")),
         "ese_catalog_decoded": bool(native_catalog.get("catalog_decoded")),
-        "row_level_decoding_available": bool(native_catalog.get("catalog_decoded")),
+        # WHY: evidence claim: the catalog lists tables, but no Windows.edb row is decoded.
+        "row_level_decoding_available": False,
         "timestamps_decoded_from_native_rows": False,
         "deleted_state_decoded_from_native_rows": False,
         "requires_windows_search_parser": True,
@@ -182,7 +183,7 @@ def build_edb_inventory_record(path: Path) -> ArtifactRecord:
                 "page_map_method": page_map.get("method_id", "ese-page-map-string-correlation-v1"),
                 "page_level_marker_correlation_available": bool(page_map.get("candidate_page_count")),
                 "bounded_string_scan_only": True,
-                "ese_catalog_decoded": False,
+                "ese_catalog_decoded": bool(native_catalog.get("catalog_decoded")),
                 "row_level_decoding_available": False,
                 "row_candidate_decode_status": "correlated-native-string-candidates-only",
                 "path_url_content_candidates_only": True,
