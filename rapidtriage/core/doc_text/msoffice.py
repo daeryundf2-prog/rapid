@@ -90,7 +90,10 @@ def extract_doc_text(path: Path) -> DocumentText:
     return finalize(_clean_word_text(text), method=method, warnings=warnings)
 
 
-# --- Excel .xls (BIFF5, BIFF8) -----------------------------------------------------------------
+# --- Excel .xls (BIFF8) -----------------------------------------------------------------
+
+
+_BIFF_CODEPAGE, _BIFF_LABEL, _BIFF_RSTRING, _BIFF_STRING = 0x0042, 0x0204, 0x00D6, 0x0207
 
 
 def _iter_biff_records(data: bytes) -> Iterator[tuple[int, bytes]]:
@@ -197,7 +200,7 @@ def extract_xls_text(path: Path) -> DocumentText:
         record_type, payload = records[index]
         if record_type == 0x002F:  # FILEPASS
             return finalize("\n".join(sheet_names), method=method, encrypted=True, empty_reason="암호 설정 Excel 문서(FILEPASS)")
-        if record_type == 0x0042 and len(payload) >= 2:  # CODEPAGE
+        if record_type == _BIFF_CODEPAGE and len(payload) >= 2:
             codec = code_page_codec(struct.unpack_from("<H", payload)[0])
         elif record_type == 0x0085 and biff5:
             if len(payload) > 7:
@@ -222,8 +225,8 @@ def extract_xls_text(path: Path) -> DocumentText:
                     break
                 if value.strip():
                     texts.append(value)
-        elif record_type in (0x0204, 0x00D6, 0x0207):  # LABEL, RSTRING, STRING (result of a formula)
-            chunks = [payload if record_type == 0x0207 else payload[6:]]
+        elif record_type in (_BIFF_LABEL, _BIFF_RSTRING, _BIFF_STRING):
+            chunks = [payload if record_type == _BIFF_STRING else payload[6:]]
             while index + 1 < len(records) and records[index + 1][0] == 0x003C:
                 index += 1
                 chunks.append(records[index][1])
