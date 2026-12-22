@@ -302,7 +302,10 @@ def run_ntfs_meta(ctx: AnalysisContext) -> None:
             "partition": manifest.get("partition"),
             "skipped": manifest.get("skipped"),
             "outputs": {
-                name: {key: entry.get(key) for key in ("path", "size_bytes", "sha256", "extraction_mode")}
+                name: {
+                    **{key: entry.get(key) for key in ("path", "size_bytes", "sha256", "extraction_mode")},
+                    **({"incomplete_reason": entry["incomplete_reason"]} if "incomplete_reason" in entry else {}),
+                }
                 for name, entry in outputs.items()
                 if isinstance(entry, Mapping)
             },

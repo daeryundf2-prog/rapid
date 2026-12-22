@@ -274,12 +274,16 @@ def _extract_stream(
 ) -> tuple[dict[str, object] | None, str]:
     """Stream ``command`` into ``output_path``; ``(path/size/hash entry, "")`` or ``(None, skip reason)``."""
     result = stream_runner(command, output_path)
-    if result.returncode == 0 and output_path.is_file() and output_path.stat().st_size > 0:
-        return {
+    if output_path.is_file() and output_path.stat().st_size > 0:
+        entry: dict[str, object] = {
             "path": str(output_path),
             "size_bytes": output_path.stat().st_size,
             "sha256": hash_file_sha256(output_path),
-        }, ""
+        }
+        if result.returncode != 0:
+            # WHY: icat writes a stream in order and stops at the first byte it cannot read, so what is there is evidence.
+            entry["incomplete_reason"] = _icat_failure(result)
+        return entry, ""
     output_path.unlink(missing_ok=True)
     return None, _icat_failure(result)
 
@@ -418,9 +422,10 @@ def extract_ntfs_metadata(
         else:
             manifest["skipped"].append({"target": target, "reason": skip_reason})
 
-    required = {"mft", "usn_journal"} & set(manifest["outputs"])
+    required = {name for name in ("mft", "usn_journal") if name in manifest["outputs"]}
+    incomplete = [name for name, entry in manifest["outputs"].items() if "incomplete_reason" in entry]
     manifest["extraction_status"] = (
-        "complete" if len(required) == 2 else ("partial" if required else "blocked")
+        "complete" if len(required) == 2 and not required & set(incomplete) else ("partial" if required else "blocked")
     )
     manifest_path = out_dir / "rapidtriage-ntfs-meta.json"
     manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")

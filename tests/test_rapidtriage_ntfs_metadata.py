@@ -342,6 +342,15 @@ class SyntheticDiskTests(unittest.TestCase):
         with self.assertRaisesRegex(NTFSMetadataError, "Cannot determine partition type"):
             SyntheticDisk(self.folder, {0: (1, "", "")}, table=False).extract()
 
+    def test_part_of_a_stream_before_a_read_error_is_kept(self) -> None:
+        """Sleuth Kit icat.cpp: the content is written as it is read; a read error ends it with exit code 1."""
+        disk = SyntheticDisk(self.folder, {2048: (90_000, "Basic data partition", "C")})
+        disk.failing = ("0",)
+        found = disk.extract()
+        self.assertEqual((found["extraction_status"], content(found["outputs"]["mft"])), ("partial", "C:0"))
+        self.assertEqual(found["outputs"]["mft"]["incomplete_reason"], "icat exit 1: Error reading image")
+        self.assertNotIn("incomplete_reason", found["outputs"]["usn_journal"])
+
 
 if __name__ == "__main__":
     unittest.main()
