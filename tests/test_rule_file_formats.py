@@ -256,6 +256,27 @@ rules:
             with self.subTest(text=text), self.assertRaises(RuleConfigError):
                 self.load("rules.yaml", text)
 
+    def test_a_rule_part_that_would_not_be_checked_is_refused(self) -> None:
+        """A condition left out makes a rule match more, up to every record."""
+        for text, reason in (
+            ("- id: a\n  keywrods: zzz\n", "keywrods"),
+            ("- id: a\n  keyword: x\n  match: any\n", "match"),
+            ("- id: a\n", "no condition"),
+            ("- id: a\n  keyword:\n", "no condition"),
+            ("- id: a\n  keyword: {any_of: [x]}\n", "'keyword' must be"),
+            ("- id: a\n  keyword: [x, [y]]\n", "'keyword' must be"),
+            ("- id: a\n  keyword: x\n  keywords: [y]\n", "mean the same"),
+            ("- id: a\n  keyword: x\n  conditions: {keyword: y}\n", "both"),
+            ("- id: a\n  keyword: x\n  conditions: [ext]\n", "'conditions' must be"),
+            ("- id: a\n  keyword: x\n  date: 2024-01-01\n", "'date' must be"),
+            ("- id: a\n  keyword: x\n  date: {modified_after: 2024-01-01}\n", "modified_after"),
+            ("rules:\n  - id: a\n    keyword: x\niocs: [y]\n", "iocs"),
+        ):
+            with self.subTest(text=text), self.assertRaisesRegex(RuleConfigError, reason):
+                self.load("rules.yaml", text)
+        (rule,) = self.load("r.yaml", "version: 1\nrules:\n  - id: a\n    severity: high\n    tags: [x]\n    keyword: k\n    url: []\n").rules
+        self.assertEqual((rule.keywords, rule.urls), (("k",), ()))
+
     def test_wrong_hash_is_an_error(self) -> None:
         with self.assertRaises(RuleConfigError):
             self.load("rules.yaml", "- id: a\n  sha256: " + "ab" * 31 + "\n")
