@@ -14,13 +14,14 @@ from ..case_db import (
 )
 from ..search_backend import stable_backend_sha256
 from ..source_reader.sqlite_tables import quote_sqlite_identifier
+from ..sqlite_files import sqlite_file_uri
 from .constants import CASE_DB_PROFILE_TABLES, LargeCaseReadinessError
 
 
 def profile_case_db(path: Path, *, keyword: str = "needle") -> dict[str, object]:
     if not path.is_file():
         raise LargeCaseReadinessError(f"Case DB not found: {path}")
-    with contextlib.closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as connection:
+    with contextlib.closing(sqlite3.connect(sqlite_file_uri(path), uri=True)) as connection:
         connection.row_factory = sqlite3.Row
         tables = [
             str(row["name"])

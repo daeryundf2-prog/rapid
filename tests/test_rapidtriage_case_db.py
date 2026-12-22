@@ -210,7 +210,7 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
                 connection.commit()
             before_hash = hashlib.sha256(db_path.read_bytes()).hexdigest()
 
-            with self.assertRaisesRegex(CaseDatabaseError, "unsupported case DB schema version: 999"):
+            with self.assertRaisesRegex(CaseDatabaseError, "더 새로운 버전의 Rapid로 만든 케이스 DB.*999"):
                 CaseDatabase(db_path).initialize()
 
             after_hash = hashlib.sha256(db_path.read_bytes()).hexdigest()

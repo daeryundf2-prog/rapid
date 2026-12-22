@@ -146,7 +146,9 @@ The run fingerprint covers the whole input root the artifact providers read (eve
 
 On `--resume`, `tool_build.native_engines` describes executions observed during the current run, except `mediascan`: its `executed` summarizes the `row_builds` of every surviving media row, reused rows included, and `executed_this_run` covers only this invocation's scans. For a reused artifact stage, `provenance.options.reused_decoder_history` maps its output name to the original provider's decoder observations, collection time, package digest and native build hash. A delta merge carries the contributing collections' histories when it retains prior rows. Counts describe those collections as a whole. Earlier outputs without this history are marked `unknown`. Replay compares the recorded decoder engines and builds for reused outputs with the current selection.
 
-A `--read-only` run never writes inside the source folder: without `--output-dir` its output goes to a sibling `<folder>-rapidtriage-run-<mode>` directory, and an `--output-dir` inside the source folder is rejected.
+A run does not write inside the source folder: without `--output-dir` its output goes to a sibling `<folder>-rapidtriage-run-<mode>` directory (for a whole drive, to `runs` in the RapidTriage app data folder), and an `--output-dir` inside the source folder is rejected. `--allow-output-in-evidence` (API: `allow_output_in_evidence`) accepts such a folder for a run without `--read-only`; the run then changes the source folder. When a live system drive is the source, choose an `--output-dir` on another drive.
+
+Before a run, `POST /api/run-output-check` with `{"root", "output_dir"?, "read_only"?, "mode"?}` returns the folder the run would use, its free space and `level`: `block` when it cannot be written or lies in the evidence (a run refuses to start for the same reason), `warn` when less than 2 GB or 2 % of a source folder's size (for an image file, its full size) is free, else `ok`. The check leaves no file behind.
 
 Run summaries also include `resource_caps`, artifact scheduler metadata, and `processing.runtime_defensibility_profiles`. Artifact parsers are isolated per kind (#71), so one parser failure is recorded in that parser output instead of aborting the whole run. Set `--memory-cap-bytes` or `RAPIDTRIAGE_MEMORY_CAP_BYTES` to stop at safe stage boundaries when RSS exceeds the cap (#72). Source previews include #73 `viewer_sandbox` metadata showing that active content is not executed and previews are read-only/bounded. SQLite and Case DB search paths expose #74 FTS/index optimization metadata, while artifact stages expose #75 parallel scheduler assessment. The runtime profile intentionally keeps commercial blockers visible until trusted crash, RSS, no-exec preview, query-plan, scheduler, and large-case validation manifests exist.
 
@@ -699,6 +701,10 @@ Back up Case DB work before upgrades or handoff:
 rapidtriage case-backup ./case.db --output-dir ./case-backup --json
 rapidtriage case-restore ./case-backup/rapidtriage-case-backup-manifest.json --output ./case-restored.db --json
 ```
+
+`case-backup` can run while the console has the database open: it writes one file with every committed change and records a digest of its content. `case-restore` checks the backup against that record before it replaces anything, checks the restored database again, and also restores backups of earlier versions, which kept recent changes in a separate `-wal` file. It refuses a target that another program is using or that has a leftover `-wal`/`-shm` file; `--overwrite` removes the leftovers.
+
+When a newer release changes the case DB format, the first writable open upgrades the file in one step and keeps the previous state beside it as `<name>.schema-v<version>-<time>.bak`. An upgrade that fails leaves the database as it was. A database written by a newer release is refused without being changed. An older release cannot open an upgraded database; use the `.bak` file there.
 
 The #111 backup manifest records schema version, table inventory, migration readiness, and restore-rehearsal steps. Treat a restored copy as the upgrade test target before opening the original database with a newer release.
 

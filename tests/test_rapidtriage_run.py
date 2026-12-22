@@ -161,7 +161,7 @@ class RapidTriageRunTests(unittest.TestCase):
             self.assertIn("rapidtriage-run-fraud-abc123", output_dir.name)
             self.assertNotEqual(output_dir.parent, image)
 
-    def test_default_run_output_dir_for_directory_root_nests_inside(self) -> None:
+    def test_default_run_output_dir_for_directory_root_is_a_sibling(self) -> None:
         from rapidtriage.core.jobs import default_run_output_dir
 
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -170,7 +170,7 @@ class RapidTriageRunTests(unittest.TestCase):
 
             output_dir = default_run_output_dir(root, "seizure", run_id="abc123")
 
-            self.assertEqual(output_dir.parent, root)
+            self.assertEqual(output_dir, root.parent / "evidence-root-rapidtriage-run-seizure-abc123")
 
     def test_run_fraud_mode_writes_component_outputs_summary_and_report(self) -> None:
         self.assert_run_mode_outputs("fraud")

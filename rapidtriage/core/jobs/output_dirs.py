@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import re
 import uuid
 from collections.abc import Mapping
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from ..doctor import default_app_data_dir
 from ..run_summary_file import RUN_SUMMARY_NAME
 from .statuses import UNCONFINED_IMPORT_MESSAGE
 
@@ -31,21 +33,25 @@ def fresh_retry_output_dir(previous: RunJob) -> str | None:
     return str(base.with_name(f"{name}-retry-{uuid.uuid4().hex[:8]}"))
 
 
-def default_run_output_dir(root: Path, mode: str, *, run_id: str | None = None, read_only: bool = False) -> Path:
-    """Default run output folder.
+def default_output_parent(root: Path) -> Path:
+    """Folder that holds the default output folders of ``root``: beside it, or for a whole drive the app data.
 
-    An image file gets a sibling folder; a source folder gets a nested one,
-    except for a read-only run, whose output must not touch the source tree:
-    it goes next to the folder (``<folder>-rapidtriage-run-<mode>``).
+    A live system drive holds the app data too; the start check then asks for another drive.
     """
-    suffix = f"rapidtriage-run-{mode.lower()}"
-    if run_id:
-        suffix = f"{suffix}-{run_id}"
-    if root.is_file():
-        return root.parent / f"{root.stem}-{suffix}"
-    if read_only:
-        return root.parent / f"{root.name}-{suffix}"
-    return root / suffix
+    return root.parent if root.parent != root else default_app_data_dir() / "runs"
+
+
+def default_run_output_dir(root: Path, mode: str | None, *, run_id: str | None = None) -> Path:
+    """Default run output folder ``<source>-rapidtriage-run-<mode>-<run id>``, never inside the source folder."""
+    suffix = "-".join(part for part in ("rapidtriage-run", (mode or "").lower(), run_id) if part)
+    label = root.stem if root.is_file() else root.name or re.sub(r"\W+", "-", root.anchor).strip("-") or "root"
+    return default_output_parent(root) / f"{label}-{suffix}"
+
+
+def nested_run_output_dir(root: Path, mode: str, run_id: str) -> Path | None:
+    """The output folder an earlier version made inside the source folder for this run, when it exists."""
+    nested = root / f"rapidtriage-run-{mode.lower()}-{run_id}"
+    return nested if nested.is_dir() else None
 
 
 def resolve_run_summary_path(output_dir_or_summary: Path) -> Path:
