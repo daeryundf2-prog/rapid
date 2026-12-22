@@ -2,13 +2,21 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from collections.abc import Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import read_prefix
-from .values import base_details, decode_text, iter_lines, make_record, sha256_of
+from .values import (
+    base_details,
+    decode_text,
+    file_size,
+    iter_lines,
+    make_record,
+    sha256_of,
+)
 
 MAX_LOG_BYTES = 64 * 1024 * 1024
 MAX_LOG_LINES = 500_000
@@ -23,9 +31,10 @@ MCAFEE_LOG_NAMES = frozenset(
     }
 )
 AV_TIME = re.compile(
-    r"^\s*(?P<date>\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})[ \tT]+(?P<time>\d{1,2}:\d{2}:\d{2})(?:[.,](?P<fraction>\d{1,6}))?"
-    r"(?:[ \t]*(?P<ampm>AM|PM|am|pm|오전|오후))?"
+    r"^\s*(?P<date>\d{1,2}/\d{1,2}/\d{4}|\d{4}-\d{2}-\d{2})[ \tT]+(?:(?P<ampm_first>오전|오후)[ \t]*)?"
+    r"(?P<time>\d{1,2}:\d{2}:\d{2})(?:[.,](?P<fraction>\d{1,6}))?(?:[ \t]*(?P<ampm>AM|PM|am|pm|오전|오후))?"
 )
+SLASH_DATE = re.compile(r"(?m)^\s*(?P<first>\d{1,2})/(?P<second>\d{1,2})/\d{4}\b")
 AV_NEGATIVE = re.compile(r"(?i)\bno (?:threats?|detections?|infections?|viruses)\b|\b0 (?:threats?|detections?|infected)\b|not found|탐지되지 않")
 AV_DETECTION_TERMS = (
     "detected",
@@ -58,6 +67,7 @@ AV_ACTIONS = (
 WINDOWS_PATH = re.compile(r"(?i)^[a-z]:\\")
 # A path inside free text ends at its file extension (ENS lines continue with "contains ...").
 TEXT_PATH = re.compile(r"(?i)\b[a-z]:\\[^\t\r\n\"<>|*?:]*?\.[a-z0-9]{1,8}(?=$|[\s,;)\]])")
+DRIVE_PATH_REST = re.compile(r"(?i)\b[a-z]:\\[^\s]*")
 AV_THREAT_PATTERNS = (
     re.compile(r"(?i)threat\s*name\s*[:=]\s*(?P<threat>[^\t,;]+)"),
     re.compile(r"(?i)\bthreat\s*[:=]\s*(?P<threat>[^\t,;]+)"),
@@ -67,25 +77,65 @@ AV_THREAT_PATTERNS = (
 AV_USER = re.compile(r"(?i)(?:<(?P<angle>[^<>\\]{1,64}(?:\\[^<>]{1,64})?)>|\b(?P<domain>(?:NT AUTHORITY|[A-Z0-9][A-Z0-9_.-]{0,30})\\[^\s\t\\]{1,64}))")
 
 
-def av_time_text(match: re.Match[str]) -> str:
+def slash_date_order(text: str) -> str:
+    """Order of the ``n/n/yyyy`` dates of one log: McAfee writes the system locale's format without naming it.
+
+    One date with a number above 12 settles the whole file; without one the usual month-first order is only assumed.
+    """
+    first_max = second_max = 0
+    for match in SLASH_DATE.finditer(text):
+        first_max = max(first_max, int(match.group("first")))
+        second_max = max(second_max, int(match.group("second")))
+    if first_max > 12 and second_max > 12:
+        return "inconsistent"
+    return "day-first" if first_max > 12 else "month-first" if second_max > 12 else "month-first-assumed"
+
+
+def av_time_text(match: re.Match[str], date_order: str) -> str:
     date = match.group("date")
     if "/" in date:
         month, day, year = (int(part) for part in date.split("/"))
-        if month > 12 and day <= 12:  # DD/MM/YYYY
+        if date_order == "day-first" or (date_order == "inconsistent" and month > 12):
             month, day = day, month
     else:
         year, month, day = (int(part) for part in date.split("-"))
     hour, minute, second = (int(part) for part in match.group("time").split(":"))
-    ampm = (match.group("ampm") or "").lower()
+    ampm = (match.group("ampm") or match.group("ampm_first") or "").lower()
     if ampm in {"pm", "오후"} and hour < 12:
         hour += 12
     elif ampm in {"am", "오전"} and hour == 12:
         hour = 0
-    if not (1 <= month <= 12 and 1 <= day <= 31 and hour < 24 and minute < 60 and second < 61):
+    try:
+        stamp = dt.datetime(year, month, day, hour, minute, second).isoformat()
+    except ValueError:
         return ""
-    stamp = f"{year:04d}-{month:02d}-{day:02d}T{hour:02d}:{minute:02d}:{second:02d}"
     fraction = match.group("fraction")
     return f"{stamp}.{fraction[:6]}" if fraction else stamp
+
+
+def without_paths(text: str) -> str:
+    """``text`` without its file paths, whose folder names are neither accounts nor actions."""
+    return DRIVE_PATH_REST.sub(" ", TEXT_PATH.sub(" ", text))
+
+
+def av_account(text: str) -> str:
+    match = AV_USER.search(text)
+    return (match.group("angle") or match.group("domain") or "")[:130] if match else ""
+
+
+def access_protection_fields(fields: list[str]) -> dict[str, str]:
+    """Columns after date and time: status, user, process, trigger location, rule, action (plaso ``mcafee_protection``).
+
+    The rule names a policy, never a threat."""
+    _status, account, process, target, rule, operation = fields
+    return {
+        "threat_name": "",
+        "object_path": target,
+        "process_path": process,
+        "account": account[:130],
+        "rule_name": rule[:300],
+        "blocked_operation": operation[:200],
+    }
 
 
 def mcafee_log_records(path: Path, provider: str) -> Iterable[ArtifactRecord]:
@@ -94,15 +144,17 @@ def mcafee_log_records(path: Path, provider: str) -> Iterable[ArtifactRecord]:
     hashes = sha256_of(path)
     log_name = path.name
     text_value = decode_text(read_prefix(path, MAX_LOG_BYTES))
+    date_order = slash_date_order(text_value)
+    read_truncated = (file_size(path) or 0) > MAX_LOG_BYTES or text_value.count("\n") >= MAX_LOG_LINES
     for number, raw in iter_lines(text_value, MAX_LOG_LINES):
         line = raw.strip()
-        lowered = line.lower()
+        lowered = without_paths(line).lower()
         if not line or not any(term in lowered for term in AV_DETECTION_TERMS) or AV_NEGATIVE.search(line):
             continue
         match = AV_TIME.match(line)
         if not match:
             continue
-        stamp = av_time_text(match)
+        stamp = av_time_text(match, date_order)
         rest = line[match.end() :].strip()
         fields = [field.strip() for field in rest.split("\t")] if "\t" in rest else []
         action, action_label = next(((code, label) for term, code, label in AV_ACTIONS if term in lowered), ("", ""))
@@ -115,8 +167,6 @@ def mcafee_log_records(path: Path, provider: str) -> Iterable[ArtifactRecord]:
                 break
         if not threat and len(fields) >= 5:
             threat = next((field for field in reversed(fields) if field and not WINDOWS_PATH.match(field)), "")
-        user_match = AV_USER.search(rest)
-        user = (user_match.group("angle") or user_match.group("domain") or "") if user_match else ""
         details = base_details(path, source_format="mcafee-log", hashes=False)
         details.update(
             {
@@ -126,13 +176,15 @@ def mcafee_log_records(path: Path, provider: str) -> Iterable[ArtifactRecord]:
                 "av_product": product,
                 "av_product_label": product_label,
                 "log_name": log_name,
+                "log_read_truncated": read_truncated,
                 "detected_at": stamp,
+                "date_order": date_order if "/" in match.group("date") else "",
                 "action": action,
                 "action_label": action_label,
                 "threat_name": threat[:200],
                 "object_path": paths[-1] if paths else "",
                 "process_path": paths[0] if len(paths) > 1 else "",
-                "account": user[:130],
+                "account": av_account(without_paths(rest)),
                 "message": line[:1000],
                 "field_extraction": "tab-separated" if fields else "heuristic",
                 "timestamp": stamp,
@@ -144,4 +196,6 @@ def mcafee_log_records(path: Path, provider: str) -> Iterable[ArtifactRecord]:
                 "raw_preview": line[:500],
             }
         )
+        if log_name.lower() == "accessprotectionlog.txt" and len(fields) == 6:
+            details.update(access_protection_fields(fields))
         yield make_record(provider, "av-detection-log", path, details)
