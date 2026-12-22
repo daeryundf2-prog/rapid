@@ -10,6 +10,7 @@ import struct
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from pathlib import Path
+from typing import NamedTuple
 
 from ....core.models import ArtifactRecord
 from ..._shared import counter_items, file_hashes, read_u16, read_u64
@@ -61,6 +62,7 @@ from .evtx_profiles import (
     native_evtx_record_provenance,
 )
 from .evtx_regions import (
+    EvtxRecordSlot,
     NativeEvtxRecordCandidate,
     blob_startswith,
     iter_evtx_chunk_record_slots,
@@ -108,6 +110,8 @@ from .values import (
     filetime_now_plus_one_day,
     filetime_to_iso,
     filetime_to_iso_100ns,
+    list_field,
+    mapping_field,
     normalize_timestamp,
     resolved_path_text,
     stable_eventlog_json_sha256,
@@ -145,11 +149,6 @@ def collect_native_evtx_events(
     ``EvtxChunkDecoder``; the rows are identical to the Python decoder's.
     """
     counters = stats if stats is not None else {}
-    full_detail = record_detail != EVENTLOG_RECORD_DETAIL_TRIAGE
-
-    def bump(key: str, amount: int = 1) -> None:
-        counters[key] = counters.get(key, 0) + amount
-
     try:
         with open_evtx_binary_view(path) as blob:
             if not blob_startswith(blob, EVTX_FILE_SIGNATURE):
@@ -164,138 +163,163 @@ def collect_native_evtx_events(
             counters["declared_end_offset"] = declared_end
             counters["data_end_offset"] = len(blob)
             counters["missing_declared_byte_count"] = max(0, declared_end - len(blob))
-            walked_active_chunks: set[int] = set()
             live_ids = native_evtx_live_record_ids(blob, declared_chunks)
-            first_live_id = min(live_ids) if live_ids else 0
-            last_live_id = max(live_ids) if live_ids else 0
-            recovered_ids: set[int] = set()
             context = NativeEvtxFileContext(
                 path=path,
                 blob=blob,
                 source_hashes=source_hashes,
                 file_header=file_header,
                 message_catalog=message_catalog,
-                full_detail=full_detail,
+                full_detail=record_detail != EVENTLOG_RECORD_DETAIL_TRIAGE,
+                structure_rows=structure_rows,
                 filetime_upper_bound=filetime_now_plus_one_day(),
+                declared_chunks=declared_chunks,
+                live_ids=live_ids,
+                first_live_id=min(live_ids, default=0),
+                last_live_id=max(live_ids, default=0),
+                counters=counters,
             )
-            source_index = 0
+            walked_active_chunks: set[int] = set()
             for kind, first, second in iter_native_evtx_regions(blob):
                 if kind == "gap":
-                    for candidate in iter_evtx_record_candidates(blob, start=first, end=second):
-                        if not candidate.parseable:
-                            bump("candidate_count")
-                            if structure_rows:
-                                yield native_evtx_record_candidate_record(path, source_index, source_hashes, blob, candidate)
-                            source_index += 1
-                            continue
-                        record = build_native_evtx_event_record(
-                            context,
-                            source_index=source_index,
-                            candidate=candidate,
-                            record_state=EVTX_RECORD_STATE_UNCHUNKED,
-                            decoded=None,
-                            decode_error="",
-                            chunk_header=None,
-                            counters=counters,
-                        )
-                        source_index += 1
-                        yield record
+                    yield from _native_gap_rows(context, first, second)
                     continue
-                chunk_index, chunk_offset = first, second
-                chunk = bytes(blob[chunk_offset : chunk_offset + EVTX_CHUNK_SIZE])
-                active = chunk_index < declared_chunks
-                bump("chunk_count")
-                bump("active_chunk_count" if active else "inactive_chunk_count")
-                if active:
-                    walked_active_chunks.add(chunk_index)
-                    if len(chunk) < EVTX_CHUNK_SIZE:
-                        bump("short_active_chunk_count")
-                chunk_header = native_evtx_chunk_header(chunk, chunk_offset)
-                if structure_rows:
-                    chunk_row = native_evtx_chunk_record(
-                        path,
-                        chunk_index,
-                        source_hashes,
-                        blob,
-                        {
-                            "chunk_offset": chunk_offset,
-                            "chunk_blob": chunk,
-                            "declared_chunk_count": declared_chunks,
-                            "chunk_index": chunk_index,
-                        },
-                    )
-                    chunk_row.details["evtx_chunk_active"] = active
-                    yield chunk_row
-                decoder = (
-                    NativeEvtxChunkDecoder(native_decoder, chunk, render_xml=full_detail)
-                    if native_decoder is not None
-                    else EvtxChunkDecoder(chunk)
-                )
-                context.chunk_cache = None
-                for slot in iter_evtx_chunk_record_slots(chunk, active=active):
-                    absolute = chunk_offset + slot.relative_offset
-                    if not slot.parseable:
-                        bump("candidate_count")
-                        if structure_rows:
-                            preview = chunk[slot.relative_offset : slot.relative_offset + 4096]
-                            candidate = NativeEvtxRecordCandidate(
-                                absolute, slot.declared_size, preview, False, slot.reason, len(blob) - absolute
-                            )
-                            yield native_evtx_record_candidate_record(path, source_index, source_hashes, blob, candidate)
-                        source_index += 1
-                        continue
-                    record_blob = chunk[slot.relative_offset : slot.relative_offset + slot.declared_size]
-                    record_id = read_u64(record_blob, 8)
-                    if slot.state != EVTX_RECORD_STATE_LIVE:
-                        if record_id in live_ids or record_id in recovered_ids:
-                            bump("slack_duplicate_count")
-                            if structure_rows:
-                                yield native_evtx_slack_duplicate_record(
-                                    context,
-                                    source_index=source_index,
-                                    offset=absolute,
-                                    record_blob=record_blob,
-                                    record_state=slot.state,
-                                    duplicate_of_live=record_id in live_ids,
-                                )
-                            source_index += 1
-                            continue
-                        recovered_ids.add(record_id)
-                    candidate = NativeEvtxRecordCandidate(
-                        absolute, slot.declared_size, record_blob, True, slot.reason, len(blob) - absolute
-                    )
-                    decode_error = ""
-                    try:
-                        decoded: dict[str, object] | None = decoder.decode_record(slot.relative_offset, slot.declared_size)
-                    except (EvtxDecodeError, IndexError, struct.error, ValueError, RecursionError, UnicodeError) as exc:
-                        decoded = None
-                        decode_error = f"{type(exc).__name__}: {exc}"[:200]
-                    record = build_native_evtx_event_record(
-                        context,
-                        source_index=source_index,
-                        candidate=candidate,
-                        record_state=slot.state,
-                        decoded=decoded,
-                        decode_error=decode_error,
-                        chunk_header=chunk_header,
-                        counters=counters,
-                        chunk=chunk,
-                    )
-                    if slot.state != EVTX_RECORD_STATE_LIVE and isinstance(record.details, dict):
-                        position = evtx_record_id_position(record_id, first_live_id, last_live_id)
-                        record.details["evtx_record_id_position"] = position
-                        if position == EVTX_RECORD_ID_STALE_BELOW_FIRST:
-                            bump("stale_below_first_record_count")
-                    source_index += 1
-                    yield record
-                counters["template_parse_count"] = counters.get("template_parse_count", 0) + decoder.template_parse_count
-                if isinstance(decoder, NativeEvtxChunkDecoder) and decoder.used_python:
-                    count_python_fallback(counters, decoder, chunk_index=chunk_index, chunk_offset=chunk_offset)
+                if first < declared_chunks:
+                    walked_active_chunks.add(first)
+                yield from _native_chunk_rows(context, first, second, native_decoder)
             missing_chunks = [index for index in range(declared_chunks) if index not in walked_active_chunks]
             counters["missing_declared_chunk_count"] = len(missing_chunks)
             counters["first_missing_declared_chunk_index"] = missing_chunks[0] if missing_chunks else -1
     except OSError:
         return
+
+
+def _native_gap_rows(context: NativeEvtxFileContext, start: int, end: int) -> Iterable[ArtifactRecord]:
+    """Rows of a file region without a chunk header (legacy record scan)."""
+    for candidate in iter_evtx_record_candidates(context.blob, start=start, end=end):
+        source_index = context.next_source_index()
+        if candidate.parseable:
+            yield build_native_evtx_event_record(
+                context,
+                source_index=source_index,
+                candidate=candidate,
+                record_state=EVTX_RECORD_STATE_UNCHUNKED,
+                decoded=None,
+                decode_error="",
+                chunk_header=None,
+            )
+            continue
+        context.bump("candidate_count")
+        if context.structure_rows:
+            yield native_evtx_record_candidate_record(
+                context.path, source_index, context.source_hashes, context.blob, candidate
+            )
+
+
+def _native_chunk_rows(
+    context: NativeEvtxFileContext, chunk_index: int, chunk_offset: int, native_decoder: object
+) -> Iterable[ArtifactRecord]:
+    """The chunk structure row, then one row per record slot."""
+    chunk = bytes(context.blob[chunk_offset : chunk_offset + EVTX_CHUNK_SIZE])
+    active = chunk_index < context.declared_chunks
+    context.bump("chunk_count")
+    context.bump("active_chunk_count" if active else "inactive_chunk_count")
+    if active and len(chunk) < EVTX_CHUNK_SIZE:
+        context.bump("short_active_chunk_count")
+    chunk_header = native_evtx_chunk_header(chunk, chunk_offset)
+    if context.structure_rows:
+        chunk_row = native_evtx_chunk_record(
+            context.path,
+            chunk_index,
+            context.source_hashes,
+            context.blob,
+            {
+                "chunk_offset": chunk_offset,
+                "chunk_blob": chunk,
+                "declared_chunk_count": context.declared_chunks,
+                "chunk_index": chunk_index,
+            },
+        )
+        chunk_row.details["evtx_chunk_active"] = active
+        yield chunk_row
+    decoder = (
+        NativeEvtxChunkDecoder(native_decoder, chunk, render_xml=context.full_detail)
+        if native_decoder is not None
+        else EvtxChunkDecoder(chunk)
+    )
+    for slot in iter_evtx_chunk_record_slots(chunk, active=active):
+        record = _native_slot_row(
+            context, slot, chunk=chunk, chunk_offset=chunk_offset, chunk_header=chunk_header, decoder=decoder
+        )
+        if record is not None:
+            yield record
+    context.bump("template_parse_count", decoder.template_parse_count)
+    if isinstance(decoder, NativeEvtxChunkDecoder) and decoder.used_python:
+        count_python_fallback(context.counters, decoder, chunk_index=chunk_index, chunk_offset=chunk_offset)
+
+
+def _native_slot_row(
+    context: NativeEvtxFileContext,
+    slot: EvtxRecordSlot,
+    *,
+    chunk: bytes,
+    chunk_offset: int,
+    chunk_header: Mapping[str, object],
+    decoder: EvtxChunkDecoder | NativeEvtxChunkDecoder,
+) -> ArtifactRecord | None:
+    """The row of one record slot; ``None`` for a structure row that is only counted."""
+    source_index = context.next_source_index()
+    absolute = chunk_offset + slot.relative_offset
+    available_size = len(context.blob) - absolute
+    if not slot.parseable:
+        context.bump("candidate_count")
+        if not context.structure_rows:
+            return None
+        preview = chunk[slot.relative_offset : slot.relative_offset + 4096]
+        candidate = NativeEvtxRecordCandidate(absolute, slot.declared_size, preview, False, slot.reason, available_size)
+        return native_evtx_record_candidate_record(
+            context.path, source_index, context.source_hashes, context.blob, candidate
+        )
+    record_blob = chunk[slot.relative_offset : slot.relative_offset + slot.declared_size]
+    record_id = read_u64(record_blob, 8)
+    if slot.state != EVTX_RECORD_STATE_LIVE:
+        if record_id in context.live_ids or record_id in context.recovered_ids:
+            context.bump("slack_duplicate_count")
+            if not context.structure_rows:
+                return None
+            return native_evtx_slack_duplicate_record(
+                context,
+                source_index=source_index,
+                offset=absolute,
+                record_blob=record_blob,
+                record_state=slot.state,
+                duplicate_of_live=record_id in context.live_ids,
+            )
+        context.recovered_ids.add(record_id)
+    decode_error = ""
+    try:
+        decoded: dict[str, object] | None = decoder.decode_record(slot.relative_offset, slot.declared_size)
+    except (EvtxDecodeError, IndexError, struct.error, ValueError, RecursionError, UnicodeError) as exc:
+        decoded = None
+        decode_error = f"{type(exc).__name__}: {exc}"[:200]
+    record = build_native_evtx_event_record(
+        context,
+        source_index=source_index,
+        candidate=NativeEvtxRecordCandidate(
+            absolute, slot.declared_size, record_blob, True, slot.reason, available_size
+        ),
+        record_state=slot.state,
+        decoded=decoded,
+        decode_error=decode_error,
+        chunk_header=chunk_header,
+        chunk=chunk,
+    )
+    if slot.state != EVTX_RECORD_STATE_LIVE:
+        position = evtx_record_id_position(record_id, context.first_live_id, context.last_live_id)
+        record.details["evtx_record_id_position"] = position
+        if position == EVTX_RECORD_ID_STALE_BELOW_FIRST:
+            context.bump("stale_below_first_record_count")
+    return record
 
 
 EVTX_RECORD_ID_STALE_BELOW_FIRST = "stale-below-first"
@@ -328,12 +352,27 @@ class NativeEvtxFileContext:
     file_header: Mapping[str, object]
     message_catalog: Mapping[str, Mapping[str, Mapping[str, object]]] | None
     full_detail: bool
+    structure_rows: bool
     filetime_upper_bound: int
+    declared_chunks: int
+    live_ids: set[int]
+    first_live_id: int
+    last_live_id: int
+    counters: dict[str, int]
+    recovered_ids: set[int] = dataclasses.field(default_factory=set)
+    source_index: int = 0
     previous_record_id: int | None = None
-    chunk_cache: object = None
     legacy_chunk_offset: int = -1
     legacy_chunk_data: bytes = b""
     legacy_template_cache: dict = dataclasses.field(default_factory=dict)
+
+    def bump(self, key: str, amount: int = 1) -> None:
+        self.counters[key] = self.counters.get(key, 0) + amount
+
+    def next_source_index(self) -> int:
+        index = self.source_index
+        self.source_index += 1
+        return index
 
 
 def native_evtx_slack_duplicate_record(
@@ -507,130 +546,45 @@ def build_native_evtx_event_record(
     decoded: Mapping[str, object] | None,
     decode_error: str,
     chunk_header: Mapping[str, object] | None,
-    counters: dict[str, int],
     chunk: bytes | None = None,
 ) -> ArtifactRecord:
     path = context.path
-    blob = context.blob
     offset = candidate.offset
     record_blob = candidate.record_blob
     record_id = read_u64(record_blob, 8)
     header_filetime = read_u64(record_blob, 16)
-    timestamp_source = "record-header"
-    payload = record_blob[EVTX_RECORD_HEADER_SIZE:]
     if decoded is not None:
-        parts = native_evtx_decoded_parts(decoded, render_xml=context.full_detail)
-        binxml = parts["binxml"]
-        binxml_promoted = parts["promoted"]
-        system_fields = binxml_promoted["system_fields"]
-        system_decode = {
-            "profile_version": "evtx-system-decode-v2",
-            "status": "decoded" if system_fields else "decoded-without-system-fields",
-            "system_fields": system_fields,
-            "event_data_fields": binxml_promoted["event_data_fields"],
-            "substitution_count": int(decoded.get("substitution_count") or 0),
-            "warnings": [],
-        }
-        searchable_strings = unique_texts(
-            [*system_fields.values(), *binxml_promoted["event_data_fields"].values()]
-        )
-        event_data = binxml_promoted["event_data_fields"]
-        native_indicators = {
-            "provider_name": str(system_fields.get("ProviderName") or ""),
-            "channel": str(system_fields.get("Channel") or "") or channel_hint_from_path(path),
-            "channel_hint_source": "binxml-system" if system_fields.get("Channel") else "filename",
-            "computer": str(system_fields.get("Computer") or ""),
-            "command_line": first_promoted_value(event_data, "CommandLine", "ProcessCommandLine", "ScriptBlockText"),
-            "process_name": first_promoted_value(event_data, "NewProcessName", "ProcessName", "Image"),
-            "source_ip": first_promoted_value(event_data, "IpAddress", "SourceAddress", "SourceIp", "SourceNetworkAddress"),
-            "string_count": len(searchable_strings),
-            "promoted_system_field_count": len(system_fields),
-            "promoted_event_data_field_count": len(event_data),
-            "field_source": "decoded-binxml",
-        }
-        raw_preview = str(parts["rendered"])[:2000]
-        system_raw = decoded.get("system_raw") if isinstance(decoded.get("system_raw"), Mapping) else {}
-        created_raw = system_raw.get("TimeCreated")
-        if isinstance(created_raw, int) and not isinstance(created_raw, bool):
-            created_filetime = created_raw
-            timestamp_source = "System/TimeCreated"
-        else:
-            created_filetime = header_filetime
-        counters["decoded_record_count"] = counters.get("decoded_record_count", 0) + 1
-        event_data_source = str(parts["event_data_source"])
+        context.bump("decoded_record_count")
+        fields = _decoded_record_fields(context, decoded, header_filetime)
     else:
-        binxml = parse_native_evtx_binxml(payload)
-        chunk_data = chunk if chunk is not None else b""
-        relative = offset - int(chunk_header.get("chunk_offset") or 0) if chunk_header else -1
-        if chunk is None and offset >= EVTX_FILE_HEADER_SIZE:
-            chunk_offset = EVTX_FILE_HEADER_SIZE + ((offset - EVTX_FILE_HEADER_SIZE) // EVTX_CHUNK_SIZE) * EVTX_CHUNK_SIZE
-            if chunk_offset != context.legacy_chunk_offset:
-                context.legacy_chunk_data = bytes(blob[chunk_offset : min(len(blob), chunk_offset + EVTX_CHUNK_SIZE)])
-                context.legacy_chunk_offset = chunk_offset
-                context.legacy_template_cache = {}
-            chunk_data = context.legacy_chunk_data
-            relative = offset - chunk_offset
-        system_decode = (
-            decode_evtx_system_section(chunk_data, relative, template_cache=context.legacy_template_cache)
-            if chunk_data and relative >= 0
-            else {"profile_version": "evtx-system-decode-v1", "status": "not-attempted", "system_fields": {}, "value_fields": []}
-        )
-        decoded_fields = system_decode.get("value_fields")
-        if isinstance(decoded_fields, list) and decoded_fields:
-            existing_fields = binxml.get("value_fields")
-            binxml = {
-                **binxml,
-                "value_fields": [*decoded_fields, *(existing_fields if isinstance(existing_fields, list) else [])],
-            }
-        binxml_promoted = native_evtx_promoted_fields(binxml)
-        extracted_strings = extract_utf16le_strings(payload)
-        binxml_strings = [str(item.get("text") or "") for item in binxml.get("value_fields", []) if item.get("text")]
-        searchable_strings = unique_texts([*binxml_strings, *extracted_strings])
-        native_indicators = merge_native_evtx_promoted_fields(
-            native_evtx_indicators(searchable_strings, path),
-            binxml_promoted,
-        )
-        native_indicators["field_source"] = "legacy-token-scan"
-        raw_preview = str(binxml.get("rendered_preview") or "") or native_evtx_message_preview(native_indicators, searchable_strings)
-        created_filetime = header_filetime
-        counters["fallback_record_count"] = counters.get("fallback_record_count", 0) + 1
+        context.bump("fallback_record_count")
         if decode_error:
-            counters["decode_error_count"] = counters.get("decode_error_count", 0) + 1
-        event_data_source = ""
-    system_fields = binxml_promoted.get("system_fields") if isinstance(binxml_promoted.get("system_fields"), Mapping) else {}
+            context.bump("decode_error_count")
+        fields = _token_scan_record_fields(context, candidate, chunk, chunk_header)
+    binxml = fields.binxml
+    binxml_status = str(binxml.get("status") or NATIVE_EVTX_BINXML_STATUS)
+    system_fields = fields.promoted["system_fields"]
+    native_indicators = fields.native_indicators
     if chunk_header is not None:
         chunk_context = native_evtx_chunk_context_from_header(chunk_header, offset, len(record_blob))
     else:
-        chunk_context = native_evtx_chunk_context(blob, offset, len(record_blob))
+        chunk_context = native_evtx_chunk_context(context.blob, offset, len(record_blob))
     grammar_profile = (
         native_evtx_binxml_grammar_coverage_profile(binxml)
         if context.full_detail or decoded is None
         else {"profile_version": NATIVE_EVTX_GRAMMAR_PROFILE_VERSION, "status": "decoded-grammar-not-profiled-in-triage"}
     )
     integrity = native_evtx_record_integrity(record_blob, offset)
-    binxml_status = str(binxml.get("status") or NATIVE_EVTX_BINXML_STATUS)
     recovery_context = native_evtx_recovery_context(candidate, integrity, chunk_context, binxml_status)
     if record_state == EVTX_RECORD_STATE_INACTIVE and recovery_context["status"] == "recoverable-record":
         recovery_context["status"] = "slack-or-deleted-record-candidate"
         recovery_context["validation_required"] = True
-        labels = recovery_context.setdefault("caution_labels", [])
-        if isinstance(labels, list):
-            labels.extend(["inactive-chunk-record", "do-not-report-without-validation"])
+        recovery_context["caution_labels"].extend(["inactive-chunk-record", "do-not-report-without-validation"])
     recovery_evidence = native_evtx_recovery_evidence(candidate, integrity, chunk_context, recovery_context, binxml_status)
-    recovery_validation_profile = native_evtx_recovery_validation_profile(recovery_context, recovery_evidence)
-    timestamp_status = evtx_filetime_status(created_filetime, context.filetime_upper_bound)
-    if record_state in EVTX_SEQUENCED_RECORD_STATES:
-        sequence = native_evtx_sequence(record_id, context.previous_record_id)
-        context.previous_record_id = record_id or context.previous_record_id
-        counter_key = "live_record_count" if record_state == EVTX_RECORD_STATE_LIVE else f"{record_state}_record_count"
-        counters[counter_key] = counters.get(counter_key, 0) + 1
-    else:
-        sequence = {"status": f"not-sequenced-{record_state}", "previous_record_id": "", "gap": 0}
-        counters[f"{record_state}_record_count"] = counters.get(f"{record_state}_record_count", 0) + 1
+    timestamp_status = evtx_filetime_status(fields.created_filetime, context.filetime_upper_bound)
+    sequence = _next_record_sequence(context, record_id, record_state)
     if timestamp_status != "ok":
-        counters["timestamp_out_of_range_count"] = counters.get("timestamp_out_of_range_count", 0) + 1
-    parameter_candidates = native_evtx_parameter_candidates(native_indicators, binxml) if decoded is None else []
-    field_fidelity = EVTX_DECODED_FIELD_FIDELITY if decoded is not None else native_evtx_field_fidelity(binxml_status)
+        context.bump("timestamp_out_of_range_count")
     validation_required = native_evtx_validation_required(binxml_status, recovery_context)
     validation_reasons = native_evtx_validation_reasons(binxml_status, recovery_context)
     if timestamp_status != "ok":
@@ -638,9 +592,9 @@ def build_native_evtx_event_record(
         validation_reasons = [*validation_reasons, f"timestamp-{timestamp_status}"]
     # WHY: Display, precision, ordering, and validation must share one timestamp source.
     # Legacy text tokens in binxml_system_fields remain separate evidence.
-    timestamp_iso = filetime_to_iso(created_filetime)
+    timestamp_iso = filetime_to_iso(fields.created_filetime)
     event_created_at = timestamp_iso if timestamp_status == "ok" else ""
-    data: dict[str, object] = {
+    data = {
         "evtx_parse_status": "native-binary-decoded" if decoded is not None else "native-binary-partial",
         "evtx_reader_strategy": NATIVE_EVTX_READER_STRATEGY,
         "evtx_native_parse_scope": NATIVE_EVTX_PARSE_SCOPE,
@@ -648,45 +602,37 @@ def build_native_evtx_event_record(
         "evtx_decode_error": decode_error,
         "evtx_record_state": record_state,
         "evtx_binxml_status": binxml_status,
-        "evtx_field_fidelity": field_fidelity,
+        "evtx_field_fidelity": (
+            EVTX_DECODED_FIELD_FIDELITY if decoded is not None else native_evtx_field_fidelity(binxml_status)
+        ),
         "evtx_binxml": binxml,
-        "binxml_system_fields": dict(system_fields),
-        "binxml_event_data_fields": dict(binxml_promoted.get("event_data_fields") or {}),
-        "event_data_invalid_keys": list(binxml_promoted.get("event_data_invalid_keys") or []),
-        "event_data_key_invalid": bool(binxml_promoted.get("event_data_invalid_keys")),
-        **({"event_data_key_status": "template-undecoded"} if binxml_promoted.get("event_data_invalid_keys") else {}),
-        "binxml_event_data_sequence": list(binxml_promoted.get("event_data_sequence") or []),
-        "binxml_event_data_values_by_name": dict(binxml_promoted.get("event_data_values_by_name") or {}),
-        "binxml_user_data_fields": dict(binxml_promoted.get("user_data_fields") or {}),
-        "event_data_source": event_data_source,
+        **_promoted_field_blocks(fields.promoted),
+        "event_data_source": fields.event_data_source,
         "evtx_record_offset": offset,
         "evtx_recovery_status": recovery_context["status"],
         "evtx_allocation_status": recovery_context["allocation_status"],
-        "native_message_preview": raw_preview,
+        "native_message_preview": fields.raw_preview,
         "ProviderName": native_indicators.get("provider_name", ""),
         "Channel": native_indicators.get("channel", ""),
         "Computer": native_indicators.get("computer", ""),
     }
-    data.update(dict(binxml_promoted.get("flat_fields") or {}))
-    provider_name = str(native_indicators.get("provider_name") or "")
-    channel = str(native_indicators.get("channel") or "")
-    computer = str(native_indicators.get("computer") or "")
+    data.update(fields.promoted["flat_fields"])
     details = normalize_event_details(
         parser="windows-eventlog-evtx-native",
         source_format="evtx",
         source_path=path,
         source_index=source_index,
         source_hashes=context.source_hashes,
-        provider_name=provider_name,
+        provider_name=str(native_indicators.get("provider_name") or ""),
         provider_guid=str(system_fields.get("ProviderGuid") or ""),
         event_id=str(system_fields.get("EventID") or ""),
         record_id=str(system_fields.get("EventRecordID") or record_id or ""),
-        channel=channel,
+        channel=str(native_indicators.get("channel") or ""),
         level=str(system_fields.get("Level") or ""),
-        computer=computer,
+        computer=str(native_indicators.get("computer") or ""),
         event_created_at=event_created_at,
         data=data,
-        raw_preview=raw_preview,
+        raw_preview=fields.raw_preview,
         user_sid=str(system_fields.get("UserID") or ""),
         process_id=str(system_fields.get("ProcessID") or ""),
         thread_id=str(system_fields.get("ThreadID") or ""),
@@ -701,12 +647,12 @@ def build_native_evtx_event_record(
             "event_id_qualifiers": str(system_fields.get("EventIDQualifiers") or ""),
             "provider_guid": str(system_fields.get("ProviderGuid") or ""),
             "event_version": str(system_fields.get("Version") or ""),
-            "timestamp_filetime": created_filetime,
-            "timestamp_100ns": filetime_to_iso_100ns(created_filetime),
-            "timestamp_utc_ticks": created_filetime,
+            "timestamp_filetime": fields.created_filetime,
+            "timestamp_100ns": filetime_to_iso_100ns(fields.created_filetime),
+            "timestamp_utc_ticks": fields.created_filetime,
             "timestamp_utc_basis": "filetime",
             "timestamp_status": timestamp_status,
-            "timestamp_source": timestamp_source,
+            "timestamp_source": fields.timestamp_source,
             "record_header_filetime": header_filetime,
             "evtx_chunk_active": record_state in {EVTX_RECORD_STATE_LIVE, EVTX_RECORD_STATE_SLACK},
             "evtx_validation_required": validation_required,
@@ -719,7 +665,7 @@ def build_native_evtx_event_record(
             "evtx_validation_matrix": native_evtx_validation_matrix(integrity, chunk_context, recovery_context, binxml),
             "evtx_binxml_grammar_coverage_profile": grammar_profile,
             "evtx_binxml_grammar_coverage_profile_hash": stable_eventlog_json_sha256(grammar_profile),
-            "evtx_system_decode": {key: value for key, value in system_decode.items() if key != "value_fields"},
+            "evtx_system_decode": {key: value for key, value in fields.system_decode.items() if key != "value_fields"},
             "evtx_file_header": dict(context.file_header),
             "evtx_chunk_context": chunk_context,
             "evtx_record_size": len(record_blob),
@@ -727,15 +673,15 @@ def build_native_evtx_event_record(
             "evtx_record_integrity": integrity,
             "evtx_recovery_context": recovery_context,
             "evtx_recovery_evidence": recovery_evidence,
-            "evtx_recovery_validation_profile": recovery_validation_profile,
+            "evtx_recovery_validation_profile": native_evtx_recovery_validation_profile(recovery_context, recovery_evidence),
             "evtx_native_capabilities": NATIVE_EVTX_CAPABILITIES,
             "evtx_record_sequence": sequence,
             "validation_required": validation_required,
             "caution_labels": list(recovery_context["caution_labels"]) if validation_required else [],
-            "extracted_strings": searchable_strings[:MAX_NATIVE_EVTX_STRINGS],
-            "extracted_string_count": len(searchable_strings),
+            "extracted_strings": fields.searchable_strings[:MAX_NATIVE_EVTX_STRINGS],
+            "extracted_string_count": len(fields.searchable_strings),
             "native_indicators": native_indicators,
-            "parameter_candidates": parameter_candidates,
+            "parameter_candidates": native_evtx_parameter_candidates(native_indicators, binxml) if decoded is None else [],
         }
     )
     if decoded is None and event_created_at and system_fields.get("TimeCreated"):
@@ -751,11 +697,154 @@ def build_native_evtx_event_record(
         details["caution_labels"] = [*details["caution_labels"], LONE_SURROGATE_CAUTION_LABEL]
     details["parser_confidence"] = native_evtx_confidence(details)
     details["evtx_report_grade_assessment"] = native_evtx_report_grade_assessment(details)
-    counters["event_count"] = counters.get("event_count", 0) + 1
-    if not context.full_detail:
-        details["commercial_grade_ready"] = details["evtx_report_grade_assessment"]["report_grade_ready"]
-        details["commercial_grade_blockers"] = list(details["evtx_report_grade_assessment"]["blockers"])
-        return event_record(path, "eventlog-event", details)
+    context.bump("event_count")
+    if context.full_detail:
+        _add_full_detail_blocks(details)
+    details["commercial_grade_ready"] = details["evtx_report_grade_assessment"]["report_grade_ready"]
+    details["commercial_grade_blockers"] = list(details["evtx_report_grade_assessment"]["blockers"])
+    return event_record(path, "eventlog-event", details)
+
+
+class _NativeRecordFields(NamedTuple):
+    """What a decoder read from one record, in the shape both decoders share."""
+
+    binxml: Mapping[str, object]
+    promoted: Mapping[str, object]
+    system_decode: Mapping[str, object]
+    searchable_strings: list[str]
+    native_indicators: dict[str, object]
+    raw_preview: str
+    created_filetime: int
+    timestamp_source: str
+    event_data_source: str
+
+
+def _decoded_record_fields(
+    context: NativeEvtxFileContext, decoded: Mapping[str, object], header_filetime: int
+) -> _NativeRecordFields:
+    parts = native_evtx_decoded_parts(decoded, render_xml=context.full_detail)
+    promoted = parts["promoted"]
+    system_fields = promoted["system_fields"]
+    event_data = promoted["event_data_fields"]
+    searchable_strings = unique_texts([*system_fields.values(), *event_data.values()])
+    created_filetime = mapping_field(decoded, "system_raw").get("TimeCreated")
+    timestamp_source = "System/TimeCreated"
+    if not isinstance(created_filetime, int) or isinstance(created_filetime, bool):
+        created_filetime = header_filetime
+        timestamp_source = "record-header"
+    return _NativeRecordFields(
+        binxml=parts["binxml"],
+        promoted=promoted,
+        system_decode={
+            "profile_version": "evtx-system-decode-v2",
+            "status": "decoded" if system_fields else "decoded-without-system-fields",
+            "system_fields": system_fields,
+            "event_data_fields": event_data,
+            "substitution_count": int(decoded.get("substitution_count") or 0),
+            "warnings": [],
+        },
+        searchable_strings=searchable_strings,
+        native_indicators={
+            "provider_name": str(system_fields.get("ProviderName") or ""),
+            "channel": str(system_fields.get("Channel") or "") or channel_hint_from_path(context.path),
+            "channel_hint_source": "binxml-system" if system_fields.get("Channel") else "filename",
+            "computer": str(system_fields.get("Computer") or ""),
+            "command_line": first_promoted_value(event_data, "CommandLine", "ProcessCommandLine", "ScriptBlockText"),
+            "process_name": first_promoted_value(event_data, "NewProcessName", "ProcessName", "Image"),
+            "source_ip": first_promoted_value(event_data, "IpAddress", "SourceAddress", "SourceIp", "SourceNetworkAddress"),
+            "string_count": len(searchable_strings),
+            "promoted_system_field_count": len(system_fields),
+            "promoted_event_data_field_count": len(event_data),
+            "field_source": "decoded-binxml",
+        },
+        raw_preview=str(parts["rendered"])[:2000],
+        created_filetime=created_filetime,
+        timestamp_source=timestamp_source,
+        event_data_source=str(parts["event_data_source"]),
+    )
+
+
+def _token_scan_record_fields(
+    context: NativeEvtxFileContext,
+    candidate: NativeEvtxRecordCandidate,
+    chunk: bytes | None,
+    chunk_header: Mapping[str, object] | None,
+) -> _NativeRecordFields:
+    """Fields of a record its chunk decoder could not read: BinXML token scan plus recovered strings."""
+    payload = candidate.record_blob[EVTX_RECORD_HEADER_SIZE:]
+    binxml = parse_native_evtx_binxml(payload)
+    chunk_data, relative = _record_chunk(context, candidate.offset, chunk, chunk_header)
+    system_decode = (
+        decode_evtx_system_section(chunk_data, relative, template_cache=context.legacy_template_cache)
+        if chunk_data and relative >= 0
+        else {"profile_version": "evtx-system-decode-v1", "status": "not-attempted", "system_fields": {}, "value_fields": []}
+    )
+    if system_decode["value_fields"]:
+        binxml = {**binxml, "value_fields": [*system_decode["value_fields"], *list_field(binxml, "value_fields")]}
+    promoted = native_evtx_promoted_fields(binxml)
+    binxml_strings = [str(item.get("text") or "") for item in binxml.get("value_fields", []) if item.get("text")]
+    searchable_strings = unique_texts([*binxml_strings, *extract_utf16le_strings(payload)])
+    native_indicators = merge_native_evtx_promoted_fields(
+        native_evtx_indicators(searchable_strings, context.path),
+        promoted,
+    )
+    native_indicators["field_source"] = "legacy-token-scan"
+    return _NativeRecordFields(
+        binxml=binxml,
+        promoted=promoted,
+        system_decode=system_decode,
+        searchable_strings=searchable_strings,
+        native_indicators=native_indicators,
+        raw_preview=str(binxml.get("rendered_preview") or "")
+        or native_evtx_message_preview(native_indicators, searchable_strings),
+        created_filetime=read_u64(candidate.record_blob, 16),
+        timestamp_source="record-header",
+        event_data_source="",
+    )
+
+
+def _record_chunk(
+    context: NativeEvtxFileContext, offset: int, chunk: bytes | None, chunk_header: Mapping[str, object] | None
+) -> tuple[bytes, int]:
+    """``(chunk bytes, record offset in the chunk)``; a record outside any chunk gets its 64 KiB slot."""
+    if chunk is not None:
+        return chunk, offset - int(chunk_header.get("chunk_offset") or 0) if chunk_header else -1
+    if offset < EVTX_FILE_HEADER_SIZE:
+        return b"", -1
+    chunk_offset = EVTX_FILE_HEADER_SIZE + ((offset - EVTX_FILE_HEADER_SIZE) // EVTX_CHUNK_SIZE) * EVTX_CHUNK_SIZE
+    if chunk_offset != context.legacy_chunk_offset:
+        context.legacy_chunk_data = bytes(context.blob[chunk_offset : chunk_offset + EVTX_CHUNK_SIZE])
+        context.legacy_chunk_offset = chunk_offset
+        context.legacy_template_cache = {}
+    return context.legacy_chunk_data, offset - chunk_offset
+
+
+def _next_record_sequence(context: NativeEvtxFileContext, record_id: int, record_state: str) -> dict[str, object]:
+    """Count the record under its state and place it in the live record id sequence."""
+    context.bump(f"{record_state}_record_count")
+    if record_state not in EVTX_SEQUENCED_RECORD_STATES:
+        return {"status": f"not-sequenced-{record_state}", "previous_record_id": "", "gap": 0}
+    sequence = native_evtx_sequence(record_id, context.previous_record_id)
+    context.previous_record_id = record_id or context.previous_record_id
+    return sequence
+
+
+def _promoted_field_blocks(promoted: Mapping[str, object]) -> dict[str, object]:
+    invalid_keys = list(promoted.get("event_data_invalid_keys") or [])
+    return {
+        "binxml_system_fields": dict(promoted["system_fields"]),
+        "binxml_event_data_fields": dict(promoted["event_data_fields"]),
+        "event_data_invalid_keys": invalid_keys,
+        "event_data_key_invalid": bool(invalid_keys),
+        **({"event_data_key_status": "template-undecoded"} if invalid_keys else {}),
+        "binxml_event_data_sequence": list(promoted["event_data_sequence"]),
+        "binxml_event_data_values_by_name": dict(promoted["event_data_values_by_name"]),
+        "binxml_user_data_fields": dict(promoted["user_data_fields"]),
+    }
+
+
+def _add_full_detail_blocks(details: dict[str, object]) -> None:
+    """Report, citation and readiness blocks; each reads the blocks added before it."""
     details["evtx_record_provenance"] = native_evtx_record_provenance(details)
     details["evtx_native_parse_profile"] = native_evtx_native_parse_profile(details)
     details["evtx_message_rendering_profile"] = native_evtx_message_rendering_profile(details)
@@ -769,6 +858,3 @@ def build_native_evtx_event_record(
     details["commercial_uplift_evidence"] = native_evtx_commercial_uplift_evidence(details)
     details["evtx_report_citation_manifest"] = native_evtx_report_citation_manifest(details)
     details["evtx_report_citation_manifest_hash"] = details["evtx_report_citation_manifest"]["manifest_sha256"]
-    details["commercial_grade_ready"] = details["evtx_report_grade_assessment"]["report_grade_ready"]
-    details["commercial_grade_blockers"] = list(details["evtx_report_grade_assessment"]["blockers"])
-    return event_record(path, "eventlog-event", details)
