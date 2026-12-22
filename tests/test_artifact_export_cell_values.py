@@ -69,3 +69,27 @@ def test_escape_like_text_and_carriage_returns_read_back_verbatim(tmp_path: Path
     cells, _, _ = _export(tmp_path, values)
 
     assert [text for _, text in cells] == values
+
+
+def test_text_past_the_cell_limit_is_cut_with_a_mark_and_counted_on_the_cover(tmp_path: Path) -> None:
+    values = ["가" * 32_767, "가" * 32_768, "\U0001f600" * 20_000, "\r" * 32_767]
+
+    cells, cover, stats = _export(tmp_path, values)
+
+    texts = [text for _, text in cells]
+    assert texts[0] == values[0]
+    for value, text in zip(values[1:], texts[1:], strict=True):
+        kept, _, mark = text.partition("…[")
+        assert kept and value.startswith(kept)
+        assert mark == f"셀 글자 수 한도로 잘림, 전체 {len(value)}자]"
+        assert len(text.encode("utf-16-le")) // 2 <= 32_767
+    assert stats["cut_text_cells"] == 3
+    assert stats["sheets"][0]["cut_text_cells"] == 3
+    assert "3개 셀" in cover["긴 글자 잘림"]
+
+
+def test_cover_says_when_no_text_was_cut(tmp_path: Path) -> None:
+    _, cover, stats = _export(tmp_path, ["짧은 값"])
+
+    assert stats["cut_text_cells"] == 0
+    assert cover["긴 글자 잘림"] == "없음"
