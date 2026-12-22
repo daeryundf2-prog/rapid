@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -18,6 +18,7 @@ from .ti_policy import (
 from .tokens import (
     HASH_RE,
     URL_RE,
+    domain_indicator_status,
     hash_type,
     indicator_compare_key,
     normalize_url,
@@ -53,9 +54,7 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
             "validation_status": "analyst-feed-provenance-review-required",
         }
         feed_rows = []
-        for row in rows:
-            raw_value = str(row.get("value") or "")
-            indicator_type = normalize_feed_type(str(row.get("type") or raw_value))
+        for row, indicator_type, raw_value in feed_indicators(rows):
             value = normalize_feed_value(indicator_type, raw_value)
             if not value:
                 continue
@@ -90,18 +89,18 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
 
 def read_ti_json_with_metadata(path: Path) -> tuple[list[dict[str, object]], dict[str, object]]:
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(path.read_text(encoding="utf-8-sig"))
     except json.JSONDecodeError as exc:
         raise IndicatorSummaryError(f"invalid TI feed JSON: {path}") from exc
     if isinstance(payload, list):
-        return [dict(item) for item in payload if isinstance(item, Mapping)], {}
+        return ti_json_rows(payload), {}
     if isinstance(payload, Mapping):
         metadata = {}
         raw_metadata = payload.get("feed") or payload.get("plugin") or payload.get("metadata")
         if isinstance(raw_metadata, Mapping):
             metadata = dict(raw_metadata)
         if isinstance(payload.get("indicators"), list):
-            return [dict(item) for item in payload["indicators"] if isinstance(item, Mapping)], metadata
+            return ti_json_rows(payload["indicators"]), metadata
         return [
             {"value": key, **dict(value)}
             for key, value in payload.items()
@@ -110,14 +109,27 @@ def read_ti_json_with_metadata(path: Path) -> tuple[list[dict[str, object]], dic
     raise IndicatorSummaryError(f"TI feed JSON must be a list or object: {path}")
 
 
+def ti_json_rows(items: Sequence[object]) -> list[dict[str, object]]:
+    """Rows of a JSON indicator list: objects, and bare strings that are an address, host name, URL or hash."""
+    rows: list[dict[str, object]] = []
+    for item in items:
+        if isinstance(item, Mapping):
+            rows.append(dict(item))
+        elif isinstance(item, str) and (
+            normalize_feed_type("", item) != "domain" or domain_indicator_status(item.strip()) == "accept"
+        ):
+            rows.append({"value": item})
+    return rows
+
+
 def read_ti_csv(path: Path) -> list[dict[str, object]]:
-    with path.open("r", encoding="utf-8", newline="") as handle:
+    with path.open("r", encoding="utf-8-sig", newline="") as handle:
         return [dict(row) for row in csv.DictReader(handle)]
 
 
 def read_ti_text(path: Path) -> list[dict[str, object]]:
     rows = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in path.read_text(encoding="utf-8-sig", errors="replace").splitlines():
         value = line.strip()
         if not value or value.startswith("#"):
             continue
@@ -190,16 +202,34 @@ def build_ti_feed_manifest(*, feed_source: Mapping[str, object], feed_rows: Sequ
     return {**manifest_core, "manifest_hash": stable_ioc_ti_sha256(manifest_core)}
 
 
-def normalize_feed_type(value: str) -> str:
-    normalized = value.strip().lower()
-    if normalized in {"ipv4", "ip-address", "address"}:
-        return "ip"
-    if normalized in {"hostname", "host", "fqdn"}:
-        return "domain"
-    if normalized in {"uri"}:
-        return "url"
-    if normalized in {"md5", "sha1", "sha256", "url", "domain", "ip"}:
-        return normalized
+# WHY: feed formats name one type differently: STIX 2.1 observables and hash algorithms, MISP attributes, plain spellings.
+FEED_TYPE_NAMES = {
+    **dict.fromkeys(("ip", "ipv4", "ipv6", "ip-address", "address", "ipv4-addr", "ipv6-addr", "ip-src", "ip-dst"), "ip"),
+    **dict.fromkeys(("domain", "hostname", "host", "fqdn", "domain-name"), "domain"),
+    **dict.fromkeys(("url", "uri"), "url"),
+    "md5": "md5",
+    **dict.fromkeys(("sha1", "sha-1"), "sha1"),
+    **dict.fromkeys(("sha256", "sha-256"), "sha256"),
+}
+
+
+def feed_indicators(rows: Sequence[Mapping[str, object]]) -> Iterator[tuple[Mapping[str, object], str, str]]:
+    """``(row, indicator type, raw value)`` per indicator; a MISP composite (``ip-dst|port``) gives each known part."""
+    for row in rows:
+        stated, value = str(row.get("type") or "").strip().lower(), str(row.get("value") or "")
+        names, values = stated.split("|"), value.split("|")
+        parts = [(FEED_TYPE_NAMES[name], part) for name, part in zip(names, values) if name in FEED_TYPE_NAMES]
+        if len(names) == 1 or len(names) != len(values) or not parts:
+            parts = [(normalize_feed_type(stated, value), value)]
+        for indicator_type, part in parts:
+            yield row, indicator_type, part
+
+
+def normalize_feed_type(stated: str, value: str) -> str:
+    """The extractor's type for a feed row: the stated one when it is known, else the one the value has the form of."""
+    known = FEED_TYPE_NAMES.get(stated.strip().lower())
+    if known:
+        return known
     text = value.strip()
     if URL_RE.search(text):
         return "url"

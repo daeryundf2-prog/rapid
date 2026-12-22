@@ -767,7 +767,7 @@ def add_keyword(output: list[str], seen: set[str], keyword: object) -> None:
 def read_keyword_pack_file(path: Path) -> object:
     resolved = path.expanduser().resolve()
     try:
-        return json.loads(resolved.read_text(encoding="utf-8"))
+        return json.loads(resolved.read_text(encoding="utf-8"), parse_float=str)
     except FileNotFoundError as exc:
         raise KeywordPackError(f"keyword pack file not found: {resolved}") from exc
     except json.JSONDecodeError as exc:
@@ -776,22 +776,23 @@ def read_keyword_pack_file(path: Path) -> object:
 
 def keywords_from_payload(payload: object) -> Iterable[str]:
     if isinstance(payload, list):
-        for item in payload:
-            if isinstance(item, str):
-                yield item
+        yield from _keyword_texts(payload)
         return
     if isinstance(payload, Mapping):
         keywords = payload.get("keywords")
         if isinstance(keywords, list):
-            for item in keywords:
-                if isinstance(item, str):
-                    yield item
+            yield from _keyword_texts(keywords)
         packs = payload.get("packs")
         if isinstance(packs, Mapping):
             for values in packs.values():
                 if isinstance(values, list):
-                    for item in values:
-                        if isinstance(item, str):
-                            yield item
+                    yield from _keyword_texts(values)
         return
     raise KeywordPackError("keyword pack JSON must be a list or object with a keywords list")
+
+
+def _keyword_texts(items: Iterable[object]) -> Iterable[str]:
+    """Text entries, and numbers (an account or phone number written without quotes) as their digits."""
+    for item in items:
+        if isinstance(item, (str, int, float)) and not isinstance(item, bool):
+            yield str(item)

@@ -28,6 +28,7 @@ import re
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+from urllib.parse import unquote
 
 from .case_db import CaseDatabase, open_case_database
 
@@ -51,7 +52,8 @@ def verify_frametrace_package(package_dir: Path) -> dict[str, object]:
 
     Returns a machine-readable verification payload. ``status`` is one of
     ``verified``, ``mismatch`` (one or more listed files differ or are
-    missing), or ``incomplete`` (manifest itself missing/unreadable).
+    missing), or ``incomplete`` (``manifest.sha256`` lists no file, or not a video index the
+    import reads; that file is an entry with status ``not-in-checksum``).
     """
     package_dir = Path(package_dir).expanduser().resolve()
     if not package_dir.is_dir():
@@ -95,9 +97,27 @@ def verify_frametrace_package(package_dir: Path) -> dict[str, object]:
         entries.append(entry)
 
     listed = {rel for rel, _ in checksum_entries}
+    listed_files = {safe_package_member(package_dir, rel) for rel in listed}
+    unlisted_count = 0
+    for name in (VIDEO_INDEX_NAME, VIDEO_JSONL_NAME):
+        index_path = package_dir / name
+        if name not in manifest_by_rel and index_path.is_file() and index_path.resolve() not in listed_files:
+            # WHY: the import reads its evidence rows from these files, so one without a digest in the list is a finding.
+            unlisted_count += 1
+            entries.append(
+                {
+                    "relative_path": name,
+                    "expected_sha256": "",
+                    "size_bytes": index_path.stat().st_size,
+                    "actual_sha256": sha256_file(index_path),
+                    "status": "not-in-checksum",
+                }
+            )
     extra_manifest_rows = sorted(rel for rel in manifest_by_rel if rel and rel not in listed)
     problem_count = sum(1 for entry in entries if entry["status"] != "ok")
     status = "verified" if problem_count == 0 and not extra_manifest_rows else "mismatch"
+    if not extra_manifest_rows and (not listed or problem_count == unlisted_count > 0):
+        status = "incomplete"
     return {
         "profile_version": FRAMETRACE_IMPORT_VERSION,
         "package_dir": str(package_dir),
@@ -109,13 +129,14 @@ def verify_frametrace_package(package_dir: Path) -> dict[str, object]:
         "manifest_only_entries": extra_manifest_rows,
         "status": status,
         "summary": {
-            "listed_file_count": len(entries),
+            "listed_file_count": len(checksum_entries),
             "verified_count": sum(1 for entry in entries if entry["status"] == "ok"),
             "mismatch_count": sum(1 for entry in entries if entry["status"] == "mismatch"),
             "missing_count": sum(1 for entry in entries if entry["status"] == "missing"),
             "unsafe_path_count": sum(1 for entry in entries if entry["status"] == "unsafe-path"),
             "manifest_disagreement_count": sum(1 for entry in entries if entry["status"] == "manifest-disagreement"),
             "manifest_only_count": len(extra_manifest_rows),
+            "unlisted_index_count": unlisted_count,
         },
     }
 
@@ -126,7 +147,7 @@ def parse_checksum_manifest(path: Path) -> list[tuple[str, str]]:
         text = path.read_text(encoding="utf-8")
     except OSError as exc:
         raise FrametraceImportError(f"could not read checksum manifest {path}: {exc}") from exc
-    for line_number, line in enumerate(text.splitlines(), start=1):
+    for line_number, line in enumerate(text.split("\n"), start=1):
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
@@ -193,6 +214,7 @@ def read_video_index(package_dir: Path) -> list[dict[str, object]]:
     if jsonl_path.is_file():
         if jsonl_path.stat().st_size > VIDEO_INDEX_LIMIT_BYTES:
             raise FrametraceImportError(f"{VIDEO_JSONL_NAME} exceeds bounded-read limit")
+        # WHY: the JSON Lines format ends a row at \n only; splitlines() also cuts at U+2028 or U+0085 inside a value.
         for line in jsonl_path.read_text(encoding="utf-8").split("\n"):
             if not line.strip():
                 continue
@@ -216,8 +238,12 @@ def video_source_path(video: Mapping[str, object], package_dir: Path) -> str:
         if member is not None:
             return str(member)
     file_url = str(video.get("file_url") or "").strip()
-    if file_url.startswith("file://"):
-        return file_url.removeprefix("file://")
+    if file_url.lower().startswith("file://"):
+        host, slash, path = file_url[len("file://") :].partition("/")
+        path = unquote(slash + path)
+        if re.match(r"/[A-Za-z]:(?:/|$)", path):
+            path = path[1:]
+        return path if host.lower() in ("", "localhost") else f"//{host}{path}"
     return file_url
 
 

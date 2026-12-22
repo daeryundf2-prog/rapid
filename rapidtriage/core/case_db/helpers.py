@@ -11,7 +11,12 @@ from typing import Any
 from ..compare import stable_payload_sha256
 from ..docs import extract_text
 from ..submission import compute_hashes
-from ..textnorm import normalize_nfc, normalize_search_term, normalize_search_text
+from ..textnorm import (
+    json_search_text,
+    normalize_nfc,
+    normalize_search_term,
+    normalize_search_text,
+)
 from .base import (
     CaseDatabaseError,
 )
@@ -663,7 +668,7 @@ def worker_record_index_text(artifact: Mapping[str, object]) -> str:
         "raw": raw,
         "metadata": artifact_search_metadata(artifact),
     }
-    return json.dumps(searchable, ensure_ascii=False, sort_keys=True)
+    return json_search_text(json.dumps(searchable, ensure_ascii=False, sort_keys=True))
 
 
 def parse_json_object(value: object) -> dict[str, object]:

@@ -241,6 +241,12 @@ def merge_jumplist_candidate(parent: Mapping[str, object], child: Mapping[str, o
     merged = dict(parent)
     merged.update(child)
     merged.setdefault("application_id_hash", parent.get("application_id_hash", ""))
+    stream_name = str(child.get("stream_name") or "")
+    if "entry_number" in child:
+        merged.setdefault("entry_id", child["entry_number"])
+    elif re.fullmatch(r"[0-9a-fA-F]{1,8}", stream_name):
+        # WHY: in the automaticDestinations-ms format an LNK stream is named by its DestList entry number in hex.
+        merged.setdefault("entry_id", int(stream_name, 16))
     merged.setdefault("entry_id", child.get("destlist_entry_index_candidate", child.get("index", "")))
     merged.setdefault("entry_offset", child.get("destlist_entry_offset_candidate", child.get("entry_offset", "")))
     merged.setdefault("target_path", child.get("target_path", child.get("destlist_path_candidate", child.get("path_candidate", ""))))

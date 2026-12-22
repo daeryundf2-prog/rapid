@@ -77,29 +77,16 @@ def ese_normalized_fields(row: Mapping[str, object]) -> dict[str, str]:
 
 def infer_ese_family(row: Mapping[str, object]) -> str:
     explicit = first_value(row, ESE_FIELD_ALIASES["ese_family"])
-    explicit_text = normalize_field_value(explicit) if explicit is not None else ""
-    haystack = " ".join(
-        str(value)
-        for key, value in row.items()
-        if key.lower().endswith(
-            (
-                "artifact_type",
-                "parser",
-                "source_path",
-                "path",
-                "source_format",
-                "table_name",
-                "tablename",
-            )
-        )
-    ).lower()
-    combined = f"{explicit_text} {haystack}"
-    if any(marker in combined for marker in ("srum", "srudb", "sru/")):
-        return "srum"
-    if any(marker in combined for marker in ("windows.edb", "windows-search", "windows search", "systemindex")):
-        return "windows-edb"
-    if explicit_text in {"srum", "windows-edb", "windows-search"}:
-        return "windows-edb" if explicit_text == "windows-search" else explicit_text
+    names, paths = (
+        " ".join(str(value) for key, value in row.items() if key.lower().endswith(suffixes)).lower()
+        for suffixes in (("artifact_type", "parser", "source_format", "table_name", "tablename"), ("path",))
+    )
+    # WHY: Windows Search indexes files of any name, so a row's item path (.../sru/srudb.dat) is the weakest evidence of its table.
+    for text in (normalize_field_value(explicit) if explicit is not None else "", names, paths):
+        if any(marker in text for marker in ("srum", "srudb", "sru/")):
+            return "srum"
+        if any(marker in text for marker in ("windows.edb", "windows-edb", "windows-search", "windows search", "systemindex")):
+            return "windows-edb"
     return ""
 
 

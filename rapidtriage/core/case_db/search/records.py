@@ -5,6 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from ...textnorm import json_search_text
 from ..helpers import (
     artifact_match_source,
     artifact_search_metadata,
@@ -202,7 +203,7 @@ def search_artifacts_scan(
     matches = []
     for row in rows:
         data_json = artifact_row_data_json(row)
-        haystack = " ".join(str(value or "") for value in (row["artifact_type"], row["title"], row["summary"], data_json))
+        haystack = " ".join(str(value or "") for value in (row["artifact_type"], row["title"], row["summary"], json_search_text(data_json)))
         hits = matched_keywords(haystack, keywords)
         if not hits:
             continue
@@ -247,7 +248,7 @@ def search_artifacts_fts(
             _artifact_match(
                 row,
                 artifact_row_data_json(row),
-                matched_keywords(f"{row['title']} {row['summary']} {row['snippet']}", keywords),
+                matched_keywords(f"{row['title']} {row['summary']} {json_search_text(row['snippet'])}", keywords),
                 str(row["summary"] or row["snippet"] or row["artifact_type"]),
             )
         )

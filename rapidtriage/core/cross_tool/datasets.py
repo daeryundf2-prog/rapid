@@ -122,15 +122,7 @@ def iter_rows(path: Path, *, max_rows: int) -> Iterable[dict[str, object]]:
         return
     if file_format == "jsonl":
         with path.open("r", encoding="utf-8", errors="replace") as handle:
-            for index, line in enumerate(handle):
-                if index >= max_rows:
-                    break
-                line = line.strip()
-                if not line:
-                    continue
-                item = json.loads(line)
-                if isinstance(item, Mapping):
-                    yield flatten_mapping(item)
+            yield from rows_from_items((json.loads(line) for line in handle if line.strip()), max_rows=max_rows)
         return
     if file_format == "csv":
         with path.open("r", encoding="utf-8-sig", errors="replace", newline="") as handle:
@@ -148,15 +140,18 @@ def rows_from_json(raw: object, *, max_rows: int) -> Iterable[dict[str, object]]
     if isinstance(raw, list):
         candidates = raw
     elif isinstance(raw, Mapping):
-        for key in ("artifacts", "events", "results", "records", "rows", "indicators", "candidates"):
-            value = raw.get(key)
-            if isinstance(value, list):
-                candidates = value
-                break
-        if not candidates:
-            candidates = [raw]
+        members = [
+            value
+            for key in ("artifacts", "events", "results", "records", "rows", "indicators", "candidates")
+            if isinstance(value := raw.get(key), list)
+        ]
+        candidates = next(filter(None, members), []) if members else [raw]
+    yield from rows_from_items(candidates, max_rows=max_rows)
+
+
+def rows_from_items(items: Iterable[object], *, max_rows: int) -> Iterable[dict[str, object]]:
     emitted = 0
-    for item in candidates:
+    for item in items:
         if isinstance(item, Mapping):
             for row in rows_from_mapping(item):
                 if emitted >= max_rows:

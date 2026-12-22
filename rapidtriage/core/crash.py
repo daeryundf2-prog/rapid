@@ -57,9 +57,8 @@ def list_crash_reports(*, output_dir: Path | None = None, limit: int = 50) -> di
         if len(reports) >= limit:
             break
         try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-            reports.append(summarize_crash_report(path, payload))
-        except (OSError, json.JSONDecodeError):
+            reports.append(summarize_crash_report(path, _load_crash_report(path)))
+        except (OSError, ValueError):
             continue
     dashboard = build_crash_trend_dashboard(reports, directory=directory)
     return {
@@ -76,6 +75,14 @@ def list_crash_reports(*, output_dir: Path | None = None, limit: int = 50) -> di
     }
 
 
+def _load_crash_report(path: Path) -> dict[str, object]:
+    """The report object; ``ValueError`` for a file that is not UTF-8 JSON or not an object."""
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError(f"crash report is not a JSON object: {path.name}")
+    return payload
+
+
 def _existing_reports_by_mtime(directory: Path) -> list[tuple[float, Path]]:
     """``(mtime, path)`` per report; one pruned between glob() and stat() is skipped, not an error."""
     found: list[tuple[float, Path]] = []
@@ -90,8 +97,8 @@ def _existing_reports_by_mtime(directory: Path) -> list[tuple[float, Path]]:
 def read_crash_report(crash_id: str, *, output_dir: Path | None = None) -> dict[str, object]:
     path = resolve_crash_report_path(crash_id, output_dir=output_dir)
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        payload = _load_crash_report(path)
+    except (OSError, ValueError) as exc:
         raise FileNotFoundError(f"failed to read crash report {crash_id}") from exc
     return {"path": str(path), "summary": summarize_crash_report(path, payload), "payload": payload}
 

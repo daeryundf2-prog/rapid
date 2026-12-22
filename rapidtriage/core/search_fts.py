@@ -47,7 +47,7 @@ from .search import (
     normalize_document_extraction_error,
 )
 from .search_budget import SearchBudget, SourceScan
-from .textnorm import normalize_nfc, normalize_search_text
+from .textnorm import json_search_text, normalize_nfc, normalize_search_text
 
 ARTIFACT_SOURCE_LOCATOR_KEY = "source_locator"
 INDICATOR_PARSER_NAME = "rapidtriage-indicators"
@@ -286,7 +286,7 @@ def build_candidate_query(
     those tokens form a phrase whose last token is a prefix. A needle that is
     one token opening inside a word expands to the vocabulary terms that
     contain it. ``""`` means no row can match; ``None`` means the table must
-    be walked (custom tokenizer, untokenizable needle, or more than
+    be walked (custom tokenizer, untokenizable needle, control character, or more than
     ``MAX_EXPANDED_TERMS`` terms).
     """
     table_sql = connection.execute(
@@ -299,7 +299,8 @@ def build_candidate_query(
     total = 0
     for needle in (needle for keyword in needles for needle in keyword):
         tokens = list(needle_tokens.get(needle) or [])
-        if not tokens:
+        # WHY: artifact_fts indexes JSON text, where a tab before "kim" is the two characters \\t and the token is "tkim".
+        if not tokens or any(char < " " for char in needle):
             return None
         anchored = tokens if not _starts_inside_token(needle) else tokens[1:]
         if anchored:
@@ -672,7 +673,7 @@ def _files(connection: sqlite3.Connection, context: _SearchContext, scan: Source
         candidate = candidates.get(ordinal)
         if candidate is None:
             continue
-        haystack = json.dumps(candidate, ensure_ascii=False)
+        haystack = json_search_text(json.dumps(candidate, ensure_ascii=False))
         matched = context.matched(haystack)
         if not matched:
             continue
@@ -725,7 +726,7 @@ def _artifacts(connection: sqlite3.Connection, context: _SearchContext, scan: So
         path = str(stored.get("path", ""))
         if not collector.accepts_path(path):
             continue
-        haystack = json.dumps(stored, ensure_ascii=False)
+        haystack = json_search_text(json.dumps(stored, ensure_ascii=False))
         matched = context.matched(haystack)
         if not matched:
             continue
@@ -766,7 +767,7 @@ def _indicators(connection: sqlite3.Connection, context: _SearchContext, scan: S
         if not isinstance(details, Mapping) or not isinstance(details.get("raw"), Mapping):
             continue
         raw = dict(details["raw"])
-        haystack = json.dumps(raw, ensure_ascii=False)
+        haystack = json_search_text(json.dumps(raw, ensure_ascii=False))
         matched = context.matched(haystack)
         if not matched:
             continue
@@ -822,7 +823,7 @@ def _timeline(connection: sqlite3.Connection, context: _SearchContext, scan: Sou
             "path": path,
             "summary": row["description"],
         }
-        haystack = json.dumps(event, ensure_ascii=False)
+        haystack = json_search_text(json.dumps(event, ensure_ascii=False))
         matched = context.matched(haystack)
         if not matched:
             continue
