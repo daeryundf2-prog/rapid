@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import functools
+import re
 from collections.abc import Mapping, MutableMapping, Sequence
 from dataclasses import dataclass
 
@@ -173,6 +175,15 @@ def match_hashes(needles: Sequence[str], file_hash: str | None) -> list[str]:
     return [needle for needle in needles if needle == file_hash]
 
 
+@functools.lru_cache(maxsize=1024)
+def _domain_pattern(folded: str) -> re.Pattern[str]:
+    """``folded`` as a whole domain name or the end of one: ``t.co`` in ``a.t.co/x``, not in ``microsoft.com``."""
+    # WHY: RFC 1034 3.5 labels are ASCII letters, digits and hyphens; Korean text joins particles directly to a domain.
+    before = "(?<![a-z0-9_-])" if folded[:1].isalnum() else ""
+    after = r"(?![a-z0-9-]|\.[a-z0-9])" if folded[-1:].isalnum() else ""
+    return re.compile(before + re.escape(folded) + after)
+
+
 def match_domains(needles: Sequence[str], domains: Sequence[str], urls: Sequence[str], texts: Sequence[str]) -> list[str]:
     matched: list[str] = []
     for needle in needles:
@@ -180,9 +191,6 @@ def match_domains(needles: Sequence[str], domains: Sequence[str], urls: Sequence
         if any(domain == folded or domain.endswith(f".{folded}") for domain in domains):
             matched.append(needle)
             continue
-        if any(folded in url for url in urls):
-            matched.append(needle)
-            continue
-        if any(folded in text for text in texts):
+        if any(folded in value and _domain_pattern(folded).search(value) for value in (*urls, *texts)):
             matched.append(needle)
     return matched

@@ -89,6 +89,20 @@ class YaraTextRuleTests(RuleFileCase):
                 self.load("r.yar", text)
 
 
+class DomainRuleTests(RuleFileCase):
+    def test_a_domain_term_is_a_whole_name_or_a_parent_domain(self) -> None:
+        """RFC 1034 3.1, 3.5: a domain name is a sequence of labels, so ``t.co`` is no part of ``microsoft.com``."""
+        rules = self.load("r.yaml", "- id: a\n  domain: t.co\n")
+        for text, expected in (
+            ("https://t.co/x", True), ("https://a.t.co:443/x", True), ("see T.CO.", True), ("mail k@t.co now", True),
+            ("t.co\uc5d0\uc11c \ubc1b\uc74c", True), ("https://good.example/?next=t.co", True), ("t.co_saved", True),
+            ("https://microsoft.com/index", False), ("microsoft.com", False), ("https://t.co.example/", False),
+            ("t.com", False), ("my-t.co", False), ("at.co", False),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(self.matched(rules, text), ["a"] if expected else [])
+
+
 class YamlRuleTests(RuleFileCase):
     def test_nested_rule_file(self) -> None:
         text = """
