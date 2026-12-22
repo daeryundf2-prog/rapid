@@ -7,12 +7,24 @@ import hashlib
 import re
 import sqlite3
 from collections.abc import Mapping
+from fractions import Fraction
 from pathlib import Path
 
 from ....core.sqlite_snapshot import sqlite_snapshot_reference
 from ..._markup import strip_certain_tags
 from ..._shared import mapping_field, read_prefix
 from ..common import open_sqlite_snapshot
+
+UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
+UNIX_2101_MICROSECONDS = 4_133_980_800_000_000
+# WHY: format: (parse status, value it must exceed, seconds from its epoch to 1970, units per second), largest numbers first.
+SQLITE_NUMERIC_TIMES = (
+    ("windows-filetime-100ns", 11_644_473_600_000_000, 11_644_473_600, 10_000_000),
+    ("webkit-microseconds", 11_644_473_600_000, 11_644_473_600, 1_000_000),
+    ("unix-microseconds", 100_000_000_000_000, 0, 1_000_000),
+    ("unix-milliseconds", 100_000_000_000, 0, 1_000),
+    ("unix-seconds", 0, 0, 1),
+)
 
 
 def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: int = 80) -> dict[str, object]:
@@ -359,25 +371,12 @@ def normalize_sqlite_time_value(value: object) -> dict[str, object]:
 def parse_numeric_timestamp(text: str) -> dict[str, object] | None:
     if not re.fullmatch(r"-?\d+(?:\.\d+)?", text):
         return None
-    try:
-        value = float(text)
-    except ValueError:
-        return None
-    candidates: list[tuple[str, float]] = []
-    if value > 11_644_473_600_000_000:
-        candidates.append(("windows-filetime-100ns", (value - 116_444_736_000_000_000) / 10_000_000))
-    if value > 11_644_473_600_000:
-        candidates.append(("webkit-microseconds", (value / 1_000_000) - 11_644_473_600))
-    if value > 1_000_000_000_000:
-        candidates.append(("unix-milliseconds", value / 1_000))
-    if 0 < value < 4_102_444_800:
-        candidates.append(("unix-seconds", value))
-    for parse_status, seconds in candidates:
-        try:
-            moment = dt.datetime.fromtimestamp(seconds, dt.timezone.utc)
-        except (OverflowError, OSError, ValueError):
-            continue
-        if 1970 <= moment.year <= 2100:
+    # WHY: a FILETIME has 18 digits and float keeps 15, so float arithmetic moves the timestamp by microseconds.
+    value = Fraction(text)
+    for parse_status, lowest, epoch_seconds, units_per_second in SQLITE_NUMERIC_TIMES:
+        micros = (value / units_per_second - epoch_seconds) * 1_000_000 // 1
+        if value > lowest and 0 <= micros < UNIX_2101_MICROSECONDS:
+            moment = UNIX_EPOCH + dt.timedelta(microseconds=micros)
             return {"iso8601": moment.isoformat(), "parse_status": parse_status}
     return {"iso8601": None, "parse_status": "numeric-out-of-range"}
 
