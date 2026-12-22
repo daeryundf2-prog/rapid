@@ -151,7 +151,7 @@ def worker_diagnostics() -> dict[str, object]:
 
 @dataclass(frozen=True)
 class FieldPolicy:
-    """Traversal policy the JSONL worker applies, owned by ``indicators.py``."""
+    """Traversal policy the JSONL worker applies, owned by the ``indicators`` package."""
 
     max_scalar: int
     excluded_types: Iterable[str]
