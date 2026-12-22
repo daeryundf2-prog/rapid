@@ -8,7 +8,8 @@ import type { RunTree } from "../../api/runs";
 import { mockFetch, renderWithQuery } from "../case/testUtils";
 import { EvidenceTree } from "./EvidenceTree";
 import { LIVE_BANNER_FALLBACK, liveBannerText } from "./LiveRunBanner";
-import { buildTreeModel, filterEmptyNodes, type TreeModelNode } from "./model";
+import { buildTreeModel, filterEmptyNodes } from "./model";
+import type { TreeModelNode } from "./model/types";
 
 configure({ asyncUtilTimeout: 5000 });
 

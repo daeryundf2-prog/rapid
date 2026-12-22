@@ -44,14 +44,13 @@ import { TAG_MANAGER_COMMAND } from "../review/commands";
 import { FILE_TIME_QUALIFIER } from "../review/ReviewBoardCells";
 import { ReviewTagNodes } from "../review/ReviewTagNodes";
 import { type CaseTagState, useCaseTags } from "../review/tagStore";
+import { REVIEW_NODES, reviewCount } from "../tree/model";
 import {
   flagsPartialNotice,
   flagsUnavailableReason,
   NO_FLAGS_REASON,
-  REVIEW_NODES,
-  reviewCount,
   treeFlagsSection,
-} from "../tree/model";
+} from "../tree/model/flags";
 import { errorText } from "../viewer/useAsync";
 import { ErrorState } from "../views/ViewState";
 import "./stages.css";

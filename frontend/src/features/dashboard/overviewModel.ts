@@ -16,7 +16,8 @@ import {
   zoneName,
 } from "../../utils/time";
 import { associationSentence, canRehash, type Seal, unhashableSentence } from "../case/integrity";
-import { findTreeNode, type TreeModelNode } from "../tree/model";
+import { findTreeNode } from "../tree/model/questions";
+import type { TreeModelNode } from "../tree/model/types";
 import type { TimelineHistogramPayload } from "../views/histogram";
 
 const n = (value: number) => value.toLocaleString("ko-KR");

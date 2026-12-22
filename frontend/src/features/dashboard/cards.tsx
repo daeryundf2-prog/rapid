@@ -23,7 +23,7 @@ import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
 import { stepNameLabel } from "../stages/stepLabels";
-import { formatBytes, partitionLabel } from "../tree/model";
+import { formatBytes, partitionLabel } from "../tree/model/evidence";
 import { CardEmpty } from "./Card";
 import { type DisclosureItem, isNotice } from "./disclosures";
 import {

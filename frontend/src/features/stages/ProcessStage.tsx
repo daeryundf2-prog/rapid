@@ -52,7 +52,7 @@ import { DisclosuresCard } from "../dashboard/cards";
 import { PROBLEM_PREVIEW, ProblemsCard, SnapshotCard } from "../dashboard/caseCards";
 import { disclosureDigest, disclosureItems, runWarnings } from "../dashboard/disclosures";
 import { formatCount } from "../grid/gridUtils";
-import { formatBytes } from "../tree/model";
+import { formatBytes } from "../tree/model/evidence";
 import { ErrorState } from "../views/ViewState";
 import { RunPlanTable } from "./RunPlanTable";
 import { stepNameLabel, stepStatusLabel, stepWarningLabel } from "./stepLabels";

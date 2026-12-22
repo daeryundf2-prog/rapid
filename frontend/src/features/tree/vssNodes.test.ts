@@ -6,7 +6,8 @@ import { describe, expect, it } from "vitest";
 import { TIMESTAMP_KIND_LABELS } from "../../utils/timeKinds";
 import { FALLBACK_CATALOG } from "../flags/fallbackCatalog";
 import { sheetForType } from "../viewer/fieldSheets";
-import { DOMAINS, type DomainNodeDef, flattenDomainNodes } from "./domains";
+import { DOMAINS, flattenDomainNodes } from "./domains";
+import type { DomainNodeDef } from "./domains/targets";
 
 const VSS_TYPES = ["vss-shadow-copy", "vss-store-catalog"] as const;
 

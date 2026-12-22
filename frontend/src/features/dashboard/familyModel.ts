@@ -6,7 +6,7 @@
 import type { ReviewMapMark } from "../../api/caseDb";
 import type { RunTree, TreeNode } from "../../api/runs";
 import type { TimezoneChoice } from "../../utils/time";
-import type { TreeModelNode } from "../tree/model";
+import type { TreeModelNode } from "../tree/model/types";
 import type { TimelineHistogramPayload } from "../views/histogram";
 import { type Activity, type ActivityBar, activityBars, rangeLabel } from "./overviewModel";
 

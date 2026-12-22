@@ -13,15 +13,10 @@ import {
   removeChip,
 } from "../filters/filterModel";
 import { DOMAINS, flattenDomainNodes, targetKey } from "./domains";
-import {
-  buildTreeModel,
-  domainNodeCount,
-  domainRoute,
-  domainTotal,
-  fieldCount,
-  inventoryReason,
-  type TreeModelNode,
-} from "./model";
+import { buildTreeModel } from "./model";
+import { domainNodeCount, fieldCount, inventoryReason } from "./model/domainCounts";
+import { domainRoute, domainTotal } from "./model/domainNodes";
+import type { TreeModelNode } from "./model/types";
 
 const kind = (id: string, kindName: string, count: number, extra: Partial<TreeNode> = {}): TreeNode => ({
   id,

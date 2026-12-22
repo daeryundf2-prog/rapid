@@ -33,7 +33,7 @@ import { caseQueryKey, useCaseDetail } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
 import { summarizeRunRequest } from "../case/runSummary";
 import { EVIDENCE_TYPE_LABEL } from "../case/wizardModel";
-import { formatBytes } from "../tree/model";
+import { formatBytes } from "../tree/model/evidence";
 import { CardEmpty } from "./Card";
 
 const n = (value: number) => value.toLocaleString("ko-KR");

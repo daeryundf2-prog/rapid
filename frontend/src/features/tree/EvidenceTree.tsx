@@ -8,14 +8,11 @@ import { ErrorState } from "../views/ViewState";
 import { navigate } from "./adapter";
 import { targetKey } from "./domains";
 import { LiveRunBanner } from "./LiveRunBanner";
-import {
-  CHECKED_EMPTY_LABEL,
-  filterEmptyNodes,
-  flagCountsText,
-  flattenVisible,
-  type TreeModelNode,
-  UNKNOWN_COUNT,
-} from "./model";
+import { filterEmptyNodes, flattenVisible } from "./model";
+import { UNKNOWN_COUNT } from "./model/analysisCounts";
+import { CHECKED_EMPTY_LABEL } from "./model/domainNodes";
+import { flagCountsText } from "./model/flags";
+import type { TreeModelNode } from "./model/types";
 import { useTreePrefs } from "./treePrefs";
 import { useTreeState } from "./useTreeModel";
 import "../flags/flags.css";
