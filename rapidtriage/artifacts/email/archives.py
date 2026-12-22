@@ -27,7 +27,7 @@ from .sources import emlx_message_rows, mbox_rows, message_rows
 ZIP_MESSAGE_SUFFIXES = {".eml", ".emlx", ".mbox"}
 ZIP_CONTAINER_SUFFIXES = {".msg", ".pst", ".ost"}
 _READ_CHUNK = 1024 * 1024
-# WHY: a member's compressed stream raises its codec's own error; an unsupported method is NotImplementedError.
+# WHY: a damaged member's stream raises its codec's zlib.error, LZMAError or OSError, not BadZipFile (ZIP APPNOTE 4.4.5).
 MEMBER_READ_ERRORS = (zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError, ValueError, OSError)
 
 
@@ -63,8 +63,7 @@ def _archive_rows(path: Path, archive: zipfile.ZipFile) -> Iterator[ArtifactReco
             encrypted += 1
         else:
             members.append((info, name, suffix))
-    if any(suffix == ".mbox" for _, _, suffix in members) and _is_cloud_export(path, archive):
-        # The cloud provider reads the mailboxes of a Takeout or Purview export.
+    if any(suffix == ".mbox" for _, _, suffix in members) and _read_by_cloud_provider(path, archive):
         members = [member for member in members if member[2] != ".mbox"]
     if members:
         archive_sha256 = _sha256(path)
@@ -96,7 +95,8 @@ def _archive_rows(path: Path, archive: zipfile.ZipFile) -> Iterator[ArtifactReco
         )
 
 
-def _is_cloud_export(path: Path, archive: zipfile.ZipFile) -> bool:
+def _read_by_cloud_provider(path: Path, archive: zipfile.ZipFile) -> bool:
+    """Whether ``path`` is a Takeout or Purview export, whose mailboxes the cloud provider reads."""
     from ..cloud.scope import cloud_archive_signature
 
     names = [info.filename for info in archive.infolist() if not info.is_dir()]

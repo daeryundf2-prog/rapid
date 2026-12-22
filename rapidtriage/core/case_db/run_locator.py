@@ -509,7 +509,6 @@ class RunLocatorIndex:
                 index = self._inventory_index(stored_path)
                 if index is not None:
                     return {"collection": "files", "kind": "", "locator": f"/inventory/{index}"}
-                # A ZIP member is no scanned file: its row is the document listed under that path.
                 documents = [normalize_path_for_db(path) for path in self._docs_lists()[1]] if ARCHIVED_SOURCE_SEPARATOR in stored_path else []
                 if stored_path in documents:
                     return {"collection": "docs", "kind": "", "locator": f"/candidates/{documents.index(stored_path)}"}

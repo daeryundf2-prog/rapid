@@ -59,8 +59,8 @@ class DocumentCandidate:
     matched: bool = False
     matched_keywords: list[str] = field(default_factory=list)
     modified_at_origin: str = ""
-    # Mail attachments: ``{name, kind, size, status, reason}``; ``ok`` ones are part of the mail's text.
     attachments: list[dict[str, object]] = field(default_factory=list)
+    """Mail only: ``{name, kind, size, status, reason}``; ``ok`` ones are part of the mail's text."""
 
     def to_dict(self) -> dict[str, object]:
         attachments = {
