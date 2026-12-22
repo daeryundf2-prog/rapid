@@ -77,7 +77,9 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
             continue
         stats["mismatch_count"] += 1
         by_extension[actual_extension] = by_extension.get(actual_extension, 0) + 1
-        pending.append(_signature_mismatch_record(path, blob, content, expected_kinds, mismatch_direction))
+        pending.append(
+            _signature_mismatch_record(path, file_hashes(path), blob, content, expected_kinds, mismatch_direction)
+        )
     summary = {
         "scan_bytes_per_file": SIGNATURE_SCAN_LIMIT,
         "file_count_cap": None,
@@ -134,6 +136,7 @@ def _signature_mismatch_direction(
 
 def _signature_mismatch_record(
     path: Path,
+    source_hashes: Mapping[str, str],
     blob: bytes,
     content: Mapping[str, object],
     expected_kinds: frozenset[str] | None,
@@ -158,7 +161,7 @@ def _signature_mismatch_record(
             "reportability": "triage",
             "source_path": str(path.resolve()),
             "source_format": "filesystem-file",
-            "source_hashes": file_hashes(path),
+            "source_hashes": source_hashes,
             "source_size": stat_result.st_size,
             "source_file_mtime": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "actual_extension": path.suffix.lower(),

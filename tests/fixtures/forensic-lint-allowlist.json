@@ -19,11 +19,11 @@
     1,
     "Validates SYSTEMTIME calendar components before formatting the recorded values."
   ],
-  "DTZ001|rapidtriage/artifacts/windows/filesystem.py|<module>|30cd5687923a7b1a0204": [
+  "DTZ001|rapidtriage/artifacts/windows/filesystem/values.py|<module>|30cd5687923a7b1a0204": [
     1,
     "The FILETIME limit is a fixed calendar difference; no host conversion occurs."
   ],
-  "DTZ001|rapidtriage/artifacts/windows/filesystem.py|<module>|df87ecc1fdec22b876c8": [
+  "DTZ001|rapidtriage/artifacts/windows/filesystem/values.py|<module>|df87ecc1fdec22b876c8": [
     1,
     "The FILETIME limit is a fixed calendar difference; no host conversion occurs."
   ],
@@ -171,35 +171,35 @@
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|build_mft_inventory_record|ba221e87593bf62b098f": [
+  "split-open|rapidtriage/artifacts/windows/filesystem/ads.py|collect_ads_stream_artifacts|3997ea2201b96659ff2c": [
     1,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
   ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|build_ntfs_logfile_inventory_record|f773b0d6997b67cf5141": [
+  "split-open|rapidtriage/artifacts/windows/filesystem/indx.py|collect_ntfs_indx_artifacts|90ffd3eba3bceb238e3e": [
     1,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
   ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|build_usn_journal_inventory_record|ba221e87593bf62b098f": [
+  "split-open|rapidtriage/artifacts/windows/filesystem/logfile.py|build_ntfs_logfile_inventory_record|f773b0d6997b67cf5141": [
     1,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
   ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_ads_stream_artifacts|3997ea2201b96659ff2c": [
+  "split-open|rapidtriage/artifacts/windows/filesystem/mft_rows.py|build_mft_inventory_record|ba221e87593bf62b098f": [
     1,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
   ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_native_ntfs_artifacts|ba221e87593bf62b098f": [
+  "split-open|rapidtriage/artifacts/windows/filesystem/provider.py|collect_native_ntfs_artifacts|ba221e87593bf62b098f": [
     6,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
   ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_ntfs_indx_artifacts|90ffd3eba3bceb238e3e": [
-    1,
-    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
-  ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_recycle_bin_artifacts|35b867aa9a315de50731": [
+  "split-open|rapidtriage/artifacts/windows/filesystem/recycle_bin.py|collect_recycle_bin_artifacts|35b867aa9a315de50731": [
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
   ],
-  "split-open|rapidtriage/artifacts/windows/filesystem.py|collect_signature_mismatch_artifacts|b50ec1b0f5eee0d73fc5": [
+  "split-open|rapidtriage/artifacts/windows/filesystem/signature_mismatch.py|collect_signature_mismatch_artifacts|b50ec1b0f5eee0d73fc5": [
+    1,
+    "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
+  ],
+  "split-open|rapidtriage/artifacts/windows/filesystem/usn_rows.py|build_usn_journal_inventory_record|ba221e87593bf62b098f": [
     1,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
   ],
