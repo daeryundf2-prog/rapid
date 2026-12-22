@@ -22,9 +22,11 @@ from ..helpers import (
     optional_text,
 )
 from .service_profiles import (
+    MESSENGER_KEY_PREFIXES,
     chat_app_qc_prep_contracts,
     chat_app_qc_prep_item_numbers,
     chat_app_report_grade_assessment,
+    messenger_manifest_refs,
 )
 
 
@@ -126,51 +128,7 @@ def chat_app_commercial_uplift_evidence(
         else {"status": "not-attached", "commercial_grade_evidence": False}
     )
     messenger_manifest = mapping_or_empty(details.get("messenger_export_framework_manifest"))
-    kakaotalk_manifest = mapping_or_empty(details.get("kakaotalk_parser_manifest"))
-    kakaotalk_validation_plan = mapping_or_empty(details.get("kakaotalk_report_grade_validation_plan"))
-    whatsapp_manifest = mapping_or_empty(details.get("whatsapp_parser_manifest"))
-    whatsapp_validation_plan = mapping_or_empty(details.get("whatsapp_report_grade_validation_plan"))
-    telegram_manifest = mapping_or_empty(details.get("telegram_parser_manifest"))
-    telegram_validation_plan = mapping_or_empty(details.get("telegram_report_grade_validation_plan"))
-    signal_manifest = mapping_or_empty(details.get("signal_parser_manifest"))
-    signal_validation_plan = mapping_or_empty(details.get("signal_report_grade_validation_plan"))
-    extended_messenger_manifest = mapping_or_empty(details.get("extended_messenger_parser_manifest"))
-    extended_messenger_validation_plan = mapping_or_empty(details.get("extended_messenger_report_grade_validation_plan"))
-    manifest_hash = optional_text(messenger_manifest.get("manifest_sha256"))
-    kakaotalk_manifest_hash = optional_text(kakaotalk_manifest.get("manifest_sha256"))
-    kakaotalk_validation_plan_hash = optional_text(kakaotalk_validation_plan.get("manifest_sha256"))
-    whatsapp_manifest_hash = optional_text(whatsapp_manifest.get("manifest_sha256"))
-    whatsapp_validation_plan_hash = optional_text(whatsapp_validation_plan.get("manifest_sha256"))
-    telegram_manifest_hash = optional_text(telegram_manifest.get("manifest_sha256"))
-    telegram_validation_plan_hash = optional_text(telegram_validation_plan.get("manifest_sha256"))
-    signal_manifest_hash = optional_text(signal_manifest.get("manifest_sha256"))
-    signal_validation_plan_hash = optional_text(signal_validation_plan.get("manifest_sha256"))
-    extended_messenger_manifest_hash = optional_text(extended_messenger_manifest.get("manifest_sha256"))
-    extended_messenger_validation_plan_hash = optional_text(extended_messenger_validation_plan.get("manifest_sha256"))
-    if manifest_hash:
-        source_refs.append(f"messenger_manifest_sha256:{manifest_hash}")
-    if kakaotalk_manifest_hash:
-        source_refs.append(f"kakaotalk_parser_manifest_sha256:{kakaotalk_manifest_hash}")
-    if kakaotalk_validation_plan_hash:
-        source_refs.append(f"kakaotalk_report_grade_validation_plan_sha256:{kakaotalk_validation_plan_hash}")
-    if whatsapp_manifest_hash:
-        source_refs.append(f"whatsapp_parser_manifest_sha256:{whatsapp_manifest_hash}")
-    if whatsapp_validation_plan_hash:
-        source_refs.append(f"whatsapp_report_grade_validation_plan_sha256:{whatsapp_validation_plan_hash}")
-    if telegram_manifest_hash:
-        source_refs.append(f"telegram_parser_manifest_sha256:{telegram_manifest_hash}")
-    if telegram_validation_plan_hash:
-        source_refs.append(f"telegram_report_grade_validation_plan_sha256:{telegram_validation_plan_hash}")
-    if signal_manifest_hash:
-        source_refs.append(f"signal_parser_manifest_sha256:{signal_manifest_hash}")
-    if signal_validation_plan_hash:
-        source_refs.append(f"signal_report_grade_validation_plan_sha256:{signal_validation_plan_hash}")
-    if extended_messenger_manifest_hash:
-        source_refs.append(f"extended_messenger_parser_manifest_sha256:{extended_messenger_manifest_hash}")
-    if extended_messenger_validation_plan_hash:
-        source_refs.append(
-            f"extended_messenger_report_grade_validation_plan_sha256:{extended_messenger_validation_plan_hash}"
-        )
+    source_refs.extend(messenger_manifest_refs(details))
     return {
         "batch_id": "commercial-uplift-031-035",
         "item_numbers": item_numbers,
@@ -209,103 +167,18 @@ def chat_app_commercial_uplift_evidence(
             "max_sqlite_tables": MAX_SQLITE_TABLES,
             "max_chat_db_sample_rows": MAX_CHAT_DB_SAMPLE_ROWS,
             "table_summary_count": len(table_summaries),
-            "messenger_export_framework_manifest_hash": manifest_hash,
+            "messenger_export_framework_manifest_hash": optional_text(messenger_manifest.get("manifest_sha256")),
             "messenger_row_citation_present": bool(
-                isinstance(messenger_manifest.get("row_citation"), Mapping)
-                and messenger_manifest.get("row_citation", {}).get("row_hash")
+                mapping_or_empty(messenger_manifest.get("row_citation")).get("row_hash")
             ),
             "messenger_table_citation_count": int(messenger_manifest.get("table_citation_count") or 0),
-            "kakaotalk_parser_manifest_hash": kakaotalk_manifest_hash,
-            "kakaotalk_report_grade_validation_plan_hash": kakaotalk_validation_plan_hash,
-            "kakaotalk_report_grade_validation_ready_slot_count": int(
-                kakaotalk_validation_plan.get("ready_slot_count") or 0
-            ),
-            "kakaotalk_report_grade_validation_blocking_slot_count": int(
-                kakaotalk_validation_plan.get("blocking_slot_count") or 0
-            ),
-            "kakaotalk_source_row_citation_present": bool(
-                isinstance(kakaotalk_manifest.get("row_citation"), Mapping)
-                and kakaotalk_manifest.get("row_citation", {}).get("row_hash")
-            ),
-            "kakaotalk_review_viewer_controls_present": bool(
-                isinstance(kakaotalk_manifest.get("large_data_controls"), Mapping)
-                and kakaotalk_manifest.get("large_data_controls", {}).get("viewer_default")
-            ),
-            "whatsapp_parser_manifest_hash": whatsapp_manifest_hash,
-            "whatsapp_report_grade_validation_plan_hash": whatsapp_validation_plan_hash,
-            "whatsapp_report_grade_validation_ready_slot_count": int(
-                whatsapp_validation_plan.get("ready_slot_count") or 0
-            ),
-            "whatsapp_report_grade_validation_blocking_slot_count": int(
-                whatsapp_validation_plan.get("blocking_slot_count") or 0
-            ),
-            "whatsapp_source_row_citation_present": bool(
-                isinstance(whatsapp_manifest.get("row_citation"), Mapping)
-                and whatsapp_manifest.get("row_citation", {}).get("row_hash")
-            ),
-            "whatsapp_review_viewer_controls_present": bool(
-                isinstance(whatsapp_manifest.get("large_data_controls"), Mapping)
-                and whatsapp_manifest.get("large_data_controls", {}).get("viewer_default")
-            ),
-            "telegram_parser_manifest_hash": telegram_manifest_hash,
-            "telegram_report_grade_validation_plan_hash": telegram_validation_plan_hash,
-            "telegram_report_grade_validation_ready_slot_count": int(
-                telegram_validation_plan.get("ready_slot_count") or 0
-            ),
-            "telegram_report_grade_validation_blocking_slot_count": int(
-                telegram_validation_plan.get("blocking_slot_count") or 0
-            ),
-            "telegram_source_row_citation_present": bool(
-                isinstance(telegram_manifest.get("row_citation"), Mapping)
-                and telegram_manifest.get("row_citation", {}).get("row_hash")
-            ),
-            "telegram_review_viewer_controls_present": bool(
-                isinstance(telegram_manifest.get("large_data_controls"), Mapping)
-                and telegram_manifest.get("large_data_controls", {}).get("viewer_default")
-            ),
-            "signal_parser_manifest_hash": signal_manifest_hash,
-            "signal_report_grade_validation_plan_hash": signal_validation_plan_hash,
-            "signal_report_grade_validation_ready_slot_count": int(
-                signal_validation_plan.get("ready_slot_count") or 0
-            ),
-            "signal_report_grade_validation_blocking_slot_count": int(
-                signal_validation_plan.get("blocking_slot_count") or 0
-            ),
-            "signal_source_row_citation_present": bool(
-                isinstance(signal_manifest.get("row_citation"), Mapping)
-                and signal_manifest.get("row_citation", {}).get("row_hash")
-            ),
-            "signal_review_viewer_controls_present": bool(
-                isinstance(signal_manifest.get("large_data_controls"), Mapping)
-                and signal_manifest.get("large_data_controls", {}).get("viewer_default")
-            ),
-            "extended_messenger_parser_manifest_hash": extended_messenger_manifest_hash,
-            "extended_messenger_report_grade_validation_plan_hash": extended_messenger_validation_plan_hash,
-            "extended_messenger_report_grade_validation_ready_slot_count": int(
-                extended_messenger_validation_plan.get("ready_slot_count") or 0
-            ),
-            "extended_messenger_report_grade_validation_blocking_slot_count": int(
-                extended_messenger_validation_plan.get("blocking_slot_count") or 0
-            ),
-            "extended_messenger_source_row_citation_present": bool(
-                isinstance(extended_messenger_manifest.get("row_citation"), Mapping)
-                and extended_messenger_manifest.get("row_citation", {}).get("row_hash")
-            ),
-            "extended_messenger_review_viewer_controls_present": bool(
-                isinstance(extended_messenger_manifest.get("large_data_controls"), Mapping)
-                and extended_messenger_manifest.get("large_data_controls", {}).get("viewer_default")
-            ),
+            **_service_manifest_controls(details),
             "known_service_profile": service in CHAT_APP_GAP_IDS,
-            "kakaotalk_message_review_profile_present": bool(details.get("kakaotalk_message_review_profile")),
-            "kakaotalk_database_review_profile_present": bool(details.get("kakaotalk_database_review_profile")),
-            "whatsapp_message_review_profile_present": bool(details.get("whatsapp_message_review_profile")),
-            "whatsapp_database_review_profile_present": bool(details.get("whatsapp_database_review_profile")),
-            "telegram_message_review_profile_present": bool(details.get("telegram_message_review_profile")),
-            "telegram_database_review_profile_present": bool(details.get("telegram_database_review_profile")),
-            "signal_message_review_profile_present": bool(details.get("signal_message_review_profile")),
-            "signal_database_review_profile_present": bool(details.get("signal_database_review_profile")),
-            "extended_messenger_message_review_profile_present": bool(details.get("extended_messenger_message_review_profile")),
-            "extended_messenger_database_review_profile_present": bool(details.get("extended_messenger_database_review_profile")),
+            **{
+                f"{prefix}_{kind}_review_profile_present": bool(details.get(f"{prefix}_{kind}_review_profile"))
+                for prefix in MESSENGER_KEY_PREFIXES
+                for kind in ("message", "database")
+            },
             "service_specific_native_database_decode": False,
             "encrypted_store_decryption": False,
             "deleted_record_recovery": False,
@@ -314,6 +187,24 @@ def chat_app_commercial_uplift_evidence(
         "next_internal_step": "Add service/version-specific schema mappers, encrypted-store authority workflows, attachment recovery checks, and known-answer corpora for each messenger.",
         "external_evidence_required": True,
     }
+
+
+def _service_manifest_controls(details: Mapping[str, object]) -> dict[str, object]:
+    controls: dict[str, object] = {}
+    for prefix, (manifest, plan, row_citation) in _service_records(details).items():
+        controls.update(
+            {
+                f"{prefix}_parser_manifest_hash": optional_text(manifest.get("manifest_sha256")),
+                f"{prefix}_report_grade_validation_plan_hash": optional_text(plan.get("manifest_sha256")),
+                f"{prefix}_report_grade_validation_ready_slot_count": int(plan.get("ready_slot_count") or 0),
+                f"{prefix}_report_grade_validation_blocking_slot_count": int(plan.get("blocking_slot_count") or 0),
+                f"{prefix}_source_row_citation_present": bool(row_citation.get("row_hash")),
+                f"{prefix}_review_viewer_controls_present": bool(
+                    mapping_or_empty(manifest.get("large_data_controls")).get("viewer_default")
+                ),
+            }
+        )
+    return controls
 
 
 def messenger_export_functional_profile(
@@ -330,16 +221,8 @@ def messenger_export_functional_profile(
 ) -> dict[str, object]:
     table_summaries = list_or_empty(details.get("table_summaries"))
     messenger_manifest = mapping_or_empty(details.get("messenger_export_framework_manifest"))
-    kakaotalk_manifest = mapping_or_empty(details.get("kakaotalk_parser_manifest"))
-    kakaotalk_validation_plan = mapping_or_empty(details.get("kakaotalk_report_grade_validation_plan"))
-    whatsapp_manifest = mapping_or_empty(details.get("whatsapp_parser_manifest"))
-    whatsapp_validation_plan = mapping_or_empty(details.get("whatsapp_report_grade_validation_plan"))
-    telegram_manifest = mapping_or_empty(details.get("telegram_parser_manifest"))
-    telegram_validation_plan = mapping_or_empty(details.get("telegram_report_grade_validation_plan"))
-    signal_manifest = mapping_or_empty(details.get("signal_parser_manifest"))
-    signal_validation_plan = mapping_or_empty(details.get("signal_report_grade_validation_plan"))
-    extended_messenger_manifest = mapping_or_empty(details.get("extended_messenger_parser_manifest"))
-    extended_messenger_validation_plan = mapping_or_empty(details.get("extended_messenger_report_grade_validation_plan"))
+    row_citation = mapping_or_empty(messenger_manifest.get("row_citation"))
+    service_records = _service_records(details)
     failed_checks: list[str] = []
     if not service or service not in CHAT_APP_GAP_IDS:
         failed_checks.append("messenger-service-profile-not-known")
@@ -351,68 +234,19 @@ def messenger_export_functional_profile(
         failed_checks.append("messenger-trusted-export-or-native-db-diff-required")
     if not messenger_manifest:
         failed_checks.append("messenger-export-framework-manifest-not-emitted")
-    if "KakaoTalk" == service and not kakaotalk_manifest:
-        failed_checks.append("kakaotalk-parser-manifest-not-emitted")
-    if "KakaoTalk" == service and not kakaotalk_validation_plan:
-        failed_checks.append("kakaotalk-report-grade-validation-plan-not-emitted")
-    if service == "WhatsApp" and not whatsapp_manifest:
-        failed_checks.append("whatsapp-parser-manifest-not-emitted")
-    if service == "WhatsApp" and not whatsapp_validation_plan:
-        failed_checks.append("whatsapp-report-grade-validation-plan-not-emitted")
-    if service == "Telegram" and not telegram_manifest:
-        failed_checks.append("telegram-parser-manifest-not-emitted")
-    if service == "Telegram" and not telegram_validation_plan:
-        failed_checks.append("telegram-report-grade-validation-plan-not-emitted")
-    if service == "Signal" and not signal_manifest:
-        failed_checks.append("signal-parser-manifest-not-emitted")
-    if service == "Signal" and not signal_validation_plan:
-        failed_checks.append("signal-report-grade-validation-plan-not-emitted")
-    if chat_app_gap_ids(service) == ["#35"] and not extended_messenger_manifest:
-        failed_checks.append("extended-messenger-parser-manifest-not-emitted")
-    if chat_app_gap_ids(service) == ["#35"] and not extended_messenger_validation_plan:
-        failed_checks.append("extended-messenger-report-grade-validation-plan-not-emitted")
-    row_citation = messenger_manifest.get("row_citation")
-    kakaotalk_row_citation = kakaotalk_manifest.get("row_citation")
-    whatsapp_row_citation = whatsapp_manifest.get("row_citation")
-    telegram_row_citation = telegram_manifest.get("row_citation")
-    signal_row_citation = signal_manifest.get("row_citation")
-    extended_messenger_row_citation = (
-        extended_messenger_manifest.get("row_citation")
-    )
-    if not isinstance(row_citation, Mapping) or not row_citation.get("row_hash"):
+    observed = _observed_service_prefix(service)
+    if observed:
+        slug = observed.replace("_", "-")
+        manifest, plan, service_citation = service_records[observed]
+        if not manifest:
+            failed_checks.append(f"{slug}-parser-manifest-not-emitted")
+        if not plan:
+            failed_checks.append(f"{slug}-report-grade-validation-plan-not-emitted")
+        if not service_citation.get("row_hash"):
+            failed_checks.append(f"{slug}-source-row-citation-not-emitted")
+    if not row_citation.get("row_hash"):
         failed_checks.append("messenger-source-row-citation-not-emitted")
-    if service == "KakaoTalk" and (
-        not isinstance(kakaotalk_row_citation, Mapping) or not kakaotalk_row_citation.get("row_hash")
-    ):
-        failed_checks.append("kakaotalk-source-row-citation-not-emitted")
-    if service == "WhatsApp" and (
-        not isinstance(whatsapp_row_citation, Mapping) or not whatsapp_row_citation.get("row_hash")
-    ):
-        failed_checks.append("whatsapp-source-row-citation-not-emitted")
-    if service == "Telegram" and (
-        not isinstance(telegram_row_citation, Mapping) or not telegram_row_citation.get("row_hash")
-    ):
-        failed_checks.append("telegram-source-row-citation-not-emitted")
-    if service == "Signal" and (
-        not isinstance(signal_row_citation, Mapping) or not signal_row_citation.get("row_hash")
-    ):
-        failed_checks.append("signal-source-row-citation-not-emitted")
-    if chat_app_gap_ids(service) == ["#35"] and (
-        not isinstance(extended_messenger_row_citation, Mapping) or not extended_messenger_row_citation.get("row_hash")
-    ):
-        failed_checks.append("extended-messenger-source-row-citation-not-emitted")
     supported_services = [str(profile["service"]) for profile in CHAT_APP_PROFILES]
-    manifest_hash = optional_text(messenger_manifest.get("manifest_sha256"))
-    kakaotalk_manifest_hash = optional_text(kakaotalk_manifest.get("manifest_sha256"))
-    kakaotalk_validation_plan_hash = optional_text(kakaotalk_validation_plan.get("manifest_sha256"))
-    whatsapp_manifest_hash = optional_text(whatsapp_manifest.get("manifest_sha256"))
-    whatsapp_validation_plan_hash = optional_text(whatsapp_validation_plan.get("manifest_sha256"))
-    telegram_manifest_hash = optional_text(telegram_manifest.get("manifest_sha256"))
-    telegram_validation_plan_hash = optional_text(telegram_validation_plan.get("manifest_sha256"))
-    signal_manifest_hash = optional_text(signal_manifest.get("manifest_sha256"))
-    signal_validation_plan_hash = optional_text(signal_validation_plan.get("manifest_sha256"))
-    extended_messenger_manifest_hash = optional_text(extended_messenger_manifest.get("manifest_sha256"))
-    extended_messenger_validation_plan_hash = optional_text(extended_messenger_validation_plan.get("manifest_sha256"))
     table_citation_count = int(messenger_manifest.get("table_citation_count") or 0)
     passed_validation_check_ids = [
         "authorized-export-row-normalized",
@@ -423,40 +257,22 @@ def messenger_export_functional_profile(
     ]
     if messenger_manifest:
         passed_validation_check_ids.append("messenger-export-framework-manifest-emitted")
-    if isinstance(row_citation, Mapping) and row_citation.get("source_viewer_locator"):
+    if row_citation.get("source_viewer_locator"):
         passed_validation_check_ids.append("messenger-source-locator-emitted")
     if table_citation_count:
         passed_validation_check_ids.append("messenger-table-citation-inventory-emitted")
-    if kakaotalk_manifest:
-        passed_validation_check_ids.append("kakaotalk-parser-manifest-emitted")
-    if kakaotalk_validation_plan:
-        passed_validation_check_ids.append("kakaotalk-report-grade-validation-plan-emitted")
-    if isinstance(kakaotalk_row_citation, Mapping) and kakaotalk_row_citation.get("source_viewer_locator"):
-        passed_validation_check_ids.append("kakaotalk-source-locator-emitted")
-    if whatsapp_manifest:
-        passed_validation_check_ids.append("whatsapp-parser-manifest-emitted")
-    if whatsapp_validation_plan:
-        passed_validation_check_ids.append("whatsapp-report-grade-validation-plan-emitted")
-    if isinstance(whatsapp_row_citation, Mapping) and whatsapp_row_citation.get("source_viewer_locator"):
-        passed_validation_check_ids.append("whatsapp-source-locator-emitted")
-    if telegram_manifest:
-        passed_validation_check_ids.append("telegram-parser-manifest-emitted")
-    if telegram_validation_plan:
-        passed_validation_check_ids.append("telegram-report-grade-validation-plan-emitted")
-    if isinstance(telegram_row_citation, Mapping) and telegram_row_citation.get("source_viewer_locator"):
-        passed_validation_check_ids.append("telegram-source-locator-emitted")
-    if signal_manifest:
-        passed_validation_check_ids.append("signal-parser-manifest-emitted")
-    if signal_validation_plan:
-        passed_validation_check_ids.append("signal-report-grade-validation-plan-emitted")
-    if isinstance(signal_row_citation, Mapping) and signal_row_citation.get("source_viewer_locator"):
-        passed_validation_check_ids.append("signal-source-locator-emitted")
-    if extended_messenger_manifest:
-        passed_validation_check_ids.append("extended-messenger-parser-manifest-emitted")
-    if extended_messenger_validation_plan:
-        passed_validation_check_ids.append("extended-messenger-report-grade-validation-plan-emitted")
-    if isinstance(extended_messenger_row_citation, Mapping) and extended_messenger_row_citation.get("source_viewer_locator"):
-        passed_validation_check_ids.append("extended-messenger-source-locator-emitted")
+    service_controls: dict[str, object] = {}
+    for prefix, (manifest, plan, service_citation) in service_records.items():
+        slug = prefix.replace("_", "-")
+        if manifest:
+            passed_validation_check_ids.append(f"{slug}-parser-manifest-emitted")
+        if plan:
+            passed_validation_check_ids.append(f"{slug}-report-grade-validation-plan-emitted")
+        if service_citation.get("source_viewer_locator"):
+            passed_validation_check_ids.append(f"{slug}-source-locator-emitted")
+        service_controls[f"{prefix}_parser_manifest_hash"] = optional_text(manifest.get("manifest_sha256"))
+        service_controls[f"{prefix}_report_grade_validation_plan_hash"] = optional_text(plan.get("manifest_sha256"))
+        service_controls[f"{prefix}_row_citation_present"] = bool(service_citation.get("row_hash"))
     return {
         "item_number": 50,
         "batch_id": FUNCTIONAL_SOURCE_BATCH_ID,
@@ -479,35 +295,10 @@ def messenger_export_functional_profile(
             "media_reference_hash_present": bool(optional_text(details.get("media_reference_sha256"))),
             "reaction_present": bool(optional_text(details.get("reaction"))),
             "table_summary_count": len(table_summaries),
-            "messenger_export_framework_manifest_hash": manifest_hash,
-            "messenger_row_citation_present": bool(isinstance(row_citation, Mapping) and row_citation.get("row_hash")),
+            "messenger_export_framework_manifest_hash": optional_text(messenger_manifest.get("manifest_sha256")),
+            "messenger_row_citation_present": bool(row_citation.get("row_hash")),
             "messenger_table_citation_count": table_citation_count,
-            "kakaotalk_parser_manifest_hash": kakaotalk_manifest_hash,
-            "kakaotalk_report_grade_validation_plan_hash": kakaotalk_validation_plan_hash,
-            "kakaotalk_row_citation_present": bool(
-                isinstance(kakaotalk_row_citation, Mapping) and kakaotalk_row_citation.get("row_hash")
-            ),
-            "whatsapp_parser_manifest_hash": whatsapp_manifest_hash,
-            "whatsapp_report_grade_validation_plan_hash": whatsapp_validation_plan_hash,
-            "whatsapp_row_citation_present": bool(
-                isinstance(whatsapp_row_citation, Mapping) and whatsapp_row_citation.get("row_hash")
-            ),
-            "telegram_parser_manifest_hash": telegram_manifest_hash,
-            "telegram_report_grade_validation_plan_hash": telegram_validation_plan_hash,
-            "telegram_row_citation_present": bool(
-                isinstance(telegram_row_citation, Mapping) and telegram_row_citation.get("row_hash")
-            ),
-            "signal_parser_manifest_hash": signal_manifest_hash,
-            "signal_report_grade_validation_plan_hash": signal_validation_plan_hash,
-            "signal_row_citation_present": bool(
-                isinstance(signal_row_citation, Mapping) and signal_row_citation.get("row_hash")
-            ),
-            "extended_messenger_parser_manifest_hash": extended_messenger_manifest_hash,
-            "extended_messenger_report_grade_validation_plan_hash": extended_messenger_validation_plan_hash,
-            "extended_messenger_row_citation_present": bool(
-                isinstance(extended_messenger_row_citation, Mapping)
-                and extended_messenger_row_citation.get("row_hash")
-            ),
+            **service_controls,
             "mapped_legacy_items": item_numbers,
             "trusted_diff_status": str(trusted_diff.get("status") or "missing"),
         },
@@ -519,6 +310,24 @@ def messenger_export_functional_profile(
             "operator_warning": "Messenger content remains service/version/export scoped until schema, encryption, deleted-state, attachment, and trusted diff evidence are attached.",
         },
     }
+
+
+def _service_records(
+    details: Mapping[str, object],
+) -> dict[str, tuple[Mapping[str, object], Mapping[str, object], Mapping[str, object]]]:
+    """Parser manifest, validation plan and row citation of each messenger family, empty when not attached."""
+    records = {}
+    for prefix in MESSENGER_KEY_PREFIXES:
+        manifest = mapping_or_empty(details.get(f"{prefix}_parser_manifest"))
+        plan = mapping_or_empty(details.get(f"{prefix}_report_grade_validation_plan"))
+        records[prefix] = (manifest, plan, mapping_or_empty(manifest.get("row_citation")))
+    return records
+
+
+def _observed_service_prefix(service: str) -> str:
+    if service in {"KakaoTalk", "WhatsApp", "Telegram", "Signal"}:
+        return service.lower()
+    return "extended_messenger" if chat_app_gap_ids(service) == ["#35"] else ""
 
 
 def chat_app_reportability_decision(
