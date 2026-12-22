@@ -30,6 +30,10 @@
   `docs/architecture/textdup-rust-engine.md`, `tests/test_textdup_rust_parity.py`
   (20,000 fuzzed pairs bit-identical to `difflib`) and
   `scripts/textdup-benchmark.py`.
+- `rapidtriage verify <bundle.zip | output folder | audit.json>` recomputes the recorded file
+  hashes and the audit hash chain offline and prints a Korean line per item. It checks integrity,
+  not who made the deliverable. Reviewer bundles record `member_hashes`; the archive's SHA-256 is
+  in `<bundle>.zip.sha256` and the `X-RapidTriage-SHA256` download header.
 - The artifact viewer uses `rapidcore_native` to build JSONL sort indexes and
   scan eligible whole-kind path and time filters. Set
   `RAPIDTRIAGE_VIEWER_SCAN_ENGINE=python` to use the reference scanner. Ready
@@ -367,6 +371,13 @@
   `RAPIDTRIAGE_ALLOWED_HOSTS`. A 500 response gives the `crash_id` only; the crash
   report's local path is no longer sent to the client (read it through
   `/api/crash-reports/{crash_id}`).
+- Case reports state the tool version and source digest, the engines that ran, the source hash,
+  time zones, caps and truncations, and failed, partial and skipped steps. A value with no record
+  is written as "알 수 없음(기록 없음)". The 감정서 draft states only recorded facts and says when a
+  list is cut to 50 items. The reviewer bundle uses the real run summary and says that it holds no
+  evidence files.
+- PDF reports wrap by measured width, so hashes and long Korean lines no longer run off the page.
+  Tables are drawn as tables in HTML, DOCX and PDF.
 - `qc-runs/` (May 2026 macOS QC records) and `SPEED-REPORT2.md` are removed; they held
   local machine paths. `PROJECT_STATUS.md` now describes the current state only.
 - Image arrays read pixels through Pillow's `get_flattened_data` when it exists
