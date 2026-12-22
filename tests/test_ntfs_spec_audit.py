@@ -7,6 +7,7 @@ Sources: libfsntfs "New Technologies File System (NTFS)", [MS-FSCC], winioctl.h 
 from __future__ import annotations
 
 import hashlib
+import os
 import struct
 import tempfile
 import unittest
@@ -592,6 +593,11 @@ class LogFileInventoryTests(unittest.TestCase):
         self.assertEqual((hint["operation_candidate"], hint["operation_keyword_hits"], hint["confidence"]), ("unknown", [], "low"))
 
 
+def live_streams(listing) -> unittest.mock._patch:
+    """A live NTFS volume whose streams are ``listing(path)``."""
+    return unittest.mock.patch.multiple(filesystem.ads, _streams_supported=lambda root: True, named_streams=listing)
+
+
 class AlternateStreamTests(unittest.TestCase):
     """The stream rows of the windows-filesystem collector; exported streams are files named ``host:stream``."""
 
@@ -600,8 +606,7 @@ class AlternateStreamTests(unittest.TestCase):
             host = Path(tmp, "note.txt")
             host.write_bytes(b"note")
             Path(f"{host}:{stream}:$DATA").write_bytes(content)
-            found = [{"FileName": str(host), "Stream": stream, "Length": len(content)}]
-            with unittest.mock.patch.object(filesystem.ads, "_live_ads_rows", return_value=found):
+            with live_streams(lambda path: [(stream, len(content))] if path == host else []):
                 (row,) = filesystem.ads.collect_native_ads_stream_artifacts(Path(tmp))
         return row.details
 
@@ -610,7 +615,6 @@ class AlternateStreamTests(unittest.TestCase):
         details = self.live_row(content, "svc.bin")
         self.assertEqual((details["source_size"], details["source_hashes"]), (len(content), {"sha256": hashlib.sha256(content).hexdigest()}))
 
-
     def test_download_address_is_not_cut(self) -> None:
         """[MS-FSCC] 5.6.1: Zone.Identifier is a text of key=value lines; it sets no length for the values."""
         url = "https://bucket.s3.amazonaws.com/report.docx?X-Amz-Security-Token=" + "A" * 3_000 + "&X-Amz-Signature=" + "b" * 64
@@ -618,15 +622,44 @@ class AlternateStreamTests(unittest.TestCase):
         details = self.live_row(f"[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl={referrer}\r\nHostUrl={url}\r\n".encode(), "Zone.Identifier")
         self.assertEqual((details["zone_id"], details["referrer_url"], details["host_url"]), ("3", referrer, url))
 
-
     def test_stream_behind_the_ten_thousandth_file_is_listed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             sidecar = Path(tmp, "z.docx.Zone.Identifier")
             sidecar.write_bytes(b"[ZoneTransfer]\r\nZoneId=3\r\n")
             files = [Path(tmp, f"{index}.txt") for index in range(10_000)] + [sidecar]
-            with unittest.mock.patch.object(filesystem.ads, "sorted_evidence_files", return_value=files), unittest.mock.patch.object(filesystem.ads, "_live_ads_rows", return_value=[]):
+            with unittest.mock.patch.object(filesystem.ads, "sorted_evidence_files", return_value=files), live_streams(lambda path: []):
                 rows = list(filesystem.ads.collect_ads_stream_artifacts(Path(tmp)))
         self.assertEqual([row.details["zone_id"] for row in rows], ["3"])
+
+    @unittest.skipUnless(os.name == "nt", "alternate streams of a live NTFS volume")
+    def test_streams_of_folders_are_listed(self) -> None:
+        """MS-FSCC 2.4.44: a directory can have named $DATA streams; it has no unnamed one."""
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp, "보고 o'brien $(calc)")
+            folder.mkdir()
+            Path(folder, "plain.txt").write_bytes(b"no stream")
+            Path(f"{folder}:notes").write_bytes(b"MZ hidden")
+            Path(f"{folder / 'plain.txt'}:second.txt").write_bytes(b"two")
+            rows = [row.details for row in filesystem.ads.collect_native_ads_stream_artifacts(Path(tmp))]
+        self.assertEqual(
+            {(row["host_file_name"], row["stream_name"], row["source_size"], row["host_is_directory"], row["bounded_preview"]) for row in rows},
+            {(folder.name, "notes", 9, True, "MZ hidden"), ("plain.txt", "second.txt", 3, False, "two")},
+        )
+        self.assertEqual({row["source_hashes"]["sha256"] for row in rows}, {hashlib.sha256(content).hexdigest() for content in (b"MZ hidden", b"two")})
+
+    def test_unfinished_scan_says_so(self) -> None:
+        def listing(path: Path) -> list[tuple[str, int]]:
+            if path.name == "locked.txt":
+                raise PermissionError(5, "denied")
+            return []
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in ("a.txt", "locked.txt"):
+                Path(tmp, name).write_bytes(b"x")
+            for seconds, counts in ((300, (3, 1)), (-1, (0, 0))):
+                with self.subTest(seconds=seconds), live_streams(listing), unittest.mock.patch.object(filesystem.ads, "ADS_SCAN_SECONDS", seconds):
+                    (row,) = filesystem.ads.collect_native_ads_stream_artifacts(Path(tmp))
+                    self.assertEqual((row.artifact_type, row.details["examined_path_count"], row.details["unreadable_path_count"]), ("collection-error", *counts))
 
 
 class InventoryLimitTests(unittest.TestCase):

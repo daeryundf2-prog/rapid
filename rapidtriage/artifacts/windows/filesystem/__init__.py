@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-import subprocess
 import tempfile
 
 from ....core import collection_index
@@ -12,7 +11,6 @@ from ....core.provider_progress import PROVIDER_SCAN_REPORT_EVERY
 from ..._shared import iter_csv_rows
 from ..._walk import sorted_evidence_files
 from .ads import (
-    ADS_ROOT_ENV,
     ads_stream_family,
     collect_ads_stream_artifacts,
     collect_native_ads_stream_artifacts,
@@ -100,7 +98,6 @@ from .values import (
 )
 
 __all__ = [
-    "ADS_ROOT_ENV",
     "CONTENT_KIND_LABELS_KO",
     "CONTENT_MAGIC_RULES",
     "FILETIME_OUT_OF_RANGE_ISO",
@@ -165,7 +162,6 @@ __all__ = [
     "sniff_content_kind",
     "sorted_evidence_files",
     "split_mft_reference",
-    "subprocess",
     "tempfile",
     "unreadable_mft_slots",
     "usn_bounded_mft_path_correlation",
