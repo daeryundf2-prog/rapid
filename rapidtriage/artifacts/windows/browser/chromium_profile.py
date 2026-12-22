@@ -285,14 +285,21 @@ def chromium_extension_settings(
     return settings, settings_source
 
 
+def extension_version_key(manifest_path: Path) -> tuple[tuple[int, ...], tuple[int, ...], Path]:
+    """Order of ``Extensions/<id>/<version>_<n>/manifest.json``: dot-separated numbers, not text (10.0 after 9.0)."""
+    version, _, install = manifest_path.parent.name.partition("_")
+    numbers, installs = (tuple(int(part) if part.isdecimal() else 0 for part in text.split(".")) for text in (version, install))
+    return numbers, installs, manifest_path
+
+
 def installed_extension_manifests(
     context: BrowserRowContext, profile_dir: Path, errors: list[ArtifactRecord]
 ) -> dict[str, tuple[Path, Mapping[str, object]]]:
-    """``manifest.json`` path and content by extension id, from the Extensions folder."""
+    """``manifest.json`` path and content by extension id, from the Extensions folder; the newest version wins."""
     manifests: dict[str, tuple[Path, Mapping[str, object]]] = {}
     extensions_dir = profile_dir / "Extensions"
     if extensions_dir.is_dir():
-        for manifest_path in sorted(extensions_dir.glob("*/*/manifest.json")):
+        for manifest_path in sorted(extensions_dir.glob("*/*/manifest.json"), key=extension_version_key):
             try:
                 manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
             except (OSError, ValueError) as exc:

@@ -297,6 +297,17 @@ class BookmarkAndExtensionTests(_Temp):
         self.assertEqual((rows[1].details["on_disk"], rows[1].details["settings_residual_only"]), (False, True))
         self.assertEqual([Path(e.path).parent.parent.name for e in errors], [bad])
 
+    def test_newest_installed_extension_version_wins(self) -> None:
+        """Extensions/<id>/<version>_<n>: Chrome manifest ``version`` is one to four dot-separated integers compared
+        number by number, so 10.0 is newer than 9.0 and 1.2.1 than 1.2, whatever the text order says."""
+        for versions, newest in ((("9.0_0", "10.0_0"), "10.0_0"), (("1.2_5", "1.2.1_0"), "1.2.1_0"), (("2.0_9", "2.0_10"), "2.0_10"), (("3.0_0", "damaged"), "3.0_0")):
+            with self.subTest(versions=versions):
+                extension = "a" * 32
+                for version in versions:
+                    self.write(f"{newest}/Extensions/{extension}/{version}/manifest.json", json.dumps({"name": "X", "version": version}))
+                (row,) = chromium_profile.chromium_extension_rows(CONTEXT, self.root / newest, [])
+                self.assertEqual((row.details["version"], Path(row.details["manifest_path"]).parent.name), (newest, newest))
+
 
 class WebDataTests(unittest.TestCase):
     def rows(self, script: str, reader) -> list[dict]:
