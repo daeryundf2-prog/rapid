@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import sqlite3
 import tempfile
@@ -32,8 +33,14 @@ from rapidtriage.artifacts.windows.system.sqlite_inventory import (
 )
 from rapidtriage.core.analysis.correlated_timeline import build_correlated_timeline
 from rapidtriage.core.archive_entry import list_archive_entries
+from rapidtriage.core.case_db.time_analysis import (
+    build_clock_skew_analysis,
+    build_timezone_validation,
+)
+from rapidtriage.core.search_index.writer import _timeline_offset
 from rapidtriage.core.source_reader.previews import build_archived_source_preview
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
+from rapidtriage.core.timeline_export import normalize_event
 
 # 2023-11-14T22:13:20Z: Unix 1700000000 s, 978307200 s before it is the Mac epoch 2001, 11644473600 s the 1601 epoch.
 UNIX_S = 1_700_000_000
@@ -246,6 +253,54 @@ class ZoneClaimTests(TempCase):
         self.assertEqual([event["timestamp"] for event in timeline["events"]], times)
         summary = timeline["summary"]
         self.assertEqual((summary["earliest_event_at"], summary["latest_event_at"], summary["missing_timezone_count"]), (*times[:2], 1))
+
+    def test_case_report_does_not_convert_a_wall_clock(self) -> None:
+        with closing(sqlite3.connect(":memory:")) as db:
+            db.row_factory = sqlite3.Row
+            db.executescript(
+                """CREATE TABLE event (id INTEGER PRIMARY KEY, case_id TEXT, timestamp TEXT, timezone TEXT, timestamp_kind TEXT, source TEXT, event_type TEXT, description TEXT);
+                INSERT INTO event VALUES (1, 'c', '2024-05-06T07:08:10', 'local-unknown', 'taken', 'artifacts', 'photo', ''),
+                    (2, 'c', '2024-05-07T00:00:00+00:00', 'UTC', 'event', 'artifacts', 'log', '');"""
+            )
+            samples = build_timezone_validation(db, "c")["samples"]
+            skew = build_clock_skew_analysis(db, "c")["summary"]
+        self.assertEqual(
+            [(sample["normalized_utc"], sample["parser_assumption"]) for sample in samples],
+            [("", "wall-clock-zone-undetermined-not-converted"), ("2024-05-07T00:00:00+00:00", "source-timezone-preserved")],
+        )
+        instant = "2024-05-07T00:00:00+00:00"
+        self.assertEqual((skew["parsed_timestamp_count"], skew["earliest_timestamp"], skew["latest_timestamp"]), (2, instant, instant))
+
+    def test_search_offset_includes_daylight_saving(self) -> None:
+        """MS TIME_ZONE_INFORMATION: UTC = local + bias, and the bias in force is ``ActiveTimeBias``. New York in summer:
+        Bias 300, ActiveTimeBias 240, so UTC-04:00."""
+        path = self.root / "timeline.json"
+        for evidence, hours in (({"utc_offset": "-04:00", "bias_minutes": 300}, -4), ({"utc_offset": None, "bias_minutes": -540}, 9)):
+            path.write_text(json.dumps({"summary": {"timezone": {"evidence_timezone": evidence}}, "events": []}), encoding="utf-8")
+            self.assertEqual(_timeline_offset(path), dt.timedelta(hours=hours))
+
+
+class ExportKindTests(unittest.TestCase):
+    def test_time_class_follows_the_event_not_its_artifact(self) -> None:
+        """A key LastWrite or a PCA event is no run ([MS-RRP] key LastWriteTime); the MFT-change time is not the content
+        modification ([MS-FSCC] ChangeTime against LastWriteTime)."""
+        for event_type, kind, expected in (
+            ("artifact-execution-pca-last-written", "last-written", "observed"),
+            ("artifact-execution-pca-event", "pca-event", "observed"),
+            ("artifact-prefetch-file-volume-created", "volume-created", "created"),
+            ("artifact-prefetch-file-run-2", "run-2", "executed"),
+            ("artifact-bam-schema-entry-run", "run", "executed"),
+            ("artifact-mft-record-si-mft-modified", "si-mft-modified", "changed"),
+            ("file-mft-changed", "mft-changed", "changed"),
+            ("artifact-mft-record-si-modified", "si-modified", "modified"),
+            ("artifact-usn-journal-inventory-timeline-review-candidate-observed", "observed", "observed"),
+            ("artifact-browser-download-download-started", "download-started", "downloaded"),
+            ("eventlog-logon", "event", "event-created"),
+            ("prefetch-executed", "", "executed"),
+        ):
+            with self.subTest(event_type=event_type):
+                row = normalize_event({"timestamp": "2024-05-06T07:08:10+00:00", "event_type": event_type, "timestamp_kind": kind}, index=1)
+                self.assertEqual((row["timestamp_kind"], row["source_timestamp_kind"]), (expected, kind))
 
 
 if __name__ == "__main__":

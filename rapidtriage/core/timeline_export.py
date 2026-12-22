@@ -156,7 +156,7 @@ def normalize_event(
     normalized: dict[str, object] = {
         "event_id": event_id,
         "timestamp": timestamp,
-        "timestamp_kind": timestamp_kind(event_type),
+        "timestamp_kind": timestamp_kind(event_type, str(event.get("timestamp_kind") or "")),
         "source_timestamp_kind": str(event.get("timestamp_kind") or ""),
         "timezone": timezone or None,
         "zone_status": zone_status,
@@ -193,8 +193,16 @@ def stable_event_id(timestamp: str, source: str, event_type: str, path: str, sum
     return f"evt-{digest[:16]}"
 
 
-def timestamp_kind(event_type: str) -> str:
-    lowered = event_type.lower()
+def timestamp_kind(event_type: str, source_kind: str = "") -> str:
+    """Coarse class of an event time: from the event's own kind, or from the event type when it has none."""
+    # WHY: an event type starts with its artifact type, so "artifact-execution-pca-last-written" would read as a run timestamp.
+    lowered = (source_kind or event_type).lower()
+    if "eventlog" in event_type.lower() and source_kind in ("", "event"):
+        return "event-created"
+    if lowered == "run" or lowered.startswith(("run-", "last-run")):
+        return "executed"
+    if "mft-modified" in lowered or "mft-changed" in lowered:
+        return "changed"
     if "visited" in lowered:
         return "visited"
     if "download" in lowered:
@@ -207,8 +215,6 @@ def timestamp_kind(event_type: str) -> str:
         return "accessed"
     if "review" in lowered:
         return "reviewed"
-    if "eventlog" in lowered:
-        return "event-created"
     if "execut" in lowered or "prefetch" in lowered:
         return "executed"
     return "observed"
