@@ -179,10 +179,10 @@ CHECKLIST_ACTIONS = {
 
 _MISSING_YIELD = {
     "Windows event logs": "Windows 이벤트 로그",
-    "Prefetch files": "Prefetch 파일",
+    "Prefetch files": "Prefetch",
     "NTFS filesystem artifacts": "NTFS 파일시스템 기록",
-    "Execution/registry source files": "실행 흔적·레지스트리 파일",
-    "Account/OS hive sources": "계정·OS 하이브 파일",
+    "Execution/registry source files": "실행 흔적·레지스트리",
+    "Account/OS hive sources": "계정·OS 하이브",
     "Windows Search/SRUM database files": "Windows Search·SRUM 데이터베이스",
     "Browser profile stores": "브라우저 프로필 저장소",
     "Recent-file sources": "최근 파일 기록",

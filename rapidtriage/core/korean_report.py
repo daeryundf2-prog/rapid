@@ -28,6 +28,7 @@ from .report_run_record import (
 from .report_text import (
     MODE_LABELS,
     REVIEW_LABELS,
+    SOURCE_KIND_LABELS,
     STATUS_LABELS,
     event_text,
     label,
@@ -106,7 +107,7 @@ def _handling_lines(run_summary: Mapping[str, object]) -> list[str]:
         )
     elif kind:
         lines.append(
-            f"- 분석 대상: 입력 경로를 직접 읽어 분석한 것으로 기록됨 (입력 종류: {markdown_code(kind)})."
+            f"- 분석 대상: 입력 경로를 직접 읽어 분석한 것으로 기록됨 (입력 종류: {markdown_text(label(SOURCE_KIND_LABELS, kind))})."
             " 이 경로가 원본 매체인지 사본인지는 기록에 없음."
         )
     else:
