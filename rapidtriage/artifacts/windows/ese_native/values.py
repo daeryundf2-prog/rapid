@@ -7,6 +7,8 @@ import struct
 import uuid
 from typing import Any
 
+from ..xpress_lz77 import XpressLz77Error
+from ..xpress_lz77 import decompress as decompress_lz77
 from .constants import CODEPAGE_MAP, ESE_MAX_LONG_VALUE_BYTES
 from .pages import EseColumn
 
@@ -34,15 +36,15 @@ def _sevenbit_decompress(buf: bytes, *, wide: bool) -> bytes:
 
 
 def decompress_ese_value(buf: bytes, *, max_output: int | None = None) -> bytes | None:
-    """Decompress an ESE compressed field; None when the scheme is unsupported.
+    """Decompress an ESE compressed field; None when it cannot be decompressed.
 
-    Mirrors dissect.esedb.compression.decompress: 7-bit ASCII/UNICODE are
-    decoded natively; XPRESS uses dissect.util when importable (dev-only
-    dependency); XPRESS9/XPRESS10 are unsupported upstream too.
+    The first byte is ``scheme << 3``. 7-bit ASCII/UNICODE (1, 2) and XPRESS (3:
+    a u16 output size, then a plain LZ77 stream) are decoded. SCRUB (4),
+    XPRESS9 (5), XPRESS10 (6), LZ4 (7) and unknown schemes are not.
 
-    ``max_output`` (default ``ESE_MAX_LONG_VALUE_BYTES``) caps the result for
-    every scheme, also when dissect.util supplies XPRESS: an XPRESS output above
-    the cap is rejected (None), the 7-bit schemes are truncated to it.
+    ``max_output`` (default ``ESE_MAX_LONG_VALUE_BYTES``) caps the result: an
+    XPRESS output above the cap is rejected (None), the 7-bit schemes are
+    truncated to it.
     """
     if not buf:
         return None
@@ -53,20 +55,14 @@ def decompress_ese_value(buf: bytes, *, max_output: int | None = None) -> bytes 
     if identifier == 2:
         return _sevenbit_decompress(buf, wide=True)[:limit]
     if identifier == 3:
-        try:
-            from dissect.util.compression import lzxpress
-        except ImportError:
+        size = int.from_bytes(buf[1:3], "little")
+        if size > limit:
             return None
         try:
-            out = lzxpress.decompress(buf[3:])
-        except Exception:
+            return decompress_lz77(buf[3:], size)
+        except XpressLz77Error:
             return None
-        if len(out) > limit:
-            return None
-        return bytes(out)
-    if identifier in (5, 6):
-        return None
-    return buf
+    return None
 
 
 def parse_column_value(column: EseColumn, raw: bytes) -> Any:

@@ -145,10 +145,23 @@ class SevenBitCompressionTests(unittest.TestCase):
         self.assertEqual(decompress_ese_value(seven_bit(b"cmd.exe", 2)), "cmd.exe".encode("utf-16-le"))
 
     def test_unsupported_schemes_are_not_returned_as_data(self) -> None:
-        """Scheme 5 (XPRESS9) and 6 (XPRESS10) stay unresolved instead of showing compressed bytes."""
-        for scheme in (5, 6):
-            raw = record([(256, LONG_VALUE | COMPRESSED, bytes([scheme << 3]) + b"\x01\x02\x03")])
-            self.assertIn("compressed-value-not-decompressed", read(raw, EseColumn(256, "Blob", LONG_BINARY))[1])
+        """compression.cxx ErrDecompress: SCRUB (4), XPRESS9 (5), XPRESS10 (6), LZ4 (7) and unknown schemes have no plain value here."""
+        for scheme in (0, 4, 5, 6, 7, 31):
+            with self.subTest(scheme=scheme):
+                raw = record([(256, LONG_VALUE | COMPRESSED, bytes([scheme << 3]) + b"\x01\x02\x03")])
+                value, markers, _ = read(raw, EseColumn(256, "Blob", LONG_BINARY))
+                self.assertEqual((value, markers), (None, ["compressed-value-not-decompressed"]))
+
+    def test_compressed_first_instance_that_cannot_be_read_is_null(self) -> None:
+        raw = record([(256, MULTI_VALUES | LONG_VALUE | COMPRESSED, multi_values((b"\x28\x01\x02", False), (b"raw", False)))])
+        value, markers, _ = read(raw, EseColumn(256, "Blob", LONG_BINARY))
+        self.assertEqual((value, markers), ([None, b"raw"], ["compressed-value-not-decompressed"]))
+
+    def test_xpress_value_is_a_size_and_a_plain_lz77_stream(self) -> None:
+        """ErrDecompressXpress_: scheme byte, u16 output size, stream; the stream is the [MS-XCA] 300-byte LZ77 example."""
+        stored = b"\x18" + struct.pack("<H", 300) + bytes.fromhex("ffffff1f 616263 1700 0f ff 2601")
+        self.assertEqual(decompress_ese_value(stored), b"abc" * 100)
+        self.assertIsNone(decompress_ese_value(stored[:-1]))
 
     def test_output_cap(self) -> None:
         self.assertEqual(decompress_ese_value(seven_bit(b"abcdefghij", 1), max_output=4), b"abcd")

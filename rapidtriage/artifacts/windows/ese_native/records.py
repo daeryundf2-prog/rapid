@@ -54,6 +54,7 @@ class EseRecordData:
         "new_record_format",
         "tagged_data_start",
         "tagged_fields",
+        "undecompressed_values",
         "unresolved_long_value_keys",
         "variable_data_start",
         "variable_offset_start",
@@ -89,6 +90,9 @@ class EseRecordData:
         # Separated long-value references whose pages could not be read, by
         # column identifier: the key is never reported as the column value.
         self.unresolved_long_value_keys: dict[int, list[str]] = {}
+        # Compressed bytes that could not be decompressed, by column
+        # identifier: never reported as the column value either.
+        self.undecompressed_values: dict[int, bytes] = {}
         if not self.header_ok:
             return
         self.last_fixed_id = data[0]
@@ -194,8 +198,8 @@ class EseRecordData:
             decompressed = decompress_ese_value(value)
             if decompressed is None:
                 markers.append("compressed-value-not-decompressed")
-            else:
-                value = decompressed
+                self.undecompressed_values[column.identifier] = value
+            return field, decompressed, markers
         return field, value, markers
 
     def _parse_multivalue(
@@ -233,8 +237,8 @@ class EseRecordData:
             decompressed = decompress_ese_value(elements[0])
             if decompressed is None:
                 markers.append("compressed-value-not-decompressed")
-            else:
-                elements[0] = decompressed
+                self.undecompressed_values[column.identifier] = bytes(elements[0])
+            elements[0] = decompressed
         return elements, markers
 
     def value(self, column: EseColumn) -> tuple[Any, list[str]]:

@@ -503,6 +503,14 @@ class EseDatabase:
                         isinstance(value, list) and value and all(item is None for item in value)
                     ):
                         row[column.name] = value
+                    compressed = record.undecompressed_values.get(column.identifier)
+                    if compressed is not None:
+                        row.unreadable_values[column.name] = {
+                            "status": "compressed-value-not-decompressed",
+                            "compression_scheme": compressed[0] >> 3 if compressed else None,
+                            "stored_size": len(compressed),
+                            "stored_hex": compressed[:256].hex(),
+                        }
                     keys = record.unresolved_long_value_keys.get(column.identifier)
                     if keys:
                         row.unreadable_values[column.name] = {
