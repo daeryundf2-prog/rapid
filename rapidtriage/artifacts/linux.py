@@ -66,6 +66,12 @@ SUSPICIOUS_COMMAND_TOKENS = (
 )
 
 
+def suspicious_command_tokens(command: str) -> list[str]:
+    """The listed tokens in a command; a program name must start a word ("nc " is not in "rsync -a")."""
+    lowered = command.lower()
+    return [token.strip() for token in SUSPICIOUS_COMMAND_TOKENS if re.search(rf"(?<![\w.-]){re.escape(token)}", lowered)]
+
+
 class LinuxSystemArtifactsProvider:
     name = "linux-system-artifacts"
     collector_kind = "linux-system"
@@ -409,7 +415,7 @@ def parse_auditd_line(line: str) -> dict[str, object]:
 def auditd_risk_flags(parsed: dict[str, object]) -> list[str]:
     blob = " ".join(str(parsed.get(key) or "").lower() for key in ("comm", "exe", "cwd", "name", "key", "raw_preview"))
     flags: list[str] = []
-    if any(token.strip() in blob for token in SUSPICIOUS_COMMAND_TOKENS):
+    if suspicious_command_tokens(blob):
         flags.append("suspicious-command-token")
     if "/etc/sudoers" in blob or "/etc/shadow" in blob or "/root/.ssh" in blob:
         flags.append("sensitive-file-access")
@@ -746,9 +752,8 @@ def command_risk_flags(command: str) -> list[str]:
     경로 검사는 systemd 에만 있었다. cron 이 ``/tmp/update.sh`` 를 돌려도 아무
     표시가 없어서, 같은 수법이 예약 작업으로 오면 화면에 안 드러났다.
     """
-    lowered = command.lower()
     flags: list[str] = []
-    if any(token in lowered for token in SUSPICIOUS_COMMAND_TOKENS):
+    if suspicious_command_tokens(command):
         flags.append("suspicious-command-token")
     if any(directory in command for directory in USER_WRITABLE_EXEC_DIRS):
         flags.append("user-writable-exec-path")

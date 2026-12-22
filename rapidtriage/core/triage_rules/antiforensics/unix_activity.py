@@ -70,16 +70,16 @@ class LinuxAutorunRunsSomethingChangeable(Rule):
 MACOS_CHANGEABLE_DIRS = ("/tmp/", "/private/tmp/", "/var/tmp/", "/private/var/tmp/", "/Users/Shared/")
 
 
-def suspicious_shell_tokens() -> tuple[str, ...]:
-    """내려받아 실행하거나 역방향 셸을 여는 토막.
+def suspicious_shell_tokens(command: str) -> list[str]:
+    """명령 안에서 내려받아 실행하거나 역방향 셸을 여는 토막.
 
-    리눅스 수집기의 목록을 그대로 쓴다(``linux.py`` ``SUSPICIOUS_COMMAND_TOKENS``).
+    리눅스 수집기의 판정을 그대로 쓴다(``linux.py`` ``suspicious_command_tokens``).
     두 벌을 두면 한쪽만 늘어나 플랫폼마다 보는 것이 달라진다. 수집기 모듈은 늦게
     부른다 — 규칙 모듈을 읽는 것만으로 아티팩트 패키지를 끌고 오지 않는다.
     """
-    from ....artifacts.linux import SUSPICIOUS_COMMAND_TOKENS
+    from ....artifacts.linux import suspicious_command_tokens
 
-    return tuple(SUSPICIOUS_COMMAND_TOKENS)
+    return suspicious_command_tokens(command)
 
 
 @register("antiforensics.launch_agent_runs_something_changeable")
@@ -105,8 +105,7 @@ class LaunchAgentRunsSomethingChangeable(Rule):
         if not command:
             return None
         changeable = sorted({item for item in MACOS_CHANGEABLE_DIRS if item in command})
-        lowered = command.lower()
-        shell_tokens = sorted({token.strip() for token in suspicious_shell_tokens() if token in lowered})
+        shell_tokens = sorted(set(suspicious_shell_tokens(command)))
         if not changeable and not shell_tokens:
             return None
         return RuleResult(
