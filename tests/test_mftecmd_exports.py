@@ -30,7 +30,7 @@ FILE_LISTING_COLUMNS = ["FullPath", "Extension", "IsDirectory", "FileSize", "Cre
 
 MFT = {
     "EntryNumber": "50", "SequenceNumber": "3", "InUse": "False", "ParentEntryNumber": "40", "ParentPath": ".\\Users\\kim",
-    "FileName": "보고서.docx", "SiFlags": "Archive", "Created0x10": "2024-01-01 00:00:00.1234567", "SI<FN": "True",
+    "FileName": "보고서.docx", "FileSize": "1200", "SiFlags": "Archive", "Created0x10": "2024-01-01 00:00:00.1234567", "SI<FN": "True",
 }
 J = {
     "Name": "보고서.docx", "EntryNumber": "50", "SequenceNumber": "3", "ParentEntryNumber": "40", "ParentPath": ".\\Users\\kim",
@@ -76,6 +76,7 @@ class MftecmdExportTests(unittest.TestCase):
                     },
                 )
                 self.assertFalse(kept["deleted_hint"])
+                self.assertEqual((kept["file_size"], kept["file_attribute_names"], kept["sequence_number"]), (1200, ["Archive"], 3))
 
     def test_file_listing_columns(self) -> None:
         listing = {"FullPath": PATH, "Created0x10": "2024-01-01 00:00:00.1234567"}
@@ -245,11 +246,13 @@ class MftTimeTests(unittest.TestCase):
 class UsnReasonTests(unittest.TestCase):
     """Usn/UsnEntry.cs of EricZimmerman/MFT at 9e7d413eed46: enum UpdateReasonFlag; MFTECmd joins the names with "|"."""
 
-    def collect(self, reasons: list[str], *mft_rows: Mapping[str, str]) -> list[dict[str, object]]:
+    def collect(self, reasons: list[str], *mft_rows: Mapping[str, str], more: tuple[str, ...] = ()) -> list[dict[str, object]]:
+        """Rows of one $MFT and one $J export; ``more`` names further $MFT exports in the same folder, without rows of the file."""
         with tempfile.TemporaryDirectory() as tmp:
             for name, columns, rows in (
                 ("20240101000000_MFTECmd_$MFT_Output.csv", MFT_COLUMNS, mft_rows),
                 ("20240101000000_MFTECmd_$J_Output.csv", J_COLUMNS, [{**J, "UpdateReasons": reason, "UpdateTimestamp": stamp(9)} for reason in reasons]),
+                *((name, MFT_COLUMNS, [{**LIVE, "EntryNumber": "77"}]) for name in more),
             ):
                 with Path(tmp, name).open("w", encoding="utf-8-sig", newline="") as handle:
                     writer = csv.DictWriter(handle, columns, restval="")
@@ -282,11 +285,26 @@ class UsnReasonTests(unittest.TestCase):
                 self.assertEqual((details["reason"], details["raw"]["UpdateReasons"]), (text, text))
 
     def test_rename_rule_joins_the_mft_and_usn_exports(self) -> None:
-        """The $FN change time (6 January) lies before the rename (9 January)."""
-        rows = self.collect(["RenameNewName|Close", "DataExtend|Close"], {**LIVE, **BLANK})
+        """The journal has the creation and the rename on 9 January, $FN says that the file was created on 1 January."""
+        rows = self.collect(["FileCreate", "RenameNewName|Close", "DataExtend|Close"], {**LIVE, **BLANK})
         self.assertEqual(self.flagged(rows, "ntfs.fn_manipulation"), ["RenameNewName|Close"])
-        followed = self.collect(["RenameNewName|Close"], {**LIVE, **BLANK, "LastRecordChange0x30": stamp(9)})
-        self.assertEqual(self.flagged(followed, "ntfs.fn_manipulation"), [])
+        renamed = self.collect(["RenameNewName|Close"], {**LIVE, **BLANK})
+        self.assertEqual(self.flagged(renamed, "ntfs.fn_manipulation"), [])
+
+    def test_exports_are_joined_by_file_reference_and_volume(self) -> None:
+        """$SI modified is 5 January, the attribute change 9 January. NTFS raises the sequence number when it frees a record."""
+        live = {**LIVE, **BLANK}
+        cases = {
+            "same file": ([live], (), True),
+            "its alternate stream follows": ([live, {**live, "IsAds": "True"}], (), True),
+            "deleted later": ([{**live, "InUse": "False", "SequenceNumber": "4"}], (), True),
+            "record used by another file": ([{**live, "SequenceNumber": "4"}], (), False),
+            "two $MFT exports in one folder": ([live], ("20240102000000_MFTECmd_$MFT_Output.csv",), False),
+        }
+        for name, (mft_rows, more, joined) in cases.items():
+            with self.subTest(case=name):
+                rows = self.collect(["BasicInfoChange|Close"], *mft_rows, more=more)
+                self.assertEqual(self.flagged(rows, "ntfs.usn_basic_info_change"), ["BasicInfoChange|Close"] if joined else [])
 
     def test_mass_deletion_rule_counts_usn_export_rows(self) -> None:
         rows = self.collect(["FileDelete|Close"] * 3 + ["FileCreate"])

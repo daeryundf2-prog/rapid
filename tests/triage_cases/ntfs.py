@@ -130,23 +130,25 @@ CASES = {
         },
     },
     "ntfs.fn_manipulation": {
-        # Renamed on 05-01 but $FN changed in 2023: $FN times written back after the rename.
+        # WHY: Published NTFS experiment (inversecos 2022, "Timestomping $FN"): $SI set back to 2020, then the file moved.
         "positive": {
             "rows": [
                 mft(
                     2050,
                     TOOL,
-                    si_created_at="2023-01-10T08:00:00.0000000Z",
-                    fn_created_at="2023-01-10T08:00:00.0000000Z",
-                    fn_mft_modified_at="2023-01-10T08:00:00.0000000Z",
+                    si_created_at="2020-05-19T12:34:56.0000000Z",
+                    fn_created_at="2020-05-19T12:34:56.0000000Z",
+                    fn_mft_modified_at="2020-05-19T12:34:56.0000000Z",
                 ),
-                usn(2050, r"\Users\analyst\AppData\Local\Temp\update.tmp", ["RENAME_OLD_NAME"], "2024-05-01T10:00:00.0000000Z", 700),
-                usn(2050, TOOL, ["RENAME_NEW_NAME"], "2024-05-01T10:00:00.0010000Z", 701),
-                usn(2050, TOOL, ["RENAME_NEW_NAME", "CLOSE"], "2024-05-01T10:00:00.0020000Z", 702),
+                usn(2050, r"\Users\analyst\Desktop\file.txt", ["FILE_CREATE"], "2022-04-21T02:45:38.0000000Z", 699),
+                usn(2050, r"\Users\analyst\Desktop\file.txt", ["RENAME_OLD_NAME"], "2022-04-21T02:55:01.0000000Z", 700),
+                usn(2050, TOOL, ["RENAME_NEW_NAME"], "2022-04-21T02:55:01.0010000Z", 701),
+                usn(2050, TOOL, ["RENAME_NEW_NAME", "CLOSE"], "2022-04-21T02:55:01.0020000Z", 702),
             ],
-            "flagged": [3],
+            "flagged": [4],
         },
-        # Ordinary rename/move: $FN change time follows the rename.
+        # WHY: Published NTFS experiment (Galhuber/Luh, ARES 2021, 4.2.4 File Rename): a rename copies the $SI times to $FN, so
+        # the $FN times of an ordinary file lie before its rename.
         "negative": {
             "rows": [
                 mft(
@@ -154,10 +156,13 @@ CASES = {
                     DOC,
                     si_created_at="2023-01-10T08:00:00.0000000Z",
                     fn_created_at="2023-01-10T08:00:00.0000000Z",
-                    fn_mft_modified_at="2024-05-01T10:00:00.0030000Z",
+                    fn_mft_modified_at="2023-01-10T08:00:00.0000000Z",
                 ),
                 usn(2051, r"\Users\analyst\Documents\draft.docx", ["RENAME_OLD_NAME"], "2024-05-01T10:00:00.0000000Z", 710),
                 usn(2051, DOC, ["RENAME_NEW_NAME", "CLOSE"], "2024-05-01T10:00:00.0020000Z", 711),
+                mft(2052, DOC, fn_created_at="2024-05-01T09:00:00.0000000Z", fn_mft_modified_at="2024-05-01T09:30:00.0000000Z"),
+                usn(2052, r"\Users\analyst\Documents\new.docx", ["FILE_CREATE"], "2024-05-01T09:00:00.0010000Z", 712),
+                usn(2052, DOC, ["RENAME_NEW_NAME", "CLOSE"], "2024-05-01T10:00:00.0020000Z", 713),
             ],
             "flagged": [],
         },

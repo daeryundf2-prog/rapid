@@ -109,20 +109,6 @@ class _NodeView(Mapping):
         return self._count
 
 
-def _mft_data_size(record: Mapping[str, object]) -> int | None:
-    """Size of the unnamed ``$DATA`` stream; ``None`` when this record does not hold its first extent."""
-    for item in record.get("attributes") or []:
-        if item.get("attribute_type_name") != "$DATA" or item.get("name"):
-            continue
-        extent = item.get("nonresident_metadata")
-        if extent is None:
-            return int(item["resident_metadata"]["value_length"])
-        # WHY: Record format: the sizes of an extent whose first VCN is not zero are not valid.
-        if extent["lowest_vcn"] == 0:
-            return int(extent["real_size"])
-    return None
-
-
 def _file_name_times(file_name: Mapping[str, object]) -> dict[str, object]:
     times = file_name.get("timestamps") if isinstance(file_name.get("timestamps"), Mapping) else {}
     return {f"fn_{name}": times.get(name) for name in ("created_at", "modified_at", "mft_modified_at", "accessed_at")}
@@ -140,10 +126,12 @@ class _ExtensionRecords:
         self._sizes: dict[int, tuple[int, int]] = {}
 
     def add(self, record: Mapping[str, object], file_name: Mapping[str, object], base: Mapping[str, int]) -> None:
+        from ....artifacts.windows.filesystem import mft_data_size
+
         number, sequence = base["record_number"], base["sequence_number"]
         if file_name:
             self._names.setdefault(number, []).append((sequence, file_name))
-        size = _mft_data_size(record)
+        size = mft_data_size(record)
         if size is not None:
             self._sizes[number] = (sequence, size)
 
@@ -185,7 +173,7 @@ def _mft_row_details(
     record: Mapping[str, object], file_name: Mapping[str, object], parent: Mapping[str, object], *, number: int, record_offset: int
 ) -> dict[str, object]:
     """Row details of one FILE record, before its path is reconstructed."""
-    from ....artifacts.windows.filesystem import split_mft_reference
+    from ....artifacts.windows.filesystem import mft_data_size, split_mft_reference
 
     name = str(file_name.get("file_name") or "")
     si = record.get("standard_information") if isinstance(record.get("standard_information"), Mapping) else {}
@@ -203,7 +191,7 @@ def _mft_row_details(
         # name null; the console titles them by entry_number + in_use.
         "name": name or None,
         "parent_entry_number": parent.get("record_number"),
-        "size": _mft_data_size(record),
+        "size": mft_data_size(record),
         "created_at": si_times.get("created_at") or fn_times.get("created_at"),
         "modified_at": si_times.get("modified_at") or fn_times.get("modified_at"),
         "mft_modified_at": si_times.get("mft_modified_at") or fn_times.get("mft_modified_at"),

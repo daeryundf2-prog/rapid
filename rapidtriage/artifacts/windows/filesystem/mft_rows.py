@@ -25,6 +25,7 @@ from .constants import (
     PROVIDER_NAME,
 )
 from .manifests import attach_record_review
+from .mft_attributes import mft_data_size
 from .mft_paths import (
     mft_own_path_string,
     mft_path_reconstruction_profile,
@@ -33,6 +34,7 @@ from .mft_paths import (
 from .mft_records import (
     mft_volume_record_size,
     parse_mft_record_headers,
+    repaired_mft_blob,
     unreadable_mft_slots,
 )
 from .mft_timestamps import mft_timestamp_stomping_analysis
@@ -63,7 +65,7 @@ def build_mft_inventory_record(
     stat_result = path.stat()
     blob = read_prefix(path, NATIVE_SCAN_LIMIT)
     mft_records = parse_mft_record_headers(blob)
-    strings = extract_utf16_strings(blob)
+    strings = extract_utf16_strings(repaired_mft_blob(blob, mft_records))
     path_candidates = extract_path_candidates(strings)
     source_path = str(path.resolve())
     record_statuses = [record.get("validation_status") for record in mft_records]
@@ -255,19 +257,19 @@ def build_native_mft_record(
     # per record on every volume; the collector resolves it once and passes it down.
     source_path_text = resolved_source_path or str(path.resolve())
     path_candidates = list(record.get("path_candidates") or [])
-    file_path = mft_own_path_string(record)
     standard_information = mapping_field(record, "standard_information")
     file_name_entries = list(record.get("file_name_entries") or [])
     primary_file_name = mft_preferred_file_name_entry(record)
     timestamps = mapping_field(standard_information, "timestamps")
     timestamp = str(timestamps.get("modified_at") or timestamps.get("created_at") or "")
     timestamp_source = "$STANDARD_INFORMATION" if timestamp else "not_available_native_mft_attributes"
+    attribute_source = standard_information or primary_file_name
     parent_reference = primary_file_name.get("parent_reference_raw")
-    file_path = file_path or str(primary_file_name.get("file_name") or "")
     record_number_int = int(record.get("record_number_candidate") or 0)
     bounded_parent_path = dict((bounded_path_cache or {}).get(record_number_int) or {})
-    if not file_path and bounded_parent_path.get("path"):
-        file_path = str(bounded_parent_path.get("path"))
+    file_path = mft_own_path_string(record) or str(primary_file_name.get("file_name") or "")
+    if bounded_parent_path.get("complete_within_bounded_scan") or not file_path:
+        file_path = str(bounded_parent_path.get("path") or file_path)
     timestamp_stomping = mft_timestamp_stomping_analysis(standard_information, file_name_entries)
     risk_flags = list(timestamp_stomping.get("risk_flags") or [])
     details = {
@@ -292,6 +294,7 @@ def build_native_mft_record(
         if isinstance(primary_file_name.get("parent_reference"), Mapping)
         else {},
         "file_path": file_path,
+        "path_status": str(bounded_parent_path.get("status") or "not-reconstructed"),
         "path_candidates": path_candidates[:10],
         "timestamp": timestamp,
         "timestamp_source": timestamp_source,
@@ -303,6 +306,9 @@ def build_native_mft_record(
         "flags": record.get("flags", 0),
         "in_use": bool(record.get("in_use")),
         "directory": bool(record.get("directory")),
+        "file_size": mft_data_size(record),
+        "file_attributes": attribute_source.get("file_attributes", 0),
+        "file_attribute_names": list(attribute_source.get("file_attribute_names") or []),
         "used_size": record.get("used_size", 0),
         "allocated_size": record.get("allocated_size", 0),
         "base_file_reference": record.get("base_file_reference", 0),
