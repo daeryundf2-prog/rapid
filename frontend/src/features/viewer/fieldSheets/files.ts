@@ -59,7 +59,7 @@ export const MFT_CORE: FieldDef[] = [
   { key: ["used_size", "allocated_size"], label: "크기", format: "bytes" },
   { key: ["usn"], label: "USN", format: "number" },
   { key: ["reason_flags", "reason", "reason_raw"], label: "USN 사유" },
-  { key: ["file_attributes_names", "file_attributes"], label: "파일 속성" },
+  { key: ["file_attribute_names", "file_attributes"], label: "파일 속성" },
   { key: ["time_stomping_suspected"], label: "타임스톰핑 의심" },
   { key: ["standard_information"], label: "$STANDARD_INFORMATION" },
   { key: ["file_name_entries"], label: "$FILE_NAME" },

@@ -57,8 +57,13 @@ export function windowsSummary(type: string, details: Details, name: string): Ar
     };
   }
   if (type.startsWith("windows-sam-")) {
-    const account = firstStr(details, ["user_name_candidate", "group_name_candidate", "user_name"]);
-    const rid = firstStr(details, ["rid_decimal", "alias_rid_decimal"]);
+    const account = firstStr(details, [
+      "user_name_candidate",
+      "group_name_candidate",
+      "user_name",
+      "group_name",
+    ]);
+    const rid = firstStr(details, ["rid_decimal", "alias_rid_decimal", "rid"]);
     return {
       title: account ?? (rid ? `RID ${rid}` : name),
       detail: [rid ? `RID ${rid}` : "", str(details.candidate_role)].filter(Boolean).join(" · "),

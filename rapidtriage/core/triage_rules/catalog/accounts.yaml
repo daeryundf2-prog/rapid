@@ -47,10 +47,10 @@ families:
   - key: failed_logon_count
     label: 로그온 실패 수
     format: number
-  - key: acb_flags_labels_ko
+  - key: acb_flag_labels_ko
     label: 계정 플래그(UAC)
     aliases:
-    - acb_flags_names
+    - acb_flag_names
     - acb_flags_hex
     - acb_flags
     - uac_flags
@@ -144,11 +144,14 @@ families:
     format: sid
   - key: member_names
     semantic: account
-    label: 구성원
+    label: 구성원 이름(이 하이브의 계정)
+  - key: member_sids
+    semantic: account
+    label: 구성원 SID
     aliases:
-    - member_sids
     - member_rids
     - members
+    format: mono
   - key: member_count
     label: 구성원 수
     format: number

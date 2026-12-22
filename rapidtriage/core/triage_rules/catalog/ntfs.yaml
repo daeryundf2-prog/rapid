@@ -53,7 +53,7 @@ families:
     aliases:
     - reason
     - reason_raw
-  - key: file_attributes_names
+  - key: file_attribute_names
     label: 파일 속성
     aliases:
     - file_attributes

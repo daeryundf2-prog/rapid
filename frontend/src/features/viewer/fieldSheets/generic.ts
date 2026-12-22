@@ -13,7 +13,7 @@ export const INDICATOR_CORE: FieldDef[] = [
   { key: ["value", "indicator"], label: "지표 값", format: "mono" },
   { key: ["type", "indicator_type"], label: "지표 유형" },
   { key: ["severity"], label: "심각도", format: "detectionSeverity" },
-  { key: ["rule", "rule_name", "matched_rule"], label: "규칙" },
+  { key: ["rule", "rule_name"], label: "규칙" },
   { key: ["count", "occurrences"], label: "출현 수", format: "number" },
   { key: ["sources", "source"], label: "출처" },
   t(["first_seen", "timestamp"], "처음 발견", "event"),
@@ -21,7 +21,7 @@ export const INDICATOR_CORE: FieldDef[] = [
 
 export const STRING_CANDIDATE_CORE: FieldDef[] = [
   {
-    key: ["executable_path", "candidate_value", "decoded_string", "string_value", "value", "path"],
+    key: ["executable_path", "candidate_value", "string_value", "value", "path"],
     label: "문자열",
     format: "mono",
   },

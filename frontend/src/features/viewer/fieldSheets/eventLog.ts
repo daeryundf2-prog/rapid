@@ -139,7 +139,7 @@ export const DETECTION_CORE: FieldDef[] = [
     format: "detectionSeverity",
     derive: fromNested("rule.level"),
   },
-  { key: ["mitre_tags", "mitre_attack"], label: "MITRE ATT&CK", derive: fromNested("rule.mitre_tags") },
+  { key: ["mitre_tags"], label: "MITRE ATT&CK", derive: fromNested("rule.mitre_tags") },
   { key: ["rule_description"], label: "규칙 설명", derive: fromNested("rule.description") },
   { key: ["matched_fields"], label: "일치한 필드" },
   { key: ["false_positive_note"], label: "오탐 참고" },
