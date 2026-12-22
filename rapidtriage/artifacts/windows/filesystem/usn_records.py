@@ -251,7 +251,7 @@ def parse_usn_record_at(blob: bytes, offset: int) -> dict[str, object] | None:
         file_name = file_name_blob.decode("utf-16le")
         file_name_decode_status = "valid"
     except UnicodeDecodeError:
-        file_name = file_name_blob.decode("utf-16le", errors="ignore")
+        file_name = file_name_blob.decode("utf-16le", errors="replace")
         file_name_decode_status = "invalid-utf16"
     validation_warnings = usn_validation_warnings(
         length=length,

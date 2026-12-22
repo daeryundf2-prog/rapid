@@ -1,4 +1,4 @@
-use crate::bytes::{int_from_u128, u16_at, u32_at, u64_at, utf16_ignore, utf16_strict};
+use crate::bytes::{int_from_u128, u16_at, u32_at, u64_at, utf16_replace, utf16_strict};
 use crate::dict;
 use crate::filetime::filetime_to_iso;
 use crate::flags::{
@@ -269,7 +269,7 @@ fn parse_usn_record_at(blob: &[u8], offset: usize) -> Option<Parsed> {
     let name_blob = &record[name_offset..name_offset + name_length];
     let (file_name, decode_status) = match utf16_strict(name_blob) {
         Some(name) => (name, "valid"),
-        None => (utf16_ignore(name_blob), "invalid-utf16"),
+        None => (utf16_replace(name_blob), "invalid-utf16"),
     };
     let mut warnings: Vec<&str> = Vec::new();
     if !length.is_multiple_of(8) {

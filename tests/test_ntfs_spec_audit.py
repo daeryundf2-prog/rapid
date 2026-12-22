@@ -169,5 +169,14 @@ class MftNameTests(unittest.TestCase):
         self.assertEqual(record["path_candidates"], [path])
 
 
+    def test_name_with_an_unpaired_surrogate_is_not_shortened(self) -> None:
+        """libfsntfs: "The name string is not strict UTF-16 since it allows for unpaired surrogates"."""
+        names = [("report.pdf", synth.WIN32, USERS), ("report\ud800.pdf", synth.WIN32, USERS)]
+        (record,) = filesystem.parse_mft_record_headers(synth.build_mft([synth.MftSpec(40, names=names)]))
+        self.assertEqual([entry["file_name"] for entry in record["file_name_entries"]], ["report.pdf", "report\ufffd.pdf"])
+        scan = filesystem.parse_usn_record_scan(synth.usn_v2("report\ud800.pdf", 0x100, synth.reference(40, 1), USERS, 0, synth.ticks(1)))
+        self.assertEqual((scan["records"][0]["file_name"], scan["records"][0]["file_name_decode_status"]), ("report\ufffd.pdf", "invalid-utf16"))
+
+
 if __name__ == "__main__":
     unittest.main()

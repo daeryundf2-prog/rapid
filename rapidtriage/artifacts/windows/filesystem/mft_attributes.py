@@ -102,7 +102,7 @@ def parse_mft_attribute(attribute_blob: bytes, record_relative_offset: int) -> d
     name_offset = int_from(attribute_blob, 10, 2)
     name = ""
     if name_length and name_offset + name_length * 2 <= len(attribute_blob):
-        name = attribute_blob[name_offset : name_offset + name_length * 2].decode("utf-16le", errors="ignore")
+        name = attribute_blob[name_offset : name_offset + name_length * 2].decode("utf-16le", errors="replace")
     parsed: dict[str, object] = {
         "record_relative_offset": record_relative_offset,
         "attribute_type": attribute_type,
@@ -196,7 +196,7 @@ def parse_attribute_list_attribute(value: bytes) -> dict[str, object]:
         absolute_name_offset = offset + name_offset
         absolute_name_end = absolute_name_offset + name_length * 2
         if name_length and absolute_name_end <= offset + entry_length:
-            name = value[absolute_name_offset:absolute_name_end].decode("utf-16le", errors="ignore")
+            name = value[absolute_name_offset:absolute_name_end].decode("utf-16le", errors="replace")
         extension_reference_raw = int_from(value, offset + 16, 8)
         entries.append(
             {
@@ -344,5 +344,5 @@ def parse_file_name_attribute(value: bytes) -> dict[str, object]:
         "file_attribute_names": flag_names(file_attributes, NTFS_FILE_ATTRIBUTE_NAMES),
         "name_length": name_length,
         "namespace": FILE_NAME_NAMESPACE_NAMES.get(namespace, str(namespace)),
-        "file_name": name_bytes.decode("utf-16le", errors="ignore"),
+        "file_name": name_bytes.decode("utf-16le", errors="replace"),
     }

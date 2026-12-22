@@ -1,7 +1,7 @@
 //! Attribute walk of a FILE record and the decoded attribute bodies.
 
 use super::runlist::{decode_mft_runlist, RUNLIST_PREVIEW_BYTE_LIMIT};
-use crate::bytes::{hex, int_from, u16_at, u32_at, u64_at, utf16_ignore};
+use crate::bytes::{hex, int_from, u16_at, u32_at, u64_at, utf16_replace};
 use crate::dict;
 use crate::filetime::{filetime_to_iso, FILETIME_OUT_OF_RANGE_ISO};
 use crate::flags::{
@@ -84,7 +84,7 @@ fn parse_file_name_attribute(value: &[u8]) -> (Value, [String; 4]) {
     let namespace = int_from(value, 65, 1);
     let name_end = 66 + name_length * 2;
     let name = if name_end <= value.len() {
-        utf16_ignore(&value[66..name_end])
+        utf16_replace(&value[66..name_end])
     } else {
         String::new()
     };
@@ -130,7 +130,7 @@ fn parse_attribute_list_attribute(value: &[u8]) -> Value {
         let name_start = offset + name_offset;
         let name_end = name_start + name_length * 2;
         let name = if name_length != 0 && name_end <= offset + entry_length {
-            utf16_ignore(&value[name_start..name_end])
+            utf16_replace(&value[name_start..name_end])
         } else {
             String::new()
         };
@@ -198,7 +198,7 @@ fn parse_mft_attribute(
     let name_length = int_from(attribute, 9, 1) as usize;
     let name_offset = u16_at(attribute, 10);
     let name = if name_length != 0 && name_offset + name_length * 2 <= attribute.len() {
-        utf16_ignore(&attribute[name_offset..name_offset + name_length * 2])
+        utf16_replace(&attribute[name_offset..name_offset + name_length * 2])
     } else {
         String::new()
     };
