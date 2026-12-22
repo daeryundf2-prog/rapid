@@ -447,6 +447,18 @@ def mail_row(sender: str, to: str, *, mailbox: str = "mail/archive.mbox", **fiel
 
 
 class MailboxOwnerTests(unittest.TestCase):
+    def test_copy_in_another_folder_is_the_same_message(self) -> None:
+        """RFC 5322 3.6.4: Message-ID identifies one message, however many folders hold it."""
+        rows = [
+            mail_row("kim@corp.example", "x@other.example", folder=folder, message_id=f"<{number}@corp.example>")
+            for number in range(10)
+            for folder in ("Sent Items", "Deleted Items")
+        ]
+        self.assertNotIn("email.external_forward_auto", run_rows({"email": rows})[0])
+        rows += [mail_row("kim@corp.example", "x@other.example", folder="Sent Items", message_id=f"<{number}@corp.example>") for number in range(10, 20)]
+        flags, _ = run_rows({"email": rows})
+        self.assertEqual({flag["evidence"]["messages"] for flag in flags["email.external_forward_auto"]}, {20})
+
     def test_sender_of_a_newsletter_is_not_the_mailbox_owner(self) -> None:
         """RFC 5322 3.6.2: From names the author; a domain that never receives in this mailbox is not its owner's."""
         rows = [mail_row("news@shop.example", "kim@naver.com", mailbox="mail/received.eml")]

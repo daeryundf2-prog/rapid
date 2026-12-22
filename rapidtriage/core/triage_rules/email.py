@@ -334,7 +334,7 @@ class _OwnerDomainRule(Rule):
         self.sent_domains: dict[str, Counter[str]] = defaultdict(Counter)
         self.from_domains: dict[str, Counter[str]] = defaultdict(Counter)
         self.to_domains: dict[str, Counter[str]] = defaultdict(Counter)
-        self.messages: list[tuple[RowRef, str, str, list[str]]] = []
+        self.messages: list[tuple[RowRef, str, str, list[str], str]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         mailbox = row.text("source_path") or row.path()
@@ -345,7 +345,7 @@ class _OwnerDomainRule(Rule):
             if folder_is_sent(row.text("folder", "mailbox_folder")):
                 self.sent_domains[mailbox][sender] += 1
         self.to_domains[mailbox].update({org_domain(target.rsplit("@", 1)[-1]) for target in targets})
-        self.messages.append((row.ref, mailbox, sender, targets))
+        self.messages.append((row.ref, mailbox, sender, targets, message_key(row) or f"{row.ref[0]}#{row.ref[1]}"))
         return None
 
     def owner(self, mailbox: str) -> str:
@@ -364,18 +364,19 @@ class ExternalForward(_OwnerDomainRule):
     """≥ ``min_count`` messages from the owner's domain to one external address (auto/bulk forwarding)."""
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
-        sent: dict[tuple[str, str], list[RowRef]] = defaultdict(list)
-        for ref, mailbox, sender, targets in self.messages:
+        sent: dict[tuple[str, str], list[tuple[RowRef, str]]] = defaultdict(list)
+        for ref, mailbox, sender, targets, key in self.messages:
             owner = self.owner(mailbox)
             if not owner or sender != owner:
                 continue
             for target in set(targets):
                 if org_domain(target.rsplit("@", 1)[-1]) != owner:
-                    sent[(mailbox, target)].append(ref)
-        for (_mailbox, target), refs in sent.items():
-            if len(refs) >= int(self.param("min_count", 20)):
-                for ref in refs:
-                    yield ref, RuleResult(evidence(external_recipient=target, messages=len(refs)))
+                    sent[(mailbox, target)].append((ref, key))
+        for (_mailbox, target), copies in sent.items():
+            messages = len({key for _ref, key in copies})  # copies of one message in several folders are one
+            if messages >= int(self.param("min_count", 20)):
+                for ref, _key in copies:
+                    yield ref, RuleResult(evidence(external_recipient=target, messages=messages))
 
 
 @register("email.bcc_self_or_personal")
@@ -384,7 +385,7 @@ class PersonalRecipient(_OwnerDomainRule):
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         personal = {str(item).lower() for item in self.param("personal_domains", [])}
-        for ref, mailbox, sender, targets in self.messages:
+        for ref, mailbox, sender, targets, _key in self.messages:
             owner = self.owner(mailbox)
             if not owner or sender != owner or owner in personal:
                 continue
