@@ -147,5 +147,19 @@ class MftNameTests(unittest.TestCase):
         self.assertEqual(rows["41"]["mft_bounded_parent_path"]["path"], "")
 
 
+    def test_long_name_is_named_before_the_short_one(self) -> None:
+        """Windows stores the DOS name of a file before or after the long one; the long one is the name users see."""
+        root, documents = synth.reference(5, 5), synth.reference(39, 1)
+        rows = self.rows(
+            synth.MftSpec(5, sequence=5, directory=True, names=[(".", synth.WIN32_AND_DOS, root)]),
+            synth.MftSpec(39, directory=True, names=[("DOCUME~1", synth.DOS, root), ("Documents and Settings", synth.WIN32, root)]),
+            synth.MftSpec(40, names=[("SALARY~1.XLS", synth.DOS, documents), ("Salary table 2024.xlsx", synth.WIN32, documents)]),
+        )
+        self.assertEqual(rows["40"]["file_path"], "Salary table 2024.xlsx")
+        profile = rows["40"]["mft_path_reconstruction_profile"]
+        self.assertEqual((profile["best_file_name"], profile["best_available_path"]), ("Salary table 2024.xlsx", "\\Documents and Settings\\Salary table 2024.xlsx"))
+        self.assertEqual([entry["file_name"] for entry in rows["40"]["file_name_entries"]], ["SALARY~1.XLS", "Salary table 2024.xlsx"])
+
+
 if __name__ == "__main__":
     unittest.main()

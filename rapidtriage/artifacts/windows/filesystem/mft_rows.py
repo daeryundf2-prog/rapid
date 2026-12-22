@@ -24,7 +24,11 @@ from .constants import (
     PROVIDER_NAME,
 )
 from .manifests import attach_record_review
-from .mft_paths import mft_own_path_string, mft_path_reconstruction_profile
+from .mft_paths import (
+    mft_own_path_string,
+    mft_path_reconstruction_profile,
+    mft_preferred_file_name_entry,
+)
 from .mft_records import parse_mft_record_headers
 from .mft_timestamps import mft_timestamp_stomping_analysis
 from .review import (
@@ -223,11 +227,11 @@ def build_native_mft_record(
     file_path = mft_own_path_string(record)
     standard_information = mapping_field(record, "standard_information")
     file_name_entries = list(record.get("file_name_entries") or [])
-    primary_file_name = file_name_entries[0] if file_name_entries and isinstance(file_name_entries[0], Mapping) else {}
+    primary_file_name = mft_preferred_file_name_entry(record)
     timestamps = mapping_field(standard_information, "timestamps")
     timestamp = str(timestamps.get("modified_at") or timestamps.get("created_at") or "")
     timestamp_source = "$STANDARD_INFORMATION" if timestamp else "not_available_native_mft_attributes"
-    parent_reference = primary_file_name.get("parent_reference_raw") if isinstance(primary_file_name, Mapping) else ""
+    parent_reference = primary_file_name.get("parent_reference_raw")
     file_path = file_path or str(primary_file_name.get("file_name") or "")
     record_number_int = int(record.get("record_number_candidate") or 0)
     bounded_parent_path = dict((bounded_path_cache or {}).get(record_number_int) or {})
@@ -396,9 +400,7 @@ def mft_record_evidence(record: Mapping[str, object], file_path: str) -> dict[st
         "path_evidence": {
             "primary_path": file_path,
             "file_name_entry_count": len(file_name_entries),
-            "parent_reference_decoded": dict(file_name_entries[0].get("parent_reference") or {})
-            if file_name_entries and isinstance(file_name_entries[0], Mapping)
-            else {},
+            "parent_reference_decoded": dict(mapping_field(mft_preferred_file_name_entry(record), "parent_reference")),
         },
         "state_evidence": {
             "in_use": bool(record.get("in_use")),

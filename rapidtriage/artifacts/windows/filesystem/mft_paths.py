@@ -205,7 +205,7 @@ def mft_path_reconstruction_profile(
     bounded_parent_path: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     file_name_entries = mapping_items(record, "file_name_entries")
-    primary = file_name_entries[0] if file_name_entries else {}
+    primary = mft_preferred_file_name_entry(record)
     parent_reference = mapping_field(primary, "parent_reference")
     path_candidates = [str(item) for item in record.get("path_candidates") or [] if item]
     best_name = str(primary.get("file_name") or file_path or "")
