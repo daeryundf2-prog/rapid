@@ -39,6 +39,7 @@ from rapidtriage.artifacts.windows.system import (
     WindowsSystemArtifactsProvider,
     web_request_basename_sources,
 )
+from rapidtriage.artifacts.windows.system.bits import collect_bits_qmgr_artifacts
 from rapidtriage.cli import main
 from tests.windows_artifact_fixtures import (
     _minimal_ese_database_with_catalog,
@@ -61,6 +62,19 @@ from tests.windows_artifact_fixtures import (
 
 
 class RapidTriageWindowsArtifactsTests(unittest.TestCase):
+    def test_a_bits_queue_is_read_behind_its_first_two_megabytes(self) -> None:
+        """Windows 7 keeps ``qmgr0.dat`` and ``qmgr1.dat`` at 4,194,304 bytes (CFReDS 2015 PC image); half of it was read and
+        at most 30 addresses were kept, without a word."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "ProgramData" / "Microsoft" / "Network" / "Downloader" / "qmgr0.dat"
+            path.parent.mkdir(parents=True)
+            urls = "".join(f"https://host{index}.example/file.exe\x00" for index in range(40)).encode("utf-16-le")
+            path.write_bytes(bytes(3 * 1024 * 1024) + urls + bytes(1024 * 1024 - len(urls)))
+            [record] = collect_bits_qmgr_artifacts(Path(tmp_dir))
+        details = record.details
+        self.assertEqual((len(details["url_candidates"]), details["url_candidate_count"]), (40, 40))
+        self.assertEqual((details["scan_bytes"], details["scan_truncated"]), (4 * 1024 * 1024, False))
+
     def test_windows_system_collector_maps_bits_qmgr_transfer_candidates(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
