@@ -16,7 +16,7 @@ from types import ModuleType
 from unittest.mock import patch
 
 from rapidtriage.core.native_engines import ENGINES
-from scripts.build_release.windows import build_windows_portable_mode_manifest
+from scripts.build_release.windows import REQUIRED_ZIP_ENTRIES
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -178,7 +178,7 @@ class ReleaseWithBundleTests(TemporaryFolderTestCase):
         check = evidence.check_windows_bundle
         self.assertEqual(check(self.root, required=False)["status"], "skip")
         self.assertEqual(check(self.root, required=True)["status"], "fail")
-        complete = build_windows_portable_mode_manifest(self.root)["required_zip_entries"]
+        complete = REQUIRED_ZIP_ENTRIES
         self.bundle(complete)
         self.assertEqual(check(self.root, required=True)["status"], "pass")
         self.bundle([entry for entry in complete if entry != "app/python/python.exe"])

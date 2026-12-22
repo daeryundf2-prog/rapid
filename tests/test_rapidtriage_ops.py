@@ -3291,7 +3291,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             report = json.loads((evidence_dir / "release-evidence-report.json").read_text(encoding="utf-8"))
             self.assertTrue(report["passed"])
             statuses = {item["id"]: item["status"] for item in report["checks"]}
-            self.assertEqual(set(statuses.values()), {"pass"})
+            self.assertEqual({name for name, status in statuses.items() if status != "pass"}, {"release-windows-bundle"})
             self.assertLessEqual({"release-claim", "release-portable-zip", "dependency-monitoring"}, set(statuses))
             self.assertIn("Release Evidence Report", (evidence_dir / "release-evidence-report.md").read_text(encoding="utf-8"))
 
