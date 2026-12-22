@@ -8,7 +8,12 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
-from ..registry_depth import SECRET_PLACEHOLDER, is_secret_value, read_export_snapshot
+from ..registry_depth import (
+    SECRET_PLACEHOLDER,
+    is_secret_value,
+    iter_logical_lines,
+    read_export_snapshot,
+)
 from .analyst_review import registry_analyst_review_profile
 from .citations import registry_record_source_viewer_locator
 from .constants import PARSER_VERSION, PROVIDER_NAME
@@ -42,17 +47,17 @@ def collect_reg_export(
 
     current_key = ""
     values: dict[str, str] = {}
-    for line in [*lines, ""]:
-        stripped = line.strip()
+    oversized = 0
+    for _number, stripped in iter_logical_lines(lines):
+        if stripped is None:
+            oversized += 1
+            continue
         key_match = REGISTRY_EXPORT_PATTERN.match(stripped)
         if key_match:
             if current_key:
-                yield build_registry_record(path, current_key, values, source_hashes)
-                activity = build_registry_user_activity_from_reg(path, current_key, values, source_hashes)
-                if activity is not None:
-                    yield activity
+                yield from _export_key_records(path, current_key, values, source_hashes, oversized)
             current_key = key_match.group("key")
-            values = {}
+            values, oversized = {}, 0
             continue
         value_match = REGISTRY_VALUE_PATTERN.match(stripped)
         if current_key and value_match:
@@ -60,10 +65,22 @@ def collect_reg_export(
             name = "(default)" if raw_name == "@" else raw_name.strip('"')
             values[name] = value_match.group("value")
     if current_key:
-        yield build_registry_record(path, current_key, values, source_hashes)
-        activity = build_registry_user_activity_from_reg(path, current_key, values, source_hashes)
-        if activity is not None:
-            yield activity
+        yield from _export_key_records(path, current_key, values, source_hashes, oversized)
+
+
+def _export_key_records(
+    path: Path, key: str, values: dict[str, str], source_hashes: Mapping[str, str], oversized: int
+) -> Iterable[ArtifactRecord]:
+    """The key row and, for a user activity key, its activity row; dropped oversized values are counted."""
+    records = [
+        build_registry_record(path, key, values, source_hashes),
+        build_registry_user_activity_from_reg(path, key, values, source_hashes),
+    ]
+    for record in records:
+        if record is not None:
+            if oversized:
+                record.details["oversized_value_count"] = oversized
+            yield record
 
 
 def build_registry_record(

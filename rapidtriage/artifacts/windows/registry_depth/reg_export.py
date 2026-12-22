@@ -77,44 +77,56 @@ def decode_export_value(raw: str) -> object:
     return value
 
 
+def iter_logical_lines(lines: Sequence[str]) -> Iterable[tuple[int, str | None]]:
+    """``(line number, text)`` of a ``.reg`` text with ``\\`` continuation lines joined into their value.
+
+    Parts are collected in a list and joined once (no quadratic re-concatenation). A value whose text
+    exceeds :data:`MAX_EXPORT_VALUE_CHARS` is dropped: its text is ``None``. A key or value line ends a
+    value cut off in the middle, so a damaged value never takes the next key with it.
+    """
+    parts: list[str] = []
+    parts_chars = 0
+    number = 0
+    for number, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if parts:
+            if not stripped:
+                continue  # blank line inside a continued value (CR CR LF line ends)
+            if stripped.startswith(("[", '"', "@")):
+                yield number - 1, "".join(parts) if parts_chars <= MAX_EXPORT_VALUE_CHARS else None
+                parts, parts_chars = [], 0
+            else:
+                continued = stripped.endswith("\\")
+                piece = stripped[:-1] if continued else stripped
+                parts_chars += len(piece)
+                if parts_chars <= MAX_EXPORT_VALUE_CHARS:
+                    parts.append(piece)
+                if not continued:
+                    yield number, "".join(parts) if parts_chars <= MAX_EXPORT_VALUE_CHARS else None
+                    parts, parts_chars = [], 0
+                continue
+        if stripped.endswith("\\") and "=" in stripped and not stripped.startswith("["):
+            parts, parts_chars = [stripped[:-1]], len(stripped) - 1
+            continue
+        yield number, stripped
+    if parts:
+        yield number, "".join(parts) if parts_chars <= MAX_EXPORT_VALUE_CHARS else None
+
+
 def iter_export_keys(
     lines: Sequence[str], stats: DepthStats | None = None
 ) -> Iterable[tuple[str, dict[str, object], int]]:
-    """``(key, decoded values, line number)`` of a ``.reg`` text; ``\\`` continuation lines are joined.
+    """``(key, decoded values, line number)`` of a ``.reg`` text.
 
-    Continuation parts are collected in a list and joined once (no quadratic re-concatenation);
-    a value whose text exceeds :data:`MAX_EXPORT_VALUE_CHARS` is dropped and disclosed in
-    ``stats.oversized_values``.
+    A value dropped by :func:`iter_logical_lines` is disclosed in ``stats.oversized_values``.
     """
     current = ""
     current_line = 0
     values: dict[str, object] = {}
-    parts: list[str] = []
-    parts_chars = 0
-    oversized = False
-    for number, line in enumerate([*lines, ""], start=1):
-        stripped = line.strip()
-        if parts and not stripped and number <= len(lines):
-            continue  # blank line inside a continued value (CR CR LF line ends)
-        if parts:
-            continued = stripped.endswith("\\")
-            piece = stripped[:-1] if continued else stripped
-            if not oversized:
-                parts.append(piece)
-                parts_chars += len(piece)
-                oversized = parts_chars > MAX_EXPORT_VALUE_CHARS
-            if continued:
-                continue
-            stripped = "".join(parts)
-            parts, parts_chars = [], 0
-            if oversized:
-                oversized = False
-                if stats is not None:
-                    stats.oversized_values.append(f"{current}:{number}"[:300])
-                continue
-        elif stripped.endswith("\\") and "=" in stripped and not stripped.startswith("["):
-            parts, parts_chars = [stripped[:-1]], len(stripped) - 1
-            oversized = parts_chars > MAX_EXPORT_VALUE_CHARS
+    for number, stripped in iter_logical_lines(lines):
+        if stripped is None:
+            if stats is not None:
+                stats.oversized_values.append(f"{current}:{number}"[:300])
             continue
         if stripped.startswith("[") and stripped.endswith("]"):
             if current:

@@ -226,5 +226,28 @@ class ExportedNameEscapeTests(unittest.TestCase):
         self.assertEqual(service["image_path"], '"C:\\Program Files\\Agent\\agent.exe" -k')
 
 
+class ExportContinuationTests(CollectorTestCase):
+    def test_wrapped_binary_value_is_read_to_its_end(self) -> None:
+        """regedit wraps a hex value at 80 columns with ",\\"; the value goes on in the next lines."""
+        import hashlib
+
+        key = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\RecentDocs"
+        data = "2024년 예산 최종 보고서.xlsx\0".encode("utf-16-le") + bytes(range(60))
+        activity = self.export_rows(f'[{key}]\r\n"3"=hex:{octets(data)}\r\n')[key]
+        payload = activity["decoded_values"]["3"]["binary_payload"]
+        self.assertEqual((payload["byte_count"], payload["sha256"]), (len(data), hashlib.sha256(data).hexdigest()))
+        self.assertEqual(activity["normalized_activity_rows"][0]["display_value"], "2024년 예산 최종 보고서.xlsx")
+
+    def test_value_cut_off_in_the_middle_keeps_the_next_key(self) -> None:
+        """A truncated value ends where the next key or value begins; it is not joined with it."""
+        from rapidtriage.artifacts.windows.registry_depth import iter_export_keys
+
+        text = '[HKEY_CURRENT_USER\\A]\n"x"=hex:01,02,\\\n"y"=dword:00000005\n"z"=hex:03,\\\n[HKEY_CURRENT_USER\\B]\n"v"=dword:00000007\n'
+        self.assertEqual(
+            [(key, values) for key, values, _line in iter_export_keys(text.splitlines())],
+            [("HKEY_CURRENT_USER\\A", {"x": b"\x01\x02", "y": 5, "z": b"\x03"}), ("HKEY_CURRENT_USER\\B", {"v": 7})],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
