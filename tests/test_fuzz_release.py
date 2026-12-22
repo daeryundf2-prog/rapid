@@ -74,7 +74,7 @@ class ReleasePropertyTests(unittest.TestCase):
             release = root / "release"
             package = release / "rapidtriage"
             shutil.copytree(root / "rapidtriage", package, ignore=ignore)
-            with (package / "artifacts/windows/recent_files.py").open("a", encoding="utf-8") as source:
+            with (package / "artifacts/windows/recent_files/lnk.py").open("a", encoding="utf-8") as source:
                 source.write("\ndef parse_lnk_metadata_from_bytes(data):\n    return {}\n")
 
             def run(*args, pythonpath):
@@ -101,7 +101,7 @@ class ReleasePropertyTests(unittest.TestCase):
                 self.assertEqual(replay.returncode, 1, replay.stdout + replay.stderr)
                 self.assertIn("FAILED (failures=1)", replay.stderr)
                 self.assertIn("target_path", replay.stderr)
-            decoder = Path("artifacts/windows/recent_files.py")
+            decoder = Path("artifacts/windows/recent_files/lnk.py")
             shutil.copyfile(root / "rapidtriage" / decoder, package / decoder)
             replaced = run(*args, pythonpath=release)
             self.assertEqual(replaced.returncode, 2, replaced.stdout + replaced.stderr)
