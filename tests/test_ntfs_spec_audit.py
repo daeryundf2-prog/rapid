@@ -20,8 +20,11 @@ from tests import ntfs_r3_fixtures as log
 from tests import ntfs_synthetic as synth
 from tests import test_rapidtriage_ntfs_indx as indx
 from tests.test_rapid_ntfs_parity import run_ntfs_meta
+from tests.triage_cases import row_refs, run_case
 
 USERS = synth.reference(64, 2)
+ROOT = synth.reference(5, 5)
+ROOT_RECORD = synth.MftSpec(5, sequence=5, directory=True, names=[(".", synth.WIN32_AND_DOS, ROOT)])
 
 
 def large_sector_record(attributes: list[bytes]) -> bytes:
@@ -693,6 +696,30 @@ class UnreadableRecordTests(unittest.TestCase):
             details = next(iter(filesystem.collect_native_ntfs_artifacts(Path(tmp)))).details
         self.assertEqual((details["native_record_count"], details["unreadable_record_count"]), (3, 2))
 
+def collected(files: dict[str, bytes]) -> list[dict[str, object]]:
+    """Rows of the native collector for an evidence folder with ``files``, as a run stores them."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, content in files.items():
+            Path(tmp, name).parent.mkdir(parents=True, exist_ok=True)
+            Path(tmp, name).write_bytes(content)
+        return [{"kind": "windows-filesystem", "row": row.to_dict()} for row in filesystem.collect_native_ntfs_artifacts(Path(tmp))]
+
+
+def flagged_paths(rows: list[dict[str, object]], rule: str) -> list[str]:
+    refs, _expected, summary = run_case({"rows": rows}, rule)
+    assert not summary["rule_errors"]
+    return [spec["row"]["details"]["file_path"] for spec, ref in zip(rows, row_refs(rows)) if ref in refs]
+
+
+class CollectorRowRuleTests(unittest.TestCase):
+    def test_time_rules_read_the_rows_of_the_native_collector(self) -> None:
+        """The rows hold the times one level deeper ("timestamps") than the rules looked, so no rule could match."""
+        old, new = (synth.BASE_FILETIME - 400 * 86_400 * 10_000_000,) * 4, (synth.ticks(1),) * 4
+        mft = synth.build_mft([ROOT_RECORD, synth.MftSpec(40, names=[("svc.exe", synth.WIN32, ROOT)], si_times=old, fn_times=new)])
+        rows = collected({"$MFT": mft})
+        for rule in ("ntfs.si_before_fn", "ntfs.zero_subsecond"):
+            with self.subTest(rule=rule):
+                self.assertEqual([path.rsplit("\\", 1)[-1] for path in flagged_paths(rows, rule)], ["svc.exe"])
 
 if __name__ == "__main__":
     unittest.main()

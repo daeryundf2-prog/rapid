@@ -40,14 +40,17 @@ def row_source(row: RowView) -> str:
     return ""
 
 
+def _attribute_times(attribute: object) -> Mapping[str, object]:
+    times = attribute.get("timestamps") if isinstance(attribute, Mapping) else None
+    return times if isinstance(times, Mapping) else {}
+
+
 def mft_times(row: RowView) -> dict[str, dt.datetime | None]:
     """``si_*`` / ``fn_*`` times of an MFT row (analysis rows: flat keys; artifact rows: nested attributes)."""
     times: dict[str, dt.datetime | None] = {}
-    si = row.get("standard_information")
-    fn_entries = as_list(row.get("file_name_entries"))
-    fn = fn_entries[0] if fn_entries and isinstance(fn_entries[0], Mapping) else {}
+    si, fn = _attribute_times(row.get("standard_information")), _attribute_times(next(iter(as_list(row.get("file_name_entries"))), None))
     for name in TIME_NAMES:
-        times[f"si_{name}"] = parse_time(row.get(f"si_{name}")) or (parse_time(si.get(name)) if isinstance(si, Mapping) else None)
+        times[f"si_{name}"] = parse_time(row.get(f"si_{name}")) or parse_time(si.get(name))
         times[f"fn_{name}"] = parse_time(row.get(f"fn_{name}")) or parse_time(fn.get(name))
     return times
 
