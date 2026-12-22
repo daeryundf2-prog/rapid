@@ -76,22 +76,22 @@ class _RuleEvaluator:
         rule_hits: list[dict[str, object]] = []
 
         keyword_hits = match_substrings(rule.keywords, normalized_text)
-        if rule.keywords and not keyword_hits:
+        if _terms_missing(rule, rule.keywords, keyword_hits):
             return None
         rule_hits.extend(build_ioc_hits(rule.id, "keyword", keyword_hits))
 
         hash_hits = match_hashes(rule.hashes, self._resolve_hash(context.hash_path))
-        if rule.hashes and not hash_hits:
+        if _terms_missing(rule, rule.hashes, hash_hits):
             return None
         rule_hits.extend(build_ioc_hits(rule.id, "hash", hash_hits))
 
         domain_hits = match_domains(rule.domains, normalized_domains, normalized_urls, normalized_text)
-        if rule.domains and not domain_hits:
+        if _terms_missing(rule, rule.domains, domain_hits):
             return None
         rule_hits.extend(build_ioc_hits(rule.id, "domain", domain_hits))
 
         url_hits = match_urls(rule.urls, normalized_urls, normalized_text)
-        if rule.urls and not url_hits:
+        if _terms_missing(rule, rule.urls, url_hits):
             return None
         rule_hits.extend(build_ioc_hits(rule.id, "url", url_hits))
 
@@ -103,6 +103,10 @@ class _RuleEvaluator:
         if path not in self._hash_cache:
             self._hash_cache[path] = compute_sha256(path)
         return self._hash_cache[path]
+
+
+def _terms_missing(rule: Rule, terms: Sequence[str], hits: Sequence[str]) -> bool:
+    return len(hits) < (len(terms) if rule.match_all else min(1, len(terms)))
 
 
 @dataclass(frozen=True)

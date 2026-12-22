@@ -61,7 +61,7 @@ YARA_STATUS = {
     "engine_available": False,
     "native_yara_engine_integration": False,
     "string_rule_import": True,
-    "message": "YARA 엔진 없음: .yar 파일은 문자열 규칙(yara-lite)으로만 가져오며 condition/정규식/모듈은 평가하지 않습니다.",
+    "message": "YARA 엔진 없음: .yar 파일은 텍스트 문자열 규칙(yara-lite)으로만 가져오며, 문자열 이름의 and/or/any/all/N of 밖의 condition이나 정규식·16진 문자열·모듈을 쓰는 파일은 거부합니다.",
 }
 
 
@@ -378,6 +378,9 @@ def match_indicator_rules(indicator: Mapping[str, object], rule_set: RuleSet | N
     if indicator_type == "ip" and classify_indicator(indicator_type, value) in {"private", "loopback"}:
         return []  # private addresses are flagged, never rule-matched
     for rule in rule_set.rules:
+        if rule.match_all and len(rule.keywords) + len(rule.hashes) + len(rule.domains) + len(rule.urls) > 1:
+            # WHY: one indicator value is no evidence that every string of the rule is present.
+            continue
         if (
             (indicator_type == "domain" and any(value == item or value.endswith(f".{item}") for item in rule.domains))
             or (indicator_type == "url" and any(item.lower() in value for item in rule.urls))

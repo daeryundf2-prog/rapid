@@ -84,6 +84,80 @@ class YaraTextRuleTests(RuleFileCase):
         self.assertEqual(self.matched(rules, "stage two from https://good.example/x"), [])
         self.assertEqual(self.matched(rules, "https://evil.example/x"), [])
 
+    def test_conditions_decide_which_strings_are_needed(self) -> None:
+        """Writing YARA rules, "Conditions" and "Sets of strings": and, or, any/all/N of them or of ($a*, $b)."""
+        strings = '$a1 = "alpha one"\n $a2 = "alpha two"\n $b = "beta three"'
+        for condition, text, expected in (
+            ("all of them", "only alpha one", False),
+            ("all of them", "alpha one, alpha two and beta three", True),
+            ("$a1 and $a2", "alpha one", False),
+            ("$a1 and $a2", "alpha two alpha one", True),
+            ("any of ($a*)", "beta three", False),
+            ("any of ($a*)", "alpha two", True),
+            ("all of ($a*) or $b", "alpha two", False),
+            ("all of ($a*) or $b", "beta three", True),
+            ("2 of them", "alpha two", False),
+            ("2 of them", "alpha two, beta three", True),
+            ("1 of ($a1, $b)", "alpha two", False),
+            ("$b and ($a1 or $a2)", "beta three", False),
+            ("$b and ($a1 or $a2)", "beta three alpha two", True),
+            ("$a1 or $a2 and $b", "alpha one", True),
+            ("$a1 or $a2 and $b", "alpha two", False),
+        ):
+            with self.subTest(condition=condition, text=text):
+                rules = self.load("r.yar", f"rule R {{\n strings:\n {strings}\n condition:\n {condition}\n}}")
+                self.assertEqual(self.matched(rules, text), ["R"] if expected else [])
+
+    def test_layout_and_anonymous_strings(self) -> None:
+        """White space does not matter; ``$`` alone declares a string that only ``them`` or ``$*`` can name."""
+        for text in (
+            'rule R { strings: $a = "alpha one" $b = "beta two" condition: any of them }',
+            'rule R{strings:$="alpha one"$="beta two"condition:any of them}',
+            'rule R\n{\nstrings\n:\n$a\n=\n"alpha one"\nnocase\n$b="beta two"wide ascii condition\n:\nany\nof\n($*)\n}',
+        ):
+            with self.subTest(text=text):
+                rules = self.load("r.yar", text)
+                self.assertEqual([self.matched(rules, value) for value in ("alpha one", "beta two", "other")], [["R"], ["R"], []])
+
+    def test_unsupported_constructs_are_refused_by_name(self) -> None:
+        def rule(strings: str, condition: str) -> str:
+            return f'import "pe" rule Ok {{ strings: $k = "keep this" condition: $k }} rule Bad {{ strings: {strings} condition: {condition} }}'
+
+        plain = '$a = "alpha one" $b = "beta two"'
+        for text, reason in (
+            (rule('$a = "alpha one" $r = /x="[a-z]+/i', "any of them"), "Bad.*regular expression"),
+            (rule("$h = { 4D 5A [2-4] ?? }", "any of them"), "Bad.*hex string"),
+            (rule('$a = "alpha one" fullword', "$a"), "Bad.*fullword"),
+            (rule('$a = "alpha one" xor(1-255)', "$a"), "Bad.*xor"),
+            (rule('$a = "C:\\Users"', "$a"), "Bad.*escape"),
+            (rule('$a = ""', "$a"), "Bad.*empty"),
+            (rule('$a = "x y" $a = "z z"', "$a"), "Bad.*twice"),
+            (rule(plain, "$a and not $b"), "Bad.*'not'"),
+            (rule(plain, "any of them and filesize < 10KB"), "Bad.*'filesize'"),
+            (rule(plain, "$a at 0"), "Bad.*'at'"),
+            (rule(plain, "#a > 2"), "Bad.*'#'"),
+            (rule(plain, "none of them"), "Bad.*'none'"),
+            (rule(plain, "50% of them"), "Bad.*'%'"),
+            (rule(plain, "3 of them"), "Bad.*3 of 2"),
+            (rule(plain, "$c"), r"Bad.*\$c"),
+            (rule(plain, "Ok and $a"), "Bad.*'Ok'"),
+            (rule(plain, "pe.is_dll()"), "Bad.*'pe'"),
+            ("rule Bad { condition: true }", "Bad.*'true'"),
+            ('rule Bad { strings: $a = "x y" }', "Bad.*condition"),
+            ('global rule G { strings: $a = "x y" condition: $a }', "global"),
+            ('include "other.yar"', "include"),
+            ("rule Bad { strings: $a = \"x y\" condition: " + "(" * 5000 + "$a", "nested"),
+        ):
+            with self.subTest(text=text[-80:]), self.assertRaisesRegex(RuleConfigError, reason):
+                self.load("r.yar", text)
+
+    def test_condition_size_is_bounded(self) -> None:
+        strings = " ".join(f'$s{index} = "value {index}"' for index in range(3000))
+        rules = self.load("r.yar", f"rule Many {{ strings: {strings} condition: any of them }}")
+        self.assertEqual(rules.rule_count, 3000)
+        with self.assertRaisesRegex(RuleConfigError, "too many combinations"):
+            self.load("r.yar", f"rule Many {{ strings: {strings} condition: 5 of them }}")
+
     def test_unusable_files_are_refused(self) -> None:
         for text in ('rule Cut { strings: $a = "x y" condition: $a', "rule HexOnly { strings: $h = { 4D 5A } condition: $h }", "// nothing"):
             with self.subTest(text=text), self.assertRaises(RuleConfigError):

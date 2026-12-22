@@ -23,6 +23,8 @@ class Rule:
     date_after: str | None = None
     date_before: str | None = None
     date_on: str | None = None
+    match_all: bool = False
+    """Every term must match, not one of each kind."""
 
 
 @dataclass(frozen=True)

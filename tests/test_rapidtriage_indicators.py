@@ -35,6 +35,18 @@ class RapidTriageIndicatorsTests(unittest.TestCase):
             self.assertIndicatorPresent(result, "domain", "second.example")
             self.assertIndicatorPresent(result, "url", "https://second.example/invoice")
 
+    def test_one_indicator_does_not_fulfil_a_yara_rule_that_needs_every_string(self) -> None:
+        text = 'rule %s { strings: $a = "evil.example" $b = "stage two" condition: %s of them }'
+        payload = {"artifacts": [{"details": {"message": "https://evil.example/invoice"}}]}
+        for quantifier, expected in (("all", None), ("any", ["R"])):
+            with self.subTest(quantifier=quantifier), tempfile.TemporaryDirectory() as tmp_dir:
+                path = Path(tmp_dir) / "messages.json"
+                path.write_text(json.dumps(payload), encoding="utf-8")
+                rules = parse_rule_set(Path("r.yar"), text % ("R", quantifier))
+                result = build_indicator_summary({"outputs": {"artifacts_messages": str(path)}}, rule_set=rules)
+                (domain,) = [row for row in result["indicators"] if row["type"] == "domain"]
+                self.assertEqual(domain.get("matched_rules") or None, expected)
+
     def test_parser_exposes_indicators_command(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices
