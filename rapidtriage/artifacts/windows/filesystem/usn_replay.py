@@ -15,6 +15,12 @@ from .usn_records import usn_scan_cursor_window_profile
 from .values import count_values
 
 
+def _file_reference(record: Mapping[str, object]) -> tuple[int | None, int | None]:
+    """Record number and sequence number of the changed file; both together name one file."""
+    keys = "file_reference_number_decoded", "file_reference_number"
+    return usn_record_number_from_record(record, *keys), usn_sequence_number_from_record(record, *keys)
+
+
 def usn_transition_class(record: Mapping[str, object]) -> str:
     reason_flags = set(str(item) for item in record.get("reason_flags") or [])
     if "RENAME_OLD_NAME" in reason_flags:
@@ -173,10 +179,10 @@ def usn_bounded_state_replay_preview(
     sorted_records = sorted(records, key=usn_replay_sort_key)
 
     for record in sorted_records:
-        frn = usn_record_number_from_record(record, "file_reference_number_decoded", "file_reference_number")
+        frn, sequence = _file_reference(record)
         if frn is None:
             continue
-        file = frn, usn_sequence_number_from_record(record, "file_reference_number_decoded", "file_reference_number")
+        file = frn, sequence
         flags = set(str(item) for item in record.get("reason_flags") or [])
         event_path = str(usn_parent_name_path_candidate(record, mft_path_cache or {}).get("path_candidate") or "")
         event = {
@@ -347,21 +353,20 @@ def usn_delete_lifecycle_preview(
         if "FILE_DELETE" in flags:
             delete_records.append(record)
 
-    create_by_frn: dict[int, list[Mapping[str, object]]] = {}
+    created_files: dict[tuple[int, int | None], list[Mapping[str, object]]] = {}
     for record in create_records:
-        frn = usn_record_number_from_record(record, "file_reference_number_decoded", "file_reference_number")
-        if frn is None:
-            continue
-        create_by_frn.setdefault(frn, []).append(record)
+        frn, sequence = _file_reference(record)
+        if frn is not None:
+            created_files.setdefault((frn, sequence), []).append(record)
 
     candidates: list[dict[str, object]] = []
     unmatched_delete_count = 0
     for delete_record in delete_records:
-        frn = usn_record_number_from_record(delete_record, "file_reference_number_decoded", "file_reference_number")
+        frn, sequence = _file_reference(delete_record)
         delete_usn = int(delete_record.get("usn") or 0)
         matching_create: Mapping[str, object] | None = None
         if frn is not None:
-            for create_record in reversed(create_by_frn.get(frn, [])):
+            for create_record in reversed(created_files.get((frn, sequence), [])):
                 create_usn = int(create_record.get("usn") or 0)
                 if not delete_usn or not create_usn or create_usn <= delete_usn:
                     matching_create = create_record
@@ -426,7 +431,7 @@ def usn_rename_pair_preview(
     unmatched_old: list[Mapping[str, object]] = []
     used_new_indexes: set[int] = set()
     for old_record in old_records:
-        old_frn = usn_record_number_from_record(old_record, "file_reference_number_decoded", "file_reference_number")
+        old_frn, old_sequence = _file_reference(old_record)
         old_parent = usn_record_number_from_record(old_record, "parent_file_reference_number_decoded", "parent_file_reference_number")
         old_usn = int(old_record.get("usn") or 0)
         best_index = -1
@@ -434,8 +439,8 @@ def usn_rename_pair_preview(
         for index, new_record in enumerate(new_records):
             if index in used_new_indexes:
                 continue
-            new_frn = usn_record_number_from_record(new_record, "file_reference_number_decoded", "file_reference_number")
-            if old_frn is not None and new_frn is not None and old_frn != new_frn:
+            new_frn, new_sequence = _file_reference(new_record)
+            if old_frn is not None and new_frn is not None and (old_frn, old_sequence) != (new_frn, new_sequence):
                 continue
             new_usn = int(new_record.get("usn") or 0)
             if old_usn and new_usn and new_usn < old_usn:

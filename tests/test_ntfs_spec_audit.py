@@ -445,5 +445,17 @@ class UsnReplayTests(unittest.TestCase):
         self.assertEqual(self.transitions(specs, renamed), [("rename-new-name", "", "\\draft 2.docx", "medium")])
 
 
+    def test_events_of_two_files_in_one_record_are_not_paired(self) -> None:
+        """MS MFT_SEGMENT_REFERENCE: a reused record has another sequence number."""
+        records = filesystem.parse_usn_record_scan(
+            synth.usn_v2("old.txt", 0x1000, synth.reference(40, 2), USERS, 8, synth.ticks(1))
+            + synth.usn_v2("first.txt", 0x100, synth.reference(41, 2), USERS, 9, synth.ticks(2))
+            + synth.usn_v2("other.txt", 0x2000, synth.reference(40, 3), USERS, 10, synth.ticks(3))
+            + synth.usn_v2("second.txt", 0x8000_0200, synth.reference(41, 3), USERS, 11, synth.ticks(4))
+        )["records"]
+        self.assertEqual(filesystem.usn_rename_pair_preview(records)["candidate_pair_count"], 0)
+        self.assertEqual(filesystem.usn_delete_lifecycle_preview(records)["paired_create_delete_count"], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
