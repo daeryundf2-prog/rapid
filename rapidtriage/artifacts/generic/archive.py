@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import io
 import re
 import struct
 import zipfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+from typing import BinaryIO
 from zipfile import ZipInfo
 
 from ...core.models import ArtifactRecord
-from .._shared import HashedSnapshot, hashed_snapshot, read_prefix
+from .._shared import HashedSnapshot, hashed_snapshot
 from .._walk import sorted_evidence_files
 from .constants import (
     ARCHIVE_BOMB_RATIO_THRESHOLD,
@@ -88,10 +90,11 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
         source = snapshot.local_path() if snapshot is not None else path
         return extended_archive_profile(source, EXTENDED_ARCHIVE_FORMATS[path.suffix.lower()])
     if path.suffix.lower() != ".zip":
-        if snapshot is None:
-            return archive_metadata_only_profile(path, read_prefix(path, 8))
-        with snapshot.open() as stream:
-            return archive_metadata_only_profile(path, stream.read(8))
+        try:
+            with snapshot.open() if snapshot is not None else path.open("rb") as stream:
+                return archive_metadata_only_profile(path, stream)
+        except OSError:
+            return archive_metadata_only_profile(path, io.BytesIO())
     try:
         with (
             snapshot.open() if snapshot is not None else contextlib.nullcontext(path) as source,
@@ -158,6 +161,7 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
     }
 
 
+MAX_FILE_OFFSET = (1 << 63) - 64
 EXTENDED_ARCHIVE_NOTES = {
     "egg": "EGG 시각은 파일 헤더의 Windows FILETIME(UTC) 또는 POSIX 시각입니다. AZO 압축·암호화·솔리드 항목은 목록만 냅니다.",
     "alz": "ALZ 시각은 DOS 시각(압축 당시 PC의 로컬 시각, 시간대 없음)입니다. ALZ는 목록만 냅니다(해제하지 않음).",
@@ -251,13 +255,51 @@ def extended_archive_profile(path: Path, fmt: str) -> dict[str, object]:
     return profile
 
 
-def archive_metadata_only_profile(path: Path, head: bytes) -> dict[str, object]:
-    signature = head[:8].hex()
+SEVEN_ZIP_HEADER_MAX_BYTES = 16 * 1024 * 1024
+SEVEN_ZIP_AES_CODER = b"\x24\x06\xf1\x07\x01"
+
+
+def encrypted_file_list(stream: BinaryIO) -> bool | None:
+    """Whether a RAR or 7z archive hides its file list behind the password; ``None`` when its headers cannot be read.
+
+    RAR 5: an archive encryption header (type 4) follows the signature. RAR 4: flag 0x0080 of the main header.
+    7z: the end header is an encoded header (id 0x17) whose coder is AES-256 + SHA-256 (06F10701)."""
+    stream.seek(0)
+    head = stream.read(32)
+    if head.startswith(b"Rar!\x1a\x07\x01\x00"):
+        position = 12
+        for _ in range(3):
+            if position >= len(head):
+                return None
+            if not head[position] & 0x80:
+                break
+            position += 1
+        return head[position + 1] == 4 if position + 1 < len(head) else None
+    if head.startswith(b"Rar!\x1a\x07\x00"):
+        return bool(int.from_bytes(head[10:12], "little") & 0x0080) if len(head) >= 12 and head[9] == 0x73 else None
+    if head.startswith(b"7z\xbc\xaf\x27\x1c") and len(head) == 32:
+        offset, size = struct.unpack_from("<QQ", head, 12)
+        if not size:
+            return False
+        if size > SEVEN_ZIP_HEADER_MAX_BYTES or offset > MAX_FILE_OFFSET:
+            return None
+        stream.seek(32 + offset)
+        header = stream.read(size)
+        if len(header) != size or header[0] not in (0x01, 0x17):
+            return None
+        return header[0] == 0x17 and SEVEN_ZIP_AES_CODER in header
+    return None
+
+
+def archive_metadata_only_profile(path: Path, stream: BinaryIO) -> dict[str, object]:
+    signature = stream.read(8).hex()
+    hidden = encrypted_file_list(stream)
     return {
         "profile_version": "archive-inventory-profile-v1",
         "analysis_status": "archive-metadata-only",
         "format_hint": archive_format_hint(path),
         "signature_hex": signature,
+        **({"header_encrypted": hidden} if hidden is not None else {}),
         "entry_count": 0,
         "encrypted_entry_count": 0,
         "path_traversal_entry_count": 0,

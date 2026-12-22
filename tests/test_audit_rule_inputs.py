@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import struct
 import tempfile
 import unittest
 import zipfile
+import zlib
 from pathlib import Path
 
+from rapidtriage.artifacts.generic.archive import collect_archive_inventory
 from rapidtriage.artifacts.generic.documents import collect_document_metadata_risk
 from rapidtriage.artifacts.generic.ole import ole_object_storages
 from tests.test_audit_rule_conclusions import run_rows
@@ -97,6 +100,43 @@ class DocumentContentTests(unittest.TestCase):
         """[MS-DOC] 2.1.10 ObjectPool storage, [MS-XLS] 2.1.7 embedding storages (MBD + 8 hex digits)."""
         names = ["ObjectPool/_1234567890/\x01Ole", "ObjectPool/_1234567890/CONTENTS", "ObjectPool/_1234567891/\x01Ole", "WordDocument", "MBD0001A2B3/Workbook", "MBDx/y"]
         self.assertEqual(ole_object_storages(names), {"ObjectPool/_1234567890", "ObjectPool/_1234567891", "MBD0001A2B3"})
+
+
+def seven_zip(header: bytes, *, packed: bytes = b"") -> bytes:
+    """7zFormat.txt: signature header (CRC, next header offset and size) and the end header."""
+    start = struct.pack("<QQI", len(packed), len(header), zlib.crc32(header))
+    return b"7z\xbc\xaf\x27\x1c\x00\x04" + struct.pack("<I", zlib.crc32(start)) + start + packed + header
+
+
+class HiddenFileListTests(unittest.TestCase):
+    def test_encrypted_file_lists_of_rar_and_7z(self) -> None:
+        """RAR 5.0 technote (archive encryption header, type 4); RAR 4 MHD_PASSWORD 0x0080; 7zFormat.txt (0x17, coder 06F10701)."""
+        rar5 = b"Rar!\x1a\x07\x01\x00"
+        rar4 = b"Rar!\x1a\x07\x00"
+        lzma = b"\x17\x06\x10\x01\x09\x20\x00\x07\x0b\x01\x00\x01\x23\x03\x01\x01\x05\x5d\x00\x00\x10\x00\x0c\x40\x00\x00"
+        aes = b"\x17\x06\x10\x01\x09\x20\x00\x07\x0b\x01\x00\x02\x24\x06\xf1\x07\x01\x0a\x53\x07" + bytes(16) + b"\x00\x00"
+        rows = collected(
+            collect_archive_inventory,
+            {
+                "hidden5.rar": rar5 + b"\x11\x22\x33\x44\x21\x04\x00\x00\x01\x0f" + bytes(16),
+                "open5.rar": rar5 + b"\x11\x22\x33\x44\x0b\x01\x05\x07\x00\x06\x01\x01" + bytes(16),
+                "hidden4.rar": rar4 + b"\xce\x99\x73\x80\x00\x0d\x00" + bytes(20),
+                "open4.rar": rar4 + b"\xcf\x90\x73\x00\x00\x0d\x00" + bytes(20),
+                "hidden.7z": seven_zip(aes, packed=b"\x00" * 40),
+                "open.7z": seven_zip(lzma, packed=b"\x00" * 40),
+                "cut.7z": seven_zip(aes, packed=b"\x00" * 40)[:50],
+                "text.rar": b"not an archive",
+            },
+        )
+        hidden = {name: row["details"]["archive_inventory_profile"].get("header_encrypted") for name, row in rows.items()}
+        self.assertEqual(
+            hidden,
+            {"hidden5.rar": True, "open5.rar": False, "hidden4.rar": True, "open4.rar": False, "hidden.7z": True, "open.7z": False, "cut.7z": None, "text.rar": None},
+        )
+        flags, _ = run_rows({"document": list(rows.values())})
+        self.assertEqual(
+            sorted(item["evidence"]["archive"] for item in flags["archives.header_encrypted_list_hidden"]), ["hidden.7z", "hidden4.rar", "hidden5.rar"]
+        )
 
 
 if __name__ == "__main__":
