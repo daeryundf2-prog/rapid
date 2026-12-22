@@ -44,8 +44,11 @@ def unescape_reg_string(text: str) -> str:
     return re.sub(r'\\([\\"])', r"\1", text)
 
 
-def decode_export_value(raw: str) -> object:
-    """A ``.reg`` value literal as the hive reader would decode it (str, int, list, bytes)."""
+def decode_export_value(raw: str, *, ansi: bool = False) -> object:
+    """A ``.reg`` value literal as the hive reader would decode it (str, int, list, bytes).
+
+    ``ansi``: string octets of a ``REGEDIT4`` file, which are in the ANSI code page instead of UTF-16LE.
+    """
     value = raw.strip()
     if value.startswith('"'):
         return unescape_reg_string(value[1:-1] if value.endswith('"') and len(value) >= 2 else value[1:])
@@ -64,6 +67,8 @@ def decode_export_value(raw: str) -> object:
         except ValueError:
             return b""
         value_type = type_text[4:-1] if type_text.casefold().startswith("hex(") else ""
+        if ansi and value_type in {"1", "2", "7"}:
+            data = data.decode("cp949", errors="replace").encode("utf-16-le")
         if value_type in {"1", "2"}:
             return text(data)
         if value_type == "7":
@@ -123,6 +128,7 @@ def iter_export_keys(
     current = ""
     current_line = 0
     values: dict[str, object] = {}
+    ansi = next((line.strip() for line in lines if line.strip()), "") == "REGEDIT4"
     for number, stripped in iter_logical_lines(lines):
         if stripped is None:
             if stats is not None:
@@ -148,7 +154,7 @@ def iter_export_keys(
             continue
         if literal.strip() == "-":
             continue
-        values[name] = decode_export_value(literal)
+        values[name] = decode_export_value(literal, ansi=ansi)
     if current:
         yield current, values, current_line
 

@@ -304,5 +304,22 @@ class ExportMruTests(CollectorTestCase):
         )
 
 
+class AnsiExportTests(unittest.TestCase):
+    def test_string_octets_of_a_regedit4_export(self) -> None:
+        """A REGEDIT4 file holds REG_EXPAND_SZ and REG_MULTI_SZ octets in the ANSI code page, version 5.00 in UTF-16LE."""
+        from rapidtriage.artifacts.windows.registry_depth import iter_export_keys
+
+        path, items = "%SystemRoot%\\한글.exe", ["첫째", "two"]
+        for header, encoding in (("REGEDIT4", "cp949"), ("Windows Registry Editor Version 5.00", "utf-16-le")):
+            text = (
+                f"{header}\r\n\r\n[HKEY_CURRENT_USER\\Network\\Z]\r\n"
+                f'"Path"=hex(2):{octets((path + chr(0)).encode(encoding))}\r\n'
+                f'"List"=hex(7):{octets((chr(0).join(items) + chr(0) * 2).encode(encoding))}\r\n'
+            )
+            with self.subTest(header=header):
+                ((_key, values, _line),) = iter_export_keys(text.splitlines())
+                self.assertEqual((values["Path"], values["List"]), (path, items))
+
+
 if __name__ == "__main__":
     unittest.main()
