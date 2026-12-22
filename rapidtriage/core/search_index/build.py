@@ -91,7 +91,7 @@ from .textutil import (
     target_path_key,
 )
 
-LOGGER = logging.getLogger(__name__)
+LOGGER = logging.getLogger("rapidtriage.core.search_index.build")
 
 SEARCH_INDEX_KIND = "search-index"
 CANCEL_EVERY_ROWS = 500
