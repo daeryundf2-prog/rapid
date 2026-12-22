@@ -15,7 +15,12 @@ from .model import Rule, RuleConfigError
 # Rule IOC hashes: MD5, SHA-1 or SHA-256 (indicator rows carry all three;
 # file content matching compares SHA-256 only).
 HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
-URL_RE = re.compile(r"https?://[^\s\]\[\)\(\}\{\"'<>]+", re.IGNORECASE)
+# WHY: chat evidence writes a link as "<https://host|label>", so "|" ends a URL directly after "<"; elsewhere it is part of the URL.
+URL_RE = re.compile(
+    r"https?://(?:(?:(?<=<http://)|(?<=<https://))[^\s\]\[\)\(\}\{\"'<>|]+"
+    r"|(?<!<http://)(?<!<https://)[^\s\]\[\)\(\}\{\"'<>]+)",
+    re.IGNORECASE,
+)
 DOMAIN_LITERAL_RE = re.compile(
     r"^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$",
     re.IGNORECASE,

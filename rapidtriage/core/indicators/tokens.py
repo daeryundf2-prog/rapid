@@ -8,7 +8,12 @@ from urllib.parse import urlparse
 
 from .field_policy import has_ip_context_key
 
-URL_RE = re.compile(r"https?://[^\s\]\[\)\(\}\{\"'<>]+", re.IGNORECASE)
+# WHY: chat evidence writes a link as "<https://host|label>", so "|" ends a URL directly after "<"; elsewhere it is part of the URL.
+URL_RE = re.compile(
+    r"https?://(?:(?:(?<=<http://)|(?<=<https://))[^\s\]\[\)\(\}\{\"'<>|]+"
+    r"|(?<!<http://)(?<!<https://)[^\s\]\[\)\(\}\{\"'<>]+)",
+    re.IGNORECASE,
+)
 IP_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
 HASH_RE = re.compile(r"\b(?:[a-fA-F0-9]{32}|[a-fA-F0-9]{40}|[a-fA-F0-9]{64})\b")
 

@@ -64,7 +64,7 @@ class DoctorEngineBuildTests(unittest.TestCase):
             metadata.assert_not_called()
             os.environ[indicator_kernel.WORKER_ENV] = "1"
             enabled = indicator_kernel.worker_diagnostics()
-            self.assertEqual((enabled["active"], enabled["abi_version"], enabled["build_commit"]), ("rust", "RIND2", commit))
+            self.assertEqual((enabled["active"], enabled["abi_version"], enabled["build_commit"]), ("rust", "RIND3", commit))
             self.assertEqual(enabled["source_digest"], digest)
             metadata.side_effect = subprocess.CalledProcessError(1, "rapid-indicators")
             legacy = indicator_kernel.worker_diagnostics()

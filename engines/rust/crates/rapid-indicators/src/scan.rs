@@ -38,8 +38,10 @@ pub fn urls(text: &[u8], mut emit: impl FnMut(usize, usize)) {
             continue;
         }
         let body = colon + 3;
+        // WHY: chat evidence writes a link as `<https://host|label>`; elsewhere `|` is a byte of the URL.
+        let labelled = start > 0 && text[start - 1] == b'<';
         let mut end = body;
-        while end < text.len() && !url_delimiter(text[end]) {
+        while end < text.len() && !url_delimiter(text[end]) && !(labelled && text[end] == b'|') {
             end += 1;
         }
         if end > body {
@@ -139,6 +141,23 @@ mod tests {
             matches.push((s, e))
         });
         assert_eq!(matches, [(17, 34)]);
+    }
+
+    #[test]
+    fn a_label_ends_the_url_only_directly_after_an_angle_bracket() {
+        let found = |text: &str| {
+            let mut matches = Vec::new();
+            urls(text.as_bytes(), |s, e| matches.push(text[s..e].to_string()));
+            matches
+        };
+        assert_eq!(found("<https://h/x|label>"), ["https://h/x"]);
+        assert_eq!(
+            found("<https://h/x|https://i/y>"),
+            ["https://h/x", "https://i/y"]
+        );
+        assert_eq!(found("< https://h/x|y>"), ["https://h/x|y"]);
+        assert_eq!(found("https://h/f?a=1|2"), ["https://h/f?a=1|2"]);
+        assert_eq!(found("<https://|x>"), Vec::<String>::new());
     }
 
     #[test]
