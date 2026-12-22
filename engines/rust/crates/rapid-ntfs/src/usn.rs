@@ -97,7 +97,16 @@ fn decode_reference(value: u128, size: usize) -> Value {
             "sequence_number" => (value >> 48) & 0xFFFF,
         }
     } else {
-        dict! { "format" => "file-id-128", "hex" => format!("{value:032x}") }
+        let mut decoded = vec![
+            ("format", Value::from("file-id-128")),
+            ("hex", Value::from(format!("{value:032x}"))),
+        ];
+        // On NTFS a FILE_ID_128 is the 64-bit file reference with zeros above it.
+        if let Ok(reference) = u64::try_from(value) {
+            decoded.push(("record_number", (reference & 0x0000_FFFF_FFFF_FFFF).into()));
+            decoded.push(("sequence_number", (reference >> 48).into()));
+        }
+        Value::Dict(decoded)
     }
 }
 

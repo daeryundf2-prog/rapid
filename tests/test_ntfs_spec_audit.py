@@ -210,5 +210,29 @@ class NonresidentAttributeTests(unittest.TestCase):
         self.assertEqual(parsed["nonresident_metadata"]["highest_vcn"], -1)
 
 
+class UsnReferenceTests(unittest.TestCase):
+    """winioctl.h USN_RECORD_V3: FileReferenceNumber is a FILE_ID_128; NTFS puts its 64-bit file reference in the low half."""
+
+    def test_v3_and_v4_references_of_ntfs_have_a_record_number(self) -> None:
+        reference = synth.reference(40, 7)
+        for blob in (synth.usn_v3("a.txt", 0x100, reference, USERS, 8, synth.ticks(1)), synth.usn_v4(reference, USERS, 8, 0x100, [(0, 4096)])):
+            (record,) = filesystem.parse_usn_record_scan(blob)["records"]
+            with self.subTest(version=record["major_version"]):
+                decoded = record["file_reference_number_decoded"]
+                self.assertEqual((decoded.get("record_number"), decoded.get("sequence_number")), (40, 7))
+                self.assertEqual(record["parent_file_reference_number_decoded"].get("record_number"), 64)
+
+    def test_128_bit_file_id_is_not_cut_to_an_mft_record(self) -> None:
+        """An ID with a high half (ReFS, or damage) is no $MFT record; its low bits named the file of another record."""
+        volume = [
+            synth.MftSpec(5, sequence=5, directory=True, names=[(".", synth.WIN32_AND_DOS, synth.reference(5, 5))]),
+            synth.MftSpec(64, sequence=2, directory=True, names=[("Users", synth.WIN32_AND_DOS, synth.reference(5, 5))]),
+        ]
+        cache = filesystem.build_mft_bounded_path_cache(filesystem.parse_mft_record_headers(synth.build_mft(volume)))
+        (record,) = filesystem.parse_usn_record_scan(synth.usn_v3("a.txt", 0x100, 1 << 100 | 40, 1 << 100 | USERS, 8, synth.ticks(1)))["records"]
+        found = filesystem.usn_bounded_mft_path_correlation(record, cache)
+        self.assertEqual((found["path_candidate"], found["parent_file_reference_number"]), ("", ""))
+
+
 if __name__ == "__main__":
     unittest.main()

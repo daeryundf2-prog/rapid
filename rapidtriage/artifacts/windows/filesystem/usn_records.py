@@ -483,10 +483,9 @@ def decode_usn_file_reference(value: int, size: int) -> dict[str, object]:
             "record_number": decoded["record_number"],
             "sequence_number": decoded["sequence_number"],
         }
-    return {
-        "format": "file-id-128",
-        "hex": f"{value:032x}",
-    }
+    decoded_id: dict[str, object] = {"format": "file-id-128", "hex": f"{value:032x}"}
+    # WHY: Record format: on NTFS a FILE_ID_128 is the 64-bit file reference with zeros above it.
+    return {**decoded_id, **split_mft_reference(value)} if value < 1 << 64 else decoded_id
 
 
 def unknown_flag_mask(value: int, names: Mapping[int, str]) -> int:

@@ -17,7 +17,7 @@ def usn_record_number_from_record(record: Mapping[str, object], decoded_key: str
     if raw_value in (None, ""):
         return None
     raw_int = int(raw_value)
-    return raw_int & 0x0000FFFFFFFFFFFF if raw_int > 0x0000FFFFFFFFFFFF else raw_int
+    return raw_int & 0x0000FFFFFFFFFFFF if raw_int < 1 << 64 else None
 
 
 def usn_sequence_number_from_record(record: Mapping[str, object], decoded_key: str, raw_key: str) -> int | None:
@@ -26,7 +26,7 @@ def usn_sequence_number_from_record(record: Mapping[str, object], decoded_key: s
     if value not in (None, ""):
         return int(value)
     raw_value = record.get(raw_key)
-    if raw_value in (None, ""):
+    if raw_value in (None, "") or int(raw_value) >= 1 << 64:
         return None
     return (int(raw_value) >> 48) & 0xFFFF
 
