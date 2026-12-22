@@ -487,6 +487,10 @@
     "/api/telemetry/metrics": {
       "get": "get_metrics_api_telemetry_metrics_get"
     },
+    "/api/telemetry/settings": {
+      "get": "get_settings_api_telemetry_settings_get",
+      "put": "put_settings_api_telemetry_settings_put"
+    },
     "/api/whoami": {
       "get": "whoami_api_whoami_get"
     },

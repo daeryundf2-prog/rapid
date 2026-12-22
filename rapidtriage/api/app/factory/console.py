@@ -1,4 +1,4 @@
-"""The built web console: its pages, assets and content security policy."""
+"""The built web console and the user manual: pages, assets and content security policy."""
 
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from starlette.datastructures import Headers
 # update. The hashed assets themselves stay cacheable.
 HTML_CACHE_CONTROL = "no-cache"
 WEB_STATIC_DIR = Path(__file__).resolve().parents[3] / "web" / "static"
+MANUAL_FILE_NAME = "manual-ko.html"
 
 
 # Text assets (the console bundle: ~1.8 MB of JS raw, ~0.5 MB gzipped) go out gzip-encoded when
@@ -78,6 +79,14 @@ CONSOLE_CSP_DIRECTIVES = (
 CONSOLE_FRAME_OPTIONS = "SAMEORIGIN"
 _INLINE_SCRIPT = re.compile(rb"<script\b([^>]*)>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
 _SRC_ATTRIBUTE = re.compile(rb"(?:^|\s)src\s*=", re.IGNORECASE)
+_INLINE_STYLE = re.compile(rb"<style\b[^>]*>(.*?)</style\s*>", re.IGNORECASE | re.DOTALL)
+
+
+def _csp_hash(text: bytes) -> str:
+    # WHY: per the HTML and CSP specifications the hash covers the element's text after the
+    # parser turns CR LF / CR into LF, so a CRLF checkout must hash the same bytes.
+    body = text.replace(b"\r\n", b"\n").replace(b"\r", b"\n")
+    return f"'sha256-{base64.b64encode(hashlib.sha256(body).digest()).decode('ascii')}'"
 
 
 @functools.lru_cache(maxsize=8)
@@ -87,10 +96,7 @@ def _console_csp(path: str, mtime_ns: int, size: int) -> str:
     for match in _INLINE_SCRIPT.finditer(Path(path).read_bytes()):
         if _SRC_ATTRIBUTE.search(match.group(1)):
             continue
-        # WHY: per the HTML and CSP specifications the hash covers the script text after the
-        # parser turns CR LF / CR into LF, so a CRLF checkout must hash the same bytes.
-        body = match.group(2).replace(b"\r\n", b"\n").replace(b"\r", b"\n")
-        hashes.append(f" 'sha256-{base64.b64encode(hashlib.sha256(body).digest()).decode('ascii')}'")
+        hashes.append(f" {_csp_hash(match.group(2))}")
     return "; ".join(CONSOLE_CSP_DIRECTIVES).replace("{script_hashes}", "".join(hashes))
 
 
@@ -98,6 +104,22 @@ def console_content_security_policy(page: Path) -> str:
     """The CSP for a console HTML page: its inline scripts admitted by hash, read from the page served."""
     stat = page.stat()
     return _console_csp(str(page), stat.st_mtime_ns, stat.st_size)
+
+
+@functools.lru_cache(maxsize=2)
+def _manual_csp(path: str, mtime_ns: int, size: int) -> str:
+    del mtime_ns, size
+    styles = " ".join(_csp_hash(match.group(1)) for match in _INLINE_STYLE.finditer(Path(path).read_bytes()))
+    return (
+        f"default-src 'none'; style-src {styles}; base-uri 'none'; form-action 'none'; "
+        "frame-ancestors 'none'"
+    )
+
+
+def manual_content_security_policy(page: Path) -> str:
+    """The manual's CSP: no script, no request, only its own inline stylesheet (admitted by hash)."""
+    stat = page.stat()
+    return _manual_csp(str(page), stat.st_mtime_ns, stat.st_size)
 
 
 class ConsoleStaticFiles(StaticFiles):
@@ -164,3 +186,23 @@ def _mount_console(api: FastAPI) -> None:
         @api.get("/favicon.ico", include_in_schema=False)
         def favicon() -> FileResponse:
             return FileResponse(WEB_STATIC_DIR / "favicon.svg", media_type="image/svg+xml")
+
+
+def _mount_manual(api: FastAPI) -> None:
+    """Serve the packaged Korean user manual at ``/manual``.
+
+    No token: an examiner who is stuck on the token screen needs it, and the page is a fixed
+    file built from ``docs/rapidtriage-user-guide-ko.md`` that holds no case data.
+    """
+    page = WEB_STATIC_DIR / MANUAL_FILE_NAME
+
+    @api.get("/manual", include_in_schema=False)
+    def manual() -> FileResponse:
+        return FileResponse(
+            page,
+            media_type="text/html; charset=utf-8",
+            headers={
+                "Cache-Control": HTML_CACHE_CONTROL,
+                "Content-Security-Policy": manual_content_security_policy(page),
+            },
+        )

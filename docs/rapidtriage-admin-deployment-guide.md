@@ -51,7 +51,8 @@ Rapid is local-first by default. Deploy it as a workstation tool unless a separa
 ## Security Hardening
 
 - Do not expose the web UI to the internet.
-- Keep telemetry disabled; Rapid does not upload evidence or crash reports.
+- Usage telemetry is recorded on this computer only and is on by default. It holds durations, count ranges and feature names, never evidence content, paths or search terms (`docs/telemetry.md`). Turn it off with `rapidtriage telemetry disable`, or for every user with the environment variable `RAPIDTRIAGE_TELEMETRY=off`; `rapidtriage telemetry status` and `rapidtriage enterprise-policy --json` show the real state.
+- Rapid does not upload evidence, telemetry or crash reports.
 - Treat reviewer bundles as sensitive because they contain hashes, notes, selected evidence metadata, and reports.
 - Run `scripts/check-dependencies.py` during release preparation.
 

@@ -111,6 +111,10 @@
   before reading, retain partial directory results and report changed inputs. Reads
   and full-file hashes are deferred until needed. Resume can discover delta scopes
   added since the previous run (#130).
+- Korean user manual (`docs/rapidtriage-user-guide-ko.md`), served at `/manual` while Rapid runs,
+  without a token or internet. `scripts/build-user-manual.py` builds the page.
+- `GET` and `PUT /api/telemetry/settings` show and change local usage recording. An environment
+  variable that decides it locks the setting.
 - Console 계열 개요 (craft-study S1) on the 접수 dashboard, under 날짜별 활동: one small multiple
   per artifact family (browser, EVTX …; files and documents as themselves) — name, timeline event
   count, one mini bar per day (month / bucket past that) on the case's common axis (display zone;
@@ -421,6 +425,8 @@
   use first-frame posters in a separate queue. The server limits frame size, decode
   time and simultaneous decodes and caches posters under the run output. An unavailable
   poster leaves a placeholder without downloading the full video (#149, #151).
+- README starts with a Korean section for analysts. The English guide no longer describes screens
+  that were removed.
 - Common row and viewer actions, including citation copying, remain on the first menu
   level. Advanced actions open a submenu that retains the same target. The search
   field, tree filter, help and run controls identify their scope (#148). Artifact
@@ -775,6 +781,9 @@
   document says so: `text_reason`/warning `glyph-only: … 글리프 N개 …` on `ok` and `no-text`
   rows. RapidTriage's own case report PDF (`UniKS-UCS2-H`) is now searchable in docs.
 
+- `enterprise-policy` reported telemetry as disabled while local usage recording was on. It now
+  reports the real state and that nothing is uploaded; the control `telemetry_disabled` is now
+  `telemetry_uploads_disabled`.
 - Private snapshot copies of evidence (large MBOX, Volatility, APK and archive inputs, synthetic
   media, MFT/USN exports) go outside the run's evidence root also when the run builds no
   collection index, which is the default. Before, only the file's own folder was avoided, so a

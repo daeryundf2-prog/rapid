@@ -19,6 +19,8 @@ Rapid가 이 PC 안에만 남기는 제품 사용 기록입니다. 목적은 제
 
 ## 언제 기록하는가
 
+기본값은 켜짐입니다. 처음 실행할 때부터 이 PC에 기록하고, 끄기 전까지 계속합니다.
+
 `rapidtriage`, `rapidtriage-web` 명령(그리고 `python -m rapidtriage`)으로 앱을 실행했을 때만 기록합니다. 라이브러리로 쓰거나 테스트에서 함수를 직접 부를 때는 기록하지 않습니다.
 
 ## 끄는 법
@@ -26,6 +28,8 @@ Rapid가 이 PC 안에만 남기는 제품 사용 기록입니다. 목적은 제
 - 환경 변수로 완전히 끄기: `RAPIDTRIAGE_TELEMETRY=off`(`0`, `false`, `no`도 같음). 설정 파일보다 우선합니다.
 - 설정으로 끄고 켜기: `rapidtriage telemetry disable` / `rapidtriage telemetry enable`
 - 상태 확인: `rapidtriage telemetry status`(기록 여부, 끈 이유, 이벤트 수)
+- API: `GET /api/telemetry/settings`는 `{recording, reason, locked}`를, `PUT /api/telemetry/settings`는 `{"enabled": true}` 또는 `{"enabled": false}`를 받아 바뀐 상태를 돌려줍니다(인증 토큰 필요). 환경 변수로 껐으면 `locked`가 `true`이고 `PUT`은 409와 이유를 돌려줍니다. `reason`은 화면에 그대로 보일 한국어 문장입니다.
+- `rapidtriage enterprise-policy --json`의 `telemetry.enabled`는 실제 기록 여부입니다. 업로드는 `telemetry.uploads_enabled`이고 항상 `false`입니다.
 
 ## 무엇을 기록하는가
 
@@ -46,7 +50,7 @@ Rapid가 이 PC 안에만 남기는 제품 사용 기록입니다. 목적은 제
 | `run_failed` | `RunProgress.fail` | stage, error_class, duration_ms |
 | `grid_loaded` | 그리드 첫 페이지 수신(`useCollectionQuery`) | surface, artifact_type, row_count_bucket, latency_ms, server_ms, total_known, truncated |
 | `grid_sorted` | 열 정렬(`DataGrid` cycleSort) | surface, column_kind, direction, scope, loaded_rows_bucket, total_rows_bucket |
-| `review_stage_entered` | 접수닼탐색처리검토보고 단계 진입(`openStage`) | stage, run_status, ms_since_run_finished |
+| `review_stage_entered` | 접수·처리·탐색·검토·보고 단계 진입(`openStage`) | stage, run_status, ms_since_run_finished |
 | `intake_card_opened` | 대시보드 카드 열기/숨기기/새로고침(`Card.tsx`, `CaseDashboard.tsx`) | card, action |
 | `filter_applied` | 필터바·빠른 범위·요일·시간대·표시 설정 적용(`FilterBar.tsx`, `CaseQuickRanges.tsx`, `ConditionSections.tsx`) | kind, scope, count_bucket |
 | `output_downloaded` | 보고서·내보내기 내려받기(`exports.ts` `performExport`) | format, source |
@@ -62,7 +66,7 @@ Rapid가 이 PC 안에만 남기는 제품 사용 기록입니다. 목적은 제
 
 `run_status`, `ms_since_run_finished`, `is_first_in_run`, `app_version`은 브라우저가 아니라 서버가 채웁니다. 건수는 `0`, `1-9`, `10-99`, … `1m+` 구간으로만, 증거 크기는 `<100MB` … `1TB+` 구간으로만 남깁니다.
 
-`api_latency`는 `/api/*` 요청 경로 문자열을 절대 남기지 않고 거칠게 묶은 `route_group`만 남김니다. `/api/telemetry/*`는 순환(자기 기록)을 막기 위해 아예 제외하고, 그리드 스크롤같이 요청이 많은 상황에서 로컬 로그가 비대하지 않도록 5건마다 1건만 표본으로 남깁니다.
+`api_latency`는 `/api/*` 요청 경로 문자열을 절대 남기지 않고 거칠게 묶은 `route_group`만 남깁니다. `/api/telemetry/*`는 순환(자기 기록)을 막기 위해 아예 제외하고, 그리드 스크롤같이 요청이 많은 상황에서 로컬 로그가 비대하지 않도록 5건마다 1건만 표본으로 남깁니다.
 
 ## 기록하지 않는 것
 
