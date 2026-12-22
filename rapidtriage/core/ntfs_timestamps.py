@@ -1,11 +1,13 @@
 """NTFS timestamp mismatch rows ($STANDARD_INFORMATION vs $FILE_NAME), plan r3-os-depth §3.3.
 
 One ``ntfs-timestamp-mismatch`` row per MFT record whose eight times
-(``si_*`` / ``fn_*`` created, modified, accessed, MFT-modified) disagree in a
-way that suggests timestomping (AXIOM "NTFS Timestamp Mismatch" columns):
+(``si_*`` / ``fn_*`` created, modified, accessed, MFT-modified) disagree
+(AXIOM "NTFS Timestamp Mismatch" columns). A disagreement is a property of the
+record: installing, extracting and synchronising leave the same ones.
 
 * ``si_created_before_fn`` -- $SI created earlier than $FN created by more than
-  ``SI_BEFORE_FN_MIN_DELTA_SECONDS`` (the ``ntfs.si_before_fn`` rule default);
+  ``SI_BEFORE_FN_MIN_DELTA_SECONDS``; true for most files of an installed
+  Windows (the rule ``ntfs.si_before_fn`` also needs the $UsnJrnl);
 * ``zero_subsecond`` -- $SI created and modified have zero sub-seconds while
   $FN created has sub-seconds (second-precision tools; ``ntfs.zero_subsecond``);
 * ``fn_after_si_modified`` -- a $FN created/modified time later than both $SI
@@ -49,7 +51,6 @@ REASON_LABELS: dict[str, str] = {
 REASON_CODES: tuple[str, ...] = tuple(REASON_LABELS)
 # Reasons the triage catalogue also flags on the MFT row itself (cross-link).
 REASON_RULES: dict[str, str] = {
-    "si_created_before_fn": "ntfs.si_before_fn",
     "zero_subsecond": "ntfs.zero_subsecond",
 }
 

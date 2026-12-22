@@ -1154,10 +1154,9 @@ class AnalysisApiTests(unittest.TestCase):
         details = row["details"]
         self.assertEqual(details["entry_number"], 67)
         self.assertEqual(details["path"], "\\Users\\stomped.exe")
-        self.assertEqual(details["related_rules"], ["ntfs.si_before_fn", "ntfs.zero_subsecond"])
+        self.assertEqual(details["related_rules"], ["ntfs.zero_subsecond"])
         self.assertTrue(details["si_created_at"].startswith("2019-01-01"))
         self.assertTrue(details["fn_created_at"].startswith("2024-02-01"))
-        # The cross-link: the MFT row it points at is the same entry (where ntfs.si_before_fn fires).
         mft_row = self.client.get(
             f"/api/runs/{self.run_id}/analyses/{analysis_id}/rows", params={"limit": 1, "offset": details["mft_row_index"]}
         ).json()["rows"][0]
@@ -1181,10 +1180,9 @@ class AnalysisApiTests(unittest.TestCase):
         ntfs_node = next(node for node in analyses_node["children"] if node["id"] == "analysis:ntfs-meta")
         self.assertEqual(ntfs_node["latest_completed"]["source_counts"]["timestamp-mismatch"], 1)
 
-        # 특이사항: ntfs.si_before_fn fires on the MFT row the mismatch row points at.
         flags = self.wait(str(self.submit("triage-flags", {"include_analyses": True})["analysis_id"]))
         self.assertEqual(flags["status"], "completed", flags)
-        flagged = self.rows(analysis_id, flag="ntfs.si_before_fn")
+        flagged = self.rows(analysis_id, flag="ntfs.zero_subsecond")
         self.assertEqual([r["record_index"] for r in flagged["rows"]], [details["mft_row_index"]])
 
     def test_ntfs_meta_timestamp_mismatch_in_use_filter(self) -> None:
