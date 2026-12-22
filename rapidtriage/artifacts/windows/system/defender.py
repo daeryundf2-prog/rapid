@@ -10,6 +10,7 @@ from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
+from ..registry_depth import unescape_reg_string
 from .constants import (
     PROVIDER_NAME,
     SYSTEM_NATIVE_CAPABILITIES,
@@ -103,6 +104,7 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "authorized admin change records before report-grade tampering conclusions."
                 ),
                 "defender_policy_profile": profile,
+                "scan_truncated": stat_result.st_size > DEFENDER_POLICY_SCAN_LIMIT,
                 "policy_entries": profile["policy_entries"],
                 "exclusion_entries": profile["exclusion_entries"],
                 "disabled_protection_entries": profile["disabled_protection_entries"],
@@ -128,8 +130,8 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "defender",
                     [
                         f"policy_entry_count={profile['policy_entry_count']}",
-                        f"exclusion_count={len(profile['exclusion_entries'])}",
-                        f"disabled_control_count={len(profile['disabled_protection_entries'])}",
+                        f"exclusion_count={profile['exclusion_entry_count']}",
+                        f"disabled_control_count={profile['disabled_protection_entry_count']}",
                     ],
                     validation_checks,
                 ),
@@ -151,7 +153,7 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
 def defender_policy_profile(text: str) -> dict[str, object]:
     entries: list[dict[str, object]] = []
     current_key = ""
-    for line in text.splitlines()[:2000]:
+    for line in text.splitlines():
         stripped = line.strip()
         if not stripped:
             continue
@@ -163,15 +165,16 @@ def defender_policy_profile(text: str) -> dict[str, object]:
             entry = defender_policy_entry_from_preference_line(stripped)
         if entry is not None:
             entries.append(entry)
-        if len(entries) >= 200:
-            break
     exclusions = [entry for entry in entries if entry["category"] == "exclusion"]
     disabled_controls = [entry for entry in entries if entry["category"] == "protection-disabled"]
     tamper_entries = [entry for entry in entries if entry["category"] == "tamper-protection"]
     return {
         "profile_version": "defender-policy-profile-v1",
         "policy_entry_count": len(entries),
-        "policy_entries": entries,
+        "exclusion_entry_count": len(exclusions),
+        "disabled_protection_entry_count": len(disabled_controls),
+        "entries_truncated": len(entries) > 200 or len(exclusions) > 80 or len(disabled_controls) > 80 or len(tamper_entries) > 40,
+        "policy_entries": entries[:200],
         "exclusion_entries": exclusions[:80],
         "disabled_protection_entries": disabled_controls[:80],
         "tamper_entries": tamper_entries[:40],
@@ -191,7 +194,7 @@ def defender_policy_entry_from_reg_line(line: str, current_key: str) -> dict[str
     if not match:
         return None
     key_lower = current_key.lower()
-    name = match.group("name").strip()
+    name = unescape_reg_string(match.group("name").strip())
     name_lower = name.lower()
     if "windows defender" not in key_lower and name_lower not in DEFENDER_PROTECTION_DISABLE_NAMES:
         return None
@@ -235,7 +238,7 @@ def parse_defender_policy_value(raw_value: str) -> object:
         except ValueError:
             return value
     if value.startswith('"') and value.endswith('"'):
-        return value[1:-1].replace(r"\\", "\\").replace(r"\"", '"')
+        return unescape_reg_string(value[1:-1])
     return value
 
 

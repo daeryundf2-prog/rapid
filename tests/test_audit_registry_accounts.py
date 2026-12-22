@@ -651,5 +651,21 @@ class FirewallLogTests(CollectorTestCase):
         self.assertEqual(len(record.details["sample_entries"]), 20)
 
 
+class DefenderPolicyTests(unittest.TestCase):
+    def test_exclusion_names_and_totals(self) -> None:
+        """An exclusion is stored as the *name* of a value, which a .reg export writes with doubled backslashes."""
+        from rapidtriage.artifacts.windows.system.defender import (
+            defender_policy_profile,
+        )
+
+        key = "HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows Defender\\Exclusions\\Paths"
+        body = "\r\n".join(f'"C:\\\\Temp\\\\{index}"=dword:00000000' for index in range(2500))
+        profile = defender_policy_profile(f"Windows Registry Editor Version 5.00\r\n\r\n[{key}]\r\n{body}\r\n")
+        self.assertEqual(profile["policy_entries"][0]["name"], "C:\\Temp\\0")
+        self.assertEqual((profile["policy_entry_count"], profile["exclusion_entry_count"]), (2500, 2500))
+        self.assertTrue(profile["entries_truncated"])
+        self.assertLess(len(profile["policy_entries"]), 2500)
+
+
 if __name__ == "__main__":
     unittest.main()
