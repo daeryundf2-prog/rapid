@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.windows.ese_native import EseDatabase
 from rapidtriage.artifacts.windows.search_index.inventory import (
     build_edb_inventory_record,
     probe_edb_native_catalog,
@@ -50,6 +51,24 @@ class CatalogCoverageTests(unittest.TestCase):
         profile = self.probe(pages_read=8)
         self.assertEqual([table["name"] for table in profile["tables"]], ["SystemIndex_Gthr", "SystemIndex_PropertyStore"])  # type: ignore[index, union-attr]
         self.assertEqual((profile["catalog_status"], profile["catalog_decoded"], profile["read_truncated"]), ("complete", True, False))
+
+    def test_the_catalog_table_that_describes_itself_is_no_damage(self) -> None:
+        """Microsoft ESE cat.cxx, creation of MSysObjects: every column of the catalog gets RecordOffset 4
+        (ibRECStartFixedColumns), "record offset will be calculated at catalog open time". Windows.edb, WebCacheV01.dat and
+        DataStore.edb of the CFReDS 2015 PC image and the ten databases of dissect.esedb all have it."""
+        columns = [("ObjidTable", 4, 4), ("Type", 3, 2), ("Id", 4, 4), ("ColtypOrPgnoFDP", 4, 4)]
+        entries = [ese_catalog_entry({1: 2, 2: 1, 3: 2, 4: 4}, "MSysObjects")]
+        for identifier, (name, coltyp, size) in enumerate(columns, start=1):
+            entries.append(ese_catalog_entry({1: 2, 2: 2, 3: identifier, 4: coltyp, 5: size, 9: 4}, name))
+        data = _minimal_ese_database_with_catalog()[: 5 * ESE_PAGE] + ese_page(ROOT | LEAF, entries)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "Windows.edb"
+            path.write_bytes(data)
+            profile = probe_edb_native_catalog(path)
+        self.assertEqual((profile["catalog_status"], profile["catalog_incomplete_tables"]), ("complete", []))
+        database = EseDatabase(data)
+        rows = [(dict(row), markers) for _node, row, markers in database.iter_table_rows(database.tables[0])]
+        self.assertEqual(rows[2], ({"ObjidTable": 2, "Type": 2, "Id": 2, "ColtypOrPgnoFDP": 3}, []))
 
     def test_catalog_page_past_the_read_limit_makes_it_incomplete(self) -> None:
         profile = self.probe(pages_read=7)

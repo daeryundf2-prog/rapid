@@ -7,6 +7,9 @@ import bisect
 from .pages import EseColumn
 
 
+SYSTEM_CATALOG_TABLES = frozenset({"MSysObjects", "MSysObjectsShadow"})
+
+
 class EseTable:
     __slots__ = ("catalog_incomplete", "column_id_map", "columns", "lv_root_page", "name", "objid", "root_page")
 
@@ -43,6 +46,11 @@ class EseTable:
         fixed = sorted((c for c in self.columns if c.is_fixed), key=lambda c: c.identifier)
         if not fixed:
             return
+        if self.name in SYSTEM_CATALOG_TABLES and all(c.catalog_record_offset == 4 for c in fixed):
+            # WHY: format: ESE describes the catalog tables with the start of the fixed columns as the offset of every
+            # column and calculates the real offsets when it opens the catalog (cat.cxx).
+            for column in fixed:
+                column.catalog_record_offset = 0
         if all(c.catalog_record_offset for c in fixed):
             untrusted: list[EseColumn] = []
             previous: EseColumn | None = None
