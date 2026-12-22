@@ -8,12 +8,12 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ....core.source_reader.sqlite_tables import quote_sqlite_identifier
 from ..constants import SQLITE_PREVIEW_COLUMN_LIMIT
 from ..helpers import optional_int_for_api, stable_payload_sha256
 from ..search import snippet_around
 from .database import (
     list_sqlite_tables,
-    quote_sqlite_identifier,
     select_sqlite_rows,
     sqlite_preview_value,
     sqlite_primary_key_columns,

@@ -178,27 +178,6 @@ def source_viewer_component_assessment(gap_id: str, component: str, blockers: li
     }
 
 
-def validation_slot(
-    slot_id: str,
-    *,
-    ready: bool,
-    evidence: str,
-    blocker_id: str | None = None,
-    operator_action: str = "",
-) -> dict[str, object]:
-    """One slot of a report-grade validation plan; an open slot names its blocker."""
-    row: dict[str, object] = {
-        "slot_id": slot_id,
-        "status": "complete" if ready else "external-required",
-        "evidence": evidence,
-    }
-    if blocker_id and not ready:
-        row["blocker_id"] = blocker_id
-    if operator_action:
-        row["operator_action"] = operator_action
-    return row
-
-
 def validation_slot_totals(slots: Sequence[Mapping[str, object]]) -> tuple[int, list[str]]:
     """``(ready slot count, sorted blocker ids of the open slots)``."""
     blockers = sorted(

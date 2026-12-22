@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..trusted_diff import exact_mismatches, trusted_diff_result
 from .profiles import (
     job_partial_output_policy,
     job_retry_lineage_profile,
@@ -281,20 +282,14 @@ def build_cancellation_retry_trusted_diff(
         "safe_to_auto_delete_partial_outputs",
         "manifest_hash",
     ]
-    mismatches = [
-        {"field": field, "rapid": rapid_manifest.get(field), "trusted": trusted_manifest.get(field)}
-        for field in compared_fields
-        if rapid_manifest.get(field) != trusted_manifest.get(field)
-    ]
-    status = "pass" if not mismatches and trusted_tool in CANCELLATION_RETRY_TRUSTED_TOOLS else "fail"
-    return {
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "commercial_gap_ids": [LONG_RUNNING_JOB_GAP_ID],
-        "compared_fields": compared_fields,
-        "mismatches": mismatches,
-        "blocker": None if status == "pass" else CANCELLATION_RETRY_TRUSTED_DIFF_BLOCKER_80,
-    }
+    return trusted_diff_result(
+        trusted_tools=CANCELLATION_RETRY_TRUSTED_TOOLS,
+        gap_id=LONG_RUNNING_JOB_GAP_ID,
+        blocker=CANCELLATION_RETRY_TRUSTED_DIFF_BLOCKER_80,
+        trusted_tool=trusted_tool,
+        compared_fields=compared_fields,
+        mismatches=exact_mismatches(rapid_manifest, trusted_manifest, compared_fields),
+    )
 
 
 def cancellation_retry_manifest(job: Mapping[str, object]) -> dict[str, object]:

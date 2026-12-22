@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..report_grade import validation_slot
 
 OCR_QUEUE_NATIVE_CAPABILITIES = {
     "retryable_queue_manifest": True,
@@ -119,25 +120,6 @@ def build_ocr_queue_report_grade_validation_plan(
     page_manifest = page_manifest if isinstance(page_manifest, Mapping) else {}
     trusted_diffs = trusted_diffs if isinstance(trusted_diffs, Mapping) else {}
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     item_count = len(items)
     sidecar_count = sum(1 for item in items if isinstance(item.get("sidecar"), Mapping) and item["sidecar"].get("sha256"))
     queued_count = sum(1 for item in items if str(item.get("status") or "") == "queued")
@@ -150,84 +132,84 @@ def build_ocr_queue_report_grade_validation_plan(
     page_row_hash_count = int(page_manifest.get("page_row_hash_count") or 0)
     trusted_diff_58 = trusted_diffs.get("58") if isinstance(trusted_diffs.get("58"), Mapping) else {}
     validation_slots = [
-        slot(
+        validation_slot(
             "ocr-queue-item-generation",
             ready=item_count > 0,
             evidence=f"item_count={item_count}",
             blocker_id="ocr-queue-item-generation-required",
             operator_action="Build at least one OCR queue item from image candidates.",
         ),
-        slot(
+        validation_slot(
             "ocr-sidecar-or-queued-state-preservation",
             ready=sidecar_count > 0 or queued_count > 0 or retry_count > 0,
             evidence=f"sidecar_count={sidecar_count} queued_count={queued_count} retry_count={retry_count}",
             blocker_id="ocr-sidecar-or-queued-state-preservation-required",
             operator_action="Preserve sidecar hashes or explicit queued/retry states for every item.",
         ),
-        slot(
+        validation_slot(
             "ocr-retry-state-profile",
             ready=bool(queue_manifest.get("options")) or retry_count > 0,
             evidence=f"options_present={bool(queue_manifest.get('options'))} retry_count={retry_count}",
             blocker_id="ocr-retry-state-profile-required",
             operator_action="Record retry options and previous failure state for rerunnable OCR work.",
         ),
-        slot(
+        validation_slot(
             "ocr-language-confidence-metadata",
             ready=metadata_count > 0 or confidence_count > 0 or any(item.get("language_hint") for item in items),
             evidence=f"metadata_count={metadata_count} confidence_count={confidence_count}",
             blocker_id="ocr-language-confidence-metadata-required",
             operator_action="Preserve language hints, confidence, and engine metadata when sidecars provide them.",
         ),
-        slot(
+        validation_slot(
             "ocr-queue-manifest-hashes",
             ready=bool(queue_manifest_hash) and queue_item_row_hash_count > 0,
             evidence=f"queue_manifest_hash={queue_manifest_hash} queue_item_row_hash_count={queue_item_row_hash_count}",
             blocker_id="ocr-queue-manifest-hashes-required",
             operator_action="Attach OCR queue manifest hashes and queue item row hashes.",
         ),
-        slot(
+        validation_slot(
             "ocr-source-viewer-or-page-manifest",
             ready=bool(queue_manifest.get("source_viewer_locator")) or bool(page_manifest_hash),
             evidence=f"source_viewer_locator={bool(queue_manifest.get('source_viewer_locator'))} page_manifest_hash={page_manifest_hash}",
             blocker_id="ocr-source-viewer-or-page-manifest-required",
             operator_action="Expose queue/page source-viewer locators for reviewer navigation.",
         ),
-        slot(
+        validation_slot(
             "ocr-native-engine-execution",
             ready=False,
             evidence="native_ocr_engine_execution=false",
             blocker_id="native-ocr-engine-execution-required",
             operator_action="Run a native OCR worker or attach external engine execution logs with source hashes.",
         ),
-        slot(
+        validation_slot(
             "ocr-engine-specific-retry-logs",
             ready=False,
             evidence="engine_specific_retry_logs=false",
             blocker_id="engine-specific-retry-logs-required",
             operator_action="Persist per-engine retry/failure logs and language-pack remediation details.",
         ),
-        slot(
+        validation_slot(
             "ocr-engine-version-capture",
             ready=False,
             evidence="ocr_engine_version_capture=false",
             blocker_id="ocr-engine-version-capture-required",
             operator_action="Capture OCR engine path/version/language-pack versions for every execution.",
         ),
-        slot(
+        validation_slot(
             "ocr-confidence-calibration-corpus",
             ready=False,
             evidence="confidence_calibration_corpus=false",
             blocker_id="confidence-calibration-corpus-required",
             operator_action="Validate confidence and language hints against a known-answer OCR corpus.",
         ),
-        slot(
+        validation_slot(
             "ocr-case-db-job-persistence",
             ready=False,
             evidence="case_db_ocr_job_persistence=false",
             blocker_id="case-db-ocr-job-persistence-required",
             operator_action="Persist OCR job state, review marks, retries, and engine outputs in Case DB.",
         ),
-        slot(
+        validation_slot(
             "ocr-trusted-engine-sidecar-diff",
             ready=trusted_diff_58.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff_58.get('status', 'missing')}",

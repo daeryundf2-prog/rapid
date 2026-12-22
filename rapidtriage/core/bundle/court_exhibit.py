@@ -10,13 +10,13 @@ from pathlib import Path
 
 from ..forensic_accuracy import build_accuracy_gate
 from ..submission import compute_hashes
+from ..trusted_diff import canonical_mismatches, trusted_diff_result
 from .constants import (
     COURT_EXHIBIT_EXPORT_GAP_ID,
     COURT_EXHIBIT_REPORT_GRADE_BLOCKERS,
     COURT_EXHIBIT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94,
     COURT_EXHIBIT_TRUSTED_TOOLS,
-    normalize_trusted_value,
     stable_payload_sha256,
 )
 
@@ -442,24 +442,17 @@ def build_court_exhibit_trusted_diff(
     *,
     trusted_tool: str = "court-exhibit-checklist",
 ) -> dict[str, object]:
-    mismatches = []
     compared_fields = (
         "exhibits",
         "output_hashes",
         "court_exhibit_manifest_hash",
         "court_exhibit_report_grade_validation_plan_hash",
     )
-    for field in compared_fields:
-        rapid_value = normalize_trusted_value(rapid_index.get(field))
-        trusted_value = normalize_trusted_value(trusted_index.get(field))
-        if rapid_value != trusted_value:
-            mismatches.append({"field": field, "rapid": rapid_value, "trusted": trusted_value})
-    status = "pass" if not mismatches and trusted_tool in COURT_EXHIBIT_TRUSTED_TOOLS else "fail"
-    return {
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "commercial_gap_ids": [COURT_EXHIBIT_EXPORT_GAP_ID],
-        "compared_fields": list(compared_fields),
-        "mismatches": mismatches,
-        "blocker": None if status == "pass" else COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94,
-    }
+    return trusted_diff_result(
+        trusted_tools=COURT_EXHIBIT_TRUSTED_TOOLS,
+        gap_id=COURT_EXHIBIT_EXPORT_GAP_ID,
+        blocker=COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94,
+        trusted_tool=trusted_tool,
+        compared_fields=compared_fields,
+        mismatches=canonical_mismatches(rapid_index, trusted_index, compared_fields),
+    )

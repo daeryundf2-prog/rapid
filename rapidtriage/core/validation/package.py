@@ -14,6 +14,7 @@ from ..forensic_accuracy import (
     build_core_forensics_accuracy_profiles,
     build_core_forensics_known_answer_template,
 )
+from ..trusted_diff import missing_trusted_diff
 from ..validation_diff_runners import build_validation_diff_runner_matrix
 from ..validation_final_qc import build_final_qc_execution_report
 from .constants import (
@@ -37,7 +38,7 @@ from .independent import (
 )
 from .known_answer import build_known_answer_validation
 from .legal_defensibility import build_validation_legal_defensibility_matrix
-from .manifest_diff import missing_validation_trusted_diff, trusted_diff_passed
+from .manifest_diff import trusted_diff_passed
 from .markdown import render_validation_markdown
 from .operations import (
     build_commercial_gap_assessment,
@@ -227,7 +228,7 @@ def build_validation_package_assessment(
         "report_grade_ready_slot_count": report_grade_validation_plan["ready_slot_count"],
         "report_grade_blocking_slot_count": report_grade_validation_plan["blocking_slot_count"],
         "ready_for_court_report": False,
-        "trusted_validation_package_diff": dict(trusted_diff) if trusted_diff else missing_validation_trusted_diff(
+        "trusted_validation_package_diff": dict(trusted_diff) if trusted_diff else missing_trusted_diff(
             VALIDATION_PACKAGE_GAP_ID,
             VALIDATION_PACKAGE_TRUSTED_DIFF_BLOCKER_85,
             trusted_tool="validation-package-manifest",

@@ -12,6 +12,61 @@ BROWSER_LARGE_RESULT_STRESS_VERSION = "browser-large-result-stress-harness-v1"
 DEFAULT_BROWSER_STRESS_RECORD_COUNT = 100_000
 DEFAULT_ROW_FILTER_TEXT_LIMIT = 900
 DEFAULT_BROWSER_STRESS_TIMEOUT_MS = 30_000
+_SYNTHETIC_WINDOW_SCRIPT = """
+({ recordCount, rowLimit, rowFilterTextLimit, latencyBudgetMs }) => {
+  const old = document.querySelector('[data-testid="browser-stress-synthetic-window"]');
+  if (old) old.remove();
+  const section = document.createElement('section');
+  section.dataset.testid = 'browser-stress-synthetic-window';
+  section.setAttribute('aria-label', 'Synthetic large-result browser stress window');
+  const label = document.createElement('label');
+  label.textContent = 'Stress filter';
+  const input = document.createElement('input');
+  input.id = 'browserStressFilter';
+  input.placeholder = 'Filter synthetic mounted rows';
+  label.appendChild(input);
+  section.appendChild(label);
+  const table = document.createElement('table');
+  table.className = 'data-table browser-stress-table';
+  const tbody = document.createElement('tbody');
+  const mounted = Math.min(recordCount, rowLimit);
+  for (let index = 0; index < mounted; index += 1) {
+    const row = document.createElement('tr');
+    const filterText = (`synthetic-row-${index} path-/case/browser/${index} status-reviewed needle-row-${index} ` + 'x'.repeat(rowFilterTextLimit)).slice(0, rowFilterTextLimit);
+    row.dataset.filter = filterText.toLowerCase();
+    row.dataset.viewerRowPath = `/synthetic/browser/${index}.json`;
+    const first = document.createElement('td');
+    first.textContent = `Synthetic row ${index + 1}`;
+    const second = document.createElement('td');
+    second.textContent = row.dataset.viewerRowPath;
+    row.append(first, second);
+    tbody.appendChild(row);
+  }
+  table.appendChild(tbody);
+  section.appendChild(table);
+  document.body.appendChild(section);
+  input.addEventListener('input', () => {
+    const term = input.value.toLowerCase();
+    section.querySelectorAll('tr[data-filter]').forEach((row) => {
+      row.hidden = term ? !row.dataset.filter.includes(term) : false;
+    });
+  });
+  const start = performance.now();
+  input.value = `needle-row-${mounted - 1}`;
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  const latencyMs = performance.now() - start;
+  const rows = [...section.querySelectorAll('tr[data-filter]')];
+  return {
+    mountedRowCount: rows.length,
+    maxFilterLength: Math.max(...rows.map((row) => row.dataset.filter.length)),
+    hiddenRowCount: rows.filter((row) => row.hidden).length,
+    visibleRowCount: rows.filter((row) => !row.hidden).length,
+    filterLatencyMs: latencyMs,
+    stressDomNodeCount: section.querySelectorAll('*').length,
+    latencyBudgetPass: latencyMs <= latencyBudgetMs,
+  };
+}
+"""
 
 
 @dataclass(frozen=True)
@@ -118,103 +173,18 @@ def run_browser_large_result_stress(
             page.set_default_timeout(timeout_ms)
             page.on("console", lambda msg: console_errors.append(msg.text) if msg.type == "error" else None)
 
-            navigation_started = time.perf_counter()
-            page.goto(base_url, wait_until="domcontentloaded")
-            page.wait_for_selector(str(plan["selectors"]["shell"]))
-            checks.append(_check("workbench-shell-visible", True, elapsed_ms=navigation_started))
-
-            smoke_contract = _page_get_json(page, urljoin(base_url.rstrip("/") + "/", "api/workbench/smoke-contract"))
-            evidence = _page_get_json(
+            _run_page_checks(
                 page,
-                urljoin(base_url.rstrip("/") + "/", f"api/workbench/large-result-evidence?record_count={int(record_count)}"),
+                context,
+                plan,
+                base_url=base_url,
+                record_count=record_count,
+                output_dir=output_dir,
+                console_errors=console_errors,
+                checks=checks,
+                metrics=metrics,
+                artifacts=artifacts,
             )
-            checks.append(_check("smoke-contract-loaded", smoke_contract.get("profile_version") == "single-case-workbench-smoke-v1"))
-            checks.append(_check("large-result-evidence-loaded", evidence.get("record_count") == int(record_count)))
-
-            injected_metrics = page.evaluate(
-                """
-                ({ recordCount, rowLimit, rowFilterTextLimit, latencyBudgetMs }) => {
-                  const old = document.querySelector('[data-testid="browser-stress-synthetic-window"]');
-                  if (old) old.remove();
-                  const section = document.createElement('section');
-                  section.dataset.testid = 'browser-stress-synthetic-window';
-                  section.setAttribute('aria-label', 'Synthetic large-result browser stress window');
-                  const label = document.createElement('label');
-                  label.textContent = 'Stress filter';
-                  const input = document.createElement('input');
-                  input.id = 'browserStressFilter';
-                  input.placeholder = 'Filter synthetic mounted rows';
-                  label.appendChild(input);
-                  section.appendChild(label);
-                  const table = document.createElement('table');
-                  table.className = 'data-table browser-stress-table';
-                  const tbody = document.createElement('tbody');
-                  const mounted = Math.min(recordCount, rowLimit);
-                  for (let index = 0; index < mounted; index += 1) {
-                    const row = document.createElement('tr');
-                    const filterText = (`synthetic-row-${index} path-/case/browser/${index} status-reviewed needle-row-${index} ` + 'x'.repeat(rowFilterTextLimit)).slice(0, rowFilterTextLimit);
-                    row.dataset.filter = filterText.toLowerCase();
-                    row.dataset.viewerRowPath = `/synthetic/browser/${index}.json`;
-                    const first = document.createElement('td');
-                    first.textContent = `Synthetic row ${index + 1}`;
-                    const second = document.createElement('td');
-                    second.textContent = row.dataset.viewerRowPath;
-                    row.append(first, second);
-                    tbody.appendChild(row);
-                  }
-                  table.appendChild(tbody);
-                  section.appendChild(table);
-                  document.body.appendChild(section);
-                  input.addEventListener('input', () => {
-                    const term = input.value.toLowerCase();
-                    section.querySelectorAll('tr[data-filter]').forEach((row) => {
-                      row.hidden = term ? !row.dataset.filter.includes(term) : false;
-                    });
-                  });
-                  const start = performance.now();
-                  input.value = `needle-row-${mounted - 1}`;
-                  input.dispatchEvent(new Event('input', { bubbles: true }));
-                  const latencyMs = performance.now() - start;
-                  const rows = [...section.querySelectorAll('tr[data-filter]')];
-                  return {
-                    mountedRowCount: rows.length,
-                    maxFilterLength: Math.max(...rows.map((row) => row.dataset.filter.length)),
-                    hiddenRowCount: rows.filter((row) => row.hidden).length,
-                    visibleRowCount: rows.filter((row) => !row.hidden).length,
-                    filterLatencyMs: latencyMs,
-                    stressDomNodeCount: section.querySelectorAll('*').length,
-                    latencyBudgetPass: latencyMs <= latencyBudgetMs,
-                  };
-                }
-                """,
-                {
-                    "recordCount": int(record_count),
-                    "rowLimit": int(evidence["row_limit"]),
-                    "rowFilterTextLimit": DEFAULT_ROW_FILTER_TEXT_LIMIT,
-                    "latencyBudgetMs": int(evidence["search_latency_budget"]["target_p95_ms"]),
-                },
-            )
-            metrics.update(injected_metrics)
-            checks.extend(
-                [
-                    _check("mounted-rows-bounded", injected_metrics["mountedRowCount"] <= evidence["row_limit"]),
-                    _check("row-filter-text-bounded", injected_metrics["maxFilterLength"] <= DEFAULT_ROW_FILTER_TEXT_LIMIT),
-                    _check("visible-row-filter-functional", injected_metrics["visibleRowCount"] == 1),
-                    _check("filter-latency-budget", injected_metrics["latencyBudgetPass"], value=injected_metrics["filterLatencyMs"]),
-                ]
-            )
-            memory = _read_chromium_memory_metrics(context, page)
-            if memory:
-                metrics["memory"] = memory
-                heap_limit = int(evidence["memory_budget"]["target_max_heap_mb"])
-                checks.append(_check("heap-budget", memory.get("js_heap_used_mb", 0) <= heap_limit, value=memory.get("js_heap_used_mb")))
-            checks.append(_check("console-errors", not console_errors, value=len(console_errors)))
-            if output_dir:
-                output_path = Path(output_dir).expanduser().resolve()
-                output_path.mkdir(parents=True, exist_ok=True)
-                screenshot = output_path / "browser-large-result-stress.png"
-                page.screenshot(path=str(screenshot), full_page=False)
-                artifacts["screenshot"] = str(screenshot)
             if any(not bool(check["passed"]) for check in checks):
                 status = "failed"
     except Exception as exc:  # pragma: no cover - browser environment dependent
@@ -244,6 +214,65 @@ def run_browser_large_result_stress(
     }
     _write_browser_stress_payload(payload, output_dir)
     return payload
+
+
+def _run_page_checks(
+    page: Any,
+    context: Any,
+    plan: dict[str, object],
+    *,
+    base_url: str,
+    record_count: int,
+    output_dir: str | Path | None,
+    console_errors: list[str],
+    checks: list[dict[str, object]],
+    metrics: dict[str, object],
+    artifacts: dict[str, str],
+) -> None:
+    """Exercise the open page; results reach the caller's collections even when a later step raises."""
+    navigation_started = time.perf_counter()
+    page.goto(base_url, wait_until="domcontentloaded")
+    page.wait_for_selector(str(plan["selectors"]["shell"]))
+    checks.append(_check("workbench-shell-visible", True, elapsed_ms=navigation_started))
+
+    smoke_contract = _page_get_json(page, urljoin(base_url.rstrip("/") + "/", "api/workbench/smoke-contract"))
+    evidence = _page_get_json(
+        page,
+        urljoin(base_url.rstrip("/") + "/", f"api/workbench/large-result-evidence?record_count={int(record_count)}"),
+    )
+    checks.append(_check("smoke-contract-loaded", smoke_contract.get("profile_version") == "single-case-workbench-smoke-v1"))
+    checks.append(_check("large-result-evidence-loaded", evidence.get("record_count") == int(record_count)))
+
+    injected_metrics = page.evaluate(
+        _SYNTHETIC_WINDOW_SCRIPT,
+        {
+            "recordCount": int(record_count),
+            "rowLimit": int(evidence["row_limit"]),
+            "rowFilterTextLimit": DEFAULT_ROW_FILTER_TEXT_LIMIT,
+            "latencyBudgetMs": int(evidence["search_latency_budget"]["target_p95_ms"]),
+        },
+    )
+    metrics.update(injected_metrics)
+    checks.extend(
+        [
+            _check("mounted-rows-bounded", injected_metrics["mountedRowCount"] <= evidence["row_limit"]),
+            _check("row-filter-text-bounded", injected_metrics["maxFilterLength"] <= DEFAULT_ROW_FILTER_TEXT_LIMIT),
+            _check("visible-row-filter-functional", injected_metrics["visibleRowCount"] == 1),
+            _check("filter-latency-budget", injected_metrics["latencyBudgetPass"], value=injected_metrics["filterLatencyMs"]),
+        ]
+    )
+    memory = _read_chromium_memory_metrics(context, page)
+    if memory:
+        metrics["memory"] = memory
+        heap_limit = int(evidence["memory_budget"]["target_max_heap_mb"])
+        checks.append(_check("heap-budget", memory.get("js_heap_used_mb", 0) <= heap_limit, value=memory.get("js_heap_used_mb")))
+    checks.append(_check("console-errors", not console_errors, value=len(console_errors)))
+    if output_dir:
+        output_path = Path(output_dir).expanduser().resolve()
+        output_path.mkdir(parents=True, exist_ok=True)
+        screenshot = output_path / "browser-large-result-stress.png"
+        page.screenshot(path=str(screenshot), full_page=False)
+        artifacts["screenshot"] = str(screenshot)
 
 
 def _page_get_json(page: Any, url: str) -> dict[str, object]:

@@ -134,6 +134,19 @@ def build_submission_bundle(
     )
     report_exports = write_case_report_exports(report_markdown, report_path, generated_by=generated_by)
     reviewer_path.write_text(render_reviewer_html(manifest, selected, report_markdown), encoding="utf-8")
+    outputs = {
+        "manifest": str(manifest_path),
+        "selected_evidence": str(selected_path),
+        "report": report_exports["md"],
+        "report_html": report_exports["html"],
+        "report_docx": report_exports["docx"],
+        "report_pdf": report_exports["pdf"],
+        "report_export_manifest": report_exports["manifest"],
+        "reviewer": str(reviewer_path),
+        "court_exhibit_index": str(court_exhibit_path),
+        "tamper_evident_audit_bundle": str(tamper_audit_path),
+        "submission_readiness": str(submission_readiness_path),
+    }
     audit = {
         "command": "bundle",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -142,20 +155,7 @@ def build_submission_bundle(
         "output_dir": str(output_dir),
         "allowed_roots": [str(root.expanduser().resolve()) for root in allowed_roots],
         "integrity_note": "The bundle archive hash is stored in rapidtriage-bundle-manifest.json after ZIP creation.",
-        "outputs": {
-            "manifest": str(manifest_path),
-            "selected_evidence": str(selected_path),
-            "report": report_exports["md"],
-            "report_html": report_exports["html"],
-            "report_docx": report_exports["docx"],
-            "report_pdf": report_exports["pdf"],
-            "report_export_manifest": report_exports["manifest"],
-            "reviewer": str(reviewer_path),
-            "court_exhibit_index": str(court_exhibit_path),
-            "tamper_evident_audit_bundle": str(tamper_audit_path),
-            "submission_readiness": str(submission_readiness_path),
-            "bundle_manifest": str(bundle_manifest_path),
-        },
+        "outputs": {**outputs, "bundle_manifest": str(bundle_manifest_path)},
     }
     write_result(audit, audit_path)
     review_outputs = [
@@ -230,17 +230,7 @@ def build_submission_bundle(
         "archive": str(zip_path),
         "archive_hashes": integrity,
         "outputs": {
-            "manifest": str(manifest_path),
-            "selected_evidence": str(selected_path),
-            "report": report_exports["md"],
-            "report_html": report_exports["html"],
-            "report_docx": report_exports["docx"],
-            "report_pdf": report_exports["pdf"],
-            "report_export_manifest": report_exports["manifest"],
-            "reviewer": str(reviewer_path),
-            "court_exhibit_index": str(court_exhibit_path),
-            "tamper_evident_audit_bundle": str(tamper_audit_path),
-            "submission_readiness": str(submission_readiness_path),
+            **outputs,
             "audit": str(audit_path),
             "bundle_manifest": str(bundle_manifest_path),
             "archive": str(zip_path),

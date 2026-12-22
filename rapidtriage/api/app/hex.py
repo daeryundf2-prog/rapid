@@ -14,6 +14,7 @@ from ...core.archive_entry import (
     source_size,
 )
 from ...core.forensic_accuracy import build_accuracy_gate
+from ...core.report_grade import validation_slot
 from .constants import (
     HEX_PREVIEW_MAX_BYTES,
     HEX_PREVIEW_ROW_WIDTH,
@@ -36,7 +37,6 @@ from .viewer_core import (
     build_viewer_trusted_diff_result,
     source_viewer_component_assessment,
     structured_viewer_metadata,
-    validation_slot,
     validation_slot_totals,
     viewer_workflow_commercial_uplift_evidence,
     viewer_workflow_reportability_decision,

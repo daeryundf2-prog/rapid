@@ -18,13 +18,13 @@ from ....core.jobs import RunJobStore
 from ....core.review_submission import review_mark_bookmarks, with_review_marks
 from ....core.submission import build_submission_manifest, missing_submission_message
 from ..dashboard import apply_case_notes_to_report_metadata
+from ..finished_runs import get_finished_job
 from ..helpers import (
     allowed_source_roots,
     default_case_path,
     default_submission_manifest_path,
     get_job,
     model_to_dict,
-    run_not_finished_message,
     run_output_dir_or_none,
     served_run_output_dir,
 )
@@ -49,9 +49,7 @@ def load_run_review_payload(store: RunJobStore, run_id: str) -> dict[str, object
     plus every active review mark of the run's canonical case DB (the V2
     review board) — the payload every submission output reads, so the review
     counts, the manifest, the report and the bundle name the same items."""
-    job = get_job(store, run_id)
-    if job.summary is None:
-        raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+    job = get_finished_job(store, run_id)
     case_payload = load_case_payload_or_empty(default_case_path(store, run_id))
     database, case_id = canonical_run_case(job.summary, run_id)
     outputs = job.summary.get("outputs")
@@ -72,9 +70,7 @@ def build_run_submission_manifest(
     max_items: int,
     case_payload: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
-    job = get_job(store, run_id)
-    if job.summary is None:
-        raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+    job = get_finished_job(store, run_id)
     try:
         return build_submission_manifest(
             case_payload if case_payload is not None else load_run_review_payload(store, run_id),
@@ -103,9 +99,7 @@ def build_run_case_report(
 
     Refuses (409, Korean list of the items and reasons) while any report
     candidate cannot be carried: a report never leaves a marked item out."""
-    job = get_job(store, run_id)
-    if job.summary is None:
-        raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+    job = get_finished_job(store, run_id)
     case_path = default_case_path(store, run_id)
     case_payload = load_run_review_payload(store, run_id)
     manifest = build_run_submission_manifest(

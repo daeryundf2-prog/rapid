@@ -9,6 +9,10 @@ from typing import NamedTuple
 
 from fastapi import HTTPException
 
+from ....core.source_reader.sqlite_tables import (
+    escape_sqlite_like,
+    quote_sqlite_identifier,
+)
 from ..constants import (
     SQLITE_PREVIEW_COLUMN_LIMIT,
     SQLITE_TABLE_PAGE_MAX_ROWS,
@@ -17,9 +21,7 @@ from ..constants import (
 from ..helpers import stable_payload_sha256
 from ..viewer_core import viewer_workflow_reportability_decision
 from .database import (
-    escape_sqlite_like,
     list_sqlite_tables,
-    quote_sqlite_identifier,
     select_sqlite_rows,
     sqlite_primary_key_columns,
 )

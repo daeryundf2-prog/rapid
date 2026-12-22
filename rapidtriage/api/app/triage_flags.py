@@ -44,6 +44,7 @@ from .analyses import (
     TERMINAL_HOOKS,
     analyses_root,
 )
+from .helpers import read_json_object
 from .jsonl_records import iter_artifact_records, iter_records_at
 
 INDEX_CACHE_MAX_RUNS = 4
@@ -194,14 +195,6 @@ def clear_flags_index_cache() -> None:
 # --- source -------------------------------------------------------------------
 
 
-def _read_json(path: Path) -> dict[str, object] | None:
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
 def _moment(value: object) -> dt.datetime:
     try:
         moment = dt.datetime.fromisoformat(str(value))
@@ -263,7 +256,7 @@ def _scan_flag_sources(output_dir: Path) -> list[dict[str, object]]:
         if not ANALYSIS_ID_PATTERN.fullmatch(analysis_id):
             continue
         directory = root / analysis_id
-        summary = _read_json(directory / SUMMARY_FILE_NAME)
+        summary = read_json_object(directory / SUMMARY_FILE_NAME)
         if summary is None or summary.get("status") not in JOINABLE_STATUSES or not (directory / FLAGS_FILE_NAME).is_file():
             continue
         found.append(

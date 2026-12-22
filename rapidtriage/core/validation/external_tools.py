@@ -11,6 +11,7 @@ import sys
 from collections.abc import Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..trusted_diff import trusted_diff_result
 from .constants import (
     EXTERNAL_TOOL_VERSION_GAP_ID,
     EXTERNAL_TOOL_VERSION_REPORT_GRADE_BLOCKERS,
@@ -22,7 +23,6 @@ from .constants import (
 from .manifest_diff import (
     compare_indexed_manifests,
     trusted_diff_passed,
-    validation_trusted_diff_result,
 )
 
 
@@ -517,9 +517,8 @@ def build_external_tool_version_trusted_diff(
             "tool_version_row_hash",
         ),
     )
-    status = "pass" if not mismatches and trusted_tool in EXTERNAL_TOOL_VERSION_TRUSTED_TOOLS else "fail"
-    return validation_trusted_diff_result(
-        status=status,
+    return trusted_diff_result(
+        trusted_tools=EXTERNAL_TOOL_VERSION_TRUSTED_TOOLS,
         gap_id=EXTERNAL_TOOL_VERSION_GAP_ID,
         blocker=EXTERNAL_TOOL_VERSION_TRUSTED_DIFF_BLOCKER_95,
         trusted_tool=trusted_tool,

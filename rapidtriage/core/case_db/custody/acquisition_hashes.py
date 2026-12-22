@@ -7,6 +7,7 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 
+from ...trusted_diff import missing_trusted_diff
 from ..constants import (
     ACQUISITION_HASH_GAP_ID,
     ACQUISITION_HASH_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -14,10 +15,7 @@ from ..constants import (
     FORENSIC_INTEGRITY_BATCH_ID,
 )
 from ..helpers import optional_int, stable_payload_sha256
-from ..trusted_diffs import (
-    acquisition_hash_core_accuracy_gates,
-    missing_trusted_diff,
-)
+from ..trusted_diffs import acquisition_hash_core_accuracy_gates
 from ..validation_plans import blocked_slot, external_slot, ready_slot
 
 

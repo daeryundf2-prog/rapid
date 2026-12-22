@@ -8,6 +8,7 @@ import struct
 from collections.abc import Sequence
 from pathlib import Path
 
+from ....core.source_reader.sqlite_tables import quote_sqlite_identifier
 from ....core.sqlite_snapshot import open_sqlite_snapshot
 from ..constants import (
     SQLITE_WAL_FRAME_HEADER_SIZE,
@@ -171,14 +172,6 @@ def sqlite_wal_sidecar_info(path: Path) -> dict[str, object]:
     except OSError as exc:
         header = {"status": "read-error", "error": str(exc)}
     return {**info, "header": header}
-
-
-def escape_sqlite_like(value: str) -> str:
-    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-
-
-def quote_sqlite_identifier(value: str) -> str:
-    return '"' + value.replace('"', '""') + '"'
 
 
 def sqlite_preview_value(value: object, *, max_length: int = 240) -> object:

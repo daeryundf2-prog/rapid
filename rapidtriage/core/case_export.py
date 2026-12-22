@@ -8,15 +8,15 @@ downstream CASE-aware consumer can map it onto real ontology classes.
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import platform
 import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from .. import __version__
+from .audit import compute_sha256
 from .case_db.base import CaseDatabaseError, normalize_identifier
-from .case_db.helpers import parse_json_object
+from .case_db.helpers import count_rows, parse_json_object
 from .case_db.schema import artifact_row_data_json, get_schema_version
 from .docs import write_result
 from .filetime import LOCAL_TIMEZONE_LABELS
@@ -349,14 +349,6 @@ def _select_rows(
     ]
 
 
-def _table_count(connection: sqlite3.Connection, table: str, case_id: str) -> int:
-    row = connection.execute(
-        f"SELECT COUNT(*) AS count FROM {table} WHERE case_id = ?",
-        (case_id,),
-    ).fetchone()
-    return int(row["count"]) if row is not None else 0
-
-
 def _provenance_nodes(
     evidence_rows: Sequence[Mapping[str, object]],
     acquisition_rows: Sequence[Mapping[str, object]],
@@ -508,7 +500,7 @@ def build_case_uco_document(
         ),
     }
     row_counts = {
-        table: _table_count(connection, table, normalized_case_id)
+        table: count_rows(connection, table, normalized_case_id)
         for table in _EXPORT_TABLES
     }
     truncated_tables = [
@@ -621,21 +613,13 @@ def export_case_uco_jsonld(
         "output_bytes": receipt["output"]["size_bytes"],
         "output_sha256": receipt["output"]["sha256"],
         "receipt": str(receipt_path),
-        "receipt_sha256": _file_sha256(receipt_path),
+        "receipt_sha256": compute_sha256(receipt_path),
         "schema_version": schema_version,
         "export_version": CASE_UCO_EXPORT_VERSION,
         "generated_at": generated_at,
         "summary": summary,
         "document": document,
     }
-
-
-def _file_sha256(path: Path) -> str:
-    digest = hashlib.sha256()
-    with path.open("rb") as handle:
-        for block in iter(lambda: handle.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def build_case_uco_export_receipt(
@@ -661,7 +645,7 @@ def build_case_uco_export_receipt(
             "version": __version__,
             "export_version": CASE_UCO_EXPORT_VERSION,
             "build_module": module_path.name,
-            "build_module_sha256": _file_sha256(module_path),
+            "build_module_sha256": compute_sha256(module_path),
             "python_version": platform.python_version(),
         },
         "case_id": case_id,
@@ -677,6 +661,6 @@ def build_case_uco_export_receipt(
         "output": {
             "path": str(output_path),
             "size_bytes": output_path.stat().st_size,
-            "sha256": _file_sha256(output_path),
+            "sha256": compute_sha256(output_path),
         },
     }

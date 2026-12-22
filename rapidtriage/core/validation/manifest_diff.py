@@ -5,37 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 
-def missing_validation_trusted_diff(gap_id: str, blocker: str, *, trusted_tool: str) -> dict[str, object]:
-    return {
-        "status": "missing",
-        "trusted_tool": None,
-        "commercial_gap_ids": [gap_id],
-        "blocker": blocker,
-        "required_trusted_tool": trusted_tool,
-    }
-
-
 def trusted_diff_passed(trusted_diff: Mapping[str, object] | None) -> bool:
     return bool(trusted_diff) and trusted_diff.get("status") == "pass"
-
-
-def validation_trusted_diff_result(
-    *,
-    status: str,
-    gap_id: str,
-    blocker: str,
-    trusted_tool: str,
-    compared_fields: Sequence[str],
-    mismatches: Sequence[Mapping[str, object]],
-) -> dict[str, object]:
-    return {
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "commercial_gap_ids": [gap_id],
-        "compared_fields": list(compared_fields),
-        "mismatches": [dict(item) for item in mismatches],
-        "blocker": None if status == "pass" else blocker,
-    }
 
 
 def compare_indexed_manifests(

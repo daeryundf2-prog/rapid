@@ -31,6 +31,7 @@ from ..e01 import (
 )
 from ..e01.checkpoint import load_e01_stage_checkpoint, write_e01_stage_checkpoint
 from ..e01.contract import CommandRunner, ToolResolver
+from ..e01.workflow_records import sector_offset_arguments
 from ..e01_native import partition_gap_facts
 from ..process_bounds import run_bounded_command
 from ..vsc import build_vsc_image_workflow_handoff
@@ -245,6 +246,27 @@ def raw_image_checkpoint_resume_ready(
     return current_fingerprint.get("fingerprint_sha256") == expected_fingerprint.get("fingerprint_sha256")
 
 
+def _command_failure_detail(result: subprocess.CompletedProcess[str]) -> str:
+    return (result.stderr or "").strip() or (result.stdout or "").strip()
+
+
+def _recovery_warnings(partition_table: Sequence[Mapping[str, object]], start_sector: int | None) -> tuple[str, ...]:
+    unrecognized = any(
+        row.get("start_sector") == start_sector and not row.get("supported_filesystem_hint") for row in partition_table
+    )
+    return (
+        *(
+            [
+                "Requested partition has no recognized filesystem description in mmls output "
+                "(possible mojibake or unsupported layout); recovery was delegated to Sleuth Kit as an analyst override."
+            ]
+            if unrecognized
+            else []
+        ),
+        "Raw/split direct extraction is an orchestrated Sleuth Kit workflow; validate recovered paths and timestamps before reporting.",
+    )
+
+
 def _select_recovery_sector(
     image_paths: Sequence[Path],
     mmls_result: subprocess.CompletedProcess[str],
@@ -268,7 +290,7 @@ def _select_recovery_sector(
             ))
             return 0
     if mmls_result.returncode != 0:
-        detail = (mmls_result.stderr or "").strip() or (mmls_result.stdout or "").strip()
+        detail = _command_failure_detail(mmls_result)
         raise DiskImageExtractionError(f"mmls failed for raw/split image: {detail}")
     try:
         return select_mmls_filesystem(mmls_result.stdout, preferred_start_sector=requested_sector)
@@ -355,21 +377,20 @@ def extract_raw_image_to_directory(
     )
 
     recovery_scope = build_tsk_recover_recovery_scope()
-    command = ["tsk_recover", *TSK_RECOVER_SCOPE_FLAGS]
-    recovery_mode = "whole-image"
-    if start_sector is not None:
-        command.extend(["-o", str(start_sector)])
-        recovery_mode = "partition-offset"
-    command.extend([*image_arguments, str(extract_dir)])
-
+    recovery_mode = "whole-image" if start_sector is None else "partition-offset"
+    command = [
+        "tsk_recover",
+        *TSK_RECOVER_SCOPE_FLAGS,
+        *sector_offset_arguments(start_sector),
+        *image_arguments,
+        str(extract_dir),
+    ]
     recover_result = runner(command)
     command_history.append(command_record("read-only-filesystem-recovery", command, recover_result))
     if recover_result.returncode != 0:
-        stderr_text = (recover_result.stderr or "").strip()
-        stdout_text = (recover_result.stdout or "").strip()
-        detail = stderr_text or stdout_text
+        detail = _command_failure_detail(recover_result)
         if start_sector is None and mmls_result.returncode != 0:
-            mmls_detail = (mmls_result.stderr or "").strip() or (mmls_result.stdout or "").strip()
+            mmls_detail = _command_failure_detail(mmls_result)
             detail = f"{detail}; mmls failed before whole-image fallback: {mmls_detail}".strip("; ")
         raise DiskImageExtractionError(f"tsk_recover failed for raw/split image: {detail}")
     recovered_manifest = build_recovered_root_manifest(extract_dir)
@@ -413,19 +434,6 @@ def extract_raw_image_to_directory(
         split_set_profile=split_set_profile,
         recovered_root_manifest=recovered_manifest,
         command_history=tuple(command_history),
-        warnings=tuple(
-            [
-                "Requested partition has no recognized filesystem description in mmls output "
-                "(possible mojibake or unsupported layout); recovery was delegated to Sleuth Kit as an analyst override."
-            ]
-            if any(
-                row.get("start_sector") == start_sector and not row.get("supported_filesystem_hint")
-                for row in partition_table
-            )
-            else []
-        )
-        + (
-            "Raw/split direct extraction is an orchestrated Sleuth Kit workflow; validate recovered paths and timestamps before reporting.",
-        ),
+        warnings=_recovery_warnings(partition_table, start_sector),
         recovery_scope=recovery_scope,
     )

@@ -10,13 +10,13 @@ from pathlib import Path
 
 from ..forensic_accuracy import build_accuracy_gate
 from ..submission import compute_hashes
+from ..trusted_diff import canonical_mismatches, trusted_diff_result
 from .constants import (
     TAMPER_EVIDENT_AUDIT_BUNDLE_GAP_ID,
     TAMPER_EVIDENT_REPORT_GRADE_BLOCKERS,
     TAMPER_EVIDENT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     TAMPER_EVIDENT_TRUSTED_DIFF_BLOCKER_100,
     TAMPER_EVIDENT_TRUSTED_TOOLS,
-    normalize_trusted_value,
     stable_payload_sha256,
 )
 
@@ -396,21 +396,14 @@ def build_tamper_evident_trusted_diff(
         "verification_matrix_hash",
         "tamper_evident_report_grade_validation_plan_hash",
     ]
-    mismatches = []
-    for field in compared_fields:
-        rapid_value = normalize_trusted_value(rapid_bundle.get(field))
-        trusted_value = normalize_trusted_value(trusted_bundle.get(field))
-        if rapid_value != trusted_value:
-            mismatches.append({"field": field, "rapid": rapid_value, "trusted": trusted_value})
-    status = "pass" if not mismatches and trusted_tool in TAMPER_EVIDENT_TRUSTED_TOOLS else "fail"
-    return {
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "commercial_gap_ids": [TAMPER_EVIDENT_AUDIT_BUNDLE_GAP_ID],
-        "compared_fields": compared_fields,
-        "mismatches": mismatches,
-        "blocker": None if status == "pass" else TAMPER_EVIDENT_TRUSTED_DIFF_BLOCKER_100,
-    }
+    return trusted_diff_result(
+        trusted_tools=TAMPER_EVIDENT_TRUSTED_TOOLS,
+        gap_id=TAMPER_EVIDENT_AUDIT_BUNDLE_GAP_ID,
+        blocker=TAMPER_EVIDENT_TRUSTED_DIFF_BLOCKER_100,
+        trusted_tool=trusted_tool,
+        compared_fields=compared_fields,
+        mismatches=canonical_mismatches(rapid_bundle, trusted_bundle, compared_fields),
+    )
 
 
 def tamper_evident_bundle_core_accuracy_gates(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 
 from .. import e01_native
 from ..e01_extract_engine import (
@@ -93,37 +94,23 @@ def _extract_e01_native_fallback(
     extract_engine = dict(result.get("extract_engine") or {})
     engine_label = "pyewf+rapid-extract(rust)" if extract_engine.get("active") == "rust" else E01_PYTHON_EXTRACT_ENGINE_LABEL
     selected_partition = dict(result.get("selected_partition") or {})
-    byte_offset = int(selected_partition.get("byte_offset") or 0)
+    partition_offset = int(selected_partition.get("byte_offset") or 0)
     partition_size = int(selected_partition.get("size_bytes") or 0)
-    # WHY: the catalog JSONL pass runs over the same segments/partition extraction used, written
-    # next to `extract_dir` (never inside it, so collectors never walk it); run_e01_catalog's own
-    # flag check keeps it off by default, and a failure here is recorded, never failing the run.
-    materialization = dict(result.get("materialization") or {})
-    catalog_status = (
-        dict(materialization["catalog"])
-        if materialization.get("mode") == "lazy"
-        else run_e01_catalog(
-            segments=segments,
-            byte_offset=byte_offset,
-            size=partition_size,
-            out_path=extract_dir.parent / E01_CATALOG_FILE_NAME,
-        )
+    catalog_status = _catalog_status(
+        dict(result.get("materialization") or {}),
+        segments,
+        extract_dir,
+        partition_offset=partition_offset,
+        partition_size=partition_size,
     )
-    # WHY: provenance for whether this run kept SELECTIVE_EXTRACT_SKIP_EXTENSIONS catalog-only
-    # (the Rust engine's own skipped_files/skipped_bytes land in native_extraction_stats below);
-    # "active" is false on the Python fallback engine, which has no skip path (e01_native.py).
-    selective_status = {
-        "requested": e01_selective_enabled(),
-        "active": e01_selective_enabled() and extract_engine.get("active") == "rust",
-        "skip_extensions": sorted(SELECTIVE_EXTRACT_SKIP_EXTENSIONS),
-    }
+    selective_status = _selective_status(rust_engine=extract_engine.get("active") == "rust")
     if selective_status["active"]:
         # WHY: collection_index reads a catalog-only file's full bytes back from this same
         # image/partition on demand, since no real path for it exists under extract_dir.
         from ..collection_index import register_e01_image_source
 
         register_e01_image_source(
-            extract_dir.parent, segments=segments, partition_offset=byte_offset, partition_size=partition_size
+            extract_dir.parent, segments=segments, partition_offset=partition_offset, partition_size=partition_size
         )
     recovered_manifest = {
         **build_recovered_root_manifest(extract_dir),
@@ -196,6 +183,39 @@ def _extract_e01_native_fallback(
         recovery_scope=recovery_scope,
         mount_strategy=NATIVE_MOUNT_STRATEGY,
     )
+
+
+def _catalog_status(
+    materialization: Mapping[str, object],
+    segments: list[Path],
+    extract_dir: Path,
+    *,
+    partition_offset: int,
+    partition_size: int,
+) -> dict[str, object]:
+    # WHY: the catalog JSONL pass runs over the same segments/partition extraction used, written
+    # next to `extract_dir` (never inside it, so collectors never walk it); run_e01_catalog's own
+    # flag check keeps it off by default, and a failure here is recorded, never failing the run.
+    if materialization.get("mode") == "lazy":
+        return dict(materialization["catalog"])
+    return run_e01_catalog(
+        segments=segments,
+        byte_offset=partition_offset,
+        size=partition_size,
+        out_path=extract_dir.parent / E01_CATALOG_FILE_NAME,
+    )
+
+
+def _selective_status(*, rust_engine: bool) -> dict[str, object]:
+    # WHY: provenance for whether this run kept SELECTIVE_EXTRACT_SKIP_EXTENSIONS catalog-only
+    # (the Rust engine's own skipped_files/skipped_bytes land in the manifest's native_extraction_stats);
+    # "active" is false on the Python fallback engine, which has no skip path (e01_native.py).
+    requested = e01_selective_enabled()
+    return {
+        "requested": requested,
+        "active": requested and rust_engine,
+        "skip_extensions": sorted(SELECTIVE_EXTRACT_SKIP_EXTENSIONS),
+    }
 
 
 def _native_checkpoint_payload(context: ExtractionContext, engine_note: str) -> dict[str, object]:

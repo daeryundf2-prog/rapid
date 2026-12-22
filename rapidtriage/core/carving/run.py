@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -26,6 +26,7 @@ from .scan import SCAN_OVERLAP_BYTES, _scan_source
 from .signatures import (
     STATUS_REJECTED,
     CarvingError,
+    CarvingSignature,
     _select_signatures,
     normalize_extensions,
 )
@@ -109,22 +110,17 @@ def run_bounded_carving(
         generated=generated if nested_output else set(),
         extract_dir=carved_dir if nested_output and extract else None,
     )
-    progress = _Progress()
-    existing_extracts = carved_dir.is_dir() and any(carved_dir.iterdir())
-    if resume or existing_extracts:
-        try:
-            if checkpoint_path.is_file():
-                state = _load_checkpoint(
-                    checkpoint_path, fingerprint, source_root, inventory, max_scan_bytes=max_scan_bytes,
-                    extensions=allowed_extensions, max_candidates=max_candidates, extract=extract,
-                )
-                progress = _progress_from_checkpoint(state, source_root, resume=resume)
-            elif existing_extracts or report_path.exists():
-                raise CarvingError("cannot resume: existing carving output has no input checkpoint")
-        except CarvingError as exc:
-            if resume:
-                _audit_resume_refusal(output_dir, source_root, exc)
-            raise
+    progress = _prior_progress(
+        output_dir,
+        fingerprint,
+        source_root,
+        inventory,
+        max_scan_bytes=max_scan_bytes,
+        extensions=allowed_extensions,
+        max_candidates=max_candidates,
+        extract=extract,
+        resume=resume,
+    )
 
     if not source_root.exists():
         raise CarvingError(f"carving root does not exist: {source_root}")
@@ -160,47 +156,18 @@ def run_bounded_carving(
         save_progress()
     if extract:
         carved_dir.mkdir(parents=True, exist_ok=True)
-    for path in inventory.paths:
-        if len(progress.entries) >= max_candidates:
-            break
-        source_key = _source_key(path, source_root)
-        if source_key in progress.completed_sources or source_key in inventory.errors:
-            continue
-        stamp = inventory.stamps[source_key]
-        if stamp["size"] <= 0:
-            progress.failed.pop(str(path), None)
-            progress.completed_sources.add(source_key)
-            continue
-        try:
-            file_entries, file_scanned = _scan_source(
-                path,
-                read_limit=min(stamp["size"], max_scan_bytes),
-                source_root=source_root,
-                output_dir=carved_dir,
-                extract=extract,
-                max_carve_bytes=max_carve_bytes,
-                remaining=max_candidates - len(progress.entries),
-                signatures=signatures,
-                expected_stamp=stamp,
-                expected_sha256=progress.scanned_hashes[source_key],
-            )
-        except (CarvingError, OSError) as exc:
-            if progress.resumed and (isinstance(exc, CarvingError) or isinstance(exc, FileNotFoundError) and not path.exists()):
-                refusal = CarvingError(f"cannot resume: cannot verify input source {path}: {exc}")
-                _audit_resume_refusal(output_dir, source_root, refusal)
-                raise refusal from exc
-            if isinstance(exc, CarvingError):
-                raise
-            failure = {"path": str(path), "reason": f"scan-io-error:{exc}"}
-            progress.failed[str(path)] = failure
-            save_file(source_key, [], 0, failure)
-            continue
-        progress.failed.pop(str(path), None)
-        progress.scanned_files += 1
-        progress.scanned_bytes += file_scanned
-        progress.entries.extend(file_entries)
-        progress.completed_sources.add(source_key)
-        save_file(source_key, file_entries, file_scanned)
+    _scan_sources(
+        inventory,
+        progress,
+        source_root,
+        output_dir,
+        extract=extract,
+        max_scan_bytes=max_scan_bytes,
+        max_carve_bytes=max_carve_bytes,
+        max_candidates=max_candidates,
+        signatures=signatures,
+        save_file=save_file,
+    )
 
     partial = bool(progress.failed or inventory.directory_errors)
     report_skipped = _skipped_rows(inventory, progress, source_root, max_candidates)
@@ -241,6 +208,97 @@ def run_bounded_carving(
     save_progress(complete=not partial)
     journal.unlink(missing_ok=True)
     return payload
+
+
+def _prior_progress(
+    output_dir: Path,
+    fingerprint: str,
+    source_root: Path,
+    inventory: SourceInventory,
+    *,
+    max_scan_bytes: int,
+    extensions: set[str],
+    max_candidates: int,
+    extract: bool,
+    resume: bool,
+) -> _Progress:
+    """The checkpointed progress of ``output_dir``, needed to resume or to keep existing extracts; else a fresh start."""
+    checkpoint_path = output_dir / CARVE_CHECKPOINT_NAME
+    carved_dir = output_dir / "carved"
+    existing_extracts = carved_dir.is_dir() and any(carved_dir.iterdir())
+    if not (resume or existing_extracts):
+        return _Progress()
+    try:
+        if checkpoint_path.is_file():
+            state = _load_checkpoint(
+                checkpoint_path, fingerprint, source_root, inventory, max_scan_bytes=max_scan_bytes,
+                extensions=extensions, max_candidates=max_candidates, extract=extract,
+            )
+            return _progress_from_checkpoint(state, source_root, resume=resume)
+        if existing_extracts or (output_dir / CARVE_REPORT_NAME).exists():
+            raise CarvingError("cannot resume: existing carving output has no input checkpoint")
+    except CarvingError as exc:
+        if resume:
+            _audit_resume_refusal(output_dir, source_root, exc)
+        raise
+    return _Progress()
+
+
+def _scan_sources(
+    inventory: SourceInventory,
+    progress: _Progress,
+    source_root: Path,
+    output_dir: Path,
+    *,
+    extract: bool,
+    max_scan_bytes: int,
+    max_carve_bytes: int,
+    max_candidates: int,
+    signatures: Sequence[CarvingSignature],
+    save_file: Callable[..., None],
+) -> None:
+    """Carve the sources ``progress`` lacks up to the candidate cap, saving after each file."""
+    for path in inventory.paths:
+        if len(progress.entries) >= max_candidates:
+            break
+        source_key = _source_key(path, source_root)
+        if source_key in progress.completed_sources or source_key in inventory.errors:
+            continue
+        stamp = inventory.stamps[source_key]
+        if stamp["size"] <= 0:
+            progress.failed.pop(str(path), None)
+            progress.completed_sources.add(source_key)
+            continue
+        try:
+            file_entries, file_scanned = _scan_source(
+                path,
+                read_limit=min(stamp["size"], max_scan_bytes),
+                source_root=source_root,
+                output_dir=output_dir / "carved",
+                extract=extract,
+                max_carve_bytes=max_carve_bytes,
+                remaining=max_candidates - len(progress.entries),
+                signatures=signatures,
+                expected_stamp=stamp,
+                expected_sha256=progress.scanned_hashes[source_key],
+            )
+        except (CarvingError, OSError) as exc:
+            if progress.resumed and (isinstance(exc, CarvingError) or isinstance(exc, FileNotFoundError) and not path.exists()):
+                refusal = CarvingError(f"cannot resume: cannot verify input source {path}: {exc}")
+                _audit_resume_refusal(output_dir, source_root, refusal)
+                raise refusal from exc
+            if isinstance(exc, CarvingError):
+                raise
+            failure = {"path": str(path), "reason": f"scan-io-error:{exc}"}
+            progress.failed[str(path)] = failure
+            save_file(source_key, [], 0, failure)
+            continue
+        progress.failed.pop(str(path), None)
+        progress.scanned_files += 1
+        progress.scanned_bytes += file_scanned
+        progress.entries.extend(file_entries)
+        progress.completed_sources.add(source_key)
+        save_file(source_key, file_entries, file_scanned)
 
 
 def _progress_from_checkpoint(state: Mapping[str, Any], source_root: Path, *, resume: bool) -> _Progress:

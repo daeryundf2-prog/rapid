@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..trusted_diff import missing_trusted_diff, trusted_diff_result
 from .constants import (
     FP_FN_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     FP_FN_TRUSTED_DIFF_BLOCKER_83,
@@ -16,9 +17,7 @@ from .constants import (
 )
 from .manifest_diff import (
     compare_indexed_manifests,
-    missing_validation_trusted_diff,
     trusted_diff_passed,
-    validation_trusted_diff_result,
 )
 
 PARSER_FALSE_POSITIVE_NOTES: tuple[dict[str, object], ...] = (
@@ -122,7 +121,7 @@ def build_parser_false_positive_false_negative_notes(
             trusted_diff=trusted_diff,
         )
         row["ready_for_court_report"] = False
-        row["trusted_fp_fn_diff"] = dict(trusted_diff) if trusted_diff else missing_validation_trusted_diff(
+        row["trusted_fp_fn_diff"] = dict(trusted_diff) if trusted_diff else missing_trusted_diff(
             PARSER_FP_FN_GAP_ID,
             FP_FN_TRUSTED_DIFF_BLOCKER_83,
             trusted_tool="fp-fn-risk-register",
@@ -519,9 +518,8 @@ def build_fp_fn_trusted_diff(
             "quantification_required",
         ),
     )
-    status = "pass" if not mismatches and trusted_tool in VALIDATION_TRUSTED_TOOLS else "fail"
-    return validation_trusted_diff_result(
-        status=status,
+    return trusted_diff_result(
+        trusted_tools=VALIDATION_TRUSTED_TOOLS,
         gap_id=PARSER_FP_FN_GAP_ID,
         blocker=FP_FN_TRUSTED_DIFF_BLOCKER_83,
         trusted_tool=trusted_tool,

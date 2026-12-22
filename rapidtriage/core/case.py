@@ -288,19 +288,13 @@ def upsert_bookmark(
         source_pointer=source_pointer,
         snapshot=snapshot,
     )
-    # WHY: a fresh verdict can reassign a named bookmark. A tag edit must never move a
-    # decision to another row, and two bookmarked rows cannot share the same ID.
-    prior_id = str(existing.get("bookmark_id") or "").strip() if existing is not None else ""
-    requested_id = (bookmark_id or "").strip()
-    bookmark_id = requested_id or prior_id or stable_key
-    reassigned = False
-    for other in bookmarks:
-        if not isinstance(other, dict) or other is existing or other.get("bookmark_id") != bookmark_id:
-            continue
-        if existing is not None or not requested_id or review_status is None:
-            raise CaseBookmarkError("이 북마크 ID는 다른 행에 사용 중입니다. 다른 ID를 지정하세요.")
-        existing = other
-        reassigned = True
+    existing, bookmark_id, reassigned = _bookmark_target(
+        bookmarks,
+        existing,
+        requested_id=(bookmark_id or "").strip(),
+        stable_key=stable_key,
+        review_status=review_status,
+    )
     merged_tags = normalize_tags(tags)
     reference = build_bookmark_reference(
         source_command=source_command,
@@ -312,38 +306,122 @@ def upsert_bookmark(
     )
 
     if existing is None:
-        normalized_review_status = normalize_review_status(review_status)
-        record = {
-            "bookmark_id": bookmark_id,
-            "created_at": now,
-            "updated_at": now,
-            **({"created_by": actor, "updated_by": actor} if actor else {}),
-            "summary": summary,
-            "tags": merged_tags,
-            "note": note or "",
-            "review": build_review_state(
-                status=normalized_review_status,
+        bookmarks.append(
+            _new_bookmark(
+                bookmark_id=bookmark_id,
+                now=now,
+                summary=summary,
+                reference=reference,
+                snapshot=snapshot,
+                tags=merged_tags,
+                note=note or "",
+                review_status=normalize_review_status(review_status),
                 include_in_report=include_in_report if include_in_report is not None else False,
-                reviewed_at=now if normalized_review_status != "unreviewed" else None,
-            ),
-            "review_history": [
-                build_review_history_entry(
-                    action="created",
-                    at=now,
-                    status=normalized_review_status,
-                    include_in_report=include_in_report if include_in_report is not None else False,
-                    tags=merged_tags,
-                    note=note or "",
-                    changed_fields=["bookmark", "review", "tags", "note"],
-                    actor=actor,
-                )
-            ],
-            "reference": reference,
-            "snapshot": snapshot,
-        }
-        bookmarks.append(record)
+                actor=actor,
+            )
+        )
         return
+    _update_bookmark(
+        existing,
+        bookmark_id=bookmark_id,
+        now=now,
+        summary=summary,
+        reference=reference,
+        snapshot=snapshot,
+        tags=merged_tags,
+        remove_tags=remove_tags,
+        note=note,
+        review_status=review_status,
+        include_in_report=include_in_report,
+        reassigned=reassigned,
+        actor=actor,
+    )
 
+
+def _bookmark_target(
+    bookmarks: list[object],
+    existing: dict[str, object] | None,
+    *,
+    requested_id: str,
+    stable_key: str,
+    review_status: str | None,
+) -> tuple[dict[str, object] | None, str, bool]:
+    """``(bookmark to update or None, its ID, reassigned)``; an ID another row holds is refused or reassigned."""
+    # WHY: a fresh verdict can reassign a named bookmark. A tag edit must never move a
+    # decision to another row, and two bookmarked rows cannot share the same ID.
+    prior_id = str(existing.get("bookmark_id") or "").strip() if existing is not None else ""
+    bookmark_id = requested_id or prior_id or stable_key
+    reassigned = False
+    for other in bookmarks:
+        if not isinstance(other, dict) or other is existing or other.get("bookmark_id") != bookmark_id:
+            continue
+        if existing is not None or not requested_id or review_status is None:
+            raise CaseBookmarkError("이 북마크 ID는 다른 행에 사용 중입니다. 다른 ID를 지정하세요.")
+        existing = other
+        reassigned = True
+    return existing, bookmark_id, reassigned
+
+
+def _new_bookmark(
+    *,
+    bookmark_id: str,
+    now: str,
+    summary: str,
+    reference: dict[str, object],
+    snapshot: dict[str, object],
+    tags: list[str],
+    note: str,
+    review_status: str,
+    include_in_report: bool,
+    actor: str | None,
+) -> dict[str, object]:
+    return {
+        "bookmark_id": bookmark_id,
+        "created_at": now,
+        "updated_at": now,
+        **({"created_by": actor, "updated_by": actor} if actor else {}),
+        "summary": summary,
+        "tags": tags,
+        "note": note,
+        "review": build_review_state(
+            status=review_status,
+            include_in_report=include_in_report,
+            reviewed_at=now if review_status != "unreviewed" else None,
+        ),
+        "review_history": [
+            build_review_history_entry(
+                action="created",
+                at=now,
+                status=review_status,
+                include_in_report=include_in_report,
+                tags=tags,
+                note=note,
+                changed_fields=["bookmark", "review", "tags", "note"],
+                actor=actor,
+            )
+        ],
+        "reference": reference,
+        "snapshot": snapshot,
+    }
+
+
+def _update_bookmark(
+    existing: dict[str, object],
+    *,
+    bookmark_id: str,
+    now: str,
+    summary: str,
+    reference: dict[str, object],
+    snapshot: dict[str, object],
+    tags: list[str],
+    remove_tags: list[str],
+    note: str | None,
+    review_status: str | None,
+    include_in_report: bool | None,
+    reassigned: bool,
+    actor: str | None,
+) -> None:
+    """Rewrite ``existing`` in place; a reassigned bookmark drops the other row's tags, note and review."""
     prior_tags = normalize_tags(existing.get("tags", []))
     created_at_value = existing.get("created_at")
     created_at = str(created_at_value) if isinstance(created_at_value, str) and created_at_value else now
@@ -361,7 +439,7 @@ def upsert_bookmark(
         reviewed_at=now,
     )
     removed = set(normalize_tags(remove_tags))
-    next_tags = merged_tags if reassigned else normalize_tags([*prior_tags, *merged_tags])
+    next_tags = tags if reassigned else normalize_tags([*prior_tags, *tags])
     if removed:
         next_tags = [tag for tag in next_tags if tag not in removed]
     next_note = note if note is not None else ("" if reassigned else prior_note)

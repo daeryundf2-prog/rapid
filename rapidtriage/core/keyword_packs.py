@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from .forensic_accuracy import build_accuracy_gate
+from .report_grade import validation_slot
 
 BUILTIN_KEYWORD_PACKS: dict[str, list[str]] = {
     "credentials": [
@@ -528,104 +529,85 @@ def build_keyword_pack_report_grade_validation_plan(
 ) -> dict[str, object]:
     trusted_diff = trusted_diff if isinstance(trusted_diff, Mapping) else {}
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     validation_slots = [
-        slot(
+        validation_slot(
             "keyword-pack-inventory-recorded",
             ready=pack_count > 0 or plan_context == "selection",
             evidence=f"context={plan_context} pack_count={pack_count} custom_file_count={custom_file_count}",
             blocker_id="keyword-pack-inventory-required",
             operator_action="Record built-in/custom pack names and file counts with every search.",
         ),
-        slot(
+        validation_slot(
             "keyword-pack-expansion-manifest-emitted",
             ready=bool(manifest_hash),
             evidence=f"keyword_pack_manifest_hash={manifest_hash}",
             blocker_id="keyword-pack-expansion-manifest-required",
             operator_action="Attach the pack or selection manifest before review.",
         ),
-        slot(
+        validation_slot(
             "keyword-pack-keyword-row-hashes",
             ready=keyword_row_hash_count >= max(0, min(keyword_count, 1)),
             evidence=f"keyword_row_hash_count={keyword_row_hash_count} keyword_count={keyword_count}",
             blocker_id="keyword-pack-keyword-row-hashes-required",
             operator_action="Preserve per-keyword row hashes for repeatable expansion review.",
         ),
-        slot(
+        validation_slot(
             "keyword-pack-provenance-recorded",
             ready=bool(provenance_refs),
             evidence=f"provenance_ref_count={len(provenance_refs)}",
             blocker_id="keyword-pack-provenance-required",
             operator_action="Record built-in pack names, custom file refs, and manifest hashes.",
         ),
-        slot(
+        validation_slot(
             "keyword-pack-deduplicated-expansion-recorded",
             ready=True,
             evidence="deduplicated_expansion=true",
             blocker_id="keyword-pack-dedup-required",
             operator_action="Deduplicate expanded keywords before search and preserve the expansion order/hash.",
         ),
-        slot(
+        validation_slot(
             "keyword-pack-report-use-boundary-recorded",
             ready=True,
             evidence="report_use_boundary=triage-pivot-not-completeness-proof",
             blocker_id="keyword-pack-report-boundary-required",
             operator_action="Display the warning that keyword packs are repeatable triage scope, not completeness proof.",
         ),
-        slot(
+        validation_slot(
             "keyword-pack-signed-versioned-library",
             ready=False,
             evidence="signed_versioned_keyword_pack_library=false",
             blocker_id="signed-versioned-keyword-pack-library-required",
             operator_action="Sign and version built-in/release keyword packs before commercial report-grade claims.",
         ),
-        slot(
+        validation_slot(
             "keyword-pack-release-review-record",
             ready=False,
             evidence="release_review_record=false",
             blocker_id="release-review-record-required",
             operator_action="Attach reviewer/version/release notes for every shipped keyword pack.",
         ),
-        slot(
+        validation_slot(
             "keyword-pack-per-case-editor-audit",
             ready=False,
             evidence=f"case_pack_editor=false custom_file_count={custom_file_count}",
             blocker_id="per-case-pack-editor-audit-required",
             operator_action="Persist case pack edits, analyst identity, and edit history in the Case DB.",
         ),
-        slot(
+        validation_slot(
             "keyword-pack-language-domain-corpus",
             ready=False,
             evidence="language_domain_pack_corpus=false",
             blocker_id="language-domain-pack-corpus-required",
             operator_action="Validate each pack against Korean/English and domain-specific false-positive/coverage corpora.",
         ),
-        slot(
+        validation_slot(
             "keyword-pack-trusted-expansion-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id="trusted-keyword-pack-expansion-diff-required",
             operator_action="Attach a trusted expansion manifest diff before release-reviewed claims.",
         ),
-        slot(
+        validation_slot(
             "keyword-pack-large-case-performance",
             ready=False,
             evidence=f"keyword_count={keyword_count} large_case_keyword_pack_performance=false",

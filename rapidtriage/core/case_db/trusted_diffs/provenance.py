@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping, Sequence
 
 from ...forensic_accuracy import build_accuracy_gate
+from ...trusted_diff import missing_trusted_diff, trusted_diff_result
 from ..constants import (
     FORENSIC_INTEGRITY_TRUSTED_TOOLS,
     SOURCE_PROVENANCE_GAP_ID,
@@ -15,11 +16,7 @@ from ..constants import (
 )
 from ..helpers import stable_payload_sha256
 from ..validation_plans import blocked_slot, external_slot, ready_slot
-from .comparison import (
-    missing_trusted_diff,
-    normalize_integrity_value,
-    trusted_diff_result,
-)
+from .comparison import normalize_integrity_value
 
 
 def build_report_provenance_row_manifest(row: Mapping[str, object]) -> dict[str, object]:

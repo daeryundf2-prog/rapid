@@ -280,6 +280,32 @@ def _blocked_source_report(
     )
 
 
+def _attempt_triage_run(
+    source: Path, *, output_dir: Path, **options: object
+) -> tuple[dict[str, object] | None, dict[str, object] | None, dict[str, object]]:
+    """``(run payload, error record, stage)``; a finished run whose outputs cannot be read keeps its payload."""
+    run_payload: dict[str, object] | None = None
+    try:
+        run_payload = run_triage_mode(source, output_dir=output_dir, **options)
+        details = {
+            "summary": run_payload.get("summary", {}),
+            "outputs": _run_output_statuses(run_payload.get("outputs", {})),
+        }
+        return run_payload, None, _triage_run_stage("complete", details)
+    except (RunModeError, OSError, ValueError) as exc:
+        raw_error = str(exc)
+        run_error = {
+            "error": raw_error,
+            "failure_guidance": e01_failure_guidance(raw_error) if is_e01_path(source) else {"raw_error": raw_error},
+            "run_dir": str(output_dir),
+        }
+        return run_payload, run_error, _triage_run_stage("blocked", run_error)
+
+
+def _triage_run_stage(status: str, details: Mapping[str, object]) -> dict[str, object]:
+    return _stage("triage-run", "E01 extraction, artifact analysis, search indexes, and report", status, details=details)
+
+
 def run_windows11_e01_smoke(
     source: Path,
     *,
@@ -397,55 +423,21 @@ def run_windows11_e01_smoke(
     run_payload: dict[str, object] | None = None
     run_error: dict[str, object] | None = None
     if execute:
-        try:
-            run_payload = run_triage_mode(
-                source,
-                mode=mode,
-                output_dir=run_dir,
-                input_kind=input_kind,
-                read_only=read_only,
-                max_extract_size_bytes=max_extract_size_bytes,
-                max_file_count=max_file_count,
-                memory_cap_bytes=memory_cap_bytes,
-                e01_partition_start_sector=expected_partition_start_sector,
-                resume=resume,
-            )
-            stages.append(
-                _stage(
-                    "triage-run",
-                    "E01 extraction, artifact analysis, search indexes, and report",
-                    "complete",
-                    details={
-                        "summary": run_payload.get("summary", {}),
-                        "outputs": _run_output_statuses(run_payload.get("outputs", {})),
-                    },
-                )
-            )
-        except (RunModeError, OSError, ValueError) as exc:
-            raw_error = str(exc)
-            guidance = e01_failure_guidance(raw_error) if is_e01_path(source) else {"raw_error": raw_error}
-            run_error = {
-                "error": raw_error,
-                "failure_guidance": guidance,
-                "run_dir": str(run_dir),
-            }
-            stages.append(
-                _stage(
-                    "triage-run",
-                    "E01 extraction, artifact analysis, search indexes, and report",
-                    "blocked",
-                    details=run_error,
-                )
-            )
-    else:
-        stages.append(
-            _stage(
-                "triage-run",
-                "E01 extraction, artifact analysis, search indexes, and report",
-                "skipped",
-                details={"reason": "plan-only"},
-            )
+        run_payload, run_error, run_stage = _attempt_triage_run(
+            source,
+            mode=mode,
+            output_dir=run_dir,
+            input_kind=input_kind,
+            read_only=read_only,
+            max_extract_size_bytes=max_extract_size_bytes,
+            max_file_count=max_file_count,
+            memory_cap_bytes=memory_cap_bytes,
+            e01_partition_start_sector=expected_partition_start_sector,
+            resume=resume,
         )
+    else:
+        run_stage = _triage_run_stage("skipped", {"reason": "plan-only"})
+    stages.append(run_stage)
 
     blocked = any(stage.get("status") == "blocked" for stage in stages)
     stage_status = _stage_status_report(

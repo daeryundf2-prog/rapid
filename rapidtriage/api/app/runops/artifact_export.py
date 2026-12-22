@@ -6,11 +6,9 @@ import datetime as dt
 from collections.abc import Callable, Mapping
 from pathlib import Path
 
-from fastapi import HTTPException
-
 from ....core.audit import audit_path_for, write_audit_record
 from ....core.jobs import RunJobStore
-from ..helpers import get_job, run_not_finished_message
+from ..finished_runs import get_finished_job
 
 
 def _run_evidence_identity(summary: Mapping[str, object]) -> tuple[str, str]:
@@ -61,9 +59,7 @@ def build_run_artifact_export(
     )
     from ..helpers import default_artifact_export_path
 
-    job = get_job(store, run_id)
-    if job.summary is None:
-        raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+    job = get_finished_job(store, run_id)
     outputs = job.summary.get("outputs")
     outputs = outputs if isinstance(outputs, Mapping) else {}
 

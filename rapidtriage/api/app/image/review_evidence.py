@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ....core.report_grade import validation_slot
 from ..constants import (
     IMAGE_GALLERY_REPORT_GRADE_BLOCKERS,
     IMAGE_GALLERY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -14,7 +15,6 @@ from ..constants import (
 )
 from ..helpers import stable_payload_sha256
 from ..viewer_core import (
-    validation_slot,
     validation_slot_totals,
     viewer_workflow_commercial_uplift_evidence,
 )
