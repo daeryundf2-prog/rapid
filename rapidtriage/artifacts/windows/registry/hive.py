@@ -557,7 +557,8 @@ def iter_merged_free_cells(data: bytes, start: int, end: int) -> Iterator[tuple[
     """``(offset, size)`` of the old nk/vk cells inside the free cell ``data[start:end]``, its first cell excepted.
 
     A freed cell is joined with its free neighbours: only the first size field is rewritten, the header of the
-    others stays in the free space. A cell counts when its size, name and time or value type are valid.
+    others stays in the free space. A cell counts when its size, name and time or value type are valid. The search
+    goes on right after the record, not after its size: that size can itself cover neighbours it was joined with.
     """
     position = start + 8
     for match in CELL_SIGNATURE_RE.finditer(data, start + 12, end):
@@ -581,7 +582,7 @@ def iter_merged_free_cells(data: bytes, start: int, end: int) -> Iterator[tuple[
         plausible = is_plausible_registry_cell_name(decode_registry_cell_name(name_bytes, compressed=compressed)[0])
         if valid and (plausible or (fixed == 24 and not name_length)):
             yield cell, size
-            position = cell + size
+            position = cell + align_registry_cell_size(fixed + name_length)
 
 
 def iter_registry_free_cell_candidates(hive: NativeRegistryHive) -> tuple[list[dict[str, object]], dict[str, int]]:
