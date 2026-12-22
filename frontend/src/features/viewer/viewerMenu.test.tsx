@@ -3,7 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LiveRegion } from "../../a11y";
 import { resetAnnouncer } from "../../a11y/announcer";
 import type { ReviewMapMark } from "../../api/caseDb";
-import { getCommand } from "../../commands/registry";
+import { getCommand, registerCommands } from "../../commands/registry";
+import { CLEAR_VERDICT_COMMAND } from "../../commands/review";
 import { makeRef, makeRow } from "../grid/columns/common";
 import { NOTE_PANEL_COMMAND, TAG_MANAGER_COMMAND } from "../review/commands";
 import { PROPAGATE_COMMAND } from "../review/gridTools";
@@ -138,6 +139,54 @@ describe("viewer header (review #6)", () => {
     expect(path.getAttribute("title")).toBe("C:\\evidence\\Users\\alice\\notes.txt");
     expect(path.textContent).toBe("C:\\evidence\\Users\\alice");
     expect(path.querySelector(".mid-path-tail")?.textContent).toBe("alice");
+  });
+});
+
+describe("viewer review toggles", () => {
+  it("keeps 보고서 포함 un-pressed when the verdict is cleared before the row refreshes", async () => {
+    installFetch({
+      "source-preview": () => preview({ preview_type: "text", text: "hello" }),
+      "source-metadata": (url) => metadata(url.searchParams.get("path") || "", 64),
+      ensure: () => ({ database: "D:/case.db", case_id: "c" }),
+      "review-batch": () => ({ updated_count: 1, targets: [], marks: [] }),
+    });
+    const clearVerdict = vi.fn();
+    const unregister = registerCommands([
+      { id: "review.mark.relevant", label: "관련 있음", group: "review", run: () => undefined },
+      { id: CLEAR_VERDICT_COMMAND, label: "판정 해제", group: "review", run: clearVerdict },
+    ]);
+    try {
+      render(
+        <>
+          <Viewer />
+          <LiveRegion />
+        </>,
+      );
+      const row = makeRow(
+        makeRef("files", "/candidates/7"),
+        { title: "notes.txt", reviewStatus: "relevant" },
+        { includeInReport: true },
+      );
+      act(() => setViewerTarget(target(), row));
+      const relevant = () => document.querySelector('[data-status-button="relevant"]') as HTMLElement;
+      const report = () => {
+        const trigger = screen.getByRole("button", { name: "더보기" });
+        if (trigger.getAttribute("aria-expanded") !== "true") fireEvent.click(trigger);
+        return document.querySelector('[data-command="viewer.mark.include-in-report"]') as HTMLElement;
+      };
+      expect(relevant().getAttribute("aria-pressed")).toBe("true");
+      expect(report().getAttribute("aria-checked")).toBe("true");
+
+      fireEvent.click(report());
+      await waitFor(() => expect(report().getAttribute("aria-checked")).toBe("false"));
+      fireEvent.click(relevant());
+      await waitFor(() => expect(relevant().getAttribute("aria-pressed")).toBe("false"));
+      expect(clearVerdict).toHaveBeenCalledOnce();
+      expect(report().getAttribute("aria-checked")).toBe("false");
+    } finally {
+      cleanup();
+      unregister();
+    }
   });
 });
 

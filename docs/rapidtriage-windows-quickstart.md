@@ -264,7 +264,7 @@ python -m rapidtriage doctor
 Common warnings:
 
 - `tool:tesseract`: OCR is disabled until Tesseract is installed and on `PATH`.
-- `tools:e01`: WARN when neither libewf/Sleuth Kit tools nor a working `native-e01` extra (pyewf + dissect.ntfs) is available. With only the extra it is OK with an engineering-grade caution; `details.native_versions` and `details.native_problems` show the decoder versions and why an installed extra is unusable.
+- `tools:e01`: WARN when neither libewf/Sleuth Kit tools nor the in-process decoder (pyewf from the `native-e01` extra plus the Rust engine `rapid_extract_native`) is available. With only the in-process decoder it is OK with an engineering-grade caution; `details.native_engine` names the NTFS engine a run uses, and `details.native_versions` and `details.native_problems` show the installed versions and why decoding is unavailable.
 - `web-port`: another process is using the configured port; rerun with `-Port 8877`.
 
 The default app data directory on Windows is:
