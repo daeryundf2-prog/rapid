@@ -210,7 +210,7 @@ def usn_timeline_depth_manifest(details: Mapping[str, object]) -> dict[str, obje
     }
     record_identity = {
         "usn": details.get("usn", ""),
-        "file_reference_number": str(details.get("record_number") or ""),
+        "file_reference_number": str(details.get("file_reference_number") or ""),
         "parent_reference": str(details.get("parent_reference") or ""),
         "file_name": str(details.get("file_path") or ""),
         "timestamp": str(details.get("timestamp") or ""),
@@ -297,7 +297,7 @@ def usn_timeline_depth_manifest(details: Mapping[str, object]) -> dict[str, obje
             },
             {
                 "kind": "usn-frn-parent-reference",
-                "file_reference_number": str(details.get("record_number") or ""),
+                "file_reference_number": str(details.get("file_reference_number") or ""),
                 "parent_reference": str(details.get("parent_reference") or ""),
             },
             {
@@ -401,7 +401,7 @@ def ntfs_row_identity(family: str, details: Mapping[str, object]) -> dict[str, o
         "record_cursor": details.get("record_cursor", ""),
         "next_record_cursor": details.get("next_record_cursor", ""),
         "record_length": details.get("record_length", ""),
-        "file_reference_number": str(details.get("record_number") or ""),
+        "file_reference_number": str(details.get("file_reference_number") or ""),
         "parent_reference": str(details.get("parent_reference") or ""),
         "file_path": str(details.get("file_path") or ""),
     }
@@ -449,7 +449,7 @@ def _mft_record_locator(details: Mapping[str, object]) -> dict[str, object]:
         "viewer": "ntfs-mft-record",
         "record_locator_type": "mft-file-record",
         "record_number": str(details.get("record_number") or ""),
-        "frn": str(details.get("record_number") or ""),
+        "frn": str(int(details.get("sequence_number") or 0) << 48 | int(details.get("record_number") or 0)),
         "frn_record_number": details.get("record_number", ""),
         "parent_frn": str(details.get("parent_reference") or ""),
         "parent_frn_record_number": parent_decoded.get("record_number", ""),
@@ -491,7 +491,7 @@ def _usn_record_locator(details: Mapping[str, object]) -> dict[str, object]:
         "viewer": "ntfs-usn-record",
         "record_locator_type": "usn-change-record",
         "record_number": str(details.get("record_number") or ""),
-        "frn": str(details.get("record_number") or ""),
+        "frn": str(details.get("file_reference_number") or ""),
         "frn_record_number": file_ref_decoded.get("record_number", ""),
         "parent_frn": str(details.get("parent_reference") or ""),
         "parent_frn_record_number": parent_ref_decoded.get("record_number", ""),
@@ -506,7 +506,7 @@ def _usn_record_locator(details: Mapping[str, object]) -> dict[str, object]:
         "path_candidate": str(bounded_path.get("path_candidate") or details.get("file_path") or ""),
         "source_citation": (
             f"USN {details.get('usn', '')} "
-            f"FRN {details.get('record_number', '')} "
+            f"FRN {details.get('file_reference_number', '')} "
             f"parent {details.get('parent_reference', '')} "
             f"cursor {details.get('record_cursor', '')} "
             f"reason {','.join(str(item) for item in details.get('reason_flags') or [])} "
@@ -646,7 +646,7 @@ def ntfs_usn_citation_refs(details: Mapping[str, object]) -> list[dict[str, obje
                 "kind": "usn-rename-delete-timeline-hint",
                 "rename_hint": str(details.get("rename_hint") or ""),
                 "deleted_hint": bool(details.get("deleted_hint")),
-                "file_reference_number": str(details.get("record_number") or ""),
+                "file_reference_number": str(details.get("file_reference_number") or ""),
                 "parent_reference": str(details.get("parent_reference") or ""),
                 "viewer_locator": {
                     "viewer": "usn-transition",
@@ -714,7 +714,7 @@ def ntfs_viewer_entrypoints(family: str, details: Mapping[str, object]) -> list[
             "label": "Inspect USN timeline transition",
             "viewer": "usn-transition",
             "usn": details.get("usn", ""),
-            "file_reference_number": str(details.get("record_number") or ""),
+            "file_reference_number": str(details.get("file_reference_number") or ""),
         },
     ]
 

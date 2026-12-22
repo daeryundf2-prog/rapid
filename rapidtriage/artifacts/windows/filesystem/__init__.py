@@ -42,8 +42,9 @@ from .mft_paths import (
     mft_bounded_path_cache_profile,
     mft_preferred_file_name_entry,
     resolve_mft_bounded_path,
+    same_mft_generation,
 )
-from .mft_records import parse_mft_record_headers
+from .mft_records import parse_mft_record_headers, unreadable_mft_slots
 from .mft_rows import build_mft_inventory_record, build_native_mft_record
 from .mft_timestamps import mft_timestamp_stomping_analysis
 from .provider import WindowsFilesystemProvider, collect_native_ntfs_artifacts
@@ -91,7 +92,12 @@ from .usn_replay import (
     usn_timeline_review_candidates,
 )
 from .usn_rows import build_native_usn_record, usn_recovery_record
-from .values import FILETIME_OUT_OF_RANGE_ISO, extract_utf16_strings, filetime_to_iso
+from .values import (
+    FILETIME_OUT_OF_RANGE_ISO,
+    extract_utf16_strings,
+    filetime_to_iso,
+    split_mft_reference,
+)
 
 __all__ = [
     "ADS_ROOT_ENV",
@@ -154,11 +160,14 @@ __all__ = [
     "parse_zone_identifier",
     "read_prefix",
     "resolve_mft_bounded_path",
+    "same_mft_generation",
     "signature_mismatch_class",
     "sniff_content_kind",
     "sorted_evidence_files",
+    "split_mft_reference",
     "subprocess",
     "tempfile",
+    "unreadable_mft_slots",
     "usn_bounded_mft_path_correlation",
     "usn_bounded_mft_replay_preview",
     "usn_bounded_state_replay_preview",

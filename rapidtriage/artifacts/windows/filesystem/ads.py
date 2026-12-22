@@ -19,8 +19,10 @@ from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import detect_file_signature
 from .source_files import file_hashes, read_prefix
 
-ADS_SCAN_FILE_LIMIT = 10000
-ADS_PREFIX_SCAN_LIMIT = 4096
+# WHY: Stream format: HostUrl and ReferrerUrl hold whole URLs and a signed download link alone can pass 4 KiB, so a
+# Zone.Identifier is decoded up to the read limit and any other stream up to the content limit.
+ADS_PREFIX_SCAN_LIMIT = 64 * 1024
+ADS_CONTENT_SCAN_LIMIT = 4096
 ADS_TEXT_PREVIEW_LIMIT = 2048
 # WHY: the live ADS root reaches PowerShell as data, so evidence paths holding quote characters never become script text.
 ADS_ROOT_ENV = "RAPIDTRIAGE_ADS_ROOT"
@@ -55,16 +57,12 @@ ADS_SUSPICIOUS_STREAM_TERMS = (
 
 def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     yield from collect_native_ads_stream_artifacts(root)
-    scanned = 0
     for path in sorted_evidence_files(root):
-        scanned += 1
-        if scanned > ADS_SCAN_FILE_LIMIT:
-            break
         parsed = parse_ads_export_name(path.name)
         if not parsed:
             continue
         stat_result = path.stat()
-        blob = read_prefix(path, ADS_PREFIX_SCAN_LIMIT)
+        blob = decoded_part(read_prefix(path, ADS_PREFIX_SCAN_LIMIT), parsed["stream_name"])
         host_path = path.with_name(parsed["host_name"])
         source_path = str(path.resolve())
         yield _ads_stream_record(
@@ -86,6 +84,24 @@ def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "and extraction logs before reporting concealment or download provenance."
             ),
         )
+
+
+def decoded_part(content: bytes, stream_name: str) -> bytes:
+    """The part of a stream that is decoded: a whole ``Zone.Identifier``, the prefix of any other stream."""
+    return content if stream_name.lower() == "zone.identifier" else content[:ADS_CONTENT_SCAN_LIMIT]
+
+
+def read_live_stream(path: Path) -> tuple[bytes, dict[str, str]]:
+    """``(first 64 KiB, hashes of the whole stream)`` from one read of a live stream, empty when it cannot be read."""
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(ADS_PREFIX_SCAN_LIMIT)
+            digest = hashlib.sha256(head)
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return b"", {}
+    return head, {"sha256": digest.hexdigest()}
 
 
 def _ads_stream_record(
@@ -139,7 +155,7 @@ def _ads_stream_record(
                 "viewer": "source-hex-range",
                 "path": locator_path,
                 "byte_offset": 0,
-                "byte_length": min(len(blob), ADS_PREFIX_SCAN_LIMIT),
+                "byte_length": len(blob),
                 "stream_name": stream_name,
             },
             "ads_review_profile": ads_review_profile(
@@ -198,7 +214,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         stream_name = str(row.get("stream_name") or "")
         content_path = Path(str(row.get("recovered_path")))
         try:
-            blob = read_prefix(content_path, ADS_PREFIX_SCAN_LIMIT)
+            blob = decoded_part(read_prefix(content_path, ADS_PREFIX_SCAN_LIMIT), stream_name)
         except OSError:
             continue
         host_relative = str(row.get("host_relative_path") or "")
@@ -226,7 +242,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "viewer": "source-hex-range",
                 "path": str(content_path),
                 "byte_offset": 0,
-                "byte_length": min(len(blob), ADS_PREFIX_SCAN_LIMIT),
+                "byte_length": len(blob),
                 "stream_name": stream_name,
             },
             "validation_required": True,
@@ -331,7 +347,8 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         if stream_key in emitted:
             continue
         emitted.add(stream_key)
-        blob = read_prefix(stream_path, ADS_PREFIX_SCAN_LIMIT)
+        content, source_hashes = read_live_stream(stream_path)
+        blob = decoded_part(content, stream_name)
         modified_at = ""
         try:
             modified_at = dt.datetime.fromtimestamp(host_path.stat().st_mtime, dt.timezone.utc).isoformat()
@@ -345,7 +362,7 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             coverage_status="native-ads-dir-r-inventory",
             source_path=str(stream_path),
             source_format="native-ntfs-ads",
-            source_hashes={"sha256": hashlib.sha256(blob).hexdigest()} if blob else {},
+            source_hashes=source_hashes,
             source_size=source_size,
             modified_at=modified_at,
             host_path=host_path,
@@ -391,7 +408,7 @@ def parse_ads_zone_identifier_fields(blob: bytes) -> dict[str, str]:
         key, value = line.split("=", 1)
         cleaned_key = key.strip()
         if cleaned_key:
-            fields[cleaned_key] = value.strip()[:500]
+            fields[cleaned_key] = value.strip()
     return fields
 
 

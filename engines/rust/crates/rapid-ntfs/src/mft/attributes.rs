@@ -1,7 +1,7 @@
 //! Attribute walk of a FILE record and the decoded attribute bodies.
 
 use super::runlist::{decode_mft_runlist, RUNLIST_PREVIEW_BYTE_LIMIT};
-use crate::bytes::{hex, int_from, u16_at, u32_at, u64_at, utf16_ignore};
+use crate::bytes::{hex, int_from, u16_at, u32_at, u64_at, utf16_replace};
 use crate::dict;
 use crate::filetime::{filetime_to_iso, FILETIME_OUT_OF_RANGE_ISO};
 use crate::flags::{
@@ -84,7 +84,7 @@ fn parse_file_name_attribute(value: &[u8]) -> (Value, [String; 4]) {
     let namespace = int_from(value, 65, 1);
     let name_end = 66 + name_length * 2;
     let name = if name_end <= value.len() {
-        utf16_ignore(&value[66..name_end])
+        utf16_replace(&value[66..name_end])
     } else {
         String::new()
     };
@@ -130,7 +130,7 @@ fn parse_attribute_list_attribute(value: &[u8]) -> Value {
         let name_start = offset + name_offset;
         let name_end = name_start + name_length * 2;
         let name = if name_length != 0 && name_end <= offset + entry_length {
-            utf16_ignore(&value[name_start..name_end])
+            utf16_replace(&value[name_start..name_end])
         } else {
             String::new()
         };
@@ -198,7 +198,7 @@ fn parse_mft_attribute(
     let name_length = int_from(attribute, 9, 1) as usize;
     let name_offset = u16_at(attribute, 10);
     let name = if name_length != 0 && name_offset + name_length * 2 <= attribute.len() {
-        utf16_ignore(&attribute[name_offset..name_offset + name_length * 2])
+        utf16_replace(&attribute[name_offset..name_offset + name_length * 2])
     } else {
         String::new()
     };
@@ -209,14 +209,14 @@ fn parse_mft_attribute(
         ("attribute_type_name", type_name.as_str().into()),
         ("length", length.into()),
         ("nonresident", nonresident.into()),
-        ("name", name.into()),
+        ("name", name.as_str().into()),
         ("flags", u16_at(attribute, 12).into()),
         ("attribute_id", u16_at(attribute, 14).into()),
     ];
     let decoded = if nonresident {
-        parse_nonresident_attribute(attribute, attribute_type, &mut items)
+        parse_nonresident_attribute(attribute, attribute_type, name, &mut items)
     } else {
-        parse_resident_attribute(attribute, attribute_type, &mut items)
+        parse_resident_attribute(attribute, attribute_type, name, &mut items)
     };
     (Value::Dict(items), type_name, decoded)
 }
@@ -224,6 +224,7 @@ fn parse_mft_attribute(
 fn parse_nonresident_attribute(
     attribute: &[u8],
     attribute_type: u64,
+    name: String,
     items: &mut Items,
 ) -> Decoded {
     let runlist_offset = u16_at(attribute, 32);
@@ -247,7 +248,8 @@ fn parse_nonresident_attribute(
         "nonresident_metadata",
         dict! {
             "lowest_vcn" => u64_at(attribute, 16),
-            "highest_vcn" => u64_at(attribute, 24),
+            // A VCN is signed; an attribute without clusters ends at VCN -1.
+            "highest_vcn" => u64_at(attribute, 24) as i64,
             "runlist_offset" => runlist_offset,
             "compression_unit" => u16_at(attribute, 34),
             "allocated_size" => u64_at(attribute, 40),
@@ -262,6 +264,7 @@ fn parse_nonresident_attribute(
         return Decoded::None;
     };
     let data = dict! {
+        "stream_name" => name,
         "resident" => false,
         "allocated_size" => u64_at(attribute, 40),
         "real_size" => u64_at(attribute, 48),
@@ -283,7 +286,12 @@ fn parse_nonresident_attribute(
     Decoded::Data(data, facts)
 }
 
-fn parse_resident_attribute(attribute: &[u8], attribute_type: u64, items: &mut Items) -> Decoded {
+fn parse_resident_attribute(
+    attribute: &[u8],
+    attribute_type: u64,
+    name: String,
+    items: &mut Items,
+) -> Decoded {
     let value_length = u32_at(attribute, 16) as usize;
     let value_offset = u16_at(attribute, 20);
     let value: &[u8] = if value_offset + value_length <= attribute.len() {
@@ -321,6 +329,7 @@ fn parse_resident_attribute(attribute: &[u8], attribute_type: u64, items: &mut I
         }
         0x80 => {
             let data = dict! {
+                "stream_name" => name,
                 "resident" => true,
                 "resident_size" => value_length,
                 "runlist_decode_status" => "resident-data-no-runlist",

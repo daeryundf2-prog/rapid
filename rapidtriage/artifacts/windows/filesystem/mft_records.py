@@ -6,6 +6,7 @@ import hashlib
 from collections.abc import Mapping, Sequence
 
 from ..._shared import mapping_field
+from .constants import MFT_RECORD_SCAN_LIMIT
 from .mft_attributes import parse_mft_attributes
 from .mft_timestamps import mft_timestamp_validation
 from .values import (
@@ -14,6 +15,8 @@ from .values import (
     int_from,
     mapping_items,
 )
+
+MFT_RECORD_SIZES = (1024, 2048, 4096)
 
 
 def mft_volume_record_size(blob: bytes) -> int | None:
@@ -35,7 +38,7 @@ def mft_volume_record_size(blob: bytes) -> int | None:
         if offset + 48 <= len(blob):
             seen += 1
             allocated = int_from(blob, offset + 0x1C, 4)
-            if allocated in (1024, 2048, 4096) and offset % allocated == 0 and offset + allocated <= len(blob):
+            if allocated in MFT_RECORD_SIZES and offset % allocated == 0 and offset + allocated <= len(blob):
                 header = int_from(blob, offset + 0x2C, 4) if int_from(blob, offset + 0x04, 2) >= 0x30 else None
                 if header is None or header == offset // allocated:
                     votes[allocated] = votes.get(allocated, 0) + 1
@@ -45,16 +48,36 @@ def mft_volume_record_size(blob: bytes) -> int | None:
     return max(votes, key=lambda size: (votes[size], size))
 
 
+def unreadable_mft_slots(blob: bytes, record_size: int) -> int:
+    """Records of ``blob`` that are in use for something but have no ``FILE`` signature (``BAAD``, damage)."""
+    signatures = (blob[offset : offset + 4] for offset in range(0, len(blob) - record_size + 1, record_size))
+    return sum(signature not in (b"FILE", b"\x00\x00\x00\x00") for signature in signatures)
+
+
+def _owns_its_slot(record: Mapping[str, object]) -> bool:
+    size = int(record["record_size_used_for_slot"])
+    return (
+        record["record_geometry_status"] == "consistent"
+        and size in MFT_RECORD_SIZES
+        and int(record["record_offset"]) % size == 0
+    )
+
+
 def parse_mft_record_headers(blob: bytes) -> list[dict[str, object]]:
     records: list[dict[str, object]] = []
     volume_record_size = mft_volume_record_size(blob)
     offset = 0
-    while len(records) < 5000:
+    while len(records) < MFT_RECORD_SCAN_LIMIT:
         offset = blob.find(b"FILE", offset)
         if offset < 0:
             break
         if offset + 48 <= len(blob):
-            records.append(_parse_mft_record(blob, offset, volume_record_size))
+            record = _parse_mft_record(blob, offset, volume_record_size)
+            records.append(record)
+            if _owns_its_slot(record):
+                # WHY: Record format: "FILE" inside an intact record is content (a resident text) or slack, not a record.
+                offset += int(record["record_size_used_for_slot"])
+                continue
         offset += 4
     return enrich_mft_records_with_attribute_list_resolution(records)
 
@@ -81,7 +104,7 @@ def _mft_record_slot(
         # slot 3 rather than becoming 1 KiB slot 12), but such a
         # record is never trusted for file-reference links below.
         own_geometry_ok = 48 <= allocated_size <= 4096 and offset + allocated_size <= len(blob)
-        plausible_size = allocated_size in (1024, 2048, 4096)
+        plausible_size = allocated_size in MFT_RECORD_SIZES
         record_size = allocated_size if own_geometry_ok or plausible_size else 1024
         record_number_source = "record-offset-divided-by-record-size"
         if not 48 <= allocated_size <= 4096:
@@ -98,11 +121,11 @@ def _parse_mft_record(blob: bytes, offset: int, volume_record_size: int | None) 
         blob, offset, allocated_size, volume_record_size
     )
     record_blob = blob[offset : min(len(blob), offset + record_size)]
-    path_candidates = extract_path_candidates(extract_utf16_strings(record_blob))
     first_attribute_offset = int_from(blob, offset + 0x14, 2)
     used_size = int_from(blob, offset + 0x18, 4)
     sequence_validation = validate_mft_update_sequence(record_blob)
     repaired_record_blob, usa_fixup_application = apply_mft_update_sequence_fixup(record_blob)
+    path_candidates = extract_path_candidates(extract_utf16_strings(repaired_record_blob))
     attributes = parse_mft_attributes(repaired_record_blob, first_attribute_offset, used_size)
     timestamp_validation = mft_timestamp_validation(attributes)
     validation_warnings = mft_validation_warnings(
@@ -239,8 +262,16 @@ def _resolve_attribute_list_entry(
     matching_attributes = [
         item
         for item in mapping_items(extension_record, "attributes")
-        if int(item.get("attribute_type") or -1) == int(entry.get("attribute_type") or -2)
+        if item.get("attribute_type") == entry.get("attribute_type") and item.get("attribute_id") == entry.get("attribute_id")
     ]
+    if not matching_attributes:
+        return {
+            **resolution_entry,
+            "extension_record_offset": extension_record.get("record_offset", ""),
+            "actual_sequence_number": actual_sequence,
+            "resolution_status": "extension-record-attribute-not-found",
+            "blocker": "mft-attribute-list-extension-record-attribute-not-found",
+        }
     return {
         **resolution_entry,
         "extension_record_offset": extension_record.get("record_offset", ""),
@@ -261,11 +292,8 @@ def enrich_mft_records_with_attribute_list_resolution(
     mutable_records = [dict(record) for record in records]
     records_by_number: dict[int, Mapping[str, object]] = {}
     for record in mutable_records:
-        try:
-            record_number = int(record.get("record_number_candidate") or -1)
-        except (TypeError, ValueError):
-            continue
-        if record_number >= 0:
+        record_number = record.get("record_number_candidate")
+        if isinstance(record_number, int) and record_number >= 0:
             records_by_number[record_number] = record
 
     for record in mutable_records:
@@ -276,22 +304,23 @@ def enrich_mft_records_with_attribute_list_resolution(
         validation_checks["attribute_list_bounded_resolution_attempted"] = bool(entries)
 
         if not entries:
+            blockers = [] if not present else ["mft-attribute-list-value-not-in-record"]
             record["attribute_list_resolution"] = {
                 "profile_version": "mft-attribute-list-bounded-resolution-v1",
                 "present": present,
                 "entry_count": 0,
                 "resolved_entry_count": 0,
                 "unresolved_entry_count": 0,
-                "resolution_status": "not-present-in-record",
+                "resolution_status": "attribute-list-entries-not-read" if present else "not-present-in-record",
                 "bounded_scan_record_count": len(records_by_number),
                 "resolved_entries": [],
                 "unresolved_entries": [],
                 "commercial_grade_ready": False,
-                "trusted_diff_required": False,
-                "blockers": [],
+                "trusted_diff_required": present,
+                "blockers": blockers,
             }
             validation_checks["attribute_list_bounded_resolution_complete"] = False
-            validation_checks["attribute_list_unresolved_extension_records"] = False
+            validation_checks["attribute_list_unresolved_extension_records"] = present
             record["validation_checks"] = validation_checks
             continue
 

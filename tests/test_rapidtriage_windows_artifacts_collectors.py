@@ -1483,7 +1483,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(transitions[3]["reportability"], "bounded-usn-state-replay-transition")
         self.assertTrue(transitions[3]["validation_required"])
         self.assertIn("usn-trusted-state-replay-diff-required", transitions[3]["blockers"])
-        self.assertEqual(preview["final_path_state_count"], 1)
+        self.assertEqual(preview["final_path_state_count"], 0)
         self.assertFalse(preview["complete_journal_replay"])
         self.assertFalse(preview["commercial_grade_ready"])
         self.assertIn("usn-trusted-state-replay-diff-required", preview["blockers"])
