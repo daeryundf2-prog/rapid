@@ -209,14 +209,14 @@ fn parse_mft_attribute(
         ("attribute_type_name", type_name.as_str().into()),
         ("length", length.into()),
         ("nonresident", nonresident.into()),
-        ("name", name.into()),
+        ("name", name.as_str().into()),
         ("flags", u16_at(attribute, 12).into()),
         ("attribute_id", u16_at(attribute, 14).into()),
     ];
     let decoded = if nonresident {
-        parse_nonresident_attribute(attribute, attribute_type, &mut items)
+        parse_nonresident_attribute(attribute, attribute_type, name, &mut items)
     } else {
-        parse_resident_attribute(attribute, attribute_type, &mut items)
+        parse_resident_attribute(attribute, attribute_type, name, &mut items)
     };
     (Value::Dict(items), type_name, decoded)
 }
@@ -224,6 +224,7 @@ fn parse_mft_attribute(
 fn parse_nonresident_attribute(
     attribute: &[u8],
     attribute_type: u64,
+    name: String,
     items: &mut Items,
 ) -> Decoded {
     let runlist_offset = u16_at(attribute, 32);
@@ -263,6 +264,7 @@ fn parse_nonresident_attribute(
         return Decoded::None;
     };
     let data = dict! {
+        "stream_name" => name,
         "resident" => false,
         "allocated_size" => u64_at(attribute, 40),
         "real_size" => u64_at(attribute, 48),
@@ -284,7 +286,12 @@ fn parse_nonresident_attribute(
     Decoded::Data(data, facts)
 }
 
-fn parse_resident_attribute(attribute: &[u8], attribute_type: u64, items: &mut Items) -> Decoded {
+fn parse_resident_attribute(
+    attribute: &[u8],
+    attribute_type: u64,
+    name: String,
+    items: &mut Items,
+) -> Decoded {
     let value_length = u32_at(attribute, 16) as usize;
     let value_offset = u16_at(attribute, 20);
     let value: &[u8] = if value_offset + value_length <= attribute.len() {
@@ -322,6 +329,7 @@ fn parse_resident_attribute(attribute: &[u8], attribute_type: u64, items: &mut I
         }
         0x80 => {
             let data = dict! {
+                "stream_name" => name,
                 "resident" => true,
                 "resident_size" => value_length,
                 "runlist_decode_status" => "resident-data-no-runlist",

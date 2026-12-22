@@ -390,7 +390,7 @@ def mft_record_evidence(record: Mapping[str, object], file_path: str) -> dict[st
     attribute_list_entries = list(record.get("attribute_list_entries") or [])
     data_attributes = list(record.get("data_attributes") or [])
     resident_hashes = [
-        dict(item.get("resident_data_hashes") or {})
+        {"stream_name": str(item.get("stream_name") or ""), **dict(item.get("resident_data_hashes") or {})}
         for item in data_attributes
         if isinstance(item, Mapping) and item.get("resident_data_hashes")
     ]

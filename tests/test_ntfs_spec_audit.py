@@ -666,5 +666,20 @@ class RecycleBinPathTests(unittest.TestCase):
         self.assertEqual((parsed["original_path"], parsed["metadata_status"]), (path, "parsed"))
 
 
+class StreamNameTests(unittest.TestCase):
+    def test_hash_of_an_alternate_stream_is_named(self) -> None:
+        """libfsntfs, "Data streams": a file can have several $DATA attributes, told apart by their names."""
+        note, zone = b"meeting at nine", b"[ZoneTransfer]\r\nZoneId=3\r\n"
+        stream = synth._resident(0x80, zone, attribute_id=6, name="Zone.Identifier")
+        blob = synth.build_mft([synth.MftSpec(40, names=[("a.txt", synth.WIN32, USERS)], resident_data=note, extra_attribute=stream)])
+        (record,) = filesystem.parse_mft_record_headers(blob)
+        self.assertEqual([(item["stream_name"], item["resident_size"]) for item in record["data_attributes"]], [("", 15), ("Zone.Identifier", 26)])
+        evidence = filesystem.mft_rows.mft_record_evidence(record, "a.txt")["attribute_evidence"]
+        self.assertEqual(
+            evidence["resident_data_hashes"],
+            [{"stream_name": name, "sha256": hashlib.sha256(content).hexdigest()} for name, content in (("", note), ("Zone.Identifier", zone))],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

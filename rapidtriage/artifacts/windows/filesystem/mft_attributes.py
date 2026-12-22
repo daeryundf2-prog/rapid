@@ -136,6 +136,7 @@ def parse_mft_attribute(attribute_blob: bytes, record_relative_offset: int) -> d
         }
         if attribute_type == 0x80:
             parsed["data"] = {
+                "stream_name": name,
                 "resident": False,
                 "allocated_size": int_from(attribute_blob, 40, 8),
                 "real_size": int_from(attribute_blob, 48, 8),
@@ -167,6 +168,7 @@ def parse_mft_attribute(attribute_blob: bytes, record_relative_offset: int) -> d
     elif attribute_type == 0x80:
         sha256 = hashlib.sha256(value).hexdigest() if value else ""
         parsed["data"] = {
+            "stream_name": name,
             "resident": True,
             "resident_size": value_length,
             "sha256": sha256,
