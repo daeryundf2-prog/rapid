@@ -115,6 +115,7 @@ class LookupTests(unittest.TestCase):
         self.assertFalse((self.folder / "imported").exists())
 
     def test_tree_server_process(self) -> None:
+        (self.folder / "stage").mkdir()
         with mock.patch("rapidtriage.core.e01_lazy.subprocess.Popen") as started:
             e01_lazy._launch(self.folder / "stage" / ".." / "tree")
         command, options = started.call_args.args[0], started.call_args.kwargs
