@@ -37,8 +37,10 @@ part was not decoded.
 from __future__ import annotations
 
 import datetime as dt
+import json
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -76,6 +78,13 @@ MAX_VSS_DIRECTORIES = 16
 STORE_HEADER_SCAN_BLOCKS = 64
 # Longest machine name the store information may carry (UTF-16, bytes).
 MAX_MACHINE_NAME_BYTES = 512
+
+# WHY: Windows writes the catalog and store files below NTFS, so any file copy of this evidence holds only zeros.
+CONTENT_ZERO_STATUS = "content-all-zero"
+
+_VSS_COPY_FOLDER = ("_system", "vss")
+VSS_COPY_INDEX_NAME = "vss-metadata.json"
+CATALOG_COPY_NAME = "catalog.bin"
 
 CATALOG_FILE_NAME_RE = re.compile(r"^\{?3808876b-c176-4e48-b7ae-04046e6cc752\}?$", re.IGNORECASE)
 STORE_FILE_NAME_RE = re.compile(
@@ -153,6 +162,17 @@ def _guid(data: bytes, offset: int) -> str:
 
 def _is_vss_identifier(data: bytes, offset: int = 0) -> bool:
     return data[offset : offset + 16] == VSS_IDENTIFIER_BYTES
+
+
+def catalog_block_offsets(block: bytes) -> tuple[int, int] | None:
+    """``(own volume offset, next block's volume offset)`` of a catalog block; None for any other block."""
+    if len(block) < RECORD_BYTES or not _is_vss_identifier(block) or _u32(block, 20) != RECORD_TYPE_CATALOG_BLOCK:
+        return None
+    return _u64(block, 32), _u64(block, 40)
+
+
+def is_store_header(block: bytes) -> bool:
+    return len(block) >= RECORD_BYTES and _is_vss_identifier(block) and _u32(block, 20) == RECORD_TYPE_STORE_HEADER
 
 
 def creation_time_fields(ticks: int) -> dict[str, object]:
@@ -283,7 +303,7 @@ def parse_vss_catalog(data: bytes, *, max_shadow_copies: int = MAX_SHADOW_COPIES
     if not data:
         return CatalogResult(status="empty-file")
     if not _is_vss_identifier(data):
-        return CatalogResult(status="not-a-vss-catalog")
+        return CatalogResult(status="not-a-vss-catalog" if any(data) else CONTENT_ZERO_STATUS)
     if len(data) < RECORD_BYTES:
         return CatalogResult(status="truncated-last-block")
     scan_length = min(len(data), MAX_CATALOG_BLOCKS * BLOCK_BYTES)
@@ -451,14 +471,17 @@ def read_store_information(path: Path, *, scan_blocks: int = STORE_HEADER_SCAN_B
     structural match on the VSS identifier and the record type, bounded to the first
     ``scan_blocks`` blocks. Nothing is reported when no such record is in range.
     """
+    only_zeros = True
     try:
         with path.open("rb") as handle:
             for index in range(max(1, scan_blocks)):
                 handle.seek(index * BLOCK_BYTES)
                 block = handle.read(BLOCK_BYTES)
                 if len(block) < RECORD_BYTES:
-                    return {"store_information_status": "store-header-not-found"}
-                if not _is_vss_identifier(block) or _u32(block, 20) != RECORD_TYPE_STORE_HEADER:
+                    empty = only_zeros and index > 0
+                    return {"store_information_status": CONTENT_ZERO_STATUS if empty else "store-header-not-found"}
+                if not is_store_header(block):
+                    only_zeros = only_zeros and not any(block)
                     continue
                 fields = parse_vss_store_information(block)
                 fields["store_header_block_index"] = index
@@ -467,7 +490,7 @@ def read_store_information(path: Path, *, scan_blocks: int = STORE_HEADER_SCAN_B
     except OSError as exc:
         return {"store_information_status": f"unreadable: {type(exc).__name__}"}
     return {
-        "store_information_status": "store-header-not-found-within-scan-limit",
+        "store_information_status": CONTENT_ZERO_STATUS if only_zeros else "store-header-not-found-within-scan-limit",
         "store_header_scan_blocks": scan_blocks,
     }
 
@@ -567,3 +590,34 @@ def read_catalog(path: Path, *, max_bytes: int = MAX_CATALOG_BYTES) -> tuple[Cat
         result.truncated = True
         result.truncated_reason = result.truncated_reason or f"catalog-read-limit-{max_bytes}"
     return result, len(data), size
+
+
+def vss_copy_folder(root: Path) -> Path:
+    return root.parent.joinpath(*_VSS_COPY_FOLDER)
+
+
+@dataclass(frozen=True)
+class VssVolumeCopy:
+    """The VSS blocks an extraction read from the volume of one recovered tree; ``reason`` says why there are none."""
+
+    catalog_path: Path | None
+    catalog_volume_offset: int
+    store_paths: Mapping[str, Path]
+    method: str
+    reason: str
+
+
+def load_vss_volume_copy(root: Path) -> VssVolumeCopy | None:
+    """The blocks kept for the recovered tree ``root``; None for a folder no image extraction wrote."""
+    folder = vss_copy_folder(root)
+    try:
+        index = json.loads((folder / VSS_COPY_INDEX_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return VssVolumeCopy(
+        catalog_path=folder / CATALOG_COPY_NAME if index["catalog_read"] else None,
+        catalog_volume_offset=index["catalog_volume_offset"],
+        store_paths={identifier: folder / name for identifier, name in index["stores"].items()},
+        method=index["method"],
+        reason=index["reason"],
+    )
