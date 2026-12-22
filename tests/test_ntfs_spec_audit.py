@@ -201,5 +201,14 @@ class FlagNameTests(unittest.TestCase):
                 self.assertEqual((record["reason_flags"], record["unknown_reason_mask"], record["validation_status"]), ([name, "CLOSE"], 0, "valid"))
 
 
+class NonresidentAttributeTests(unittest.TestCase):
+    def test_last_vcn_of_an_attribute_without_clusters(self) -> None:
+        """ntfs3 ``struct ATTR_NONRESIDENT``: the cluster count is evcn + 1, so evcn is -1 when nothing is allocated."""
+        attribute = bytearray(synth._nonresident(0x80, b"\x00", attribute_id=3, real_size=0))
+        struct.pack_into("<q", attribute, 24, -1)
+        parsed = filesystem.parse_mft_attribute(bytes(attribute), 0)
+        self.assertEqual(parsed["nonresident_metadata"]["highest_vcn"], -1)
+
+
 if __name__ == "__main__":
     unittest.main()

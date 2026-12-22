@@ -123,7 +123,8 @@ def parse_mft_attribute(attribute_blob: bytes, record_relative_offset: int) -> d
         runlist_decode = decode_mft_runlist(runlist_blob)
         parsed["nonresident_metadata"] = {
             "lowest_vcn": int_from(attribute_blob, 16, 8),
-            "highest_vcn": int_from(attribute_blob, 24, 8),
+            # WHY: Record format: a VCN is a signed number, and an attribute without clusters ends at VCN -1.
+            "highest_vcn": (int_from(attribute_blob, 24, 8) ^ 1 << 63) - (1 << 63),
             "runlist_offset": runlist_offset,
             "compression_unit": int_from(attribute_blob, 34, 2),
             "allocated_size": int_from(attribute_blob, 40, 8),

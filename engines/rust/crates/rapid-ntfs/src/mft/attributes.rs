@@ -247,7 +247,8 @@ fn parse_nonresident_attribute(
         "nonresident_metadata",
         dict! {
             "lowest_vcn" => u64_at(attribute, 16),
-            "highest_vcn" => u64_at(attribute, 24),
+            // A VCN is signed; an attribute without clusters ends at VCN -1.
+            "highest_vcn" => u64_at(attribute, 24) as i64,
             "runlist_offset" => runlist_offset,
             "compression_unit" => u16_at(attribute, 34),
             "allocated_size" => u64_at(attribute, 40),
