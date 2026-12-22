@@ -8,7 +8,10 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyList};
 
-use super::{Outcome, ProjectedRow, Projection, RecordReader, Table, Wanted};
+use super::profile::Table;
+use super::reader::RecordReader;
+use super::row::Wanted;
+use super::{Outcome, ProjectedRow, Projection};
 
 #[pyclass]
 struct SortKeyScan {
