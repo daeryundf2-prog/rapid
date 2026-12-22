@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ...forensic_accuracy import build_accuracy_gate
+from ...trusted_diff import exact_mismatches, trusted_diff_result
 from ..constants import (
     LEGAL_LIMITATION_GAP_ID,
     LEGAL_LIMITATION_TRUSTED_DIFF_BLOCKER_93,
@@ -14,7 +15,7 @@ from ..constants import (
     VALIDATION_WARNING_TRUSTED_DIFF_BLOCKER_92,
     VALIDATION_WARNING_UX_GAP_ID,
 )
-from .comparison import exact_mismatches, normalized_mismatches, trusted_diff_result
+from .comparison import normalized_mismatches
 
 
 def build_parser_confidence_trusted_diff(

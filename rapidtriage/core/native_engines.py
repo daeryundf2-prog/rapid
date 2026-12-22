@@ -353,11 +353,17 @@ def load_engine(key: str) -> tuple[ModuleType | None, str]:
     raise ValueError(f"unknown native engine: {key}")
 
 
-def _module_version(module: ModuleType, method: str = "engine_version") -> str | None:
+def module_version(module: ModuleType, method: str = "engine_version") -> str | None:
     try:
         return str(getattr(module, method)())
     except Exception:  # an older build without the version getter
         return None
+
+
+def is_engine_failure(exc: BaseException) -> bool:
+    """An error of an extension. pyo3 raises a panic outside the engine's own guard as
+    ``pyo3_runtime.PanicException``, a ``BaseException`` that ``except Exception`` lets through."""
+    return isinstance(exc, Exception) or type(exc).__name__ == "PanicException"
 
 
 def _file_sha256(path: str | None, *, expected_identity: tuple[int, ...] | None = None) -> str | None:
@@ -381,11 +387,11 @@ def _describe_build(
     candidate = module or sys.modules.get(import_name)
     path = getattr(candidate, "__file__", None)
     if candidate is not None:
-        entry["version"] = _module_version(candidate)
+        entry["version"] = module_version(candidate)
         # EVTX uses its decoder version as its contract and NTFS uses its crate version.
         abi = getattr(candidate, "ABI_VERSION", None)
         if spec.key == "evtx":
-            abi = _module_version(candidate, "evtx_decoder_version")
+            abi = module_version(candidate, "evtx_decoder_version")
         elif spec.key == "ntfs":
             abi = entry["version"]
         entry["abi_version"] = abi
@@ -450,7 +456,7 @@ def engine_statuses(evtx_option: str | None = None, *, diagnostics: bool = False
                 "requested": requested,
                 "active": active,
                 "loaded": module is not None,
-                "version": _module_version(module) if module is not None else None,
+                "version": module_version(module) if module is not None else None,
                 "abi_version": getattr(module, "ABI_VERSION", None) if module is not None else None,
                 "source_digest": (str(getattr(module, "SOURCE_DIGEST", "") or "") or None) if module is not None else None,
                 "path": path,

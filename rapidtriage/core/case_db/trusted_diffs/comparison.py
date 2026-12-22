@@ -1,40 +1,9 @@
-"""Shared trusted-diff results and value comparison."""
+"""Trusted-diff comparison of integrity values."""
 
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Mapping, Sequence
-
-
-def missing_trusted_diff(gap_id: str, blocker: str, *, trusted_tool: str) -> dict[str, object]:
-    return {
-        "status": "missing",
-        "trusted_tool": None,
-        "commercial_gap_ids": [gap_id],
-        "blocker": blocker,
-        "required_trusted_tool": trusted_tool,
-    }
-
-
-def trusted_diff_result(
-    *,
-    trusted_tools: Collection[str],
-    gap_id: str,
-    blocker: str,
-    trusted_tool: str,
-    compared_fields: Sequence[str],
-    mismatches: Sequence[Mapping[str, object]],
-) -> dict[str, object]:
-    """``pass`` only without mismatches and with a tool in ``trusted_tools``."""
-    status = "pass" if not mismatches and trusted_tool in trusted_tools else "fail"
-    return {
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "commercial_gap_ids": [gap_id],
-        "compared_fields": list(compared_fields),
-        "mismatches": [dict(item) for item in mismatches],
-        "blocker": None if status == "pass" else blocker,
-    }
+from collections.abc import Mapping, Sequence
 
 
 def normalized_mismatches(
@@ -50,18 +19,6 @@ def normalized_mismatches(
         if rapid_value != trusted_value:
             mismatches.append({"field": field, "rapid": rapid_value, "trusted": trusted_value})
     return mismatches
-
-
-def exact_mismatches(
-    rapid: Mapping[str, object],
-    trusted: Mapping[str, object],
-    fields: Sequence[str],
-) -> list[dict[str, object]]:
-    return [
-        {"field": field, "rapid": rapid.get(field), "trusted": trusted.get(field)}
-        for field in fields
-        if rapid.get(field) != trusted.get(field)
-    ]
 
 
 def normalize_integrity_value(value: object) -> object:

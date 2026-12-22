@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ....core.report_grade import validation_slot
 from ..constants import (
     SQLITE_VIEWER_REPORT_GRADE_BLOCKERS,
     SQLITE_VIEWER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -20,7 +21,6 @@ from ..helpers import (
 )
 from ..viewer_core import (
     build_viewer_trusted_diff_result,
-    validation_slot,
     validation_slot_totals,
 )
 

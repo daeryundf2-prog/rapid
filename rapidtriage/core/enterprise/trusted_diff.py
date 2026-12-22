@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
-import json
 from collections.abc import Mapping
 
+from ..trusted_diff import (
+    canonical_mismatches,
+    missing_trusted_diff,
+    trusted_diff_result,
+)
 from .constants import (
     COLLABORATION_AUDIT_TRAIL_GAP_ID,
     COLLABORATION_AUDIT_TRUSTED_DIFF_BLOCKER_110,
@@ -107,13 +111,7 @@ SECURITY_MANIFEST_FIELDS = {
 
 def _missing_trusted_diff(control: tuple[str, str, str]) -> dict[str, object]:
     gap_id, blocker, trusted_tool = control
-    return {
-        "status": "missing",
-        "trusted_tool": None,
-        "commercial_gap_ids": [gap_id],
-        "blocker": blocker,
-        "required_trusted_tool": trusted_tool,
-    }
+    return missing_trusted_diff(gap_id, blocker, trusted_tool=trusted_tool)
 
 
 def _trusted_diff(
@@ -132,21 +130,14 @@ def _trusted_diff(
         *required_fields,
         *(field for field in manifest_fields if field in rapid_payload or field in trusted_payload),
     ]
-    mismatches = []
-    for field in compared_fields:
-        rapid_value = normalize_enterprise_trusted_value(rapid_payload.get(field))
-        trusted_value = normalize_enterprise_trusted_value(trusted_payload.get(field))
-        if rapid_value != trusted_value:
-            mismatches.append({"field": field, "rapid": rapid_value, "trusted": trusted_value})
-    status = "pass" if not mismatches and trusted_tool in accepted_tools else "fail"
-    return {
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "commercial_gap_ids": [gap_id],
-        "compared_fields": compared_fields,
-        "mismatches": mismatches,
-        "blocker": None if status == "pass" else blocker,
-    }
+    return trusted_diff_result(
+        trusted_tools=accepted_tools,
+        gap_id=gap_id,
+        blocker=blocker,
+        trusted_tool=trusted_tool,
+        compared_fields=compared_fields,
+        mismatches=canonical_mismatches(rapid_payload, trusted_payload, compared_fields),
+    )
 
 
 def missing_enterprise_trusted_diff(number: int) -> dict[str, object]:
@@ -169,14 +160,6 @@ def build_enterprise_trusted_diff(
         required_fields=ENTERPRISE_COMPARED_FIELDS[number],
         manifest_fields=ENTERPRISE_MANIFEST_FIELDS[number],
     )
-
-
-def normalize_enterprise_trusted_value(value: object) -> object:
-    if isinstance(value, list):
-        return sorted(json.dumps(item, ensure_ascii=False, sort_keys=True, default=str) for item in value)
-    if isinstance(value, Mapping):
-        return json.dumps(dict(value), ensure_ascii=False, sort_keys=True, default=str)
-    return value
 
 
 def missing_security_operations_trusted_diff(number: int) -> dict[str, object]:

@@ -6,6 +6,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 
 from ...forensic_accuracy import build_accuracy_gate
+from ...report_grade import validation_slot
 from ..constants import (
     REVIEW_WORKFLOW_REPORT_GRADE_BLOCKERS,
     REVIEW_WORKFLOW_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -174,104 +175,85 @@ def build_review_workflow_report_grade_validation_plan(
 ) -> dict[str, object]:
     trusted_diff = trusted_diff if isinstance(trusted_diff, Mapping) else {}
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     validation_slots = [
-        slot(
+        validation_slot(
             "case-review-status-fields-persisted",
             ready=True,
             evidence=f"context={context}",
             blocker_id="case-review-status-fields-required",
             operator_action="Persist review status, verification status, and report inclusion state.",
         ),
-        slot(
+        validation_slot(
             "case-review-assignment-priority-metadata",
             ready=assignment_present or bool(priority),
             evidence=f"assignment_present={assignment_present} priority={priority}",
             blocker_id="case-review-assignment-priority-required",
             operator_action="Capture assignee/priority metadata before using rows as a review queue.",
         ),
-        slot(
+        validation_slot(
             "case-review-due-date-or-followup-state",
             ready=True,
             evidence=f"due_at={due_at}",
             blocker_id="case-review-followup-state-required",
             operator_action="Record due date or explicit empty follow-up state.",
         ),
-        slot(
+        validation_slot(
             "case-review-source-viewer-locators",
             ready=source_viewer_locator_count > 0,
             evidence=f"source_viewer_locator_count={source_viewer_locator_count}",
             blocker_id="case-review-source-viewer-locators-required",
             operator_action="Attach source-viewer locators so reviewers can verify evidence before report inclusion.",
         ),
-        slot(
+        validation_slot(
             "case-review-audit-history-linked",
             ready=audit_history_linked,
             evidence=f"audit_history_linked={audit_history_linked}",
             blocker_id="case-review-audit-history-required",
             operator_action="Link review state changes to review mark history before report use.",
         ),
-        slot(
+        validation_slot(
             "case-review-bounded-queue-or-mark-emitted",
             ready=review_queue_count > 0,
             evidence=f"review_queue_count={review_queue_count} assignment_manifest_hash={review_assignment_manifest_hash}",
             blocker_id="case-review-queue-or-mark-required",
             operator_action="Emit at least one review queue row or review mark workflow record.",
         ),
-        slot(
+        validation_slot(
             "case-review-role-based-assignment-queue",
             ready=False,
             evidence="role_based_assignment_queue=false",
             blocker_id="role-based-assignment-queue-required",
             operator_action="Add role-based queues and per-action permission enforcement.",
         ),
-        slot(
+        validation_slot(
             "case-review-notification-workflow",
             ready=False,
             evidence="notification_workflow=false",
             blocker_id="notification-workflow-required",
             operator_action="Add notifications for assignment, due dates, and review handoffs.",
         ),
-        slot(
+        validation_slot(
             "case-review-multi-user-conflict-resolution",
             ready=False,
             evidence="multi_user_conflict_resolution=false",
             blocker_id="multi-user-conflict-resolution-required",
             operator_action="Add locking/conflict records for concurrent reviewers.",
         ),
-        slot(
+        validation_slot(
             "case-review-sla-dashboard",
             ready=False,
             evidence="sla_dashboard=false",
             blocker_id="sla-dashboard-required",
             operator_action="Add SLA/aging dashboards for review queues.",
         ),
-        slot(
+        validation_slot(
             "case-review-reviewer-sop-signoff",
             ready=False,
             evidence="reviewer_sop_signoff=false",
             blocker_id="reviewer-sop-signoff-required",
             operator_action="Attach signed reviewer SOP/training signoff for commercial workflow claims.",
         ),
-        slot(
+        validation_slot(
             "case-review-trusted-audit-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",

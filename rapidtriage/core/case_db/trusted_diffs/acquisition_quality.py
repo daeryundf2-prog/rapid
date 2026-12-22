@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ...forensic_accuracy import build_accuracy_gate
+from ...trusted_diff import missing_trusted_diff, trusted_diff_result
 from ..constants import (
     ACQUISITION_METADATA_TRUSTED_DIFF_BLOCKER_96,
     ACQUISITION_QUALITY_TRUSTED_TOOLS,
@@ -16,11 +17,7 @@ from ..constants import (
     TIMEZONE_VALIDATION_TRUSTED_DIFF_BLOCKER_97,
     WRITE_BLOCKER_ACQUISITION_METADATA_GAP_ID,
 )
-from .comparison import (
-    missing_trusted_diff,
-    normalized_mismatches,
-    trusted_diff_result,
-)
+from .comparison import normalized_mismatches
 
 
 def missing_acquisition_metadata_trusted_diff() -> dict[str, object]:

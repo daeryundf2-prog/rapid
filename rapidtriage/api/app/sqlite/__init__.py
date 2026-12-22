@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 from .database import (
-    escape_sqlite_like,
     first_sqlite_table_name,
     list_sqlite_tables,
-    quote_sqlite_identifier,
     sqlite_basic_sidecar_info,
     sqlite_database_metadata,
     sqlite_preview_value,
@@ -61,13 +59,11 @@ __all__ = [
     "build_sqlite_table_profiles",
     "build_sqlite_viewer_report_grade_validation_plan",
     "build_sqlite_viewer_trusted_diff",
-    "escape_sqlite_like",
     "first_sqlite_table_name",
     "large_sqlite_fts_core_accuracy_gates",
     "large_sqlite_fts_diff_value",
     "list_sqlite_tables",
     "preview_sqlite_table",
-    "quote_sqlite_identifier",
     "search_sqlite_file",
     "sqlite_basic_sidecar_info",
     "sqlite_database_metadata",

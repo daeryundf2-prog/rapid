@@ -6,16 +6,14 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 
+from ...trusted_diff import missing_trusted_diff
 from ..constants import (
     REPORT_REPRODUCIBILITY_GAP_ID,
     REPORT_REPRODUCIBILITY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     REPORT_REPRODUCIBILITY_TRUSTED_DIFF_BLOCKER_89,
 )
 from ..helpers import stable_payload_sha256
-from ..trusted_diffs import (
-    missing_trusted_diff,
-    report_reproducibility_core_accuracy_gates,
-)
+from ..trusted_diffs import report_reproducibility_core_accuracy_gates
 from ..validation_plans import blocked_slot, external_slot, ready_slot
 
 

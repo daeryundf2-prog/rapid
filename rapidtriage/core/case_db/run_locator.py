@@ -170,6 +170,11 @@ def _artifact_row_flags(path: Path | None) -> Iterator[bool]:
         return
 
 
+def _output_path(outputs: Mapping[str, object], name: str) -> Path | None:
+    raw = outputs.get(name)
+    return Path(str(raw)).expanduser() if raw else None
+
+
 class RunOutputRows:
     """Whether run-output locators name rows the case-DB import keeps -- without a case DB.
 
@@ -187,12 +192,8 @@ class RunOutputRows:
         self._flags: dict[str, bytearray] = {}
         self._docs: tuple[list[str], set[str]] | None = None
 
-    def _path(self, name: str) -> Path | None:
-        raw = self.outputs.get(name)
-        return Path(str(raw)).expanduser() if raw else None
-
     def _items(self, name: str, member: str) -> Iterator[object]:
-        path = self._path(name)
+        path = _output_path(self.outputs, name)
         if path is None or not path.is_file():
             return
         try:
@@ -222,23 +223,24 @@ class RunOutputRows:
                 # Inventory positions count object rows (RunLocatorIndex._inventory_path); one with a path is kept.
                 return self._flag(
                     "files/inventory",
-                    lambda: (bool(row.get("path")) for row in _stream_rows(self._path("files"), "inventory")),
+                    lambda: (bool(row.get("path")) for row in _stream_rows(_output_path(self.outputs, "files"), "inventory")),
                     index,
                 )
             ordinal = _ordinal(locator, "/candidates/")
             return ordinal is not None and ordinal < self._count(
-                "files/candidates", lambda: _stream_rows(self._path("files"), "candidates")
+                "files/candidates", lambda: _stream_rows(_output_path(self.outputs, "files"), "candidates")
             )
         if collection == "timeline":
             ordinal = _ordinal(locator, "/events/")
             return ordinal is not None and ordinal < self._count(
                 "timeline/events",
-                lambda: (row for row in _stream_rows(self._path("timeline"), "events") if row.get("timestamp")),
+                lambda: (row for row in _stream_rows(_output_path(self.outputs, "timeline"), "events") if row.get("timestamp")),
             )
         if collection == "docs":
             if self._docs is None:
-                results = [str(row.get("path") or "") for row in _stream_rows(self._path("docs"), "results")]
-                candidates = [str(row.get("path") or "") for row in _stream_rows(self._path("docs"), "candidates")]
+                docs_path = _output_path(self.outputs, "docs")
+                results = [str(row.get("path") or "") for row in _stream_rows(docs_path, "results")]
+                candidates = [str(row.get("path") or "") for row in _stream_rows(docs_path, "candidates")]
                 self._counts["docs/candidates"] = len(candidates)
                 self._docs = (results, set(candidates))
             results, candidate_paths = self._docs
@@ -264,7 +266,7 @@ class RunOutputRows:
             if row_index is None or not kind:
                 return False
             name = f"artifacts_{kind}"
-            return self._flag(name, lambda: _artifact_row_flags(self._path(name)), row_index)
+            return self._flag(name, lambda: _artifact_row_flags(_output_path(self.outputs, name)), row_index)
         return False
 
 
@@ -301,10 +303,6 @@ class RunLocatorIndex:
 
     # -- helpers ------------------------------------------------------------
 
-    def _output_path(self, name: str) -> Path | None:
-        raw = self.outputs.get(name)
-        return Path(str(raw)).expanduser() if raw else None
-
     def _first_id(self, table: str, extra: str = "", params: tuple[object, ...] = ()) -> int | None:
         key = f"{table}{extra}{params}"
         if key not in self._first:
@@ -326,7 +324,7 @@ class RunLocatorIndex:
 
     def _docs_lists(self) -> tuple[list[str], list[str]]:
         if self._docs_results is None or self._docs_candidates is None:
-            docs = self._output_path("docs")
+            docs = _output_path(self.outputs, "docs")
             self._docs_results = [str(row.get("path") or "") for row in _stream_rows(docs, "results")]
             self._docs_candidates = [str(row.get("path") or "") for row in _stream_rows(docs, "candidates")]
         return self._docs_results, self._docs_candidates
@@ -335,14 +333,14 @@ class RunLocatorIndex:
         """Path of files ``inventory[index]`` (streamed, stops at the row)."""
         if index < 0:
             return ""
-        for position, row in enumerate(_stream_rows(self._output_path("files"), "inventory")):
+        for position, row in enumerate(_stream_rows(_output_path(self.outputs, "files"), "inventory")):
             if position == index:
                 return str(row.get("path") or "")
         return ""
 
     def _inventory_index(self, normalized_path: str) -> int | None:
         """First files ``inventory`` position whose path normalizes to ``normalized_path``."""
-        for position, row in enumerate(_stream_rows(self._output_path("files"), "inventory")):
+        for position, row in enumerate(_stream_rows(_output_path(self.outputs, "files"), "inventory")):
             if normalize_path_for_db(str(row.get("path") or "")) == normalized_path:
                 return position
         return None
@@ -350,7 +348,7 @@ class RunLocatorIndex:
     def _candidate_count(self) -> int:
         """Files candidates imported before the inventory rows (the import skips non-objects)."""
         if self._file_candidate_count is None:
-            self._file_candidate_count = sum(1 for _ in _stream_rows(self._output_path("files"), "candidates"))
+            self._file_candidate_count = sum(1 for _ in _stream_rows(_output_path(self.outputs, "files"), "candidates"))
         return self._file_candidate_count
 
     def _file_id_by_path(self, path: str) -> int | None:

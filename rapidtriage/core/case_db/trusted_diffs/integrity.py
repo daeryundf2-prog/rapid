@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ...forensic_accuracy import build_accuracy_gate
+from ...trusted_diff import trusted_diff_result
 from ..constants import (
     ACQUISITION_HASH_GAP_ID,
     ACQUISITION_HASH_TRUSTED_DIFF_BLOCKER_87,
@@ -17,7 +18,7 @@ from ..constants import (
     REPORT_REPRODUCIBILITY_TRUSTED_DIFF_BLOCKER_89,
 )
 from ..helpers import nested_mapping_str, optional_float, stable_payload_sha256
-from .comparison import normalized_mismatches, trusted_diff_result
+from .comparison import normalized_mismatches
 
 
 def build_forensic_integrity_matrix(

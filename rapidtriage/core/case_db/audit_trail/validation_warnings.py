@@ -6,6 +6,7 @@ import hashlib
 import json
 from collections.abc import Mapping, Sequence
 
+from ...trusted_diff import missing_trusted_diff
 from ..constants import (
     PARSER_CONFIDENCE_GAP_ID,
     PARSER_CONFIDENCE_TRUSTED_DIFF_BLOCKER_91,
@@ -16,7 +17,6 @@ from ..constants import (
 )
 from ..helpers import stable_payload_sha256
 from ..trusted_diffs import (
-    missing_trusted_diff,
     parser_confidence_core_accuracy_gates,
     validation_warning_ux_core_accuracy_gates,
 )

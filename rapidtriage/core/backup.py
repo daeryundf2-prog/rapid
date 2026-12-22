@@ -12,6 +12,7 @@ from pathlib import Path
 from .case_db import SCHEMA_VERSION
 from .forensic_accuracy import build_accuracy_gate
 from .submission import compute_hashes
+from .trusted_diff import canonical_mismatches, trusted_diff_result
 
 
 class BackupError(ValueError):
@@ -445,29 +446,14 @@ def build_backup_restore_trusted_diff(
         "backup_restore_report_grade_validation_plan_hash",
         "rehearsal_evidence_slots",
     ]
-    mismatches = []
-    for field in compared_fields:
-        rapid_value = normalize_backup_restore_value(rapid_payload.get(field))
-        trusted_value = normalize_backup_restore_value(trusted_payload.get(field))
-        if rapid_value != trusted_value:
-            mismatches.append({"field": field, "rapid": rapid_value, "trusted": trusted_value})
-    status = "pass" if not mismatches and trusted_tool in BACKUP_RESTORE_TRUSTED_TOOLS else "fail"
-    return {
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "commercial_gap_ids": [BACKUP_RESTORE_MIGRATION_GAP_ID],
-        "compared_fields": compared_fields,
-        "mismatches": mismatches,
-        "blocker": None if status == "pass" else BACKUP_RESTORE_TRUSTED_DIFF_BLOCKER_111,
-    }
-
-
-def normalize_backup_restore_value(value: object) -> object:
-    if isinstance(value, list):
-        return sorted(json.dumps(item, ensure_ascii=False, sort_keys=True, default=str) for item in value)
-    if isinstance(value, Mapping):
-        return json.dumps(dict(value), ensure_ascii=False, sort_keys=True, default=str)
-    return value
+    return trusted_diff_result(
+        trusted_tools=BACKUP_RESTORE_TRUSTED_TOOLS,
+        gap_id=BACKUP_RESTORE_MIGRATION_GAP_ID,
+        blocker=BACKUP_RESTORE_TRUSTED_DIFF_BLOCKER_111,
+        trusted_tool=trusted_tool,
+        compared_fields=compared_fields,
+        mismatches=canonical_mismatches(rapid_payload, trusted_payload, compared_fields),
+    )
 
 
 def build_backup_restore_report_grade_validation_plan(

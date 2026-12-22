@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..report_grade import validation_slot
 from ..textnorm import normalize_nfc
 from .hit_manifests import (
     SEARCH_TRUSTED_DIFF_BLOCKER_61,
@@ -131,107 +132,88 @@ def build_advanced_search_report_grade_validation_plan(
     source_summary = search_source_verification_summary(matches)
     mode = str(options.get("search_mode") or "")
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     manifest_hash = str(query_hit_manifest.get("manifest_hash") or "")
     hit_row_hash_count = int(query_hit_manifest.get("hit_row_hash_count") or 0)
     source_locator_count = int(query_hit_manifest.get("source_locator_count") or 0)
     validation_slots = [
-        slot(
+        validation_slot(
             "advanced-search-query-mode-options-recorded",
             ready=mode in {"exact", "fuzzy", "regex"},
             evidence=f"search_mode={mode} fuzzy_distance={int(options.get('fuzzy_distance') or 0)} proximity_window={int(options.get('proximity_window') or 0)}",
             blocker_id="advanced-search-query-options-required",
             operator_action="Record query mode, fuzzy distance, and proximity window with every result package.",
         ),
-        slot(
+        validation_slot(
             "advanced-search-query-validation-recorded",
             ready=bool(query_validation) and all(bool(row.get("valid")) for row in query_validation if isinstance(row, Mapping)),
             evidence=f"query_count={len(keywords)} invalid_query_count={sum(1 for row in query_validation if isinstance(row, Mapping) and not row.get('valid'))}",
             blocker_id="advanced-search-query-validation-required",
             operator_action="Preserve regex/fuzzy/stemming validation warnings with the result set.",
         ),
-        slot(
+        validation_slot(
             "advanced-search-query-hit-manifest-emitted",
             ready=bool(manifest_hash),
             evidence=f"advanced_search_query_hit_manifest_sha256={manifest_hash}",
             blocker_id="advanced-search-query-hit-manifest-required",
             operator_action="Attach a query-hit manifest before using advanced search results in review notes.",
         ),
-        slot(
+        validation_slot(
             "advanced-search-hit-row-hashes",
             ready=hit_row_hash_count >= max(0, min(len(matches), 1)),
             evidence=f"hit_row_hash_count={hit_row_hash_count} match_count={len(matches)}",
             blocker_id="advanced-search-hit-row-hashes-required",
             operator_action="Emit stable hit row hashes for returned search results.",
         ),
-        slot(
+        validation_slot(
             "advanced-search-source-viewer-locators",
             ready=source_locator_count >= max(0, min(len(matches), 1)),
             evidence=f"source_locator_count={source_locator_count}",
             blocker_id="advanced-search-source-viewer-locators-required",
             operator_action="Attach source-viewer locators for hit verification.",
         ),
-        slot(
+        validation_slot(
             "advanced-search-review-profile-and-warnings",
             ready=bool(advanced_profile.get("review_warnings")),
             evidence=f"profile_version={advanced_profile.get('profile_version', '')} warning_count={len(advanced_profile.get('review_warnings') or [])}",
             blocker_id="advanced-search-review-profile-required",
             operator_action="Expose fuzzy/regex/proximity review warnings to the analyst before report selection.",
         ),
-        slot(
+        validation_slot(
             "advanced-search-source-row-hash-verification",
             ready=int(source_summary.get("source_hash_count") or 0) >= len(matches) and bool(matches),
             evidence=f"source_hash_count={source_summary.get('source_hash_count', 0)} match_count={len(matches)}",
             blocker_id="source-row-hash-verification-required",
             operator_action="Open source rows and preserve source hashes for every report candidate.",
         ),
-        slot(
+        validation_slot(
             "advanced-search-multilingual-relevance-corpus",
             ready=False,
             evidence="multilingual_relevance_corpus=false",
             blocker_id="multilingual-relevance-corpus-required",
             operator_action="Validate advanced search relevance across Korean/English and domain-specific corpora.",
         ),
-        slot(
+        validation_slot(
             "advanced-search-regex-fuzzy-proximity-fp-corpus",
             ready=False,
             evidence="regex_fuzzy_proximity_false_positive_corpus=false",
             blocker_id="regex-fuzzy-proximity-false-positive-corpus-required",
             operator_action="Attach false-positive/false-negative measurements for regex, fuzzy, stemming, and proximity modes.",
         ),
-        slot(
+        validation_slot(
             "advanced-search-trusted-query-hit-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id="trusted-advanced-search-query-hit-diff-required",
             operator_action="Attach a trusted query-hit manifest diff before commercial completeness claims.",
         ),
-        slot(
+        validation_slot(
             "advanced-search-browser-query-builder-ux-validation",
             ready=False,
             evidence="browser_query_builder_ux_validation=false",
             blocker_id="browser-query-builder-ux-validation-required",
             operator_action="Run browser E2E validation for mode/fuzzy/proximity controls and result warnings.",
         ),
-        slot(
+        validation_slot(
             "advanced-search-large-case-performance-validation",
             ready=False,
             evidence=f"result_limit={limit} large_case_search_performance_validation=false",

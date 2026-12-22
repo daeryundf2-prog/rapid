@@ -41,6 +41,7 @@ from ...core.run.plan import plan_counts_brief
 from .analyses import ANALYSIS_RUNNER
 from .artifact_filter import record_field_value
 from .derived import tree_derived_node
+from .finished_runs import get_finished_job
 from .helpers import (
     default_case_path,
     enrich_summary_counts,
@@ -947,9 +948,7 @@ def build_run_issues(store: RunJobStore, run_id: str) -> dict[str, Any]:
     (already normalized in ``processing.warnings``) plus per-parser error
     entries from each ``artifacts_*`` output's ``parser_errors`` list.
     """
-    job = get_job(store, run_id)
-    if job.summary is None:
-        raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+    job = get_finished_job(store, run_id)
 
     rows: list[dict[str, Any]] = []
     processing = job.summary.get("processing")

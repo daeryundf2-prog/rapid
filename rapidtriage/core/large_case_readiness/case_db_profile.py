@@ -13,6 +13,7 @@ from ..case_db import (
     case_db_search_index_health,
 )
 from ..search_backend import stable_backend_sha256
+from ..source_reader.sqlite_tables import quote_sqlite_identifier
 from .constants import CASE_DB_PROFILE_TABLES, LargeCaseReadinessError
 
 
@@ -346,7 +347,3 @@ def case_db_fts_table_search_profile(
         "errors": errors,
     }
     return {**core, "table_profile_hash": stable_backend_sha256(core)}
-
-
-def quote_sqlite_identifier(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'

@@ -10,6 +10,7 @@ from urllib.parse import quote
 from fastapi import HTTPException
 
 from ...core.forensic_accuracy import build_accuracy_gate
+from ...core.report_grade import validation_slot
 from ...core.submission import compute_hashes
 from .constants import (
     MEDIA_CUE_EXPORT_MAX_CHARS,
@@ -30,7 +31,6 @@ from .helpers import (
 )
 from .viewer_core import (
     build_viewer_trusted_diff_result,
-    validation_slot,
     validation_slot_totals,
     viewer_workflow_commercial_uplift_evidence,
     viewer_workflow_reportability_decision,

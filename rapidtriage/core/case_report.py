@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import html
 import io
 import json
@@ -11,6 +10,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
+from .audit import compute_sha256
 from .korean_report import TEMPLATE_ID as KOREAN_EXPERT_TEMPLATE_ID
 from .korean_report import build_korean_expert_report
 from .report_markdown import (
@@ -486,7 +486,7 @@ def build_case_report_export_manifest(paths: Mapping[str, Path]) -> dict[str, ob
             "path": str(path),
             "filename": path.name,
             "size": path.stat().st_size,
-            "sha256": hash_path(path),
+            "sha256": compute_sha256(path),
         }
     return {
         "command": "case-report.exports",
@@ -500,14 +500,6 @@ def build_case_report_export_manifest(paths: Mapping[str, Path]) -> dict[str, ob
         },
         "files": files,
     }
-
-
-def hash_path(path: Path) -> str:
-    hasher = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
 
 
 def render_case_report_html(markdown: str) -> str:

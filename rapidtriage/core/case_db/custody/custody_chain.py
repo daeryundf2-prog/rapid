@@ -7,6 +7,7 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 
+from ...trusted_diff import missing_trusted_diff
 from ..constants import (
     CHAIN_OF_CUSTODY_GAP_ID,
     CUSTODY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -15,10 +16,7 @@ from ..constants import (
     SOURCE_PROVENANCE_REPORT_GRADE_BLOCKERS,
 )
 from ..helpers import optional_int, stable_payload_sha256
-from ..trusted_diffs import (
-    custody_workflow_core_accuracy_gates,
-    missing_trusted_diff,
-)
+from ..trusted_diffs import custody_workflow_core_accuracy_gates
 from ..validation_plans import blocked_slot, external_slot, ready_slot
 
 

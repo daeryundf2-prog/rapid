@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..audit import compute_sha256
 from ..forensic_accuracy import build_accuracy_gate
+from ..trusted_diff import missing_trusted_diff, trusted_diff_result
 from .constants import (
     FUNCTIONAL_VALIDATION_BATCH_ID,
     INDEPENDENT_VALIDATION_GAP_ID,
@@ -19,10 +20,8 @@ from .constants import (
     hashlib_json,
 )
 from .manifest_diff import (
-    missing_validation_trusted_diff,
     normalize_manifest_value,
     trusted_diff_passed,
-    validation_trusted_diff_result,
 )
 
 
@@ -134,7 +133,7 @@ def independent_validation_report_record(
         "report_grade_ready_slot_count": report_grade_validation_plan["ready_slot_count"],
         "report_grade_blocking_slot_count": report_grade_validation_plan["blocking_slot_count"],
         "ready_for_court_report": attached and bool(report_grade_validation_plan.get("ready_for_court_report")),
-        "trusted_independent_validation_diff": dict(trusted_diff) if trusted_diff else missing_validation_trusted_diff(
+        "trusted_independent_validation_diff": dict(trusted_diff) if trusted_diff else missing_trusted_diff(
             INDEPENDENT_VALIDATION_GAP_ID,
             INDEPENDENT_VALIDATION_TRUSTED_DIFF_BLOCKER_84,
             trusted_tool="independent-validation-signoff",
@@ -501,9 +500,8 @@ def build_independent_validation_trusted_diff(
         if normalize_manifest_value(independent_validation_diff_value(rapid_report, field))
         != normalize_manifest_value(independent_validation_diff_value(trusted_report, field))
     ]
-    status = "pass" if not mismatches and trusted_tool in VALIDATION_TRUSTED_TOOLS else "fail"
-    return validation_trusted_diff_result(
-        status=status,
+    return trusted_diff_result(
+        trusted_tools=VALIDATION_TRUSTED_TOOLS,
         gap_id=INDEPENDENT_VALIDATION_GAP_ID,
         blocker=INDEPENDENT_VALIDATION_TRUSTED_DIFF_BLOCKER_84,
         trusted_tool=trusted_tool,

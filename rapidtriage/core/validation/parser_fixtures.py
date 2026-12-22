@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..audit import compute_sha256
 from ..forensic_accuracy import build_accuracy_gate
+from ..trusted_diff import missing_trusted_diff, trusted_diff_result
 from .constants import (
     FIXTURE_CORPUS_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     FIXTURE_CORPUS_TRUSTED_DIFF_BLOCKER_82,
@@ -17,9 +18,7 @@ from .constants import (
 )
 from .manifest_diff import (
     compare_indexed_manifests,
-    missing_validation_trusted_diff,
     trusted_diff_passed,
-    validation_trusted_diff_result,
 )
 
 PARSER_FIXTURE_AREAS: tuple[dict[str, object], ...] = (
@@ -134,7 +133,7 @@ def build_parser_fixture_corpus(
         "report_grade_blocking_slot_count": report_grade_validation_plan["blocking_slot_count"],
         "commercial_gap_ids": [PARSER_FIXTURE_CORPUS_GAP_ID],
         "ready_for_court_report": covered == len(rows),
-        "trusted_fixture_corpus_diff": dict(trusted_diff) if trusted_diff else missing_validation_trusted_diff(
+        "trusted_fixture_corpus_diff": dict(trusted_diff) if trusted_diff else missing_trusted_diff(
             PARSER_FIXTURE_CORPUS_GAP_ID,
             FIXTURE_CORPUS_TRUSTED_DIFF_BLOCKER_82,
             trusted_tool="fixture-corpus-manifest",
@@ -440,9 +439,8 @@ def build_fixture_corpus_trusted_diff(
             "release_gate_row_hash",
         ),
     )
-    status = "pass" if not mismatches and trusted_tool in VALIDATION_TRUSTED_TOOLS else "fail"
-    return validation_trusted_diff_result(
-        status=status,
+    return trusted_diff_result(
+        trusted_tools=VALIDATION_TRUSTED_TOOLS,
         gap_id=PARSER_FIXTURE_CORPUS_GAP_ID,
         blocker=FIXTURE_CORPUS_TRUSTED_DIFF_BLOCKER_82,
         trusted_tool=trusted_tool,

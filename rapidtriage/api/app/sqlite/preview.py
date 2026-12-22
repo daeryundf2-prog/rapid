@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from urllib.parse import quote
 
+from ....core.source_reader.sqlite_tables import quote_sqlite_identifier
 from ..constants import (
     SOURCE_VIEWER_VERSION,
     SQLITE_FTS_TRUSTED_DIFF_BLOCKER,
@@ -26,7 +27,6 @@ from ..viewer_core import (
 )
 from .database import (
     list_sqlite_tables,
-    quote_sqlite_identifier,
     select_sqlite_rows,
     sqlite_database_metadata,
     sqlite_preview_value,

@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import csv
-import hashlib
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from urllib.parse import urlparse
 
+from ..audit import compute_sha256
 from .ti_policy import (
     IOC_TI_GAP_ID,
     IOC_TI_TRUSTED_DIFF_BLOCKER_63,
@@ -45,7 +45,7 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
             "format": resolved.suffix.lower().lstrip(".") or "text",
             "name": str(metadata.get("name") or metadata.get("source") or resolved.name),
             "version": str(metadata.get("version") or ""),
-            "sha256": sha256_file(resolved),
+            "sha256": compute_sha256(resolved),
             "size_bytes": resolved.stat().st_size,
             "indicator_count": 0,
             "local_only": True,
@@ -86,14 +86,6 @@ def load_ti_feeds(paths: Sequence[Path]) -> tuple[dict[tuple[str, str], dict[str
         feed_source["ti_feed_manifest_hash"] = feed_manifest["manifest_hash"]
         sources.append(feed_source)
     return feeds, sources
-
-
-def sha256_file(path: Path) -> str:
-    hasher = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()
 
 
 def read_ti_json_with_metadata(path: Path) -> tuple[list[dict[str, object]], dict[str, object]]:

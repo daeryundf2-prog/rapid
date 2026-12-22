@@ -7,6 +7,7 @@ from pathlib import Path
 
 from ..audit import compute_sha256
 from ..forensic_accuracy import build_accuracy_gate
+from ..trusted_diff import missing_trusted_diff, trusted_diff_result
 from .constants import (
     VALIDATION_ARTIFACTS_NAME,
     VALIDATION_PACKAGE_GAP_ID,
@@ -20,10 +21,8 @@ from .constants import (
 )
 from .manifest_diff import (
     compare_indexed_manifests,
-    missing_validation_trusted_diff,
     normalize_manifest_value,
     trusted_diff_passed,
-    validation_trusted_diff_result,
 )
 
 
@@ -80,7 +79,7 @@ def build_validation_artifact_manifest(
         "report_grade_ready_slot_count": report_grade_validation_plan["ready_slot_count"],
         "report_grade_blocking_slot_count": report_grade_validation_plan["blocking_slot_count"],
         "reproduction_commands": package_manifest["reproduction_commands"],
-        "trusted_validation_package_diff": dict(trusted_diff) if trusted_diff else missing_validation_trusted_diff(
+        "trusted_validation_package_diff": dict(trusted_diff) if trusted_diff else missing_trusted_diff(
             VALIDATION_PACKAGE_GAP_ID,
             VALIDATION_PACKAGE_TRUSTED_DIFF_BLOCKER_85,
             trusted_tool="validation-package-manifest",
@@ -331,9 +330,8 @@ def build_validation_package_trusted_diff(
                     "trusted": trusted_manifest.get(field),
                 }
             )
-    status = "pass" if not mismatches and trusted_tool in VALIDATION_TRUSTED_TOOLS else "fail"
-    return validation_trusted_diff_result(
-        status=status,
+    return trusted_diff_result(
+        trusted_tools=VALIDATION_TRUSTED_TOOLS,
         gap_id=VALIDATION_PACKAGE_GAP_ID,
         blocker=VALIDATION_PACKAGE_TRUSTED_DIFF_BLOCKER_85,
         trusted_tool=trusted_tool,

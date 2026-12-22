@@ -45,6 +45,8 @@ from .native_engines import (
     E01_MATERIALIZE_ENV,
     ENGINE_CHOICES,
     capture_native_import,
+    is_engine_failure,
+    module_version,
     requested_engine,
     stale_build_problem,
     warn_auto_fallback,
@@ -120,7 +122,7 @@ def load_extract_extension() -> tuple[ModuleType | None, str]:
             problem = f"abi-mismatch: built {getattr(module, 'ABI_VERSION', None)}, expected {E01_EXTRACT_NATIVE_ABI_VERSION}"
             module = None
         if module is not None:
-            version = _engine_version(module)
+            version = module_version(module)
             if version != E01_EXTRACT_NATIVE_VERSION:
                 problem = f"stale-build: built {version}, expected {E01_EXTRACT_NATIVE_VERSION}"
                 module = None
@@ -129,19 +131,6 @@ def load_extract_extension() -> tuple[ModuleType | None, str]:
             module = None if problem else module
         _extension = (module, problem)
     return _extension
-
-
-def _engine_version(module: ModuleType) -> str | None:
-    try:
-        return str(module.engine_version())
-    except Exception:  # an extension without engine_version() predates the version gate
-        return None
-
-
-def _is_engine_failure(exc: BaseException) -> bool:
-    """An error of the extension. pyo3 raises a Rust panic as ``pyo3_runtime.PanicException``, a
-    ``BaseException`` that ``except Exception`` lets through (extract.rs also catches panics)."""
-    return isinstance(exc, Exception) or type(exc).__name__ == "PanicException"
 
 
 def extract_engine_metadata(status: Mapping[str, Any]) -> dict[str, Any]:
@@ -335,7 +324,7 @@ def run_rust_extraction(
             skip_extensions=sorted(skip_extensions),
         )
     except BaseException as exc:  # the Rust engine reports every failure as one exception
-        if not _is_engine_failure(exc):
+        if not is_engine_failure(exc):
             raise  # KeyboardInterrupt / SystemExit are not engine failures
         _discard_new_entries(extract_dir, before)
         if str(exc).startswith(E01_EXTRACT_SPACE_RESERVE_ERROR):
@@ -446,7 +435,7 @@ def run_e01_catalog(
             hash_limit=E01_CATALOG_HASH_LIMIT,
         )
     except BaseException as exc:  # WHY: the Rust catalog pass reports every failure, including a panic, as one exception over the JSONL write
-        if not _is_engine_failure(exc):
+        if not is_engine_failure(exc):
             raise  # WHY: KeyboardInterrupt / SystemExit must not be recorded as a catalog JSONL write failure
         with contextlib.suppress(OSError):
             out_path.unlink(missing_ok=True)

@@ -8,16 +8,14 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
-from fastapi import HTTPException
-
 from ....core.audit import audit_path_for, write_audit_record
 from ....core.jobs import RunJobStore
 from ..constants import DEFAULT_INTERNAL_VALIDATION_PACKAGE
+from ..finished_runs import get_finished_job
 from ..helpers import (
     default_case_path,
     default_run_validation_package_path,
     get_job,
-    run_not_finished_message,
     served_run_output_dir,
 )
 from ..viewer_core import (
@@ -35,9 +33,7 @@ from ..viewer_core import (
 
 
 def build_run_validation_package(store: RunJobStore, run_id: str) -> dict[str, object]:
-    job = get_job(store, run_id)
-    if job.summary is None:
-        raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+    job = get_finished_job(store, run_id)
     summary = job.summary
     output_dir = served_run_output_dir(job)
     case_path = default_case_path(store, run_id)

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..audit import compute_sha256
 from ..forensic_accuracy import build_accuracy_gate
+from ..trusted_diff import missing_trusted_diff, trusted_diff_result
 from .constants import (
     FUNCTIONAL_VALIDATION_BATCH_ID,
     KNOWN_ANSWER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -20,9 +21,7 @@ from .constants import (
 )
 from .manifest_diff import (
     compare_indexed_manifests,
-    missing_validation_trusted_diff,
     trusted_diff_passed,
-    validation_trusted_diff_result,
 )
 
 
@@ -134,7 +133,7 @@ def build_known_answer_validation(
         "dataset_count": len(datasets),
         "status_counts": status_counts,
         "datasets": datasets,
-        "trusted_known_answer_diff": dict(trusted_diff) if trusted_diff else missing_validation_trusted_diff(
+        "trusted_known_answer_diff": dict(trusted_diff) if trusted_diff else missing_trusted_diff(
             KNOWN_ANSWER_TEST_GAP_ID,
             KNOWN_ANSWER_TRUSTED_DIFF_BLOCKER_81,
             trusted_tool="known-answer-manifest",
@@ -610,9 +609,8 @@ def build_known_answer_trusted_diff(
             "dataset_hash",
         ),
     )
-    status = "pass" if not mismatches and trusted_tool in VALIDATION_TRUSTED_TOOLS else "fail"
-    return validation_trusted_diff_result(
-        status=status,
+    return trusted_diff_result(
+        trusted_tools=VALIDATION_TRUSTED_TOOLS,
         gap_id=KNOWN_ANSWER_TEST_GAP_ID,
         blocker=KNOWN_ANSWER_TRUSTED_DIFF_BLOCKER_81,
         trusted_tool=trusted_tool,

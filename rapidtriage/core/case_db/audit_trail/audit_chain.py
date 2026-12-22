@@ -7,6 +7,7 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 
+from ...trusted_diff import missing_trusted_diff
 from ..constants import (
     FUNCTIONAL_DEFENSIBILITY_BATCH_ID,
     IMMUTABLE_AUDIT_GAP_ID,
@@ -14,10 +15,7 @@ from ..constants import (
     IMMUTABLE_AUDIT_TRUSTED_DIFF_BLOCKER_88,
 )
 from ..helpers import parse_json_object, stable_payload_sha256
-from ..trusted_diffs import (
-    immutable_audit_core_accuracy_gates,
-    missing_trusted_diff,
-)
+from ..trusted_diffs import immutable_audit_core_accuracy_gates
 from ..validation_plans import blocked_slot, external_slot, ready_slot
 
 
