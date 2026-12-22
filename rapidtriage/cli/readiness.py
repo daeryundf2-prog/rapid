@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import argparse
 import json
-from pathlib import Path
 
 from ..core.commercial_readiness import (
         CommercialReadinessError,
@@ -32,19 +31,24 @@ from ..core.forensic_validation_plan import (
         write_forensic_validation_pack,
         write_forensic_validation_plan,
 )
-from .helpers import compact_commercial_readiness_payload
+from .helpers import (
+    compact_commercial_readiness_payload,
+    optional_path,
+    print_json,
+    resolved_path,
+)
 
 
 def handle_commercial_readiness(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_commercial_readiness_report(
-                backlog_path=Path(args.backlog).expanduser().resolve() if args.backlog else None,
-                output_dir=Path(args.output_dir).expanduser().resolve() if args.output_dir else None,
+                backlog_path=optional_path(args.backlog),
+                output_dir=optional_path(args.output_dir),
                 validation_package_paths=[
-                    Path(path).expanduser().resolve() for path in (args.validation_package or [])
+                    resolved_path(path) for path in (args.validation_package or [])
                 ],
                 mac_first_evidence_paths=[
-                    Path(path).expanduser().resolve() for path in (args.mac_first_evidence or [])
+                    resolved_path(path) for path in (args.mac_first_evidence or [])
                 ],
                 uplift_targets=args.uplift_targets,
                 uplift_batch_size=args.uplift_batch_size,
@@ -72,7 +76,7 @@ def handle_commercial_readiness(args: argparse.Namespace, parser: argparse.Argum
             )
             template_outputs = write_known_answer_manifest_template(
                 template_payload,
-                Path(args.write_known_answer_template).expanduser().resolve(),
+                resolved_path(args.write_known_answer_template),
             )
             template_payload["outputs"] = template_outputs
             payload["known_answer_manifest_template"] = template_payload
@@ -88,7 +92,7 @@ def handle_commercial_readiness(args: argparse.Namespace, parser: argparse.Argum
                 )
                 batch_outputs = write_known_answer_template_batches(
                     batch_payload,
-                    Path(args.write_known_answer_template_dir).expanduser().resolve(),
+                    resolved_path(args.write_known_answer_template_dir),
                 )
             except CommercialReadinessError as exc:
                 parser.error(str(exc))
@@ -96,7 +100,7 @@ def handle_commercial_readiness(args: argparse.Namespace, parser: argparse.Argum
             payload["known_answer_manifest_template_batches"] = batch_payload
         stdout_payload = compact_commercial_readiness_payload(payload, limit=args.limit)
         if args.json:
-            print(json.dumps(stdout_payload, ensure_ascii=False, indent=2))
+            print_json(stdout_payload)
         else:
             print("RapidTriage commercial readiness gate")
             print(f"Status: {payload['status']}")
@@ -172,14 +176,14 @@ def handle_forensic_validation_plan(args: argparse.Namespace, parser: argparse.A
         try:
             payload = build_forensic_validation_plan(
                 item_range=args.items,
-                output_dir=Path(args.output_dir).expanduser().resolve() if args.output_dir else None,
+                output_dir=optional_path(args.output_dir),
             )
         except ValueError as exc:
             parser.error(str(exc))
         if args.output_dir:
-            payload["outputs"] = write_forensic_validation_plan(payload, Path(args.output_dir).expanduser().resolve())
+            payload["outputs"] = write_forensic_validation_plan(payload, resolved_path(args.output_dir))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print("RapidTriage forensic validation plan")
@@ -203,13 +207,13 @@ def handle_forensic_validation_pack(args: argparse.Namespace, parser: argparse.A
         try:
             payload = build_forensic_validation_pack(
                 item_range=args.items,
-                output_dir=Path(args.output_dir).expanduser().resolve(),
+                output_dir=resolved_path(args.output_dir),
             )
         except ValueError as exc:
             parser.error(str(exc))
-        payload["outputs"] = write_forensic_validation_pack(payload, Path(args.output_dir).expanduser().resolve())
+        payload["outputs"] = write_forensic_validation_pack(payload, resolved_path(args.output_dir))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print("RapidTriage forensic validation pack")
@@ -231,13 +235,13 @@ def handle_forensic_validation_pack(args: argparse.Namespace, parser: argparse.A
 def handle_forensic_validation_pack_assess(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = assess_forensic_validation_pack(
-                Path(args.pack).expanduser().resolve(),
-                output=Path(args.output).expanduser().resolve() if args.output else None,
+                resolved_path(args.pack),
+                output=optional_path(args.output),
             )
         except (OSError, json.JSONDecodeError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print("RapidTriage forensic validation pack assessment")
             print(f"Datasets: {payload['ready_dataset_count']}/{payload['dataset_count']} validation-ready")
@@ -256,12 +260,12 @@ def handle_forensic_validation_batches(args: argparse.Namespace, parser: argpars
         try:
             payload = write_forensic_validation_batches(
                 item_range=args.items,
-                output_dir=Path(args.output_dir).expanduser().resolve(),
+                output_dir=resolved_path(args.output_dir),
             )
         except ValueError as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print("RapidTriage forensic validation batches")
             print(f"Items: {payload['item_range']} ({payload['item_count']})")
@@ -276,13 +280,13 @@ def handle_forensic_validation_batches(args: argparse.Namespace, parser: argpars
 def handle_forensic_validation_batches_assess(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = assess_forensic_validation_batches(
-                Path(args.root_dir).expanduser().resolve(),
-                output=Path(args.output).expanduser().resolve() if args.output else None,
+                resolved_path(args.root_dir),
+                output=optional_path(args.output),
             )
         except (OSError, json.JSONDecodeError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print("RapidTriage forensic validation batch assessment")
             print(f"Batches: {payload['batch_count']}")
@@ -302,13 +306,13 @@ def handle_forensic_validation_batches_assess(args: argparse.Namespace, parser: 
 def handle_forensic_validation_smoke_populate(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = populate_forensic_validation_smoke_fixtures(
-                Path(args.root_dir).expanduser().resolve(),
-                output=Path(args.output).expanduser().resolve() if args.output else None,
+                resolved_path(args.root_dir),
+                output=optional_path(args.output),
             )
         except (OSError, json.JSONDecodeError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             assessment = payload["assessment"]
             print("RapidTriage forensic validation smoke population")
@@ -324,14 +328,14 @@ def handle_forensic_validation_smoke_populate(args: argparse.Namespace, parser: 
 def handle_forensic_validation_evidence_import(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = import_forensic_validation_evidence_manifest(
-                Path(args.root_dir).expanduser().resolve(),
-                Path(args.manifest).expanduser().resolve(),
-                output=Path(args.output).expanduser().resolve() if args.output else None,
+                resolved_path(args.root_dir),
+                resolved_path(args.manifest),
+                output=optional_path(args.output),
             )
         except (OSError, json.JSONDecodeError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             assessment = payload["assessment"]
             print("RapidTriage forensic validation evidence import")
@@ -346,13 +350,13 @@ def handle_forensic_validation_evidence_import(args: argparse.Namespace, parser:
 def handle_confidence_dashboard(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_confidence_dashboard(
-                Path(args.run_output).expanduser().resolve(),
-                output=Path(args.output).expanduser().resolve() if args.output else None,
+                resolved_path(args.run_output),
+                output=optional_path(args.output),
             )
         except (ConfidenceDashboardError, OSError, json.JSONDecodeError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             counts = payload["summary"]["confidence_counts"]
             print("RapidTriage evidence confidence dashboard")
@@ -372,15 +376,15 @@ def handle_confidence_dashboard(args: argparse.Namespace, parser: argparse.Argum
 def handle_parser_explainability(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_parser_explainability(
-                Path(args.run_output).expanduser().resolve(),
-                output=Path(args.output).expanduser().resolve() if args.output else None,
-                markdown_output=Path(args.markdown_output).expanduser().resolve() if args.markdown_output else None,
+                resolved_path(args.run_output),
+                output=optional_path(args.output),
+                markdown_output=optional_path(args.markdown_output),
                 limit=args.limit,
             )
         except (ConfidenceDashboardError, OSError, json.JSONDecodeError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print("RapidTriage parser explainability")
             print(f"Entries: {payload['summary']['entry_count']}")
@@ -396,14 +400,14 @@ def handle_parser_explainability(args: argparse.Namespace, parser: argparse.Argu
 def handle_reproducibility_kit(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_reproducibility_kit(
-                baseline_run=Path(args.baseline_run).expanduser().resolve(),
-                candidate_run=Path(args.candidate_run).expanduser().resolve(),
-                output_dir=Path(args.output_dir).expanduser().resolve(),
+                baseline_run=resolved_path(args.baseline_run),
+                candidate_run=resolved_path(args.candidate_run),
+                output_dir=resolved_path(args.output_dir),
             )
         except (ConfidenceDashboardError, OSError, json.JSONDecodeError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print("RapidTriage reproducibility kit")
             print(f"Status: {payload['status']}")

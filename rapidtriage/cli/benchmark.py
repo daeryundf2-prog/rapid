@@ -27,13 +27,14 @@ from ..core.macos_live_smoke import MacOsLiveSmokeError, run_macos_live_smoke
 from ..core.run import RunModeError
 from ..core.search import SearchError
 from ..core.sqlite_wal import SqliteWalPreviewError, build_sqlite_wal_preview
+from .helpers import optional_path, print_json, resolved_path
 
 
 def handle_benchmark(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = run_benchmark(
-                root=Path(args.root).expanduser().resolve() if args.root else None,
-                output_dir=Path(args.output_dir).expanduser().resolve(),
+                root=optional_path(args.root),
+                output_dir=resolved_path(args.output_dir),
                 file_count=args.file_count,
                 keyword=args.keyword,
                 mode=args.mode,
@@ -44,7 +45,7 @@ def handle_benchmark(args: argparse.Namespace, parser: argparse.ArgumentParser, 
         except (BenchmarkError, SearchError, RunModeError, OSError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             metrics = payload["metrics"]
             print(f"Saved benchmark JSON: {payload['outputs']['json']}")
@@ -74,7 +75,7 @@ def handle_macos_live_smoke(args: argparse.Namespace, parser: argparse.ArgumentP
         except (MacOsLiveSmokeError, BenchmarkError, SearchError, RunModeError, OSError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload.get("summary", {})
             print(f"Saved macOS live smoke JSON: {payload['outputs']['json']}")
@@ -105,7 +106,7 @@ def handle_e01_smoke(args: argparse.Namespace, parser: argparse.ArgumentParser, 
             memory_cap_bytes=args.memory_cap_bytes,
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"E01 smoke report: {payload['case_id']}")
             print(f"Status: {payload['status']}")
@@ -127,8 +128,8 @@ def handle_e01_smoke(args: argparse.Namespace, parser: argparse.ArgumentParser, 
 def handle_e01_hash(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = run_e01_streaming_hash(
-                source_path=Path(args.source).expanduser().resolve(),
-                output_dir=Path(args.output_dir).expanduser().resolve(),
+                source_path=resolved_path(args.source),
+                output_dir=resolved_path(args.output_dir),
                 algorithms=tuple(args.algorithm or ["sha256", "sha1", "md5"]),
                 chunk_size=args.chunk_size,
                 checkpoint_interval_bytes=args.checkpoint_interval_bytes,
@@ -137,7 +138,7 @@ def handle_e01_hash(args: argparse.Namespace, parser: argparse.ArgumentParser, r
         except (E01StreamingHashError, OSError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved E01 hash JSON: {payload['outputs']['json']}")
             print(f"Saved E01 hash report: {payload['outputs']['markdown']}")
@@ -155,15 +156,15 @@ def handle_e01_known_answer(args: argparse.Namespace, parser: argparse.ArgumentP
             validation_commands=args.validation_command,
         )
         if args.output:
-            write_result(payload, Path(args.output).expanduser().resolve())
+            write_result(payload, resolved_path(args.output))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"E01 known-answer manifest: {payload['case_id']}")
             print(f"Status: {payload['status']}")
             print(f"Source: {payload['source_image']['path']}")
             if args.output:
-                print(f"Saved: {Path(args.output).expanduser().resolve()}")
+                print(f"Saved: {resolved_path(args.output)}")
             print(f"Manifest SHA256: {payload['manifest_sha256']}")
             print("Next steps:")
             for action in payload["operator_next_steps"]:
@@ -175,7 +176,7 @@ def handle_e01_known_answer(args: argparse.Namespace, parser: argparse.ArgumentP
 def handle_columnar_benchmark(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = run_columnar_benchmark(
-                output_dir=Path(args.output_dir).expanduser().resolve(),
+                output_dir=resolved_path(args.output_dir),
                 record_count=args.record_count,
                 keyword=args.keyword,
                 query_iterations=args.query_iterations,
@@ -183,7 +184,7 @@ def handle_columnar_benchmark(args: argparse.Namespace, parser: argparse.Argumen
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             jsonl = payload["jsonl_baseline"]
             parquet = payload["parquet"]
@@ -203,14 +204,14 @@ def handle_columnar_benchmark(args: argparse.Namespace, parser: argparse.Argumen
 def handle_columnar_convert(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = convert_jsonl_to_parquet(
-                input_jsonl=Path(args.input_jsonl).expanduser().resolve(),
-                output_parquet=Path(args.output_parquet).expanduser().resolve(),
+                input_jsonl=resolved_path(args.input_jsonl),
+                output_parquet=resolved_path(args.output_parquet),
                 row_group_size=args.row_group_size,
             )
         except (ColumnarStoreUnavailable, OSError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved Parquet: {payload['output_parquet']}")
             print(f"Saved conversion manifest: {payload['manifest_path']}")
@@ -226,7 +227,7 @@ def handle_columnar_convert(args: argparse.Namespace, parser: argparse.ArgumentP
 def handle_stress_plan(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_stress_test_plan(
-                output_dir=Path(args.output_dir).expanduser().resolve(),
+                output_dir=resolved_path(args.output_dir),
                 evidence_sizes_tb=tuple(args.size_tb or [1, 5, 10]),
                 expected_throughput_mb_s=args.expected_throughput_mb_s,
                 overwrite=args.overwrite,
@@ -234,7 +235,7 @@ def handle_stress_plan(args: argparse.Namespace, parser: argparse.ArgumentParser
         except (BenchmarkError, OSError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved stress plan JSON: {payload['outputs']['json']}")
             print(f"Saved stress plan report: {payload['outputs']['markdown']}")
@@ -246,16 +247,16 @@ def handle_stress_plan(args: argparse.Namespace, parser: argparse.ArgumentParser
 def handle_browser_stress(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         payload = run_browser_large_result_stress(
             base_url=args.base_url,
-            output_dir=Path(args.output_dir).expanduser().resolve(),
+            output_dir=resolved_path(args.output_dir),
             record_count=args.record_count,
             headless=not args.headed,
             require_playwright=args.require_playwright,
             timeout_ms=args.timeout_ms,
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
-            print(f"Saved browser stress JSON: {Path(args.output_dir).expanduser().resolve() / 'browser-large-result-stress.json'}")
+            print(f"Saved browser stress JSON: {resolved_path(args.output_dir) / 'browser-large-result-stress.json'}")
             print(f"Status: {payload['status']}")
             if payload.get("skip_reason"):
                 print(f"Reason: {payload['skip_reason']}")
@@ -266,7 +267,7 @@ def handle_browser_stress(args: argparse.Namespace, parser: argparse.ArgumentPar
 def handle_sqlite_fts_benchmark(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = run_sqlite_fts_benchmark(
-                output_dir=Path(args.output_dir).expanduser().resolve(),
+                output_dir=resolved_path(args.output_dir),
                 record_count=args.record_count,
                 keyword=args.keyword,
                 query_iterations=args.query_iterations,
@@ -276,7 +277,7 @@ def handle_sqlite_fts_benchmark(args: argparse.Namespace, parser: argparse.Argum
         except (SqliteFtsBenchmarkError, OSError, sqlite3.Error) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             metrics = payload["metrics"]
             print(f"Saved SQLite FTS benchmark JSON: {payload['outputs']['json']}")
@@ -293,17 +294,17 @@ def handle_sqlite_fts_benchmark(args: argparse.Namespace, parser: argparse.Argum
 def handle_large_case_readiness(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_large_case_readiness_report(
-                case_db_path=Path(args.case_db).expanduser().resolve() if args.case_db else None,
-                benchmark_paths=[Path(path).expanduser().resolve() for path in args.benchmark],
+                case_db_path=optional_path(args.case_db),
+                benchmark_paths=[resolved_path(path) for path in args.benchmark],
                 keyword=args.keyword,
                 max_query_p95_ms=args.max_query_p95_ms,
                 memory_cap_bytes=args.memory_cap_bytes,
-                output=Path(args.output).expanduser().resolve() if args.output else None,
+                output=optional_path(args.output),
             )
         except (LargeCaseReadinessError, OSError, sqlite3.Error, json.JSONDecodeError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Large-case readiness: {payload['status']}")
             print(
@@ -313,7 +314,7 @@ def handle_large_case_readiness(args: argparse.Namespace, parser: argparse.Argum
             print(f"Largest benchmark: {payload['summary']['largest_benchmark_record_count']} rows")
             print(f"Commercial blockers: {payload['summary']['commercial_blocker_count']}")
             if args.output:
-                print(f"Saved readiness JSON: {Path(args.output).expanduser().resolve()}")
+                print(f"Saved readiness JSON: {resolved_path(args.output)}")
         return 0 if payload["status"] == "internal-evidence-present" else 2
 
 
@@ -321,8 +322,8 @@ def handle_large_case_readiness(args: argparse.Namespace, parser: argparse.Argum
 def handle_sqlite_wal_preview(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_sqlite_wal_preview(
-                database_path=Path(args.database).expanduser().resolve(),
-                output_dir=Path(args.output_dir).expanduser().resolve(),
+                database_path=resolved_path(args.database),
+                output_dir=resolved_path(args.output_dir),
                 max_frames=args.max_frames,
                 preferred_trusted_tool=args.preferred_trusted_tool,
                 trusted_tool_timeout_seconds=args.trusted_tool_timeout_seconds,
@@ -330,7 +331,7 @@ def handle_sqlite_wal_preview(args: argparse.Namespace, parser: argparse.Argumen
         except (SqliteWalPreviewError, OSError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved SQLite WAL preview JSON: {payload['outputs']['json']}")
             print(f"Saved SQLite WAL preview report: {payload['outputs']['markdown']}")

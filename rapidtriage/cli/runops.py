@@ -52,7 +52,12 @@ from ..core.run.plan import (
 )
 from ..core.run.progress import active_run_progress, load_run_progress_view
 from ..core.worker import RustWorkerClient, WorkerError
-from .helpers import eventlog_collector_options
+from .helpers import (
+    eventlog_collector_options,
+    optional_path,
+    print_json,
+    resolved_path,
+)
 from .web import run_web_server
 
 EXIT_CANCELLED = 130
@@ -214,7 +219,7 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
     path, and only when the bytes still hash to the audited SHA-256; a rules
     file likewise. A revised feed or rules file stops the replay here.
     Returns the rule set to use (``None`` without rules)."""
-    audit_path = Path(args.replay_audit).expanduser().resolve()
+    audit_path = resolved_path(args.replay_audit)
     try:
         audit = json.loads(audit_path.read_text(encoding="utf-8"))
         options = audit["provenance"]["options"]
@@ -310,7 +315,7 @@ def apply_replay_audit(args: argparse.Namespace, parser: argparse.ArgumentParser
     if isinstance(recorded_image, Mapping) and recorded_image.get("sha256"):
         expected = str(recorded_image["sha256"])
         given = getattr(args, "source_image", None)
-        image = Path(given).expanduser().resolve() if given else Path(str(recorded_image.get("path") or ""))
+        image = resolved_path(given) if given else Path(str(recorded_image.get("path") or ""))
         if not image.is_file():
             parser.error(
                 f"--replay-audit: 감사 기록의 원본 이미지 {recorded_image.get('path')} (SHA-256 {expected})를 찾을 수 없습니다. "
@@ -498,9 +503,9 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
             rule_set = apply_replay_audit(args, parser)
         elif not args.mode:
             parser.error("the following arguments are required: --mode (or --replay-audit)")
-        root = Path(args.root).expanduser().resolve()
+        root = resolved_path(args.root)
         output_dir = (
-            Path(args.output_dir).expanduser().resolve()
+            resolved_path(args.output_dir)
             if args.output_dir
             else default_run_output_dir(root, args.mode, read_only=args.read_only)
         )
@@ -520,13 +525,13 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
             except PlanTargetError as exc:
                 parser.error(str(exc))
             if args.print_plan == "json":
-                print(json.dumps(plan, ensure_ascii=False, indent=2))
+                print_json(plan)
             else:
                 print(format_plan_table(plan))
             return 0
         source_image = getattr(args, "source_image_record", None)
         if source_image is None and getattr(args, "source_image", None):
-            image = Path(args.source_image).expanduser().resolve()
+            image = resolved_path(args.source_image)
             if not image.is_file():
                 parser.error(f"--source-image: 원본 이미지 파일이 없습니다: {image}")
             source_image = {"path": str(image), "sha256": known_good_feed_sha256(image), "size": image.stat().st_size}
@@ -614,7 +619,7 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
 
 
 def handle_run_plan(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        output_dir = Path(args.output_dir).expanduser().resolve()
+        output_dir = resolved_path(args.output_dir)
         progress = load_run_progress_view(output_dir)
         plan = progress.get("plan") if isinstance(progress, Mapping) else None
         if not isinstance(plan, Mapping):
@@ -645,7 +650,7 @@ def parse_control_targets(raw_targets: list[str]) -> list[dict[str, str]]:
 
 
 def handle_run_control(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        output_dir = Path(args.output_dir).expanduser().resolve()
+        output_dir = resolved_path(args.output_dir)
         progress = load_run_progress_view(output_dir)
         if not isinstance(progress, Mapping) or progress.get("status") != "running":
             print("실행 중인 처리 작업이 아닙니다", file=sys.stderr)
@@ -679,18 +684,18 @@ def handle_run_control(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 
 def handle_artifacts(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
+        root = resolved_path(args.root)
         input_root = resolve_input_root(root, kind=getattr(args, "input_kind", None))
         if args.eventlog_message_catalog and args.kind != "eventlog":
             parser.error("--eventlog-message-catalog can only be used with --kind eventlog")
         output = (
-            Path(args.output).expanduser().resolve()
+            resolved_path(args.output)
             if args.output
             else (Path.cwd() / f"rapidtriage-artifacts-{args.kind}.json").resolve()
         )
         collector_options: dict[str, object] = {}
         if args.eventlog_message_catalog:
-            collector_options["message_catalog_path"] = Path(args.eventlog_message_catalog).expanduser().resolve()
+            collector_options["message_catalog_path"] = resolved_path(args.eventlog_message_catalog)
         eventlog_options = eventlog_collector_options(args)
         if eventlog_options and args.kind != "eventlog":
             parser.error(
@@ -769,13 +774,13 @@ def handle_doctor(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
         payload = run_doctor(
             host=args.host,
             port=args.port,
-            app_data_dir=Path(args.app_data_dir).expanduser().resolve() if args.app_data_dir else None,
+            app_data_dir=optional_path(args.app_data_dir),
             input_path=args.input_path,
             output_dir=args.output_dir,
             write_probe=not args.no_write_probe,
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(format_doctor_text(payload))
         return 1 if args.strict and payload["status"] == "error" else 0
@@ -785,7 +790,7 @@ def handle_doctor(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
 def handle_enterprise_policy(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         payload = build_enterprise_policy()
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print("RapidTriage enterprise policy")
             print(f"Telemetry enabled: {payload['telemetry']['enabled']}")
@@ -799,7 +804,7 @@ def handle_enterprise_policy(args: argparse.Namespace, parser: argparse.Argument
 def handle_rearchitecture_status(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         payload = build_rearchitecture_status()
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print("RapidTriage re-architecture status")
             print(f"Overall: {payload['overall_status']}")
@@ -829,18 +834,18 @@ def handle_rearchitecture_status(args: argparse.Namespace, parser: argparse.Argu
 def handle_worker_parse(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         env_worker = os.environ.get("RAPIDTRIAGE_RUST_WORKER") or ""
         client = (
-            RustWorkerClient(executable=Path(args.worker).expanduser().resolve(), timeout_seconds=args.timeout_seconds)
+            RustWorkerClient(executable=resolved_path(args.worker), timeout_seconds=args.timeout_seconds)
             if args.worker
             else RustWorkerClient(
-                executable=Path(env_worker).expanduser().resolve() if env_worker else None,
+                executable=resolved_path(env_worker) if env_worker else None,
                 timeout_seconds=args.timeout_seconds,
             )
         )
         try:
             payload = client.parse_to_jsonl(
                 kind=args.kind,
-                source=Path(args.source).expanduser().resolve(),
-                output_path=Path(args.output).expanduser().resolve(),
+                source=resolved_path(args.source),
+                output_path=resolved_path(args.output),
                 case_id=args.case_id,
                 source_id=args.source_id,
                 extra_args=args.extra_arg or (),
@@ -848,7 +853,7 @@ def handle_worker_parse(args: argparse.Namespace, parser: argparse.ArgumentParse
         except (WorkerError, OSError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Worker pipeline: {payload['pipeline_status']}")
             print(f"Records: {payload['artifact_store']['record_count']}")
@@ -861,8 +866,8 @@ def handle_plugins(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
         try:
             if args.validate:
                 plugin = validate_plugin_manifest(
-                    read_plugin_manifest(Path(args.validate).expanduser().resolve()),
-                    manifest_path=Path(args.validate).expanduser().resolve(),
+                    read_plugin_manifest(resolved_path(args.validate)),
+                    manifest_path=resolved_path(args.validate),
                 )
                 payload = {"command": "plugins", "validated": plugin, "plugins": [plugin], "errors": []}
             else:
@@ -870,7 +875,7 @@ def handle_plugins(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
         except PluginError as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             for plugin in payload.get("plugins", []):
                 print(f"- {plugin['id']} [{plugin['kind']}] {plugin['version']} enabled={plugin['enabled']}")
@@ -887,7 +892,7 @@ def handle_keyword_packs(args: argparse.Namespace, parser: argparse.ArgumentPars
             "keyword_pack_library_assessment": keyword_pack_library_assessment(),
         }
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             for pack in payload["packs"]:
                 print(f"- {pack['name']}: {pack['keyword_count']} keywords")

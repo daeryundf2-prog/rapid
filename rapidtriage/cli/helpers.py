@@ -15,6 +15,19 @@ from ..core.cross_tool import iter_rows as iter_cross_tool_rows
 from ..core.spreadsheet_cells import spreadsheet_csv_cell
 
 
+def resolved_path(value: str | Path) -> Path:
+    return Path(value).expanduser().resolve()
+
+
+def optional_path(value: str | None) -> Path | None:
+    """The resolved path of an optional path argument, ``None`` when it is unset or empty."""
+    return resolved_path(value) if value else None
+
+
+def print_json(payload: object) -> None:
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
 def compact_commercial_readiness_payload(payload: dict[str, object], *, limit: int) -> dict[str, object]:
     """Keep commercial-readiness stdout usable while full --output-dir reports remain complete."""
     row_limit = max(0, int(limit))
@@ -297,7 +310,10 @@ __all__ = [
     "compact_commercial_readiness_payload",
     "load_image_workflow_rows",
     "load_source_read_review_package",
+    "optional_path",
     "parse_named_cli_values",
+    "print_json",
     "resolve_reviewer_identity",
+    "resolved_path",
     "write_kakaotalk_message_residue_csv",
 ]
