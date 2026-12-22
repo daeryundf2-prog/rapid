@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import collection_index, textdup_engine
+from ..doc_text.decoding import decode_text_bytes
 from ..models import FileCandidate
 from ..native_engines import PYTHON as PYTHON_ENGINE
 from ..native_engines import RUST as RUST_ENGINE
@@ -368,7 +369,7 @@ def python_near_duplicate_pairs(
 
 def normalized_text_for_duplicate_candidate(path: Path, *, max_text_bytes: int) -> str:
     raw = collection_index.read_current_head(path, max_text_bytes)
-    text = raw.decode("utf-8", errors="ignore").lower()
+    text = decode_text_bytes(raw).lower()
     normalized_chars = [char if char.isalnum() else " " for char in text]
     return " ".join("".join(normalized_chars).split())
 

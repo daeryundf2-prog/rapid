@@ -316,7 +316,7 @@ export interface SqliteWalPreview {
       page_number: number;
       is_commit_frame?: boolean;
       salt_matches_header?: boolean;
-      /** SQLite applies a frame only when its running checksum and those of all frames before it hold. */
+      /** WHY: SQLite file format 4.2: a frame counts only when its running checksum and all before it hold. */
       checksum_valid?: boolean;
     }>;
   };
