@@ -35,7 +35,7 @@ class DashcamToolsTests(unittest.TestCase):
     def test_ingest_run_renamer_counts_failed_profiles(self) -> None:
         calls: list[list[str]] = []
 
-        def fake_run(cmd: list[str], check: bool = False):
+        def fake_run(cmd: list[str], check: bool = False, **_options: object):
             calls.append(cmd)
             return SimpleNamespace(returncode=1 if cmd[-1] == "bad" else 0)
 

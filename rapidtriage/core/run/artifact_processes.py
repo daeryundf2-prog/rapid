@@ -10,10 +10,14 @@ the parent merges into its own scope.
 
 from __future__ import annotations
 
+import multiprocessing
+import multiprocessing.util
 import os
+import sys
 from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
+from multiprocessing.context import SpawnContext
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +28,23 @@ ARTIFACT_PROCESSES_ENV = "RAPIDTRIAGE_ARTIFACT_PROCESSES"
 
 
 def artifact_processes_enabled() -> bool:
-    return (os.environ.get(ARTIFACT_PROCESSES_ENV) or "").strip() == "1"
+    # WHY: worker_context needs -P (Python 3.11); older versions collect the evidence on threads.
+    return (os.environ.get(ARTIFACT_PROCESSES_ENV) or "").strip() == "1" and sys.version_info >= (3, 11)
+
+
+_interpreter_flags = multiprocessing.util._args_from_interpreter_flags
+
+
+def _worker_flags() -> list[str]:
+    flags = _interpreter_flags()
+    return flags if "-P" in flags or "-I" in flags else [*flags, "-P"]
+
+
+def worker_context() -> SpawnContext:
+    """The start method of worker processes; they import from the installation only, like their parent."""
+    # WHY: a worker starts in the working folder, which may hold evidence; multiprocessing has no option for its flags.
+    multiprocessing.util._args_from_interpreter_flags = _worker_flags
+    return multiprocessing.get_context("spawn")
 
 
 @dataclass(frozen=True)
