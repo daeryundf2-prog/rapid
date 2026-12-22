@@ -13,6 +13,7 @@ from ..helpers import stable_payload_sha256
 from ..review import build_source_review_handoff, source_citation_package_hash
 from ..validation_plans import external_slot, ready_slot
 from .candidate_citations import citation_source_reference_has_hash
+from .indexed_diff import indexed_trusted_diff
 from .uplift import case_report_commercial_uplift_evidence
 
 
@@ -393,29 +394,13 @@ def build_citation_manager_trusted_diff(
     *,
     trusted_tool: str = "citation-index-manifest",
 ) -> dict[str, object]:
-    rapid_index = {citation_diff_key(item): citation_diff_value(item) for item in rapid_citations}
-    trusted_index = {citation_diff_key(item): citation_diff_value(item) for item in trusted_citations}
-    missing = sorted(key for key in trusted_index if key not in rapid_index)
-    unexpected = sorted(key for key in rapid_index if key not in trusted_index)
-    mismatched = [
-        {"key": key, "rapid": rapid_index[key], "trusted": trusted_index[key]}
-        for key in sorted(set(rapid_index).intersection(trusted_index))
-        if rapid_index[key] != trusted_index[key]
-    ]
-    status = "pass" if not missing and not unexpected and not mismatched else "fail"
-    return {
-        "profile": "citation-manager-trusted-index-diff-v1",
-        "item_number": 64,
-        "trusted_tool": trusted_tool,
-        "status": status,
-        "rapid_count": len(rapid_index),
-        "trusted_count": len(trusted_index),
-        "missing": missing,
-        "unexpected": unexpected,
-        "mismatched": mismatched,
-        "commercial_gap_ids": ["#64"],
-        "commercial_claim_allowed": status == "pass",
-    }
+    return indexed_trusted_diff(
+        {citation_diff_key(item): citation_diff_value(item) for item in rapid_citations},
+        {citation_diff_key(item): citation_diff_value(item) for item in trusted_citations},
+        profile="citation-manager-trusted-index-diff-v1",
+        item_number=64,
+        trusted_tool=trusted_tool,
+    )
 
 
 def citation_diff_key(item: Mapping[str, object]) -> str:

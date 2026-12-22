@@ -332,6 +332,42 @@ def build_contamination_report_grade_validation_plan(
     return {**plan_core, "validation_plan_hash": stable_payload_sha256(plan_core)}
 
 
+def _source_warnings(row: sqlite3.Row, metadata: Mapping[str, object]) -> list[dict[str, object]]:
+    """Contamination signs of one evidence source: its acquisition metadata, permissions and layout."""
+    citation_id = str(row["citation_id"])
+    original = Path(str(row["original_path"] or "")).expanduser()
+    staged = Path(str(row["staged_path"] or "")).expanduser()
+    warnings: list[dict[str, object]] = []
+
+    def warn(warning_type: str, path: Path, **extra: str) -> None:
+        warnings.append(
+            attach_contamination_warning_row_hash(
+                {"type": warning_type, "citation_id": citation_id, "path": str(path), **extra}
+            )
+        )
+
+    if not metadata:
+        warn("acquisition-metadata-missing-for-evidence-source", original)
+    elif not str(metadata.get("write_blocker") or "").strip():
+        warn(
+            "write-blocker-missing-for-evidence-source",
+            original,
+            metadata_citation_id=str(metadata.get("citation_id") or ""),
+        )
+    try:
+        if original.exists() and os.access(original, os.W_OK):
+            warn("writable-source-permission", original)
+        if original.exists() and original.is_dir() and (original / "rapidtriage-run-summary.json").exists():
+            warn("rapidtriage-output-inside-evidence-root", original)
+        if original.exists() and original.is_dir() and staged.exists() and is_relative_to(staged.resolve(), original.resolve()):
+            warn("staged-output-under-evidence-root", staged)
+        if original.exists() and original.is_file() and original.stat().st_size == 0:
+            warn("zero-byte-source", original)
+    except OSError:
+        warn("source-path-stat-failed", original)
+    return warnings
+
+
 def build_evidence_contamination_warnings(
     connection: sqlite3.Connection,
     case_id: str,
@@ -369,64 +405,11 @@ def build_evidence_contamination_warnings(
         }
         for row in rows
     ]
-    warnings = []
-    for row in rows:
-        citation_id = str(row["citation_id"])
-        original = Path(str(row["original_path"] or "")).expanduser()
-        staged = Path(str(row["staged_path"] or "")).expanduser()
-        metadata = metadata_by_source.get(citation_id, {})
-        if not metadata:
-            warnings.append(
-                attach_contamination_warning_row_hash(
-                    {
-                        "type": "acquisition-metadata-missing-for-evidence-source",
-                        "citation_id": citation_id,
-                        "path": str(original),
-                    }
-                )
-            )
-        elif not str(metadata.get("write_blocker") or "").strip():
-            warnings.append(
-                attach_contamination_warning_row_hash(
-                    {
-                        "type": "write-blocker-missing-for-evidence-source",
-                        "citation_id": citation_id,
-                        "path": str(original),
-                        "metadata_citation_id": str(metadata.get("citation_id") or ""),
-                    }
-                )
-            )
-        try:
-            if original.exists() and os.access(original, os.W_OK):
-                warnings.append(
-                    attach_contamination_warning_row_hash(
-                        {"type": "writable-source-permission", "citation_id": citation_id, "path": str(original)}
-                    )
-                )
-            if original.exists() and original.is_dir() and (original / "rapidtriage-run-summary.json").exists():
-                warnings.append(
-                    attach_contamination_warning_row_hash(
-                        {"type": "rapidtriage-output-inside-evidence-root", "citation_id": citation_id, "path": str(original)}
-                    )
-                )
-            if original.exists() and original.is_dir() and staged.exists() and is_relative_to(staged.resolve(), original.resolve()):
-                warnings.append(
-                    attach_contamination_warning_row_hash(
-                        {"type": "staged-output-under-evidence-root", "citation_id": citation_id, "path": str(staged)}
-                    )
-                )
-            if original.exists() and original.is_file() and original.stat().st_size == 0:
-                warnings.append(
-                    attach_contamination_warning_row_hash(
-                        {"type": "zero-byte-source", "citation_id": citation_id, "path": str(original)}
-                    )
-                )
-        except OSError:
-            warnings.append(
-                attach_contamination_warning_row_hash(
-                    {"type": "source-path-stat-failed", "citation_id": citation_id, "path": str(original)}
-                )
-            )
+    warnings = [
+        warning
+        for row in rows
+        for warning in _source_warnings(row, metadata_by_source.get(str(row["citation_id"]), {}))
+    ]
     if trusted_diff is None:
         trusted_diff = missing_contamination_warning_trusted_diff()
     blockers = []

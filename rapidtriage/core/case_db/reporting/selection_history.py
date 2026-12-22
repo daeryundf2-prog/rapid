@@ -13,6 +13,7 @@ from ..constants import (
 )
 from ..helpers import parse_json_list, parse_json_object, stable_payload_sha256
 from ..validation_plans import external_slot, ready_slot
+from .indexed_diff import indexed_trusted_diff
 from .uplift import case_report_commercial_uplift_evidence
 
 
@@ -357,29 +358,13 @@ def build_evidence_history_trusted_diff(
     *,
     trusted_tool: str = "review-history-manifest",
 ) -> dict[str, object]:
-    rapid_index = {evidence_history_diff_key(item): evidence_history_diff_value(item) for item in rapid_history}
-    trusted_index = {evidence_history_diff_key(item): evidence_history_diff_value(item) for item in trusted_history}
-    missing = sorted(key for key in trusted_index if key not in rapid_index)
-    unexpected = sorted(key for key in rapid_index if key not in trusted_index)
-    mismatched = [
-        {"key": key, "rapid": rapid_index[key], "trusted": trusted_index[key]}
-        for key in sorted(set(rapid_index).intersection(trusted_index))
-        if rapid_index[key] != trusted_index[key]
-    ]
-    status = "pass" if not missing and not unexpected and not mismatched else "fail"
-    return {
-        "profile": "evidence-history-trusted-version-diff-v1",
-        "item_number": 65,
-        "trusted_tool": trusted_tool,
-        "status": status,
-        "rapid_count": len(rapid_index),
-        "trusted_count": len(trusted_index),
-        "missing": missing,
-        "unexpected": unexpected,
-        "mismatched": mismatched,
-        "commercial_gap_ids": ["#65"],
-        "commercial_claim_allowed": status == "pass",
-    }
+    return indexed_trusted_diff(
+        {evidence_history_diff_key(item): evidence_history_diff_value(item) for item in rapid_history},
+        {evidence_history_diff_key(item): evidence_history_diff_value(item) for item in trusted_history},
+        profile="evidence-history-trusted-version-diff-v1",
+        item_number=65,
+        trusted_tool=trusted_tool,
+    )
 
 
 def evidence_history_diff_key(item: Mapping[str, object]) -> str:
