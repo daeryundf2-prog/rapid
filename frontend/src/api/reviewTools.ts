@@ -4,6 +4,7 @@
  * Server: rapidtriage/api/app/routes_review_tools.py.
  */
 
+import { pathArgument } from "../contracts/evidenceText";
 import { getProcessingSnapshot } from "./cases";
 import { ApiError, api } from "./client";
 import type { CaseDbHandle, ReviewBatchTarget } from "./collections";
@@ -248,7 +249,9 @@ export interface RelatedMedia {
 }
 
 export function getRelatedMedia(runId: string, path: string, signal?: AbortSignal): Promise<RelatedMedia> {
-  return api<RelatedMedia>(`/api/runs/${enc(runId)}/related-media?path=${enc(path)}`, { signal });
+  return api<RelatedMedia>(`/api/runs/${enc(runId)}/related-media?path=${enc(pathArgument(path))}`, {
+    signal,
+  });
 }
 
 export async function requireCsvExport(runId: string): Promise<void> {

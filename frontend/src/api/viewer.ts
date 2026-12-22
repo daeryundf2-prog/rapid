@@ -5,6 +5,7 @@
 // routes_reports.py `BookmarkCreateRequest`). Only fields the viewer reads are
 // typed; the payloads carry many more profile fields.
 
+import { pathArgument } from "../contracts/evidenceText";
 import { api, apiResponse } from "./client";
 
 // ---------------------------------------------------------------------------
@@ -407,7 +408,7 @@ function query(params: Record<string, string | number | boolean | undefined>): s
   const search = new URLSearchParams();
   for (const [key, value] of Object.entries(params)) {
     if (value === undefined) continue;
-    search.set(key, String(value));
+    search.set(key, pathArgument(String(value)));
   }
   return search.toString();
 }
