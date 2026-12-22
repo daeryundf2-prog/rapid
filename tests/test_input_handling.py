@@ -9,6 +9,7 @@ import io
 import json
 import ntpath
 import os
+import plistlib
 import shutil
 import sqlite3
 import subprocess
@@ -23,8 +24,12 @@ from pathlib import Path
 from unittest import mock
 
 import dashcam_tools
+from rapidtriage.artifacts import ai_agent_cataly
 from rapidtriage.artifacts.android.apk_archive import parse_apk_zip
+from rapidtriage.artifacts.email.sources import emlx_trailer_metadata
 from rapidtriage.artifacts.generic.zip_document import zip_document_profile
+from rapidtriage.artifacts.macos import list_strings, parse_launch_agent_plist
+from rapidtriage.artifacts.mobile.ios.backup import sanitize_ios_plist
 from rapidtriage.core import e01_lazy
 from rapidtriage.core.artifacts import run_artifact_collection
 from rapidtriage.core.doc_text.hwp import extract_hwpx_text
@@ -310,6 +315,24 @@ class LimitTests(unittest.TestCase):
         self.assertIn("first", text[0])
         self.assertNotIn("late", text[0])
         self.assertLess(peak, 8 << 20)
+
+    def test_property_lists(self) -> None:
+        """Apple CFBinaryPList.c, launchd.plist(5): one text is expected for each of these keys."""
+        nested: list[object] = ["x"]
+        for _ in range(22):
+            nested = [nested, nested]
+        document = {"Device Name": nested, "ProgramArguments": ["/bin/sh", nested], "RunAtLoad": nested, "Product Type": "iPhone15,2"}
+        data = plistlib.dumps(document, fmt=plistlib.FMT_BINARY)
+        loaded = parse_launch_agent_plist(data)
+        source = mock.Mock()
+        with mock.patch.object(ai_agent_cataly, "listed", side_effect=lambda row, *_: row):
+            list(ai_agent_cataly.service(source, loaded))
+        self.assertEqual(source.row.call_args.kwargs["run_at_load"], "")
+        self.assertEqual(list_strings(loaded["ProgramArguments"]), ["/bin/sh"])
+        ios = sanitize_ios_plist(loaded)
+        self.assertEqual((ios["device_name"], ios["product_type"]), ("", "iPhone15,2"))
+        self.assertEqual(emlx_trailer_metadata(data), {"trailer_format": "unparsed"})
+        self.assertEqual(emlx_trailer_metadata(plistlib.dumps({"flags": [1, 2]}))["trailer_metadata"], {"flags": [1, 2]})
 
 
 if __name__ == "__main__":
