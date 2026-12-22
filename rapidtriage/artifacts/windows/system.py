@@ -36,6 +36,7 @@ from .thumbcache import PARSER_VERSION as THUMBCACHE_PARSER_VERSION
 from .thumbcache import parse_thumbcache_file
 
 PARSER_VERSION = "windows-system-v8"
+PROVIDER_NAME = "windows-system-artifacts"
 TASKS_ROOT = ("Windows", "System32", "Tasks")
 TASK_SUSPICIOUS_TERMS = (
     "powershell",
@@ -311,7 +312,7 @@ RECALL_PATH_MARKERS = ("coreaiplatform.00/ukp", "windows/recall", "microsoft/win
 
 class WindowsSystemArtifactsProvider:
     collector_kind = "windows-system"
-    name = "windows-system-artifacts"
+    name = PROVIDER_NAME
     description = "Windows Task Scheduler, Defender, Firewall, WER, and Zone.Identifier artifacts"
     target_platform = "windows"
 
@@ -363,7 +364,7 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
         except OSError:
             continue
         snapshot = hashed_source_or_refusal(
-            WindowsSystemArtifactsProvider.name, path, algorithms=("sha256",), retain=HOSTS_MAX_BYTES
+            PROVIDER_NAME, path, algorithms=("sha256",), retain=HOSTS_MAX_BYTES
         )
         if isinstance(snapshot, ArtifactRecord):
             yield snapshot
@@ -405,7 +406,7 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
         source = source_details(path, "hosts-file")
         for entry in entries:
             yield ArtifactRecord(
-                provider=WindowsSystemArtifactsProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="hosts-entry",
                 path=str(path.resolve()),
                 supported=True,
@@ -427,7 +428,7 @@ def collect_hosts_file(root: Path) -> Iterable[ArtifactRecord]:
                 },
             )
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="hosts-file",
             path=str(path.resolve()),
             supported=True,
@@ -495,7 +496,7 @@ def collect_print_spooler_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         spooler_profile = print_spooler_job_profile(path, strings, path_candidates)
         companion_profile = print_spooler_companion_profile(path)
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="print-spooler-job",
             path=str(path.resolve()),
             supported=True,
@@ -848,7 +849,7 @@ def build_windows_recall_database_record(root: Path, path: Path) -> ArtifactReco
         ],
     }
     return ArtifactRecord(
-        provider=WindowsSystemArtifactsProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="windows-recall-database",
         path=str(path.resolve()),
         supported=True,
@@ -900,7 +901,7 @@ def build_windows_recall_snapshot_record(root: Path, path: Path) -> ArtifactReco
         ],
     }
     return ArtifactRecord(
-        provider=WindowsSystemArtifactsProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="windows-recall-snapshot-file",
         path=str(path.resolve()),
         supported=True,
@@ -1021,7 +1022,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         paths = regex_candidates(strings, WINDOWS_PATH_RE)[:30]
         sqlite_profile = bits_qmgr_sqlite_profile(path)
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="bits-qmgr-transfer-candidate",
             path=str(path.resolve()),
             supported=True,
@@ -1062,7 +1063,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         row_candidates = sqlite_profile.get("row_candidates")
         for candidate in row_candidates if isinstance(row_candidates, list) else []:
             yield ArtifactRecord(
-                provider=WindowsSystemArtifactsProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="bits-qmgr-sqlite-job-candidate",
                 path=str(path.resolve()),
                 supported=True,
@@ -1305,7 +1306,7 @@ def collect_setupapi_usb_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "registry_usbstor_mounteddevices_correlated": False,
         }
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="usb-setupapi-device-install-candidate",
             path=str(path.resolve()),
             supported=True,
@@ -1554,7 +1555,7 @@ def setupapi_usb_device_rows(path: Path, profile: Mapping[str, object]) -> Itera
         first = str(device.get("first_timestamp_hint") or "")
         last = str(device.get("last_timestamp_hint") or "")
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="usb-setupapi-device",
             path=str(path.resolve()),
             supported=True,
@@ -1625,7 +1626,7 @@ def collect_wifi_profile_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "connection_time_from_eventlog_correlated": False,
         }
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="wifi-profile",
             path=str(path.resolve()),
             supported=True,
@@ -1771,7 +1772,7 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         entry_summary = explorer_cache_entry_summary(cache_profile)
         decoded_entries = int(entry_summary["decoded_image_count"])
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type=artifact_type,
             path=str(path.resolve()),
             supported=True,
@@ -1843,7 +1844,7 @@ def build_explorer_cache_candidate_records(
             nearest_media = entry.get("nearest_embedded_media") if isinstance(entry.get("nearest_embedded_media"), Mapping) else {}
             row_hash = explorer_cache_candidate_hash(source_sha256, "entry", entry)
             yield ArtifactRecord(
-                provider=WindowsSystemArtifactsProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type=f"{cache_family}-cache-entry-candidate",
                 path=source_path,
                 supported=True,
@@ -1909,7 +1910,7 @@ def build_explorer_cache_candidate_records(
             length = explorer_cache_candidate_int(media.get("length"))
             row_hash = explorer_cache_candidate_hash(source_sha256, "embedded-media", media)
             yield ArtifactRecord(
-                provider=WindowsSystemArtifactsProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type=f"{cache_family}-cache-media-candidate",
                 path=source_path,
                 supported=True,
@@ -2135,7 +2136,7 @@ def build_thumbcache_entry_records(
             if entry.get(optional_key) not in (None, ""):
                 details[optional_key] = entry[optional_key]
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="thumbcache-entry",
             path=source_path,
             supported=decode_status not in THUMBCACHE_DAMAGED_STATUSES and decode_status != "beyond-scan-window",
@@ -2181,7 +2182,7 @@ def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[Artifact
             child_names = safe_child_names(path)
             profile_attribution = windows_user_profile_attribution(path, root=root)
             yield ArtifactRecord(
-                provider=WindowsSystemArtifactsProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="uwp-package",
                 path=str(path.resolve()),
                 supported=True,
@@ -2221,7 +2222,7 @@ def build_activity_style_record(path: Path, artifact_type: str, source_format: s
     apply_profile_attribution_to_schema_inventory(schema_inventory, profile_attribution)
     apply_uwp_package_correlation_to_schema_inventory(schema_inventory, package_index)
     return ArtifactRecord(
-        provider=WindowsSystemArtifactsProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type=artifact_type,
         path=str(path.resolve()),
         supported=True,
@@ -2288,7 +2289,7 @@ def build_activity_style_row_records(parent: ArtifactRecord) -> Iterable[Artifac
                 row_index=emitted - 1,
             )
             yield ArtifactRecord(
-                provider=WindowsSystemArtifactsProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type=row_artifact_type,
                 path=parent.path,
                 supported=True,
@@ -3651,7 +3652,7 @@ def build_webshell_candidate(path: Path, *, root: Path | None = None) -> Artifac
         risk_score=risk_score,
     )
     return ArtifactRecord(
-        provider=WindowsSystemArtifactsProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="webshell-source-candidate",
         path=str(path.resolve()),
         supported=True,
@@ -4367,7 +4368,7 @@ def build_web_server_log_record(path: Path, root: Path) -> ArtifactRecord:
     ][:25]
     stat_result = path.stat()
     return ArtifactRecord(
-        provider=WindowsSystemArtifactsProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="web-server-log",
         path=str(path.resolve()),
         supported=True,
@@ -4437,7 +4438,7 @@ def collect_task_scheduler(root: Path) -> Iterable[ArtifactRecord]:
             temporal_profile=temporal_profile,
         )
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="task-scheduler-task",
             path=str(path.resolve()),
             supported=True,
@@ -4551,7 +4552,7 @@ def collect_defender_policy_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "registry_hive_transaction_replayed": False,
         }
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="defender-policy-artifact",
             path=str(path.resolve()),
             supported=True,
@@ -4761,7 +4762,7 @@ def collect_defender_support(root: Path) -> Iterable[ArtifactRecord]:
             "signature_version_validated": False,
         }
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="defender-support-log",
             path=str(path.resolve()),
             supported=True,
@@ -4830,7 +4831,7 @@ def collect_firewall_logs(root: Path) -> Iterable[ArtifactRecord]:
             "firewall_policy_export_validated": False,
         }
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="firewall-log",
             path=str(path.resolve()),
             supported=True,
@@ -4898,7 +4899,7 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
         stat_result = path.stat()
         normalized = normalized_wer_report(path, fields)
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="wer-report",
             path=str(path.resolve()),
             supported=True,
@@ -4939,7 +4940,7 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
         pivots = wmi_repository_pivots(path, blob, occurrences, candidates)
         shown = candidates[:WMI_PERSISTENCE_CANDIDATE_LIMIT]
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="wmi-repository-file",
             path=str(path.resolve()),
             supported=True,
@@ -4965,7 +4966,7 @@ def collect_wmi_repository(root: Path) -> Iterable[ArtifactRecord]:
         )
         for index, candidate in enumerate(shown):
             yield ArtifactRecord(
-                provider=WindowsSystemArtifactsProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="wmi-persistence-candidate",
                 path=str(path.resolve()),
                 supported=True,
@@ -5064,7 +5065,7 @@ def collect_zone_identifier_ads(root: Path) -> Iterable[ArtifactRecord]:
         stat_result = path.stat()
         zone_id = fields.get("ZoneId", "")
         yield ArtifactRecord(
-            provider=WindowsSystemArtifactsProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="zone-identifier",
             path=str(path.resolve()),
             supported=True,
