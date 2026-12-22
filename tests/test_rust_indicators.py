@@ -268,6 +268,8 @@ def adversarial_jsonl_lines():
         '{"x_sha256\\n": "' + _URL + '", "y_sha256\\n\\n": "' + _IP + '", "z_md5\\r": "' + _IP + '"}',
         json.dumps({"foo_manifest": {"m": _URL}, "source_hashes_by_file": {"m": _URL}, "hashes": {"m": _IP},
                     "options": [{"m": _IP}], "keep": {"m": _URL}}),
+        json.dumps({"values": {"output": _URL, "a_sha256": _DIGEST, "index": {"output": _URL, "m": _IP}},
+                    "fields": [{"output": _URL}], "raw": {"options": [{"m": _IP}], "values": "text"}}),
         f'{{"m": "{_IP}", "m": "5.6.7.8"}}',
         json.dumps({"d": {"ioc_hits": [{"rule_id": "r", "type": "ip", "value": _IP}]}, "m": _IP}),
         json.dumps({"ioc_hits": "not a list", "m": _URL}),
@@ -316,7 +318,7 @@ def random_jsonl_lines(seed, count):
 
     rng = random.Random(seed)
     keys = ["path", "source_path", "artifact_type", "kind", "source", "m", "n", "a/~b", "x_sha256", "sha1",
-            "output", "hashes", "foo_manifest", "ioc_hits", "value", "remote_address", "Version", "name"]
+            "output", "hashes", "foo_manifest", "ioc_hits", "value", "remote_address", "Version", "name", "values", "raw"]
     texts = [_IP, _URL, _DIGEST, _DIGEST[:40], "1.0.0.1", "10.0.0.1", "127.0.0.1", "version 1.2.3.4",
              "host 8.8.8.8", f"sha256={_DIGEST}", "http://a.example/(x)", "plain", "", "registry-hive-cell",
              "C:\\Windows\\x.exe", "한 1.2.3.4", "0.0.0.0", "https://t.example/{{x}}",
@@ -542,7 +544,7 @@ class RustJsonlProtocolTests(unittest.TestCase):
         self.assertEqual(
             PROVENANCE_LEAF_RE.pattern, r"(_sha256|_sha1|_md5|_hash|_hashes|_fingerprint|_digest|_row_hash|_id_hash)$",
         )
-        self.assertTrue(NATIVE_FIELD_POLICY.encode().startswith(b"RINDJ2\n"))
+        self.assertTrue(NATIVE_FIELD_POLICY.encode().startswith(b"RINDJ3\n"))
 
 
 class RustCandidateFuzzTests(unittest.TestCase):

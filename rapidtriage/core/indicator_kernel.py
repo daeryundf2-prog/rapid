@@ -23,7 +23,7 @@ from pathlib import Path
 from .json_stream import iter_jsonl_lines, parse_jsonl_line
 
 _MAGIC = b"RIND3\n"
-_JSONL_MAGIC = b"RINDJ2\n"
+_JSONL_MAGIC = b"RINDJ3\n"
 _U32 = struct.Struct("<I")
 _HIT = struct.Struct("<IIII")
 _MAX_SCALAR = 4096
@@ -162,12 +162,14 @@ class FieldPolicy:
     evidence_hash_keys: Iterable[str]
     leaf_suffixes: Iterable[str]
     context_keys: tuple[str, ...]
+    evidence_named_maps: Iterable[str]
 
     def encode(self) -> bytes:
         parts = [_JSONL_MAGIC, _U32.pack(self.max_scalar)]
         for table in (
             self.excluded_types, self.subtree_keys, self.subtree_suffixes, self.subtree_prefixes,
             self.leaf_keys, self.evidence_hash_keys, self.leaf_suffixes, self.context_keys,
+            self.evidence_named_maps,
         ):
             items = [item.encode("ascii") for item in table]
             parts.append(_U32.pack(len(items)))
