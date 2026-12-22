@@ -17,7 +17,43 @@ from .constants import (
 )
 
 SUMMARY_LIST_LIMIT = 100
+RECOVERY_ROW_TYPES = frozenset(
+    {"registry-deleted-cell-candidate", "registry-key-recovery-candidate", "registry-value-recovery-candidate"}
+)
+RECOVERY_SUMMARY_FIELDS = (
+    "source_path",
+    "source_format",
+    "hive_hint",
+    "cell_kind",
+    "cell_offset",
+    "name",
+    "last_written_at",
+    "value_type",
+    "decoded_data_preview",
+    "key_path_candidate",
+    "key_path_confidence",
+    "parent_key_path_candidate",
+    "parent_key_confidence",
+    "risk_flags",
+    "risk_score",
+    "validation_required",
+)
 EXPORT_KEY_TYPES = ("registry-key", "registry-run-key", "registry-usb")
+
+
+def registry_summary_input(record: ArtifactRecord) -> ArtifactRecord:
+    """``record`` as the summary keeps it: a deleted cell row with only the fields the summary reads.
+
+    WHY: evidence of a Windows 7 COMPONENTS hive has over 100,000 deleted cells at about 8 KB per row, so keeping
+    whole rows until the last hive takes more than 1.5 GB.
+    """
+    if record.artifact_type not in RECOVERY_ROW_TYPES:
+        return record
+    details = {field: record.details[field] for field in RECOVERY_SUMMARY_FIELDS if field in record.details}
+    assessment = as_mapping(record.details.get("registry_report_grade_assessment"))
+    if assessment:
+        details["registry_report_grade_assessment"] = {"status": assessment.get("status")}
+    return ArtifactRecord(record.provider, record.artifact_type, record.path, record.supported, details)
 
 
 def build_registry_summary(

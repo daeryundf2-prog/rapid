@@ -47,7 +47,7 @@ from .recovery_records import (
 )
 from .reg_export import collect_reg_export
 from .software_hive import software_hive_records
-from .summary import build_registry_summary
+from .summary import build_registry_summary, registry_summary_input
 from .system_hive import system_hive_records
 from .timezone import export_timezone_records
 from .transaction_logs import (
@@ -92,7 +92,7 @@ class WindowsRegistryProvider:
                 if record.artifact_type == "registry-key-tree-node":
                     key_tree_counts[str(record.details.get("hive_mount") or record.path)] += 1
                 else:
-                    summary_records.append(record)
+                    summary_records.append(registry_summary_input(record))
                 yield record
         summary = build_registry_summary(root, summary_records, key_tree_counts=key_tree_counts)
         if summary is not None:

@@ -9,11 +9,13 @@ from __future__ import annotations
 import struct
 import tempfile
 import unittest
+import weakref
 from pathlib import Path
 
 from rapidtriage.artifacts.windows.os_account.native_sam import decode_sam_group_c
 from rapidtriage.artifacts.windows.registry import (
     NativeRegistryHive,
+    WindowsRegistryProvider,
     collect_reg_export,
     collect_registry_hive,
     iter_registry_free_cell_candidates,
@@ -1002,6 +1004,27 @@ class MergedFreeCellTests(CollectorTestCase):
             record.details["name"] for record in collect_registry_hive(hive) if record.artifact_type == "registry-deleted-cell-candidate"
         ]
         self.assertEqual(rows, ["First", "Gone", "Second"])
+
+    def test_the_summary_does_not_keep_every_deleted_cell_row(self) -> None:
+        """CFReDS "Data Leakage Case" (2015) PC image: COMPONENTS alone gives more than 100,000 deleted cell rows of 8 KB;
+        the collector kept each one for the summary and ended with MemoryError at 1.5 GB."""
+        free = [
+            self.cell(b"vk" + struct.pack("<HIIIHH", 4, 0x80000004, 7, REG_DWORD, 1, 0) + b"Old%d" % index, free=True)
+            for index in range(3)
+        ]
+        write_hive(self.root, "SOFTWARE", self.with_free_bin(HiveWriter().build(Key("ROOT")), b"".join(free)))
+        alive: list[weakref.ref] = []
+        summary = {}
+        for record in WindowsRegistryProvider().collect(self.root):
+            if record.artifact_type in {"registry-deleted-cell-candidate", "registry-value-recovery-candidate"}:
+                alive.append(weakref.ref(record))
+            elif record.artifact_type == "registry-summary":
+                summary = record.details
+                self.assertEqual([ref() for ref in alive], [None] * 6)
+        self.assertEqual([row["name"] for row in summary["deleted_cell_candidates"]], ["Old0", "Old1", "Old2"])
+        self.assertEqual([row["value_type"] for row in summary["value_recovery_candidates"]], ["REG_DWORD"] * 3)
+        self.assertEqual(summary["summary_list_totals"]["value_recovery_candidates"], 3)
+        self.assertEqual([item["count"] for item in summary["native_report_grade_status_counts"]], [3])
 
 
 class CollectorLimitTests(CollectorTestCase):
