@@ -148,7 +148,10 @@ def build_custody_workflow(
 
 def attach_custody_row_hash(row: Mapping[str, object], *, row_type: str) -> dict[str, object]:
     output = dict(row)
+    # WHY: every field of an exported evidence record is hashed (its size, name and time too), so none can change under an unchanged digest.
+    source_fields = ("display_name", "source_type", "staged_path", "size_bytes", "added_at")
     hash_core = {
+        **({field: row.get(field) for field in source_fields} if row_type == "evidence_source" else {}),
         "row_type": row_type,
         "citation_id": str(row.get("citation_id") or ""),
         "actor": str(row.get("actor") or ""),
