@@ -161,13 +161,20 @@ def _remove_sqlite_sidecars(database: Path) -> None:
         database.with_name(database.name + suffix).unlink(missing_ok=True)
 
 
+def _recorded_sha256(entry: Mapping[str, object]) -> str:
+    hashes = entry.get("hashes")
+    return str(hashes.get("sha256") or "") if isinstance(hashes, Mapping) else ""
+
+
 def restore_case_backup(
     *,
     manifest_path: Path,
     output_path: Path,
     overwrite: bool = False,
+    force: bool = False,
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
+    """Restore a backup whose bytes match its manifest; ``force`` restores one that does not (``hash_verified`` false)."""
     manifest_file = manifest_path.expanduser().resolve()
     try:
         manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
@@ -191,16 +198,32 @@ def restore_case_backup(
     backup_wal = Path(str(wal_file.get("backup_path") or "")).expanduser().resolve() if wal_file is not None else None
     if backup_wal is not None and not backup_wal.is_file():
         raise BackupError(f"backup WAL file not found, its last commits would be lost: {backup_wal}")
-    _remove_sqlite_sidecars(destination)
-    shutil.copy2(source, destination)
-    hashes = compute_hashes_fresh(destination)
+    expected = {label: _recorded_sha256(entry) for label, entry in (("", database_file), ("-wal", wal_file)) if entry is not None}
+    originals = {"": source, "-wal": backup_wal}
+    staged = {suffix: destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp") for suffix in expected}
+    try:
+        restored_hashes = {}
+        for suffix, temporary in staged.items():
+            shutil.copy2(originals[suffix], temporary)
+            restored_hashes[suffix] = compute_hashes_fresh(temporary)
+        mismatched = [suffix for suffix in expected if restored_hashes[suffix].get("sha256") != expected[suffix]]
+        if mismatched and not force:
+            details = "; ".join(
+                f"{originals[suffix]}: manifest {expected[suffix] or 'has no SHA-256'}, file {restored_hashes[suffix]['sha256']}"
+                for suffix in mismatched
+            )
+            raise BackupError(
+                f"백업 파일의 SHA-256이 매니페스트와 달라 복원하지 않았습니다({details}). 그래도 복원하려면 --force를 쓰십시오."
+            )
+        _remove_sqlite_sidecars(destination)
+        for suffix, temporary in staged.items():
+            os.replace(temporary, destination.with_name(destination.name + suffix))
+    finally:
+        for temporary in staged.values():
+            temporary.unlink(missing_ok=True)
+    hash_verified = not mismatched
+    hashes = restored_hashes[""]
     source_hashes = dict(database_file.get("hashes", {}))
-    hash_verified = hashes.get("sha256") == source_hashes.get("sha256")
-    if wal_file is not None and backup_wal is not None:
-        restored_wal = destination.with_name(destination.name + "-wal")
-        shutil.copy2(backup_wal, restored_wal)
-        wal_hashes = wal_file.get("hashes") if isinstance(wal_file.get("hashes"), Mapping) else {}
-        hash_verified = hash_verified and compute_hashes_fresh(restored_wal)["sha256"] == wal_hashes.get("sha256")
     if trusted_diff is None:
         trusted_diff = missing_backup_restore_trusted_diff()
     blockers = []

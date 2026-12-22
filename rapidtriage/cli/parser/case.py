@@ -24,6 +24,7 @@ def register_case_custody_commands(sub: argparse._SubParsersAction) -> None:
     case_restore.add_argument("manifest", help="Backup manifest JSON")
     case_restore.add_argument("--output", required=True, help="Restored Case DB path")
     case_restore.add_argument("--overwrite", action="store_true", help="Overwrite restored output if it exists")
+    case_restore.add_argument("--force", action="store_true", help="Restore even if the backup's SHA-256 differs from its manifest")
     case_restore.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
     case_acquisition = sub.add_parser(

@@ -122,6 +122,7 @@ def handle_case_restore(args: argparse.Namespace, parser: argparse.ArgumentParse
                 manifest_path=resolved_path(args.manifest),
                 output_path=resolved_path(args.output),
                 overwrite=args.overwrite,
+                force=args.force,
             )
         except (BackupError, OSError) as exc:
             parser.error(str(exc))
