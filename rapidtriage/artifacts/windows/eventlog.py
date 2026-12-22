@@ -57,6 +57,7 @@ from .legacy_evt import EvtFormatError, iter_evt_records
 
 EVENT_LOG_ROOT = ("Windows", "System32", "winevt", "Logs")
 PARSER_VERSION = "eventlog-normalized-v21"
+PROVIDER_NAME = "windows-eventlog"
 BUILTIN_RULEPACK_VERSION = "eventlog-builtin-rules-v2"
 EVENT_EXPORT_SUFFIXES = {".xml", ".json", ".jsonl", ".ndjson", ".csv"}
 ETL_SUFFIXES = {".etl"}
@@ -1911,7 +1912,7 @@ class NativeEvtxRecordCandidate(NamedTuple):
 
 
 class WindowsEventLogProvider:
-    name = "windows-eventlog"
+    name = PROVIDER_NAME
     collector_kind = "eventlog"
     description = "Windows Event Log EVTX inventory and XML/JSON/JSONL/CSV event imports"
     target_platform = "windows"
@@ -2177,7 +2178,7 @@ def collect_mplog_events(path: Path) -> Iterable[ArtifactRecord]:
         data = path.read_bytes()
     except OSError as exc:
         yield ArtifactRecord(
-            provider=WindowsEventLogProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="defender-mplog-file",
             path=resolved_path_text(path),
             supported=False,
@@ -2238,7 +2239,7 @@ def collect_legacy_evt(path: Path) -> Iterable[ArtifactRecord]:
     except EvtFormatError as exc:
         status = str(exc)
     yield ArtifactRecord(
-        provider=WindowsEventLogProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="eventlog-file",
         path=resolved_path_text(path),
         supported=False,
@@ -2550,7 +2551,7 @@ def build_eventlog_export_file_record(path: Path, *, stats: Mapping[str, object]
             }
         )
     return ArtifactRecord(
-        provider=WindowsEventLogProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="eventlog-file",
         path=resolved,
         supported=False,
@@ -8924,7 +8925,7 @@ def build_eventlog_file_record(
         # (``--eventlog-structure-rows`` restores them).
         extra["structure_rows_emitted"] = False
     return ArtifactRecord(
-        provider=WindowsEventLogProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="eventlog-file",
         path=str(path.resolve()),
         supported=False,
@@ -9482,7 +9483,7 @@ def build_logon_session_record(
         "recovery_candidates_excluded": bool(candidates),
     }
     return ArtifactRecord(
-        provider=WindowsEventLogProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="eventlog-logon-session",
         path=str(root.resolve()),
         supported=True,
@@ -10209,7 +10210,7 @@ class EventlogSummaryAccumulator:
             ],
         }
         return ArtifactRecord(
-            provider=WindowsEventLogProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="eventlog-summary",
             path=str(root.resolve()),
             supported=True,
@@ -10230,7 +10231,7 @@ def resolved_path_text(path: Path) -> str:
 
 def event_record(path: Path, artifact_type: str, details: Mapping[str, object]) -> ArtifactRecord:
     return ArtifactRecord(
-        provider=WindowsEventLogProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type=artifact_type,
         path=resolved_path_text(path),
         supported=True,
