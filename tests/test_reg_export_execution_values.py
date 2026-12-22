@@ -77,6 +77,12 @@ class ExecutionExportTests(unittest.TestCase):
                 row = self.bam(literal, binary(NEW_YEAR_2024))
                 self.assertEqual((row["timestamp"], row["timestamp_source"]), ("", ""))
 
+    def test_string_data_is_unescaped(self) -> None:
+        """Microsoft Support, "Reg files": string data doubles backslashes; regedit writes a quote as ``\\"``."""
+        key = "HKEY_LOCAL_MACHINE\\AMCACHE\\Root\\InventoryApplicationFile\\a.exe|1"
+        [row] = self.collect(key, ("Path", '"C:\\\\Tools\\\\a.exe"'), ("Name", '"the \\"tool\\""'))
+        self.assertEqual((row["executable_path"], row["program_name"]), ("C:\\Tools\\a.exe", 'the "tool"'))
+
     def test_damaged_octets_are_shown_as_written(self) -> None:
         row = self.bam("hex:00,1ff,00")
         self.assertIn("hex:00,1ff,00", row["values"].values())

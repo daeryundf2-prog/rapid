@@ -534,7 +534,8 @@ def parse_reg_value(line: str) -> tuple[str, str]:
         name = raw_name.strip()
     value = raw_value.strip()
     if value.startswith('"') and value.endswith('"'):
-        value = value[1:-1]
+        # WHY: .reg format: string data is escaped like the value names above.
+        value = re.sub(r'\\([\\"])', r"\1", value[1:-1])
     elif value.lower().startswith("hex(b):"):
         parsed_time = parse_timestamp_value(value)
         value = parsed_time or value
