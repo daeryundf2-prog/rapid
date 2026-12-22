@@ -65,41 +65,6 @@ const STAGE_BACK: Record<Exclude<MenuStage, "root">, MenuStage> = {
   pivot: "root",
 };
 
-function VerdictButton({
-  action,
-  commandId,
-  reason,
-  pressed,
-  onClick,
-}: {
-  action: string;
-  commandId: string;
-  reason: string | undefined;
-  pressed: boolean;
-  onClick: () => void;
-}) {
-  const shortcut = verdictShortcut(action);
-  const label = STATUS_META[action as keyof typeof STATUS_META]?.label ?? action;
-  return (
-    <DisabledReason reason={reason}>
-      <button
-        data-testid="viewer-toolbar.button.on-click"
-        type="button"
-        className="viewer-verdict"
-        data-command={commandId}
-        data-status-button={action}
-        aria-pressed={pressed}
-        aria-keyshortcuts={shortcut}
-        title={reason ? undefined : pressed ? `${label} — 다시 누르면 판정을 해제합니다` : undefined}
-        onClick={onClick}
-      >
-        <span>{label}</span>
-        <KeyCap shortcut={shortcut} />
-      </button>
-    </DisabledReason>
-  );
-}
-
 export function ViewerToolbar({
   sourceCommands,
   markCommands,
@@ -201,7 +166,10 @@ export function ViewerToolbar({
     const own = markCommands.find((command) => markOf(command) === action);
     const command = shell ?? own;
     if (!command) return null;
+    const reason = command.disabledReason?.(ctx);
     const pressed = scope.kind !== "selection" && isPressed(action);
+    const shortcut = verdictShortcut(action);
+    const label = STATUS_META[action as keyof typeof STATUS_META]?.label ?? action;
     const onClick = () => {
       if (!shell) {
         run(command);
@@ -216,14 +184,21 @@ export function ViewerToolbar({
       });
     };
     return (
-      <VerdictButton
-        key={action}
-        action={action}
-        commandId={command.id}
-        reason={command.disabledReason?.(ctx)}
-        pressed={pressed}
-        onClick={onClick}
-      />
+      <DisabledReason key={action} reason={reason}>
+        <button
+          type="button"
+          className="viewer-verdict"
+          data-command={command.id}
+          data-status-button={action}
+          aria-pressed={pressed}
+          aria-keyshortcuts={shortcut}
+          title={reason ? undefined : pressed ? `${label} — 다시 누르면 판정을 해제합니다` : undefined}
+          onClick={onClick}
+        >
+          <span>{label}</span>
+          <KeyCap shortcut={shortcut} />
+        </button>
+      </DisabledReason>
     );
   };
 
