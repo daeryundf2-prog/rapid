@@ -15,7 +15,12 @@ from ..artifact_profiles import (
     read_artifact_output_head,
     resolve_records_path,
 )
-from ..evidence_text import INVALID_UNICODE_FIELD, is_invalid_unicode, json_text
+from ..evidence_text import (
+    INVALID_UNICODE_FIELD,
+    is_invalid_unicode,
+    json_text,
+    plain_text,
+)
 from ..json_stream import JsonStreamError
 from .build_inputs import (
     CANCEL_EVERY_ROWS,
@@ -224,7 +229,7 @@ def _shared_values(head: Mapping[str, object], large: set[str]) -> dict[str, dic
         for key, value in details.items() if isinstance(details, Mapping) else ():
             text = _usable_text(value) if isinstance(value, str) and not is_noise_key(str(key)) else None
             if text is not None:
-                found.setdefault(name, {})[str(key)] = text[:VALUE_MAX_CHARS]
+                found.setdefault(name, {})[str(key)] = plain_text(text[:VALUE_MAX_CHARS])
     return found
 
 
@@ -257,7 +262,7 @@ def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, h
             ctx.row_text_cap, ctx.row_list_cap = SMALL_TYPE_TEXT_MAX_CHARS, SMALL_TYPE_LIST_MAX_ITEMS
         docs = flatten_artifact_row(ctx, kind, record_index, row, text)
         if values := shared.pop(str(row.get("artifact_type") or ""), None):
-            shown = fold("\n".join(part for doc in docs for part in (doc.title, doc.path, *doc.body)))
+            shown = fold(plain_text("\n".join(part for doc in docs for part in (doc.title, doc.path, *doc.body))))
             if left_out := {name: value for name, value in values.items() if fold(value) not in shown}:
                 ctx.shared_values[str(row["artifact_type"])] = left_out
         for doc in docs:

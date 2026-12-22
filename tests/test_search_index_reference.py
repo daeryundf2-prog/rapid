@@ -118,13 +118,14 @@ class DisclosureTests(IndexedRowsCase):
         self.assertNotIn("정규식", self.warnings("포트"))
 
     def test_a_value_all_rows_of_a_large_type_share_is_named(self) -> None:
-        rows = [{"details": {"message": f"행{index}", "vendor": "공통제조사", "parser_name": "숨은파서"}} for index in range(4)]
+        rows = [{"details": {"message": f"행{index}", "vendor": "공통제조사", "owner": "소유\ud800자", "parser_name": "숨은파서"}} for index in range(4)]
         with mock.patch("rapidtriage.core.search_index.build_inputs.SMALL_TYPE_ROWS", 3):
             self.build(rows, hoist=True)
         self.assertEqual(self.found("행2"), [2])
         self.assertEqual(self.found("공통제조사"), [])
         self.assertIn("sample-row 유형의 모든 행에 있는 값(vendor)", self.warnings("공통제조"))
         self.assertNotIn("모든 행", self.warnings("숨은파서") + self.warnings("행2"))
+        self.assertIn("sample-row 유형의 모든 행에 있는 값(owner)", self.warnings("소유%ud800자"))
 
     def test_an_outdated_index_gives_its_reasons_and_the_action(self) -> None:
         self.build([{"details": {"message": "행"}}])

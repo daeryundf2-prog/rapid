@@ -7,7 +7,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
-from ...evidence_text import EvidenceConnection, json_text
+from ...evidence_text import EvidenceConnection, json_text, plain_text
 from ...submission import REPORT_MAX_ITEMS
 from ..audit_events import insert_audit_event
 from ..audit_trail import record_audit_heads
@@ -83,7 +83,7 @@ CASE_DB_BUSY_TIMEOUT_SECONDS = 30.0
 
 def _keyword_list(keywords: Iterable[str] | str) -> list[str]:
     """Stripped, non-blank search keywords; a bare string is one keyword, never its characters."""
-    return [keyword.strip() for keyword in ([keywords] if isinstance(keywords, str) else keywords) if keyword.strip()]
+    return [plain_text(keyword.strip()) for keyword in ([keywords] if isinstance(keywords, str) else keywords) if keyword.strip()]
 
 
 def _search_index_counts(plan: Mapping[str, object]) -> dict[str, object]:

@@ -19,6 +19,7 @@ import zlib
 from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
+from ..evidence_text import json_text, plain_text
 from ..textnorm import json_search_text, normalize_nfc
 from .base import CaseDatabaseError
 from .bulk_import import iter_artifact_views
@@ -93,21 +94,22 @@ def index_run_rows(connection: sqlite3.Connection, evidence_source_id: int, outp
     digest = hashlib.sha256()
 
     def text_of(row: Mapping[str, object]) -> str:
-        text = normalize_nfc(json_search_text(json.dumps(row, ensure_ascii=False)))
-        digest.update(text.encode("utf-8", "surrogatepass") + b"\0")
-        return text
+        encoded = json_text(row)
+        digest.update(encoded.encode("utf-8") + b"\0")
+        return normalize_nfc(json_search_text(encoded))
 
     def file_rows() -> Iterator[tuple[int, str]]:
-        stored = connection.execute("SELECT id, path FROM file_record WHERE evidence_source_id = ? ORDER BY id", (evidence_source_id,))
+        stored = connection.execute("SELECT id, path, normalized_path FROM file_record WHERE evidence_source_id = ? ORDER BY id", (evidence_source_id,))
         seen: set[str] = set()
         for member in ("candidates", "inventory"):
             for row in _output_rows(outputs, "files", member):
                 path = str(row.get("path") or "")
-                if member == "inventory" and normalize_path_for_db(path) in seen:
+                key = normalize_path_for_db(path)
+                if member == "inventory" and key in seen:
                     continue
-                seen.add(normalize_path_for_db(path))
+                seen.add(key)
                 record = stored.fetchone()
-                if record is None or record[1] != path:
+                if record is None or (record[1], record[2]) != (plain_text(path), key):
                     raise _changed("files")
                 if member == "candidates":
                     yield int(record[0]), text_of(row)
@@ -122,7 +124,7 @@ def index_run_rows(connection: sqlite3.Connection, evidence_source_id: int, outp
 
         def flush() -> None:
             if chunk:
-                data = zlib.compress(json.dumps(chunk, ensure_ascii=False).encode("utf-8", "surrogatepass"))
+                data = zlib.compress(json_text(chunk).encode("utf-8"))
                 connection.execute(f"INSERT INTO {chunks} (first_event_id, data) VALUES (?, ?)", (chunk[0][0], data))
                 chunk.clear()
 
@@ -131,7 +133,8 @@ def index_run_rows(connection: sqlite3.Connection, evidence_source_id: int, outp
             if not timestamp:
                 continue
             record = stored.fetchone()
-            if record is None or tuple(record)[1:] != (timestamp, str(row.get("event_type") or ""), str(row.get("path") or "")):
+            imported = tuple(plain_text(value) for value in (timestamp, str(row.get("event_type") or ""), str(row.get("path") or "")))
+            if record is None or tuple(record)[1:] != imported:
                 raise _changed("timeline")
             chunk.append((int(record[0]), row))
             if len(chunk) == EVENT_CHUNK_ROWS:
@@ -157,16 +160,23 @@ def upgrade_run_import(connection: sqlite3.Connection, evidence_source_id: int, 
     """
     if import_revision(connection, evidence_source_id) >= IMPORT_REVISION:
         return False
-    connection.execute("SAVEPOINT run_import_upgrade")
-    try:
+    with all_or_nothing(connection):
         _add_shared_values(connection, evidence_source_id, outputs)
         index_run_rows(connection, evidence_source_id, outputs)
-    except BaseException:
-        connection.execute("ROLLBACK TO run_import_upgrade")
-        connection.execute("RELEASE run_import_upgrade")
-        raise
-    connection.execute("RELEASE run_import_upgrade")
     return True
+
+
+@contextlib.contextmanager
+def all_or_nothing(connection: sqlite3.Connection) -> Iterator[None]:
+    """Undo what the block wrote, and nothing else of the open transaction, when it raises."""
+    connection.execute("SAVEPOINT run_rows")
+    try:
+        yield
+    except BaseException:
+        connection.execute("ROLLBACK TO run_rows")
+        connection.execute("RELEASE run_rows")
+        raise
+    connection.execute("RELEASE run_rows")
 
 
 def _stored_artifacts(connection: sqlite3.Connection, evidence_source_id: int) -> Iterator[tuple[int, dict[str, object], bool]]:
@@ -202,7 +212,7 @@ def _add_shared_row_values(
     shared = shared_detail_values(artifact_details(row), artifact_details(varying)) if row is not varying else {}
     if not shared or SHARED_DETAILS_KEY in stored:
         return
-    data_json = json.dumps({**stored, SHARED_DETAILS_KEY: shared}, ensure_ascii=False, sort_keys=True, default=str)
+    data_json = json_text({**stored, SHARED_DETAILS_KEY: shared}, sort_keys=True, default=str)
     if compressed:
         stub, blob, codec = encode_artifact_data(data_json, locator=stored["source_locator"])
         connection.execute("UPDATE artifact SET data_json = ?, data_blob = ?, data_codec = ? WHERE id = ?", (stub, blob, codec, artifact_id))
@@ -253,7 +263,7 @@ def outdated_import_warning(connection: sqlite3.Connection, evidence_source_ids:
         return ""
     row = connection.execute("SELECT case_id FROM evidence_source WHERE id = ?", (old[0],)).fetchone()
     return (
-        f"이전 버전이 만든 케이스 DB 색인이라 다음 값은 검색되지 않습니다: {', '.join(missed)}. "
+        f"이전 버전이 만들었거나 색인을 끝내지 못한 케이스 DB라 다음 값은 검색되지 않습니다: {', '.join(missed)}. "
         f'`rapidtriage case-db "{db_path}" --case-id {row[0] if row is not None else ""} --rebuild-search-indexes`를 실행하면 검색됩니다. '
         "판정과 메모는 그대로 남습니다(다시 가져오기는 판정을 새 행에 연결하지 않으므로 쓰지 마세요)"
     )
@@ -272,5 +282,5 @@ class EventRows:
             row = self._connection.execute(
                 f"SELECT data FROM {self._table} WHERE first_event_id <= ? ORDER BY first_event_id DESC LIMIT 1", (event_id,)
             ).fetchone()
-            self._chunk = dict(json.loads(zlib.decompress(row[0]).decode("utf-8", "surrogatepass"))) if row is not None else {}
+            self._chunk = dict(json.loads(zlib.decompress(row[0]).decode("utf-8"))) if row is not None else {}
         return self._chunk.get(event_id)

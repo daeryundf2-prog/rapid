@@ -900,7 +900,9 @@ def _timeline(connection: sqlite3.Connection, context: _SearchContext, scan: Sou
         if not collector.accepts_path(path):
             continue
         event = whole_rows.get(int(row["id"])) if whole_rows is not None else None
-        if event is None:
+        if event is not None:
+            path = str(event.get("path") or "")
+        else:
             event = {
                 "timestamp": row["timestamp"],
                 "timestamp_kind": row["timestamp_kind"],

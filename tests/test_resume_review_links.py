@@ -16,12 +16,14 @@ from rapidtriage.core.case_db.audit_trail.audit_chain import build_audit_integri
 from rapidtriage.core.case_db.helpers import SHARED_DETAILS_KEY
 from rapidtriage.core.case_db.run_locator import RunLocatorIndex
 from rapidtriage.core.case_db.schema import encode_artifact_data
+from rapidtriage.core.evidence_text import json_text
 from rapidtriage.core.run.persist import (
     CASE_DB_FILE_NAME,
     build_run_case_db,
     run_case_id,
 )
 from rapidtriage.core.search import run_unified_search
+from tests.test_invalid_unicode_names import DOCX, NAMES, PAIR
 
 _real_output_rows = run_search_rows._output_rows
 
@@ -62,7 +64,7 @@ class ResumeReviewLinkTests(unittest.TestCase):
             ("timeline", {"command": "timeline", "events": self.events}),
             ("artifacts_browser", {"command": "artifacts", "artifacts": rows, "artifact_type_profiles": profiles}),
         ):
-            Path(self.outputs[name]).write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            Path(self.outputs[name]).write_text(json.dumps(payload), encoding="utf-8")
         record = build_run_case_db(self.output_dir, self.outputs, root="C:/", input_fingerprint="same", **options)
         self.assertEqual(record["status"], "completed", record.get("error"))
         return record
@@ -75,7 +77,7 @@ class ResumeReviewLinkTests(unittest.TestCase):
                 connection.execute(f"DROP TABLE {table}")
             for row_id, stored, _compressed in list(run_search_rows._stored_artifacts(connection, 1)):
                 self.assertTrue(stored.pop(SHARED_DETAILS_KEY))
-                stub, blob, codec = encode_artifact_data(json.dumps(stored, ensure_ascii=False, sort_keys=True), locator=stored["source_locator"])
+                stub, blob, codec = encode_artifact_data(json_text(stored, sort_keys=True), locator=stored["source_locator"])
                 connection.execute("UPDATE artifact SET data_json = ?, data_blob = ?, data_codec = ? WHERE id = ?", (stub, blob, codec, row_id))
 
     def mark(self, collection: str, locator: str, kind: str = "") -> tuple[str, str]:
@@ -212,6 +214,48 @@ class ResumeReviewLinkTests(unittest.TestCase):
         record = self.persist(same_evidence=False)
         self.assertEqual([(item["target_type"], item["target_id"]) for item in record["review_marks"]["not_linked"]], [changed])
         self.assertEqual(self.row_of(same), self.files[2])
+
+    def use_names_that_are_not_valid_unicode(self) -> None:
+        names = [*NAMES, DOCX]
+        self.files = [{"path": f"C:\\ev\\{name}", "name": name, "size": 5} for name in names]
+        self.events = [
+            {"timestamp": "2024-05-01T00:00:00Z", "event_type": "file-modified", "path": row["path"], "summary": "changed", "details": {"account": row["name"]}}
+            for row in self.files
+        ]
+        self.visits = [{"artifact_type": "browser-history", "path": row["path"], "details": {"title": "공유\ud800값", "url": row["name"]}} for row in self.files]
+
+    def test_names_that_are_not_valid_unicode_survive_upgrade_and_resume(self) -> None:
+        self.use_names_that_are_not_valid_unicode()
+        self.assertNotIn("search_index_error", self.persist())
+        self.make_old_import()
+        targets = [self.mark(*place) for number in range(3) for place in (("files", f"/candidates/{number}"), ("timeline", f"/events/{number}"), ("artifacts", f"/artifacts/{number}", "browser"))]
+        rows = [self.row_of(target) for target in targets]
+        self.assertEqual(self.database.rebuild_search_indexes(self.case_id)["status"], "rebuilt")
+        self.assertEqual([self.row_of(target) for target in targets], rows)
+        for keyword in ("공유%ud800값", "공유\ud800값"):
+            self.assertEqual(self.found(keyword), 5)
+        hits = self.database.search_case(case_id=self.case_id, keywords=["doc\ud800"], sources=["files"])["matches"]
+        self.assertEqual({hit["path"] for hit in hits}, {f"C:\\ev\\{name}" for name in PAIR})
+
+        case_json = self.output_dir / "rapidtriage-case.json"
+        with mock.patch.object(case, "load_source_payload", read_json):
+            for name, pointer in (("files", "/candidates/0"), ("timeline", "/events/2")):
+                payload = case.create_or_update_case_payload(case_json, source_path=Path(self.outputs[name]), source_pointer=pointer, note="북마크")
+                case.save_case_payload(case_json, payload)
+        # WHY: doc\ud800.txt and doc%ud800.txt have the same plain text, so exchanging them tests that a verdict keeps its own file.
+        for name in ("files", "events", "visits"):
+            setattr(self, name, [{**row, "note": "new"} if name != "visits" else row for row in reversed(getattr(self, name))])
+        with mock.patch("rapidtriage.core.review_carryover.resume_bookmarks.load_source_payload", read_json):
+            record = self.persist()
+        self.assertEqual(record["review_marks"], {"linked": 9, "not_linked": []})
+        self.assertEqual(record["bookmarks"]["not_moved"], [])
+        self.assertEqual([row["path"] for row in map(self.row_of, targets)], [row["path"] for row in rows])
+        pointers = [item["reference"]["pointer"] for item in read_json(case_json)["bookmarks"]]
+        self.assertEqual(pointers, ["/candidates/4", "/events/2"])
+
+
+def read_json(path: Path) -> dict[str, object]:
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":
