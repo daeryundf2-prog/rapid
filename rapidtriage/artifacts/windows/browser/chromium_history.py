@@ -201,6 +201,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
         download_id = int(row["id"])
         target_path = row["target_path"] or row["current_path"] or ""
         url_chain = url_chains.get(download_id, [])
+        total_bytes = int(row["total_bytes"] or 0)
         state = int(row["state"] or 0)
         danger_type = browser_int(row["danger_type"])
         rows.append(
@@ -210,7 +211,7 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
                 "source_url": url_chain[0] if url_chain else row["tab_url"] or "",
                 "target_path": str(target_path),
                 "tab_url": row["tab_url"] or "",
-                "total_bytes": int(row["total_bytes"] or 0),
+                "total_bytes": total_bytes,
                 "state": state,
                 "started_at": isoformat_from_webkit_micros(row["start_time"]),
                 "ended_at": isoformat_from_webkit_micros(row["end_time"]),

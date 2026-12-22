@@ -2168,6 +2168,21 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(diff["mismatch_count"], 1)
         self.assertEqual(diff["mismatches"][0]["field"], "cell_offset")
 
+    def test_shellbag_trusted_diff_compares_path_objects_whatever_their_key_spelling(self) -> None:
+        key = {"source_key_path": r"Software\Microsoft\Windows\Shell\BagMRU\0", "bag_id_candidates": ["42"]}
+        rapid_rows = [
+            {
+                "artifact_type": "shellbag-native-candidate",
+                "details": {**key, "folder_path": [r"C:\Users\kim\Secret"]},
+            }
+        ]
+
+        for folder, status in (("Secret", "pass"), ("Other", "diffs-present")):
+            trusted_rows = [{**key, "folder_path": [{"Folder_Path": rf"C:\Users\kim\{folder}"}]}]
+            with self.subTest(folder):
+                diff = build_shellbag_trusted_diff(rapid_rows, trusted_rows, trusted_tool="ShellBagsExplorer")
+                self.assertEqual(diff["status"], status)
+
     def test_prefetch_trusted_diff_accepts_nested_version_and_metric_fields(self) -> None:
         rapid_rows = [
             {

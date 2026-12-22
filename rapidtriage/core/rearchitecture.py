@@ -36,7 +36,7 @@ def build_rearchitecture_status(*, repo_root: Path | None = None) -> dict[str, o
         ),
         file_check(
             "rapid-worker-crate",
-            root / "engines" / "rust" / "crates" / "rapid-worker" / "src",
+            root / "engines" / "rust" / "crates" / "rapid-worker" / "src" / "main.rs",
             "Rust worker crate exists",
         ),
         file_check(
@@ -354,7 +354,7 @@ def read_module_text(path: Path) -> str:
 
 
 def file_check(check_id: str, path: Path, description: str) -> dict[str, object]:
-    exists = path.exists()
+    exists = path.is_file() if path.suffix else path.is_dir()
     return {
         "id": check_id,
         "status": "pass" if exists else "fail",

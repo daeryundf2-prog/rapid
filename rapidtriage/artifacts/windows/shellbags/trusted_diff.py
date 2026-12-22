@@ -208,7 +208,8 @@ def normalized_diff_list(value: object) -> str:
 
 def normalize_shellbag_list_item(value: object) -> str:
     if isinstance(value, Mapping):
-        return str(first_alias(value, "path", "folder_path", "timestamp", "value", "id", "name") or "").strip()
+        fields = normalized_fields(value)
+        return str(first_alias(fields, "path", "folder_path", "timestamp", "value", "id", "name") or "").strip()
     return str(value).strip()
 
 
