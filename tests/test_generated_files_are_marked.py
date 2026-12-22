@@ -44,6 +44,11 @@ GENERATORS: tuple[tuple[str, str, str], ...] = (
         r'SNAPSHOT_PATH = REPO_ROOT /\s*(.+)$',
         "API 스냅샷을 쓰는 자리",
     ),
+    (
+        "scripts/build-user-manual.py",
+        r'MANUAL_PATH = REPO_ROOT /\s*(.+)$',
+        "사용 설명서 HTML 을 쓰는 자리",
+    ),
 )
 
 

@@ -51,7 +51,7 @@ from ..search_index_service import (
     auto_incremental_after_analysis,
 )
 from .auth import _install_auth, _resolve_auth
-from .console import _mount_console
+from .console import _mount_console, _mount_manual
 from .middleware import (
     SecurityHeaders,
     _install_latency_telemetry,
@@ -209,5 +209,6 @@ def create_app(
         case_db_roots=api.state.case_db_roots,
     )
     _register_whoami(api, per_user_tokens=auth.user_tokens is not None)
+    _mount_manual(api)
     _mount_console(api)
     return api
