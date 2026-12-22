@@ -12,13 +12,8 @@ from ..reporting import (
 )
 
 __all__ = [
-    "append_artifact_summary_rows",
-    "append_extract_rows",
-    "append_related_document_rows",
-    "append_timeline_rows",
     "apply_report_disclosures",
     "build_disclosure_section",
-    "build_key_hit_rows",
     "build_markdown_report",
     "build_plan_section",
     "document_index_counts",
@@ -105,7 +100,6 @@ def apply_report_disclosures(markdown: str, summary_payload: Mapping[str, object
 
     markdown = _DOC_MATCH_LINE_RE.sub(doc_line, markdown, count=1)
     markdown = _DOC_MATCH_LINE_RE.sub(lambda match: f"- 문서 키워드 일치(후보 중): {match.group(1)}", markdown)
-    markdown = markdown.replace("Deep - uncapped extraction", "Deep - extraction without size limits")
     section = build_disclosure_section(disclosures)
     plan_section = build_plan_section(summary_payload.get("plan"))
     if plan_section:
@@ -115,7 +109,7 @@ def apply_report_disclosures(markdown: str, summary_payload: Mapping[str, object
         paths = [json.dumps(row["path"], ensure_ascii=False) for row in carving["skipped"]]
         section += "\n\n### 카빙에서 건너뛴 경로 / Skipped carving paths\n\n"
         section += "\n".join(f"    {path}" for path in paths) + "\n"
-    anchor = "\n## Mode profile"
+    anchor = "\n## 처리 설정"
     if anchor in markdown:
         return markdown.replace(anchor, "\n" + section + anchor, 1)
     return markdown.rstrip("\n") + "\n\n" + section
@@ -261,157 +255,3 @@ def build_disclosure_section(disclosures: Mapping[str, object]) -> str:
         lines.append(f"- `{kind}` 수집 메모: {'; '.join(str(item) for item in items)}")
     lines.append("")
     return "\n".join(lines)
-
-
-def build_key_hit_rows(
-    summary_payload: Mapping[str, object],
-    *,
-    docs_payload: Mapping[str, object],
-    files_payload: Mapping[str, object],
-    artifact_payloads: Mapping[str, Mapping[str, object]],
-    timeline_payload: Mapping[str, object],
-) -> list[str]:
-    rows: list[str] = []
-    matched_rules = summary_payload.get("matched_rules", [])
-    if isinstance(matched_rules, list) and matched_rules:
-        rows.append(f"Matched rules: {', '.join(str(item) for item in matched_rules[:5])}")
-
-    ioc_hits = summary_payload.get("ioc_hits", [])
-    if isinstance(ioc_hits, list):
-        for hit in ioc_hits[:3]:
-            if not isinstance(hit, dict):
-                continue
-            rows.append(
-                f"IOC `{hit.get('value')}` detected via `{hit.get('type')}`"
-                f" (rule `{hit.get('rule_id')}`)"
-            )
-
-    for item in docs_payload.get("results", [])[:3]:
-        if not isinstance(item, dict):
-            continue
-        keywords = ", ".join(str(keyword) for keyword in item.get("matched_keywords", []))
-        rows.append(f"Document hit `{item.get('path')}` keywords={keywords or 'none'}")
-
-    for item in files_payload.get("candidates", [])[:2]:
-        if not isinstance(item, dict):
-            continue
-        rows.append(
-            f"File candidate `{item.get('path')}` categories={', '.join(str(value) for value in item.get('categories', []))}"
-        )
-
-    for kind, payload in artifact_payloads.items():
-        artifact_count = int(payload.get("summary", {}).get("artifact_count", 0))
-        if artifact_count:
-            rows.append(f"Artifact collector `{kind}` returned {artifact_count} row(s)")
-
-    for event in timeline_payload.get("events", [])[:2]:
-        if not isinstance(event, dict):
-            continue
-        rows.append(
-            f"Timeline `{event.get('timestamp')}` `{event.get('event_type')}` — {event.get('summary')}"
-        )
-
-    seen: set[str] = set()
-    deduped: list[str] = []
-    for row in rows:
-        if row in seen:
-            continue
-        seen.add(row)
-        deduped.append(row)
-    return deduped[:10]
-
-
-def append_related_document_rows(lines: list[str], results: object) -> None:
-    if not isinstance(results, list) or not results:
-        lines.append("- none")
-        return
-    for item in results[:10]:
-        if not isinstance(item, dict):
-            continue
-        keywords = ", ".join(str(keyword) for keyword in item.get("matched_keywords", [])) or "none"
-        lines.append(
-            f"- `{item.get('path')}` ({item.get('kind')}) keywords={keywords}: {item.get('preview')}"
-        )
-        matched_rules = item.get("matched_rules", [])
-        if isinstance(matched_rules, list) and matched_rules:
-            lines.append(f"  - matched_rules: {', '.join(str(rule_id) for rule_id in matched_rules)}")
-        ioc_hits = item.get("ioc_hits", [])
-        if isinstance(ioc_hits, list) and ioc_hits:
-            values = ", ".join(str(hit.get('value')) for hit in ioc_hits[:5] if isinstance(hit, dict))
-            lines.append(f"  - ioc_hits: {values}")
-
-
-def append_artifact_summary_rows(lines: list[str], artifact_payloads: Mapping[str, Mapping[str, object]]) -> None:
-    if not artifact_payloads:
-        lines.append("- none")
-        return
-    for kind, payload in artifact_payloads.items():
-        summary = payload.get("summary", {})
-        lines.append(
-            f"- `{kind}` count={summary.get('artifact_count', 0)}"
-            f" types={dict(summary.get('artifact_type_counts', {}))}"
-        )
-        artifacts = payload.get("artifacts", [])
-        if not isinstance(artifacts, list):
-            continue
-        for artifact in artifacts[:3]:
-            if not isinstance(artifact, dict):
-                continue
-            lines.append(
-                f"  - `{artifact.get('artifact_type')}` `{artifact.get('path')}` provider=`{artifact.get('provider')}`"
-            )
-
-
-def append_timeline_rows(lines: list[str], timeline_payload: Mapping[str, object]) -> None:
-    summary = timeline_payload.get("summary", {})
-    events = timeline_payload.get("events", [])
-    if not isinstance(events, list) or not events:
-        lines.append("- none")
-        return
-    lines.extend(
-        [
-            f"- Event count: {summary.get('event_count', 0)}",
-            f"- Earliest event: `{summary.get('earliest_event_at')}`",
-            f"- Latest event: `{summary.get('latest_event_at')}`",
-        ]
-    )
-    for event in events[:15]:
-        if not isinstance(event, dict):
-            continue
-        lines.append(
-            f"- `{event.get('timestamp')}` `{event.get('source')}` `{event.get('event_type')}`"
-            f" `{event.get('path')}` — {event.get('summary')}"
-        )
-        matched_rules = event.get("matched_rules", [])
-        if isinstance(matched_rules, list) and matched_rules:
-            lines.append(f"  - matched_rules: {', '.join(str(rule_id) for rule_id in matched_rules)}")
-        ioc_hits = event.get("ioc_hits", [])
-        if isinstance(ioc_hits, list) and ioc_hits:
-            values = ", ".join(str(hit.get('value')) for hit in ioc_hits[:5] if isinstance(hit, dict))
-            lines.append(f"  - ioc_hits: {values}")
-
-
-def append_extract_rows(
-    lines: list[str],
-    *,
-    title: str,
-    payload: Mapping[str, object],
-    source_label: str,
-) -> None:
-    lines.extend([title, ""])
-    summary = payload.get("summary", {})
-    lines.append(
-        f"- selected={summary.get('selected_count', 0)} extracted={summary.get('extracted_count', 0)}"
-        f" skipped={summary.get('skipped_count', 0)} source={source_label}"
-    )
-    entries = payload.get("entries", [])
-    if isinstance(entries, list) and entries:
-        for entry in entries[:10]:
-            if not isinstance(entry, dict):
-                continue
-            lines.append(
-                f"  - `{entry.get('original_path')}` -> `{entry.get('extracted_path')}`"
-                f" size={entry.get('size')} sha256={entry.get('sha256')}"
-            )
-    else:
-        lines.append("  - none")

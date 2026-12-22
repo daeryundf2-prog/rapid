@@ -413,7 +413,6 @@ Current run modes:
 - per-step warning messages for empty outputs, read-only skips, capped extraction, or missing source paths
 
 `workflow` records the GUI-facing single-case pipeline contract (`run-workflow-contract-v1`). It maps low-level run steps into six analyst stages: `ingest`, `extract`, `parse`, `index`, `review`, and `report`. Each stage records status (`completed`, `warning`, `blocked`, or `pending`), contributing step names, output keys, warning messages, primary GUI tab/action, `handoff_outputs`, and `analyst_checklist`. The handoff rows name the exact output file, its user-facing role, recommended viewer, GUI action, and reportability note; checklist rows name the analyst verification item, severity, status, linked outputs, and next action. The top-level `analyst_checklist_summary` aggregates ready/warning/blocked/pending counts so the web workbench can show what must be opened or resolved before trusting the stage.
-`rapidtriage-run-report.md` also includes a "Workflow analyst checklist" section derived from the same contract. It records checklist status counts and stage verification items so exported markdown keeps the same verification obligations that the GUI shows.
 
 The web API also exposes `/api/runs/{run_id}/outputs/{output_name}/preview` (`run-output-preview-v1`) for bounded read-only output review. This preview route reuses the same safe renderer as source preview, rewrites the action URLs to run-output download routes, and marks the preview as a review aid rather than standalone proof.
 
@@ -458,7 +457,7 @@ The React workbench (`/v2`) reads the same run outputs through two additional br
 - `large_file_candidates`
 - `preferred_location_candidates`
 
-The generated `rapidtriage-run-report.md` is now a submission-oriented template with sections for case overview, processing transparency, key hits, `matched_rules`, `ioc_hits`, indicator pivots, related documents, artifact summary, timeline, extract results, and optional compare findings.
+`rapidtriage-run-report.md` is a Korean summary: case overview, processing limits, settings, warnings, skipped steps, one table row per step, counts, key hits, matched rules, IOC hits, indicators, related documents, artifacts, timeline and extraction results. Collectors that found nothing share one line.
 
 ## CLI help examples
 

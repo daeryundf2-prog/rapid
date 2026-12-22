@@ -1,4 +1,7 @@
-"""``rapidtriage --help``: the commands in the order an examiner uses them."""
+"""``rapidtriage --help``: the commands in the order an examiner uses them.
+
+``DEVELOPER_COMMANDS`` (release checks and engine measurements) work but are left out of the list.
+"""
 
 from __future__ import annotations
 
@@ -114,7 +117,6 @@ COMMAND_GROUPS: tuple[tuple[str, tuple[tuple[str, str], ...]], ...] = (
     ),
 )
 
-#: Release checks and engine measurements: they work but are left out of ``--help``.
 DEVELOPER_COMMANDS = frozenset(
     {"benchmark", "image-workflow-validate", "known-answer-qc", "validation", "worker-parse"}
 )

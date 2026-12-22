@@ -21,12 +21,12 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
     evidence_tz = timezone.get("evidence_timezone")
 
     lines = [
-        "# rapidtriage timeline report",
+        "# Rapid 타임라인",
         "",
-        f"- Generated at: `{payload.get('generated_at', '')}`",
-        f"- Events: {summary.get('event_count', 0)}",
-        f"- Earliest event: `{summary.get('earliest_event_at')}`",
-        f"- Latest event: `{summary.get('latest_event_at')}`",
+        f"- 작성 시각: `{payload.get('generated_at', '')}`",
+        f"- 이벤트: {summary.get('event_count', 0)}",
+        f"- 가장 이른 시각: `{summary.get('earliest_event_at')}`",
+        f"- 가장 늦은 시각: `{summary.get('latest_event_at')}`",
         *(
             [
                 f"- 시간대 미확정 현지 시각 범위: `{timezone.get('local_wall_clock_earliest')}` ~ "
@@ -84,34 +84,33 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
             "",
         ]
 
-    lines += ["## Inputs", ""]
+    lines += ["## 사용한 결과 파일", ""]
     if isinstance(inputs, dict):
-        for key in ("files", "docs", "artifacts"):
-            rows = inputs.get(key, [])
-            lines.append(f"### {key}")
-            if isinstance(rows, list) and rows:
-                for row in rows:
-                    lines.append(f"- `{row}`")
+        for key, label in (("files", "파일 목록"), ("docs", "문서 검색"), ("artifacts", "아티팩트")):
+            rows = [str(row) for row in inputs.get(key) or []]
+            folders = sorted({str(Path(row).parent) for row in rows})
+            if len(rows) > 1 and len(folders) == 1:
+                lines.append(f"- {label}: `{folders[0]}` 폴더의 파일 {len(rows)}개")
             else:
-                lines.append("- none")
-            lines.append("")
+                lines += [f"- {label}: `{row}`" for row in rows] or [f"- {label}: 없음"]
+        lines.append("")
 
-    lines.extend(["## Event type counts", ""])
+    lines.extend(["## 이벤트 종류별 건수", ""])
     event_type_counts = summary.get("event_type_counts", {})
     if isinstance(event_type_counts, dict) and event_type_counts:
         for name, count in sorted(event_type_counts.items()):
             lines.append(f"- `{name}`: {count}")
     else:
-        lines.append("- none")
+        lines.append("- 없음")
 
-    lines.extend(["", "## Timeline", ""])
+    lines.extend(["", "## 타임라인", ""])
     if isinstance(events, list) and events:
         for event in events:
             if not isinstance(event, dict):
                 continue
             lines.append(_event_line(event))
     else:
-        lines.append("- none")
+        lines.append("- 없음")
 
     return "\n".join(lines) + "\n"
 
@@ -208,15 +207,7 @@ def timeline_report_caveat(event: Mapping[str, object]) -> str:
     elif timezone_label and timezone_label != "UTC":
         bits.append(f"timezone={timezone_label}")
     if details.get("validation_required") is True:
-        bits.append("validation required")
-    reportability = details.get("reportability")
-    if isinstance(reportability, str) and reportability:
-        bits.append(f"reportability={reportability}")
-    blockers = details.get("blockers")
-    if isinstance(blockers, list):
-        visible = [str(item) for item in blockers[:3] if item]
-        if visible:
-            bits.append(f"blockers={', '.join(visible)}")
+        bits.append("원본 확인 필요")
     if not bits:
         return ""
-    return "Caveat: " + "; ".join(bits)
+    return "주의: " + "; ".join(bits)

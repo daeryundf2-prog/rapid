@@ -28,7 +28,7 @@ def register_evidence_image_commands(sub: argparse._SubParsersAction) -> None:
     e01_hash = sub.add_parser(
         "e01-hash",
         help="Compute streaming full-image hashes for E01/Ex01 evidence files",
-        description="Compute SHA256/SHA1/MD5 over the selected evidence image with progress checkpoints for report-grade hash evidence",
+        description="Compute SHA256/SHA1/MD5 over the selected evidence image with progress checkpoints",
     )
     e01_hash.add_argument("source", help="Path to the E01/Ex01 or raw image file to hash")
     e01_hash.add_argument("--output-dir", required=True, help="Directory for hash JSON, Markdown, and checkpoint outputs")

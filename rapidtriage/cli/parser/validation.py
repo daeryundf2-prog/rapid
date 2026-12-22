@@ -66,7 +66,7 @@ def register_trusted_diff_commands(sub: argparse._SubParsersAction) -> None:
         "--backlog-item",
         action="append",
         type=int,
-        help="Commercial-readiness backlog item number satisfied by a passing comparison; repeat for #1-#5 evidence",
+        help="Internal parser number to store in the report; repeat for several",
     )
     cross_tool.add_argument(
         "--tool-version",
@@ -100,8 +100,8 @@ def register_trusted_diff_commands(sub: argparse._SubParsersAction) -> None:
         "image-workflow-validate",
         help="Diff E01/RAW/virtual-disk/container workflow metadata against trusted exports",
         description=(
-            "Build the #22-#25 image workflow trusted-diff artifact used before report-grade "
-            "claims for E01/Ex01, RAW/split, VHD/VHDX/VMDK/VDI/QCOW, and vendor/export-first containers."
+            "Compare the image workflow record with a reference tool for "
+            "E01/Ex01, RAW/split, VHD/VHDX/VMDK/VDI/QCOW, and vendor/export-first containers."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=textwrap.dedent(
@@ -117,7 +117,7 @@ def register_trusted_diff_commands(sub: argparse._SubParsersAction) -> None:
         type=int,
         choices=(22, 23, 24, 25),
         required=True,
-        help="Commercial-readiness image workflow item: 22=E01/Ex01, 23=RAW/split, 24=virtual disk, 25=AD1/L01/AFF/XVA export workflow",
+        help="Image kind: 22=E01/Ex01, 23=RAW/split, 24=virtual disk, 25=AD1/L01/AFF/XVA export workflow",
     )
     image_workflow_validate.add_argument("--rapid-output", required=True, help="RapidTriage image workflow JSON/JSONL/CSV output")
     image_workflow_validate.add_argument("--trusted-output", required=True, help="Trusted tool/vendor workflow JSON/JSONL/CSV output")
