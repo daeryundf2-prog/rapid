@@ -298,6 +298,7 @@ class LivePhotoOrphan(Rule):
     """HEIC whose same-name MOV (Live Photo pair) is missing from the same folder of the file listing."""
 
     selector = IMAGES
+    needs = "file-listing"
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if not ctx.file_paths_known or extension(row.path()) not in {"heic", "heif"}:
@@ -314,7 +315,7 @@ class LivePhotoOrphan(Rule):
 
 @register("media.metadata_conflict")
 class MetadataConflict(Rule):
-    """EXIF DateTimeOriginal / DateTimeDigitized / XMP CreateDate / IPTC DateCreated disagree by more than ``tolerance_minutes``."""
+    """EXIF DateTimeOriginal / DateTimeDigitized / XMP CreateDate disagree by more than ``tolerance_minutes``."""
 
     selector = IMAGES
 
@@ -323,7 +324,6 @@ class MetadataConflict(Rule):
             "exif_datetime_original": parse_local_time(row.get("exif_datetime_original")),
             "exif_datetime_digitized": parse_local_time(row.get("exif_datetime_digitized")),
             "xmp_create_date": parse_local_time(row.get("xmp_create_date", "xmp_createdate")),
-            "iptc_date_created": parse_local_time(row.get("iptc_date_created")),
         }
         present = {key: value for key, value in values.items() if value is not None}
         if len(present) < 2:

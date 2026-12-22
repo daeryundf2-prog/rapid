@@ -302,7 +302,7 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
     lines = [
         "# rapidtriage run report",
         "",
-        "> Submission-ready markdown template generated from rapidtriage run results.",
+        "> Draft generated from rapidtriage run results. Review it against the source evidence before submission.",
         "",
         "## 사건 개요 / Case overview",
         "",
@@ -328,7 +328,7 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
         "## Processing transparency",
         "",
         f"- Profile: {processing['profile_label']}",
-        f"- Read-only: {processing['read_only']}",
+        f"- Read-only setting (no extracted copies saved; not a write blocker): {processing['read_only']}",
         f"- Dry run: {processing['dry_run']}",
         f"- Overwrite extracts: {processing['overwrite']}",
         f"- Resume/reuse outputs: {processing['resume']} ({processing['reused_output_count']} reused)",
@@ -434,8 +434,10 @@ def append_processing_sections(lines: list[str], processing: Mapping[str, object
                         f"- `{item.get('id', '')}` [{item.get('level', '')}]: {item.get('message', '')} ({item.get('detail', '')})"
                     )
             append_omitted_line(lines, shown=min(len(risk_checks), 10), total=len(risk_checks), source="실행 요약의 `silent_failure_detection.checks`")
-        else:
+        elif silent_failure.get("check_count"):
             lines.append("- No high-risk silent-failure checks were detected.")
+        else:
+            lines.append("- The run recorded no silent-failure checks.")
 
     lines.extend(["", "### Processing decisions / skipped, capped, reused", ""])
     if processing.get("decisions"):

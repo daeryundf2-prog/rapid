@@ -141,11 +141,11 @@ CASES = {
         },
     },
     "documents.pdf_incremental_update": {
-        "positive": {"rows": [doc("signed.pdf", application="Microsoft Word", pdf_eof_count=3)], "flagged": [0]},
+        "positive": {"rows": [doc("signed.pdf", application="Microsoft Word", incremental_update_count=2)], "flagged": [0]},
         # Single revision PDFs.
         "negative": {
             "rows": [
-                doc("plain.pdf", application="Microsoft Word", pdf_eof_count=1),
+                doc("plain.pdf", application="Microsoft Word"),
                 doc("export.pdf", application="Microsoft Word", incremental_update_count=0),
             ],
             "flagged": [],

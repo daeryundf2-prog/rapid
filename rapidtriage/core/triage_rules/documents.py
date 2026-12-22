@@ -193,18 +193,15 @@ class PdfCreatorProducer(Rule):
 
 @register("documents.pdf_incremental_update")
 class PdfIncrementalUpdate(Rule):
-    """PDF with more than one ``%%EOF`` (incremental updates after creation)."""
+    """PDF with cross-reference sections appended after the first save (incremental updates)."""
 
     selector = DOCUMENTS
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        count = row.number("pdf_eof_count", "eof_marker_count", "incremental_update_count")
-        if count is None:
+        updates = row.number("incremental_update_count")
+        if updates is None or updates < 1:
             return None
-        updates = int(count) - (0 if row.get("incremental_update_count") is not None else 1)
-        if updates < 1:
-            return None
-        return RuleResult(evidence(document=document_label(row), incremental_updates=updates))
+        return RuleResult(evidence(document=document_label(row), incremental_updates=int(updates)))
 
 
 @register("documents.tracked_authors_many")
@@ -214,7 +211,7 @@ class TrackedAuthorsMany(Rule):
     selector = DOCUMENTS
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        names = {str(item).strip() for item in as_list(row.get("tracked_change_authors", "revision_authors", "comment_authors")) if str(item).strip()}
+        names = {str(item).strip() for key in ("tracked_change_authors", "comment_authors") for item in as_list(row.get(key)) if str(item).strip()}
         if not names:
             return None
         author = _name(row.text("author"))

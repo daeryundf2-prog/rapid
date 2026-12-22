@@ -10354,6 +10354,17 @@
       "api": [],
       "context": "features/stages/ReviewPanel.tsx#ReviewPanel"
     },
+    "review-flags-not-evaluated": {
+      "label": "review-flags-not-evaluated",
+      "kind": "panel",
+      "selector": {
+        "testId": "review-flags-not-evaluated"
+      },
+      "route": "/v2/#/case/{runId}/review/board",
+      "shortcut": null,
+      "api": [],
+      "context": "features/stages/ReviewPanel.tsx#ReviewPanel"
+    },
     "review-flags-partial": {
       "label": "review-flags-partial",
       "kind": "panel",

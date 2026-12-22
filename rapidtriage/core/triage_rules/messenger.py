@@ -37,8 +37,12 @@ DELETED_STATES = frozenset({"deleted", "recovered", "wal", "freelist", "free-pag
 OUTGOING = frozenset({"out", "outgoing", "sent", "send", "from_me", "1", "true", "발신"})
 
 
+MESSAGE_TIME_KEYS = ("timestamp", "msg_time", "sent_at", "message_time", "date")
+_ZONE = re.compile(r"(?:[Zz]|[+-]\d{2}:?\d{2})$")
+
+
 def message_time(row: RowView) -> dt.datetime | None:
-    return row.time("timestamp", "msg_time", "sent_at", "message_time", "date")
+    return row.time(*MESSAGE_TIME_KEYS)
 
 
 def conversation(row: RowView) -> str:
@@ -101,10 +105,12 @@ class ServerClientSkew(Rule):
     selector = MESSAGES
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        server = row.time("server_timestamp", "receipt_server_timestamp", "server_time", "received_timestamp")
+        server = row.time("server_timestamp")
         client = message_time(row)
         if server is None or client is None:
             return None
+        if bool(_ZONE.search(row.text("server_timestamp"))) != bool(_ZONE.search(row.text(*MESSAGE_TIME_KEYS))):
+            return None  # WHY: one timestamp has a zone and the other does not: their difference is not known.
         skew = abs((server - client).total_seconds())
         if skew <= float(self.param("max_skew_minutes", 5)) * 60:
             return None
@@ -222,6 +228,7 @@ class AttachmentMissing(Rule):
     """Attachment metadata present but no file of that name in the run's file listing."""
 
     selector = MESSAGES
+    needs = "file-listing"
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if not ctx.file_paths_known:

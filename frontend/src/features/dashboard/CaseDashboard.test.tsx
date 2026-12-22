@@ -186,7 +186,7 @@ describe("CaseDashboard (접수)", () => {
     const evidence = card("증거 소스");
     await within(evidence).findByText("case1.E01");
     expect(evidence.textContent).toContain("2.0 GB");
-    expect(evidence.textContent).toContain("155 (파일 30 + 아티팩트 125)");
+    expect(evidence.textContent).toContain("155 (파일 후보 30 + 아티팩트 125)");
     expect(evidence.textContent).toContain("파티션 2 (NTFS, 1.0 GB)");
 
     const processing = card("케이스 처리 세부");
@@ -459,7 +459,7 @@ describe("CaseDashboard 사건 개요 (F6/F7/F9)", () => {
     expect(window.location.hash).toBe("#/case/r1/explore/artifacts/eventlog?types=eventlog-logon-session");
     const busiest = within(overview).getByTestId("overview-figures.button.busiest");
     await waitFor(() => expect(busiest.textContent).toContain("01:00~01:59"));
-    expect(busiest.textContent).toContain("10-12 (월) · 6건 (전체 9건의 67%)");
+    expect(busiest.textContent).toContain("10-12 (월) · 6건 (시각이 확정된 9건의 67%)");
     fireEvent.click(busiest);
     const route = useAppStore.getState().route;
     expect([route.collection, route.from]).toEqual(["timeline", "2026-10-12T01:00:00.000Z"]);

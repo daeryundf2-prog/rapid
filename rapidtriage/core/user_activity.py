@@ -151,7 +151,7 @@ ARTIFACT_ACTION_MAP: dict[str, dict[str, tuple[ArtifactActionRule, ...]]] = {
                 ("last_arrival_at",),
                 ("friendly_name", "device_class_id", "serial_number"),
                 app_literal="USB",
-                other_times=(("first_install_at", "처음 설치 시각"),),
+                other_times=(("first_install_at", "처음 설치 시각"), ("install_at", "설치 시각")),
             ),
         ),
     },

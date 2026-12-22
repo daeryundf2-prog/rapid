@@ -134,6 +134,9 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
 
 // --- 케이스 처리 세부 ---------------------------------------------------------
 
+/** WHY: evidence rows one card lists; the rest is counted under the list. */
+const ISSUE_LIST_LIMIT = 100;
+
 const PROVIDER_STATUS: Record<string, string> = {
   queued: "대기",
   running: "실행 중",
@@ -251,12 +254,15 @@ export function ProcessingCard({
             검증 이슈 {formatCount(issues.length)}건
           </summary>
           <ul className="dash-issues">
-            {issues.slice(0, 100).map((issue, index) => (
+            {issues.slice(0, ISSUE_LIST_LIMIT).map((issue, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: static read-only list
               <li key={index}>
                 <span className="mono">{String(issue.step ?? "")}</span> {String(issue.message ?? "")}
               </li>
             ))}
+            {issues.length > ISSUE_LIST_LIMIT ? (
+              <li>외 {formatCount(issues.length - ISSUE_LIST_LIMIT)}건이 더 있습니다</li>
+            ) : null}
           </ul>
         </details>
       ) : null}
@@ -303,7 +309,7 @@ export function EvidenceCard({
         <dt>항목 수</dt>
         <dd>
           {items !== undefined
-            ? `${formatCount(items)} (파일 ${formatCount(counts?.files ?? 0)} + 아티팩트 ${formatCount(counts?.artifacts ?? 0)})`
+            ? `${formatCount(items)} (파일 후보 ${formatCount(counts?.files ?? 0)} + 아티팩트 ${formatCount(counts?.artifacts ?? 0)})`
             : "처리 작업이 완료되면 표시됩니다"}
         </dd>
         <dt>선택 파티션</dt>
@@ -707,7 +713,7 @@ export function DisclosuresCard({ items, warnings }: { items: DisclosureItem[]; 
         <details className="dash-details">
           <summary>{warningsSummary(warnings)}</summary>
           <ul className="dash-issues">
-            {warnings.slice(0, 100).map((warning, index) => (
+            {warnings.slice(0, ISSUE_LIST_LIMIT).map((warning, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: static read-only list
               <li key={index} data-level={warning.level || undefined}>
                 <span className="mono">{warning.step ? stepNameLabel(String(warning.step)) : ""}</span>{" "}
@@ -715,6 +721,9 @@ export function DisclosuresCard({ items, warnings }: { items: DisclosureItem[]; 
                 {String(warning.message ?? "")}
               </li>
             ))}
+            {warnings.length > ISSUE_LIST_LIMIT ? (
+              <li>외 {formatCount(warnings.length - ISSUE_LIST_LIMIT)}건이 더 있습니다</li>
+            ) : null}
           </ul>
         </details>
       ) : null}
