@@ -442,8 +442,8 @@ class MediaAndNotificationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "wpndatabase.db"
             with contextlib.closing(sqlite3.connect(path)) as connection:
-                connection.execute("CREATE TABLE Notification (Id INTEGER, Payload TEXT, ArrivalTime INTEGER)")
-                connection.executemany("INSERT INTO Notification VALUES (?, 'x', 133923443475884436)", [(number,) for number in range(12)])
+                connection.execute("CREATE TABLE NotificationData (Id INTEGER, Payload TEXT, ArrivalTime INTEGER)")
+                connection.executemany("INSERT INTO NotificationData VALUES (?, 'x', 133923443475884436)", [(number,) for number in range(12)])
                 for number in range(3):
                     connection.execute(f"CREATE TABLE Other{number} (Value INTEGER)")
                 connection.commit()

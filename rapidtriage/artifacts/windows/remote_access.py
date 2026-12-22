@@ -232,7 +232,7 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
                     "string_samples": strings[:40],
                     "url_candidates": urls,
                     "ip_candidates": ips,
-                    # Log text timestamps carry no offset: kept as written, timezone unknown (TeamViewer lists are UTC).
+                    # WHY: evidence: log text times carry no offset, so the zone is unknown; TeamViewer lists are UTC.
                     "timestamp": log_times[0] if log_times else "",
                     "timestamp_source": time_source if log_times else "none-no-artifact-time",
                     "timestamp_kind": "event" if log_times else "",

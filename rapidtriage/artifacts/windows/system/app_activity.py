@@ -78,7 +78,7 @@ def build_activity_style_records(
 
 def build_activity_style_record(path: Path, artifact_type: str, source_format: str, root: Path) -> ArtifactRecord:
     stat_result = path.stat()
-    schema_inventory = sqlite_schema_inventory(path, event_row_limit=TIMELINE_ROW_LIMIT)
+    schema_inventory = sqlite_schema_inventory(path)
     profile_attribution = windows_user_profile_attribution(path, root=root)
     package_index = uwp_package_index(root)
     apply_profile_attribution_to_schema_inventory(schema_inventory, profile_attribution)
