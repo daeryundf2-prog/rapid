@@ -18,7 +18,7 @@ from .constants import (
     SourceReadError,
 )
 from .read import run_source_read
-from .sqlite_tables import sqlite_quote_identifier, sqlite_table_has_rowid
+from .sqlite_tables import quote_sqlite_identifier, sqlite_table_has_rowid
 from .values import (
     int_or_default,
     is_probably_binary,
@@ -309,13 +309,13 @@ def search_sqlite_source(
                 continue
             scanned_tables += 1
             searchable_columns += len(columns)
-            quoted_columns = ", ".join(sqlite_quote_identifier(column) for column in columns)
+            quoted_columns = ", ".join(quote_sqlite_identifier(column) for column in columns)
             has_rowid = sqlite_table_has_rowid(connection, table)
             rowid_select = "rowid AS __rapid_rowid, " if has_rowid else ""
             try:
                 rows = connection.execute(
                     f"SELECT {rowid_select}{quoted_columns} "
-                    f"FROM {sqlite_quote_identifier(table)} LIMIT ?",
+                    f"FROM {quote_sqlite_identifier(table)} LIMIT ?",
                     (max_rows - scanned_rows,),
                 )
             except sqlite3.Error:
@@ -372,7 +372,7 @@ def search_sqlite_source(
 
 def sqlite_searchable_columns(connection: sqlite3.Connection, table: str) -> list[str]:
     try:
-        rows = connection.execute(f"PRAGMA table_info({sqlite_quote_identifier(table)})").fetchall()
+        rows = connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table)})").fetchall()
     except sqlite3.Error:
         return []
     columns: list[str] = []

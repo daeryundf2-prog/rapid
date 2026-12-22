@@ -12,10 +12,6 @@ from .constants import DEFAULT_SQLITE_ROW_LIMIT, MAX_SQLITE_ROW_LIMIT, SourceRea
 from .values import normalize_limit, stable_json_hash
 
 
-def sqlite_quote_identifier(identifier: str) -> str:
-    return '"' + identifier.replace('"', '""') + '"'
-
-
 def build_sqlite_table_preview(
     source_path: Path,
     *,

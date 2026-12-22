@@ -34,21 +34,7 @@ def summarize_annotated_items(items: Sequence[Mapping[str, object]]) -> dict[str
             if not isinstance(hit, dict):
                 continue
             hit_counts[(str(hit.get("rule_id", "")), str(hit.get("type", "")), str(hit.get("value", "")))] += 1
-    return {
-        "matched_rules": sorted(matched_rules),
-        "matched_rule_count": len(matched_rules),
-        "ioc_hits": [
-            {
-                "rule_id": rule_id,
-                "type": hit_type,
-                "value": value,
-                "count": count,
-            }
-            for (rule_id, hit_type, value), count in sorted(hit_counts.items())
-            if rule_id and hit_type and value
-        ],
-        "ioc_hit_count": int(sum(hit_counts.values())),
-    }
+    return _annotation_summary(matched_rules, hit_counts)
 
 
 def summarize_payload_annotations(*payloads: Mapping[str, object]) -> dict[str, object]:
@@ -61,6 +47,10 @@ def summarize_payload_annotations(*payloads: Mapping[str, object]) -> dict[str, 
             if not isinstance(hit, dict):
                 continue
             hit_counts[(str(hit.get("rule_id", "")), str(hit.get("type", "")), str(hit.get("value", "")))] += int(hit.get("count", 1))
+    return _annotation_summary(matched_rules, hit_counts)
+
+
+def _annotation_summary(matched_rules: set[str], hit_counts: Counter[tuple[str, str, str]]) -> dict[str, object]:
     return {
         "matched_rules": sorted(matched_rules),
         "matched_rule_count": len(matched_rules),

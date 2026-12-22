@@ -6,6 +6,7 @@ import csv
 from pathlib import Path
 
 from .btree import sqlite_deleted_record_candidate_profile, sqlite_freeblock_profile
+from .wal_frames import iter_wal_page_profiles
 
 
 def sqlite_trusted_semantic_diff_profile(wal_info: dict[str, object], trusted_tool_profile: dict[str, object]) -> dict[str, object]:
@@ -82,18 +83,7 @@ def sqlite_read_trusted_csv_rows(path: Path, *, max_rows: int = 10_000) -> list[
 
 def sqlite_flatten_deleted_record_candidates(wal_info: dict[str, object]) -> list[dict[str, object]]:
     rows = []
-    frames = wal_info.get("frames")
-    if not isinstance(frames, list):
-        return rows
-    for frame in frames:
-        if not isinstance(frame, dict):
-            continue
-        page_profile = frame.get("page_profile")
-        if not isinstance(page_profile, dict):
-            continue
-        candidate_profile = page_profile.get("deleted_record_candidate_profile")
-        if not isinstance(candidate_profile, dict):
-            continue
+    for frame, candidate_profile in iter_wal_page_profiles(wal_info, "deleted_record_candidate_profile"):
         candidates = candidate_profile.get("candidates")
         if not isinstance(candidates, list):
             continue

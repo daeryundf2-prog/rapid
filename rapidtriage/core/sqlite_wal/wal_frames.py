@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import struct
+from collections.abc import Iterator
 from pathlib import Path
 
 from .btree import sqlite_page_profile
@@ -79,37 +80,30 @@ def missing_wal_info(wal_path: Path) -> dict[str, object]:
     return {"path": str(wal_path), "exists": False, "status": "missing", "frames": []}
 
 
-def sqlite_wal_freeblock_preview_count(wal_info: dict[str, object]) -> int:
+def iter_wal_page_profiles(
+    wal_info: dict[str, object], name: str
+) -> Iterator[tuple[dict[str, object], dict[str, object]]]:
+    """Each frame whose page profile has the named sub-profile, with that sub-profile."""
     frames = wal_info.get("frames")
     if not isinstance(frames, list):
-        return 0
-    total = 0
+        return
     for frame in frames:
-        if not isinstance(frame, dict):
-            continue
-        page_profile = frame.get("page_profile")
-        if not isinstance(page_profile, dict):
-            continue
-        freeblock_profile = page_profile.get("freeblock_profile")
-        if isinstance(freeblock_profile, dict):
-            total += int(freeblock_profile.get("freeblock_count") or 0)
-    return total
+        page_profile = frame.get("page_profile") if isinstance(frame, dict) else None
+        profile = page_profile.get(name) if isinstance(page_profile, dict) else None
+        if isinstance(profile, dict):
+            yield frame, profile
+
+
+def sqlite_wal_freeblock_preview_count(wal_info: dict[str, object]) -> int:
+    return sum(
+        int(profile.get("freeblock_count") or 0)
+        for _frame, profile in iter_wal_page_profiles(wal_info, "freeblock_profile")
+    )
 
 
 def sqlite_wal_schema_mapped_record_count(wal_info: dict[str, object]) -> int:
-    frames = wal_info.get("frames")
-    if not isinstance(frames, list):
-        return 0
     total = 0
-    for frame in frames:
-        if not isinstance(frame, dict):
-            continue
-        page_profile = frame.get("page_profile")
-        if not isinstance(page_profile, dict):
-            continue
-        cell_profile = page_profile.get("cell_profile")
-        if not isinstance(cell_profile, dict):
-            continue
+    for _frame, cell_profile in iter_wal_page_profiles(wal_info, "cell_profile"):
         cells = cell_profile.get("cells")
         if not isinstance(cells, list):
             continue
@@ -118,21 +112,10 @@ def sqlite_wal_schema_mapped_record_count(wal_info: dict[str, object]) -> int:
 
 
 def sqlite_wal_deleted_record_candidate_count(wal_info: dict[str, object]) -> int:
-    frames = wal_info.get("frames")
-    if not isinstance(frames, list):
-        return 0
-    total = 0
-    for frame in frames:
-        if not isinstance(frame, dict):
-            continue
-        page_profile = frame.get("page_profile")
-        if not isinstance(page_profile, dict):
-            continue
-        candidate_profile = page_profile.get("deleted_record_candidate_profile")
-        if not isinstance(candidate_profile, dict):
-            continue
-        total += int(candidate_profile.get("candidate_count") or 0)
-    return total
+    return sum(
+        int(profile.get("candidate_count") or 0)
+        for _frame, profile in iter_wal_page_profiles(wal_info, "deleted_record_candidate_profile")
+    )
 
 
 def annotate_wal_records_with_schema(wal_info: dict[str, object], schema_profile: dict[str, object]) -> dict[str, object]:
