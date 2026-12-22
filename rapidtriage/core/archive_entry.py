@@ -20,6 +20,7 @@ from .image_io import PILLOW_HEADER_ONLY_FORMATS, webp_size_from_prefix
 from .source_reader import (
     AMBIGUOUS_ENTRY_MESSAGE,
     ARCHIVED_SOURCE_SEPARATOR,
+    ZIP_DOS_TIMEZONE,
     SourceReadError,
     find_zip_entry,
     zip_info_modified_at,
@@ -309,6 +310,7 @@ def list_archive_entries(
                 "size": info.file_size,
                 "compressed_size": info.compress_size,
                 "modified_at": zip_info_modified_at(info),
+                "modified_at_timezone": ZIP_DOS_TIMEZONE,
                 "encrypted": bool(info.flag_bits & 0x1),
                 "nested_archive": own == "archive",
                 "openable": reason is None,

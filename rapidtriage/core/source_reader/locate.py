@@ -86,6 +86,6 @@ def find_zip_entry(
 
 def zip_info_modified_at(info: zipfile.ZipInfo) -> str:
     try:
-        return dt.datetime(*info.date_time, tzinfo=dt.timezone.utc).isoformat()
+        return dt.datetime(*info.date_time).isoformat()
     except (TypeError, ValueError):
         return ""

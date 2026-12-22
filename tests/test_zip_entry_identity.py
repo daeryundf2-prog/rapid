@@ -67,3 +67,16 @@ class ZipEntryIdentityTests(unittest.TestCase):
                 build_archived_source_preview(path, entry_name="NOTES.txt", max_chars=100, hex_bytes=20)
             _, metadata = build_archived_source_preview(path, entry_name="OTHER.txt", max_chars=100, hex_bytes=20)
             self.assertEqual(metadata["archive_entry_index"], 2)
+
+    def test_dos_time_is_not_called_utc(self):
+        """APPNOTE 4.4.6: an entry has an MS-DOS date and time, the writer's wall clock without a time zone."""
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "seoul.zip"
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(zipfile.ZipInfo("memo.txt", (2024, 5, 1, 9, 30, 2)), "x")
+            listed = list_archive_entries(path, offset=0, limit=1)["entries"][0]
+            self.assertEqual((listed["modified_at"], listed["modified_at_timezone"]), ("2024-05-01T09:30:02", "local-unknown"))
+            self.assertEqual(resolve_archive_entry(path, "memo.txt").modified_at, "2024-05-01T09:30:02")
+            _, metadata = build_archived_source_preview(path, entry_name="memo.txt", max_chars=100, hex_bytes=20)
+            self.assertEqual(metadata["archive_entry_modified_at"], "2024-05-01T09:30:02")
+            self.assertEqual(metadata["archive_entry_modified_at_timezone"], "local-unknown")

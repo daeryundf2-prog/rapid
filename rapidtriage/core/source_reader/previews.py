@@ -15,6 +15,7 @@ from .constants import (
     DEFAULT_MAX_TEXT_CHARS,
     MAX_ARCHIVED_SOURCE_ENTRY_BYTES,
     SOURCE_READ_PROFILE_VERSION,
+    ZIP_DOS_TIMEZONE,
     SourceReadError,
 )
 from .locate import find_zip_entry, zip_info_modified_at
@@ -96,6 +97,7 @@ def build_archived_source_preview(
         "archive_entry_compressed_size": info.compress_size,
         "archive_entry_crc32": f"{info.CRC:08x}",
         "archive_entry_modified_at": zip_info_modified_at(info),
+        "archive_entry_modified_at_timezone": ZIP_DOS_TIMEZONE,
         "entry_hashes": entry_hashes,
         "source_path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{info.filename}",
         "large_data_controls": {
