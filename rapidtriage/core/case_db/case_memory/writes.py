@@ -97,6 +97,63 @@ def _source_payload(source: MemorySource, verdict: Mapping[str, object]) -> dict
     }
 
 
+def _insert_sources(
+    connection: sqlite3.Connection, case_id: str, entry_id: int, cited: Sequence[MemorySource]
+) -> list[dict[str, object]]:
+    """Store the cited rows with their verdict at this moment (a carried source keeps its original one)."""
+    sources: list[dict[str, object]] = []
+    for ordinal, source in enumerate(cited):
+        if source.original_verdict is None:
+            verdict = current_verdict(connection, case_id, source.target_type, source.target_id)
+        else:
+            status, version = source.original_verdict
+            verdict = {"status": status, "version": version}
+        payload = _source_payload(source, verdict)
+        connection.execute(
+            """
+            INSERT INTO case_memory_source (
+                entry_id, ordinal, collection, kind, locator, target_type, target_id, row_sha256,
+                event_type, row_time, verdict_status, verdict_version
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                entry_id,
+                ordinal,
+                source.collection,
+                source.kind,
+                source.locator,
+                source.target_type,
+                source.target_id,
+                source.row_sha256,
+                source.event_type,
+                source.row_time,
+                str(verdict["status"]),
+                int(verdict["version"]),  # type: ignore[call-overload]
+            ),
+        )
+        sources.append(payload)
+    return sources
+
+
+def _supersede_entry(
+    connection: sqlite3.Connection, case_id: str, superseded: sqlite3.Row, citation_id: str, *, actor: str, timestamp: str
+) -> None:
+    reason = f"{citation_id}(으)로 대체"
+    connection.execute(
+        "UPDATE case_memory_entry SET state = 'superseded', closed_at = ?, closed_by = ?, close_reason = ? WHERE id = ?",
+        (timestamp, actor, reason, int(superseded["id"])),
+    )
+    _event(
+        connection, case_id, int(superseded["id"]), action="superseded", actor=actor, at=timestamp,
+        reason=reason, payload={"superseded_by": citation_id},
+    )
+    _audit(
+        connection, case_id, actor=actor, action="memory.superseded", citation_id=str(superseded["citation_id"]),
+        timestamp=timestamp, params={"superseded_by": citation_id, "reason": reason},
+    )
+
+
 def write_entries(
     connection: sqlite3.Connection,
     case_id: str,
@@ -165,38 +222,7 @@ def write_entries(
             ),
         )
         entry_id = int(cursor.lastrowid or 0)
-        sources: list[dict[str, object]] = []
-        for ordinal, source in enumerate(draft.sources):
-            if source.original_verdict is None:
-                verdict = current_verdict(connection, case_id, source.target_type, source.target_id)
-            else:
-                status, version = source.original_verdict
-                verdict = {"status": status, "version": version}
-            payload = _source_payload(source, verdict)
-            connection.execute(
-                """
-                INSERT INTO case_memory_source (
-                    entry_id, ordinal, collection, kind, locator, target_type, target_id, row_sha256,
-                    event_type, row_time, verdict_status, verdict_version
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    entry_id,
-                    ordinal,
-                    source.collection,
-                    source.kind,
-                    source.locator,
-                    source.target_type,
-                    source.target_id,
-                    source.row_sha256,
-                    source.event_type,
-                    source.row_time,
-                    str(verdict["status"]),
-                    int(verdict["version"]),  # type: ignore[call-overload]
-                ),
-            )
-            sources.append(payload)
+        sources = _insert_sources(connection, case_id, entry_id, draft.sources)
         extra = dict(payloads[index]) if payloads is not None and index < len(payloads) else {}
         created_payload = {"source_count": len(sources), **extra}
         if draft.supersedes:
@@ -226,19 +252,7 @@ def write_entries(
             },
         )
         if superseded is not None:
-            reason = f"{citation_id}(으)로 대체"
-            connection.execute(
-                "UPDATE case_memory_entry SET state = 'superseded', closed_at = ?, closed_by = ?, close_reason = ? WHERE id = ?",
-                (timestamp, author, reason, int(superseded["id"])),
-            )
-            _event(
-                connection, case_id, int(superseded["id"]), action="superseded", actor=author, at=timestamp,
-                reason=reason, payload={"superseded_by": citation_id},
-            )
-            _audit(
-                connection, case_id, actor=author, action="memory.superseded", citation_id=str(superseded["citation_id"]),
-                timestamp=timestamp, params={"superseded_by": citation_id, "reason": reason},
-            )
+            _supersede_entry(connection, case_id, superseded, citation_id, actor=author, timestamp=timestamp)
         written.append(_entry_payload(_entry_row(connection, case_id, citation_id), sources))
     return written
 

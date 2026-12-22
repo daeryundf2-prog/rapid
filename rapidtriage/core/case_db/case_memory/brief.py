@@ -250,6 +250,83 @@ def build_brief(
         connection.execute("RELEASE SAVEPOINT case_memory_brief")
 
 
+def _brief_header(
+    case_id: str,
+    counts: Mapping[str, int],
+    by_kind: Mapping[str, int],
+    stale: Sequence[Mapping[str, object]],
+    *,
+    budget: int,
+    reserve: int,
+) -> list[str]:
+    """Title, counts and the changed-verdict warnings that fit ``budget`` beside ``reserve`` tokens."""
+    header = [
+        "# 케이스 메모 브리프(분석 메모·작업 기록이며 증거가 아님. 행의 판정은 검토 표시가 정본)",
+        f"케이스 {case_id} · 활성 {counts['active']}건(남은 일 {by_kind['open_item']} · 결정 {by_kind['decision']} · "
+        f"사실 {by_kind['fact']} · 가설 {by_kind['hypothesis']}) · 대체 {counts['superseded']} · 철회 {counts['withdrawn']} · "
+        f"완료 {counts['done']}",
+        "보고서에 쓸 사실은 memory-get?verify=true로 근거 행(해시·현재 판정)을 다시 확인한다.",
+    ]
+    if stale:
+        header.append(f"⚠ 근거 행 판정 변경 {len(stale)}건:")
+    warning_reserve = estimate_tokens(f"\n- 외 {len(stale)}건(memory-get으로 확인)") if stale else 0
+    header_chars = len("\n".join(header))
+    over = header_chars - int((budget - reserve - warning_reserve) / TOKENS_PER_CHAR)
+    if over > 0:
+        # WHY: imported case identifiers (source record names) may be longer than the entire brief.
+        short_id = case_id[:max(0, len(case_id) - over - 1)] + "…"
+        header[1] = f"케이스 {short_id}" + header[1].removeprefix(f"케이스 {case_id}")
+
+    shown = 0
+    for item in stale[:BRIEF_STALE_LINES]:
+        detail = (
+            f"- {item['citation_id']} {item['collection']} {item['locator']}: 작성 당시 {item['was']} → 지금 {item['now']}"
+            f" ({item['by']}, {str(item['at'])[:19]}Z)"
+        )
+        remaining_reserve = warning_reserve if shown + 1 < len(stale) else 0
+        if estimate_tokens("\n".join([*header, detail])) + reserve + remaining_reserve > budget:
+            break
+        header.append(detail)
+        shown += 1
+    if shown < len(stale):
+        header.append(f"- 외 {len(stale) - shown}건(memory-get으로 확인)")
+    return header
+
+
+def _add_brief_entries(
+    lines: list[str], active: Sequence[Mapping[str, object]], *, budget: int, reserve: int
+) -> tuple[list[str], list[str], int]:
+    """Append each entry in full, else as one line; ``(full ids, one-line ids, entries left out)``."""
+    used = estimate_tokens("\n".join(lines))
+    included: list[str] = []
+    one_line: list[str] = []
+    omitted = 0
+    for kind in BRIEF_ORDER:
+        group = [entry for entry in active if entry["kind"] == kind]
+        if not group:
+            continue
+        title = _GROUP_TITLES[kind]
+        title_cost = estimate_tokens("\n" + title)
+        titled = False
+        for entry in group:
+            for render, bucket in ((_full_line, included), (_one_line, one_line)):
+                rendered = render(entry)
+                cost = estimate_tokens("\n" + rendered) + (0 if titled else title_cost)
+                if used + cost + reserve <= budget:
+                    if not titled:
+                        lines.append(title)
+                        titled = True
+                    lines.append(rendered)
+                    used += cost
+                    bucket.append(str(entry["citation_id"]))
+                    break
+            else:
+                omitted += 1
+    if omitted:
+        lines.append(f"생략 {omitted}건: memory-search(q·kind)로 찾는다.")
+    return included, one_line, omitted
+
+
 def _build_brief_snapshot(
     connection: sqlite3.Connection, case_id: str, budget: int, since: str
 ) -> dict[str, object]:
@@ -282,66 +359,9 @@ def _build_brief_snapshot(
         return {**base, "since": since.strip(), "unchanged": unchanged, "changes_since": changes, "text": text,
                 "estimated_tokens": estimate_tokens(text), "omitted_count": omitted}
     stale = stale_sources(connection, case_id, active, verdicts=verdicts) if present else []
-    header = [
-        "# 케이스 메모 브리프(분석 메모·작업 기록이며 증거가 아님. 행의 판정은 검토 표시가 정본)",
-        f"케이스 {case_id} · 활성 {counts['active']}건(남은 일 {by_kind['open_item']} · 결정 {by_kind['decision']} · "
-        f"사실 {by_kind['fact']} · 가설 {by_kind['hypothesis']}) · 대체 {counts['superseded']} · 철회 {counts['withdrawn']} · "
-        f"완료 {counts['done']}",
-        "보고서에 쓸 사실은 memory-get?verify=true로 근거 행(해시·현재 판정)을 다시 확인한다.",
-    ]
     reserve = estimate_tokens(f"\n생략 {len(active)}건: memory-search(q·kind)로 찾는다.") if active else 0
-    if stale:
-        header.append(f"⚠ 근거 행 판정 변경 {len(stale)}건:")
-    warning_reserve = estimate_tokens(f"\n- 외 {len(stale)}건(memory-get으로 확인)") if stale else 0
-    header_chars = len("\n".join(header))
-    over = header_chars - int((budget - reserve - warning_reserve) / TOKENS_PER_CHAR)
-    if over > 0:
-        # WHY: imported case identifiers (source record names) may be longer than the entire brief.
-        short_id = case_id[:max(0, len(case_id) - over - 1)] + "…"
-        header[1] = f"케이스 {short_id}" + header[1].removeprefix(f"케이스 {case_id}")
-
-    shown = 0
-    for item in stale[:BRIEF_STALE_LINES]:
-        detail = (
-            f"- {item['citation_id']} {item['collection']} {item['locator']}: 작성 당시 {item['was']} → 지금 {item['now']}"
-            f" ({item['by']}, {str(item['at'])[:19]}Z)"
-        )
-        remaining_reserve = warning_reserve if shown + 1 < len(stale) else 0
-        if estimate_tokens("\n".join([*header, detail])) + reserve + remaining_reserve > budget:
-            break
-        header.append(detail)
-        shown += 1
-    if shown < len(stale):
-        header.append(f"- 외 {len(stale) - shown}건(memory-get으로 확인)")
-
-    lines = header
-    used = estimate_tokens("\n".join(lines))
-    included: list[str] = []
-    one_line: list[str] = []
-    omitted = 0
-    for kind in BRIEF_ORDER:
-        group = [entry for entry in active if entry["kind"] == kind]
-        if not group:
-            continue
-        title = _GROUP_TITLES[kind]
-        title_cost = estimate_tokens("\n" + title)
-        titled = False
-        for entry in group:
-            for render, bucket in ((_full_line, included), (_one_line, one_line)):
-                rendered = render(entry)
-                cost = estimate_tokens("\n" + rendered) + (0 if titled else title_cost)
-                if used + cost + reserve <= budget:
-                    if not titled:
-                        lines.append(title)
-                        titled = True
-                    lines.append(rendered)
-                    used += cost
-                    bucket.append(str(entry["citation_id"]))
-                    break
-            else:
-                omitted += 1
-    if omitted:
-        lines.append(f"생략 {omitted}건: memory-search(q·kind)로 찾는다.")
+    lines = _brief_header(case_id, counts, by_kind, stale, budget=budget, reserve=reserve)
+    included, one_line, omitted = _add_brief_entries(lines, active, budget=budget, reserve=reserve)
     text = "\n".join(lines)
     return {
         **base,
