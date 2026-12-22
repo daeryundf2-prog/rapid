@@ -53,8 +53,24 @@ class ChatTextTests(unittest.TestCase):
             with self.subTest(text=text):
                 self.assertEqual(classify.clean_message_text(text, 200), (expected, "html", False))
 
+    def test_a_link_keeps_its_target(self) -> None:
+        """Teams and Skype write links as ``<a href>``; they read like Slack's ``<target|label>``, and a label that
+        is the target itself is not repeated."""
+        for text, expected in (
+            ('<p>see <a href="https://evil.example/x?a=1&amp;b=2" rel="noreferrer">the <b>plan</b></a>, ok</p>', "see <https://evil.example/x?a=1&b=2|the plan>, ok"),
+            ('<a href="https://evil.example/">https://evil.example/</a>', "<https://evil.example/>"),
+            ('<a href="https://e.example/?a&amp;b">https://e.example/?a&b</a>', "<https://e.example/?a&b>"),
+            ("<a title='x' HREF = 'mailto:a@example.test'>a@example.test</a>", "<mailto:a@example.test|a@example.test>"),
+            ('<a href="https://a.example"><img src="x"></a>', "<https://a.example>"),
+            ('<a href="https://a.example">one <a href="https://b.example">two</a>', "<https://a.example|one><https://b.example|two>"),
+            ('go <a href="https://a.example">rest of the text', "go <https://a.example> rest of the text"),
+            ('<a id="top">heading</a>', "heading"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(classify.clean_message_text(text, 200), (expected, "html", False))
+
     def test_damaged_markup_takes_linear_time(self) -> None:
-        for piece in ("<!--", "<a b='", '<a b="', "<a ", "<a b=' q=\" ", "<!doctype "):
+        for piece in ('<a href="x">', '<a href="x">y</a>', "<!--", "<a b='", '<a b="', "<a ", "<a b=' q=\" ", "<!doctype "):
             with self.subTest(piece=piece):
                 started = time.process_time()
                 strip_certain_tags(piece * (400_000 // len(piece)) + ">")

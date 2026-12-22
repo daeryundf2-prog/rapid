@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import html
 import re
 
 # WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
@@ -34,6 +35,9 @@ def strip_certain_tags(text: str) -> tuple[str, bool]:
     holds both its start and its end tag, or it is one of ``_LONE_TAGS`` (tags that need no end tag, or that a
     cut fragment often holds without one). Everything else stays verbatim: ``a < 5 and b > 3``, ``<b and c>``,
     an address in angle brackets, Slack's ``<https://host|label>`` and ``<@U123>``.
+
+    A link keeps its target in Slack's form: ``<a href="https://host">label</a>`` becomes ``<https://host|label>``,
+    and ``<https://host>`` when the label is the target itself.
     """
     if "<" not in text or ">" not in text:
         return text, False
@@ -44,16 +48,41 @@ def strip_certain_tags(text: str) -> tuple[str, bool]:
             (closed if match["close"] else opened).add(match["name"].lower())
     certain = _LONE_TAGS | (opened & closed)
     found = False
+    pieces: list[str] = []
+    target, label_start = "", 0
+    position = 0
 
-    def replace(match: re.Match[str]) -> str:
-        nonlocal found
-        if match["name"]:
-            attributes = match["attributes"]
-            if any(not value and key.lower() not in _FLAG_ATTRIBUTES for key, value in _ATTRIBUTE_RE.findall(attributes)):
-                return match[0]
-            if not match["empty"] and '"' not in attributes and "'" not in attributes and match["name"].lower() not in certain:
-                return match[0]
+    def end_link() -> None:
+        nonlocal target
+        if target:
+            label = " ".join("".join(pieces[label_start:]).split())
+            del pieces[label_start:]
+            same = not label or html.unescape(label) == html.unescape(target)
+            pieces.append(f"<{target}>" if same else f"<{target}|{label}>")
+            target = ""
+
+    for match in _TAG_RE.finditer(text):
+        name = (match["name"] or "").lower()
+        attributes = _ATTRIBUTE_RE.findall(match["attributes"] or "")
+        if name:
+            if any(not value and key.lower() not in _FLAG_ATTRIBUTES for key, value in attributes):
+                continue
+            quoted = '"' in match["attributes"] or "'" in match["attributes"]
+            if not match["empty"] and not quoted and name not in certain:
+                continue
         found = True
-        return " "
-
-    return _TAG_RE.sub(replace, text), found
+        pieces.append(text[position : match.start()])
+        position = match.end()
+        if name != "a":
+            pieces.append(" ")
+            continue
+        end_link()
+        if not match["close"]:
+            values = (value.split("=", 1)[1].strip().strip("\"'").strip() for key, value in attributes if key.lower() == "href" and value)
+            target = " ".join(next(values, "").split())
+            label_start = len(pieces)
+    if target:
+        # WHY: a link that evidence cut before its end tag has no label; the text behind it may be the rest of the message.
+        pieces.insert(label_start, f"<{target}> ")
+    pieces.append(text[position:])
+    return "".join(pieces), found
