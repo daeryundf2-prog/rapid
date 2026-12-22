@@ -551,5 +551,24 @@ class LegacyLogDisclosureTests(CollectorTestCase):
         self.assertNotIn("새로운 시퀀스는 없습니다", str(message))
 
 
+class DirtyHiveTests(unittest.TestCase):
+    def test_dirty_state(self) -> None:
+        """regf "Dirty state of a hive": dirty when the sequence numbers differ or the base block checksum is wrong."""
+        from rapidtriage.artifacts.windows.registry import parse_registry_hive_header
+
+        for name, sequence, damage, dirty, valid in (
+            ("clean", (7, 7), False, False, True),
+            ("mid write", (8, 7), False, True, True),
+            ("first write", (1, 0), False, True, True),
+            ("damaged base block", (7, 7), True, True, False),
+        ):
+            header = bytearray(HiveWriter().build(Key("ROOT"), sequence=sequence)[:4096])
+            if damage:
+                header[40] ^= 0x10
+            with self.subTest(state=name):
+                parsed = parse_registry_hive_header(bytes(header))
+                self.assertEqual((parsed["dirty"], parsed["base_block_checksum_valid"]), (dirty, valid))
+
+
 if __name__ == "__main__":
     unittest.main()

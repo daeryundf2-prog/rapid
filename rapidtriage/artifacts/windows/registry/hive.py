@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import struct
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -44,7 +45,16 @@ from .values import (
 # ---------------------------------------------------------------------------
 
 
+def registry_base_block_checksum(header: bytes) -> int:
+    """XOR-32 of the first 508 bytes of a base block; 0 is stored as 1 and 0xFFFFFFFF as 0xFFFFFFFE."""
+    checksum = 0
+    for (word,) in struct.iter_unpack("<I", header[:508]):
+        checksum ^= word
+    return {0: 1, 0xFFFFFFFF: 0xFFFFFFFE}.get(checksum, checksum)
+
+
 def parse_registry_hive_header(header: bytes) -> dict[str, object]:
+    """Fields of a base block; the hive is dirty when its last write did not end or its checksum is wrong."""
     valid = header.startswith(REGISTRY_HIVE_SIGNATURE)
     sequence_primary = read_u32(header, 4)
     sequence_secondary = read_u32(header, 8)
@@ -58,11 +68,12 @@ def parse_registry_hive_header(header: bytes) -> dict[str, object]:
     clustering_factor = read_u32(header, 44)
     embedded_name = decode_utf16le_string(header[48:112])
     checksum = read_u32(header, 508)
+    checksum_valid = len(header) >= 512 and checksum == registry_base_block_checksum(header)
     return {
         "regf_valid": valid,
         "sequence_primary": sequence_primary,
         "sequence_secondary": sequence_secondary,
-        "dirty": bool(sequence_primary and sequence_secondary and sequence_primary != sequence_secondary),
+        "dirty": valid and (sequence_primary != sequence_secondary or not checksum_valid),
         "last_written_at": timestamp,
         "major_version": major,
         "minor_version": minor,
@@ -73,6 +84,7 @@ def parse_registry_hive_header(header: bytes) -> dict[str, object]:
         "clustering_factor": clustering_factor,
         "embedded_name": embedded_name,
         "base_block_checksum": checksum,
+        "base_block_checksum_valid": checksum_valid,
     }
 
 

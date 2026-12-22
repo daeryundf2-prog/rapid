@@ -937,7 +937,10 @@ def build_minimal_registry_hive(timestamp: datetime, embedded_name: str, strings
     header[40:44] = (4096).to_bytes(4, "little")
     header[44:48] = (1).to_bytes(4, "little")
     header[48:112] = embedded_name.encode("utf-16le")[:64].ljust(64, b"\x00")
-    header[508:512] = (0x12345678).to_bytes(4, "little")
+    checksum = 0
+    for offset in range(0, 508, 4):
+        checksum ^= int.from_bytes(header[offset : offset + 4], "little")
+    header[508:512] = checksum.to_bytes(4, "little")
     has_run_string = any("Run" in value for value in strings)
     root_name = "Software" if has_run_string else embedded_name
     child_name = "Run" if has_run_string else f"{embedded_name[:16]}Key"
