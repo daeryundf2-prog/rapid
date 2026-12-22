@@ -54,14 +54,32 @@ CASES = {
     "execution.suspicious_path": {
         "positive": {
             "rows": [
-                trace("amcache-entry", r"C:\Users\user1\AppData\Local\Temp\x1\dropper.exe"),
+                trace("bam-entry", r"\Device\HarddiskVolume3\Users\user1\AppData\Local\Temp\x1\dropper.exe"),
                 # Decoded Prefetch (MAM, parser v10): the path comes from referenced_files.
                 prefetch("DROPPER.EXE", r"USERS\USER1\DOWNLOADS"),
             ],
             "flagged": [0, 1],
         },
         # Per-user installed app (AppData\Local\Programs): excluded by the catalogue's exclude_markers.
-        "negative": {"rows": [trace("amcache-entry", r"C:\Users\user1\AppData\Local\Programs\VendorApp\vendorapp.exe")], "flagged": []},
+        # WHY: the Amcache artifact shows that the file was there, not that it ran.
+        "negative": {
+            "rows": [
+                trace("bam-entry", r"\Device\HarddiskVolume3\Users\user1\AppData\Local\Programs\VendorApp\vendorapp.exe"),
+                trace("amcache-entry", r"C:\Users\user1\AppData\Local\Temp\x1\dropper.exe"),
+            ],
+            "flagged": [],
+        },
+    },
+    "execution.presence_suspicious_path": {
+        "positive": {"rows": [trace("amcache-entry", r"C:\Users\user1\AppData\Local\Temp\x1\dropper.exe")], "flagged": [0]},
+        # WHY: artifact paths nobody chose: a folder the installer named itself below Temp, and a per-user installed app.
+        "negative": {
+            "rows": [
+                trace("shimcache-entry", r"C:\Users\user1\AppData\Local\Temp\GUMA150.tmp\GoogleUpdate.exe"),
+                trace("amcache-entry", r"C:\Users\user1\AppData\Local\Programs\VendorApp\vendorapp.exe"),
+            ],
+            "flagged": [],
+        },
     },
     "execution.runcount_spike": {
         "positive": {"rows": [prefetch("TOOL.EXE", r"USERS\USER1\DESKTOP", BURST)], "flagged": [0]},
