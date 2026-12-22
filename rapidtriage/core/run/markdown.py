@@ -203,7 +203,7 @@ def build_disclosure_section(disclosures: Mapping[str, object]) -> str:
             lines.append(f"- {label}: `{registry.get(key)}`")
     tools = disclosures.get("missing_tools") if isinstance(disclosures.get("missing_tools"), Mapping) else {}
     missing = [f"{name} — {info.get('note')}" for name, info in tools.items() if isinstance(info, Mapping) and not info.get("available")]
-    lines.append("- 누락 도구: " + ("; ".join(missing) if missing else "없음"))
+    lines.append("- 누락 도구: " + ("; ".join(missing) if missing else "없음" if tools else "확인 기록 없음"))
     caps = disclosures.get("caps") if isinstance(disclosures.get("caps"), Mapping) else {}
     if caps:
         lines.append("- 상한/절단 적용 단계 (결과가 전수가 아님):")
@@ -211,7 +211,7 @@ def build_disclosure_section(disclosures: Mapping[str, object]) -> str:
             shown = ", ".join(str(item) for item in list(flags)[:8])
             lines.append(f"  - `{step}`: {shown}")
     else:
-        lines.append("- 상한/절단 적용 단계: 없음")
+        lines.append("- 상한/절단 적용 단계: " + ("없음" if "caps" in disclosures else "기록 없음"))
     excluded = disclosures.get("timeline_excluded") if isinstance(disclosures.get("timeline_excluded"), Mapping) else {}
     if excluded:
         lines.append(

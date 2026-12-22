@@ -24,6 +24,8 @@ from rapidtriage.core.case_db.run_locator import canonical_run_case
 from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.jobs import RunJobStore
 from rapidtriage.core.report_markdown import inline_segments
+from rapidtriage.core.reporting import append_processing_sections
+from rapidtriage.core.run.markdown import build_disclosure_section
 from rapidtriage.core.source_handling import acquisition_records
 
 IMAGE = {
@@ -108,6 +110,26 @@ class ExpertReportSourceHandlingTests(unittest.TestCase):
         cells = "".join(part for _kind, part in inline_segments(rows[1]))
         self.assertIn("a|b␊c", cells)
         self.assertIn("x | y", cells)
+
+
+class OtherTemplateTests(unittest.TestCase):
+    def test_technical_appendix_names_the_recorded_source_kind(self) -> None:
+        """Run summaries hold ``source.type`` (core/run/source.py); there is no ``source.kind``."""
+        text = build_case_report_markdown(
+            run_summary={"steps": [], "source": IMAGE},
+            case_payload={"bookmarks": [], "summary": {}},
+            submission_manifest={"items": [], "summary": {}},
+            metadata={"template": "technical-appendix"},
+        )
+        self.assertIn("- Source kind: `e01`", text)
+
+    def test_missing_records_are_not_reported_as_a_clean_result(self) -> None:
+        section = build_disclosure_section({})
+        self.assertIn("- 누락 도구: 확인 기록 없음", section)
+        self.assertIn("- 상한/절단 적용 단계: 기록 없음", section)
+        lines: list[str] = []
+        append_processing_sections(lines, {"warnings": []}, {"status": "unknown", "check_count": 0})
+        self.assertIn("- The run recorded no silent-failure checks.", lines)
 
 
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")
