@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..audit import compute_sha256
+from ..e01_native.media import is_ewf_file
 from .contract import (
     DIRECT_IMAGE_HASH_LIMIT_BYTES,
     E01_SUFFIXES,
@@ -19,36 +20,32 @@ def is_e01_path(path: Path) -> bool:
 
 
 def ewf_segment_number(path: Path) -> int | None:
+    """1-based number in the EWF naming scheme, by extension alone: .E01 to .E99, then .EAA to .EZZ, .FAA to
+    .ZZZ; .Ex01 to .Ex99, then .ExAA to .EzZZ. A number over 99 also fits other extensions (.EXE, .TXT)."""
     suffix = path.suffix
-    match = re.fullmatch(r"\.E(?P<number>\d{2})", suffix, flags=re.IGNORECASE)
-    if match:
-        return int(match.group("number"))
-    match = re.fullmatch(r"\.Ex(?P<number>\d{2})", suffix, flags=re.IGNORECASE)
-    if match:
-        return int(match.group("number"))
+    if match := re.fullmatch(r"\.Ex?(\d{2})", suffix, flags=re.IGNORECASE | re.ASCII):
+        return int(match.group(1))
+    for pattern, first in ((r"\.([E-Z])([A-Z])([A-Z])", "E"), (r"\.E([X-Z])([A-Z])([A-Z])", "X")):
+        if match := re.fullmatch(pattern, suffix.upper(), flags=re.ASCII):
+            lead, high, low = (ord(letter) for letter in match.groups())
+            return 100 + (lead - ord(first)) * 676 + (high - ord("A")) * 26 + low - ord("A")
     return None
 
 
 def discover_e01_segments(source_path: Path) -> list[Path]:
-    number = ewf_segment_number(source_path)
-    if number is None:
+    if ewf_segment_number(source_path) is None:
         return [source_path]
-    family_match = re.fullmatch(r"\.(?P<family>E|Ex)\d{2}", source_path.suffix, flags=re.IGNORECASE)
-    if not family_match:
-        return [source_path]
-    family = family_match.group("family").lower()
-    candidates: list[Path] = []
+    # WHY: .E01 and .Ex01 sets can share a folder; the length of the extension tells the two schemes apart.
+    suffix_length = len(source_path.suffix)
+    candidates: dict[Path, int] = {}
     for candidate in source_path.parent.iterdir():
-        if candidate.stem != source_path.stem:
+        if candidate.stem != source_path.stem or len(candidate.suffix) != suffix_length:
             continue
-        candidate_number = ewf_segment_number(candidate)
-        if candidate_number is None:
+        number = ewf_segment_number(candidate)
+        if number is None or (number > 99 and not is_ewf_file(candidate)):
             continue
-        candidate_family = "ex" if candidate.suffix.lower().startswith(".ex") else "e"
-        if candidate_family != family:
-            continue
-        candidates.append(candidate.resolve())
-    return sorted(candidates or [source_path], key=lambda path: ewf_segment_number(path) or 0)
+        candidates[candidate.resolve()] = number
+    return sorted(candidates or [source_path], key=lambda path: candidates.get(path, 0))
 
 
 def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
