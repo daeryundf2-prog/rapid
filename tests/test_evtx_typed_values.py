@@ -246,7 +246,7 @@ class SystemSectionFallbackTests(unittest.TestCase):
             ("Int8", evtx.i8(-5), "-5"),
             ("UInt16", evtx.u16(60_000), "60000"),
             ("UInt64", evtx.u64(2**63 + 5), "9223372036854775813"),
-            # WHY: MS-EVEN6 2.2.12: SizeTValue is a little-endian UInt32Value or UInt64Value.
+            # WHY: byte order of the MS-EVEN6 2.2.12 format: SizeTValue is a little-endian UInt32Value or UInt64Value.
             ("SizeT32", (0x10, struct.pack("<I", 0x1234)), "0x1234"),
             ("SizeT64", (0x10, struct.pack("<Q", 0x1234)), "0x1234"),
             ("Real64", evtx.real64(-0.0625), "-0.0625"),
