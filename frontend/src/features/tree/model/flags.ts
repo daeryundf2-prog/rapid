@@ -27,6 +27,8 @@ export interface FlagsSummary {
   byGrade: Record<Grade, number>;
   rules: FlagRuleCount[];
   policy: Array<{ id: string; label?: string; count: number; note?: string }>;
+  /** Rules that judged nothing in this run; undefined when the flag set does not say. */
+  notEvaluated?: Array<{ id: string; label: string; reason: string }>;
   /** Flag-set provenance (`source.status`: "joined" / "skipped" / "too_large" …). */
   source?: Record<string, unknown>;
 }
@@ -80,10 +82,30 @@ export function treeFlagsSection(tree: RunTree | undefined): FlagsSummary | unde
     (entry): entry is FlagsSummary["policy"][number] =>
       isObject(entry) && typeof entry.id === "string" && typeof entry.count === "number",
   );
+  const notEvaluated = Array.isArray(raw.not_evaluated)
+    ? raw.not_evaluated.flatMap((entry) =>
+        isObject(entry) && typeof entry.id === "string"
+          ? [
+              {
+                id: entry.id,
+                label: String(entry.label || (ruleById(entry.id)?.label_ko ?? entry.id)),
+                reason: String(entry.reason_ko || entry.reason || ""),
+              },
+            ]
+          : [],
+      )
+    : undefined;
   const sum = byGrade.A + byGrade.B + byGrade.C;
   const totalRaw =
     typeof raw.total === "number" ? raw.total : typeof raw.count === "number" ? raw.count : sum;
-  return { total: totalRaw, byGrade, rules, policy, ...(source ? { source } : {}) };
+  return {
+    total: totalRaw,
+    byGrade,
+    rules,
+    policy,
+    ...(notEvaluated ? { notEvaluated } : {}),
+    ...(source ? { source } : {}),
+  };
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
@@ -211,6 +233,7 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
       ...(count === 0 ? { checkedEmpty: true } : {}),
     };
   });
+  if (section.notEvaluated?.length) children.push(notEvaluatedNode(section.notEvaluated));
   return {
     ...root,
     count: section.total,
@@ -218,6 +241,26 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
     children,
     ...(flagsPartialNotice(tree) ? { note: flagsPartialNotice(tree) } : {}),
     ...(section.total === 0 ? { checkedEmpty: true } : {}),
+  };
+}
+
+/** "판정하지 않은 지표": a rule without input has no result; its absence above does not mean "checked, nothing found". */
+function notEvaluatedNode(entries: NonNullable<FlagsSummary["notEvaluated"]>): TreeModelNode {
+  return {
+    id: "flags:not-evaluated",
+    label: "판정하지 않은 지표",
+    count: entries.length,
+    route: { collection: "artifacts" },
+    noSelect: true,
+    toggleOnly: true,
+    note: "이 처리 결과에 판정할 입력이 없는 지표입니다. 해당 없음이 아니라 확인하지 않은 것입니다.",
+    children: entries.map((entry) => ({
+      id: `flags:not-evaluated:${entry.id}`,
+      label: entry.label,
+      route: { collection: "artifacts" },
+      noSelect: true,
+      disabledReason: `판정하지 않음: ${entry.reason}`,
+    })),
   };
 }
 
