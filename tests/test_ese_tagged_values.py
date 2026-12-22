@@ -139,9 +139,17 @@ class SevenBitCompressionTests(unittest.TestCase):
             with self.subTest(length=length):
                 self.assertEqual(decompress_ese_value(seven_bit(text[:length], 1)), text[:length])
 
+    def test_padding_of_the_last_byte_is_not_a_character(self) -> None:
+        """compression.cxx, ErrDecompress7BitAscii_: cbTotal = ((cb - 2) * 8 + (header & 7) + 1) / 7."""
+        for text in (b"1234567", b"123456789012345", b"0123456"):
+            with self.subTest(text=text):
+                self.assertEqual(decompress_ese_value(seven_bit(text, 1)), text)
+                self.assertEqual(decompress_ese_value(seven_bit(text, 2)), text.decode().encode("utf-16-le"))
+        self.assertEqual(decompress_ese_value(b"\x08"), b"")
+
     def test_unsupported_schemes_are_not_returned_as_data(self) -> None:
-        """Scheme 5 (XPRESS9) and 6 (XPRESS10) stay unresolved instead of showing compressed bytes."""
-        for scheme in (5, 6):
+        """compression.cxx, ErrDecompress: SCRUB (4), XPRESS9/10 (5, 6), LZ4 (7) and any other id give no plain value."""
+        for scheme in (0, 4, 5, 6, 7, 8, 31):
             raw = record([(256, LONG_VALUE | COMPRESSED, bytes([scheme << 3]) + b"\x01\x02\x03")])
             self.assertIn("compressed-value-not-decompressed", read(raw, EseColumn(256, "Blob", LONG_BINARY))[1])
 
