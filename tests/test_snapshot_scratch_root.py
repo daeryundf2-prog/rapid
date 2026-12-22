@@ -169,7 +169,9 @@ class PrivateScratchTests(unittest.TestCase):
                 with self.no_scratch_outside(
                     RAPIDTRIAGE_COLLECTION_INDEX=indexed, RAPIDTRIAGE_ARTIFACT_PROCESSES="0"
                 ):
-                    summary = run_module.run_triage_mode(self.root, mode="fraud", output_dir=output, case_db=False)
+                    summary = run_module.run_triage_mode(
+                        self.root, mode="fraud", output_dir=output, case_db=False, allow_output_in_evidence=True
+                    )
                 self.assert_private_and_removed(output)
                 self.assertTrue(any(path.name == "spool" for path in self.made), "the detection spool was not recorded")
                 rows = self.rows(summary, "browser")
