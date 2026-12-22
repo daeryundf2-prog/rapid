@@ -20,7 +20,10 @@ from .constants import (
     QC_PREP_PREFETCH_GOAL,
     QC_PREP_PREFETCH_ITEM,
 )
-from .values import parse_iso_datetime
+from .values import (
+    mapping_field,
+    parse_iso_datetime,
+)
 
 
 def prefetch_validation_checks(
@@ -148,22 +151,14 @@ def prefetch_report_grade_assessment(checks: object) -> dict[str, object]:
 
 def prefetch_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[str, object]:
     matrix = details.get("prefetch_validation_matrix") if isinstance(details.get("prefetch_validation_matrix"), list) else []
-    report_grade = (
-        details.get("prefetch_report_grade_assessment")
-        if isinstance(details.get("prefetch_report_grade_assessment"), Mapping)
-        else {}
-    )
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
+    report_grade = mapping_field(details, "prefetch_report_grade_assessment")
+    hashes = mapping_field(details, "source_hashes")
     trusted_diff = (
         details.get("prefetch_trusted_diff")
         if isinstance(details.get("prefetch_trusted_diff"), Mapping)
         else {"status": "not-attached"}
     )
-    section_profile = (
-        details.get("prefetch_section_bounds_profile")
-        if isinstance(details.get("prefetch_section_bounds_profile"), Mapping)
-        else {}
-    )
+    section_profile = mapping_field(details, "prefetch_section_bounds_profile")
     reportability_decision = prefetch_reportability_decision(report_grade, details)
     return {
         "batch_id": "commercial-uplift-016-020",
@@ -249,11 +244,11 @@ def prefetch_execution_depth_manifest_summary(manifest: Mapping[str, object]) ->
     row and the reference row keeps counts, statuses, and the full
     manifest's ``manifest_sha256``.
     """
-    metrics = manifest.get("referenced_file_metrics") if isinstance(manifest.get("referenced_file_metrics"), Mapping) else {}
-    counters = manifest.get("execution_counters") if isinstance(manifest.get("execution_counters"), Mapping) else {}
-    section = manifest.get("section_bounds") if isinstance(manifest.get("section_bounds"), Mapping) else {}
-    reportability = manifest.get("reportability") if isinstance(manifest.get("reportability"), Mapping) else {}
-    row_identity = manifest.get("row_identity") if isinstance(manifest.get("row_identity"), Mapping) else {}
+    metrics = mapping_field(manifest, "referenced_file_metrics")
+    counters = mapping_field(manifest, "execution_counters")
+    section = mapping_field(manifest, "section_bounds")
+    reportability = mapping_field(manifest, "reportability")
+    row_identity = mapping_field(manifest, "row_identity")
     return {
         "manifest_version": manifest.get("manifest_version"),
         "manifest_detail": "counts-summary",
@@ -278,17 +273,9 @@ def prefetch_execution_depth_manifest_summary(manifest: Mapping[str, object]) ->
 
 
 def prefetch_analyst_review_profile(details: Mapping[str, object]) -> dict[str, object]:
-    report_grade = (
-        details.get("prefetch_report_grade_assessment")
-        if isinstance(details.get("prefetch_report_grade_assessment"), Mapping)
-        else {}
-    )
-    checks = details.get("prefetch_validation_checks") if isinstance(details.get("prefetch_validation_checks"), Mapping) else {}
-    section_profile = (
-        details.get("prefetch_section_bounds_profile")
-        if isinstance(details.get("prefetch_section_bounds_profile"), Mapping)
-        else {}
-    )
+    report_grade = mapping_field(details, "prefetch_report_grade_assessment")
+    checks = mapping_field(details, "prefetch_validation_checks")
+    section_profile = mapping_field(details, "prefetch_section_bounds_profile")
     source_values = {
         "entry_name": str(details.get("entry_name") or details.get("prefetch_entry_name") or ""),
         "executable_hint": str(details.get("executable_hint") or ""),
@@ -351,28 +338,12 @@ def prefetch_stable_sha256(value: object) -> str:
 
 
 def prefetch_execution_depth_manifest(details: Mapping[str, object]) -> dict[str, object]:
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    checks = details.get("prefetch_validation_checks") if isinstance(details.get("prefetch_validation_checks"), Mapping) else {}
-    version_metadata = (
-        details.get("prefetch_version_metadata")
-        if isinstance(details.get("prefetch_version_metadata"), Mapping)
-        else {}
-    )
-    compression = (
-        details.get("prefetch_compression")
-        if isinstance(details.get("prefetch_compression"), Mapping)
-        else {}
-    )
-    section_profile = (
-        details.get("prefetch_section_bounds_profile")
-        if isinstance(details.get("prefetch_section_bounds_profile"), Mapping)
-        else {}
-    )
-    report_grade = (
-        details.get("prefetch_report_grade_assessment")
-        if isinstance(details.get("prefetch_report_grade_assessment"), Mapping)
-        else {}
-    )
+    hashes = mapping_field(details, "source_hashes")
+    checks = mapping_field(details, "prefetch_validation_checks")
+    version_metadata = mapping_field(details, "prefetch_version_metadata")
+    compression = mapping_field(details, "prefetch_compression")
+    section_profile = mapping_field(details, "prefetch_section_bounds_profile")
+    report_grade = mapping_field(details, "prefetch_report_grade_assessment")
     reportability = prefetch_reportability_decision(report_grade, details)
     referenced_paths = [str(item) for item in details.get("referenced_paths") or []]
     if details.get("referenced_path"):
@@ -518,23 +489,11 @@ def prefetch_section_status(section_profile: Mapping[str, object], section_name:
 
 
 def prefetch_core_accuracy_gates(details: Mapping[str, object]) -> list[dict[str, object]]:
-    checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    version_metadata = (
-        details.get("prefetch_version_metadata")
-        if isinstance(details.get("prefetch_version_metadata"), Mapping)
-        else {}
-    )
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    trusted_diff = (
-        details.get("prefetch_trusted_diff")
-        if isinstance(details.get("prefetch_trusted_diff"), Mapping)
-        else {}
-    )
-    section_profile = (
-        details.get("prefetch_section_bounds_profile")
-        if isinstance(details.get("prefetch_section_bounds_profile"), Mapping)
-        else {}
-    )
+    checks = mapping_field(details, "validation_checks")
+    version_metadata = mapping_field(details, "prefetch_version_metadata")
+    hashes = mapping_field(details, "source_hashes")
+    trusted_diff = mapping_field(details, "prefetch_trusted_diff")
+    section_profile = mapping_field(details, "prefetch_section_bounds_profile")
     evidence_refs = [
         f"source_path:{details.get('source_path', '')}",
         f"source_index:{details.get('source_index', '')}",
