@@ -19,6 +19,7 @@ from .artifact_store import (
     validate_artifact_record,
 )
 from .evidence_text import json_text, plain_text
+from .textnorm import normalize_nfc
 
 
 class ColumnarStoreUnavailable(RuntimeError):
@@ -446,6 +447,11 @@ def write_parquet_artifacts(
     output_path.parent.mkdir(parents=True, exist_ok=True)
     if row_group_size <= 0:
         raise ValueError("row_group_size must be greater than zero")
+    # WHY: Parquet fixes the column types with the first row group, and Arrow takes a column of empty offsets for the null type.
+    schema = pa.schema([
+        (name, pa.int64() if name in {"offset", "length"} else pa.bool_() if isinstance(value, bool) else pa.float64() if isinstance(value, float) else pa.string())
+        for name, value in empty_columnar_row().items()
+    ])
     writer = None
     rows: list[dict[str, object]] = []
     record_count = 0
@@ -459,7 +465,7 @@ def write_parquet_artifacts(
                 continue
         rows.append(normalize_artifact_record_for_columnar(record, fallback_id=f"invalid-{index}"))
         if len(rows) >= row_group_size:
-            table = pa.Table.from_pylist(rows)
+            table = pa.Table.from_pylist(rows, schema=schema)
             if writer is None:
                 writer = pq.ParquetWriter(output_path, table.schema)
             writer.write_table(table)
@@ -467,7 +473,7 @@ def write_parquet_artifacts(
             row_group_count += 1
             rows.clear()
     if rows:
-        table = pa.Table.from_pylist(rows)
+        table = pa.Table.from_pylist(rows, schema=schema)
         if writer is None:
             writer = pq.ParquetWriter(output_path, table.schema)
         writer.write_table(table)
@@ -477,7 +483,7 @@ def write_parquet_artifacts(
     if writer is not None:
         writer.close()
     else:
-        table = pa.Table.from_pylist([empty_columnar_row()]).slice(0, 0)
+        table = pa.Table.from_pylist([empty_columnar_row()], schema=schema).slice(0, 0)
         pq.write_table(table, output_path)
         row_group_count = 0
     manifest = {
@@ -610,10 +616,10 @@ def query_columnar_artifact_records(
         conditions.append("artifact_type = ?")
         parameters.append(artifact_type)
     if keyword:
-        lowered = keyword.lower()
+        lowered = normalize_nfc(keyword).lower()
         # WHY: fields_json is JSON text, where a backslash, quote or tab inside a value is written escaped (RFC 8259 s7).
         patterns = dict.fromkeys((lowered, json.dumps(lowered, ensure_ascii=False)[1:-1]))
-        conditions.append("(" + " OR ".join(["lower(fields_json) LIKE ? ESCAPE '\\'"] * len(patterns)) + ")")
+        conditions.append("(" + " OR ".join(["lower(nfc_normalize(fields_json)) LIKE ? ESCAPE '\\'"] * len(patterns)) + ")")
         parameters.extend(f"%{escape_sqlite_like(pattern)}%" for pattern in patterns)
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     started = time.perf_counter()
@@ -630,9 +636,9 @@ def query_columnar_artifact_records(
                    validation_required, commercial_grade_ready,
                    commercial_grade_blockers_json, legal_limitations_json,
                    fields_json, source_hashes_json
-            FROM read_parquet(?)
+            FROM read_parquet(?, file_row_number = true)
             {where_clause}
-            ORDER BY artifact_id
+            ORDER BY artifact_id, file_row_number
             LIMIT ? OFFSET ?
             """,
             [*parameters, bounded_limit, bounded_offset],

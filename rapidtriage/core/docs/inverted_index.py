@@ -248,7 +248,8 @@ def search_docs_index_payload(
             }
         )
 
-    found_terms = {match["term"] for result in results for match in result["matched_terms"]}
+    found_terms = {term for counts in counts_by_doc.values() for term in counts}
+    short_terms = [term for term in query_terms if len(term) < 2]
     query_core = {
         "keywords": list(keywords),
         "terms": query_terms,
@@ -271,6 +272,7 @@ def search_docs_index_payload(
         "recall_note": (
             "색인은 단어(토큰) 단위입니다: 질의어는 색인 토큰 안의 부분 문자열로도 찾습니다(예: '계약' → '근로계약서를'). "
             "토큰 경계를 넘는 구절은 찾지 못하며, 원문 확인은 문서 검색(docs/source-search)으로 하십시오."
+            + (f" 한 글자 단어는 색인에 없어 '{', '.join(short_terms)}'은(는) 더 긴 단어 안에서만 찾았습니다." if short_terms else "")
             + (" 부분 일치 확장이 상한에 걸려 일부 토큰을 보지 않았습니다." if expansion_truncated else "")
         ),
     }

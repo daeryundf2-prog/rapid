@@ -131,8 +131,10 @@ def resolve_keyword_packs(
         for keyword in values:
             add_keyword(output, seen, keyword)
     for pack_file in pack_files or []:
-        payload = read_keyword_pack_file(pack_file)
-        for keyword in keywords_from_payload(payload):
+        texts = [text for text in keywords_from_payload(read_keyword_pack_file(pack_file)) if text.strip()]
+        if not texts:
+            raise KeywordPackError(f"keyword pack file has no keywords: {pack_file}")
+        for keyword in texts:
             add_keyword(output, seen, keyword)
     return output
 
@@ -767,9 +769,11 @@ def add_keyword(output: list[str], seen: set[str], keyword: object) -> None:
 def read_keyword_pack_file(path: Path) -> object:
     resolved = path.expanduser().resolve()
     try:
-        return json.loads(resolved.read_text(encoding="utf-8"), parse_float=str)
+        return json.loads(resolved.read_text(encoding="utf-8-sig"), parse_float=str)
     except FileNotFoundError as exc:
         raise KeywordPackError(f"keyword pack file not found: {resolved}") from exc
+    except UnicodeDecodeError as exc:
+        raise KeywordPackError(f"keyword pack file must be UTF-8: {resolved}") from exc
     except json.JSONDecodeError as exc:
         raise KeywordPackError(f"keyword pack file must be JSON: {resolved}") from exc
 
@@ -784,9 +788,10 @@ def keywords_from_payload(payload: object) -> Iterable[str]:
             yield from _keyword_texts(keywords)
         packs = payload.get("packs")
         if isinstance(packs, Mapping):
-            for values in packs.values():
-                if isinstance(values, list):
-                    yield from _keyword_texts(values)
+            for name, values in packs.items():
+                if not isinstance(values, list):
+                    raise KeywordPackError(f"keyword pack {name!r} must be a list of keywords")
+                yield from _keyword_texts(values)
         return
     raise KeywordPackError("keyword pack JSON must be a list or object with a keywords list")
 

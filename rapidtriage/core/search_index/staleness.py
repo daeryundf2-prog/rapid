@@ -39,6 +39,12 @@ def merge_skipped_fields(previous: object, current: Mapping[str, Counter[str]]) 
     return skipped_fields_payload(merged)
 
 
+def drop_skipped_fields(total: Mapping[str, Mapping[str, int]], replaced: Mapping[str, Mapping[str, int]]) -> dict[str, dict[str, int]]:
+    """``total`` without the counts of rows that were replaced."""
+    remaining = {reason: Counter(fields) - Counter(replaced.get(reason) or {}) for reason, fields in total.items()}
+    return skipped_fields_payload({reason: counter for reason, counter in remaining.items() if counter})
+
+
 def truncated_by_domain(connection: sqlite3.Connection) -> dict[str, int]:
     """Primary rows cut at a cap, per domain (the query warns when matched domains have some)."""
     return {

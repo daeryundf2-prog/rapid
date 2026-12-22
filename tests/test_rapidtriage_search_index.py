@@ -583,9 +583,9 @@ class ScanBudgetTests(unittest.TestCase):
             self.assertEqual(payload["backend"], "scan")
             self.assertEqual(set(payload["scanned"]), {"timeline"})
             timeline = payload["scanned"]["timeline"]
-            self.assertEqual(timeline["rows"], 20)
+            self.assertEqual(timeline["rows"], 30)
             self.assertEqual(timeline["stopped"], "limit")
-            self.assertFalse(payload["truncated"])
+            self.assertTrue(payload["truncated"])
             self.assertEqual([m["pointer"] for m in payload["matches"]], ["/events/9", "/events/19"])
 
     def test_limit_left_after_earlier_sources_carries_over(self) -> None:
@@ -593,7 +593,7 @@ class ScanBudgetTests(unittest.TestCase):
             summary = write_synthetic_run(Path(tmp_dir), events=200, needle_every=10)
             payload = run_unified_search(summary, ["needle"], limit=3, include_ocr=False, include_analysis=False)
             self.assertEqual([m["source"] for m in payload["matches"]], ["files", "timeline", "timeline"])
-            self.assertEqual(payload["scanned"]["timeline"]["rows"], 20)
+            self.assertEqual(payload["scanned"]["timeline"]["rows"], 30)
 
     def test_wall_clock_budget_returns_partial_results_truncated(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

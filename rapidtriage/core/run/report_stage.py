@@ -44,6 +44,7 @@ from .source import build_run_source_record
 from .sqlite_fts import build_sqlite_fts_run_optimization_manifest
 from .stage_reuse import artifact_records_path
 from .stage_state import RunOptions, RunPaths, StageState
+from .steps import apply_unlinked_review_warning
 from .summary import build_run_summary
 
 
@@ -161,6 +162,7 @@ def run_report_stage(
     summary_payload["audit"] = str(paths.audit)
     summary_payload["search_backend"] = str(results.case_db_record["search_backend"])
     summary_payload["case_db"] = dict(results.case_db_record)
+    apply_unlinked_review_warning(summary_payload["steps"], results.case_db_record)
     if results.carve is not None:
         if other_builds := results.carve["resume"].get("other_builds"):
             summary_payload["disclosures"]["reused_from_other_builds"]["carve"] = other_builds

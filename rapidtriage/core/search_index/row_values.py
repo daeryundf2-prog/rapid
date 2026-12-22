@@ -46,7 +46,7 @@ NOISE_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 KEEP_KEYS = frozenset({"event_id", "record_id", "logon_type", "volume_label", "volume_serial_number", "serial_number"})
-ISO_LIKE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+ISO_LIKE_RE = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}([.,]\d+)?)?\s*(Z|UTC|[+-]\d{2}:?\d{2})?", re.IGNORECASE)
 LONG_HEX_RE = re.compile(r"^(0x)?[0-9a-fA-F]{24,}$")
 EMPTY_VALUES = frozenset({"", "-", "0", "none", "null", "n/a", "{00000000-0000-0000-0000-000000000000}"})
 
@@ -135,6 +135,7 @@ class BuildContext:
     doc_meta: dict[str, dict[str, str]] = field(default_factory=dict)
     skipped: Counter[str] = field(default_factory=Counter)
     skipped_fields: dict[str, Counter[str]] = field(default_factory=dict)
+    shared_values: dict[str, dict[str, str]] = field(default_factory=dict)
     tz_offset: dt.timedelta | None = None
     # Text/list caps of the artifact row being flattened (``_write_kind`` sets them per row).
     row_text_cap: int = ARTIFACT_TEXT_MAX_CHARS
@@ -149,7 +150,10 @@ class BuildContext:
         for root in self.roots:
             if root and lowered.startswith(root):
                 rest = text[len(root):]
-                return rest if rest.startswith(("\\", "/")) else "\\" + rest
+                if not rest:
+                    return "\\"
+                if rest.startswith(("\\", "/")):
+                    return rest
         return text
 
 
@@ -175,9 +179,24 @@ def _usable_text(value: str) -> str | None:
     text = value.strip()
     if not text or text.lower() in EMPTY_VALUES:
         return None
-    if (len(text) <= 5 and text.isdigit()) or ISO_LIKE_RE.match(text) or LONG_HEX_RE.match(text):
+    if (len(text) <= 5 and text.isdigit()) or ISO_LIKE_RE.fullmatch(text) or LONG_HEX_RE.match(text):
         return None
     return text
+
+
+def unindexed_value_note(literal: str) -> str | None:
+    """Why rows that show ``literal`` may be missing although the index is complete (:func:`_usable_text`)."""
+    text = literal.strip()
+    if len(text) <= 5 and text.isdigit():
+        return "값 전체가 5자리 이하 숫자인 항목은 색인하지 않습니다(이벤트 ID는 eventid: 필드로 찾으세요)"
+    if re.match(r"\d{4}-\d{2}-\d{2}(T|$| \d{2}:)", text):
+        return "값 전체가 시각인 항목은 본문 검색에서 빠집니다(시각은 time: 필드로 찾으세요)"
+    if len(text) >= 8 and re.fullmatch(r"(0x)?[0-9a-fA-F]+", text) and any(char.isdigit() for char in text) and normalize_hash(text) is None:
+        return "값 전체가 24자 이상 16진수인 항목은 색인하지 않습니다(전체 해시는 그대로 입력하면 찾습니다)"
+    return None
+
+
+NO_MATCH_NOTE = "크기·개수·시각·파서 버전·검증 상태처럼 색인하지 않는 항목에만 있는 값은 결과에 나오지 않습니다. 방식을 정규식으로 바꾸면 원본에서 찾습니다"
 
 
 _PAYLOAD_CACHE: dict[str, bool] = {}

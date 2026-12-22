@@ -5,8 +5,12 @@ from __future__ import annotations
 import os
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
+from functools import lru_cache
 
 from fastapi import HTTPException
+
+from ...core.derived.engine import read_key
+from ...core.triage_rules import load_catalog
 
 MAX_TEXT_QUERY_CHARS = 500
 MAX_TYPE_FILTER_VALUES = 256
@@ -93,6 +97,19 @@ def _append_scalarish(parts: list[str], value: object) -> None:
                     parts.append(text)
 
 
+@lru_cache(maxsize=1)
+def _nested_column_keys() -> tuple[str, ...]:
+    """Catalogue grid columns read from inside a nested ``details`` value (``event_data.ClientAddress``, ``fields.MESSAGE``)."""
+    keys = {
+        str(key)
+        for family in load_catalog().families
+        for column in [*(family.get("core_columns") or []), *(family.get("aux_columns") or [])]
+        for key in (column.get("key"), *(column.get("aliases") or ()))
+        if key and "." in str(key)
+    }
+    return tuple(sorted(keys))
+
+
 def _row_haystack(row: Mapping[str, object], collection: str) -> str:
     parts: list[str] = []
     if collection in ("artifacts", "analysis"):
@@ -115,6 +132,8 @@ def _row_haystack(row: Mapping[str, object], collection: str) -> str:
         if isinstance(details, Mapping):
             for val in details.values():
                 _append_scalarish(parts, val)
+            for key in _nested_column_keys():
+                _append_scalarish(parts, read_key(details, key))
     elif collection == "files":
         for key in (
             "name",

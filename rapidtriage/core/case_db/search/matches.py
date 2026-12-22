@@ -7,6 +7,7 @@ from collections.abc import Mapping
 
 from ..helpers import optional_float, optional_int
 from ..review import review_mark_to_dict, source_citation_package_hash
+from ..row_links import RowLinks
 
 
 def attach_review_marks(
@@ -16,6 +17,14 @@ def attach_review_marks(
 ) -> list[dict[str, object]]:
     if not matches:
         return matches
+    links = RowLinks(connection)
+    # WHY: a verdict names the evidence row by the id of the import it was made on; a later import has new ids.
+    matches = [
+        {**match, "target_id": links.named(str(match["target_type"]), str(match["target_id"]))}
+        if match.get("target_type") and match.get("target_id") not in (None, "")
+        else match
+        for match in matches
+    ]
     target_pairs = sorted(
         {
             (str(match.get("target_type") or ""), str(match.get("target_id") or ""))

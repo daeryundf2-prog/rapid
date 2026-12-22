@@ -45,6 +45,7 @@ from .execution import (
     run_count,
     run_hashes,
     run_query,
+    stale_index_warnings,
 )
 from .pages import CURSOR_VERSION, query_hash
 from .session import PROGRESS_OPCODES
@@ -64,6 +65,7 @@ __all__ = [
     "run_count",
     "run_hashes",
     "run_query",
+    "stale_index_warnings",
     "sx_near",
     "sx_word",
 ]

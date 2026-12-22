@@ -131,7 +131,7 @@ export function SearchStatus({ runId }: { runId: string }) {
     announce("검색을 취소했습니다.");
   };
   const notice = index && !scanReason ? indexNotice(index) : null;
-  const warnings = arrived?.backend === "index" ? arrived.warnings : [];
+  const warnings = arrived?.warnings ?? [];
   const waitLabel =
     pending === "scan"
       ? SCAN_WAIT

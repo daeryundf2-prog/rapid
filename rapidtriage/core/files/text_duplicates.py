@@ -17,6 +17,7 @@ from ..models import FileCandidate
 from ..native_engines import PYTHON as PYTHON_ENGINE
 from ..native_engines import RUST as RUST_ENGINE
 from ..native_engines import loaded_build_sha256
+from ..textnorm import normalize_nfc
 from .duplicate_groups import DEDUPLICATE_CONTENT_GAP_ID, _duplicate_report_path
 
 FUZZY_TEXT_MAX_BYTES = 256 * 1024
@@ -369,7 +370,7 @@ def python_near_duplicate_pairs(
 
 def normalized_text_for_duplicate_candidate(path: Path, *, max_text_bytes: int) -> str:
     raw = collection_index.read_current_head(path, max_text_bytes)
-    text = decode_text_bytes(raw).lower()
+    text = normalize_nfc(decode_text_bytes(raw)).lower()
     normalized_chars = [char if char.isalnum() else " " for char in text]
     return " ".join("".join(normalized_chars).split())
 
