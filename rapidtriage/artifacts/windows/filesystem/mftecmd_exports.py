@@ -1,4 +1,4 @@
-"""Columns that tell the MFTECmd exports apart, and the $SI/$FN times of its $MFT rows."""
+"""Columns that tell the MFTECmd exports apart, the $SI/$FN times of its $MFT rows and the reasons of its $J rows."""
 
 from __future__ import annotations
 
@@ -8,12 +8,16 @@ from ....core.filetime import event_timestamp_utc_ticks
 from ..row_values import first_value
 from .mft_attributes import MFT_TIMESTAMP_STOMPING_FIELDS
 from .mft_timestamps import mft_timestamp_stomping_analysis
-from .values import exported_time
+from .usn_records import USN_REASON_FLAGS, reason_flags, rename_hint
+from .values import exported_time, whole_number
 
 FAMILY_COLUMNS = {"fromslack": "indx", "updatereasons": "usn", "useczeros": "mft"}
 # WHY: Export formats of $LogFile, $Secure:$SDS and $Boot: other structures than an MFT record, a USN record or an index entry.
 OTHER_OUTPUT_COLUMNS = ({"redooperation", "undooperation"}, {"ownersid", "groupsid", "saclacecount"}, {"mftclusterblocknumber", "mftentrysize"})
 TIME_COLUMNS = dict(zip(MFT_TIMESTAMP_STOMPING_FIELDS, ("created", "lastmodified", "lastrecordchange", "lastaccess")))
+
+# WHY: Export format: UpdateReasonFlag of the USN library that MFTECmd uses names each reason as the Windows constant without its underscores.
+REASON_NAMES = {name.replace("_", "").lower(): name for name in (*USN_REASON_FLAGS.values(), "TRANSACTED_CHANGE", "INTEGRITY_CHANGE")}
 
 
 def mftecmd_family(fields: Mapping[str, object], family: str) -> str:
@@ -64,3 +68,14 @@ def utc_time(value: object) -> str:
 
 def attribute_times(times: Mapping[str, str]) -> dict[str, object]:
     return {"timestamps": dict(times), "timestamps_filetime": {name: event_timestamp_utc_ticks(text)[0] for name, text in times.items()}}
+
+
+def mftecmd_reason_fields(fields: Mapping[str, object]) -> dict[str, object]:
+    """``reason_flags`` and ``rename_hint`` of one $J row under the names of native USN rows, empty for rows of another tool."""
+    text = str(first_value(fields, "updatereasons"))
+    if not text:
+        return {}
+    # WHY: .NET writes the whole value as one number when a bit has no name in the enum; such text is a source record's bit mask.
+    number = whole_number(text)
+    names = [REASON_NAMES.get(part.strip().lower(), part.strip()) for part in text.split("|")] if number is None else reason_flags(number) or [text]
+    return {"reason_flags": names, "rename_hint": rename_hint(names)}

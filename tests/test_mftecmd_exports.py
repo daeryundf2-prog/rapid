@@ -21,6 +21,7 @@ from rapidtriage.core.timeline.builder import TimelineBuilder
 from rapidtriage.core.timeline.stats import TimelineStats
 from rapidtriage.core.triage_rules import ntfs as ntfs_rules
 from rapidtriage.core.triage_rules.base import RowView
+from tests.triage_cases import row_refs, run_case
 
 MFT_COLUMNS = ["EntryNumber", "SequenceNumber", "InUse", "ParentEntryNumber", "ParentSequenceNumber", "ParentPath", "FileName", "Extension", "FileSize", "ReferenceCount", "ReparseTarget", "IsDirectory", "HasAds", "IsAds", "SI<FN", "uSecZeros", "Copied", "SiFlags", "NameType", "Created0x10", "Created0x30", "LastModified0x10", "LastModified0x30", "LastRecordChange0x10", "LastRecordChange0x30", "LastAccess0x10", "LastAccess0x30", "UpdateSequenceNumber", "LogfileSequenceNumber", "SecurityId", "ObjectIdFileDroid", "LoggedUtilStream", "ZoneIdContents", "SourceFile", "ResidentDataBase64", "ResidentDataHex", "ResidentDataASCII", "ParseErrors", "ResidentDataDecoded"]
 J_COLUMNS = ["Name", "Extension", "EntryNumber", "SequenceNumber", "ParentEntryNumber", "ParentSequenceNumber", "ParentPath", "UpdateSequenceNumber", "UpdateTimestamp", "UpdateReasons", "FileAttributes", "OffsetToData", "SourceFile"]
@@ -239,6 +240,58 @@ class MftTimeTests(unittest.TestCase):
                     if rule().apply(RowView(kind="windows-filesystem", collection="artifacts", source_kind="", index=index, row=row), None)
                 ]
                 self.assertEqual(hits, expected)
+
+
+class UsnReasonTests(unittest.TestCase):
+    """Usn/UsnEntry.cs of EricZimmerman/MFT at 9e7d413eed46: enum UpdateReasonFlag; MFTECmd joins the names with "|"."""
+
+    def collect(self, reasons: list[str], *mft_rows: Mapping[str, str]) -> list[dict[str, object]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, columns, rows in (
+                ("20240101000000_MFTECmd_$MFT_Output.csv", MFT_COLUMNS, mft_rows),
+                ("20240101000000_MFTECmd_$J_Output.csv", J_COLUMNS, [{**J, "UpdateReasons": reason, "UpdateTimestamp": stamp(9)} for reason in reasons]),
+            ):
+                with Path(tmp, name).open("w", encoding="utf-8-sig", newline="") as handle:
+                    writer = csv.DictWriter(handle, columns, restval="")
+                    writer.writeheader()
+                    writer.writerows(rows)
+            return [{"kind": row.provider, "row": row.to_dict()} for row in WindowsFilesystemProvider().collect(Path(tmp))]
+
+    def flagged(self, rows: list[dict[str, object]], rule: str, **params: object) -> list[object]:
+        refs, _expected, summary = run_case({"rows": rows, "params": params}, rule)
+        self.assertFalse(summary["rule_errors"])
+        return [spec["row"]["details"].get("reason") for spec, ref in zip(rows, row_refs(rows)) if ref in refs]
+
+    def test_every_name_of_the_enum_has_its_windows_name(self) -> None:
+        """Windows names: Microsoft Learn, USN_RECORD_V3 (USN_REASON_*)."""
+        names = {
+            "BasicInfoChange": "BASIC_INFO_CHANGE", "Close": "CLOSE", "CompressionChange": "COMPRESSION_CHANGE", "DataExtend": "DATA_EXTEND",
+            "DataOverwrite": "DATA_OVERWRITE", "DataTruncation": "DATA_TRUNCATION", "EaChange": "EA_CHANGE", "EncryptionChange": "ENCRYPTION_CHANGE",
+            "FileCreate": "FILE_CREATE", "FileDelete": "FILE_DELETE", "HardLinkChange": "HARD_LINK_CHANGE", "IndexableChange": "INDEXABLE_CHANGE",
+            "IntegrityChange": "INTEGRITY_CHANGE", "NamedDataExtend": "NAMED_DATA_EXTEND", "NamedDataOverwrite": "NAMED_DATA_OVERWRITE",
+            "NamedDataTruncation": "NAMED_DATA_TRUNCATION", "ObjectIdChange": "OBJECT_ID_CHANGE", "RenameNewName": "RENAME_NEW_NAME",
+            "RenameOldName": "RENAME_OLD_NAME", "ReparsePointChange": "REPARSE_POINT_CHANGE", "SecurityChange": "SECURITY_CHANGE",
+            "StreamChange": "STREAM_CHANGE", "TransactedChange": "TRANSACTED_CHANGE",
+        }
+        cases = {"|".join(names): (list(names.values()), "rename-old-and-new"), "2147487744": (["RENAME_OLD_NAME", "CLOSE"], "rename-old-name"), "NewReason|Close": (["NewReason", "CLOSE"], "")}
+        rows = self.collect(list(cases))
+        for spec, (text, (flags, hint)) in zip(rows, cases.items(), strict=True):
+            details = spec["row"]["details"]
+            with self.subTest(text=text):
+                self.assertEqual((details["reason_flags"], details["rename_hint"]), (flags, hint))
+                self.assertEqual((details["reason"], details["raw"]["UpdateReasons"]), (text, text))
+
+    def test_rename_rule_joins_the_mft_and_usn_exports(self) -> None:
+        """The $FN change time (6 January) lies before the rename (9 January)."""
+        rows = self.collect(["RenameNewName|Close", "DataExtend|Close"], {**LIVE, **BLANK})
+        self.assertEqual(self.flagged(rows, "ntfs.fn_manipulation"), ["RenameNewName|Close"])
+        followed = self.collect(["RenameNewName|Close"], {**LIVE, **BLANK, "LastRecordChange0x30": stamp(9)})
+        self.assertEqual(self.flagged(followed, "ntfs.fn_manipulation"), [])
+
+    def test_mass_deletion_rule_counts_usn_export_rows(self) -> None:
+        rows = self.collect(["FileDelete|Close"] * 3 + ["FileCreate"])
+        self.assertEqual(self.flagged(rows, "ntfs.mass_change", min_count=3), ["FileDelete|Close"] * 3)
+        self.assertEqual(self.flagged(rows, "ntfs.mass_change", min_count=4), [])
 
 
 if __name__ == "__main__":
