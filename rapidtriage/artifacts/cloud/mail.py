@@ -6,9 +6,13 @@ import email
 import re
 from collections.abc import Mapping
 
-from ...core.mail_decoding import MAIL_POLICY, part_content
+from ...core.mail_decoding import MAIL_POLICY, part_text
 from .._shared import mapping_field, optional_text, sha256_text
-from ..email.message_parts import message_body_parts
+from ..email.message_parts import (
+    attachment_parts,
+    message_body_parts,
+    unknown_body_charsets,
+)
 from ..email.values import strip_html
 from .classification import service_from_path
 from .constants import CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT
@@ -36,6 +40,7 @@ def extract_mbox_message_rows(data: bytes) -> list[Mapping[str, object]]:
                 "references": optional_text(message.get("references", "")),
                 "gmailThreadProfile": gmail_thread_profile(message),
                 "body": extract_email_text_body(message),
+                **unknown_body_charsets(message),
                 "attachmentCount": count_email_attachments(message),
             }
         )
@@ -52,10 +57,7 @@ def extract_email_text_body(message: email.message.Message) -> str:
         for part in parts:
             if part.get_content_type() != content_type:
                 continue
-            try:
-                text = optional_text(part_content(part))
-            except (LookupError, UnicodeDecodeError, AttributeError):
-                text = decode_email_payload(part.get_payload(decode=True))
+            text = optional_text(part_text(part))
             if content_type == "text/html":
                 text = strip_html(text)
             if text.strip():
@@ -63,22 +65,8 @@ def extract_email_text_body(message: email.message.Message) -> str:
     return ""
 
 
-def decode_email_payload(payload: object) -> str:
-    if isinstance(payload, bytes):
-        return payload.decode("utf-8", errors="replace")
-    if isinstance(payload, str):
-        return payload
-    return ""
-
-
 def count_email_attachments(message: email.message.Message) -> int:
-    count = 0
-    for part in message.walk():
-        content_disposition = str(part.get("content-disposition", "")).lower()
-        filename = part.get_filename()
-        if "attachment" in content_disposition or filename:
-            count += 1
-    return count
+    return sum(1 for _part in attachment_parts(message))
 
 
 def gmail_thread_profile(message: email.message.Message) -> dict[str, object]:
@@ -166,6 +154,7 @@ def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str) -> dict
         "gmail_thread_profile": dict(thread_profile),
         "body_preview": body[:1000],
         "body_sha256": sha256_text(body) if body else "",
+        **({"body_unknown_charsets": row["body_unknown_charsets"]} if row.get("body_unknown_charsets") else {}),
         "attachment_count": optional_text(first_value(row, ("attachmentCount", "attachments", "hasAttachments"))),
         "risk_flags": cloud_text_risk_flags(subject, body) + (["provider-archive-embedded-mail"] if archive_fields else []),
         "validation_checks": validation_checks,

@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from email.message import EmailMessage
 from pathlib import Path
 
-from ...core.mail_decoding import parse_mail_date, part_content, raw_mail_date
+from ...core.mail_decoding import parse_mail_date, part_text, unknown_charset
 from ...core.models import ArtifactRecord
 from ...core.triage_rules.email import folder_is_deleted
 from .calendar import parse_ics_events, parse_vcards
@@ -60,13 +60,16 @@ def mime_attachments(message: EmailMessage) -> list[dict[str, object]]:
 
 
 def mbox_message(message: EmailMessage, *, folder: str, deleted: str) -> dict[str, object]:
+    body, charset = "", ""
     try:
         body_part = message.get_body(preferencelist=("plain", "html"))
-        body = part_content(body_part) if body_part is not None else ""
+        if body_part is not None:
+            charset = unknown_charset(body_part)
+            body = part_text(body_part)
     except (LookupError, ValueError, AttributeError):
         body = ""
     attachments = mime_attachments(message)
-    date_text = raw_mail_date(message)
+    date_text = header_text(message, "Date")
     status = str(header_text(message, "Status") or "") + str(header_text(message, "X-Status") or "")
     parsed = parse_mail_date(date_text) if date_text else None
     sender = str(header_text(message, "From") or "")
@@ -93,6 +96,7 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str) -> dict[st
         "attachments": attachments,
         "deleted_state": deleted,
         **body_fields(str(body)),
+        **({"body_unknown_charsets": [charset]} if charset else {}),
     }
 
 

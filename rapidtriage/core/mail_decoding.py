@@ -32,7 +32,11 @@ _KOREAN_HEADER_LABEL = re.compile(
 
 
 class _DateParsing:
-    """A date whose numbers overflow ``datetime`` keeps its text and gets a defect, as any other invalid date does."""
+    """A date whose numbers overflow ``datetime`` keeps its text and gets a defect, as any other invalid date does.
+
+    A date with a missing or unknown zone (``KST``) also keeps its text: the base class prints it with ``-0000``,
+    which is Universal Time (RFC 5322 3.3).
+    """
 
     @classmethod
     def parse(cls, value, kwds):  # type: ignore[no-untyped-def]
@@ -42,6 +46,9 @@ class _DateParsing:
             DateHeader.parse("", kwds)
             kwds["defects"][-1] = errors.InvalidDateDefect("Invalid date value or format")
             kwds["decoded"] = value
+        moment = kwds["datetime"]
+        if isinstance(value, str) and moment is not None and moment.tzinfo is None and parse_mail_date(value).tzinfo is None:
+            kwds["decoded"] = " ".join(value.split())
 
 
 class _MailDateHeader(_DateParsing, DateHeader):
@@ -77,9 +84,26 @@ def part_content(part: EmailMessage) -> object:
     return part.get_content()
 
 
-def raw_mail_date(message: EmailMessage) -> str:
-    """The stored text of the Date header. ``str(message["Date"])`` rewrites a missing or unknown zone as ``-0000``."""
-    return next((" ".join(str(value).split()) for name, value in message.raw_items() if name.lower() == "date"), "")
+def unknown_charset(part: EmailMessage) -> str:
+    """The charset label of a text part when no decoder for it exists, else ``""``."""
+    if part.get_content_maintype() != "text":
+        return ""
+    label = str(part.get_param("charset", "ascii"))
+    if label.strip().lower() in KOREAN_CHARSET_LABELS:
+        return ""
+    try:
+        b"a".decode(label, errors="replace")
+    except (LookupError, ValueError):
+        return label or "(empty)"
+    return ""
+
+
+def part_text(part: EmailMessage) -> object:
+    """``part_content``; under an unknown charset the bytes read as UTF-8, with U+FFFD for what is not UTF-8.
+    A caller reports ``unknown_charset`` beside such text."""
+    if unknown_charset(part):
+        return (part.get_payload(decode=True) or b"").decode("utf-8", errors="replace")
+    return part_content(part)
 
 
 def parse_mail_date(value: str) -> dt.datetime | None:

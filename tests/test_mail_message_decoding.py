@@ -19,14 +19,17 @@ from rapidtriage.api.app.email.messages import (
     read_email_messages_with_diagnostics,
     summarize_email_message,
 )
+from rapidtriage.api.app.runops.source_search import build_source_search
 from rapidtriage.artifacts.cloud.mail import (
     extract_email_text_body,
     extract_mbox_message_rows,
+    normalize_cloud_mail,
 )
 from rapidtriage.artifacts.email import attachment_summaries, sources
 from rapidtriage.artifacts.email.message_parts import (
     email_date_to_utc,
     message_body_summary,
+    unknown_body_charsets,
 )
 from rapidtriage.artifacts.email.sources import collect_emlx, split_emlx
 from rapidtriage.artifacts.email.trusted_diff import build_email_trusted_diff
@@ -37,6 +40,7 @@ from rapidtriage.core.docs import (
     run_docs_search,
 )
 from rapidtriage.core.mail_decoding import MAIL_POLICY
+from rapidtriage.core.source_reader.previews import build_source_read_preview
 from tests.email_pst_fixtures import write_item
 
 
@@ -151,6 +155,27 @@ class BodyTests(unittest.TestCase):
             with self.subTest(multipart=bool(head)):
                 self.assertEqual(extract_email_text_body(parse(raw)).strip(), "한글")
 
+    def test_an_unknown_charset_is_named_beside_the_text(self) -> None:
+        """No decoder exists for these labels: ASCII and UTF-8 stay readable, other bytes become U+FFFD."""
+        for label, reported in (("x-no-such-charset", "x-no-such-charset"), ("idna", "idna"), ("hex", "hex"), ('""', "(empty)")):
+            raw = f"From a\nSubject: x\nContent-Type: text/plain; charset={label}\nContent-Transfer-Encoding: 8bit\n\nref 123 ".encode() + b"\xb0\xe8\n"
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "a.mbox"
+                path.write_bytes(raw)
+                viewer = read_email_messages_with_diagnostics(path, ".mbox")[0][0]
+                rows = (
+                    next(iter(sources.collect_mbox(path))).details,
+                    normalize_readpst_tree(Path(tmp), base={"source_path": "m.pst"})[0][0].details,
+                    summarize_email_message(viewer, 1, source_path=path),
+                    normalize_cloud_mail(extract_mbox_message_rows(raw)[0], source_path="a.mbox"),
+                )
+                for row in rows:
+                    self.assertEqual(row["body_unknown_charsets"], [reported])
+                    self.assertEqual(row["body_preview"].strip(), "ref 123 \ufffd\ufffd")
+                    self.assertTrue(row.get("body_sha256", "viewer"))
+        known = parse(b"Content-Type: text/plain; charset=utf-16\n\nab\n")
+        self.assertEqual(unknown_body_charsets(known), {})
+
 
 class AttachmentTests(unittest.TestCase):
     def test_a_named_part_is_an_attachment_whatever_its_disposition(self) -> None:
@@ -166,6 +191,31 @@ class AttachmentTests(unittest.TestCase):
         self.assertEqual([(entry["index"], entry["filename"], entry["inline"]) for entry in entries], [(1, "a.pdf", False), (2, "b.pdf", False), (3, "image001.png", True)])
         self.assertEqual([entry["sha256"] for entry in entries], [hashlib.sha256(data).hexdigest() for data in (b"%PDF", b"%PDF-2", b"\x89PNG")])
         self.assertEqual(message_body_summary(parse(raw))[0], "hi")
+
+    def test_an_unnamed_file_part_is_listed_and_the_body_is_not(self) -> None:
+        """RFC 2183 2 (no Content-Disposition) and RFC 2046 5.1.4 (alternatives are forms of the same body)."""
+        raw = (
+            b"MIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=x\n\n"
+            b"--x\nContent-Type: multipart/alternative; boundary=y\n\n--y\nContent-Type: text/plain\n\nhi\n--y\nContent-Type: text/html\n\n<p>hi</p>\n"
+            b"--y\nContent-Type: application/x-amp\n\namp\n--y--\n"
+            b"--x\nContent-Type: application/pdf\n\n%PDF\n"
+            b"--x\nContent-Type: text/plain\n\nfooter\n"
+            b"--x\nContent-Type: image/png\nContent-ID: <a@b>\nContent-Disposition: inline\nContent-Transfer-Encoding: base64\n\niVBORw==\n--x--\n"
+        )
+        entries = attachment_summaries(parse(raw), raw=raw)
+        self.assertEqual([(entry["filename"], entry["content_type"], entry["inline"]) for entry in entries], [("", "application/pdf", False), ("", "image/png", True)])
+        self.assertEqual(entries[0]["sha256"], hashlib.sha256(b"%PDF").hexdigest())
+        self.assertEqual(extract_mbox_message_rows(b"From a\n" + raw)[0]["attachmentCount"], 2)
+
+    def test_a_mail_that_is_one_file_lists_that_file(self) -> None:
+        for head, expected in (
+            (b"Content-Type: application/pdf\n", 1),
+            (b"Content-Type: text/plain; name=body.txt\n", 0),
+            (b"Content-Type: multipart/mixed\n", 0),
+        ):
+            with self.subTest(head=head):
+                raw = b"MIME-Version: 1.0\n" + head + b"\n%PDF\n"
+                self.assertEqual(len(attachment_summaries(parse(raw), raw=raw)), expected)
 
 
 class DamagedMimeTests(unittest.TestCase):
@@ -230,6 +280,10 @@ class DateTests(unittest.TestCase):
                 path.write_bytes(raw)
                 row = next(iter(sources.collect_mbox(path))).details
                 self.assertEqual(row["email_thread_profile"]["date_utc"], "2024-03-04T01:02:03" + suffix.replace("Z", "+00:00"))
+                if not suffix:
+                    stored = f"Mon, 04 Mar 2024 01:02:03 {zone}".strip()
+                    self.assertEqual((row["date"], row["email_thread_profile"]["date_raw"]), (stored, stored))
+                    self.assertEqual(extract_mbox_message_rows(raw)[0]["date"], stored)
                 self.assertEqual(normalize_readpst_tree(Path(tmp), base={"source_path": "m.pst"})[0][0].details["date"], "2024-03-04T01:02:03" + suffix)
                 item = write_item(Path(tmp) / "Message00001", {"InternetHeaders.txt": raw.split(b"\n", 1)[1]})
                 self.assertEqual(pffexport_message(item, folder="", deleted="")["date"], "2024-03-04T01:02:03" + suffix)
@@ -254,7 +308,12 @@ class MailboxTests(unittest.TestCase):
                 row = run_docs_search(Path(tmp), ["mail-25"])["candidates"][0]
                 self.assertEqual((result.status, "mail-25" in result.text, "mail-26" in result.text), ("ok", True, False))
                 self.assertEqual((row["text_status"], row["matched"], row["text_reason"]), ("ok", True, result.reason))
+                preview = build_source_read_preview(path, max_chars=20_000, hex_bytes=16)
+                search = build_source_search(path, ["mail-28"])
+                self.assertEqual((preview["truncated"], search["truncated"]), (bool(unread), bool(unread)))
+                self.assertEqual(search["matches"], [])
                 if unread:
+                    self.assertEqual((preview["message"], search["message"]), (result.reason, result.reason))
                     self.assertIn(f"{unread}통", result.reason)
                     self.assertEqual(result.warnings, [result.reason])
                 else:

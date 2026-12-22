@@ -26,6 +26,7 @@ from .inverted_index import (
     search_docs_index_payload,
     tokenize_index_terms,
 )
+from .mail_text import document_text_notice
 from .manifest import (
     MANIFEST_COLLECT_MAX_WORKERS,
     build_manifest,
@@ -50,6 +51,7 @@ __all__ = [
     "build_manifest",
     "build_manifest_summary",
     "build_preview",
+    "document_text_notice",
     "extract_document_text",
     "extract_redacted_text",
     "extract_text",

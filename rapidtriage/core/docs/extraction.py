@@ -31,11 +31,11 @@ from .formats import (
     TextExtractionTooLarge,
 )
 from .mail_text import (
-    MBOX_TEXT_MESSAGE_LIMIT,
     _extract_bounded_container_text,
     _extract_eml_text,
     _extract_mbox_text,
     _strip_markup,
+    mbox_text_notice,
 )
 from .office_text import _extract_office_open_xml_text, _extract_open_document_text
 from .pdf_rtf_text import _extract_pdf_text, _extract_rtf_text
@@ -88,9 +88,9 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int) -> Do
     if kind == "mbox":
         text, unread = _extract_mbox_text(path)
         result = finalize_document_text(text, method="mbox-text")
-        if not unread:
+        notice = mbox_text_notice(unread)
+        if not notice:
             return result
-        notice = f"메일함의 처음 {MBOX_TEXT_MESSAGE_LIMIT}통만 본문을 추출함: 나머지 {unread:,}통은 문서 검색에 없음"
         return replace(result, reason=f"{result.reason}; {notice}" if result.reason else notice, warnings=[*result.warnings, notice])
     text = extract_text(path, kind, max_input_bytes=max_input_bytes)
     return finalize_document_text(text, method=f"{kind}-text")

@@ -14,8 +14,8 @@ from email.utils import getaddresses, parseaddr
 from ...core.mail_decoding import (
     MAIL_POLICY,
     parse_mail_date,
-    part_content,
-    raw_mail_date,
+    part_text,
+    unknown_charset,
 )
 from .._shared import sha256_text
 from .constants import (
@@ -53,7 +53,7 @@ def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
     parts: list[str] = []
     for part in message_body_parts(message):
         try:
-            text = part_content(part)
+            text = part_text(part)
         except (LookupError, UnicodeDecodeError, AttributeError):
             continue
         if isinstance(text, str):
@@ -61,6 +61,12 @@ def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
     body = "\n".join(item.strip() for item in parts if item.strip())
     preview = " ".join(body.split())[:4000]
     return preview, sha256_text(body) if body else "", len(body) > len(preview)
+
+
+def unknown_body_charsets(message: EmailMessage) -> dict[str, list[str]]:
+    """``{"body_unknown_charsets": [...]}`` when a body part names a charset nothing can decode, else empty."""
+    labels = dict.fromkeys(filter(None, map(unknown_charset, message_body_parts(message))))
+    return {"body_unknown_charsets": list(labels)} if labels else {}
 
 
 def sender_address_type(value: str) -> str:
@@ -76,10 +82,8 @@ def attachment_payloads(
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     """(part, hashed bytes, provenance) of every attachment of ``message``, numbered ``index = position + 1``.
 
-    The one attachment enumeration for collector rows and attachment export: ``Content-Disposition:
-    attachment`` parts, other parts that carry a file name (RFC 2183 2: the header is optional) and enclosed
-    messages of ``message``'s own MIME tree (an enclosed message counts once;
-    its own attachments belong to it). ``raw`` are the bytes ``message`` was parsed from (``raw_offset`` bytes
+    The one attachment enumeration for collector rows and attachment export: the ``attachment_parts`` of
+    ``message``. ``raw`` are the bytes ``message`` was parsed from (``raw_offset`` bytes
     into the source file); with them an enclosed message is sized and hashed as stored in the source.
     ``provenance["hash_basis"]`` names the hashed byte range (see ``ATTACHMENT_HASH_BASIS``).
     """
@@ -97,9 +101,7 @@ def _attachment_payloads(
     message: EmailMessage, raw: bytes | None, raw_offset: int, stored: Mapping[int, tuple[int, int]]
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     entries: list[tuple[EmailMessage, bytes, dict[str, object]]] = []
-    for part in own_message_parts(message):
-        if part is message or not is_attachment_part(part):
-            continue
+    for part in attachment_parts(message):
         if len(entries) >= MAX_MESSAGE_ATTACHMENTS:
             break
         if is_enclosed_message(part):
@@ -151,10 +153,27 @@ def _attachment_summaries(
     return attachments
 
 
-def is_attachment_part(part: EmailMessage) -> bool:
-    if part.get_content_disposition() == "attachment" or is_enclosed_message(part):
-        return True
-    return not part.is_multipart() and bool(part.get_filename())
+def attachment_parts(message: EmailMessage) -> Iterable[EmailMessage]:
+    """Files and enclosed messages of ``message``'s own MIME tree (an enclosed message counts once; its own
+    attachments belong to it). RFC 2183 2: Content-Disposition is optional, so a part without ``attachment``
+    counts when it has a file name or is no text. Not listed: unnamed alternatives of the body (RFC 2046
+    5.1.4) and unnamed text. A message that is itself one file (not multipart, no text) is that file."""
+    alternatives: set[int] = set()
+    for part in own_message_parts(message):
+        if part.get_content_type() == "multipart/alternative" and part.is_multipart():
+            alternatives.update(id(child) for child in part.iter_parts())
+        if part is message and part.is_multipart():
+            continue
+        maintype = part.get_content_maintype()
+        if part.get_content_disposition() == "attachment" or is_enclosed_message(part):
+            yield part
+        elif part.is_multipart() or maintype == "multipart":
+            continue
+        elif maintype == "text":
+            if part is not message and part.get_filename():
+                yield part
+        elif id(part) not in alternatives or part.get_filename():
+            yield part
 
 
 def is_enclosed_message(part: EmailMessage) -> bool:
@@ -185,6 +204,7 @@ def enclosed_message_summary(
             "body_preview": body_preview,
             "body_sha256": body_hash,
             "body_truncated": body_truncated,
+            **unknown_body_charsets(enclosed),
             "attachment_count": len(nested),
             "attachments": nested,
         }
@@ -296,7 +316,7 @@ def email_thread_profile(message: EmailMessage) -> dict[str, object]:
         "participant_count": len(participants),
         "participants": participants[:50],
         "date_raw": header_value(message, "Date"),
-        "date_utc": email_date_to_utc(raw_mail_date(message)),
+        "date_utc": email_date_to_utc(header_value(message, "Date")),
         "thread_graph_validation_status": "known-answer-required",
     }
 

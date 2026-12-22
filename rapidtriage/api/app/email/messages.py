@@ -11,9 +11,13 @@ from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlparse
 
-from ....artifacts.email import attachment_payloads, message_body_parts
+from ....artifacts.email import (
+    attachment_payloads,
+    message_body_parts,
+    unknown_body_charsets,
+)
 from ....core.docs import redact_document_text
-from ....core.mail_decoding import MAIL_POLICY, parse_mail_date, part_content
+from ....core.mail_decoding import MAIL_POLICY, parse_mail_date, part_text
 from ..constants import (
     EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
     EMAIL_BODY_PREVIEW_CHARS,
@@ -184,7 +188,7 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
     body_parts = []
     for part in message_body_parts(message):
         try:
-            body_parts.append(part_content(part))
+            body_parts.append(part_text(part))
         except (LookupError, UnicodeDecodeError):
             continue
     raw_body = "\n".join(str(part) for part in body_parts)
@@ -208,6 +212,7 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
         "attachment_count": len(attachments),
         "body_preview": body[:EMAIL_BODY_PREVIEW_CHARS],
         "body_truncated": len(body) > EMAIL_BODY_PREVIEW_CHARS,
+        **unknown_body_charsets(message),
         "body_redacted": body != raw_body or subject != raw_subject,
         # 드라이브 링크가 언제 나갔는지: cloud-storage URLs in the body, with the message's own
         # date right next to them. The host list is the catalogue's (core/derived/url_classes.yaml),

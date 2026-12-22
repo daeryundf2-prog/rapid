@@ -9,10 +9,11 @@ from pathlib import Path
 
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
-from ..mail_decoding import MAIL_POLICY, part_content
+from ..mail_decoding import MAIL_POLICY, part_content, unknown_charset
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
 MBOX_TEXT_MESSAGE_LIMIT = 25
+MBOX_SEPARATOR = re.compile(rb"\n(?=From [^\n]+\n)")
 
 
 def _extract_eml_text(path: Path) -> str:
@@ -23,7 +24,7 @@ def _extract_eml_text(path: Path) -> str:
 def _extract_mbox_text(path: Path, *, message_limit: int = MBOX_TEXT_MESSAGE_LIMIT) -> tuple[str, int]:
     """Text of the first ``message_limit`` messages, and the number of messages after them that were not read."""
     data = read_document_bytes(path)
-    chunks = re.split(rb"\n(?=From [^\n]+\n)", data)
+    chunks = MBOX_SEPARATOR.split(data)
     texts: list[str] = []
     for chunk in chunks[:message_limit]:
         if chunk.startswith(b"From "):
@@ -33,6 +34,21 @@ def _extract_mbox_text(path: Path, *, message_limit: int = MBOX_TEXT_MESSAGE_LIM
         message = email.message_from_bytes(chunk, policy=MAIL_POLICY)
         texts.append(_email_message_to_text(message))
     return "\n\n".join(text for text in texts if text), len(chunks[message_limit:])
+
+
+def mbox_text_notice(unread: int) -> str:
+    """Korean notice that the mailbox text leaves out ``unread`` messages; ``""`` when it leaves out none."""
+    if not unread:
+        return ""
+    return f"메일함의 처음 {MBOX_TEXT_MESSAGE_LIMIT}통만 본문을 추출함: 나머지 {unread:,}통은 문서 검색에 없음"
+
+
+def document_text_notice(path: Path, kind: str) -> str:
+    """What the text of ``extract_text`` leaves out of a readable document, for a caller that shows or searches it."""
+    if kind.lower() != "mbox":
+        return ""
+    separators = sum(1 for _match in MBOX_SEPARATOR.finditer(read_document_bytes(path)))
+    return mbox_text_notice(max(0, separators + 1 - MBOX_TEXT_MESSAGE_LIMIT))
 
 
 def _extract_bounded_container_text(path: Path, *, scan_limit: int = BOUNDED_MAIL_CONTAINER_SCAN_LIMIT) -> str:
@@ -73,11 +89,11 @@ def _email_part_to_text(part: EmailMessage) -> str:
     content_type = part.get_content_type().lower()
     if content_type not in {"text/plain", "text/html"}:
         return ""
-    try:
-        content = part_content(part)
-    except (LookupError, UnicodeDecodeError):
+    if unknown_charset(part):
         # WHY: decoding the bytes with the same unknown MIME charset again aborts the entire document scan.
         content = decode_text_bytes(part.get_payload(decode=True) or b"")
+    else:
+        content = part_content(part)
     if not isinstance(content, str):
         return ""
     if content_type == "text/html":

@@ -10,7 +10,12 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from ....core.docs import SUPPORTED_DOC_EXTS, TEXT_EXTS, extract_text
+from ....core.docs import (
+    SUPPORTED_DOC_EXTS,
+    TEXT_EXTS,
+    document_text_notice,
+    extract_text,
+)
 from ....core.large_case_controls import build_source_search_full_cursor_contract
 from ....core.source_reader import SourceReadError
 from ....core.source_reader import (
@@ -164,6 +169,9 @@ def build_source_search(
                     max_pdf_stream_decompressed_bytes=max_plain_text_bytes,
                 )
                 matches = search_text_content(text, normalized, limit=limit, context=context)
+                notice = document_text_notice(source_path, kind)
+                if notice:
+                    message, truncated = notice, True
         except HTTPException:
             raise
         except Exception as exc:

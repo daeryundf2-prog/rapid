@@ -7,7 +7,6 @@ from collections.abc import Iterable, Mapping
 from email.parser import HeaderParser
 from pathlib import Path
 
-from ...core.mail_decoding import raw_mail_date
 from ...core.models import ArtifactRecord
 from ...core.triage_rules.email import folder_is_deleted
 from .constants import EXPORT_ITEM_LIMIT, ITEM_DIR_RE, MAX_ENCLOSED_ITEM_DEPTH
@@ -115,7 +114,7 @@ def pffexport_message(item_dir: Path, *, folder: str, deleted: str, depth: int =
         "cc": str(header_text(headers, "Cc") or ", ".join(recipients["cc"]) or first_value(fields, "display cc")),
         "bcc": str(header_text(headers, "Bcc") or ", ".join(recipients["bcc"]) or first_value(fields, "display bcc")),
         "subject": str(header_text(headers, "Subject") or first_value(fields, "subject", "conversation topic")),
-        "date": submit or delivery or parse_tool_time(raw_mail_date(headers)),
+        "date": submit or delivery or parse_tool_time(header_text(headers, "Date")),
         "submit_time": submit,
         "delivery_time": delivery,
         "folder": folder,
