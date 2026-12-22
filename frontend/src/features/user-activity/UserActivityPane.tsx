@@ -82,7 +82,7 @@ export function UserActivityPane() {
         </div>
       ) : null}
       <ReadOnlyGrid
-        label="사용자 행위 표"
+        aria-label="사용자 행위 표"
         testId="user-activity-grid"
         columns={USER_ACTIVITY_COLUMNS}
         rows={rowList}

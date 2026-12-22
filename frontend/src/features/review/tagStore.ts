@@ -110,13 +110,6 @@ export function useCaseTags(runId: string | null): CaseTagState {
   return state.runId === runId ? state : { ...INITIAL, runId };
 }
 
-/** The tag bound to a digit key in the loaded run, if any. */
-export function tagForShortcut(runId: string, digit: number): CaseTag | undefined {
-  const state = useCaseTagStore.getState();
-  if (state.runId !== runId) return undefined;
-  return state.tags.find((tag) => tag.shortcut === digit);
-}
-
 /** The run's case DB handle for a tag edit (creates the DB once; Korean error when it cannot). */
 export async function tagHandle(runId: string): Promise<CaseDbHandle> {
   const handle = await ensureRunCaseDb(runId);

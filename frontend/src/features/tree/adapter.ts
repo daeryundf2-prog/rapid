@@ -16,7 +16,7 @@ import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useRunsPoll } from "../../api/runsProgress";
 import { focusGridWhenReady } from "../../commands/paneFocus";
-import { getCommands, registerCommand as registerShellCommand, useCommands } from "../../commands/registry";
+import { getCommands, registerCommand as registerShellCommand } from "../../commands/registry";
 import type { CollectionId, ReviewStatus } from "../../contracts/collection";
 import type { Command } from "../../contracts/command";
 import { isCollectionId, isStage, parseHash, serializeRoute } from "../../router";
@@ -106,10 +106,6 @@ export function registerCommand(command: Command): () => void {
 
 export function getRegisteredCommands(): Command[] {
   return getCommands();
-}
-
-export function useRegisteredCommands(): Command[] {
-  return useCommands();
 }
 
 // ---- live run progress ------------------------------------------------------

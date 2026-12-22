@@ -70,7 +70,7 @@ export function InstalledProgramsPane() {
         onToggle={() => setIncludeSystem((value) => !value)}
       />
       <ReadOnlyGrid
-        label="설치 프로그램 표"
+        aria-label="설치 프로그램 표"
         testId="installed-programs-grid"
         columns={INSTALLED_PROGRAMS_COLUMNS}
         rows={rowList}

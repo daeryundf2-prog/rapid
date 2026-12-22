@@ -1,7 +1,5 @@
 import type { ReviewCounts } from "../../api/caseDb";
-import type { TreeNode } from "../../api/runs";
 import type { CollectionId, ReviewStatus } from "../../contracts/collection";
-import { groupByCategory, kindIcon } from "./categories";
 import { targetKey } from "./domains";
 import { domainNodeCount, NO_DATA_REASON, NO_REGISTRY_TREE_REASON } from "./model/domainCounts";
 import { domainNodes } from "./model/domainNodes";
@@ -58,29 +56,6 @@ function dataNode(
     children: children && children.length > 0 ? children : undefined,
     disabledReason: loaded && count === 0 ? emptyReason : undefined,
   };
-}
-
-/** 아티팩트 children: category nodes (bold summed count) → kind nodes with icons (X11). */
-export function categoryNodes(kinds: TreeNode[]): TreeModelNode[] {
-  return groupByCategory(
-    kinds,
-    (node) => node.kind ?? "",
-    (node) => node.count,
-  ).map(({ category, total, items }) => ({
-    id: `artifacts-category:${category.id}`,
-    label: category.label,
-    count: total,
-    strongCount: true,
-    icon: category.icon,
-    route: { collection: "artifacts", category: category.id },
-    children: items.map<TreeModelNode>((node) => ({
-      id: `artifacts:${node.kind}`,
-      label: node.label,
-      count: node.count,
-      icon: kindIcon(node.kind ?? ""),
-      route: { collection: "artifacts", kind: node.kind },
-    })),
-  }));
 }
 
 /** 전체 보기 node of an explorer (파일 시스템 · 레지스트리): navigates with its own route target. */

@@ -8,7 +8,7 @@ const ROW_HEIGHT = 28;
 
 /** Virtualised read-only table of the 사용자 행위 and 설치 프로그램 panes (derived.css classes). */
 export function ReadOnlyGrid<Row, Column extends { id: string; header: string; mono?: boolean }>({
-  label,
+  "aria-label": label,
   testId,
   columns,
   rows,
@@ -18,7 +18,7 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
   busy,
   children,
 }: {
-  label: string;
+  "aria-label": string;
   testId: string;
   columns: readonly Column[];
   rows: readonly Row[];
