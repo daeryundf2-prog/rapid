@@ -23,7 +23,7 @@ from .constants import (
 
 BROWSER_ROW_IDENTITY = frozenset(
     {
-        "ai_service", "answer_source_path", "audit_event_id", "browser", "legal_authority_id", "pair_id", "profile", "question", "question_source_path",
+        "ai_service", "answer_source_path", "browser", "legal_authority_id", "pair_id", "profile", "question", "question_source_path",
         "relative_path", "source_path", "source_sha256", "source_sha256s", "storage_area", "storage_name", "storage_type", "timeline_type", "url", "user",
     }
 )
