@@ -10,12 +10,14 @@ import struct
 import unittest
 import uuid
 
+from rapidtriage.artifacts.windows.ese_native import EseDatabase
 from rapidtriage.artifacts.windows.ese_native.pages import EseColumn
 from rapidtriage.artifacts.windows.ese_native.records import EseRecordData
 from rapidtriage.artifacts.windows.ese_native.values import (
     decompress_ese_value,
     parse_column_value,
 )
+from tests.windows_artifact_fixtures import build_minimal_ese_database_with_lv
 
 LONG_VALUE, COMPRESSED, SEPARATED, MULTI_VALUES, TWO_VALUES, NULL = 0x01, 0x02, 0x04, 0x08, 0x10, 0x20
 LONG_BINARY, LONG_TEXT = 11, 12
@@ -165,6 +167,31 @@ class SevenBitCompressionTests(unittest.TestCase):
 
     def test_output_cap(self) -> None:
         self.assertEqual(decompress_ese_value(seven_bit(b"abcdefghij", 1), max_output=4), b"abcd")
+
+
+class LongValueCompletenessTests(unittest.TestCase):
+    """libesedb, "Long Values": the root record holds the total size, segments are keyed by their offset in the value."""
+
+    CHUNKS = (b"A" * 1000, b"B" * 1000, b"C" * 500)
+
+    def blob_column(self, *, segments: int) -> tuple[object, list[str], dict[str, object]]:
+        """The Blob value when only the first ``segments`` of the three segments are stored."""
+        data = bytearray(build_minimal_ese_database_with_lv(lv_chunks=list(self.CHUNKS)))
+        page = 7 * 4096
+        struct.pack_into("<H", data, page + 34, 0x1000 | (2 + segments))
+        database = EseDatabase(bytes(data))
+        [(_node, row, markers)] = list(database.iter_table_rows(database.tables[0]))
+        return row.get("Blob"), markers, row.unreadable_values
+
+    def test_all_segments_give_the_value(self) -> None:
+        self.assertEqual(self.blob_column(segments=3)[:2], (b"".join(self.CHUNKS), []))
+
+    def test_missing_segments_make_the_value_unreadable(self) -> None:
+        for segments in (0, 1, 2):
+            with self.subTest(segments=segments):
+                value, markers, unreadable = self.blob_column(segments=segments)
+                self.assertEqual((value, markers), (None, ["Blob:lv-key-unresolved"]))
+                self.assertEqual(unreadable["Blob"]["long_value_reference_keys_hex"], ["01020304"])  # type: ignore[index]
 
 
 class TypedValueTests(unittest.TestCase):

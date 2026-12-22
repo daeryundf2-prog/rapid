@@ -379,7 +379,8 @@ class EseDatabase:
         form. The header node (key == rkey) carries the total size; chunk
         nodes share the rkey prefix and end with a big-endian cumulative
         offset. Chunks whose stored length differs from their span are
-        compressed.
+        compressed. A value with a missing chunk is unreadable (``None``),
+        never the bytes up to the gap.
         """
         if not key or not table.lv_root_page:
             return None
@@ -428,20 +429,18 @@ class EseDatabase:
             chunks.append(data)
             cursor = self._next_node(cur_page, cur_node)
         offsets.append(size)
+        if offsets[0] != 0 or len(offsets) != len(chunks) + 1:
+            return None
         out: list[bytes] = []
-        position = 0
-        for chunk, next_offset in zip(chunks, offsets[1:], strict=False):
-            span = next_offset - position
-            if span <= 0:
-                break
+        for index, chunk in enumerate(chunks):
+            span = offsets[index + 1] - offsets[index]
             if len(chunk) != span:
                 decompressed = decompress_ese_value(chunk, max_output=span)
-                if decompressed is None:
+                if decompressed is None or len(decompressed) != span:
                     return None
                 chunk = decompressed
-            out.append(chunk[:span])
-            position = next_offset
-        return b"".join(out)[:size]
+            out.append(chunk)
+        return b"".join(out)
 
     def _record_failure(
         self, node: EseNode, table_name: str, exc: Exception, *, scope: str = "table"
