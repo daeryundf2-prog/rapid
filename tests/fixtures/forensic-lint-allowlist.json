@@ -55,7 +55,7 @@
     1,
     "Compatibility inventory text is decoded in its recorded wall time."
   ],
-  "DTZ007|rapidtriage/artifacts/windows/os_account.py|parse_timestamp_value|3198ccd8af205f69723e": [
+  "DTZ007|rapidtriage/artifacts/windows/os_account/values.py|parse_timestamp_value|3198ccd8af205f69723e": [
     1,
     "WMI parsing assigns the supplied format interpretation after decoding calendar components."
   ],
@@ -203,11 +203,11 @@
     1,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
   ],
-  "split-open|rapidtriage/artifacts/windows/os_account.py|collect_sam_hive_candidates|cbbeece60de47abc8502": [
+  "split-open|rapidtriage/artifacts/windows/os_account.py|collect_sam_hive_candidates|fd30ff8aa82f924c97f6": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
-  "split-open|rapidtriage/artifacts/windows/os_account.py|collect_sam_hive_candidates|fd30ff8aa82f924c97f6": [
+  "split-open|rapidtriage/artifacts/windows/os_account/sam_candidates.py|collect_sam_hive_candidates|cbbeece60de47abc8502": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
