@@ -6,6 +6,7 @@ import unittest
 
 from rapidtriage.core.analysis.clusters import build_result_clusters
 from rapidtriage.core.analysis.correlated_timeline import build_correlated_timeline
+from rapidtriage.core.analysis.entities import build_entity_view
 
 
 class SearchAnalysisTests(unittest.TestCase):
@@ -25,6 +26,12 @@ class SearchAnalysisTests(unittest.TestCase):
         cluster = next(item for item in build_result_clusters(matches, max_clusters=10)["clusters"] if item["value"] == "key")
         self.assertEqual((cluster["match_count"], cluster["sources"], cluster["keywords"]), (11, ["docs", "timeline"], ["key", "later"]))
         self.assertEqual(cluster["top_paths"][0], "b")
+
+    def test_entity_after_a_line_break_keeps_its_own_letters(self) -> None:
+        """RFC 5321 address, RFC 3986 URL: the line break of a preview is a separator, not the letters backslash and n."""
+        view = build_entity_view([{"preview": "To:\nkim@example.com\nhttps://example.com/a\nnext"}], max_entities=20)
+        found = {(item["type"], item["value"]) for item in view["entities"]}
+        self.assertEqual({value for kind, value in found if kind in {"email", "url"}}, {"kim@example.com", "https://example.com/a"})
 
 
 if __name__ == "__main__":

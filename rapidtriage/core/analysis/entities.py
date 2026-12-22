@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 import re
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
@@ -461,17 +460,19 @@ def entity_review_priority(entity_type: str, count: int, risk_flags: Sequence[ob
 
 
 def entity_haystack(match: Mapping[str, object]) -> str:
-    return json.dumps(
-        {
-            "path": match.get("path"),
-            "title": match.get("title"),
-            "preview": match.get("preview"),
-            "metadata": match.get("metadata"),
-        },
-        ensure_ascii=False,
-        sort_keys=True,
-        default=str,
-    )
+    """The match's texts as recorded, one per line (an escaped line break would join the next word)."""
+    return "\n".join(_iter_texts([match.get(key) for key in ("path", "title", "preview", "metadata")]))
+
+
+def _iter_texts(value: object) -> Iterable[str]:
+    if isinstance(value, Mapping):
+        for key in sorted(value, key=str):
+            yield from _iter_texts(value[key])
+    elif isinstance(value, (list, tuple)):
+        for item in value:
+            yield from _iter_texts(item)
+    elif value not in (None, ""):
+        yield str(value)
 
 
 def iter_entities(text: str) -> Iterable[tuple[str, str]]:
