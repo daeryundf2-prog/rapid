@@ -41,6 +41,8 @@ from .media import (
     reference_engine_problem,
     require_ntfs_engine,
 )
+from .ntfs_named_streams import recover_named_streams
+from .ntfs_streams import NtfsMetadataStreams
 from .ntfs_volume_facts import NtfsVolumeFacts
 from .ntfs_walk import (
     PRIORITY_RECOVERY_PATHS,
@@ -272,7 +274,7 @@ def extract_e01_native(
         if filesystem != "ntfs":
             raise _unsupported_filesystem(selected, reader.read(512), partitions)
         require_ntfs_engine()
-        volume = NtfsVolumeFacts(reader)
+        volume = NtfsMetadataStreams(reader)
         stats = _new_extract_stats(volume.mft_record_count, guard)
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
@@ -326,6 +328,7 @@ def extract_e01_native(
             # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
             if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
                 system_artifacts["mft"] = str(mft_path)
+        named_streams = recover_named_streams(volume, extract_dir.parent)
         if lazy:
             # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
             extract_engine = {**extract_engine, "active": "rust"}
@@ -341,6 +344,7 @@ def extract_e01_native(
             # was taken: source path and MFT identity per entry (first 1,000; stats count all).
             "output_name_collisions": collisions,
             "system_artifacts": system_artifacts,
+            "named_streams": {key: value for key, value in named_streams.items() if key != "streams"},
             "materialization": materialization,
             "volume_name": volume.volume_name,
             "serial": volume.serial,

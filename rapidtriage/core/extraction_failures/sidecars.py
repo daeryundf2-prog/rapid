@@ -31,11 +31,11 @@ from .stage_files import (
 
 
 def extraction_stage_for_root(root: Path) -> Path | None:
-    """Return the E01 stage dir when ``root`` is its extraction root."""
+    """Return the image stage dir when ``root`` is its extraction root."""
     parent = root.parent
     if root.name not in (E01_EXTRACT_DIR_NAME, *E01_LEGACY_EXTRACT_DIR_NAMES):
         return None
-    if not (parent / E01_STAGE_STATUS_NAME).is_file() and not (parent / GAP_RECOVERY_SUMMARY_NAME).is_file():
+    if not any((parent / name).is_file() for name in (E01_STAGE_STATUS_NAME, GAP_RECOVERY_SUMMARY_NAME, ADS_MAP_NAME)):
         return None
     return parent
 
@@ -119,7 +119,7 @@ def iter_extraction_sidecar_files(root: Path) -> Iterator[SidecarFile]:
                 relative_path=f"{row.get('host_relative_path') or ''}:{stream}",
                 size=int(row.get("size") or 0),
                 modified_at=times.get("mtime") if isinstance(times.get("mtime"), str) else None,
-                source_id=ADS_SOURCE_ID,
+                source_id=str(ads.get("source_id") or ADS_SOURCE_ID),
                 inode=_optional_int(row.get("inode")),
                 content_path=str(row.get("recovered_path") or "") or None,
                 sha256=str(row.get("sha256") or "") or None,
@@ -160,7 +160,7 @@ def iter_recovered_ads_rows(root: Path) -> Iterator[Mapping[str, object]]:
         return
     for row in ads.get("streams") or ():
         if isinstance(row, Mapping) and row.get("status") == "recovered" and row.get("recovered_path"):
-            yield row
+            yield {"source_id": ads.get("source_id") or ADS_SOURCE_ID, **row}
 
 
 def _optional_int(value: object) -> int | None:
