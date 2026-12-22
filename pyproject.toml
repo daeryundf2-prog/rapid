@@ -74,7 +74,6 @@ web = [
 test = [
   "build>=1.0",
   "coverage>=7.0",
-  "fastapi>=0.110",
   "httpx>=0.27",
   "hypothesis>=6.100,<7",
   "jsonschema>=4.0",
@@ -95,7 +94,6 @@ columnar = [
   "duckdb>=0.10",
 ]
 kakaotalk = [
-  "openpyxl>=3.1",
   "pycryptodome>=3.20",
 ]
 # Local speech-to-text for dashcam audio: whisper runs in-process and
