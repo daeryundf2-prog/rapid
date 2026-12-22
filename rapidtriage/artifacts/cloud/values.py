@@ -27,7 +27,8 @@ def load_json_bytes(data: bytes) -> object | None:
         return None
 
 
-def load_csv_rows(path: Path, *, limit: int) -> list[Mapping[str, object]]:
+def load_csv_rows(path: Path, *, limit: int, errors: list[str] | None = None) -> list[Mapping[str, object]]:
+    """Rows of a CSV file; a read failure gives none, or with ``errors`` the rows before it and its reason."""
     rows: list[Mapping[str, object]] = []
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as handle:
@@ -36,12 +37,15 @@ def load_csv_rows(path: Path, *, limit: int) -> list[Mapping[str, object]]:
                 if index >= limit:
                     break
                 rows.append({str(key): value for key, value in row.items()})
-    except (OSError, UnicodeDecodeError, csv.Error):
-        return []
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        if errors is None:
+            return []
+        errors.append(f"csv: {exc}")
     return rows
 
 
-def load_csv_rows_bytes(data: bytes, *, limit: int) -> list[Mapping[str, object]]:
+def load_csv_rows_bytes(data: bytes, *, limit: int, errors: list[str] | None = None) -> list[Mapping[str, object]]:
+    """``load_csv_rows`` for bytes already read."""
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
@@ -53,8 +57,10 @@ def load_csv_rows_bytes(data: bytes, *, limit: int) -> list[Mapping[str, object]
             if index >= limit:
                 break
             rows.append({str(key): value for key, value in row.items()})
-    except csv.Error:
-        return []
+    except csv.Error as exc:
+        if errors is None:
+            return []
+        errors.append(f"csv: {exc}")
     return rows
 
 
