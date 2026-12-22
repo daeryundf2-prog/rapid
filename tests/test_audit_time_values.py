@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import tempfile
 import unittest
+import zipfile
 from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
@@ -14,6 +16,9 @@ from rapidtriage.artifacts.generic.sticky_notes import collect_sticky_notes_sqli
 from rapidtriage.artifacts.generic.values import normalize_sqlite_time
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
 from rapidtriage.artifacts.windows.browser.ai_export_rows import ai_export_timestamp
+from rapidtriage.artifacts.windows.browser.ai_exports import (
+    collect_ai_service_export_artifacts,
+)
 from rapidtriage.artifacts.windows.browser.chromium_profile import (
     collect_chromium_profile_rows,
 )
@@ -24,6 +29,8 @@ from rapidtriage.artifacts.windows.phone_link import decode_phone_time
 from rapidtriage.artifacts.windows.system.sqlite_inventory import (
     normalize_sqlite_time_value,
 )
+from rapidtriage.core.archive_entry import list_archive_entries
+from rapidtriage.core.source_reader.previews import build_archived_source_preview
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 
 # 2023-11-14T22:13:20Z: Unix 1700000000 s, 978307200 s before it is the Mac epoch 2001, 11644473600 s the 1601 epoch.
@@ -202,6 +209,23 @@ class EpochUnitTests(TempCase):
                 ("artifact-sticky-note-last-updated", "2023-11-14T22:13:21.123456+00:00", "last-updated"),
             ],
         )
+
+
+class ZipEntryTimeTests(TempCase):
+    def test_zip_entry_time_is_a_wall_clock_without_a_zone(self) -> None:
+        """PKWARE APPNOTE 4.4.6 stores "standard MS-DOS format" date and time: the writer's local clock, no zone field."""
+        path = self.root / "chatgpt-export.zip"
+        chat = [{"title": "t", "messages": [{"role": "user", "content": "question about evidence", "create_time": UNIX_S}]}]
+        with zipfile.ZipFile(path, "w") as archive:
+            archive.writestr(zipfile.ZipInfo("chatgpt/conversations.json", (2024, 5, 6, 7, 8, 10)), json.dumps(chat))
+        wall = ("2024-05-06T07:08:10", "local-unknown")
+        _, entry = build_archived_source_preview(path, entry_name="chatgpt/conversations.json", max_chars=100, hex_bytes=16)
+        self.assertEqual((entry["archive_entry_modified_at"], entry["archive_entry_modified_at_timezone"]), wall)
+        (listed,) = list_archive_entries(path, offset=0, limit=5)["entries"]
+        self.assertEqual((listed["modified_at"], listed["modified_at_timezone"]), wall)
+        (row,) = collect_ai_service_export_artifacts(self.root)
+        self.assertEqual((row.details["timestamp"], row.details["timestamp_timezone"]), wall)
+        self.assertEqual((row.details["archive_entry_modified_at"], row.details["archive_entry_modified_at_timezone"]), wall)
 
 
 if __name__ == "__main__":
