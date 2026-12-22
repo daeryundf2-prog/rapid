@@ -132,10 +132,12 @@ from .vendor import (
     build_vendor_export_manifest_profile,
 )
 
+PROVIDER_NAME = "mobile-export-artifacts"
+
 
 class MobileExportProvider:
     collector_kind = "mobile-export"
-    name = "mobile-export-artifacts"
+    name = PROVIDER_NAME
     description = "Cellebrite/XRY/GrayKey/AXIOM-style mobile export CSV/JSON normalization"
     target_platform = "mobile"
 
@@ -790,7 +792,7 @@ def build_record(
         ),
     ]
     return ArtifactRecord(
-        provider=MobileExportProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type=artifact_type,
         path=str(path.resolve()),
         supported=True,

@@ -25,6 +25,7 @@ from ._walk import iter_evidence_paths, sorted_evidence_files
 from .review import build_forensic_review
 
 PARSER_VERSION = "android-apk-v4"
+PROVIDER_NAME = "android-apk-artifacts"
 FUNCTIONAL_EXPANSION_BATCH_ID = "commercial-uplift-051-055"
 ANDROID_NAMESPACE = "{http://schemas.android.com/apk/res/android}"
 APK_STRING_SCAN_LIMIT = 1024 * 1024
@@ -145,7 +146,7 @@ ANDROID_QC_PREP_CONTRACT = {
 
 class AndroidApkProvider:
     collector_kind = "android-apk"
-    name = "android-apk-artifacts"
+    name = PROVIDER_NAME
     description = "Android APK inventory, hashes, manifest metadata, permissions, and triage risk flags"
     target_platform = "android"
 
@@ -174,10 +175,10 @@ def build_apk_record(path: Path) -> ArtifactRecord:
             with hashed_snapshot(resolved, retain=0) as snapshot:
                 parsed = None
     except collection_index.ChangedDuringCollectionError:
-        return changed_source_record(AndroidApkProvider.name, resolved)
+        return changed_source_record(PROVIDER_NAME, resolved)
     except OSError as exc:
         # WHY: an unreadable APK becomes a refusal row (no digest) so the other evidence files are still collected.
-        return unreadable_source_record(AndroidApkProvider.name, resolved, exc)
+        return unreadable_source_record(PROVIDER_NAME, resolved, exc)
     details: dict[str, object] = {
         "parser": "android-apk",
         "parser_version": PARSER_VERSION,
@@ -245,7 +246,7 @@ def build_apk_record(path: Path) -> ArtifactRecord:
     details["commercial_uplift_evidence"] = android_commercial_uplift_evidence(details, gap_ids=[30])
     details["android_analyst_review_profile"] = build_android_analyst_review_profile(details, gap_ids=["#30"])
     return ArtifactRecord(
-        provider=AndroidApkProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="android-apk",
         path=str(resolved),
         supported=True,
@@ -555,7 +556,7 @@ def build_android_app_data_record(path: Path, package: str) -> ArtifactRecord:
     details["commercial_uplift_evidence"] = android_commercial_uplift_evidence(details, gap_ids=[29, 30])
     details["android_analyst_review_profile"] = build_android_analyst_review_profile(details, gap_ids=["#29", "#30"])
     return ArtifactRecord(
-        provider=AndroidApkProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="android-app-data",
         path=str(resolved),
         supported=True,
