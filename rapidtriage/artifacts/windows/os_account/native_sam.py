@@ -106,9 +106,26 @@ def decode_native_sam_v(raw: bytes) -> dict[str, object]:
             text = raw[offset : offset + length].decode("utf-16-le", errors="replace").rstrip("\x00")
         result[field] = text
     for field, descriptor in (("lm_hash_present", 0x9C), ("nt_hash_present", 0xA8)):
-        length = int.from_bytes(raw[descriptor + 4 : descriptor + 8], "little") if descriptor + 8 <= len(raw) else 0
-        result[field] = length > 4
+        result[field] = sam_hash_present(raw, descriptor)
     return result
+
+
+def sam_hash_present(raw: bytes, descriptor: int) -> bool | None:
+    """Whether the hash entry of a ``V`` value holds a hash; ``None`` when the entry lies outside the value.
+
+    An account without that hash still has the entry header: 4 bytes in revision 1 (SAM_HASH, RC4) and 24
+    bytes (key ID, revision, data offset, salt) in revision 2 (SAM_HASH_AES, Windows 10 1607 and later).
+    """
+    if descriptor + 8 > len(raw):
+        return None
+    offset = int.from_bytes(raw[descriptor : descriptor + 4], "little") + SAM_V_DATA_BASE_OFFSET
+    length = int.from_bytes(raw[descriptor + 4 : descriptor + 8], "little")
+    if length <= 4:
+        return False
+    if offset + length > len(raw):
+        return None
+    revision = int.from_bytes(raw[offset + 2 : offset + 4], "little")
+    return length > (24 if revision == 2 else 4)
 
 
 def _descriptor_bytes(raw: bytes, base: int, offset_at: int, length_at: int) -> bytes:
@@ -223,12 +240,12 @@ def _native_accounts(hive, users_key, domain_sid: str) -> list[dict[str, object]
                 "rid": rid,
                 "rid_hex": name.upper(),
                 "sid": f"{domain_sid}-{rid}" if domain_sid else "",
-                "user_name": str(v_fields.get("user_name") or names_entry[0]),
                 "names_key_name": names_entry[0],
                 "names_key_last_written_at": names_entry[1],
                 "rid_key_last_written_at": rid_key.last_written_at,
                 "well_known_account_ko": SAM_WELL_KNOWN_RIDS.get(rid, ""),
                 **v_fields,
+                "user_name": str(v_fields.get("user_name") or names_entry[0]),
                 **f_fields,
                 "key_path": f"HKLM\\SAM\\SAM\\Domains\\Account\\Users\\{name}",
                 "key_cell_offset": 4096 + int(rid_key.offset or 0),

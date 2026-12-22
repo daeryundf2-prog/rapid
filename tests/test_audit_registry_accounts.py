@@ -111,5 +111,45 @@ class UsbInstallDateTests(CollectorTestCase):
         )
 
 
+def sam_v(**fields: bytes) -> bytes:
+    """A SAM ``V`` value: (offset, length, unknown) descriptors in the first 0xCC bytes, then the data."""
+    header = bytearray(0xCC)
+    data = b""
+    for name, raw in fields.items():
+        descriptor = {"user_name": 0x0C, "full_name": 0x18, "lm": 0x9C, "nt": 0xA8}[name]
+        struct.pack_into("<II", header, descriptor, len(data), len(raw))
+        data += raw + b"\x00" * (-len(raw) % 4)
+    return bytes(header) + data
+
+
+class SamHashPresenceTests(unittest.TestCase):
+    def test_empty_entries_of_both_revisions_are_not_hashes(self) -> None:
+        """dissect.target sam.py: revision 1 (SAM_HASH) is a 4-byte header plus the hash, revision 2 (SAM_HASH_AES)
+        a 24-byte header (pek, revision, data offset, salt) plus the hash, and a data offset of 0 means no hash."""
+        from rapidtriage.artifacts.windows.os_account.native_sam import (
+            decode_native_sam_v,
+        )
+
+        cases = {
+            "rc4 empty": (struct.pack("<HH", 1, 1), False),
+            "rc4 hash": (struct.pack("<HH", 1, 1) + b"\xaa" * 16, True),
+            "aes empty": (struct.pack("<HHI", 1, 2, 0) + b"\x00" * 16, False),
+            "aes hash": (struct.pack("<HHI", 1, 2, 16) + b"\xbb" * 16 + b"\xcc" * 32, True),
+            "nothing": (b"", False),
+        }
+        for name, (entry, present) in cases.items():
+            with self.subTest(entry=name):
+                decoded = decode_native_sam_v(sam_v(lm=entry, nt=entry))
+                self.assertEqual((decoded["lm_hash_present"], decoded["nt_hash_present"]), (present, present))
+
+    def test_entry_outside_the_value_is_undetermined(self) -> None:
+        from rapidtriage.artifacts.windows.os_account.native_sam import (
+            decode_native_sam_v,
+        )
+
+        raw = sam_v(nt=struct.pack("<HHI", 1, 2, 16) + b"\xbb" * 48)[:-40]
+        self.assertIsNone(decode_native_sam_v(raw)["nt_hash_present"])
+
+
 if __name__ == "__main__":
     unittest.main()
