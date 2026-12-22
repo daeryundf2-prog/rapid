@@ -1,0 +1,145 @@
+"""Timeline payload of a run."""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from ..artifacts import SUPPORTED_ARTIFACT_KINDS, run_artifact_collection
+from ..docs import scan_document_candidates
+from ..files import run_files_scan
+from ..input_root import resolve_input_root
+from ..rules import RuleSet, annotate_timeline_payload
+from .artifact_events import extract_artifact_events
+from .builder import TimelineBuilder
+from .field_map import BUILD_STAMP_NOTE
+from .file_events import (
+    extract_docs_events,
+    extract_document_candidate_events,
+    extract_file_events,
+)
+from .inputs import TimelineError, load_input_payload, normalize_input_paths
+from .stats import TimelineStats
+from .times import _is_zone_undetermined, event_sort_key
+from .timezones import build_timezone_disclosure
+
+
+def run_timeline(
+    *,
+    root: Path | None = None,
+    input_kind: str | None = None,
+    files_inputs: Sequence[Path] | None = None,
+    docs_inputs: Sequence[Path] | None = None,
+    artifacts_inputs: Sequence[Path] | None = None,
+    rule_set: RuleSet | None = None,
+    input_payloads: Mapping[str, Mapping[str, object]] | None = None,
+    reference_time: dt.datetime | None = None,
+    reference_basis: str = "run-start",
+) -> dict[str, object]:
+    """Build the timeline payload.
+
+    ``reference_time`` (run start or acquisition time, when known) bounds the
+    plausible range at reference + 1 day instead of the wall clock.
+    """
+    input_root = resolve_input_root(root or Path.cwd(), kind=input_kind)
+    normalized_files = normalize_input_paths(files_inputs)
+    normalized_docs = normalize_input_paths(docs_inputs)
+    normalized_artifacts = normalize_input_paths(artifacts_inputs)
+
+    if root is None and not normalized_files and not normalized_docs and not normalized_artifacts:
+        raise TimelineError("timeline requires a ROOT or at least one --files, --docs, or --artifacts input")
+
+    stats = TimelineStats(now=reference_time, reference_basis=reference_basis)
+    builder = TimelineBuilder(stats)
+    file_times: dict[str, str] = {}
+    file_time_origin = ""
+    if normalized_files:
+        for input_path in normalized_files:
+            payload = load_input_payload(input_path, expected_command="files", input_payloads=input_payloads)
+            file_time_origin = file_time_origin or str(_summary(payload).get("time_origin") or "")
+            builder.extend(extract_file_events(payload, input_path, stats=stats, file_times=file_times))
+    else:
+        payload = run_files_scan(input_root, rule_set=rule_set)
+        file_time_origin = str(_summary(payload).get("time_origin") or "")
+        builder.extend(extract_file_events(payload, Path("generated:files"), stats=stats, file_times=file_times))
+
+    if normalized_docs:
+        for input_path in normalized_docs:
+            payload = load_input_payload(input_path, expected_command="docs", input_payloads=input_payloads)
+            builder.extend(extract_docs_events(payload, input_path, file_times=file_times))
+    else:
+        builder.extend(
+            extract_document_candidate_events(scan_document_candidates(input_root), Path("generated:docs"), file_times=file_times)
+        )
+
+    if normalized_artifacts:
+        for input_path in normalized_artifacts:
+            payload = load_input_payload(input_path, expected_command="artifacts", input_payloads=input_payloads)
+            builder.extend(extract_artifact_events(payload, input_path, stats=stats))
+    else:
+        for kind in SUPPORTED_ARTIFACT_KINDS:
+            payload = run_artifact_collection(input_root, kind=kind, rule_set=rule_set)
+            builder.extend(extract_artifact_events(payload, Path(f"generated:artifacts:{kind}"), stats=stats))
+
+    events = builder.events()
+    del builder  # Release the deduplication index before the sort allocates its keys.
+    events.sort(key=event_sort_key)
+    event_type_counts = Counter(str(event["event_type"]) for event in events)
+    source_counts = Counter(str(event["source"]) for event in events)
+    kind_counts = Counter(str(event.get("timestamp_kind") or "") for event in events)
+
+    payload = {
+        "command": "timeline",
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "root": str(input_root.root_path),
+        "inputs": {
+            "files": [str(path) for path in normalized_files],
+            "docs": [str(path) for path in normalized_docs],
+            "artifacts": [str(path) for path in normalized_artifacts],
+        },
+        "summary": {
+            "input_file_count": len(normalized_files) + len(normalized_docs) + len(normalized_artifacts),
+            "event_count": len(events),
+            "source_counts": dict(source_counts),
+            "event_type_counts": dict(event_type_counts),
+            "timestamp_kind_counts": dict(kind_counts),
+            # WHY: wall clocks of undetermined zone sort after every UTC instant (event_sort_key), so the evidence
+            # time range is read from the instants alone; the wall-clock span is disclosed under ``timezone``.
+            "earliest_event_at": next((str(event["timestamp"]) for event in events if not _is_zone_undetermined(event)), None),
+            "latest_event_at": next((str(event["timestamp"]) for event in reversed(events) if not _is_zone_undetermined(event)), None),
+            "timezone": build_timezone_disclosure(stats.evidence_timezone, events),
+            "file_time_origin": file_time_origin or "unknown",
+            "time_policy": {
+                "event_sources": "아티팩트 내부 시각(TIMELINE_FIELD_MAP)과 파일시스템 fs_* 시각만 사용",
+                "acquisition_copy_times": "취득 사본의 호스트 시각(source_file_*·사본 stat)은 이벤트로 쓰지 않음",
+                "dedupe_key": (
+                    "(source record, 시각 기준, timestamp): 같은 레코드·같은 시각의 라벨 변형은 labels[]로 한 이벤트. "
+                    "오프셋 없는 현지 벽시계 시각은 숫자가 같아도 UTC 시각과 합치지 않음"
+                ),
+                "key_level_times": "ShimCache/UserAssist/BAM 키 LastWrite는 키당 한 이벤트",
+                "inventory_key_times": (
+                    "Amcache 인벤토리(드라이버·장치·바로 가기·DeviceCensus) 하위 키 LastWrite는 인벤토리 재작성 시각이므로 "
+                    "하이브·섹션당 한 이벤트(가장 많은 키가 가진 시각)로 묶고 키별 시각 분포는 details에 둠"
+                ),
+                "aggregate_rows": "행별 아티팩트 시각을 복사한 집계 행(browser-history-downloads, logon-session 등)은 이벤트로 쓰지 않음",
+                "build_stamps": BUILD_STAMP_NOTE,
+                "local_unknown": (
+                    "timezone=local-unknown 시각은 오프셋 없이(+00:00 미부착) 원문 벽시계 시각으로 저장. 원문에 오프셋도 "
+                    "시간대 표기도 없는 시각도 같음(details.timezone_declared=false). UTC 시각들 뒤에 벽시계 시각끼리 정렬하고 "
+                    "earliest/latest_event_at 범위에 넣지 않음"
+                ),
+            },
+            **stats.as_dict(),
+        },
+        "events": events,
+    }
+    if rule_set is not None:
+        annotate_timeline_payload(payload, rule_set)
+    return payload
+
+
+def _summary(payload: Mapping[str, object]) -> Mapping[str, object]:
+    summary = payload.get("summary")
+    return summary if isinstance(summary, Mapping) else {}

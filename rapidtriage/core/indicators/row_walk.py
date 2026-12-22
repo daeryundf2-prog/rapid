@@ -1,0 +1,47 @@
+"""Scalar traversal of JSON rows with JSON pointers and source context."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+
+from .field_policy import is_provenance_leaf, is_provenance_subtree
+
+MAX_SCALAR_LENGTH = 4096
+
+
+def iter_scalar_contexts(value: object, pointer: str = "") -> Iterable[tuple[str, str, dict[str, str]]]:
+    if isinstance(value, Mapping):
+        context = context_from_mapping(value)
+        for key, item in value.items():
+            key_text = str(key)
+            child_pointer = f"{pointer}/{escape_pointer(key_text)}"
+            if isinstance(item, (Mapping, list)):
+                if is_provenance_subtree(key_text):
+                    continue
+                yield from iter_scalar_contexts(item, child_pointer)
+                continue
+            if item is None or is_provenance_leaf(key_text):
+                continue
+            text = str(item)
+            if text and len(text) <= MAX_SCALAR_LENGTH:
+                yield child_pointer, text, context
+        return
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            yield from iter_scalar_contexts(item, f"{pointer}/{index}")
+
+
+CONTEXT_KEYS: tuple[str, ...] = ("path", "source_path", "artifact_type", "kind", "event_type", "source", "parser")
+
+
+def context_from_mapping(value: Mapping[str, object]) -> dict[str, str]:
+    context: dict[str, str] = {}
+    for key in CONTEXT_KEYS:
+        item = value.get(key)
+        if item not in (None, ""):
+            context[key] = str(item)
+    return context
+
+
+def escape_pointer(value: str) -> str:
+    return value.replace("~", "~0").replace("/", "~1")

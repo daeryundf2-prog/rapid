@@ -19,7 +19,7 @@ const PARSER_SOURCES = [
   "rapidtriage/artifacts/windows/browser_webcache.py",
   "rapidtriage/artifacts/windows/browser.py",
 ];
-const TIMELINE_SOURCE = "rapidtriage/core/timeline.py";
+const TIMELINE_SOURCE = "rapidtriage/core/timeline/field_map.py";
 // 카탈로그 전부를 읽는다. 전에는 네 개(messenger·email·cloud·browser)만 읽어서
 // media.yaml 의 captured/digitized/gps 와 registry.yaml 의 first 가 라벨 없이
 // 지나갔다 — 사진 촬영 시각 칩에 "captured" 라고 영어로 나오고 있었다.
