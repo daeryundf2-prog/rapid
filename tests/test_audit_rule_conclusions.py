@@ -145,6 +145,27 @@ class DefenderExclusionTests(unittest.TestCase):
         flags, _ = run_rows({"eventlog": collect_events([event_xml(5007, 3745, 0, data, source=self.SOURCE)])})
         self.assertEqual([flag["evidence"]["new_value"] for flag in flags["eventlog.defender_exclusion_added"]], [new_value] )
 
+class ScheduledTaskEventTests(unittest.TestCase):
+    #: Element order and names of MS-TSCH 2.4 (taskType: RegistrationInfo, Triggers, Principals, Settings, Actions).
+    TASK = """<?xml version="1.0" encoding="UTF-16"?>
+<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
+  <RegistrationInfo><Date>2024-05-01T19:00:00.0000000</Date><Author>WS01\\kim</Author><URI>\\Updater</URI></RegistrationInfo>
+  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>WS01\\kim</UserId></LogonTrigger></Triggers>
+  <Principals><Principal id="Author"><UserId>S-1-5-21-1-2-3-1001</UserId><LogonType>InteractiveToken</LogonType></Principal></Principals>
+  <Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><Hidden>true</Hidden><Enabled>true</Enabled></Settings>
+  <Actions Context="Author"><Exec><Command>C:\\Users\\kim\\AppData\\Local\\Temp\\upd.exe</Command><Arguments>/q</Arguments></Exec></Actions>
+</Task>"""
+
+    def test_command_of_a_created_task_survives_the_triage_form(self) -> None:
+        """MS event 4698 TaskContent is the whole task XML; its Actions element follows every other section."""
+        rows = collect_events([event_xml(4698, 9, 0, [("SubjectUserName", "kim"), ("TaskName", r"\Updater"), ("TaskContent", self.TASK)])])
+        event = next(row for row in rows if row["artifact_type"] == "eventlog-event")
+        self.assertEqual(event["details"]["event_data"]["TaskContent"], self.TASK)
+        flags, _ = run_rows({"eventlog": rows})
+        self.assertEqual(
+            [flag["evidence"]["command"] for flag in flags["eventlog.task_created"]], [r"C:\Users\kim\AppData\Local\Temp\upd.exe /q"]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

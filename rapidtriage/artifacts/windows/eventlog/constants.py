@@ -82,7 +82,7 @@ EVENTLOG_TRIAGE_PROJECTION_VERSION = "eventlog-triage-projection-v1"
 # with no decoded EventData keep this many recovered strings instead.
 EVENTLOG_TRIAGE_TEXT_MAX_CHARS = 512
 # Forensic payload fields (PowerShell 4104 ScriptBlockText / 4103 Payload, 4688 / Sysmon
-# CommandLine, 7045 ImagePath) keep their full text in triage up to this hard safety cap;
+# CommandLine, 7045 ImagePath, 4698/4702 task XML) keep their full text in triage up to this hard safety cap;
 # a cut is always disclosed with ``<field>_truncated`` / ``event_data_truncated_fields``.
 EVENTLOG_TRIAGE_PAYLOAD_MAX_CHARS = 64 * 1024
 EVENTLOG_PAYLOAD_EVENT_DATA_KEYS = frozenset(
@@ -95,6 +95,8 @@ EVENTLOG_PAYLOAD_EVENT_DATA_KEYS = frozenset(
         "parentcommandline",
         "imagepath",
         "servicefilename",
+        "taskcontent",
+        "taskcontentnew",
     }
 )
 EVENTLOG_PAYLOAD_PIVOT_KEYS = frozenset({"command_line", "parent_command_line", "script_block_text", "service_file_name"})
