@@ -131,7 +131,9 @@ def _validate_7z(probe: bytes) -> str | None:
 def _validate_rar(probe: bytes) -> str | None:
     if len(probe) < 8:
         return "truncated-rar-header"
-    if probe[6:8] not in (b"\x00\x07", b"\x00\x00", b"\x01\x00"):
+    # WHY: the RAR 4 marker is 7 bytes (52 61 72 21 1A 07 00) and the CRC of the archive header follows it;
+    # the RAR 5 marker is 8 bytes and ends in 01 00.
+    if probe[6] != 0 and probe[6:8] != b"\x01\x00":
         return "invalid-rar-version"
     return None
 
