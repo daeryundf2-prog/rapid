@@ -206,8 +206,17 @@ class SystemTimeEventTests(unittest.TestCase):
         svchost = r"C:\Windows\System32\svchost.exe"
         cases = ((svchost, "S-1-5-19", 0), (svchost, "S-1-5-21-1-2-3-1001", 1), (r"C:\Windows\System32\cmd.exe", "S-1-5-19", 1))
         for process, sid, expected in cases:
-            rows = [row for row in collect_events([changed_by(process, sid)]) if row["artifact_type"] == "eventlog-event"]
+            # WHY: the built-in detection row beside the event is the same evidence a second time.
+            rows = collect_events([changed_by(process, sid)])
+            self.assertIn("eventlog-detection", [row["artifact_type"] for row in rows])
             self.assertEqual(len(run_rows({"eventlog": rows})[0].get("eventlog.system_time_changed", [])), expected, (process, sid))
+
+    def test_a_new_administrator_is_flagged_once(self) -> None:
+        """MS event 4732: one event is one membership change, also when a built-in detection repeats it."""
+        data = [("MemberSid", "S-1-5-21-1-2-3-1002"), ("TargetUserName", "Administrators"), ("TargetSid", "S-1-5-32-544")]
+        rows = collect_events([event_xml(4732, 5, 0, data)])
+        self.assertIn("eventlog-detection", [row["artifact_type"] for row in rows])
+        self.assertEqual(len(run_rows({"eventlog": rows})[0]["accounts.admin_added"]), 1)
 
 class ClassicPowerShellTests(unittest.TestCase):
     def engine_event(self, event_id: int, source: tuple[str, str], command: str) -> str:
@@ -272,13 +281,57 @@ class ExecutionTraceTests(unittest.TestCase):
     def test_hive_rows_reach_the_execution_rules(self) -> None:
         """A SYSTEM/Amcache hive gives *-schema-* rows (the *-entry types only come from .reg exports)."""
         flags, _ = run_rows(self.rows(r"C:\Users\kim\Downloads\synctool.exe"))
-        suspicious = {flag["evidence"]["source"]: flag for flag in flags["execution.suspicious_path"]}
-        self.assertEqual(sorted(suspicious), ["amcache", "bam", "prefetch", "shimcache"])
-        self.assertEqual(suspicious["bam"]["evidence"]["last_run_at"], "2024-05-01T10:00:00Z")
-        # WHY: libyal AppCompatCache format: the entry's FILETIME is the file's modification time.
-        self.assertNotIn("last_run_at", suspicious["shimcache"]["evidence"])
-        self.assertEqual(suspicious["shimcache"]["evidence"]["timestamp_label"], "file_last_modified")
+        runs = {flag["evidence"]["source"]: flag for flag in flags["execution.suspicious_path"]}
+        self.assertEqual(sorted(runs), ["bam", "prefetch"])
+        self.assertEqual(runs["bam"]["evidence"]["last_run_at"], "2024-05-01T10:00:00Z")
+        # WHY: libyal AppCompatCache format: the entry's FILETIME is the file's modification time, no run.
+        files = {flag["evidence"]["source"]: flag for flag in flags["execution.presence_suspicious_path"]}
+        self.assertEqual(sorted(files), ["amcache", "shimcache"])
+        self.assertEqual({flag["grade"] for flag in files.values()}, {"C"})
+        self.assertNotIn("last_run_at", files["shimcache"]["evidence"])
+        self.assertEqual(files["shimcache"]["evidence"]["timestamp_label"], "file_last_modified")
         self.assertEqual({tuple(flag["evidence"]["sources"]) for flag in flags["execution.multi_source"]}, {("amcache", "bam", "prefetch")})
+
+    def shimcache(self, *entries: tuple[str, str]) -> dict[str, list[dict[str, object]]]:
+        """ShimCache rows of (hive, path), and the Prefetch row of another program."""
+        rows = [
+            build_shimcache_schema_entry_record(Path(hive), {}, {"executable_path": path, "last_mod_date": "2015-03-23T19:56:33Z"}, index).to_dict()
+            for index, (hive, path) in enumerate(entries)
+        ]
+        other = {"artifact_type": "prefetch-file", "path": "OTHER.pf", "details": {"executable_hint": "OTHER.EXE"}}
+        return {"windows-execution": rows, "windows-prefetch": [other]}
+
+    def test_files_that_installers_and_servicing_unpack_are_not_flagged(self) -> None:
+        """NIST CFReDS "Data Leakage Case" question 11: ShimCache of a normal Windows 7 lists what setup programs unpacked."""
+        temp = r"C:\Users\INFORM~1\AppData\Local\Temp"
+        paths = (
+            temp + r"\B558AAEA-69B7-4E87-8B4D-1DED544E0433\dismhost.exe",
+            temp + r"\{B558AAEA-69B7-4E87-8B4D-1DED544E0433}\setup.exe",
+            temp + r"\GUMA150.tmp\GoogleUpdateSetup.exe",
+            temp + r"\IXP374.TMP\SetupAdmin.exe",
+            r"C:\Windows\TEMP\IE1BEEB.tmp\IE11-SUPPORT\IENRCORE.EXE",
+            r"C:\Windows\winsxs\Temp\80993D39B364D00137210000F80E440B\B62D303CB364D001_iexplore.exe",
+            r"C:\Windows\assembly\tmp\1KKIXJVK\Microsoft.Workflow.Compiler.exe",
+        )
+        flags, _ = run_rows(self.shimcache(*((r"config\SYSTEM", path) for path in paths)))
+        self.assertEqual([rule for rule in flags if rule.startswith("execution.")], [])
+
+    def test_files_a_user_placed_are_flagged_once_over_control_sets_and_the_backup_hive(self) -> None:
+        """The same case: files of the suspect in Desktop\\temp, Downloads, the Recycle Bin and on the CD drive D:."""
+        paths = [
+            r"C:\Users\informant\Desktop\temp\IE11-Windows6.1-x64-en-us.exe",
+            r"C:\Users\informant\Downloads\icloudsetup.exe",
+            r"C:\$Recycle.Bin\S-1-5-21-1-2-3-1000\$RJEMT64.exe",
+            r"D:\setup-copy.exe",
+        ]
+        hives = (r"config\RegBack\SYSTEM", r"config\RegBack\SYSTEM", r"config\SYSTEM", r"config\SYSTEM")
+        flags, _ = run_rows(self.shimcache(*((hive, path) for hive in hives for path in paths)))
+        self.assertNotIn("execution.suspicious_path", flags)
+        for rule in ("execution.presence_suspicious_path", "execution.cross_mismatch"):
+            self.assertEqual([flag["evidence"]["path"] for flag in flags[rule]], paths, rule)
+        # WHY: the hive of another computer in the same run is other evidence.
+        flags, _ = run_rows(self.shimcache((r"pc1\config\SYSTEM", paths[1]), (r"pc2\config\SYSTEM", paths[1])))
+        self.assertEqual(len(flags["execution.presence_suspicious_path"]), 2)
 
     def test_same_file_name_in_other_folders_corroborates_nothing(self) -> None:
         """Catalogue execution.multi_source speaks of one executable; setup.exe of two folders is two files."""

@@ -1,5 +1,5 @@
 {
- "version": "28357c85aecb30ae",
+ "version": "03e1fba9489e8b5c",
  "families": [
   {
    "id": "sam-account",
@@ -6071,6 +6071,7 @@
    "rules": [
     "registry.userassist_path",
     "execution.suspicious_path",
+    "execution.presence_suspicious_path",
     "execution.name_mismatch",
     "execution.deleted_executable",
     "execution.cross_mismatch",
@@ -6984,7 +6985,7 @@
      "format": "path"
     },
     {
-     "key": "source_offset",
+     "key": "source_index",
      "label": "이력 줄 번호",
      "format": "number"
     },
@@ -7011,7 +7012,7 @@
    "core_columns": [
     {
      "key": "timestamp_hint",
-     "label": "로그 시각(원문)",
+     "label": "로그 시각(연도 없음)",
      "format": "mono",
      "width": 140
     },
@@ -7022,7 +7023,6 @@
       "ssh-accepted": "SSH 로그인 성공",
       "ssh-failed": "SSH 로그인 실패",
       "sudo-command": "sudo 명령",
-      "sudo-denied": "sudo 거부(실행 안 됨)",
       "user-added": "사용자 추가",
       "cron-command": "cron 명령"
      }
@@ -7057,31 +7057,6 @@
    ],
    "aux_columns": [
     {
-     "key": "timestamp",
-     "label": "로그 시각(시간대가 적힌 로그만)",
-     "format": "time",
-     "ts_kind": "event"
-    },
-    {
-     "key": "years_before_last_line",
-     "label": "로그 끝까지 남은 해 바뀜 횟수",
-     "format": "number"
-    },
-    {
-     "key": "run_as",
-     "label": "sudo 대상 계정",
-     "format": "mono"
-    },
-    {
-     "key": "denied_reason",
-     "label": "sudo 거부 사유"
-    },
-    {
-     "key": "repeat_count",
-     "label": "반복 횟수",
-     "format": "number"
-    },
-    {
      "key": "message",
      "label": "로그 원문"
     },
@@ -7097,7 +7072,7 @@
      "format": "path"
     },
     {
-     "key": "source_offset",
+     "key": "source_index",
      "label": "로그 줄 번호",
      "format": "number"
     },
@@ -7145,12 +7120,6 @@
      "format": "path"
     },
     {
-     "key": "command_line",
-     "label": "명령줄 (EXECVE·PROCTITLE)",
-     "format": "mono",
-     "width": 320
-    },
-    {
      "key": "name",
      "label": "대상 경로",
      "format": "path"
@@ -7186,16 +7155,6 @@
      "format": "path"
     },
     {
-     "key": "acct",
-     "label": "대상 계정 (acct)",
-     "format": "mono"
-    },
-    {
-     "key": "addr",
-     "label": "원격 주소 (addr)",
-     "format": "mono"
-    },
-    {
      "key": "ses",
      "label": "세션 ID",
      "format": "mono"
@@ -7215,7 +7174,7 @@
      "format": "path"
     },
     {
-     "key": "source_offset",
+     "key": "source_index",
      "label": "로그 줄 번호",
      "format": "number"
     },
@@ -7268,7 +7227,7 @@
    ],
    "aux_columns": [
     {
-     "key": "source_offset",
+     "key": "source_index",
      "label": "파일 줄 번호",
      "format": "number"
     },
@@ -7385,19 +7344,9 @@
    ],
    "aux_columns": [
     {
-     "key": "fingerprint_sha256",
-     "label": "공개키 지문 (SHA256)",
-     "format": "mono"
-    },
-    {
      "key": "key_sha256",
      "semantic": "hash",
      "label": "공개키 SHA-256",
-     "format": "mono"
-    },
-    {
-     "key": "marker",
-     "label": "known_hosts 표시(@revoked 등)",
      "format": "mono"
     },
     {
@@ -7406,7 +7355,7 @@
      "format": "path"
     },
     {
-     "key": "source_offset",
+     "key": "source_index",
      "label": "파일 줄 번호",
      "format": "number"
     },
@@ -7483,8 +7432,8 @@
      "format": "path"
     },
     {
-     "key": "source_offset",
-     "label": "로그 줄 번호",
+     "key": "source_index",
+     "label": "원본 줄 번호",
      "format": "number"
     }
    ],
@@ -7607,7 +7556,7 @@
      "format": "path"
     },
     {
-     "key": "source_offset",
+     "key": "source_index",
      "label": "passwd 줄 번호",
      "format": "number"
     },
@@ -8357,16 +8306,8 @@
      "label": "실행 인자"
     },
     {
-     "key": "start_conditions",
-     "label": "자동 시작 조건"
-    },
-    {
      "key": "run_at_load",
-     "label": "등록 즉시 실행 (RunAtLoad)"
-    },
-    {
-     "key": "disabled",
-     "label": "사용 안 함 (Disabled)"
+     "label": "로그인 시 자동 실행"
     },
     {
      "key": "owner",
@@ -8387,10 +8328,6 @@
     }
    ],
    "aux_columns": [
-    {
-     "key": "run_as_user",
-     "label": "실행 계정 (UserName)"
-    },
     {
      "key": "coverage_status",
      "label": "해석 상태",
@@ -17596,7 +17533,7 @@
     "https://www.cybertriage.com/blog/windows-registry-forensics-cheat-sheet-2026/",
     "https://www.sans.org/blog/digital-forensics-application-execution/"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {}
   },
@@ -19944,7 +19881,7 @@
     "https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4616",
     "https://attack.mitre.org/techniques/T1070/006/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {}
   },
@@ -19997,7 +19934,7 @@
    "family": "execution",
    "grade": "B",
    "label_ko": "의심 경로에서 실행",
-   "rationale_ko": "실행 흔적의 전체 경로가 Temp/Downloads/AppData(Roaming)/Public/휴지통/이동식 드라이브: 드롭·포터블 악성 도구(AppData Local의 사용자별 설치 앱은 제외).",
+   "rationale_ko": "실행 기록(Prefetch·BAM·RecentApps)의 전체 경로가 Temp/Downloads/AppData(Roaming)/Public/휴지통/이동식 드라이브: 드롭·포터블 악성 도구(AppData Local의 사용자별 설치 앱은 제외).",
    "false_positive_ko": "설치 프로그램, 사용자별 설치 앱(제외 목록 참고).",
    "sources": [
     "https://www.sans.org/blog/digital-forensics-application-execution/",
@@ -20005,8 +19942,32 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
+   "params": {
+    "exclude_markers": [
+     "\\appdata\\local\\microsoft\\",
+     "\\appdata\\local\\programs\\",
+     "\\appdata\\local\\google\\",
+     "\\appdata\\local\\packages\\"
+    ]
+   }
+  },
+  {
+   "id": "execution.presence_suspicious_path",
+   "family": "execution",
+   "grade": "C",
+   "label_ko": "의심 경로의 파일 존재 흔적",
+   "rationale_ko": "Amcache·ShimCache에 기록된 프로그램 파일의 경로가 Temp/Downloads/AppData(Roaming)/Public/휴지통/이동식 드라이브. 파일이 그 자리에 있었다는 흔적이고 실행 증거가 아니다. 같은 경로는 컨트롤 세트·RegBack 사본이 여럿이어도 한 번만 표시한다. Temp 바로 아래의 자동 생성 폴더(GUID, *.tmp)와 Windows 구성 요소 저장소(WinSxS·assembly)의 파일은 제외한다.",
+   "false_positive_ko": "사용자가 직접 받은 정상 설치 프로그램.",
+   "sources": [
+    "https://www.sans.org/blog/digital-forensics-application-execution/",
+    "https://belkasoft.com/windows-prefetch-forensics",
+    "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
+    "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
+   ],
+   "version": 1,
+   "status": "provisional",
    "params": {
     "exclude_markers": [
      "\\appdata\\local\\microsoft\\",
@@ -20075,7 +20036,7 @@
    "family": "execution",
    "grade": "C",
    "label_ko": "ShimCache에만 있는 실행 파일",
-   "rationale_ko": "ShimCache에는 있으나 Prefetch/Amcache에 같은 이름이 없음: 프리페치 비활성·삭제 정황.",
+   "rationale_ko": "ShimCache에는 있으나 Prefetch/Amcache에 같은 이름이 없음: 프리페치 비활성·삭제 정황. 같은 경로는 한 번만 표시하고, Temp 바로 아래의 자동 생성 폴더(GUID, *.tmp)와 Windows 구성 요소 저장소의 파일은 제외한다.",
    "false_positive_ko": "Server는 Prefetch 기본 비활성, ShimCache는 실행이 아닌 존재 증거.",
    "sources": [
     "https://www.sans.org/blog/digital-forensics-application-execution/",
@@ -20083,7 +20044,7 @@
     "https://www.magnetforensics.com/blog/srum-forensic-analysis-of-windows-system-resource-utilization-monitor/",
     "https://docs.velociraptor.app/exchange/artifacts/pages/evidenceofexecution/"
    ],
-   "version": 2,
+   "version": 3,
    "status": "provisional",
    "params": {}
   },
