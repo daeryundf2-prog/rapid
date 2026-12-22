@@ -4,21 +4,41 @@ from __future__ import annotations
 
 import json
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 from ..filetime import LOCAL_TIMEZONE_LABELS
 from ..report_grade import as_mapping
+from .spool import EventSpool, encode_event
 from .times import _is_wall_clock
-from .timezones import time_basis_header
+from .timezones import TimeBasisCounts, time_basis_header
 
 
 def build_timeline_report(payload: Mapping[str, object]) -> str:
+    return "\n".join(_report_lines(payload)) + "\n"
+
+
+def write_timeline_report(payload: Mapping[str, object], output: Path) -> None:
+    with output.open("w", encoding="utf-8") as handle:
+        for line in _report_lines(payload):
+            handle.write(line)
+            handle.write("\n")
+
+
+def _report_lines(payload: Mapping[str, object]) -> Iterator[str]:
     inputs = payload.get("inputs", {})
     summary = as_mapping(payload.get("summary", {}))
-    events = payload.get("events", [])
+    events: Iterable[object] = payload.get("events") or ()
     timezone = as_mapping(summary.get("timezone"))
     evidence_tz = timezone.get("evidence_timezone")
+    basis = TimeBasisCounts()
+    activity = ActivityCounts()
+    undetermined_count = 0
+    for event in events:
+        if isinstance(event, Mapping):
+            basis.add(event)
+            activity.add(event)
+            undetermined_count += event.get("timezone") in LOCAL_TIMEZONE_LABELS
 
     lines = [
         "# rapidtriage timeline report",
@@ -38,7 +58,7 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
         "",
         "## 시각 기준 / Time basis",
         "",
-        time_basis_header(events if isinstance(events, list) else []),
+        time_basis_header(basis),
         (
             f"- 증거 시스템 시간대: `{evidence_tz.get('name')}` ("
             + (f"UTC{evidence_tz.get('utc_offset')}, " if evidence_tz.get("utc_offset") else "")
@@ -58,15 +78,14 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
     ]
     unmapped = as_mapping(summary.get("unmapped_artifact_type_counts"))
     excluded_types = as_mapping(summary.get("excluded_artifact_type_counts"))
-    event_rows = [event for event in events if isinstance(event, Mapping)] if isinstance(events, list) else []
     lines += [
         f"- 타임라인 미반영 아티팩트 행: 매핑 없음 {sum(int(value or 0) for value in unmapped.values())}건"
         f" (시각 필드는 있으나 이벤트 규칙 없음), 설계상 제외 {sum(int(value or 0) for value in excluded_types.values())}건"
         " (요약·재기록 행 등). 유형별 내역은 아래에 있습니다.",
-        f"- 시간대 미확정 이벤트: {sum(1 for event in event_rows if event.get('timezone') in LOCAL_TIMEZONE_LABELS)}건"
+        f"- 시간대 미확정 이벤트: {undetermined_count}건"
         " (오프셋 없는 현지 벽시계 시각을 원문 그대로 저장, KST/UTC 오프셋을 붙이지 않음)",
         "",
-        *activity_count_lines(event_rows),
+        *activity.lines(),
         "",
     ]
     if unmapped:
@@ -105,15 +124,12 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
         lines.append("- none")
 
     lines.extend(["", "## Timeline", ""])
-    if isinstance(events, list) and events:
-        for event in events:
-            if not isinstance(event, dict):
-                continue
-            lines.append(_event_line(event))
-    else:
+    if not events:
         lines.append("- none")
-
-    return "\n".join(lines) + "\n"
+    yield from lines
+    for event in events:
+        if isinstance(event, dict):
+            yield _event_line(event)
 
 
 def _event_line(event: Mapping[str, object]) -> str:
@@ -130,42 +146,50 @@ def _event_line(event: Mapping[str, object]) -> str:
     )
 
 
-def activity_count_lines(events: Sequence[Mapping[str, object]]) -> list[str]:
+class ActivityCounts:
     """Lawyer-facing activity counts that must not be misread: active logons apart from
     recovered (slack/inactive) logon candidates, Recycle Bin entries with/without a body."""
-    active: Counter[str] = Counter()
-    recovered: Counter[str] = Counter()
-    recycle: Counter[str] = Counter()
-    for event in events:
+
+    def __init__(self) -> None:
+        self.active: Counter[str] = Counter()
+        self.recovered: Counter[str] = Counter()
+        self.recycle: Counter[str] = Counter()
+
+    def add(self, event: Mapping[str, object]) -> None:
         details = event.get("details") if isinstance(event.get("details"), Mapping) else {}
         event_type = str(event.get("event_type") or "")
         if event_type == "eventlog-logon-success":
-            active[str(details.get("logon_type") or "?")] += 1
+            self.active[str(details.get("logon_type") or "?")] += 1
         elif event_type == "eventlog-recovery-candidate" and details.get("event_category") == "logon-success":
-            recovered[str(details.get("logon_type") or "?")] += 1
+            self.recovered[str(details.get("logon_type") or "?")] += 1
         elif details.get("artifact_type") == "recycle-bin-entry":
-            recycle[str(details.get("recycle_body_status") or "unknown")] += 1
+            self.recycle[str(details.get("recycle_body_status") or "unknown")] += 1
 
-    def by_type(counter: Counter[str]) -> str:
-        ordered = sorted(counter.items(), key=lambda item: (not item[0].isdigit(), int(item[0]) if item[0].isdigit() else 0, item[0]))
-        return ", ".join(f"유형 {name}: {count}건" for name, count in ordered) or "없음"
+    def lines(self) -> list[str]:
+        active, recovered, recycle = self.active, self.recovered, self.recycle
 
-    lines = ["## 활동 집계 / Activity counts", ""]
-    if active or recovered:
-        lines.append(
-            f"- 로그온 성공(4624): 활성 {sum(active.values())}건 ({by_type(active)})"
-            f" / 복원 후보 {sum(recovered.values())}건 ({by_type(recovered)})"
-            " — 복원 후보(슬랙·비활성 레코드)는 활성 로그온 합계에 넣지 않습니다."
-        )
-    if recycle:
-        lines.append(
-            f"- 휴지통($I) 항목: {sum(recycle.values())}건 — 대응 $R 본문 있음 {recycle['present']}건,"
-            f" 대응 본문 없음 {recycle['missing']}건"
-            + (f", 확인 불가 {recycle['unknown']}건" if recycle["unknown"] else "")
-        )
-    if len(lines) == 2:
-        lines.append("- 해당 없음")
-    return lines
+        def by_type(counter: Counter[str]) -> str:
+            ordered = sorted(
+                counter.items(), key=lambda item: (not item[0].isdigit(), int(item[0]) if item[0].isdigit() else 0, item[0])
+            )
+            return ", ".join(f"유형 {name}: {count}건" for name, count in ordered) or "없음"
+
+        lines = ["## 활동 집계 / Activity counts", ""]
+        if active or recovered:
+            lines.append(
+                f"- 로그온 성공(4624): 활성 {sum(active.values())}건 ({by_type(active)})"
+                f" / 복원 후보 {sum(recovered.values())}건 ({by_type(recovered)})"
+                " — 복원 후보(슬랙·비활성 레코드)는 활성 로그온 합계에 넣지 않습니다."
+            )
+        if recycle:
+            lines.append(
+                f"- 휴지통($I) 항목: {sum(recycle.values())}건 — 대응 $R 본문 있음 {recycle['present']}건,"
+                f" 대응 본문 없음 {recycle['missing']}건"
+                + (f", 확인 불가 {recycle['unknown']}건" if recycle["unknown"] else "")
+            )
+        if len(lines) == 2:
+            lines.append("- 해당 없음")
+        return lines
 
 
 def _valid_range_max_text(summary: Mapping[str, object]) -> str:
@@ -182,15 +206,15 @@ def write_timeline_result(payload: Mapping[str, object], output: Path) -> None:
     """
     output.parent.mkdir(parents=True, exist_ok=True)
     head = {key: value for key, value in payload.items() if key != "events"}
-    events = payload.get("events") if isinstance(payload.get("events"), list) else []
+    events: Iterable[object] = payload.get("events") or ()
+    encoded = events.encoded() if isinstance(events, EventSpool) else map(encode_event, events)
     head_text = json.dumps(head, ensure_ascii=False, indent=2, default=str)
-    encode_event = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), default=str).encode
     with output.open("w", encoding="utf-8", newline="\n", buffering=4 * 1024 * 1024) as handle:
         handle.write(head_text[:-1].rstrip())
         handle.write(',\n  "events": [')
-        for index, event in enumerate(events):
+        for index, text in enumerate(encoded):
             handle.write("\n    " if index == 0 else ",\n    ")
-            handle.write(encode_event(event))
+            handle.write(text)
         handle.write("\n  ]\n}\n" if events else "]\n}\n")
 
 

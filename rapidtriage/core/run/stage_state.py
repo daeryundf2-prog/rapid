@@ -85,6 +85,7 @@ class RunPaths:
         self.files_extract_manifest = self.files_extract_dir / DEFAULT_EXTRACT_MANIFEST_NAME
         self.carve = output_dir / "carving" / "rapidtriage-carve.json"
         self.timeline = output_dir / "rapidtriage-timeline.json"
+        self.timeline_spool = output_dir / "rapidtriage-timeline-events.tmp.sqlite3"
         self.timeline_report = output_dir / "rapidtriage-timeline-report.md"
         self.indicators = output_dir / "rapidtriage-indicators.json"
         self.case_db = output_dir / CASE_DB_FILE_NAME

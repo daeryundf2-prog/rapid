@@ -22,7 +22,13 @@ from ..files import run_files_scan
 from ..incremental import merge_delta_files_payload, qualify_legacy_delta_report
 from ..indicators import build_indicator_summary
 from ..input_root import InputRoot, derive_child_input_root
-from ..timeline import build_timeline_report, run_timeline, write_timeline_result
+from ..json_stream import StoredArray
+from ..timeline import (
+    EventSpool,
+    run_timeline,
+    write_timeline_report,
+    write_timeline_result,
+)
 from ..triage_rules.stage import run_triage_stage
 from .artifact_collection import (
     artifact_payload_cancelled,
@@ -656,46 +662,49 @@ def _run_timeline_stage(
         *partial_provider_kinds(state.progress.plan_snapshot()),
         *cancelled_stage_names({"docs": docs_payload, "files": files_payload}),
     ]
-    if planned is not None:
-        payload, reused = planned_out_timeline_payload(input_root, status=planned[0], reason=planned[1]), False
-    else:
-        payload, reused = load_or_build_json(
-            paths.timeline,
-            resume=reuse.resume,
-            expected_command="timeline",
-            required_keys=("summary", "events"),
-            reuse_binding=reuse.bindings["timeline"],
-            producer=lambda: state.run_cancellable(
-                "timeline",
-                lambda: run_timeline(
-                    root=input_root.root_path,
-                    input_kind=input_root.kind,
-                    files_inputs=[paths.files],
-                    docs_inputs=[paths.docs],
-                    artifacts_inputs=list(artifacts.outputs.values()),
-                    rule_set=options.rule_set,
-                    reference_time=reference_time,
-                    reference_basis=reference_basis,
-                    input_payloads={
-                        str(paths.files.expanduser().resolve()): files_payload,
-                        str(paths.docs.expanduser().resolve()): docs_payload,
-                        **{
-                            str(path.expanduser().resolve()): artifacts.payloads[kind]
-                            for kind, path in artifacts.outputs.items()
+    with EventSpool(paths.timeline_spool) as spool:
+        if planned is not None:
+            payload, reused = planned_out_timeline_payload(input_root, status=planned[0], reason=planned[1]), False
+        else:
+            payload, reused = load_or_build_json(
+                paths.timeline,
+                resume=reuse.resume,
+                expected_command="timeline",
+                required_keys=("summary", "events"),
+                reuse_binding=reuse.bindings["timeline"],
+                producer=lambda: state.run_cancellable(
+                    "timeline",
+                    lambda: run_timeline(
+                        root=input_root.root_path,
+                        input_kind=input_root.kind,
+                        files_inputs=[paths.files],
+                        docs_inputs=[paths.docs],
+                        artifacts_inputs=list(artifacts.outputs.values()),
+                        rule_set=options.rule_set,
+                        reference_time=reference_time,
+                        reference_basis=reference_basis,
+                        input_payloads={
+                            str(paths.files.expanduser().resolve()): files_payload,
+                            str(paths.docs.expanduser().resolve()): docs_payload,
+                            **{
+                                str(path.expanduser().resolve()): artifacts.payloads[kind]
+                                for kind, path in artifacts.outputs.items()
+                            },
                         },
-                    },
+                        spool=spool,
+                    ),
+                    _event_count,
                 ),
-                _event_count,
-            ),
-        )
-        if reused:
-            state.reused_outputs.add("timeline")
-        mark_inputs_partial(payload, partial_kinds)
-        planned = _plan_status(payload)
-    partial_kinds = [*partial_kinds, *cancelled_stage_names({"timeline": payload})]
-    state.checkpoint("timeline", paths.timeline, reused=reused, planned=planned)
-    write_timeline_result(payload, paths.timeline)
-    paths.timeline_report.write_text(build_timeline_report(payload), encoding="utf-8")
+            )
+            if reused:
+                state.reused_outputs.add("timeline")
+            mark_inputs_partial(payload, partial_kinds)
+            planned = _plan_status(payload)
+        partial_kinds = [*partial_kinds, *cancelled_stage_names({"timeline": payload})]
+        state.checkpoint("timeline", paths.timeline, reused=reused, planned=planned)
+        write_timeline_result(payload, paths.timeline)
+        payload["events"] = StoredArray(paths.timeline, "events", _event_count(payload))
+    write_timeline_report(payload, paths.timeline_report)
     state.finish_cancellable("timeline", payload, _event_count(payload))
     return payload, partial_kinds
 

@@ -365,7 +365,7 @@ def append_artifact_summary_rows(lines: list[str], artifact_payloads: Mapping[st
 def append_timeline_rows(lines: list[str], timeline_payload: Mapping[str, object]) -> None:
     summary = timeline_payload.get("summary", {})
     events = timeline_payload.get("events", [])
-    if not isinstance(events, list) or not events:
+    if not events:
         lines.append("- none")
         return
     lines.extend(

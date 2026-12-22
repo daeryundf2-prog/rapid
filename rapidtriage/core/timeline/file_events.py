@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 
 from ..provider_progress import stage_tick
@@ -28,6 +28,16 @@ def extract_file_events(
     stats: TimelineStats | None = None,
     file_times: dict[str, str] | None = None,
 ) -> list[dict[str, object]]:
+    return list(iter_file_events(payload, input_path, stats=stats, file_times=file_times))
+
+
+def iter_file_events(
+    payload: Mapping[str, object],
+    input_path: Path,
+    *,
+    stats: TimelineStats | None = None,
+    file_times: dict[str, str] | None = None,
+) -> Iterator[dict[str, object]]:
     """Events for filesystem (``fs_*``) times only.
 
     Acquisition-copy host times (``source_file_*``, or ``modified_at`` with
@@ -35,7 +45,6 @@ def extract_file_events(
     emitted. A legacy payload without provenance fields still yields its
     ``modified_at`` event flagged ``time_origin: unknown-legacy``.
     """
-    events: list[dict[str, object]] = []
     for index, candidate in enumerate(payload.get("candidates", [])):
         if index % STAGE_CHECK_EVENTS == 0 and stage_tick("타임라인 만드는 중 · 파일", index):
             break
@@ -62,29 +71,26 @@ def extract_file_events(
                 continue
             if file_times is not None and field in {"fs_modified_at", "modified_at"}:
                 file_times[path] = timestamp
-            events.append(
-                {
-                    "timestamp": timestamp,
-                    "timestamp_kind": label,
-                    "timezone": "UTC",
-                    "source": "files",
-                    "event_type": event_type,
-                    "path": path,
-                    "input_file": str(input_path),
-                    "summary": f"파일 {label}: {name}",
-                    "details": {
-                        "name": candidate.get("name"),
-                        "extension": candidate.get("extension"),
-                        "size": candidate.get("size"),
-                        "categories": list(candidate.get("categories", [])),
-                        "field": field,
-                        "time_origin": "unknown-legacy" if legacy else (candidate.get("modified_at_origin") or origin),
-                        "is_deleted": candidate.get("is_deleted"),
-                    },
-                    "record_key": f"file:{path}",
-                }
-            )
-    return events
+            yield {
+                "timestamp": timestamp,
+                "timestamp_kind": label,
+                "timezone": "UTC",
+                "source": "files",
+                "event_type": event_type,
+                "path": path,
+                "input_file": str(input_path),
+                "summary": f"파일 {label}: {name}",
+                "details": {
+                    "name": candidate.get("name"),
+                    "extension": candidate.get("extension"),
+                    "size": candidate.get("size"),
+                    "categories": list(candidate.get("categories", [])),
+                    "field": field,
+                    "time_origin": "unknown-legacy" if legacy else (candidate.get("modified_at_origin") or origin),
+                    "is_deleted": candidate.get("is_deleted"),
+                },
+                "record_key": f"file:{path}",
+            }
 
 
 def extract_document_candidate_events(

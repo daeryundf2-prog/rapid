@@ -25,9 +25,10 @@ member at near I/O speed.
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,7 @@ __all__ = [
     "LazyArray",
     "LazyObject",
     "Scalar",
+    "StoredArray",
     "iter_array_items",
     "iter_jsonl_items",
     "iter_jsonl_lines",
@@ -356,6 +358,30 @@ def read_member(path: Path, member: str, *, chunk_size: int = 1 << 22) -> Any:
             if key == member:
                 return node.materialize()
     raise JsonStreamError(f"member {member!r} not found")
+
+
+class StoredArray(Sequence):
+    """The ``member`` array of a JSON object file, read from the file on every use.
+
+    ``count`` is its length, known to the writer. An index or slice reads from
+    the start of the array: use it for the first rows.
+    """
+
+    def __init__(self, path: Path, member: str, count: int) -> None:
+        self.path = path
+        self.member = member
+        self._count = count
+
+    def __len__(self) -> int:
+        return self._count
+
+    def __iter__(self) -> Iterator[Any]:
+        return iter_array_items(self.path, self.member)
+
+    def __getitem__(self, index: int | slice) -> Any:
+        if isinstance(index, slice):
+            return list(itertools.islice(self, *index.indices(self._count)))
+        return next(itertools.islice(self, range(self._count)[index], None))
 
 
 def iter_jsonl_items(

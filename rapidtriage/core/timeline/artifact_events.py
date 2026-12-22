@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 
 from ..artifact_profiles import iter_payload_records
@@ -34,7 +34,15 @@ def extract_artifact_events(
     *,
     stats: TimelineStats | None = None,
 ) -> list[dict[str, object]]:
-    events: list[dict[str, object]] = []
+    return list(iter_artifact_events(payload, input_path, stats=stats))
+
+
+def iter_artifact_events(
+    payload: Mapping[str, object],
+    input_path: Path,
+    *,
+    stats: TimelineStats | None = None,
+) -> Iterator[dict[str, object]]:
     inventory = InventoryKeyTimes()
     kind = str(payload.get("kind", ""))
     present_types = _payload_artifact_types(payload)
@@ -138,9 +146,8 @@ def extract_artifact_events(
                 event["labels"] = [event["timestamp_kind"], *dict.fromkeys(extra_labels)]
                 if stats is not None:
                     stats.label_merges[event_type] += len(event["labels"]) - 1
-            events.append(event)
-    events.extend(inventory.events(stats))
-    return events
+            yield event
+    yield from inventory.events(stats)
 
 
 def _payload_artifact_types(payload: Mapping[str, object]) -> set[str]:
