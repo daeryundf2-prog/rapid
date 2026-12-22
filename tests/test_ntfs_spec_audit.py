@@ -330,5 +330,30 @@ class NtfsMetaRowTests(unittest.TestCase):
         self.assertEqual(found, ["\\pagefile.sys", "\\gone.txt"])
 
 
+    def test_name_and_size_in_an_extension_record_belong_to_the_base_record(self) -> None:
+        """libfsntfs, "The MFT entry header": the base record file reference names the entry an extension entry belongs to."""
+        root = synth.reference(5, 5)
+
+        def extension(number: int, base: int, **parts: object) -> synth.MftSpec:
+            return synth.MftSpec(number, base_reference=base, standard_information=False, **parts)
+
+        specs = [
+            synth.MftSpec(5, sequence=5, directory=True, names=[(".", synth.WIN32_AND_DOS, root)]),
+            synth.MftSpec(40, sequence=7, directory=True, attribute_list_entries=[(0x30, synth.reference(41, 1), 1)]),
+            extension(41, synth.reference(40, 7), names=[("Archive", synth.WIN32, root)]),
+            synth.MftSpec(42, sequence=2, names=[("BIGFIL~1.VHD", synth.DOS, synth.reference(40, 7))]),
+            extension(43, synth.reference(42, 2), names=[("Big file.vhdx", synth.WIN32, synth.reference(40, 7))], nonresident_runlist=synth.RUNLIST_MIXED),
+            synth.MftSpec(44, sequence=9),
+            extension(45, synth.reference(44, 3), names=[("of an earlier file.txt", synth.WIN32, root)]),
+        ]
+        rows = {row["entry_number"]: row for row in self.rows(specs)}
+        self.assertEqual([rows[number]["path"] for number in (40, 42, 44)], ["\\Archive", "\\Archive\\Big file.vhdx", ""])
+        self.assertEqual((rows[42]["name"], rows[42]["parent_entry_number"], rows[42]["size"]), ("Big file.vhdx", 40, 123_457))
+        self.assertEqual(rows[42]["fn_created_at"], rows[43]["fn_created_at"])
+        self.assertEqual([rows[number]["base_entry_number"] for number in (40, 41, 42, 43)], [None, 40, None, 42])
+        self.assertEqual([rows[number]["path"] for number in (41, 43, 45)], ["\\Archive", "\\Archive\\Big file.vhdx", "of an earlier file.txt"])
+        self.assertEqual({rows[number]["path_status"] for number in (41, 43, 45)}, {"extension-record-of-base-entry"})
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -25,7 +25,8 @@ USN_WINDOW_OVERLAP = 65536
 USN_RECORD_LIMIT_PER_WINDOW = 10_000_000
 # R3 §3.3: at most this many ``ntfs-timestamp-mismatch`` rows (summary says when capped).
 TIMESTAMP_MISMATCH_MAX_ROWS = 2_000_000
-
+# ``path_status`` of a record that only holds more attributes of ``base_entry_number``; ``path`` is that file's.
+EXTENSION_RECORD_STATUS = "extension-record-of-base-entry"
 
 _MISSING = -1
 
@@ -122,16 +123,79 @@ def _mft_data_size(record: Mapping[str, object]) -> int | None:
     return None
 
 
+def _file_name_times(file_name: Mapping[str, object]) -> dict[str, object]:
+    times = file_name.get("timestamps") if isinstance(file_name.get("timestamps"), Mapping) else {}
+    return {f"fn_{name}": times.get(name) for name in ("created_at", "modified_at", "mft_modified_at", "accessed_at")}
+
+
+class _ExtensionRecords:
+    """Names and the unnamed stream size that extension records hold for their base record.
+
+    A record that runs out of space moves whole attributes to extension records (``$ATTRIBUTE_LIST``); a file with
+    many hard links or a fragmented file has its ``$FILE_NAME`` or the start of its ``$DATA`` there.
+    """
+
+    def __init__(self) -> None:
+        self._names: dict[int, list[tuple[int, Mapping[str, object]]]] = {}
+        self._sizes: dict[int, tuple[int, int]] = {}
+
+    def add(self, record: Mapping[str, object], file_name: Mapping[str, object], base: Mapping[str, int]) -> None:
+        number, sequence = base["record_number"], base["sequence_number"]
+        if file_name:
+            self._names.setdefault(number, []).append((sequence, file_name))
+        size = _mft_data_size(record)
+        if size is not None:
+            self._sizes[number] = (sequence, size)
+
+    def name_base_nodes(self, nodes: _NodeView) -> dict[int, Mapping[str, object]]:
+        """The ``$FILE_NAME`` that names each base record better than its own ones; ``nodes`` gets the same name."""
+        from ....artifacts.windows.filesystem import (
+            mft_preferred_file_name_entry,
+            same_mft_generation,
+        )
+
+        chosen: dict[int, Mapping[str, object]] = {}
+        for number, found in self._names.items():
+            if number not in nodes:
+                continue
+            node = nodes[number]
+            names = [name for sequence, name in found if same_mft_generation(sequence, int(node["sequence_number"]), node["in_use"])]
+            own = [{"file_name": node["name"], "namespace": node["namespace"]}] if node["name"] else []
+            best = mft_preferred_file_name_entry({"file_name_entries": [*own, *names]})
+            parent = best.get("parent_reference")
+            if not isinstance(parent, Mapping):
+                continue
+            chosen[number] = best
+            nodes.add(
+                number, sequence=int(node["sequence_number"]), name=str(best.get("file_name") or ""),
+                parent=parent.get("record_number"), parent_sequence=parent.get("sequence_number"),
+                namespace=str(best.get("namespace") or ""), in_use=bool(node["in_use"]),
+            )
+        return chosen
+
+    def size(self, details: Mapping[str, object]) -> int | None:
+        """The stream size found for the base record of the row ``details``."""
+        from ....artifacts.windows.filesystem import same_mft_generation
+
+        sequence, size = self._sizes.get(int(details["entry_number"]), (-1, None))
+        return size if same_mft_generation(sequence, int(details["sequence_number"]), details["in_use"]) else None
+
+
 def _mft_row_details(
     record: Mapping[str, object], file_name: Mapping[str, object], parent: Mapping[str, object], *, number: int, record_offset: int
 ) -> dict[str, object]:
     """Row details of one FILE record, before its path is reconstructed."""
+    from ....artifacts.windows.filesystem import split_mft_reference
+
     name = str(file_name.get("file_name") or "")
     si = record.get("standard_information") if isinstance(record.get("standard_information"), Mapping) else {}
     si_times = si.get("timestamps") if isinstance(si.get("timestamps"), Mapping) else {}
     fn_times = file_name.get("timestamps") if isinstance(file_name.get("timestamps"), Mapping) else {}
+    base = split_mft_reference(int(record.get("base_file_reference") or 0))
     return {
         "entry_number": number,
+        "base_entry_number": base["record_number"] if any(base.values()) else None,
+        "base_sequence_number": base["sequence_number"] if any(base.values()) else None,
         "sequence_number": record.get("sequence_number"),
         "in_use": bool(record.get("in_use")),
         "directory": bool(record.get("directory")),
@@ -150,10 +214,7 @@ def _mft_row_details(
         "si_modified_at": si_times.get("modified_at"),
         "si_mft_modified_at": si_times.get("mft_modified_at"),
         "si_accessed_at": si_times.get("accessed_at"),
-        "fn_created_at": fn_times.get("created_at"),
-        "fn_modified_at": fn_times.get("modified_at"),
-        "fn_mft_modified_at": fn_times.get("mft_modified_at"),
-        "fn_accessed_at": fn_times.get("accessed_at"),
+        **_file_name_times(file_name),
         "file_attributes": si.get("file_attributes") if si else file_name.get("file_attributes"),
         "attributes": list(si.get("file_attribute_names") or [])
         if si
@@ -165,10 +226,13 @@ def _mft_row_details(
 
 
 def _stage_mft_records(
-    ctx: AnalysisContext, engine, mft_path: Path, nodes: _NodeView, record_size: int, staging: Path
+    ctx: AnalysisContext, engine, mft_path: Path, nodes: _NodeView, extensions: _ExtensionRecords, record_size: int, staging: Path
 ) -> int:
     """Write the row details of every record to ``staging`` and its name and parent to ``nodes``; the record count."""
-    from ....artifacts.windows.filesystem import mft_preferred_file_name_entry
+    from ....artifacts.windows.filesystem import (
+        mft_preferred_file_name_entry,
+        split_mft_reference,
+    )
 
     record_count = 0
     with mft_path.open("rb") as handle, staging.open("w", encoding="utf-8") as out:
@@ -194,6 +258,8 @@ def _stage_mft_records(
                     namespace=str(file_name.get("namespace") or ""),
                     in_use=bool(record.get("in_use")),
                 )
+                if record.get("base_file_reference"):
+                    extensions.add(record, file_name, split_mft_reference(int(record["base_file_reference"])))
                 details = _mft_row_details(record, file_name, parent, number=number, record_offset=base + offset)
                 out.write(json.dumps(details, ensure_ascii=False) + "\n")
                 record_count += 1
@@ -273,15 +339,20 @@ def parse_mft_file(
     times disagree is followed by an ``ntfs-timestamp-mismatch`` row
     (``core.ntfs_timestamps``) that points back at it (``mft_row_index``).
     """
-    from ....artifacts.windows.filesystem import resolve_mft_bounded_path
+    from ....artifacts.windows.filesystem import (
+        resolve_mft_bounded_path,
+        same_mft_generation,
+    )
     from ....core.ntfs_native import resolve_ntfs_engine
 
     # Reads no Python-only field (tests/test_rapid_ntfs_parity.py audits every key read).
     engine = resolve_ntfs_engine()
 
     staging = ctx.directory / "mft-records.staging.jsonl"
-    record_count = _stage_mft_records(ctx, engine, mft_path, nodes, record_size, staging)
+    extensions = _ExtensionRecords()
+    record_count = _stage_mft_records(ctx, engine, mft_path, nodes, extensions, record_size, staging)
     ctx.set_message("MFT 경로 재구성 중")
+    extension_names = extensions.name_base_nodes(nodes)
     status_counts: Counter[str] = Counter()
     in_use = 0
     mismatches = _MismatchRows(ctx, mismatch_reference) if mismatch_reference is not None else None
@@ -290,11 +361,27 @@ def parse_mft_file(
             if index % 4096 == 0:
                 ctx.check_cancel()
             details = json.loads(line)
-            resolved = resolve_mft_bounded_path(int(details["entry_number"]), nodes)
+            number, base_number = int(details["entry_number"]), details["base_entry_number"]
+            moved_name = extension_names.get(number)
+            if moved_name is not None:
+                details.update(
+                    name=moved_name["file_name"], parent_entry_number=moved_name["parent_reference"]["record_number"], **_file_name_times(moved_name)
+                )
+            if details["size"] is None and base_number is None:
+                details["size"] = extensions.size(details)
+            path_status = EXTENSION_RECORD_STATUS
+            resolved: Mapping[str, object] = {}
+            if base_number is None:
+                resolved = resolve_mft_bounded_path(number, nodes)
+                path_status = resolved.get("status")
+            elif base_number in nodes and same_mft_generation(
+                details["base_sequence_number"], int(nodes[base_number]["sequence_number"]), nodes[base_number]["in_use"]
+            ):
+                resolved = resolve_mft_bounded_path(base_number, nodes)
             path = str(resolved.get("path") or details.get("name") or "")
-            status_counts[str(resolved.get("status") or "")] += 1
+            status_counts[str(path_status or "")] += 1
             parent_path = path.rsplit("\\", 1)[0] if "\\" in path.strip("\\") else "\\"
-            details.update({"source": "mft", "path": path, "parent_path": parent_path, "path_status": resolved.get("status")})
+            details.update({"source": "mft", "path": path, "parent_path": parent_path, "path_status": path_status})
             in_use += 1 if details.get("in_use") else 0
             mft_row_index = ctx.rows_written
             ctx.write_row(ctx.row(details, path=path))

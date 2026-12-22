@@ -92,7 +92,12 @@ from .usn_replay import (
     usn_timeline_review_candidates,
 )
 from .usn_rows import build_native_usn_record, usn_recovery_record
-from .values import FILETIME_OUT_OF_RANGE_ISO, extract_utf16_strings, filetime_to_iso
+from .values import (
+    FILETIME_OUT_OF_RANGE_ISO,
+    extract_utf16_strings,
+    filetime_to_iso,
+    split_mft_reference,
+)
 
 __all__ = [
     "ADS_ROOT_ENV",
@@ -159,6 +164,7 @@ __all__ = [
     "signature_mismatch_class",
     "sniff_content_kind",
     "sorted_evidence_files",
+    "split_mft_reference",
     "subprocess",
     "tempfile",
     "usn_bounded_mft_path_correlation",
