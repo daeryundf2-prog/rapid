@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 from collections.abc import Iterator, Sequence
 
 from .psd import parse_psd_xmp
@@ -71,9 +72,11 @@ def _iptc_moment(date: str, time: str) -> str:
         day = dt.date(int(date[:4]), int(date[4:6]), int(date[6:8]))
     except ValueError:
         return date
-    for pattern in ("%H%M%S%z", "%H%M%S") if len(time) in (6, 11) else ():
-        try:
-            return f"{day.isoformat()}T{dt.datetime.strptime(time, pattern).timetz().isoformat()}"
-        except ValueError:
-            continue
-    return day.isoformat()
+    match = re.fullmatch(r"(\d\d)(\d\d)(\d\d)(?:([+-]\d\d)(\d\d))?", time, re.ASCII)
+    if match is None:
+        return day.isoformat()
+    clock = ":".join(match.group(1, 2, 3)) + (f"{match[4]}:{match[5]}" if match[4] else "")
+    try:
+        return f"{day.isoformat()}T{dt.time.fromisoformat(clock).isoformat()}"
+    except ValueError:
+        return day.isoformat()
