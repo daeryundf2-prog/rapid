@@ -105,7 +105,6 @@ DOCUMENT_TRIGRAM_TABLE = "indexed_document_trigram"
 # '$.source_locator...') lookups keep working without decoding. Every
 # reader of the full data goes through artifact_row_data_json() (Python) or
 # rt_artifact_data() (SQL), selected with artifact_data_select_sql().
-ARTIFACT_DATA_CODEC_NONE = ""
 ARTIFACT_DATA_CODEC_ZLIB = "zlib"
 ARTIFACT_DATA_ZLIB_LEVEL = 1
 ARTIFACT_DATA_COLUMNS = ("data_blob", "data_codec")
