@@ -28,6 +28,7 @@ from rapidtriage.artifacts.windows.execution.shimcache import (
 )
 from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
 from rapidtriage.core.files import run_files_scan
+from rapidtriage.core.rules import load_rule_set
 from rapidtriage.core.triage_rules import RULE_CLASSES
 from rapidtriage.core.triage_rules.catalog import load_catalog
 from rapidtriage.core.triage_rules.engine import (
@@ -487,6 +488,22 @@ class FileListingTests(unittest.TestCase):
                 flags, summary = run_rows({"windows-execution": [trace]}, files=payload)
                 self.assertNotIn("execution.deleted_executable", flags, (limit, inventory))
                 self.assertEqual(summary["file_listing_known"], known, (limit, inventory))
+
+class FileRuleTests(unittest.TestCase):
+    def matched(self, name: str, data: bytes, rule: dict[str, object], **scan: object) -> list[str]:
+        with tempfile.TemporaryDirectory() as temp:
+            evidence = Path(temp) / "evidence"
+            evidence.mkdir()
+            (evidence / name).write_bytes(data)
+            rules = Path(temp) / "rules.json"
+            rules.write_text(json.dumps([{"id": "r", **rule}]), encoding="utf-8")
+            payload = run_files_scan(evidence, categories=["documents"], rule_set=load_rule_set(rules), **scan)
+        return payload["candidates"][0].get("matched_rules", [])
+
+    def test_keyword_is_found_in_text_files_of_every_encoding(self) -> None:
+        """docs/rapidtriage-rule-engine.md: keyword = a part of the text; Notepad saves Korean text as UTF-16LE or CP949."""
+        for codec in ("utf-8", "cp949", "utf-16", "utf-8-sig"):
+            self.assertEqual(self.matched("memo.txt", "비밀번호는 다음과 같다".encode(codec), {"keyword": "비밀번호"}), ["r"], codec)
 
 
 if __name__ == "__main__":
