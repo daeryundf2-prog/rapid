@@ -22,8 +22,8 @@ def old_build_record_factory():
     source = textwrap.dedent(inspect.getsource(cloud.build_record))
     assert NEW_LINE in source
     source = source.replace(NEW_LINE, "", 1).replace("resolved_source_path", "str(path.resolve())")
-    namespace = dict(vars(cloud))
-    exec(compile(source, cloud.__file__, "exec"), namespace)  # noqa: S102 - rebuilds verbatim pre-change code
+    namespace = dict(vars(cloud.records))
+    exec(compile(source, cloud.records.__file__, "exec"), namespace)  # noqa: S102 - rebuilds verbatim pre-change code
     return namespace["build_record"]
 
 
@@ -56,7 +56,7 @@ def write_location_rows(path: Path, count: int) -> None:
 class CloudResolveParityTests(unittest.TestCase):
     def assert_parity(self, root: Path) -> None:
         new = collect_serialized(root)
-        with mock.patch.object(cloud, "build_record", old_build_record_factory()):
+        with mock.patch.object(cloud.collection, "build_record", old_build_record_factory()):
             old = collect_serialized(root)
         self.assertGreater(len(json.loads(new)), 0)
         self.assertEqual(old, new)
