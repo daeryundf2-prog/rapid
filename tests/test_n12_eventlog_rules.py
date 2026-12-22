@@ -74,7 +74,7 @@ class SystemTimeChangedTests(unittest.TestCase):
 
     def test_4616_from_w32time_is_excluded(self) -> None:
         rule = SystemTimeChanged()
-        row = eventlog_row(event_id="4616", channel="security", provider_name="Microsoft-Windows-Security-Auditing", ProcessName=r"C:\Windows\System32\svchost.exe (w32time)")
+        row = eventlog_row(event_id="4616", channel="security", provider_name="Microsoft-Windows-Security-Auditing", SubjectUserSid="S-1-5-19", ProcessName=r"C:\Windows\System32\svchost.exe")
         self.assertIsNone(rule.apply(row, FlagContext()))
 
     def test_4616_from_another_process_is_flagged_without_uncertainty_note(self) -> None:

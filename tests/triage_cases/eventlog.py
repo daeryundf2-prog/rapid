@@ -210,7 +210,7 @@ CASES = {
     "eventlog.system_time_changed": {
         "positive": {"rows": [security_data("4616", ProcessName=r"C:\Users\user01\Desktop\clock.exe", SubjectUserName="user01")], "flagged": [0]},
         # WHY: look-alike evidence: the Windows Time service correcting the clock.
-        "negative": {"rows": [security_data("4616", ProcessName=r"C:\Windows\System32\svchost.exe (w32time)", SubjectUserName="LOCAL SERVICE")], "flagged": []},
+        "negative": {"rows": [security_data("4616", ProcessName=r"C:\Windows\System32\svchost.exe", SubjectUserSid="S-1-5-19", SubjectUserName="LOCAL SERVICE")], "flagged": []},
     },
     "eventlog.bits_non_microsoft_transfer": {
         "positive": {"rows": [bits_transfer("https://files.example.net/stage/update.bin")], "flagged": [0]},

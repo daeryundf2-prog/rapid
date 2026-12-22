@@ -759,7 +759,7 @@ rules:
   family: eventlog-event
   grade: B
   label_ko: 시스템 시간 변경(4616)
-  rationale_ko: '4616 시스템 시간 변경: 타임스탬프 위조, 로그 순서 교란에 쓰임. ProcessName이 w32time이면 시간 동기화로 보고 제외, 그 외에는 모두 집계하고 확인 불가를 밝힌다.'
+  rationale_ko: '4616 시스템 시간 변경: 타임스탬프 위조, 로그 순서 교란에 쓰임. LOCAL SERVICE(S-1-5-19) 권한의 svchost.exe이면 Windows 시간 서비스로 보고 제외, 그 외에는 모두 집계하고 확인 불가를 밝힌다.'
   false_positive_ko: 정상적인 시간 동기화(w32time)로 ProcessName이 남지 않는 환경.
   sources:
   - https://learn.microsoft.com/en-us/previous-versions/windows/it-pro/windows-10/security/threat-protection/auditing/event-4616

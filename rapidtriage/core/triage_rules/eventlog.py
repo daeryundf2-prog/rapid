@@ -32,6 +32,7 @@ from .base import (
 
 SYSMON_CHANNEL = "microsoft-windows-sysmon/operational"
 POWERSHELL_OPERATIONAL = "microsoft-windows-powershell/operational"
+LOCAL_SERVICE_SID = "S-1-5-19"
 INTERACTIVE_LOGON_TYPES = frozenset({"2", "10", "11"})
 
 
@@ -579,8 +580,8 @@ class DefenderExclusionAdded(Rule):
 
 @register("eventlog.system_time_changed")
 class SystemTimeChanged(Rule):
-    """4616 system time changed; excluded only when ProcessName names the Windows Time Service,
-    otherwise every 4616 is flagged and the note says the time-service origin could not be told."""
+    """4616 system time changed, except by the Windows Time service: svchost.exe running as LOCAL SERVICE.
+    A 4616 without a process name is flagged with a note that its origin could not be told."""
 
     selector = EVENTLOG
 
@@ -588,7 +589,7 @@ class SystemTimeChanged(Rule):
         if row.event_id() != "4616":
             return None
         process = row.ev_text("ProcessName") or row.text("process_name")
-        if process and "w32time" in process.lower():
+        if base_name(process) == "svchost.exe" and row.ev_text("SubjectUserSid").upper() == LOCAL_SERVICE_SID:
             return None
         note = None if process else "시간 변경 프로세스 필드 없음: 시간 동기화 서비스(w32time) 변경인지 확인 불가, 전체 집계"
         return RuleResult(

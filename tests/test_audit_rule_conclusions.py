@@ -166,6 +166,20 @@ class ScheduledTaskEventTests(unittest.TestCase):
             [flag["evidence"]["command"] for flag in flags["eventlog.task_created"]], [r"C:\Users\kim\AppData\Local\Temp\upd.exe /q"]
         )
 
+class SystemTimeEventTests(unittest.TestCase):
+    def test_time_service_correction_is_not_a_time_change_flag(self) -> None:
+        """MS event 4616: ProcessName is svchost.exe and the subject LOCAL SERVICE when the Windows Time service did it."""
+
+        def changed_by(process: str, sid: str) -> str:
+            data = [("SubjectUserSid", sid), ("NewTime", "2024-05-01T10:00:00Z"), ("ProcessName", process)]
+            return event_xml(4616, 5, 0, data)
+
+        svchost = r"C:\Windows\System32\svchost.exe"
+        cases = ((svchost, "S-1-5-19", 0), (svchost, "S-1-5-21-1-2-3-1001", 1), (r"C:\Windows\System32\cmd.exe", "S-1-5-19", 1))
+        for process, sid, expected in cases:
+            rows = [row for row in collect_events([changed_by(process, sid)]) if row["artifact_type"] == "eventlog-event"]
+            self.assertEqual(len(run_rows({"eventlog": rows})[0].get("eventlog.system_time_changed", [])), expected, (process, sid))
+
 
 if __name__ == "__main__":
     unittest.main()
