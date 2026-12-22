@@ -387,10 +387,12 @@ def pdf_date_to_iso(value: str) -> str:
     minute = int(match.group(5) or 0)
     second = int(match.group(6) or 0)
     tzinfo: dt.tzinfo | None = None
+    offset_hours, offset_minutes = int(match.group(9) or 0), int(match.group(10) or 0)
     if match.group(7):
         tzinfo = dt.timezone.utc
-    elif match.group(8):
-        offset = dt.timedelta(hours=int(match.group(9) or 0), minutes=int(match.group(10) or 0))
+    elif match.group(8) and offset_hours <= 23 and offset_minutes <= 59:
+        # WHY: format: an offset past 23'59 is none; the timestamp stays the wall clock it is, without a zone.
+        offset = dt.timedelta(hours=offset_hours, minutes=offset_minutes)
         tzinfo = dt.timezone(-offset if match.group(8) == "-" else offset)
     try:
         moment = dt.datetime(year, month, day, hour, minute, second, tzinfo=tzinfo)
