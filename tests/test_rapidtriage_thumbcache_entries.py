@@ -436,6 +436,7 @@ class ThumbcacheEntryRecordTests(unittest.TestCase):
             entries = [record for record in self.collect(root) if record.artifact_type == "thumbcache-entry"]
             self.assertTrue(entries)
             self.assertEqual(entries[0].details["cache_family"], "icon")
+            self.assertEqual(entries[0].details["cache_type_name"], "iconcache_256.db")
             self.assertEqual(entries[0].details["parent_artifact_type"], "icon-cache-file")
             self.assertIn("icon-cache-entry", entries[0].details["risk_flags"])
 

@@ -147,6 +147,8 @@ def parse_thumbcache_file(
     header["scan_truncated"] = file_size > len(blob)
     header["size_class"] = thumbcache_size_class(path.name)
     header["parser"] = PARSER_VERSION
+    if path.name.lower().startswith("iconcache_"):
+        header["cache_type_name"] = str(header["cache_type_name"]).replace("thumbcache_", "iconcache_", 1)
     if header["header_status"] != "parsed":
         return {
             **header,
