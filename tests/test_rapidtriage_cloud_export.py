@@ -406,6 +406,20 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertIn("provider-csv-row", details["risk_flags"])
             self.assertTrue(details["validation_checks"]["bounded_csv_row_parse"])
 
+    def test_csv_cells_beyond_the_header_stay_in_the_raw_row(self) -> None:
+        """RFC 4180 expects equal field counts; a longer row is damaged evidence, and its cells are shown."""
+        data = "CreationTime,Operation,UserId,ClientIP,ObjectId\n2026-05-01T03:00:00Z,FileAccessed,bob@example.com,198.51.100.8,/a.txt,extra,more\n"
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "m365-audit.csv").write_text(data, encoding="utf-8")
+            with zipfile.ZipFile(root / "m365-export.zip", "w") as archive:
+                archive.writestr("Takeout/archive_browser.html", "<html></html>")
+                archive.writestr("M365/Audit/UnifiedAuditLog.csv", data)
+            rows = [record.details for record in CloudExportProvider().collect(root) if record.artifact_type == "cloud-audit"]
+        self.assertEqual(sorted(row["source_format"] for row in rows), ["csv", "zip-csv-entry"])
+        for row in rows:
+            self.assertEqual((row["actor"], row["raw"]["csv_extra_fields"]), ("bob@example.com", ["extra", "more"]))
+
     def test_m365_unified_audit_csv_preserves_actor_operation_and_time_in_citation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
