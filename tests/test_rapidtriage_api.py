@@ -728,7 +728,7 @@ class RapidTriageApiTests(unittest.TestCase):
             )
             mbox_path.write_bytes(first + second)
 
-            with patch("rapidtriage.api.app.email.EMAIL_PREVIEW_MAX_BYTES", len(first) + 16):
+            with patch("rapidtriage.api.app.email.messages.EMAIL_PREVIEW_MAX_BYTES", len(first) + 16):
                 payload = build_source_preview("run-1", mbox_path)
 
         self.assertEqual(payload["preview_type"], "email")
@@ -753,8 +753,8 @@ class RapidTriageApiTests(unittest.TestCase):
             )
 
             with (
-                patch("rapidtriage.api.app.email.EMAIL_PREVIEW_MAX_BYTES", 256),
-                patch("rapidtriage.api.app.email.EMAIL_PREVIEW_MESSAGE_MAX_BYTES", 128),
+                patch("rapidtriage.api.app.email.messages.EMAIL_PREVIEW_MAX_BYTES", 256),
+                patch("rapidtriage.api.app.email.messages.EMAIL_PREVIEW_MESSAGE_MAX_BYTES", 128),
             ):
                 payload = build_source_preview("run-1", eml_path)
 
@@ -852,9 +852,9 @@ class RapidTriageApiTests(unittest.TestCase):
                 return result["response"]
 
             with (
-                patch.object(sqlite_viewer, "SQLITE_VIEWER_BUDGET_SECONDS", 1.0),
-                patch.object(sqlite_viewer, "SQLITE_VIEWER_COUNT_SECONDS", 0.2),
-                patch.object(sqlite_viewer, "SQLITE_SEARCH_TABLE_SECONDS", 0.2),
+                patch.object(sqlite_viewer.viewer_snapshot, "SQLITE_VIEWER_BUDGET_SECONDS", 1.0),
+                patch.object(sqlite_viewer.preview, "SQLITE_VIEWER_COUNT_SECONDS", 0.2),
+                patch.object(sqlite_viewer.keyword_search, "SQLITE_SEARCH_TABLE_SECONDS", 0.2),
             ):
                 for route, params in (
                     ("source-sqlite-table", {"path": str(loop_path), "table": "zz"}),
@@ -930,8 +930,8 @@ class RapidTriageApiTests(unittest.TestCase):
 
             # WHY: one runaway evidence SQLite VIEW is cut by the per-table limit; the same request reaches z_messages.
             with (
-                patch.object(sqlite_viewer, "SQLITE_VIEWER_BUDGET_SECONDS", 5.0),
-                patch.object(sqlite_viewer, "SQLITE_SEARCH_TABLE_SECONDS", 0.2),
+                patch.object(sqlite_viewer.viewer_snapshot, "SQLITE_VIEWER_BUDGET_SECONDS", 5.0),
+                patch.object(sqlite_viewer.keyword_search, "SQLITE_SEARCH_TABLE_SECONDS", 0.2),
             ):
                 matches, truncated, diagnostics = sqlite_viewer.search_sqlite_file(
                     db_path, ["secret"], limit=10, context=20
@@ -947,8 +947,8 @@ class RapidTriageApiTests(unittest.TestCase):
 
             # WHY: the request budget expires first; resume moves past the evidence SQLite VIEW that yielded no row.
             with (
-                patch.object(sqlite_viewer, "SQLITE_VIEWER_BUDGET_SECONDS", 0.3),
-                patch.object(sqlite_viewer, "SQLITE_SEARCH_TABLE_SECONDS", 5.0),
+                patch.object(sqlite_viewer.viewer_snapshot, "SQLITE_VIEWER_BUDGET_SECONDS", 0.3),
+                patch.object(sqlite_viewer.keyword_search, "SQLITE_SEARCH_TABLE_SECONDS", 5.0),
             ):
                 matches, truncated, diagnostics = sqlite_viewer.search_sqlite_file(
                     db_path, ["secret"], limit=10, context=20
@@ -990,8 +990,8 @@ class RapidTriageApiTests(unittest.TestCase):
             finally:
                 connection.close()
             with (
-                patch.object(sqlite_viewer, "SQLITE_VIEWER_BUDGET_SECONDS", 0.3),
-                patch.object(sqlite_viewer, "SQLITE_SEARCH_TABLE_SECONDS", 5.0),
+                patch.object(sqlite_viewer.viewer_snapshot, "SQLITE_VIEWER_BUDGET_SECONDS", 0.3),
+                patch.object(sqlite_viewer.keyword_search, "SQLITE_SEARCH_TABLE_SECONDS", 5.0),
             ):
                 _, _, diagnostics = sqlite_viewer.search_sqlite_file(
                     db_path, ["secret"], limit=10, context=20, row_scan_limit=1
@@ -1023,7 +1023,7 @@ class RapidTriageApiTests(unittest.TestCase):
             found: list[tuple[str, int]] = []
             reasons: list[str] = []
             resume_state = None
-            with patch.object(sqlite_viewer, "SQLITE_SEARCH_TABLE_SECONDS", 0.05):
+            with patch.object(sqlite_viewer.keyword_search, "SQLITE_SEARCH_TABLE_SECONDS", 0.05):
                 for _ in range(2000):
                     matches, _, diagnostics = sqlite_viewer.search_sqlite_file(
                         db_path, ["secret"], limit=10_000, context=10, resume_state=resume_state
@@ -1729,7 +1729,7 @@ class RapidTriageApiTests(unittest.TestCase):
                 hashed.append(Path(path))
                 return fresh(path, *args, **kwargs)
 
-            with patch.object(viewer_core, "compute_hashes_fresh", counting):
+            with patch.object(viewer_core.run_validation, "compute_hashes_fresh", counting):
                 package = client.get(f"/api/runs/{job.run_id}/validation-package")
                 download = client.get(f"/api/runs/{job.run_id}/validation-package/file")
                 written = (run_dir / "rapidforensic-run-validation-package.json").read_bytes()
@@ -1878,7 +1878,7 @@ class RapidTriageApiTests(unittest.TestCase):
             (root / "zzz" / "Volume Shadow Copies").mkdir(parents=True)
             client = api_test_client(RunJobStore())
 
-            with patch.object(evidence_module, "SNAPSHOT_SCAN_ENTRY_BUDGET", 5):
+            with patch.object(evidence_module.recovery_unlock, "SNAPSHOT_SCAN_ENTRY_BUDGET", 5):
                 response = client.post("/api/evidence/identify", json={"path": str(root)})
 
             self.assertEqual(response.status_code, 200, response.text)

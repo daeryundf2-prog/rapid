@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.api.app.models import RunCreateRequest
-from rapidtriage.api.app.routes_runs import check_retry_paths, run_request_from_body
+from rapidtriage.api.app.run_inputs import check_retry_paths, run_request_from_body
 from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest, execute_run_request
 
 
@@ -34,7 +34,7 @@ class ApprovedFileTests(unittest.TestCase):
         replacement.write_bytes(path.read_bytes())
         replacement.replace(path)
         store = RunJobStore(state_path=self.root / "jobs.json")
-        with patch("rapidtriage.core.jobs.run_triage_mode") as run:
+        with patch("rapidtriage.core.jobs.execution.run_triage_mode") as run:
             job = store.submit(request)
             with self.assertRaisesRegex(OSError, "changed"):
                 store.completion_future(job.run_id).result(timeout=10)

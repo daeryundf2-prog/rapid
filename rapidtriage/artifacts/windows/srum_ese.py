@@ -6,7 +6,14 @@ from collections.abc import Iterable, Mapping
 from itertools import islice
 from pathlib import Path
 
-from .ese import ESE_SCAN_READ_SIZE, read_prefix
+from .ese import (
+    ESE_SCAN_READ_SIZE,
+    URL_RE,
+    WINDOWS_PATH_RE,
+    iter_ascii_runs,
+    iter_utf16le_runs,
+    read_prefix,
+)
 from .ese_native import EseDatabase
 
 ESE_PAGE_SIZES = {2048, 4096, 8192, 16384, 32768}
@@ -15,8 +22,6 @@ SRUM_NATIVE_DECODE_MAX_BYTES = 512 * 1024 * 1024
 # (each one is also emitted as a schema row carrying its marker and offset).
 SRUM_UNDECODABLE_RECORD_LOCATION_CAP = 100
 SRUM_ROW_CLUSTER_WINDOW_BYTES = 4096
-WINDOWS_PATH_RE = re.compile(r"(?i)(?:[a-z]:\\|\\\\)[^\x00\r\n\t\"'<>|]{4,260}")
-URL_RE = re.compile(r"(?i)https?://[^\s\x00\"'<>]{4,300}")
 SID_RE = re.compile(r"\bS-\d(?:-\d+){2,}\b")
 ISO_TIMESTAMP_RE = re.compile(r"\b20\d\d-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)?\b")
 KEY_VALUE_RE = re.compile(r"(?i)\b([a-z][a-z0-9_ -]{1,40})\s*[:=]\s*(.*?)(?=\s+[a-z][a-z0-9_ -]{1,40}\s*[:=]|[;,|]|$)")
@@ -285,8 +290,8 @@ def build_srum_table_candidates(string_hits: list[dict[str, object]]) -> list[di
         source_offsets: list[int] = []
         for hit in string_hits:
             value = str(hit.get("value") or "")
-            normalized = normalize_marker_text(value)
-            matched = [marker for marker in markers if normalize_marker_text(marker) in normalized]
+            normalized = normalize_key(value)
+            matched = [marker for marker in markers if normalize_key(marker) in normalized]
             if not matched:
                 continue
             matched_markers.update(matched)
@@ -367,37 +372,36 @@ def build_srum_row_candidates(string_hits: list[dict[str, object]]) -> list[dict
     return candidates[:100]
 
 
-def looks_like_srum_row_string(value: str) -> bool:
+def has_srum_subject(value: str) -> bool:
     lowered = value.lower()
-    has_subject = bool(WINDOWS_PATH_RE.search(value) or SID_RE.search(value) or "application" in lowered or "appid" in lowered)
-    has_srum_marker = any(
-        normalize_marker_text(marker) in normalize_marker_text(value)
-        for markers in SRUM_TABLE_FAMILY_MARKERS.values()
-        for marker in markers
-    )
-    has_counter_or_time = bool(ISO_TIMESTAMP_RE.search(value)) or any(
+    return bool(WINDOWS_PATH_RE.search(value) or SID_RE.search(value) or "application" in lowered or "appid" in lowered)
+
+
+def has_srum_marker_and_measure(value: str) -> bool:
+    """The text names a SRUM table marker and carries a timestamp or a counter word."""
+    normalized = normalize_key(value)
+    if not any(
+        normalize_key(marker) in normalized for markers in SRUM_TABLE_FAMILY_MARKERS.values() for marker in markers
+    ):
+        return False
+    lowered = value.lower()
+    return bool(ISO_TIMESTAMP_RE.search(value)) or any(
         token in lowered for token in ("bytes", "energy", "cpu", "interfaceluid", "networkprofile")
     )
-    return has_subject and has_srum_marker and has_counter_or_time
+
+
+def looks_like_srum_row_string(value: str) -> bool:
+    return has_srum_subject(value) and has_srum_marker_and_measure(value)
 
 
 def looks_like_srum_row_cluster(hit: Mapping[str, object], string_hits: list[dict[str, object]]) -> bool:
-    value = str(hit.get("value") or "")
+    if not has_srum_subject(str(hit.get("value") or "")):
+        return False
     source_offset = int(hit.get("offset") or 0)
     nearby = nearby_string_hits(string_hits, source_offset, SRUM_ROW_CLUSTER_WINDOW_BYTES)
     combined_value = " ".join(str(item.get("value") or "") for item in nearby)
-    lowered = combined_value.lower()
-    anchor_has_subject = bool(WINDOWS_PATH_RE.search(value) or SID_RE.search(value) or "application" in value.lower() or "appid" in value.lower())
     cluster_has_subject = bool(WINDOWS_PATH_RE.search(combined_value) or SID_RE.search(combined_value))
-    cluster_has_srum_marker = any(
-        normalize_marker_text(marker) in normalize_marker_text(combined_value)
-        for markers in SRUM_TABLE_FAMILY_MARKERS.values()
-        for marker in markers
-    )
-    cluster_has_counter_or_time = bool(ISO_TIMESTAMP_RE.search(combined_value)) or any(
-        token in lowered for token in ("bytes", "energy", "cpu", "interfaceluid", "networkprofile")
-    )
-    return anchor_has_subject and cluster_has_subject and cluster_has_srum_marker and cluster_has_counter_or_time
+    return cluster_has_subject and has_srum_marker_and_measure(combined_value)
 
 
 def nearby_string_hits(
@@ -436,11 +440,11 @@ def extract_candidate_fields(value: str) -> dict[str, object]:
 
 
 def classify_row_table_family(value: str) -> str:
-    normalized = normalize_marker_text(value)
+    normalized = normalize_key(value)
     best_family = "unknown"
     best_count = 0
     for table_family, markers in SRUM_TABLE_FAMILY_MARKERS.items():
-        count = sum(1 for marker in markers if normalize_marker_text(marker) in normalized)
+        count = sum(1 for marker in markers if normalize_key(marker) in normalized)
         if count > best_count:
             best_family = table_family
             best_count = count
@@ -482,37 +486,13 @@ def iter_printable_string_hits(blob: bytes) -> Iterable[dict[str, object]]:
 
 
 def iter_ascii_string_hits(blob: bytes, *, min_chars: int = 5) -> Iterable[dict[str, object]]:
-    current = bytearray()
-    start = 0
-    for index, byte in enumerate(blob):
-        if 32 <= byte <= 126:
-            if not current:
-                start = index
-            current.append(byte)
-            continue
-        if len(current) >= min_chars:
-            yield {"value": current.decode("ascii", errors="ignore"), "offset": start, "encoding": "ascii"}
-        current.clear()
-    if len(current) >= min_chars:
-        yield {"value": current.decode("ascii", errors="ignore"), "offset": start, "encoding": "ascii"}
+    for offset, text in iter_ascii_runs(blob, min_chars=min_chars):
+        yield {"value": text, "offset": offset, "encoding": "ascii"}
 
 
 def iter_utf16le_string_hits(blob: bytes, *, min_chars: int = 4) -> Iterable[dict[str, object]]:
-    current = bytearray()
-    start = 0
-    for index in range(0, len(blob) - 1, 2):
-        code_unit = blob[index : index + 2]
-        value = int.from_bytes(code_unit, "little", signed=False)
-        if 32 <= value <= 126 or value in {9, 10, 13}:
-            if not current:
-                start = index
-            current.extend(code_unit)
-            continue
-        if len(current) >= min_chars * 2:
-            yield {"value": current.decode("utf-16le", errors="ignore").strip(), "offset": start, "encoding": "utf-16le"}
-        current.clear()
-    if len(current) >= min_chars * 2:
-        yield {"value": current.decode("utf-16le", errors="ignore").strip(), "offset": start, "encoding": "utf-16le"}
+    for offset, text in iter_utf16le_runs(blob, min_chars=min_chars):
+        yield {"value": text, "offset": offset, "encoding": "utf-16le"}
 
 
 def unique_string_hits(hits: Iterable[dict[str, object]]) -> Iterable[dict[str, object]]:
@@ -560,8 +540,4 @@ def int_key_value(values: Mapping[str, str], *keys: str) -> int:
 
 
 def normalize_key(value: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "", value.lower())
-
-
-def normalize_marker_text(value: str) -> str:
     return re.sub(r"[^a-z0-9]+", "", value.lower())

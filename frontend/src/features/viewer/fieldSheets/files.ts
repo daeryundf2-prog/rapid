@@ -1,0 +1,178 @@
+import { type FieldDef, t } from "./model";
+
+export const DOCUMENT_CORE: FieldDef[] = [
+  { key: ["locked_document_name_hint", "file_name", "entry_name"], label: "문서" },
+  { key: ["document_family", "container_format", "lock_format"], label: "문서 형식" },
+  { key: ["title"], label: "제목" },
+  { key: ["subject"], label: "주제" },
+  { key: ["author", "author_candidates"], label: "작성자" },
+  { key: ["last_modified_by"], label: "마지막 수정자" },
+  { key: ["lock_owner", "lock_owner_ansi"], label: "잠금 소유자" },
+  { key: ["lock_owner_host"], label: "잠금 호스트" },
+  { key: ["company"], label: "회사" },
+  { key: ["manager"], label: "관리자" },
+  { key: ["application", "application_version"], label: "작성 프로그램" },
+  { key: ["template"], label: "서식 파일" },
+  t(["created_at"], "문서 생성(내부)", "created"),
+  t(["modified_at"], "문서 수정(내부)", "modified"),
+  t(["last_printed_at"], "마지막 인쇄", "event"),
+  { key: ["timestamps_without_zone"], label: "시간대 없는 시각" },
+  { key: ["revision"], label: "수정 번호" },
+  { key: ["total_edit_time", "total_edit_time_seconds"], label: "총 편집 시간" },
+  { key: ["page_count"], label: "쪽 수", format: "number" },
+  { key: ["word_count"], label: "단어 수", format: "number" },
+  { key: ["keywords", "comments", "category"], label: "키워드/메모" },
+  { key: ["encrypted", "encryption_reason"], label: "암호화" },
+  { key: ["macro_profile"], label: "매크로" },
+  { key: ["external_reference_candidates"], label: "외부 참조" },
+  { key: ["risk_flags"], label: "위험 표시" },
+];
+
+export const FILE_CORE: FieldDef[] = [
+  { key: ["name", "file_name"], label: "파일 이름" },
+  { key: ["path", "relative_path", "full_path"], label: "경로", format: "path" },
+  { key: ["extension"], label: "확장자" },
+  { key: ["size", "size_bytes"], label: "크기", format: "bytes" },
+  { key: ["category", "categories"], label: "분류" },
+  t(["fs_created_at"], "생성(파일 시스템)", "created"),
+  t(["fs_modified_at"], "수정(파일 시스템)", "modified"),
+  t(["fs_accessed_at"], "접근(파일 시스템)", "accessed"),
+  t(["fs_changed_at"], "MFT 변경", "mft-modified"),
+  t(["modified_at"], "수정(원천 표시 참고)", "modified"),
+  { key: ["modified_at_origin", "time_origin"], label: "시각 출처" },
+  { key: ["is_deleted", "deletionState"], label: "삭제 여부" },
+  { key: ["entry_number", "mft_entry"], label: "MFT 엔트리", format: "number" },
+  { key: ["mime_type"], label: "MIME" },
+  { key: ["attributes"], label: "속성" },
+  { key: ["signature", "file_signature", "detected_signature_kind"], label: "시그니처" },
+];
+
+export const MFT_CORE: FieldDef[] = [
+  { key: ["file_path", "path_candidates"], label: "경로", format: "path" },
+  { key: ["record_number"], label: "레코드(엔트리) 번호", format: "number" },
+  { key: ["sequence_number"], label: "시퀀스", format: "number" },
+  { key: ["parent_reference_decoded", "parent_reference"], label: "부모 참조", format: "mono" },
+  { key: ["in_use"], label: "사용 중" },
+  { key: ["deleted_hint"], label: "삭제 추정" },
+  { key: ["rename_hint"], label: "이름 변경 추정" },
+  { key: ["directory"], label: "디렉터리" },
+  { key: ["used_size", "allocated_size"], label: "크기", format: "bytes" },
+  { key: ["usn"], label: "USN", format: "number" },
+  { key: ["reason_flags", "reason", "reason_raw"], label: "USN 사유" },
+  { key: ["file_attributes_names", "file_attributes"], label: "파일 속성" },
+  { key: ["time_stomping_suspected"], label: "타임스톰핑 의심" },
+  { key: ["standard_information"], label: "$STANDARD_INFORMATION" },
+  { key: ["file_name_entries"], label: "$FILE_NAME" },
+  t(["timestamp"], "시각", "event"),
+];
+
+// $I30 디렉터리 인덱스: 시각 네 개가 모두 $FILE_NAME 사본이고, "사용 중"은 레코드 할당이 아니라
+// 인덱스 노드의 사용 영역/슬랙 구분이다(core/ntfs_indx.py).
+export const INDX_CORE: FieldDef[] = [
+  { key: ["file_path", "file_name"], label: "경로", format: "path" },
+  { key: ["entry_region"], label: "인덱스 영역" },
+  { key: ["deleted_hint"], label: "삭제 추정" },
+  { key: ["also_in_allocated"], label: "사용 영역에도 있는 이름" },
+  { key: ["record_number"], label: "MFT 레코드 번호", format: "number" },
+  { key: ["sequence_number"], label: "시퀀스", format: "number" },
+  { key: ["parent_reference_decoded", "parent_reference"], label: "부모 디렉터리 참조", format: "mono" },
+  { key: ["index_directory"], label: "인덱스 디렉터리" },
+  { key: ["namespace"], label: "이름 공간" },
+  { key: ["directory"], label: "디렉터리" },
+  { key: ["file_size"], label: "크기", format: "bytes" },
+  { key: ["allocated_size"], label: "할당 크기", format: "bytes" },
+  { key: ["file_attribute_names", "file_attributes"], label: "파일 속성" },
+  { key: ["index_buffer_vcn"], label: "인덱스 버퍼 VCN", format: "number" },
+  { key: ["index_buffer_offset"], label: "인덱스 버퍼 오프셋", format: "mono" },
+  { key: ["entry_offset"], label: "엔트리 오프셋", format: "mono" },
+  { key: ["usa_fixup_applied"], label: "업데이트 시퀀스 복원" },
+  { key: ["slack_entry_count"], label: "슬랙 항목 수", format: "number" },
+  { key: ["rejected_candidate_reasons"], label: "제외된 후보 사유" },
+  { key: ["validation_warnings"], label: "검증 경고" },
+  t(["fn_created_at"], "$FN 생성", "fn-created"),
+  t(["fn_modified_at"], "$FN 수정", "fn-modified"),
+  t(["fn_accessed_at"], "$FN 접근", "fn-accessed"),
+  t(["fn_mft_modified_at"], "$FN MFT 수정", "fn-mft-modified"),
+  t(["timestamp"], "시각", "fn-modified"),
+];
+
+// 확장자-내용 불일치 (filesystem.py). 갈래가 위장 후보와 흔한 혼동을 가른다.
+export const SIGNATURE_MISMATCH_CORE: FieldDef[] = [
+  { key: ["actual_extension"], label: "파일 확장자", format: "mono" },
+  { key: ["detected_content_label"], label: "실제 내용 종류" },
+  { key: ["mismatch_class_label", "mismatch_class"], label: "불일치 갈래" },
+  { key: ["detected_content_category"], label: "실제 내용 갈래" },
+  { key: ["mismatch_direction"], label: "불일치 유형" },
+  { key: ["detected_content_basis"], label: "판정 근거" },
+  { key: ["detected_signature_kind"], label: "서명 종류", format: "mono" },
+  { key: ["signature_hex"], label: "서명 값(16진)", format: "mono" },
+  { key: ["header_hex"], label: "머리 16바이트", format: "mono" },
+  { key: ["expected_signature_kinds"], label: "확장자가 기대한 서명" },
+  { key: ["expected_extensions"], label: "이 서명의 정상 확장자" },
+  { key: ["content_entropy"], label: "내용 엔트로피" },
+];
+
+export const ZONE_CORE: FieldDef[] = [
+  { key: ["target_name", "host_file_name"], label: "대상 파일" },
+  {
+    key: ["host_file_path", "host_file_path_candidate", "host_relative_path"],
+    label: "대상 경로",
+    format: "path",
+  },
+  { key: ["zone_id", "app_zone_id"], label: "Zone ID(영역)" },
+  { key: ["zone_name"], label: "영역 이름" },
+  { key: ["host_url"], label: "다운로드 URL(HostUrl)", format: "url" },
+  { key: ["referrer_url"], label: "참조 URL(ReferrerUrl)", format: "url" },
+  { key: ["last_writer_package_family_name"], label: "기록한 앱" },
+  { key: ["stream_name"], label: "스트림 이름", format: "mono" },
+  { key: ["stream_type", "stream_family"], label: "스트림 종류" },
+  { key: ["detected_signature_kind"], label: "감지 서명" },
+  { key: ["zone_identifier_fields", "fields"], label: "Zone.Identifier 내용" },
+  { key: ["host_timestamps"], label: "대상 파일 시각" },
+  t(["modified_at"], "스트림 수정", "modified"),
+];
+
+/**
+ * 볼륨 쉐도 복사본(VSS) 발견: \System Volume Information의 카탈로그가 알려주는 과거 시점 목록.
+ * 블록 재매핑(diff area)은 구현하지 않아 과거 파일 내용은 복원되지 않으며, 그 사실이
+ * `block_remap_status` / `shadow_copy_contents_status`로 레코드에 남는다.
+ */
+export const VSS_SHADOW_COPY_CORE: FieldDef[] = [
+  t(["shadow_copy_created_at"], "쉐도 복사본 생성", "created"),
+  { key: ["store_identifier"], label: "쉐도 복사본 식별자(스토어 GUID)", format: "mono" },
+  { key: ["shadow_copy_identifier"], label: "쉐도 복사본 ID(스토어 정보)", format: "mono" },
+  { key: ["shadow_copy_set_identifier"], label: "쉐도 복사본 세트 ID", format: "mono" },
+  { key: ["volume_size_bytes"], label: "원본 볼륨 크기", format: "bytes" },
+  { key: ["volume_root_path"], label: "볼륨 경로", format: "path" },
+  { key: ["store_file_path"], label: "스토어 메타데이터 파일", format: "path" },
+  { key: ["store_file_size_bytes"], label: "스토어 파일 크기", format: "bytes" },
+  { key: ["store_allocated_size_bytes"], label: "스토어 할당 크기", format: "bytes" },
+  { key: ["operating_machine"], label: "생성 시스템" },
+  { key: ["service_machine"], label: "서비스 시스템" },
+  { key: ["snapshot_context_name", "snapshot_context"], label: "쉐도 복사본 용도" },
+  { key: ["store_attribute_flag_names"], label: "속성 플래그" },
+  { key: ["creation_time_status"], label: "생성 시각 해석 상태" },
+  { key: ["store_information_status"], label: "스토어 정보 해석 상태" },
+  { key: ["shadow_copy_contents_status"], label: "내용 읽기" },
+  { key: ["block_remap_status"], label: "블록 재매핑" },
+  { key: ["block_remap_note"], label: "블록 재매핑 설명" },
+  { key: ["catalog_path"], label: "카탈로그 파일", format: "path" },
+];
+
+export const VSS_CATALOG_CORE: FieldDef[] = [
+  { key: ["shadow_copy_count"], label: "쉐도 복사본 수", format: "number" },
+  { key: ["catalog_parse_status"], label: "카탈로그 해석 상태" },
+  { key: ["volume_root_path"], label: "볼륨 경로", format: "path" },
+  { key: ["catalog_path"], label: "카탈로그 파일", format: "path" },
+  { key: ["catalog_size_bytes"], label: "카탈로그 파일 크기", format: "bytes" },
+  { key: ["store_file_count"], label: "스토어 파일 수", format: "number" },
+  { key: ["missing_store_file_count"], label: "스토어 파일이 없는 복사본 수", format: "number" },
+  { key: ["orphan_store_file_count"], label: "카탈로그에 없는 스토어 파일 수", format: "number" },
+  { key: ["scan_truncated"], label: "부분 결과" },
+  { key: ["scan_truncated_reason"], label: "부분 결과 사유" },
+  { key: ["vss_volume_header_status"], label: "VSS 볼륨 헤더" },
+  { key: ["vss_catalog_offset"], label: "카탈로그 오프셋(볼륨 기준)", format: "number" },
+  { key: ["vss_maximum_store_size_bytes"], label: "쉐도 저장소 최대 크기", format: "bytes" },
+  { key: ["vss_volume_identifier"], label: "VSS 볼륨 식별자", format: "mono" },
+  { key: ["in_system_volume_information"], label: "System Volume Information 안" },
+];

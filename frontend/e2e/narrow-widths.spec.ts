@@ -3,13 +3,9 @@
 // 단위 테스트는 jsdom 에서 돌아 레이아웃이 없다 — 폭이 좁아 버튼이 잘려도 전부 통과한다.
 // 실제 브라우저로 폭을 바꿔 보고, 조작 가능한 요소의 사각형이 뷰포트를 벗어나는지 잰다.
 // 숨겨진(display:none, visibility:hidden, 크기 0) 요소는 세지 않는다.
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { loadRoute, runSampleCase } from "./helpers";
 
-const TOKEN = "e2e-token";
-const HEADERS = { "X-RapidTriage-Token": TOKEN };
 //: 분석관이 실제로 머무는 화면들.
 const SCREENS = ["explore/files", "explore/timeline", "explore/artifacts", "report", "review"] as const;
 //: 390 은 휴대폰 세로, 768 은 태블릿 세로 / 창을 반으로 나눈 노트북.
@@ -18,21 +14,8 @@ const WIDTHS = [390, 768] as const;
 let runId = "";
 
 test.beforeAll(async ({ request }) => {
-  const outputDir = mkdtempSync(join(tmpdir(), "rt-v2-e2e-narrow-"));
-  const response = await request.post("/api/sample-case/run", {
-    headers: HEADERS,
-    data: { output_dir: outputDir, overwrite: true, read_only: true },
-  });
-  expect(response.status()).toBe(201);
-  const body = (await response.json()) as { run?: { run_id?: string } };
-  runId = body.run?.run_id ?? "";
-  expect(runId).not.toBe("");
+  ({ runId } = await runSampleCase(request, "rt-v2-e2e-narrow-"));
 });
-
-async function open(page: Page, hash: string) {
-  await page.addInitScript((token) => sessionStorage.setItem("rapidtriage.authToken", token), TOKEN);
-  await page.goto(`/v2/${hash}`);
-}
 
 /** 뷰포트 밖으로 나간 조작 가능 요소를 "위치 이름" 으로 적어 돌려준다. */
 async function controlsOutsideTheViewport(page: Page, width: number): Promise<string[]> {
@@ -57,7 +40,7 @@ for (const width of WIDTHS) {
     await page.setViewportSize({ width, height: 844 });
     const cut: string[] = [];
     for (const screen of SCREENS) {
-      await open(page, `#/case/${runId}/${screen}`);
+      await loadRoute(page, `#/case/${runId}/${screen}`);
       // 지연 로딩 청크가 붙고 레이아웃이 자리잡을 때까지 기다린다.
       await expect(page.locator("button, a[href]").first()).toBeVisible({ timeout: 15_000 });
       for (const item of await controlsOutsideTheViewport(page, width)) {

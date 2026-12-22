@@ -165,7 +165,7 @@ class ImportedRunServingTests(unittest.TestCase):
             )
             client = api_test_client(RunJobStore(), case_db_roots=[str(base)])
             self.addCleanup(client.close)
-            with mock.patch.object(routes_runs, "ensure_lazy_trees_below") as serve:
+            with mock.patch.object(routes_runs.lifecycle, "ensure_lazy_trees_below") as serve:
                 client.post("/api/runs/import", json={"output_dir": str(output)}).raise_for_status()
             serve.assert_called_once_with(output)
 
@@ -359,7 +359,7 @@ class OnDemandExtractionTests(unittest.TestCase):
         cls.full_root = base / "full" / "fs"
         cls.lazy_root = base / "lazy" / "fs"
         rust = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
-        with mock.patch.object(e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])):
+        with mock.patch.object(e01_native.extraction, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])):
             with mock.patch.dict(os.environ, {**rust, E01_MATERIALIZE_ENV: "full"}):
                 cls.full = e01_native.extract_e01_native(image, [image], cls.full_root, include_deleted=True)
             with mock.patch.dict(os.environ, {**rust, E01_MATERIALIZE_ENV: "lazy"}):
@@ -403,7 +403,7 @@ class OnDemandExtractionTests(unittest.TestCase):
             reads.append(str(job[0]))
             return real_scan_file(job, native_reader)
 
-        with mock.patch.dict(os.environ, env), mock.patch.object(collect, "_scan_file", counting):
+        with mock.patch.dict(os.environ, env), mock.patch.object(collect.index, "_scan_file", counting):
             index.build(
                 lambda _path: False, scan_root=stage, known_good_limit=-1, media_hashes=True,
                 files_enabled=True, scratch_dir=Path(self.temp.name),

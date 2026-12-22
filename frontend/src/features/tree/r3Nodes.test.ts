@@ -6,22 +6,11 @@ import { describe, expect, it } from "vitest";
 import { type AnalysisState, analysisRowsUrl } from "../../api/analyses";
 import type { RunTree } from "../../api/runs";
 import { applyFiltersToQuery, EMPTY_FILTERS, partitionFilters } from "../filters/filterModel";
-import {
-  CARVE_NEVER_RAN,
-  DOMAINS,
-  type DomainNodeDef,
-  flattenDomainNodes,
-  NTFS_META_NEVER_RAN,
-  targetKey,
-} from "./domains";
-import {
-  analysisEmptyReason,
-  analysisSubCount,
-  domainNodeCount,
-  domainRoute,
-  emptyNodeReason,
-  UNKNOWN_COUNT,
-} from "./model";
+import { DOMAINS, flattenDomainNodes, targetKey } from "./domains";
+import { CARVE_NEVER_RAN, type DomainNodeDef, NTFS_META_NEVER_RAN } from "./domains/targets";
+import { analysisEmptyReason, analysisSubCount, UNKNOWN_COUNT } from "./model/analysisCounts";
+import { domainNodeCount, emptyNodeReason } from "./model/domainCounts";
+import { domainRoute } from "./model/domainNodes";
 
 function node(domain: string, id: string): DomainNodeDef {
   const found = flattenDomainNodes(DOMAINS.find((d) => d.id === domain)?.nodes ?? []).find(

@@ -1,0 +1,290 @@
+"""OOXML, ODF and HWPX document metadata."""
+
+from __future__ import annotations
+
+import contextlib
+import re
+import zipfile
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
+from .constants import ODF_META_PATHS, OOXML_PROPS_PATHS, OOXML_VBA_PATHS
+from .values import W3CDTF_ZONE_RE, seconds_to_iso_duration, unique_values
+
+
+def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
+    encryption: dict[str, object] = {}
+    try:
+        with zipfile.ZipFile(path) as archive:
+            names = set(archive.namelist())
+            if suffix in {".docx", ".xlsx", ".pptx", ".docm", ".xlsm", ".pptm"} or "[Content_Types].xml" in names:
+                props = extract_ooxml_properties(archive, names)
+                field_map = OOXML_TOP_LEVEL_KEYS
+                macro_paths = sorted(
+                    name for name in names if name in OOXML_VBA_PATHS or name.lower().endswith("vbaproject.bin")
+                )
+                external_refs = extract_ooxml_external_references(archive, names)
+                family = suffix.lstrip(".")
+                container = "ooxml-zip"
+            elif suffix in {".odt", ".ods", ".odp"} or "meta.xml" in names:
+                props = extract_odf_properties(archive, names)
+                field_map = ODF_TOP_LEVEL_KEYS
+                macro_paths = sorted(name for name in names if "script" in name.lower() or "basic/" in name.lower())
+                external_refs = []
+                family = suffix.lstrip(".")
+                container = "odf-zip"
+                encryption = zip_manifest_encryption(archive, names)
+            elif suffix == ".hwpx" or any(name.lower().startswith("contents/") for name in names):
+                props = extract_hwpx_properties(archive, names)
+                field_map = OOXML_TOP_LEVEL_KEYS
+                macro_paths = sorted(name for name in names if name.lower().startswith("scripts/"))
+                external_refs = []
+                family = "hwpx"
+                container = "hwpx-zip"
+                encryption = zip_manifest_encryption(archive, names)
+            else:
+                props = {}
+                field_map = OOXML_TOP_LEVEL_KEYS
+                macro_paths = []
+                external_refs = []
+                family = suffix.lstrip(".")
+                container = "zip"
+    except (OSError, zipfile.BadZipFile, ValueError):
+        return {"analysis_status": "not-a-zip-document", "document_family": suffix.lstrip(".")}
+    author_candidates = unique_values(
+        [
+            str(props.get(key) or "")
+            for key in ("creator", "lastModifiedBy", "initialCreator", "generator", "company", "manager", "Company", "Manager")
+        ]
+    )
+    timestamp_candidates = {
+        key: value
+        for key, value in props.items()
+        if key.lower() in {"created", "modified", "creationdate", "date", "lastprinted"} and value
+    }
+    metadata = ooxml_normalized_metadata(props, field_map)
+    risk_flags = document_metadata_risk_flags(author_candidates, macro_paths, external_refs, props)
+    if encryption.get("encrypted"):
+        risk_flags.append("document-encrypted")
+    return {
+        "profile_version": "document-metadata-risk-profile-v2",
+        "analysis_status": "parsed",
+        "document_family": family,
+        "container_format": container,
+        "properties": props,
+        "normalized_metadata": metadata,
+        "encryption": encryption or {"encrypted": False},
+        "author_candidates": author_candidates,
+        "timestamp_candidates": timestamp_candidates,
+        "macro_profile": {
+            "macro_present": bool(macro_paths),
+            "macro_paths": macro_paths[:20],
+            "macro_path_count": len(macro_paths),
+            "macro_scan_status": "vba-project-present" if macro_paths else "not-detected",
+        },
+        "external_reference_candidates": external_refs[:50],
+        "external_reference_count": len(external_refs),
+        "external_references_truncated": len(external_refs) > 50,
+        "risk_flags": risk_flags,
+        "values_are_candidates": True,
+        "validation_guidance": (
+            "Document metadata and VBA presence are triage pivots. Confirm author/timestamp semantics and macro behavior "
+            "with a dedicated Office/ODF parser or sandbox before reporting intent or malware conclusions."
+        ),
+    }
+
+
+def zip_manifest_encryption(archive: zipfile.ZipFile, names: set[str]) -> dict[str, object]:
+    manifest_name = next((name for name in names if name.lower() == "meta-inf/manifest.xml"), "")
+    if not manifest_name:
+        return {}
+    try:
+        manifest = archive.read(manifest_name)
+    except (KeyError, OSError, zipfile.BadZipFile):
+        return {}
+    if b"encryption-data" in manifest:
+        return {"encrypted": True, "encryption_reason": "zip-manifest-encryption-data"}
+    return {}
+
+
+def extract_hwpx_properties(archive: zipfile.ZipFile, names: set[str]) -> dict[str, str]:
+    props: dict[str, str] = {}
+    for name in sorted(names):
+        if name.lower() not in {"contents/content.hpf", "docprops/core.xml", "meta-inf/container.rdf"}:
+            continue
+        try:
+            xml_data = archive.read(name)
+        except (KeyError, OSError):
+            continue
+        try:
+            root = safe_xml_fromstring(xml_data)
+        except (ET.ParseError, UnsafeXmlError):
+            continue
+        for node in root.iter():
+            tag = node.tag.rsplit("}", 1)[-1]
+            if tag == "meta":
+                key = str(node.attrib.get("name") or "")
+                if key and node.text and node.text.strip():
+                    props.setdefault(key, node.text.strip()[:500])
+            elif tag == "title" and node.text and node.text.strip():
+                props.setdefault("title", node.text.strip()[:500])
+    return props
+
+
+OOXML_TOP_LEVEL_KEYS = {
+    "title": "title",
+    "subject": "subject",
+    "creator": "author",
+    "lastModifiedBy": "last_modified_by",
+    "lastsaveby": "last_modified_by",
+    "keywords": "keywords",
+    "description": "comments",
+    "category": "category",
+    "Company": "company",
+    "Manager": "manager",
+    "Template": "template",
+    "revision": "revision",
+    "created": "created_at",
+    "modified": "modified_at",
+    "lastPrinted": "last_printed_at",
+    "Application": "application",
+    "AppVersion": "application_version",
+    "Pages": "page_count",
+    "Words": "word_count",
+    # HWPX content.hpf <opf:meta name="..."> keys
+    "CreatedDate": "created_at",
+    "ModifiedDate": "modified_at",
+    "date": "date_string",
+}
+
+
+ODF_TOP_LEVEL_KEYS = {
+    "title": "title",
+    "subject": "subject",
+    "initial-creator": "author",
+    "creator": "last_modified_by",
+    "keyword": "keywords",
+    "description": "comments",
+    "creation-date": "created_at",
+    "date": "modified_at",
+    "print-date": "last_printed_at",
+    "generator": "application",
+    "editing-cycles": "revision",
+}
+ISO_DURATION_RE = re.compile(r"^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.\d+)?S)?$")
+
+
+def ooxml_normalized_metadata(props: Mapping[str, str], field_map: Mapping[str, str]) -> dict[str, object]:
+    metadata: dict[str, object] = {}
+    duration = ISO_DURATION_RE.match(str(props.get("editing-duration") or ""))
+    if duration and any(duration.groups()):
+        days, hours, minutes, secs = (int(part or 0) for part in duration.groups())
+        seconds = days * 86400 + hours * 3600 + minutes * 60 + secs
+        metadata["total_edit_time_seconds"] = seconds
+        metadata["total_edit_time"] = seconds_to_iso_duration(seconds)
+    for source_key, target_key in field_map.items():
+        value = props.get(source_key)
+        if value in (None, ""):
+            continue
+        if target_key in {"page_count", "word_count"}:
+            with contextlib.suppress(ValueError):
+                metadata[target_key] = int(str(value))
+            continue
+        metadata.setdefault(target_key, value)
+    total_time = props.get("TotalTime")
+    if total_time not in (None, ""):
+        with contextlib.suppress(ValueError):
+            # app.xml TotalTime is the cumulative editing time in minutes.
+            seconds = int(str(total_time)) * 60
+            metadata["total_edit_time_seconds"] = seconds
+            metadata["total_edit_time"] = seconds_to_iso_duration(seconds)
+    naive = [
+        key
+        for key in ("created_at", "modified_at", "last_printed_at")
+        if isinstance(metadata.get(key), str) and not W3CDTF_ZONE_RE.search(str(metadata[key]))
+    ]
+    if naive:
+        metadata["timestamps_without_zone"] = naive
+    return metadata
+
+
+def extract_ooxml_properties(archive: zipfile.ZipFile, names: set[str]) -> dict[str, str]:
+    props: dict[str, str] = {}
+    for name in sorted(OOXML_PROPS_PATHS.intersection(names)):
+        try:
+            xml_data = archive.read(name)
+        except (KeyError, OSError):
+            continue
+        props.update(extract_xml_leaf_text(xml_data))
+    return props
+
+
+def extract_odf_properties(archive: zipfile.ZipFile, names: set[str]) -> dict[str, str]:
+    props: dict[str, str] = {}
+    for name in sorted(ODF_META_PATHS.intersection(names)):
+        try:
+            xml_data = archive.read(name)
+        except (KeyError, OSError):
+            continue
+        props.update(extract_xml_leaf_text(xml_data))
+    return props
+
+
+def extract_xml_leaf_text(xml_data: bytes) -> dict[str, str]:
+    try:
+        root = safe_xml_fromstring(xml_data)
+    except (ET.ParseError, UnsafeXmlError):
+        return {}
+    props: dict[str, str] = {}
+    for node in root.iter():
+        if not node.text or not node.text.strip():
+            continue
+        tag = node.tag.rsplit("}", 1)[-1]
+        props.setdefault(tag, node.text.strip()[:500])
+    return props
+
+
+def extract_ooxml_external_references(archive: zipfile.ZipFile, names: set[str]) -> list[dict[str, str]]:
+    refs: list[dict[str, str]] = []
+    for name in sorted(item for item in names if item.endswith(".rels")):
+        try:
+            xml_data = archive.read(name)
+        except (KeyError, OSError):
+            continue
+        try:
+            root = safe_xml_fromstring(xml_data)
+        except (ET.ParseError, UnsafeXmlError):
+            continue
+        for node in root.iter():
+            target = str(node.attrib.get("Target") or "")
+            mode = str(node.attrib.get("TargetMode") or "")
+            if mode.lower() == "external" or target.lower().startswith(("http://", "https://", "file://", "\\\\")):
+                refs.append(
+                    {
+                        "relationship_file": name,
+                        "target": target[:500],
+                        "target_mode": mode,
+                        "type": str(node.attrib.get("Type") or "")[:200],
+                    }
+                )
+    return refs
+
+
+def document_metadata_risk_flags(
+    author_candidates: Sequence[str],
+    macro_paths: Sequence[str],
+    external_refs: Sequence[Mapping[str, str]],
+    props: Mapping[str, str],
+) -> list[str]:
+    flags = ["document-metadata-profile"]
+    if author_candidates:
+        flags.append("document-author-metadata")
+    if macro_paths:
+        flags.append("document-macro-present")
+    if external_refs:
+        flags.append("document-external-reference-candidate")
+    if any(str(value).strip() for key, value in props.items() if key.lower() in {"created", "modified"}):
+        flags.append("document-timestamp-metadata")
+    return flags

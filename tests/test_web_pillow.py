@@ -45,7 +45,7 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         # media.py was imported without Pillow (Image=None); Pillow is importable now. The thumbnail
         # endpoint imports Pillow per request and answered 200 while the preview still said
         # decoded=false until a restart.
-        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "Image", None):
+        with patch.object(media.pixels, "cv2", PillowCv2Compat()), patch.object(media.pixels, "Image", None):
             self.assertTrue(render_thumbnail_jpeg(self.photo, 16))
             preview = build_image_preview(self.photo, image_url="/x")
         image = preview["image"]
@@ -53,13 +53,13 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         self.assertEqual((image["width"], image["height"]), (40, 20))
         self.assertEqual(preview["viewer_metadata"]["preview_status"], "available")
         # WHY: The evidence profile must verify the header even when Pillow was unavailable at startup.
-        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "Image", None):
+        with patch.object(media.pixels, "cv2", PillowCv2Compat()), patch.object(media.pixels, "Image", None):
             record = build_image_record(self.photo, media_hash_profile="evidence")
         self.assertTrue(record.details["decoded"], record.details.get("decode_reason"))
         self.assertNotIn("perceptual_hash_status", record.details)
 
     def test_without_any_decoder_the_image_is_metadata_only_and_says_thumbnails_are_off(self) -> None:
-        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "Image", None), patch.dict(
+        with patch.object(media.pixels, "cv2", PillowCv2Compat()), patch.object(media.pixels, "Image", None), patch.dict(
             sys.modules, NO_PILLOW
         ):
             record = build_image_record(self.photo)
@@ -81,7 +81,7 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
     def test_a_corrupt_image_with_a_decoder_is_still_decode_failed(self) -> None:
         broken = self.photo.with_name("broken.jpg")
         broken.write_bytes(self.photo.read_bytes()[:40])
-        with patch.object(media, "cv2", PillowCv2Compat()):
+        with patch.object(media.pixels, "cv2", PillowCv2Compat()):
             record = build_image_record(broken)
         self.assertEqual(record.details["decode_status"], "decode-failed")
         self.assertEqual(record.artifact_type, "media-image-unreadable")
@@ -97,7 +97,7 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         # Review #116 P2-a: the structure scan's finding is not hidden behind "no decoder".
         truncated = self.photo.with_name("trunc.jpg")
         truncated.write_bytes(self.photo.read_bytes()[:-2])  # EOI removed
-        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "Image", None), patch.dict(
+        with patch.object(media.pixels, "cv2", PillowCv2Compat()), patch.object(media.pixels, "Image", None), patch.dict(
             sys.modules, NO_PILLOW
         ):
             record = build_image_record(truncated)
@@ -112,7 +112,7 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         Image.new("L", (100, 100)).save(root / "bomb.png")  # 10,000 px > 2 × the patched 1,000
         Image.new("RGB", (20, 20)).save(root / "small.png")
         for profile, status in (("full", "decoder-pixel-limit"), ("evidence", "skipped-too-large")):
-            with self.subTest(profile=profile), patch.object(media, "cv2", PillowCv2Compat()), patch.object(
+            with self.subTest(profile=profile), patch.object(media.pixels, "cv2", PillowCv2Compat()), patch.object(
                 Image, "MAX_IMAGE_PIXELS", 1000
             ):
                 records = list(media.MediaImageProvider(profile).collect(root))
@@ -127,7 +127,7 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
 
     def test_images_over_the_pixel_ceiling_are_not_decoded(self) -> None:
         # Review #116 P2-b: a small file with a huge canvas cost ~1.5 GB per decode.
-        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "IMAGE_MAX_PIXELS", 100):
+        with patch.object(media.pixels, "cv2", PillowCv2Compat()), patch.object(media.pixels, "IMAGE_MAX_PIXELS", 100):
             record = build_image_record(self.photo)
         details = record.details
         self.assertFalse(details["decoded"])
@@ -144,7 +144,7 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         png = self.photo.with_name("wide.png")
         Image.new("RGBA", (40, 20)).save(png)
         real_load = PngImagePlugin.PngImageFile.load
-        with patch.object(media, "IMAGE_MAX_PIXELS", 100), patch.object(
+        with patch.object(media.pixels, "IMAGE_MAX_PIXELS", 100), patch.object(
             PngImagePlugin.PngImageFile, "load", autospec=True, side_effect=real_load
         ) as load:
             self.assertIsNone(media.pillow_exif_gps_profile(png))
@@ -177,7 +177,7 @@ class WebOnlyImageDecodingTests(unittest.TestCase):
         webp = self.photo.with_name("wide.webp")
         Image.new("RGB", (40, 20)).save(webp, format="WEBP", lossless=True)
         real_open = WebPImagePlugin.WebPImageFile._open
-        with patch.object(media, "cv2", PillowCv2Compat()), patch.object(media, "IMAGE_MAX_PIXELS", 100), patch.object(
+        with patch.object(media.pixels, "cv2", PillowCv2Compat()), patch.object(media.pixels, "IMAGE_MAX_PIXELS", 100), patch.object(
             thumbnail, "THUMBNAIL_MAX_PIXELS", 100
         ), patch.object(WebPImagePlugin.WebPImageFile, "_open", autospec=True, side_effect=real_open) as opened:
             details = build_image_record(webp).details

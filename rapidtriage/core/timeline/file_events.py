@@ -1,0 +1,165 @@
+"""Events of files and documents."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from .stats import TimelineStats
+from .times import normalize_event_timestamp
+
+FILE_EVENT_FIELDS: tuple[tuple[str, str], ...] = (
+    ("fs_created_at", "created"),
+    ("fs_modified_at", "modified"),
+    ("fs_accessed_at", "accessed"),
+    ("fs_changed_at", "mft-changed"),
+)
+
+
+# --- files / docs ------------------------------------------------------------
+
+
+def extract_file_events(
+    payload: Mapping[str, object],
+    input_path: Path,
+    *,
+    stats: TimelineStats | None = None,
+    file_times: dict[str, str] | None = None,
+) -> list[dict[str, object]]:
+    """Events for filesystem (``fs_*``) times only.
+
+    Acquisition-copy host times (``source_file_*``, or ``modified_at`` with
+    ``modified_at_origin == "acquisition-copy"``) are counted, never
+    emitted. A legacy payload without provenance fields still yields its
+    ``modified_at`` event flagged ``time_origin: unknown-legacy``.
+    """
+    events: list[dict[str, object]] = []
+    for candidate in payload.get("candidates", []):
+        if not isinstance(candidate, dict):
+            continue
+        path = str(candidate.get("path", ""))
+        name = str(candidate.get("name") or Path(path).name)
+        fields: list[tuple[str, str, object]] = [
+            (field, label, candidate.get(field)) for field, label in FILE_EVENT_FIELDS if candidate.get(field)
+        ]
+        origin = str(candidate.get("time_origin") or "")
+        legacy = "modified_at_origin" not in candidate and "time_origin" not in candidate
+        if not fields:
+            if legacy and candidate.get("modified_at"):
+                fields = [("modified_at", "modified", candidate.get("modified_at"))]
+                if stats is not None:
+                    stats.legacy_file_time_events += 1
+            elif stats is not None and (candidate.get("source_file_mtime") or origin == "acquisition-copy"):
+                stats.copy_time_candidates += 1
+        for field, label, raw in fields:
+            event_type = f"file-{label}"
+            timestamp = normalize_event_timestamp(raw, stats=stats, event_type=event_type, field_path=f"files.{field}")
+            if timestamp is None:
+                continue
+            if file_times is not None and field in {"fs_modified_at", "modified_at"}:
+                file_times[path] = timestamp
+            events.append(
+                {
+                    "timestamp": timestamp,
+                    "timestamp_kind": label,
+                    "timezone": "UTC",
+                    "source": "files",
+                    "event_type": event_type,
+                    "path": path,
+                    "input_file": str(input_path),
+                    "summary": f"파일 {label}: {name}",
+                    "details": {
+                        "name": candidate.get("name"),
+                        "extension": candidate.get("extension"),
+                        "size": candidate.get("size"),
+                        "categories": list(candidate.get("categories", [])),
+                        "field": field,
+                        "time_origin": "unknown-legacy" if legacy else (candidate.get("modified_at_origin") or origin),
+                        "is_deleted": candidate.get("is_deleted"),
+                    },
+                    "record_key": f"file:{path}",
+                }
+            )
+    return events
+
+
+def extract_document_candidate_events(
+    candidates: Sequence[object],
+    input_path: Path,
+    *,
+    file_times: Mapping[str, str] | None = None,
+) -> list[dict[str, object]]:
+    """Document candidates have no evidence time of their own; only a known
+    filesystem time of the same path (from files.json) is used."""
+    events: list[dict[str, object]] = []
+    for candidate in candidates:
+        path = str(getattr(candidate, "path", "") or "")
+        timestamp = (file_times or {}).get(path)
+        if not path or not timestamp:
+            continue
+        events.append(
+            {
+                "timestamp": timestamp,
+                "timestamp_kind": "modified",
+                "timezone": "UTC",
+                "source": "docs",
+                "event_type": "document-modified",
+                "path": path,
+                "input_file": str(input_path),
+                "summary": f"문서 수정: {Path(path).name}",
+                "details": {"kind": str(getattr(candidate, "kind", "")), "size": getattr(candidate, "size", None)},
+                "record_key": f"doc:{path}",
+            }
+        )
+    return events
+
+
+def extract_docs_events(
+    payload: Mapping[str, object],
+    input_path: Path,
+    *,
+    file_times: Mapping[str, str] | None = None,
+) -> list[dict[str, object]]:
+    """Keyword hits placed at the document's filesystem modified time (when known)."""
+    events: list[dict[str, object]] = []
+    candidates_by_path = {
+        str(candidate.get("path")): candidate
+        for candidate in payload.get("candidates", [])
+        if isinstance(candidate, dict) and candidate.get("path")
+    }
+    for result in payload.get("results", []):
+        if not isinstance(result, dict):
+            continue
+        path = str(result.get("path", ""))
+        timestamp = (file_times or {}).get(path)
+        if timestamp is None:
+            continue
+        candidate = candidates_by_path.get(path, {})
+        matched_keywords = [str(keyword) for keyword in result.get("matched_keywords", [])]
+        kind = str(result.get("kind", candidate.get("kind", "")))
+        events.append(
+            {
+                "timestamp": timestamp,
+                "timestamp_kind": "modified",
+                "timezone": "UTC",
+                "source": "docs",
+                "event_type": "document-keyword-hit",
+                "path": path,
+                "input_file": str(input_path),
+                "summary": build_document_summary(path, matched_keywords),
+                "details": {
+                    "kind": kind,
+                    "matched_keywords": matched_keywords,
+                    "preview": result.get("preview"),
+                    "size": result.get("size", candidate.get("size")),
+                },
+            }
+        )
+    return events
+
+
+def build_document_summary(path: str, matched_keywords: Sequence[str]) -> str:
+    label = Path(path).name or path
+    if matched_keywords:
+        return f"Document keyword hit: {label} ({', '.join(matched_keywords)})"
+    return f"Document keyword hit: {label}"

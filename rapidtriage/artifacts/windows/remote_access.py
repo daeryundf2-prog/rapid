@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ...core import collection_index
 from ...core.audit import compute_sha256
 from ...core.models import ArtifactRecord
-from .._shared import hashed_source_or_refusal
+from .._shared import hashed_source_or_refusal, regex_candidates
 from .._walk import iter_evidence_paths, sorted_evidence_files
 from .common import isoformat_from_timestamp, iter_windows_user_homes
 from .prefetch import prefetch_header_hints
@@ -19,7 +19,6 @@ from .system import (
     extract_ascii_strings,
     extract_utf16_strings,
     read_prefix,
-    regex_candidates,
     remote_control_product_for_path,
     remote_control_risk_flags,
     remote_control_session_profile,
@@ -185,50 +184,13 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
         empty_profile = remote_control_session_profile(product, [], [], [])
         if suffix == ".pf":
             header = prefetch_header_hints(path)
+            details.update(_prefetch_fields(header))
             if header.get("binary_format_detected"):
-                run_times = list(header.get("last_run_times") or [])
-                details.update(
-                    {
-                        "artifact_role": "execution-prefetch",
-                        "coverage_status": "remote-control-execution-evidence",
-                        "parser_confidence": "high",
-                        "executable_name": header.get("header_executable_name", ""),
-                        "run_count": header.get("run_count", 0),
-                        "last_run_times": run_times,
-                        "timestamp": run_times[0] if run_times else "",
-                        "timestamp_source": "prefetch_last_run_time" if run_times else "missing_prefetch_run_time",
-                        "timestamp_kind": "run",
-                    }
-                )
                 risk_flags.append("remote-control-executed")
-            else:
-                details.update(
-                    {
-                        "artifact_role": "prefetch-invalid-content",
-                        "coverage_status": "remote-control-file-inventory",
-                        "parser_confidence": "low",
-                        "timestamp": "",
-                        "timestamp_source": "none-prefetch-invalid-content",
-                    }
-                )
             session_profile = empty_profile
         elif suffix == ".lnk":
             lnk = parse_lnk_metadata_from_bytes(read_prefix(path, REMOTE_CONTROL_SCAN_LIMIT))
-            times = {key: lnk.get(key, "") for key in ("target_created_at", "target_accessed_at", "target_modified_at")}
-            stamp_key = next((key for key in ("target_accessed_at", "target_modified_at", "target_created_at") if times[key]), "")
-            details.update(
-                {
-                    "artifact_role": "shortcut-template" if profile_template else "shortcut",
-                    "coverage_status": "remote-control-installation-shortcut",
-                    "parser_confidence": "medium",
-                    "lnk_parse_status": lnk.get("lnk_parse_status", ""),
-                    "target_path": lnk.get("target_path", ""),
-                    **times,
-                    "timestamp": times[stamp_key] if stamp_key else "",
-                    "timestamp_source": stamp_key or "missing_lnk_target_times",
-                    "timestamp_kind": f"lnk-target-{stamp_key.split('_')[1]}" if stamp_key else "",
-                }
-            )
+            details.update(_shortcut_fields(lnk, profile_template))
             risk_flags.append("remote-control-installed-shortcut")
             if profile_template:
                 risk_flags.append("default-profile-template")
@@ -280,6 +242,47 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
             supported=True,
             details=details,
         )
+
+
+def _prefetch_fields(header: Mapping[str, object]) -> dict[str, object]:
+    """Run evidence of a Prefetch file, or the marker for a ``.pf`` file without Prefetch content."""
+    if not header.get("binary_format_detected"):
+        return {
+            "artifact_role": "prefetch-invalid-content",
+            "coverage_status": "remote-control-file-inventory",
+            "parser_confidence": "low",
+            "timestamp": "",
+            "timestamp_source": "none-prefetch-invalid-content",
+        }
+    run_times = list(header.get("last_run_times") or [])
+    return {
+        "artifact_role": "execution-prefetch",
+        "coverage_status": "remote-control-execution-evidence",
+        "parser_confidence": "high",
+        "executable_name": header.get("header_executable_name", ""),
+        "run_count": header.get("run_count", 0),
+        "last_run_times": run_times,
+        "timestamp": run_times[0] if run_times else "",
+        "timestamp_source": "prefetch_last_run_time" if run_times else "missing_prefetch_run_time",
+        "timestamp_kind": "run",
+    }
+
+
+def _shortcut_fields(lnk: Mapping[str, object], profile_template: bool) -> dict[str, object]:
+    """Target and target times of a remote-control shortcut."""
+    times = {key: lnk.get(key, "") for key in ("target_created_at", "target_accessed_at", "target_modified_at")}
+    stamp_key = next((key for key in ("target_accessed_at", "target_modified_at", "target_created_at") if times[key]), "")
+    return {
+        "artifact_role": "shortcut-template" if profile_template else "shortcut",
+        "coverage_status": "remote-control-installation-shortcut",
+        "parser_confidence": "medium",
+        "lnk_parse_status": lnk.get("lnk_parse_status", ""),
+        "target_path": lnk.get("target_path", ""),
+        **times,
+        "timestamp": times[stamp_key] if stamp_key else "",
+        "timestamp_source": stamp_key or "missing_lnk_target_times",
+        "timestamp_kind": f"lnk-target-{stamp_key.split('_')[1]}" if stamp_key else "",
+    }
 
 
 def parse_rdp_text(text: str) -> dict[str, str]:

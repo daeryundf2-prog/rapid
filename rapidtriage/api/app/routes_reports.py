@@ -32,6 +32,8 @@ from ...core.jobs import RunJobStore
 from ...core.submission import REPORT_MAX_ITEMS
 from .analyses import ACTIVE_STATUSES, ANALYSIS_RUNNER, public_state, run_scope
 from .analysis_kinds import ARTIFACT_EXPORT_KIND
+from .case_workspace import CaseWorkspace
+from .finished_runs import get_finished_job
 from .helpers import (
     allowed_source_roots,
     default_artifact_export_path,
@@ -43,7 +45,6 @@ from .helpers import (
     get_job,
     get_output_path,
     resolve_request_reviewer,
-    run_not_finished_message,
 )
 from .models import (
     BookmarkCreateRequest,
@@ -81,6 +82,7 @@ _RUN_DELIVERABLE_LOCKS_GUARD = threading.Lock()
 CASE_REPORT_HISTORY_DIR = "rapidtriage-case-report-history"
 REVIEWER_BUNDLE_HISTORY_DIR = "rapidtriage-reviewer-bundle-history"
 ARTIFACT_EXPORT_HISTORY_DIR = "rapidtriage-artifact-export-history"
+EXPORT_NOT_READY_MESSAGE = "아티팩트 내보내기가 아직 준비되지 않았습니다. POST로 작업을 시작하고 상태를 확인하세요"
 
 
 def recorded_actor() -> str:
@@ -98,12 +100,190 @@ def run_deliverable_lock(run_id: str) -> threading.Lock:
         return lock
 
 
-def build_reports_router(
-    store: RunJobStore,
-    *,
-    owner: object | None = None,
-) -> APIRouter:
-    router = APIRouter()
+def _write_run_validation_package(store: RunJobStore, run_id: str) -> tuple[Path, dict[str, object]]:
+    package_path = default_run_validation_package_path(store, run_id)
+    package = build_run_validation_package(store, run_id)
+    # WHY: the download reads this file under the same lock, so it never serves a half-written evidence package.
+    with run_deliverable_lock(run_id):
+        write_json_file(package_path, package)
+        write_run_validation_package_audit(store, run_id, package_path)
+    return package_path, package
+
+
+def _build_reviewer_bundle(store: RunJobStore, run_id: str, *, include_all: bool, max_items: int, title: str | None) -> dict[str, object]:
+    """Reviewer bundle of the run's review payload (case JSON + case-DB review marks).
+
+    The caller holds :func:`run_deliverable_lock`. 409 with the reason when nothing is
+    marked for the report or a marked item cannot be carried (the Korean list names each
+    one). The server's actor is recorded as ``generated_by``; a bundle it replaces moves
+    to the history folder."""
+    job = get_finished_job(store, run_id)
+    case_payload = load_run_review_payload(store, run_id)
+    if not include_all and not any(
+        isinstance(item, dict) and isinstance(item.get("review"), dict) and item["review"].get("include_in_report")
+        for item in case_payload.get("bookmarks") or []
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="보고서 포함으로 지정된 검토 항목이 없어 리뷰어 번들을 만들지 않았습니다. 항목을 북마크하거나 검토 표시에서 보고서 포함을 지정하세요.",
+        )
+    bundle_dir = default_reviewer_bundle_dir_path(store, run_id)
+    try:
+        return build_submission_bundle(
+            case_json=default_case_path(store, run_id),
+            case_payload=case_payload,
+            output_dir=bundle_dir,
+            allowed_roots=allowed_source_roots(job.summary, job=job),
+            include_all=include_all,
+            max_items=max_items,
+            title=title,
+            generated_by=recorded_actor(),
+            history_dir=bundle_dir.with_name(REVIEWER_BUNDLE_HISTORY_DIR),
+        )
+    except BundleError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except (CaseBookmarkError, OSError) as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+def generate_case_report(
+    store: RunJobStore, run_id: str, request: CaseReportCreateRequest, workspace: CaseWorkspace
+) -> dict[str, object]:
+    """Write the case report in every format, keeping the one it replaces as a version."""
+    started = time.perf_counter()
+    snapshot = workspace.intake.get_snapshot(run_id) if telemetry.is_recording() else None
+    case_id = str(snapshot["case_id"]) if snapshot is not None else None
+    # One generation writes md, html, docx and pdf together: recorded once as ``md``.
+    props: dict[str, object] = {"format": "md", "status": "error"}
+    try:
+        report_path = default_case_report_path(store, run_id)
+        generated_by = recorded_actor()
+        with run_deliverable_lock(run_id):
+            draft = build_run_case_report(store, run_id, request)
+            # The report it replaces (with its audit record naming its author) stays as a version.
+            previous = keep_previous_version(
+                [*case_report_export_paths(report_path).values(), audit_path_for(report_path)],
+                report_path.with_name(CASE_REPORT_HISTORY_DIR),
+            )
+            exports = write_case_report_exports(draft.markdown, report_path, generated_by=generated_by)
+            write_case_report_audit(store, run_id, report_path, request, generated_by=generated_by)
+            props.update(status="ok", tagged_row_count=draft.tagged_rows)
+    finally:
+        props["duration_ms"] = int((time.perf_counter() - started) * 1000)
+        telemetry.record("case_report_created", props, run_id=run_id, case_id=case_id)
+    return {
+        "report_path": str(report_path),
+        "exports": exports,
+        "audit": str(audit_path_for(report_path)),
+        "generated_by": generated_by,
+        "previous_version": str(previous) if previous else None,
+        "markdown": draft.markdown,
+    }
+
+
+def case_report_file(store: RunJobStore, run_id: str, format_name: str) -> FileResponse:
+    """The case report in one format, generated first when the run has none."""
+    normalized = format_name.lower()
+    media_types = {
+        "md": "text/markdown",
+        "html": "text/html",
+        "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "pdf": "application/pdf",
+        "manifest": "application/json",
+    }
+    if normalized not in media_types:
+        raise HTTPException(status_code=404, detail="unsupported case report format")
+    report_path = default_case_report_path(store, run_id)
+    export_paths = case_report_export_paths(report_path)
+    with run_deliverable_lock(run_id):
+        # WHY: any prior artifact or audit receipt identifies a generation, even if a file
+        # is missing now. An explicit POST, not a download, can replace that generation.
+        if not any(os.path.lexists(path) for path in (*export_paths.values(), audit_path_for(report_path))):
+            request = CaseReportCreateRequest()
+            draft = build_run_case_report(store, run_id, request)
+            actor = recorded_actor()
+            write_case_report_exports(draft.markdown, report_path, generated_by=actor)
+            write_case_report_audit(store, run_id, report_path, request, generated_by=actor)
+        return verified_case_report_response(export_paths, normalized, media_types[normalized])
+
+
+def start_artifact_export(store: RunJobStore, run_id: str, owner: object | None) -> dict[str, object]:
+    """Queue the artifact export, keeping the workbook it replaces as a version."""
+    generated_by = recorded_actor()
+    with run_deliverable_lock(run_id):
+        scope = run_scope(store, run_id)
+        latest = ANALYSIS_RUNNER.latest(scope.output_dir, [ARTIFACT_EXPORT_KIND])
+        if latest is not None and latest.get("status") in ACTIVE_STATUSES:
+            raise HTTPException(status_code=409, detail="이미 아티팩트 내보내기를 만드는 중입니다")
+        output_path = default_artifact_export_path(store, run_id)
+        manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
+        previous = keep_previous_version(
+            [output_path, manifest_path, audit_path_for(output_path)],
+            output_path.with_name(ARTIFACT_EXPORT_HISTORY_DIR),
+        )
+        state = ANALYSIS_RUNNER.submit(scope, ARTIFACT_EXPORT_KIND, {}, owner=owner, requested_by=generated_by)
+    return {**public_state(state), "previous_version": str(previous) if previous else None}
+
+
+def save_run_bookmark(store: RunJobStore, run_id: str, request: BookmarkCreateRequest) -> dict[str, object]:
+    """Create or change one bookmark in the run's case JSON and record it in the audit."""
+    source_name = normalize_bookmark_source(request.source)
+    source_path = get_output_path(store, run_id, source_name)
+    case_path = default_case_path(store, run_id)
+    actor = recorded_actor()
+    with CASE_JSON_WRITE_LOCK:
+        try:
+            payload = create_or_update_case_payload(
+                case_path,
+                case_id=request.case_id or f"run-{run_id}",
+                title=request.title or f"rapidtriage run {run_id}",
+                source_path=source_path,
+                source_pointer=request.pointer,
+                bookmark_id=request.bookmark_id,
+                tags=normalize_bookmark_tags(request),
+                remove_tags=[str(item).strip() for item in (request.remove_tags or []) if str(item).strip()] or None,
+                note=request.note,
+                review_status=request.review_status,
+                include_in_report=request.include_in_report,
+                actor=actor,
+            )
+        except (FileNotFoundError, CaseBookmarkError) as exc:
+            raise HTTPException(status_code=400, detail=str(exc))
+        save_case_payload(case_path, payload)
+        audit_output = audit_path_for(case_path)
+        write_audit_record(
+            audit_output,
+            command="case",
+            options={
+                "case_id": request.case_id,
+                "title": request.title,
+                "source": str(source_path),
+                "pointer": request.pointer,
+                "bookmark_id": request.bookmark_id,
+                "tags": normalize_bookmark_tags(request),
+                "review_status": request.review_status,
+                "include_in_report": request.include_in_report,
+                "actor": actor,
+            },
+            input_files=[("source-json", source_path)],
+            output_files=[("case-json", case_path)],
+        )
+    return {"case_path": str(case_path), "audit": str(audit_output), "case": payload}
+
+
+def _write_submission_manifest(
+    store: RunJobStore, run_id: str, *, include_all: bool, max_items: int
+) -> tuple[Path, dict[str, object]]:
+    """Build the submission manifest and write it with its audit record."""
+    manifest_path = default_submission_manifest_path(store, run_id)
+    manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
+    write_json_file(manifest_path, manifest)
+    write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
+    return manifest_path, manifest
+
+
+def _register_submission_routes(router: APIRouter, store: RunJobStore) -> None:
+    """The run's case JSON, submission manifest and validation package."""
 
     @router.get("/api/runs/{run_id}/case")
     def get_run_case(run_id: str) -> dict[str, object]:
@@ -122,16 +302,7 @@ def build_reports_router(
         include_all: bool = False,
         max_items: int = Query(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS),
     ) -> dict[str, object]:
-        manifest_path = default_submission_manifest_path(store, run_id)
-        manifest = build_run_submission_manifest(
-            store,
-            run_id,
-            include_all=include_all,
-            max_items=max_items,
-        )
-        write_json_file(manifest_path, manifest)
-        write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
-        return manifest
+        return _write_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)[1]
 
 
     @router.get("/api/runs/{run_id}/submission-manifest/file")
@@ -140,25 +311,13 @@ def build_reports_router(
         include_all: bool = False,
         max_items: int = Query(REPORT_MAX_ITEMS, ge=1, le=REPORT_MAX_ITEMS),
     ) -> FileResponse:
-        manifest_path = default_submission_manifest_path(store, run_id)
-        manifest = build_run_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
-        write_json_file(manifest_path, manifest)
-        write_submission_audit(store, run_id, manifest_path, include_all=include_all, max_items=max_items)
+        manifest_path, _ = _write_submission_manifest(store, run_id, include_all=include_all, max_items=max_items)
         return FileResponse(manifest_path, filename=manifest_path.name)
 
 
-    def _write_run_validation_package(run_id: str) -> tuple[Path, dict[str, object]]:
-        package_path = default_run_validation_package_path(store, run_id)
-        package = build_run_validation_package(store, run_id)
-        # WHY: the download reads this file under the same lock, so it never serves a half-written evidence package.
-        with run_deliverable_lock(run_id):
-            write_json_file(package_path, package)
-            write_run_validation_package_audit(store, run_id, package_path)
-        return package_path, package
-
     @router.get("/api/runs/{run_id}/validation-package")
     def get_run_validation_package(run_id: str) -> dict[str, object]:
-        return _write_run_validation_package(run_id)[1]
+        return _write_run_validation_package(store, run_id)[1]
 
 
     @router.get("/api/runs/{run_id}/validation-package/file")
@@ -172,7 +331,7 @@ def build_reports_router(
         with run_deliverable_lock(run_id):
             content = package_path.read_bytes() if package_path.is_file() else None
         if content is None:
-            package_path, _ = _write_run_validation_package(run_id)
+            package_path, _ = _write_run_validation_package(store, run_id)
             with run_deliverable_lock(run_id):
                 content = package_path.read_bytes()
         return Response(
@@ -182,108 +341,22 @@ def build_reports_router(
         )
 
 
+def _register_case_report_routes(router: APIRouter, store: RunJobStore) -> None:
+    """The case report and the reviewer bundle."""
+
     @router.post("/api/runs/{run_id}/case-report")
     def create_case_report(run_id: str, request: CaseReportCreateRequest, http_request: Request) -> dict[str, object]:
-        started = time.perf_counter()
-        snapshot = (
-            http_request.app.state.case_workspace.intake.get_snapshot(run_id) if telemetry.is_recording() else None
-        )
-        case_id = str(snapshot["case_id"]) if snapshot is not None else None
-        # One generation writes md, html, docx and pdf together: recorded once as ``md``.
-        props: dict[str, object] = {"format": "md", "status": "error"}
-        try:
-            report_path = default_case_report_path(store, run_id)
-            generated_by = recorded_actor()
-            with run_deliverable_lock(run_id):
-                draft = build_run_case_report(store, run_id, request)
-                # The report it replaces (with its audit record naming its author) stays as a version.
-                previous = keep_previous_version(
-                    [*case_report_export_paths(report_path).values(), audit_path_for(report_path)],
-                    report_path.with_name(CASE_REPORT_HISTORY_DIR),
-                )
-                exports = write_case_report_exports(draft.markdown, report_path, generated_by=generated_by)
-                write_case_report_audit(store, run_id, report_path, request, generated_by=generated_by)
-                props.update(status="ok", tagged_row_count=draft.tagged_rows)
-        finally:
-            props["duration_ms"] = int((time.perf_counter() - started) * 1000)
-            telemetry.record("case_report_created", props, run_id=run_id, case_id=case_id)
-        return {
-            "report_path": str(report_path),
-            "exports": exports,
-            "audit": str(audit_path_for(report_path)),
-            "generated_by": generated_by,
-            "previous_version": str(previous) if previous else None,
-            "markdown": draft.markdown,
-        }
+        return generate_case_report(store, run_id, request, http_request.app.state.case_workspace)
 
 
     @router.get("/api/runs/{run_id}/case-report/file")
     def download_case_report(run_id: str) -> FileResponse:
-        return download_case_report_format(run_id, "md")
+        return case_report_file(store, run_id, "md")
 
 
     @router.get("/api/runs/{run_id}/case-report/file/{format_name}")
     def download_case_report_format(run_id: str, format_name: str) -> FileResponse:
-        normalized = format_name.lower()
-        media_types = {
-            "md": "text/markdown",
-            "html": "text/html",
-            "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "pdf": "application/pdf",
-            "manifest": "application/json",
-        }
-        if normalized not in media_types:
-            raise HTTPException(status_code=404, detail="unsupported case report format")
-        report_path = default_case_report_path(store, run_id)
-        export_paths = case_report_export_paths(report_path)
-        with run_deliverable_lock(run_id):
-            # WHY: any prior artifact or audit receipt identifies a generation, even if a file
-            # is missing now. An explicit POST, not a download, can replace that generation.
-            if not any(os.path.lexists(path) for path in (*export_paths.values(), audit_path_for(report_path))):
-                request = CaseReportCreateRequest()
-                draft = build_run_case_report(store, run_id, request)
-                actor = recorded_actor()
-                write_case_report_exports(draft.markdown, report_path, generated_by=actor)
-                write_case_report_audit(store, run_id, report_path, request, generated_by=actor)
-            return verified_case_report_response(export_paths, normalized, media_types[normalized])
-
-
-    def _build_reviewer_bundle(run_id: str, *, include_all: bool, max_items: int, title: str | None) -> dict[str, object]:
-        """Reviewer bundle of the run's review payload (case JSON + case-DB review marks).
-
-        The caller holds :func:`run_deliverable_lock`. 409 with the reason when nothing is
-        marked for the report or a marked item cannot be carried (the Korean list names each
-        one). The server's actor is recorded as ``generated_by``; a bundle it replaces moves
-        to the history folder."""
-        job = get_job(store, run_id)
-        if job.summary is None:
-            raise HTTPException(status_code=409, detail=run_not_finished_message(job))
-        case_payload = load_run_review_payload(store, run_id)
-        if not include_all and not any(
-            isinstance(item, dict) and isinstance(item.get("review"), dict) and item["review"].get("include_in_report")
-            for item in case_payload.get("bookmarks") or []
-        ):
-            raise HTTPException(
-                status_code=409,
-                detail="보고서 포함으로 지정된 검토 항목이 없어 리뷰어 번들을 만들지 않았습니다. 항목을 북마크하거나 검토 표시에서 보고서 포함을 지정하세요.",
-            )
-        bundle_dir = default_reviewer_bundle_dir_path(store, run_id)
-        try:
-            return build_submission_bundle(
-                case_json=default_case_path(store, run_id),
-                case_payload=case_payload,
-                output_dir=bundle_dir,
-                allowed_roots=allowed_source_roots(job.summary, job=job),
-                include_all=include_all,
-                max_items=max_items,
-                title=title,
-                generated_by=recorded_actor(),
-                history_dir=bundle_dir.with_name(REVIEWER_BUNDLE_HISTORY_DIR),
-            )
-        except BundleError as exc:
-            raise HTTPException(status_code=409, detail=str(exc))
-        except (CaseBookmarkError, OSError) as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+        return case_report_file(store, run_id, format_name)
 
 
     @router.post("/api/runs/{run_id}/reviewer-bundle")
@@ -291,6 +364,7 @@ def build_reports_router(
         get_job(store, run_id)
         with run_deliverable_lock(run_id):
             return _build_reviewer_bundle(
+                store,
                 run_id, include_all=request.include_all, max_items=request.max_items, title=request.title
             )
 
@@ -305,7 +379,7 @@ def build_reports_router(
         archive = default_reviewer_bundle_dir_path(store, run_id).with_suffix(".zip")
         with run_deliverable_lock(run_id):
             if not archive.is_file():
-                payload = _build_reviewer_bundle(run_id, include_all=False, max_items=max_items, title=None)
+                payload = _build_reviewer_bundle(store, run_id, include_all=False, max_items=max_items, title=None)
                 archive = Path(str(payload.get("archive") or payload.get("outputs", {}).get("archive", "")))
             content = archive.read_bytes()
         return Response(
@@ -315,6 +389,9 @@ def build_reports_router(
         )
 
 
+def _register_artifact_export_routes(router: APIRouter, store: RunJobStore, owner: object | None) -> None:
+    """The background artifact export."""
+
     @router.post("/api/runs/{run_id}/artifact-export", status_code=202)
     def create_artifact_export(run_id: str) -> dict[str, object]:
         """전체 아티팩트 내보내기를 백그라운드 작업으로 시작합니다(워크북 1부 + 해시 매니페스트 CSV, core/artifact_export.py).
@@ -323,20 +400,7 @@ def build_reports_router(
         # the manual QA run that reported it); this now runs like the existing search-index job
         # (analysis_kinds.ARTIFACT_EXPORT_KIND) and returns at once with a pollable status.
         """
-        generated_by = recorded_actor()
-        with run_deliverable_lock(run_id):
-            scope = run_scope(store, run_id)
-            latest = ANALYSIS_RUNNER.latest(scope.output_dir, [ARTIFACT_EXPORT_KIND])
-            if latest is not None and latest.get("status") in ACTIVE_STATUSES:
-                raise HTTPException(status_code=409, detail="이미 아티팩트 내보내기를 만드는 중입니다")
-            output_path = default_artifact_export_path(store, run_id)
-            manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
-            previous = keep_previous_version(
-                [output_path, manifest_path, audit_path_for(output_path)],
-                output_path.with_name(ARTIFACT_EXPORT_HISTORY_DIR),
-            )
-            state = ANALYSIS_RUNNER.submit(scope, ARTIFACT_EXPORT_KIND, {}, owner=owner, requested_by=generated_by)
-        return {**public_state(state), "previous_version": str(previous) if previous else None}
+        return start_artifact_export(store, run_id, owner)
 
 
     @router.get("/api/runs/{run_id}/artifact-export/status")
@@ -349,13 +413,11 @@ def build_reports_router(
         return {"run_id": run_id, **public_state(latest)}
 
 
-    NOT_READY_MESSAGE = "아티팩트 내보내기가 아직 준비되지 않았습니다. POST로 작업을 시작하고 상태를 확인하세요"
-
     @router.get("/api/runs/{run_id}/artifact-export/file")
     def download_artifact_export(run_id: str) -> FileResponse:
         output_path = default_artifact_export_path(store, run_id)
         if not output_path.is_file():
-            raise HTTPException(status_code=409, detail=NOT_READY_MESSAGE)
+            raise HTTPException(status_code=409, detail=EXPORT_NOT_READY_MESSAGE)
         return FileResponse(
             output_path,
             filename=output_path.name,
@@ -368,53 +430,26 @@ def build_reports_router(
         output_path = default_artifact_export_path(store, run_id)
         manifest_path = output_path.with_name(ARTIFACT_EXPORT_MANIFEST_NAME)
         if not manifest_path.is_file():
-            raise HTTPException(status_code=409, detail=NOT_READY_MESSAGE)
+            raise HTTPException(status_code=409, detail=EXPORT_NOT_READY_MESSAGE)
         return FileResponse(manifest_path, filename=manifest_path.name, media_type="text/csv")
 
 
+def _register_bookmark_routes(router: APIRouter, store: RunJobStore) -> None:
+    """Bookmarks."""
+
     @router.post("/api/runs/{run_id}/bookmarks")
     def create_run_bookmark(run_id: str, request: BookmarkCreateRequest) -> dict[str, object]:
-        source_name = normalize_bookmark_source(request.source)
-        source_path = get_output_path(store, run_id, source_name)
-        case_path = default_case_path(store, run_id)
-        actor = recorded_actor()
-        with CASE_JSON_WRITE_LOCK:
-            try:
-                payload = create_or_update_case_payload(
-                    case_path,
-                    case_id=request.case_id or f"run-{run_id}",
-                    title=request.title or f"rapidtriage run {run_id}",
-                    source_path=source_path,
-                    source_pointer=request.pointer,
-                    bookmark_id=request.bookmark_id,
-                    tags=normalize_bookmark_tags(request),
-                    remove_tags=[str(item).strip() for item in (request.remove_tags or []) if str(item).strip()] or None,
-                    note=request.note,
-                    review_status=request.review_status,
-                    include_in_report=request.include_in_report,
-                    actor=actor,
-                )
-            except (FileNotFoundError, CaseBookmarkError) as exc:
-                raise HTTPException(status_code=400, detail=str(exc))
-            save_case_payload(case_path, payload)
-            audit_output = audit_path_for(case_path)
-            write_audit_record(
-                audit_output,
-                command="case",
-                options={
-                    "case_id": request.case_id,
-                    "title": request.title,
-                    "source": str(source_path),
-                    "pointer": request.pointer,
-                    "bookmark_id": request.bookmark_id,
-                    "tags": normalize_bookmark_tags(request),
-                    "review_status": request.review_status,
-                    "include_in_report": request.include_in_report,
-                    "actor": actor,
-                },
-                input_files=[("source-json", source_path)],
-                output_files=[("case-json", case_path)],
-            )
-        return {"case_path": str(case_path), "audit": str(audit_output), "case": payload}
+        return save_run_bookmark(store, run_id, request)
 
+
+def build_reports_router(
+    store: RunJobStore,
+    *,
+    owner: object | None = None,
+) -> APIRouter:
+    router = APIRouter()
+    _register_submission_routes(router, store)
+    _register_case_report_routes(router, store)
+    _register_artifact_export_routes(router, store, owner)
+    _register_bookmark_routes(router, store)
     return router

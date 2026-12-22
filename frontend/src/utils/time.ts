@@ -144,10 +144,7 @@ export function tzOffsetMinutes(tz: string, date: Date = new Date()): number {
 
 /** "UTC+09:00" / "UTC+00:00" label for the status bar. */
 export function tzOffsetLabel(tz: string, date: Date = new Date()): string {
-  const minutes = tzOffsetMinutes(tz, date);
-  const sign = minutes < 0 ? "-" : "+";
-  const abs = Math.abs(minutes);
-  return `UTC${sign}${String(Math.floor(abs / 60)).padStart(2, "0")}:${String(abs % 60).padStart(2, "0")}`;
+  return `UTC${offsetText(tzOffsetMinutes(tz, date))}`;
 }
 
 /** `YYYY-MM-DD HH:mm:ss` in the chosen timezone; unparseable input is returned unchanged, empty → "—". */

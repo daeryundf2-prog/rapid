@@ -14,11 +14,34 @@ import { formatTimeRange } from "../../utils/time";
 import { axisTicks, bucketAriaLabel, clockChangeNote, rangeOf, type TimeBucket } from "./histogram";
 import { TimelineJump } from "./TimelineJump";
 import { applyRange, rangeText, type StripState, useTimelineCommands } from "./timelineCommands";
-import { histogramCounts, histogramQuery, useTimelineHistogramScope } from "./timelineHistogramQuery";
+import {
+  familyFallback,
+  histogramCounts,
+  histogramQuery,
+  useTimelineHistogramScope,
+} from "./timelineHistogramQuery";
 import { clipToPlot, extentOf, rangeFromBounds, stripBars } from "./timelineRange";
 
 /** Room one axis label needs ("10-18", "06시" plus spacing). */
 const AXIS_LABEL_PX = 64;
+
+function useAxisWidth() {
+  const [axisWidth, setAxisWidth] = useState(960);
+  const axisObserver = useRef<ResizeObserver | null>(null);
+  const axisRef = useCallback((element: HTMLDivElement | null) => {
+    axisObserver.current?.disconnect();
+    axisObserver.current = null;
+    if (!element) return;
+    const measure = () => {
+      if (element.clientWidth > 0) setAxisWidth(element.clientWidth);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    axisObserver.current = new ResizeObserver(measure);
+    axisObserver.current.observe(element);
+  }, []);
+  return { axisWidth, axisRef };
+}
 
 export function TimelineStrip({ runId }: { runId: string }) {
   const { conditions, basis, clientFilters, timezone: tz, zone, openRows } = useTimelineHistogramScope();
@@ -67,21 +90,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
   const [folded, setFolded] = useState(true);
   const bodyId = useId();
   const barsRef = useRef<HTMLDivElement>(null);
-  // Axis width → how many day / hour labels fit (one per AXIS_LABEL_PX).
-  const [axisWidth, setAxisWidth] = useState(960);
-  const axisObserver = useRef<ResizeObserver | null>(null);
-  const axisRef = useCallback((element: HTMLDivElement | null) => {
-    axisObserver.current?.disconnect();
-    axisObserver.current = null;
-    if (!element) return;
-    const measure = () => {
-      if (element.clientWidth > 0) setAxisWidth(element.clientWidth);
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    axisObserver.current = new ResizeObserver(measure);
-    axisObserver.current.observe(element);
-  }, []);
+  const { axisWidth, axisRef } = useAxisWidth();
   // A label too close to the right edge would be cut: it stays off (the header names the end).
   const ticks = useMemo(
     () =>
@@ -121,11 +130,7 @@ export function TimelineStrip({ runId }: { runId: string }) {
     );
   }
   if (!source) return null;
-  const allFamilies = Boolean(
-    conditions?.family &&
-      (source.legacyScope || (!source.supports_histogram_rows && source.matched_events === undefined)),
-  );
-  const legacyScope = source.legacyScope ?? (allFamilies ? (hasRange ? "range" : "whole") : undefined);
+  const { allFamilies, legacyScope } = familyFallback(conditions, source, hasRange);
   const countText = displayed.isPlaceholderData
     ? "현재 구간 집계 중…"
     : `${histogramCounts(source, allFamilies ? "행 필터 미적용" : basis)}${allFamilies ? " (모든 계열)" : ""}`;

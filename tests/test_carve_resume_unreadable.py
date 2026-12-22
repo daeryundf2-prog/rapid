@@ -5,6 +5,7 @@ import hashlib
 import json
 import tempfile
 import unittest
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -27,6 +28,7 @@ class CarveUnreadableRetryTests(unittest.TestCase):
     def carve(self, resume=False):
         return carving.run_bounded_carving(self.root, self.output, kinds=["pdf"], extract=True, resume=resume)
 
+    @contextmanager
     def unreadable(self):
         open_source = carving._open_source
 
@@ -35,7 +37,10 @@ class CarveUnreadableRetryTests(unittest.TestCase):
                 raise PermissionError(errno.EACCES, "synthetic read permission")
             return open_source(path, stamp)
 
-        return patch.object(carving, "_open_source", side_effect=open_readable)
+        with ExitStack() as stack:
+            for module in (carving.checkpoint, carving.run, carving.scan):
+                stack.enter_context(patch.object(module, "_open_source", side_effect=open_readable))
+            yield
 
     def test_list_only_directory_keeps_candidate_and_retries_unstatable_file(self):
         sub = self.root / "list-only"
@@ -86,7 +91,7 @@ class CarveUnreadableRetryTests(unittest.TestCase):
             self.assertEqual(state["scanned_sha256"][path.name], hashlib.sha256(path.read_bytes()).hexdigest())
             return scan(path, **kwargs)
 
-        with patch.object(carving, "_scan_source", side_effect=check_pin):
+        with patch.object(carving.run, "_scan_source", side_effect=check_pin):
             complete = self.carve(resume=True)
         self.assertEqual(scanned, [self.blocked])
         self.assertEqual(complete["status"], "complete")
@@ -106,7 +111,7 @@ class CarveUnreadableRetryTests(unittest.TestCase):
         self.assertEqual(len(list((self.output / "carved").iterdir())), 1)
 
     def test_pinned_pending_file_denied_on_resume_keeps_digest_and_retries_in_order(self):
-        with patch.object(carving, "_scan_source", side_effect=KeyboardInterrupt):
+        with patch.object(carving.run, "_scan_source", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 self.carve()
         hashes = json.loads(self.checkpoint.read_text(encoding="utf-8"))["scanned_sha256"]
@@ -116,7 +121,7 @@ class CarveUnreadableRetryTests(unittest.TestCase):
         self.assertEqual([row["source_path"] for row in partial["entries"]], [str(self.healthy)])
         self.assertIn("synthetic read permission", partial["skipped"][0]["reason"])
         self.assertEqual(json.loads(self.checkpoint.read_text(encoding="utf-8"))["scanned_sha256"], hashes)
-        with patch.object(carving, "_scan_source", wraps=carving._scan_source) as scans:
+        with patch.object(carving.run, "_scan_source", wraps=carving._scan_source) as scans:
             recovered = self.carve(resume=True)
         self.assertEqual([call.args[0] for call in scans.call_args_list], [self.blocked])
         self.output.rename(self.output.with_name("recovered"))

@@ -71,15 +71,15 @@ def run_once(config: str, source: Path, segments: list[Path], raw: bool, work: P
     for key in (e01_extract_engine.E01_EXTRACT_READER_ENV, e01_extract_engine.E01_EXTRACT_THREADS_ENV):
         os.environ.pop(key, None)
     os.environ.update(CONFIGS[config])
-    opener = e01_native.open_ewf_segments
+    opener = e01_native.extraction.open_ewf_segments
     if raw:
-        e01_native.open_ewf_segments = lambda segs: e01_native.RawMediaHandle(segs[0])
+        e01_native.extraction.open_ewf_segments = lambda segs: e01_native.RawMediaHandle(segs[0])
     try:
         started = time.perf_counter()
         result = e01_native.extract_e01_native(source, segments, out / "tree")
         elapsed = time.perf_counter() - started
     finally:
-        e01_native.open_ewf_segments = opener
+        e01_native.extraction.open_ewf_segments = opener
     digest = tree_digest(out / "tree")
     shutil.rmtree(out, ignore_errors=True)
     return elapsed, result, digest

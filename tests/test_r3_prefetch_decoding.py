@@ -428,8 +428,8 @@ class PrefetchReviewTests(unittest.TestCase):
             folder.mkdir(parents=True)
             (folder / "A.EXE-00000001.pf").write_bytes(inner)
             with (
-                mock.patch.object(prefetch, "MAX_PREFETCH_FILE_BYTES", 1024),
-                mock.patch.object(prefetch, "decode_scca_structure", side_effect=AssertionError("parsed")),
+                mock.patch.object(prefetch.provider, "MAX_PREFETCH_FILE_BYTES", 1024),
+                mock.patch.object(prefetch.scca, "decode_scca_structure", side_effect=AssertionError("parsed")),
             ):
                 rows = list(WindowsPrefetchProvider().collect(Path(tmp_dir)))
         self.assertEqual([row.artifact_type for row in rows], ["prefetch-invalid-content"])
@@ -450,7 +450,7 @@ class PrefetchReviewTests(unittest.TestCase):
             folder = Path(tmp_dir) / "Windows" / "Prefetch"
             folder.mkdir(parents=True)
             (folder / "BIG.EXE-00000001.pf").write_bytes(mam(inner))
-            with mock.patch.object(prefetch, "MAX_PREFETCH_REFERENCE_ROWS", 10):
+            with mock.patch.object(prefetch.provider, "MAX_PREFETCH_REFERENCE_ROWS", 10):
                 rows = list(WindowsPrefetchProvider().collect(Path(tmp_dir)))
         references = [row for row in rows if row.artifact_type == "prefetch-reference"]
         file_row = next(row.details for row in rows if row.artifact_type == "prefetch-file")
@@ -469,7 +469,7 @@ class PrefetchReviewTests(unittest.TestCase):
         block = bytes(table) + bytes(8194)
         declared = 4 * 65536
         stream = b"MAM\x04" + struct.pack("<I", declared) + block * 4
-        with mock.patch.object(prefetch, "MAM_RUN_OUTPUT_BUDGET", declared + 1):
+        with mock.patch.object(prefetch.mam, "MAM_RUN_OUTPUT_BUDGET", declared + 1):
             prefetch.MAM_RUN_BUDGET.reset()
             first = decompress_mam_prefetch(stream)
             second = decompress_mam_prefetch(stream)

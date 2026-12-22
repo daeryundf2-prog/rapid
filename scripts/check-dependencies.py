@@ -66,9 +66,9 @@ def main(argv: list[str] | None = None) -> int:
         capture_output=True,
         check=False,
     )
-    package_count = len(json.loads(pip_list.stdout) if pip_list.returncode == 0 and pip_list.stdout.strip() else [])
     trusted_diff = missing_dependency_monitoring_trusted_diff()
     pip_packages = json.loads(pip_list.stdout) if pip_list.returncode == 0 and pip_list.stdout.strip() else []
+    package_count = len(pip_packages)
     sbom_manifest = build_dependency_sbom_manifest(pip_packages)
     payload = {
         "command": "dependency-monitoring",

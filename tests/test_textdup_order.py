@@ -25,7 +25,7 @@ class TextdupOrderTests(unittest.TestCase):
                 for i, path in enumerate(paths):
                     stamp = 2000 + direction * i
                     os.utime(path, (stamp, stamp))
-                with patch.object(files, "build_fuzzy_text_duplicate_groups", bounded):
+                with patch.object(files.scan, "build_fuzzy_text_duplicate_groups", bounded):
                     result = files.run_files_scan(root)
                 groups = result["fuzzy_text_duplicate_groups"]
                 profile = result["summary"]["fuzzy_text_duplicate_profile"]

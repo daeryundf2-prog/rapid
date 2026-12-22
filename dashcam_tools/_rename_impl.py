@@ -33,7 +33,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from statistics import median
-from typing import Iterable, List, Optional, Sequence, Tuple, Set, Dict, Any
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 
 # Optional deps (loaded lazily when OCR/video needed)
 _cv2 = None
@@ -434,7 +434,10 @@ def upsert_record(conn: sqlite3.Connection, old_path: Path, new_path: Path, meth
 
 # ---------- Main ----------
 
-def main(argv: Sequence[str]) -> int:
+TimeGuess = Tuple[Optional[dt.datetime], str]
+
+
+def build_arg_parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(description="Rename dashcam videos using overlay timestamp or metadata")
     ap.add_argument("--dir", default=".", help="Directory to scan recursively")
     ap.add_argument("--profile", default="generic", choices=sorted(VENDOR_PROFILES.keys()), help="Vendor OCR ROI profile")
@@ -458,8 +461,153 @@ def main(argv: Sequence[str]) -> int:
     ap.add_argument("--workers", type=int, default=4, help="Parallel workers for fast stage (no OCR)")
     ap.add_argument("--max-ocr-per-run", type=int, default=50, help="Maximum number of files to attempt OCR in this run")
     ap.add_argument("--state", default="", help="SQLite path for cache (default: <dir>/.dashcam_rename_state.sqlite)")
+    return ap
 
-    args = ap.parse_args(argv)
+
+def select_videos(all_videos: List[Path], conn: sqlite3.Connection, args: argparse.Namespace) -> List[Path]:
+    to_process: List[Path] = []
+    for p in all_videos:
+        if args.only_unnamed and name_has_datetime(p):
+            continue
+        if is_unchanged(conn, p):
+            continue
+        to_process.append(p)
+        if args.limit and len(to_process) >= args.limit:
+            break
+    return to_process
+
+
+def detect_times(
+    to_process: List[Path], guess: Callable[[Path, bool], TimeGuess], args: argparse.Namespace,
+) -> Tuple[Dict[Path, TimeGuess], int]:
+    """Guessed time per file and the number of OCR attempts."""
+    # Stage A: fast pass in parallel (no OCR)
+    results: Dict[Path, TimeGuess] = {}
+    def fast_task(p: Path):
+        return p, guess(p, False)
+
+    if to_process and args.workers > 1:
+        with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
+            futs = [ex.submit(fast_task, p) for p in to_process]
+            for fu in as_completed(futs):
+                p, res = fu.result()
+                results[p] = res
+    else:
+        for p in to_process:
+            results[p] = guess(p, False)
+
+    # Stage B: OCR on unresolved subset within budget
+    if args.strict_ocr and not args.no_ocr:
+        # In strict OCR mode, attempt OCR for all candidates regardless of fast-pass results
+        unresolved = list(to_process)
+    else:
+        unresolved = [p for p, (dtv, _method) in results.items() if dtv is None and not args.no_ocr]
+    attempted = unresolved[:max(0, args.max_ocr_per_run)]
+    for p in attempted:
+        results[p] = guess(p, True)
+    return results, len(attempted)
+
+
+def estimate_auto_offset(results: Dict[Path, TimeGuess], apply_methods: Set[str], args: argparse.Namespace) -> dt.timedelta:
+    """Median difference between file times and guessed times, or zero when the samples do not agree."""
+    sample_paths = list(results.keys())[:max(3, args.auto_offset_sample)]
+    diffs: List[float] = []
+    for sp in sample_paths:
+        dtv, mth = results[sp]
+        if dtv is None or mth not in apply_methods:
+            continue
+        b, m = get_file_times(sp)
+        ref = b if args.auto_offset == "birth" else m
+        if ref is None:
+            continue
+        dur = get_duration_ffprobe(sp)
+        if args.prefer_start:
+            ref = ref - dt.timedelta(seconds=dur or 0)
+        diffs.append((ref - dtv).total_seconds())
+    if len(diffs) < 3:
+        print("[auto-offset] skipped (insufficient samples)")
+        return dt.timedelta(0)
+    med = median(diffs)
+    if (max(diffs) - min(diffs)) > max(1, args.auto_offset_max_spread):
+        print("[auto-offset] skipped (spread too wide)")
+        return dt.timedelta(0)
+    offset = dt.timedelta(seconds=int(round(med)))
+    sign = "+" if med >= 0 else "-"
+    print(f"[auto-offset] {args.auto_offset} median {sign}{abs(int(med))}s applied to {sorted(apply_methods)}")
+    return offset
+
+
+def resolve_anchor_offset(
+    guess: Callable[[Path, bool], TimeGuess], apply_methods: Set[str], args: argparse.Namespace,
+) -> Optional[dt.timedelta]:
+    """Offset that makes --anchor-file start at --anchor-time; None after printing why it cannot be used."""
+    anchor_path = Path(args.anchor_file).expanduser()
+    if not anchor_path.exists():
+        print(f"Anchor file not found: {anchor_path}", file=sys.stderr)
+        return None
+    guessed, mth = guess(anchor_path, not args.no_ocr)
+    if guessed is None:
+        print("Could not determine time for --anchor-file", file=sys.stderr)
+        return None
+    true_dt = parse_dt_from_text(args.anchor_time)
+    if true_dt is None:
+        print("Invalid --anchor-time format", file=sys.stderr)
+        return None
+    offset = true_dt - guessed
+    print(f"[anchor-offset] {offset} applied to {sorted(apply_methods)} (anchor method={mth})")
+    return offset
+
+
+def rename_videos(
+    to_process: List[Path],
+    results: Dict[Path, TimeGuess],
+    conn: sqlite3.Connection,
+    audit_writer: Any,
+    args: argparse.Namespace,
+    *,
+    manual_offset: dt.timedelta,
+    calibrate_offset: dt.timedelta,
+    anchor_offset: dt.timedelta,
+    apply_methods: Set[str],
+) -> Tuple[int, int]:
+    """Rename (or plan) each file; returns the ok and fail counts."""
+    ok = 0
+    fail = 0
+    for p in to_process:
+        dtv, method = results[p]
+        if dtv is None or (args.strict_ocr and method != "ocr"):
+            print(f"[skip] {p.name} -> could not detect time (no budget/unsupported)")
+            if audit_writer:
+                audit_writer.writerow([str(p), "", "none"])
+            continue
+        out_dt = dtv + manual_offset
+        if method in apply_methods:
+            out_dt = out_dt + calibrate_offset + anchor_offset
+        newp = build_new_name(out_dt, p, args.pattern)
+        newp = unique_path(newp)
+        if args.dry_run:
+            print(f"[plan:{method}] {p.name} -> {newp.name}")
+            ok += 1
+            continue
+        try:
+            if p != newp:
+                p.rename(newp)
+                print(f"[renamed:{method}] {p.name} -> {newp.name}")
+            else:
+                print(f"[keep:{method}] {p}")
+            upsert_record(conn, p, newp, method)
+            conn.commit()
+            if audit_writer:
+                audit_writer.writerow([str(p), str(newp), method])
+            ok += 1
+        except Exception as e:
+            fail += 1
+            print(f"[error] {p}: {e}", file=sys.stderr)
+    return ok, fail
+
+
+def main(argv: Sequence[str]) -> int:
+    args = build_arg_parser().parse_args(argv)
 
     profile = dataclasses.replace(VENDOR_PROFILES[args.profile])
     for roi_str in args.roi:
@@ -498,133 +646,28 @@ def main(argv: Sequence[str]) -> int:
         apply_methods = {"ocr", "filename"}
 
     # Gather videos (filtered by limit and cache)
-    all_videos = [p for p in iter_videos(root)]
-    to_process: List[Path] = []
-    for p in all_videos:
-        # argparse converts '--only-unnamed' to 'only_unnamed'
-        if getattr(args, 'only_unnamed', False) and name_has_datetime(p):
-            continue
-        if is_unchanged(conn, p):
-            continue
-        to_process.append(p)
-        if args.limit and len(to_process) >= args.limit:
-            break
+    all_videos = list(iter_videos(root))
+    to_process = select_videos(all_videos, conn, args)
 
-    # Stage A: fast pass in parallel (no OCR)
-    fast_results: Dict[Path, Tuple[Optional[dt.datetime], str]] = {}
-    def fast_task(p: Path):
-        dtv, mth = best_guess_time(p, profile, use_metadata_first=not args.no_meta, prefer_start_from_filetime=args.prefer_start, allow_ocr=False)
-        return p, (dtv, mth)
+    def guess(path: Path, allow_ocr: bool) -> TimeGuess:
+        return best_guess_time(path, profile, use_metadata_first=not args.no_meta, prefer_start_from_filetime=args.prefer_start, allow_ocr=allow_ocr)
 
-    if to_process and args.workers > 1:
-        with ThreadPoolExecutor(max_workers=max(1, args.workers)) as ex:
-            futs = [ex.submit(fast_task, p) for p in to_process]
-            for fu in as_completed(futs):
-                p, res = fu.result()
-                fast_results[p] = res
-    else:
-        for p in to_process:
-            fast_results[p] = fast_task(p)[1]
-
-    # Stage B: OCR on unresolved subset within budget
-    if args.strict_ocr and not args.no_ocr:
-        # In strict OCR mode, attempt OCR for all candidates regardless of fast-pass results
-        unresolved = list(to_process)
-    else:
-        unresolved = [p for p, (dtv, mth) in fast_results.items() if dtv is None and not args.no_ocr]
-    ocr_budget = max(0, args.max_ocr_per_run)
-    ocr_attempted = 0
-
-    for p in unresolved:
-        if ocr_attempted >= ocr_budget:
-            break
-        dtv, mth = best_guess_time(p, profile, use_metadata_first=not args.no_meta, prefer_start_from_filetime=args.prefer_start, allow_ocr=True)
-        fast_results[p] = (dtv, mth)
-        ocr_attempted += 1
+    results, ocr_attempted = detect_times(to_process, guess, args)
 
     # Auto/anchor offsets
-    calibrate_offset = dt.timedelta(0)
-    if args.auto_offset:
-        sample_paths = list(fast_results.keys())[:max(3, args.auto_offset_sample)]
-        diffs: List[float] = []
-        for sp in sample_paths:
-            dtv, mth = fast_results.get(sp, (None, ""))
-            if dtv is None or mth not in apply_methods:
-                continue
-            b, m = get_file_times(sp)
-            ref = b if args.auto_offset == "birth" else m
-            if ref is None:
-                continue
-            dur = get_duration_ffprobe(sp)
-            if args.prefer_start:
-                ref = ref - dt.timedelta(seconds=dur or 0)
-            diffs.append((ref - dtv).total_seconds())
-        if len(diffs) >= 3:
-            med = median(diffs)
-            if (max(diffs) - min(diffs)) <= max(1, args.auto_offset_max_spread):
-                calibrate_offset = dt.timedelta(seconds=int(round(med)))
-                sign = "+" if med >= 0 else "-"
-                print(f"[auto-offset] {args.auto_offset} median {sign}{abs(int(med))}s applied to {sorted(apply_methods)}")
-            else:
-                print("[auto-offset] skipped (spread too wide)")
-        else:
-            print("[auto-offset] skipped (insufficient samples)")
-
-    anchor_offset = dt.timedelta(0)
+    calibrate_offset = estimate_auto_offset(results, apply_methods, args) if args.auto_offset else dt.timedelta(0)
+    anchor_offset: Optional[dt.timedelta] = dt.timedelta(0)
     if args.anchor_file and args.anchor_time:
-        anchor_path = Path(args.anchor_file).expanduser()
-        if not anchor_path.exists():
-            print(f"Anchor file not found: {anchor_path}", file=sys.stderr)
+        anchor_offset = resolve_anchor_offset(guess, apply_methods, args)
+        if anchor_offset is None:
             return 2
-        guess, mth = best_guess_time(anchor_path, profile, use_metadata_first=not args.no_meta, prefer_start_from_filetime=args.prefer_start, allow_ocr=not args.no_ocr)
-        if guess is None:
-            print("Could not determine time for --anchor-file", file=sys.stderr)
-            return 2
-        true_dt = parse_dt_from_text(args.anchor_time)
-        if true_dt is None:
-            print("Invalid --anchor-time format", file=sys.stderr)
-            return 2
-        anchor_offset = true_dt - guess
-        print(f"[anchor-offset] {anchor_offset} applied to {sorted(apply_methods)} (anchor method={mth})")
-
-    # Apply actions
-    count = 0
-    ok = 0
-    fail = 0
 
     try:
-        for p in to_process:
-            count += 1
-            dtv, method = fast_results.get(p, (None, "none"))
-            if dtv is None or (args.strict_ocr and method != "ocr"):
-                print(f"[skip] {p.name} -> could not detect time (no budget/unsupported)")
-                if audit_writer:
-                    audit_writer.writerow([str(p), "", "none"])
-                continue
-            out_dt = dtv + manual_offset
-            if method in apply_methods:
-                out_dt = out_dt + calibrate_offset + anchor_offset
-            newp = build_new_name(out_dt, p, args.pattern)
-            newp = unique_path(newp)
-            if getattr(args, 'dry_run', False):
-                print(f"[plan:{method}] {p.name} -> {newp.name}")
-                ok += 1
-                continue
-            try:
-                if p != newp:
-                    p.rename(newp)
-                    print(f"[renamed:{method}] {p.name} -> {newp.name}")
-                else:
-                    print(f"[keep:{method}] {p}")
-                upsert_record(conn, p, newp, method)
-                conn.commit()
-                if audit_writer:
-                    audit_writer.writerow([str(p), str(newp), method])
-                ok += 1
-            except Exception as e:
-                fail += 1
-                print(f"[error] {p}: {e}", file=sys.stderr)
-        print(f"Done. total={len(to_process)} ok={ok} fail={fail} (skipped-cache={len(all_videos)-len(to_process)}); OCR used {ocr_attempted}/{ocr_budget}")
+        ok, fail = rename_videos(
+            to_process, results, conn, audit_writer, args,
+            manual_offset=manual_offset, calibrate_offset=calibrate_offset, anchor_offset=anchor_offset, apply_methods=apply_methods,
+        )
+        print(f"Done. total={len(to_process)} ok={ok} fail={fail} (skipped-cache={len(all_videos)-len(to_process)}); OCR used {ocr_attempted}/{max(0, args.max_ocr_per_run)}")
         return 1 if fail else 0
     finally:
         if audit_fp:

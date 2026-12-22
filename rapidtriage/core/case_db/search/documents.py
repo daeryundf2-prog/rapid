@@ -1,0 +1,229 @@
+"""Indexed document search: FTS, substring scan and extraction errors."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Mapping
+
+from ...textnorm import normalize_nfc
+from ..helpers import build_fts_query, matched_keywords, parse_json_object
+from ..schema import DOCUMENT_TRIGRAM_TABLE, document_trigram_available
+
+
+def search_indexed_documents(
+    connection: sqlite3.Connection,
+    case_id: str,
+    keywords: list[str],
+    limit: int,
+) -> list[dict[str, object]]:
+    """Document hits: trigram substring index for 3+ character keywords (Korean
+    particles attached), unicode61 prefix terms for shorter ones."""
+    if document_trigram_available(connection):
+        long_terms = [keyword for keyword in keywords if len(normalize_nfc(keyword.strip())) >= 3]
+        short_terms = [keyword for keyword in keywords if keyword not in long_terms]
+        results: list[dict[str, object]] = []
+        seen: set[str] = set()
+        if long_terms:
+            for row in _document_rows(connection, case_id, DOCUMENT_TRIGRAM_TABLE, build_fts_query(long_terms), limit):
+                if row["target_id"] not in seen:
+                    seen.add(str(row["target_id"]))
+                    results.append(_document_match(row, keywords))
+        if short_terms:
+            # Parser-quality r2: trigram cannot match 1-2 character terms and
+            # unicode61 prefix terms miss them inside words ("근로계약서" for
+            # "계약"): scan the document bodies for the substring (bounded).
+            for match in _document_substring_matches(connection, case_id, short_terms, keywords, limit):
+                if match["target_id"] not in seen:
+                    seen.add(str(match["target_id"]))
+                    results.append(match)
+        return results[:limit] if limit else results
+    query = build_fts_query(keywords)
+    rows = connection.execute(
+        """
+        SELECT
+            indexed_document.citation_id,
+            indexed_document.id,
+            indexed_document.source_type,
+            indexed_document.field_name,
+            indexed_document.title,
+            snippet(indexed_document_fts, 1, '[', ']', ' ... ', 16) AS snippet
+        FROM indexed_document_fts
+        JOIN indexed_document ON indexed_document_fts.rowid = indexed_document.id
+        WHERE indexed_document.case_id = ?
+          AND indexed_document_fts MATCH ?
+        ORDER BY rank
+        LIMIT ?
+        """,
+        (case_id, query, limit or -1),
+    ).fetchall()
+    return [
+        {
+            "source": "documents",
+            "citation_id": str(row["citation_id"]),
+            "target_type": "indexed_document",
+            "target_id": str(row["id"]),
+            "title": str(row["title"]),
+            "kind": str(row["field_name"]),
+            "matched_keywords": matched_keywords(str(row["snippet"]), keywords),
+            "preview": str(row["snippet"]),
+        }
+        for row in rows
+    ]
+
+
+# Documents scanned by the short-term substring fallback (newest rows past
+# the budget are not scanned; the match rows say so in ``recall_note``).
+DOCUMENT_SUBSTRING_SCAN_BUDGET = 200_000
+
+
+def _document_substring_matches(
+    connection: sqlite3.Connection,
+    case_id: str,
+    terms: list[str],
+    keywords: list[str],
+    limit: int,
+    *,
+    budget: int = DOCUMENT_SUBSTRING_SCAN_BUDGET,
+) -> list[dict[str, object]]:
+    total = connection.execute("SELECT count(*) FROM indexed_document WHERE case_id = ?", (case_id,)).fetchone()[0]
+    capped = int(total or 0) > budget
+    note = (
+        f"1~2글자 검색어는 문서 본문 부분 문자열 검사(최대 {budget}건)로 찾았습니다"
+        + (f": 전체 {total}건 중 {budget}건만 검사해 일부 누락될 수 있습니다." if capped else ".")
+    )
+    matches: list[dict[str, object]] = []
+    seen: set[str] = set()
+    for term in terms:
+        needle = normalize_nfc(term.strip())
+        if not needle:
+            continue
+        lowered = needle.lower()
+        rows = connection.execute(
+            """
+            SELECT id, citation_id, field_name, title,
+                   substr(body, max(1, instr(lower(body), ?) - 40), 120) AS snippet
+            FROM (
+                SELECT id, citation_id, field_name, title, body
+                FROM indexed_document
+                WHERE case_id = ?
+                ORDER BY id
+                LIMIT ?
+            )
+            WHERE instr(lower(body), ?) > 0 OR instr(lower(title), ?) > 0
+            ORDER BY id
+            LIMIT ?
+            """,
+            (lowered, case_id, budget, lowered, lowered, limit or -1),
+        ).fetchall()
+        for row in rows:
+            target_id = str(row["id"])
+            if target_id in seen:
+                continue
+            seen.add(target_id)
+            snippet = str(row["snippet"] or row["title"] or "")
+            matches.append(
+                {
+                    "source": "documents",
+                    "citation_id": str(row["citation_id"]),
+                    "target_type": "indexed_document",
+                    "target_id": target_id,
+                    "title": str(row["title"]),
+                    "kind": str(row["field_name"]),
+                    "matched_keywords": matched_keywords(snippet, keywords) or [term],
+                    "preview": snippet,
+                    "match_method": "substring-scan",
+                    "recall_note": note,
+                }
+            )
+    return matches
+
+
+def _document_rows(
+    connection: sqlite3.Connection,
+    case_id: str,
+    fts_table: str,
+    query: str,
+    limit: int,
+) -> list[dict[str, object]]:
+    rows = connection.execute(
+        f"""
+        SELECT
+            indexed_document.citation_id,
+            indexed_document.id,
+            indexed_document.source_type,
+            indexed_document.field_name,
+            indexed_document.title,
+            snippet({fts_table}, 1, '[', ']', ' ... ', 16) AS snippet
+        FROM {fts_table}
+        JOIN indexed_document ON {fts_table}.rowid = indexed_document.id
+        WHERE indexed_document.case_id = ?
+          AND {fts_table} MATCH ?
+        ORDER BY rank
+        LIMIT ?
+        """,
+        (case_id, query, limit or -1),
+    ).fetchall()
+    return [
+        {
+            "citation_id": str(row["citation_id"]),
+            "target_id": str(row["id"]),
+            "title": str(row["title"]),
+            "kind": str(row["field_name"]),
+            "snippet": str(row["snippet"]),
+        }
+        for row in rows
+    ]
+
+
+def _document_match(row: Mapping[str, object], keywords: list[str]) -> dict[str, object]:
+    return {
+        "source": "documents",
+        "citation_id": str(row["citation_id"]),
+        "target_type": "indexed_document",
+        "target_id": str(row["target_id"]),
+        "title": str(row["title"]),
+        "kind": str(row["kind"]),
+        "matched_keywords": matched_keywords(str(row["snippet"]), keywords),
+        "preview": str(row["snippet"]),
+    }
+
+
+def case_document_extraction_errors(
+    connection: sqlite3.Connection,
+    case_id: str,
+    *,
+    limit: int = 100,
+) -> list[dict[str, object]]:
+    rows = connection.execute(
+        """
+        SELECT citation_id, target_id, timestamp, params_json, error
+        FROM audit_event
+        WHERE case_id = ?
+          AND action = 'document-text-extraction'
+          AND result = 'failed'
+        ORDER BY id DESC
+        LIMIT ?
+        """,
+        (case_id, max(1, int(limit))),
+    ).fetchall()
+    errors: list[dict[str, object]] = []
+    for row in rows:
+        params = parse_json_object(str(row["params_json"] or "{}"))
+        error = str(row["error"] or "document extraction failed")
+        error_type = error.split(":", 1)[0] if ":" in error else "DocumentExtractionError"
+        errors.append(
+            {
+                "citation_id": str(row["citation_id"]),
+                "target_id": str(row["target_id"] or ""),
+                "timestamp": str(row["timestamp"] or ""),
+                "path": str(params.get("path") or ""),
+                "kind": str(params.get("kind") or ""),
+                "error": error,
+                "reason": "case-db-document-text-extraction-failed",
+                "error_type": error_type,
+                "message": error.split(":", 1)[1].strip() if ":" in error else error,
+                "recoverable": True,
+                "effect": "case-search-documents-partial-coverage",
+            }
+        )
+    return errors

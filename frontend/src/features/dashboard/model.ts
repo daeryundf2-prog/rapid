@@ -9,7 +9,7 @@ import type { CanonicalCounts, RunTree } from "../../api/runs";
 import type { ReviewStatus } from "../../contracts/collection";
 import { formatSearchQuery } from "../case/searchState";
 import { type ArtifactCategory, groupByCategory } from "../tree/categories";
-import { artifactKindNodes } from "../tree/model";
+import { artifactKindNodes } from "../tree/model/serverTree";
 
 // --- stages -----------------------------------------------------------------
 

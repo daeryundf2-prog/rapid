@@ -98,12 +98,6 @@ export function indexFromRef(ref: RowRef): number | null {
   return match?.[1] ? Number(match[1]) : null;
 }
 
-/** Artifacts text filter that the server can apply (`path_contains`): one token, no spaces. */
-export function serverPathFilter(text: string | undefined): string | undefined {
-  const t = text?.trim();
-  return t && !/\s/.test(t) ? t : undefined;
-}
-
 /**
  * Fit column widths to the visible grid width: slack goes to the flexing column (항목/이름).
  * When the columns are wider than the grid, the `shrink` columns (lowest priority first, default

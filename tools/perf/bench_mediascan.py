@@ -64,7 +64,8 @@ def measure(root: Path, engine: str) -> dict:
     from rapidtriage.artifacts import media
     from rapidtriage.core import files
 
-    if Path(media.__file__).resolve() != Path.cwd() / "rapidtriage" / "artifacts" / "media.py":
+    artifacts = Path.cwd() / "rapidtriage" / "artifacts"
+    if Path(media.__file__).resolve() not in {artifacts / "media.py", artifacts / "media" / "__init__.py"}:
         raise RuntimeError("media module loaded from outside the selected checkout")
     if engine == "original":
         if hasattr(media, "image_byte_profiles"):

@@ -55,6 +55,7 @@ KNOWN_DYNAMIC_ARTIFACT_TYPES = {
     "thumbnail-cache-entry-candidate",
     "thumbnail-cache-file",
     "thumbnail-cache-media-candidate",
+    "userassist-entry",
     "uwp-package",
     # VSS discovery rows of the windows-filesystem kind (artifacts/windows/vss.py; the type is a
     # module constant, not a literal at the make_record call, so the source scan cannot see it).

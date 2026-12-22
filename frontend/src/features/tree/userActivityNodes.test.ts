@@ -2,7 +2,10 @@
 import { describe, expect, it } from "vitest";
 import type { RunTree } from "../../api/runs";
 import { DOMAINS, USER_ACTIVITY_CATEGORY_NODES } from "./domains";
-import { buildTreeModel, findTreeNode, NO_USER_ACTIVITY_REASON, type TreeModelNode } from "./model";
+import { buildTreeModel } from "./model";
+import { NO_USER_ACTIVITY_REASON } from "./model/domainCounts";
+import { findTreeNode } from "./model/questions";
+import type { TreeModelNode } from "./model/types";
 
 function runTree(withNode: boolean): RunTree {
   return {

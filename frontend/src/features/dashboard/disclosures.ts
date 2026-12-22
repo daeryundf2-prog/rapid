@@ -13,6 +13,7 @@ import type {
   RunSummary,
   RunWarning,
 } from "../../api/runs";
+import { formatCount } from "../grid/gridUtils";
 
 export type DisclosureTone = "warn" | "info";
 
@@ -32,8 +33,6 @@ const TEXT_STATUS: Record<string, string> = {
   "too-large": "크기 초과",
   error: "추출 오류",
 };
-
-const n = (value: number) => value.toLocaleString("ko-KR");
 
 function num(value: unknown): number {
   return typeof value === "number" && Number.isFinite(value) ? value : 0;
@@ -65,7 +64,8 @@ export function profileLine(label: string): { text: string; tone: DisclosureTone
 /** 지표 상한 line from the indicators `cap_policy` ("상한 없음" / "상한 N개"). */
 export function capPolicyLine(policy: IndicatorCapPolicy): { text: string; tone: DisclosureTone } | null {
   if (policy.mode === "uncapped" || (policy.mode !== "capped" && !policy.max_indicators)) {
-    const kept = typeof policy.kept === "number" ? ` — 지표 후보 ${n(policy.kept)}건 모두 기록` : "";
+    const kept =
+      typeof policy.kept === "number" ? ` — 지표 후보 ${formatCount(policy.kept)}건 모두 기록` : "";
     return { text: `상한 없음${kept}`, tone: "info" };
   }
   const max = num(policy.max_indicators);
@@ -73,9 +73,12 @@ export function capPolicyLine(policy: IndicatorCapPolicy): { text: string; tone:
   const kept = num(policy.kept);
   const total = num(policy.total_before_cap);
   if (total > kept) {
-    return { text: `상한 ${n(max)}개 — 전체 ${n(total)}건 중 ${n(kept)}건만 기록`, tone: "warn" };
+    return {
+      text: `상한 ${formatCount(max)}개 — 전체 ${formatCount(total)}건 중 ${formatCount(kept)}건만 기록`,
+      tone: "warn",
+    };
   }
-  return { text: `상한 ${n(max)}개 (도달하지 않음)`, tone: "info" };
+  return { text: `상한 ${formatCount(max)}개 (도달하지 않음)`, tone: "info" };
 }
 
 const mb = (bytes: unknown) => `${Math.round(num(bytes) / 1_000_000).toLocaleString("ko-KR")} MB`;
@@ -90,8 +93,8 @@ export function sizeCapsLine(caps: DocsSizeCaps): { text: string; tone: Disclosu
   const tooLarge = num(caps.too_large_count);
   const binary = num(caps.binary_rejected_count);
   const effects = [
-    tooLarge ? `초과 ${n(tooLarge)}건 본문 미추출` : "초과 문서 없음",
-    binary ? `비인쇄 문자 비율 초과 ${n(binary)}건 미색인` : "",
+    tooLarge ? `초과 ${formatCount(tooLarge)}건 본문 미추출` : "초과 문서 없음",
+    binary ? `비인쇄 문자 비율 초과 ${formatCount(binary)}건 미색인` : "",
   ].filter(Boolean);
   return {
     text: `${limits.length ? `${limits.join(" · ")} — ` : ""}${effects.join(" · ")}`,
@@ -154,18 +157,23 @@ export function rowTruncationItems(
     if (!entry || typeof entry !== "object") continue;
     const rows = num(entry.rows_with_truncation);
     const counted = sumValues(entry.count_fields);
-    if (rows || counted) payload.push(rows ? `${kind} ${n(rows)}행` : `${kind} ${n(counted)}건`);
+    if (rows || counted)
+      payload.push(rows ? `${kind} ${formatCount(rows)}행` : `${kind} ${formatCount(counted)}건`);
     const previewRows = num(entry.preview_only_rows);
     const previewCounted = sumValues(entry.preview_count_fields);
     if (previewRows || previewCounted) {
-      preview.push(previewRows ? `${kind} ${n(previewRows)}행` : `${kind} ${n(previewCounted)}건`);
+      preview.push(
+        previewRows ? `${kind} ${formatCount(previewRows)}행` : `${kind} ${formatCount(previewCounted)}건`,
+      );
     }
   }
   const out: DisclosureItem[] = [];
   const showPayload = totals ? totals.level === "warning" || totals.payload > 0 : payload.length > 0;
   const showPreview = totals ? totals.preview > 0 : preview.length > 0;
   if (showPayload) {
-    const head = totals ? `원문 값 일부만 보존된 행 총 ${n(totals.payload)}건` : "원문 값 일부만 보존된 행";
+    const head = totals
+      ? `원문 값 일부만 보존된 행 총 ${formatCount(totals.payload)}건`
+      : "원문 값 일부만 보존된 행";
     out.push({
       id: "row-truncation",
       label: "행 절단(원문 일부)",
@@ -177,7 +185,7 @@ export function rowTruncationItems(
   }
   if (showPreview) {
     const head = totals
-      ? `표시용 미리보기만 잘림 총 ${n(totals.preview)}건(원본 레코드 값은 보존)`
+      ? `표시용 미리보기만 잘림 총 ${formatCount(totals.preview)}건(원본 레코드 값은 보존)`
       : "표시용 미리보기만 잘림(원본 레코드 값은 보존)";
     out.push({
       id: "row-preview-truncation",
@@ -259,7 +267,7 @@ export function disclosureItems(summary: RunSummary | undefined): DisclosureItem
     out.push({
       id: "timeline-excluded",
       label: "타임라인 제외",
-      text: `범위 밖 시각 ${n(num(excluded.out_of_range))}건 · 중복 ${n(num(excluded.duplicates))}건 · 사본 시각만 있는 파일 ${n(num(excluded.copy_time_candidates))}건`,
+      text: `범위 밖 시각 ${formatCount(num(excluded.out_of_range))}건 · 중복 ${formatCount(num(excluded.duplicates))}건 · 사본 시각만 있는 파일 ${formatCount(num(excluded.copy_time_candidates))}건`,
       tone: "info",
     });
   }
@@ -278,7 +286,9 @@ export function disclosureItems(summary: RunSummary | undefined): DisclosureItem
       label: indicators.display_label || "지표",
       text: [
         indicators.rule_status_message ?? "",
-        indicators.truncated ? `상한으로 절단(상한 전 ${n(num(indicators.total_before_cap))}건)` : "",
+        indicators.truncated
+          ? `상한으로 절단(상한 전 ${formatCount(num(indicators.total_before_cap))}건)`
+          : "",
       ]
         .filter(Boolean)
         .join(" · "),
@@ -294,7 +304,7 @@ export function disclosureItems(summary: RunSummary | undefined): DisclosureItem
       id: "documents",
       label: "문서 본문",
       text: statuses
-        .map(([status, count]) => `${TEXT_STATUS[status] ?? status} ${n(num(count))}`)
+        .map(([status, count]) => `${TEXT_STATUS[status] ?? status} ${formatCount(num(count))}`)
         .join(" · "),
       tone: "info",
     });
@@ -310,10 +320,10 @@ export function disclosureItems(summary: RunSummary | undefined): DisclosureItem
     out.push({
       id: "files-excluded",
       label: "파일 후보 제외",
-      text: `${n(num(d.files?.excluded_file_count))}건 (${Object.entries(
+      text: `${formatCount(num(d.files?.excluded_file_count))}건 (${Object.entries(
         d.files?.exclusion_reason_counts ?? {},
       )
-        .map(([reason, count]) => `${reason} ${n(num(count))}`)
+        .map(([reason, count]) => `${reason} ${formatCount(num(count))}`)
         .join(", ")})`,
       tone: "info",
     });
@@ -345,8 +355,10 @@ export function disclosureDigest(summary: RunSummary | undefined): string {
   const warn = items.filter((item) => item.tone === "warn").map((item) => item.label);
   const parts = [
     warn.length ? `확인 필요: ${warn.join(", ")}` : "제한 사항 없음",
-    warnings.some((w) => !isNotice(w)) ? `경고 ${n(warnings.filter((w) => !isNotice(w)).length)}건` : "",
-    warnings.some(isNotice) ? `알림 ${n(warnings.filter(isNotice).length)}건` : "",
+    warnings.some((w) => !isNotice(w))
+      ? `경고 ${formatCount(warnings.filter((w) => !isNotice(w)).length)}건`
+      : "",
+    warnings.some(isNotice) ? `알림 ${formatCount(warnings.filter(isNotice).length)}건` : "",
   ].filter(Boolean);
   return `공개 사항 — ${parts.join(" · ")}`;
 }

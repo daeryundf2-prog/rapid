@@ -96,5 +96,3 @@ export function useDashboardData(runId: string) {
   });
   return { detail, completed, summary, tree, review, saved, dashboard, notes, issues, briefing };
 }
-
-export type DashboardData = ReturnType<typeof useDashboardData>;

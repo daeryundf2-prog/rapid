@@ -1,6 +1,6 @@
 /** Palette entries for a typed date / date-time (fe-audit A2): open the timeline there. */
 
-import { focusGridWhenReady } from "../commands/builtin";
+import { focusGridWhenReady } from "../commands/paneFocus";
 import { jumpRange, parseJumpTime, toIsoBounds } from "../features/views/timelineRange";
 import { useAppStore } from "../state/store";
 import { formatMinute, type TimezoneChoice, zoneShort } from "../utils/time";

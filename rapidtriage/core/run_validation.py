@@ -8,6 +8,8 @@ import shutil
 from collections.abc import Mapping
 from pathlib import Path
 
+from .audit import compute_sha256
+
 RUN_SUMMARY_NAME = "rapidtriage-run-summary.json"
 
 
@@ -59,8 +61,8 @@ def attach_validation_diff_outputs(
             "source_path": str(source),
             "attached_path": str(destination),
             "attached_at": attached_at,
-            "source_sha256": file_sha256(source),
-            "attached_sha256": file_sha256(destination),
+            "source_sha256": compute_sha256(source),
+            "attached_sha256": compute_sha256(destination),
             "size_bytes": destination.stat().st_size,
             "attachment_status": "copied-into-run-output",
             "source_command": source_payload.get("command") if isinstance(source_payload, Mapping) else "",
@@ -95,7 +97,7 @@ def attach_validation_diff_outputs(
     summary["outputs"] = outputs
     summary["validation_diff_attachments"] = attachment_manifest
     summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    summary_sha256 = file_sha256(summary_path)
+    summary_sha256 = compute_sha256(summary_path)
     audit_path = summary_path.with_name("rapidtriage-run-validation-diff-attachments.audit.json")
     audit_payload = {
         "command": "run-attach-validation-diff",
@@ -136,11 +138,3 @@ def safe_output_name(name: str) -> str:
     if not text:
         raise RunValidationAttachmentError("validation diff output name cannot be empty")
     return text[:80]
-
-
-def file_sha256(path: Path) -> str:
-    hasher = hashlib.sha256()
-    with path.open("rb") as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
-            hasher.update(chunk)
-    return hasher.hexdigest()

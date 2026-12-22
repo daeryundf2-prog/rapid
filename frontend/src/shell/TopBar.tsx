@@ -1,8 +1,9 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from "react";
 import { announce, useEscape, useFocusTrap } from "../a11y";
 import { COLLECTION_LABEL } from "../app/collections";
-import { focusGridWhenReady, GLOBAL_SEARCH_ID, NO_RUN_REASON } from "../commands/builtin";
+import { NO_RUN_REASON } from "../commands/builtin";
 import { CommandButton } from "../commands/CommandButton";
+import { focusGridWhenReady, GLOBAL_SEARCH_ID } from "../commands/paneFocus";
 import { useCommandState } from "../commands/registry";
 import { MenuButton, type MenuItem } from "../components/MenuButton";
 import { SearchOptionsButton } from "../features/case/SearchOptionsPopover";

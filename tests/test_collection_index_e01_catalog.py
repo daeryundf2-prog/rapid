@@ -54,7 +54,7 @@ class CatalogBackedIndexTests(unittest.TestCase):
         cls.extract_dir.mkdir(parents=True)
         env = {e01_extract_engine.E01_EXTRACT_ENGINE_ENV: "rust"}
         with patch.dict(os.environ, env), patch.object(
-            e01_native, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
+            e01_native.extraction, "open_ewf_segments", lambda segs: e01_native.RawMediaHandle(segs[0])
         ):
             result = e01_native.extract_e01_native(image, [image], cls.extract_dir, include_deleted=False)
         if result["extract_engine"]["active"] != "rust":
@@ -95,7 +95,7 @@ class CatalogBackedIndexTests(unittest.TestCase):
                 count_reads.append(str(job[0]))
                 return real_scan_file(job, native_reader)
 
-            patches.append(patch.object(collect, "_scan_file", counting))
+            patches.append(patch.object(collect.index, "_scan_file", counting))
         with patches[0], (patches[1] if len(patches) > 1 else _noop()):
             index.build(
                 lambda _path: False, scan_root=self.stage, known_good_limit=-1, media_hashes=True,
@@ -148,7 +148,7 @@ class CatalogBackedIndexTests(unittest.TestCase):
 
     def test_heads_past_the_head_store_limit_come_from_the_catalog(self) -> None:
         without_catalog = self._content_snapshot(self._build_index(catalog_flag=False))
-        with patch.object(collect, "MEMORY_HEAD_LIMIT", 0), patch.object(collect, "SCRATCH_HEAD_LIMIT", 0):
+        with patch.object(collect.index, "MEMORY_HEAD_LIMIT", 0), patch.object(collect.index, "SCRATCH_HEAD_LIMIT", 0):
             index = self._build_index(catalog_flag=True)
             spilled = [
                 record for path, record in index.content.items()

@@ -127,6 +127,185 @@ def _run_output_statuses(outputs: Mapping[str, object]) -> dict[str, object]:
     return rows
 
 
+def _stage_status_report(
+    source: Path,
+    output_dir: Path,
+    *,
+    case_id: str,
+    status: str,
+    stages: Sequence[Mapping[str, object]],
+    read_only: bool,
+    resume: bool,
+) -> dict[str, object]:
+    """Write and return the stage-status sidecar."""
+
+    def stage_count(wanted: str) -> int:
+        return sum(1 for stage in stages if stage.get("status") == wanted)
+
+    payload: dict[str, object] = {
+        "schema": "rapidforensic-e01-workflow-stage-status-v1",
+        "profile_version": "windows11-e01-stage-status-v1",
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "case_id": case_id,
+        "source_path": str(source),
+        "status": status,
+        "read_only": read_only,
+        "resume_requested": resume,
+        "run_dir": str(output_dir / "run"),
+        "stage_counts": {
+            "total": len(stages),
+            "complete": stage_count("complete"),
+            "blocked": stage_count("blocked"),
+            "skipped": stage_count("skipped"),
+        },
+        "blocked_stage_ids": [str(stage.get("id")) for stage in stages if stage.get("status") == "blocked"],
+        "stages": stages,
+        "checkpoint_resume_policy": {
+            "resume_supported": True,
+            "resume_requested": resume,
+            "reuse_completed_extraction_stages_when_source_fingerprint_matches": True,
+            "stage_status_sidecar": E01_STAGE_STATUS_OUTPUT_NAME,
+        },
+        "qc_links": {
+            "known_answer_manifest": str(output_dir / E01_KNOWN_ANSWER_OUTPUT_NAME),
+            "evidence_preflight": str(output_dir / E01_EVIDENCE_PREFLIGHT_OUTPUT_NAME),
+            "validation_plan": str(output_dir / E01_VALIDATION_PLAN_OUTPUT_NAME),
+            "smoke_report": str(output_dir / E01_SMOKE_OUTPUT_NAME),
+        },
+    }
+    write_result(payload, output_dir / E01_STAGE_STATUS_OUTPUT_NAME)
+    return payload
+
+
+def _smoke_report(
+    output_dir: Path,
+    stage_status: Mapping[str, object],
+    *,
+    mode: str,
+    input_kind: str | None,
+    known_answer: Mapping[str, object],
+    evidence: Mapping[str, object],
+    validation_plan: Mapping[str, object],
+    run_summary: object,
+    run_error: Mapping[str, object] | None,
+    outputs: Mapping[str, object],
+    blockers: Sequence[str],
+    next_steps: Sequence[str],
+) -> dict[str, object]:
+    """Write and return the smoke report around a finished stage status."""
+    smoke_path = output_dir / E01_SMOKE_OUTPUT_NAME
+    payload: dict[str, object] = {
+        "schema": "rapidforensic-e01-smoke-report-v1",
+        "profile_version": E01_SMOKE_PROFILE_VERSION,
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "case_id": stage_status["case_id"],
+        "source_path": stage_status["source_path"],
+        "mode": mode,
+        "input_kind": input_kind,
+        "status": stage_status["status"],
+        "stages": stage_status["stages"],
+        "stage_status": stage_status,
+        "known_answer_manifest": known_answer,
+        "evidence_preflight": evidence,
+        "report_grade_validation_plan": validation_plan,
+        "run_summary": run_summary,
+        "run_error": run_error,
+        "outputs": {
+            **outputs,
+            "smoke_report": {
+                "path": str(smoke_path),
+                "exists": True,
+                "sha256": None,
+                "hash_note": "Self-referential smoke report hash is omitted; hash the saved file externally when packaging evidence.",
+            },
+        },
+        "commercial_gap_ids": ["#22", "#64", "#85", "#90"],
+        "commercial_grade_ready": False,
+        "commercial_grade_blockers": list(blockers),
+        "operator_next_steps": list(next_steps),
+    }
+    write_result(payload, smoke_path)
+    return payload
+
+
+def _blocked_source_report(
+    source: Path,
+    output_dir: Path,
+    *,
+    case_id: str,
+    mode: str,
+    input_kind: str | None,
+    read_only: bool,
+    resume: bool,
+) -> dict[str, object]:
+    guidance = e01_failure_guidance(
+        f"E01 smoke source must be an E01/Ex01 image file, not found as file: {source}"
+        if source.exists()
+        else f"E01 smoke source not found: {source}"
+    )
+    failure = {
+        "error": "source is not an image file",
+        "failure_guidance": guidance,
+    }
+    stage_status = _stage_status_report(
+        source,
+        output_dir,
+        case_id=case_id,
+        status="blocked",
+        stages=[_stage("source-validation", "E01/Ex01 source image validation", "blocked", details=failure)],
+        read_only=read_only,
+        resume=resume,
+    )
+    return _smoke_report(
+        output_dir,
+        stage_status,
+        mode=mode,
+        input_kind=input_kind,
+        known_answer={},
+        evidence={},
+        validation_plan={},
+        run_summary={},
+        run_error={**failure, "run_dir": str(output_dir / "run")},
+        outputs={"stage_status": _output_status(output_dir / E01_STAGE_STATUS_OUTPUT_NAME)},
+        blockers=[
+            "The smoke source must be a real E01/Ex01 image file before any workflow stage can run.",
+            "Known-answer assertions must be executed against a real Windows 11 E01 and trusted-tool outputs.",
+            "Direct E01 extraction depends on libewf/Sleuth Kit availability and platform mount behavior.",
+        ],
+        next_steps=[
+            "Point e01-smoke at an actual E01/Ex01 image file (not a folder or missing path).",
+            "For folder evidence, use rapidtriage run with --input-kind folder instead.",
+            "Attach trusted-tool diff output before claiming commercial-grade E01 support.",
+        ],
+    )
+
+
+def _attempt_triage_run(
+    source: Path, *, output_dir: Path, **options: object
+) -> tuple[dict[str, object] | None, dict[str, object] | None, dict[str, object]]:
+    """``(run payload, error record, stage)``; a finished run whose outputs cannot be read keeps its payload."""
+    run_payload: dict[str, object] | None = None
+    try:
+        run_payload = run_triage_mode(source, output_dir=output_dir, **options)
+        details = {
+            "summary": run_payload.get("summary", {}),
+            "outputs": _run_output_statuses(run_payload.get("outputs", {})),
+        }
+        return run_payload, None, _triage_run_stage("complete", details)
+    except (RunModeError, OSError, ValueError) as exc:
+        raw_error = str(exc)
+        run_error = {
+            "error": raw_error,
+            "failure_guidance": e01_failure_guidance(raw_error) if is_e01_path(source) else {"raw_error": raw_error},
+            "run_dir": str(output_dir),
+        }
+        return run_payload, run_error, _triage_run_stage("blocked", run_error)
+
+
+def _triage_run_stage(status: str, details: Mapping[str, object]) -> dict[str, object]:
+    return _stage("triage-run", "E01 extraction, artifact analysis, search indexes, and report", status, details=details)
+
+
 def run_windows11_e01_smoke(
     source: Path,
     *,
@@ -156,97 +335,18 @@ def run_windows11_e01_smoke(
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if not source.is_file():
-        guidance = e01_failure_guidance(
-            f"E01 smoke source must be an E01/Ex01 image file, not found as file: {source}"
-            if source.exists()
-            else f"E01 smoke source not found: {source}"
+        return _blocked_source_report(
+            source,
+            output_dir,
+            case_id=case_id,
+            mode=mode,
+            input_kind=input_kind,
+            read_only=read_only,
+            resume=resume,
         )
-        stage_status_payload: dict[str, object] = {
-            "schema": "rapidforensic-e01-workflow-stage-status-v1",
-            "profile_version": "windows11-e01-stage-status-v1",
-            "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "case_id": case_id,
-            "source_path": str(source),
-            "status": "blocked",
-            "read_only": read_only,
-            "resume_requested": resume,
-            "run_dir": str(output_dir / "run"),
-            "stage_counts": {"total": 1, "complete": 0, "blocked": 1, "skipped": 0},
-            "blocked_stage_ids": ["source-validation"],
-            "stages": [
-                _stage(
-                    "source-validation",
-                    "E01/Ex01 source image validation",
-                    "blocked",
-                    details={
-                        "error": "source is not an image file",
-                        "failure_guidance": guidance,
-                    },
-                )
-            ],
-            "checkpoint_resume_policy": {
-                "resume_supported": True,
-                "resume_requested": resume,
-                "reuse_completed_extraction_stages_when_source_fingerprint_matches": True,
-                "stage_status_sidecar": E01_STAGE_STATUS_OUTPUT_NAME,
-            },
-            "qc_links": {
-                "known_answer_manifest": str(output_dir / E01_KNOWN_ANSWER_OUTPUT_NAME),
-                "evidence_preflight": str(output_dir / E01_EVIDENCE_PREFLIGHT_OUTPUT_NAME),
-                "validation_plan": str(output_dir / E01_VALIDATION_PLAN_OUTPUT_NAME),
-                "smoke_report": str(output_dir / E01_SMOKE_OUTPUT_NAME),
-            },
-        }
-        write_result(stage_status_payload, output_dir / E01_STAGE_STATUS_OUTPUT_NAME)
-        payload: dict[str, object] = {
-            "schema": "rapidforensic-e01-smoke-report-v1",
-            "profile_version": E01_SMOKE_PROFILE_VERSION,
-            "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-            "case_id": case_id,
-            "source_path": str(source),
-            "mode": mode,
-            "input_kind": input_kind,
-            "status": "blocked",
-            "stages": stage_status_payload["stages"],
-            "stage_status": stage_status_payload,
-            "known_answer_manifest": {},
-            "evidence_preflight": {},
-            "report_grade_validation_plan": {},
-            "run_summary": {},
-            "run_error": {
-                "error": "source is not an image file",
-                "failure_guidance": guidance,
-                "run_dir": str(output_dir / "run"),
-            },
-            "outputs": {
-                "stage_status": _output_status(output_dir / E01_STAGE_STATUS_OUTPUT_NAME),
-                "smoke_report": {
-                    "path": str(output_dir / E01_SMOKE_OUTPUT_NAME),
-                    "exists": True,
-                    "sha256": None,
-                    "hash_note": "Self-referential smoke report hash is omitted; hash the saved file externally when packaging evidence.",
-                },
-            },
-            "commercial_gap_ids": ["#22", "#64", "#85", "#90"],
-            "commercial_grade_ready": False,
-            "commercial_grade_blockers": [
-                "The smoke source must be a real E01/Ex01 image file before any workflow stage can run.",
-                "Known-answer assertions must be executed against a real Windows 11 E01 and trusted-tool outputs.",
-                "Direct E01 extraction depends on libewf/Sleuth Kit availability and platform mount behavior.",
-            ],
-            "operator_next_steps": [
-                "Point e01-smoke at an actual E01/Ex01 image file (not a folder or missing path).",
-                "For folder evidence, use rapidtriage run with --input-kind folder instead.",
-                "Attach trusted-tool diff output before claiming commercial-grade E01 support.",
-            ],
-        }
-        write_result(payload, output_dir / E01_SMOKE_OUTPUT_NAME)
-        return payload
 
     known_answer_path = output_dir / E01_KNOWN_ANSWER_OUTPUT_NAME
     evidence_path = output_dir / E01_EVIDENCE_PREFLIGHT_OUTPUT_NAME
-    smoke_path = output_dir / E01_SMOKE_OUTPUT_NAME
-    stage_status_path = output_dir / E01_STAGE_STATUS_OUTPUT_NAME
     validation_plan_path = output_dir / E01_VALIDATION_PLAN_OUTPUT_NAME
     run_dir = output_dir / "run"
 
@@ -323,91 +423,33 @@ def run_windows11_e01_smoke(
     run_payload: dict[str, object] | None = None
     run_error: dict[str, object] | None = None
     if execute:
-        try:
-            run_payload = run_triage_mode(
-                source,
-                mode=mode,
-                output_dir=run_dir,
-                input_kind=input_kind,
-                read_only=read_only,
-                max_extract_size_bytes=max_extract_size_bytes,
-                max_file_count=max_file_count,
-                memory_cap_bytes=memory_cap_bytes,
-                e01_partition_start_sector=expected_partition_start_sector,
-                resume=resume,
-            )
-            stages.append(
-                _stage(
-                    "triage-run",
-                    "E01 extraction, artifact analysis, search indexes, and report",
-                    "complete",
-                    details={
-                        "summary": run_payload.get("summary", {}),
-                        "outputs": _run_output_statuses(run_payload.get("outputs", {})),
-                    },
-                )
-            )
-        except (RunModeError, OSError, ValueError) as exc:
-            raw_error = str(exc)
-            guidance = e01_failure_guidance(raw_error) if is_e01_path(source) else {"raw_error": raw_error}
-            run_error = {
-                "error": raw_error,
-                "failure_guidance": guidance,
-                "run_dir": str(run_dir),
-            }
-            stages.append(
-                _stage(
-                    "triage-run",
-                    "E01 extraction, artifact analysis, search indexes, and report",
-                    "blocked",
-                    details=run_error,
-                )
-            )
-    else:
-        stages.append(
-            _stage(
-                "triage-run",
-                "E01 extraction, artifact analysis, search indexes, and report",
-                "skipped",
-                details={"reason": "plan-only"},
-            )
+        run_payload, run_error, run_stage = _attempt_triage_run(
+            source,
+            mode=mode,
+            output_dir=run_dir,
+            input_kind=input_kind,
+            read_only=read_only,
+            max_extract_size_bytes=max_extract_size_bytes,
+            max_file_count=max_file_count,
+            memory_cap_bytes=memory_cap_bytes,
+            e01_partition_start_sector=expected_partition_start_sector,
+            resume=resume,
         )
+    else:
+        run_stage = _triage_run_stage("skipped", {"reason": "plan-only"})
+    stages.append(run_stage)
 
-    completed = run_payload is not None
     blocked = any(stage.get("status") == "blocked" for stage in stages)
-    status = "complete" if completed else "blocked" if blocked else "planned"
-    stage_status_payload: dict[str, object] = {
-        "schema": "rapidforensic-e01-workflow-stage-status-v1",
-        "profile_version": "windows11-e01-stage-status-v1",
-        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "case_id": case_id,
-        "source_path": str(source),
-        "status": status,
-        "read_only": read_only,
-        "resume_requested": resume,
-        "run_dir": str(run_dir),
-        "stage_counts": {
-            "total": len(stages),
-            "complete": sum(1 for stage in stages if stage.get("status") == "complete"),
-            "blocked": sum(1 for stage in stages if stage.get("status") == "blocked"),
-            "skipped": sum(1 for stage in stages if stage.get("status") == "skipped"),
-        },
-        "blocked_stage_ids": [str(stage.get("id")) for stage in stages if stage.get("status") == "blocked"],
-        "stages": stages,
-        "checkpoint_resume_policy": {
-            "resume_supported": True,
-            "resume_requested": resume,
-            "reuse_completed_extraction_stages_when_source_fingerprint_matches": True,
-            "stage_status_sidecar": stage_status_path.name,
-        },
-        "qc_links": {
-            "known_answer_manifest": str(known_answer_path),
-            "evidence_preflight": str(evidence_path),
-            "validation_plan": str(validation_plan_path),
-            "smoke_report": str(smoke_path),
-        },
-    }
-    write_result(stage_status_payload, stage_status_path)
+    stage_status = _stage_status_report(
+        source,
+        output_dir,
+        case_id=case_id,
+        status="complete" if run_payload is not None else "blocked" if blocked else "planned",
+        stages=stages,
+        read_only=read_only,
+        resume=resume,
+    )
+    stage_status_path = output_dir / E01_STAGE_STATUS_OUTPUT_NAME
     stage_status_run_copy: Path | None = None
     if run_payload is not None:
         stage_status_run_copy = register_stage_status_with_run(run_dir, stage_status_path)
@@ -426,41 +468,25 @@ def run_windows11_e01_smoke(
     if run_payload and isinstance(run_payload.get("outputs"), Mapping):
         outputs["run"] = _run_output_statuses(run_payload["outputs"])
 
-    payload: dict[str, object] = {
-        "schema": "rapidforensic-e01-smoke-report-v1",
-        "profile_version": E01_SMOKE_PROFILE_VERSION,
-        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        "case_id": case_id,
-        "source_path": str(source),
-        "mode": mode,
-        "input_kind": input_kind,
-        "status": status,
-        "stages": stages,
-        "stage_status": stage_status_payload,
-        "known_answer_manifest": known_answer,
-        "evidence_preflight": evidence,
-        "report_grade_validation_plan": validation_plan,
-        "run_summary": run_payload.get("summary", {}) if run_payload else {},
-        "run_error": run_error,
-        "outputs": outputs,
-        "commercial_gap_ids": ["#22", "#64", "#85", "#90"],
-        "commercial_grade_ready": False,
-        "commercial_grade_blockers": [
+    return _smoke_report(
+        output_dir,
+        stage_status,
+        mode=mode,
+        input_kind=input_kind,
+        known_answer=known_answer,
+        evidence=evidence,
+        validation_plan=validation_plan,
+        run_summary=run_payload.get("summary", {}) if run_payload else {},
+        run_error=run_error,
+        outputs=outputs,
+        blockers=[
             "Known-answer assertions must be executed against a real Windows 11 E01 and trusted-tool outputs.",
             "Direct E01 extraction depends on libewf/Sleuth Kit availability and platform mount behavior.",
             "Report citations still require reviewer validation against original source paths, offsets, and hashes.",
         ],
-        "operator_next_steps": [
+        next_steps=[
             "Run this command against the real Windows 11 E01 on the target workstation.",
             "If triage-run is blocked, follow failure_guidance and rerun with --resume.",
             "Attach trusted-tool diff output before claiming commercial-grade E01 support.",
         ],
-    }
-    payload["outputs"]["smoke_report"] = {
-        "path": str(smoke_path),
-        "exists": True,
-        "sha256": None,
-        "hash_note": "Self-referential smoke report hash is omitted; hash the saved file externally when packaging evidence.",
-    }
-    write_result(payload, smoke_path)
-    return payload
+    )

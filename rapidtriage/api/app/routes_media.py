@@ -125,10 +125,75 @@ def stored_ocr_sidecar(store: RunJobStore, run_id: str, source_path: Path) -> di
     }
 
 
-def build_media_router(
-    store: RunJobStore,
-) -> APIRouter:
-    router = APIRouter()
+def thumbnail_response(
+    store: RunJobStore, run_id: str, path: str, row_ref: AnalysisRowRef, size: int, if_none_match: str | None
+) -> Response:
+    """The JPEG preview of an image or video (304 when the client already has it)."""
+    source_path = resolve_allowed_source_target(store, run_id, path, **row_ref)
+    # A video gets a poster frame, so the 썸네일 격자 can show films next to photographs.
+    is_video = is_video_preview_candidate(Path(source_path.name))
+    if not is_video and not is_image_preview_candidate(Path(source_path.name)):
+        raise HTTPException(status_code=415, detail="source file is not a supported image or video")
+    render = render_video_poster_jpeg if is_video else render_thumbnail_jpeg
+    try:
+        identity = source_identity(source_path)
+    except OSError as exc:
+        raise HTTPException(status_code=404, detail="source file is not readable") from exc
+    etag = thumbnail_etag(source_path, identity, size)
+    headers = {"Cache-Control": THUMBNAIL_CACHE_CONTROL, "ETag": etag}
+    if etag_matches(if_none_match, etag):
+        return Response(status_code=304, headers=headers)
+    if isinstance(source_path, ArchiveEntry):
+        # Rendered from the member's bytes each time: nothing derived from it is written to disk.
+        return Response(content=render(source_path, size), media_type="image/jpeg", headers=headers)
+    summary = get_job(store, run_id).summary or {}
+    output_value = summary.get("output_dir")
+    output_dir = Path(output_value) if isinstance(output_value, str) and output_value else None
+    if output_dir is not None and run_output_write_problem(output_dir) is not None:
+        output_dir = None  # outside the output roots / in evidence: render in memory, cache nothing
+    cache_path, data = cached_thumbnail(source_path, size, output_dir, render, identity=identity)
+    if cache_path is not None:
+        return FileResponse(cache_path, media_type="image/jpeg", headers=headers)
+    return Response(content=data or b"", media_type="image/jpeg", headers=headers)
+
+
+def source_preview(store: RunJobStore, run_id: str, path: str, row_ref: AnalysisRowRef) -> dict[str, object]:
+    """Preview of a file, folder or archive member, with stored OCR text when the image has none."""
+    if "::" in path:
+        entry = resolve_allowed_source_target(store, run_id, path, **row_ref)
+        if isinstance(entry, ArchiveEntry):
+            return build_archived_source_api_preview(run_id, entry.archive_path, entry.entry_name)
+    source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
+    if source_path.is_dir():
+        return build_directory_preview(run_id, source_path)
+    payload = build_source_preview(run_id, source_path)
+    image = payload.get("image")
+    sidecar = (image.get("ocr_sidecar") or {}) if isinstance(image, dict) else {}
+    if isinstance(image, dict) and (not sidecar.get("text") or sidecar.get("match") == "stem"):
+        stored = stored_ocr_sidecar(store, run_id, source_path)
+        if stored is not None:
+            # Reuse the OCR-batch result of this exact file instead of re-running OCR;
+            # it also outranks a text file that only shares the image's stem.
+            image["ocr_sidecar"] = stored
+    return payload
+
+
+def _image_source(store: RunJobStore, run_id: str, path: str, row_ref: AnalysisRowRef) -> Path:
+    source_path = resolve_allowed_source_file(store, run_id, path, **row_ref)
+    if not is_image_preview_candidate(source_path):
+        raise HTTPException(status_code=400, detail="source file is not a supported image preview")
+    return source_path
+
+
+def _sqlite_source(store: RunJobStore, run_id: str, path: str, row_ref: AnalysisRowRef) -> Path:
+    source_path = resolve_allowed_source_file(store, run_id, path, **row_ref)
+    if not is_sqlite_candidate(source_path):
+        raise HTTPException(status_code=400, detail="source file is not a supported SQLite database")
+    return source_path
+
+
+def _register_content_routes(router: APIRouter, store: RunJobStore) -> None:
+    """The source file itself, its thumbnail, preview, text, bytes and archive listing."""
 
     @router.get("/api/runs/{run_id}/source-file")
     def download_source_file(
@@ -155,32 +220,7 @@ def build_media_router(
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         size: int = Query(THUMBNAIL_DEFAULT_SIZE, ge=16, le=THUMBNAIL_MAX_SIZE),
     ) -> Response:
-        source_path = resolve_allowed_source_target(store, run_id, path, **row_ref)
-        # A video gets a poster frame, so the 썸네일 격자 can show films next to photographs.
-        is_video = is_video_preview_candidate(Path(source_path.name))
-        if not is_video and not is_image_preview_candidate(Path(source_path.name)):
-            raise HTTPException(status_code=415, detail="source file is not a supported image or video")
-        render = render_video_poster_jpeg if is_video else render_thumbnail_jpeg
-        try:
-            identity = source_identity(source_path)
-        except OSError as exc:
-            raise HTTPException(status_code=404, detail="source file is not readable") from exc
-        etag = thumbnail_etag(source_path, identity, size)
-        headers = {"Cache-Control": THUMBNAIL_CACHE_CONTROL, "ETag": etag}
-        if etag_matches(request.headers.get("if-none-match"), etag):
-            return Response(status_code=304, headers=headers)
-        if isinstance(source_path, ArchiveEntry):
-            # Rendered from the member's bytes each time: nothing derived from it is written to disk.
-            return Response(content=render(source_path, size), media_type="image/jpeg", headers=headers)
-        summary = get_job(store, run_id).summary or {}
-        output_value = summary.get("output_dir")
-        output_dir = Path(output_value) if isinstance(output_value, str) and output_value else None
-        if output_dir is not None and run_output_write_problem(output_dir) is not None:
-            output_dir = None  # outside the output roots / in evidence: render in memory, cache nothing
-        cache_path, data = cached_thumbnail(source_path, size, output_dir, render, identity=identity)
-        if cache_path is not None:
-            return FileResponse(cache_path, media_type="image/jpeg", headers=headers)
-        return Response(content=data or b"", media_type="image/jpeg", headers=headers)
+        return thumbnail_response(store, run_id, path, row_ref, size, request.headers.get("if-none-match"))
 
 
     @router.get("/api/runs/{run_id}/source-preview")
@@ -189,23 +229,7 @@ def build_media_router(
         path: str = Query(..., min_length=1),
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
     ) -> dict[str, object]:
-        if "::" in path:
-            entry = resolve_allowed_source_target(store, run_id, path, **row_ref)
-            if isinstance(entry, ArchiveEntry):
-                return build_archived_source_api_preview(run_id, entry.archive_path, entry.entry_name)
-        source_path = resolve_allowed_source_file(store, run_id, path, allow_directory=True, **row_ref)
-        if source_path.is_dir():
-            return build_directory_preview(run_id, source_path)
-        payload = build_source_preview(run_id, source_path)
-        image = payload.get("image")
-        sidecar = (image.get("ocr_sidecar") or {}) if isinstance(image, dict) else {}
-        if isinstance(image, dict) and (not sidecar.get("text") or sidecar.get("match") == "stem"):
-            stored = stored_ocr_sidecar(store, run_id, source_path)
-            if stored is not None:
-                # Reuse the OCR-batch result of this exact file instead of re-running OCR;
-                # it also outranks a text file that only shares the image's stem.
-                image["ocr_sidecar"] = stored
-        return payload
+        return source_preview(store, run_id, path, row_ref)
 
 
     @router.get("/api/runs/{run_id}/source-text")
@@ -266,6 +290,9 @@ def build_media_router(
             raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
 
 
+def _register_sqlite_routes(router: APIRouter, store: RunJobStore) -> None:
+    """SQLite tables and write-ahead-log rows."""
+
     @router.get("/api/runs/{run_id}/source-sqlite-table")
     def source_sqlite_table(
         run_id: str,
@@ -279,9 +306,7 @@ def build_media_router(
         order_by: str | None = Query(default=None, min_length=1),
         descending: bool = False,
     ) -> dict[str, object]:
-        source_path = resolve_allowed_source_file(store, run_id, path, **row_ref)
-        if not is_sqlite_candidate(source_path):
-            raise HTTPException(status_code=400, detail="source file is not a supported SQLite database")
+        source_path = _sqlite_source(store, run_id, path, row_ref)
         return build_sqlite_table_page(
             run_id=run_id,
             source_path=source_path,
@@ -302,9 +327,7 @@ def build_media_router(
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         max_frames: int = Query(20, ge=1, le=100),
     ) -> dict[str, object]:
-        source_path = resolve_allowed_source_file(store, run_id, path, **row_ref)
-        if not is_sqlite_candidate(source_path):
-            raise HTTPException(status_code=400, detail="source file is not a supported SQLite database")
+        source_path = _sqlite_source(store, run_id, path, row_ref)
         try:
             payload = build_sqlite_wal_preview(database_path=source_path, output_dir=None, max_frames=max_frames)
         except (SqliteWalPreviewError, OSError, sqlite3.DatabaseError) as exc:
@@ -320,6 +343,9 @@ def build_media_router(
         }
         return payload
 
+
+def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
+    """Email attachments, image galleries and media cues."""
 
     @router.get("/api/runs/{run_id}/source-email-attachment")
     def source_email_attachment(
@@ -353,9 +379,7 @@ def build_media_router(
         limit: int = Query(IMAGE_GALLERY_DEFAULT_LIMIT, ge=1, le=IMAGE_GALLERY_MAX_ITEMS),
         similarity_bucket: str | None = Query(default=None, min_length=1),
     ) -> dict[str, object]:
-        source_path = resolve_allowed_source_file(store, run_id, path, **row_ref)
-        if not is_image_preview_candidate(source_path):
-            raise HTTPException(status_code=400, detail="source file is not a supported image preview")
+        source_path = _image_source(store, run_id, path, row_ref)
         return build_image_gallery_page(
             run_id=run_id,
             anchor_path=source_path,
@@ -387,6 +411,9 @@ def build_media_router(
         )
 
 
+def _register_ocr_routes(router: APIRouter, store: RunJobStore) -> None:
+    """OCR queue and translation."""
+
     @router.get("/api/runs/{run_id}/source-ocr-queue")
     def source_ocr_queue(
         run_id: str,
@@ -395,9 +422,7 @@ def build_media_router(
         max_items: int = Query(SOURCE_OCR_QUEUE_DEFAULT_MAX_ITEMS, ge=1, le=1000),
         retry_failures: bool = False,
     ) -> dict[str, object]:
-        source_path = resolve_allowed_source_file(store, run_id, path, **row_ref)
-        if not is_image_preview_candidate(source_path):
-            raise HTTPException(status_code=400, detail="source file is not a supported image preview")
+        source_path = _image_source(store, run_id, path, row_ref)
         return build_source_ocr_queue(
             run_id=run_id,
             anchor_path=source_path,
@@ -413,9 +438,7 @@ def build_media_router(
         row_ref: AnalysisRowRef = Depends(analysis_row_ref),
         include_text: bool = True,
     ) -> dict[str, object]:
-        source_path = resolve_allowed_source_file(store, run_id, path, **row_ref)
-        if not is_image_preview_candidate(source_path):
-            raise HTTPException(status_code=400, detail="source file is not a supported image preview")
+        source_path = _image_source(store, run_id, path, row_ref)
         package = build_source_ocr_translation_package(
             run_id=run_id,
             source_path=source_path,
@@ -424,6 +447,9 @@ def build_media_router(
         package["analysis_ocr"] = stored_ocr_sidecar(store, run_id, source_path)
         return package
 
+
+def _register_metadata_routes(router: APIRouter, store: RunJobStore) -> None:
+    """File and folder metadata."""
 
     @router.get("/api/runs/{run_id}/source-metadata")
     def source_metadata(
@@ -437,4 +463,14 @@ def build_media_router(
             return build_directory_metadata(source_path)
         return build_source_metadata(source_path, include_hashes=hash)
 
+
+def build_media_router(
+    store: RunJobStore,
+) -> APIRouter:
+    router = APIRouter()
+    _register_content_routes(router, store)
+    _register_sqlite_routes(router, store)
+    _register_media_routes(router, store)
+    _register_ocr_routes(router, store)
+    _register_metadata_routes(router, store)
     return router

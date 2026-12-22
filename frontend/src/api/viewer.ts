@@ -706,13 +706,3 @@ export async function fetchSourceThumbnailBlob(
   const response = await apiResponse(sourceThumbnailUrl(runId, path, size), { signal });
   return response.blob();
 }
-
-// ---------------------------------------------------------------------------
-// Review marks
-// ---------------------------------------------------------------------------
-
-/** Canonical case-db ensure lives in api/caseDb.ts (S4); kept under the viewer's name. */
-export { ensureCaseDb as ensureRunCaseDb } from "./caseDb";
-
-/** Canonical bookmark API lives in api/collections.ts (shared with the grid's review actions). */
-export { type BookmarkBody, postBookmark } from "./collections";

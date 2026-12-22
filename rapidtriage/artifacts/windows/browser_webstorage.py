@@ -7,7 +7,7 @@ LevelDB (``*.ldb`` tables, ``*.log`` write-ahead logs), read with the bounded
 pure-Python reader in :mod:`leveldb` (the same one the messenger provider uses).
 
 Only the parts whose structure is documented are decoded; everything else is
-reported as a candidate (``browser.py`` wraps these rows as
+reported as a candidate (the ``browser`` package wraps these rows as
 ``browser-web-storage-entry`` / ``browser-web-storage-origin``):
 
 * **Origin** — the strongest fact here, and it comes from two documented places:
@@ -514,6 +514,14 @@ def _consume(
         return True
     if not user_key:
         return True
+    common = {
+        "store_kind": store_kind,
+        "value": record.value,
+        "source_path": path,
+        "source_format": source_format,
+        "recovery_method": "leveldb-record",
+        "record": record,
+    }
     if store_kind == SESSION_STORAGE:
         namespace = SESSION_NAMESPACE_RE.match(user_key)
         if namespace is not None:
@@ -533,16 +541,11 @@ def _consume(
             return False
         map_id = mapped["map_id"].decode("ascii")
         entry = _entry(
-            store_kind=store_kind,
             origin="",
             origin_source="unresolved-namespace",
             key_bytes=mapped["key"],
             binary_key=False,
-            value=record.value,
-            source_path=path,
-            source_format=source_format,
-            recovery_method="leveldb-record",
-            record=record,
+            **common,
         )
         entry["session_storage_map_id"] = map_id
         pending.append((map_id, entry))
@@ -558,16 +561,11 @@ def _consume(
             return False
         result.entries.append(
             _entry(
-                store_kind=store_kind,
                 origin=origin,
                 origin_source="leveldb-key-prefix",
                 key_bytes=key_bytes,
                 binary_key=False,
-                value=record.value,
-                source_path=path,
-                source_format=source_format,
-                recovery_method="leveldb-record",
-                record=record,
+                **common,
             )
         )
         return True
@@ -575,16 +573,11 @@ def _consume(
         return False
     result.entries.append(
         _entry(
-            store_kind=store_kind,
             origin=directory_origin,
             origin_source="directory-name" if directory_origin else "unparsed",
             key_bytes=user_key,
             binary_key=True,
-            value=record.value,
-            source_path=path,
-            source_format=source_format,
-            recovery_method="leveldb-record",
-            record=record,
+            **common,
         )
     )
     return True

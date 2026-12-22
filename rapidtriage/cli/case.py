@@ -30,23 +30,26 @@ from ..core.report_number_check import check_report_numbers
 from ..core.run import RunModeError
 from ..core.sample_case import SampleCaseError, create_sample_case, run_sample_workflow
 from .helpers import (
-        build_source_read_review_note,
-        load_source_read_review_package,
-        resolve_reviewer_identity,
+    build_source_read_review_note,
+    load_source_read_review_package,
+    optional_path,
+    print_json,
+    resolve_reviewer_identity,
+    resolved_path,
 )
 
 
 def handle_case(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        case_path = Path(args.case_json).expanduser().resolve()
+        case_path = resolved_path(args.case_json)
         if args.show:
             try:
                 payload = load_case_payload(case_path)
             except (FileNotFoundError, CaseBookmarkError) as exc:
                 parser.error(str(exc))
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
             return 0
 
-        source_path = Path(args.source).expanduser().resolve() if args.source else None
+        source_path = optional_path(args.source)
         try:
             payload = create_or_update_case_payload(
                 case_path,
@@ -58,7 +61,7 @@ def handle_case(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
                 tags=args.tag or [],
                 note=args.note,
                 review_status=args.review_status,
-                include_in_report=args.include_in_report if args.include_in_report else None,
+                include_in_report=args.include_in_report or None,
             )
         except (FileNotFoundError, CaseBookmarkError) as exc:
             parser.error(str(exc))
@@ -90,16 +93,16 @@ def handle_case(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_
 def handle_case_backup(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_case_backup(
-                database_path=Path(args.database).expanduser().resolve(),
-                output_dir=Path(args.output_dir).expanduser().resolve(),
+                database_path=resolved_path(args.database),
+                output_dir=resolved_path(args.output_dir),
                 overwrite=args.overwrite,
             )
         except (BackupError, OSError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
-            print(f"Saved case backup manifest: {Path(args.output_dir).expanduser().resolve() / 'rapidtriage-case-backup-manifest.json'}")
+            print(f"Saved case backup manifest: {resolved_path(args.output_dir) / 'rapidtriage-case-backup-manifest.json'}")
             print(f"Copied files: {payload['copied_count']}")
         return 0
 
@@ -108,14 +111,14 @@ def handle_case_backup(args: argparse.Namespace, parser: argparse.ArgumentParser
 def handle_case_restore(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = restore_case_backup(
-                manifest_path=Path(args.manifest).expanduser().resolve(),
-                output_path=Path(args.output).expanduser().resolve(),
+                manifest_path=resolved_path(args.manifest),
+                output_path=resolved_path(args.output),
                 overwrite=args.overwrite,
             )
         except (BackupError, OSError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Restored case database: {payload['restored_database']}")
             print(f"Hash verified: {payload['hash_verified']}")
@@ -124,7 +127,7 @@ def handle_case_restore(args: argparse.Namespace, parser: argparse.ArgumentParse
 
 
 def handle_case_acquisition(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        database = open_case_database(Path(args.database).expanduser().resolve())
+        database = open_case_database(resolved_path(args.database))
         try:
             if args.list:
                 records = database.list_acquisition_metadata(args.case_id)
@@ -158,7 +161,7 @@ def handle_case_acquisition(args: argparse.Namespace, parser: argparse.ArgumentP
         except CaseDatabaseError as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         elif args.list:
             print(f"Acquisition metadata records: {payload['record_count']}")
             for record in payload["records"]:
@@ -172,8 +175,51 @@ def handle_case_acquisition(args: argparse.Namespace, parser: argparse.ArgumentP
 
 
 
+def _required_case_id(args: argparse.Namespace, parser: argparse.ArgumentParser, option: str) -> str:
+    case_id = args.case_id or args.create_case
+    if not case_id:
+        parser.error(f"--case-id or --create-case is required with {option}")
+    return case_id
+
+
+def _print_case_db_summary(payload: dict[str, object]) -> None:
+    print(f"Initialized case DB: {payload['database']}")
+    print(f"Schema version: {payload['schema_version']}")
+    created_case = payload["created_case"]
+    if created_case:
+        print(f"Created case: {created_case['case_id']}")
+    imported_run = payload["imported_run"]
+    if imported_run:
+        print(f"Imported run into case: {imported_run['case_id']}")
+        print(f"Import counts: {imported_run['summary']}")
+    imported_vsc_compare = payload["imported_vsc_compare"]
+    if imported_vsc_compare:
+        print(f"Imported VSC compare into case: {imported_vsc_compare['case_id']}")
+        print(f"VSC import counts: {imported_vsc_compare['summary']}")
+    imported_worker_jsonl = payload["imported_worker_jsonl"]
+    if imported_worker_jsonl:
+        print(f"Imported worker JSONL into case: {imported_worker_jsonl['case_id']}")
+        print(f"Worker import counts: {imported_worker_jsonl['summary']}")
+    search_index_health = payload["search_index_health"]
+    if search_index_health:
+        print(
+            "Search index health: "
+            f"{search_index_health['status']} "
+            f"(missing={search_index_health['summary']['missing_index_rows']}, "
+            f"orphan={search_index_health['summary']['orphan_fts_rows']})"
+        )
+    rebuilt_search_indexes = payload["rebuilt_search_indexes"]
+    if rebuilt_search_indexes:
+        print(f"Rebuilt search indexes: {rebuilt_search_indexes['status']}")
+    cases = payload["cases"]
+    if cases:
+        print(f"Cases: {len(cases)}")
+        for case in cases:
+            print(f"- {case['case_id']}: {case['name']}")
+
+
 def handle_case_db(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        database_path = Path(args.database).expanduser().resolve()
+        database_path = resolved_path(args.database)
         try:
             database = open_case_database(database_path)
             init_payload = database.initialize()
@@ -190,7 +236,7 @@ def handle_case_db(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
                     description=args.description,
                     examiner=args.examiner,
                     organization=args.organization,
-                    case_root=Path(args.case_root).expanduser().resolve() if args.case_root else None,
+                    case_root=optional_path(args.case_root),
                 )
                 database.add_audit_event(
                     case_id=created_case.case_id,
@@ -200,41 +246,31 @@ def handle_case_db(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
                     params_json=json.dumps({"command": "case-db"}, ensure_ascii=False),
                 )
             if args.import_run:
-                import_case_id = args.case_id or args.create_case
-                if not import_case_id:
-                    parser.error("--case-id or --create-case is required with --import-run")
+                import_case_id = _required_case_id(args, parser, "--import-run")
                 imported_run = database.import_run_output(
-                    Path(args.import_run).expanduser().resolve(),
+                    resolved_path(args.import_run),
                     case_id=import_case_id,
                     case_name=args.name,
                 )
             if args.import_vsc_compare:
-                import_case_id = args.case_id or args.create_case
-                if not import_case_id:
-                    parser.error("--case-id or --create-case is required with --import-vsc-compare")
+                import_case_id = _required_case_id(args, parser, "--import-vsc-compare")
                 imported_vsc_compare = database.import_vsc_compare(
-                    Path(args.import_vsc_compare).expanduser().resolve(),
+                    resolved_path(args.import_vsc_compare),
                     case_id=import_case_id,
                     case_name=args.name,
                 )
             if args.import_worker_jsonl:
-                import_case_id = args.case_id or args.create_case
-                if not import_case_id:
-                    parser.error("--case-id or --create-case is required with --import-worker-jsonl")
+                import_case_id = _required_case_id(args, parser, "--import-worker-jsonl")
                 imported_worker_jsonl = database.import_worker_jsonl(
-                    Path(args.import_worker_jsonl).expanduser().resolve(),
+                    resolved_path(args.import_worker_jsonl),
                     case_id=import_case_id,
                     case_name=args.name,
                 )
             if args.search_index_health:
-                health_case_id = args.case_id or args.create_case
-                if not health_case_id:
-                    parser.error("--case-id or --create-case is required with --search-index-health")
+                health_case_id = _required_case_id(args, parser, "--search-index-health")
                 search_index_health = database.search_index_health(health_case_id)
             if args.rebuild_search_indexes:
-                rebuild_case_id = args.case_id or args.create_case
-                if not rebuild_case_id:
-                    parser.error("--case-id or --create-case is required with --rebuild-search-indexes")
+                rebuild_case_id = _required_case_id(args, parser, "--rebuild-search-indexes")
                 rebuilt_search_indexes = database.rebuild_search_indexes(rebuild_case_id)
                 search_index_health = rebuilt_search_indexes["after"]
             cases = database.list_cases() if args.list or created_case is not None else []
@@ -254,40 +290,15 @@ def handle_case_db(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
             "cases": [case.to_dict() for case in cases],
         }
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
-            print(f"Initialized case DB: {database_path}")
-            print(f"Schema version: {payload['schema_version']}")
-            if created_case:
-                print(f"Created case: {created_case.case_id}")
-            if imported_run:
-                print(f"Imported run into case: {imported_run['case_id']}")
-                print(f"Import counts: {imported_run['summary']}")
-            if imported_vsc_compare:
-                print(f"Imported VSC compare into case: {imported_vsc_compare['case_id']}")
-                print(f"VSC import counts: {imported_vsc_compare['summary']}")
-            if imported_worker_jsonl:
-                print(f"Imported worker JSONL into case: {imported_worker_jsonl['case_id']}")
-                print(f"Worker import counts: {imported_worker_jsonl['summary']}")
-            if search_index_health:
-                print(
-                    "Search index health: "
-                    f"{search_index_health['status']} "
-                    f"(missing={search_index_health['summary']['missing_index_rows']}, "
-                    f"orphan={search_index_health['summary']['orphan_fts_rows']})"
-                )
-            if rebuilt_search_indexes:
-                print(f"Rebuilt search indexes: {rebuilt_search_indexes['status']}")
-            if cases:
-                print(f"Cases: {len(cases)}")
-                for case in cases:
-                    print(f"- {case.case_id}: {case.name}")
+            _print_case_db_summary(payload)
         return 0
 
 
 
 def handle_case_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        database_path = Path(args.database).expanduser().resolve()
+        database_path = resolved_path(args.database)
         try:
             resolved_keywords = resolve_keyword_packs(
                 args.keyword,
@@ -323,9 +334,9 @@ def handle_case_search(args: argparse.Namespace, parser: argparse.ArgumentParser
         except CaseDatabaseError as exc:
             parser.error(str(exc))
         if args.output:
-            write_result(payload, Path(args.output).expanduser().resolve())
+            write_result(payload, resolved_path(args.output))
         if args.json or args.output:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Case search matches: {payload['summary']['match_count']}")
             for match in payload["matches"]:
@@ -339,11 +350,11 @@ def handle_case_search(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 def handle_case_review(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
-            database = open_case_database(Path(args.database).expanduser().resolve())
+            database = open_case_database(resolved_path(args.database))
             review_note_parts = [args.note.strip()] if args.note else []
             source_citation_package = None
             if args.source_read_json:
-                source_citation_package = load_source_read_review_package(Path(args.source_read_json).expanduser().resolve())
+                source_citation_package = load_source_read_review_package(resolved_path(args.source_read_json))
                 review_note_parts.append(build_source_read_review_note(source_citation_package))
             payload = database.mark_review(
                 case_id=args.case_id,
@@ -363,7 +374,7 @@ def handle_case_review(args: argparse.Namespace, parser: argparse.ArgumentParser
         except (CaseDatabaseError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved review mark: {payload['citation_id']}")
             print(f"Target: {payload['target_type']}:{payload['target_id']}")
@@ -374,7 +385,7 @@ def handle_case_review(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 def handle_case_db_report(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
-            database = open_case_database(Path(args.database).expanduser().resolve())
+            database = open_case_database(resolved_path(args.database))
             payload = database.export_reviewed_items(
                 case_id=args.case_id,
                 include_all=args.include_all,
@@ -383,9 +394,9 @@ def handle_case_db_report(args: argparse.Namespace, parser: argparse.ArgumentPar
         except CaseDatabaseError as exc:
             parser.error(str(exc))
         if args.output:
-            write_result(payload, Path(args.output).expanduser().resolve())
+            write_result(payload, resolved_path(args.output))
         if args.json or args.output:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Case DB report candidates: {payload['summary']['exported_item_count']}")
             for item in payload["items"]:
@@ -398,7 +409,7 @@ def handle_case_db_report(args: argparse.Namespace, parser: argparse.ArgumentPar
 
 
 def handle_case_export_uco(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-    database_path = Path(args.database).expanduser().resolve()
+    database_path = resolved_path(args.database)
     if not database_path.is_file():
         parser.error(f"case database not found: {database_path}")
     try:
@@ -406,13 +417,13 @@ def handle_case_export_uco(args: argparse.Namespace, parser: argparse.ArgumentPa
         payload = export_case_uco_jsonld(
             database,
             case_id=args.case_id,
-            output=Path(args.output).expanduser().resolve() if args.output else None,
+            output=optional_path(args.output),
             max_rows=args.max_rows,
         )
     except (CaseDatabaseError, CaseExportError, OSError) as exc:
         parser.error(str(exc))
     if args.json:
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        print_json(payload)
     else:
         summary = payload["summary"]
         print(f"Saved CASE/UCO JSON-LD export: {payload['output']}")
@@ -441,7 +452,7 @@ def handle_cross_case_correlate(args: argparse.Namespace, parser: argparse.Argum
         parser.error(str(exc))
     payload["output"] = str(output_path)
     if args.json:
-        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        print_json(payload)
     else:
         summary = payload["summary"]
         print(f"Saved cross-case correlation report: {output_path}")
@@ -458,7 +469,7 @@ def handle_cross_case_correlate(args: argparse.Namespace, parser: argparse.Argum
 
 
 def handle_case_catalog(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        catalog = CaseCatalog(Path(args.catalog).expanduser().resolve())
+        catalog = CaseCatalog(resolved_path(args.catalog))
         added_case = None
         exported = None
         imported = None
@@ -467,7 +478,7 @@ def handle_case_catalog(args: argparse.Namespace, parser: argparse.ArgumentParse
                 if not args.case_id:
                     parser.error("--case-id is required with --add-run")
                 added_case = catalog.add_run(
-                    run_output=Path(args.add_run).expanduser().resolve(),
+                    run_output=resolved_path(args.add_run),
                     case_id=args.case_id,
                     name=args.name,
                     description=args.description,
@@ -475,10 +486,10 @@ def handle_case_catalog(args: argparse.Namespace, parser: argparse.ArgumentParse
                     organization=args.organization,
                 )
             if args.export:
-                archive = Path(args.archive).expanduser().resolve() if args.archive else Path(f"{args.export}.zip").resolve()
+                archive = resolved_path(args.archive) if args.archive else Path(f"{args.export}.zip").resolve()
                 exported = catalog.export_case(case_id=args.export, output_zip=archive)
             if args.import_archive:
-                imported = catalog.import_archive(Path(args.import_archive).expanduser().resolve())
+                imported = catalog.import_archive(resolved_path(args.import_archive))
             cases = catalog.list_cases() if args.list or not any([added_case, exported, imported]) else []
         except CaseCatalogError as exc:
             parser.error(str(exc))
@@ -491,7 +502,7 @@ def handle_case_catalog(args: argparse.Namespace, parser: argparse.ArgumentParse
             "cases": cases,
         }
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             if added_case:
                 print(f"Added case: {added_case['case_id']}")
@@ -508,7 +519,7 @@ def handle_case_catalog(args: argparse.Namespace, parser: argparse.ArgumentParse
 
 
 def handle_sample(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        output_dir = Path(args.output_dir).expanduser().resolve()
+        output_dir = resolved_path(args.output_dir)
         try:
             payload = (
                 run_sample_workflow(output_dir, mode=args.mode, overwrite=args.overwrite, read_only=args.read_only)
@@ -518,7 +529,7 @@ def handle_sample(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
         except (SampleCaseError, RunModeError, OSError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Created sample evidence: {payload['evidence_root']}")
             print(f"Saved expected output guide: {payload['expected']}")
@@ -534,9 +545,9 @@ def handle_sample(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
 def handle_bundle(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_submission_bundle(
-                case_json=Path(args.case_json).expanduser().resolve(),
-                output_dir=Path(args.output_dir).expanduser().resolve(),
-                allowed_roots=[Path(path).expanduser().resolve() for path in args.allowed_root],
+                case_json=resolved_path(args.case_json),
+                output_dir=resolved_path(args.output_dir),
+                allowed_roots=[resolved_path(path) for path in args.allowed_root],
                 include_all=args.include_all,
                 max_items=args.max_items,
                 title=args.title,
@@ -544,7 +555,7 @@ def handle_bundle(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
         except (BundleError, CaseBookmarkError, OSError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved bundle manifest: {payload['outputs']['manifest']}")
             print(f"Saved bundle archive: {payload['outputs']['archive']}")
@@ -565,7 +576,7 @@ def handle_report_numbers(args: argparse.Namespace, parser: argparse.ArgumentPar
             parser.error(str(exc))
         result = check_report_numbers(markdown, records)
         if args.json:
-            print(json.dumps(result, ensure_ascii=False, indent=2))
+            print_json(result)
         else:
             bound = result["bound"]
             print(f"verdict: {result['verdict']} ({len(bound)} bound lines, records: {', '.join(result['records']) or 'none'})")

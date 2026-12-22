@@ -8,7 +8,8 @@ import { registerCaseCommands } from "../case/commands";
 import { useCaseDialogs } from "../case/dialogs";
 import { mockFetch, type RecordedCall, renderWithQuery } from "../case/testUtils";
 import { ProcessPage } from "../stages/ProcessStage";
-import { CARD_IDS, CaseDashboard, DEFAULT_COLLAPSED_CARDS } from "./CaseDashboard";
+import { CaseDashboard } from "./CaseDashboard";
+import { CARD_IDS, DEFAULT_COLLAPSED_CARDS } from "./cardCatalog";
 
 const run = {
   run_id: "r1",

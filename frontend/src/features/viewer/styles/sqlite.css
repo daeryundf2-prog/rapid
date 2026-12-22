@@ -1,0 +1,68 @@
+/* SQLite ------------------------------------------------------------------ */
+
+.sqlite-wal {
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--ok);
+  border-radius: 4px;
+  background: var(--bg-raised);
+}
+
+.sqlite-wal.is-warning {
+  border-left-color: var(--warn);
+}
+
+.sqlite-wal-title {
+  margin: 0;
+  font-weight: 600;
+}
+
+.sqlite-body {
+  display: grid;
+  grid-template-columns: minmax(9em, 14em) 1fr;
+  gap: var(--space-3);
+  min-height: 0;
+}
+
+.sqlite-tables ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sqlite-table-button {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.sqlite-table-button small {
+  color: var(--text-muted);
+}
+
+.sqlite-table-button[aria-current="true"] {
+  background: var(--bg-raised);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.sqlite-rows {
+  min-width: 0;
+}
+
+.sqlite-pager {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  color: var(--text-muted);
+}

@@ -10,7 +10,7 @@ from rapidtriage.core import files
 class TextComparisonMemoryTests(unittest.TestCase):
     def test_token_and_length_filters_allocate_no_character_tables(self):
         texts = ["alpha beta gamma", "gamma beta alpha", "z" * 256]
-        with patch.object(files, "Counter", side_effect=AssertionError("allocated character table")):
+        with patch.object(files.text_duplicates, "Counter", side_effect=AssertionError("allocated character table")):
             result = files.python_near_duplicate_pairs(
                 texts, [set(text.split()) for text in texts], min_similarity=0.82, ratio_char_budget=1000,
             )
@@ -32,7 +32,7 @@ class TextComparisonMemoryTests(unittest.TestCase):
         tokens = [set(text.split()) for text in texts]
         pair_count = len(texts) * (len(texts) - 1) // 2
         for limit, expected_completed in ((len(texts[0]), 0), (10000, pair_count)):
-            with self.subTest(limit=limit), patch.object(files, "_WorkLimitedMatcher", TrackedMatcher):
+            with self.subTest(limit=limit), patch.object(files.text_duplicates, "_WorkLimitedMatcher", TrackedMatcher):
                 peak = 0
                 result = files.python_near_duplicate_pairs(
                     texts, tokens, min_similarity=0.82, ratio_char_budget=10000, ratio_pair_work_limit=limit,

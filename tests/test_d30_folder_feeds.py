@@ -78,7 +78,7 @@ class FolderFeedTests(unittest.TestCase):
             revision.replace(feed)
             return build_bindings(**kwargs)
 
-        with patch.object(run, "run_stage_reuse_bindings", side_effect=replace_member):
+        with patch.object(run.stages, "run_stage_reuse_bindings", side_effect=replace_member):
             with self.assertRaisesRegex((ValueError, OSError), "changed|identity|revision"):
                 self.run_case()
         progress = self.read_output("rapidtriage-run-progress.json")
@@ -139,7 +139,7 @@ class FolderFeedTests(unittest.TestCase):
                 files[0].write_bytes(b"revised synthetic archive")
             return bindings(**kwargs)
 
-        with patch.object(run, "run_stage_reuse_bindings", side_effect=change_archive):
+        with patch.object(run.stages, "run_stage_reuse_bindings", side_effect=change_archive):
             with self.assertRaisesRegex((ValueError, OSError), "changed"):
                 self.run_case()
         progress = self.read_output("rapidtriage-run-progress.json")
@@ -195,7 +195,7 @@ class FolderFeedTests(unittest.TestCase):
             self.feeds[0].write_text("1" * 64 + "\n", encoding="utf-8")
             return result
 
-        with patch.object(run, "audited_run_outputs", side_effect=inventory_with_revision):
+        with patch.object(run.report_stage, "audited_run_outputs", side_effect=inventory_with_revision):
             with self.assertRaisesRegex(OSError, "changed"):
                 self.run_case()
         self.assertEqual(self.read_output("rapidtriage-run-progress.json")["status"], "failed")
@@ -212,7 +212,7 @@ class FolderFeedTests(unittest.TestCase):
             (self.folder / "subdir" / ".DS_Store").write_bytes(b"synthetic finder state")
             return result
 
-        with patch.object(run, "audited_run_outputs", side_effect=inventory_with_finder):
+        with patch.object(run.report_stage, "audited_run_outputs", side_effect=inventory_with_finder):
             self.run_case()
         self.assertEqual(self.read_output("rapidtriage-run-progress.json")["status"], "completed")
         notes = self.read_output("rapidtriage-run-audit.json")["provenance"]["notes"]
@@ -220,7 +220,7 @@ class FolderFeedTests(unittest.TestCase):
 
     def test_retry_after_an_unrelated_file_appears_in_the_feed_folder_is_accepted(self):
         from rapidtriage.api.app.models import RunCreateRequest
-        from rapidtriage.api.app.routes_runs import (
+        from rapidtriage.api.app.run_inputs import (
             check_retry_paths,
             run_request_from_body,
         )

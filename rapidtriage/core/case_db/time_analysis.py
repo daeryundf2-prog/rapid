@@ -26,22 +26,7 @@ from .trusted_diffs import (
     missing_timezone_validation_trusted_diff,
     timezone_validation_core_accuracy_gates,
 )
-
-__all__ = [
-    "attach_clock_skew_warning_row_hash",
-    "attach_timezone_sample_row_hash",
-    "build_clock_skew_analysis",
-    "build_clock_skew_baseline_manifest",
-    "build_clock_skew_range_matrix",
-    "build_clock_skew_report_grade_validation_plan",
-    "build_time_semantics_manifest",
-    "build_timezone_normalization_manifest",
-    "build_timezone_parser_assumption_matrix",
-    "build_timezone_report_grade_validation_plan",
-    "build_timezone_validation",
-    "parse_event_timestamp",
-    "timezone_clock_functional_profile",
-]
+from .validation_plans import blocked_slot, external_slot, ready_slot
 
 
 def attach_timezone_sample_row_hash(sample: Mapping[str, object]) -> dict[str, object]:
@@ -176,81 +161,72 @@ def build_timezone_report_grade_validation_plan(
         else {}
     )
     ready_slots = [
-        {
-            "slot_id": "event-timezone-inventory",
-            "status": "complete",
-            "evidence": {
+        ready_slot(
+            "event-timezone-inventory",
+            {
                 "event_count": event_count,
                 "missing_timezone_count": missing_timezone_count,
                 "timezone_counts": dict(timezone_manifest.get("timezone_counts") or {}),
             },
-        },
-        {
-            "slot_id": "timestamp-sample-row-hashes",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "timestamp-sample-row-hashes",
+            {
                 "sample_count": len(samples),
                 "sample_row_hash_count": sum(1 for value in sample_row_hashes if value),
             },
-        },
-        {
-            "slot_id": "timezone-normalization-manifest",
-            "status": "complete",
-            "evidence": {"manifest_hash": str(timezone_manifest.get("manifest_hash") or "")},
-        },
-        {
-            "slot_id": "parser-assumption-matrix",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "timezone-normalization-manifest",
+            {"manifest_hash": str(timezone_manifest.get("manifest_hash") or "")},
+        ),
+        ready_slot(
+            "parser-assumption-matrix",
+            {
                 "matrix_hash": str(timezone_manifest.get("parser_assumption_matrix_hash") or ""),
                 "assumption_count": int(parser_assumption_matrix.get("assumption_count") or 0),
             },
-        },
-        {
-            "slot_id": "time-semantics-manifest",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "time-semantics-manifest",
+            {
                 "manifest_hash": str(time_semantics_manifest.get("manifest_hash") or ""),
                 "normalized_utc_sample_count": int(
                     time_semantics_manifest.get("normalized_utc_sample_count") or 0
                 ),
             },
-        },
-        {
-            "slot_id": "utc-assumption-and-review-warning",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "utc-assumption-and-review-warning",
+            {
                 "utc_assumption": str(timezone_manifest.get("utc_assumption") or ""),
                 "review_required": missing_timezone_count > 0,
             },
-        },
-        {
-            "slot_id": "trusted-timezone-diff-disclosure",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "trusted-timezone-diff-disclosure",
+            {
                 "trusted_diff_status": trusted_status,
                 "trusted_tool": str(trusted_diff.get("trusted_tool") or ""),
             },
-        },
+        ),
     ]
     blocking_slots: list[dict[str, object]] = []
     if event_count == 0:
         blocking_slots.append(
-            {
-                "slot_id": "case-events-present",
-                "status": "blocked",
-                "blocker": "no-case-events-for-time-validation",
-                "required_evidence": "at least one case event with an original timestamp",
-            }
+            blocked_slot(
+                "case-events-present",
+                "no-case-events-for-time-validation",
+                "at least one case event with an original timestamp",
+            )
         )
     if len([value for value in sample_row_hashes if value]) != len(samples):
         blocking_slots.append(
-            {
-                "slot_id": "timezone-sample-row-hash-completeness",
-                "status": "blocked",
-                "blocker": "timezone-sample-row-hash-completeness-required",
-                "required_evidence": "row hash for every timezone validation sample",
-            }
+            blocked_slot(
+                "timezone-sample-row-hash-completeness",
+                "timezone-sample-row-hash-completeness-required",
+                "row hash for every timezone validation sample",
+            )
         )
     if missing_timezone_count:
         blocking_slots.append(
@@ -264,63 +240,55 @@ def build_timezone_report_grade_validation_plan(
         )
     if not timezone_manifest.get("manifest_hash") or not timezone_manifest.get("parser_assumption_matrix_hash"):
         blocking_slots.append(
-            {
-                "slot_id": "timezone-normalization-manifest-complete",
-                "status": "blocked",
-                "blocker": "timezone-normalization-manifest-required",
-                "required_evidence": "timezone normalization manifest hash and parser assumption matrix hash",
-            }
+            blocked_slot(
+                "timezone-normalization-manifest-complete",
+                "timezone-normalization-manifest-required",
+                "timezone normalization manifest hash and parser assumption matrix hash",
+            )
         )
     if not time_semantics_manifest.get("manifest_hash"):
         blocking_slots.append(
-            {
-                "slot_id": "time-semantics-manifest-complete",
-                "status": "blocked",
-                "blocker": "time-semantics-manifest-required",
-                "required_evidence": "time semantics manifest with original/normalized timestamp citation fields",
-            }
+            blocked_slot(
+                "time-semantics-manifest-complete",
+                "time-semantics-manifest-required",
+                "time semantics manifest with original/normalized timestamp citation fields",
+            )
         )
     if trusted_status != "pass":
         blocking_slots.append(
-            {
-                "slot_id": "trusted-timezone-normalization-matrix-diff",
-                "status": "external-required",
-                "blocker": TIMEZONE_VALIDATION_TRUSTED_DIFF_BLOCKER_97,
-                "required_evidence": "trusted timezone matrix diff covering summary, samples, parser assumptions, and time semantics manifest",
-            }
+            external_slot(
+                "trusted-timezone-normalization-matrix-diff",
+                TIMEZONE_VALIDATION_TRUSTED_DIFF_BLOCKER_97,
+                "trusted timezone matrix diff covering summary, samples, parser assumptions, and time semantics manifest",
+            )
         )
     blocking_slots.extend(
         [
-            {
-                "slot_id": "parser-timezone-assumption-matrix",
-                "status": "external-required",
-                "blocker": "parser-timezone-assumption-matrix-required",
-                "required_evidence": "parser-family/version timezone assumption matrix reviewed for all timestamp sources",
-            },
-            {
-                "slot_id": "multi-source-timezone-reconciliation",
-                "status": "external-required",
-                "blocker": "multi-source-timezone-reconciliation-required",
-                "required_evidence": "case-level reconciliation across OS, filesystem, browser, app, cloud, and acquisition timestamps",
-            },
-            {
-                "slot_id": "timezone-known-answer-corpus",
-                "status": "external-required",
-                "blocker": "timezone-known-answer-corpus-required",
-                "required_evidence": "known-answer fixture corpus for UTC, local, offset, missing, and parser-assumed timestamps",
-            },
-            {
-                "slot_id": "daylight-saving-edge-case-corpus",
-                "status": "external-required",
-                "blocker": "daylight-saving-edge-case-corpus-required",
-                "required_evidence": "DST and ambiguous local-time edge-case corpus for supported regions",
-            },
-            {
-                "slot_id": "source-clock-baseline",
-                "status": "external-required",
-                "blocker": "source-clock-baseline-required",
-                "required_evidence": "source clock/acquisition baseline tied to #98 clock-skew analysis",
-            },
+            external_slot(
+                "parser-timezone-assumption-matrix",
+                "parser-timezone-assumption-matrix-required",
+                "parser-family/version timezone assumption matrix reviewed for all timestamp sources",
+            ),
+            external_slot(
+                "multi-source-timezone-reconciliation",
+                "multi-source-timezone-reconciliation-required",
+                "case-level reconciliation across OS, filesystem, browser, app, cloud, and acquisition timestamps",
+            ),
+            external_slot(
+                "timezone-known-answer-corpus",
+                "timezone-known-answer-corpus-required",
+                "known-answer fixture corpus for UTC, local, offset, missing, and parser-assumed timestamps",
+            ),
+            external_slot(
+                "daylight-saving-edge-case-corpus",
+                "daylight-saving-edge-case-corpus-required",
+                "DST and ambiguous local-time edge-case corpus for supported regions",
+            ),
+            external_slot(
+                "source-clock-baseline",
+                "source-clock-baseline-required",
+                "source clock/acquisition baseline tied to #98 clock-skew analysis",
+            ),
         ]
     )
     plan_core: dict[str, object] = {
@@ -560,125 +528,106 @@ def build_clock_skew_report_grade_validation_plan(
     trusted_status = str(trusted_diff.get("status") or "missing")
     warning_row_hashes = [str(warning.get("clock_skew_warning_row_hash") or "") for warning in warnings]
     ready_slots = [
-        {
-            "slot_id": "parsed-timestamp-range",
-            "status": "complete",
-            "evidence": {
+        ready_slot(
+            "parsed-timestamp-range",
+            {
                 "parsed_timestamp_count": parsed_timestamp_count,
                 "earliest_timestamp": earliest,
                 "latest_timestamp": latest,
             },
-        },
-        {
-            "slot_id": "clock-skew-warning-records",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "clock-skew-warning-records",
+            {
                 "warning_count": len(warnings),
                 "warning_row_hash_count": sum(1 for value in warning_row_hashes if value),
             },
-        },
-        {
-            "slot_id": "clock-skew-range-matrix",
-            "status": "complete",
-            "evidence": {"matrix_hash": str(clock_manifest.get("clock_skew_range_matrix_hash") or "")},
-        },
-        {
-            "slot_id": "clock-skew-baseline-manifest",
-            "status": "complete",
-            "evidence": {"manifest_hash": str(clock_manifest.get("manifest_hash") or "")},
-        },
-        {
-            "slot_id": "baseline-and-heuristic-disclosure",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "clock-skew-range-matrix",
+            {"matrix_hash": str(clock_manifest.get("clock_skew_range_matrix_hash") or "")},
+        ),
+        ready_slot("clock-skew-baseline-manifest", {"manifest_hash": str(clock_manifest.get("manifest_hash") or "")}),
+        ready_slot(
+            "baseline-and-heuristic-disclosure",
+            {
                 "baseline_required": str(clock_manifest.get("baseline_required") or ""),
                 "heuristic_only": bool(clock_manifest.get("heuristic_only")),
             },
-        },
-        {
-            "slot_id": "trusted-clock-skew-diff-disclosure",
-            "status": "complete",
-            "evidence": {
+        ),
+        ready_slot(
+            "trusted-clock-skew-diff-disclosure",
+            {
                 "trusted_diff_status": trusted_status,
                 "trusted_tool": str(trusted_diff.get("trusted_tool") or ""),
             },
-        },
+        ),
     ]
     blocking_slots: list[dict[str, object]] = []
     if parsed_timestamp_count == 0:
         blocking_slots.append(
-            {
-                "slot_id": "parsed-timestamps-present",
-                "status": "blocked",
-                "blocker": "parsed-timestamps-present-required",
-                "required_evidence": "at least one parsed case timestamp before clock-skew review",
-            }
+            blocked_slot(
+                "parsed-timestamps-present",
+                "parsed-timestamps-present-required",
+                "at least one parsed case timestamp before clock-skew review",
+            )
         )
     if len([value for value in warning_row_hashes if value]) != len(warnings):
         blocking_slots.append(
-            {
-                "slot_id": "clock-skew-warning-row-hash-completeness",
-                "status": "blocked",
-                "blocker": "clock-skew-warning-row-hash-completeness-required",
-                "required_evidence": "row hash for every exported clock-skew warning record",
-            }
+            blocked_slot(
+                "clock-skew-warning-row-hash-completeness",
+                "clock-skew-warning-row-hash-completeness-required",
+                "row hash for every exported clock-skew warning record",
+            )
         )
     if not clock_manifest.get("manifest_hash") or not clock_manifest.get("clock_skew_range_matrix_hash"):
         blocking_slots.append(
-            {
-                "slot_id": "clock-skew-baseline-manifest-complete",
-                "status": "blocked",
-                "blocker": "clock-skew-baseline-manifest-required",
-                "required_evidence": "clock-skew baseline manifest hash and range matrix hash",
-            }
+            blocked_slot(
+                "clock-skew-baseline-manifest-complete",
+                "clock-skew-baseline-manifest-required",
+                "clock-skew baseline manifest hash and range matrix hash",
+            )
         )
     if trusted_status != "pass":
         blocking_slots.append(
-            {
-                "slot_id": "trusted-clock-skew-baseline-diff",
-                "status": "external-required",
-                "blocker": CLOCK_SKEW_TRUSTED_DIFF_BLOCKER_98,
-                "required_evidence": "trusted clock-skew baseline diff covering parsed ranges, warnings, baseline manifest, and range matrix",
-            }
+            external_slot(
+                "trusted-clock-skew-baseline-diff",
+                CLOCK_SKEW_TRUSTED_DIFF_BLOCKER_98,
+                "trusted clock-skew baseline diff covering parsed ranges, warnings, baseline manifest, and range matrix",
+            )
         )
     blocking_slots.extend(
         [
-            {
-                "slot_id": "host-device-clock-baseline",
-                "status": "external-required",
-                "blocker": "host-device-clock-baseline-required",
-                "required_evidence": "host/device clock baseline captured at acquisition and tied to the evidence source",
-            },
-            {
-                "slot_id": "multi-device-skew-model",
-                "status": "external-required",
-                "blocker": "multi-device-skew-model-required",
-                "required_evidence": "case-level model reconciling skew across each host, mobile device, cloud source, and removable media source",
-            },
-            {
-                "slot_id": "trusted-external-timestamp-comparison",
-                "status": "external-required",
-                "blocker": "trusted-external-timestamp-comparison-required",
-                "required_evidence": "comparison against trusted external timestamps such as acquisition logs, server logs, NTP records, or signed communications",
-            },
-            {
-                "slot_id": "acquisition-time-baseline",
-                "status": "external-required",
-                "blocker": "acquisition-time-baseline-required",
-                "required_evidence": "acquisition-start and acquisition-end timestamps with trusted operator/device time source",
-            },
-            {
-                "slot_id": "timezone-normalization-linkage",
-                "status": "external-required",
-                "blocker": "timezone-normalization-linkage-required",
-                "required_evidence": "linkage to #97 timezone normalization output for every reportable skew conclusion",
-            },
-            {
-                "slot_id": "clock-skew-known-answer-corpus",
-                "status": "external-required",
-                "blocker": "clock-skew-known-answer-corpus-required",
-                "required_evidence": "known-answer corpus with normal, skewed, future, pre-epoch, and multi-device timestamp fixtures",
-            },
+            external_slot(
+                "host-device-clock-baseline",
+                "host-device-clock-baseline-required",
+                "host/device clock baseline captured at acquisition and tied to the evidence source",
+            ),
+            external_slot(
+                "multi-device-skew-model",
+                "multi-device-skew-model-required",
+                "case-level model reconciling skew across each host, mobile device, cloud source, and removable media source",
+            ),
+            external_slot(
+                "trusted-external-timestamp-comparison",
+                "trusted-external-timestamp-comparison-required",
+                "comparison against trusted external timestamps such as acquisition logs, server logs, NTP records, or signed communications",
+            ),
+            external_slot(
+                "acquisition-time-baseline",
+                "acquisition-time-baseline-required",
+                "acquisition-start and acquisition-end timestamps with trusted operator/device time source",
+            ),
+            external_slot(
+                "timezone-normalization-linkage",
+                "timezone-normalization-linkage-required",
+                "linkage to #97 timezone normalization output for every reportable skew conclusion",
+            ),
+            external_slot(
+                "clock-skew-known-answer-corpus",
+                "clock-skew-known-answer-corpus-required",
+                "known-answer corpus with normal, skewed, future, pre-epoch, and multi-device timestamp fixtures",
+            ),
         ]
     )
     plan_core: dict[str, object] = {

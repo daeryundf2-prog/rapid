@@ -16,7 +16,7 @@ token wins, a person's token running an agent records ``agent:<name>@<person>``)
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing, contextmanager, nullcontext
 from pathlib import Path
 
@@ -48,7 +48,8 @@ from ...core.case_db.case_memory import (
 from ...core.case_db.run_locator import RunLocatorIndex, canonical_run_case
 from ...core.jobs import UNCONFINED_IMPORT_MESSAGE, RunJobStore, is_unconfined_import
 from .case_workspace import CaseWorkspace
-from .helpers import get_job, run_not_finished_message, run_output_dir_or_none
+from .finished_runs import get_finished_job
+from .helpers import get_job, run_output_dir_or_none
 from .memory_sources import RunRows, check_source, memory_sources
 from .models import RunCaseDbEnsureRequest
 from .routes_actions import (
@@ -124,22 +125,151 @@ def _read_only(database_path: Path) -> Iterator[sqlite3.Connection | None]:
         connection.close()
 
 
+def _outputs_of(summary: Mapping[str, object]) -> dict[str, object]:
+    outputs = summary.get("outputs")
+    return outputs if isinstance(outputs, dict) else {}
+
+
+def close_memory_entry(store: RunJobStore, run_id: str, citation_id: str, request: MemoryCloseRequest, action: str) -> dict[str, object]:
+    actor = actor_reviewer(request.actor)
+    summary = get_finished_job(store, run_id).summary
+    database_path, case_id = canonical_run_case(summary, run_id)
+    if not database_path.is_file():
+        raise HTTPException(status_code=404, detail=f"메모 항목을 찾을 수 없습니다: {citation_id}")
+    try:
+        reason = clean_reason(request.reason if action == "withdraw" else (request.note or request.reason))
+        with CaseDatabase(database_path).write_transaction() as connection:
+            entry = close_entry(connection, case_id, citation_id, action=action, actor=actor, reason=reason)
+    except CaseMemoryError as exc:
+        raise memory_http_error(exc) from exc
+    except CaseDatabaseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"command": f"memory.{action}", "run_id": run_id, "case_id": case_id, **entry}
+
+
+def read_memory_entry(store: RunJobStore, run_id: str, citation_id: str, *, verify: bool) -> dict[str, object]:
+    """One entry; ``verify`` re-reads its source rows and checks its stored hashes."""
+    summary = get_finished_job(store, run_id).summary
+    database_path, case_id = canonical_run_case(summary, run_id)
+    with _read_only(database_path) as connection:
+        if connection is None:
+            raise HTTPException(status_code=404, detail=f"메모 항목을 찾을 수 없습니다: {citation_id}")
+        try:
+            entry = get_entry(connection, case_id, citation_id)
+            tampered = integrity_warnings(connection, case_id, citation_id) if verify else []
+        except CaseMemoryError as exc:
+            raise memory_http_error(exc) from exc
+    payload: dict[str, object] = {"command": "memory.get", "run_id": run_id, "case_id": case_id, **entry}
+    if verify:
+        rows = RunRows(store, run_id, run_output_dir_or_none(get_job(store, run_id)))
+        warnings: list[dict[str, object]] = [{"type": item["type"]} for item in tampered]
+        for source in entry["sources"]:  # type: ignore[union-attr]
+            source["row_check"] = check_source(rows, source)
+            if source["row_check"]["status"] != "ok":
+                warnings.append({"locator": source["locator"], "type": source["row_check"]["status"]})
+            if source["verdict_changed"]:
+                warnings.append(
+                    {"locator": source["locator"], "type": "verdict-changed", "was": source["verdict_status"] or "unreviewed",
+                     "now": source["verdict_now"]["status"], "by": source["verdict_now"]["by"], "at": source["verdict_now"]["at"]}
+                )
+        payload["verify"] = {"ok": not warnings, "checked": len(entry["sources"]), "warnings": warnings}  # type: ignore[arg-type]
+    return payload
+
+
+def write_memory(
+    store: RunJobStore,
+    ensure_case_db: Callable[[str, RunCaseDbEnsureRequest], dict[str, object]],
+    run_id: str,
+    request: MemoryWriteRequest,
+) -> dict[str, object]:
+    """Validate the entries, resolve and hash their source rows, and write them in one transaction."""
+    author = actor_reviewer(request.actor)
+    try:
+        check_entry_count(len(request.entries))
+        session_ref = clean_session_ref(request.session_ref)
+        checked = []
+        for item in request.entries:
+            kind, text, claim_level, valid_from, valid_to = validate_draft(
+                kind=item.kind, text=item.text, claim_level=item.claim_level, source_count=len(item.sources),
+                valid_from=item.valid_from, valid_to=item.valid_to,
+            )
+            checked.append(
+                MemoryDraft(kind=kind, text=text, claim_level=claim_level, valid_from=valid_from, valid_to=valid_to,
+                            supersedes=(item.supersedes or "").strip())
+            )
+    except CaseMemoryError as exc:
+        raise memory_http_error(exc) from exc
+    located = [[source.model_dump() for source in item.sources] for item in request.entries]
+    # WHY: the rows a mark would refuse are refused here too (same status and wording), before the case DB schema exists.
+    check_run_targets(store, run_id, [source for sources in located for source in sources])
+    summary = get_finished_job(store, run_id).summary
+    handle = ensure_case_db(run_id, RunCaseDbEnsureRequest())
+    database = CaseDatabase(Path(str(handle["database"])))
+    case_id = str(handle["case_id"])
+    try:
+        with database.connect() as connection:
+            index = RunLocatorIndex(connection, case_id, _outputs_of(summary), output_dir=run_output_dir_or_none(get_job(store, run_id)))
+            resolved = [resolve_run_locator_targets(sources, index.resolve) for sources in located]
+        rows = RunRows(store, run_id, run_output_dir_or_none(get_job(store, run_id)))
+        for draft, targets in zip(checked, resolved, strict=True):
+            draft.sources = memory_sources(rows, targets)
+        with database.write_transaction() as connection:
+            written = write_entries(connection, case_id, checked, author=author, session_ref=session_ref)
+    except CaseMemoryError as exc:
+        raise memory_http_error(exc) from exc
+    except CaseDatabaseError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"command": "memory.write", "run_id": run_id, "case_id": case_id, "count": len(written), "entries": written}
+
+
+def workspace_case_memory(
+    store: RunJobStore, workspace: CaseWorkspace, case_id: str, *, state: str, kind: str | None
+) -> dict[str, object]:
+    """The memory entries of every run linked to the workspace case, newest first."""
+    kinds, states = _kind_filter(kind), _state_filter(state)
+    try:
+        snapshots = workspace.intake.list_snapshots(case_id)
+    except CaseDatabaseError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    runs: list[dict[str, object]] = []
+    entries: list[dict[str, object]] = []
+    for snapshot in snapshots:
+        run_id = str(snapshot["run_id"])
+        run: dict[str, object] = {"run_id": run_id, "evidence_citation_id": snapshot.get("evidence_citation_id", "")}
+        runs.append(run)
+        try:
+            job = store.get(run_id)
+        except KeyError:
+            job = None
+        if job is None or job.summary is None:
+            run["error"] = "처리 작업을 찾을 수 없거나 아직 끝나지 않았습니다"
+            continue
+        if is_unconfined_import(job):
+            # WHY: a legacy import's summary output_dir is unproven, so its SQLite case DB is never read as this case's evidence notes.
+            run["error"] = UNCONFINED_IMPORT_MESSAGE
+            continue
+        database_path, run_case = canonical_run_case(job.summary, run_id)
+        run["run_case_id"] = run_case
+        try:
+            with _read_only(database_path) as connection:
+                found = (
+                    list_entries(connection, run_case, kinds=kinds, states=states)
+                    if connection is not None
+                    else []
+                )
+        except HTTPException as exc:
+            # WHY: one run's unreadable SQLite case DB is reported on that run, like a run that cannot be found; the other runs' notes still show.
+            run["error"] = str(exc.detail)
+            continue
+        run["entry_count"] = len(found)
+        entries.extend({**entry, "run_id": run_id, "run_case_id": run_case} for entry in found)
+    entries.sort(key=lambda entry: (str(entry["created_at"]), str(entry["citation_id"])), reverse=True)
+    return {"command": "case.memory", "case_id": case_id, "read_only": True, "runs": runs, "count": len(entries), "entries": entries}
+
+
 def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace: CaseWorkspace) -> APIRouter:
     router = APIRouter()
     ensure_case_db = _endpoint(case_db_router, "ensure_run_case_db")
-
-    def finished(run_id: str) -> Mapping[str, object]:
-        job = get_job(store, run_id)
-        if job.summary is None:
-            raise HTTPException(status_code=409, detail=run_not_finished_message(job))
-        return job.summary
-
-    def output_dir_of(run_id: str) -> Path | None:
-        return run_output_dir_or_none(get_job(store, run_id))
-
-    def outputs_of(summary: Mapping[str, object]) -> dict[str, object]:
-        outputs = summary.get("outputs")
-        return outputs if isinstance(outputs, dict) else {}
 
     @router.get("/api/runs/{run_id}/memory/brief")
     def memory_brief(
@@ -147,7 +277,7 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
         budget_tokens: int = Query(BRIEF_DEFAULT_TOKENS, ge=BRIEF_MIN_TOKENS, le=BRIEF_MAX_TOKENS),
         since: str | None = Query(None, max_length=120),
     ) -> dict[str, object]:
-        summary = finished(run_id)
+        summary = get_finished_job(store, run_id).summary
         database_path, case_id = canonical_run_case(summary, run_id)
         with _read_only(database_path) as connection:
             try:
@@ -166,7 +296,7 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
         state: str = Query("active", max_length=80),
         limit: int = Query(20, ge=1, le=SEARCH_LIMIT_MAX),
     ) -> dict[str, object]:
-        summary = finished(run_id)
+        summary = get_finished_job(store, run_id).summary
         database_path, case_id = canonical_run_case(summary, run_id)
         kinds, states = _kind_filter(kind), _state_filter(state)
         entries: list[dict[str, object]] = []
@@ -189,99 +319,23 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
 
     @router.get("/api/runs/{run_id}/memory/{citation_id}")
     def memory_get(run_id: str, citation_id: str, verify: bool = True) -> dict[str, object]:
-        summary = finished(run_id)
-        database_path, case_id = canonical_run_case(summary, run_id)
-        with _read_only(database_path) as connection:
-            if connection is None:
-                raise HTTPException(status_code=404, detail=f"메모 항목을 찾을 수 없습니다: {citation_id}")
-            try:
-                entry = get_entry(connection, case_id, citation_id)
-                tampered = integrity_warnings(connection, case_id, citation_id) if verify else []
-            except CaseMemoryError as exc:
-                raise memory_http_error(exc) from exc
-        payload: dict[str, object] = {"command": "memory.get", "run_id": run_id, "case_id": case_id, **entry}
-        if verify:
-            rows = RunRows(store, run_id, output_dir_of(run_id))
-            warnings: list[dict[str, object]] = [{"type": item["type"]} for item in tampered]
-            for source in entry["sources"]:  # type: ignore[union-attr]
-                source["row_check"] = check_source(rows, source)
-                if source["row_check"]["status"] != "ok":
-                    warnings.append({"locator": source["locator"], "type": source["row_check"]["status"]})
-                if source["verdict_changed"]:
-                    warnings.append(
-                        {"locator": source["locator"], "type": "verdict-changed", "was": source["verdict_status"] or "unreviewed",
-                         "now": source["verdict_now"]["status"], "by": source["verdict_now"]["by"], "at": source["verdict_now"]["at"]}
-                    )
-            payload["verify"] = {"ok": not warnings, "checked": len(entry["sources"]), "warnings": warnings}  # type: ignore[arg-type]
-        return payload
+        return read_memory_entry(store, run_id, citation_id, verify=verify)
 
     @router.post("/api/runs/{run_id}/memory")
     def memory_write(run_id: str, request: MemoryWriteRequest) -> dict[str, object]:
-        author = actor_reviewer(request.actor)
-        try:
-            check_entry_count(len(request.entries))
-            session_ref = clean_session_ref(request.session_ref)
-            checked = []
-            for item in request.entries:
-                kind, text, claim_level, valid_from, valid_to = validate_draft(
-                    kind=item.kind, text=item.text, claim_level=item.claim_level, source_count=len(item.sources),
-                    valid_from=item.valid_from, valid_to=item.valid_to,
-                )
-                checked.append(
-                    MemoryDraft(kind=kind, text=text, claim_level=claim_level, valid_from=valid_from, valid_to=valid_to,
-                                supersedes=(item.supersedes or "").strip())
-                )
-        except CaseMemoryError as exc:
-            raise memory_http_error(exc) from exc
-        located = [[source.model_dump() for source in item.sources] for item in request.entries]
-        # WHY: the rows a mark would refuse are refused here too (same status and wording), before the case DB schema exists.
-        check_run_targets(store, run_id, [source for sources in located for source in sources])
-        summary = finished(run_id)
-        handle = ensure_case_db(run_id, RunCaseDbEnsureRequest())
-        database = CaseDatabase(Path(str(handle["database"])))
-        case_id = str(handle["case_id"])
-        try:
-            with database.connect() as connection:
-                index = RunLocatorIndex(connection, case_id, outputs_of(summary), output_dir=output_dir_of(run_id))
-                resolved = [resolve_run_locator_targets(sources, index.resolve) for sources in located]
-            rows = RunRows(store, run_id, output_dir_of(run_id))
-            for draft, targets in zip(checked, resolved, strict=True):
-                draft.sources = memory_sources(rows, targets)
-            with database.write_transaction() as connection:
-                written = write_entries(connection, case_id, checked, author=author, session_ref=session_ref)
-        except CaseMemoryError as exc:
-            raise memory_http_error(exc) from exc
-        except CaseDatabaseError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"command": "memory.write", "run_id": run_id, "case_id": case_id, "count": len(written), "entries": written}
-
-    def close(run_id: str, citation_id: str, request: MemoryCloseRequest, action: str) -> dict[str, object]:
-        actor = actor_reviewer(request.actor)
-        summary = finished(run_id)
-        database_path, case_id = canonical_run_case(summary, run_id)
-        if not database_path.is_file():
-            raise HTTPException(status_code=404, detail=f"메모 항목을 찾을 수 없습니다: {citation_id}")
-        try:
-            reason = clean_reason(request.reason if action == "withdraw" else (request.note or request.reason))
-            with CaseDatabase(database_path).write_transaction() as connection:
-                entry = close_entry(connection, case_id, citation_id, action=action, actor=actor, reason=reason)
-        except CaseMemoryError as exc:
-            raise memory_http_error(exc) from exc
-        except CaseDatabaseError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-        return {"command": f"memory.{action}", "run_id": run_id, "case_id": case_id, **entry}
+        return write_memory(store, ensure_case_db, run_id, request)
 
     @router.post("/api/runs/{run_id}/memory/{citation_id}/withdraw")
     def memory_withdraw(run_id: str, citation_id: str, request: MemoryCloseRequest) -> dict[str, object]:
-        return close(run_id, citation_id, request, "withdraw")
+        return close_memory_entry(store, run_id, citation_id, request, "withdraw")
 
     @router.post("/api/runs/{run_id}/memory/{citation_id}/done")
     def memory_done(run_id: str, citation_id: str, request: MemoryCloseRequest) -> dict[str, object]:
-        return close(run_id, citation_id, request, "done")
+        return close_memory_entry(store, run_id, citation_id, request, "done")
 
     @router.post("/api/runs/{run_id}/memory/{citation_id}/reopen")
     def memory_reopen(run_id: str, citation_id: str, request: MemoryCloseRequest) -> dict[str, object]:
-        return close(run_id, citation_id, request, "reopen")
+        return close_memory_entry(store, run_id, citation_id, request, "reopen")
 
     @router.get("/api/cases/{case_id}/memory")
     def case_memory(
@@ -290,44 +344,6 @@ def build_memory_router(store: RunJobStore, case_db_router: APIRouter, workspace
         kind: str | None = Query(None, max_length=80),
     ) -> dict[str, object]:
         """The notes of every run linked to the workspace case, each with the run it came from (read-only)."""
-        kinds, states = _kind_filter(kind), _state_filter(state)
-        try:
-            snapshots = workspace.intake.list_snapshots(case_id)
-        except CaseDatabaseError as exc:
-            raise HTTPException(status_code=404, detail=str(exc)) from exc
-        runs: list[dict[str, object]] = []
-        entries: list[dict[str, object]] = []
-        for snapshot in snapshots:
-            run_id = str(snapshot["run_id"])
-            run: dict[str, object] = {"run_id": run_id, "evidence_citation_id": snapshot.get("evidence_citation_id", "")}
-            runs.append(run)
-            try:
-                job = store.get(run_id)
-            except KeyError:
-                job = None
-            if job is None or job.summary is None:
-                run["error"] = "처리 작업을 찾을 수 없거나 아직 끝나지 않았습니다"
-                continue
-            if is_unconfined_import(job):
-                # WHY: a legacy import's summary output_dir is unproven, so its SQLite case DB is never read as this case's evidence notes.
-                run["error"] = UNCONFINED_IMPORT_MESSAGE
-                continue
-            database_path, run_case = canonical_run_case(job.summary, run_id)
-            run["run_case_id"] = run_case
-            try:
-                with _read_only(database_path) as connection:
-                    found = (
-                        list_entries(connection, run_case, kinds=kinds, states=states)
-                        if connection is not None
-                        else []
-                    )
-            except HTTPException as exc:
-                # WHY: one run's unreadable SQLite case DB is reported on that run, like a run that cannot be found; the other runs' notes still show.
-                run["error"] = str(exc.detail)
-                continue
-            run["entry_count"] = len(found)
-            entries.extend({**entry, "run_id": run_id, "run_case_id": run_case} for entry in found)
-        entries.sort(key=lambda entry: (str(entry["created_at"]), str(entry["citation_id"])), reverse=True)
-        return {"command": "case.memory", "case_id": case_id, "read_only": True, "runs": runs, "count": len(entries), "entries": entries}
+        return workspace_case_memory(store, workspace, case_id, state=state, kind=kind)
 
     return router

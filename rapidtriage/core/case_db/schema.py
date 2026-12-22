@@ -21,31 +21,6 @@ from .constants import (
 )
 from .intake import apply_intake_schema
 
-__all__ = [
-    "ARTIFACT_DATA_CODEC_NONE",
-    "ARTIFACT_DATA_CODEC_ZLIB",
-    "ARTIFACT_DATA_ZLIB_LEVEL",
-    "DOCUMENT_TRIGRAM_TABLE",
-    "apply_schema",
-    "artifact_data_select_sql",
-    "artifact_fts_is_external",
-    "artifact_row_data_json",
-    "assert_supported_existing_schema_version",
-    "decode_artifact_data",
-    "document_trigram_available",
-    "encode_artifact_data",
-    "ensure_case_exists",
-    "ensure_column",
-    "ensure_document_trigram_index",
-    "get_schema_version",
-    "insert_document_trigram_row",
-    "list_tables",
-    "register_case_db_functions",
-    "register_schema_extension",
-    "sqlite_supports_trigram",
-    "table_columns",
-]
-
 REVIEW_MARK_MIGRATION_COLUMNS = ("assignee", "priority", "due_at", "source_citation_package_json")
 
 # Schema extensions kept in their own modules (e.g. review_schema.py, AXIOM E3):
@@ -130,7 +105,6 @@ DOCUMENT_TRIGRAM_TABLE = "indexed_document_trigram"
 # '$.source_locator...') lookups keep working without decoding. Every
 # reader of the full data goes through artifact_row_data_json() (Python) or
 # rt_artifact_data() (SQL), selected with artifact_data_select_sql().
-ARTIFACT_DATA_CODEC_NONE = ""
 ARTIFACT_DATA_CODEC_ZLIB = "zlib"
 ARTIFACT_DATA_ZLIB_LEVEL = 1
 ARTIFACT_DATA_COLUMNS = ("data_blob", "data_codec")

@@ -1,0 +1,189 @@
+"""Windows user profile and SID attribution from evidence paths and profile files."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+from ....core.audit import compute_sha256
+from ..._walk import sorted_evidence_files
+
+
+def windows_user_profile_attribution(path: Path, *, root: Path | None = None) -> dict[str, object]:
+    resolved_path = path.resolve()
+    if root is not None:
+        try:
+            parts = list(resolved_path.relative_to(root.resolve()).parts)
+        except ValueError:
+            parts = list(resolved_path.parts)
+    else:
+        parts = list(resolved_path.parts)
+    lowered = [part.lower() for part in parts]
+    for index, part in enumerate(lowered):
+        if part == "users" and index + 1 < len(parts):
+            user_name = parts[index + 1]
+            relative_parts = parts[index + 2 :]
+            sid_candidates = profile_sid_candidates(root, user_name) if root else []
+            profile_root = root / Path(*parts[: index + 2]) if root is not None else Path(*parts[: index + 2])
+            return {
+                "profile_name": user_name,
+                "profile_root": str(profile_root),
+                "relative_path": str(Path(*relative_parts)) if relative_parts else "",
+                "attribution_basis": "path-under-users-profile",
+                "sid_candidates": sid_candidates,
+                "sid": sid_candidates[0]["sid"] if sid_candidates else "",
+                "sid_correlation_status": "profilelist-match" if sid_candidates else "profilelist-not-found",
+                "confidence": "high" if sid_candidates else "medium",
+                "validation_required": True,
+            }
+    return {
+        "profile_name": "",
+        "profile_root": "",
+        "relative_path": str(path),
+        "attribution_basis": "not-under-users-profile",
+        "sid_candidates": [],
+        "sid": "",
+        "sid_correlation_status": "not-applicable",
+        "confidence": "low",
+        "validation_required": True,
+    }
+
+
+def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: int = 80, max_bytes: int = 2 * 1024 * 1024) -> list[dict[str, object]]:
+    if root is None or not profile_name:
+        return []
+    profile_token = rf"\\users\\{re.escape(profile_name.lower())}"
+    sid_candidates: list[dict[str, object]] = []
+    scanned = 0
+    for candidate in sorted_evidence_files(root):
+        if scanned >= max_files:
+            break
+        lowered_name = candidate.name.lower()
+        lowered_path = str(candidate).lower()
+        if not (
+            (
+                lowered_name.endswith((".reg", ".txt", ".log"))
+                or lowered_name in {"software", "software.dat"}
+            )
+            and any(token in lowered_path for token in ("software", "profilelist", "registry", "system32/config"))
+        ):
+            continue
+        try:
+            if candidate.stat().st_size > max_bytes:
+                continue
+        except OSError:
+            continue
+        scanned += 1
+        if lowered_name in {"software", "software.dat"}:
+            sid_candidates.extend(profile_sid_candidates_from_native_blob(candidate, profile_token))
+        else:
+            try:
+                text = candidate.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            sid_candidates.extend(profile_sid_candidates_from_text(text, candidate, profile_token))
+    deduped: dict[str, dict[str, object]] = {}
+    for item in sid_candidates:
+        sid = str(item.get("sid") or "")
+        if sid and sid not in deduped:
+            deduped[sid] = item
+    return list(deduped.values())[:10]
+
+
+def profile_sid_candidates_from_text(text: str, source_path: Path, profile_token: str) -> list[dict[str, object]]:
+    candidates: list[dict[str, object]] = []
+    current_sid = ""
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        sid_match = re.search(r"ProfileList\\(?P<sid>S-\d-\d+(?:-\d+){1,14})", line, flags=re.IGNORECASE)
+        if sid_match:
+            current_sid = sid_match.group("sid")
+        if "profileimagepath" not in line.lower():
+            continue
+        normalized_line = line.lower().replace("/", "\\")
+        if not current_sid or not re.search(profile_token, normalized_line):
+            continue
+        candidates.append(
+            {
+                "sid": current_sid,
+                "source_path": str(source_path.resolve()),
+                "line_number": line_number,
+                "source_sha256": compute_sha256(source_path),
+                "basis": "profilelist-profileimagepath-reg-export",
+                "validation_required": True,
+            }
+        )
+    return candidates
+
+
+def profile_sid_candidates_from_native_blob(source_path: Path, profile_token: str) -> list[dict[str, object]]:
+    try:
+        blob = source_path.read_bytes()
+    except OSError:
+        return []
+    candidates: list[dict[str, object]] = []
+    profile_fragment = profile_token.replace("\\\\", "\\")
+    for encoding, text in (
+        ("utf-16le", blob.decode("utf-16le", errors="ignore")),
+        ("latin1", blob.decode("latin1", errors="ignore")),
+    ):
+        normalized_text = text.replace("\x00", "\n")
+        for candidate in profile_sid_candidates_from_text(normalized_text, source_path, profile_token):
+            candidate["basis"] = "profilelist-profileimagepath-native-string-scan"
+            candidate["encoding"] = encoding
+            annotate_native_profile_candidate_offsets(
+                candidate,
+                original_text=text,
+                encoding=encoding,
+                profile_fragment=profile_fragment,
+            )
+            candidates.append(candidate)
+        compact_text = re.sub(r"\s+", " ", normalized_text)
+        for match in re.finditer(
+            r"ProfileList\\(?P<sid>S-\d-\d+(?:-\d+){1,14}).{0,400}?ProfileImagePath.{0,400}?"
+            + profile_token,
+            compact_text,
+            flags=re.IGNORECASE,
+        ):
+            candidate = {
+                "sid": match.group("sid"),
+                "source_path": str(source_path.resolve()),
+                "line_number": None,
+                "source_sha256": compute_sha256(source_path),
+                "basis": "profilelist-profileimagepath-native-string-scan",
+                "encoding": encoding,
+                "validation_required": True,
+            }
+            annotate_native_profile_candidate_offsets(
+                candidate,
+                original_text=text,
+                encoding=encoding,
+                profile_fragment=profile_fragment,
+            )
+            candidates.append(candidate)
+    return candidates
+
+
+def annotate_native_profile_candidate_offsets(
+    candidate: dict[str, object],
+    *,
+    original_text: str,
+    encoding: str,
+    profile_fragment: str,
+) -> None:
+    sid = str(candidate.get("sid") or "")
+    candidate["sid_byte_offset"] = decoded_text_byte_offset(original_text, sid, encoding)
+    candidate["profile_path_byte_offset"] = decoded_text_byte_offset(original_text, profile_fragment, encoding)
+    candidate["offset_basis"] = "decoded-native-hive-string-offset"
+
+
+def decoded_text_byte_offset(text: str, needle: str, encoding: str) -> int | None:
+    if not needle:
+        return None
+    index = text.lower().find(needle.lower())
+    if index < 0:
+        return None
+    if encoding == "utf-16le":
+        return index * 2
+    if encoding == "latin1":
+        return index
+    return None

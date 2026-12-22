@@ -380,7 +380,7 @@ class SearchApiTests(unittest.TestCase):
 
         with (
             TestClient(auto_app, headers={"X-RapidTriage-Token": TOKEN}) as client,
-            mock.patch.object(analyses, "get_spec", side_effect=inject_carve),
+            mock.patch.object(analyses.runner, "get_spec", side_effect=inject_carve),
         ):
             response = client.post(self.url("/analyses"), json={"kind": "carve", "options": {}})
             self.assertEqual(response.status_code, 202, response.text)
@@ -424,7 +424,7 @@ class SearchApiTests(unittest.TestCase):
                         spec = get_spec(kind)
                         return replace(spec, run=run) if kind == "carve" else spec
 
-                    with mock.patch.object(analyses, "get_spec", side_effect=inject_carve):
+                    with mock.patch.object(analyses.runner, "get_spec", side_effect=inject_carve):
                         started = client.post(self.url("/analyses"), json={"kind": "carve", "options": {}})
                         self.assertEqual(started.status_code, 202, started.text)
                         analysis_id = started.json()["analysis_id"]
@@ -485,7 +485,7 @@ class SearchApiTests(unittest.TestCase):
                         return submit(scope, kind, options, **kwargs)
 
                     with (
-                        mock.patch.object(analyses, "get_spec", side_effect=inject_carve),
+                        mock.patch.object(analyses.runner, "get_spec", side_effect=inject_carve),
                         mock.patch.object(ANALYSIS_RUNNER, "submit", side_effect=delay_submission),
                     ):
                         started = client.post(self.url("/analyses"), json={"kind": "carve", "options": {}})

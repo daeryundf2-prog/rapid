@@ -4,6 +4,7 @@
  * examiner confirms and the snapshot the server stored list the same keys 1:1.
  */
 
+import { formatCount } from "../grid/gridUtils";
 import { INPUT_KINDS, RUN_MODES } from "./runForm";
 
 export interface SummaryRow {
@@ -20,7 +21,6 @@ const yesNo = (value: unknown) => (value ? "예" : "아니오");
  * summarizes a case run.
  */
 export const AUTO_OUTPUT_TEXT = "자동 (케이스 폴더 아래 · 없으면 증거 옆 rapidtriage-case-<사건 번호> 폴더)";
-const n = (value: number) => value.toLocaleString("ko-KR");
 
 /** Label + formatter for every RunCreateRequest / RunRequest key (rapidtriage/core/jobs.py). */
 const FIELDS: Record<string, { label: string; format: (value: unknown) => string }> = {
@@ -46,16 +46,19 @@ const FIELDS: Record<string, { label: string; format: (value: unknown) => string
   },
   max_extract_size_bytes: {
     label: "최대 추출 크기",
-    format: (v) => (Number(v) ? `${n(Number(v) / (1024 * 1024))} MB` : "제한 없음"),
+    format: (v) => (Number(v) ? `${formatCount(Number(v) / (1024 * 1024))} MB` : "제한 없음"),
   },
-  max_file_count: { label: "최대 파일 수", format: (v) => (Number(v) ? `${n(Number(v))}개` : "제한 없음") },
+  max_file_count: {
+    label: "최대 파일 수",
+    format: (v) => (Number(v) ? `${formatCount(Number(v))}개` : "제한 없음"),
+  },
   memory_cap_bytes: {
     label: "메모리 상한",
-    format: (v) => (Number(v) ? `${n(Math.round(Number(v) / (1024 * 1024)))} MB` : "자동"),
+    format: (v) => (Number(v) ? `${formatCount(Math.round(Number(v) / (1024 * 1024)))} MB` : "자동"),
   },
   e01_partition_start_sector: {
     label: "E01 파티션 시작 섹터",
-    format: (v) => (v === null || v === undefined || v === "" ? "자동" : n(Number(v))),
+    format: (v) => (v === null || v === undefined || v === "" ? "자동" : formatCount(Number(v))),
   },
   known_good_hash_feeds: {
     label: "알려진 정상 해시 목록",
@@ -64,7 +67,7 @@ const FIELDS: Record<string, { label: string; format: (value: unknown) => string
   hide_known_good: { label: "알려진 정상 항목 숨기기", format: yesNo },
   known_good_max_hash_bytes: {
     label: "알려진 정상 해시 상한",
-    format: (v) => (Number(v) ? `${n(Math.round(Number(v) / (1024 * 1024)))} MB` : "제한 없음"),
+    format: (v) => (Number(v) ? `${formatCount(Math.round(Number(v) / (1024 * 1024)))} MB` : "제한 없음"),
   },
   media_hash_profile: {
     label: "이미지·영상 해시 프로필",

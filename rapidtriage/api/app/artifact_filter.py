@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import sys
 import threading
-import unicodedata
 from array import array
 from collections import OrderedDict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
@@ -23,6 +22,7 @@ from .jsonl_records import (
     parse_record_line,
     payload_profiles,
 )
+from .text_filter import nfc_fold
 
 ARTIFACT_PATH_FILTER_SCAN_CAP = 2_000_000
 # Rows scanned per request by the all-kinds ``artifact_type=`` pager.
@@ -144,10 +144,6 @@ def field_matching_records(
         if matches(row):
             found.add(record_index)
     return found
-
-
-def nfc_fold(value: object) -> str:
-    return unicodedata.normalize("NFC", str(value or "")).casefold()
 
 
 def filter_artifact_page(

@@ -82,10 +82,6 @@ export const ANALYSIS_NODES: readonly AnalysisNodeDef[] = [
   },
 ];
 
-export function isAnalysisNodeId(value: unknown): value is AnalysisNodeId {
-  return typeof value === "string" && ANALYSIS_NODES.some((node) => node.id === value);
-}
-
 export function analysisNode(id: string | undefined): AnalysisNodeDef | undefined {
   return ANALYSIS_NODES.find((node) => node.id === id);
 }

@@ -402,14 +402,6 @@ PAGINATION_TRUSTED_TOOLS = {"pagination-cursor-manifest", "api-pagination-oracle
 PAGINATION_CURSOR_REPORT_GRADE_VALIDATION_PLAN_VERSION = "pagination-cursor-report-grade-validation-plan-v1"
 
 
-PAGINATION_CURSOR_REPORT_GRADE_BLOCKERS = [
-    "snapshot-isolated-database-cursors-required",
-    PAGINATION_TRUSTED_DIFF_BLOCKER_78,
-    "endpoint-wide-pagination-compatibility-required",
-    "cursor-invalidation-replay-validation-required",
-    "large-case-page-latency-validation-required",
-    "cross-client-cursor-compatibility-required",
-]
 
 
 UI_VIRTUALIZATION_TRUSTED_DIFF_BLOCKER_79 = "trusted-ui-virtualization-manifest-diff-missing"

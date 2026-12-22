@@ -79,25 +79,25 @@ def build_rearchitecture_status(*, repo_root: Path | None = None) -> dict[str, o
         ),
         content_check(
             "rust-evtx-inventory-worker",
-            root / "engines" / "rust" / "crates" / "rapid-worker" / "src" / "main.rs",
+            root / "engines" / "rust" / "crates" / "rapid-worker" / "src",
             "Rust worker can emit EVTX inventory records",
             required_markers=("evtx-inventory", "emit_evtx_inventory", "read_evtx_header"),
         ),
         content_check(
             "rust-evtx-binxml-fields",
-            root / "engines" / "rust" / "crates" / "rapid-worker" / "src" / "main.rs",
+            root / "engines" / "rust" / "crates" / "rapid-worker" / "src",
             "Rust EVTX worker promotes common BinXML fields and built-in validation-required messages",
             required_markers=("extract_binxml_fields", "render_builtin_event_message", "provider_message_resource_resolved"),
         ),
         content_check(
             "rust-evtx-chunk-streaming",
-            root / "engines" / "rust" / "crates" / "rapid-worker" / "src" / "main.rs",
+            root / "engines" / "rust" / "crates" / "rapid-worker" / "src",
             "Rust EVTX worker uses chunk-bounded parsing for large log files",
             required_markers=("parse_evtx_file_streaming", "CHUNK_SIZE", "SeekFrom::Start"),
         ),
         content_check(
             "windows-registry-native-coverage",
-            root / "rapidtriage" / "artifacts" / "windows" / "registry.py",
+            module_source(root / "rapidtriage" / "artifacts" / "windows" / "registry.py"),
             "Windows Registry/NTUSER/UsrClass triage coverage exists outside the EVTX lane",
             required_markers=(
                 "registry-key-tree-node",
@@ -108,7 +108,7 @@ def build_rearchitecture_status(*, repo_root: Path | None = None) -> dict[str, o
         ),
         content_check(
             "windows-os-account-coverage",
-            root / "rapidtriage" / "artifacts" / "windows" / "os_account.py",
+            module_source(root / "rapidtriage" / "artifacts" / "windows" / "os_account.py"),
             "Windows SAM/SECURITY account and privilege coverage exists outside the EVTX lane",
             required_markers=(
                 "windows-sam-account-candidate",
@@ -119,7 +119,7 @@ def build_rearchitecture_status(*, repo_root: Path | None = None) -> dict[str, o
         ),
         content_check(
             "windows-execution-coverage",
-            root / "rapidtriage" / "artifacts" / "windows" / "execution.py",
+            module_source(root / "rapidtriage" / "artifacts" / "windows" / "execution.py"),
             "Windows execution artifact coverage exists outside the EVTX lane",
             required_markers=("Amcache", "ShimCache", "BAM", "PowerShell"),
         ),
@@ -131,13 +131,13 @@ def build_rearchitecture_status(*, repo_root: Path | None = None) -> dict[str, o
         ),
         content_check(
             "windows-filesystem-coverage",
-            root / "rapidtriage" / "artifacts" / "windows" / "filesystem.py",
+            module_source(root / "rapidtriage" / "artifacts" / "windows" / "filesystem.py"),
             "Windows MFT/USN filesystem artifact coverage exists outside the EVTX lane",
             required_markers=("MFT", "USN", "commercial", "validation"),
         ),
         content_check(
             "browser-ai-coverage",
-            root / "rapidtriage" / "artifacts" / "windows" / "browser.py",
+            module_source(root / "rapidtriage" / "artifacts" / "windows" / "browser.py"),
             "Browser and AI-service usage artifact coverage exists outside the EVTX lane",
             required_markers=("ChatGPT", "Claude", "Gemini", "Perplexity"),
         ),
@@ -340,8 +340,21 @@ def summarize_focus_balance(plan: list[dict[str, object]]) -> dict[str, object]:
     }
 
 
+def module_source(path: Path) -> Path:
+    """``x/y.py``, or the package directory ``x/y`` when the module was split."""
+    package = path.with_suffix("")
+    return package if not path.is_file() and package.is_dir() else path
+
+
+def read_module_text(path: Path) -> str:
+    if path.is_dir():
+        files = sorted(file for file in path.rglob("*") if file.suffix in {".py", ".rs"})
+        return "\n".join(file.read_text(encoding="utf-8") for file in files)
+    return path.read_text(encoding="utf-8")
+
+
 def file_check(check_id: str, path: Path, description: str) -> dict[str, object]:
-    exists = path.is_file()
+    exists = path.is_file() if path.suffix else path.is_dir()
     return {
         "id": check_id,
         "status": "pass" if exists else "fail",
@@ -362,7 +375,7 @@ def content_check(
         result["missing_markers"] = list(required_markers)
         return result
     try:
-        text = path.read_text(encoding="utf-8")
+        text = read_module_text(path)
     except OSError as exc:
         result["status"] = "fail"
         result["error"] = str(exc)

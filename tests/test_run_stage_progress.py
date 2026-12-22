@@ -16,7 +16,7 @@ from unittest import mock
 from rapidtriage.artifacts.windows import filesystem
 from rapidtriage.core import docs as docs_module
 from rapidtriage.core.artifacts import run_artifact_collection
-from rapidtriage.core.case_db import database as database_module
+from rapidtriage.core.case_db.database import run_import
 from rapidtriage.core.docs import run_docs_search
 from rapidtriage.core.run import RunProgress
 from rapidtriage.core.run.persist import build_run_case_db
@@ -55,7 +55,7 @@ class RunProgressTaskProgressTests(unittest.TestCase):
 class WindowsFilesystemProgressTests(unittest.TestCase):
     def collect_messages(self, *, threaded: bool) -> tuple[list[str], dict]:
         messages: list[str] = []
-        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(filesystem, "PROVIDER_SCAN_REPORT_EVERY", 2):
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(filesystem.signature_mismatch, "PROVIDER_SCAN_REPORT_EVERY", 2):
             root = Path(tmp_dir) / "evidence"
             make_signature_tree(root)
             payload = run_artifact_collection(
@@ -82,7 +82,7 @@ class WindowsFilesystemProgressTests(unittest.TestCase):
 class DocsProgressTests(unittest.TestCase):
     def test_docs_search_reports_walk_extraction_and_index_phases(self) -> None:
         calls: list[tuple[int, str]] = []
-        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(docs_module, "PROVIDER_SCAN_REPORT_EVERY", 1):
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(docs_module.document_search, "PROVIDER_SCAN_REPORT_EVERY", 1):
             root = Path(tmp_dir) / "evidence"
             root.mkdir()
             for index in range(3):
@@ -106,7 +106,7 @@ class DocsProgressTests(unittest.TestCase):
 class PersistProgressTests(unittest.TestCase):
     def test_case_db_import_reports_each_phase_and_the_running_row_total(self) -> None:
         calls: list[tuple[int, str]] = []
-        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(database_module, "IMPORT_PROGRESS_INTERVAL", 1):
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(run_import, "IMPORT_PROGRESS_INTERVAL", 1):
             root = Path(tmp_dir)
             outputs = sample_outputs(root, artifact_count=10)
             out_dir = root / "run-progress"

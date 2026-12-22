@@ -42,6 +42,7 @@ from pathlib import Path
 from ...core.link_safe_walk import entry_is_directory_link
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import open_sqlite_snapshot
+from .._shared import quote_sqlite_identifier
 from .._walk import iter_evidence_paths
 from .system_extras import (
     AV_NEGATIVE,
@@ -634,15 +635,6 @@ def text_detection_records(
         rest = line[match.end() :].strip()
         fields = [field.strip() for field in rest.split("\t")] if "\t" in rest else []
         paths = [field for field in fields if WINDOWS_PATH.match(field)] if fields else TEXT_PATH.findall(rest)
-        threat = ""
-        for pattern in AV_THREAT_PATTERNS:
-            found = pattern.search(rest)
-            if found:
-                threat = found.group("threat").strip()
-                break
-        if not threat:
-            found = re.search(r"(?:악성\s*코드|위협|진단명|바이러스)\s*(?:이름|명)?\s*[:=]\s*(?P<threat>[^\t,;]+)", rest)
-            threat = found.group("threat").strip() if found else ""
         user_match = AV_USER.search(rest)
         user = (user_match.group("angle") or user_match.group("domain") or "") if user_match else ""
         action, action_label = _action(lowered)
@@ -656,7 +648,7 @@ def text_detection_records(
                 "detected_at": stamp,
                 "action": action,
                 "action_label": action_label,
-                "threat_name": threat[:200],
+                "threat_name": _threat_name(rest)[:200],
                 "object_path": paths[-1] if paths else "",
                 "process_path": paths[0] if len(paths) > 1 else "",
                 "account": user[:130],
@@ -672,8 +664,18 @@ def text_detection_records(
         yield _row(provider, resolved, details)
 
 
-def _quote(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
+def _threat_name(rest: str) -> str:
+    """Threat name of a log line: the first matching shared pattern, else a Korean ``위협명:`` style label."""
+    threat = ""
+    for pattern in AV_THREAT_PATTERNS:
+        found = pattern.search(rest)
+        if found:
+            threat = found.group("threat").strip()
+            break
+    if not threat:
+        found = re.search(r"(?:악성\s*코드|위협|진단명|바이러스)\s*(?:이름|명)?\s*[:=]\s*(?P<threat>[^\t,;]+)", rest)
+        threat = found.group("threat").strip() if found else ""
+    return threat
 
 
 def _pick(columns: list[str], words: tuple[str, ...], prefer: str = "") -> str:
@@ -735,7 +737,7 @@ def sqlite_detection_records(
         for table in tables:
             if table.lower().startswith("sqlite_"):
                 continue
-            columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({_quote(table)})")]
+            columns = [str(row[1]) for row in connection.execute(f"PRAGMA table_info({quote_sqlite_identifier(table)})")]
             names = [table.lower(), *(column.lower() for column in columns)]
             if not any(word in name for name in names for word in SQL_DETECT_WORDS):
                 continue
@@ -747,7 +749,7 @@ def sqlite_detection_records(
             threat_column = _pick(columns, ("threat", "malware", "virus", "detect"), prefer="name")
             action_column = _pick(columns, SQL_ACTION_WORDS)
             secret_columns = {column for column in columns if is_secret_column(column)}
-            cursor = connection.execute(f"SELECT rowid, * FROM {_quote(table)} LIMIT ?", (limit - len(records),))
+            cursor = connection.execute(f"SELECT rowid, * FROM {quote_sqlite_identifier(table)} LIMIT ?", (limit - len(records),))
             for row in cursor:
                 cells = dict(zip(columns, row[1:]))
                 stamp, timezone = sql_time_value(cells.get(time_column)) if time_column else ("", "")
@@ -806,4 +808,3 @@ def _error_record(provider: str, path: Path, exc: BaseException, *, product: tup
         }
     )
     return make_record(provider, DETECTION_TYPE, path, details)
-

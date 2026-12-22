@@ -3,15 +3,9 @@
 from __future__ import annotations
 
 import datetime as dt
+import sqlite3
 from dataclasses import dataclass
 
-__all__ = [
-    "CaseDatabaseError",
-    "CaseRecord",
-    "default_citation_prefix",
-    "normalize_identifier",
-    "now_iso",
-]
 
 class CaseDatabaseError(ValueError):
     """Raised when a case database operation is invalid."""
@@ -43,6 +37,21 @@ class CaseRecord:
             "created_at": self.created_at,
             "updated_at": self.updated_at,
         }
+
+
+def case_record_from_row(row: sqlite3.Row) -> CaseRecord:
+    return CaseRecord(
+        case_id=str(row["case_id"]),
+        name=str(row["name"]),
+        description=str(row["description"]),
+        examiner=str(row["examiner"]),
+        organization=str(row["organization"]),
+        case_root=str(row["case_root"]),
+        citation_prefix=str(row["citation_prefix"]),
+        status=str(row["status"]),
+        created_at=str(row["created_at"]),
+        updated_at=str(row["updated_at"]),
+    )
 
 
 def now_iso() -> str:

@@ -1,0 +1,188 @@
+"""Read the rows of a per-kind artifacts payload or output file."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator, Mapping
+from pathlib import Path
+from typing import Any
+
+from ..eventlog_channels import EVENTLOG_KIND
+from ..json_stream import iter_array_items, iter_jsonl_items, open_json
+from .expansion import _merge_profile_level, expand_profile
+from .hoist_rules import PROFILE_REF_KEY, PROFILES_PAYLOAD_KEY
+
+
+def resolve_records_path(payload: Mapping[str, object], payload_path: Path | str | None = None) -> Path | None:
+    """Locate the JSONL record stream of a per-kind artifacts payload.
+
+    Prefers ``records_path``; falls back to ``records_file`` next to the
+    payload file so relocated run directories keep working. ``None`` means
+    the payload carries its records inline in ``artifacts``.
+    """
+    raw = payload.get("records_path")
+    candidates: list[Path] = []
+    if raw:
+        candidates.append(Path(str(raw)))
+    name = payload.get("records_file")
+    if name and payload_path is not None:
+        candidates.append(Path(payload_path).expanduser().resolve().parent / str(name))
+    if not candidates:
+        return None
+    for candidate in candidates:
+        if candidate.is_file():
+            return candidate
+    return candidates[0]
+
+
+def payload_row_kernels(payload: Mapping[str, object]) -> Any:
+    """``rapidcore_native`` for an eventlog payload read with the Rust EVTX engine, else ``None``.
+
+    The engine is the payload's ``collector_options.evtx_engine``, else
+    ``RAPIDTRIAGE_EVTX_ENGINE`` (see ``evtx_engine.resolve_evtx_engine``).
+    """
+    if payload.get("kind") != EVENTLOG_KIND:
+        return None
+    from ...artifacts.windows.evtx_engine import native_row_kernels
+
+    options = payload.get("collector_options")
+    option = options.get("evtx_engine") if isinstance(options, Mapping) else None
+    return native_row_kernels(None if option is None else str(option))
+
+
+def iter_payload_records(
+    payload: Mapping[str, object],
+    *,
+    payload_path: Path | str | None = None,
+    expand: bool = True,
+    offset: int = 0,
+    limit: int | None = None,
+) -> Iterator[dict[str, object]]:
+    """Yield every artifact row of a per-kind payload (streamed when JSONL-backed).
+
+    Run outputs keep only a preview in ``artifacts`` and stream the full
+    rows to ``records_path``; standalone payloads keep all rows inline.
+    ``expand`` merges ``artifact_type_profiles`` back into each row; the
+    expanded rows share profile template objects, so treat them as
+    read-only (copy before mutating nested values).
+    """
+    profiles = payload.get(PROFILES_PAYLOAD_KEY) if expand else None
+    profiles = profiles if isinstance(profiles, Mapping) else None
+    native = payload_row_kernels(payload) if profiles else None
+    records_path = resolve_records_path(payload, payload_path)
+    if records_path is not None:
+        rows: Iterable[object] = iter_jsonl_items(records_path, offset=offset, limit=limit)
+    else:
+        inline = payload.get("artifacts")
+        inline = inline if isinstance(inline, list) else []
+        end = None if limit is None else offset + max(0, limit)
+        rows = inline[offset:end]
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if profiles and row.get(PROFILE_REF_KEY):
+            yield expand_profile(row, profiles, copy_templates=False, native=native)
+        else:
+            yield row
+
+
+def payload_record_count(payload: Mapping[str, object]) -> int:
+    """Total artifact rows of a per-kind payload (not just the inline preview)."""
+    count = payload.get("record_count")
+    if isinstance(count, int) and not isinstance(count, bool):
+        return count
+    summary = payload.get("summary")
+    if isinstance(summary, Mapping) and isinstance(summary.get("artifact_count"), int):
+        return int(summary["artifact_count"])
+    artifacts = payload.get("artifacts")
+    return len(artifacts) if isinstance(artifacts, list) else 0
+
+
+def read_artifact_output_head(path: Path | str) -> dict[str, object]:
+    """Top-level members of a per-kind artifacts output except ``artifacts``.
+
+    The (possibly multi-GB legacy) ``artifacts`` array is skipped without
+    being materialized.
+    """
+    head: dict[str, object] = {}
+    with open_json(Path(path)) as root:
+        for key, node in root.members():
+            if key == "artifacts":
+                continue
+            head[key] = node.materialize()
+    return head
+
+
+def iter_artifact_output_rows(
+    path: Path | str,
+    *,
+    expand: bool = True,
+    offset: int = 0,
+    limit: int | None = None,
+) -> Iterator[dict[str, object]]:
+    """Stream every row of a per-kind artifacts output file.
+
+    JSONL-backed outputs stream ``records_path``; legacy inline outputs
+    stream their ``artifacts`` array. Rows are profile-expanded (read-only)
+    unless ``expand`` is False.
+    """
+    path = Path(path).expanduser().resolve()
+    if not path.is_file():
+        return
+    head = read_artifact_output_head(path)
+    if head.get("records_path") or head.get("records_file"):
+        yield from iter_payload_records(head, payload_path=path, expand=expand, offset=offset, limit=limit)
+        return
+    profiles = head.get(PROFILES_PAYLOAD_KEY) if expand else None
+    profiles = profiles if isinstance(profiles, Mapping) else None
+    native = payload_row_kernels(head) if profiles else None
+    emitted = 0
+    for index, row in enumerate(iter_array_items(path, "artifacts")):
+        if index < offset:
+            continue
+        if limit is not None and emitted >= limit:
+            return
+        if not isinstance(row, dict):
+            continue
+        emitted += 1
+        if profiles and row.get(PROFILE_REF_KEY):
+            yield expand_profile(row, profiles, copy_templates=False, native=native)
+        else:
+            yield row
+
+
+def iter_artifact_output_row_views(
+    path: Path | str,
+) -> Iterator[tuple[int, dict[str, object], dict[str, object]]]:
+    """Yield ``(row_index, full_row, varying_row)`` for a per-kind artifacts output.
+
+    ``full_row`` is profile-expanded (read-only templates); ``varying_row``
+    restores codes and per-file context but leaves the per-type constant
+    templates out (``profile_ref`` kept) -- the compact form indexes store.
+    Inline (non-hoisted) outputs yield the same row twice.
+    """
+    path = Path(path).expanduser().resolve()
+    if not path.is_file():
+        return
+    head = read_artifact_output_head(path)
+    profiles = head.get(PROFILES_PAYLOAD_KEY)
+    profiles = profiles if isinstance(profiles, Mapping) else None
+    native = payload_row_kernels(head) if profiles else None
+    if head.get("records_path") or head.get("records_file"):
+        rows: Iterable[object] = iter_payload_records(head, payload_path=path, expand=False)
+    else:
+        rows = iter_array_items(path, "artifacts")
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            continue
+        if profiles and row.get(PROFILE_REF_KEY):
+            # Decode codes and restore per-file context once for both views.
+            # _merge_profile_level copies the detail dict before applying the
+            # type template, so the varying view retains its compact contents.
+            varying = expand_profile(row, profiles, copy_templates=False, include_type_templates=False, native=native)
+            full = varying.copy()
+            ref = full.pop(PROFILE_REF_KEY, None)
+            if ref is not None:
+                _merge_profile_level(full, profiles[str(ref)], copy_templates=False, native=native)
+            yield index, full, varying
+        else:
+            yield index, row, row

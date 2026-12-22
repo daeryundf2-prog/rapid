@@ -1,0 +1,130 @@
+"""Memory-output and dump names, scan bounds, indicator terms and patterns."""
+
+from __future__ import annotations
+
+import ipaddress
+import re
+
+PROVIDER_NAME = "memory-volatility-artifacts"
+PARSER_VERSION = "memory-volatility-v4"
+MEMORY_OUTPUT_SUFFIXES = {".json", ".jsonl", ".ndjson"}
+MEMORY_DUMP_SUFFIXES = {".dmp", ".hpak", ".mem", ".raw", ".vmem", ".vmsn", ".vmss"}
+MEMORY_DUMP_GENERIC_SUFFIXES = {".bin"}
+MEMORY_DUMP_NAME_HINTS = ("memory", "memdump", "ram", "ramdump", "dump")
+DISK_MEMORY_FILE_NAMES = {"hiberfil.sys", "pagefile.sys", "swapfile.sys"}
+CRASH_DUMP_FILE_NAMES = {"memory.dmp"}
+MEMORY_DUMP_SCAN_LIMIT = 256 * 1024 * 1024
+MEMORY_DUMP_HASH_DEFER_BYTES = 512 * 1024 * 1024
+MEMORY_DUMP_RANGE_COUNT = 4
+MEMORY_DUMP_CHUNK_SIZE = 1024 * 1024
+MEMORY_DUMP_OVERLAP = 512
+MEMORY_DUMP_PIVOT_LIMIT = 80
+MEMORY_DUMP_PROCESS_CANDIDATE_LIMIT = 40
+MEMORY_URL_CONTEXT_CHARS = 180
+PLUGIN_HINTS = (
+    "pslist",
+    "pstree",
+    "psscan",
+    "cmdline",
+    "netscan",
+    "malfind",
+    "dlllist",
+    "handles",
+)
+SUSPICIOUS_PROCESS_NAMES = {
+    "cmd.exe",
+    "powershell.exe",
+    "pwsh.exe",
+    "wscript.exe",
+    "cscript.exe",
+    "mshta.exe",
+    "rundll32.exe",
+    "regsvr32.exe",
+    "wmic.exe",
+    "certutil.exe",
+    "bitsadmin.exe",
+}
+# Credential-theft / anti-forensics tooling: a hit is a real indicator.
+MEMORY_HIGH_SIGNAL_TERMS = (
+    "mimikatz",
+    "sekurlsa",
+    "procdump",
+    "nanodump",
+    "vssadmin delete shadows",
+    "bcdedit /set",
+)
+MEMORY_SUSPICIOUS_TERMS = (
+    "mimikatz",
+    "sekurlsa",
+    "lsass.exe",
+    "procdump",
+    "nanodump",
+    "rundll32.exe",
+    "powershell.exe",
+    "cmd.exe",
+    "wmic.exe",
+    "certutil.exe",
+    "bitsadmin",
+    "vssadmin delete shadows",
+    "bcdedit /set",
+)
+PRIVATE_BROWSING_TERMS = (
+    "incognito",
+    "inprivate",
+    "private browsing",
+    "off the record",
+    "guest profile",
+)
+SEARCH_QUERY_PARAM_NAMES = {"q", "query", "search", "search_query", "text", "prompt", "p"}
+SEARCH_ENGINE_DOMAINS = (
+    "google.",
+    "bing.com",
+    "duckduckgo.com",
+    "naver.com",
+    "daum.net",
+    "yahoo.com",
+    "baidu.com",
+)
+BITLOCKER_RECOVERY_KEY_RE = re.compile(rb"\b(?:\d{6}-){7}\d{6}\b")
+BITLOCKER_RECOVERY_KEY_TEXT_RE = re.compile(r"\b(?:\d{6}-){7}\d{6}\b")
+URL_RE = re.compile(rb"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,240}")
+URL_TEXT_RE = re.compile(r"https?://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,240}")
+# WHY: an address in pagefile/hiberfil/swapfile residue is evidence of mail client or webmail activity.
+EMAIL_RE = re.compile(rb"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}")
+EMAIL_TEXT_RE = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,255}\.[A-Za-z]{2,24}")
+IP_RE = re.compile(rb"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+IP_TEXT_RE = re.compile(r"\b(?:\d{1,3}\.){3}\d{1,3}\b")
+PROCESS_NAME_TEXT_RE = re.compile(r"\b[A-Za-z0-9_.-]{1,64}\.exe\b", re.IGNORECASE)
+# ASN.1 object identifiers (X.509 / crypto tables) that look like dotted quads.
+OID_PREFIXES = (
+    "0.9.2342.",
+    "1.2.840.",
+    "1.2.410.",
+    "1.3.6.",
+    "1.3.14.",
+    "1.3.36.",
+    "1.3.101.",
+    "1.3.132.",
+    "2.5.",
+    "2.16.840.",
+    "2.23.",
+    "2.25.",
+)
+# Text right before a dotted quad that marks it as a product/file version, not an address.
+VERSION_CONTEXT_RE = re.compile(r"(?:version|\bver|\bv)[\s:=\"'(]*$", re.IGNORECASE)
+PRINTF_CONVERSION_RE = re.compile(r"%(?:ll|l|h|I64|I32|z)?[sdiuxXSpc]")
+# Environment entries in process memory may carry one header byte (e.g. ``\x8cComSpec=...``)
+# between the NUL terminator of the previous entry and the variable name.
+ENVIRONMENT_ASSIGNMENT_RE = re.compile(
+    r"(?:^|[\x00\s])[\x01-\x1f\x7f-\xff]?[A-Za-z_][A-Za-z0-9_()]{1,40}=[^\x00=]*$"
+)
+# UTF-16LE high bytes 0xD8-0xDF (surrogates) are remapped to the private-use 0xE0 page before
+# decoding, so every 2 raw bytes decode to exactly one character (offset = base + 2 * index).
+UTF16_SURROGATE_HIGH_BYTES = bytes.maketrans(bytes(range(0xD8, 0xE0)), b"\xe0" * 8)
+ENVIRONMENT_VARIABLE_NAMES = ("COMPUTERNAME", "USERNAME", "USERDOMAIN", "LOGONSERVER", "USERPROFILE")
+ENVIRONMENT_ANSI_RE = re.compile(rb"(?<![A-Za-z_])(" + b"|".join(name.encode("ascii") for name in ENVIRONMENT_VARIABLE_NAMES) + rb")=([^\x00\r\n]{1,96})\x00")
+ENVIRONMENT_TEXT_RE = re.compile(r"(?<![A-Za-z_])(" + "|".join(ENVIRONMENT_VARIABLE_NAMES) + r")=([^\x00\r\n]{1,96})\x00")
+LOCAL_NETWORKS = tuple(
+    ipaddress.ip_network(value)
+    for value in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8", "::1/128")
+)

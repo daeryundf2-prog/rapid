@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import json
-import shlex
 import shutil
 import subprocess
-from collections.abc import Callable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -25,6 +24,17 @@ from .e01 import (
     image_reportability_decision,
     image_validation_matrix,
     stable_manifest_sha256,
+)
+from .e01.contract import CommandRunner, ToolResolver
+from .e01.workflow_records import (
+    artifact_analysis_stage,
+    classify_run_outputs,
+    expected_comparison_rows,
+    recovered_file_count,
+    sector_offset_arguments,
+    split_evidence_slots,
+    trusted_workflow_diff_command,
+    validation_command,
 )
 from .process_bounds import run_bounded_command
 
@@ -54,8 +64,6 @@ VIRTUAL_DISK_REPORT_GRADE_BLOCKERS = [
     "qemu-img-version-matrix-required",
     "large-virtual-disk-known-answer-corpus-required",
 ]
-CommandRunner = Callable[[Sequence[str]], subprocess.CompletedProcess[str]]
-ToolResolver = Callable[[str], str | None]
 
 
 class VirtualDiskExtractionError(RuntimeError):
@@ -83,6 +91,8 @@ class VirtualDiskExtractionResult:
         return self.raw_result.extract_dir
 
     def to_dict(self) -> dict[str, object]:
+        raw_extraction = self.raw_result.to_dict()
+        command_history = [*self.command_history, *self.raw_result.command_history]
         return {
             "command": "virtual-disk-extract",
             "source_path": str(self.source_path),
@@ -90,7 +100,7 @@ class VirtualDiskExtractionResult:
             "converted_raw_path": str(self.converted_raw_path),
             "extract_dir": str(self.extract_dir),
             "conversion_tool": self.conversion_tool,
-            "raw_extraction": self.raw_result.to_dict(),
+            "raw_extraction": raw_extraction,
             "tools": list(VIRTUAL_DISK_REQUIRED_TOOLS),
             "source_integrity": self.source_integrity,
             "converted_raw_integrity": self.converted_raw_integrity,
@@ -124,7 +134,7 @@ class VirtualDiskExtractionResult:
                 tool_preflight=self.tool_preflight,
                 qemu_img_info_profile=self.qemu_img_info_profile,
                 virtual_disk_chain_profile=self.virtual_disk_chain_profile,
-                command_history=[*list(self.command_history), *list(self.raw_result.command_history)],
+                command_history=command_history,
                 partition_table=self.raw_result.partition_table,
                 recovered_root_manifest=self.raw_result.recovered_root_manifest,
                 recovery_mode=self.raw_result.recovery_mode,
@@ -148,8 +158,8 @@ class VirtualDiskExtractionResult:
                     "converted_raw_integrity": self.converted_raw_integrity,
                     "tool_preflight": list(self.tool_preflight),
                     "partition_table": list(self.raw_result.partition_table),
-                    "command_history": [*list(self.command_history), *list(self.raw_result.command_history)],
-                    "raw_extraction": self.raw_result.to_dict(),
+                    "command_history": command_history,
+                    "raw_extraction": raw_extraction,
                     "warnings": list(self.warnings),
                     "virtual_disk_chain_profile": self.virtual_disk_chain_profile,
                     "qemu_img_info_profile": self.qemu_img_info_profile,
@@ -167,8 +177,8 @@ class VirtualDiskExtractionResult:
                     "converted_raw_integrity": self.converted_raw_integrity,
                     "tool_preflight": list(self.tool_preflight),
                     "partition_table": list(self.raw_result.partition_table),
-                    "command_history": [*list(self.command_history), *list(self.raw_result.command_history)],
-                    "raw_extraction": self.raw_result.to_dict(),
+                    "command_history": command_history,
+                    "raw_extraction": raw_extraction,
                     "warnings": list(self.warnings),
                     "virtual_disk_chain_profile": self.virtual_disk_chain_profile,
                     "qemu_img_info_profile": self.qemu_img_info_profile,
@@ -211,42 +221,7 @@ def build_virtual_disk_integrated_workflow_manifest(
     info_profile = dict(qemu_img_info_profile or {})
     raw_payload = raw_result.to_dict()
     outputs = dict(run_outputs or {})
-    output_status = {
-        key: {
-            "path": str(value),
-            "expected": key
-            in {
-                "virtual_disk",
-                "manifest",
-                "docs",
-                "docs_index",
-                "files",
-                "timeline",
-                "timeline_report",
-                "indicators",
-                "summary",
-                "report",
-            }
-            or key.startswith("artifacts_"),
-        }
-        for key, value in outputs.items()
-    }
-    analysis_outputs = [
-        key
-        for key in output_status
-        if key
-        in {
-            "manifest",
-            "docs",
-            "docs_index",
-            "files",
-            "timeline",
-            "timeline_report",
-            "indicators",
-        }
-        or key.startswith("artifacts_")
-    ]
-    report_outputs = [key for key in output_status if key in {"summary", "report"}]
+    output_status, analysis_outputs, report_outputs = classify_run_outputs(outputs, "virtual_disk")
     dependency_complete = bool(tool_rows) and all(row.get("available") for row in tool_rows)
     qemu_info_ok = info_profile.get("command_status") == "ok"
     conversion_complete = converted_raw_path.is_file() or bool(converted_raw_integrity)
@@ -321,15 +296,7 @@ def build_virtual_disk_integrated_workflow_manifest(
                 "raw_command_history_count": len(raw_result.command_history),
             },
         },
-        {
-            "id": "artifact-analysis",
-            "label": "Artifact analysis",
-            "status": "complete" if analysis_outputs else ("ready-after-extraction" if raw_extraction_complete else "blocked"),
-            "evidence": {
-                "analysis_output_keys": sorted(analysis_outputs),
-                "artifact_output_count": sum(1 for key in output_status if key.startswith("artifacts_")),
-            },
-        },
+        artifact_analysis_stage(output_status, analysis_outputs, extraction_complete=raw_extraction_complete),
         {
             "id": "review-report",
             "label": "Review and report export",
@@ -437,219 +404,26 @@ def build_virtual_disk_report_grade_validation_plan(
     command_rows = [dict(row) for row in command_history or []]
     partition_rows = [dict(row) for row in partition_table or []]
     recovered_manifest = dict(recovered_root_manifest or {})
-    expected_file_rows = [
-        {
-            "id": f"expected-file-{index + 1:03d}",
-            "description": str(item),
-            "status": "pending-trusted-comparison",
-        }
-        for index, item in enumerate(expected_files or [])
-        if str(item).strip()
-    ]
-    fsstat_argv = ["fsstat"]
-    if expected_partition_start_sector is not None:
-        fsstat_argv.extend(["-o", str(expected_partition_start_sector)])
-    fsstat_argv.append(str(converted_raw))
-    tsk_recover_argv = ["tsk_recover", *TSK_RECOVER_SCOPE_FLAGS]
-    if expected_partition_start_sector is not None:
-        tsk_recover_argv.extend(["-o", str(expected_partition_start_sector)])
-    tsk_recover_argv.extend([str(converted_raw), str(output_root / "filesystem")])
-    validation_commands = [
-        _virtual_disk_validation_command(
-            "source-disk-hash",
-            ["rapidtriage", "e01-hash", str(source), "--output-dir", str(output_root / "source-hash"), "--json"],
-            purpose="Compute and preserve the original virtual disk source hash.",
-            expected_output=str(output_root / "source-hash" / "e01-streaming-hash.json"),
-        ),
-        _virtual_disk_validation_command(
-            "evidence-preflight",
-            ["rapidtriage", "evidence", str(source), "--output", str(output_root / "rapidtriage-evidence-preflight.json"), "--json"],
-            purpose="Record adapter readiness, chain-risk warnings, dependency versions, and unlock/recovery guidance.",
-            expected_output=str(output_root / "rapidtriage-evidence-preflight.json"),
-        ),
-        _virtual_disk_validation_command(
-            "qemu-img-info-json",
-            ["qemu-img", "info", "--output=json", str(source)],
-            purpose="Preserve qemu-img format, size, backing-file, compression/encryption, and chain metadata.",
-            expected_output=str(output_root / "qemu-img-info.json"),
-            trusted_tool=True,
-        ),
-        _virtual_disk_validation_command(
-            "qemu-img-raw-conversion",
-            ["qemu-img", "convert", "-O", "raw", str(source), str(converted_raw)],
-            purpose="Create a read-only derived RAW working copy while preserving original virtual disk evidence.",
-            expected_output=str(converted_raw),
-            trusted_tool=True,
-        ),
-        _virtual_disk_validation_command(
-            "converted-raw-hash",
-            ["rapidtriage", "e01-hash", str(converted_raw), "--output-dir", str(output_root / "converted-raw-hash"), "--json"],
-            purpose="Hash the derived RAW before nested partition/filesystem recovery.",
-            expected_output=str(output_root / "converted-raw-hash" / "e01-streaming-hash.json"),
-            status="pending-conversion" if not converted_row.get("sha256") else "pending-run",
-        ),
-        _virtual_disk_validation_command(
-            "trusted-partition-enumeration",
-            ["mmls", str(converted_raw)],
-            purpose="Preserve Sleuth Kit partition transcript from the converted RAW.",
-            expected_output=str(output_root / "mmls-converted-raw.txt"),
-            trusted_tool=True,
-            status="pending-conversion" if not converted_row.get("sha256") else "pending-run",
-        ),
-        _virtual_disk_validation_command(
-            "trusted-filesystem-stats",
-            fsstat_argv,
-            purpose="Preserve filesystem metadata transcript for the selected converted-RAW partition.",
-            expected_output=str(output_root / "fsstat-selected-filesystem.txt"),
-            trusted_tool=True,
-            status="pending-partition-selection" if expected_partition_start_sector is None else "pending-run",
-        ),
-        _virtual_disk_validation_command(
-            "read-only-recovery",
-            tsk_recover_argv,
-            purpose="Recover supported filesystem content from the converted RAW with deleted-file expectations preserved.",
-            expected_output=str(output_root / "filesystem"),
-            trusted_tool=True,
-            status="pending-conversion" if not converted_row.get("sha256") else "pending-run",
-        ),
-        _virtual_disk_validation_command(
-            "trusted-workflow-diff",
-            [
-                "rapidtriage",
-                "image-workflow-validate",
-                "--item-number",
-                "24",
-                "--rapid-output",
-                str(output_root / "rapidtriage-virtual-disk.json"),
-                "--trusted-output",
-                str(output_root / "trusted-virtual-disk-workflow.csv"),
-                "--trusted-tool",
-                "qemu-img",
-                "--output",
-                str(output_root / "virtual-disk-trusted-diff.json"),
-                "--json",
-            ],
-            purpose="Compare source hash, qemu conversion provenance, selected partition, and recovered file hashes against trusted rows.",
-            expected_output=str(output_root / "virtual-disk-trusted-diff.json"),
-            trusted_tool=True,
-        ),
-    ]
-    source_hash_complete = bool(source_row.get("sha256"))
-    info_complete = bool(info_profile) and info_profile.get("command_status") in {"ok", None}
-    chain_warnings = list(chain_profile.get("warnings") or [])
-    chain_review_required = bool(
-        chain_warnings
-        or chain_profile.get("suspected_snapshot_or_differencing_member")
-        or info_profile.get("backing_filename_present")
+    expected_file_rows = expected_comparison_rows("expected-file", expected_files)
+    validation_commands = _virtual_disk_validation_commands(
+        source,
+        converted_raw,
+        output_root,
+        start_sector=expected_partition_start_sector,
+        converted_hashed=bool(converted_row.get("sha256")),
     )
-    conversion_command_seen = any(row.get("purpose") == "qemu-img-raw-conversion" for row in command_rows)
-    converted_hash_complete = bool(converted_row.get("sha256"))
-    partition_ready = bool(partition_rows and expected_partition_start_sector is not None)
-    recovered_count = int(
-        recovered_manifest.get("visited_file_count")
-        or recovered_manifest.get("hashed_file_count")
-        or recovered_manifest.get("file_count")
-        or 0
+    evidence_slots = _virtual_disk_evidence_slots(
+        source_row=source_row,
+        converted_row=converted_row,
+        converted_raw=converted_raw,
+        info_profile=info_profile,
+        chain_profile=chain_profile,
+        command_rows=command_rows,
+        partition_rows=partition_rows,
+        recovered_count=recovered_file_count(recovered_manifest),
+        start_sector=expected_partition_start_sector,
     )
-    recovery_command_seen = any(row.get("purpose") == "read-only-filesystem-recovery" for row in command_rows)
-    evidence_slots = [
-        {
-            "id": "source-disk-integrity",
-            "label": "Original virtual disk source hash",
-            "status": "complete" if source_hash_complete else "pending-source-hash",
-            "required_before_report": True,
-            "sha256": source_row.get("sha256"),
-        },
-        {
-            "id": "qemu-info-and-format-profile",
-            "label": "qemu-img info and virtual format metadata",
-            "status": "complete" if info_complete else "pending-qemu-img-info",
-            "required_before_report": True,
-            "format": info_profile.get("format") or chain_profile.get("detected_format"),
-            "virtual_size": info_profile.get("virtual_size"),
-            "backing_filename_present": info_profile.get("backing_filename_present"),
-        },
-        {
-            "id": "snapshot-differencing-chain-review",
-            "label": "Snapshot/differencing/backing-chain review",
-            "status": "review-required" if chain_review_required else "complete",
-            "required_before_report": True,
-            "warnings": chain_warnings,
-            "suspected_snapshot_or_differencing_member": chain_profile.get("suspected_snapshot_or_differencing_member"),
-            "backing_filename": info_profile.get("backing_filename"),
-        },
-        {
-            "id": "raw-conversion-provenance",
-            "label": "qemu-img raw conversion command provenance",
-            "status": "complete" if conversion_command_seen else "pending-qemu-img-convert",
-            "required_before_report": True,
-            "converted_raw_path": str(converted_raw),
-        },
-        {
-            "id": "converted-raw-integrity",
-            "label": "Converted RAW hash evidence",
-            "status": "complete" if converted_hash_complete else "pending-converted-raw-hash",
-            "required_before_report": True,
-            "sha256": converted_row.get("sha256"),
-        },
-        {
-            "id": "nested-partition-and-fsstat",
-            "label": "Converted RAW partition selection plus fsstat",
-            "status": "complete" if partition_ready else "pending-mmls-fsstat",
-            "required_before_report": True,
-            "selected_start_sector": expected_partition_start_sector,
-            "partition_row_count": len(partition_rows),
-        },
-        {
-            "id": "nested-read-only-recovery",
-            "label": "tsk_recover command and recovered-root manifest",
-            "status": "complete" if recovery_command_seen and recovered_count else "pending-read-only-recovery",
-            "required_before_report": True,
-            "recovered_file_count": recovered_count,
-        },
-        {
-            "id": "trusted-conversion-recovery-diff",
-            "label": "Trusted qemu/Sleuth Kit conversion and recovery diff",
-            "status": "pending-image-workflow-validate",
-            "required_before_report": True,
-            "required_fields": [
-                "source_sha256",
-                "converted_raw_sha256",
-                "virtual_disk_format",
-                "chain_status",
-                "selected_start_sector",
-                "recovered_file_count",
-                "recovered_file_sha256",
-            ],
-        },
-        {
-            "id": "snapshot-differencing-chain-corpus",
-            "label": "Snapshot/differencing chain known-answer corpus",
-            "status": "external-corpus-required",
-            "required_before_commercial_grade": True,
-            "minimum_cases": ["single-base-disk", "vmdk-delta-chain", "vhdx-avhdx-chain", "qcow2-backing-file"],
-        },
-        {
-            "id": "hypervisor-metadata-preservation",
-            "label": "Hypervisor/export metadata preservation",
-            "status": "external-export-log-required",
-            "required_before_commercial_grade": True,
-            "accepted_evidence": ["VMX/VBOX/libvirt metadata", "qemu-img info output", "hypervisor export log", "acquisition notes"],
-        },
-        {
-            "id": "encrypted-compressed-corrupt-vm-corpus",
-            "label": "Encrypted/compressed/corrupt VM disk corpus",
-            "status": "external-corpus-required",
-            "required_before_commercial_grade": True,
-            "minimum_cases": ["encrypted-vmdk", "compressed-qcow2", "corrupt-header", "missing-backing-file"],
-        },
-    ]
-    ready_slots = [slot["id"] for slot in evidence_slots if str(slot.get("status", "")).startswith("complete")]
-    blocker_slots = [
-        slot["id"]
-        for slot in evidence_slots
-        if slot.get("required_before_report") and not str(slot.get("status", "")).startswith("complete")
-    ]
+    ready_slots, blocker_slots = split_evidence_slots(evidence_slots)
     payload: dict[str, object] = {
         "profile_version": VIRTUAL_DISK_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 24,
@@ -696,25 +470,206 @@ def build_virtual_disk_report_grade_validation_plan(
     return payload
 
 
-def _virtual_disk_validation_command(
-    command_id: str,
-    argv: Sequence[str],
+def _virtual_disk_validation_commands(
+    source: Path,
+    converted_raw: Path,
+    output_root: Path,
     *,
-    purpose: str,
-    expected_output: str,
-    trusted_tool: bool = False,
-    status: str = "pending-run",
-) -> dict[str, object]:
-    clean_argv = [str(item) for item in argv if str(item) != ""]
-    return {
-        "id": command_id,
-        "argv": clean_argv,
-        "command": " ".join(shlex.quote(item) for item in clean_argv),
-        "purpose": purpose,
-        "expected_output": expected_output,
-        "status": status,
-        "trusted_tool_required": trusted_tool,
-    }
+    start_sector: int | None,
+    converted_hashed: bool,
+) -> list[dict[str, object]]:
+    nested_status = "pending-run" if converted_hashed else "pending-conversion"
+    return [
+        validation_command(
+            "source-disk-hash",
+            ["rapidtriage", "e01-hash", str(source), "--output-dir", str(output_root / "source-hash"), "--json"],
+            purpose="Compute and preserve the original virtual disk source hash.",
+            expected_output=str(output_root / "source-hash" / "e01-streaming-hash.json"),
+        ),
+        validation_command(
+            "evidence-preflight",
+            ["rapidtriage", "evidence", str(source), "--output", str(output_root / "rapidtriage-evidence-preflight.json"), "--json"],
+            purpose="Record adapter readiness, chain-risk warnings, dependency versions, and unlock/recovery guidance.",
+            expected_output=str(output_root / "rapidtriage-evidence-preflight.json"),
+        ),
+        validation_command(
+            "qemu-img-info-json",
+            ["qemu-img", "info", "--output=json", str(source)],
+            purpose="Preserve qemu-img format, size, backing-file, compression/encryption, and chain metadata.",
+            expected_output=str(output_root / "qemu-img-info.json"),
+            trusted_tool=True,
+        ),
+        validation_command(
+            "qemu-img-raw-conversion",
+            ["qemu-img", "convert", "-O", "raw", str(source), str(converted_raw)],
+            purpose="Create a read-only derived RAW working copy while preserving original virtual disk evidence.",
+            expected_output=str(converted_raw),
+            trusted_tool=True,
+        ),
+        validation_command(
+            "converted-raw-hash",
+            ["rapidtriage", "e01-hash", str(converted_raw), "--output-dir", str(output_root / "converted-raw-hash"), "--json"],
+            purpose="Hash the derived RAW before nested partition/filesystem recovery.",
+            expected_output=str(output_root / "converted-raw-hash" / "e01-streaming-hash.json"),
+            status=nested_status,
+        ),
+        validation_command(
+            "trusted-partition-enumeration",
+            ["mmls", str(converted_raw)],
+            purpose="Preserve Sleuth Kit partition transcript from the converted RAW.",
+            expected_output=str(output_root / "mmls-converted-raw.txt"),
+            trusted_tool=True,
+            status=nested_status,
+        ),
+        validation_command(
+            "trusted-filesystem-stats",
+            ["fsstat", *sector_offset_arguments(start_sector), str(converted_raw)],
+            purpose="Preserve filesystem metadata transcript for the selected converted-RAW partition.",
+            expected_output=str(output_root / "fsstat-selected-filesystem.txt"),
+            trusted_tool=True,
+            status="pending-partition-selection" if start_sector is None else "pending-run",
+        ),
+        validation_command(
+            "read-only-recovery",
+            [
+                "tsk_recover",
+                *TSK_RECOVER_SCOPE_FLAGS,
+                *sector_offset_arguments(start_sector),
+                str(converted_raw),
+                str(output_root / "filesystem"),
+            ],
+            purpose="Recover supported filesystem content from the converted RAW with deleted-file expectations preserved.",
+            expected_output=str(output_root / "filesystem"),
+            trusted_tool=True,
+            status=nested_status,
+        ),
+        trusted_workflow_diff_command(
+            24,
+            rapid_output=output_root / "rapidtriage-virtual-disk.json",
+            trusted_output=output_root / "trusted-virtual-disk-workflow.csv",
+            trusted_tool="qemu-img",
+            output=output_root / "virtual-disk-trusted-diff.json",
+            purpose="Compare source hash, qemu conversion provenance, selected partition, and recovered file hashes against trusted rows.",
+        ),
+    ]
+
+
+def _virtual_disk_evidence_slots(
+    *,
+    source_row: dict[str, object],
+    converted_row: dict[str, object],
+    converted_raw: Path,
+    info_profile: dict[str, object],
+    chain_profile: dict[str, object],
+    command_rows: Sequence[dict[str, object]],
+    partition_rows: Sequence[dict[str, object]],
+    recovered_count: int,
+    start_sector: int | None,
+) -> list[dict[str, object]]:
+    source_hash_complete = bool(source_row.get("sha256"))
+    info_complete = bool(info_profile) and info_profile.get("command_status") in {"ok", None}
+    chain_warnings = list(chain_profile.get("warnings") or [])
+    chain_review_required = bool(
+        chain_warnings
+        or chain_profile.get("suspected_snapshot_or_differencing_member")
+        or info_profile.get("backing_filename_present")
+    )
+    conversion_command_seen = any(row.get("purpose") == "qemu-img-raw-conversion" for row in command_rows)
+    converted_hash_complete = bool(converted_row.get("sha256"))
+    partition_ready = bool(partition_rows and start_sector is not None)
+    recovery_command_seen = any(row.get("purpose") == "read-only-filesystem-recovery" for row in command_rows)
+    return [
+        {
+            "id": "source-disk-integrity",
+            "label": "Original virtual disk source hash",
+            "status": "complete" if source_hash_complete else "pending-source-hash",
+            "required_before_report": True,
+            "sha256": source_row.get("sha256"),
+        },
+        {
+            "id": "qemu-info-and-format-profile",
+            "label": "qemu-img info and virtual format metadata",
+            "status": "complete" if info_complete else "pending-qemu-img-info",
+            "required_before_report": True,
+            "format": info_profile.get("format") or chain_profile.get("detected_format"),
+            "virtual_size": info_profile.get("virtual_size"),
+            "backing_filename_present": info_profile.get("backing_filename_present"),
+        },
+        {
+            "id": "snapshot-differencing-chain-review",
+            "label": "Snapshot/differencing/backing-chain review",
+            "status": "review-required" if chain_review_required else "complete",
+            "required_before_report": True,
+            "warnings": chain_warnings,
+            "suspected_snapshot_or_differencing_member": chain_profile.get("suspected_snapshot_or_differencing_member"),
+            "backing_filename": info_profile.get("backing_filename"),
+        },
+        {
+            "id": "raw-conversion-provenance",
+            "label": "qemu-img raw conversion command provenance",
+            "status": "complete" if conversion_command_seen else "pending-qemu-img-convert",
+            "required_before_report": True,
+            "converted_raw_path": str(converted_raw),
+        },
+        {
+            "id": "converted-raw-integrity",
+            "label": "Converted RAW hash evidence",
+            "status": "complete" if converted_hash_complete else "pending-converted-raw-hash",
+            "required_before_report": True,
+            "sha256": converted_row.get("sha256"),
+        },
+        {
+            "id": "nested-partition-and-fsstat",
+            "label": "Converted RAW partition selection plus fsstat",
+            "status": "complete" if partition_ready else "pending-mmls-fsstat",
+            "required_before_report": True,
+            "selected_start_sector": start_sector,
+            "partition_row_count": len(partition_rows),
+        },
+        {
+            "id": "nested-read-only-recovery",
+            "label": "tsk_recover command and recovered-root manifest",
+            "status": "complete" if recovery_command_seen and recovered_count else "pending-read-only-recovery",
+            "required_before_report": True,
+            "recovered_file_count": recovered_count,
+        },
+        {
+            "id": "trusted-conversion-recovery-diff",
+            "label": "Trusted qemu/Sleuth Kit conversion and recovery diff",
+            "status": "pending-image-workflow-validate",
+            "required_before_report": True,
+            "required_fields": [
+                "source_sha256",
+                "converted_raw_sha256",
+                "virtual_disk_format",
+                "chain_status",
+                "selected_start_sector",
+                "recovered_file_count",
+                "recovered_file_sha256",
+            ],
+        },
+        {
+            "id": "snapshot-differencing-chain-corpus",
+            "label": "Snapshot/differencing chain known-answer corpus",
+            "status": "external-corpus-required",
+            "required_before_commercial_grade": True,
+            "minimum_cases": ["single-base-disk", "vmdk-delta-chain", "vhdx-avhdx-chain", "qcow2-backing-file"],
+        },
+        {
+            "id": "hypervisor-metadata-preservation",
+            "label": "Hypervisor/export metadata preservation",
+            "status": "external-export-log-required",
+            "required_before_commercial_grade": True,
+            "accepted_evidence": ["VMX/VBOX/libvirt metadata", "qemu-img info output", "hypervisor export log", "acquisition notes"],
+        },
+        {
+            "id": "encrypted-compressed-corrupt-vm-corpus",
+            "label": "Encrypted/compressed/corrupt VM disk corpus",
+            "status": "external-corpus-required",
+            "required_before_commercial_grade": True,
+            "minimum_cases": ["encrypted-vmdk", "compressed-qcow2", "corrupt-header", "missing-backing-file"],
+        },
+    ]
 
 
 def is_virtual_disk_path(path: Path) -> bool:

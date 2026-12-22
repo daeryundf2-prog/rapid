@@ -120,10 +120,10 @@ Run-level reports should aggregate by rule id and IOC type while preserving the 
 
 Current modules that will need coordinated updates:
 
-- `rapidtriage/core/docs.py` — add rule/IOC evaluation to document candidates and results
-- `rapidtriage/core/files.py` — evaluate file metadata, hashes, and path/date conditions
-- `rapidtriage/core/artifacts.py` — evaluate provider/artifact/detail matches
-- `rapidtriage/core/timeline.py` — propagate `matched_rules` and `ioc_hits` into generated events
+- `rapidtriage/core/docs/` — add rule/IOC evaluation to document candidates and results
+- `rapidtriage/core/files/` — evaluate file metadata, hashes, and path/date conditions
+- `rapidtriage/core/artifacts/` — evaluate provider/artifact/detail matches
+- `rapidtriage/core/timeline/` — propagate `matched_rules` and `ioc_hits` into generated events
 - `rapidtriage/core/run/` — aggregate rule and IOC counts into run summaries and report highlights
 - `rapidtriage/core/models.py` — extend dataclasses or output shims for additive fields
 - `rapidtriage/schemas/*.schema.json` — update JSON Schema contracts for every touched command

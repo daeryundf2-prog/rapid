@@ -1,0 +1,88 @@
+"""Supported document formats and text-extraction size limits."""
+
+from __future__ import annotations
+
+from ..doc_text import (
+    TextTooLarge,
+    extract_doc_text,
+    extract_hwp_text,
+    extract_hwpx_text,
+    extract_ppt_text,
+    extract_xls_text,
+)
+
+SUPPORTED_DOC_EXTS = {
+    ".cell",
+    ".cfg",
+    ".conf",
+    ".csv",
+    ".doc",
+    ".docx",
+    ".hwp",
+    ".hwpx",
+    ".show",
+    ".xls",
+    ".ppt",
+    ".eml",
+    ".htm",
+    ".html",
+    ".ini",
+    ".json",
+    ".jsonl",
+    ".log",
+    ".md",
+    ".mbox",
+    ".msg",
+    ".odp",
+    ".ods",
+    ".odt",
+    ".pdf",
+    ".pptx",
+    ".pst",
+    ".rtf",
+    ".ost",
+    ".tsv",
+    ".txt",
+    ".xlsx",
+    ".xml",
+    ".yaml",
+    ".yml",
+}
+TEXT_EXTS = {
+    "cfg",
+    "conf",
+    "csv",
+    "ini",
+    "json",
+    "jsonl",
+    "log",
+    "md",
+    "tsv",
+    "txt",
+    "xml",
+    "yaml",
+    "yml",
+}
+HTML_EXTS = {"htm", "html"}
+OFFICE_OPEN_XML_EXTS = {"docx", "pptx", "xlsx"}
+OFFICE_SEARCH_TEXT_VERSION = "shared-values-and-revision-fields-v1"
+OFFICE_SEARCH_TEXT_KINDS = ("cell", "docx", "xlsx")
+# Hancom Office 2014+ .cell/.show are OOXML containers (older ones are OLE).
+HANCOM_OOXML_KINDS = {"cell": "xlsx", "show": "pptx"}
+NATIVE_BINARY_EXTRACTORS = {
+    "hwp": extract_hwp_text,
+    "hwpx": extract_hwpx_text,
+    "doc": extract_doc_text,
+    "xls": extract_xls_text,
+    "ppt": extract_ppt_text,
+}
+OPEN_DOCUMENT_EXTS = {"odp", "ods", "odt"}
+MAX_EXTRACT_TEXT_BYTES = 50_000_000
+MAX_ZIP_TEXT_MEMBER_BYTES = 10_000_000
+MAX_ZIP_TEXT_TOTAL_BYTES = 50_000_000
+MAX_ZIP_TEXT_MEMBER_COUNT = 2_000
+MAX_PDF_STREAM_DECOMPRESSED_BYTES = 10_000_000
+
+
+# One exception type for docs.py and the native extractors (doc_text).
+TextExtractionTooLarge = TextTooLarge

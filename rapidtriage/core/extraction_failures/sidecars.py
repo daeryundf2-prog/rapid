@@ -1,0 +1,170 @@
+"""Readers of the sidecar files written next to an extraction root."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from .stage_files import (
+    ADS_MAP_NAME,
+    ADS_SOURCE_ID,
+    E01_EXTRACT_DIR_NAME,
+    E01_LEGACY_EXTRACT_DIR_NAMES,
+    E01_STAGE_STATUS_NAME,
+    EXTRACTION_INODE_MAP_NAME,
+    GAP_RECOVERY_SUMMARY_NAME,
+    LONG_PATH_MAP_NAME,
+    LONG_PATH_SOURCE_ID,
+    ZERO_BYTE_LISTING_NAME,
+    ZERO_BYTE_SOURCE_ID,
+    _load_json,
+    extended_length_path,
+    normalize_relative_key,
+)
+
+# --------------------------------------------------------------------------
+# Sidecar readers (files index / artifact providers)
+# --------------------------------------------------------------------------
+
+
+def extraction_stage_for_root(root: Path) -> Path | None:
+    """Return the E01 stage dir when ``root`` is its extraction root."""
+    parent = root.parent
+    if root.name not in (E01_EXTRACT_DIR_NAME, *E01_LEGACY_EXTRACT_DIR_NAMES):
+        return None
+    if not (parent / E01_STAGE_STATUS_NAME).is_file() and not (parent / GAP_RECOVERY_SUMMARY_NAME).is_file():
+        return None
+    return parent
+
+
+def iso_to_epoch(value: object) -> float:
+    if not value:
+        return 0.0
+    try:
+        parsed = dt.datetime.fromisoformat(str(value))
+    except ValueError:
+        return 0.0
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=dt.timezone.utc)
+    try:
+        return parsed.timestamp()
+    except (OverflowError, OSError, ValueError):
+        return 0.0
+
+
+@dataclass(frozen=True, slots=True)
+class SidecarFile:
+    relative_path: str
+    size: int
+    modified_at: str | None
+    source_id: str
+    inode: int | None
+    content_path: str | None
+    sha256: str | None
+    timestamps: Mapping[str, object]
+    name_lossy: bool
+    stream_name: str | None = None
+
+
+def iter_extraction_sidecar_files(root: Path) -> Iterator[SidecarFile]:
+    """Yield long-path, zero-byte, and ADS rows recorded next to ``root``."""
+    stage = extraction_stage_for_root(root)
+    if stage is None:
+        return
+    long_map = _load_json(stage / LONG_PATH_MAP_NAME)
+    if long_map:
+        for row in long_map.get("files") or ():
+            if not isinstance(row, Mapping) or row.get("status") not in {"recovered", "size-mismatch"}:
+                continue
+            times = row.get("timestamps") if isinstance(row.get("timestamps"), Mapping) else {}
+            yield SidecarFile(
+                relative_path=str(row.get("original_relative_path") or ""),
+                size=int(row.get("size") or 0),
+                modified_at=times.get("mtime") if isinstance(times.get("mtime"), str) else None,
+                source_id=LONG_PATH_SOURCE_ID,
+                inode=_optional_int(row.get("inode")),
+                content_path=str(row.get("recovered_path") or "") or None,
+                sha256=str(row.get("sha256") or "") or None,
+                timestamps=dict(times),
+                name_lossy=bool(row.get("name_lossy")),
+            )
+    zero = _load_json(stage / ZERO_BYTE_LISTING_NAME)
+    if zero:
+        for row in zero.get("files") or ():
+            if not isinstance(row, Mapping):
+                continue
+            times = row.get("timestamps") if isinstance(row.get("timestamps"), Mapping) else {}
+            yield SidecarFile(
+                relative_path=str(row.get("relative_path") or ""),
+                size=0,
+                modified_at=times.get("mtime") if isinstance(times.get("mtime"), str) else None,
+                source_id=ZERO_BYTE_SOURCE_ID,
+                inode=_optional_int(row.get("inode")),
+                content_path=None,
+                sha256=None,
+                timestamps=dict(times),
+                name_lossy=bool(row.get("name_lossy")),
+            )
+    ads = _load_json(stage / ADS_MAP_NAME)
+    if ads:
+        for row in ads.get("streams") or ():
+            if not isinstance(row, Mapping) or row.get("status") != "recovered":
+                continue
+            times = row.get("timestamps") if isinstance(row.get("timestamps"), Mapping) else {}
+            stream = str(row.get("stream_name") or "")
+            yield SidecarFile(
+                relative_path=f"{row.get('host_relative_path') or ''}:{stream}",
+                size=int(row.get("size") or 0),
+                modified_at=times.get("mtime") if isinstance(times.get("mtime"), str) else None,
+                source_id=ADS_SOURCE_ID,
+                inode=_optional_int(row.get("inode")),
+                content_path=str(row.get("recovered_path") or "") or None,
+                sha256=str(row.get("sha256") or "") or None,
+                timestamps=dict(times),
+                name_lossy=bool(row.get("name_lossy")),
+                stream_name=stream,
+            )
+
+
+def load_extraction_inode_index(root: Path) -> dict[str, int]:
+    """Map casefolded relative path -> inode from the run's inode map, if any."""
+    stage = extraction_stage_for_root(root)
+    if stage is None:
+        return {}
+    path = stage / EXTRACTION_INODE_MAP_NAME
+    index: dict[str, int] = {}
+    try:
+        with open(extended_length_path(path), encoding="utf-8") as handle:
+            for line in handle:
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                inode = row.get("inode")
+                if isinstance(inode, int):
+                    index[normalize_relative_key(str(row.get("relative_path") or ""))] = inode
+    except OSError:
+        return {}
+    return index
+
+
+def iter_recovered_ads_rows(root: Path) -> Iterator[Mapping[str, object]]:
+    stage = extraction_stage_for_root(root)
+    if stage is None:
+        return
+    ads = _load_json(stage / ADS_MAP_NAME)
+    if not ads:
+        return
+    for row in ads.get("streams") or ():
+        if isinstance(row, Mapping) and row.get("status") == "recovered" and row.get("recovered_path"):
+            yield row
+
+
+def _optional_int(value: object) -> int | None:
+    try:
+        return int(value) if value is not None and value != "" else None
+    except (TypeError, ValueError):
+        return None

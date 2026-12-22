@@ -29,7 +29,9 @@ class MediaReplayBuildTests(unittest.TestCase):
                 patch.dict(os.environ, {"RAPIDTRIAGE_MEDIASCAN_ENGINE": "python"}),
                 patch.dict(run.RUN_PROFILES, {"fraud": profile}), redirect_stdout(io.StringIO()),
             ):
-                with patch.object(run, "package_source_identity", return_value=old), patch.object(
+                with patch.object(run.receipt, "package_source_identity", return_value=old), patch.object(
+                    run.artifact_collection, "package_source_identity", return_value=old
+                ), patch.object(
                     mediascan_engine, "package_source_identity", return_value=old
                 ):
                     run_cli(source, output, *args)

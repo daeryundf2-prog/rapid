@@ -93,21 +93,13 @@ impl ArtifactRecordV1 {
         size_bytes: u64,
         modified_unix_seconds: Option<u64>,
     ) -> Self {
-        let mut fields = BTreeMap::new();
         let path_text = file_path.to_string_lossy().to_string();
-        fields.insert(
-            "path".to_string(),
-            serde_json::Value::String(path_text.clone()),
-        );
-        fields.insert(
-            "size_bytes".to_string(),
-            serde_json::Value::from(size_bytes),
-        );
+        let mut fields = field_map([
+            ("path", path_text.as_str().into()),
+            ("size_bytes", size_bytes.into()),
+        ]);
         if let Some(value) = modified_unix_seconds {
-            fields.insert(
-                "modified_unix_seconds".to_string(),
-                serde_json::Value::from(value),
-            );
+            fields.insert("modified_unix_seconds".to_string(), value.into());
         }
         let stable_path_hash = stable_fnv1a64(&path_text);
         Self {
@@ -152,35 +144,18 @@ impl ArtifactRecordV1 {
         next_record_identifier: u64,
     ) -> Self {
         let path_text = file_path.to_string_lossy().to_string();
-        let mut fields = BTreeMap::new();
-        fields.insert(
-            "path".to_string(),
-            serde_json::Value::String(path_text.clone()),
-        );
-        fields.insert(
-            "size_bytes".to_string(),
-            serde_json::Value::from(size_bytes),
-        );
-        fields.insert(
-            "signature_valid".to_string(),
-            serde_json::Value::from(signature_valid),
-        );
-        fields.insert(
-            "major_version".to_string(),
-            serde_json::Value::from(major_version),
-        );
-        fields.insert(
-            "minor_version".to_string(),
-            serde_json::Value::from(minor_version),
-        );
-        fields.insert(
-            "next_record_identifier".to_string(),
-            serde_json::Value::from(next_record_identifier),
-        );
-        fields.insert(
-            "recommended_validation".to_string(),
-            serde_json::Value::String("cross-validate with EvtxECmd, Hayabusa, Chainsaw, or Velociraptor before report-grade use".to_string()),
-        );
+        let fields = field_map([
+            ("path", path_text.as_str().into()),
+            ("size_bytes", size_bytes.into()),
+            ("signature_valid", signature_valid.into()),
+            ("major_version", major_version.into()),
+            ("minor_version", minor_version.into()),
+            ("next_record_identifier", next_record_identifier.into()),
+            (
+                "recommended_validation",
+                "cross-validate with EvtxECmd, Hayabusa, Chainsaw, or Velociraptor before report-grade use".into(),
+            ),
+        ]);
         Self {
             schema: ARTIFACT_SCHEMA_VERSION.to_string(),
             artifact_id: format!(
@@ -233,47 +208,18 @@ impl ArtifactRecordV1 {
         signature_valid: bool,
     ) -> Self {
         let path_text = file_path.to_string_lossy().to_string();
-        let mut fields = BTreeMap::new();
-        fields.insert(
-            "path".to_string(),
-            serde_json::Value::String(path_text.clone()),
-        );
-        fields.insert(
-            "chunk_offset".to_string(),
-            serde_json::Value::from(chunk_offset),
-        );
-        fields.insert(
-            "chunk_index".to_string(),
-            serde_json::Value::from(chunk_index),
-        );
-        fields.insert(
-            "first_record_number".to_string(),
-            serde_json::Value::from(first_record_number),
-        );
-        fields.insert(
-            "last_record_number".to_string(),
-            serde_json::Value::from(last_record_number),
-        );
-        fields.insert(
-            "first_record_id".to_string(),
-            serde_json::Value::from(first_record_id),
-        );
-        fields.insert(
-            "last_record_id".to_string(),
-            serde_json::Value::from(last_record_id),
-        );
-        fields.insert(
-            "last_record_offset".to_string(),
-            serde_json::Value::from(last_record_offset),
-        );
-        fields.insert(
-            "free_space_offset".to_string(),
-            serde_json::Value::from(free_space_offset),
-        );
-        fields.insert(
-            "signature_valid".to_string(),
-            serde_json::Value::from(signature_valid),
-        );
+        let fields = field_map([
+            ("path", path_text.as_str().into()),
+            ("chunk_offset", chunk_offset.into()),
+            ("chunk_index", chunk_index.into()),
+            ("first_record_number", first_record_number.into()),
+            ("last_record_number", last_record_number.into()),
+            ("first_record_id", first_record_id.into()),
+            ("last_record_id", last_record_id.into()),
+            ("last_record_offset", last_record_offset.into()),
+            ("free_space_offset", free_space_offset.into()),
+            ("signature_valid", signature_valid.into()),
+        ]);
         Self {
             schema: ARTIFACT_SCHEMA_VERSION.to_string(),
             artifact_id: format!(
@@ -330,61 +276,30 @@ impl ArtifactRecordV1 {
         caution_labels: Vec<String>,
     ) -> Self {
         let path_text = file_path.to_string_lossy().to_string();
-        let mut fields = BTreeMap::new();
-        fields.insert(
-            "path".to_string(),
-            serde_json::Value::String(path_text.clone()),
-        );
-        fields.insert(
-            "record_offset".to_string(),
-            serde_json::Value::from(record_offset),
-        );
-        fields.insert(
-            "declared_size".to_string(),
-            serde_json::Value::from(declared_size),
-        );
-        fields.insert(
-            "trailing_size".to_string(),
-            serde_json::Value::from(trailing_size),
-        );
-        fields.insert(
-            "trailing_size_valid".to_string(),
-            serde_json::Value::from(trailing_size == declared_size),
-        );
-        fields.insert("record_id".to_string(), serde_json::Value::from(record_id));
-        fields.insert(
-            "timestamp_filetime".to_string(),
-            serde_json::Value::from(timestamp_filetime),
-        );
+        let mut fields = field_map([
+            ("path", path_text.as_str().into()),
+            ("record_offset", record_offset.into()),
+            ("declared_size", declared_size.into()),
+            ("trailing_size", trailing_size.into()),
+            (
+                "trailing_size_valid",
+                (trailing_size == declared_size).into(),
+            ),
+            ("record_id", record_id.into()),
+            ("timestamp_filetime", timestamp_filetime.into()),
+            ("binxml_status", binxml_status.into()),
+            ("binxml_model", binxml_model),
+            ("message_rendering", message_rendering),
+            ("recovery_status", recovery_status.into()),
+            ("allocation_status", allocation_status.into()),
+            ("caution_labels", caution_labels.into()),
+        ]);
         if let Some(value) = chunk_offset {
-            fields.insert("chunk_offset".to_string(), serde_json::Value::from(value));
+            fields.insert("chunk_offset".to_string(), value.into());
         }
         if let Some(value) = chunk_index {
-            fields.insert("chunk_index".to_string(), serde_json::Value::from(value));
+            fields.insert("chunk_index".to_string(), value.into());
         }
-        fields.insert(
-            "binxml_status".to_string(),
-            serde_json::Value::String(binxml_status),
-        );
-        fields.insert("binxml_model".to_string(), binxml_model);
-        fields.insert("message_rendering".to_string(), message_rendering);
-        fields.insert(
-            "recovery_status".to_string(),
-            serde_json::Value::String(recovery_status),
-        );
-        fields.insert(
-            "allocation_status".to_string(),
-            serde_json::Value::String(allocation_status),
-        );
-        fields.insert(
-            "caution_labels".to_string(),
-            serde_json::Value::Array(
-                caution_labels
-                    .into_iter()
-                    .map(serde_json::Value::String)
-                    .collect(),
-            ),
-        );
         Self {
             schema: ARTIFACT_SCHEMA_VERSION.to_string(),
             artifact_id: format!(
@@ -425,6 +340,15 @@ impl ArtifactRecordV1 {
             fields,
         }
     }
+}
+
+fn field_map<const N: usize>(
+    entries: [(&str, serde_json::Value); N],
+) -> BTreeMap<String, serde_json::Value> {
+    entries
+        .into_iter()
+        .map(|(key, value)| (key.to_string(), value))
+        .collect()
 }
 
 fn stable_fnv1a64(value: &str) -> u64 {

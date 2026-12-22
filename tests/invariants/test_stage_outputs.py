@@ -126,12 +126,12 @@ class ImageAndScanContract(unittest.TestCase):
         fs = SimpleNamespace(mft=SimpleNamespace(get=Mock(side_effect=KeyError("no system records"))))
         with (
             patch.dict(os.environ, env), patch.dict(run.RUN_PROFILES, {"seizure": profile}),
-            patch("rapidtriage.core.docs.all_providers", return_value=[provider]),
-            patch.object(artifacts, "get_artifact_collector", {provider.name: provider}.__getitem__),
-            patch.object(e01, "native_e01_available", return_value=True),
-            patch.object(e01_native, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
-            patch.object(e01_native, "NTFS", return_value=fs),
-            patch.object(run, "extract_e01_to_directory", partial(e01.extract_e01_to_directory, tool_resolver=lambda _: None)),
+            patch("rapidtriage.core.docs.manifest.all_providers", return_value=[provider]),
+            patch.object(artifacts.collection, "get_artifact_collector", {provider.name: provider}.__getitem__),
+            patch.object(e01.extraction, "native_e01_available", return_value=True),
+            patch.object(e01_native.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
+            patch.object(e01_native.extraction, "NTFS", return_value=fs),
+            patch.object(run.input_preparation, "extract_e01_to_directory", partial(e01.extract_e01_to_directory, tool_resolver=lambda _: None)),
         ):
             with stage_builds(base, "first") as (extract, factory, scan, cls.first_hashes):
                 # Interrupt the real extraction after its initial checkpoint.

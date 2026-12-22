@@ -1,0 +1,131 @@
+"""The Windows account provider: user profiles, .reg exports and SAM hives."""
+
+from __future__ import annotations
+
+import datetime as dt
+from collections.abc import Iterable
+from pathlib import Path
+
+from ....core.models import ArtifactRecord
+from ..._shared import file_hashes, hashed_source_or_refusal
+from ..._walk import iter_evidence_paths
+from .account_records import build_account_lifecycle_records
+from .constants import (
+    ACCOUNT_HINT_KEYS,
+    PARSER_VERSION,
+    PROVIDER_NAME,
+    REGISTRY_EXPORT_EXT,
+    USER_PROFILE_ROOT,
+)
+from .keys import account_type_hint
+from .principals import normalized_group_memberships
+from .reg_hints import parse_registry_hints
+from .sam_candidates import collect_sam_hive_candidates
+from .system_security_records import build_system_security_records
+from .values import decode_reg_export
+
+
+class WindowsOsAccountProvider:
+    name = PROVIDER_NAME
+    collector_kind = "windows-os-account"
+    description = "Windows OS and account summary artifacts"
+    target_platform = "windows"
+
+    def supported(self) -> bool:
+        return True
+
+    def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        yield from collect_user_profiles(root)
+        yield from collect_registry_export_hints(root)
+        yield from collect_sam_hive_candidates(root)
+
+
+def collect_user_profiles(root: Path) -> Iterable[ArtifactRecord]:
+    users_root = root / USER_PROFILE_ROOT
+    if not users_root.is_dir():
+        return
+    ignored = {"all users", "default", "default user", "public", "desktop.ini"}
+    for path in sorted(users_root.iterdir(), key=lambda item: item.name.lower()):
+        if not path.is_dir() or path.name.lower() in ignored:
+            continue
+        stat_result = path.stat()
+        ntuser = path / "NTUSER.DAT"
+        usrclass = path / "AppData" / "Local" / "Microsoft" / "Windows" / "UsrClass.dat"
+        details = {
+            "parser": "windows-user-profile-inventory",
+            "parser_version": PARSER_VERSION,
+            "coverage_status": "parsed",
+            "reportability": "triage",
+            "source_path": str(path.resolve()),
+            "user_name": path.name,
+            "profile_path": str(path.resolve()),
+            "profile_modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+            "ntuser_dat_present": ntuser.is_file(),
+            "usrclass_dat_present": usrclass.is_file(),
+            "ntuser_dat_hashes": file_hashes(ntuser) if ntuser.is_file() else {},
+            "usrclass_dat_hashes": file_hashes(usrclass) if usrclass.is_file() else {},
+            "account_type_hint": account_type_hint(path.name),
+        }
+        yield ArtifactRecord(
+            provider=PROVIDER_NAME,
+            artifact_type="windows-user-profile",
+            path=str(path.resolve()),
+            supported=True,
+            details=details,
+        )
+
+
+def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
+    for path in sorted(iter_evidence_paths(root, f"*{REGISTRY_EXPORT_EXT}"), key=lambda item: str(item).lower()):
+        source = hashed_source_or_refusal(PROVIDER_NAME, path, algorithms=("sha256",))
+        if isinstance(source, ArtifactRecord):
+            yield source
+            continue
+        raw, source_hashes = source.read(), source.hashes
+        text = decode_reg_export(raw)
+        if not any(hint.lower() in text.lower() for hint in ACCOUNT_HINT_KEYS):
+            continue
+        hints = parse_registry_hints(text)
+        if not any(hints.values()):
+            continue
+        details = {
+            "parser": "windows-os-account-reg-export",
+            "parser_version": PARSER_VERSION,
+            "coverage_status": "mapped",
+            "reportability": "triage",
+            "source_path": str(path.resolve()),
+            "source_format": "reg",
+            "source_hashes": source_hashes,
+            "computer_names": sorted(hints["computer_names"]),
+            "time_zones": sorted(hints["time_zones"]),
+            "profile_sids": sorted(hints["profile_sids"]),
+            "unresolved_profile_keys": [
+                {"key": key, "reason": reason} for key, reason in sorted(hints["unresolved_profile_keys"].items())
+            ],
+            "admin_group_hints": sorted(hints["admin_group_hints"]),
+            "last_boot_times": sorted(hints["last_boot_times"]),
+            "shutdown_times": sorted(hints["shutdown_times"]),
+            "current_control_sets": sorted(hints["current_control_sets"]),
+            "service_count": len(hints["services"]),
+            "mounted_device_count": len(hints["mounted_devices"]),
+            "lsa_secret_count": len(hints["lsa_policy_locations"]),
+            "privilege_assignment_count": len(hints["privilege_assignments"]),
+            "group_membership_hint_count": len(hints["group_memberships"]),
+            "group_membership_hints": normalized_group_memberships(hints["group_memberships"]),
+            "account_lifecycle_hints": sorted(
+                hints["account_lifecycle_hints"].values(),
+                key=lambda item: (str(item.get("user_name") or ""), str(item.get("rid") or "")),
+            ),
+            "raw_preview": text[:2000],
+        }
+        yield ArtifactRecord(
+            provider=PROVIDER_NAME,
+            artifact_type="windows-os-account-summary",
+            path=str(path.resolve()),
+            supported=True,
+            details=details,
+        )
+        for record in build_system_security_records(path, hints, source_hashes):
+            yield record
+        for record in build_account_lifecycle_records(path, hints, source_hashes):
+            yield record

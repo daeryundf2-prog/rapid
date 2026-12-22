@@ -13,10 +13,10 @@ import type { GridRow } from "../../contracts/collection";
 import { parseHash, serializeRoute } from "../../router";
 import { resetAppStore, useAppStore } from "../../state/store";
 import { explorerCommands } from "../explorers/commands";
-import { MAX_AUTO_PAGES } from "../explorers/ExplorerTree";
 import { ancestorIds, FsExplorerLayout, fsExplorerOpen, fsScopeOf } from "../explorers/FsExplorer";
 import { MediaExplorerPanel, mediaPathKey } from "../explorers/MediaExplorerPanel";
 import { keyAncestorIds, RegistryExplorer } from "../explorers/RegistryExplorer";
+import { MAX_AUTO_PAGES } from "../explorers/useExplorerBranches";
 import { collectionQueryKey } from "../grid/collectionQueryKey";
 import { installFetch, jsonResponse, renderWithClient, resetGridStore } from "../grid/testSupport";
 import { targetKey } from "../tree/domains";
@@ -27,7 +27,7 @@ import {
   findTreeNode,
   NO_REGISTRY_TREE_REASON,
 } from "../tree/model";
-import { narrowedActiveIndex } from "./ThumbnailView";
+import { narrowedActiveIndex } from "./mediaRows";
 
 configure({ asyncUtilTimeout: 5000 });
 

@@ -143,7 +143,7 @@ class OdlKeywordParityTests(unittest.TestCase):
         ]
 
         def run(root: Path, scan: type, cap: int) -> str:
-            with mock.patch.object(cloud_sync, "LogKeywordScan", scan), mock.patch.object(cloud_sync, "MAX_LOG_RECORD_BYTES", cap):
+            with mock.patch.object(cloud_sync.onedrive, "LogKeywordScan", scan), mock.patch.object(cloud_sync.onedrive, "MAX_LOG_RECORD_BYTES", cap):
                 provider = CloudSyncClientsProvider()
                 rows = [row.to_dict() for row in provider.collect(root)]
                 return json.dumps([rows, provider.collection_notes], sort_keys=True, default=str)

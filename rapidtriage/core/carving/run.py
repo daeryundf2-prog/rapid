@@ -1,0 +1,384 @@
+"""Bounded carving run over a source tree."""
+
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from ..docs import write_result
+from ..input_root import InputRoot, resolve_input_root
+from ..recovery import count_candidate_kinds
+from .checkpoint import (
+    CARVE_CHECKPOINT_NAME,
+    CARVE_RESUME_AUDIT,
+    _append_progress,
+    _audit_resume_refusal,
+    _config_fingerprint,
+    _load_checkpoint,
+    _write_checkpoint,
+)
+from .publication import _atomic_output
+from .scan import SCAN_OVERLAP_BYTES, _scan_source
+from .signatures import (
+    STATUS_REJECTED,
+    CarvingError,
+    CarvingSignature,
+    _select_signatures,
+    normalize_extensions,
+)
+from .sources import (
+    SCAN_CHUNK_BYTES,
+    SourceInventory,
+    _directory_entry_path,
+    _hash_window,
+    _nested_output_path,
+    _open_source,
+    _source_key,
+    enumerate_sources,
+)
+
+DEFAULT_MAX_SCAN_BYTES = 256 * 1024 * 1024
+DEFAULT_MAX_CARVE_BYTES = 50 * 1024 * 1024
+DEFAULT_MAX_CANDIDATES = 250
+CARVE_REPORT_NAME = "rapidtriage-carve.json"
+
+
+@dataclass
+class _Progress:
+    """Results so far, as a checkpoint stores them."""
+
+    scanned_hashes: dict[str, str] = field(default_factory=dict)
+    completed_sources: set[str] = field(default_factory=set)
+    entries: list[dict[str, object]] = field(default_factory=list)
+    failed: dict[str, dict[str, object]] = field(default_factory=dict)
+    scanned_files: int = 0
+    scanned_bytes: int = 0
+    resumed: bool = False
+
+
+def run_bounded_carving(
+    root: InputRoot | Path,
+    output_dir: Path,
+    *,
+    extract: bool = False,
+    max_scan_bytes: int = DEFAULT_MAX_SCAN_BYTES,
+    max_carve_bytes: int = DEFAULT_MAX_CARVE_BYTES,
+    max_candidates: int = DEFAULT_MAX_CANDIDATES,
+    extensions: Sequence[str] | None = None,
+    kinds: Sequence[str] | None = None,
+    resume: bool = False,
+) -> dict[str, object]:
+    input_root = resolve_input_root(root)
+    source_root = input_root.root_path.resolve()
+    if source_root.is_file():
+        source_root = _directory_entry_path(source_root, allow_unlisted_parent=True)
+    if max_scan_bytes < 1 or max_carve_bytes < 1 or max_candidates < 1:
+        raise CarvingError("carving caps must be positive integers")
+
+    output_dir = _nested_output_path(source_root, output_dir.expanduser().resolve())
+    carved_dir = output_dir / "carved"
+
+    allowed_extensions = normalize_extensions(extensions)
+    signatures = _select_signatures(kinds)
+    fingerprint = _config_fingerprint(
+        extract=extract,
+        max_scan_bytes=max_scan_bytes,
+        max_carve_bytes=max_carve_bytes,
+        max_candidates=max_candidates,
+        extensions=allowed_extensions,
+        signatures=signatures,
+    )
+
+    checkpoint_path = output_dir / CARVE_CHECKPOINT_NAME
+    journal = checkpoint_path.with_suffix(".jsonl")
+    report_path = output_dir / CARVE_REPORT_NAME
+    nested_output = output_dir.is_relative_to(source_root)
+    # Do not feed a nested destination's own reports or extracts back into its scan.
+    generated = {
+        checkpoint_path, checkpoint_path.with_suffix(".json.tmp"), journal,
+        report_path, output_dir / f"{CARVE_REPORT_NAME}.tmp",
+        output_dir / "rapidtriage-carve.audit.json",
+        output_dir / CARVE_RESUME_AUDIT,
+    }
+    inventory = enumerate_sources(
+        source_root,
+        extensions=allowed_extensions,
+        generated=generated if nested_output else set(),
+        extract_dir=carved_dir if nested_output and extract else None,
+    )
+    progress = _prior_progress(
+        output_dir,
+        fingerprint,
+        source_root,
+        inventory,
+        max_scan_bytes=max_scan_bytes,
+        extensions=allowed_extensions,
+        max_candidates=max_candidates,
+        extract=extract,
+        resume=resume,
+    )
+
+    if not source_root.exists():
+        raise CarvingError(f"carving root does not exist: {source_root}")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    generation = uuid.uuid4().hex
+    first_file = True
+    start_journal = True
+
+    def save_progress(*, complete: bool = False) -> None:
+        _write_checkpoint(
+            checkpoint_path, fingerprint, root=source_root, inventory=inventory,
+            scanned_hashes=progress.scanned_hashes, completed_sources=progress.completed_sources,
+            entries=progress.entries, skipped=list(progress.failed.values()), scanned_files=progress.scanned_files,
+            scanned_bytes=progress.scanned_bytes, complete=complete, generation=generation,
+        )
+
+    def save_file(key: str, rows: list, scanned: int, failure=None) -> None:
+        nonlocal first_file, start_journal
+        if first_file:
+            # WHY: JSONL records describe one file each, so replay needs a checkpoint containing the earlier progress.
+            save_progress()
+            first_file = False
+        else:
+            _append_progress(journal, generation, start_journal, key, rows, scanned, failure)
+            start_journal = False
+
+    pinned = _pin_source_hashes(inventory, progress.scanned_hashes, source_root, max_scan_bytes)
+    for key, reason in inventory.errors.items():
+        path = str(source_root / key)
+        progress.failed[path] = {"path": path, "reason": reason}
+    if not progress.resumed or pinned:
+        save_progress()
+    if extract:
+        carved_dir.mkdir(parents=True, exist_ok=True)
+    _scan_sources(
+        inventory,
+        progress,
+        source_root,
+        output_dir,
+        extract=extract,
+        max_scan_bytes=max_scan_bytes,
+        max_carve_bytes=max_carve_bytes,
+        max_candidates=max_candidates,
+        signatures=signatures,
+        save_file=save_file,
+    )
+
+    partial = bool(progress.failed or inventory.directory_errors)
+    report_skipped = _skipped_rows(inventory, progress, source_root, max_candidates)
+    if progress.resumed and progress.entries:
+        source_order = {str(path): index for index, path in enumerate(inventory.paths)}
+        progress.entries.sort(key=lambda row: source_order[row["source_path"]])
+
+    payload = {
+        "command": "carve",
+        "status": "partial" if partial else "complete",
+        "root": str(source_root),
+        "input_kind": input_root.kind,
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "output_dir": str(output_dir),
+        "safety": {
+            "extract": extract,
+            "max_scan_bytes_per_file": max_scan_bytes,
+            "max_carve_bytes": max_carve_bytes,
+            "max_candidates": max_candidates,
+            "extensions": sorted(allowed_extensions),
+            "signature_kinds": [signature.kind for signature in signatures],
+            "scan_chunk_bytes": SCAN_CHUNK_BYTES,
+            "scan_overlap_bytes": SCAN_OVERLAP_BYTES,
+        },
+        "summary": _carve_summary(progress, report_skipped),
+        "resume": {
+            "checkpoint_path": str(checkpoint_path),
+            "resumed_from_checkpoint": progress.resumed,
+            "completed_source_count": len(progress.completed_sources),
+        },
+        "entries": progress.entries,
+        "skipped": report_skipped,
+    }
+    with _atomic_output(report_path) as tmp:
+        write_result(payload, tmp)
+    # WHY: If cleanup is interrupted, the new generation prevents replaying JSONL records already in the checkpoint.
+    generation = uuid.uuid4().hex
+    save_progress(complete=not partial)
+    journal.unlink(missing_ok=True)
+    return payload
+
+
+def _prior_progress(
+    output_dir: Path,
+    fingerprint: str,
+    source_root: Path,
+    inventory: SourceInventory,
+    *,
+    max_scan_bytes: int,
+    extensions: set[str],
+    max_candidates: int,
+    extract: bool,
+    resume: bool,
+) -> _Progress:
+    """The checkpointed progress of ``output_dir``, needed to resume or to keep existing extracts; else a fresh start."""
+    checkpoint_path = output_dir / CARVE_CHECKPOINT_NAME
+    carved_dir = output_dir / "carved"
+    existing_extracts = carved_dir.is_dir() and any(carved_dir.iterdir())
+    if not (resume or existing_extracts):
+        return _Progress()
+    try:
+        if checkpoint_path.is_file():
+            state = _load_checkpoint(
+                checkpoint_path, fingerprint, source_root, inventory, max_scan_bytes=max_scan_bytes,
+                extensions=extensions, max_candidates=max_candidates, extract=extract,
+            )
+            return _progress_from_checkpoint(state, source_root, resume=resume)
+        if existing_extracts or (output_dir / CARVE_REPORT_NAME).exists():
+            raise CarvingError("cannot resume: existing carving output has no input checkpoint")
+    except CarvingError as exc:
+        if resume:
+            _audit_resume_refusal(output_dir, source_root, exc)
+        raise
+    return _Progress()
+
+
+def _scan_sources(
+    inventory: SourceInventory,
+    progress: _Progress,
+    source_root: Path,
+    output_dir: Path,
+    *,
+    extract: bool,
+    max_scan_bytes: int,
+    max_carve_bytes: int,
+    max_candidates: int,
+    signatures: Sequence[CarvingSignature],
+    save_file: Callable[..., None],
+) -> None:
+    """Carve the sources ``progress`` lacks up to the candidate cap, saving after each file."""
+    for path in inventory.paths:
+        if len(progress.entries) >= max_candidates:
+            break
+        source_key = _source_key(path, source_root)
+        if source_key in progress.completed_sources or source_key in inventory.errors:
+            continue
+        stamp = inventory.stamps[source_key]
+        if stamp["size"] <= 0:
+            progress.failed.pop(str(path), None)
+            progress.completed_sources.add(source_key)
+            continue
+        try:
+            file_entries, file_scanned = _scan_source(
+                path,
+                read_limit=min(stamp["size"], max_scan_bytes),
+                source_root=source_root,
+                output_dir=output_dir / "carved",
+                extract=extract,
+                max_carve_bytes=max_carve_bytes,
+                remaining=max_candidates - len(progress.entries),
+                signatures=signatures,
+                expected_stamp=stamp,
+                expected_sha256=progress.scanned_hashes[source_key],
+            )
+        except (CarvingError, OSError) as exc:
+            if progress.resumed and (isinstance(exc, CarvingError) or isinstance(exc, FileNotFoundError) and not path.exists()):
+                refusal = CarvingError(f"cannot resume: cannot verify input source {path}: {exc}")
+                _audit_resume_refusal(output_dir, source_root, refusal)
+                raise refusal from exc
+            if isinstance(exc, CarvingError):
+                raise
+            failure = {"path": str(path), "reason": f"scan-io-error:{exc}"}
+            progress.failed[str(path)] = failure
+            save_file(source_key, [], 0, failure)
+            continue
+        progress.failed.pop(str(path), None)
+        progress.scanned_files += 1
+        progress.scanned_bytes += file_scanned
+        progress.entries.extend(file_entries)
+        progress.completed_sources.add(source_key)
+        save_file(source_key, file_entries, file_scanned)
+
+
+def _progress_from_checkpoint(state: Mapping[str, Any], source_root: Path, *, resume: bool) -> _Progress:
+    """The verified input digests, plus the earlier results when ``resume`` continues them."""
+    progress = _Progress(scanned_hashes=state["scanned_sha256"])
+    if not resume:
+        return progress
+    progress.failed = {row["path"]: row for row in state["skipped"]}
+    # WHY: Older v3 checkpoints used the same schema but included skipped I/O errors in completed_sources.
+    progress.completed_sources = set(state["completed_sources"]).difference(
+        _source_key(Path(path), source_root) for path in progress.failed
+    )
+    progress.entries = list(state["entries"])
+    progress.scanned_files = int(state["scanned_files"])
+    progress.scanned_bytes = int(state["scanned_bytes"])
+    progress.resumed = True
+    return progress
+
+
+def _pin_source_hashes(
+    inventory: SourceInventory, scanned_hashes: dict[str, str], source_root: Path, max_scan_bytes: int
+) -> bool:
+    """Digest every readable source not yet in ``scanned_hashes``; False when all were."""
+    # WHY: A source first read on resume needs a digest before any candidates can be attributed to its bytes.
+    needs_pin = inventory.stamps.keys() - scanned_hashes.keys()
+    for key in sorted(needs_pin):
+        stamp = inventory.stamps[key]
+        if stamp is not None:
+            try:
+                with _open_source(source_root / key, stamp) as handle:
+                    digest = _hash_window(handle, min(stamp["size"], max_scan_bytes))
+                scanned_hashes[key] = digest
+            except OSError as exc:
+                inventory.errors[key] = f"read-error:{exc}"
+    return bool(needs_pin)
+
+
+def _skipped_rows(
+    inventory: SourceInventory, progress: _Progress, source_root: Path, max_candidates: int
+) -> list[dict[str, object]]:
+    """Unread sources, unlisted directories, then the sources a reached candidate cap left unscanned."""
+    unlisted = [{"path": path, "reason": error["reason"]} for path, error in sorted(inventory.directory_errors.items())]
+    unprocessed: list[dict[str, object]] = []
+    if len(progress.entries) >= max_candidates:
+        unprocessed = [
+            {"path": str(path), "reason": "candidate-cap-reached"}
+            for path in inventory.paths
+            if _source_key(path, source_root) not in progress.completed_sources and str(path) not in progress.failed
+        ]
+        for row in progress.failed.values():
+            row["retry_blocked"] = "candidate-cap-reached"
+    return [*progress.failed.values(), *unlisted, *unprocessed]
+
+
+def _carve_summary(progress: _Progress, skipped: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    entries = progress.entries
+    return {
+        "scanned_file_count": progress.scanned_files,
+        "scanned_byte_count": progress.scanned_bytes,
+        "candidate_count": len(entries),
+        "candidate_kind_counts": count_candidate_kinds(entries),
+        "extracted_count": sum(1 for entry in entries if entry.get("extracted_path")),
+        "rejected_count": sum(1 for entry in entries if entry.get("status") == STATUS_REJECTED),
+        "skipped_count": len(skipped),
+        "kind_counts": count_kinds(entries),
+        "status_counts": count_statuses(entries),
+    }
+
+
+def count_kinds(entries: Sequence[dict[str, object]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for entry in entries:
+        kind = str(entry.get("kind") or "unknown")
+        counts[kind] = counts.get(kind, 0) + 1
+    return counts
+
+
+def count_statuses(entries: Sequence[dict[str, object]]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for entry in entries:
+        status = str(entry.get("status") or "unknown")
+        counts[status] = counts.get(status, 0) + 1
+    return counts

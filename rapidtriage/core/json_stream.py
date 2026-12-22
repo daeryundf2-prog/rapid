@@ -170,27 +170,6 @@ class _Reader:
             return LazyArray(self, len(self._stack))
         return Scalar(self.value())
 
-    def skip_value(self) -> None:
-        """Skip one complete value without materializing it."""
-        ch = self.peek()
-        if ch in "{[":
-            self.get()
-            self._skip_container()
-            return
-        if ch == '"':
-            self.value()
-            return
-        # number / true / false / null — scan to the next delimiter
-        while True:
-            buf = self._buf
-            i = self._pos
-            n = len(buf)
-            while i < n and buf[i] not in _WS + ",}]":
-                i += 1
-            self._pos = i
-            if i < n or not self._more():
-                return
-
     def _skip_container(self) -> None:
         """Skip a container whose opening bracket was already consumed."""
         depth = 1

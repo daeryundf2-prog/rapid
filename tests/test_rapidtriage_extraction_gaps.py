@@ -337,8 +337,8 @@ class E01GapStageIntegrationTests(unittest.TestCase):
             return None if name == "ewfmount" else f"/usr/bin/{name}"
 
         stream_calls: list[list[str]] = []
-        with patch("rapidtriage.core.e01.native_e01_available", return_value=False), patch(
-            "rapidtriage.core.extraction_failures.legacy_listing_encoding", return_value="cp949"
+        with patch("rapidtriage.core.e01.extraction.native_e01_available", return_value=False), patch(
+            "rapidtriage.core.extraction_failures.fls_listing.legacy_listing_encoding", return_value="cp949"
         ):
             result = extract_e01_to_directory(
                 e01_path,
@@ -461,7 +461,7 @@ class CoverageScriptTests(unittest.TestCase):
                 encoding="utf-8",
             )
             output = root / "report.json"
-            with patch("rapidtriage.core.extraction_failures.legacy_listing_encoding", return_value="cp949"), redirect_stdout(
+            with patch("rapidtriage.core.extraction_failures.fls_listing.legacy_listing_encoding", return_value="cp949"), redirect_stdout(
                 io.StringIO()
             ):
                 code = module.main(

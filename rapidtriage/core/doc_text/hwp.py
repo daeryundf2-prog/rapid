@@ -1,0 +1,170 @@
+"""Hancom HWP and HWPX text."""
+
+from __future__ import annotations
+
+import re
+import struct
+import zipfile
+import zlib
+from collections.abc import Iterator
+from contextlib import ExitStack
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from .. import collection_index
+from ..safe_xml import safe_xml_fromstring
+from .decoding import DocumentText, finalize
+from .inflate import _inflate
+from .ole import OleError, open_ole
+
+# --- HWP 5.0 ------------------------------------------------------------------
+
+HWPTAG_BEGIN = 0x10
+HWPTAG_PARA_TEXT = HWPTAG_BEGIN + 51
+_HWP_CHAR_CONTROLS = frozenset({0, 10, 13, *range(24, 32)})
+
+
+def iter_hwp_records(data: bytes) -> Iterator[tuple[int, int, bytes]]:
+    """Yield ``(tag_id, level, payload)`` from an HWP record stream."""
+    offset = 0
+    length = len(data)
+    while offset + 4 <= length:
+        header = struct.unpack_from("<I", data, offset)[0]
+        offset += 4
+        tag = header & 0x3FF
+        level = (header >> 10) & 0x3FF
+        size = (header >> 20) & 0xFFF
+        if size == 0xFFF:
+            if offset + 4 > length:
+                return
+            size = struct.unpack_from("<I", data, offset)[0]
+            offset += 4
+        payload = data[offset : offset + size]
+        offset += size
+        yield tag, level, payload
+
+
+def hwp_para_text(payload: bytes) -> str:
+    """Decode HWPTAG_PARA_TEXT (UTF-16LE) dropping inline/extended controls.
+
+    Char controls (1 WCHAR): 0, 10 (line break), 13 (paragraph end), 24-31.
+    Inline/extended controls (codes 1-9, 11, 12, 14-23) occupy 8 WCHARs.
+    """
+    out: list[str] = []
+    count = len(payload) // 2
+    index = 0
+    while index < count:
+        code = payload[index * 2] | (payload[index * 2 + 1] << 8)
+        if code >= 32:
+            if 0xD800 <= code <= 0xDBFF and index + 1 < count:
+                low = payload[index * 2 + 2] | (payload[index * 2 + 3] << 8)
+                out.append(chr(0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)) if 0xDC00 <= low <= 0xDFFF else " ")
+                index += 2
+                continue
+            out.append(chr(code))
+            index += 1
+            continue
+        if code in _HWP_CHAR_CONTROLS:
+            if code in (10, 13):
+                out.append("\n")
+            elif code in (30, 31):
+                out.append(" ")
+            index += 1
+            continue
+        if code == 9:
+            out.append("\t")
+        index += 8
+    return "".join(out)
+
+
+def _hwp_section_text(stream: bytes, compressed: bool) -> str:
+    data = stream
+    if compressed:
+        try:
+            data = _inflate(stream, raw=True)
+        except zlib.error:
+            data = _inflate(stream, raw=False)
+    parts = [hwp_para_text(payload) for tag, _level, payload in iter_hwp_records(data) if tag == HWPTAG_PARA_TEXT]
+    return "".join(parts)
+
+
+def extract_hwp_text(path: Path) -> DocumentText:
+    try:
+        ole = open_ole(path)
+    except OleError as exc:
+        return DocumentText("", status="unsupported", method="hwp5-ole", reason=f"HWP 5.0(OLE) 형식 아님: {exc}")
+    if not ole.exists("FileHeader"):
+        return DocumentText("", status="unsupported", method="hwp5-ole", reason="FileHeader 스트림 없음")
+    header = ole.read("FileHeader")
+    if not header.startswith(b"HWP Document File"):
+        return DocumentText("", status="unsupported", method="hwp5-ole", reason="HWP 시그니처 불일치")
+    flags = struct.unpack_from("<I", header, 36)[0] if len(header) >= 40 else 0
+    compressed = bool(flags & 0x1)
+    password = bool(flags & 0x2)
+    distribution = bool(flags & 0x4)
+    warnings: list[str] = []
+    sections = sorted(
+        (name for name in ole.list_streams() if name.startswith("bodytext/section")),
+        key=lambda name: int(re.sub(r"\D", "", name.rsplit("/", 1)[-1]) or 0),
+    )
+    texts: list[str] = []
+    if not password and not distribution:
+        for name in sections:
+            try:
+                texts.append(_hwp_section_text(ole.read(name), compressed))
+            except (zlib.error, OleError, struct.error) as exc:
+                warnings.append(f"{name}: {type(exc).__name__}")
+    text = "\n".join(item for item in texts if item)
+    method = "hwp5-bodytext"
+    if not text.strip() and ole.exists("PrvText"):
+        text = ole.read("PrvText").decode("utf-16le", errors="ignore")
+        method = "hwp5-prvtext"
+        warnings.append("본문 대신 미리보기(PrvText) 텍스트 사용")
+    if password or distribution:
+        reason = "암호 설정 HWP 문서" if password else "배포용(DRM) HWP 문서: ViewText 암호화"
+        return finalize(text, method=method, encrypted=True, empty_reason=reason, warnings=warnings)
+    return finalize(text, method=method, warnings=warnings)
+
+
+# --- HWPX ---------------------------------------------------------------------
+
+
+def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -> DocumentText:
+    with ExitStack() as handles:
+        stream = handles.enter_context(collection_index.open_content(path))
+        try:
+            archive = handles.enter_context(zipfile.ZipFile(stream))
+        except zipfile.BadZipFile as exc:
+            return DocumentText("", status="error", method="hwpx-zip", reason=f"ZIP 아님: {exc}")
+        names = archive.namelist()
+        if "META-INF/manifest.xml" in names:
+            manifest = archive.read("META-INF/manifest.xml")
+            if b"encryption-data" in manifest or b"encrypt" in manifest.lower():
+                return finalize("", method="hwpx-zip", encrypted=True, empty_reason="암호화된 HWPX(manifest encryption-data)")
+        sections = sorted(
+            (name for name in names if re.match(r"(?i)^contents/section\d+\.xml$", name)),
+            key=lambda name: int(re.sub(r"\D", "", name) or 0),
+        )
+        texts: list[str] = []
+        warnings: list[str] = []
+        for name in sections:
+            info = archive.getinfo(name)
+            if info.file_size > max_member_bytes:
+                warnings.append(f"{name}: too large")
+                continue
+            try:
+                root = safe_xml_fromstring(archive.read(name))
+            except (ET.ParseError, ValueError) as exc:
+                warnings.append(f"{name}: {type(exc).__name__}")
+                continue
+            for paragraph in root.iter():
+                if not paragraph.tag.endswith("}p"):
+                    continue
+                runs = [node.text or "" for node in paragraph.iter() if node.tag.endswith("}t")]
+                line = "".join(runs).strip()
+                if line:
+                    texts.append(line)
+        if not sections and "Preview/PrvText.txt" in names:
+            texts.append(archive.read("Preview/PrvText.txt").decode("utf-8", errors="ignore"))
+            warnings.append("본문 대신 Preview/PrvText.txt 사용")
+    return finalize("\n".join(texts), method="hwpx-section-xml", warnings=warnings)

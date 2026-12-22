@@ -154,7 +154,7 @@ class HashedSnapshotTests(unittest.TestCase):
         from rapidtriage.artifacts import _shared, android
 
         data = BINARY * 50
-        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(_shared.collection_index, "scratch_directory", return_value=None):
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(_shared.collection_index.lookup, "scratch_directory", return_value=None):
             path = Path(tmp_dir) / "evidence.apk"
             path.write_bytes(data)
             with _shared.hashed_snapshot(path, memory_limit=1024) as snapshot:
@@ -168,7 +168,7 @@ class HashedSnapshotTests(unittest.TestCase):
                 def small_snapshot(source: Path, **options: object):
                     return _shared.hashed_snapshot(source, **{"memory_limit": 1024, **options})
 
-                with mock.patch.object(android, "hashed_snapshot", small_snapshot):
+                with mock.patch.object(android.records, "hashed_snapshot", small_snapshot):
                     record = android.build_apk_record(path)
             self.assertEqual(record.details["hashes"]["sha256"], hashlib.sha256(data).hexdigest())
 
@@ -179,7 +179,7 @@ class HashedSnapshotTests(unittest.TestCase):
         from rapidtriage.artifacts import _shared
 
         self.assertEqual(_shared.SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT, 64 * 1024 * 1024)
-        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(_shared.collection_index, "scratch_directory", return_value=None):
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(_shared.collection_index.lookup, "scratch_directory", return_value=None):
             path = Path(tmp_dir) / "evidence.png"
             path.write_bytes(BINARY)
             with self.assertRaises(_shared.SnapshotScratchError) as raised, _shared.hashed_snapshot(path, memory_limit=0):
@@ -199,7 +199,7 @@ class HashedSnapshotTests(unittest.TestCase):
             path = Path(tmp_dir) / "evidence.bin"
             path.write_bytes(BINARY * 50)
             with (
-                mock.patch.object(_shared.collection_index, "scratch_directory", return_value=Path(scratch_dir)),
+                mock.patch.object(_shared.collection_index.lookup, "scratch_directory", return_value=Path(scratch_dir)),
                 mock.patch.object(_shared.tempfile, "mkdtemp", side_effect=PermissionError(13, "denied")),
             ):
                 refusal = _shared.hashed_source_or_refusal("bin", path, memory_limit=1024)
@@ -338,7 +338,7 @@ class CoreHelperGoldenTests(unittest.TestCase):
 
     def test_extract_pdf_literal_strings(self) -> None:
         blob = b"BT (Hello\\) \\(world\\)) Tj (  ) (line\\nnext\\\\end) (\xe9\xff) ET"
-        for module, extract in helpers("_extract_pdf_literal_strings", ["rapidtriage.core.docs", "rapidtriage.core.rules"]):
+        for module, extract in helpers("_extract_pdf_literal_strings", ["rapidtriage.core.docs.pdf_rtf_text", "rapidtriage.core.rules"]):
             with self.subTest(module):
                 self.assertEqual(extract(blob), ["Hello) (world)", "line\nnext\\end", "\xe9\xff"])
 
@@ -363,9 +363,9 @@ class CoreHelperGoldenTests(unittest.TestCase):
 
     def test_sha256_file_copies_match_artifact_store(self) -> None:
         locations = [
-            ("rapidtriage.core.commercial_readiness", "sha256_file"),
+            ("rapidtriage.core.commercial_readiness.mac_first", "sha256_file"),
             ("rapidtriage.core.macos_live_smoke", "sha256_file"),
-            ("rapidtriage.core.forensic_validation_plan", "file_sha256"),
+            ("rapidtriage.core.forensic_validation_plan.assessment", "file_sha256"),
             ("rapidtriage.core.sqlite_wal", "file_sha256"),
             ("rapidtriage.core.artifact_store", "sha256_file"),
         ]

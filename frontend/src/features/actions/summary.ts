@@ -2,6 +2,7 @@
 
 import { formatTimestamp, type TimezoneChoice, zoneShort } from "../../utils/time";
 import { eventTypeLabel, TIMELINE_SOURCE_LABELS } from "../grid/columns/timeline";
+import { formatCount } from "../grid/gridUtils";
 import type { SelectionProfile } from "./actionApi";
 
 export type StatusChoice = "relevant" | "needs-review" | "excluded" | "unreviewed";
@@ -23,13 +24,11 @@ const COLLECTION_LABELS: Readonly<Record<string, string>> = {
   analysis: "분석 결과",
 };
 
-const n = (value: number) => value.toLocaleString("ko-KR");
-
 function counts(record: Record<string, number>, label: (key: string) => string, top: number): string {
   return Object.entries(record)
     .sort((a, b) => b[1] - a[1])
     .slice(0, top)
-    .map(([key, count]) => `${label(key) || "(없음)"} ${n(count)}`)
+    .map(([key, count]) => `${label(key) || "(없음)"} ${formatCount(count)}`)
     .join(" · ");
 }
 
@@ -59,7 +58,7 @@ export interface FactLine {
 export function summarize(profile: SelectionProfile, tz: TimezoneChoice): FactLine[] {
   const lines: FactLine[] = [];
   const collections = Object.keys(profile.by_collection);
-  const total = `${n(profile.total)}건`;
+  const total = `${formatCount(profile.total)}건`;
   lines.push({
     label: "건수",
     value:
@@ -85,7 +84,7 @@ export function summarize(profile: SelectionProfile, tz: TimezoneChoice): FactLi
     const paths = profile.top_paths.slice(0, 3);
     lines.push({
       label: "자주 나온 경로",
-      value: paths.map((entry) => `${entry.path} (${n(entry.count)})`).join("\n"),
+      value: paths.map((entry) => `${entry.path} (${formatCount(entry.count)})`).join("\n"),
       paths,
     });
   }

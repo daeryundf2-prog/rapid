@@ -17,7 +17,7 @@ class CheckpointVolumeTests(unittest.TestCase):
                     root.mkdir()
                     for n in range(count):
                         (root / f"{n}.bin").write_bytes(b"x")
-                    with patch.object(carving, "_write_checkpoint", wraps=carving._write_checkpoint) as writes:
+                    with patch.object(carving.run, "_write_checkpoint", wraps=carving._write_checkpoint) as writes:
                         report = carving.run_bounded_carving(root, base / f"out-{count}", kinds=["pdf"])
                     self.assertEqual(report["summary"]["scanned_file_count"], count)
                     self.assertLessEqual(writes.call_count, 4)
@@ -37,13 +37,13 @@ class CheckpointVolumeTests(unittest.TestCase):
                     raise KeyboardInterrupt
                 return scan(path, **kwargs)
 
-            with patch.object(carving, "_scan_source", side_effect=interrupt):
+            with patch.object(carving.run, "_scan_source", side_effect=interrupt):
                 with self.assertRaises(KeyboardInterrupt):
                     carving.run_bounded_carving(root, out, kinds=["pdf"], extract=True)
             journal = (out / carving.CARVE_CHECKPOINT_NAME).with_suffix(".jsonl")
             with journal.open("ab") as handle:
                 handle.write(b'{"source":"3.bin"')
-            with patch.object(carving, "_scan_source", wraps=scan) as scans:
+            with patch.object(carving.run, "_scan_source", wraps=scan) as scans:
                 result = carving.run_bounded_carving(root, out, kinds=["pdf"], extract=True, resume=True)
             self.assertEqual([call.args[0] for call in scans.call_args_list], files[-1:])
             self.assertEqual(result["summary"]["scanned_file_count"], 4)

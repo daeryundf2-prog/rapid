@@ -145,17 +145,6 @@
   font-variant-numeric: tabular-nums;
 }
 
-.filter-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-}
-
-.filter-toggle[aria-pressed="true"] {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
 .filter-date-time {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;

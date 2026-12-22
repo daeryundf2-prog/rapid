@@ -15,67 +15,11 @@ from ..textnorm import normalize_nfc, normalize_search_term, normalize_search_te
 from .base import (
     CaseDatabaseError,
 )
-from .schema import (
-    list_tables,
-)
 
-__all__ = [
-    "artifact_details",
-    "artifact_match_source",
-    "artifact_nested_preview",
-    "artifact_parser_manifest_hashes",
-    "artifact_row_citation",
-    "artifact_search_metadata",
-    "artifact_source_manifest_keys",
-    "artifact_source_path",
-    "artifact_source_viewer_locator",
-    "artifact_summary",
-    "artifact_title",
-    "build_fts_query",
-    "compact_text",
-    "count_rows",
-    "field_label",
-    "hash_existing_file",
-    "indexed_artifact_data",
-    "indicator_artifact_row",
-    "ioc_scanner_artifact_row",
-    "matched_keywords",
-    "metadata_matches",
-    "nested_mapping_str",
-    "normalize_path_for_db",
-    "optional_float",
-    "optional_int",
-    "optional_str",
-    "parse_json_list",
-    "parse_json_object",
-    "parse_metadata_filters",
-    "path_size",
-    "quote_fts_token",
-    "read_json_path",
-    "read_output",
-    "require_tables",
-    "row_to_dict",
-    "safe_extract_text",
-    "stable_payload_sha256",
-    "vsc_artifact_row",
-    "worker_artifact_row",
-    "worker_record_index_text",
-]
 
 def count_rows(connection: sqlite3.Connection, table_name: str, case_id: str) -> int:
     row = connection.execute(f"SELECT COUNT(*) AS count FROM {table_name} WHERE case_id = ?", (case_id,)).fetchone()
     return int(row["count"]) if row is not None else 0
-
-
-def require_tables(connection: sqlite3.Connection, table_names: Iterable[str]) -> None:
-    existing = set(list_tables(connection))
-    missing = sorted(set(table_names) - existing)
-    if missing:
-        raise CaseDatabaseError(f"case DB is missing required tables: {', '.join(missing)}")
-
-
-def row_to_dict(row: Mapping[str, object]) -> dict[str, object]:
-    return {key: row[key] for key in row.keys()}
 
 
 def read_output(outputs: Mapping[str, object], name: str) -> dict[str, object]:

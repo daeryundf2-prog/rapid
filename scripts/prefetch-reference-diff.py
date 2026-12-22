@@ -24,7 +24,6 @@ if hasattr(_sys.stderr, "reconfigure"):
     _sys.stderr.reconfigure(encoding="utf-8")
 
 import argparse
-import hashlib
 import json
 import sys
 from datetime import datetime, timezone
@@ -35,6 +34,7 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 from rapidtriage.artifacts.windows.prefetch import prefetch_header_hints
+from scripts.reference_rows import listing_hash
 
 COMPARE_FIELDS = ("prefetch_version", "executable_name", "run_count")
 
@@ -100,11 +100,6 @@ def main(argv: list[str] | None = None) -> int:
         for p in args.pf_root.rglob("*.pf")
         if p.is_file() and p.stat().st_size > 0x100
     )[: args.max_files]
-
-    digest = hashlib.sha256()
-    for path in files:
-        digest.update(path.name.encode("utf-8"))
-        digest.update(str(path.stat().st_size).encode())
 
     per_file: list[dict[str, object]] = []
     totals = {
@@ -216,7 +211,7 @@ def main(argv: list[str] | None = None) -> int:
             "trusted-tool list; results are engineering evidence only."
         ),
         "pf_root": str(args.pf_root),
-        "pf_root_sha256_dir_listing": digest.hexdigest(),
+        "pf_root_sha256_dir_listing": listing_hash(files),
         "totals": totals,
         "field_match_rate": round(totals["matched"] / compared, 6) if compared else None,
         "last_run_at_match": last_run_match,

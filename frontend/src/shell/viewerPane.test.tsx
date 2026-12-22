@@ -4,7 +4,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 // @ts-expect-error The Node scenario driver is plain JavaScript.
 import { locate } from "../../e2e/drive-actions.mjs";
 import map from "../../feature-map.json";
-import { caseCommands, collapseViewerPane, expandViewerPane } from "../commands/builtin";
+import { caseCommands } from "../commands/builtin";
+import { collapseViewerPane, expandViewerPane } from "../commands/paneFocus";
 import { registerCommands, resetCommandRegistry, runCommand } from "../commands/registry";
 import type { RowRef } from "../contracts/rowRef";
 import { useViewPrefs } from "../features/review/viewPrefs";

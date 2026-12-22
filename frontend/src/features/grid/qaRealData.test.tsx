@@ -23,8 +23,9 @@ import { useFilterStore } from "../filters/filterStore";
 import { resetViewerAdapter, setViewerTarget } from "../viewer/adapter";
 import { clearCaseDbCache } from "../viewer/citation";
 import { resolveModes } from "../viewer/modes";
+import { targetTitle } from "../viewer/targetTitle";
 import { installFetch as installViewerFetch, metadata, preview, target } from "../viewer/testSupport";
-import { targetTitle, Viewer } from "../viewer/Viewer";
+import { Viewer } from "../viewer/Viewer";
 import { presetColumnIds } from "./columns";
 import { analysisCollection, analysisColumnsForKind } from "./columns/analysis";
 import { filesCollection } from "./columns/files";
@@ -383,7 +384,7 @@ describe("유형 column text matches known types by substring (14)", () => {
 
 describe("viewer tabs never wrap (6) and disabled controls pass contrast (5)", () => {
   it("tabs are nowrap / no-shrink in a scrolling strip", () => {
-    const css = readFileSync(join(process.cwd(), "src/features/viewer/viewer.css"), "utf8");
+    const css = readFileSync(join(process.cwd(), "src/features/viewer/styles/navigation.css"), "utf8");
     expect(css).toMatch(/\.viewer-tab \{[^}]*white-space: nowrap/);
     expect(css).toMatch(/\.viewer-tab \{[^}]*flex: none/);
     expect(css).toMatch(/\.viewer-tabs > \* \{\s*flex: none;/);

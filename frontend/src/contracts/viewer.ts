@@ -50,8 +50,5 @@ export interface ViewerModeState {
   reason?: string;
 }
 
-/** The five actions that are always present in the viewer toolbar. */
-export type ViewerAction = "open-original" | "hash" | "copy-path" | "cite" | "mark";
-
 /** Review marks the viewer (and the grid batch bar) can apply. */
 export type MarkAction = "relevant" | "needs-review" | "excluded" | "include-in-report" | "bookmark";

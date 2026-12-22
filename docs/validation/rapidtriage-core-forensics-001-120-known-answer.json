@@ -2422,7 +2422,7 @@
         "rapidtriage/api/app/__init__.py",
         "scripts/crash-export-smoke.py",
         "scripts/crash-redaction-review.py",
-        "rapidtriage/core/enterprise.py"
+        "rapidtriage/core/enterprise/__init__.py"
       ],
       "expected": {
         "required_assertions": [
@@ -2444,7 +2444,7 @@
       "evidence_paths": [
         "docs/validation/core-forensics-101-120-fixture-evidence.json",
         "tests/test_rapidtriage_ops.py",
-        "rapidtriage/core/enterprise.py"
+        "rapidtriage/core/enterprise/__init__.py"
       ],
       "expected": {
         "required_assertions": [
@@ -2466,7 +2466,7 @@
       "evidence_paths": [
         "docs/validation/core-forensics-101-120-fixture-evidence.json",
         "tests/test_rapidtriage_ops.py",
-        "rapidtriage/core/enterprise.py"
+        "rapidtriage/core/enterprise/__init__.py"
       ],
       "expected": {
         "required_assertions": [
@@ -2488,7 +2488,7 @@
       "evidence_paths": [
         "docs/validation/core-forensics-101-120-fixture-evidence.json",
         "tests/test_rapidtriage_ops.py",
-        "rapidtriage/core/enterprise.py"
+        "rapidtriage/core/enterprise/__init__.py"
       ],
       "expected": {
         "required_assertions": [
@@ -2510,7 +2510,7 @@
       "evidence_paths": [
         "docs/validation/core-forensics-101-120-fixture-evidence.json",
         "tests/test_rapidtriage_ops.py",
-        "rapidtriage/core/enterprise.py"
+        "rapidtriage/core/enterprise/__init__.py"
       ],
       "expected": {
         "required_assertions": [
@@ -2532,7 +2532,7 @@
       "evidence_paths": [
         "docs/validation/core-forensics-101-120-fixture-evidence.json",
         "tests/test_rapidtriage_ops.py",
-        "rapidtriage/core/enterprise.py"
+        "rapidtriage/core/enterprise/__init__.py"
       ],
       "expected": {
         "required_assertions": [
@@ -2708,7 +2708,7 @@
       "evidence_paths": [
         "docs/validation/core-forensics-101-120-fixture-evidence.json",
         "tests/test_rapidtriage_ops.py",
-        "rapidtriage/core/enterprise.py",
+        "rapidtriage/core/enterprise/__init__.py",
         "docs/rapidtriage-security-policy.md"
       ],
       "expected": {
@@ -2731,7 +2731,7 @@
       "evidence_paths": [
         "docs/validation/core-forensics-101-120-fixture-evidence.json",
         "tests/test_rapidtriage_ops.py",
-        "rapidtriage/core/enterprise.py",
+        "rapidtriage/core/enterprise/__init__.py",
         "scripts/parser-sandbox-smoke.py",
         "docs/rapidtriage-admin-deployment-guide.md"
       ],

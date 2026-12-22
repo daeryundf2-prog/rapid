@@ -1,9 +1,9 @@
 import { useEffect } from "react";
-import { focusGridWhenReady } from "../../commands/builtin";
+import { focusGridWhenReady } from "../../commands/paneFocus";
 import type { Command } from "../../contracts/command";
 import { useAppStore } from "../../state/store";
 import { navigate, registerCommand } from "./adapter";
-import type { TreeModelNode } from "./model";
+import type { TreeModelNode } from "./model/types";
 import { useTreeModel } from "./useTreeModel";
 
 const NO_CASE = "열린 케이스가 없습니다";

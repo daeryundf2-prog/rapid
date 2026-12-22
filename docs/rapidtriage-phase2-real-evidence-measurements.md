@@ -369,7 +369,7 @@ Report: `D:\devin\trusted-ref\userassist-diff-report.json`.
 
 ## SRUM/ESE native decode vs dissect.esedb (B-series)
 
-`rapidtriage/artifacts/windows/ese_native.py` is a bounded native ESE
+`rapidtriage/artifacts/windows/ese_native/` is a bounded native ESE
 decoder (database header, small/large page headers, tag arrays, B-tree
 branch/leaf traversal, MSysObjects catalog bootstrap, fixed/variable/
 tagged record fields, text/int/GUID/binary/OLE-date values). It feeds

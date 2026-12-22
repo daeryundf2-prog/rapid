@@ -48,13 +48,13 @@ from .actions import (
     profile,
     resolve_selection,
 )
+from .finished_runs import get_finished_job
 from .helpers import (
     decided_author,
     get_job,
     get_named_output,
     get_output_path,
     resolve_request_reviewer,
-    run_not_finished_message,
     run_output_dir_or_none,
     token_actor,
 )
@@ -237,9 +237,7 @@ def check_run_targets(store: RunJobStore, run_id: str, targets: list[dict[str, s
     resolve exactly as the review batch resolves them; before that, locators are checked against
     the run output rows the import would keep, and no tag exists yet.
     """
-    job = get_job(store, run_id)
-    if job.summary is None:
-        raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+    job = get_finished_job(store, run_id)
     raw_outputs = job.summary.get("outputs")
     outputs: dict[str, object] = raw_outputs if isinstance(raw_outputs, dict) else {}
     output_dir = run_output_dir_or_none(job)
@@ -280,20 +278,126 @@ def memory_http_error(exc: CaseMemoryError) -> HTTPException:
     return HTTPException(status_code=exc.status, detail=str(exc))
 
 
+def _timeline_events(store: RunJobStore, run_id: str) -> Callable[[], Sequence[object]]:
+    def load() -> Sequence[object]:
+        index = large_output_index(get_output_path(store, run_id, "timeline"))
+        if index is not None and index.count("events") is not None:
+            return LazyRows(index, "events")
+        events = get_named_output(store, run_id, "timeline").get("events")
+        return events if isinstance(events, list) else []
+
+    return load
+
+
+def _mark_memory(
+    store: RunJobStore,
+    run_id: str, request: MarkRequest, reviewer: str, targets: list[dict[str, str]], mark: dict[str, object]
+) -> MarkMemory:
+    """The decision note of an applied mark: its first ``SOURCES_MAX`` rows read and hashed now."""
+    note = request.memory
+    assert note is not None
+    try:
+        _, text, claim_level, _, _ = validate_draft(
+            kind="decision", text=note.text, claim_level=note.claim_level, source_count=min(len(targets), SOURCES_MAX)
+        )
+        session_ref = clean_session_ref(note.session_ref)
+    except CaseMemoryError as exc:
+        raise memory_http_error(exc) from exc
+    job = get_job(store, run_id)
+    output_dir = run_output_dir_or_none(job)
+    sources = memory_sources(
+        RunRows(store, run_id, output_dir),
+        [{**target, "target_type": "", "target_id": ""} for target in targets[:SOURCES_MAX]],
+    )
+    return MarkMemory(
+        text=text,
+        claim_level=claim_level,
+        author=reviewer,
+        session_ref=session_ref,
+        sources={(source.collection, source.kind, source.locator): source for source in sources},
+        payload={
+            "origin": "actions.mark",
+            "mark": mark,
+            # WHY: above SOURCES_MAX rows only the first ones are cited; the selection and its size are the provenance of what was marked.
+            "selection": request.selection.model_dump(by_alias=True, exclude_none=True),
+            "selected_count": len(targets),
+            "sources_truncated": len(targets) > SOURCES_MAX,
+        },
+    )
+
+
+def mark_selected_rows(
+    store: RunJobStore,
+    ensure_case_db: Callable[[str, RunCaseDbEnsureRequest], dict[str, object]],
+    review_batch: Callable[[CaseDbReviewBatchRequest], dict[str, object]],
+    run_id: str,
+    request: MarkRequest,
+) -> dict[str, object]:
+    """Preview (``dry_run``) or apply one mark to the selected rows."""
+    # An empty tag list marks nothing (it used to write a no-op mark on every row).
+    mark = {key: value for key, value in request.mark.model_dump(exclude_none=True).items() if value != []}
+    if mark.get("status") == "excluded":
+        mark.setdefault("include_in_report", False)
+    if not mark:
+        raise HTTPException(status_code=422, detail="mark에 적용할 표시(status, tag_ids, add_tags, include_in_report, note)가 없습니다.")
+    if "tag_ids" in mark:
+        check_tag_batch_fields(mark.get)
+    reviewer = actor_reviewer(request.actor)
+    resolved = resolve_selection(request.selection, _timeline_events(store, run_id))
+    summary = profile(resolved, sample=0)
+    payload: dict[str, object] = {
+        "command": "actions.mark",
+        "version": API_VERSION,
+        "run_id": run_id,
+        "dry_run": request.dry_run,
+        "mark": mark,
+        "actor": {"kind": "agent" if reviewer.casefold().startswith(AGENT_PREFIX) else "human", "reviewer": reviewer},
+        **summary,
+    }
+    if not resolved.targets:
+        raise HTTPException(status_code=422, detail="선택한 행이 없습니다. 선택 조건을 확인하세요.")
+    if summary["over_limit"]:
+        raise HTTPException(
+            status_code=422,
+            detail=f"선택한 행이 {len(resolved.targets):,}건으로 한 번에 표시할 수 있는 {MAX_TARGETS:,}건을 넘습니다. 범위를 좁히세요.",
+        )
+    if request.memory is not None:
+        # WHY: a preview refuses a note an apply would refuse (same verdict); it never writes one.
+        try:
+            validate_draft(kind="decision", text=request.memory.text, claim_level=request.memory.claim_level)
+            clean_session_ref(request.memory.session_ref)
+        except CaseMemoryError as exc:
+            raise memory_http_error(exc) from exc
+    check_run_targets(store, run_id, resolved.targets, request.mark.tag_ids or [])
+    if request.dry_run:
+        if request.memory is not None:
+            payload["memory"] = {"would_write": "decision", "source_count": min(len(resolved.targets), SOURCES_MAX)}
+        return payload
+    memory = _mark_memory(store, run_id, request, reviewer, resolved.targets, mark) if request.memory is not None else None
+    handle = ensure_case_db(run_id, RunCaseDbEnsureRequest())
+    batch = CaseDbReviewBatchRequest(
+        database=str(handle["database"]),
+        case_id=str(handle["case_id"]),
+        run_id=run_id,
+        targets=resolved.targets,
+        reviewer=reviewer,
+        **mark,
+    )
+    # The author is decided above (agent:<name>[@<person>]); the batch must not resolve it again.
+    # WHY: the decision note (if any) is written inside the batch's SQLite transaction (case_memory).
+    with decided_author(reviewer), (mark_memory_scope(memory) if memory is not None else nullcontext()):
+        result = review_batch(batch)
+    payload["case_id"] = handle["case_id"]
+    payload["updated_count"] = result.get("updated_count", 0)
+    if memory is not None:
+        payload["memory"] = memory.written
+    return payload
+
+
 def build_actions_router(store: RunJobStore, case_db_router: APIRouter) -> APIRouter:
     router = APIRouter()
     ensure_case_db = _endpoint(case_db_router, "ensure_run_case_db")
     review_batch = _endpoint(case_db_router, "mark_case_db_reviews_batch")
-
-    def load_events(run_id: str) -> Callable[[], Sequence[object]]:
-        def load() -> Sequence[object]:
-            index = large_output_index(get_output_path(store, run_id, "timeline"))
-            if index is not None and index.count("events") is not None:
-                return LazyRows(index, "events")
-            events = get_named_output(store, run_id, "timeline").get("events")
-            return events if isinstance(events, list) else []
-
-        return load
 
     @router.get("/api/actions")
     def action_catalog() -> dict[str, object]:
@@ -301,103 +405,11 @@ def build_actions_router(store: RunJobStore, case_db_router: APIRouter) -> APIRo
 
     @router.post("/api/runs/{run_id}/actions/select")
     def select_rows(run_id: str, request: SelectRequest) -> dict[str, object]:
-        resolved = resolve_selection(request.selection, load_events(run_id))
+        resolved = resolve_selection(request.selection, _timeline_events(store, run_id))
         return {"command": "actions.select", "version": API_VERSION, "run_id": run_id, **profile(resolved, sample=request.sample)}
-
-    def mark_memory(
-        run_id: str, request: MarkRequest, reviewer: str, targets: list[dict[str, str]], mark: dict[str, object]
-    ) -> MarkMemory:
-        """The decision note of an applied mark: its first ``SOURCES_MAX`` rows read and hashed now."""
-        note = request.memory
-        assert note is not None
-        try:
-            _, text, claim_level, _, _ = validate_draft(
-                kind="decision", text=note.text, claim_level=note.claim_level, source_count=min(len(targets), SOURCES_MAX)
-            )
-            session_ref = clean_session_ref(note.session_ref)
-        except CaseMemoryError as exc:
-            raise memory_http_error(exc) from exc
-        job = get_job(store, run_id)
-        output_dir = run_output_dir_or_none(job)
-        sources = memory_sources(
-            RunRows(store, run_id, output_dir),
-            [{**target, "target_type": "", "target_id": ""} for target in targets[:SOURCES_MAX]],
-        )
-        return MarkMemory(
-            text=text,
-            claim_level=claim_level,
-            author=reviewer,
-            session_ref=session_ref,
-            sources={(source.collection, source.kind, source.locator): source for source in sources},
-            payload={
-                "origin": "actions.mark",
-                "mark": mark,
-                # WHY: above SOURCES_MAX rows only the first ones are cited; the selection and its size are the provenance of what was marked.
-                "selection": request.selection.model_dump(by_alias=True, exclude_none=True),
-                "selected_count": len(targets),
-                "sources_truncated": len(targets) > SOURCES_MAX,
-            },
-        )
 
     @router.post("/api/runs/{run_id}/actions/mark")
     def mark_rows(run_id: str, request: MarkRequest) -> dict[str, object]:
-        # An empty tag list marks nothing (it used to write a no-op mark on every row).
-        mark = {key: value for key, value in request.mark.model_dump(exclude_none=True).items() if value != []}
-        if mark.get("status") == "excluded":
-            mark.setdefault("include_in_report", False)
-        if not mark:
-            raise HTTPException(status_code=422, detail="mark에 적용할 표시(status, tag_ids, add_tags, include_in_report, note)가 없습니다.")
-        if "tag_ids" in mark:
-            check_tag_batch_fields(mark.get)
-        reviewer = actor_reviewer(request.actor)
-        resolved = resolve_selection(request.selection, load_events(run_id))
-        summary = profile(resolved, sample=0)
-        payload: dict[str, object] = {
-            "command": "actions.mark",
-            "version": API_VERSION,
-            "run_id": run_id,
-            "dry_run": request.dry_run,
-            "mark": mark,
-            "actor": {"kind": "agent" if reviewer.casefold().startswith(AGENT_PREFIX) else "human", "reviewer": reviewer},
-            **summary,
-        }
-        if not resolved.targets:
-            raise HTTPException(status_code=422, detail="선택한 행이 없습니다. 선택 조건을 확인하세요.")
-        if summary["over_limit"]:
-            raise HTTPException(
-                status_code=422,
-                detail=f"선택한 행이 {len(resolved.targets):,}건으로 한 번에 표시할 수 있는 {MAX_TARGETS:,}건을 넘습니다. 범위를 좁히세요.",
-            )
-        if request.memory is not None:
-            # WHY: a preview refuses a note an apply would refuse (same verdict); it never writes one.
-            try:
-                validate_draft(kind="decision", text=request.memory.text, claim_level=request.memory.claim_level)
-                clean_session_ref(request.memory.session_ref)
-            except CaseMemoryError as exc:
-                raise memory_http_error(exc) from exc
-        check_run_targets(store, run_id, resolved.targets, request.mark.tag_ids or [])
-        if request.dry_run:
-            if request.memory is not None:
-                payload["memory"] = {"would_write": "decision", "source_count": min(len(resolved.targets), SOURCES_MAX)}
-            return payload
-        memory = mark_memory(run_id, request, reviewer, resolved.targets, mark) if request.memory is not None else None
-        handle = ensure_case_db(run_id, RunCaseDbEnsureRequest())
-        batch = CaseDbReviewBatchRequest(
-            database=str(handle["database"]),
-            case_id=str(handle["case_id"]),
-            run_id=run_id,
-            targets=resolved.targets,
-            reviewer=reviewer,
-            **mark,
-        )
-        # The author is decided above (agent:<name>[@<person>]); the batch must not resolve it again.
-        # WHY: the decision note (if any) is written inside the batch's SQLite transaction (case_memory).
-        with decided_author(reviewer), (mark_memory_scope(memory) if memory is not None else nullcontext()):
-            result = review_batch(batch)
-        payload["case_id"] = handle["case_id"]
-        payload["updated_count"] = result.get("updated_count", 0)
-        if memory is not None:
-            payload["memory"] = memory.written
-        return payload
+        return mark_selected_rows(store, ensure_case_db, review_batch, run_id, request)
 
     return router

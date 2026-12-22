@@ -3,7 +3,9 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from .ai_agent_records import clean, content, items, mapping, tool
+from ..core.report_grade import as_list
+from ._shared import dict_or_empty
+from .ai_agent_records import clean, content, tool
 
 # pi-family entry types that carry no user, assistant or tool text (oh-my-pi docs/session.md "Entry Taxonomy",
 # pi docs/session-format.md "Entry Types"). Summaries and extension context are model-generated or injected.
@@ -16,7 +18,7 @@ PI_QUIET_ROLES = frozenset({"system", "custom", "hookMessage", "branchSummary", 
 
 
 def claude(src, record):
-    message = mapping(record.get("message"))
+    message = dict_or_empty(record.get("message"))
     role = message.get("role", record.get("type"))
     if role not in ("assistant", "user"):
         if not record.get("type") or "message" in record:
@@ -33,8 +35,8 @@ def claude(src, record):
     text = content(blocks)
     if text or isinstance(blocks, str):
         yield source.row("message", role=role, timestamp=stamp, model=model, text=text)
-    for index, block in enumerate(items(blocks)):
-        block = mapping(block)
+    for index, block in enumerate(as_list(blocks)):
+        block = dict_or_empty(block)
         part = replace(source, location={**source.location, "content_index": index})
         if block.get("type") == "tool_use":
             yield from tool(part, block.get("name"), block.get("input"), call_id=block.get("id"),
@@ -61,7 +63,7 @@ def codex(src, record, history):
         yield replace(src, session=record.get("session_id", "")).row(
             "message", role="user", timestamp=record.get("ts"), unit="s", text=record["text"])
         return
-    payload = mapping(record.get("payload"))
+    payload = dict_or_empty(record.get("payload"))
     kind = record.get("type")
     if kind == "session_meta":
         src.session = payload.get("id", payload.get("session_id", ""))
@@ -95,8 +97,8 @@ def gemini_message(src, message):
     text = content(message.get("content", message.get("message")))
     if text:
         yield src.row("message", timestamp=stamp, role="user" if role == "user" else "assistant", model=model, text=text)
-    for index, call in enumerate(items(message.get("toolCalls"))):
-        call = mapping(call)
+    for index, call in enumerate(as_list(message.get("toolCalls"))):
+        call = dict_or_empty(call)
         part = replace(src, location={**src.location, "tool_index": index})
         yield from tool(part, call.get("name"), call.get("args"), call_id=call.get("id"),
                         timestamp=call.get("timestamp", stamp), model=model)
@@ -105,9 +107,9 @@ def gemini_message(src, message):
             text = content(result)
             if not text:
                 outputs = []
-                for item in items(result):
-                    response = mapping(mapping(item).get("functionResponse"))
-                    output = mapping(response.get("response")).get("output")
+                for item in as_list(result):
+                    response = dict_or_empty(dict_or_empty(item).get("functionResponse"))
+                    output = dict_or_empty(response.get("response")).get("output")
                     if isinstance(output, str):
                         outputs.append(output)
                 text = "\n".join(outputs)
@@ -127,8 +129,8 @@ def gemini(src, record):
         messages = record["messages"]
     else:
         messages = record
-    for index, entry in enumerate(items(messages)):
-        message = mapping(entry)
+    for index, entry in enumerate(as_list(messages)):
+        message = dict_or_empty(entry)
         source = replace(src, session=message.get("sessionId", src.session),
                          location={**src.location, "message_index": index})
         yield from gemini_message(source, message)
@@ -170,7 +172,7 @@ def pi_entry(src, record, models):
         if kind not in PI_QUIET_ENTRIES:
             yield src.note("unrecognized-session-record")
         return
-    message = mapping(record.get("message"))
+    message = dict_or_empty(record.get("message"))
     role = message.get("role")
     tree = {key: clean(value) for key, value in (("entry_id", ident), ("parent_entry_id", parent)) if isinstance(value, str)}
     part = replace(src, location={**src.location, **tree}, model=inherited)
@@ -192,8 +194,8 @@ def pi_entry(src, record, models):
         extra = {"attribution": attribution} if isinstance(attribution, str) else {}
         if text or isinstance(blocks, str):
             yield part.row("message", role=role, timestamp=stamp, unit=unit, model=model, text=text, **extra)
-        for index, block in enumerate(items(blocks) if role == "assistant" else ()):
-            block = mapping(block)
+        for index, block in enumerate(as_list(blocks) if role == "assistant" else ()):
+            block = dict_or_empty(block)
             if block.get("type") == "toolCall":
                 yield from tool(replace(part, location={**part.location, "content_index": index}), block.get("name"),
                                 block.get("arguments"), call_id=block.get("id"), timestamp=stamp, unit=unit, model=model)
@@ -209,7 +211,7 @@ def pi_entry(src, record, models):
                        text=message.get("output"), record_format=role)
     elif role == "fileMention":
         # Inlined file contents are the file, not something the user typed; only the paths are kept.
-        paths = [mapping(item).get("path") for item in items(message.get("files"))]
+        paths = [dict_or_empty(item).get("path") for item in as_list(message.get("files"))]
         yield part.row("message", role="user", timestamp=stamp, unit=unit, file_paths=paths, record_format=role)
     elif role not in PI_QUIET_ROLES:
         yield part.note("unrecognized-session-message")

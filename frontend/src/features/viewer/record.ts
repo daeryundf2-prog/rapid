@@ -16,13 +16,6 @@ import { clipValue, flatValue } from "../../utils/flatValue";
 
 export type RecordGroupId = "core" | "source" | "validation" | "other";
 
-export const RECORD_GROUP_LABELS: Record<RecordGroupId, string> = {
-  core: "핵심",
-  source: "출처",
-  validation: "검증",
-  other: "기타",
-};
-
 /** Display order inside 핵심. */
 const CORE_KEYS = [
   "timestamp",
@@ -82,11 +75,6 @@ export interface RecordField {
 }
 
 export type RecordGroups = Record<RecordGroupId, RecordField[]>;
-
-/** Clipped display text of a record value (see RecordField.full for the whole text). */
-export function formatValue(value: unknown): string {
-  return clipValue(flatValue(value));
-}
 
 export function makeRecordField(key: string, raw: unknown, fromDetails = false): RecordField {
   const full = flatValue(raw);
@@ -168,9 +156,4 @@ export function recordByteRange(row: GridRow | null): { offset: number; length?:
   const chunk = num(fields.evtx_chunk_index);
   if (chunk !== null) return { offset: EVTX_FILE_HEADER + chunk * EVTX_CHUNK_SIZE, length: EVTX_CHUNK_SIZE };
   return null;
-}
-
-export function hasDecodedRecord(row: GridRow | null): boolean {
-  const groups = groupRecordFields(row);
-  return groups.core.length + groups.source.length + groups.validation.length + groups.other.length > 0;
 }

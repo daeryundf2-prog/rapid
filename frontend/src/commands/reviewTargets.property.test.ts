@@ -5,7 +5,7 @@ import { installFetch, jsonResponse } from "../features/grid/testSupport";
 import { registerRowSource, resetRowSources } from "../features/review/rowSource";
 import { resetTagKeyFlights } from "../features/review/tagKeys";
 import { resetCaseTagStore } from "../features/review/tagStore";
-import { targetAsGridRow } from "../features/viewer/citation";
+import { targetAsGridRow } from "../features/viewer/reviewTarget";
 import { resetAppStore, useAppStore } from "../state/store";
 import { registerCommands, resetCommandRegistry, runCommand } from "./registry";
 import { reviewCommands } from "./review";

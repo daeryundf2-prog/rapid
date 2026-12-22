@@ -27,7 +27,8 @@ import {
   ocrLocatorOf,
 } from "../grid/gridCommands";
 import { EvidenceTree } from "../tree/EvidenceTree";
-import { buildTreeModel, findTreeNode } from "../tree/model";
+import { buildTreeModel } from "../tree/model";
+import { findTreeNode } from "../tree/model/questions";
 import { openStage, STAGE_HEADING_ID } from "./stages";
 
 const announceMock = vi.hoisted(() => vi.fn());

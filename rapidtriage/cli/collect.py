@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-import json
+from collections import Counter
 from pathlib import Path
 
 from ..core.audit import audit_path_for, write_audit_record
@@ -19,11 +19,12 @@ from ..core.vsc import (
         discover_vsc_snapshot_roots,
         extract_vsc_changes,
 )
+from .helpers import print_json, resolved_path
 
 
 def handle_cloud_collect(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        manifest_path = Path(args.manifest).expanduser().resolve()
-        output_dir = Path(args.output_dir).expanduser().resolve()
+        manifest_path = resolved_path(args.manifest)
+        output_dir = resolved_path(args.output_dir)
         try:
             payload = run_cloud_api_collection(
                 manifest_path,
@@ -63,8 +64,8 @@ def handle_cloud_collect(args: argparse.Namespace, parser: argparse.ArgumentPars
 
 
 def handle_collect_plan(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
+        root = resolved_path(args.root)
+        output = resolved_path(args.output)
         try:
             payload = build_collect_plan(root, profile=args.profile, input_kind=args.input_kind)
         except CollectPlanError as exc:
@@ -87,7 +88,7 @@ def handle_collect_plan(args: argparse.Namespace, parser: argparse.ArgumentParse
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved collect plan JSON: {output}")
@@ -106,10 +107,10 @@ def handle_collect_plan(args: argparse.Namespace, parser: argparse.ArgumentParse
 
 
 def handle_collect_export(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
-        output_dir = Path(args.output_dir).expanduser().resolve()
+        root = resolved_path(args.root)
+        output_dir = resolved_path(args.output_dir)
         manifest_output = (
-            Path(args.manifest).expanduser().resolve()
+            resolved_path(args.manifest)
             if args.manifest
             else output_dir / "rapidtriage-collect-export.json"
         )
@@ -158,7 +159,7 @@ def handle_collect_export(args: argparse.Namespace, parser: argparse.ArgumentPar
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved collect export JSON: {manifest_output}")
@@ -173,9 +174,9 @@ def handle_collect_export(args: argparse.Namespace, parser: argparse.ArgumentPar
 
 
 def handle_vsc_compare(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        current_root = Path(args.current_root).expanduser().resolve()
-        snapshot_roots = [Path(item).expanduser().resolve() for item in args.snapshot_roots]
-        output = Path(args.output).expanduser().resolve()
+        current_root = resolved_path(args.current_root)
+        snapshot_roots = [resolved_path(item) for item in args.snapshot_roots]
+        output = resolved_path(args.output)
         try:
             payload = compare_vsc_snapshots(
                 current_root,
@@ -207,7 +208,7 @@ def handle_vsc_compare(args: argparse.Namespace, parser: argparse.ArgumentParser
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved VSC compare JSON: {output}")
@@ -223,8 +224,8 @@ def handle_vsc_compare(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 
 def handle_vsc_discover(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        current_root = Path(args.current_root).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
+        current_root = resolved_path(args.current_root)
+        output = resolved_path(args.output)
         try:
             payload = discover_vsc_snapshot_roots(current_root, max_depth=args.max_depth)
         except VscCompareError as exc:
@@ -247,7 +248,7 @@ def handle_vsc_discover(args: argparse.Namespace, parser: argparse.ArgumentParse
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved VSC discovery JSON: {output}")
             print(f"Saved audit JSON: {audit_output}")
@@ -257,10 +258,10 @@ def handle_vsc_discover(args: argparse.Namespace, parser: argparse.ArgumentParse
 
 
 def handle_vsc_extract(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        current_root = Path(args.current_root).expanduser().resolve()
-        snapshot_roots = [Path(item).expanduser().resolve() for item in args.snapshot_roots]
-        output_dir = Path(args.output_dir).expanduser().resolve()
-        output = Path(args.manifest).expanduser().resolve() if args.manifest else output_dir / "rapidtriage-vsc-extract.json"
+        current_root = resolved_path(args.current_root)
+        snapshot_roots = [resolved_path(item) for item in args.snapshot_roots]
+        output_dir = resolved_path(args.output_dir)
+        output = resolved_path(args.manifest) if args.manifest else output_dir / "rapidtriage-vsc-extract.json"
         try:
             payload = extract_vsc_changes(
                 current_root,
@@ -302,7 +303,7 @@ def handle_vsc_extract(args: argparse.Namespace, parser: argparse.ArgumentParser
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved VSC extract JSON: {output}")
@@ -319,7 +320,7 @@ def handle_vsc_extract(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         input_root = resolve_input_root(Path(args.root), kind=args.input_kind)
-        output_dir = Path(args.output_dir).expanduser().resolve()
+        output_dir = resolved_path(args.output_dir)
         try:
             payload = run_bounded_carving(
                 input_root,
@@ -358,7 +359,7 @@ def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved carve JSON: {output}")
             print(f"Saved audit JSON: {audit_output}")
@@ -371,7 +372,7 @@ def handle_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
 
 
 def handle_ntfs_meta(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        output_dir = Path(args.output_dir).expanduser().resolve()
+        output_dir = resolved_path(args.output_dir)
         try:
             payload = extract_ntfs_metadata(
                 Path(args.image),
@@ -392,7 +393,7 @@ def handle_ntfs_meta(args: argparse.Namespace, parser: argparse.ArgumentParser, 
             audit_output,
             command="ntfs-meta",
             options={
-                "image": str(Path(args.image).expanduser().resolve()),
+                "image": str(resolved_path(args.image)),
                 "output_dir": str(output_dir),
                 "partition_offset": args.partition_offset,
                 "sparse_journal": not args.full_journal,
@@ -408,7 +409,7 @@ def handle_ntfs_meta(args: argparse.Namespace, parser: argparse.ArgumentParser, 
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved NTFS metadata manifest: {manifest_path}")
             print(f"Saved audit JSON: {audit_output}")
@@ -449,8 +450,6 @@ def _run_ntfs_metadata_parse(payload: dict) -> dict[str, object]:
             blob = journal_path.read_bytes()
             scan = parse_usn_record_scan(blob)
             records = scan.get("records") or []
-            from collections import Counter
-
             kind_counts = Counter(
                 str(usn_recovery_record(r).get("candidate_kind") or "existing")
                 for r in records

@@ -867,16 +867,22 @@ def _media_transcript_diff_values(row: Mapping[str, object]) -> dict[str, object
     }
 
 
+def read_json_object(path: Path) -> dict[str, object] | None:
+    """The JSON object in ``path``; ``None`` when it is unreadable or not an object."""
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
 def stable_json_sha256(value: object) -> str:
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
-def safe_read_text(source_path: Path, *, max_chars: int) -> str:
-    try:
-        with source_path.open("r", encoding="utf-8", errors="replace") as handle:
-            return handle.read(max_chars)
-    except OSError:
-        return ""
+def ascii_json_sha256(value: object) -> str:
+    """SHA-256 of ``value`` as key-sorted ASCII JSON (the digest of the viewer manifests and plans)."""
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def optional_int_for_api(value: object) -> int | None:

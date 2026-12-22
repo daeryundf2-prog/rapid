@@ -85,12 +85,6 @@
   height: 22px;
 }
 
-.analysis-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
 .analysis-error-text {
   color: var(--text-muted);
   white-space: normal;

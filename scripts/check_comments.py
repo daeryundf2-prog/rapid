@@ -101,13 +101,36 @@ def comments(documents):
     return parsed
 
 
-def new_comments(before, after):
+def added(before, after):
     remaining = Counter(raw for _, raw in before)
     for line, raw in after:
         if remaining[raw]:
             remaining[raw] -= 1
         else:
-            yield line, classify(raw)
+            yield line, raw
+
+
+def new_comments(before, after):
+    for line, raw in added(before, after):
+        yield line, classify(raw)
+
+
+def without_moves(parsed):
+    """Per file, the added comments that no changed file lost: splitting a module adds none."""
+    removed = Counter()
+    for (path, side), entries in parsed.items():
+        if side == "before":
+            removed.update(raw for _, raw in added(parsed.get((path, "after"), ()), entries))
+    for (path, side), entries in parsed.items():
+        if side != "after":
+            continue
+        fresh = []
+        for line, raw in added(parsed.get((path, "before"), ()), entries):
+            if removed[raw]:
+                removed[raw] -= 1
+            else:
+                fresh.append((line, raw))
+        yield path, fresh
 
 
 def paths(*args):
@@ -126,6 +149,10 @@ def changed_paths(base):
         else:
             result[path] = None if status == "A" else path
     return result
+
+
+def deleted_paths(base):
+    return paths("diff", "--find-renames", "--diff-filter=D", "--name-only", base)
 
 
 def decode_source(path, data):
@@ -148,9 +175,11 @@ def main():
     args = parser.parse_args()
     if args.inventory:
         files = dict.fromkeys(paths("ls-files", "--cached"))
+        deleted = []
     else:
         base = git("merge-base", "HEAD", args.base).decode().strip()
         files = changed_paths(base)
+        deleted = deleted_paths(base)
     files.update(dict.fromkeys(paths("ls-files", "--others", "--exclude-standard")))
     documents = {}
     for path, previous in sorted(files.items()):
@@ -163,16 +192,19 @@ def main():
                 previous,
                 decode_source(previous, git("show", f"{base}:{previous}")),
             )
+    for path in deleted:
+        if path.endswith(SUFFIXES):
+            documents[(path, "before")] = (path, decode_source(path, git("show", f"{base}:{path}")))
     parsed = comments(documents)
     counts = Counter()
     failed = False
-    for (path, side), entries in parsed.items():
-        if side == "after":
-            for line, kind in new_comments(parsed.get((path, "before"), ()), entries):
-                counts[kind] += 1
-                if not args.inventory and kind not in ("directive-or-notice", "why"):
-                    print(f"{path}:{line}: {kind}")
-                    failed = True
+    for path, entries in without_moves(parsed):
+        for line, raw in entries:
+            kind = classify(raw)
+            counts[kind] += 1
+            if not args.inventory and kind not in ("directive-or-notice", "why"):
+                print(f"{path}:{line}: {kind}")
+                failed = True
     print(json.dumps(counts, sort_keys=True))
     return int(failed)
 

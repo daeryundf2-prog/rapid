@@ -1,8 +1,10 @@
 import inspect
+import tempfile
 import unittest
+from pathlib import Path
 
 from rapidtriage.artifacts.windows import superfetch
-from tests.lint_forensic_sources import analyze
+from tests.lint_forensic_sources import analyze, imported_helpers
 
 
 class SplitOpenTests(unittest.TestCase):
@@ -81,3 +83,21 @@ class Collector:
                 ("Collector.collect", "split-open"),
             ],
         )
+
+
+class SplitCollectorPackageTests(unittest.TestCase):
+    def test_a_helper_from_a_sibling_module_still_pairs_the_hash_with_the_second_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            package = Path(tmp)
+            (package / "readers.py").write_text(
+                "def header(item): return read_prefix(item, 8)\n"
+                "def digest(item): return compute_sha256(item)\n",
+                encoding="utf-8",
+            )
+            source = "from .readers import digest as full, header\ndef collect(path):\n    return header(path), full(path)\n"
+            helpers = imported_helpers(package / "collector.py", source)
+            self.assertEqual(list(analyze("collector.py", source, True)), [])
+            self.assertEqual(
+                [(f.rule, f.scope) for f in analyze("collector.py", source, True, helpers)],
+                [("split-open", "collect")],
+            )

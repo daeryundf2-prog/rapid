@@ -37,7 +37,7 @@ class CollectionHashTaskTests(unittest.TestCase):
             return {}
 
         with patch.dict(os.environ, {"RAPIDTRIAGE_COLLECT_ENGINE": "python"}), patch.object(
-            run, "_run_triage_stages", side_effect=before_stages
+            run.pipeline, "_run_triage_stages", side_effect=before_stages
         ) as stages:
             run.run_triage_mode(self.root, mode="seizure", output_dir=self.work / "output", overwrite=True)
         stages.assert_called_once()
@@ -90,7 +90,7 @@ class CollectionHashTaskTests(unittest.TestCase):
         index = collect.CollectionIndex(self.root)
         self.addCleanup(index.close)
         with patch.dict(os.environ, {"RAPIDTRIAGE_COLLECT_ENGINE": "auto"}), patch.object(
-            collect, "selected_module", return_value=native
+            collect.index, "selected_module", return_value=native
         ):
             index.build(lambda _path: False, scan_root=self.root, known_good_limit=-1, media_hashes=True,
                         files_enabled=True, scratch_dir=self.work)

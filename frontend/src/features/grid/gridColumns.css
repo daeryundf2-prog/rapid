@@ -1,0 +1,406 @@
+/* DataGrid: cell contents, sort status, column note, column tools and loading rows. */
+
+/* Status / tag chip cells (선별, AXIOM 태그·상태). */
+.grid-chips {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow: hidden;
+}
+
+.grid-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-raised);
+  color: var(--text);
+  font-size: var(--fs-table-aux);
+  white-space: nowrap;
+}
+
+/* 유형: colour dot + text (visual-polish S4). */
+.grid-type {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.grid-type-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.grid-type-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Server sort + record-field columns (plan artifact-columns) ----------- */
+
+.grid-hcell > .disabled-reason {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+}
+
+.grid-sort[aria-disabled="true"] {
+  cursor: not-allowed;
+}
+
+.grid-sortstatus {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--fs-table-aux);
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+/* Column note (X7 / F27): the values of auto-hidden uniform columns, the empty ones and how to
+   fill them, one wrapping line above the table. Each column name re-shows its column. */
+.grid-colnote {
+  margin: 0;
+  padding: 0 var(--space-2);
+  font-size: var(--fs-table-aux);
+  color: var(--text-muted);
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.grid-colnote > summary {
+  width: fit-content;
+  min-height: 24px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius);
+  line-height: 24px;
+  cursor: pointer;
+}
+
+.grid-colnote > summary:hover {
+  color: var(--text);
+}
+
+.grid-colnote > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.grid-colnote-body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+  padding-block: var(--space-1);
+}
+
+.grid-colnote-part {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  min-width: 0;
+}
+
+.grid-colnote-item {
+  max-width: 100%;
+  min-height: 24px;
+  padding: 0 var(--space-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+  transition: background-color 160ms ease-out;
+}
+
+.grid-colnote-item:hover {
+  background: var(--bg-hover);
+}
+
+.grid-colnote-item:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.grid-colnote-hint {
+  color: var(--text-muted);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .grid-colnote-item {
+    transition: none;
+  }
+}
+
+/* Search 일치 문맥 (F11): the hit inside plain context text. Weight + the selection wash, so it
+   reads without colour alone; text stays --text over --bg-selected (checked by check:contrast). */
+.search-hit {
+  padding: 0 1px;
+  border-radius: 2px;
+  background: var(--bg-selected);
+  color: var(--text);
+  font-weight: 600;
+  /* Still marked on a selected row (same wash). */
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 2px;
+  flex: none;
+}
+
+.search-context {
+  display: flex;
+  min-width: 0;
+}
+
+.search-before {
+  flex: 0 3 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+  /* Trimmed from its start (the <bdo> keeps reading order): the hit stays visible. */
+  direction: rtl;
+  text-align: left;
+}
+
+.search-after {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.grid-fieldpicker {
+  flex-basis: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-2) 0 0;
+  border: 0;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.grid-fieldpicker-title {
+  padding: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.grid-fieldpicker-search {
+  height: var(--control-h);
+  max-width: 320px;
+  padding: 0 var(--space-2);
+}
+
+.grid-fieldpicker-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  max-height: 240px;
+  overflow: auto;
+}
+
+.grid-menu-sep {
+  margin: var(--space-1) 0;
+  border: 0;
+  border-top: 1px solid var(--line-subtle);
+}
+
+.grid-popover-item.is-unavailable {
+  color: var(--text-muted);
+}
+
+/* Column header filters (plan analysis-workbench-p1 §4). */
+.grid-colfilter-row .grid-cell {
+  padding: var(--space-1);
+}
+
+.grid-colfilter-pair {
+  display: flex;
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+
+.grid-colfilter-input {
+  flex: 1;
+  min-width: 0;
+  width: 100%;
+  height: 24px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  font-size: var(--fs-table-aux);
+}
+
+.grid-colfilter-input[aria-invalid="true"] {
+  border-color: var(--danger);
+}
+
+.grid-colfilter-input:focus-visible,
+.grid-hint-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Run button of an analysis job that fills empty columns (column note, viewer meta tab). */
+.grid-hint-link {
+  flex: none;
+  margin-left: var(--space-1);
+  padding: 0 2px;
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--fs-table-aux);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.grid-hint-link[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+/* Column menu + floating batch bar overrides (visual-polish S3 / §0) --------- */
+
+/* Rows can scroll clear of the floating bar while it shows: 52px for the one-line bar,
+   --batch-reserve (DataGrid, from BatchBar onHeight) once a tag / note editor makes it taller. */
+.grid-root[data-batch] .grid-scroll {
+  scroll-padding-bottom: var(--batch-reserve, 52px);
+}
+
+.grid-root[data-batch] .grid-inner {
+  padding-bottom: var(--batch-reserve, 52px);
+}
+
+.grid-batch .grid-tag-prompt,
+.grid-batch .note-form {
+  padding: var(--space-1) var(--space-1) var(--space-1) 0;
+  border: 0;
+  border-top: 1px solid var(--line-subtle);
+}
+
+/* First-page loading: 8 skeleton rows under the header (review #11). */
+.grid-skeleton-rows {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  pointer-events: none;
+}
+
+.grid-skeleton-row {
+  display: flex;
+  align-items: stretch;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.grid-sortstatus progress {
+  width: min(12rem, 40%);
+  margin-inline-start: var(--space-3);
+  vertical-align: middle;
+  accent-color: var(--accent);
+}
+
+/* Wait pill (components/WaitPanel) over the skeleton rows. */
+.grid-wait {
+  top: calc(32px + 2 * var(--row-h));
+  left: 50%;
+  transform: translateX(-50%);
+}
+
+/* Error card (review #11): replaces the empty state, centred like it. */
+.grid-error-card {
+  position: absolute;
+  inset: 32px 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-6) var(--space-4);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.grid-error-card .grid-empty-icon {
+  color: var(--danger);
+}
+
+/* Catalogue time cells (viewer-families U-F3): the time in full, then its kind as a chip. A column too
+   narrow for both shows the time alone (the kind is also the cell's tooltip). */
+.ts-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+  container-type: inline-size;
+}
+
+@container (max-width: 190px) {
+  .ts-kind-chip {
+    display: none;
+  }
+}
+
+.ts-cell > .grid-cell-text {
+  flex: none;
+}
+
+.ts-kind-chip {
+  order: 1;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  color: var(--text-muted);
+  font-size: var(--fs-aux);
+  line-height: 18px;
+  white-space: nowrap;
+}
+
+/* 선별 상태로 행에 색을 깔지 않는다(F2: 판정은 글자, 색이 아니다 — tokens.test.ts 가 지킨다).
+   행 배경은 선택·hover 만 쓴다. */
+/* U-F8 mixed-family grid: label above value inside one cell; the column is `stacked`, so the
+   rows are STACKED_ROW_HEIGHT (40px) and the two 13px lines keep apart. */
+.sum-cell {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-width: 0;
+  line-height: 1.3;
+}
+
+.sum-label {
+  overflow: hidden;
+  color: var(--text-muted);
+  font-size: var(--fs-aux);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sum-value {
+  overflow: hidden;
+  font-size: var(--fs-table-aux);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

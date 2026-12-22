@@ -22,8 +22,9 @@ import type { ReviewStatus } from "../../contracts/collection";
 import { Icon } from "../../icons";
 import { useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
+import { formatCount } from "../grid/gridUtils";
 import { stepNameLabel } from "../stages/stepLabels";
-import { formatBytes, partitionLabel } from "../tree/model";
+import { formatBytes, partitionLabel } from "../tree/model/evidence";
 import { CardEmpty } from "./Card";
 import { type DisclosureItem, isNotice } from "./disclosures";
 import {
@@ -36,8 +37,6 @@ import {
   type StageRow,
 } from "./model";
 import type { ProviderProgress, RunDetail } from "./useDashboardData";
-
-const n = (value: number) => value.toLocaleString("ko-KR");
 
 // --- 케이스 요약 노트 ---------------------------------------------------------
 
@@ -239,7 +238,7 @@ export function ProcessingCard({
                   <td className="mono">{kind}</td>
                   <td>{PROVIDER_STATUS[p.status ?? ""] ?? p.status ?? "—"}</td>
                   <td>{formatDuration(p.duration_ms)}</td>
-                  <td>{typeof p.artifact_count === "number" ? n(p.artifact_count) : "—"}</td>
+                  <td>{typeof p.artifact_count === "number" ? formatCount(p.artifact_count) : "—"}</td>
                 </tr>
               ))}
             </tbody>
@@ -248,7 +247,9 @@ export function ProcessingCard({
       ) : null}
       {issues?.length ? (
         <details className="dash-details">
-          <summary data-testid="processing-card.button.summary-2">검증 이슈 {n(issues.length)}건</summary>
+          <summary data-testid="processing-card.button.summary-2">
+            검증 이슈 {formatCount(issues.length)}건
+          </summary>
           <ul className="dash-issues">
             {issues.slice(0, 100).map((issue, index) => (
               // biome-ignore lint/suspicious/noArrayIndexKey: static read-only list
@@ -290,7 +291,7 @@ export function EvidenceCard({
       <p className="dash-evidence-name">
         <Icon name={source.kind === "folder" ? "folder" : "hard-drive"} />
         <span className="mono break-all">{source.name}</span>
-        {items !== undefined ? <span className="badge muted">{n(items)}</span> : null}
+        {items !== undefined ? <span className="badge muted">{formatCount(items)}</span> : null}
       </p>
       <dl className="detail-grid">
         <dt>유형</dt>
@@ -302,7 +303,7 @@ export function EvidenceCard({
         <dt>항목 수</dt>
         <dd>
           {items !== undefined
-            ? `${n(items)} (파일 ${n(counts?.files ?? 0)} + 아티팩트 ${n(counts?.artifacts ?? 0)})`
+            ? `${formatCount(items)} (파일 ${formatCount(counts?.files ?? 0)} + 아티팩트 ${formatCount(counts?.artifacts ?? 0)})`
             : "처리 작업이 완료되면 표시됩니다"}
         </dd>
         <dt>선택 파티션</dt>
@@ -395,14 +396,14 @@ export function CategoryCard({
           확인하세요.
         </CardEmpty>
       ) : (
-        <ul className="dash-bars" aria-label={`아티팩트 범주, 전체 ${n(total)}건`}>
+        <ul className="dash-bars" aria-label={`아티팩트 범주, 전체 ${formatCount(total)}건`}>
           {bars.map((bar) => (
             <li key={bar.category.id}>
               <button
                 type="button"
                 className="dash-bar"
                 onClick={() => onOpenCategory(bar.category.id)}
-                aria-label={`${bar.category.label} ${n(bar.count)}건 열기`}
+                aria-label={`${bar.category.label} ${formatCount(bar.count)}건 열기`}
               >
                 <span className="dash-bar-label">
                   <Icon name={bar.category.icon} />
@@ -414,7 +415,7 @@ export function CategoryCard({
                     style={{ inlineSize: `${Math.max(2, bar.ratio * 100)}%` }}
                   />
                 </span>
-                <span className="dash-bar-count">{n(bar.count)}</span>
+                <span className="dash-bar-count">{formatCount(bar.count)}</span>
               </button>
             </li>
           ))}
@@ -453,13 +454,13 @@ export function ReviewCard({
                   type="button"
                   className="dash-link"
                   onClick={() => onOpenStatus(row.status)}
-                  aria-label={`${row.label} ${n(row.count)}건 리뷰보드에서 열기`}
+                  aria-label={`${row.label} ${formatCount(row.count)}건 리뷰보드에서 열기`}
                 >
                   <span className="dash-chip" style={{ background: row.color }} aria-hidden="true" />
                   {row.label}
                 </button>
               </td>
-              <td className="num">{n(row.count)}</td>
+              <td className="num">{formatCount(row.count)}</td>
             </tr>
           ))}
         </tbody>
@@ -531,7 +532,7 @@ export function KeywordCard({
         {rows.map((row, index) => {
           const result = results[index];
           const count = result?.data
-            ? `${n(result.data.count)}${result.data.capped ? "+" : ""}`
+            ? `${formatCount(result.data.count)}${result.data.capped ? "+" : ""}`
             : result?.isError
               ? "오류"
               : enabled
@@ -602,7 +603,7 @@ export function ExportsCard({ entries }: { entries: ExportEntry[] }) {
             <td>{formatTimestamp(entry.created_at, timezone)}</td>
             <td>
               {entry.status}
-              {typeof entry.item_count === "number" ? ` · ${n(entry.item_count)}건` : ""}
+              {typeof entry.item_count === "number" ? ` · ${formatCount(entry.item_count)}건` : ""}
             </td>
             <td>
               <button
@@ -671,7 +672,7 @@ export function StartCard({ onGo }: { onGo: (target: "search" | "artifacts" | "r
 function warningsSummary(warnings: RunWarning[]): string {
   const notices = warnings.filter(isNotice).length;
   const real = warnings.length - notices;
-  return [real ? `단계 경고 ${n(real)}건` : "", notices ? `알림 ${n(notices)}건` : ""]
+  return [real ? `단계 경고 ${formatCount(real)}건` : "", notices ? `알림 ${formatCount(notices)}건` : ""]
     .filter(Boolean)
     .join(" · ");
 }

@@ -15,7 +15,8 @@ import { artifactTypeLabel } from "../filters/typeLabels";
 import { ANALYSIS_COLUMNS, ANALYSIS_KIND_FAMILIES } from "../grid/columns/analysis";
 import { viewDisabledReason } from "../views/availability";
 import { categoryOf } from "./categories";
-import { DOMAINS, type DomainNodeDef, flattenDomainNodes } from "./domains";
+import { DOMAINS, flattenDomainNodes } from "./domains";
+import type { DomainNodeDef } from "./domains/targets";
 
 function node(domain: string, id: string): DomainNodeDef {
   const found = flattenDomainNodes(DOMAINS.find((d) => d.id === domain)?.nodes ?? []).find(

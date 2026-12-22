@@ -80,13 +80,15 @@ const modeApis = {
   meta: get("source-metadata"),
 };
 
-function locationFor(file: string, component: string): string {
+function locationFor(file: string): string {
   if (file.includes("/popout/")) return `${root}?popout=viewer`;
   if (file.includes("/viewer/")) return `${route("artifacts")}?row={row}`;
   if (file.includes("/dashboard/") || file.includes("IntakePane")) return route("intake");
   if (file.includes("/analysis/")) return route("analysis", { kind: "ocr-batch" });
-  if (/ProcessStage|RunPlanTable/.test(file)) return route("process");
-  if (file.includes("ReviewReportStage")) return route(component.startsWith("Report") ? "outputs" : "review");
+  if (/ProcessStage|ProcessPanel|StepList|AnalysisCard|RunPlanTable|RunPlanRows/.test(file))
+    return route("process");
+  if (/ReviewReportStage|ReportPreview/.test(file)) return route("outputs");
+  if (file.includes("ReviewPanel")) return route("review");
   if (file.includes("ReportDialog")) return route("outputs");
   if (file.includes("RegistryExplorer")) return route("registry");
   if (file.includes("FsExplorer")) return route("files", { dir: "" });
@@ -108,7 +110,7 @@ function locationFor(file: string, component: string): string {
   if (/TimelineCells|BaselineHistogram/.test(file)) return route("timeline");
   if (/FileCells/.test(file)) return route("files");
   if (file.includes("/review/")) return route("review");
-  if (/Landing|TokenGate|CaseWizard|RunDialog|ImportDialog|DoctorDialog|CasePicker/.test(file)) return root;
+  if (/Landing|TokenGate|Wizard|RunDialog|ImportDialog|DoctorDialog|CasePicker/.test(file)) return root;
   if (file.includes("/case/")) return route("intake");
   return route("artifacts");
 }
@@ -187,7 +189,7 @@ export function generateMap(src: string) {
         label,
         kind,
         selector,
-        route: locationFor(portable, component),
+        route: locationFor(portable),
         shortcut: shortcut ?? binding?.shortcut ?? null,
         api:
           actionApis[id] ??

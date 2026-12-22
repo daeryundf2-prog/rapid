@@ -17,6 +17,13 @@ from rapidtriage.core.hash_cache import read_hashed_bytes
 from tests.lint_forensic_sources import ROOT, analyze, repository_findings
 
 ALLOWLIST = Path("tests/fixtures/forensic-lint-allowlist.json")
+# WHY: the same hash-and-read pair or engine label, whose source text changed when its function was split:
+# (rule, function, new digest) -> digest of the evidence expression it replaces.
+REWRITTEN = {
+    ("engine-source", "_extract_e01_native_fallback", "436d2c8f4630bba66db9"): "86cba17dd8dc84afe5cb",
+    ("split-open", "collect_srum_imports", "5978008628c0720b62ca"): "c9ecaae0162a9f9f1614",
+    ("split-open", "collect_srum_imports", "da3e151d01601c1e31b7"): "cada5dae1022c400f64e",
+}
 
 
 def allowed_counts(entries):
@@ -31,6 +38,19 @@ def allowed_counts(entries):
             raise ValueError(f"Invalid count or missing reason for {site}")
         counts[site] = count
     return counts
+
+
+def grown(before, after):
+    """Added entries that do not replace the same rule, function and expression gone from another file."""
+
+    def without_path(counts):
+        totals = Counter()
+        for site, count in counts.items():
+            rule, _, scope, digest = site.split("|")
+            totals[rule, scope, REWRITTEN.get((rule, scope, digest), digest)] += count
+        return totals
+
+    return without_path(after - before) - without_path(before - after)
 
 
 class ForensicLintTests(unittest.TestCase):
@@ -62,9 +82,16 @@ class ForensicLintTests(unittest.TestCase):
                     ["git", "show", f"{base}:{ALLOWLIST.as_posix()}"], cwd=ROOT
                 )
                 self.assertFalse(
-                    expected - allowed_counts(json.loads(original)),
+                    grown(allowed_counts(json.loads(original)), expected),
                     "Allow-list may only shrink",
                 )
+
+    def test_an_entry_may_follow_its_function_to_another_file_but_not_multiply(self):
+        old, moved, copy = (f"split-open|rapidtriage/artifacts/{name}.py|collect|abc" for name in "xyz")
+        self.assertFalse(grown(Counter({old: 1}), Counter({moved: 1})))
+        self.assertTrue(grown(Counter({old: 1}), Counter({old: 1, moved: 1})))
+        self.assertTrue(grown(Counter({old: 1}), Counter({moved: 1, copy: 1})))
+        self.assertTrue(grown(Counter({old: 1}), Counter({moved.replace("abc", "def"): 1})))
 
     def test_receipt_sinks_use_the_execution_result(self):
         examples = [
@@ -88,7 +115,7 @@ class ForensicLintTests(unittest.TestCase):
                 )
 
     def test_e01_request_cannot_reuse_the_active_engine_exceptions(self):
-        path = "rapidtriage/core/e01.py"
+        path = "rapidtriage/core/e01/native_extraction.py"
         original = (ROOT / path).read_text(encoding="utf-8")
         selector = 'if extract_engine.get("active") == "rust"'
         self.assertEqual(original.count(selector), 1)

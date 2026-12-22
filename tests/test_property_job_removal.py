@@ -21,7 +21,7 @@ class JobRemovalProperties(unittest.TestCase):
             root = Path(temp)
             store = jobs.RunJobStore()
             pending = {}
-            with patch.object(jobs, "execute_run_request", return_value={}):
+            with patch.object(jobs.store, "execute_run_request", return_value={}):
                 try:
                     for number in numbers:
                         output = root / str(number)
@@ -51,7 +51,7 @@ class JobRemovalProperties(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as temp:
             store = jobs.RunJobStore(max_workers=1)
-            with patch.object(jobs, "execute_run_request", side_effect=execute):
+            with patch.object(jobs.store, "execute_run_request", side_effect=execute):
                 try:
                     outputs = [Path(temp) / str(index) for index in range(3)]
                     running = [store.submit(jobs.RunRequest(root=temp, mode="fraud", output_dir=str(path)))
@@ -76,7 +76,7 @@ class JobRemovalProperties(unittest.TestCase):
     def test_failed_removal_assertion_drains_the_queue_inside_the_mock(self):
         property_test = self.test_active_jobs_retain_their_futures_and_claims_in_any_removal_order
         with (
-            patch.object(jobs, "execute_run_request", return_value={}) as escaped,
+            patch.object(jobs.store, "execute_run_request", return_value={}) as escaped,
             patch.object(jobs.RunJobStore, "remove", return_value=None),
         ):
             with self.assertRaisesRegex(AssertionError, "RunControlConflict not raised"):

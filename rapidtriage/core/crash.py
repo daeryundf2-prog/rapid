@@ -19,6 +19,7 @@ from .. import __version__
 from . import telemetry
 from .forensic_accuracy import build_accuracy_gate
 from .telemetry.derive import crash_component
+from .trusted_diff import canonical_mismatches, trusted_diff_result
 
 _LOG = logging.getLogger(__name__)
 
@@ -42,6 +43,7 @@ CRASH_REPORT_GRADE_BLOCKERS = [
     "crash-dashboard-release-smoke-required",
 ]
 FUNCTIONAL_OPS_BATCH_ID = "commercial-uplift-061-065"
+SENSITIVE_CONTEXT_TOKENS = ("token", "secret", "password", "credential", "cookie")
 
 
 def crash_log_dir() -> Path:
@@ -401,7 +403,7 @@ def crash_reporting_functional_profile(
     sensitive_context_keys = [
         key
         for key in context
-        if any(token in str(key).lower() for token in ("token", "secret", "password", "credential", "cookie"))
+        if any(token in str(key).lower() for token in SENSITIVE_CONTEXT_TOKENS)
     ]
     failed_checks = ["trusted-crash-redaction-export-diff-required", "operator-export-ui-smoke-not-attached"]
     if trusted_diff.get("status") == "pass":
@@ -458,21 +460,14 @@ def build_crash_report_trusted_diff(
         "crash_report_grade_validation_plan_hash",
         "export_evidence_slots",
     ]
-    mismatches = []
-    for field in compared_fields:
-        rapid_value = normalize_crash_report_value(rapid_report.get(field))
-        trusted_value = normalize_crash_report_value(trusted_report.get(field))
-        if rapid_value != trusted_value:
-            mismatches.append({"field": field, "rapid": rapid_value, "trusted": trusted_value})
-    status = "pass" if not mismatches and trusted_tool in CRASH_REPORT_TRUSTED_TOOLS else "fail"
-    return {
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "commercial_gap_ids": [CRASH_REPORTING_GAP_ID],
-        "compared_fields": compared_fields,
-        "mismatches": mismatches,
-        "blocker": None if status == "pass" else CRASH_REPORT_TRUSTED_DIFF_BLOCKER_105,
-    }
+    return trusted_diff_result(
+        trusted_tools=CRASH_REPORT_TRUSTED_TOOLS,
+        gap_id=CRASH_REPORTING_GAP_ID,
+        blocker=CRASH_REPORT_TRUSTED_DIFF_BLOCKER_105,
+        trusted_tool=trusted_tool,
+        compared_fields=compared_fields,
+        mismatches=canonical_mismatches(rapid_report, trusted_report, compared_fields),
+    )
 
 
 def crash_report_core_accuracy_gates(
@@ -532,14 +527,6 @@ def crash_report_core_accuracy_gates(
             evidence_refs=evidence_refs,
         )
     ]
-
-
-def normalize_crash_report_value(value: object) -> object:
-    if isinstance(value, list):
-        return sorted(json.dumps(item, ensure_ascii=False, sort_keys=True, default=str) for item in value)
-    if isinstance(value, Mapping):
-        return json.dumps(dict(value), ensure_ascii=False, sort_keys=True, default=str)
-    return value
 
 
 def stable_crash_sha256(payload: object) -> str:
@@ -805,9 +792,6 @@ def build_crash_report_grade_validation_plan(
     }
     plan["validation_plan_hash"] = stable_crash_sha256(plan)
     return plan
-
-
-SENSITIVE_CONTEXT_TOKENS = ("token", "secret", "password", "credential", "cookie")
 
 
 def sanitize_context(context: Mapping[str, object]) -> dict[str, object]:

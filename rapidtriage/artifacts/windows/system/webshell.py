@@ -1,0 +1,801 @@
+"""Web shell source candidates correlated with IIS configuration and access logs."""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import re
+import xml.etree.ElementTree as ET
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+
+from ....core.audit import compute_sha256
+from ....core.models import ArtifactRecord
+from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
+from ..._shared import mapping_field, stable_json_sha256_lossy
+from ..._walk import iter_evidence_paths, sorted_evidence_files
+from ..common import isoformat_from_timestamp
+from .constants import PARSER_VERSION, PROVIDER_NAME
+from .values import preview_text, source_details
+from .web_logs import (
+    WEB_SOURCE_SUFFIXES,
+    build_web_server_log_record,
+    decode_url_for_triage,
+    is_web_server_log_path,
+    normalize_web_log_time,
+    normalized_request_uri,
+    parse_web_server_log_lines,
+    web_log_source_ip,
+    web_request_suspicion_profile,
+)
+
+
+def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+    for path in sorted_evidence_files(root):
+        if path.suffix.lower() in WEB_SOURCE_SUFFIXES:
+            yield build_webshell_candidate(path, root)
+        elif is_web_server_log_path(path):
+            yield build_web_server_log_record(path, root)
+
+
+def build_webshell_candidate(path: Path, root: Path) -> ArtifactRecord:
+    text = preview_text(path, limit=20_000)
+    lowered = text.lower()
+    semantic_profile = webshell_semantic_profile(path, text)
+    suspicious_terms = [
+        term
+        for term in (
+            "eval(",
+            "base64_decode",
+            "cmd.exe",
+            "powershell",
+            "wscript.shell",
+            "request[",
+            "request.form",
+            "request.querystring",
+            "system(",
+            "passthru(",
+            "shell_exec",
+            "processstartinfo",
+        )
+        if term in lowered
+    ]
+    suspicious_terms = sorted(set(suspicious_terms + list(semantic_profile.get("execution_primitives", []))))
+    evidence_spans = webshell_evidence_spans(text, suspicious_terms)
+    rule_sidecars = find_webshell_rule_sidecars(path)
+    iis_site_correlation = correlate_webshell_to_iis_config(root, path)
+    web_log_correlation = correlate_webshell_to_web_logs(root, path)
+    stat_result = path.stat()
+    timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation)
+    source_hash = compute_sha256(path)
+    risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
+    citation_package = webshell_report_citation_package(
+        path=path,
+        source_hash=source_hash,
+        stat_result=stat_result,
+        semantic_profile=semantic_profile,
+        evidence_spans=evidence_spans,
+        rule_sidecars=rule_sidecars,
+        iis_site_correlation=iis_site_correlation,
+        web_log_correlation=web_log_correlation,
+        timeline_correlation=timeline_correlation,
+        risk_score=risk_score,
+    )
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type="webshell-source-candidate",
+        path=str(path.resolve()),
+        supported=True,
+        details={
+            **source_details(path, "web-source"),
+            "source_hashes": {"sha256": source_hash},
+            "extension": path.suffix.lower(),
+            "suspicious_terms": suspicious_terms,
+            "webshell_semantic_profile": semantic_profile,
+            "webshell_evidence_spans": evidence_spans,
+            "webshell_evidence_span_count": len(evidence_spans),
+            "webshell_rule_sidecars": rule_sidecars,
+            "webshell_rule_sidecar_count": len(rule_sidecars),
+            "webshell_rule_validation_status": "sidecar-linked" if rule_sidecars else "not-attached",
+            "iis_site_correlation": iis_site_correlation,
+            "webshell_log_correlation": web_log_correlation,
+            "webshell_timeline_correlation": timeline_correlation,
+            "webshell_report_citation_package": citation_package,
+            "webshell_report_citation_package_hash": citation_package["manifest_sha256"],
+            "risk_score": risk_score,
+            "preview": text[:1000],
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+            "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
+            "coverage_status": "source-rule-triage",
+            "reportability": "triage",
+            "parser_confidence": "medium" if suspicious_terms else "low",
+            "validation_required": True,
+            "validation_guidance": (
+                "Web source file is rule-scored only. Confirm with web logs, filesystem timeline, malware analysis, "
+                "and trusted webshell rule packs before report-grade attribution."
+            ),
+            "commercial_grade_ready": False,
+            "commercial_grade_blockers": [
+                "webshell-rule-pack-validation-required",
+                "web-server-log-correlation-required",
+            ],
+        },
+    )
+
+
+def webshell_report_citation_package(
+    *,
+    path: Path,
+    source_hash: str,
+    stat_result,
+    semantic_profile: Mapping[str, object],
+    evidence_spans: Sequence[Mapping[str, object]],
+    rule_sidecars: Sequence[Mapping[str, object]],
+    iis_site_correlation: Mapping[str, object],
+    web_log_correlation: Mapping[str, object],
+    timeline_correlation: Mapping[str, object],
+    risk_score: int,
+) -> dict[str, object]:
+    evidence_refs = [
+        *webshell_span_refs(path, source_hash, evidence_spans),
+        *webshell_rule_sidecar_refs(rule_sidecars),
+        *webshell_correlation_refs(iis_site_correlation, web_log_correlation, timeline_correlation),
+    ]
+    package: dict[str, object] = {
+        "manifest_version": "webshell-report-citation-package-v1",
+        "artifact_type": "webshell-source-candidate",
+        "parser": PARSER_VERSION,
+        "source": {
+            "path": str(path.resolve()),
+            "name": path.name,
+            "sha256": source_hash,
+            "size": stat_result.st_size,
+            "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
+        },
+        "primary_findings": {
+            "language_family": semantic_profile.get("language_family", "unknown"),
+            "risk_score": risk_score,
+            "review_priority": semantic_profile.get("review_priority", ""),
+            "execution_primitives": semantic_profile.get("execution_primitives", []),
+            "request_parameter_count": len(semantic_profile.get("request_parameters", []))
+            if isinstance(semantic_profile.get("request_parameters"), list)
+            else 0,
+            "rule_sidecar_count": len(rule_sidecars),
+            "matched_request_count": web_log_correlation.get("matched_request_count", 0),
+        },
+        "evidence_refs": evidence_refs,
+        "evidence_ref_count": len(evidence_refs),
+        "reportability": {
+            "allowed_use": "webshell-triage-correlation-package",
+            "ready_for_court_report": False,
+            "validation_required": True,
+            "blockers": [
+                "trusted-webshell-rule-pack-diff-required",
+                "full-web-server-log-corpus-required",
+                "mft-usn-timeline-required",
+                "manual-malware-review-required",
+            ],
+        },
+    }
+    package["manifest_sha256"] = stable_json_sha256_lossy(package)
+    return package
+
+
+def webshell_span_refs(
+    path: Path, source_hash: str, evidence_spans: Sequence[Mapping[str, object]]
+) -> list[dict[str, object]]:
+    return [
+        {
+            "kind": "source-code-span",
+            "ref_id": f"webshell-span-{index}",
+            "source_sha256": source_hash,
+            "term": str(span.get("term") or "")[:120],
+            "line_number": span.get("line_number"),
+            "column": span.get("column"),
+            "text_offset": span.get("text_offset"),
+            "line_sha256": span.get("line_sha256", ""),
+            "source_viewer_locator": {
+                "viewer": "text-line-offset",
+                "line_number": span.get("line_number"),
+                "column": span.get("column"),
+                "text_offset": span.get("text_offset"),
+            },
+            "citation_text": (
+                f"{path.name}:L{span.get('line_number')}:"
+                f"C{span.get('column')} term={str(span.get('term') or '')[:80]}"
+            ),
+        }
+        for index, span in enumerate(evidence_spans[:10], start=1)
+    ]
+
+
+def webshell_rule_sidecar_refs(rule_sidecars: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+    refs: list[dict[str, object]] = []
+    for sidecar_index, sidecar in enumerate(rule_sidecars[:5], start=1):
+        matches = sidecar.get("matches") if isinstance(sidecar.get("matches"), list) else []
+        sidecar_hashes = mapping_field(sidecar, "sidecar_hashes")
+        for match_index, match in enumerate(matches[:10], start=1):
+            if not isinstance(match, Mapping):
+                continue
+            refs.append(
+                {
+                    "kind": "external-rule-sidecar",
+                    "ref_id": f"webshell-rule-{sidecar_index}-{match_index}",
+                    "rule": str(match.get("rule") or "")[:160],
+                    "rule_sha256": str(match.get("rule_sha256") or ""),
+                    "severity": str(match.get("severity") or "")[:80],
+                    "tags": match.get("tags", []),
+                    "sidecar_path": sidecar.get("path", ""),
+                    "sidecar_sha256": sidecar_hashes.get("sha256", ""),
+                    "validation_status": sidecar.get("validation_status", ""),
+                    "source_viewer_locator": {
+                        "viewer": "rule-sidecar-json",
+                        "match_index": match_index - 1,
+                    },
+                }
+            )
+    return refs
+
+
+def webshell_correlation_refs(
+    iis_site_correlation: Mapping[str, object],
+    web_log_correlation: Mapping[str, object],
+    timeline_correlation: Mapping[str, object],
+) -> list[dict[str, object]]:
+    """References for the first matching IIS site, the matching requests and the file/log order."""
+    refs: list[dict[str, object]] = []
+    iis_matches = iis_site_correlation.get("matches") if isinstance(iis_site_correlation.get("matches"), list) else []
+    if iis_matches:
+        match = iis_matches[0]
+        if isinstance(match, Mapping):
+            refs.append(
+                {
+                    "kind": "iis-site-correlation",
+                    "ref_id": "webshell-iis-site-1",
+                    "site_name": match.get("site_name", ""),
+                    "application_pool": match.get("application_pool", ""),
+                    "relative_webshell_path": match.get("relative_webshell_path", ""),
+                    "config_path": match.get("config_path", ""),
+                    "config_sha256": match.get("config_sha256", ""),
+                    "match_basis": match.get("match_basis", ""),
+                    "source_viewer_locator": {
+                        "viewer": "iis-applicationhost-config",
+                        "site_name": match.get("site_name", ""),
+                        "application_path": match.get("application_path", ""),
+                    },
+                }
+            )
+    if web_log_correlation.get("status") == "matched":
+        refs.append(
+            {
+                "kind": "web-log-correlation",
+                "ref_id": "webshell-web-log-summary",
+                "matched_request_count": web_log_correlation.get("matched_request_count", 0),
+                "suspicious_request_count": web_log_correlation.get("suspicious_request_count", 0),
+                "first_seen": web_log_correlation.get("first_seen"),
+                "last_seen": web_log_correlation.get("last_seen"),
+                "source_ips": web_log_correlation.get("source_ips", []),
+                "source_viewer_locator": {
+                    "viewer": "web-log-correlation",
+                    "match_count": web_log_correlation.get("matched_request_count", 0),
+                },
+            }
+        )
+    if timeline_correlation.get("relation") and timeline_correlation.get("relation") != "log-correlation-not-available":
+        refs.append(
+            {
+                "kind": "filesystem-log-timeline",
+                "ref_id": "webshell-timeline-1",
+                "relation": timeline_correlation.get("relation"),
+                "source_modified_at": timeline_correlation.get("source_modified_at"),
+                "first_log_seen": timeline_correlation.get("first_log_seen"),
+                "seconds_from_modified_to_first_log": timeline_correlation.get("seconds_from_modified_to_first_log"),
+                "source_viewer_locator": {
+                    "viewer": "timeline",
+                    "basis": "source-mtime-to-web-log-first-seen",
+                },
+            }
+        )
+    return refs
+
+
+def find_webshell_rule_sidecars(path: Path) -> list[dict[str, object]]:
+    candidates = [
+        path.with_suffix(path.suffix + ".yara.json"),
+        path.with_suffix(path.suffix + ".rulematch.json"),
+        path.with_suffix(path.suffix + ".rules.json"),
+        path.with_suffix(".yara.json"),
+        path.with_suffix(".rulematch.json"),
+    ]
+    sidecars: list[dict[str, object]] = []
+    seen: set[Path] = set()
+    for candidate in candidates:
+        if candidate in seen or not candidate.is_file():
+            continue
+        seen.add(candidate)
+        payload, status, error = load_webshell_rule_sidecar(candidate)
+        sidecar: dict[str, object] = {
+            "path": str(candidate.resolve()),
+            "sidecar_hashes": {"sha256": compute_sha256(candidate)},
+            "source_sha256": compute_sha256(path),
+            "parse_status": status,
+            "validation_status": "external-rule-sidecar-untrusted",
+            "tool_hint": webshell_rule_tool_hint(candidate),
+        }
+        if error:
+            sidecar["error"] = error
+        if isinstance(payload, Mapping):
+            sidecar["matches"] = normalize_webshell_rule_matches(payload)
+            sidecar["match_count"] = len(sidecar["matches"]) if isinstance(sidecar["matches"], list) else 0
+        sidecars.append(sidecar)
+    return sidecars
+
+
+def load_webshell_rule_sidecar(path: Path, *, max_bytes: int = 2 * 1024 * 1024) -> tuple[object | None, str, str]:
+    try:
+        if path.stat().st_size > max_bytes:
+            return None, "too-large", f"sidecar exceeds {max_bytes} bytes"
+        payload = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return None, "parse-failed", str(exc)[:120]
+    return payload, "parsed" if isinstance(payload, Mapping) else "unsupported-json-root", ""
+
+
+def webshell_rule_tool_hint(path: Path) -> str:
+    name = path.name.lower()
+    if "yara" in name:
+        return "yara-json"
+    if "rule" in name:
+        return "rulematch-json"
+    return "generic-rule-json"
+
+
+def normalize_webshell_rule_matches(payload: Mapping[str, object], *, limit: int = 50) -> list[dict[str, object]]:
+    raw_matches = payload.get("matches")
+    if raw_matches is None and payload.get("rule"):
+        raw_matches = [payload]
+    if not isinstance(raw_matches, Sequence) or isinstance(raw_matches, (str, bytes, bytearray)):
+        return []
+    matches: list[dict[str, object]] = []
+    for raw_match in raw_matches[:limit]:
+        if not isinstance(raw_match, Mapping):
+            continue
+        rule_name = str(raw_match.get("rule") or raw_match.get("rule_name") or raw_match.get("name") or "")[:160]
+        tags = raw_match.get("tags") if isinstance(raw_match.get("tags"), Sequence) and not isinstance(raw_match.get("tags"), (str, bytes, bytearray)) else []
+        meta = mapping_field(raw_match, "meta")
+        matches.append(
+            {
+                "rule": rule_name,
+                "rule_sha256": hashlib.sha256(rule_name.encode("utf-8", errors="replace")).hexdigest() if rule_name else "",
+                "tags": [str(tag)[:80] for tag in tags[:20]],
+                "meta_keys": sorted(str(key)[:80] for key in meta.keys())[:20],
+                "severity": str(raw_match.get("severity") or meta.get("severity") or "")[:80],
+                "namespace": str(raw_match.get("namespace") or "")[:120],
+                "validation_required": True,
+            }
+        )
+    return matches
+
+
+def correlate_webshell_to_iis_config(root: Path, path: Path) -> dict[str, object]:
+    config_profiles = iis_application_host_profiles(root)
+    matches: list[dict[str, object]] = []
+    resolved_path = path.resolve()
+    for profile in config_profiles:
+        for site in profile.get("sites", []):
+            if not isinstance(site, Mapping):
+                continue
+            for application in site.get("applications", []):
+                if not isinstance(application, Mapping):
+                    continue
+                physical_root = application.get("resolved_physical_path")
+                if not isinstance(physical_root, str) or not physical_root:
+                    continue
+                try:
+                    relative_path = resolved_path.relative_to(Path(physical_root).resolve())
+                except (OSError, ValueError):
+                    continue
+                app_pool = str(application.get("application_pool") or site.get("application_pool") or "")
+                matches.append(
+                    {
+                        "config_path": profile.get("config_path", ""),
+                        "config_sha256": profile.get("config_sha256", ""),
+                        "site_name": site.get("name", ""),
+                        "site_id": site.get("id", ""),
+                        "bindings": site.get("bindings", []),
+                        "application_path": application.get("path", ""),
+                        "virtual_path": application.get("virtual_path", ""),
+                        "physical_path": application.get("physical_path", ""),
+                        "resolved_physical_path": physical_root,
+                        "relative_webshell_path": str(relative_path),
+                        "application_pool": app_pool,
+                        "application_pool_identity": profile.get("application_pools", {}).get(app_pool, {}),
+                        "match_basis": "webshell-under-iis-virtual-directory-root",
+                        "validation_required": True,
+                    }
+                )
+    return {
+        "profile_version": "iis-webshell-site-correlation-v1",
+        "status": "matched" if matches else ("no-match" if config_profiles else "applicationhost-config-not-found"),
+        "config_count": len(config_profiles),
+        "matched_site_count": len(matches),
+        "matches": matches[:10],
+        "validation_required": True,
+        "commercial_grade_blockers": [
+            "iis-config-parser-is-bounded-correlation-not-full-configuration-audit",
+            "app-pool-runtime-identity-and-event-log-correlation-required",
+        ],
+    }
+
+
+def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80) -> dict[str, object]:
+    target_basename = path.name.lower()
+    matches: list[dict[str, object]] = []
+    source_ips: set[str] = set()
+    normalized_times: list[str] = []
+    suspicious_count = 0
+    scanned_logs = 0
+    for log_path in sorted_evidence_files(root):
+        if scanned_logs >= max_logs:
+            break
+        if not is_web_server_log_path(log_path):
+            continue
+        scanned_logs += 1
+        log_sha256 = ""
+        text = preview_text(log_path, limit=20_000)
+        parsed_log = parse_web_server_log_lines([line for line in text.splitlines() if line.strip()])
+        rows = parsed_log.get("row_samples") if isinstance(parsed_log.get("row_samples"), list) else []
+        for row in rows:
+            if not isinstance(row, Mapping):
+                continue
+            uri = normalized_request_uri(row)
+            decoded_uri = decode_url_for_triage(uri)
+            raw_basename = Path(uri.split("?", 1)[0]).name.lower()
+            decoded_basename = Path(decoded_uri.split("?", 1)[0]).name.lower()
+            if target_basename not in {raw_basename, decoded_basename}:
+                continue
+            time_profile = normalize_web_log_time(row)
+            suspicion = web_request_suspicion_profile(row, uri, time_profile=time_profile)
+            source_ip = web_log_source_ip(row)
+            if source_ip:
+                source_ips.add(source_ip)
+            normalized_time = time_profile.get("iso8601")
+            if isinstance(normalized_time, str) and normalized_time:
+                normalized_times.append(normalized_time)
+            risk_flags = suspicion.get("risk_flags") if isinstance(suspicion.get("risk_flags"), list) else []
+            if risk_flags:
+                suspicious_count += 1
+            log_sha256 = log_sha256 or compute_sha256(log_path)
+            matches.append(
+                {
+                    "log_path": str(log_path.resolve()),
+                    "log_sha256": log_sha256,
+                    "log_format": parsed_log.get("format", "unknown"),
+                    "method": row.get("cs-method") or row.get("method") or "",
+                    "status": row.get("sc-status") or row.get("status") or "",
+                    "source_ip": source_ip,
+                    "uri": uri[:500],
+                    "decoded_uri": decoded_uri[:500],
+                    "url_decode_applied": decoded_uri != uri,
+                    "normalized_time": normalized_time,
+                    "time_parse_status": time_profile.get("parse_status"),
+                    "risk_flags": risk_flags,
+                    "query_keys": suspicion.get("query_keys", []),
+                    "match_basis": "web-log-request-basename",
+                    "validation_required": True,
+                }
+            )
+    sorted_times = sorted(normalized_times)
+    return {
+        "profile_version": "webshell-log-correlation-v1",
+        "status": "matched" if matches else "no-log-match",
+        "scanned_log_count": scanned_logs,
+        "matched_request_count": len(matches),
+        "suspicious_request_count": suspicious_count,
+        "source_ips": sorted(source_ips)[:50],
+        "first_seen": sorted_times[0] if sorted_times else None,
+        "last_seen": sorted_times[-1] if sorted_times else None,
+        "matches": matches[:25],
+        "validation_required": True,
+        "commercial_grade_blockers": [
+            "bounded-log-scan-not-full-server-log-corpus",
+            "timezone-and-log-retention-validation-required",
+        ],
+    }
+
+
+def webshell_timeline_correlation(stat_result, web_log_correlation: Mapping[str, object]) -> dict[str, object]:
+    modified_at = isoformat_from_timestamp(stat_result.st_mtime)
+    accessed_at = isoformat_from_timestamp(stat_result.st_atime)
+    created_at = isoformat_from_timestamp(stat_result.st_ctime)
+    first_seen = web_log_correlation.get("first_seen")
+    last_seen = web_log_correlation.get("last_seen")
+    delta_seconds: float | None = None
+    relation = "log-correlation-not-available"
+    if isinstance(first_seen, str) and first_seen:
+        try:
+            modified_dt = dt.datetime.fromtimestamp(stat_result.st_mtime, tz=dt.timezone.utc)
+            first_seen_dt = dt.datetime.fromisoformat(first_seen.replace("Z", "+00:00"))
+            if first_seen_dt.tzinfo is None:
+                first_seen_dt = first_seen_dt.replace(tzinfo=dt.timezone.utc)
+            delta_seconds = round((first_seen_dt.astimezone(dt.timezone.utc) - modified_dt).total_seconds(), 3)
+            if delta_seconds > 0:
+                relation = "file-modified-before-first-log-hit"
+            elif delta_seconds < 0:
+                relation = "file-modified-after-first-log-hit"
+            else:
+                relation = "file-modified-at-first-log-hit"
+        except ValueError:
+            relation = "first-log-time-unparseable"
+    return {
+        "profile_version": "webshell-filesystem-log-timeline-v1",
+        "source_modified_at": modified_at,
+        "source_accessed_at": accessed_at,
+        "source_metadata_changed_at": created_at,
+        "first_log_seen": first_seen,
+        "last_log_seen": last_seen,
+        "seconds_from_modified_to_first_log": delta_seconds,
+        "relation": relation,
+        "matched_request_count": web_log_correlation.get("matched_request_count", 0),
+        "suspicious_request_count": web_log_correlation.get("suspicious_request_count", 0),
+        "validation_required": True,
+        "commercial_grade_blockers": [
+            "filesystem-timestamps-need-timezone-and-acquisition-validation",
+            "mft-usn-timeline-correlation-required",
+        ],
+    }
+
+
+def iis_application_host_profiles(root: Path, *, max_configs: int = 20) -> list[dict[str, object]]:
+    profiles: list[dict[str, object]] = []
+    for candidate in sorted(iter_evidence_paths(root, "applicationHost.config"), key=lambda item: str(item).lower()):
+        if len(profiles) >= max_configs:
+            break
+        if not candidate.is_file():
+            continue
+        profiles.append(parse_iis_application_host_config(root, candidate))
+    return profiles
+
+
+def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str, object]:
+    profile: dict[str, object] = {
+        "config_path": str(config_path.resolve()),
+        "config_sha256": compute_sha256(config_path),
+        "parse_status": "not-parsed",
+        "sites": [],
+        "application_pools": {},
+    }
+    try:
+        tree = safe_xml_parse(config_path)
+    except (OSError, ET.ParseError, UnsafeXmlError) as exc:
+        profile["parse_status"] = "parse-failed"
+        profile["error"] = str(exc)[:160]
+        return profile
+    root_element = tree.getroot()
+    application_pools: dict[str, dict[str, object]] = {}
+    for pool in root_element.findall(".//applicationPools/add"):
+        name = str(pool.attrib.get("name", ""))
+        process_model = pool.find("processModel")
+        identity = str(process_model.attrib.get("identityType", "")) if process_model is not None else ""
+        username = str(process_model.attrib.get("userName", "")) if process_model is not None else ""
+        if name:
+            application_pools[name] = {
+                "identity_type": identity,
+                "user_name_present": bool(username),
+                "user_name_sha256": hashlib.sha256(username.encode("utf-8", errors="replace")).hexdigest() if username else "",
+            }
+    sites: list[dict[str, object]] = []
+    for site in root_element.findall(".//sites/site"):
+        site_profile: dict[str, object] = {
+            "name": site.attrib.get("name", ""),
+            "id": site.attrib.get("id", ""),
+            "application_pool": "",
+            "bindings": [
+                {
+                    "protocol": binding.attrib.get("protocol", ""),
+                    "binding_information": binding.attrib.get("bindingInformation", ""),
+                }
+                for binding in site.findall("./bindings/binding")
+            ],
+            "applications": [],
+        }
+        applications: list[dict[str, object]] = []
+        for application in site.findall("./application"):
+            app_pool = application.attrib.get("applicationPool", "")
+            if app_pool and not site_profile["application_pool"]:
+                site_profile["application_pool"] = app_pool
+            for virtual_directory in application.findall("./virtualDirectory"):
+                physical_path = virtual_directory.attrib.get("physicalPath", "")
+                applications.append(
+                    {
+                        "path": application.attrib.get("path", ""),
+                        "application_pool": app_pool,
+                        "virtual_path": virtual_directory.attrib.get("path", ""),
+                        "physical_path": physical_path,
+                        "resolved_physical_path": str(resolve_iis_physical_path(root, physical_path)),
+                    }
+                )
+        site_profile["applications"] = applications
+        sites.append(site_profile)
+    profile.update(
+        {
+            "parse_status": "parsed",
+            "sites": sites,
+            "site_count": len(sites),
+            "application_pools": application_pools,
+            "application_pool_count": len(application_pools),
+        }
+    )
+    return profile
+
+
+def resolve_iis_physical_path(root: Path, physical_path: str) -> Path:
+    value = physical_path.replace("/", "\\")
+    lowered = value.lower()
+    if lowered.startswith("%systemdrive%\\"):
+        return root / value.split("\\", 1)[1].replace("\\", "/")
+    drive_match = re.match(r"^[A-Za-z]:\\(?P<rest>.*)", value)
+    if drive_match:
+        return root / drive_match.group("rest").replace("\\", "/")
+    candidate = Path(physical_path)
+    if candidate.is_absolute():
+        return candidate
+    return root / physical_path.replace("\\", "/")
+
+
+def webshell_evidence_spans(text: str, terms: Sequence[str], *, limit: int = 50) -> list[dict[str, object]]:
+    spans: list[dict[str, object]] = []
+    lowered_terms = sorted({term.lower() for term in terms if term}, key=len, reverse=True)
+    offset = 0
+    for line_number, line in enumerate(text.splitlines(), start=1):
+        lowered_line = line.lower()
+        for term in lowered_terms:
+            column = lowered_line.find(term)
+            if column < 0:
+                continue
+            preview = line.strip()[:500]
+            spans.append(
+                {
+                    "term": term,
+                    "line_number": line_number,
+                    "column": column + 1,
+                    "text_offset": offset + column,
+                    "line_preview": preview,
+                    "line_sha256": hashlib.sha256(line.encode("utf-8", errors="replace")).hexdigest(),
+                    "source_quote_status": "bounded-line-preview",
+                    "validation_required": True,
+                }
+            )
+            if len(spans) >= limit:
+                return spans
+        offset += len(line) + 1
+    return spans
+
+
+def webshell_semantic_profile(path: Path, text: str) -> dict[str, object]:
+    lowered = text.lower()
+    execution_primitives = sorted(
+        token
+        for token in (
+            "eval",
+            "assert",
+            "system",
+            "passthru",
+            "shell_exec",
+            "exec",
+            "cmd.exe",
+            "powershell",
+            "wscript.shell",
+            "processstartinfo",
+            "runtime.getruntime",
+        )
+        if token in lowered
+    )
+    request_parameters = extract_webshell_request_parameters(text)
+    obfuscation_indicators = sorted(
+        token
+        for token in (
+            "base64_decode",
+            "frombase64string",
+            "chr(",
+            "charcode",
+            "xor",
+            "gzip",
+            "deflate",
+            "rot13",
+        )
+        if token in lowered
+    )
+    file_operation_indicators = sorted(
+        token
+        for token in (
+            "upload",
+            "saveas",
+            "writeallbytes",
+            "file_put_contents",
+            "move_uploaded_file",
+            "deletefile",
+            "unlink(",
+        )
+        if token in lowered
+    )
+    return {
+        "profile_version": "webshell-semantic-profile-v1",
+        "language_family": webshell_language_family(path),
+        "execution_primitives": execution_primitives,
+        "request_parameters": request_parameters,
+        "request_parameter_count": len(request_parameters),
+        "obfuscation_indicators": obfuscation_indicators,
+        "file_operation_indicators": file_operation_indicators,
+        "review_priority": "high" if execution_primitives and request_parameters else ("medium" if execution_primitives or request_parameters else "low"),
+        "source_code_semantics_status": "rule-profile-triage",
+        "validation_required": True,
+        "commercial_grade_blockers": [
+            "yara-signature-pack-validation-required",
+            "manual-malware-review-required",
+            "server-log-and-filesystem-timeline-correlation-required",
+        ],
+    }
+
+
+def webshell_language_family(path: Path) -> str:
+    suffix = path.suffix.lower()
+    if suffix in {".asp", ".aspx", ".ashx", ".asmx", ".cshtml"}:
+        return "asp-dotnet"
+    if suffix == ".php":
+        return "php"
+    if suffix in {".jsp", ".jspx"}:
+        return "java-jsp"
+    return "unknown-web-source"
+
+
+def extract_webshell_request_parameters(text: str, *, limit: int = 25) -> list[dict[str, object]]:
+    patterns = [
+        ("asp-request-indexer", r"(?i)\bRequest\s*\[\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\]"),
+        ("asp-request-querystring", r"(?i)\bRequest\.(?:QueryString|Form)\s*\(\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\)"),
+        ("php-request-array", r"(?i)\$_(?:REQUEST|GET|POST)\s*\[\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\]"),
+        ("jsp-get-parameter", r"(?i)\brequest\.getParameter\s*\(\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\)"),
+    ]
+    seen: set[tuple[str, str]] = set()
+    parameters: list[dict[str, object]] = []
+    for basis, pattern in patterns:
+        for match in re.finditer(pattern, text):
+            name = match.group("name")
+            key = (basis, name.lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            parameters.append(
+                {
+                    "name": name,
+                    "name_sha256": hashlib.sha256(name.encode("utf-8", errors="replace")).hexdigest(),
+                    "match_basis": basis,
+                    "text_offset": match.start("name"),
+                    "validation_required": True,
+                }
+            )
+            if len(parameters) >= limit:
+                return parameters
+    return parameters
+
+
+def webshell_risk_score(
+    suspicious_terms: Sequence[str],
+    semantic_profile: Mapping[str, object],
+    *,
+    rule_sidecars: Sequence[Mapping[str, object]] | None = None,
+) -> int:
+    score = len(suspicious_terms) * 12
+    if semantic_profile.get("execution_primitives"):
+        score += 25
+    if semantic_profile.get("request_parameters"):
+        score += 25
+    if semantic_profile.get("obfuscation_indicators"):
+        score += 15
+    if semantic_profile.get("file_operation_indicators"):
+        score += 10
+    if rule_sidecars:
+        match_count = sum(int(sidecar.get("match_count", 0)) for sidecar in rule_sidecars if isinstance(sidecar.get("match_count", 0), int))
+        score += min(25, match_count * 10)
+    return min(100, score)

@@ -3,6 +3,7 @@ import { KEY_MAP } from "../../contracts/command";
 import { REPORT_MAX_ITEMS } from "../../contracts/report";
 import { keyLabel } from "../../shortcuts";
 import { emit, type OutputFormat, type OutputSource, outputDownloaded } from "../../telemetry/telemetry";
+import { formatCount } from "../grid/gridUtils";
 
 export type ExportKind =
   | "case-report"
@@ -71,11 +72,9 @@ export interface ReportMeta {
 
 export const NO_CANDIDATES_REASON = `보고서에 포함한 항목이 0건입니다. 그리드에서 행에 포커스를 두고 ${keyLabel(KEY_MAP.markIncludeInReport)}, 또는 행의 ⋯ 메뉴 › ‘보고서 포함 표시’로 넣으세요`;
 
-const count = (value: number) => value.toLocaleString("ko-KR");
-
 export function reportCapNotice(included: number | undefined): string | undefined {
   if (included === undefined || included <= REPORT_MAX_ITEMS) return undefined;
-  return `보고서 포함 ${count(included)}건은 한 번에 내보낼 수 없습니다. 한 번에 ${count(REPORT_MAX_ITEMS)}건까지 들어가니 ${count(included - REPORT_MAX_ITEMS)}건의 보고서 포함을 해제하세요`;
+  return `보고서 포함 ${formatCount(included)}건은 한 번에 내보낼 수 없습니다. 한 번에 ${formatCount(REPORT_MAX_ITEMS)}건까지 들어가니 ${formatCount(included - REPORT_MAX_ITEMS)}건의 보고서 포함을 해제하세요`;
 }
 
 export function exportDisabledReason(

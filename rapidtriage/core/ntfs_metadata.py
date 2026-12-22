@@ -220,6 +220,104 @@ def hash_file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _select_ntfs_partition(
+    runner: CommandRunner,
+    source: Path,
+    mmls_output: str,
+    partitions: Sequence[dict[str, object]],
+    requested_sector: int | None,
+) -> tuple[int, str]:
+    """``(start sector, selection method)`` of the partition to read."""
+    if requested_sector is not None:
+        if not any(int(row.get("start_sector") or -1) == requested_sector for row in partitions):
+            raise NTFSMetadataError(
+                f"requested partition start sector {requested_sector} was not found in mmls output"
+            )
+        return requested_sector, "operator-specified"
+    try:
+        sector = select_mmls_filesystem(mmls_output)
+    except E01ExtractionError as exc:
+        raise NTFSMetadataError(str(exc)) from exc
+    if sector is not None:
+        return sector, "mmls-description"
+    # Localized/corrupted mmls description text (e.g. codepage
+    # mojibake) defeats token matching; probe candidate partitions
+    # for NTFS instead. Raw images can check the boot-sector OEM
+    # ID directly; EWF containers must go through fsstat.
+    ewf = image_is_ewf(source)
+    for row in sorted(partitions, key=lambda r: -int(r.get("sector_count") or 0)):
+        if not ewf and partition_has_ntfs_oem_id(source, int(row.get("byte_offset") or 0)):
+            return int(row["start_sector"]), "ntfs-oem-id-probe"
+        if "ntfs" in probe_partition_filesystem(runner, source, int(row["start_sector"])):
+            return int(row["start_sector"]), "fsstat-probe"
+    raise NTFSMetadataError("no filesystem partition found in mmls output")
+
+
+def _icat_failure(result: subprocess.CompletedProcess[bytes]) -> str:
+    return f"icat exit {result.returncode}: {(result.stderr or b'').decode('utf-8', 'replace').strip()[:300]}"
+
+
+def _extract_stream(
+    stream_runner: StreamRunner, command: list[str], output_path: Path
+) -> tuple[dict[str, object] | None, str]:
+    """Stream ``command`` into ``output_path``; ``(path/size/hash entry, "")`` or ``(None, skip reason)``."""
+    result = stream_runner(command, output_path)
+    if result.returncode == 0 and output_path.is_file() and output_path.stat().st_size > 0:
+        return {
+            "path": str(output_path),
+            "size_bytes": output_path.stat().st_size,
+            "sha256": hash_file_sha256(output_path),
+        }, ""
+    output_path.unlink(missing_ok=True)
+    return None, _icat_failure(result)
+
+
+def _extract_inode(
+    stream_runner: StreamRunner, source: Path, sector: int, inode: int, output_path: Path
+) -> tuple[dict[str, object] | None, str]:
+    """The whole unnamed stream of metadata file ``inode``; same result as :func:`_extract_stream`."""
+    command = ["icat", "-o", str(sector), str(source), str(inode)]
+    entry, reason = _extract_stream(stream_runner, command, output_path)
+    if entry is not None:
+        entry.update(inode=inode, command=command, extraction_mode="full-stream")
+    return entry, reason
+
+
+def _extract_usn_journal(
+    runner: CommandRunner,
+    stream_runner: StreamRunner,
+    source: Path,
+    sector: int,
+    out_dir: Path,
+    sparse_journal: bool,
+) -> tuple[dict[str, object] | None, str]:
+    fls_result = runner(["fls", "-o", str(sector), str(source), str(EXTEND_INODE)])
+    journal = find_usn_journal_attribute(fls_result.stdout or "") if fls_result.returncode == 0 else None
+    if journal is None:
+        return None, f"$UsnJrnl not found under $Extend (fls exit {fls_result.returncode})"
+    command = [
+        "icat",
+        *(["-h"] if sparse_journal else []),
+        "-o",
+        str(sector),
+        str(source),
+        str(journal["attribute"]),
+    ]
+    entry, reason = _extract_stream(stream_runner, command, out_dir / "UsnJrnl_J.bin")
+    if entry is not None:
+        entry.update(
+            inode=journal["inode"],
+            attribute=journal["attribute"],
+            command=command,
+            extraction_mode="sparse-holes-omitted" if sparse_journal else "full-stream",
+        )
+        if sparse_journal:
+            entry["limitations"] = [
+                "Sparse holes were omitted during extraction; byte offsets are relative to the compacted output, not the logical $J stream.",
+            ]
+    return entry, reason
+
+
 def extract_ntfs_metadata(
     image_path: Path,
     output_dir: Path,
@@ -253,40 +351,9 @@ def extract_ntfs_metadata(
     partitions = parse_mmls_partitions(mmls_result.stdout or "")
     if not partitions:
         raise NTFSMetadataError("mmls produced no partition rows")
-    sector = partition_start_sector
-    selection_method = "operator-specified"
-    if sector is None:
-        try:
-            sector = select_mmls_filesystem(mmls_result.stdout or "")
-        except E01ExtractionError as exc:
-            raise NTFSMetadataError(str(exc)) from exc
-        selection_method = "mmls-description"
-        if sector is None:
-            # Localized/corrupted mmls description text (e.g. codepage
-            # mojibake) defeats token matching; probe candidate partitions
-            # for NTFS instead. Raw images can check the boot-sector OEM
-            # ID directly; EWF containers must go through fsstat.
-            ewf = image_is_ewf(source)
-            for row in sorted(partitions, key=lambda r: -int(r.get("sector_count") or 0)):
-                if not ewf and partition_has_ntfs_oem_id(
-                    source, int(row.get("byte_offset") or 0)
-                ):
-                    sector = int(row["start_sector"])
-                    selection_method = "ntfs-oem-id-probe"
-                    break
-                fs_type = probe_partition_filesystem(
-                    runner, source, int(row["start_sector"])
-                )
-                if "ntfs" in fs_type:
-                    sector = int(row["start_sector"])
-                    selection_method = "fsstat-probe"
-                    break
-        if sector is None:
-            raise NTFSMetadataError("no filesystem partition found in mmls output")
-    elif not any(int(row.get("start_sector") or -1) == sector for row in partitions):
-        raise NTFSMetadataError(
-            f"requested partition start sector {sector} was not found in mmls output"
-        )
+    sector, selection_method = _select_ntfs_partition(
+        runner, source, mmls_result.stdout or "", partitions, partition_start_sector
+    )
     sector_size = mmls_sector_size_bytes(mmls_result.stdout or "") or 512
     partition_row = next(
         (row for row in partitions if int(row.get("start_sector") or -1) == sector),
@@ -322,106 +389,17 @@ def extract_ntfs_metadata(
         ],
     }
 
-    # --- $MFT ---
-    mft_path = out_dir / "MFT.bin"
-    mft_command = ["icat", "-o", str(sector), str(source), str(MFT_INODE)]
-    mft_result = stream_runner(mft_command, mft_path)
-    if mft_result.returncode == 0 and mft_path.is_file() and mft_path.stat().st_size > 0:
-        manifest["outputs"]["mft"] = {
-            "path": str(mft_path),
-            "size_bytes": mft_path.stat().st_size,
-            "sha256": hash_file_sha256(mft_path),
-            "inode": MFT_INODE,
-            "command": mft_command,
-            "extraction_mode": "full-stream",
-        }
-    else:
-        manifest["skipped"].append(
-            {
-                "target": "mft",
-                "reason": f"icat exit {mft_result.returncode}: {(mft_result.stderr or b'').decode('utf-8', 'replace').strip()[:300]}",
-            }
-        )
-        mft_path.unlink(missing_ok=True)
-
-    # --- $UsnJrnl:$J ---
-    fls_result = runner(["fls", "-o", str(sector), str(source), str(EXTEND_INODE)])
-    journal_entry: dict[str, object] = {}
-    if fls_result.returncode == 0:
-        journal_entry = find_usn_journal_attribute(fls_result.stdout or "") or {}
-    if not journal_entry:
-        manifest["skipped"].append(
-            {
-                "target": "usn_journal",
-                "reason": (
-                    f"$UsnJrnl not found under $Extend "
-                    f"(fls exit {fls_result.returncode})"
-                ),
-            }
-        )
-    else:
-        journal_path = out_dir / "UsnJrnl_J.bin"
-        journal_command = [
-            "icat",
-            *(["-h"] if sparse_journal else []),
-            "-o",
-            str(sector),
-            str(source),
-            str(journal_entry["attribute"]),
-        ]
-        journal_result = stream_runner(journal_command, journal_path)
-        if journal_result.returncode == 0 and journal_path.is_file() and journal_path.stat().st_size > 0:
-            output: dict[str, object] = {
-                "path": str(journal_path),
-                "size_bytes": journal_path.stat().st_size,
-                "sha256": hash_file_sha256(journal_path),
-                "inode": journal_entry["inode"],
-                "attribute": journal_entry["attribute"],
-                "command": journal_command,
-                "extraction_mode": "sparse-holes-omitted" if sparse_journal else "full-stream",
-            }
-            if sparse_journal:
-                output["limitations"] = [
-                    "Sparse holes were omitted during extraction; byte offsets are relative to the compacted output, not the logical $J stream.",
-                ]
-            manifest["outputs"]["usn_journal"] = output
+    # WHY: $LogFile (docs/plans/r3-os-depth-2026-10-17.md §3.3) and $Boot (R6 S2) are optional NTFS files, so only the first two set extraction_status.
+    for target, (entry, skip_reason) in (
+        ("mft", _extract_inode(stream_runner, source, sector, MFT_INODE, out_dir / "MFT.bin")),
+        ("usn_journal", _extract_usn_journal(runner, stream_runner, source, sector, out_dir, sparse_journal)),
+        ("logfile", _extract_inode(stream_runner, source, sector, LOGFILE_INODE, out_dir / "LogFile.bin")),
+        ("boot", _extract_boot(stream_runner, source, sector, out_dir)),
+    ):
+        if entry is not None:
+            manifest["outputs"][target] = entry
         else:
-            manifest["skipped"].append(
-                {
-                    "target": "usn_journal",
-                    "reason": f"icat exit {journal_result.returncode}: {(journal_result.stderr or b'').decode('utf-8', 'replace').strip()[:300]}",
-                }
-            )
-            journal_path.unlink(missing_ok=True)
-
-    # --- $LogFile (plan r3-os-depth §3.3; optional: never changes extraction_status) ---
-    logfile_path = out_dir / "LogFile.bin"
-    logfile_command = ["icat", "-o", str(sector), str(source), str(LOGFILE_INODE)]
-    logfile_result = stream_runner(logfile_command, logfile_path)
-    if logfile_result.returncode == 0 and logfile_path.is_file() and logfile_path.stat().st_size > 0:
-        manifest["outputs"]["logfile"] = {
-            "path": str(logfile_path),
-            "size_bytes": logfile_path.stat().st_size,
-            "sha256": hash_file_sha256(logfile_path),
-            "inode": LOGFILE_INODE,
-            "command": logfile_command,
-            "extraction_mode": "full-stream",
-        }
-    else:
-        manifest["skipped"].append(
-            {
-                "target": "logfile",
-                "reason": f"icat exit {logfile_result.returncode}: {(logfile_result.stderr or b'').decode('utf-8', 'replace').strip()[:300]}",
-            }
-        )
-        logfile_path.unlink(missing_ok=True)
-
-    # --- $Boot (R6 S2; optional: never changes extraction_status) ---
-    boot_entry, boot_skip = _extract_boot(stream_runner, source, sector, out_dir)
-    if boot_entry is not None:
-        manifest["outputs"]["boot"] = boot_entry
-    else:
-        manifest["skipped"].append({"target": "boot", "reason": boot_skip})
+            manifest["skipped"].append({"target": target, "reason": skip_reason})
 
     required = {"mft", "usn_journal"} & set(manifest["outputs"])
     manifest["extraction_status"] = (
@@ -446,7 +424,7 @@ def _extract_boot(
     if result.returncode != 0 or size < BOOT_MIN_BYTES:
         boot_path.unlink(missing_ok=True)
         if result.returncode != 0:
-            return None, f"icat exit {result.returncode}: {(result.stderr or b'').decode('utf-8', 'replace').strip()[:300]}"
+            return None, _icat_failure(result)
         return None, f"$Boot stream is {size} bytes (< {BOOT_MIN_BYTES})"
     entry: dict[str, object] = {
         "path": str(boot_path),

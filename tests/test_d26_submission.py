@@ -476,7 +476,7 @@ class ReplayVerdictProvenanceTests(unittest.TestCase):
             with source.connect() as connection:
                 target_id = str(connection.execute("SELECT id FROM file_record").fetchone()[0])
             verdict_time = "2025-01-01T10:00:00+00:00"
-            with unittest.mock.patch("rapidtriage.core.case_db.database.now_iso", return_value=verdict_time):
+            with unittest.mock.patch("rapidtriage.core.case_db.database.review_marks.now_iso", return_value=verdict_time):
                 source.mark_review(case_id=case_id, target_type="file_record", target_id=target_id,
                                    status="relevant", tags=["first"], reviewer="reviewer-a")
             with source.write_transaction() as connection:
@@ -721,9 +721,9 @@ class ReplayHandOffTests(unittest.TestCase):
             write_selection(base / "selected")
             original = base / "run"
             with unittest.mock.patch.object(
-                eventlog, "EVENTLOG_TRIAGE_IDENTITY_KEYS",
+                eventlog.triage_projection, "EVENTLOG_TRIAGE_IDENTITY_KEYS",
                 tuple(key for key in eventlog.EVENTLOG_TRIAGE_IDENTITY_KEYS if key != "timestamp_source"),
-            ), unittest.mock.patch.object(eventlog, "build_builtin_detection_record", detection_before):
+            ), unittest.mock.patch.object(eventlog.detections, "build_builtin_detection_record", detection_before):
                 self.assertEqual(run_cli(str(base / "selected"), "--output-dir", str(original), *RUN_ARGS), 0)
             client = api_test_client(RunJobStore(), case_db_roots=[temp])
             with client:
@@ -823,11 +823,11 @@ class ReplayHandOffTests(unittest.TestCase):
             write_event()
             original = base / "original"
             with (
-                unittest.mock.patch.object(eventlog, "normalize_event_details", normalize_legacy_event),
-                unittest.mock.patch.object(eventlog, "event_record", record_with_legacy_provenance),
-                unittest.mock.patch.object(eventlog, "build_builtin_detection_record", detection_before),
+                unittest.mock.patch.object(eventlog.native_records, "normalize_event_details", normalize_legacy_event),
+                unittest.mock.patch.object(eventlog.native_records, "event_record", record_with_legacy_provenance),
+                unittest.mock.patch.object(eventlog.detections, "build_builtin_detection_record", detection_before),
                 unittest.mock.patch.object(
-                    eventlog, "EVENTLOG_TRIAGE_IDENTITY_KEYS",
+                    eventlog.triage_projection, "EVENTLOG_TRIAGE_IDENTITY_KEYS",
                     tuple(
                         key for key in eventlog.EVENTLOG_TRIAGE_IDENTITY_KEYS
                         if header_only or key not in {"timestamp_source", "evtx_legacy_display_timestamp"}
@@ -923,14 +923,14 @@ class ReplayHandOffTests(unittest.TestCase):
             fields.pop("reason", None)  # WHY: The older audit schema kept the pixel limit but not its reason.
             return fields
 
-        with tempfile.TemporaryDirectory() as temp, unittest.mock.patch.object(media, "IMAGE_MAX_PIXELS", 10):
+        with tempfile.TemporaryDirectory() as temp, unittest.mock.patch.object(media.pixels, "IMAGE_MAX_PIXELS", 10):
             base = Path(temp)
             selected = base / "selected"
             selected.mkdir()
             (selected / "clip.mp4").write_bytes(b"synthetic video")
             Image.new("RGB", (4, 3)).save(selected / "clip.png")
             original = base / "original"
-            with unittest.mock.patch.object(media, "preview_image_profile", legacy_profile):
+            with unittest.mock.patch.object(media.av_sidecars, "preview_image_profile", legacy_profile):
                 self.assertEqual(run_cli(str(selected), "--output-dir", str(original), *RUN_ARGS,
                                          "--media-hash-profile", "full"), 0)
             rows = review_carryover._Rows(original, str(original), str(selected))

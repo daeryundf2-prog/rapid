@@ -3,7 +3,8 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import time
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 
 from .docs import write_result
@@ -28,6 +29,16 @@ DEFAULT_E01_HASH_ALGORITHMS = ("sha256", "sha1", "md5")
 EWF_MEDIA_HASH_CHUNK_SIZE = 8 * 1024 * 1024
 
 
+def _media_hash_unavailable(reason: str) -> dict[str, object]:
+    return {
+        "available": False,
+        "reason": reason,
+        "embedded_hashes": {},
+        "digests": {},
+        "media_size_bytes": 0,
+    }
+
+
 def compute_ewf_media_hash(
     segment_paths: Sequence[Path], *, chunk_size: int = EWF_MEDIA_HASH_CHUNK_SIZE
 ) -> dict[str, object]:
@@ -37,25 +48,13 @@ def compute_ewf_media_hash(
     container/segment bytes, so it can only be compared against a digest of this decoded stream.
     """
     if pyewf is None:
-        return {
-            "available": False,
-            "reason": "pyewf is not installed; cannot decode the EWF media stream",
-            "embedded_hashes": {},
-            "digests": {},
-            "media_size_bytes": 0,
-        }
+        return _media_hash_unavailable("pyewf is not installed; cannot decode the EWF media stream")
     try:
         filenames = pyewf.glob(str(segment_paths[0]))
         handle = pyewf.handle()
         handle.open(filenames)
     except Exception as exc:
-        return {
-            "available": False,
-            "reason": f"EWF 이미지를 열 수 없어 매체 해시를 계산하지 못했습니다: {exc}",
-            "embedded_hashes": {},
-            "digests": {},
-            "media_size_bytes": 0,
-        }
+        return _media_hash_unavailable(f"EWF 이미지를 열 수 없어 매체 해시를 계산하지 못했습니다: {exc}")
     try:
         raw_hash_values = dict(handle.get_hash_values() or {})
         embedded_hashes = {
@@ -86,6 +85,52 @@ def compute_ewf_media_hash(
 
 class E01StreamingHashError(ValueError):
     """Raised when E01 streaming hash input is invalid."""
+
+
+def _hash_segments(
+    segment_sizes: Mapping[Path, int],
+    hashers: Mapping[str, hashlib._Hash],
+    *,
+    chunk_size: int,
+    checkpoint_interval_bytes: int,
+    save_checkpoint: Callable[..., None],
+) -> tuple[list[dict[str, object]], int, int]:
+    """Feed every segment to ``hashers`` in order; ``(segment rows, bytes hashed, checkpoints saved)``."""
+    interval = max(chunk_size, checkpoint_interval_bytes)
+    next_checkpoint = interval
+    bytes_hashed = 0
+    checkpoint_count = 0
+    segment_rows: list[dict[str, object]] = []
+    for segment_index, (segment_path, segment_size) in enumerate(segment_sizes.items()):
+        segment_hashers = {name: hashlib.new(name) for name in hashers}
+        segment_bytes = 0
+        with segment_path.open("rb") as handle:
+            while chunk := handle.read(chunk_size):
+                for hasher in (*hashers.values(), *segment_hashers.values()):
+                    hasher.update(chunk)
+                bytes_hashed += len(chunk)
+                segment_bytes += len(chunk)
+                if bytes_hashed >= next_checkpoint:
+                    checkpoint_count += 1
+                    save_checkpoint(
+                        bytes_hashed=bytes_hashed,
+                        checkpoint_count=checkpoint_count,
+                        status="running",
+                        current_segment=str(segment_path),
+                        segments_completed=segment_index,
+                    )
+                    next_checkpoint += interval
+        segment_rows.append(
+            {
+                "path": str(segment_path),
+                "name": segment_path.name,
+                "segment_number": ewf_segment_number(segment_path),
+                "size_bytes": segment_size,
+                "bytes_hashed": segment_bytes,
+                "digests": {name: hasher.hexdigest() for name, hasher in segment_hashers.items()},
+            }
+        )
+    return segment_rows, bytes_hashed, checkpoint_count
 
 
 def run_e01_streaming_hash(
@@ -123,72 +168,33 @@ def run_e01_streaming_hash(
     segment_sizes = {path: path.stat().st_size for path in segment_paths}
     segment_set_size = sum(segment_sizes.values())
     stat = source_path.stat()
-    started = time.perf_counter()
-    bytes_hashed = 0
-    checkpoint_count = 0
-    next_checkpoint = max(chunk_size, checkpoint_interval_bytes)
-    segment_rows: list[dict[str, object]] = []
-    for segment_index, segment_path in enumerate(segment_paths):
-        segment_hashers = {name: hashlib.new(name) for name in normalized_algorithms}
-        segment_bytes = 0
-        with segment_path.open("rb") as handle:
-            while True:
-                chunk = handle.read(chunk_size)
-                if not chunk:
-                    break
-                for hasher in hashers.values():
-                    hasher.update(chunk)
-                for segment_hasher in segment_hashers.values():
-                    segment_hasher.update(chunk)
-                bytes_hashed += len(chunk)
-                segment_bytes += len(chunk)
-                if bytes_hashed >= next_checkpoint:
-                    checkpoint_count += 1
-                    write_e01_hash_checkpoint(
-                        checkpoint_path,
-                        source_path=source_path,
-                        source_size=stat.st_size,
-                        bytes_hashed=bytes_hashed,
-                        algorithms=normalized_algorithms,
-                        checkpoint_count=checkpoint_count,
-                        status="running",
-                        segment_set_size=segment_set_size,
-                        current_segment=str(segment_path),
-                        segments_completed=segment_index,
-                    )
-                    next_checkpoint += max(chunk_size, checkpoint_interval_bytes)
-        segment_rows.append(
-            {
-                "path": str(segment_path),
-                "name": segment_path.name,
-                "segment_number": ewf_segment_number(segment_path),
-                "size_bytes": segment_sizes[segment_path],
-                "bytes_hashed": segment_bytes,
-                "digests": {name: hasher.hexdigest() for name, hasher in segment_hashers.items()},
-            }
-        )
-    checkpoint_count += 1
-    write_e01_hash_checkpoint(
+    save_checkpoint = partial(
+        write_e01_hash_checkpoint,
         checkpoint_path,
         source_path=source_path,
         source_size=stat.st_size,
-        bytes_hashed=bytes_hashed,
         algorithms=normalized_algorithms,
+        segment_set_size=segment_set_size,
+    )
+    started = time.perf_counter()
+    segment_rows, bytes_hashed, checkpoint_count = _hash_segments(
+        segment_sizes,
+        hashers,
+        chunk_size=chunk_size,
+        checkpoint_interval_bytes=checkpoint_interval_bytes,
+        save_checkpoint=save_checkpoint,
+    )
+    checkpoint_count += 1
+    save_checkpoint(
+        bytes_hashed=bytes_hashed,
         checkpoint_count=checkpoint_count,
         status="complete",
-        segment_set_size=segment_set_size,
         current_segment=str(segment_paths[-1]),
         segments_completed=len(segment_paths),
     )
     duration = time.perf_counter() - started
     digest_rows = {name: hasher.hexdigest() for name, hasher in hashers.items()}
-    media = compute_ewf_media_hash(segment_paths) if is_e01 else {
-        "available": False,
-        "reason": "not an EWF image",
-        "embedded_hashes": {},
-        "digests": {},
-        "media_size_bytes": 0,
-    }
+    media = compute_ewf_media_hash(segment_paths) if is_e01 else _media_hash_unavailable("not an EWF image")
     payload_core: dict[str, object] = {
         "command": "e01-streaming-hash",
         "profile_version": E01_STREAMING_HASH_VERSION,

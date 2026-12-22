@@ -1,6 +1,6 @@
 import unittest
 
-from scripts.check_comments import classify, comments, new_comments
+from scripts.check_comments import classify, comments, new_comments, without_moves
 
 
 class CommentPolicyTests(unittest.TestCase):
@@ -28,6 +28,18 @@ class CommentPolicyTests(unittest.TestCase):
             [(3, "missing-evidence-rationale")],
         )
         self.assertEqual(list(new_comments(after, after)), [])
+
+    def test_a_comment_moved_to_another_file_is_not_new_but_its_second_copy_is(self):
+        parsed = {
+            ("old.py", "before"): [(1, "# moved"), (2, "# kept")],
+            ("old.py", "after"): [(1, "# kept")],
+            ("deleted.py", "before"): [(1, "# gone")],
+            ("new.py", "after"): [(1, "# moved"), (2, "# moved"), (3, "# gone"), (4, "# kept")],
+        }
+        self.assertEqual(
+            dict(without_moves(parsed)),
+            {"old.py": [], "new.py": [(2, "# moved"), (4, "# kept")]},
+        )
 
     def test_wrapped_sidecar_rationale_is_one_comment(self):
         old = (

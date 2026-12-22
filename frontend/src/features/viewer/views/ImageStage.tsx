@@ -4,7 +4,7 @@ import { announce } from "../../../a11y/announcer";
 export const IMAGE_ZOOM_MIN = 1;
 export const IMAGE_ZOOM_MAX = 8;
 const ZOOM_STEP = 1.25;
-// WHY: the frame's CSS max-height (viewer.css .image-stage-frame); a turned evidence image fits inside it at 100%.
+// WHY: the frame's CSS max-height (styles/media.css .image-stage-frame); a turned evidence image fits inside it at 100%.
 const FRAME_MAX_VH = 60;
 
 export function nextImageZoom(zoom: number, direction: 1 | -1): number {

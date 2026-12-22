@@ -33,10 +33,10 @@ import { caseQueryKey, useCaseDetail } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
 import { summarizeRunRequest } from "../case/runSummary";
 import { EVIDENCE_TYPE_LABEL } from "../case/wizardModel";
-import { formatBytes } from "../tree/model";
+import { formatCount } from "../grid/gridUtils";
+import { formatBytes } from "../tree/model/evidence";
 import { CardEmpty } from "./Card";
 
-const n = (value: number) => value.toLocaleString("ko-KR");
 export const PROBLEM_PREVIEW = 20;
 
 const LEVEL_TONE: Record<string, "danger" | "warn" | "info"> = {
@@ -237,8 +237,8 @@ export function snapshotSummary(snapshot: ProcessingSnapshot, timezone: string):
   const mode = summarizeRunRequest(body.request ?? null).find((row) => row.key === "mode")?.value;
   const parts = [
     mode ? `처리 모드 ${mode}` : "처리 모드 기록 없음",
-    `수집 계열 ${n(body.profile?.artifacts_kinds?.length ?? 0)}종`,
-    `프로필 키워드 ${n(body.profile?.keywords?.length ?? 0)}개`,
+    `수집 계열 ${formatCount(body.profile?.artifacts_kinds?.length ?? 0)}종`,
+    `프로필 키워드 ${formatCount(body.profile?.keywords?.length ?? 0)}개`,
   ];
   return `${parts.join(", ")} (${formatTimestamp(snapshot.captured_at, timezone)} 고정)`;
 }
@@ -257,7 +257,7 @@ export function SnapshotCard({ snapshot }: { snapshot: ProcessingSnapshot }) {
       <p className="dash-snapshot-summary">{snapshotSummary(snapshot, timezone)}</p>
       <p className="dash-note">{ORIGIN_NOTE[String(body.origin)] ?? ORIGIN_NOTE["run-request"]}</p>
       <details className="dash-details" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
-        <summary>설정 전체 보기 ({n(rows.length)}항목)</summary>
+        <summary>설정 전체 보기 ({formatCount(rows.length)}항목)</summary>
         {open ? (
           <>
             <dl className="detail-grid">
@@ -286,7 +286,7 @@ export function SnapshotCard({ snapshot }: { snapshot: ProcessingSnapshot }) {
               {kinds.length ? (
                 <>
                   <dt>수집 계열</dt>
-                  <dd>{n(kinds.length)}종</dd>
+                  <dd>{formatCount(kinds.length)}종</dd>
                 </>
               ) : null}
               {body.file ? (
@@ -330,7 +330,7 @@ export function ProblemsCard({ runId, problems }: { runId: string; problems: Run
                 {LEVEL_LABEL[group.level] ?? group.level}
               </ToneChip>{" "}
               <span className="dash-problem-label">{group.label_ko}</span>{" "}
-              <span className="badge muted">{n(group.count)}</span>
+              <span className="badge muted">{formatCount(group.count)}</span>
             </summary>
             <ul className="dash-issues" aria-label={`${group.label_ko} 미리보기`}>
               {group.items.map((item, index) => (
@@ -342,14 +342,14 @@ export function ProblemsCard({ runId, problems }: { runId: string; problems: Run
             </ul>
             {group.count > group.items.length ? (
               <p className="dash-note">
-                미리보기 {n(group.items.length)}건 / 전체 {n(group.count)}건
+                미리보기 {formatCount(group.items.length)}건 / 전체 {formatCount(group.count)}건
               </p>
             ) : null}
           </details>
           <button
             type="button"
             className="button ghost"
-            aria-label={`${group.label_ko} 전체 보기 (${n(group.count)}건)`}
+            aria-label={`${group.label_ko} 전체 보기 (${formatCount(group.count)}건)`}
             onClick={() =>
               openDialog("problems", { runId, reasonId: group.reason_id, reasonLabel: group.label_ko })
             }
@@ -372,7 +372,7 @@ export function UnanalyzedCard({ unanalyzed }: { unanalyzed: UnanalyzedSummary }
       {unanalyzed.groups.map((group) => (
         <li key={group.reason_id} className="dash-unanalyzed-row">
           <span className="dash-problem-label">{group.label_ko}</span>{" "}
-          <span className="badge muted">{n(group.count)}건</span>{" "}
+          <span className="badge muted">{formatCount(group.count)}건</span>{" "}
           <span className="dash-note">없는 것: {group.missing_ko}</span>
           {group.detail_ko?.length ? (
             <ul className="dash-unanalyzed-detail" aria-label={`${group.label_ko} 세부`}>
@@ -501,7 +501,10 @@ export function CaseMemoCard({
         aria-expanded={showHistory}
         onClick={() => setShowHistory((value) => !value)}
       >
-        이력 {showHistory ? "접기" : `보기 (${n(notes.history.length)}건 · 삭제 ${n(notes.deleted_count)}건)`}
+        이력{" "}
+        {showHistory
+          ? "접기"
+          : `보기 (${formatCount(notes.history.length)}건 · 삭제 ${formatCount(notes.deleted_count)}건)`}
       </button>
       {showHistory ? (
         <ol className="dash-memo-history" aria-label="메모 이력">

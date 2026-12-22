@@ -1,0 +1,292 @@
+"""Run request and run job records."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from ..approved_inputs import FileIdentity
+from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
+from .cancel_retry_evidence import cancellation_retry_assessment
+from .output_dirs import (
+    confine_imported_output_dir,
+    default_run_output_dir,
+    imported_summary_path,
+    run_output_dir,
+    summary_evidence_root,
+)
+from .profiles import (
+    job_partial_output_policy,
+    job_persistence_manifest,
+    job_queue_execution_manifest,
+    job_retry_lineage_profile,
+    job_transition_log_profile,
+)
+from .queue_evidence import job_queue_assessment
+from .statuses import _normalize_record_spelling, normalize_run_status
+from .steps import build_job_transition_record, default_job_steps, now_iso
+
+
+def string_tuple(value: object) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return (value,) if value else ()
+    if isinstance(value, Sequence):
+        return tuple(str(item) for item in value if str(item))
+    return ()
+
+
+def int_or_default(value: object, default: int) -> int:
+    if value in (None, ""):
+        return default
+    return int(value)
+
+
+@dataclass(frozen=True)
+class RunRequest:
+    root: str
+    mode: str
+    output_dir: str | None = None
+    input_kind: str | None = None
+    rules: str | None = None
+    dry_run: bool = False
+    read_only: bool = False
+    max_extract_size_bytes: int = 0
+    max_file_count: int = 0
+    memory_cap_bytes: int = 0
+    e01_partition_start_sector: int | None = None
+    overwrite: bool = False
+    resume: bool = False
+    extract: bool = False
+    known_good_hash_feeds: tuple[str, ...] = ()
+    hide_known_good: bool = False
+    known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
+    case_db: bool = True
+    skip_groups: tuple[str, ...] = ()
+    skip_tasks: tuple[str, ...] = ()
+    approved_root: str | None = None
+    approved_inputs: dict[str, FileIdentity] = field(default_factory=dict)
+    memory_residue: bool | None = None
+    media_hash_profile: str | None = None
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "approved_root": self.approved_root,
+            "approved_inputs": {path: list(identity) for path, identity in self.approved_inputs.items()},
+            "root": self.root,
+            "mode": self.mode,
+            "output_dir": self.output_dir,
+            "input_kind": self.input_kind,
+            "rules": self.rules,
+            "dry_run": self.dry_run,
+            "read_only": self.read_only,
+            "max_extract_size_bytes": self.max_extract_size_bytes,
+            "max_file_count": self.max_file_count,
+            "memory_cap_bytes": self.memory_cap_bytes,
+            "e01_partition_start_sector": self.e01_partition_start_sector,
+            "overwrite": self.overwrite,
+            "resume": self.resume,
+            "extract": self.extract,
+            "known_good_hash_feeds": list(self.known_good_hash_feeds),
+            "hide_known_good": self.hide_known_good,
+            "known_good_max_hash_bytes": self.known_good_max_hash_bytes,
+            "case_db": self.case_db,
+            "media_hash_profile": self.media_hash_profile,
+            "skip_groups": list(self.skip_groups),
+            "skip_tasks": list(self.skip_tasks),
+            "memory_residue": self.memory_residue,
+        }
+
+    @classmethod
+    def from_dict(cls, payload: Mapping[str, object]) -> RunRequest:
+        # WHY: Requests saved under the old schema omit the option but scheduled this task in every mode.
+        residue = payload.get("memory_residue", True)
+        media_profile = payload.get("media_hash_profile", "full")
+        return cls(
+            approved_root=str(payload["approved_root"]) if payload.get("approved_root") else None,
+            approved_inputs={path: tuple(identity) for path, identity in (payload.get("approved_inputs") or {}).items()},
+            root=str(payload.get("root") or ""),
+            mode=str(payload.get("mode") or ""),
+            output_dir=str(payload["output_dir"]) if payload.get("output_dir") else None,
+            input_kind=str(payload["input_kind"]) if payload.get("input_kind") else None,
+            rules=str(payload["rules"]) if payload.get("rules") else None,
+            dry_run=bool(payload.get("dry_run", False)),
+            read_only=bool(payload.get("read_only", False)),
+            max_extract_size_bytes=int(payload.get("max_extract_size_bytes") or 0),
+            max_file_count=int(payload.get("max_file_count") or 0),
+            memory_cap_bytes=int(payload.get("memory_cap_bytes") or 0),
+            e01_partition_start_sector=(
+                int(payload["e01_partition_start_sector"])
+                if payload.get("e01_partition_start_sector") not in (None, "")
+                else None
+            ),
+            overwrite=bool(payload.get("overwrite", False)),
+            resume=bool(payload.get("resume", False)),
+            extract=bool(payload.get("extract", False)),
+            known_good_hash_feeds=string_tuple(payload.get("known_good_hash_feeds", [])),
+            hide_known_good=bool(payload.get("hide_known_good", False)),
+            known_good_max_hash_bytes=int_or_default(
+                payload.get("known_good_max_hash_bytes"),
+                DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
+            ),
+            case_db=bool(payload.get("case_db", True)),
+            media_hash_profile=None if media_profile is None else str(media_profile),
+            skip_groups=string_tuple(payload.get("skip_groups", [])),
+            skip_tasks=string_tuple(payload.get("skip_tasks", [])),
+            memory_residue=None if residue is None else bool(residue),
+        )
+
+
+@dataclass
+class RunJob:
+    run_id: str
+    request: RunRequest
+    status: str = "queued"
+    created_at: str = field(default_factory=now_iso)
+    updated_at: str = field(default_factory=now_iso)
+    started_at: str | None = None
+    completed_at: str | None = None
+    error: str | None = None
+    error_type: str | None = None
+    summary: dict[str, object] | None = None
+    origin: str = "web"
+    steps: list[dict[str, object]] = field(default_factory=list)
+    cancellation_requested: bool = False
+    transition_log: list[dict[str, object]] = field(default_factory=list)
+    retry_of_run_id: str | None = None
+    retry_attempt: int = 0
+    # Run id of the retry submitted from this run; ``superseded_by`` = that
+    # retry resumed into this run's output directory (its live progress there
+    # is not this run's).
+    retried_by: str | None = None
+    superseded_by: str | None = None
+    # Who created the run, as the server names them (per-user token or RAPIDTRIAGE_REVIEWER);
+    # ``None`` when the server named nobody (single shared token).
+    owner: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.steps:
+            self.steps = default_job_steps()
+        if not self.transition_log:
+            self.transition_log = [build_job_transition_record(self, event_type="job-created", status=self.status)]
+
+    @property
+    def plan_outcome(self) -> str | None:
+        plan = self.summary.get("plan") if self.summary else None
+        outcome = plan.get("outcome") if isinstance(plan, Mapping) else None
+        return normalize_run_status(outcome) if isinstance(outcome, str) else None
+
+    def to_dict(self, *, include_summary: bool = False) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "run_id": self.run_id,
+            "status": self.status,
+            "plan_outcome": self.plan_outcome,
+            "origin": self.origin,
+            "owner": self.owner,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "started_at": self.started_at,
+            "completed_at": self.completed_at,
+            "error": self.error,
+            "error_type": self.error_type,
+            "request": self.request.to_dict(),
+            "steps": self.steps,
+            "cancellation_requested": self.cancellation_requested,
+            "retry_of_run_id": self.retry_of_run_id,
+            "retry_attempt": self.retry_attempt,
+            "retried_by": self.retried_by,
+            "superseded_by": self.superseded_by,
+            "transition_log": self.transition_log,
+            "transition_log_profile": job_transition_log_profile(self.transition_log),
+            "retry_lineage_profile": job_retry_lineage_profile(self),
+            "partial_output_policy": job_partial_output_policy(self),
+            "job_persistence_manifest": job_persistence_manifest(self),
+            "job_queue_execution_manifest": job_queue_execution_manifest(self),
+            "job_queue_assessment": job_queue_assessment(self),
+            "cancellation_retry_assessment": cancellation_retry_assessment(self),
+        }
+        if self.summary:
+            outputs = self.summary.get("outputs", {})
+            if isinstance(outputs, dict):
+                payload["outputs"] = outputs
+            payload["summary_path"] = outputs.get("summary") if isinstance(outputs, dict) else None
+        if include_summary and self.summary is not None:
+            payload["summary"] = self.summary
+        return payload
+
+    def to_record(self) -> dict[str, object]:
+        payload = self.to_dict(include_summary=True)
+        return payload
+
+    def output_dir(self) -> Path | None:
+        """Output directory the job writes to, also while it is still running."""
+        if self.summary:
+            try:
+                return run_output_dir(self.summary)
+            except RuntimeError:
+                pass
+        if self.request.output_dir:
+            return Path(self.request.output_dir).expanduser().resolve()
+        if not self.request.root:
+            return None
+        try:
+            return default_run_output_dir(
+                Path(self.request.root).expanduser().resolve(),
+                self.request.mode,
+                run_id=self.run_id,
+                read_only=self.request.read_only,
+            )
+        except OSError:
+            return None
+
+    @classmethod
+    def from_record(cls, payload: Mapping[str, object]) -> RunJob:
+        request_payload = payload.get("request")
+        request = RunRequest.from_dict(request_payload if isinstance(request_payload, Mapping) else {})
+        summary_payload = payload.get("summary")
+        origin = str(payload.get("origin") or "web")
+        if origin == "imported" and isinstance(summary_payload, Mapping):
+            # Catalogs saved before imports named the image hold the extraction folder as root.
+            request = replace(request, root=summary_evidence_root(summary_payload) or request.root)
+        job = cls(
+            run_id=str(payload.get("run_id") or uuid.uuid4().hex[:12]),
+            request=request,
+            status=normalize_run_status(payload.get("status") or "failed"),
+            origin=origin,
+            created_at=str(payload.get("created_at") or now_iso()),
+            updated_at=str(payload.get("updated_at") or now_iso()),
+            started_at=str(payload["started_at"]) if payload.get("started_at") else None,
+            completed_at=str(payload["completed_at"]) if payload.get("completed_at") else None,
+            error=str(payload["error"]) if payload.get("error") else None,
+            error_type=str(payload["error_type"]) if payload.get("error_type") else None,
+            summary=dict(summary_payload) if isinstance(summary_payload, Mapping) else None,
+            steps=[
+                _normalize_record_spelling(step, ("status",))
+                for step in payload.get("steps", [])
+                if isinstance(step, Mapping)
+            ]
+            if isinstance(payload.get("steps"), list)
+            else [],
+            cancellation_requested=bool(payload.get("cancellation_requested", False)),
+            transition_log=[
+                _normalize_record_spelling(item, ("status", "step_status", "event_type"))
+                for item in payload.get("transition_log", [])
+                if isinstance(item, Mapping)
+            ]
+            if isinstance(payload.get("transition_log"), list)
+            else [],
+            retry_of_run_id=str(payload["retry_of_run_id"]) if payload.get("retry_of_run_id") else None,
+            retry_attempt=int(payload.get("retry_attempt") or 0),
+            retried_by=str(payload["retried_by"]) if payload.get("retried_by") else None,
+            superseded_by=str(payload["superseded_by"]) if payload.get("superseded_by") else None,
+            owner=str(payload["owner"]) if payload.get("owner") else None,
+        )
+        if origin == "imported" and job.summary is not None:
+            # WHY: a catalog saved before imports were confined may still name the declared output_dir of a
+            # crafted summary; the folder the summary file was read from is the only evidence-backed one.
+            summary_path = imported_summary_path(job)
+            if summary_path is not None:
+                confine_imported_output_dir(job.summary, summary_path.parent)
+                job.request = replace(job.request, output_dir=str(job.summary["output_dir"]))
+        return job

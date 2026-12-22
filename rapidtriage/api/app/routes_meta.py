@@ -48,8 +48,48 @@ from .viewer_core import (
 )
 
 
-def build_meta_router(store: RunJobStore | None = None) -> APIRouter:
-    router = APIRouter()
+def commercial_readiness_payload(
+    *,
+    next_gate: str,
+    limit: int,
+    validation_package: str | None,
+    mac_first_evidence: str | None,
+    include_internal_validation: bool,
+) -> dict[str, object]:
+    """Readiness report built from the named validation evidence."""
+    try:
+        if validation_package and validation_package.strip() not in INTERNAL_VALIDATION_PACKAGE_NAMES:
+            validation_package = checked_local_path(
+                validation_package, label="검증 패키지", confine_to_analysis_roots=True
+            )
+        validation_package_path = resolve_commercial_readiness_validation_package(
+            validation_package,
+            include_internal_validation=include_internal_validation,
+        )
+        mac_first_evidence_paths = (
+            [Path(checked_local_path(mac_first_evidence, label="Mac 우선 증거", confine_to_analysis_roots=True)).resolve()]
+            if mac_first_evidence
+            else []
+        )
+        report = build_commercial_readiness_report(
+            validation_package_path=validation_package_path,
+            mac_first_evidence_paths=mac_first_evidence_paths,
+            uplift_targets=limit,
+            uplift_batch_size=5,
+        )
+    except CommercialReadinessError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return build_commercial_readiness_api_payload(
+        report,
+        next_gate=next_gate,
+        limit=limit,
+        validation_package_path=validation_package_path,
+        include_internal_validation=include_internal_validation,
+    )
+
+
+def _register_status_routes(router: APIRouter) -> None:
+    """Health, workbench contracts, readiness, doctor and crash reports."""
 
     @router.get("/api/health")
     def health() -> dict[str, str]:
@@ -74,33 +114,11 @@ def build_meta_router(store: RunJobStore | None = None) -> APIRouter:
         mac_first_evidence: str | None = Query(default=None, max_length=4096),
         include_internal_validation: bool = Query(False),
     ) -> dict[str, object]:
-        try:
-            if validation_package and validation_package.strip() not in INTERNAL_VALIDATION_PACKAGE_NAMES:
-                validation_package = checked_local_path(
-                    validation_package, label="검증 패키지", confine_to_analysis_roots=True
-                )
-            validation_package_path = resolve_commercial_readiness_validation_package(
-                validation_package,
-                include_internal_validation=include_internal_validation,
-            )
-            mac_first_evidence_paths = (
-                [Path(checked_local_path(mac_first_evidence, label="Mac 우선 증거", confine_to_analysis_roots=True)).resolve()]
-                if mac_first_evidence
-                else []
-            )
-            report = build_commercial_readiness_report(
-                validation_package_path=validation_package_path,
-                mac_first_evidence_paths=mac_first_evidence_paths,
-                uplift_targets=limit,
-                uplift_batch_size=5,
-            )
-        except CommercialReadinessError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-        return build_commercial_readiness_api_payload(
-            report,
+        return commercial_readiness_payload(
             next_gate=next_gate,
             limit=limit,
-            validation_package_path=validation_package_path,
+            validation_package=validation_package,
+            mac_first_evidence=mac_first_evidence,
             include_internal_validation=include_internal_validation,
         )
 
@@ -130,6 +148,9 @@ def build_meta_router(store: RunJobStore | None = None) -> APIRouter:
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+
+def _register_evidence_routes(router: APIRouter, store: RunJobStore | None) -> None:
+    """Policy, evidence formats, folder browsing and evidence identification."""
 
     @router.get("/api/enterprise/policy")
     def enterprise_policy() -> dict[str, object]:
@@ -184,6 +205,9 @@ def build_meta_router(store: RunJobStore | None = None) -> APIRouter:
             raise HTTPException(status_code=400, detail=str(exc))
 
 
+def _register_catalog_routes(router: APIRouter) -> None:
+    """Collection profiles and plans, keyword and question packs, capabilities."""
+
     @router.get("/api/collect/profiles")
     def collect_profiles() -> dict[str, object]:
         return {"profiles": list(supported_collect_profiles())}
@@ -223,4 +247,10 @@ def build_meta_router(store: RunJobStore | None = None) -> APIRouter:
     def get_forensic_capabilities() -> dict[str, object]:
         return build_visible_capability_response()
 
+
+def build_meta_router(store: RunJobStore | None = None) -> APIRouter:
+    router = APIRouter()
+    _register_status_routes(router)
+    _register_evidence_routes(router, store)
+    _register_catalog_routes(router)
     return router

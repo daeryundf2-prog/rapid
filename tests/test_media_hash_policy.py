@@ -170,7 +170,7 @@ class MediaHashPolicyTests(unittest.TestCase):
                     paths.append(path)
                 with (
                     patch.object(Path, "resolve", lambda self: self),
-                    patch.object(media, "sorted_evidence_files", return_value=paths),
+                    patch.object(media.provider, "sorted_evidence_files", return_value=paths),
                 ):
                     records = list(media.MediaImageProvider("full").collect(Path(".")))
                 for record, (_, _, expected) in zip(records, fixtures, strict=True):
@@ -254,8 +254,10 @@ class MediaHashPolicyTests(unittest.TestCase):
             media.Image.new("RGB", (12, 10)).save(source)
             expected = {name: hashlib.new(name, source.read_bytes()).hexdigest() for name in ("md5", "sha256")}
             for cap, value in (("IMAGE_MAX_PIXELS", 119), ("IMAGE_MAX_SOURCE_BYTES", source.stat().st_size - 1)):
-                with self.subTest(cap=cap), patch.object(media, cap, value), patch.object(
-                    media, "decode_image", side_effect=AssertionError("over-limit source decoded"),
+                with self.subTest(cap=cap), patch.object(media.pixels, cap, value), patch.object(
+                    media.records, cap, value, create=True
+                ), patch.object(
+                    media.records, "decode_image", side_effect=AssertionError("over-limit source decoded"),
                 ):
                     record, = media.MediaImageProvider().collect(source.parent)
                     self.assertEqual(record.details["hashes"], expected)
@@ -273,8 +275,8 @@ class MediaHashPolicyTests(unittest.TestCase):
             self.assertNotIn("perceptual_hash_status", legacy.details)
             # WHY: Full still enforces the shared decoder pixel ceiling, but does not report
             # that limit as an evidence-profile size skip.
-            with patch.object(media, "IMAGE_MAX_PIXELS", 1), patch.object(
-                media, "decode_image", side_effect=AssertionError("over-limit source decoded"),
+            with patch.object(media.pixels, "IMAGE_MAX_PIXELS", 1), patch.object(
+                media.records, "decode_image", side_effect=AssertionError("over-limit source decoded"),
             ):
                 guarded, = media.MediaImageProvider("full").collect(source.parent)
             self.assertEqual(guarded.details["decode_status"], "decoder-pixel-limit")

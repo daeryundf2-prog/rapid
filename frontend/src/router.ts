@@ -36,6 +36,8 @@ import {
   type ReviewStatus,
   type ServerSort,
 } from "./contracts/collection";
+import { decodeRowRef, encodeRowRef, type RowRef } from "./contracts/rowRef";
+import type { ViewerMode } from "./contracts/viewer";
 import {
   normalizeContent,
   normalizeHours,
@@ -101,9 +103,6 @@ export function stageHasViewer(stage: Stage): boolean {
 
 /** Disabled reason of viewer commands on a stage without a viewer. */
 export const NO_VIEWER_REASON = "이 단계에는 뷰어가 없습니다";
-
-import { decodeRowRef, encodeRowRef, type RowRef } from "./contracts/rowRef";
-import type { ViewerMode } from "./contracts/viewer";
 
 export interface Route {
   runId: string | null;
@@ -319,6 +318,19 @@ const VIEWER_MODES: readonly ViewerMode[] = [
   "meta",
 ];
 
+/**
+ * WHY: `{sub}` is the route's `kind` on these views, a different thing on each: the artifact or
+ * analysis kind, the 통합 보기 table (people, devices, paths, attachments, credentials, urls), the
+ * 레지스트리 탐색기 hive id, the 사용자 행위 category.
+ */
+const KIND_SUB_VIEWS: ReadonlySet<CollectionId> = new Set<CollectionId>([
+  "artifacts",
+  "analysis",
+  "derived",
+  "registry",
+  "user-activity",
+]);
+
 export const EMPTY_ROUTE: Route = Object.freeze({ runId: null, collection: null }) as Route;
 
 export function isCollectionId(value: string | null | undefined): value is CollectionId {
@@ -367,12 +379,7 @@ export function parseHash(hash: string): Route {
     route.collection = isCollectionId(head) ? head : "intake";
     sub = segments[3];
   }
-  if (sub && (route.collection === "artifacts" || route.collection === "analysis")) route.kind = sub;
-  // 통합 보기: `{sub}` is the table (people, devices, paths, attachments, credentials, urls).
-  if (sub && route.collection === "derived") route.kind = sub;
-  // 레지스트리 탐색기: `{sub}` is the hive id.
-  if (sub && route.collection === "registry") route.kind = sub;
-  if (sub && route.collection === "user-activity") route.kind = sub;
+  if (sub && route.collection && KIND_SUB_VIEWS.has(route.collection)) route.kind = sub;
   if (sub && route.collection === "review" && (REVIEW_STATUSES as readonly string[]).includes(sub)) {
     route.status = sub as ReviewStatus;
   }
@@ -499,15 +506,7 @@ export function serializeRoute(route: Route): string {
       break;
     default:
       path = `${base}/explore/${collection}`;
-      if ((collection === "artifacts" || collection === "analysis") && route.kind) {
-        path += `/${encodeURIComponent(route.kind)}`;
-      }
-      if (
-        (collection === "derived" || collection === "registry" || collection === "user-activity") &&
-        route.kind
-      ) {
-        path += `/${encodeURIComponent(route.kind)}`;
-      }
+      if (KIND_SUB_VIEWS.has(collection) && route.kind) path += `/${encodeURIComponent(route.kind)}`;
   }
   const query: string[] = [];
   if (

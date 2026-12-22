@@ -1,0 +1,138 @@
+"""Event collection: one event per source record, time basis and timestamp."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+
+from .field_map import EVENTLOG_TYPES
+from .stats import TimelineStats
+from .times import _instant_key, _time_basis
+
+
+class TimelineBuilder:
+    """Collects events: one event per ``(source record, time basis, timestamp)``.
+
+    A second event of the same record and instant (a label variant such as
+    ``run``/``run-1``, ``created``/``cookie-created``, accessed == modified,
+    or the same URL's ``last-visited``/``visited``) is merged into the first:
+    its label joins ``labels`` and, when it came from another artifact row,
+    the row is listed in ``details.also_in``. An ``eventlog-detection`` for
+    the same record/time as its ``eventlog-event`` is merged into that event
+    (``details.detections``) instead of becoming a second event. An offset-free
+    local wall clock never merges with a UTC instant: equal digits do not show
+    that the two times coincide.
+    """
+
+    MAX_ALSO_IN = 5
+    # Rows one key LastWrite stands for, listed on its event (all are counted).
+    MAX_KEY_ROWS = 1000
+
+    def __init__(self, stats: TimelineStats) -> None:
+        self.stats = stats
+        self._events: list[dict[str, object]] = []
+        self._index: dict[tuple[str, str, str], int] = {}
+
+    def extend(self, events: Iterable[dict[str, object]]) -> None:
+        for event in events:
+            self.add(event)
+
+    def add(self, event: dict[str, object]) -> None:
+        record_key = event.pop("record_key", None)
+        scope = event.pop("_scope", "row")
+        key_row = event.pop("_key_row", None)
+        if not record_key:
+            self._events.append(event)
+            return
+        key = (str(record_key), _time_basis(event.get("timezone")), _instant_key(event.get("timestamp")))
+        existing_index = self._index.get(key)
+        if existing_index is None:
+            self._index[key] = len(self._events)
+            self._events.append(event)
+            details = event.get("details")
+            if scope == "key" and key_row is not None and isinstance(details, dict):
+                details["key_rows"] = [key_row]
+                details["key_row_count"] = 1
+            return
+        existing = self._events[existing_index]
+        existing_details = existing.get("details") if isinstance(existing.get("details"), dict) else None
+        if scope == "key" and key_row is not None and existing_details is not None and "key_rows" in existing_details:
+            # Every value row sharing the key time stays reachable from the one key event.
+            existing_details["key_row_count"] = int(existing_details.get("key_row_count") or 0) + 1
+            key_rows = existing_details["key_rows"]
+            if isinstance(key_rows, list) and len(key_rows) < self.MAX_KEY_ROWS:
+                key_rows.append(key_row)
+            else:
+                existing_details["key_rows_truncated"] = True
+        if _merge_eventlog_detection(existing, event):
+            self.stats.merged_detections += 1
+            return
+        event_type = str(event.get("event_type"))
+        if scope == "key":
+            self.stats.key_level_collapsed[event_type] += 1
+        incoming_label = str(event.get("timestamp_kind") or "")
+        labels = _event_labels(existing)
+        new_labels = [label for label in _event_labels(event) if label not in labels]
+        if new_labels:
+            existing["labels"] = [*labels, *new_labels]
+            self.stats.label_merges[event_type] += 1
+        elif scope != "key":
+            self.stats.duplicates[event_type] += 1
+        incoming_details = event.get("details") if isinstance(event.get("details"), Mapping) else {}
+        if existing_details is not None and scope != "key":
+            existing_record = existing_details.get("source_record")
+            incoming_record = incoming_details.get("source_record")
+            if isinstance(incoming_record, Mapping) and incoming_record != existing_record:
+                also_in = existing_details.setdefault("also_in", [])
+                if isinstance(also_in, list) and len(also_in) < self.MAX_ALSO_IN:
+                    also_in.append(
+                        {
+                            "artifact_type": incoming_details.get("artifact_type"),
+                            "label": incoming_label,
+                            **{k: v for k, v in incoming_record.items() if k in ("output", "row_index", "input_file")},
+                        }
+                    )
+                self.stats.cross_record_merges += 1
+
+    def events(self) -> list[dict[str, object]]:
+        return self._events
+
+
+def _event_labels(event: Mapping[str, object]) -> list[str]:
+    labels = event.get("labels")
+    if isinstance(labels, list) and labels:
+        return [str(label) for label in labels]
+    kind = str(event.get("timestamp_kind") or "")
+    return [kind] if kind else []
+
+
+def _merge_eventlog_detection(existing: dict[str, object], incoming: dict[str, object]) -> bool:
+    existing_details = existing.get("details") if isinstance(existing.get("details"), dict) else {}
+    incoming_details = incoming.get("details") if isinstance(incoming.get("details"), dict) else {}
+    pair = {existing_details.get("artifact_type"), incoming_details.get("artifact_type")}
+    if pair != EVENTLOG_TYPES:
+        return False
+    if incoming_details.get("artifact_type") == "eventlog-event":
+        # The detection arrived first: keep it as the merged row but adopt the
+        # event's category/type so the timeline still shows the event.
+        detection = dict(existing_details)
+        existing["event_type"] = incoming["event_type"]
+        existing["summary"] = incoming["summary"]
+        existing["details"] = {**incoming_details, "detections": [_detection_brief(detection)]}
+        return True
+    detections = existing_details.setdefault("detections", [])
+    if isinstance(detections, list):
+        detections.append(_detection_brief(incoming_details))
+    existing_details["has_detection"] = True
+    return True
+
+
+def _detection_brief(details: Mapping[str, object]) -> dict[str, object]:
+    rule = details.get("rule")
+    brief: dict[str, object] = {}
+    if isinstance(rule, Mapping):
+        brief["rule_id"] = rule.get("id")
+        brief["rule_title"] = rule.get("title") or rule.get("name")
+    for key in ("risk_score", "risk_flags", "source_record"):
+        if details.get(key) not in (None, "", []):
+            brief[key] = details.get(key)
+    return brief

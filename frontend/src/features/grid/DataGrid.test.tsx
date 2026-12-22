@@ -438,8 +438,10 @@ describe("DataGrid keyboard", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("grid.css never hides the ⋯ row-menu button from hit-testing (transparent until hover/focus)", () => {
-    const gridCss = readFileSync(join(process.cwd(), "src/features/grid/grid.css"), "utf8");
+  it("grid CSS never hides the ⋯ row-menu button from hit-testing (transparent until hover/focus)", () => {
+    const gridCss = ["grid.css", "gridStates.css", "gridColumns.css"]
+      .map((file) => readFileSync(join(process.cwd(), "src/features/grid", file), "utf8"))
+      .join("\n");
     const rules = [...gridCss.matchAll(/([^{}]*\.grid-rowmenu-btn[^{}]*)\{([^}]*)\}/g)];
     expect(rules.length).toBeGreaterThan(0);
     for (const [, , body] of rules) {

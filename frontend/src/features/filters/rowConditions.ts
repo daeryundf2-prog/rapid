@@ -379,10 +379,6 @@ export function conditionQueryString(params: ServerConditionParams | undefined):
   return text ? `&${text}` : "";
 }
 
-export function isWeekdayId(value: string): boolean {
-  return WEEKDAY_IDS.includes(value);
-}
-
 // --- relative ranges --------------------------------------------------------------------------
 
 /**

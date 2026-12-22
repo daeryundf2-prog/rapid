@@ -21,6 +21,7 @@ from ..core.files import FileScanError, build_known_good_index_payload, run_file
 from ..core.input_root import resolve_input_root
 from ..core.normalize import NormalizationError, build_normalized_case
 from ..core.textnorm import normalize_search_text
+from .helpers import optional_path, print_json, resolved_path
 
 
 def _manifest_media_audit(manifest):
@@ -31,10 +32,10 @@ def _manifest_media_audit(manifest):
 
 
 def handle_docs(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
+        root = resolved_path(args.root)
         input_root = resolve_input_root(root, kind=getattr(args, "input_kind", None))
-        output = Path(args.output).expanduser().resolve()
-        index_output = Path(args.index_output).expanduser().resolve() if args.index_output else None
+        output = resolved_path(args.output)
+        index_output = optional_path(args.index_output)
         profile = args.media_hash_profile or "evidence"
         manifest = build_manifest(input_root, [normalize_search_text(k) for k in args.keyword], media_hash_profile=profile)
         payload = run_docs_search(
@@ -77,8 +78,8 @@ def handle_docs_index_search(args: argparse.Namespace, parser: argparse.Argument
         keywords = list(args.keyword or []) + list(args.terms or [])
         if not keywords:
             parser.error("docs-index-search requires at least one -k/--keyword or positional term")
-        index_path = Path(args.index).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
+        index_path = resolved_path(args.index)
+        output = resolved_path(args.output)
         try:
             payload = query_docs_index(index_path, keywords, limit=args.limit)
         except (FileNotFoundError, OSError, json.JSONDecodeError, ValueError) as exc:
@@ -100,7 +101,7 @@ def handle_docs_index_search(args: argparse.Namespace, parser: argparse.Argument
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved docs index search JSON: {output}")
@@ -115,9 +116,9 @@ def handle_docs_index_search(args: argparse.Namespace, parser: argparse.Argument
 
 
 def handle_manifest(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
+        root = resolved_path(args.root)
         input_root = resolve_input_root(root, kind=getattr(args, "input_kind", None))
-        output = Path(args.output).expanduser().resolve()
+        output = resolved_path(args.output)
         profile = args.media_hash_profile or "evidence"
         payload = build_manifest(input_root, [], media_hash_profile=profile)
         write_result(payload, output)
@@ -137,9 +138,9 @@ def handle_manifest(args: argparse.Namespace, parser: argparse.ArgumentParser, r
 
 
 def handle_files(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
+        root = resolved_path(args.root)
         input_root = resolve_input_root(root, kind=getattr(args, "input_kind", None))
-        output = Path(args.output).expanduser().resolve()
+        output = resolved_path(args.output)
         try:
             payload = run_files_scan(
                 root,
@@ -189,10 +190,10 @@ def handle_files(args: argparse.Namespace, parser: argparse.ArgumentParser, rule
 
 
 def handle_extract(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        input_json = Path(args.input_json).expanduser().resolve()
-        output_dir = Path(args.output_dir).expanduser().resolve()
+        input_json = resolved_path(args.input_json)
+        output_dir = resolved_path(args.output_dir)
         manifest_output = (
-            Path(args.manifest).expanduser().resolve()
+            resolved_path(args.manifest)
             if args.manifest
             else output_dir / DEFAULT_EXTRACT_MANIFEST_NAME
         )
@@ -250,10 +251,10 @@ def handle_extract(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
 
 
 def handle_compare(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        compare_paths_input = [Path(value).expanduser().resolve() for value in args.paths]
+        compare_paths_input = [resolved_path(value) for value in args.paths]
         if len(compare_paths_input) < 2:
             parser.error("compare requires at least two files")
-        output = Path(args.output).expanduser().resolve()
+        output = resolved_path(args.output)
         try:
             if len(compare_paths_input) == 2:
                 payload = compare_paths(
@@ -307,7 +308,7 @@ def handle_compare(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             status_counts = summary.get("status_counts", {})
@@ -320,7 +321,7 @@ def handle_compare(args: argparse.Namespace, parser: argparse.ArgumentParser, ru
 
 
 def handle_known_good_index(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        output = Path(args.output).expanduser().resolve()
+        output = resolved_path(args.output)
         try:
             payload = build_known_good_index_payload([Path(feed) for feed in args.feed])
         except FileScanError as exc:
@@ -331,7 +332,7 @@ def handle_known_good_index(args: argparse.Namespace, parser: argparse.ArgumentP
             audit_output,
             command="known-good-index",
             options={
-                "feeds": [str(Path(feed).expanduser().resolve()) for feed in args.feed],
+                "feeds": [str(resolved_path(feed)) for feed in args.feed],
                 "output": str(output),
             },
             output_files=[("known-good-index-json", output)],
@@ -341,7 +342,7 @@ def handle_known_good_index(args: argparse.Namespace, parser: argparse.ArgumentP
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved known-good index JSON: {output}")
@@ -356,13 +357,13 @@ def handle_known_good_index(args: argparse.Namespace, parser: argparse.ArgumentP
 
 def handle_normalize(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
-            payload = build_normalized_case(Path(args.run_output).expanduser().resolve(), case_id=args.case_id)
+            payload = build_normalized_case(resolved_path(args.run_output), case_id=args.case_id)
         except (NormalizationError, OSError, json.JSONDecodeError) as exc:
             parser.error(str(exc))
-        output = Path(args.output).expanduser().resolve()
+        output = resolved_path(args.output)
         write_result(payload, output)
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved normalized case JSON: {output}")
             print(f"Models: {payload['summary']}")
@@ -371,12 +372,12 @@ def handle_normalize(args: argparse.Namespace, parser: argparse.ArgumentParser, 
 
 
 def handle_taxonomy_audit(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        repo_root = Path(args.repo_root).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
+        repo_root = resolved_path(args.repo_root)
+        output = resolved_path(args.output)
         payload = build_taxonomy_audit(repo_root)
         write_result(payload, output)
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print("RapidTriage forensic artifact taxonomy audit")
@@ -410,8 +411,8 @@ def handle_taxonomy_audit(args: argparse.Namespace, parser: argparse.ArgumentPar
 def handle_email_external_parse(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = run_email_external_parse(
-                source_path=Path(args.source).expanduser().resolve(),
-                output_dir=Path(args.output_dir).expanduser().resolve(),
+                source_path=resolved_path(args.source),
+                output_dir=resolved_path(args.output_dir),
                 preferred_tool=args.preferred_tool,
                 timeout_seconds=args.timeout_seconds,
                 overwrite=args.overwrite,
@@ -419,7 +420,7 @@ def handle_email_external_parse(args: argparse.Namespace, parser: argparse.Argum
         except (EmailExternalParserError, OSError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved email external parser JSON: {payload['outputs']['json']}")
             print(f"Saved email external parser report: {payload['outputs']['markdown']}")

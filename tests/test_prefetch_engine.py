@@ -14,7 +14,7 @@ from tests.xpress_huffman_encoder import mam
 
 class PrefetchEngineTests(unittest.TestCase):
     def setUp(self):
-        budget = patch.object(prefetch, "MAM_RUN_BUDGET", prefetch.MamRunBudget())
+        budget = patch.object(prefetch.mam, "MAM_RUN_BUDGET", prefetch.MamRunBudget())
         budget.start()
         self.addCleanup(budget.stop)
 
@@ -56,7 +56,7 @@ class PrefetchEngineTests(unittest.TestCase):
         with (
             patch.dict(os.environ, {memscan.MEMSCAN_ENGINE_ENV: "rust"}),
             patch.object(memscan, "load_memscan_extension", return_value=(module, "")),
-            patch.object(prefetch, "python_xpress_huffman_decompress") as python_decode,
+            patch.object(prefetch.mam, "python_xpress_huffman_decompress") as python_decode,
         ):
             self.assertEqual(prefetch.decompress_mam_prefetch(source), reference)
             python_decode.assert_not_called()
@@ -81,7 +81,7 @@ class PrefetchEngineTests(unittest.TestCase):
         self.assertEqual(expected[-1][1]["status"], "decompress-error")
         with (
             patch.dict(os.environ, {memscan.MEMSCAN_ENGINE_ENV: "rust"}),
-            patch.object(prefetch, "python_xpress_huffman_decompress", side_effect=AssertionError("unexpected fallback")),
+            patch.object(prefetch.mam, "python_xpress_huffman_decompress", side_effect=AssertionError("unexpected fallback")),
         ):
             self.assertEqual([prefetch.decompress_mam_prefetch(s) for s in streams], expected)
 

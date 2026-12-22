@@ -2168,6 +2168,21 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(diff["mismatch_count"], 1)
         self.assertEqual(diff["mismatches"][0]["field"], "cell_offset")
 
+    def test_shellbag_trusted_diff_compares_path_objects_whatever_their_key_spelling(self) -> None:
+        key = {"source_key_path": r"Software\Microsoft\Windows\Shell\BagMRU\0", "bag_id_candidates": ["42"]}
+        rapid_rows = [
+            {
+                "artifact_type": "shellbag-native-candidate",
+                "details": {**key, "folder_path": [r"C:\Users\kim\Secret"]},
+            }
+        ]
+
+        for folder, status in (("Secret", "pass"), ("Other", "diffs-present")):
+            trusted_rows = [{**key, "folder_path": [{"Folder_Path": rf"C:\Users\kim\{folder}"}]}]
+            with self.subTest(folder):
+                diff = build_shellbag_trusted_diff(rapid_rows, trusted_rows, trusted_tool="ShellBagsExplorer")
+                self.assertEqual(diff["status"], status)
+
     def test_prefetch_trusted_diff_accepts_nested_version_and_metric_fields(self) -> None:
         rapid_rows = [
             {
@@ -5744,7 +5759,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             records = {}
             # WHY: byte cap 100 ends on a line boundary; byte cap 110 cuts the fifth line short.
             for cap in (100, 110):
-                with mock.patch.object(system, "HOSTS_MAX_BYTES", cap):
+                with mock.patch.object(system.network, "HOSTS_MAX_BYTES", cap):
                     records[cap] = list(collect_hosts_file(root))
         expected = ["host000.example", "host001.example", "host002.example", "host003.example"]
         for cap, rows in records.items():
@@ -5900,8 +5915,8 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             unit = "CommandLineEventConsumer".encode("utf-16le") + b"\x00\x00"
             self._write_wmi_objects_data(root, unit * 400)
 
-            with mock.patch.object(system, "WMI_SCAN_LIMIT", len(unit) * 300), mock.patch.object(
-                system, "WMI_PERSISTENCE_CANDIDATE_LIMIT", 5
+            with mock.patch.object(system.wmi, "WMI_SCAN_LIMIT", len(unit) * 300), mock.patch.object(
+                system.wmi, "WMI_PERSISTENCE_CANDIDATE_LIMIT", 5
             ):
                 records = list(collect_wmi_repository(root))
 

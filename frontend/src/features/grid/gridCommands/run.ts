@@ -1,0 +1,103 @@
+import { runVerdict } from "../../../commands/verdict";
+import type { GridRow } from "../../../contracts/collection";
+import type { CommandContext } from "../../../contracts/command";
+import {
+  applyNote,
+  applyReviewAction,
+  type BatchAction,
+  MARK_LABELS,
+  optimisticPatch,
+  storeNotice,
+} from "../reviewActions";
+import type { GridCommandHost } from "./host";
+
+/** The grid's own selection as the verdict scope's context (equal to the shell's mirror in the app). */
+export function gridScopeContext(host: GridCommandHost, ctx: CommandContext): CommandContext {
+  return {
+    ...ctx,
+    runId: host.runId ?? ctx.runId,
+    selectedRowKeys: host.getSelectedRows().map((row) => row.rowKey),
+  };
+}
+
+/** Batch bar / row menu verdict: the shared verdict flow (scope, advance, Z), errors as a toast. */
+export async function runGridVerdict(
+  host: GridCommandHost,
+  action: BatchAction,
+  ctx: CommandContext,
+): Promise<void> {
+  try {
+    await runVerdict(null, action, { ctx: gridScopeContext(host, ctx) });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    host.toast(`${MARK_LABELS[action]} 처리에 실패했습니다. ${reason}`, "error");
+  }
+}
+
+/** Copy the given rows out of the evidence tree and hand the manifest to the shell. */
+export async function runExtractRows(host: GridCommandHost, rows: GridRow[]): Promise<boolean> {
+  if (rows.length === 0 || !host.runId) return false;
+  try {
+    const result = await applyReviewAction(host.runId, rows, "extract");
+    if (result.extract) host.showExtract(result.extract);
+    return true;
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    host.toast(`${MARK_LABELS.extract} 처리에 실패했습니다. ${reason}`, "error");
+    return false;
+  }
+}
+
+/** Apply a batch mark with optimistic update + rollback and a Korean error toast. */
+export async function runBatch(host: GridCommandHost, action: BatchAction, tag?: string): Promise<boolean> {
+  return runMark(host, host.getSelectedRows(), action, tag);
+}
+
+async function runMark(
+  host: GridCommandHost,
+  rows: GridRow[],
+  action: BatchAction,
+  tag?: string,
+): Promise<boolean> {
+  if (rows.length === 0 || !host.runId) return false;
+  const rollback =
+    action === "extract"
+      ? () => {}
+      : host.patchRows(
+          rows.map((r) => r.rowKey),
+          optimisticPatch(action, tag),
+        );
+  try {
+    const result = await applyReviewAction(host.runId, rows, action, { tag });
+    if (result.extract) host.showExtract(result.extract);
+    else
+      host.toast(`${MARK_LABELS[action]}: ${result.applied}건 처리했습니다.${storeNotice(result)}`, "info");
+    return true;
+  } catch (error) {
+    rollback();
+    const reason = error instanceof Error ? error.message : String(error);
+    host.toast(`${MARK_LABELS[action]} 처리에 실패했습니다. ${reason}`, "error");
+    return false;
+  }
+}
+
+/** Batch note (X5): one note on every selected row, optimistic on `fields.note`. */
+export async function runNote(host: GridCommandHost, note: string): Promise<boolean> {
+  const rows = host.getSelectedRows();
+  if (rows.length === 0 || !host.runId) return false;
+  const text = note.trim();
+  const rollback = host.patchRows(
+    rows.map((r) => r.rowKey),
+    (row) => ({ ...row, fields: { ...row.fields, note: text } }),
+  );
+  try {
+    const result = await applyNote(host.runId, rows, text);
+    host.toast(`메모: ${result.applied}건에 저장했습니다.${storeNotice(result)}`, "info");
+    return true;
+  } catch (error) {
+    rollback();
+    const reason = error instanceof Error ? error.message : String(error);
+    host.toast(`메모 저장에 실패했습니다. ${reason}`, "error");
+    return false;
+  }
+}

@@ -505,7 +505,7 @@ class RegistryDepthReviewTests(unittest.TestCase):
         for index in range(10):
             source.add(rf"Microsoft\Windows\CurrentVersion\App Paths\tool{index}.exe", {"": f"C:\\t\\tool{index}.exe"}, index + 1)
         stats = DepthStats()
-        with mock.patch.object(depth, "MAX_DEPTH_KEYS_PER_DECODER", 3):
+        with mock.patch.object(depth.sources, "MAX_DEPTH_KEYS_PER_DECODER", 3):
             rows = [row for row in iter_depth_rows(source, stats) if row.artifact_type == "registry-install-state"]
         self.assertEqual(len(rows), 3)
         self.assertIn("SOFTWARE:install_state_rows", stats.key_budget_exhausted)
@@ -534,7 +534,7 @@ class RegistryDepthReviewTests(unittest.TestCase):
         source = ExportKeySource("SYSTEM", "HKLM\\SYSTEM", "")
         stats = DepthStats()
         with (
-            mock.patch.object(depth, "MAX_DEPTH_ROWS_PER_TYPE", 5),
+            mock.patch.object(depth.decoders, "MAX_DEPTH_ROWS_PER_TYPE", 5),
             mock.patch.dict(depth.DECODERS_BY_HIVE, {"SYSTEM": (flood, broken, fine)}),
         ):
             rows = list(iter_depth_rows(source, stats))
@@ -572,7 +572,7 @@ class RegistryDepthReviewTests(unittest.TestCase):
         self.assertEqual(len(keys[0][1]["Blob"]), 4_000_002)
         self.assertEqual(keys[0][1]["After"], 1)
         stats = DepthStats()
-        with mock.patch.object(depth, "MAX_EXPORT_VALUE_CHARS", 1000):
+        with mock.patch.object(depth.reg_export, "MAX_EXPORT_VALUE_CHARS", 1000):
             keys = list(depth.iter_export_keys(lines, stats))
         self.assertNotIn("Blob", keys[0][1])
         self.assertEqual(keys[0][1]["After"], 1)

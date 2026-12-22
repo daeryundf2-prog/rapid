@@ -251,19 +251,8 @@ def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCach
         if database.tables:
             result.errors.append("containers-table-missing")
         return result
-    containers: list[dict[str, Any]] = []
-    try:
-        for node, row, markers in database.iter_table_rows(containers_table):
-            undecodable = _undecodable_marker(markers)
-            if undecodable:
-                # Counted with its location; an empty row names no container.
-                result.errors.append(f"Containers:{undecodable}:offset={node.record_file_offset}")
-                continue
-            containers.append(row)
-    except Exception as exc:
-        result.errors.append(f"containers-table-unreadable:{type(exc).__name__}")
     base_dirs = content_base_dirs(path)
-    for container in containers:
+    for container in _container_rows(database, containers_table, result):
         container_id = container.get("ContainerId")
         name = ese_text(container.get("Name"))
         table = tables.get(f"Container_{container_id}")
@@ -320,6 +309,22 @@ def decode_webcache(path: Path, *, max_rows: int = MAX_WEBCACHE_ROWS) -> WebCach
         entry["row_count"] = row_count
         entry["error_count"] = int(entry.get("error_count") or 0) + error_count
     return result
+
+
+def _container_rows(database: EseDatabase, table: EseTable, result: WebCacheDecode) -> list[dict[str, Any]]:
+    """Decodable rows of the ``Containers`` table; the rest are recorded in ``result.errors``."""
+    containers: list[dict[str, Any]] = []
+    try:
+        for node, row, markers in database.iter_table_rows(table):
+            undecodable = _undecodable_marker(markers)
+            if undecodable:
+                # Counted with its location; an empty row names no container.
+                result.errors.append(f"Containers:{undecodable}:offset={node.record_file_offset}")
+                continue
+            containers.append(row)
+    except Exception as exc:
+        result.errors.append(f"containers-table-unreadable:{type(exc).__name__}")
+    return containers
 
 
 def _undecodable_marker(markers: list[str]) -> str:

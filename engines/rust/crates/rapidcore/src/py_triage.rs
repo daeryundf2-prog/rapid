@@ -194,25 +194,7 @@ impl EventlogTriageProjector {
                 }
             }
         }
-        let kept: Vec<(Bound<'py, PyAny>, Bound<'py, PyAny>)> = slim.iter().collect();
-        for (key, value) in kept {
-            match kind(&value) {
-                Kind::Str => {}
-                Kind::Other if value.is_instance_of::<PyString>() => return Err(Fallback),
-                _ => continue,
-            }
-            let key_text = key.downcast::<PyString>()?.to_str()?;
-            let limit = if self.payload_pivot_keys.contains(key_text) {
-                self.payload_max_chars
-            } else {
-                self.text_max_chars
-            };
-            let text = value.downcast::<PyString>()?;
-            if str_len(text)? > limit {
-                slim.set_item(&key, str_prefix(text, limit)?)?;
-                slim.set_item(format!("{key_text}_truncated"), true)?;
-            }
-        }
+        self.limit_pivot_texts(&slim)?;
         let raw_preview = text_or_empty(py, details.get_item("raw_preview")?)?;
         let command_line = text_or_empty(py, details.get_item("command_line")?)?;
         if str_len(&command_line)? > 0 && !rich_eq(&command_line, &raw_preview)? {
@@ -244,26 +226,7 @@ impl EventlogTriageProjector {
         if let Some(items) = details.get_item("event_data_items")? {
             match kind(&items) {
                 Kind::List if !items.downcast::<PyList>()?.is_empty() => {
-                    let mut projected = Vec::new();
-                    for item in items.downcast::<PyList>()?.iter() {
-                        let Some(item) = as_mapping(Some(item))? else {
-                            continue;
-                        };
-                        let entry = PyDict::new_bound(py);
-                        entry.set_item("name", text_or_empty(py, item.get_item("name")?)?)?;
-                        let (value, _) = bounded_text(
-                            text_or_empty(py, item.get_item("value")?)?,
-                            self.text_max_chars,
-                        )?;
-                        entry.set_item("value", value)?;
-                        projected.push(entry.into_any());
-                    }
-                    cap_list(
-                        &slim,
-                        "event_data_items",
-                        projected,
-                        self.event_data_max_items,
-                    )?;
+                    self.event_data_items(items.downcast::<PyList>()?, &slim)?;
                 }
                 Kind::Other if items.is_instance_of::<PyList>() => return Err(Fallback),
                 _ => {}
@@ -280,51 +243,115 @@ impl EventlogTriageProjector {
         })?)?;
         match &event_data {
             Some(data) if !data.is_empty() => self.bounded_event_data(&slim, data)?,
-            _ if is_native => {
-                let binxml = as_mapping(details.get_item("evtx_binxml")?)?;
-                let mut values = Vec::new();
-                for item in sequence_items(mapping_get(&binxml, "value_fields")?)? {
-                    let Some(item) = as_mapping(Some(item))? else {
-                        continue;
-                    };
-                    let path = text_or_empty(py, item.get_item("element_path")?)?;
-                    if path.to_str()?.starts_with("Event/System") {
-                        continue;
-                    }
-                    let text = text_or_empty(py, item.get_item("text")?)?;
-                    if str_len(&text)? > 0 {
-                        values.push(text);
-                    }
-                }
-                if !values.is_empty() {
-                    let mut bounded = Vec::with_capacity(values.len());
-                    for value in values {
-                        bounded.push(bounded_text(value, self.text_max_chars)?.0.into_any());
-                    }
-                    cap_list(
-                        &slim,
-                        "event_data_values",
-                        bounded,
-                        self.event_data_max_items,
-                    )?;
-                } else {
-                    let mut strings = Vec::new();
-                    for item in sequence_items(details.get_item("extracted_strings")?)? {
-                        let text = item.str()?;
-                        if str_len(&text)? > 0 {
-                            strings.push(bounded_text(text, self.string_max_chars)?.0.into_any());
-                        }
-                    }
-                    if !strings.is_empty() {
-                        cap_list(&slim, "extracted_strings", strings, self.string_max_items)?;
-                    }
-                }
-            }
+            _ if is_native => self.native_event_texts(details, &slim)?,
             _ => {}
         }
         if is_native {
             self.native_status(details, &slim)?;
         }
+        slim.set_item("record_projection", self.record_projection_copy(py)?)?;
+        Ok(slim)
+    }
+
+    /// Cuts the pivot texts in `slim` to their limits and marks each cut one.
+    fn limit_pivot_texts(&self, slim: &Bound<'_, PyDict>) -> Kernel<()> {
+        let kept: Vec<_> = slim.iter().collect();
+        for (key, value) in kept {
+            match kind(&value) {
+                Kind::Str => {}
+                Kind::Other if value.is_instance_of::<PyString>() => return Err(Fallback),
+                _ => continue,
+            }
+            let key_text = key.downcast::<PyString>()?.to_str()?;
+            let limit = if self.payload_pivot_keys.contains(key_text) {
+                self.payload_max_chars
+            } else {
+                self.text_max_chars
+            };
+            let text = value.downcast::<PyString>()?;
+            if str_len(text)? > limit {
+                slim.set_item(&key, str_prefix(text, limit)?)?;
+                slim.set_item(format!("{key_text}_truncated"), true)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The projected `event_data_items` rows (name and bounded value).
+    fn event_data_items(&self, items: &Bound<'_, PyList>, slim: &Bound<'_, PyDict>) -> Kernel<()> {
+        let py = slim.py();
+        let mut projected = Vec::new();
+        for item in items.iter() {
+            let Some(item) = as_mapping(Some(item))? else {
+                continue;
+            };
+            let entry = PyDict::new_bound(py);
+            entry.set_item("name", text_or_empty(py, item.get_item("name")?)?)?;
+            let (value, _) = bounded_text(
+                text_or_empty(py, item.get_item("value")?)?,
+                self.text_max_chars,
+            )?;
+            entry.set_item("value", value)?;
+            projected.push(entry.into_any());
+        }
+        cap_list(
+            slim,
+            "event_data_items",
+            projected,
+            self.event_data_max_items,
+        )
+    }
+
+    /// The BinXML values outside `Event/System` of a native record without named event data, else
+    /// its extracted strings.
+    fn native_event_texts(
+        &self,
+        details: &Bound<'_, PyDict>,
+        slim: &Bound<'_, PyDict>,
+    ) -> Kernel<()> {
+        let py = slim.py();
+        let binxml = as_mapping(details.get_item("evtx_binxml")?)?;
+        let mut values = Vec::new();
+        for item in sequence_items(mapping_get(&binxml, "value_fields")?)? {
+            let Some(item) = as_mapping(Some(item))? else {
+                continue;
+            };
+            let path = text_or_empty(py, item.get_item("element_path")?)?;
+            if path.to_str()?.starts_with("Event/System") {
+                continue;
+            }
+            let text = text_or_empty(py, item.get_item("text")?)?;
+            if str_len(&text)? > 0 {
+                values.push(text);
+            }
+        }
+        if !values.is_empty() {
+            let mut bounded = Vec::with_capacity(values.len());
+            for value in values {
+                bounded.push(bounded_text(value, self.text_max_chars)?.0.into_any());
+            }
+            cap_list(
+                slim,
+                "event_data_values",
+                bounded,
+                self.event_data_max_items,
+            )?;
+        } else {
+            let mut strings = Vec::new();
+            for item in sequence_items(details.get_item("extracted_strings")?)? {
+                let text = item.str()?;
+                if str_len(&text)? > 0 {
+                    strings.push(bounded_text(text, self.string_max_chars)?.0.into_any());
+                }
+            }
+            if !strings.is_empty() {
+                cap_list(slim, "extracted_strings", strings, self.string_max_items)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn record_projection_copy<'py>(&self, py: Python<'py>) -> Kernel<Bound<'py, PyDict>> {
         let projection = PyDict::new_bound(py);
         for (key, value) in self.record_projection.bind(py).iter() {
             if kind(&value) == Kind::List {
@@ -336,8 +363,7 @@ impl EventlogTriageProjector {
                 projection.set_item(key, value)?;
             }
         }
-        slim.set_item("record_projection", projection)?;
-        Ok(slim)
+        Ok(projection)
     }
 
     /// `_bounded_event_data(data)` and the `event_data*` keys it sets.

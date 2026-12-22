@@ -103,7 +103,7 @@ class EmailHeaderPolicyParityTest(unittest.TestCase):
                 item.mkdir()
                 (item / "InternetHeaders.txt").write_bytes(raw.split(b"\n\n", 1)[0])
                 new = _dump(pffexport_message(item, folder="Inbox", deleted=""))
-                with mock.patch.object(email_pst, "HEADER_POLICY", policy.default):
+                with mock.patch.object(email_pst.pffexport, "HEADER_POLICY", policy.default):
                     old = _dump(pffexport_message(item, folder="Inbox", deleted=""))
                 self.assertEqual(old, new)
 

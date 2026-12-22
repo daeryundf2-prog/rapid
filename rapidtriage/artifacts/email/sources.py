@@ -1,0 +1,382 @@
+"""Readers of EML, EMLX, Maildir, mbox and Outlook container files."""
+
+from __future__ import annotations
+
+import email
+import hashlib
+import plistlib
+import re
+from collections.abc import Iterable, Iterator, Mapping
+from datetime import datetime
+from email import policy
+from pathlib import Path
+from typing import BinaryIO
+from xml.parsers.expat import ExpatError
+
+from ...core.models import ArtifactRecord
+from .._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal, read_prefix
+from ..email_pst import collect_ics_file, collect_outlook_container
+from .constants import (
+    CACHE_LIKE_DIRS,
+    CONTAINER_SCAN_LIMIT,
+    EMAIL_ATTACHMENT_PREVIEW_BYTES,
+    EMAIL_RE,
+    EMAIL_REQUIRED_TOOLS_BY_FORMAT,
+    EMLX_METADATA_ITEM_LIMIT,
+    EMLX_TRAILER_PARSE_LIMIT,
+    HEX_ENTRY_NAME,
+    MAILDIR_HEADER_PROBE_BYTES,
+    MAILDIR_REQUIRED_HEADERS,
+    MAX_CONTAINER_CANDIDATES,
+    MAX_EXTENSIONLESS_MBOX_BYTES,
+    MAX_MBOX_MESSAGES,
+    PROVIDER_NAME,
+    SUBJECT_RE,
+)
+from .records import build_mailbox_record, build_message_record
+from .values import bounded_strings, decode_bytes
+
+
+def plausible_mbox_name(path: Path, root: Path | None = None) -> bool:
+    """Cheap pre-check before the ``<name>.msf`` stat: browser cache entries (hex names) and cache /
+    temp / WinSxS folders (below the evidence ``root``) hold many extensionless files and never
+    Thunderbird folders."""
+    if HEX_ENTRY_NAME.match(path.name):
+        return False
+    parts = path.parts[:-1]
+    if root is not None:
+        try:
+            parts = path.relative_to(root).parts[:-1]
+        except ValueError:
+            pass
+    return not any(part.lower() in CACHE_LIKE_DIRS for part in parts)
+
+
+def collect_outlook_rows(path: Path, *, source_hashes: Mapping[str, str] | None = None) -> list[ArtifactRecord]:
+    """r2 M2: PST/OST rows through pffexport/readpst, else one ``email-container-inventory`` row."""
+    try:
+        return collect_outlook_container(path, source_hashes=source_hashes)
+    except (OSError, ValueError, UnicodeError, LookupError):
+        return []
+
+
+def collect_calendar_file(path: Path) -> list[ArtifactRecord]:
+    """r2 M2: RFC 5545 VEVENT rows; a damaged file yields no rows and the run continues."""
+    try:
+        return collect_ics_file(path)
+    except (OSError, ValueError, UnicodeError, LookupError):
+        return []
+
+
+def collect_email_path(path: Path) -> Iterable[ArtifactRecord]:
+    suffix = path.suffix.lower()
+    if suffix == ".eml":
+        yield from collect_eml(path)
+    elif suffix == ".emlx":
+        yield from collect_emlx(path)
+    elif suffix == ".mbox":
+        yield from collect_mbox(path)
+    else:
+        yield collect_mail_container(path)
+
+
+def collect_eml(path: Path) -> Iterable[ArtifactRecord]:
+    source = hashed_source_or_refusal(PROVIDER_NAME, path)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    data = source.read()
+    message = email.message_from_bytes(data, policy=policy.default)
+    yield build_message_record(path, source.hashes, 0, message, source_format="eml", raw=data)
+
+
+def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
+    source = hashed_source_or_refusal(PROVIDER_NAME, path)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    data, container = split_emlx(source.read())
+    message = email.message_from_bytes(data, policy=policy.default)
+    yield build_message_record(
+        path,
+        source.hashes,
+        0,
+        message,
+        source_format="emlx",
+        raw=data,
+        raw_offset=int(container["message_offset"]),
+        extra_details={"emlx_container": container},
+    )
+
+
+def collect_maildir_message(path: Path) -> Iterable[ArtifactRecord]:
+    source = hashed_source_or_refusal(PROVIDER_NAME, path)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    data = source.read()
+    message = email.message_from_bytes(data, policy=policy.default)
+    yield build_message_record(path, source.hashes, 0, message, source_format="maildir", raw=data)
+
+
+def iter_mbox_chunks(handle: BinaryIO) -> Iterator[tuple[int, bytes]]:
+    """The first ``MAX_MBOX_MESSAGES`` pieces of ``re.split(rb"\\n(?=From [^\\n]+\\n)", data)`` with their
+    byte offsets, read line by line so a large mailbox is never held whole."""
+    lines: list[bytes] = []
+    start = offset = count = 0
+    for line in handle:
+        if lines and len(line) > 6 and line.startswith(b"From ") and line.endswith(b"\n"):
+            # WHY: the split consumes the "\n" byte before "From ", so it is not part of either chunk.
+            yield start, b"".join(lines)[:-1]
+            count += 1
+            if count >= MAX_MBOX_MESSAGES:
+                return
+            lines, start = [], offset
+        lines.append(line)
+        offset += len(line)
+    yield start, b"".join(lines)
+
+
+def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
+    source = hashed_source_or_refusal(PROVIDER_NAME, path, memory_limit=SNAPSHOT_MEMORY_LIMIT)
+    if isinstance(source, ArtifactRecord):
+        yield source
+        return
+    emitted = 0
+    with source, source.open() as handle:
+        for chunk_offset, chunk in iter_mbox_chunks(handle):
+            if chunk.startswith(b"From "):
+                line_end = chunk.find(b"\n")
+                chunk_offset += line_end + 1 if line_end >= 0 else len(chunk)
+                chunk = chunk[line_end + 1 :] if line_end >= 0 else b""
+            if not chunk.strip():
+                continue
+            message = email.message_from_bytes(chunk, policy=policy.default)
+            yield build_message_record(
+                path, source.hashes, emitted, message, source_format="mbox", raw=chunk, raw_offset=chunk_offset
+            )
+            emitted += 1
+    yield build_mailbox_record(
+        path,
+        source.hashes,
+        source_format="mbox",
+        message_count=emitted,
+        validation_checks={
+            "parsed_message_count": emitted,
+            "message_limit": MAX_MBOX_MESSAGES,
+            "container_decoder": "python-email-bounded-mbox",
+            "commercial_parser_validated": False,
+        },
+    )
+
+
+def collect_extensionless_mbox(path: Path) -> Iterable[ArtifactRecord]:
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return
+    if size > MAX_EXTENSIONLESS_MBOX_BYTES:
+        yield collect_mail_container(path)
+        return
+    yield from collect_mbox(path)
+
+
+def collect_mail_container(
+    path: Path, *, source_hashes: Mapping[str, str] | None = None, blob: bytes | None = None
+) -> ArtifactRecord:
+    """``blob`` is the container prefix read together with ``source_hashes``; without them the read
+    happens here and an unreadable or changed file yields its refusal row instead."""
+    if source_hashes is None or blob is None:
+        source = hashed_source_or_refusal(PROVIDER_NAME, path, retain=CONTAINER_SCAN_LIMIT)
+        if isinstance(source, ArtifactRecord):
+            return source
+        blob, source_hashes = source.read(), source.hashes
+    source_hashes = dict(source_hashes)
+    emails = sorted({item.decode("ascii", errors="ignore") for item in EMAIL_RE.findall(blob)})[:MAX_CONTAINER_CANDIDATES]
+    subjects = sorted({decode_bytes(item) for item in SUBJECT_RE.findall(blob) if decode_bytes(item)})[:MAX_CONTAINER_CANDIDATES]
+    strings = bounded_strings(blob)[:MAX_CONTAINER_CANDIDATES]
+    source_format = path.suffix.lower().lstrip(".")
+    mapi_profile = mapi_container_review_profile(
+        source_format=source_format,
+        scan_bytes=len(blob),
+        emails=emails,
+        subjects=subjects,
+        strings=strings,
+    )
+    return build_mailbox_record(
+        path,
+        source_hashes,
+        source_format=source_format,
+        message_count=0,
+        validation_checks={
+            "bounded_scan_bytes": min(len(blob), CONTAINER_SCAN_LIMIT),
+            "email_candidate_count": len(emails),
+            "subject_candidate_count": len(subjects),
+            "bounded_candidate_inventory_present": bool(emails or subjects or strings),
+            "mapi_container_review_profile_emitted": bool(mapi_profile),
+            "native_mailbox_decoding_available": False,
+            "commercial_parser_validated": False,
+        },
+        extra_details={
+            "email_candidates": emails,
+            "subject_candidates": subjects,
+            "string_candidates": strings,
+            **({"mapi_container_review_profile": mapi_profile} if mapi_profile else {}),
+            "risk_flags": ["mailbox-container-candidate"] + (["email-address-candidates"] if emails else []),
+        },
+    )
+
+
+def split_emlx(data: bytes) -> tuple[bytes, dict[str, object]]:
+    """Apple Mail ``.emlx``: a decimal byte-count line, exactly that many bytes of RFC 5322 message, then an
+    XML property list of Mail metadata (flags, dates, ids). Returns (message bytes, container profile); the
+    trailer never reaches the parsed message, so it cannot change the body or body hash."""
+    first_line, separator, rest = data.partition(b"\n")
+    if not (separator and first_line.strip().isdigit()):
+        return data, {
+            "length_prefix_present": False,
+            "message_offset": 0,
+            "message_length": len(data),
+            "message_sha256": hashlib.sha256(data).hexdigest(),
+            "trailer_length": 0,
+        }
+    declared = int(first_line.strip())
+    message_offset = len(first_line) + 1
+    message, trailer = rest[:declared], rest[declared:]
+    container: dict[str, object] = {
+        "length_prefix_present": True,
+        "declared_message_length": declared,
+        "declared_length_within_file": declared <= len(rest),
+        "message_offset": message_offset,
+        "message_length": len(message),
+        "message_sha256": hashlib.sha256(message).hexdigest(),
+        "trailer_offset": message_offset + len(message),
+        "trailer_length": len(trailer),
+        "trailer_sha256": hashlib.sha256(trailer).hexdigest() if trailer else "",
+    }
+    if trailer:
+        container.update(emlx_trailer_metadata(trailer))
+    return message, container
+
+
+def emlx_trailer_metadata(trailer: bytes) -> dict[str, object]:
+    """``trailer_format`` and, for a property list, its keys/values as JSON-safe data (bounded)."""
+    if len(trailer) > EMLX_TRAILER_PARSE_LIMIT:
+        return {"trailer_format": "not-parsed-size-limit"}
+    try:
+        parsed = plistlib.loads(trailer)
+    except (ValueError, ExpatError, OverflowError, TypeError):
+        return {"trailer_format": "unparsed"}
+    return {"trailer_format": "apple-property-list", "trailer_metadata": json_safe_plist(parsed)}
+
+
+def json_safe_plist(value: object) -> object:
+    if isinstance(value, dict):
+        return {str(key): json_safe_plist(item) for key, item in list(value.items())[:EMLX_METADATA_ITEM_LIMIT]}
+    if isinstance(value, list):
+        return [json_safe_plist(item) for item in value[:EMLX_METADATA_ITEM_LIMIT]]
+    if isinstance(value, bytes):
+        return {"bytes_hex": value[:EMAIL_ATTACHMENT_PREVIEW_BYTES].hex(), "length": len(value)}
+    if isinstance(value, (str, int, float, bool)):
+        return value
+    return value.isoformat() if isinstance(value, datetime) else str(value)
+
+
+def is_maildir_message(path: Path) -> bool:
+    """Maildir 메시지 파일인가.
+
+    부모 폴더 이름이 ``cur``/``new`` 라는 것만으로는 부족하다. 실제 사건 수집에서
+    ``.cargo/registry/.../libc-0.2.191/src/new/mod.rs`` 가 메일 한 통으로 잡혔다 —
+    제목·발신·수신·시각이 전부 빈 행이 나온다. 소스 트리에 ``new`` 나 ``cur`` 라는
+    디렉터리는 흔하다.
+
+    Maildir 메시지는 RFC 5322 이다: 머리글이 먼저 오고 빈 줄로 본문과 나뉜다. 앞부분을
+    읽어 메일 머리글이 있는지 본다. 이벤트 로그 내보내기에 쓰는 것과 같은 방식이다.
+    """
+    if path.parent.name not in {"cur", "new"}:
+        return False
+    if not path.parent.parent.name:
+        return False
+    return has_rfc5322_headers(read_prefix(path, MAILDIR_HEADER_PROBE_BYTES))
+
+
+def has_rfc5322_headers(blob: bytes) -> bool:
+    """앞부분에 메일 머리글이 있는가.
+
+    ``Received`` 는 전달 경로라 한 통에 여러 개 붙고, 나머지는 거의 모든 메일에 있다.
+    ``From`` 하나만으로는 소스 코드의 ``from`` 과 섞이므로 **줄 처음에 오는 머리글**
+    형태(``이름: 값``)로만 세고, 두 개 이상일 때 메일로 본다.
+    """
+    if not blob:
+        return False
+    head = blob.split(b"\r\n\r\n", 1)[0].split(b"\n\n", 1)[0]
+    found = {
+        name
+        for name in MAILDIR_REQUIRED_HEADERS
+        if re.search(rb"(?im)^" + re.escape(name) + rb"[ \t]*:", head)
+    }
+    return len(found) >= 2
+
+
+def mapi_container_review_profile(
+    *,
+    source_format: str,
+    scan_bytes: int,
+    emails: list[str],
+    subjects: list[str],
+    strings: list[str],
+) -> dict[str, object]:
+    if source_format not in {"pst", "ost", "msg"}:
+        return {}
+    folder_candidates = [
+        item
+        for item in strings
+        if any(token in item.lower() for token in ("inbox", "sent items", "deleted items", "drafts", "outbox", "archive"))
+    ][:50]
+    message_class_candidates = [
+        item
+        for item in strings
+        if any(token in item.lower() for token in ("ipm.note", "ipm.appointment", "ipm.contact", "message class"))
+    ][:50]
+    attachment_candidates = [
+        item
+        for item in strings
+        if any(token in item.lower() for token in (".pdf", ".doc", ".xls", ".ppt", ".zip", ".jpg", ".png", "attachment"))
+    ][:50]
+    deleted_candidates = [
+        item
+        for item in strings
+        if any(token in item.lower() for token in ("deleted items", "recoverable items", "dumpster", "purges", "deletions"))
+    ][:50]
+    return {
+        "profile_version": "mapi-container-review-v1",
+        "source_format": source_format,
+        "scan_window_bytes": int(scan_bytes),
+        "scan_window_limit": CONTAINER_SCAN_LIMIT,
+        "bounded_inventory_only": True,
+        "email_candidate_count": len(emails),
+        "subject_candidate_count": len(subjects),
+        "string_candidate_count": len(strings),
+        "folder_path_candidate_count": len(folder_candidates),
+        "message_class_candidate_count": len(message_class_candidates),
+        "attachment_name_candidate_count": len(attachment_candidates),
+        "deleted_item_hint_count": len(deleted_candidates),
+        "candidate_samples": {
+            "folder_paths": folder_candidates[:10],
+            "message_classes": message_class_candidates[:10],
+            "attachments": attachment_candidates[:10],
+            "deleted_item_hints": deleted_candidates[:10],
+        },
+        "native_object_decode_status": "not-implemented",
+        "folder_hierarchy_status": "candidate-strings-only",
+        "deleted_item_recovery_status": "not-performed",
+        "attachment_extraction_status": "candidate-strings-only",
+        "threading_status": "not-reconstructed",
+        "recommended_external_validation_tools": EMAIL_REQUIRED_TOOLS_BY_FORMAT.get(source_format, []),
+        "required_before_report": [
+            "decode PST/OST/MSG with libpff/readpst/Outlook/Purview or another trusted mailbox parser",
+            "diff folder tree, message count, subjects, recipients, timestamps, flags, and attachments against RapidTriage candidates",
+            "validate deleted/recoverable item handling and OST sync-state limitations with known-answer fixtures",
+            "treat these candidate strings as triage hints only until native object decoding and trusted diff pass",
+        ],
+    }

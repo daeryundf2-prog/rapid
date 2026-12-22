@@ -127,7 +127,6 @@ CANCEL_CHECK_EVERY = 2_000
 ITEM_KEYS = ("filename", "file_name", "name", "value", "address", "email", "path", "url")
 # Kinds whose rows the pass never reads (their own outputs, or copies of other rows).
 SKIPPED_ANALYSIS_KINDS = frozenset({"triage-flags", "derived", "search-index"})
-RECIPIENT_SPLIT = (",", ";")
 
 
 @dataclass(frozen=True)

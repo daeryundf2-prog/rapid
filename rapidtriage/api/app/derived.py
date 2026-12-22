@@ -44,6 +44,7 @@ from ...core.derived.engine import (
 )
 from ...core.derived.stage import DERIVED_ANALYSIS_KIND
 from .analyses import ANALYSIS_ID_PATTERN, ANALYSIS_RUNNER, analyses_root
+from .helpers import read_json_object
 
 INDEX_CACHE_MAX = 8
 # Rows over all cached table indices (each row costs a few hundred bytes: value, search text, offsets).
@@ -63,14 +64,6 @@ CURSOR_ERROR = "after 커서가 올바르지 않습니다. 첫 페이지부터 �
 STALE_CURSOR_ERROR = "after 커서가 이 정렬·결과와 맞지 않습니다(결과가 새로 만들어졌거나 정렬이 바뀜). 첫 페이지부터 다시 요청하세요"
 
 
-def _read_json(path: Path) -> dict[str, object] | None:
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return payload if isinstance(payload, dict) else None
-
-
 def derived_sources(output_dir: Path) -> list[dict[str, object]]:
     """``{analysis_id, source, directory, generated_at, summary}`` per completed ``derived`` set, newest first."""
     found: list[dict[str, object]] = []
@@ -82,7 +75,7 @@ def derived_sources(output_dir: Path) -> list[dict[str, object]]:
         if not ANALYSIS_ID_PATTERN.fullmatch(analysis_id):
             continue
         directory = root / analysis_id
-        summary = _read_json(directory / SUMMARY_FILE_NAME)
+        summary = read_json_object(directory / SUMMARY_FILE_NAME)
         if summary is None or summary.get("status") not in JOINABLE_STATUSES:
             continue
         options = state.get("options") if isinstance(state.get("options"), Mapping) else {}

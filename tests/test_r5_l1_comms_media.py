@@ -405,7 +405,10 @@ class EmailClientTests(unittest.TestCase):
 
     def test_message_cap(self) -> None:
         fx.thunderbird(self.home)
-        with mock.patch.object(email_clients_module, "MAX_MESSAGES_PER_ROOT", 2):
+        with (
+            mock.patch.object(email_clients_module.provider, "MAX_MESSAGES_PER_ROOT", 2),
+            mock.patch.object(email_clients_module.mail_stores, "MAX_MESSAGES_PER_ROOT", 2),
+        ):
             rows = rows_of(EmailClientsProvider(), self.root)
         profile = of_type(rows, "email-client-profile")[0]
         self.assertIn("message-cap", profile["caps_hit"])  # type: ignore[operator]

@@ -16,11 +16,11 @@ benchmark p50 0.97ms@5k, taxonomy audit 51/51 strict, validation package
   `blocked` with `unsupported-image` failure guidance instead of an
   IsADirectoryError traceback (`rapidtriage/core/e01_smoke.py`).
 - **Vulture baseline restored**: unused `node_offset` parameter removed from
-  `read_evtx_chunk_name_or_inline` (`rapidtriage/artifacts/windows/eventlog.py`);
+  `read_evtx_chunk_name_or_inline` (`rapidtriage/artifacts/windows/eventlog/`);
   full repo vulture min-confidence-80 now exits clean.
 - **large-case-readiness error clarity**: unsupported `--benchmark` inputs now
   name the expected `sqlite-fts-benchmark` profile and the mistaken
-  file-scan benchmark command (`rapidtriage/core/large_case_readiness.py`).
+  file-scan benchmark command (`rapidtriage/core/large_case_readiness/`).
 - **JumpList (#14) entry-level trusted diff enabled**: `cross-tool-validate`
   now expands nested `details.destinations` and
   `details.destlist_metadata.destlist_entry_candidates` into
@@ -28,7 +28,7 @@ benchmark p50 0.97ms@5k, taxonomy audit 51/51 strict, validation package
   (`application_id_hash`, `destlist_entry_index_candidate`, `path_candidate`,
   `destlist_entry_offset_candidate`) onto the user_activity aliases, so
   JLECmd per-entry exports can be joined without parser changes
-  (`rapidtriage/core/cross_tool.py`).
+  (`rapidtriage/core/cross_tool/`).
 - **Rust worker pipeline verified end-to-end** (cargo release build +
   worker-parse ArtifactRecordV1 JSONL).
 

@@ -90,6 +90,117 @@ struct Geometry {
     media_size: u64,
 }
 
+/// The geometry a `volume` or `disk` section at `offset` states.
+fn parse_volume(file: &File, offset: u64, size: u64) -> Res<Geometry> {
+    let body_len = size.checked_sub(DESCRIPTOR).ok_or("short volume section")?;
+    let mut body = vec![0u8; body_len.min(4096) as usize];
+    read_exact_at(file, offset + DESCRIPTOR, &mut body).map_err(|e| e.to_string())?;
+    let (chunk_count, sectors_per_chunk, bytes_per_sector, sector_count) = match body.len() {
+        1052 => (
+            le32(&body, 4),
+            le32(&body, 8),
+            le32(&body, 12),
+            le64(&body, 16),
+        ),
+        94 => (
+            le32(&body, 4),
+            le32(&body, 8),
+            le32(&body, 12),
+            le32(&body, 16) as u64,
+        ),
+        other => return Err(format!("unsupported volume section size {other}")),
+    };
+    let chunk_size = sectors_per_chunk as u64 * bytes_per_sector as u64;
+    if chunk_size == 0 || chunk_size > 64 << 20 {
+        return Err("unsupported chunk size".into());
+    }
+    Ok(Geometry {
+        chunk_count: chunk_count as u64,
+        chunk_size,
+        media_size: sector_count * bytes_per_sector as u64,
+    })
+}
+
+/// The `(offset, compressed)` entries of the `table` section at `offset`; `has_sectors` tells
+/// whether a `sectors` section holds its chunks.
+fn read_table(
+    file: &File,
+    length: u64,
+    offset: u64,
+    size: u64,
+    has_sectors: bool,
+) -> Res<Vec<(u64, bool)>> {
+    let section_end = offset + size;
+    let mut head = [0u8; 24];
+    read_exact_at(file, offset + DESCRIPTOR, &mut head).map_err(|e| e.to_string())?;
+    if adler32(&head[..20]) != le32(&head, 20) {
+        return Err("table header checksum mismatch".into());
+    }
+    let count = le32(&head, 0) as u64;
+    let base = le64(&head, 8);
+    // EnCase/FTK/linen sets keep the chunks in a `sectors` section and close the
+    // offset array with its Adler-32; SMART/EWF-S01 store the chunks after the
+    // array, without one.
+    let footer = if has_sectors { 4 } else { 0 };
+    let entries_end = offset + DESCRIPTOR + 24 + count * 4;
+    if entries_end + footer > section_end.min(length) {
+        return Err("table entries run past the section".into());
+    }
+    let mut raw = vec![0u8; (count * 4 + footer) as usize];
+    read_exact_at(file, offset + DESCRIPTOR + 24, &mut raw).map_err(|e| e.to_string())?;
+    let (raw, footer) = raw.split_at((count * 4) as usize);
+    // A damaged offset array can still point at chunks whose own checksums hold
+    // (swapped entries, say); libewf then reads the table2 copy, this reader none.
+    if !footer.is_empty() && adler32(raw) != le32(footer, 0) {
+        return Err("table entries checksum mismatch".into());
+    }
+    Ok(raw
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|e| {
+            let value = u32::from_le_bytes(*e);
+            (
+                base + (value & 0x7FFF_FFFF) as u64,
+                value & 0x8000_0000 != 0,
+            )
+        })
+        .collect())
+}
+
+/// Adds the chunks of one table; each ends where the next begins, the last one at `end`.
+fn append_chunks(
+    entries: &[(u64, bool)],
+    end: u64,
+    length: u64,
+    segment: u16,
+    chunk_size: u64,
+    chunks: &mut Vec<Chunk>,
+) -> Res<()> {
+    // A stored chunk is at most a chunk plus its checksum, or a zlib stream that
+    // did not shrink it by much; anything larger is damage, not a chunk.
+    let max_stored = chunk_size + chunk_size / 8 + 1024;
+    for (i, &(start, compressed)) in entries.iter().enumerate() {
+        let stop = entries.get(i + 1).map(|e| e.0).unwrap_or(end);
+        if stop <= start || stop > length {
+            return Err("chunk offsets are not increasing (31-bit overflow or damage)".into());
+        }
+        if stop - start > max_stored {
+            return Err(format!(
+                "chunk of {} stored bytes for {chunk_size}-byte chunks",
+                stop - start
+            ));
+        }
+        chunks.push(Chunk {
+            segment,
+            offset: start,
+            stored: (stop - start) as u32,
+            compressed,
+        });
+    }
+    Ok(())
+}
+
 impl EwfImage {
     /// Parse the segment set (in order); `Err` for anything this reader does not handle.
     pub fn open(paths: &[PathBuf], threads: usize) -> Res<EwfImage> {
@@ -156,108 +267,16 @@ impl EwfImage {
             let next = le64(&descriptor, 16);
             let size = le64(&descriptor, 24);
             match kind {
-                b"volume" | b"disk" => {
-                    let body_len = size.checked_sub(DESCRIPTOR).ok_or("short volume section")?;
-                    let mut body = vec![0u8; body_len.min(4096) as usize];
-                    read_exact_at(file, offset + DESCRIPTOR, &mut body)
-                        .map_err(|e| e.to_string())?;
-                    let (chunk_count, sectors_per_chunk, bytes_per_sector, sector_count) =
-                        match body.len() {
-                            1052 => (
-                                le32(&body, 4),
-                                le32(&body, 8),
-                                le32(&body, 12),
-                                le64(&body, 16),
-                            ),
-                            94 => (
-                                le32(&body, 4),
-                                le32(&body, 8),
-                                le32(&body, 12),
-                                le32(&body, 16) as u64,
-                            ),
-                            other => {
-                                return Err(format!("unsupported volume section size {other}"))
-                            }
-                        };
-                    let chunk_size = sectors_per_chunk as u64 * bytes_per_sector as u64;
-                    if chunk_size == 0 || chunk_size > 64 << 20 {
-                        return Err("unsupported chunk size".into());
-                    }
-                    *geometry = Some(Geometry {
-                        chunk_count: chunk_count as u64,
-                        chunk_size,
-                        media_size: sector_count * bytes_per_sector as u64,
-                    });
-                }
+                b"volume" | b"disk" => *geometry = Some(parse_volume(file, offset, size)?),
                 b"sectors" => data_end = Some(offset + size),
                 b"table" => {
-                    let section_end = offset + size;
                     let chunk_size = geometry
                         .as_ref()
                         .map(|g| g.chunk_size)
                         .ok_or("table section before the volume section")?;
-                    let mut head = [0u8; 24];
-                    read_exact_at(file, offset + DESCRIPTOR, &mut head)
-                        .map_err(|e| e.to_string())?;
-                    if adler32(&head[..20]) != le32(&head, 20) {
-                        return Err("table header checksum mismatch".into());
-                    }
-                    let count = le32(&head, 0) as u64;
-                    let base = le64(&head, 8);
-                    // EnCase/FTK/linen sets keep the chunks in a `sectors` section and close the
-                    // offset array with its Adler-32; SMART/EWF-S01 store the chunks after the
-                    // array, without one.
-                    let footer = if data_end.is_some() { 4 } else { 0 };
-                    let entries_end = offset + DESCRIPTOR + 24 + count * 4;
-                    if entries_end + footer > section_end.min(length) {
-                        return Err("table entries run past the section".into());
-                    }
-                    let mut raw = vec![0u8; (count * 4 + footer) as usize];
-                    read_exact_at(file, offset + DESCRIPTOR + 24, &mut raw)
-                        .map_err(|e| e.to_string())?;
-                    let (raw, footer) = raw.split_at((count * 4) as usize);
-                    // A damaged offset array can still point at chunks whose own checksums hold
-                    // (swapped entries, say); libewf then reads the table2 copy, this reader none.
-                    if !footer.is_empty() && adler32(raw) != le32(footer, 0) {
-                        return Err("table entries checksum mismatch".into());
-                    }
-                    // A stored chunk is at most a chunk plus its checksum, or a zlib stream that
-                    // did not shrink it by much; anything larger is damage, not a chunk.
-                    let max_stored = chunk_size + chunk_size / 8 + 1024;
-                    let entries: Vec<(u64, bool)> = raw
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|e| {
-                            let value = u32::from_le_bytes(*e);
-                            (
-                                base + (value & 0x7FFF_FFFF) as u64,
-                                value & 0x8000_0000 != 0,
-                            )
-                        })
-                        .collect();
-                    let end = data_end.take().unwrap_or(section_end);
-                    for (i, &(start, compressed)) in entries.iter().enumerate() {
-                        let stop = entries.get(i + 1).map(|e| e.0).unwrap_or(end);
-                        if stop <= start || stop > length {
-                            return Err(
-                                "chunk offsets are not increasing (31-bit overflow or damage)"
-                                    .into(),
-                            );
-                        }
-                        if stop - start > max_stored {
-                            return Err(format!(
-                                "chunk of {} stored bytes for {chunk_size}-byte chunks",
-                                stop - start
-                            ));
-                        }
-                        chunks.push(Chunk {
-                            segment,
-                            offset: start,
-                            stored: (stop - start) as u32,
-                            compressed,
-                        });
-                    }
+                    let entries = read_table(file, length, offset, size, data_end.is_some())?;
+                    let end = data_end.take().unwrap_or(offset + size);
+                    append_chunks(&entries, end, length, segment, chunk_size, chunks)?;
                 }
                 _ => {}
             }

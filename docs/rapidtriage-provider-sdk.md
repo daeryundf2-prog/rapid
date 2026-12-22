@@ -70,7 +70,7 @@ diff tooling can attribute rows.
 ## Crash-isolation contract
 
 `collect()` runs inside the collection harness in
-`rapidtriage/core/artifacts.py`. If `collect()` raises, the run is not lost:
+`rapidtriage/core/artifacts/`. If `collect()` raises, the run is not lost:
 the payload is emitted with `collection_status = "failed-isolated"`, an empty
 `artifacts` list, and a `parser_errors` entry naming the collector and error
 type. Plugins should still prefer yielding partial results plus

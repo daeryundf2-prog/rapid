@@ -5,7 +5,9 @@
  */
 import { describe, expect, it } from "vitest";
 import { FALLBACK_CATALOG } from "../flags/fallbackCatalog";
-import { DOMAINS, type DomainNodeDef, EVENTLOG_CHANNEL_NODES, flattenDomainNodes } from "./domains";
+import { DOMAINS, flattenDomainNodes } from "./domains";
+import { EVENTLOG_CHANNEL_NODES } from "./domains/eventlog";
+import type { DomainNodeDef } from "./domains/targets";
 
 /** (kind, type) -> server domain (artifact_domains.py R5 L2 block + kind defaults). */
 const R5_L2_TYPES: ReadonlyArray<[string, string, string]> = [

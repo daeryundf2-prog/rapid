@@ -46,6 +46,8 @@ from .native_engines import (
     PYTHON,
     RUST,
     capture_native_import,
+    is_engine_failure,
+    module_version,
     requested_engine,
     stale_build_problem,
     warn_auto_fallback,
@@ -91,7 +93,7 @@ def load_memscan_extension() -> tuple[ModuleType | None, str]:
             problem = f"abi-mismatch: built {getattr(module, 'ABI_VERSION', None)}, expected {MEMSCAN_NATIVE_ABI_VERSION}"
             module = None
         if module is not None:
-            version = _engine_version(module)
+            version = module_version(module)
             if version != MEMSCAN_NATIVE_VERSION:
                 problem = f"stale-build: built {version}, expected {MEMSCAN_NATIVE_VERSION}"
                 module = None
@@ -100,13 +102,6 @@ def load_memscan_extension() -> tuple[ModuleType | None, str]:
             module = None if problem else module
         _extension = (module, problem)
     return _extension
-
-
-def _engine_version(module: ModuleType) -> str | None:
-    try:
-        return str(module.engine_version())
-    except Exception:
-        return None
 
 
 class MemscanThreadReceipt(TypedDict):
@@ -215,12 +210,6 @@ def resolve_memscan_engine() -> MemscanEngine:
             _warn_once(f"Rust 메모리 잔재 스캔 엔진({MEMSCAN_NATIVE_MODULE})을 쓸 수 없어 Python 엔진으로 처리합니다({problem}).")
         return MemscanEngine(requested, PYTHON)
     return MemscanEngine(requested, RUST, module=module, threads=memscan_threads())
-
-
-def is_engine_failure(exc: BaseException) -> bool:
-    """An error of the extension. pyo3 raises a panic outside the engine's own guard as
-    ``pyo3_runtime.PanicException``, a ``BaseException`` that ``except Exception`` lets through."""
-    return isinstance(exc, Exception) or type(exc).__name__ == "PanicException"
 
 
 def python_offsets(data: bytes) -> Callable[[bytes], Iterator[int]]:

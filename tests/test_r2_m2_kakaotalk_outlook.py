@@ -512,7 +512,7 @@ class OutlookAndIcsTests(unittest.TestCase):
             (root / "alice.pst").write_bytes(PST_HEADER)
             (root / "meetings.ics").write_text(ICS_THREE_EVENTS, encoding="utf-8")
             (root / "broken.ics").write_bytes(b"\x00\xff" * 512)
-            with mock.patch("rapidtriage.artifacts.email_pst.shutil.which", no_tools):
+            with mock.patch("rapidtriage.artifacts.email_pst.containers.shutil.which", no_tools):
                 rows = [record.to_dict() for record in EmailArtifactsProvider().collect(root)]
         inventory = of_type(rows, "email-container-inventory")
         self.assertEqual(len(inventory), 1)
@@ -618,7 +618,7 @@ class RunPipelineTests(unittest.TestCase):
             output_dir = Path(tmp) / "out"
             with (
                 mock.patch.dict(os.environ, NO_OPERATOR_ENV),
-                mock.patch("rapidtriage.artifacts.email_pst.shutil.which", no_tools),
+                mock.patch("rapidtriage.artifacts.email_pst.containers.shutil.which", no_tools),
             ):
                 self.assertEqual(main(["run", str(root), "--mode", "hacking", "--output-dir", str(output_dir), "--read-only"]), 0)
             types: dict[str, int] = {}
@@ -727,9 +727,10 @@ class R2FixEmailTests(unittest.TestCase):
             root = Path(tmp)
             (root / "alice.pst").write_bytes(PST_HEADER)
             with (
-                mock.patch.object(email_pst, "compute_hashes", counting),
+                mock.patch.object(email_pst.containers, "compute_hashes", counting),
+                mock.patch.object(email_pst.records, "compute_hashes", counting),
                 mock.patch.object(email_external, "compute_hashes", counting),
-                mock.patch.object(email_pst.shutil, "which", no_tools),
+                mock.patch.object(email_pst.containers.shutil, "which", no_tools),
             ):
                 rows = [record.to_dict() for record in EmailArtifactsProvider().collect(root)]
                 hashes = compute_hashes_fresh(root / "alice.pst")
@@ -872,7 +873,10 @@ class R2FixEmailTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             tree = write_pffexport_tree(Path(tmp) / "export")
-            with mock.patch.object(email_pst, "EXPORT_ITEM_LIMIT", 2):
+            with (
+                mock.patch.object(email_pst.pffexport, "EXPORT_ITEM_LIMIT", 2),
+                mock.patch.object(email_pst.containers, "EXPORT_ITEM_LIMIT", 2),
+            ):
                 _records, counts = normalize_pffexport_tree(tree, base={"source_path": "x.pst"})
                 pst = Path(tmp) / "alice.pst"
                 pst.write_bytes(PST_HEADER)

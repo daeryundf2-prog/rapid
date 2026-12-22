@@ -1,0 +1,123 @@
+"""Windows Recent items and Jump Lists provider."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+from types import MappingProxyType
+
+from ....core.models import ArtifactRecord
+from ..common import isoformat_from_timestamp, iter_windows_user_homes
+from .appid_index import build_appid_index
+from .constants import (
+    PARSER_VERSION,
+    RECENT_PATTERNS,
+    RECENT_ROOT,
+    TEMPLATE_PROFILE_NAMES,
+)
+from .shortcuts import (
+    iter_profile_shortcuts,
+    lnk_invalid_content_details,
+    lnk_row_timestamp,
+    recent_file_metadata,
+    shortcut_location,
+)
+
+
+class WindowsRecentFilesProvider:
+    collector_kind = "recent-files"
+    name = "windows-recent-files"
+    description = "Windows Recent items and Jump Lists collected from per-user profile directories"
+    target_platform = "windows"
+
+    #: AppID -> 증거에서 확인된 실행 파일. collect() 가 채운다.
+    _appid_index: Mapping[str, str] = MappingProxyType({})
+
+    def supported(self) -> bool:
+        return True
+
+    def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        # 점프리스트 AppID 는 실행 파일 경로의 CRC-64 다(core/appid.py). 역산은 안 되지만
+        # 증거 안에서 이미 본 실행 파일 경로를 같은 식으로 해싱해 맞추면 앱 이름이 나온다.
+        # 바로가기의 대상 경로가 그 목록이므로 먼저 모은다 — 못 맞추면 이름을 비워 둔다.
+        self._appid_index = build_appid_index(root)
+        for user_root in iter_windows_user_homes(root):
+            recent_root = user_root.joinpath(*RECENT_ROOT)
+            if recent_root.is_dir():
+                for artifact_type, pattern, extra_parts in RECENT_PATTERNS:
+                    scan_root = recent_root.joinpath(*extra_parts)
+                    if not scan_root.is_dir():
+                        continue
+                    for candidate in sorted(scan_root.glob(pattern), key=lambda item: item.name.lower()):
+                        if not candidate.is_file():
+                            continue
+                        yield from self._records_for(candidate, artifact_type, user_root, "recent")
+            # Shortcuts outside Recent (Desktop, Start Menu, SendTo, Quick
+            # Launch, WinX ...) are the same Shell Link format, scoped with a
+            # ``location`` label so they are not mistaken for recent-file use.
+            for candidate in iter_profile_shortcuts(user_root, recent_root):
+                yield from self._records_for(candidate, "shell-shortcut", user_root, shortcut_location(candidate, user_root))
+        program_data_start = root / "ProgramData" / "Microsoft" / "Windows" / "Start Menu"
+        if program_data_start.is_dir():
+            for candidate in sorted(program_data_start.rglob("*.lnk"), key=lambda item: str(item).lower()):
+                if candidate.is_file():
+                    yield from self._records_for(candidate, "shell-shortcut", None, "all-users-start-menu")
+
+    def _records_for(
+        self, candidate: Path, artifact_type: str, user_root: Path | None, location: str
+    ) -> Iterable[ArtifactRecord]:
+        stat_result = candidate.stat()
+        metadata = recent_file_metadata(candidate, artifact_type, self._appid_index)
+        entries = metadata.pop("_jumplist_entries", None)
+        effective_type = artifact_type
+        if artifact_type in {"recent-shortcut", "shell-shortcut"} and metadata.get("lnk_parse_status") == "unsupported-header":
+            effective_type = f"{artifact_type}-invalid-content"
+            metadata.update(lnk_invalid_content_details(candidate))
+        user_name = user_root.name if user_root is not None else ""
+        source_path = str(candidate.resolve())
+        details: dict[str, object] = {
+            "parser": "windows-recent-files",
+            "parser_version": PARSER_VERSION,
+            "user": user_name,
+            "location": location,
+            "profile_template": user_name.lower() in TEMPLATE_PROFILE_NAMES,
+            "entry_name": candidate.name,
+            "entry_hint": candidate.stem,
+            "size": stat_result.st_size,
+            # Host mtime of the acquired copy: provenance only, never an event.
+            "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
+            **metadata,
+        }
+        if effective_type != artifact_type:
+            details["artifact_type"] = effective_type
+        if effective_type in {"recent-shortcut", "shell-shortcut"}:
+            details.update(lnk_row_timestamp(details))
+        yield ArtifactRecord(
+            provider=self.name,
+            artifact_type=effective_type,
+            path=source_path,
+            supported=self.supported(),
+            details=details,
+        )
+        for index, entry in enumerate(entries or []):
+            yield ArtifactRecord(
+                provider=self.name,
+                artifact_type="jumplist-entry",
+                path=source_path,
+                supported=self.supported(),
+                details={
+                    "parser": "windows-recent-files",
+                    "parser_version": PARSER_VERSION,
+                    "artifact_type": "jumplist-entry",
+                    "user": user_name,
+                    "location": location,
+                    "jumplist_kind": "automatic" if artifact_type == "jumplist-automatic" else "custom",
+                    "application_id_hash": candidate.stem.split(".", 1)[0],
+                    "source_path": source_path,
+                    "source_hashes": metadata.get("source_hashes", {}),
+                    "source_index": index,
+                    "coverage_status": "decoded-destlist-entry" if entry.get("destlist_entry_present") else "embedded-lnk-stream",
+                    "reportability": "triage",
+                    **entry,
+                },
+            )

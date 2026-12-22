@@ -31,7 +31,6 @@ export const ONLY_SYSTEM_TAGS =
   "행에 사용자 태그가 없습니다. 북마크·우선순위는 뷰어 더보기 메뉴에서 하나씩 골라 전파하세요";
 export const NO_PROPAGATE_ROW = "태그를 전파할 행이 없습니다. 목록에서 행을 고르거나 뷰어에 행을 여세요";
 export const NO_LOCATOR_PROPAGATE = "출처 위치를 알 수 없는 행은 전파할 수 없습니다.";
-export const NO_ROWS_REASON = "행을 먼저 선택하세요.";
 export const NO_SELECTION_REASON = "선택된 행이 없습니다.";
 const NO_CASE = "열린 케이스가 없습니다.";
 

@@ -188,7 +188,7 @@ class EvidencePathCacheTests(unittest.TestCase):
                 self.assertFalse(files_module.current_scope().lock.locked())
                 yield from original(*args, **kwargs)
 
-            with mock.patch.object(files_module, "_walk_evidence_paths", side_effect=check_walk):
+            with mock.patch.object(files_module.evidence_paths, "_walk_evidence_paths", side_effect=check_walk):
                 self.assertEqual(list(iter_evidence_paths(root)), [path])
 
     def test_cached_stat_error_retains_windows_sharing_violation(self) -> None:
@@ -215,12 +215,12 @@ class EvidencePathCacheTests(unittest.TestCase):
                 collect(root, "*")
                 # Python <3.12 (_PreciseSelector): literal names take the
                 # pattern's casing, wildcard patterns keep on-disk names.
-                with mock.patch.object(files_module, "_literal_pattern_uses_pattern_casing", return_value=True):
+                with mock.patch.object(files_module.evidence_paths, "_literal_pattern_uses_pattern_casing", return_value=True):
                     legacy_literal = collect(users, "Report.wer")
                     legacy_wildcard = collect(users, "*.WER")
                     legacy_dir = collect(root, "$Recycle.Bin")
                 # Python 3.12+: every match keeps its on-disk name.
-                with mock.patch.object(files_module, "_literal_pattern_uses_pattern_casing", return_value=False):
+                with mock.patch.object(files_module.evidence_paths, "_literal_pattern_uses_pattern_casing", return_value=False):
                     modern_literal = collect(users, "Report.wer")
             finally:
                 disable_evidence_path_cache()
@@ -264,7 +264,7 @@ class EvidencePathCacheTests(unittest.TestCase):
                 self.skipTest("this platform cannot create a file symlink")
             # WHY: a Python <3.12 rglob literal match probes each directory for the
             # pattern's own bytes, so the mock forces that branch on 3.12.
-            with mock.patch.object(files_module, "_literal_pattern_uses_pattern_casing", return_value=True):
+            with mock.patch.object(files_module.evidence_paths, "_literal_pattern_uses_pattern_casing", return_value=True):
                 uncached = collect(root, "profile.dat")
                 enable_evidence_path_cache()
                 try:
@@ -312,7 +312,7 @@ class ConcurrentWalkPublicationTests(unittest.TestCase):
             def collect_earlier():
                 earlier.append([p.name for p in sorted_evidence_files(root)])
 
-            with mock.patch.object(files_module, "iter_evidence_files", paused):
+            with mock.patch.object(files_module.evidence_paths, "iter_evidence_files", paused):
                 worker = threading.Thread(
                     name="earlier-walk",
                     target=copy_context().run,
@@ -338,12 +338,12 @@ class ConcurrentWalkPublicationTests(unittest.TestCase):
             def interleaved(*args, **kwargs):
                 older = list(walk(*args, **kwargs))
                 sample.write_bytes(b"xyz")
-                with mock.patch.object(files_module, "_walk_evidence_paths", walk):
+                with mock.patch.object(files_module.evidence_paths, "_walk_evidence_paths", walk):
                     current = list(iter_evidence_paths(root))[0]
                     seen.append((current.stat().st_size, current.lstat().st_size, len(current.read_bytes())))
                 yield from older
 
-            with mock.patch.object(files_module, "_walk_evidence_paths", interleaved):
+            with mock.patch.object(files_module.evidence_paths, "_walk_evidence_paths", interleaved):
                 later = next(iter(iter_evidence_paths(root)))
             seen.append((later.stat().st_size, later.lstat().st_size, len(later.read_bytes())))
             self.assertEqual(seen, [(3, 3, 3), (3, 3, 3)])

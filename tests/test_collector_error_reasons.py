@@ -101,7 +101,7 @@ class FailingCollector:
 def collect_with(exc: BaseException, *, rows: int = 2, streaming: bool = False) -> dict[str, object]:
     with tempfile.TemporaryDirectory() as tmp_dir:
         collector = FailingCollector(exc, rows=rows)
-        with patch("rapidtriage.core.artifacts.get_artifact_collector", return_value=collector):
+        with patch("rapidtriage.core.artifacts.collection.get_artifact_collector", return_value=collector):
             return run_artifact_collection(
                 Path(tmp_dir),
                 kind="reason-probe",
@@ -290,7 +290,7 @@ class PayloadReasonTests(unittest.TestCase):
                     collector = FailingCollector(windows_sharing_violation())
                     for mode in ("inline", "cached", "stream"):
                         with self.subTest(mode=mode), patch(
-                            "rapidtriage.core.artifacts.get_artifact_collector", return_value=collector
+                            "rapidtriage.core.artifacts.collection.get_artifact_collector", return_value=collector
                         ):
                             payload = run_artifact_collection(
                                 root, kind=collector.collector_kind, use_cache=mode == "cached",
@@ -361,7 +361,7 @@ class PayloadReasonTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             collector = FailingCollector(RuntimeError("never raised"), rows=0)
             collector.collect = lambda root: iter(())  # type: ignore[method-assign]
-            with patch("rapidtriage.core.artifacts.get_artifact_collector", return_value=collector):
+            with patch("rapidtriage.core.artifacts.collection.get_artifact_collector", return_value=collector):
                 payload = run_artifact_collection(Path(tmp_dir), kind="reason-probe", use_cache=False)
         self.assertNotIn("parser_error_reasons", payload["summary"])
         self.assertNotIn("parser_error_next_actions", payload["summary"])

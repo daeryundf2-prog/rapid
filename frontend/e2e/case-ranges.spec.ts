@@ -1,25 +1,17 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { HEADERS, removeScratch, runSampleCase, TOKEN } from "./helpers";
 
 // WHY: Case ranges summarize timeline timestamps; on files and documents the same bounds hid evidence (#122).
-const TOKEN = "e2e-token";
-const HEADERS = { "X-RapidTriage-Token": TOKEN };
 
 let runId = "";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
 test.beforeAll(async ({ request }) => {
-  const outputDir = mkdtempSync(join(tmpdir(), "rt-v2-e2e-case-ranges-"));
-  const response = await request.post("/api/sample-case/run", {
-    headers: HEADERS,
-    data: { output_dir: outputDir, overwrite: true, read_only: true },
-  });
-  expect(response.status()).toBe(201);
-  runId = ((await response.json()) as { run?: { run_id?: string } }).run?.run_id ?? "";
-  expect(runId).not.toBe("");
+  ({ runId } = await runSampleCase(request, "rt-v2-e2e-case-ranges-"));
 });
 
 async function openPanel(page: Page, collection: string, run = runId) {
@@ -98,15 +90,3 @@ test("S2 day chip includes the final minute in both the grid and the zoomed stri
     removeScratch(base);
   }
 });
-
-/**
- * WHY: The server can still write run output (case DB, search history) under the scratch directory
- * after the last response; a leftover temporary directory must not change the evidence checks' verdict.
- */
-function removeScratch(dir: string) {
-  try {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  } catch (error) {
-    console.warn(`left scratch directory ${dir}: ${error}`);
-  }
-}

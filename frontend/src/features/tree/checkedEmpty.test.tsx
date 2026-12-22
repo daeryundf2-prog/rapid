@@ -6,7 +6,9 @@ import type { RunTree } from "../../api/runs";
 import { parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
 import { EvidenceTree } from "./EvidenceTree";
-import { buildTreeModel, filterEmptyNodes, findTreeNode, flagsSectionNode } from "./model";
+import { buildTreeModel, filterEmptyNodes } from "./model";
+import { flagsSectionNode } from "./model/flags";
+import { findTreeNode } from "./model/questions";
 import { resetTreePrefs, SHOW_EMPTY_KEY } from "./treePrefs";
 
 function renderWithQuery(ui: ReactElement) {

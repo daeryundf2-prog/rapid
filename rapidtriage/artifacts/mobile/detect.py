@@ -4,6 +4,8 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ...core.report_grade import as_list, as_mapping
+from .._shared import optional_text
 from .constants import (
     ACCOUNT_KEYS,
     APP_KEYS,
@@ -21,21 +23,7 @@ from .constants import (
     SCREEN_TIME_KEYS,
     VENDOR_HINTS,
 )
-from .helpers import (
-    mobile_artifact_goal,
-    normalize_key,
-    optional_text,
-)
-
-
-def first_mobile_alias(row: Mapping[str, object], *aliases: str) -> object:
-    normalized = {normalize_key(key): value for key, value in row.items()}
-    for alias in aliases:
-        value = normalized.get(normalize_key(alias))
-        if value not in (None, ""):
-            return value
-    return ""
-
+from .helpers import mobile_artifact_goal
 
 _HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
 
@@ -210,10 +198,10 @@ def build_mobile_analyst_review_profile(
         manifest = details.get("ios_backup_parser_manifest")
     if not isinstance(manifest, Mapping):
         manifest = {}
-    viewer_locator = manifest.get("source_viewer_locator") if isinstance(manifest.get("source_viewer_locator"), Mapping) else {}
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    failed_checks = report_grade.get("failed_check_ids") if isinstance(report_grade.get("failed_check_ids"), list) else []
-    risk_flags = details.get("risk_flags") if isinstance(details.get("risk_flags"), list) else []
+    viewer_locator = as_mapping(manifest.get("source_viewer_locator"))
+    validation_checks = as_mapping(details.get("validation_checks"))
+    failed_checks = as_list(report_grade.get("failed_check_ids"))
+    risk_flags = as_list(details.get("risk_flags"))
     summary_parts = [artifact_type, source_tool or "unknown-tool"]
     service = optional_text(details.get("service"))
     if service:

@@ -22,7 +22,17 @@ if sys.version_info >= (3, 11):
 else:
     import tomli as tomllib
 
-from .ai_agent_records import TEXT_LIMIT, clean, items, mapping, redact
+from ..core.report_grade import as_list
+from ._shared import dict_or_empty
+from .ai_agent_records import (
+    TEXT_LIMIT,
+    executable,
+    flag,
+    listed,
+    number,
+    redact,
+    text_of,
+)
 
 KIND = "herdr-sessions"
 DOCUMENT_BYTES = 8 << 20
@@ -30,7 +40,6 @@ DOCUMENT_BYTES = 8 << 20
 HISTORY_BYTES = 64 << 20
 LOG_BYTES = 64 << 20
 LINE_BYTES = 1 << 20
-LIST_LIMIT = 64
 # ``config/io.rs``: the release build uses ``herdr``, a debug build ``herdr-dev``.
 APP_DIRS = {"herdr", "herdr-dev"}
 # ``writer.rs``: ``session-<39-digit epoch ns>-<pid>-<sequence>.json``.
@@ -121,28 +130,9 @@ def nanos_time(value: str) -> str | None:
     return instant.replace(microsecond=nanos // 1000).isoformat()
 
 
-def flag(value) -> str:
-    return str(value).lower() if isinstance(value, bool) else ""
-
-
-def number(value) -> str:
-    return str(value) if type(value) in (int, float) else ""
-
-
-def text_of(value) -> str:
-    return value if isinstance(value, str) else ""
-
-
-def executable(argv) -> str:
-    """The program only, as ``agent-mcp`` does: arguments can hold unlabelled credentials (positional keys,
-    ``-p<password>``, ``-u user:password``) that redaction cannot recognise."""
-    values = items(argv)
-    return values[0] if values and isinstance(values[0], str) else ""
-
-
 def env_files(argv) -> list:
     """Paths given to ``--env-file`` (``--env-file x`` or ``--env-file=x``): where the secrets are, not what."""
-    values = [v for v in items(argv) if isinstance(v, str)]
+    values = [v for v in as_list(argv) if isinstance(v, str)]
     found = []
     for index, value in enumerate(values):
         option, equals, inline = value.partition("=")
@@ -152,14 +142,6 @@ def env_files(argv) -> list:
             elif index + 1 < len(values):
                 found.append(values[index + 1])
     return found
-
-
-def listed(row, key, values):
-    values = items(values)
-    row.details[key] = [clean(v) for v in values[:LIST_LIMIT] if isinstance(v, str)]
-    if len(values) > LIST_LIMIT:
-        row.details["flags"].append("list-length-limit")
-    return row
 
 
 def herdr(src, path: Path, mode: str, pane_history_text: bool = False):
@@ -201,24 +183,24 @@ def layout(src, doc, path, session):
     recovery = RECOVERY.match(name)
     folder = path.parent.name.casefold()
     kind = "current" if not recovery else "snapshot" if folder == "session-snapshots" else "backup"
-    for w_index, workspace in enumerate(items(doc.get("workspaces"))):
-        workspace = mapping(workspace)
-        tabs = items(workspace.get("tabs"))
+    for w_index, workspace in enumerate(as_list(doc.get("workspaces"))):
+        workspace = dict_or_empty(workspace)
+        tabs = as_list(workspace.get("tabs"))
         if not tabs and "panes" in workspace:
             # Pre-tab layout (snapshot version 1-2): the workspace is its own single tab.
             tabs = [workspace]
         ws_id = text_of(workspace.get("id"))
-        space = mapping(workspace.get("worktree_space"))
-        numbers = mapping(workspace.get("public_pane_numbers"))
-        tab_numbers = items(workspace.get("public_tab_numbers"))
+        space = dict_or_empty(workspace.get("worktree_space"))
+        numbers = dict_or_empty(workspace.get("public_pane_numbers"))
+        tab_numbers = as_list(workspace.get("public_tab_numbers"))
         for t_index, tab in enumerate(tabs):
-            tab = mapping(tab)
-            panes = mapping(tab.get("panes"))
+            tab = dict_or_empty(tab)
+            panes = dict_or_empty(tab.get("panes"))
             tab_number = public_number(tab_numbers[t_index]) if t_index < len(tab_numbers) else ""
             for p_index, (pane_key, pane) in enumerate(panes.items()):
-                pane = mapping(pane)
-                agent_session = mapping(pane.get("agent_session"))
-                resume = mapping(pane.get("agent_resume"))
+                pane = dict_or_empty(pane)
+                agent_session = dict_or_empty(pane.get("agent_session"))
+                resume = dict_or_empty(pane.get("agent_resume"))
                 by_id = agent_session.get("kind") == "id"
                 pane_number = public_number(numbers.get(pane_key))
                 pane_src = replace(src, location={"source_offset": 0, "workspace_index": w_index, "tab_index": t_index,
@@ -258,10 +240,10 @@ def history(src, doc, session, with_text):
     exported too: the whole text is redacted first, then its last 8,192 characters (the most recent screen) are
     kept. Workspaces and tabs are in the order of the ``session.json`` saved with it (``layout_fingerprint``)."""
     fingerprint = text_of(doc.get("layout_fingerprint"))
-    for w_index, workspace in enumerate(items(doc.get("workspaces"))):
-        for t_index, tab in enumerate(items(mapping(workspace).get("tabs"))):
-            for p_index, (pane_key, pane) in enumerate(mapping(mapping(tab).get("panes")).items()):
-                pane = mapping(pane)
+    for w_index, workspace in enumerate(as_list(doc.get("workspaces"))):
+        for t_index, tab in enumerate(as_list(dict_or_empty(workspace).get("tabs"))):
+            for p_index, (pane_key, pane) in enumerate(dict_or_empty(dict_or_empty(tab).get("panes")).items()):
+                pane = dict_or_empty(pane)
                 screen = ANSI.sub("", text_of(pane.get("ansi")))
                 digest = hashlib.sha256(screen.encode("utf-8", "surrogatepass")).hexdigest()
                 text = redact(screen)[-TEXT_LIMIT:] if with_text else ""
@@ -350,8 +332,8 @@ def plugins(src, doc, path, session):
         yield src.note("invalid-config-shape")
         return
     for index, plugin in enumerate(doc):
-        plugin = mapping(plugin)
-        source = mapping(plugin.get("source"))
+        plugin = dict_or_empty(plugin)
+        source = dict_or_empty(plugin.get("source"))
         repo = "/".join(v for v in (source.get("owner"), source.get("repo")) if isinstance(v, str))
         installed = source.get("installed_unix_ms")
         yield replace(src, location={"source_offset": 0, "entry_index": index}).row(
@@ -365,10 +347,10 @@ def plugins(src, doc, path, session):
 def herdr_config(src, doc, path, session):
     """``config.toml``: the section names and the settings that decide what herdr keeps on disk: agent resume on
     restore, pane screen history and the worktree folder. Key bindings, themes and other values are not exported."""
-    session_cfg = mapping(doc.get("session"))
+    session_cfg = dict_or_empty(doc.get("session"))
     out = src.row("settings", resume_agents_on_restore=flag(session_cfg.get("resume_agents_on_restore")),
-                  pane_history=flag(mapping(doc.get("experimental")).get("pane_history")),
-                  worktree_directory=mapping(doc.get("worktrees")).get("directory"))
+                  pane_history=flag(dict_or_empty(doc.get("experimental")).get("pane_history")),
+                  worktree_directory=dict_or_empty(doc.get("worktrees")).get("directory"))
     yield listed(out, "config_keys", list(doc))
 
 
@@ -378,9 +360,9 @@ def detection_status(src, doc, path, session):
     checked = doc.get("last_check_unix")
     out = src.row("terminal-update-check", timestamp=checked if type(checked) is int else None, unit="s",
                   text=doc.get("last_result"))
-    agents = mapping(doc.get("agents"))
+    agents = dict_or_empty(doc.get("agents"))
     yield listed(out, "detection_agents",
-                 [f"{name} {text_of(mapping(v).get('cached_version'))}".strip() for name, v in agents.items()])
+                 [f"{name} {text_of(dict_or_empty(v).get('cached_version'))}".strip() for name, v in agents.items()])
 
 
 DOCUMENT_ROWS = {"layout": layout, "plugins": plugins, "herdr-config": herdr_config,

@@ -162,7 +162,7 @@ class MediaNativeExifTests(unittest.TestCase):
             path = Path(tmp_dir) / name
             path.write_bytes(data)
             # Native parse only: Pillow must not be needed.
-            with patch.object(media, "Image", None):
+            with patch.object(media.pixels, "Image", None):
                 return extract_exif_gps_profile(path)
 
     def test_sub_ifd_datetime_original_make_model_lens_both_byte_orders(self) -> None:
@@ -331,7 +331,7 @@ class MediaImageRecordTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp_dir:
             path = Path(tmp_dir) / "photo_0.heic"
             path.write_bytes(ftyp + meta + mdat)
-            with patch.object(media, "Image", None):
+            with patch.object(media.pixels, "Image", None):
                 record = build_image_record(path)
         details = record.details
         self.assertEqual(details["content_format"], "heic")

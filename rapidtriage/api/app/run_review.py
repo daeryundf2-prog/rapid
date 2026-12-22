@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from fastapi import HTTPException
@@ -96,6 +96,34 @@ def analysis_row_entries(output_dir: Path | None, target_ids: Iterable[str]) -> 
     return result
 
 
+def _mark_entry(row: Sequence[object]) -> dict[str, object]:
+    """One ``review_mark`` row as the board lists it, before its locator is known."""
+    try:
+        tags = json.loads(str(row[4] or "[]"))
+    except json.JSONDecodeError:
+        tags = []
+    return {
+        "citation_id": str(row[0]),
+        "target_type": str(row[1]),
+        "target_id": str(row[2]),
+        "status": str(row[3]),
+        "tags": [str(tag) for tag in tags] if isinstance(tags, list) else [],
+        "note": str(row[5] or ""),
+        "include_in_report": bool(row[6]),
+        "updated_at": str(row[7] or ""),
+        "reviewer": str(row[8] or ""),
+        "created_at": str(row[9] or ""),
+        "status_by": str(row[10] or ""),
+        "status_at": str(row[11] or ""),
+        # Listed marks are active, so the token is the newest history version (P3-1).
+        "change_count": int(row[12] or 0),
+        "version": int(row[12] or 0),
+        "collection": "",
+        "kind": "",
+        "locator": "",
+    }
+
+
 def review_map_entries(
     connection: sqlite3.Connection,
     case_id: str,
@@ -127,31 +155,8 @@ def review_map_entries(
     artifact_columns: str | None = None
     templates = {}
     for row in rows[:limit]:
-        try:
-            tags = json.loads(str(row[4] or "[]"))
-        except json.JSONDecodeError:
-            tags = []
+        entry = _mark_entry(row)
         target_type, target_id = str(row[1]), str(row[2])
-        entry: dict[str, object] = {
-            "citation_id": str(row[0]),
-            "target_type": target_type,
-            "target_id": target_id,
-            "status": str(row[3]),
-            "tags": [str(tag) for tag in tags] if isinstance(tags, list) else [],
-            "note": str(row[5] or ""),
-            "include_in_report": bool(row[6]),
-            "updated_at": str(row[7] or ""),
-            "reviewer": str(row[8] or ""),
-            "created_at": str(row[9] or ""),
-            "status_by": str(row[10] or ""),
-            "status_at": str(row[11] or ""),
-            # Listed marks are active, so the token is the newest history version (P3-1).
-            "change_count": int(row[12] or 0),
-            "version": int(row[12] or 0),
-            "collection": "",
-            "kind": "",
-            "locator": "",
-        }
         # The current verdict came from a Z write: the board says what it undid (re-review P2).
         undo = verdict_undo(connection, case_id, target_type, target_id)
         if undo is not None:

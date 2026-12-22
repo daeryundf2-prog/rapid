@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import hashlib
 from array import array
+from bisect import bisect_right
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -485,16 +486,9 @@ def key_children(
     siblings = index.children.get(node, [])
     start = 0
     if after is not None:
-        marker = (_fold(after), after)
-        low, high = 0, len(siblings)
-        while low < high:
-            middle = (low + high) // 2
-            name = index.names[siblings[middle]]
-            if (_fold(name), name) <= marker:
-                low = middle + 1
-            else:
-                high = middle
-        start = low
+        start = bisect_right(
+            siblings, (_fold(after), after), key=lambda child: (_fold(index.names[child]), index.names[child])
+        )
     window = siblings[start : start + limit]
     rows = [key_summary(index, hive, child) for child in window]
     next_after = encode_cursor(index.names[window[-1]]) if window and start + limit < len(siblings) else None

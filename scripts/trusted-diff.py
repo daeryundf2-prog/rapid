@@ -27,7 +27,6 @@ import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import cast
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -42,6 +41,7 @@ from rapidtriage.validation.trusted_diff import (
     write_summary,
 )
 from rapidtriage.validation.trusted_diff_result import TrustedDiffResult
+from scripts.cli_namespace import namespace_bool, namespace_str, optional_path
 
 
 @dataclass(frozen=True, slots=True)
@@ -88,36 +88,13 @@ def _parse_args(argv: Sequence[str] | None) -> CliArgs:
     _ = parser.add_argument("--summary", help="Optional path for Markdown summary.")
     namespace = parser.parse_args(argv)
     return CliArgs(
-        manifest=Path(_namespace_str(namespace, "manifest")),
-        rapid_results=Path(_namespace_str(namespace, "rapid_results")),
-        trusted_results=Path(_namespace_str(namespace, "trusted_results")),
-        emit_json=_namespace_bool(namespace, "json"),
-        out=_optional_path(namespace, "out"),
-        summary=_optional_path(namespace, "summary"),
+        manifest=Path(namespace_str(namespace, "manifest")),
+        rapid_results=Path(namespace_str(namespace, "rapid_results")),
+        trusted_results=Path(namespace_str(namespace, "trusted_results")),
+        emit_json=namespace_bool(namespace, "json"),
+        out=optional_path(namespace, "out"),
+        summary=optional_path(namespace, "summary"),
     )
-
-
-def _namespace_str(namespace: argparse.Namespace, field: str) -> str:
-    value = cast(object, getattr(namespace, field))
-    if not isinstance(value, str):
-        raise TypeError(f"{field} must be a string")
-    return value
-
-
-def _namespace_bool(namespace: argparse.Namespace, field: str) -> bool:
-    value = cast(object, getattr(namespace, field))
-    if not isinstance(value, bool):
-        raise TypeError(f"{field} must be a boolean")
-    return value
-
-
-def _optional_path(namespace: argparse.Namespace, field: str) -> Path | None:
-    value = cast(object, getattr(namespace, field))
-    if value is None:
-        return None
-    if not isinstance(value, str):
-        raise TypeError(f"{field} must be a string")
-    return Path(value)
 
 
 def _exit_code(status: str) -> int:

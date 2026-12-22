@@ -294,7 +294,7 @@ class UnallocatedImageTests(unittest.TestCase):
                 pass
         ewf = self.base / "fake.E01"
         ewf.write_bytes(b"EVF\x09\x0d\x0a\xff\x00" + bytes(64))
-        with patch.object(e01_native, "pyewf", None):
+        with patch.object(e01_native.media, "pyewf", None):
             with self.assertRaisesRegex(NtfsUnallocError, "pyewf"):
                 with open_unallocated_image(ewf, work_dir=self.base / "w"):
                     pass
@@ -423,7 +423,7 @@ class ImageUnallocatedAnalysisTests(unittest.TestCase):
         self.assertIn("NTFS 부트 섹터가 없습니다", wrong["error"])
         ewf = self.evidence / "disk.E01"
         ewf.write_bytes(b"EVF\x09\x0d\x0a\xff\x00" + bytes(64))
-        with patch.object(e01_native, "pyewf", None):
+        with patch.object(e01_native.media, "pyewf", None):
             no_tool = self.wait(self.submit({"sources": ["image-unallocated"], "image_path": str(ewf)}).json()["analysis_id"])
             mixed = self.wait(
                 self.submit({"sources": ["pagefile", "image-unallocated"], "image_path": str(ewf)}).json()["analysis_id"]

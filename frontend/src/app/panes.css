@@ -1,0 +1,209 @@
+/* --- shared pane bits (feature fallbacks) --------------------------------- */
+
+.pane-empty {
+  padding: var(--space-5) var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+  text-align: center;
+  margin: 0;
+}
+
+.pane-empty-block {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding-bottom: var(--space-4);
+}
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-aux);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.badge.ok {
+  color: var(--ok);
+  background: var(--badge-ok-bg);
+}
+.badge.warn {
+  color: var(--warn);
+  background: var(--badge-warn-bg);
+}
+.badge.danger {
+  color: var(--danger);
+  background: var(--badge-danger-bg);
+}
+.badge.info {
+  color: var(--info);
+  background: var(--badge-info-bg);
+}
+.badge.muted {
+  color: var(--text-muted);
+  background: var(--bg-raised);
+}
+
+.error-banner {
+  margin: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--danger);
+  border-radius: var(--radius);
+  color: var(--danger);
+  font-size: var(--fs-table-aux);
+}
+
+/* Legacy v2 panes (item-table, detail-panel) — removed with those panes
+   once S2/S3 register the viewer/grid slots. */
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-table-aux);
+}
+
+.data-table th,
+.data-table td {
+  height: var(--row-h);
+  padding: 0 var(--space-2);
+  text-align: left;
+  border-bottom: 1px solid var(--line-subtle);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.data-table th {
+  position: sticky;
+  top: 0;
+  background: var(--bg-panel);
+  font-weight: 600;
+  color: var(--text-muted);
+  z-index: 1;
+}
+
+.data-table tbody tr {
+  cursor: pointer;
+}
+
+.data-table tbody tr:hover {
+  background: var(--bg-raised);
+}
+
+.data-table tbody tr.selected {
+  background: var(--bg-selected);
+}
+
+.detail-grid {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: var(--space-1) var(--space-3);
+  padding: var(--space-3);
+  font-size: var(--fs-table-aux);
+}
+
+.detail-grid dt {
+  color: var(--text-muted);
+}
+
+.detail-grid dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.detail-row {
+  display: contents;
+}
+
+.provenance-block {
+  border-bottom: 1px solid var(--line-subtle);
+  background: var(--bg-panel);
+}
+
+.break-all {
+  word-break: break-all;
+}
+
+/* A long value in a table cell (an output folder) wraps inside the cell instead of pushing the
+   table past its card: the cell's nowrap + ellipsis would otherwise beat .break-all. */
+.data-table td.break-all {
+  white-space: normal;
+}
+
+/* Card and dialog tables wrap instead of clipping at the card edge (the shared .data-table is
+   one-line for the legacy panes): long settings values and hash words stay readable (F6).
+   Global, not in dashboard.css: the case wizard and run dialog use them before any dashboard
+   chunk has loaded, and their summary then ran past the dialog. */
+.dash-table {
+  inline-size: 100%;
+  table-layout: auto;
+}
+
+.dash-table .num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.data-table.dash-table th,
+.data-table.dash-table td {
+  block-size: auto;
+  min-block-size: var(--row-h);
+  padding-block: var(--space-1);
+  overflow: visible;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  vertical-align: top;
+}
+
+/* Search options (S4) open as a dropdown under their trigger (inside the search field, S7). */
+.search-options-anchor > .search-options-popover {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  z-index: 650;
+  max-height: 70vh;
+  overflow: auto;
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--scrim) 40%, transparent);
+}
+
+.help-table tr.muted td {
+  color: var(--text-muted);
+}
+
+.error-boundary {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: var(--space-4);
+}
+
+.error-boundary .view-state {
+  margin: 0 auto;
+  max-width: 440px;
+  padding: var(--space-5);
+  text-align: center;
+  background: var(--bg-panel);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+}
+
+.error-boundary .view-state-title {
+  margin: 0 0 var(--space-3);
+  color: var(--danger);
+  font-size: var(--fs-panel-title);
+}
+
+.error-boundary .view-link {
+  padding: var(--space-1) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--accent);
+  cursor: pointer;
+}

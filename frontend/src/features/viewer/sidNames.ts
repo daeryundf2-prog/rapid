@@ -90,11 +90,6 @@ export function samNames(runId: string): Promise<SamMap> {
   return hit;
 }
 
-/** Tests: forget the cached SAM maps. */
-export function clearSidNameCache(): void {
-  cache.clear();
-}
-
 export function isSid(value: string): boolean {
   return /^S-1-\d+(-\d+)+$/i.test(value.trim());
 }

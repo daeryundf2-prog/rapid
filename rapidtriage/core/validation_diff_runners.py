@@ -533,6 +533,11 @@ def build_validation_diff_runner_matrix(
 
 
 def write_validation_diff_runner_matrix(payload: Mapping[str, object], output: Path) -> dict[str, object]:
+    return write_hashed_json(payload, output)
+
+
+def write_hashed_json(payload: Mapping[str, object], output: Path) -> dict[str, object]:
+    """Write the payload as JSON and return the file path, SHA-256 and size."""
     output = output.expanduser().resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

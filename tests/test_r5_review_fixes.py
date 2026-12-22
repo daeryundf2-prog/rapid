@@ -393,7 +393,7 @@ class AdbBackupHardeningTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             self.write(temp, b"ANDROID BACKUP\n5\n1\nnone\n" + zlib.compress(b"\0" * 1024))
             provider = MobileExportProvider()
-            with mock.patch("rapidtriage.artifacts.mobile.collector.collect_adb_backup", side_effect=RuntimeError("boom")):
+            with mock.patch("rapidtriage.artifacts.mobile.collector.provider.collect_adb_backup", side_effect=RuntimeError("boom")):
                 rows = list(provider.collect(Path(temp)))
         self.assertEqual([row.artifact_type for row in rows], ["android-backup"])
         self.assertEqual(rows[0].details["status"], "unreadable")
@@ -417,7 +417,10 @@ class EmailDedupeTests(unittest.TestCase):
                 (inbox / f"m{index}.eml").write_bytes(
                     f"From: a@example.com\r\nTo: b@example.com\r\nSubject: s{index}\r\nMessage-ID: <m{index}@x>\r\n\r\nbody{index}\r\n".encode()
                 )
-            with mock.patch.object(email_clients, "MAX_MESSAGES_PER_ROOT", 2):
+            with (
+                mock.patch.object(email_clients.provider, "MAX_MESSAGES_PER_ROOT", 2),
+                mock.patch.object(email_clients.mail_stores, "MAX_MESSAGES_PER_ROOT", 2),
+            ):
                 client_paths = {Path(record.path).name for record in EmailClientsProvider().collect(root) if record.path.endswith(".eml")}
                 generic_paths = {Path(record.path).name for record in EmailArtifactsProvider().collect(root) if record.path.endswith(".eml")}
             uncapped = {Path(record.path).name for record in EmailArtifactsProvider().collect(root) if record.path.endswith(".eml")}

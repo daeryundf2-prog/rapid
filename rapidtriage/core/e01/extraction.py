@@ -1,0 +1,259 @@
+"""Extraction of an E01/Ex01 image into a triageable folder."""
+
+from __future__ import annotations
+
+import os
+import shutil
+from collections.abc import Mapping
+from pathlib import Path
+
+from ..e01_lazy import ensure_lazy_tree
+from ..e01_native import (
+    NATIVE_MOUNT_STRATEGY,
+    ExtractProgress,
+    native_e01_available,
+    native_e01_status,
+)
+from ..extraction_failures import StreamRunner
+from .checkpoint import (
+    build_e01_resume_status,
+    build_tsk_recover_recovery_scope,
+    e01_checkpoint_resume_ready,
+    e01_extract_dir_layout,
+    load_e01_stage_checkpoint,
+    resolve_e01_extract_dir,
+    write_e01_stage_checkpoint,
+)
+from .context import ExtractionContext
+from .contract import (
+    E01_REQUIRED_TOOLS,
+    E01_STAGE_CHECKPOINT_NAME,
+    CommandRunner,
+    E01ExtractionError,
+    ToolResolver,
+)
+from .external_extraction import (
+    DIRECT_EWF_STRATEGY,
+    EWFMOUNT_STRATEGY,
+    extract_e01_external,
+    probe_direct_ewf,
+    run_e01_extraction_gap_stage,
+)
+from .native_extraction import _extract_e01_native_fallback
+from .result import E01ExtractionResult
+from .segments import (
+    build_e01_segment_set_profile,
+    describe_source_integrity,
+    e01_source_signature,
+    is_e01_path,
+)
+from .tools import collect_tool_preflight, default_runner, missing_e01_tools
+
+E01_ENGINE_ENV_VAR = "RAPIDTRIAGE_E01_ENGINE"
+E01_ENGINE_CHOICES = ("auto", "native", "external")
+
+
+def resolve_e01_engine(engine: str | None = None) -> str:
+    """Resolve the E01 decoding engine: explicit argument > env > ``auto``.
+
+    ``auto`` prefers the in-process pyewf + dissect.ntfs path and falls back
+    to ewfmount/Sleuth Kit when the native path is unavailable or fails.
+    ``native`` forces the in-process path; ``external`` forces ewfmount/TSK.
+    """
+    raw = (engine or os.environ.get(E01_ENGINE_ENV_VAR) or "auto").strip().lower()
+    if raw not in E01_ENGINE_CHOICES:
+        raise E01ExtractionError(
+            f"unsupported E01 engine {raw!r}; expected one of {', '.join(E01_ENGINE_CHOICES)}"
+        )
+    return raw
+
+
+def extract_e01_to_directory(
+    e01_path: Path,
+    stage_dir: Path,
+    *,
+    partition_start_sector: int | None = None,
+    engine: str | None = None,
+    runner: CommandRunner = default_runner,
+    tool_resolver: ToolResolver = shutil.which,
+    stream_runner: StreamRunner | None = None,
+    on_progress: ExtractProgress | None = None,
+) -> E01ExtractionResult:
+    source_path = e01_path.expanduser().resolve()
+    if not source_path.is_file():
+        raise E01ExtractionError(f"E01 image not found: {source_path}")
+    if not is_e01_path(source_path):
+        raise E01ExtractionError(f"unsupported E01 image extension: {source_path.name}")
+
+    stage = stage_dir.expanduser().resolve()
+    mount_dir = stage / "_ewfmount"
+    checkpoint_path = stage / E01_STAGE_CHECKPOINT_NAME
+    checkpoint = load_e01_stage_checkpoint(checkpoint_path)
+    extract_dir = resolve_e01_extract_dir(stage, checkpoint)
+    stage.mkdir(parents=True, exist_ok=True)
+    mount_dir.mkdir(parents=True, exist_ok=True)
+    extract_dir.mkdir(parents=True, exist_ok=True)
+    source_signature = e01_source_signature(source_path)
+    segment_set_profile = build_e01_segment_set_profile(source_path)
+
+    missing = missing_e01_tools(tool_resolver)
+    context = ExtractionContext(
+        source_path=source_path,
+        stage=stage,
+        mount_dir=mount_dir,
+        extract_dir=extract_dir,
+        checkpoint_path=checkpoint_path,
+        source_signature=source_signature,
+        segment_set_profile=segment_set_profile,
+        requested_start_sector=partition_start_sector,
+        tool_preflight=collect_tool_preflight(E01_REQUIRED_TOOLS, runner=runner, tool_resolver=tool_resolver),
+        missing_tools=missing,
+        command_history=[],
+    )
+    if e01_checkpoint_resume_ready(
+        checkpoint,
+        source_signature=source_signature,
+        requested_start_sector=partition_start_sector,
+        extract_dir=extract_dir,
+    ):
+        return _resume_completed_extraction(
+            context, checkpoint, runner=runner, stream_runner=stream_runner, tool_resolver=tool_resolver
+        )
+    resolved_engine = resolve_e01_engine(engine)
+    native_enabled = native_e01_available()
+
+    if resolved_engine == "native":
+        if not native_enabled:
+            missing_modules = "; ".join(native_e01_status()["problems"])
+            raise E01ExtractionError(
+                f"native E01 engine requested but modules are unavailable: {missing_modules}. "
+                "Install the `native-e01` extra (pyewf + dissect.ntfs), select engine=external, "
+                f"or unset {E01_ENGINE_ENV_VAR}."
+            )
+        return _extract_e01_native_fallback(context, engine_note="requested", on_progress=on_progress)
+
+    native_failure: E01ExtractionError | None = None
+    if resolved_engine == "auto" and native_enabled:
+        try:
+            return _extract_e01_native_fallback(context, engine_note="preferred", on_progress=on_progress)
+        except E01ExtractionError as exc:
+            native_failure = exc
+            context.command_history.append(
+                {
+                    "stage": "native-filesystem-recovery",
+                    "purpose": "native-filesystem-recovery",
+                    "command": ["pyewf+dissect.ntfs", str(source_path)],
+                    "status": "failed",
+                    "error": str(exc),
+                    "fallback": "external-tools",
+                }
+            )
+
+    partition_probe = volume_probe = None
+    if missing:
+        if missing == ["ewfmount"]:
+            partition_probe, volume_probe = probe_direct_ewf(
+                source_path, runner, tool_resolver, context.command_history
+            )
+        if partition_probe is None and volume_probe is None:
+            raise _record_missing_tools(context, native_failure)
+
+    return extract_e01_external(
+        context,
+        partition_probe=partition_probe,
+        volume_probe=volume_probe,
+        runner=runner,
+        tool_resolver=tool_resolver,
+        stream_runner=stream_runner,
+    )
+
+
+def _resume_completed_extraction(
+    context: ExtractionContext,
+    checkpoint: dict[str, object],
+    *,
+    runner: CommandRunner,
+    stream_runner: StreamRunner | None,
+    tool_resolver: ToolResolver,
+) -> E01ExtractionResult:
+    """Reuse the recovered tree of a completed checkpoint, adding only a missing coverage-gap stage."""
+    # WHY: a resumed run reads the planned tree's files again, so the image-backed evidence provider must be serving.
+    ensure_lazy_tree(context.extract_dir)
+    partition_selection = dict(checkpoint.get("partition_selection") or {})
+    selected_start_sector = int(partition_selection.get("selected_start_sector") or 0)
+    warnings = [
+        "E01 extraction resumed from a completed filesystem recovery checkpoint; verify checkpoint provenance before report use."
+    ]
+    gap_stage = dict(checkpoint.get("stages") or {}).get("extraction-gap-recovery")
+    raw_image = Path(str(checkpoint.get("raw_image_path") or context.mount_dir / "ewf1"))
+    gap_stage_done = isinstance(gap_stage, Mapping) and gap_stage.get("status") in {"completed", "skipped"}
+    if not gap_stage_done and checkpoint.get("mount_strategy") == DIRECT_EWF_STRATEGY and raw_image.is_file():
+        # Pre-P14 checkpoint: recover coverage gaps without re-running tsk_recover.
+        command_history = [dict(row) for row in checkpoint.get("command_history") or [] if isinstance(row, Mapping)]
+        recover_row = next(
+            (row for row in command_history if row.get("purpose") == "read-only-filesystem-recovery"),
+            None,
+        )
+        checkpoint = {**checkpoint, "extract_dir_layout": e01_extract_dir_layout(context.extract_dir)}
+        warnings.extend(
+            run_e01_extraction_gap_stage(
+                stage=context.stage,
+                extract_dir=context.extract_dir,
+                raw_image=raw_image,
+                start_sector=selected_start_sector,
+                runner=runner,
+                stream_runner=stream_runner,
+                tool_resolver=tool_resolver,
+                # Older checkpoints only kept the 2000-char stderr preview.
+                tsk_stderr=str(recover_row.get("stderr_preview") or "") if recover_row else None,
+                checkpoint_payload=checkpoint,
+                checkpoint_path=context.checkpoint_path,
+                command_history=command_history,
+            )
+        )
+    return E01ExtractionResult(
+        source_path=context.source_path,
+        stage_dir=context.stage,
+        mount_dir=context.mount_dir,
+        raw_image_path=raw_image,
+        extract_dir=context.extract_dir,
+        partition_start_sector=selected_start_sector,
+        source_integrity=describe_source_integrity(context.source_path),
+        tool_preflight=tuple(context.tool_preflight),
+        partition_table=tuple(checkpoint.get("partition_table") or ()),
+        partition_selection=partition_selection,
+        command_history=tuple(checkpoint.get("command_history") or ()),
+        recovered_root_manifest=dict(checkpoint.get("recovered_root_manifest") or {}),
+        segment_set_profile=dict(checkpoint.get("segment_set_profile") or context.segment_set_profile),
+        mount_strategy=str(checkpoint.get("mount_strategy") or EWFMOUNT_STRATEGY),
+        warnings=tuple(warnings),
+        resume_status=build_e01_resume_status(context.checkpoint_path, checkpoint, resumed=True),
+        recovery_scope=build_tsk_recover_recovery_scope(),
+    )
+
+
+def _record_missing_tools(context: ExtractionContext, native_failure: E01ExtractionError | None) -> E01ExtractionError:
+    """Write the blocked checkpoint and return the error that explains it."""
+    stages: dict[str, object] = {
+        "dependency-preflight": {
+            "status": "blocked",
+            "missing_tools": context.missing_tools,
+        }
+    }
+    payload = context.checkpoint_payload(stages=stages)
+    native_context = ""
+    if native_failure is not None:
+        payload["mount_strategy"] = NATIVE_MOUNT_STRATEGY
+        stages["native-filesystem-recovery"] = {
+            "status": "failed",
+            "error": str(native_failure),
+        }
+        native_context = f" Native engine also failed: {native_failure}."
+    write_e01_stage_checkpoint(context.checkpoint_path, payload)
+    return E01ExtractionError(
+        f"E01 direct input requires external tools: {', '.join(context.missing_tools)}. "
+        "Install libewf/Sleuth Kit, use a Sleuth Kit build with EWF support, "
+        "run `rapidtriage evidence IMAGE.E01 --json` for preflight, "
+        "or mount/export the image read-only with a trusted forensic tool and scan that folder."
+        + native_context
+    )

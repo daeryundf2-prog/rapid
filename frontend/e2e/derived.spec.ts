@@ -1,32 +1,16 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { HEADERS, openRoute, runSampleCase } from "./helpers";
 
 // 통합 보기 (docs/plans/axiom-adoption-2026-10-17.md §3.2, Q-X5 / Q-X12) against the sample case of
 // the e2e server: the run's `derived` step builds the tables; a value opens its original rows; a row
 // opens the family grid with that record selected.
-const TOKEN = "e2e-token";
-const HEADERS = { "X-RapidTriage-Token": TOKEN };
 
 let runId = "";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
 test.beforeAll(async ({ request }) => {
-  const outputDir = mkdtempSync(join(tmpdir(), "rt-v2-e2e-derived-"));
-  const response = await request.post("/api/sample-case/run", {
-    headers: HEADERS,
-    data: { output_dir: outputDir, overwrite: true, read_only: true },
-  });
-  expect(response.status()).toBe(201);
-  const body = (await response.json()) as { run?: { run_id?: string } };
-  runId = body.run?.run_id ?? "";
-  if (!runId) {
-    const list = await request.get("/api/runs", { headers: HEADERS });
-    runId = ((await list.json()) as { runs: Array<{ run_id: string }> }).runs[0]?.run_id ?? "";
-  }
-  expect(runId).not.toBe("");
+  ({ runId } = await runSampleCase(request, "rt-v2-e2e-derived-"));
 });
 
 /** Capture clipboard writes (인용 복사) in the page: window.__clip holds the last text. */
@@ -55,21 +39,13 @@ async function copyCitation(page: Page): Promise<string> {
   return page.evaluate(() => (window as unknown as { __clip: string }).__clip);
 }
 
-async function open(page: Page, hash: string) {
-  await page.goto(`/v2/#token=${TOKEN}`);
-  await expect(page).not.toHaveURL(/token=/);
-  await page.evaluate((next) => {
-    window.location.hash = next;
-  }, hash);
-}
-
 test("Q-X5: 사람 식별자 → 원본 행(2개 이상 계열) → 계열 표에서 같은 행 선택", async ({ page, request }) => {
   await stubClipboard(page);
   const meta = await request.get(`/api/runs/${runId}/derived`, { headers: HEADERS });
   const tables = ((await meta.json()) as { tables: Array<{ table: string; rows: number }> }).tables;
   expect(tables.find((t) => t.table === "people")?.rows ?? 0).toBeGreaterThan(0);
 
-  await open(page, `#/case/${runId}/explore/derived/people`);
+  await openRoute(page, `#/case/${runId}/explore/derived/people`);
   const grid = page.getByRole("grid", { name: "사람 식별자 표" });
   await expect(grid).toBeVisible();
   // The tree lists the 통합 보기 domain.
@@ -119,7 +95,7 @@ test("Q-X12: 통합 보기 controls are named, chips toggle, search writes q=", 
   const tables = (
     (await meta.json()) as { tables: Array<{ table: string; by_kind: Record<string, number> }> }
   ).tables;
-  await open(page, `#/case/${runId}/explore/derived/paths`);
+  await openRoute(page, `#/case/${runId}/explore/derived/paths`);
   const grid = page.getByRole("grid", { name: "접근 경로 표" });
   const firstValue = grid.locator('[role="row"][aria-rowindex="2"]');
   await expect(firstValue).toBeVisible();

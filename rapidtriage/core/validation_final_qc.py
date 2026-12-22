@@ -5,7 +5,10 @@ import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from .validation_diff_runners import build_validation_diff_runner_matrix
+from .validation_diff_runners import (
+    build_validation_diff_runner_matrix,
+    write_hashed_json,
+)
 
 
 def build_final_qc_execution_report(
@@ -72,14 +75,7 @@ def build_final_qc_execution_report(
 
 
 def write_final_qc_execution_report(payload: Mapping[str, object], output: Path) -> dict[str, object]:
-    output = output.expanduser().resolve()
-    output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    return {
-        "output": str(output),
-        "sha256": hashlib.sha256(output.read_bytes()).hexdigest(),
-        "bytes": output.stat().st_size,
-    }
+    return write_hashed_json(payload, output)
 
 
 def _windows11_e01_known_answer_contract() -> dict[str, object]:

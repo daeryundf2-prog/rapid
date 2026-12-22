@@ -26,7 +26,8 @@ import { Icon } from "../../icons";
 import { useRoute } from "../../state/hooks";
 import { writeClipboard } from "../viewer/commands";
 import { errorText } from "../viewer/useAsync";
-import { type ExplorerChildPage, ExplorerTree, type ExplorerTreeItem } from "./ExplorerTree";
+import { ExplorerTree } from "./ExplorerTree";
+import type { ExplorerChildPage, ExplorerTreeItem } from "./explorerTreeRows";
 import "./explorers.css";
 
 export const REGISTRY_TREE_PAGE = 200;

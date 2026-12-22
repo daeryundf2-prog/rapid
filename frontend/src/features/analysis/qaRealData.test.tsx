@@ -18,11 +18,13 @@ import { EMPTY_ROUTE, parseHash } from "../../router";
 import { useAppStore } from "../../state/store";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import { disambiguatedRunNames, ProcessPage, ProcessPanel, stepStatusLabel } from "../stages/ProcessStage";
-import { AnalysisDialog, crossCaseChoice, pathFieldErrors } from "./AnalysisDialog";
+import { AnalysisDialog } from "./AnalysisDialog";
 import { lastStateText } from "./AnalysisPane";
 import { buildAnalysisOptions, defaultForm } from "./analysisForm";
+import { crossCaseChoice } from "./ChoiceListField";
 import { registerAnalysisCommands } from "./commands";
 import { isAllFailed, ocrOutcome, summaryNotes } from "./kinds";
+import { pathFieldErrors } from "./serverErrors";
 import { useAnalysisStore } from "./store";
 
 configure({ asyncUtilTimeout: 5000 });

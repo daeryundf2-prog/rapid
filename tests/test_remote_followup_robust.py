@@ -39,7 +39,7 @@ from tests import no_browser  # noqa: F401 - no test opens a real browser
 TOKEN = "audit-token-0123456789abcdef"
 ROOTS_ENV = "RAPIDTRIAGE_ANALYSIS_ROOTS"
 OUTPUT_ROOTS_ENV = "RAPIDTRIAGE_ANALYSIS_OUTPUT_ROOTS"
-EXECUTE = "rapidtriage.core.jobs.execute_run_request"
+EXECUTE = "rapidtriage.core.jobs.store.execute_run_request"
 
 
 def fake_summary(request, *, run_id=None, **_kwargs) -> dict[str, object]:
@@ -259,7 +259,7 @@ class RunWaitShutdownTests(_Sandbox):
             return lambda: restored.append(True)
 
         app = create_app(self.store, auth_token=TOKEN)
-        with mock.patch("rapidtriage.api.app.factory.chain_stop_signals", side_effect=chain):
+        with mock.patch("rapidtriage.api.app.factory.application.chain_stop_signals", side_effect=chain):
             with TestClient(app, headers={"X-RapidTriage-Token": TOKEN}) as client:
                 self.assertEqual(len(hooks), 1)
                 self.assertFalse(app.state.run_waits.released)

@@ -33,6 +33,7 @@ import os
 import re
 import threading
 from array import array
+from bisect import bisect_right
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
@@ -444,17 +445,10 @@ def folder_children(
     siblings = scope_children(index, node, scope)
     start = 0
     if after is not None:
-        marker = (_fold(after), after)
         # Children are sorted by (casefold, name): resume behind the cursor name.
-        low, high = 0, len(siblings)
-        while low < high:
-            middle = (low + high) // 2
-            name = index.names[siblings[middle]]
-            if (_fold(name), name) <= marker:
-                low = middle + 1
-            else:
-                high = middle
-        start = low
+        start = bisect_right(
+            siblings, (_fold(after), after), key=lambda child: (_fold(index.names[child]), index.names[child])
+        )
     window = siblings[start : start + limit]
     rows = [folder_summary(index, child, scope) for child in window]
     next_after = encode_cursor(index.names[window[-1]]) if window and start + limit < len(siblings) else None

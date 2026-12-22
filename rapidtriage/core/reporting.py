@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
+from typing import Any
 
 from .filetime import LOCAL_TIMEZONE_LABELS
 from .timeline import activity_count_lines
@@ -66,20 +67,7 @@ def build_run_report_context(
             }
             for step in steps
         ],
-        "processing": {
-            "profile_label": processing.get("profile_label", "unknown") if isinstance(processing, Mapping) else "unknown",
-            "dry_run": processing.get("dry_run", False) if isinstance(processing, Mapping) else False,
-            "read_only": processing.get("read_only", False) if isinstance(processing, Mapping) else False,
-            "overwrite": processing.get("overwrite", False) if isinstance(processing, Mapping) else False,
-            "resume": processing.get("resume", False) if isinstance(processing, Mapping) else False,
-            "reused_output_count": processing.get("reused_output_count", 0) if isinstance(processing, Mapping) else 0,
-            "reused_outputs": list(processing.get("reused_outputs", [])) if isinstance(processing, Mapping) and isinstance(processing.get("reused_outputs", []), list) else [],
-            "caps": processing.get("caps", {}) if isinstance(processing, Mapping) else {},
-            "warning_count": processing.get("warning_count", 0) if isinstance(processing, Mapping) else 0,
-            "highest_warning_level": processing.get("highest_warning_level", "none") if isinstance(processing, Mapping) else "none",
-            "warnings": list(processing.get("warnings", [])) if isinstance(processing, Mapping) and isinstance(processing.get("warnings", []), list) else [],
-            "decisions": build_processing_decision_rows(steps, processing if isinstance(processing, Mapping) else {}),
-        },
+        "processing": build_processing_context(steps, processing if isinstance(processing, Mapping) else {}),
         "workflow": build_workflow_report_context(summary_payload.get("workflow", {})),
         "silent_failure_detection": build_silent_failure_context(
             silent_failure if isinstance(silent_failure, Mapping) else {}
@@ -146,6 +134,25 @@ def build_run_report_context(
         ],
         "compare_results": build_compare_rows(summary_payload.get("compare_results")),
         "outputs": [{"name": name, "path": path} for name, path in outputs.items()],
+    }
+
+
+def build_processing_context(steps: object, processing: Mapping[str, object]) -> dict[str, object]:
+    reused_outputs = processing.get("reused_outputs", [])
+    warnings = processing.get("warnings", [])
+    return {
+        "profile_label": processing.get("profile_label", "unknown"),
+        "dry_run": processing.get("dry_run", False),
+        "read_only": processing.get("read_only", False),
+        "overwrite": processing.get("overwrite", False),
+        "resume": processing.get("resume", False),
+        "reused_output_count": processing.get("reused_output_count", 0),
+        "reused_outputs": list(reused_outputs) if isinstance(reused_outputs, list) else [],
+        "caps": processing.get("caps", {}),
+        "warning_count": processing.get("warning_count", 0),
+        "highest_warning_level": processing.get("highest_warning_level", "none"),
+        "warnings": list(warnings) if isinstance(warnings, list) else [],
+        "decisions": build_processing_decision_rows(steps, processing),
     }
 
 
@@ -322,45 +329,8 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
         f"- Max files: {processing['caps'].get('max_file_count', 0)}",
         f"- Warning level: {processing['highest_warning_level']} ({processing['warning_count']} warning/notice item(s))",
         f"- Reused outputs: {', '.join(str(item) for item in processing['reused_outputs']) or 'none'}",
-        "",
-        "### Processing warnings",
-        "",
     ]
-    if processing["warnings"]:
-        for item in processing["warnings"][:20]:
-            if not isinstance(item, dict):
-                continue
-            lines.append(f"- `{item.get('step')}` [{item.get('level')}]: {item.get('message')}")
-    else:
-        lines.append("- none")
-
-    if isinstance(silent_failure, Mapping):
-        lines.extend(
-            [
-                "",
-                "### Silent failure detector",
-                "",
-                f"- Status: `{silent_failure.get('status', 'unknown')}`",
-                f"- Risk detected: `{silent_failure.get('silent_failure_risk', False)}`",
-                f"- Risk checks: `{silent_failure.get('risk_check_count', 0)}` / `{silent_failure.get('check_count', 0)}`",
-            ]
-        )
-        risk_checks = silent_failure.get("risk_checks", [])
-        if isinstance(risk_checks, list) and risk_checks:
-            for item in risk_checks[:10]:
-                if isinstance(item, Mapping):
-                    lines.append(
-                        f"- `{item.get('id', '')}` [{item.get('level', '')}]: {item.get('message', '')} ({item.get('detail', '')})"
-                    )
-        else:
-            lines.append("- No high-risk silent-failure checks were detected.")
-
-    lines.extend(["", "### Processing decisions / skipped, capped, reused", ""])
-    if processing.get("decisions"):
-        lines.extend(report_decision_lines(processing["decisions"]))
-    else:
-        lines.append("- No skipped, capped, or reused processing decisions were recorded.")
-
+    append_processing_sections(lines, processing, silent_failure)
     append_workflow_checklist_section(lines, report_context.get("workflow", {}))
 
     lines.extend(
@@ -375,86 +345,8 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
         detail_text = ", ".join(detail_parts) if detail_parts else "no metrics"
         lines.append(f"- `{step['name']}` ({step['status']}): `{step['output']}` — {detail_text}")
 
-    lines.extend(
-        [
-            "",
-            "## Summary",
-            "",
-            f"- Document candidates: {summary['document_candidate_count']}",
-            f"- Document matches: {summary['document_match_count']}",
-            f"- Scanned files: {summary['scanned_file_count']}",
-            f"- File candidates: {summary['file_candidate_count']}",
-            f"- Docs extracted: {summary['docs_extracted_count']}",
-            f"- Files extracted: {summary['files_extracted_count']}",
-            f"- Preferred-location candidates: {summary['preferred_location_candidate_count']}",
-            f"- Timeline events: {summary['timeline_event_count']}",
-            "",
-            "### Windows provider artifact counts",
-            "",
-        ]
-    )
-
-    if summary["windows_provider_artifact_counts"]:
-        for row in summary["windows_provider_artifact_counts"]:
-            lines.append(f"- `{row['name']}`: {row['count']}")
-    else:
-        lines.append("- none")
-
-    lines.extend(["", "### Dedicated artifact outputs", ""])
-    if summary["artifact_outputs"]:
-        for row in summary["artifact_outputs"]:
-            lines.append(f"- `{row['kind']}`: count={row['artifact_count']} output=`{row['output']}`")
-    else:
-        lines.append("- none")
-
-    lines.extend(["", "### Matched keyword counts", ""])
-    if summary["matched_keyword_counts"]:
-        for row in summary["matched_keyword_counts"]:
-            lines.append(f"- `{row['keyword']}`: {row['count']}")
-    else:
-        lines.append("- none")
-
-    lines.extend(["", "### File category counts", ""])
-    if summary["file_category_counts"]:
-        for row in summary["file_category_counts"]:
-            lines.append(f"- `{row['category']}`: {row['count']}")
-    else:
-        lines.append("- none")
-
-    lines.extend(["", "## 핵심 hit / Key hits", ""])
-    if report_context["key_hits"]:
-        lines.extend([f"- {row}" for row in report_context["key_hits"]])
-    else:
-        lines.append("- none")
-
-    lines.extend(["", "## Matched rules", ""])
-    if report_context["matched_rules"]:
-        for rule_id in report_context["matched_rules"]:
-            lines.append(f"- `{rule_id}`")
-    else:
-        lines.append("- none")
-
-    lines.extend(["", "## IOC hits", ""])
-    if report_context["ioc_hits"]:
-        for hit in report_context["ioc_hits"][:10]:
-            lines.append(
-                f"- `{hit.get('type')}` `{hit.get('value')}`"
-                f" (rule=`{hit.get('rule_id')}`, count={hit.get('count', 1)})"
-            )
-    else:
-        lines.append("- none")
-
-    lines.extend(["", "## Indicator pivots", ""])
-    if report_context["indicator_summary"]:
-        for item in report_context["indicator_summary"]:
-            lines.append(
-                f"- `{item.get('type')}` `{item.get('value')}`"
-                f" count={item.get('count', 0)} classification=`{item.get('classification', '')}`"
-                f" flags={', '.join(str(flag) for flag in item.get('risk_flags', [])) or 'none'}"
-                f" rules={', '.join(str(rule) for rule in item.get('matched_rules', [])) or 'none'}"
-            )
-    else:
-        lines.append("- none")
+    append_summary_sections(lines, summary)
+    append_hit_sections(lines, report_context)
 
     lines.extend(["", "## 관련 문서 / Related documents", ""])
     append_related_document_rows(lines, report_context["related_documents"])
@@ -491,6 +383,112 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
     for item in report_context["outputs"]:
         lines.append(f"- `{item['name']}`: `{item['path']}`")
     return "\n".join(lines) + "\n"
+
+
+def append_processing_sections(lines: list[str], processing: Mapping[str, object], silent_failure: object) -> None:
+    lines.extend(["", "### Processing warnings", ""])
+    if processing["warnings"]:
+        for item in processing["warnings"][:20]:
+            if not isinstance(item, dict):
+                continue
+            lines.append(f"- `{item.get('step')}` [{item.get('level')}]: {item.get('message')}")
+    else:
+        lines.append("- none")
+
+    if isinstance(silent_failure, Mapping):
+        lines.extend(
+            [
+                "",
+                "### Silent failure detector",
+                "",
+                f"- Status: `{silent_failure.get('status', 'unknown')}`",
+                f"- Risk detected: `{silent_failure.get('silent_failure_risk', False)}`",
+                f"- Risk checks: `{silent_failure.get('risk_check_count', 0)}` / `{silent_failure.get('check_count', 0)}`",
+            ]
+        )
+        risk_checks = silent_failure.get("risk_checks", [])
+        if isinstance(risk_checks, list) and risk_checks:
+            for item in risk_checks[:10]:
+                if isinstance(item, Mapping):
+                    lines.append(
+                        f"- `{item.get('id', '')}` [{item.get('level', '')}]: {item.get('message', '')} ({item.get('detail', '')})"
+                    )
+        else:
+            lines.append("- No high-risk silent-failure checks were detected.")
+
+    lines.extend(["", "### Processing decisions / skipped, capped, reused", ""])
+    if processing.get("decisions"):
+        lines.extend(report_decision_lines(processing["decisions"]))
+    else:
+        lines.append("- No skipped, capped, or reused processing decisions were recorded.")
+
+
+def append_rows_or_none(lines: list[str], rows: Iterable[object], render: Callable[[Any], str]) -> None:
+    if rows:
+        lines.extend(render(row) for row in rows)
+    else:
+        lines.append("- none")
+
+
+def append_summary_sections(lines: list[str], summary: Mapping[str, object]) -> None:
+    lines.extend(
+        [
+            "",
+            "## Summary",
+            "",
+            f"- Document candidates: {summary['document_candidate_count']}",
+            f"- Document matches: {summary['document_match_count']}",
+            f"- Scanned files: {summary['scanned_file_count']}",
+            f"- File candidates: {summary['file_candidate_count']}",
+            f"- Docs extracted: {summary['docs_extracted_count']}",
+            f"- Files extracted: {summary['files_extracted_count']}",
+            f"- Preferred-location candidates: {summary['preferred_location_candidate_count']}",
+            f"- Timeline events: {summary['timeline_event_count']}",
+            "",
+            "### Windows provider artifact counts",
+            "",
+        ]
+    )
+    append_rows_or_none(
+        lines, summary["windows_provider_artifact_counts"], lambda row: f"- `{row['name']}`: {row['count']}"
+    )
+    lines.extend(["", "### Dedicated artifact outputs", ""])
+    append_rows_or_none(
+        lines,
+        summary["artifact_outputs"],
+        lambda row: f"- `{row['kind']}`: count={row['artifact_count']} output=`{row['output']}`",
+    )
+    lines.extend(["", "### Matched keyword counts", ""])
+    append_rows_or_none(lines, summary["matched_keyword_counts"], lambda row: f"- `{row['keyword']}`: {row['count']}")
+    lines.extend(["", "### File category counts", ""])
+    append_rows_or_none(lines, summary["file_category_counts"], lambda row: f"- `{row['category']}`: {row['count']}")
+
+
+def append_hit_sections(lines: list[str], report_context: Mapping[str, object]) -> None:
+    lines.extend(["", "## 핵심 hit / Key hits", ""])
+    append_rows_or_none(lines, report_context["key_hits"], lambda row: f"- {row}")
+    lines.extend(["", "## Matched rules", ""])
+    append_rows_or_none(lines, report_context["matched_rules"], lambda rule_id: f"- `{rule_id}`")
+    lines.extend(["", "## IOC hits", ""])
+    append_rows_or_none(
+        lines,
+        report_context["ioc_hits"][:10],
+        lambda hit: (
+            f"- `{hit.get('type')}` `{hit.get('value')}`"
+            f" (rule=`{hit.get('rule_id')}`, count={hit.get('count', 1)})"
+        ),
+    )
+    lines.extend(["", "## Indicator pivots", ""])
+    append_rows_or_none(
+        lines,
+        report_context["indicator_summary"],
+        lambda item: (
+            f"- `{item.get('type')}` `{item.get('value')}`"
+            f" count={item.get('count', 0)} classification=`{item.get('classification', '')}`"
+            f" flags={', '.join(str(flag) for flag in item.get('risk_flags', [])) or 'none'}"
+            f" rules={', '.join(str(rule) for rule in item.get('matched_rules', [])) or 'none'}"
+        ),
+    )
 
 
 def append_workflow_checklist_section(lines: list[str], workflow: object) -> None:

@@ -121,7 +121,7 @@ class R3PositiveTests(unittest.TestCase):
 
         payloads = [fx.wav(), fx.mp3_id3(), fx.m4a(), fx.ooxml("xlsx"), fx.hwp(), fx.hwpx(), fx.pe(), fx.evtx(), fx.EML]
         data = fx.slack(*payloads)
-        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(carving, "SCAN_CHUNK_BYTES", 20_000):
+        with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(carving.scan, "SCAN_CHUNK_BYTES", 20_000):
             root = Path(tmp) / "src"
             root.mkdir()
             (root / "slack.bin").write_bytes(data)
@@ -354,7 +354,7 @@ class R3CarvingReviewTests(unittest.TestCase):
         self.assertTrue(all(entry["rejected_reason"] == "eml-header-unterminated" for entry in entries))
         bad_pe = bytearray(fx.pe())
         bad_pe[0x84:0x86] = b"\x34\x12"
-        with unittest.mock.patch.object(carving, "MAX_UNCOUNTED_REJECTIONS_PER_KIND", 3):
+        with unittest.mock.patch.object(carving.scan, "MAX_UNCOUNTED_REJECTIONS_PER_KIND", 3):
             entries, stats = scan_entries(fx.slack(*([bytes(bad_pe)] * 10)), ("pe",))
         self.assertEqual(len(entries), 3)
         self.assertEqual(stats["rejection_capped_kinds"], {"pe": 1})

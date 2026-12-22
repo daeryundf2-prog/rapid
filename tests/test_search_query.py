@@ -149,7 +149,7 @@ class WordFunctionTests(unittest.TestCase):
 
 def reference_near(text: str, left: str, right: str, distance: int) -> int:
     """Word-index definition of near: each phrase maps to the word it starts in (first 1,000 hits)."""
-    folded = engine.fold(text)
+    folded = engine.sql_functions.fold(text)
     starts = [match.start() for match in re.finditer(r"\w+", folded)]
     if not starts:
         return 0
@@ -162,8 +162,8 @@ def reference_near(text: str, left: str, right: str, distance: int) -> int:
             index = folded.find(needle, index + 1)
         return found
 
-    right_positions = positions(engine.fold(right))
-    return int(any(abs(a - b) <= distance for a in positions(engine.fold(left)) for b in right_positions))
+    right_positions = positions(engine.sql_functions.fold(right))
+    return int(any(abs(a - b) <= distance for a in positions(engine.sql_functions.fold(left)) for b in right_positions))
 
 
 class NearFunctionTests(unittest.TestCase):
@@ -358,13 +358,13 @@ class QueryEngineTests(unittest.TestCase):
             self.run_q(q, cursor="not-base64!", limit=3)
 
     def test_sort_cap_falls_back_to_relevance(self) -> None:
-        with mock.patch.object(engine, "SORT_TS_CAP", 2):
+        with mock.patch.object(engine.execution, "SORT_TS_CAP", 2):
             result = self.run_q("in:artifacts", sort="ts")
         self.assertEqual(result["page"]["sort"], "relevance")
         self.assertTrue(any("시간순 대신" in warning for warning in result["query"]["parsed"]["warnings"]))
 
     def test_total_cap(self) -> None:
-        with mock.patch.object(engine, "TOTAL_CAP", 5):
+        with mock.patch.object(engine.session, "TOTAL_CAP", 5), mock.patch.object(engine.execution, "TOTAL_CAP", 5):
             result = self.run_q("in:(files, docs, artifacts, indicators, analysis)", limit=3)
             self.assertFalse(result["page"]["total_exact"])
             self.assertFalse(result["facets"]["exact"])

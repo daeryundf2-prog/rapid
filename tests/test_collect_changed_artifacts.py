@@ -34,8 +34,8 @@ class ChangedArtifactTests(unittest.TestCase):
                 with patch.dict(os.environ, {"RAPIDTRIAGE_COLLECTION_INDEX": "1"}):
                     files.enable_evidence_path_cache(root)
                 try:
-                    with patch.object(artifacts, "get_artifact_collector", return_value=AdsCollector()), patch.object(
-                        filesystem, "file_hashes", side_effect=edit_then_hash
+                    with patch.object(artifacts.collection, "get_artifact_collector", return_value=AdsCollector()), patch.object(
+                        filesystem.ads, "file_hashes", side_effect=edit_then_hash
                     ):
                         payload = artifacts.run_artifact_collection(
                             root, kind="windows-filesystem", use_cache=False, records_path=records,

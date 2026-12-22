@@ -129,3 +129,19 @@ export function histogramCounts(data: TimelineHistogramPayload, basis: string) {
   if (data.plan_status === "cancelled") counts.push("타임라인 수집 취소됨");
   return counts.join(" · ");
 }
+
+export function familyFallback(
+  conditions: ServerConditionParams | undefined,
+  data: TimelineHistogramPayload | undefined,
+  ranged: boolean,
+): { allFamilies: boolean; legacyScope: TimelineHistogramPayload["legacyScope"] } {
+  const allFamilies = Boolean(
+    conditions?.family &&
+      data &&
+      (data.legacyScope || (!data.supports_histogram_rows && data.matched_events === undefined)),
+  );
+  return {
+    allFamilies,
+    legacyScope: data?.legacyScope ?? (allFamilies ? (ranged ? "range" : "whole") : undefined),
+  };
+}

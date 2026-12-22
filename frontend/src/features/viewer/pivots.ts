@@ -13,7 +13,7 @@ import type { Route } from "../../router";
 import { flatValue } from "../../utils/flatValue";
 import { shiftIso } from "../../utils/time";
 import { eventHeaderTime } from "./eventMeaning";
-import { layoutFields, recordLayout } from "./fieldSheets";
+import { isRecord, layoutFields, recordLayout } from "./fieldSheets";
 
 export type PivotId =
   | "same-user"
@@ -83,10 +83,6 @@ export interface Pivot {
   value?: string;
   /** The record key the value came from. */
   key?: string;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function scalar(value: unknown): string {

@@ -40,7 +40,7 @@ class CarveResumeIdentityTests(unittest.TestCase):
                 raise InterruptedError("before publishing progress")
             return write(*args, **kwargs)
 
-        with patch.object(carving, "_write_checkpoint", side_effect=interrupt):
+        with patch.object(carving.run, "_write_checkpoint", side_effect=interrupt):
             with self.assertRaisesRegex(InterruptedError, "publishing progress"):
                 self._extract(self.root)
         self.assertEqual(list(self._extracts().values()), [self.original])
@@ -85,7 +85,7 @@ class CarveResumeIdentityTests(unittest.TestCase):
                 raise KeyboardInterrupt
             return scan(path, **kwargs)
 
-        with patch.object(carving, "_scan_source", side_effect=interrupt):
+        with patch.object(carving.run, "_scan_source", side_effect=interrupt):
             with self.assertRaises(KeyboardInterrupt):
                 self._extract(self.root)
         checkpoint = json.loads((self.output / carving.CARVE_CHECKPOINT_NAME).read_text(encoding="utf-8"))
@@ -126,7 +126,7 @@ class CarveResumeIdentityTests(unittest.TestCase):
                 raise KeyboardInterrupt
             return scan(path, **kwargs)
 
-        with patch.object(carving, "_scan_source", side_effect=stop_before_pending):
+        with patch.object(carving.run, "_scan_source", side_effect=stop_before_pending):
             with self.assertRaises(KeyboardInterrupt):
                 self._extract(self.root)
 
@@ -137,11 +137,11 @@ class CarveResumeIdentityTests(unittest.TestCase):
             os.utime(path, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
             return scan(path, **kwargs)
 
-        with patch.object(carving, "_scan_source", side_effect=rewrite_before_scan):
+        with patch.object(carving.run, "_scan_source", side_effect=rewrite_before_scan):
             self.assertIn(pending.name, self._assert_refused_without_writes(self.root))
 
     def test_report_only_candidate_reads_the_verified_bytes_after_seek(self):
-        with patch.object(carving, "_scan_source", side_effect=KeyboardInterrupt):
+        with patch.object(carving.run, "_scan_source", side_effect=KeyboardInterrupt):
             with self.assertRaises(KeyboardInterrupt):
                 carving.run_bounded_carving(self.source, self.output, kinds=["pdf"])
         build = carving._build_candidate_entry
@@ -152,7 +152,7 @@ class CarveResumeIdentityTests(unittest.TestCase):
             os.utime(self.source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
             return build(handle, **kwargs)
 
-        with patch.object(carving, "_build_candidate_entry", side_effect=rewrite_before_candidate_read):
+        with patch.object(carving.scan, "_build_candidate_entry", side_effect=rewrite_before_candidate_read):
             report = carving.run_bounded_carving(self.source, self.output, kinds=["pdf"], resume=True)
         self.assertEqual([row["sha256"] for row in report["entries"]], [hashlib.sha256(self.original).hexdigest()])
 
@@ -210,7 +210,7 @@ class CarveResumeIdentityTests(unittest.TestCase):
                 raise SimulatedInterruption
             return scan(path, **kwargs)
 
-        with patch.object(carving, "_scan_source", side_effect=interrupt):
+        with patch.object(carving.run, "_scan_source", side_effect=interrupt):
             with self.assertRaises(SimulatedInterruption):
                 carving.run_bounded_carving(self.root, self.output)
         stamp = self.source.stat()
@@ -220,7 +220,7 @@ class CarveResumeIdentityTests(unittest.TestCase):
             carving.run_bounded_carving(self.root, self.output, resume=True)
         self.source.write_bytes(self.original)
         os.utime(self.source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
-        with patch.object(carving, "_scan_source", wraps=scan) as scans:
+        with patch.object(carving.run, "_scan_source", wraps=scan) as scans:
             result = carving.run_bounded_carving(self.root, self.output, resume=True)
         self.assertEqual([call.args[0] for call in scans.call_args_list], [last])
         fresh = carving.run_bounded_carving(self.root, self.root.parent / "fresh")

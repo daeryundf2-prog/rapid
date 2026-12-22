@@ -230,9 +230,11 @@ def _signature_domains() -> dict[str, set[str]]:
 
 def _cloud_keywords(key: str) -> set[str]:
     # CloudSyncCollector.record is shared by the parsed and carved row builders.
+    builders = (cloud_sync.collector, cloud_sync.onedrive, cloud_sync.dropbox, cloud_sync.google_drive)
     return _strings(
         arm
-        for node in _nodes(cloud_sync.CloudSyncCollector)
+        for builder in builders
+        for node in _nodes(builder)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr in {"record", "account_row"}
@@ -331,7 +333,7 @@ def collector_values() -> Domains:
         ("crypto-wallet-presence", "parse_status"): wallet_status,
         ("ssh-key-file", "parse_status"): ssh_status,
         "parse_status": wallet_status | ssh_status,
-        "contact_role": literal_field_values(messenger.WindowsMessengerProvider._sqlite_store, "contact_role"),
+        "contact_role": literal_field_values(messenger.sqlite_stores._generic_tables, "contact_role"),
         "client": clients,
         "state": literal_field_values(p2p._transfer_fields, "state") | literal_field_values(p2p.part_met_rows, "state"),
         "item_kind": _startup_kinds(),

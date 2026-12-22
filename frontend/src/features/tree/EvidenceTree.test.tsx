@@ -6,15 +6,10 @@ import { mockFetch, renderWithQuery } from "../case/testUtils";
 import { getRegisteredCommands, registerCommand } from "./adapter";
 import { buildTreeCommands } from "./commands";
 import { EvidenceTree } from "./EvidenceTree";
-import {
-  buildTreeModel,
-  evidenceNode,
-  filterEmptyNodes,
-  findTreeNode,
-  flattenVisible,
-  TREE_QUESTIONS,
-  type TreeModelNode,
-} from "./model";
+import { buildTreeModel, filterEmptyNodes, flattenVisible } from "./model";
+import { evidenceNode } from "./model/evidence";
+import { findTreeNode, TREE_QUESTIONS } from "./model/questions";
+import type { TreeModelNode } from "./model/types";
 import { resetTreePrefs, SHOW_EMPTY_KEY, useTreePrefs } from "./treePrefs";
 
 const counts = {
