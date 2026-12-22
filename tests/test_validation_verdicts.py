@@ -419,6 +419,14 @@ class EvidenceBundleInventoryTests(_TempCase):
                 self.assertEqual((result.exit_code, result.document["release_evidence_status"]), (1, "release_blocked"))
                 self.assertEqual([i["relative_path"] for i in result.document["policy_issues"]], [name])
 
+    def test_schema_copies_are_typed_schema(self) -> None:
+        for name in ("x.schema.json", "truth-manifest-schema-v1.schema.json", "Observed-Results.SCHEMA.JSON"):
+            (self.dir / name).write_bytes(b"{}")
+        (self.dir / "manifest.json").write_bytes(b"{}")
+        types = {a["relative_path"]: a["artifact_type"] for a in build_bundle_manifest(self.dir).document["artifacts"]}
+        self.assertEqual(types.pop("manifest.json"), "manifest")
+        self.assertEqual(set(types.values()), {"schema"})
+
     def test_names_that_only_resemble_a_segment_do_not_block(self) -> None:
         for name in ("mail.eml", "tool.exe.txt", "run.2026", "notes.12", "e02", "table.e2"):
             (self.dir / name).write_bytes(b"x")

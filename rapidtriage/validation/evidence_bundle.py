@@ -132,10 +132,10 @@ def _issue(severity: str, relative_path: str, message: str, release_blocking: bo
 def _artifact_type(path: Path) -> str:
     name = path.name.lower()
     suffix = path.suffix.lower()
+    if name.endswith(".schema.json"):
+        return "schema"
     if name == "manifest.json" or "manifest" in name:
         return "manifest"
-    if suffix == ".schema.json":
-        return "schema"
     if "trusted-diff" in name:
         return "trusted_diff_result"
     if "results" in name:
