@@ -93,7 +93,7 @@ def collect_in_worker(
     records_path: Path | None,
     collector_options: Mapping[str, object] | None,
 ) -> tuple[tuple[dict[str, object], str, str, int], dict[str, Any]]:
-    from . import timed_artifact_collection
+    from .artifact_collection import timed_artifact_collection
 
     _take_scope_records()
     event = _CANCEL_EVENTS.get(kind)
