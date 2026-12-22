@@ -99,5 +99,29 @@ class ExecutionPrimitiveTests(WebSourceTestCase):
                 self.assertEqual([item["name"] for item in found], ["k"])
 
 
+class IisSiteTests(WebSourceTestCase):
+    """applicationHost.config against IIS_schema.xml and Microsoft Learn "IIS sites <application>"."""
+
+    def site_of(self, page: str, applications: str, defaults: str = "") -> dict:
+        self.put(
+            "Windows/System32/inetsrv/config/applicationHost.config",
+            f'<configuration><system.applicationHost><sites><site name="S" id="1">{applications}</site>{defaults}</sites>'
+            "</system.applicationHost></configuration>",
+        )
+        return self.source("<html/>", page)["iis_site_correlation"]
+
+    @staticmethod
+    def application(path: str, folder: str, pool: str = "") -> str:
+        attribute = f' applicationPool="{pool}"' if pool else ""
+        return f'<application path="{path}"{attribute}><virtualDirectory path="/" physicalPath="{folder}"/></application>'
+
+    def test_pool_comes_from_the_defaults_not_from_another_application(self) -> None:
+        applications = self.application("/", r"C:\web") + self.application("/admin", r"C:\admin", "AdminPool")
+        for defaults, expected in (('<applicationDefaults applicationPool="SitePool"/>', "SitePool"), ("", "")):
+            with self.subTest(expected):
+                (match,) = self.site_of("web/page.aspx", applications, defaults)["matches"]
+                self.assertEqual(match["application_pool"], expected)
+
+
 if __name__ == "__main__":
     unittest.main()

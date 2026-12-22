@@ -410,7 +410,7 @@ def correlate_webshell_to_iis_config(root: Path, path: Path) -> dict[str, object
                     relative_path = resolved_path.relative_to(Path(physical_root).resolve())
                 except (OSError, ValueError):
                     continue
-                app_pool = str(application.get("application_pool") or site.get("application_pool") or "")
+                app_pool = str(application.get("application_pool") or "")
                 matches.append(
                     {
                         "config_path": profile.get("config_path", ""),
@@ -599,6 +599,7 @@ def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str
                 "user_name_present": bool(username),
                 "user_name_sha256": hashlib.sha256(username.encode("utf-8", errors="replace")).hexdigest() if username else "",
             }
+    default_pool = iis_default_pool(root_element.find(".//sites"))
     sites: list[dict[str, object]] = []
     for site in root_element.findall(".//sites/site"):
         site_profile: dict[str, object] = {
@@ -616,8 +617,8 @@ def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str
         }
         applications: list[dict[str, object]] = []
         for application in site.findall("./application"):
-            app_pool = application.attrib.get("applicationPool", "")
-            if app_pool and not site_profile["application_pool"]:
+            app_pool = application.attrib.get("applicationPool") or iis_default_pool(site) or default_pool
+            if application.attrib.get("path") == "/":
                 site_profile["application_pool"] = app_pool
             for virtual_directory in application.findall("./virtualDirectory"):
                 physical_path = virtual_directory.attrib.get("physicalPath", "")
@@ -642,6 +643,12 @@ def parse_iis_application_host_config(root: Path, config_path: Path) -> dict[str
         }
     )
     return profile
+
+
+def iis_default_pool(parent: ET.Element | None) -> str:
+    """``applicationPool`` that the ``applicationDefaults`` of a site (or of all sites) gives to its applications."""
+    defaults = parent.find("./applicationDefaults") if parent is not None else None
+    return defaults.attrib.get("applicationPool", "") if defaults is not None else ""
 
 
 def resolve_iis_physical_path(root: Path, physical_path: str) -> Path:
