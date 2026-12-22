@@ -17,11 +17,12 @@ use pyo3::types::{PyBytes, PyDict, PyList, PyString, PyTuple};
 use pyo3::{ffi, intern};
 
 use crate::hive::{ErrorJournal, Geometry, Hive, Key, KeyWalk, Value};
-use crate::scan::FreeCellKind;
 use crate::{scan, text};
+use free_cells::free_cell_row;
 use objects::{py_key, py_value, value_data_object};
 use walk::PyEntry;
 
+mod free_cells;
 mod objects;
 mod walk;
 
@@ -45,10 +46,7 @@ fn find_by_name<T>(
                     .zip(wanted_folded.bytes())
                     .all(|(left, right)| left.to_ascii_lowercase() == right)
         } else {
-            let folded: String = PyString::new_bound(py, raw)
-                .call_method0(intern!(py, "casefold"))?
-                .extract()?;
-            folded == wanted_folded
+            casefold(py, &PyString::new_bound(py, raw))? == wanted_folded
         };
         if matches {
             return Ok(Some(entry));
@@ -428,74 +426,7 @@ impl PyReader {
             self.read(|hive| py.allow_threads(|| scan::free_cell_candidates(hive)))?;
         let candidates = PyList::empty_bound(py);
         for cell in cells {
-            let row = PyDict::new_bound(py);
-            match &cell.kind {
-                FreeCellKind::Key(key) => {
-                    row.set_item("cell_kind", "key-node")?;
-                    row.set_item("cell_signature", "nk")?;
-                    row.set_item("cell_offset", cell.cell_offset)?;
-                    row.set_item("cell_size", cell.cell_size)?;
-                    row.set_item("allocation_status", "free-or-deleted-candidate")?;
-                    row.set_item("flags", key.flags)?;
-                    row.set_item("name", &key.name)?;
-                    row.set_item("name_encoding", key.name_encoding)?;
-                    row.set_item("last_written_at", &key.last_written_at)?;
-                    row.set_item(
-                        "parent_cell_offset",
-                        scan::relative_to_file_offset(key.parent_cell_relative_offset),
-                    )?;
-                    row.set_item(
-                        "parent_cell_relative_offset",
-                        key.parent_cell_relative_offset,
-                    )?;
-                    row.set_item(
-                        "subkey_count",
-                        u64::from(key.stable_subkey_count) + u64::from(key.volatile_subkey_count),
-                    )?;
-                    row.set_item("stable_subkey_count", key.stable_subkey_count)?;
-                    row.set_item("volatile_subkey_count", key.volatile_subkey_count)?;
-                    row.set_item("stable_subkey_list_offset", 0)?;
-                    row.set_item("volatile_subkey_list_offset", 0)?;
-                    row.set_item("value_count", key.value_count)?;
-                    row.set_item(
-                        "value_list_offset",
-                        scan::relative_to_file_offset(key.value_list_relative_offset),
-                    )?;
-                    row.set_item("value_list_relative_offset", key.value_list_relative_offset)?;
-                }
-                FreeCellKind::Value(value) => {
-                    let inline = value.data_raw_size & 0x8000_0000 != 0;
-                    row.set_item("cell_kind", "value")?;
-                    row.set_item("cell_signature", "vk")?;
-                    row.set_item("cell_offset", cell.cell_offset)?;
-                    row.set_item("cell_size", cell.cell_size)?;
-                    row.set_item("allocation_status", "free-or-deleted-candidate")?;
-                    row.set_item("flags", value.flags)?;
-                    row.set_item("name", &value.name)?;
-                    row.set_item("name_encoding", value.name_encoding)?;
-                    row.set_item("value_type", text::value_type_name(value.value_type))?;
-                    row.set_item("value_data_size", value.data_raw_size & 0x7FFF_FFFF)?;
-                    row.set_item(
-                        "value_data_offset",
-                        if inline {
-                            u64::from(value.data_relative_offset)
-                        } else {
-                            scan::relative_to_file_offset(value.data_relative_offset)
-                        },
-                    )?;
-                    row.set_item("value_data_relative_offset", value.data_relative_offset)?;
-                    row.set_item("value_data_inline", inline)?;
-                    row.set_item("value_data_raw_size", value.data_raw_size)?;
-                }
-            }
-            row.set_item(
-                "cell_relative_offset",
-                cell.cell_offset - crate::hive::HIVE_BIN_BASE_OFFSET as u64,
-            )?;
-            row.set_item("cell_scan_method", "hbin-walk")?;
-            row.set_item("hbin_offset", cell.hbin_offset)?;
-            row.set_item("cell_index", cell.cell_index)?;
-            candidates.append(row)?;
+            candidates.append(free_cell_row(py, &cell)?)?;
         }
         let counters = PyDict::new_bound(py);
         for (name, count) in stats.0 {
