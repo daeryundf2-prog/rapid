@@ -8,6 +8,12 @@ from pathlib import Path
 from .._shared import find_bytes
 from .bmff import heif_brand_format, iter_bmff_boxes, mapped_file, parse_ftyp_box
 from .constants import FORMAT_FAMILIES, HEIF_EXIF_SCAN_BYTES
+from .embedded_dates import (
+    PHOTOSHOP_APP13_HEADER,
+    XMP_APP1_HEADER,
+    iptc_date_fields,
+    jpeg_date_fields,
+)
 from .psd import psd_structure
 from .tiff import parse_tiff_exif
 
@@ -42,6 +48,8 @@ def jpeg_structure(buf: bytes) -> dict[str, object]:
     pos = 2
     exif_range: tuple[int, int] | None = None
     segments: list[str] = []
+    xmp: bytes | None = None
+    photoshop: list[bytes] = []
     end_offset: int | None = None
     status = "eoi-missing"
     while pos + 4 <= size:
@@ -65,6 +73,10 @@ def jpeg_structure(buf: bytes) -> dict[str, object]:
             break
         if marker == 0xE1 and exif_range is None and buf[pos + 4 : pos + 10] == b"Exif\x00\x00":
             exif_range = (pos + 10, pos + 2 + length)
+        elif marker == 0xE1 and xmp is None and buf[pos + 4 : pos + 4 + len(XMP_APP1_HEADER)] == XMP_APP1_HEADER:
+            xmp = bytes(buf[pos + 4 + len(XMP_APP1_HEADER) : pos + 2 + length])
+        elif marker == 0xED and buf[pos + 4 : pos + 4 + len(PHOTOSHOP_APP13_HEADER)] == PHOTOSHOP_APP13_HEADER:
+            photoshop.append(bytes(buf[pos + 4 + len(PHOTOSHOP_APP13_HEADER) : pos + 2 + length]))
         if len(segments) < 64:
             segments.append(f"FF{marker:02X}")
         if marker == 0xDA:
@@ -76,7 +88,13 @@ def jpeg_structure(buf: bytes) -> dict[str, object]:
                 status = "parsed"
             break
         pos += 2 + length
-    return {"status": status, "image_end_offset": end_offset, "exif_range": exif_range, "segments": segments}
+    return {
+        "status": status,
+        "image_end_offset": end_offset,
+        "exif_range": exif_range,
+        "segments": segments,
+        "embedded_dates": jpeg_date_fields(xmp, photoshop),
+    }
 
 
 def png_structure(buf: bytes) -> dict[str, object]:
@@ -300,6 +318,9 @@ def scan_image_structure(path: Path) -> dict[str, object]:
             structure, locator = {"status": "parsed", "image_end_offset": None, "exif_range": (0, size)}, "tiff-header"
         elif content_format == "psd":
             structure, locator = psd_structure(buf), "psd-resource-0x0422"
+            iptc = structure.pop("iptc", None)
+            if isinstance(iptc, bytes):
+                structure["embedded_dates"] = iptc_date_fields(iptc)
         elif content_format == "bmp":
             declared = int.from_bytes(header[2:6], "little")
             structure = {
@@ -311,7 +332,7 @@ def scan_image_structure(path: Path) -> dict[str, object]:
             result["structure_status"] = "content-not-image"
             return result
         result["structure_status"] = structure.get("status")
-        for key in ("segments", "chunk_count", "frame_count", "ispe_width", "ispe_height", "ispe_count", "psd"):
+        for key in ("segments", "chunk_count", "frame_count", "ispe_width", "ispe_height", "ispe_count", "psd", "embedded_dates"):
             if key in structure:
                 result[key] = structure[key]
         end_offset = structure.get("image_end_offset")

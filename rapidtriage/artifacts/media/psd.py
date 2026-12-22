@@ -79,6 +79,8 @@ def psd_structure(buf: bytes) -> dict[str, object]:
             psd["xmp"] = parse_psd_xmp(bytes(buf[data_start:data_end]).decode("utf-8", errors="replace"))
         elif resource_id == 0x040C and data_size > 28:
             psd["thumbnail"] = psd_thumbnail(bytes(buf[data_start : min(data_end, data_start + 28 + THUMBNAIL_MAX_BYTES + 1)]), data_size)
+        elif resource_id == 0x0404:
+            structure["iptc"] = bytes(buf[data_start:data_end])
         elif resource_id == 0x0422 and data_size > 8:
             structure["exif_range"] = (data_start, data_end)
         position = data_end + (data_size % 2)
