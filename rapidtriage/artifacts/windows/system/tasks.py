@@ -228,7 +228,8 @@ def task_trigger_details(root: ET.Element) -> list[dict[str, object]]:
         details.append(
             {
                 "trigger_type": local_name(trigger.tag),
-                "enabled": parse_bool_text(first_text(trigger, "Enabled")),
+                # WHY: the schema default of a trigger's Enabled is true ([MS-TSCH] 2.5.3).
+                "enabled": parse_bool_text(first_text(trigger, "Enabled") or "true"),
                 "start_boundary": first_text(trigger, "StartBoundary"),
                 "end_boundary": first_text(trigger, "EndBoundary"),
                 "subscription": first_text(trigger, "Subscription"),

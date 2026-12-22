@@ -619,5 +619,12 @@ class TaskTests(CollectorTestCase):
         (record,) = self.tasks(Task=TASK_XML.encode("utf-16"))
         self.assertEqual((record.details["user_id"], record.details["run_level"]), ("S-1-5-18", "HighestAvailable"))
 
+    def test_trigger_without_enabled_is_enabled(self) -> None:
+        """[MS-TSCH] 2.5.3 triggerBaseType: Enabled has the default "true"."""
+        (record,) = self.tasks(Task=TASK_XML.encode("utf-16"))
+        self.assertEqual([trigger["enabled"] for trigger in record.details["trigger_details"]], [True, False])
+        profile = record.details["task_temporal_profile"]
+        self.assertEqual((profile["enabled_trigger_count"], profile["disabled_trigger_count"]), (1, 1))
+
 if __name__ == "__main__":
     unittest.main()
