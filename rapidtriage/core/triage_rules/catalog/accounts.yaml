@@ -328,7 +328,7 @@ rules:
   rationale_ko: '4732/4728/4756으로 Administrators(S-1-5-32-544) 또는 *Admins 그룹에 구성원 추가: 권한 상승.'
   false_positive_ko: 정상 관리 작업.
   sources: *id001
-  version: 1
+  version: 2
   status: verified
   params: {}
 - id: accounts.task_suspicious
