@@ -18,10 +18,13 @@ try:
     from fastapi import HTTPException
 
     from rapidtriage.api.app.sqlite import (
+        build_sqlite_preview,
         build_sqlite_table_page,
         search_sqlite_file,
         sqlite_wal_sidecar_info,
     )
+
+    from rapidtriage.core.source_reader.search import search_sqlite_source
 
     HAS_FASTAPI = True
 except ModuleNotFoundError:  # pragma: no cover - optional dependency
@@ -151,6 +154,24 @@ class KeywordSearchTests(_DatabaseCase):
         )
         self.assertIn("NEEDLE", matches[0]["snippet"])
         self.assertEqual((truncated, state["sqlite_scanned_row_count"]), (False, 2))
+
+    def test_every_column_with_text_affinity_is_searched(self) -> None:
+        """https://www.sqlite.org/datatype3.html 3.1: CHAR, CLOB or TEXT anywhere in the type; Chromium's urls.url is LONGVARCHAR."""
+        types = ("LONGVARCHAR", "VARCHAR(255)", "nvarchar(20)", "CHARACTER(20)", "TINYTEXT", "CLOB", "TEXT NOT NULL", "")
+        columns = [f"c{index}" for index in range(len(types))]
+        self.create(f"CREATE TABLE u (n INTEGER, {', '.join(f'{c} {t}' for c, t in zip(columns, types))})", "u", [(1, *["needle"] * len(types))])
+        matches, truncated, state = self.search("needle")
+        self.assertEqual([m["column"] for m in matches], columns)
+        self.assertEqual((truncated, state["sqlite_full_cursor_scan"]), (False, True))
+        self.assertEqual({m["column"] for m in search_sqlite_source(self.path, ["needle"], relative_path="u.db", limit=50, context=10)[0]}, set(columns))
+        preview = build_sqlite_preview(self.path)["sqlite"]
+        self.assertEqual(preview["table_profiles"][0]["text_columns"], columns)
+        self.assertEqual(preview["large_sqlite_fts_optimization"]["searchable_text_column_count"], len(columns))
+
+    def test_a_column_behind_the_preview_width_is_searched(self) -> None:
+        self.create(f"CREATE TABLE w ({','.join(f'c{i} TEXT' for i in range(40))})", "w", [("",) * 39 + ("needle",)])
+        matches, truncated, _ = self.search("needle")
+        self.assertEqual(([m["column"] for m in matches], truncated), (["c39"], False))
 
     def test_resumed_search_neither_loses_nor_repeats_rows(self) -> None:
         """Both stops (row-scan limit, result limit) continue at the next unread row, across tables."""

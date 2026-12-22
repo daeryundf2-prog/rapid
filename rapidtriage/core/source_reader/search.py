@@ -18,7 +18,11 @@ from .constants import (
     SourceReadError,
 )
 from .read import run_source_read
-from .sqlite_tables import quote_sqlite_identifier, sqlite_table_has_rowid
+from .sqlite_tables import (
+    is_sqlite_text_type,
+    quote_sqlite_identifier,
+    sqlite_table_has_rowid,
+)
 from .values import (
     int_or_default,
     is_probably_binary,
@@ -378,7 +382,6 @@ def sqlite_searchable_columns(connection: sqlite3.Connection, table: str) -> lis
     columns: list[str] = []
     for row in rows:
         name = str(row[1])
-        declared_type = str(row[2] or "").upper()
-        if not declared_type or any(token in declared_type for token in ("CHAR", "CLOB", "TEXT", "VARCHAR")):
+        if is_sqlite_text_type(str(row[2] or "")):
             columns.append(name)
     return columns

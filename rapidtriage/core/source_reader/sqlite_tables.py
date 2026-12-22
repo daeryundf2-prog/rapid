@@ -181,6 +181,13 @@ def sqlite_row_payload(row: sqlite3.Row, columns: Sequence[str], *, include_rowi
     }
 
 
+def is_sqlite_text_type(declared_type: str) -> bool:
+    """Whether a column declared so holds text by default: TEXT affinity (declared type contains CHAR,
+    CLOB or TEXT, https://www.sqlite.org/datatype3.html section 3.1) or no declared type."""
+    declared = declared_type.upper()
+    return not declared or any(token in declared for token in ("CHAR", "CLOB", "TEXT"))
+
+
 def quote_sqlite_identifier(value: str) -> str:
     return '"' + value.replace('"', '""') + '"'
 

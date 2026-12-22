@@ -8,8 +8,10 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ....core.source_reader.sqlite_tables import quote_sqlite_identifier
-from ..constants import SQLITE_PREVIEW_COLUMN_LIMIT
+from ....core.source_reader.sqlite_tables import (
+    is_sqlite_text_type,
+    quote_sqlite_identifier,
+)
 from ..helpers import optional_int_for_api, stable_payload_sha256
 from ..search import snippet_around
 from .database import (
@@ -141,8 +143,8 @@ def _search_table(
     text_columns = [
         str(row["name"])
         for row in column_rows
-        if str(row["type"] or "").upper() in {"", "TEXT", "VARCHAR", "CHAR", "CLOB"}
-    ][:SQLITE_PREVIEW_COLUMN_LIMIT]
+        if is_sqlite_text_type(str(row["type"] or ""))
+    ]
     if not text_columns:
         return False
     primary_key_columns = sqlite_primary_key_columns(column_rows)
