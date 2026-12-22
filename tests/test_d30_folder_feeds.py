@@ -220,7 +220,7 @@ class FolderFeedTests(unittest.TestCase):
 
     def test_retry_after_an_unrelated_file_appears_in_the_feed_folder_is_accepted(self):
         from rapidtriage.api.app.models import RunCreateRequest
-        from rapidtriage.api.app.routes_runs import (
+        from rapidtriage.api.app.run_inputs import (
             check_retry_paths,
             run_request_from_body,
         )

@@ -165,7 +165,7 @@ class ImportedRunServingTests(unittest.TestCase):
             )
             client = api_test_client(RunJobStore(), case_db_roots=[str(base)])
             self.addCleanup(client.close)
-            with mock.patch.object(routes_runs, "ensure_lazy_trees_below") as serve:
+            with mock.patch.object(routes_runs.lifecycle, "ensure_lazy_trees_below") as serve:
                 client.post("/api/runs/import", json={"output_dir": str(output)}).raise_for_status()
             serve.assert_called_once_with(output)
 

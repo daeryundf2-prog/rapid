@@ -635,7 +635,7 @@ class UnknownArtifactKindRuleTests(unittest.TestCase):
             "kind_states": {"eventlog": {"state": "running"}},
         }
         client = TestClient(create_app(store, auth_token=TOKEN), headers={"X-RapidTriage-Token": TOKEN})
-        with patch.object(routes_runs, "live_run_block", lambda *args, **kwargs: dict(live_block)):
+        with patch.object(routes_runs.artifact_pages, "live_run_block", lambda *args, **kwargs: dict(live_block)):
             pending = client.get("/api/runs/livecase/artifacts", params={"kind": "eventlog", "view": "list"})
             self.assertEqual(pending.status_code, 200, pending.text)
             typo = client.get("/api/runs/livecase/artifacts", params={"kind": "brower", "view": "list"})
@@ -647,11 +647,11 @@ class UnknownArtifactKindRuleTests(unittest.TestCase):
         # A provider the plan gave up on is pending but will never write its output: its kind
         # is unknown now, matching a finished run that has no such output.
         abandoned = {**live_block, "kind_states": {"eventlog": {"state": "skipped"}}}
-        with patch.object(routes_runs, "live_run_block", lambda *args, **kwargs: dict(abandoned)):
+        with patch.object(routes_runs.artifact_pages, "live_run_block", lambda *args, **kwargs: dict(abandoned)):
             gone = client.get("/api/runs/livecase/artifacts", params={"kind": "eventlog", "view": "list"})
             self.assertEqual(gone.status_code, 422, gone.text)
             self.assertIn("eventlog", gone.json()["detail"])
-        with patch.object(routes_runs, "live_run_block", lambda *args, **kwargs: dict(unplanned)):
+        with patch.object(routes_runs.artifact_pages, "live_run_block", lambda *args, **kwargs: dict(unplanned)):
             early = client.get("/api/runs/livecase/artifacts", params={"kind": "eventlog", "view": "list"})
             self.assertEqual(early.status_code, 200, early.text)
             early_typo = client.get("/api/runs/livecase/artifacts", params={"kind": "brower", "view": "list"})

@@ -1027,7 +1027,7 @@ class AnalysisApiTests(unittest.TestCase):
         def no_scope(*_args, **_kwargs):
             raise analyses.HTTPException(status_code=409, detail="처리 작업 요약에 출력 디렉터리가 없습니다")
 
-        with patch.object(routes_runs, "run_scope", no_scope):
+        with patch.object(routes_runs.files, "run_scope", no_scope):
             page = self.client.get(f"/api/runs/{self.run_id}/files", params={"limit": 5})
         self.assertEqual(page.status_code, 200, page.text)
         self.assertEqual(page.json()["ntfs_join"]["status"], "skipped")

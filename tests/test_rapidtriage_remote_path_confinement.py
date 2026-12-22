@@ -525,7 +525,7 @@ class SameFolderSpellingTests(unittest.TestCase):
     def check(self, root: Path, feed: Path):
         from fastapi import HTTPException
 
-        from rapidtriage.api.app.routes_runs import checked_run_inputs
+        from rapidtriage.api.app.run_inputs import checked_run_inputs
 
         try:
             return checked_run_inputs(
@@ -674,7 +674,7 @@ class RetryInputFileTests(unittest.TestCase):
     def retry(self, feed: Path, *, resume: bool):
         from fastapi import HTTPException
 
-        from rapidtriage.api.app.routes_runs import check_retry_paths
+        from rapidtriage.api.app.run_inputs import check_retry_paths
         from rapidtriage.core.jobs import RunJob, RunRequest
 
         request = RunRequest(
@@ -688,7 +688,7 @@ class RetryInputFileTests(unittest.TestCase):
             return exc.status_code
 
     def test_fresh_retry_and_resume_both_accept_the_first_requests_output_folder_feed(self) -> None:
-        from rapidtriage.api.app.routes_runs import checked_run_inputs
+        from rapidtriage.api.app.run_inputs import checked_run_inputs
 
         checked_run_inputs(
             str(self.case), None, [str(self.feed)], mode="fraud", read_only=True, output_dir=str(self.output)
@@ -711,7 +711,7 @@ class RetryInputFileTests(unittest.TestCase):
 
         from fastapi import HTTPException
 
-        from rapidtriage.api.app.routes_runs import check_retry_paths
+        from rapidtriage.api.app.run_inputs import check_retry_paths
         from rapidtriage.core.jobs import RunJob, RunRequest, fresh_retry_output_dir
 
         first = RunJob(run_id="run1", request=RunRequest(

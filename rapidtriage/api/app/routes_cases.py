@@ -59,7 +59,7 @@ from .models import (
     CaseRunCreateRequest,
     CaseRunLinkRequest,
 )
-from .routes_runs import run_request_from_body
+from .run_inputs import run_request_from_body
 from .run_problems import PROBLEM_MAX_LIMIT, PROBLEM_PREVIEW_LIMIT, build_run_problems
 from .run_wait import RunWaits
 
