@@ -2,11 +2,75 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
+
+from ..._shared import sha256_text
+from .values import mapping_or_empty
 
 REGISTRY_TRUSTED_TOOL_HINTS = ("regipper", "regripper", "registryexplorer", "pythonregistry", "recmd", "regexport")
+
+
+KEY_TREE_COMPARE_FIELDS = (
+    "cell_offset",
+    "parent_cell_offset",
+    "subkey_names",
+    "value_names",
+    "linked_subkey_count",
+    "linked_value_count",
+    "last_written_at",
+    "root_reachable",
+    "parent_link_consistency",
+)
+DELETED_CELL_REQUIRED_FIELDS = (
+    "candidate_class",
+    "cell_signature",
+    "cell_size",
+    "hbin_offset",
+    "allocation_status",
+    "name",
+)
+DELETED_CELL_COMPARE_FIELDS = (
+    *DELETED_CELL_REQUIRED_FIELDS,
+    "value_type",
+    "value_data_size",
+    "data_preview_sha256",
+    "parent_key_path",
+    "parent_key_confidence",
+    "allocator_context_hash",
+    "allocator_neighbor_context_hash",
+    "recovery_identity_hash",
+)
+
+
+def _rows_by_id(
+    rows: Sequence[Mapping[str, object]],
+    normalize: Callable[[Mapping[str, object]], tuple[str, dict[str, str]]],
+) -> dict[str, dict[str, str]]:
+    return {row_id: fields for row_id, fields in map(normalize, rows) if row_id}
+
+
+def _field_mismatches(
+    rapid_rows: Mapping[str, Mapping[str, str]],
+    reference_rows: Mapping[str, Mapping[str, str]],
+    compare_fields: Sequence[str],
+    *,
+    id_field: str,
+    reference_label: str,
+) -> list[dict[str, object]]:
+    """Field differences of the rows both sides have, by row id."""
+    mismatches: list[dict[str, object]] = []
+    for row_id in sorted(set(rapid_rows) & set(reference_rows)):
+        rapid = rapid_rows[row_id]
+        reference = reference_rows[row_id]
+        field_diffs = [
+            {"field": field, "rapid": rapid[field], reference_label: reference[field]}
+            for field in compare_fields
+            if rapid[field] != reference[field]
+        ]
+        if field_diffs:
+            mismatches.append({id_field: row_id, "field_diffs": field_diffs})
+    return mismatches
 
 
 def build_registry_key_tree_diff(
@@ -18,46 +82,13 @@ def build_registry_key_tree_diff(
     """Compare native registry key-tree rows against a trusted parser or exported .reg view."""
 
     tool_name = str(trusted_tool or "").strip()
-    rapid_by_path = {
-        key: normalized
-        for node in rapid_nodes
-        for key, normalized in [_normalize_registry_key_tree_node(node)]
-        if key
-    }
-    trusted_by_path = {
-        key: normalized
-        for node in trusted_nodes
-        for key, normalized in [_normalize_registry_key_tree_node(node)]
-        if key
-    }
-    missing_in_trusted = sorted(path for path in rapid_by_path if path not in trusted_by_path)
-    extra_in_trusted = sorted(path for path in trusted_by_path if path not in rapid_by_path)
-    mismatches: list[dict[str, object]] = []
-    matched_count = 0
-    for key in sorted(set(rapid_by_path) & set(trusted_by_path)):
-        rapid = rapid_by_path[key]
-        trusted = trusted_by_path[key]
-        field_diffs = []
-        for field in (
-            "cell_offset",
-            "parent_cell_offset",
-            "subkey_names",
-            "value_names",
-            "linked_subkey_count",
-            "linked_value_count",
-            "last_written_at",
-            "root_reachable",
-            "parent_link_consistency",
-        ):
-            left = rapid.get(field, "")
-            right = trusted.get(field, "")
-            if left or right:
-                if left != right:
-                    field_diffs.append({"field": field, "rapid": left, "trusted": right})
-        if field_diffs:
-            mismatches.append({"key_path": key, "field_diffs": field_diffs})
-        else:
-            matched_count += 1
+    rapid_by_path = _rows_by_id(rapid_nodes, _normalize_registry_key_tree_node)
+    trusted_by_path = _rows_by_id(trusted_nodes, _normalize_registry_key_tree_node)
+    missing_in_trusted = sorted(rapid_by_path.keys() - trusted_by_path.keys())
+    extra_in_trusted = sorted(trusted_by_path.keys() - rapid_by_path.keys())
+    mismatches = _field_mismatches(
+        rapid_by_path, trusted_by_path, KEY_TREE_COMPARE_FIELDS, id_field="key_path", reference_label="trusted"
+    )
 
     status = "pass"
     if not tool_name or not rapid_by_path or not trusted_by_path:
@@ -66,30 +97,20 @@ def build_registry_key_tree_diff(
         status = "diffs-present"
     normalized_tool = re.sub(r"[^a-z0-9]+", "", tool_name.lower())
     trusted_tool_recognized = any(hint in normalized_tool for hint in REGISTRY_TRUSTED_TOOL_HINTS)
+    commercial_grade_evidence = status == "pass" and trusted_tool_recognized
     return {
         "profile_version": "registry-key-tree-diff-v1",
         "trusted_tool": tool_name,
         "trusted_tool_recognized": trusted_tool_recognized,
-        "compare_fields": [
-            "key_path",
-            "cell_offset",
-            "parent_cell_offset",
-            "subkey_names",
-            "value_names",
-            "linked_subkey_count",
-            "linked_value_count",
-            "last_written_at",
-            "root_reachable",
-            "parent_link_consistency",
-        ],
+        "compare_fields": ["key_path", *KEY_TREE_COMPARE_FIELDS],
         "rapid_node_count": len(rapid_by_path),
         "trusted_node_count": len(trusted_by_path),
-        "matched_count": matched_count,
+        "matched_count": len(rapid_by_path) - len(missing_in_trusted) - len(mismatches),
         "mismatch_count": len(mismatches),
         "missing_in_trusted_count": len(missing_in_trusted),
         "extra_in_trusted_count": len(extra_in_trusted),
         "status": status,
-        "commercial_grade_evidence": status == "pass" and trusted_tool_recognized,
+        "commercial_grade_evidence": commercial_grade_evidence,
         "missing_in_trusted": missing_in_trusted[:100],
         "extra_in_trusted": extra_in_trusted[:100],
         "mismatches": mismatches[:100],
@@ -97,10 +118,10 @@ def build_registry_key_tree_diff(
             "decision": "key-tree-diff-passed" if status == "pass" else "do-not-use-native-key-tree-as-final",
             "allowed_use": (
                 "support report-grade registry key-tree assertions with attached transaction-log/reviewer evidence"
-                if status == "pass" and trusted_tool_recognized
+                if commercial_grade_evidence
                 else "triage-only key-tree pivot until trusted key-tree diff is clean"
             ),
-            "blockers": [] if status == "pass" and trusted_tool_recognized else ["registry-key-tree-cross-tool-diff-required"],
+            "blockers": [] if commercial_grade_evidence else ["registry-key-tree-cross-tool-diff-required"],
         },
     }
 
@@ -114,60 +135,13 @@ def build_registry_deleted_cell_diff(
     """Compare deleted/free registry cell candidates with a labeled corpus or second parser."""
 
     oracle_name = str(oracle or "").strip()
-    compare_fields = [
-        "candidate_class",
-        "cell_signature",
-        "cell_size",
-        "hbin_offset",
-        "allocation_status",
-        "name",
-        "value_type",
-        "value_data_size",
-        "data_preview_sha256",
-        "parent_key_path",
-        "parent_key_confidence",
-        "allocator_context_hash",
-        "allocator_neighbor_context_hash",
-        "recovery_identity_hash",
-    ]
-    required_commercial_fields = [
-        "candidate_class",
-        "cell_signature",
-        "cell_size",
-        "hbin_offset",
-        "allocation_status",
-        "name",
-    ]
-    rapid_by_offset = {
-        key: normalized
-        for candidate in rapid_candidates
-        for key, normalized in [_normalize_registry_deleted_cell_candidate(candidate)]
-        if key
-    }
-    oracle_by_offset = {
-        key: normalized
-        for candidate in oracle_candidates
-        for key, normalized in [_normalize_registry_deleted_cell_candidate(candidate)]
-        if key
-    }
-    missing_in_oracle = sorted(key for key in rapid_by_offset if key not in oracle_by_offset)
-    extra_in_oracle = sorted(key for key in oracle_by_offset if key not in rapid_by_offset)
-    mismatches: list[dict[str, object]] = []
-    matched_count = 0
-    for key in sorted(set(rapid_by_offset) & set(oracle_by_offset)):
-        rapid = rapid_by_offset[key]
-        oracle_row = oracle_by_offset[key]
-        field_diffs = []
-        for field in compare_fields:
-            left = rapid.get(field, "")
-            right = oracle_row.get(field, "")
-            if left or right:
-                if left != right:
-                    field_diffs.append({"field": field, "rapid": left, "oracle": right})
-        if field_diffs:
-            mismatches.append({"cell_offset": key, "field_diffs": field_diffs})
-        else:
-            matched_count += 1
+    rapid_by_offset = _rows_by_id(rapid_candidates, _normalize_registry_deleted_cell_candidate)
+    oracle_by_offset = _rows_by_id(oracle_candidates, _normalize_registry_deleted_cell_candidate)
+    missing_in_oracle = sorted(rapid_by_offset.keys() - oracle_by_offset.keys())
+    extra_in_oracle = sorted(oracle_by_offset.keys() - rapid_by_offset.keys())
+    mismatches = _field_mismatches(
+        rapid_by_offset, oracle_by_offset, DELETED_CELL_COMPARE_FIELDS, id_field="cell_offset", reference_label="oracle"
+    )
 
     status = "pass"
     if not oracle_name or not rapid_by_offset or not oracle_by_offset:
@@ -176,16 +150,15 @@ def build_registry_deleted_cell_diff(
         status = "diffs-present"
     recognized_oracle = bool(re.search(r"(hand|labeled|oracle|regripper|registry|recmd|python)", oracle_name, re.IGNORECASE))
     rapid_present_fields = sorted(
-        field for field in compare_fields if any(row.get(field, "") for row in rapid_by_offset.values())
+        field for field in DELETED_CELL_COMPARE_FIELDS if any(row[field] for row in rapid_by_offset.values())
     )
     oracle_present_fields = sorted(
-        field for field in compare_fields if any(row.get(field, "") for row in oracle_by_offset.values())
+        field for field in DELETED_CELL_COMPARE_FIELDS if any(row[field] for row in oracle_by_offset.values())
     )
     missing_oracle_required_fields = [
         field
-        for field in required_commercial_fields
-        if any(row.get(field, "") for row in rapid_by_offset.values())
-        and not any(row.get(field, "") for row in oracle_by_offset.values())
+        for field in DELETED_CELL_REQUIRED_FIELDS
+        if field in rapid_present_fields and field not in oracle_present_fields
     ]
     commercial_grade_evidence = (
         status == "pass"
@@ -201,8 +174,8 @@ def build_registry_deleted_cell_diff(
         "profile_version": "registry-deleted-cell-diff-v1",
         "oracle": oracle_name,
         "oracle_recognized": recognized_oracle,
-        "compare_fields": ["cell_offset", *compare_fields],
-        "required_commercial_fields": ["cell_offset", *required_commercial_fields],
+        "compare_fields": ["cell_offset", *DELETED_CELL_COMPARE_FIELDS],
+        "required_commercial_fields": ["cell_offset", *DELETED_CELL_REQUIRED_FIELDS],
         "field_coverage": {
             "rapid_present_fields": rapid_present_fields,
             "oracle_present_fields": oracle_present_fields,
@@ -210,7 +183,7 @@ def build_registry_deleted_cell_diff(
         },
         "rapid_candidate_count": len(rapid_by_offset),
         "oracle_candidate_count": len(oracle_by_offset),
-        "matched_count": matched_count,
+        "matched_count": len(rapid_by_offset) - len(missing_in_oracle) - len(mismatches),
         "mismatch_count": len(mismatches),
         "missing_in_oracle_count": len(missing_in_oracle),
         "extra_in_oracle_count": len(extra_in_oracle),
@@ -231,70 +204,51 @@ def build_registry_deleted_cell_diff(
     }
 
 
+def _first_value(name: str, *sources: Mapping[str, object]) -> object:
+    """First truthy ``name`` among the sources, else ``""``."""
+    for source in sources:
+        value = source.get(name)
+        if value:
+            return value
+    return ""
+
+
 def _normalize_registry_key_tree_node(node: Mapping[str, object]) -> tuple[str, dict[str, str]]:
     node = _registry_row_payload(node)
-    citation_manifest = node.get("registry_report_citation_manifest")
-    row_identity = (
-        citation_manifest.get("row_identity")
-        if isinstance(citation_manifest, Mapping) and isinstance(citation_manifest.get("row_identity"), Mapping)
-        else {}
-    )
-    relationships = (
-        node.get("registry_key_tree_relationships")
-        if isinstance(node.get("registry_key_tree_relationships"), Mapping)
-        else {}
-    )
-    reconstruction = (
-        node.get("registry_key_tree_reconstruction_profile")
-        if isinstance(node.get("registry_key_tree_reconstruction_profile"), Mapping)
-        else {}
-    )
+    row_identity = mapping_or_empty(mapping_or_empty(node.get("registry_report_citation_manifest")).get("row_identity"))
+    relationships = mapping_or_empty(node.get("registry_key_tree_relationships"))
+    reconstruction = mapping_or_empty(node.get("registry_key_tree_reconstruction_profile"))
     key_path = str(node.get("key_path") or node.get("path") or node.get("key") or "").strip()
-    if not key_path and row_identity:
+    if not key_path:
         key_path = str(row_identity.get("key_path") or row_identity.get("key") or "").strip()
     if not key_path:
         return "", {}
-    values = _normalize_registry_name_list(node.get("value_names") or row_identity.get("value_names"))
-    subkeys = _normalize_registry_name_list(node.get("subkey_names") or row_identity.get("subkey_names"))
-    cell_offset = (
-        node.get("cell_offset")
-        or row_identity.get("cell_offset")
-        or node.get("offset")
-        or row_identity.get("offset")
-        or ""
-    )
+    key_path = normalize_registry_key_path(key_path)
+    values = _normalize_registry_name_list(_first_value("value_names", node, row_identity))
+    subkeys = _normalize_registry_name_list(_first_value("subkey_names", node, row_identity))
+    cell_offset = _first_value("cell_offset", node, row_identity) or _first_value("offset", node, row_identity)
     parent_cell_offset = (
-        node.get("parent_cell_offset")
-        or row_identity.get("parent_cell_offset")
-        or relationships.get("parent_cell_offset")
-        or node.get("parent_offset")
-        or ""
+        _first_value("parent_cell_offset", node, row_identity, relationships) or node.get("parent_offset") or ""
     )
     linked_subkey_count = (
-        node.get("linked_subkey_count")
-        or row_identity.get("linked_subkey_count")
-        or reconstruction.get("decoded_subkey_count")
-        or ""
+        _first_value("linked_subkey_count", node, row_identity) or reconstruction.get("decoded_subkey_count") or ""
     )
     linked_value_count = (
-        node.get("linked_value_count")
-        or row_identity.get("linked_value_count")
-        or reconstruction.get("decoded_value_count")
-        or ""
+        _first_value("linked_value_count", node, row_identity) or reconstruction.get("decoded_value_count") or ""
     )
     root_reachable = node.get("root_reachable", row_identity.get("root_reachable", relationships.get("root_reachable", True)))
     parent_link_consistency = node.get(
         "parent_link_consistency",
         row_identity.get("parent_link_consistency", relationships.get("parent_link_consistency", "")),
     )
-    return normalize_registry_key_path(key_path), {
-        "key_path": normalize_registry_key_path(key_path),
-        "cell_offset": _normalize_registry_numeric_string(str(cell_offset)) if str(cell_offset) else "",
-        "parent_cell_offset": _normalize_registry_numeric_string(str(parent_cell_offset)) if str(parent_cell_offset) else "",
+    return key_path, {
+        "key_path": key_path,
+        "cell_offset": _normalize_registry_numeric_string(str(cell_offset)),
+        "parent_cell_offset": _normalize_registry_numeric_string(str(parent_cell_offset)),
         "subkey_names": "|".join(sorted(subkeys, key=str.lower)),
         "value_names": "|".join(sorted(values, key=str.lower)),
-        "linked_subkey_count": str(linked_subkey_count) if str(linked_subkey_count) else "",
-        "linked_value_count": str(linked_value_count) if str(linked_value_count) else "",
+        "linked_subkey_count": str(linked_subkey_count),
+        "linked_value_count": str(linked_value_count),
         "last_written_at": str(node.get("last_written_at") or node.get("last_write_time") or ""),
         "root_reachable": _normalize_registry_bool_string(root_reachable, default=True),
         "parent_link_consistency": _normalize_registry_bool_string(parent_link_consistency, default=None),
@@ -325,62 +279,32 @@ def _normalize_registry_bool_string(value: object, *, default: bool | None) -> s
 
 def _normalize_registry_deleted_cell_candidate(candidate: Mapping[str, object]) -> tuple[str, dict[str, str]]:
     candidate = _registry_row_payload(candidate)
-    citation_manifest = candidate.get("registry_report_citation_manifest")
-    row_identity = (
-        citation_manifest.get("row_identity")
-        if isinstance(citation_manifest, Mapping) and isinstance(citation_manifest.get("row_identity"), Mapping)
-        else {}
-    )
-    recovery_profile = (
-        candidate.get("registry_recovery_validation_profile")
-        if isinstance(candidate.get("registry_recovery_validation_profile"), Mapping)
-        else {}
-    )
-    recovery_evidence = (
-        candidate.get("registry_recovery_evidence")
-        if isinstance(candidate.get("registry_recovery_evidence"), Mapping)
-        else {}
-    )
-    recovery_identity = (
-        candidate.get("registry_recovery_identity_profile")
-        if isinstance(candidate.get("registry_recovery_identity_profile"), Mapping)
-        else recovery_profile.get("recovery_identity_profile")
-        if isinstance(recovery_profile.get("recovery_identity_profile"), Mapping)
-        else {}
-    )
-    recovery_identity_values = (
-        recovery_identity.get("identity")
-        if isinstance(recovery_identity.get("identity"), Mapping)
-        else {}
-    )
+    row_identity = mapping_or_empty(mapping_or_empty(candidate.get("registry_report_citation_manifest")).get("row_identity"))
+    profile = mapping_or_empty(candidate.get("registry_recovery_validation_profile"))
+    evidence = mapping_or_empty(candidate.get("registry_recovery_evidence"))
+    identity_profile = candidate.get("registry_recovery_identity_profile")
+    if not isinstance(identity_profile, Mapping):
+        identity_profile = mapping_or_empty(profile.get("recovery_identity_profile"))
+    identity = mapping_or_empty(identity_profile.get("identity"))
+    row_sources = (candidate, row_identity, identity)
+    all_sources = (*row_sources, profile, evidence)
     offset = str(
-        candidate.get("cell_offset")
-        or row_identity.get("cell_offset")
-        or recovery_identity_values.get("cell_offset")
-        or candidate.get("offset")
-        or candidate.get("byte_offset")
-        or ""
+        _first_value("cell_offset", *row_sources) or candidate.get("offset") or candidate.get("byte_offset") or ""
     ).strip()
     if not offset:
         return "", {}
     key = _normalize_registry_numeric_string(offset)
     data_preview = str(candidate.get("decoded_data_preview") or candidate.get("data_preview") or "")
     data_preview_sha256 = str(
-        row_identity.get("decoded_data_preview_sha256")
-        or recovery_identity_values.get("decoded_data_preview_sha256")
-        or candidate.get("decoded_data_preview_sha256")
+        _first_value("decoded_data_preview_sha256", row_identity, identity, candidate)
         or candidate.get("data_preview_sha256")
         or ""
     )
     if not data_preview_sha256 and data_preview:
-        data_preview_sha256 = hashlib.sha256(data_preview.encode("utf-8", errors="replace")).hexdigest()
+        data_preview_sha256 = sha256_text(data_preview)
     candidate_class = str(
-        candidate.get("candidate_class")
-        or recovery_profile.get("candidate_class")
-        or row_identity.get("candidate_class")
-        or recovery_identity_values.get("candidate_class")
-        or candidate.get("candidate_kind")
-        or row_identity.get("candidate_kind")
+        _first_value("candidate_class", candidate, profile, row_identity, identity)
+        or _first_value("candidate_kind", candidate, row_identity)
         or candidate.get("cell_kind")
         or ""
     )
@@ -389,36 +313,43 @@ def _normalize_registry_deleted_cell_candidate(candidate: Mapping[str, object]) 
     elif candidate_class == "deleted-or-free-key-cell":
         candidate_class = "deleted-key-cell"
     parent_key_path = str(
-        candidate.get("parent_key_path_candidate")
-        or row_identity.get("parent_key_path_candidate")
-        or recovery_identity_values.get("parent_key_path_candidate")
+        _first_value("parent_key_path_candidate", *row_sources)
         or candidate.get("parent_key_path")
-        or recovery_evidence.get("parent_path")
+        or evidence.get("parent_path")
+        or ""
+    )
+    parent_key_confidence = (
+        _first_value("parent_key_confidence", *row_sources) or _first_value("parent_confidence", profile, evidence)
+    )
+    recovery_identity_hash = (
+        _first_value("recovery_identity_hash", candidate, row_identity)
+        or identity_profile.get("identity_hash")
+        or profile.get("recovery_identity_hash")
         or ""
     )
     return key, {
         "cell_offset": key,
         "candidate_class": candidate_class,
-        "cell_signature": str(candidate.get("cell_signature") or row_identity.get("cell_signature") or recovery_identity_values.get("cell_signature") or recovery_profile.get("cell_signature") or recovery_evidence.get("cell_signature") or ""),
-        "cell_size": _normalize_registry_numeric_string(str(candidate.get("cell_size") or row_identity.get("cell_size") or recovery_identity_values.get("cell_size") or "")) if str(candidate.get("cell_size") or row_identity.get("cell_size") or recovery_identity_values.get("cell_size") or "") else "",
-        "hbin_offset": _normalize_registry_numeric_string(str(candidate.get("hbin_offset") or row_identity.get("hbin_offset") or recovery_identity_values.get("hbin_offset") or "")) if str(candidate.get("hbin_offset") or row_identity.get("hbin_offset") or recovery_identity_values.get("hbin_offset") or "") else "",
-        "allocation_status": str(candidate.get("allocation_status") or row_identity.get("allocation_status") or recovery_identity_values.get("allocation_status") or recovery_profile.get("allocation_status") or recovery_evidence.get("allocation_status") or ""),
-        "name": str(candidate.get("name") or row_identity.get("name") or recovery_identity_values.get("name") or candidate.get("value_name") or ""),
-        "value_type": str(candidate.get("value_type") or row_identity.get("value_type") or recovery_identity_values.get("value_type") or ""),
-        "value_data_size": _normalize_registry_numeric_string(str(candidate.get("value_data_size") or row_identity.get("value_data_size") or recovery_identity_values.get("value_data_size") or "")) if str(candidate.get("value_data_size") or row_identity.get("value_data_size") or recovery_identity_values.get("value_data_size") or "") else "",
+        "cell_signature": str(_first_value("cell_signature", *all_sources)),
+        "cell_size": _normalize_registry_numeric_string(str(_first_value("cell_size", *row_sources))),
+        "hbin_offset": _normalize_registry_numeric_string(str(_first_value("hbin_offset", *row_sources))),
+        "allocation_status": str(_first_value("allocation_status", *all_sources)),
+        "name": str(_first_value("name", *row_sources) or candidate.get("value_name") or ""),
+        "value_type": str(_first_value("value_type", *row_sources)),
+        "value_data_size": _normalize_registry_numeric_string(str(_first_value("value_data_size", *row_sources))),
         "data_preview_sha256": data_preview_sha256,
         "parent_key_path": normalize_registry_key_path(parent_key_path),
-        "parent_key_confidence": str(candidate.get("parent_key_confidence") or row_identity.get("parent_key_confidence") or recovery_identity_values.get("parent_key_confidence") or recovery_profile.get("parent_confidence") or recovery_evidence.get("parent_confidence") or ""),
-        "allocator_context_hash": str(candidate.get("allocator_context_hash") or row_identity.get("allocator_context_hash") or recovery_identity_values.get("allocator_context_hash") or recovery_profile.get("allocator_context_hash") or recovery_evidence.get("allocator_context_hash") or ""),
-        "allocator_neighbor_context_hash": str(candidate.get("allocator_neighbor_context_hash") or row_identity.get("allocator_neighbor_context_hash") or recovery_identity_values.get("allocator_neighbor_context_hash") or recovery_profile.get("allocator_neighbor_context_hash") or recovery_evidence.get("allocator_neighbor_context_hash") or ""),
-        "recovery_identity_hash": str(candidate.get("recovery_identity_hash") or row_identity.get("recovery_identity_hash") or recovery_identity.get("identity_hash") or recovery_profile.get("recovery_identity_hash") or ""),
+        "parent_key_confidence": str(parent_key_confidence),
+        "allocator_context_hash": str(_first_value("allocator_context_hash", *all_sources)),
+        "allocator_neighbor_context_hash": str(_first_value("allocator_neighbor_context_hash", *all_sources)),
+        "recovery_identity_hash": str(recovery_identity_hash),
     }
 
 
 def _registry_row_payload(record: Mapping[str, object]) -> Mapping[str, object]:
     """Accept flat registry exports and RapidTriage artifact rows with nested details."""
 
-    details = record.get("details") if isinstance(record.get("details"), Mapping) else {}
+    details = mapping_or_empty(record.get("details"))
     if not details:
         return record
     flattened = dict(details)
@@ -430,7 +361,7 @@ def _registry_row_payload(record: Mapping[str, object]) -> Mapping[str, object]:
 
 
 def _normalize_registry_numeric_string(value: str) -> str:
-    text = str(value or "").strip()
+    text = value.strip()
     if not text:
         return ""
     try:
