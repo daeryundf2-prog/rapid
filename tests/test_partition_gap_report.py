@@ -12,6 +12,7 @@ import tempfile
 import unittest
 import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 from rapidtriage.core import e01_native
 
@@ -171,6 +172,38 @@ class ReportedRangeTests(unittest.TestCase):
         image.write_bytes(b"\x55" * (40 * SECTOR))
         row = {"start_sector": 0, "sector_count": 0, "sector_size_bytes": SECTOR, "size_bytes": 0, "whole_volume_filesystem": True}
         self.assertEqual(self.facts(image, [row])["lines"], [])
+
+    def test_sectors_past_the_end_of_a_cut_image_are_not_called_empty(self) -> None:
+        image = self.root / "cut.dd"
+        data = _mbr_image(300, part_start=100, part_count=50)
+        image.write_bytes(data[: 120 * SECTOR])
+        partitions = [{"start_sector": start, "sector_count": 50, "sector_size_bytes": SECTOR} for start in (100, 200)]
+        facts = self.facts(image, partitions)
+        before, between = facts["gaps"]
+        self.assertEqual((before["has_data"], before["unread_sector_count"]), (False, 0))
+        self.assertEqual((between["start_sector"], between["has_data"], between["unread_sector_count"]), (150, None, 50))
+        self.assertIn("데이터 없음", facts["lines"][0])
+        self.assertNotIn("데이터 없음", facts["lines"][1])
+        self.assertIn("읽지 못한 섹터 50개", facts["lines"][1])
+
+    def test_unreadable_chunk_keeps_the_rest_of_the_report(self) -> None:
+        """libewf raises for a chunk it cannot decode; only the sectors of that read are unknown."""
+        image = self.root / "disk.dd"
+        data = _mbr_image(300, part_start=100, part_count=50)
+        data[5 * SECTOR] = data[299 * SECTOR] = 0xFF
+        image.write_bytes(data)
+        read = e01_native.RawMediaHandle.read
+
+        def damaged(handle: object, size: int = -1) -> bytes:
+            if handle._position // SECTOR == 41:
+                raise OSError("unable to read chunk")
+            return read(handle, size)
+
+        with patch.object(e01_native.RawMediaHandle, "read", damaged), patch.object(e01_native.partition_gaps, "GAP_SCAN_CHUNK_SECTORS", 40):
+            facts = self.facts(image)
+        before, after = facts["gaps"]
+        self.assertEqual((before["has_data"], before["nonzero_sector_count"], before["unread_sector_count"]), (True, 1, 40))
+        self.assertEqual((after["last_nonzero_sector"], after["unread_sector_count"]), (299, 0))
 
 
 if __name__ == "__main__":
