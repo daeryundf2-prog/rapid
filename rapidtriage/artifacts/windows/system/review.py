@@ -40,7 +40,7 @@ def system_review_fields(
         "system_validation_matrix": system_validation_matrix(artifact_family, validation_checks),
         "system_report_grade_assessment": system_report_grade_assessment(artifact_family, validation_checks),
         "system_native_capabilities": dict(SYSTEM_NATIVE_CAPABILITIES),
-        # WHY: holds the key's place in the row; with_system_deep_parser_manifest fills in the value.
+        # WHY: keeps this key's place in the evidence row; with_system_deep_parser_manifest fills in the value.
         "commercial_uplift_evidence": {},
         "forensic_review": system_forensic_review(artifact_family, primary_evidence, validation_checks),
     }

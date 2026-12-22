@@ -33,6 +33,19 @@ def allowed_counts(entries):
     return counts
 
 
+def grown(before, after):
+    """Added entries that do not replace the same rule, function and expression gone from another file."""
+
+    def without_path(counts):
+        totals = Counter()
+        for site, count in counts.items():
+            rule, _, scope, digest = site.split("|")
+            totals[rule, scope, digest] += count
+        return totals
+
+    return without_path(after - before) - without_path(before - after)
+
+
 class ForensicLintTests(unittest.TestCase):
     def test_repository_and_allowlist(self):
         expected = allowed_counts(
@@ -62,9 +75,16 @@ class ForensicLintTests(unittest.TestCase):
                     ["git", "show", f"{base}:{ALLOWLIST.as_posix()}"], cwd=ROOT
                 )
                 self.assertFalse(
-                    expected - allowed_counts(json.loads(original)),
+                    grown(allowed_counts(json.loads(original)), expected),
                     "Allow-list may only shrink",
                 )
+
+    def test_an_entry_may_follow_its_function_to_another_file_but_not_multiply(self):
+        old, moved, copy = (f"split-open|rapidtriage/artifacts/{name}.py|collect|abc" for name in "xyz")
+        self.assertFalse(grown(Counter({old: 1}), Counter({moved: 1})))
+        self.assertTrue(grown(Counter({old: 1}), Counter({old: 1, moved: 1})))
+        self.assertTrue(grown(Counter({old: 1}), Counter({moved: 1, copy: 1})))
+        self.assertTrue(grown(Counter({old: 1}), Counter({moved.replace("abc", "def"): 1})))
 
     def test_receipt_sinks_use_the_execution_result(self):
         examples = [

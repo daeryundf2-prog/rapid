@@ -111,7 +111,7 @@
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
   ],
-  "split-open|rapidtriage/artifacts/mobile/collector.py|collect_ios_plist_metadata|ccd482404571351e9a75": [
+  "split-open|rapidtriage/artifacts/mobile/collector/ios_sources.py|collect_ios_plist_metadata|ccd482404571351e9a75": [
     1,
     "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
   ],
@@ -203,19 +203,19 @@
     1,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
   ],
-  "split-open|rapidtriage/artifacts/windows/os_account.py|collect_sam_hive_candidates|fd30ff8aa82f924c97f6": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
   "split-open|rapidtriage/artifacts/windows/os_account/sam_candidates.py|collect_sam_hive_candidates|cbbeece60de47abc8502": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
-  "split-open|rapidtriage/artifacts/windows/recent_files.py|jump_list_metadata|205b03151fd66d4f239a": [
-    3,
+  "split-open|rapidtriage/artifacts/windows/os_account/sam_candidates.py|collect_sam_hive_candidates|fd30ff8aa82f924c97f6": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/recent_files/jumplist.py|jump_list_metadata|205b03151fd66d4f239a": [
+    1,
     "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
   ],
-  "split-open|rapidtriage/artifacts/windows/recent_files.py|parse_lnk_metadata|205b03151fd66d4f239a": [
+  "split-open|rapidtriage/artifacts/windows/recent_files/lnk.py|parse_lnk_metadata|205b03151fd66d4f239a": [
     1,
     "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
   ],
@@ -235,21 +235,9 @@
     1,
     "The signature and candidate scan use a bounded prefix while the whole-file SHA-256 reopens the path. A replacement can invalidate their association."
   ],
-  "split-open|rapidtriage/artifacts/windows/system.py|build_activity_style_record|37f8c8cb672e6f7d776e": [
+  "split-open|rapidtriage/artifacts/windows/system/app_activity.py|build_activity_style_record|37f8c8cb672e6f7d776e": [
     1,
     "The schema inventory probes the SQLite header separately from the whole-file digest."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system.py|build_windows_recall_database_record|a6494587f9f1f76648d1": [
-    1,
-    "The SQLite header probe and schema snapshot precede a separate whole-file digest."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system.py|collect_wer_reports|bd411f7d3c7fe99e550c": [
-    1,
-    "Report fields are parsed before the source is hashed for the inventory and normalized records."
-  ],
-  "split-open|rapidtriage/artifacts/windows/system.py|collect_wmi_repository|4368e0c76e807c10ecca": [
-    1,
-    "Candidate strings and pivots use a bounded prefix while the inventory and pivot records hash the full source separately."
   ],
   "split-open|rapidtriage/artifacts/windows/system/bits.py|collect_bits_qmgr_artifacts|14aef8f7bebfee179ea4": [
     1,
@@ -286,6 +274,10 @@
   "split-open|rapidtriage/artifacts/windows/system/profile_attribution.py|profile_sid_candidates|6f2272458299a86be4d3": [
     1,
     "Native hive and text export readers run on mutually exclusive filename branches. The rule pairs their path arguments across branches."
+  ],
+  "split-open|rapidtriage/artifacts/windows/system/recall.py|build_windows_recall_database_record|a6494587f9f1f76648d1": [
+    1,
+    "The SQLite header probe and schema snapshot precede a separate whole-file digest."
   ],
   "split-open|rapidtriage/artifacts/windows/system/recall.py|build_windows_recall_snapshot_record|c2c3b320792c92c43759": [
     1,

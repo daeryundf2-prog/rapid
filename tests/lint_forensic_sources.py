@@ -278,8 +278,8 @@ MAY_WRITE_ENGINE = re.compile(
 )
 
 
-def visible_prefix_readers(path, source, parameters):
-    if not parameters:
+def visible_prefix_readers(path, source, parameters, imported):
+    if not parameters and not imported:
         return {}
     module = symtable.symtable(source, path, "exec")
     readers = {}
@@ -292,6 +292,8 @@ def visible_prefix_readers(path, source, parameters):
                 parameter = globals_.get(key)
             elif symbol.is_free() or symbol.is_nonlocal():
                 parameter = enclosing.get(key)
+            elif table is module and symbol.is_imported():
+                parameter = imported.get(key)
             else:
                 declarations = symbol.get_namespaces()
                 parameter = (
@@ -314,15 +316,74 @@ def visible_prefix_readers(path, source, parameters):
     return readers
 
 
-def analyze(path, source, collector):
-    collector = bool(collector and MAY_HASH.search(source))
+def helper_role(scope, nodes):
+    """Whether a function hashes its first argument, and that argument's name if it reads a prefix of it."""
+    first = scope.args.args[0].arg
+    calls = [n for n in nodes if isinstance(n, ast.Call)]
+    hashes = any(
+        name(n.func) in HASHERS and name(source_arg(n)) == first for n in calls
+    )
+    reads_prefix = any(
+        isinstance(n.func, ast.Name)
+        and n.func.id == "read_prefix"
+        and isinstance(arg := source_arg(n), ast.Name)
+        and arg.id == first
+        for n in calls
+    )
+    return hashes, first if reads_prefix else None
+
+
+@cache
+def module_helpers(path):
+    """Top-level helpers of one module: hash wrappers, and prefix readers with their path parameter."""
+    wrappers, prefix_readers = set(), {}
+    for scope in ast.parse(path.read_text(encoding="utf-8")).body:
+        if isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)) and scope.args.args:
+            nodes = [n for statement in scope.body for n in own_nodes(statement)]
+            hashes, parameter = helper_role(scope, nodes)
+            if hashes:
+                wrappers.add(scope.name)
+            if parameter:
+                prefix_readers[scope.name] = parameter
+    return wrappers, prefix_readers
+
+
+def own_nodes(statement):
+    if not isinstance(statement, SCOPES):
+        yield statement
+        for child in ast.iter_child_nodes(statement):
+            yield from own_nodes(child)
+
+
+def imported_helpers(file, source):
+    """Helpers a module takes from the other modules of the same split collector package."""
+    wrappers, prefix_readers = set(), {}
+    for node in ast.parse(source).body:
+        if not isinstance(node, ast.ImportFrom) or node.level != 1 or not node.module:
+            continue
+        sibling = file.parent / f"{node.module}.py"
+        if not sibling.is_file():
+            continue
+        hashing, prefixes = module_helpers(sibling)
+        for item in node.names:
+            local = item.asname or item.name
+            if item.name in hashing:
+                wrappers.add(local)
+            if item.name in prefixes:
+                prefix_readers[local] = prefixes[item.name]
+    return wrappers, prefix_readers
+
+
+def analyze(path, source, collector, imported=(frozenset(), {})):
+    imported_wrappers, imported_prefix_readers = imported
+    collector = bool(collector and (MAY_HASH.search(source) or imported_wrappers))
     engine = bool(MAY_WRITE_ENGINE.search(source))
     if not collector and not engine:
         return
     lines = source.splitlines()
     scopes = [(ast.parse(source), "<module>")]
     nodes_by_scope = []
-    wrappers = set()
+    wrappers = set(imported_wrappers)
     prefix_readers = {}
     for scope, symbol in scopes:
         nodes = []
@@ -356,20 +417,14 @@ def analyze(path, source, collector):
             and isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef))
             and scope.args.args
         ):
-            first = scope.args.args[0].arg
-            for n in nodes:
-                if not isinstance(n, ast.Call):
-                    continue
-                if name(n.func) in HASHERS and name(source_arg(n)) == first:
-                    wrappers.add(scope.name)
-                if (
-                    isinstance(n.func, ast.Name)
-                    and n.func.id == "read_prefix"
-                    and isinstance(arg := source_arg(n), ast.Name)
-                    and arg.id == first
-                ):
-                    prefix_readers[scope.name, scope.lineno] = first
-    readers = visible_prefix_readers(path, source, prefix_readers)
+            hashes, parameter = helper_role(scope, nodes)
+            if hashes:
+                wrappers.add(scope.name)
+            if parameter:
+                prefix_readers[scope.name, scope.lineno] = parameter
+    readers = visible_prefix_readers(
+        path, source, prefix_readers, imported_prefix_readers
+    )
     for scope, symbol, nodes, check_engine in nodes_by_scope:
         scope_key = (scope.name, scope.lineno) if isinstance(scope, SCOPES) else None
         yield from scope_findings(
@@ -433,9 +488,18 @@ def collector_clock_findings(directory):
 
 def repository_findings():
     package = ROOT / "rapidtriage"
+    # WHY: every other folder below artifacts/ is one collector split into modules, so a hash and a
+    # second read of the same evidence can sit in two files.
+    collections = {package / "artifacts" / sub for sub in ("", "windows", "mobile")}
     for file in sorted(package.rglob("*.py")):
         source = file.read_text(encoding="utf-8")
         collector = file.is_relative_to(package / "artifacts")
         if collector or MAY_WRITE_ENGINE.search(source):
-            yield from analyze(file.relative_to(ROOT).as_posix(), source, collector)
+            split = collector and file.parent not in collections
+            yield from analyze(
+                file.relative_to(ROOT).as_posix(),
+                source,
+                collector,
+                imported_helpers(file, source) if split else (frozenset(), {}),
+            )
     yield from collector_clock_findings(package / "artifacts")
