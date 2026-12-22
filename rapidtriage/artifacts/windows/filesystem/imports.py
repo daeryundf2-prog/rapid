@@ -31,7 +31,7 @@ from .source_files import (
     _ImportSnapshot,
     file_hashes,
 )
-from .values import truthy
+from .values import exported_deleted_hint
 
 SUPPORTED_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
 MFT_HINTS = ("mft", "mftexcmd", "$mft")
@@ -191,7 +191,7 @@ def build_filesystem_record(
     file_path = str(first_value(lowered, "fullpath", "path", "filename", "name") or "")
     record_number = str(first_value(lowered, "entrynumber", "recordnumber", "filerecordnumber", "frn") or "")
     parent_reference = str(first_value(lowered, "parententrynumber", "parentfrn", "parentfilereference") or "")
-    deleted = truthy(first_value(lowered, "deleted", "isinuse", "inuse", "flags"))
+    deleted = exported_deleted_hint(family, lowered)
     timestamp = str(
         first_value(
             lowered,
@@ -219,7 +219,7 @@ def build_filesystem_record(
         "parent_reference": parent_reference,
         "file_path": file_path,
         "timestamp": timestamp,
-        "deleted_hint": deleted if family == "mft" else False,
+        "deleted_hint": deleted,
         "reason": str(first_value(lowered, "reason", "reasonflags", "usnreason") or ""),
         "raw": dict(row),
         "raw_preview": json.dumps(row, ensure_ascii=False, sort_keys=True)[:2000],

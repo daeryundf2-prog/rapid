@@ -206,6 +206,16 @@ def normalize_ntfs_deleted(value: object) -> str:
     return text
 
 
+def normalize_ntfs_deleted_from_in_use(value: object) -> str:
+    """Deleted state of an "in use"/"allocated" column: yes/no is inverted, a word that names the state is kept."""
+    answer = normalize_field_value(value)
+    if answer in {"1", "true", "yes", "y"}:
+        return "false"
+    if answer in {"0", "false", "no", "n"}:
+        return "true"
+    return normalize_ntfs_deleted(value)
+
+
 def normalize_ntfs_list(value: object) -> str:
     if value in (None, ""):
         return ""

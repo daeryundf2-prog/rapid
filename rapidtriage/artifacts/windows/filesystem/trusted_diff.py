@@ -184,12 +184,12 @@ def normalized_deleted_state(fields: Mapping[str, object]) -> str:
     in_use_value = first_value(fields, "in_use", "inuse", "isinuse", "allocated", "isallocated")
     if in_use_value in (None, ""):
         return ""
-    state = normalize_bool_text(in_use_value)
-    if state == "true":
+    answer = str(in_use_value).strip().lower()
+    if answer in {"true", "yes", "y", "1"}:
         return "false"
-    if state == "false":
+    if answer in {"false", "no", "n", "0"}:
         return "true"
-    return state
+    return normalize_bool_text(in_use_value)
 
 
 def normalize_bool_text(value: object) -> str:

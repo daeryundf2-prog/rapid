@@ -6,6 +6,7 @@ from collections.abc import Mapping, Sequence
 
 from .field_aliases import (
     MFT_FIELD_ALIASES,
+    MFT_IN_USE_ALIASES,
     USN_FIELD_ALIASES,
     USN_STATE_REPLAY_FIELD_ALIASES,
 )
@@ -17,6 +18,7 @@ from .normalize import (
     normalize_hash_value,
     normalize_key,
     normalize_ntfs_deleted,
+    normalize_ntfs_deleted_from_in_use,
     normalize_ntfs_file_name,
     normalize_ntfs_list,
     ntfs_int_value,
@@ -113,7 +115,9 @@ def mft_normalized_fields(row: Mapping[str, object]) -> dict[str, str]:
         elif canonical == "file_path":
             value = ntfs_path_value(row, aliases)
         elif canonical == "deleted":
-            value = normalize_ntfs_deleted(first_value(row, aliases))
+            value = normalize_ntfs_deleted(first_value(row, aliases)) or normalize_ntfs_deleted_from_in_use(
+                first_value(row, MFT_IN_USE_ALIASES)
+            )
         elif canonical == "attribute_types":
             value = normalize_ntfs_list(first_value(row, aliases))
         elif canonical == "resident_data_sha256":
