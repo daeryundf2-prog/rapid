@@ -33,6 +33,7 @@ class _TextLayout:
         self.out: list[str] = []
         self.line_x = 0.0
         self.line_y = 0.0
+        self.pen_x = 0.0
         self.scale = 1.0
         self.font_size = 1.0
         self.last_y: float | None = None
@@ -43,19 +44,22 @@ class _TextLayout:
         return max(0.1, abs(self.font_size * self.scale))
 
     def begin_text(self) -> None:
-        self.line_x = self.line_y = 0.0
+        self.line_x = self.line_y = self.pen_x = 0.0
         self.scale = 1.0
 
     def move(self, tx: float, ty: float) -> None:
         self.line_x += tx * self.scale
         self.line_y += ty * self.scale
+        self.pen_x = self.line_x
 
     def set_matrix(self, a: float, e: float, f: float) -> None:
         self.scale = abs(a) or 1.0
         self.line_x, self.line_y = e, f
+        self.pen_x = e
 
     def newline(self) -> None:
         self.out.append("\n")
+        self.pen_x = self.line_x
         self.last_y = None
         self.last_end_x = None
 
@@ -65,12 +69,11 @@ class _TextLayout:
         if self.last_y is not None:
             if abs(self.line_y - self.last_y) > max(1.0, self.size * 0.5):
                 self.out.append("\n")
-            elif self.last_end_x is not None and self.line_x - self.last_end_x > self.size * 0.6:
+            elif self.last_end_x is not None and self.pen_x - self.last_end_x > self.size * 0.6:
                 self.out.append(" ")
         self.out.append(text)
         self.last_y = self.line_y
-        self.last_end_x = self.line_x + len(text) * self.size * 0.5
-        self.line_x = self.last_end_x
+        self.last_end_x = self.pen_x = self.pen_x + len(text) * self.size * 0.5
 
 
 def _pdf_content_text(content: bytes, fonts: Mapping[bytes, _PdfFont], default_font: _PdfFont) -> str:

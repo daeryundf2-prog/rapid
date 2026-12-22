@@ -90,6 +90,12 @@ class ContentTests(unittest.TestCase):
         )
         self.assertEqual(one_page(content), "Name Kim\nsecond (2)\nthird\nfourth\nfifth")
 
+    def test_td_counts_from_the_line_start_not_from_the_end_of_the_shown_text(self) -> None:
+        """9.4.2 Table 108: Td moves "to the start of the next line, offset from the start of the current line"."""
+        self.assertEqual(one_page(b"BT /F1 10 Tf 72 720 Td (Agree) Tj 25 0 Td (ment) Tj ET"), "Agreement")
+        self.assertEqual(one_page(b"BT /F1 10 Tf 72 720 Td (a) Tj 6 0 Td (b) Tj 6 0 Td (c) Tj 20 0 Td (d) Tj ET"), "abc d")
+        self.assertEqual(one_page(b"BT /F1 10 Tf 72 720 Td (first line) Tj T* (se) Tj 10 0 Td (cond) Tj ET"), "first line\nsecond")
+
     def test_kerned_array_joins_letters_and_keeps_word_gaps(self) -> None:
         """9.4.3 TJ: a negative number (thousandths) moves right; a kern joins, a word space separates; a positive one moves left."""
         self.assertEqual(one_page(b"BT /F1 10 Tf 72 720 Td [(W) 80 (ord) -278 <6F6E65> -20 (s)] TJ ET"), "Word ones")
