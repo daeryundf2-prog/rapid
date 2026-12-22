@@ -123,12 +123,15 @@ def parse_ics_time(value: str, params: Mapping[str, str]) -> tuple[str, bool, st
     try:
         from zoneinfo import ZoneInfo
 
-        return iso(moment.replace(tzinfo=ZoneInfo(zone))), False, tzid, "converted"
+        converted = iso(moment.replace(tzinfo=ZoneInfo(zone)))
+        if converted:
+            return converted, False, tzid, "converted"
     except (ImportError, ValueError, KeyError, OSError):
         pass
     offset = fallback_utc_offset(zone, moment)
-    if offset is not None:
-        return iso(moment.replace(tzinfo=dt.timezone(offset))), False, tzid, "converted-offset-table"
+    converted = iso(moment.replace(tzinfo=dt.timezone(offset))) if offset is not None else ""
+    if converted:
+        return converted, False, tzid, "converted-offset-table"
     return moment.isoformat(), False, f"{tzid} (변환 안 함)", "unconverted"
 
 

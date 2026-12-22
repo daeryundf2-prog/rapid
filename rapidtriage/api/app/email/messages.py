@@ -7,14 +7,13 @@ import hashlib
 import re
 from collections.abc import Mapping
 from datetime import datetime, timezone
-from email import policy
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlparse
 
 from ....artifacts.email import attachment_payloads, message_body_parts
 from ....core.docs import redact_document_text
+from ....core.mail_decoding import MAIL_POLICY, parse_mail_date
 from ..constants import (
     EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
     EMAIL_BODY_PREVIEW_CHARS,
@@ -79,7 +78,7 @@ def parse_mbox_messages_with_diagnostics(source_path: Path) -> tuple[list[EmailS
         if len(parse_chunk) > EMAIL_PREVIEW_MESSAGE_MAX_BYTES:
             parse_chunk = parse_chunk[:EMAIL_PREVIEW_MESSAGE_MAX_BYTES]
             message_size_truncated_count += 1
-        messages.append(EmailSource(email.message_from_bytes(parse_chunk, policy=policy.default), parse_chunk, chunk_offset))
+        messages.append(EmailSource(email.message_from_bytes(parse_chunk, policy=MAIL_POLICY), parse_chunk, chunk_offset))
         if len(messages) >= EMAIL_PREVIEW_MESSAGE_LIMIT:
             break
     diagnostics.update(
@@ -113,7 +112,7 @@ def read_email_messages_with_diagnostics(source_path: Path, suffix: str) -> tupl
                 "parsed_message_count": 1,
             }
         )
-        return [EmailSource(email.message_from_bytes(parse_raw, policy=policy.default), parse_raw, 0)], diagnostics
+        return [EmailSource(email.message_from_bytes(parse_raw, policy=MAIL_POLICY), parse_raw, 0)], diagnostics
     return parse_mbox_messages_with_diagnostics(source_path)
 
 
@@ -222,8 +221,7 @@ def parsed_message_date(message: Mapping[str, object]) -> datetime | None:
     raw = str(message.get("date") or "").strip()
     if not raw:
         return None
-    try:
-        parsed = parsedate_to_datetime(raw)
-    except (TypeError, ValueError, IndexError):
+    parsed = parse_mail_date(raw)
+    if parsed is None:
         return None
     return parsed if parsed.tzinfo else parsed.replace(tzinfo=timezone.utc)

@@ -7,9 +7,9 @@ import hashlib
 import re
 from collections.abc import Mapping, Sequence
 from email import policy
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+from ...core.mail_decoding import MAIL_HEADER_FACTORY, parse_mail_date
 from .constants import EXPORT_TEXT_LIMIT, TOOL_TIME_FORMATS
 
 
@@ -37,7 +37,7 @@ class _MemoHeaderPolicy(policy.EmailPolicy):
         return parsed
 
 
-HEADER_POLICY = _MemoHeaderPolicy(header_factory=policy.default.header_factory)
+HEADER_POLICY = _MemoHeaderPolicy(header_factory=MAIL_HEADER_FACTORY)
 
 
 # --- shared text helpers ---------------------------------------------------------------
@@ -102,17 +102,18 @@ def parse_tool_time(value: str) -> str:
         if utc:
             moment = moment.replace(tzinfo=dt.timezone.utc)
         return iso(moment)
-    try:
-        moment = parsedate_to_datetime(text)
-    except (TypeError, ValueError, IndexError):
-        return ""
+    moment = parse_mail_date(text)
     return iso(moment) if moment is not None else ""
 
 
 def iso(moment: dt.datetime) -> str:
-    if moment.tzinfo is not None:
+    """ISO-8601, an aware time as UTC ``Z``; ``""`` when its UTC instant is outside years 1-9999."""
+    if moment.tzinfo is None:
+        return moment.isoformat()
+    try:
         return moment.astimezone(dt.timezone.utc).isoformat().replace("+00:00", "Z")
-    return moment.isoformat()
+    except OverflowError:
+        return ""
 
 
 def safe_folder(parts: Sequence[str]) -> str:

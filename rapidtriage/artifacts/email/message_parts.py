@@ -9,8 +9,9 @@ from collections.abc import Iterable, Mapping
 from datetime import timezone
 from email import policy
 from email.message import EmailMessage
-from email.utils import getaddresses, parseaddr, parsedate_to_datetime
+from email.utils import getaddresses, parseaddr
 
+from ...core.mail_decoding import MAIL_POLICY, parse_mail_date
 from .._shared import sha256_text
 from .constants import (
     EMAIL_ATTACHMENT_PREVIEW_BYTES,
@@ -191,7 +192,7 @@ def enclosed_message_bytes(
     if raw is not None and span is not None:
         candidate = raw[span[0] : span[1]]
         try:
-            same = email.message_from_bytes(candidate, policy=policy.default).as_bytes() == enclosed.as_bytes()
+            same = email.message_from_bytes(candidate, policy=MAIL_POLICY).as_bytes() == enclosed.as_bytes()
         except (LookupError, UnicodeError, ValueError, TypeError):
             same = False
         if same:
@@ -315,12 +316,15 @@ def normalize_thread_subject(subject: str) -> str:
 
 
 def email_date_to_utc(value: str) -> str:
+    """ISO-8601 UTC; ``""`` when ``value`` is no date or its UTC instant is outside years 1-9999."""
     if not value:
         return ""
-    try:
-        parsed = parsedate_to_datetime(value)
-    except (TypeError, ValueError, IndexError, OverflowError):
+    parsed = parse_mail_date(value)
+    if parsed is None:
         return ""
     if parsed.tzinfo is None:
         return parsed.isoformat()
-    return parsed.astimezone(timezone.utc).isoformat()
+    try:
+        return parsed.astimezone(timezone.utc).isoformat()
+    except OverflowError:
+        return ""

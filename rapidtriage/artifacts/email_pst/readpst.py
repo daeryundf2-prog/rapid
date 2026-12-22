@@ -8,9 +8,9 @@ import os
 import re
 from collections.abc import Mapping
 from email.message import EmailMessage
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+from ...core.mail_decoding import parse_mail_date
 from ...core.models import ArtifactRecord
 from ...core.triage_rules.email import folder_is_deleted
 from .calendar import parse_ics_events, parse_vcards
@@ -68,10 +68,7 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str) -> dict[st
     attachments = mime_attachments(message)
     date_text = str(header_text(message, "Date") or "")
     status = str(header_text(message, "Status") or "") + str(header_text(message, "X-Status") or "")
-    try:
-        parsed = parsedate_to_datetime(date_text) if date_text else None
-    except (TypeError, ValueError, IndexError):
-        parsed = None
+    parsed = parse_mail_date(date_text) if date_text else None
     sender = str(header_text(message, "From") or "")
     return {
         "from": sender,

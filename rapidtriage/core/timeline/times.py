@@ -123,7 +123,12 @@ def normalize_event_time(
     if not local and _OFFSET_LABEL_RE.match(tz_label):
         if not has_offset and text:
             applied_offset = _parse_offset_label(tz_label)
-            parsed = parsed.replace(tzinfo=dt.timezone(applied_offset)).astimezone(dt.timezone.utc)
+            try:
+                parsed = parsed.replace(tzinfo=dt.timezone(applied_offset)).astimezone(dt.timezone.utc)
+            except OverflowError:
+                if stats is not None:
+                    stats.unparseable[field_path] += 1
+                return None
         source_timezone = tz_label
         tz_label = "UTC"
         if stats is not None:

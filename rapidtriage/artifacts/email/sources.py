@@ -8,11 +8,11 @@ import plistlib
 import re
 from collections.abc import Iterable, Iterator, Mapping
 from datetime import datetime
-from email import policy
 from pathlib import Path
 from typing import BinaryIO
 from xml.parsers.expat import ExpatError
 
+from ...core.mail_decoding import MAIL_POLICY
 from ...core.models import ArtifactRecord
 from .._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal, read_prefix
 from ..email_pst import collect_ics_file, collect_outlook_container
@@ -86,7 +86,7 @@ def collect_eml(path: Path) -> Iterable[ArtifactRecord]:
         yield source
         return
     data = source.read()
-    message = email.message_from_bytes(data, policy=policy.default)
+    message = email.message_from_bytes(data, policy=MAIL_POLICY)
     yield build_message_record(path, source.hashes, 0, message, source_format="eml", raw=data)
 
 
@@ -96,7 +96,7 @@ def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
         yield source
         return
     data, container = split_emlx(source.read())
-    message = email.message_from_bytes(data, policy=policy.default)
+    message = email.message_from_bytes(data, policy=MAIL_POLICY)
     yield build_message_record(
         path,
         source.hashes,
@@ -115,7 +115,7 @@ def collect_maildir_message(path: Path) -> Iterable[ArtifactRecord]:
         yield source
         return
     data = source.read()
-    message = email.message_from_bytes(data, policy=policy.default)
+    message = email.message_from_bytes(data, policy=MAIL_POLICY)
     yield build_message_record(path, source.hashes, 0, message, source_format="maildir", raw=data)
 
 
@@ -151,7 +151,7 @@ def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
                 chunk = chunk[line_end + 1 :] if line_end >= 0 else b""
             if not chunk.strip():
                 continue
-            message = email.message_from_bytes(chunk, policy=policy.default)
+            message = email.message_from_bytes(chunk, policy=MAIL_POLICY)
             yield build_message_record(
                 path, source.hashes, emitted, message, source_format="mbox", raw=chunk, raw_offset=chunk_offset
             )

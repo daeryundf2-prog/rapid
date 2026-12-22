@@ -404,7 +404,10 @@ def normalize_timestamp(value: str) -> str:
         return ""
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=dt.timezone.utc)
-    return parsed.astimezone(dt.timezone.utc).isoformat()
+    try:
+        return parsed.astimezone(dt.timezone.utc).isoformat()
+    except OverflowError:
+        return ""
 
 
 def timestamp_to_epoch(value: str) -> float:

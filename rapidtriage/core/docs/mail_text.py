@@ -4,18 +4,18 @@ from __future__ import annotations
 
 import email
 import re
-from email import policy
 from email.message import EmailMessage
 from pathlib import Path
 
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
+from ..mail_decoding import MAIL_POLICY
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
 
 
 def _extract_eml_text(path: Path) -> str:
-    message = email.message_from_bytes(read_document_bytes(path), policy=policy.default)
+    message = email.message_from_bytes(read_document_bytes(path), policy=MAIL_POLICY)
     return _email_message_to_text(message)
 
 
@@ -28,7 +28,7 @@ def _extract_mbox_text(path: Path, *, message_limit: int = 25) -> str:
             chunk = chunk.split(b"\n", 1)[1] if b"\n" in chunk else b""
         if not chunk.strip():
             continue
-        message = email.message_from_bytes(chunk, policy=policy.default)
+        message = email.message_from_bytes(chunk, policy=MAIL_POLICY)
         texts.append(_email_message_to_text(message))
     return "\n\n".join(text for text in texts if text)
 

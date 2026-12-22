@@ -216,7 +216,10 @@ def wer_time_to_iso(value: str) -> str:
         # Text times without an offset are not documented as UTC: keep them
         # naive (timezone unknown) instead of assuming UTC or the host zone.
         return parsed.isoformat()
-    return parsed.astimezone(dt.timezone.utc).isoformat()
+    try:
+        return parsed.astimezone(dt.timezone.utc).isoformat()
+    except OverflowError:
+        return ""
 
 
 MINIDUMP_SIGNATURE = b"MDMP"

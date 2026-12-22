@@ -5,8 +5,8 @@ from __future__ import annotations
 import email
 import re
 from collections.abc import Mapping
-from email import policy
 
+from ...core.mail_decoding import MAIL_POLICY
 from .._shared import mapping_field, optional_text, sha256_text
 from .classification import service_from_path
 from .constants import CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT
@@ -22,7 +22,7 @@ def extract_mbox_message_rows(data: bytes) -> list[Mapping[str, object]]:
             chunk = chunk.split(b"\n", 1)[1] if b"\n" in chunk else b""
         if not chunk.strip():
             continue
-        message = email.message_from_bytes(chunk, policy=policy.default)
+        message = email.message_from_bytes(chunk, policy=MAIL_POLICY)
         rows.append(
             {
                 "subject": optional_text(message.get("subject", "")),
