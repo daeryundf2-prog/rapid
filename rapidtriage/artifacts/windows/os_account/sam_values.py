@@ -171,7 +171,3 @@ def apply_sam_binary_decoded_fields(hint: dict[str, object], field_name: str, de
             hint["user_name"] = layout_fields["user_name"]
         if not hint.get("profile_path") and layout_fields.get("profile_path"):
             hint["profile_path"] = layout_fields["profile_path"]
-        strings = decoded.get("string_candidates") if isinstance(decoded.get("string_candidates"), list) else []
-        if strings:
-            if not hint.get("user_name"):
-                hint["user_name"] = strings[0]

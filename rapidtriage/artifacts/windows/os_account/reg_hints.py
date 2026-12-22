@@ -118,6 +118,10 @@ def parse_registry_hints(text: str) -> dict[str, object]:
 def consolidate_account_lifecycle_hints(accounts: object) -> list[dict[str, object]]:
     if not isinstance(accounts, dict):
         return []
+    names_by_rid: dict[str, set[str]] = {}
+    for account in accounts.values():
+        if isinstance(account, dict) and account_name_from_key(str(account.get("key") or "")) and account.get("rid"):
+            names_by_rid.setdefault(str(account["rid"]), set()).add(str(account["user_name"]).lower())
     merged: dict[tuple[str, str], dict[str, object]] = {}
     for account in accounts.values():
         if not isinstance(account, dict):
@@ -125,8 +129,11 @@ def consolidate_account_lifecycle_hints(accounts: object) -> list[dict[str, obje
         # ProfileList and SAM name/RID keys are separate evidence. A shared name
         # alone cannot establish that they belong to the same security principal.
         key = (str(account.get("key") or ""), "")
-        if is_sam_user_key(key[0]) and account.get("rid") and account.get("user_name"):
-            key = (str(account["rid"]), str(account["user_name"]).lower())
+        if is_sam_user_key(key[0]) and account.get("rid"):
+            # WHY: the Names key holds the RID, so it names a numbered key whose V value has no readable name.
+            names = {str(account["user_name"]).lower()} if account.get("user_name") else names_by_rid.get(str(account["rid"]), set())
+            if len(names) == 1:
+                key = (str(account["rid"]), *names)
         target = merged.get(key)
         if target is None:
             # Deep copy: the summary row has already yielded these hints; the merges below must not reach them.

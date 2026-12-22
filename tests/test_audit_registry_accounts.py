@@ -204,6 +204,37 @@ class ExportedAccountControlTests(unittest.TestCase):
                 self.assertNotIn("LOCKOUT", account["uac_flags"])
 
 
+class ExportedAccountNameTests(unittest.TestCase):
+    def test_name_is_not_taken_from_other_strings_of_v(self) -> None:
+        """dissect.target sam.py user_V: the user name is the entry at 0x0C. Without it the first text in V is
+        the full name or a comment, so the account has no known name."""
+        from rapidtriage.artifacts.windows.os_account.reg_hints import (
+            parse_registry_hints,
+        )
+
+        key = "HKEY_LOCAL_MACHINE\\SAM\\SAM\\Domains\\Account\\Users\\000003E9"
+        for name, expected in (("kim", "kim"), ("", "")):
+            raw = sam_v(user_name=name.encode("utf-16-le"), full_name="Backup operator".encode("utf-16-le"))
+            text = f'Windows Registry Editor Version 5.00\r\n\r\n[{key}]\r\n"V"=hex:{octets(raw)}\r\n'
+            with self.subTest(name=name):
+                account = parse_registry_hints(text)["account_lifecycle_hints"][key]
+                self.assertEqual(account["user_name"], expected)
+                self.assertIn("Backup operator", str(account["sam_binary_fields"]["V"]))
+
+    def test_names_key_names_the_account_with_its_rid(self) -> None:
+        """The type of the default value of ``Users\\Names\\<name>`` is the RID, so both keys are one account."""
+        from rapidtriage.artifacts.windows.os_account.reg_hints import (
+            consolidate_account_lifecycle_hints,
+            parse_registry_hints,
+        )
+
+        users = "HKEY_LOCAL_MACHINE\\SAM\\SAM\\Domains\\Account\\Users"
+        raw = sam_v(full_name="Backup operator".encode("utf-16-le"))
+        text = f'Windows Registry Editor Version 5.00\r\n\r\n[{users}\\000003E9]\r\n"V"=hex:{octets(raw)}\r\n\r\n[{users}\\Names\\kim]\r\n@=hex(3e9):\r\n'
+        accounts = consolidate_account_lifecycle_hints(parse_registry_hints(text)["account_lifecycle_hints"])
+        self.assertEqual([(account["user_name"], account["rid"]) for account in accounts], [("kim", "000003E9")])
+
+
 class ExportedNameEscapeTests(unittest.TestCase):
     def test_backslashes_of_names_and_strings_are_escaped(self) -> None:
         """Microsoft Learn, "Distributing Registry Changes": a backslash in a .reg name or string is written twice."""
