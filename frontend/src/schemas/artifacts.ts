@@ -54,6 +54,7 @@ channel_overflow_group_counts?: {
 artifacts: {
 provider: string
 artifact_type: string
+name_invalid_unicode?: true
 path: string
 supported: boolean
 details: {

@@ -91,6 +91,7 @@ inventory_category_counts?: ({
 inventory_note?: (string | null)
 }
 candidates: {
+name_invalid_unicode?: true
 path: string
 name: string
 extension: string
