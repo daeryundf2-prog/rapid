@@ -12,7 +12,7 @@ from .constants import (
     CLOUD_TRUSTED_DIFF_BLOCKERS,
     CloudGap,
 )
-from .values import optional_text
+from .values import mapping_field, optional_text
 
 
 def cloud_gap_ids(service: str, artifact_type: str) -> CloudGap:
@@ -259,9 +259,9 @@ def cloud_analyst_review_profile(
     report_grade: Mapping[str, object],
     details: Mapping[str, object],
 ) -> dict[str, object]:
-    manifest = details.get("cloud_export_import_manifest") if isinstance(details.get("cloud_export_import_manifest"), Mapping) else {}
-    viewer_locator = manifest.get("source_viewer_locator") if isinstance(manifest.get("source_viewer_locator"), Mapping) else {}
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
+    manifest = mapping_field(details, "cloud_export_import_manifest")
+    viewer_locator = mapping_field(manifest, "source_viewer_locator")
+    validation_checks = mapping_field(details, "validation_checks")
     risk_flags = details.get("risk_flags") if isinstance(details.get("risk_flags"), list) else []
     row_pivots_value = manifest.get("row_pivots")
     if isinstance(row_pivots_value, Mapping):

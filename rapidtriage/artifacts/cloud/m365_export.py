@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 from .constants import (
     CLOUD_QC_PREP_CONTRACTS,
@@ -11,7 +11,14 @@ from .constants import (
     M365_EXPORT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     PARSER_VERSION,
 )
-from .values import optional_text, stable_cloud_json_sha256
+from .validation_slots import external_slot, row_slot
+from .values import (
+    mapping_field,
+    optional_text,
+    present_pivots,
+    stable_cloud_json_sha256,
+    text_fields,
+)
 
 
 def build_m365_export_parser_manifest(
@@ -24,24 +31,16 @@ def build_m365_export_parser_manifest(
     details: Mapping[str, object],
 ) -> dict[str, object]:
     """#39 Microsoft 365/Teams/OneDrive/SharePoint export source manifest."""
-    review_profile = (
-        details.get("m365_export_review_profile")
-        if isinstance(details.get("m365_export_review_profile"), Mapping)
-        else {}
-    )
-    import_manifest = (
-        details.get("cloud_export_import_manifest")
-        if isinstance(details.get("cloud_export_import_manifest"), Mapping)
-        else {}
-    )
+    review_profile = mapping_field(details, "m365_export_review_profile")
+    import_manifest = mapping_field(details, "cloud_export_import_manifest")
     workload_family = optional_text(review_profile.get("workload_family")) or m365_workload_family(
         service=service,
         artifact_type=artifact_type,
         source_path=source_path,
     )
-    row_pivots = {
-        key: optional_text(details.get(key))
-        for key in (
+    row_pivots = text_fields(
+        details,
+        (
             "message_id",
             "reply_to_message_id",
             "chat_id",
@@ -68,9 +67,8 @@ def build_m365_export_parser_manifest(
             "archive_json_row_index",
             "archive_csv_row_index",
             "csv_row_index",
-        )
-        if optional_text(details.get(key))
-    }
+        ),
+    )
     row_payload = {
         "artifact_type": artifact_type,
         "service": service,
@@ -175,60 +173,29 @@ def build_m365_export_parser_manifest(
         ],
         "reporting_status": "m365-export-review-ready-not-commercial-grade",
     }
-    manifest["manifest_sha256"] = stable_cloud_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_cloud_json_sha256(manifest)
     return manifest
 
 
-def build_m365_export_report_grade_validation_plan(
+def _m365_export_row_slots(
     *,
+    workload_family: str,
     artifact_type: str,
-    service: str,
     source_index: int,
     source_hashes: Mapping[str, str],
-    source_path: str,
     details: Mapping[str, object],
-) -> dict[str, object]:
-    """#39 report-grade evidence slots for M365/Teams/OneDrive/SharePoint rows."""
-
-    review_profile = (
-        details.get("m365_export_review_profile")
-        if isinstance(details.get("m365_export_review_profile"), Mapping)
-        else {}
-    )
-    parser_manifest = (
-        details.get("m365_export_parser_manifest")
-        if isinstance(details.get("m365_export_parser_manifest"), Mapping)
-        else {}
-    )
-    import_manifest = (
-        details.get("cloud_export_import_manifest")
-        if isinstance(details.get("cloud_export_import_manifest"), Mapping)
-        else {}
-    )
-    validation_checks = (
-        details.get("validation_checks")
-        if isinstance(details.get("validation_checks"), Mapping)
-        else {}
-    )
-    row_citation = (
-        parser_manifest.get("row_citation")
-        if isinstance(parser_manifest.get("row_citation"), Mapping)
-        else {}
-    )
-    row_pivots = row_citation.get("row_pivots") if isinstance(row_citation.get("row_pivots"), Mapping) else {}
-    workload_family = optional_text(review_profile.get("workload_family")) or m365_workload_family(
-        service=service,
-        artifact_type=artifact_type,
-        source_path=source_path,
-    )
-    is_teams = workload_family == "teams"
-    is_file = workload_family == "onedrive-sharepoint"
-    is_audit = workload_family == "audit"
+    review_profile: Mapping[str, object],
+    row_citation: Mapping[str, object],
+) -> list[dict[str, object]]:
+    """Slots answered by the Microsoft 365 row, its citation and its source hash."""
+    validation_checks = mapping_field(details, "validation_checks")
+    row_pivots = mapping_field(row_citation, "row_pivots")
     has_source_hash = bool(source_hashes.get("sha256"))
     has_row_citation = bool(row_citation.get("row_hash"))
     has_source_viewer = isinstance(row_citation.get("source_viewer_locator"), Mapping)
+    is_teams = workload_family == "teams"
+    is_file = workload_family == "onedrive-sharepoint"
+    is_audit = workload_family == "audit"
     has_workload_pivot = bool(review_profile.get("primary_pivot_present") or row_pivots)
     has_teams_message_pivot = bool(
         details.get("message_id")
@@ -254,35 +221,16 @@ def build_m365_export_report_grade_validation_plan(
     has_audit_pivot = bool(
         details.get("operation") or details.get("actor") or details.get("ip_address") or details.get("object_id")
     )
-
-    def slot(
-        slot_id: str,
-        status: str,
-        *,
-        blocking: bool,
-        evidence: Mapping[str, object] | None = None,
-        required_before_report: Sequence[str] | None = None,
-    ) -> dict[str, object]:
-        return {
-            "id": slot_id,
-            "status": status,
-            "blocking": blocking,
-            "evidence": dict(evidence or {}),
-            "required_before_report": list(required_before_report or []),
-        }
-
-    slots = [
-        slot(
+    return [
+        row_slot(
             "source-m365-export-hash-integrity",
-            "complete" if has_source_hash else "missing",
-            blocking=not has_source_hash,
+            has_source_hash,
             evidence={"source_sha256": source_hashes.get("sha256", "")},
             required_before_report=["preserve the original M365/Purview/Graph export or copied source hash"],
         ),
-        slot(
+        row_slot(
             "m365-row-citation",
-            "complete" if has_row_citation else "missing",
-            blocking=not has_row_citation,
+            has_row_citation,
             evidence={
                 "row_hash": optional_text(row_citation.get("row_hash")),
                 "source_index": source_index,
@@ -290,10 +238,9 @@ def build_m365_export_report_grade_validation_plan(
             },
             required_before_report=["cite row hash, source index, workload family, and source path"],
         ),
-        slot(
+        row_slot(
             "m365-workload-pivot-inventory",
-            "complete" if has_workload_pivot else "missing",
-            blocking=not has_workload_pivot,
+            has_workload_pivot,
             evidence={
                 "workload_family": workload_family,
                 "present_primary_pivots": list(review_profile.get("present_primary_pivots") or []),
@@ -301,17 +248,16 @@ def build_m365_export_report_grade_validation_plan(
             },
             required_before_report=["verify workload-specific pivots identify the mail/message/file/audit row"],
         ),
-        slot(
+        row_slot(
             "m365-source-viewer-locator",
-            "complete" if has_source_viewer else "missing",
-            blocking=not has_source_viewer,
+            has_source_viewer,
             evidence={"viewer": "m365-export-workload-row" if has_source_viewer else ""},
             required_before_report=["open the M365 workload-row viewer before report selection"],
         ),
-        slot(
+        row_slot(
             "teams-message-thread-pivot",
-            "complete" if is_teams and has_teams_message_pivot else ("not-applicable" if not is_teams else "missing"),
-            blocking=is_teams and not has_teams_message_pivot,
+            has_teams_message_pivot,
+            applies=is_teams,
             evidence={
                 "message_id": optional_text(details.get("message_id")),
                 "chat_id": optional_text(details.get("chat_id")),
@@ -321,10 +267,10 @@ def build_m365_export_report_grade_validation_plan(
             },
             required_before_report=["tie Teams rows to chat/channel/thread/message identifiers before report use"],
         ),
-        slot(
+        row_slot(
             "teams-attachment-reaction-inventory",
-            "complete" if is_teams and has_teams_inventory else ("not-applicable" if not is_teams else "missing"),
-            blocking=is_teams and not has_teams_inventory,
+            has_teams_inventory,
+            applies=is_teams,
             evidence={
                 "attachment_count": int(details.get("attachment_count") or 0),
                 "reaction_count": int(details.get("reaction_count") or 0),
@@ -333,12 +279,10 @@ def build_m365_export_report_grade_validation_plan(
             },
             required_before_report=["validate Teams attachment bytes, hosted content, reactions, edits, and deletes against provider evidence"],
         ),
-        slot(
+        row_slot(
             "onedrive-sharepoint-file-permission-pivot",
-            "complete" if is_file and has_file_identity and has_permission_inventory else (
-                "not-applicable" if not is_file else "missing"
-            ),
-            blocking=is_file and not (has_file_identity and has_permission_inventory),
+            has_file_identity and has_permission_inventory,
+            applies=is_file,
             evidence={
                 "file_id": optional_text(details.get("file_id")),
                 "file_name": optional_text(details.get("file_name")),
@@ -347,10 +291,10 @@ def build_m365_export_report_grade_validation_plan(
             },
             required_before_report=["validate SharePoint/OneDrive permission graph and sharing link scope"],
         ),
-        slot(
+        row_slot(
             "onedrive-sharepoint-version-deleted-retention-pivot",
-            "complete" if is_file and has_file_state_inventory else ("not-applicable" if not is_file else "missing"),
-            blocking=is_file and not has_file_state_inventory,
+            has_file_state_inventory,
+            applies=is_file,
             evidence={
                 "version_id": optional_text(details.get("version_id")),
                 "version_count": int(details.get("version_count") or 0),
@@ -359,10 +303,10 @@ def build_m365_export_report_grade_validation_plan(
             },
             required_before_report=["validate version history, retention hold, recycle-bin, and deleted-state semantics"],
         ),
-        slot(
+        row_slot(
             "m365-audit-operation-pivot",
-            "complete" if is_audit and has_audit_pivot else ("not-applicable" if not is_audit else "missing"),
-            blocking=is_audit and not has_audit_pivot,
+            has_audit_pivot,
+            applies=is_audit,
             evidence={
                 "operation": optional_text(details.get("operation")),
                 "actor_present": bool(details.get("actor")),
@@ -371,20 +315,33 @@ def build_m365_export_report_grade_validation_plan(
             },
             required_before_report=["validate audit workload, retention window, actor/object attribution, and provider completeness"],
         ),
-        slot(
+    ]
+
+
+def _m365_export_external_slots(
+    *,
+    workload_family: str,
+    details: Mapping[str, object],
+    review_profile: Mapping[str, object],
+) -> list[dict[str, object]]:
+    """Slots that need Microsoft 365 evidence from outside the exported row."""
+    validation_checks = mapping_field(details, "validation_checks")
+    is_teams = workload_family == "teams"
+    is_file = workload_family == "onedrive-sharepoint"
+    is_audit = workload_family == "audit"
+    return [
+        external_slot(
             "m365-ediscovery-scope-manifest",
             "external-scope-manifest-required",
-            blocking=True,
             evidence={
                 "purview_export_manifest_attached": bool(review_profile.get("purview_export_manifest_attached")),
                 "provider_scope_verified": bool(validation_checks.get("provider_scope_verified")),
             },
             required_before_report=["attach Purview/eDiscovery export manifest, tenant, custodian, query, and export timestamp"],
         ),
-        slot(
+        external_slot(
             "m365-original-export-package-hash",
             "external-package-proof-required",
-            blocking=True,
             evidence={
                 "archive_entry_name": optional_text(details.get("archive_entry_name")),
                 "archive_embedded_row": bool(validation_checks.get("archive_embedded_row")),
@@ -392,17 +349,16 @@ def build_m365_export_report_grade_validation_plan(
             },
             required_before_report=["prove original eDiscovery/Graph export package completeness and SHA256"],
         ),
-        slot(
+        external_slot(
             "m365-graph-scope-pagination-throttle",
             "external-api-run-required",
-            blocking=True,
             evidence={"graph_api_scope_status": optional_text(review_profile.get("graph_api_scope_status"))},
             required_before_report=["validate Graph scopes, pagination cursors, throttling/backoff, and workload coverage"],
         ),
-        slot(
+        external_slot(
             "teams-exchange-compliance-reconciliation",
-            "pending-provider-reconcile" if is_teams else "not-applicable",
-            blocking=is_teams,
+            "pending-provider-reconcile",
+            applies=is_teams,
             evidence={
                 "teams_compliance_record_status": optional_text(
                     review_profile.get("teams_compliance_record_status")
@@ -410,10 +366,10 @@ def build_m365_export_report_grade_validation_plan(
             },
             required_before_report=["reconcile Teams rows with Exchange compliance records and provider-native exports"],
         ),
-        slot(
+        external_slot(
             "sharepoint-permission-graph-reconciliation",
-            "pending-provider-graph" if is_file else "not-applicable",
-            blocking=is_file,
+            "pending-provider-graph",
+            applies=is_file,
             evidence={
                 "sharepoint_permission_graph_status": optional_text(
                     review_profile.get("sharepoint_permission_graph_status")
@@ -421,10 +377,10 @@ def build_m365_export_report_grade_validation_plan(
             },
             required_before_report=["build and validate SharePoint/OneDrive permission and sharing graph"],
         ),
-        slot(
+        external_slot(
             "m365-retention-deleted-version-validation",
-            "pending-retention-diff" if is_file or is_audit else "not-applicable",
-            blocking=is_file or is_audit,
+            "pending-retention-diff",
+            applies=is_file or is_audit,
             evidence={
                 "retention_hold_policy_status": optional_text(review_profile.get("retention_hold_policy_status")),
                 "deleted_or_version_history_status": optional_text(
@@ -433,26 +389,60 @@ def build_m365_export_report_grade_validation_plan(
             },
             required_before_report=["validate retention holds, deleted items, recycle-bin state, and version history against provider evidence"],
         ),
-        slot(
+        external_slot(
             "m365-provider-native-row-diff",
             "pending-cross-tool-validate",
-            blocking=True,
             evidence={"provider_native_diff_status": optional_text(review_profile.get("provider_native_diff_status"))},
             required_before_report=["diff selected rows against Purview, Graph, Exchange eDiscovery, Teams admin, or known-answer output"],
         ),
-        slot(
+        external_slot(
             "microsoft-provider-schema-version-tracking",
             "external-schema-matrix-required",
-            blocking=True,
             evidence={"parser_version": PARSER_VERSION, "source_format": optional_text(details.get("source_format"))},
             required_before_report=["track M365/Purview/Graph export schema versions and parser compatibility by export date"],
         ),
-        slot(
+        external_slot(
             "independent-m365-export-review",
             "independent-review-required",
-            blocking=True,
             evidence={"gap_id": "#39"},
             required_before_report=["attach independent reviewer signoff before commercial/report-grade wording"],
+        ),
+    ]
+
+
+def build_m365_export_report_grade_validation_plan(
+    *,
+    artifact_type: str,
+    service: str,
+    source_index: int,
+    source_hashes: Mapping[str, str],
+    source_path: str,
+    details: Mapping[str, object],
+) -> dict[str, object]:
+    """#39 report-grade evidence slots for M365/Teams/OneDrive/SharePoint rows."""
+
+    review_profile = mapping_field(details, "m365_export_review_profile")
+    parser_manifest = mapping_field(details, "m365_export_parser_manifest")
+    import_manifest = mapping_field(details, "cloud_export_import_manifest")
+    workload_family = optional_text(review_profile.get("workload_family")) or m365_workload_family(
+        service=service,
+        artifact_type=artifact_type,
+        source_path=source_path,
+    )
+    slots = [
+        *_m365_export_row_slots(
+            workload_family=workload_family,
+            artifact_type=artifact_type,
+            source_index=source_index,
+            source_hashes=source_hashes,
+            details=details,
+            review_profile=review_profile,
+            row_citation=mapping_field(parser_manifest, "row_citation"),
+        ),
+        *_m365_export_external_slots(
+            workload_family=workload_family,
+            details=details,
+            review_profile=review_profile,
         ),
     ]
     ready_slot_count = sum(1 for item in slots if item["status"] == "complete")
@@ -493,9 +483,7 @@ def build_m365_export_report_grade_validation_plan(
             "attach independent review before commercial-grade or testimony-grade claims",
         ],
     }
-    plan["manifest_sha256"] = stable_cloud_json_sha256(
-        {key: value for key, value in plan.items() if key != "manifest_sha256"}
-    )
+    plan["manifest_sha256"] = stable_cloud_json_sha256(plan)
     return plan
 
 
@@ -538,7 +526,7 @@ def m365_export_review_profile(
         "tenant-account": ["account_email", "account_name", "timestamp"],
     }
     expected = primary_pivots.get(workload_family, ["timestamp", "source_hashes"])
-    present = [pivot for pivot in expected if optional_text(details.get(pivot)) or details.get(pivot) not in (None, "", [])]
+    present = present_pivots(details, expected)
     source_lower = source_path.lower()
     return {
         "profile_version": "m365-export-review-v1",

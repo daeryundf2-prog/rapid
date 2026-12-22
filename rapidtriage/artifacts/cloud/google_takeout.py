@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Mapping
 
 from .constants import (
     CLOUD_QC_PREP_CONTRACTS,
@@ -11,7 +11,14 @@ from .constants import (
     GOOGLE_TAKEOUT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     PARSER_VERSION,
 )
-from .values import optional_text, stable_cloud_json_sha256
+from .validation_slots import external_slot, row_slot
+from .values import (
+    mapping_field,
+    optional_text,
+    present_pivots,
+    stable_cloud_json_sha256,
+    text_fields,
+)
 
 
 def build_google_takeout_parser_manifest(
@@ -24,24 +31,16 @@ def build_google_takeout_parser_manifest(
     details: Mapping[str, object],
 ) -> dict[str, object]:
     """#37 Google Takeout/Gmail/Drive/Activity source manifest."""
-    review_profile = (
-        details.get("google_takeout_review_profile")
-        if isinstance(details.get("google_takeout_review_profile"), Mapping)
-        else {}
-    )
-    import_manifest = (
-        details.get("cloud_export_import_manifest")
-        if isinstance(details.get("cloud_export_import_manifest"), Mapping)
-        else {}
-    )
+    review_profile = mapping_field(details, "google_takeout_review_profile")
+    import_manifest = mapping_field(details, "cloud_export_import_manifest")
     product_family = optional_text(review_profile.get("product_family")) or google_takeout_product_family(
         service=service,
         artifact_type=artifact_type,
         source_path=source_path,
     )
-    row_pivots = {
-        key: optional_text(details.get(key))
-        for key in (
+    row_pivots = text_fields(
+        details,
+        (
             "message_id",
             "thread_root_id",
             "thread_parent_id",
@@ -59,9 +58,8 @@ def build_google_takeout_parser_manifest(
             "archive_json_row_index",
             "archive_csv_row_index",
             "csv_row_index",
-        )
-        if optional_text(details.get(key))
-    }
+        ),
+    )
     row_payload = {
         "artifact_type": artifact_type,
         "service": service,
@@ -158,10 +156,179 @@ def build_google_takeout_parser_manifest(
         ],
         "reporting_status": "google-takeout-review-ready-not-commercial-grade",
     }
-    manifest["manifest_sha256"] = stable_cloud_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_cloud_json_sha256(manifest)
     return manifest
+
+
+def _google_takeout_row_slots(
+    *,
+    product_family: str,
+    artifact_type: str,
+    source_index: int,
+    source_hashes: Mapping[str, str],
+    details: Mapping[str, object],
+    review_profile: Mapping[str, object],
+    row_citation: Mapping[str, object],
+) -> list[dict[str, object]]:
+    """Slots answered by the Google Takeout row, its citation and its source hash."""
+    row_pivots = mapping_field(row_citation, "row_pivots")
+    has_source_hash = bool(source_hashes.get("sha256"))
+    has_row_citation = bool(row_citation.get("row_hash"))
+    has_source_viewer = isinstance(row_citation.get("source_viewer_locator"), Mapping)
+    has_product_pivot = bool(review_profile.get("primary_pivot_present") or row_pivots)
+    thread_profile = mapping_field(details, "gmail_thread_profile")
+    is_gmail = product_family == "gmail"
+    is_drive_or_photos = product_family in {"drive", "photos"}
+    is_location_or_activity = product_family in {"location", "activity"}
+    has_body_policy = bool(details.get("body_sha256") or details.get("body_preview") or details.get("subject"))
+    has_location_activity_timestamp = bool(details.get("timestamp"))
+    return [
+        row_slot(
+            "source-takeout-hash-integrity",
+            has_source_hash,
+            evidence={"source_sha256": source_hashes.get("sha256", "")},
+            required_before_report=["preserve the original Takeout archive/file hash"],
+        ),
+        row_slot(
+            "google-row-citation",
+            has_row_citation,
+            evidence={
+                "row_hash": optional_text(row_citation.get("row_hash")),
+                "source_index": source_index,
+                "artifact_type": artifact_type,
+            },
+            required_before_report=["cite row hash, source index, product family, and source path"],
+        ),
+        row_slot(
+            "google-product-pivot-inventory",
+            has_product_pivot,
+            evidence={
+                "product_family": product_family,
+                "present_primary_pivots": list(review_profile.get("present_primary_pivots") or []),
+                "row_pivot_keys": sorted(str(key) for key in row_pivots.keys()),
+            },
+            required_before_report=["verify that product-specific pivot fields identify the row"],
+        ),
+        row_slot(
+            "google-source-viewer-locator",
+            has_source_viewer,
+            evidence={"viewer": "google-takeout-product-row" if has_source_viewer else ""},
+            required_before_report=["open the Google product-row viewer before report selection"],
+        ),
+        row_slot(
+            "gmail-thread-profile",
+            thread_profile,
+            applies=is_gmail,
+            missing_status="pending-validation",
+            evidence={
+                "thread_root_id": optional_text(details.get("thread_root_id")),
+                "thread_parent_id": optional_text(details.get("thread_parent_id")),
+                "normalized_thread_subject": optional_text(details.get("normalized_thread_subject")),
+                "thread_profile_hash": stable_cloud_json_sha256(thread_profile) if thread_profile else "",
+            },
+            required_before_report=[
+                "diff Gmail Message-ID, References, and In-Reply-To against native/provider export"
+            ],
+        ),
+        row_slot(
+            "gmail-body-hash-preview-policy",
+            has_body_policy,
+            applies=is_gmail,
+            evidence={
+                "body_sha256": optional_text(details.get("body_sha256")),
+                "subject_present": bool(details.get("subject")),
+                "body_preview_present": bool(details.get("body_preview")),
+            },
+            required_before_report=["use body hash/preview as a review aid, not standalone mailbox proof"],
+        ),
+        external_slot(
+            "drive-photos-sidecar-exif-merge",
+            "pending-provider-sidecar-validate",
+            applies=is_drive_or_photos,
+            evidence={
+                "product_family": product_family,
+                "sidecar_merge_status": optional_text(review_profile.get("sidecar_merge_status")),
+            },
+            required_before_report=["merge Drive/Photos metadata sidecars and validate EXIF/timezone semantics"],
+        ),
+        row_slot(
+            "location-activity-timezone-source",
+            has_location_activity_timestamp,
+            applies=is_location_or_activity,
+            missing_status="pending-validation",
+            evidence={
+                "product_family": product_family,
+                "timestamp": optional_text(details.get("timestamp")),
+                "timezone_semantics_status": optional_text(review_profile.get("timezone_semantics_status")),
+            },
+            required_before_report=["document source timezone and cloud-vs-device timeline semantics"],
+        ),
+    ]
+
+
+def _google_takeout_external_slots(
+    *,
+    product_family: str,
+    details: Mapping[str, object],
+    review_profile: Mapping[str, object],
+) -> list[dict[str, object]]:
+    """Slots that need Google Takeout evidence from outside the exported row."""
+    validation_checks = mapping_field(details, "validation_checks")
+    return [
+        external_slot(
+            "selected-products-export-scope",
+            "external-scope-manifest-required",
+            evidence={
+                "selected_products_manifest_attached": bool(review_profile.get("selected_products_manifest_attached")),
+                "provider_scope_verified": bool(validation_checks.get("provider_scope_verified")),
+            },
+            required_before_report=["attach selected Takeout products, account owner, and export timestamp"],
+        ),
+        external_slot(
+            "original-takeout-archive-completeness",
+            "external-archive-proof-required",
+            evidence={
+                "archive_entry_name": optional_text(details.get("archive_entry_name")),
+                "archive_embedded_row": bool(validation_checks.get("archive_embedded_row")),
+                "original_archive_hash_verified": bool(review_profile.get("original_takeout_archive_hash_verified")),
+            },
+            required_before_report=["prove split archive completeness, password state, and original archive SHA256"],
+        ),
+        external_slot(
+            "provider-native-row-diff",
+            "pending-cross-tool-validate",
+            evidence={"provider_native_diff_status": optional_text(review_profile.get("provider_native_diff_status"))},
+            required_before_report=["diff selected rows against Google Takeout index/admin/API/native output"],
+        ),
+        external_slot(
+            "duplicate-thread-timezone-corpus",
+            "external-corpus-required",
+            evidence={"product_family": product_family},
+            required_before_report=["validate duplicate suppression, Gmail threading, and timezone semantics on known-answer exports"],
+        ),
+        external_slot(
+            "deleted-retention-sharing-semantics",
+            "external-provider-policy-required",
+            evidence={
+                "deleted_or_retention_state_status": optional_text(
+                    review_profile.get("deleted_or_retention_state_status")
+                )
+            },
+            required_before_report=["document deleted-state, retention, sharing, and export-scope limitations"],
+        ),
+        external_slot(
+            "provider-schema-version-tracking",
+            "external-schema-matrix-required",
+            evidence={"parser_version": PARSER_VERSION, "source_format": optional_text(details.get("source_format"))},
+            required_before_report=["track Google product schema versions and parser compatibility for the export date"],
+        ),
+        external_slot(
+            "independent-google-export-review",
+            "independent-review-required",
+            evidence={"gap_id": "#37"},
+            required_before_report=["attach independent reviewer signoff before commercial/report-grade wording"],
+        ),
+    ]
 
 
 def build_google_takeout_report_grade_validation_plan(
@@ -175,212 +342,28 @@ def build_google_takeout_report_grade_validation_plan(
 ) -> dict[str, object]:
     """#37 report-grade evidence slots for Google Takeout/Gmail rows."""
 
-    review_profile = (
-        details.get("google_takeout_review_profile")
-        if isinstance(details.get("google_takeout_review_profile"), Mapping)
-        else {}
-    )
-    parser_manifest = (
-        details.get("google_takeout_parser_manifest")
-        if isinstance(details.get("google_takeout_parser_manifest"), Mapping)
-        else {}
-    )
-    import_manifest = (
-        details.get("cloud_export_import_manifest")
-        if isinstance(details.get("cloud_export_import_manifest"), Mapping)
-        else {}
-    )
-    thread_profile = (
-        details.get("gmail_thread_profile")
-        if isinstance(details.get("gmail_thread_profile"), Mapping)
-        else {}
-    )
-    validation_checks = (
-        details.get("validation_checks")
-        if isinstance(details.get("validation_checks"), Mapping)
-        else {}
-    )
+    review_profile = mapping_field(details, "google_takeout_review_profile")
+    parser_manifest = mapping_field(details, "google_takeout_parser_manifest")
+    import_manifest = mapping_field(details, "cloud_export_import_manifest")
     product_family = optional_text(review_profile.get("product_family")) or google_takeout_product_family(
         service=service,
         artifact_type=artifact_type,
         source_path=source_path,
     )
-    row_citation = (
-        parser_manifest.get("row_citation")
-        if isinstance(parser_manifest.get("row_citation"), Mapping)
-        else {}
-    )
-    row_pivots = row_citation.get("row_pivots") if isinstance(row_citation.get("row_pivots"), Mapping) else {}
-    has_source_hash = bool(source_hashes.get("sha256"))
-    has_row_citation = bool(row_citation.get("row_hash"))
-    has_source_viewer = isinstance(row_citation.get("source_viewer_locator"), Mapping)
-    has_product_pivot = bool(review_profile.get("primary_pivot_present") or row_pivots)
-    is_gmail = product_family == "gmail"
-    is_drive_or_photos = product_family in {"drive", "photos"}
-    is_location_or_activity = product_family in {"location", "activity"}
-    has_body_policy = bool(details.get("body_sha256") or details.get("body_preview") or details.get("subject"))
-    has_location_activity_timestamp = bool(details.get("timestamp"))
-
-    def slot(
-        slot_id: str,
-        status: str,
-        *,
-        blocking: bool,
-        evidence: Mapping[str, object] | None = None,
-        required_before_report: Sequence[str] | None = None,
-    ) -> dict[str, object]:
-        return {
-            "id": slot_id,
-            "status": status,
-            "blocking": blocking,
-            "evidence": dict(evidence or {}),
-            "required_before_report": list(required_before_report or []),
-        }
-
     slots = [
-        slot(
-            "source-takeout-hash-integrity",
-            "complete" if has_source_hash else "missing",
-            blocking=not has_source_hash,
-            evidence={"source_sha256": source_hashes.get("sha256", "")},
-            required_before_report=["preserve the original Takeout archive/file hash"],
+        *_google_takeout_row_slots(
+            product_family=product_family,
+            artifact_type=artifact_type,
+            source_index=source_index,
+            source_hashes=source_hashes,
+            details=details,
+            review_profile=review_profile,
+            row_citation=mapping_field(parser_manifest, "row_citation"),
         ),
-        slot(
-            "google-row-citation",
-            "complete" if has_row_citation else "missing",
-            blocking=not has_row_citation,
-            evidence={
-                "row_hash": optional_text(row_citation.get("row_hash")),
-                "source_index": source_index,
-                "artifact_type": artifact_type,
-            },
-            required_before_report=["cite row hash, source index, product family, and source path"],
-        ),
-        slot(
-            "google-product-pivot-inventory",
-            "complete" if has_product_pivot else "missing",
-            blocking=not has_product_pivot,
-            evidence={
-                "product_family": product_family,
-                "present_primary_pivots": list(review_profile.get("present_primary_pivots") or []),
-                "row_pivot_keys": sorted(str(key) for key in row_pivots.keys()),
-            },
-            required_before_report=["verify that product-specific pivot fields identify the row"],
-        ),
-        slot(
-            "google-source-viewer-locator",
-            "complete" if has_source_viewer else "missing",
-            blocking=not has_source_viewer,
-            evidence={"viewer": "google-takeout-product-row" if has_source_viewer else ""},
-            required_before_report=["open the Google product-row viewer before report selection"],
-        ),
-        slot(
-            "gmail-thread-profile",
-            "complete" if is_gmail and thread_profile else ("not-applicable" if not is_gmail else "pending-validation"),
-            blocking=is_gmail and not thread_profile,
-            evidence={
-                "thread_root_id": optional_text(details.get("thread_root_id")),
-                "thread_parent_id": optional_text(details.get("thread_parent_id")),
-                "normalized_thread_subject": optional_text(details.get("normalized_thread_subject")),
-                "thread_profile_hash": stable_cloud_json_sha256(thread_profile) if thread_profile else "",
-            },
-            required_before_report=[
-                "diff Gmail Message-ID, References, and In-Reply-To against native/provider export"
-            ],
-        ),
-        slot(
-            "gmail-body-hash-preview-policy",
-            "complete" if is_gmail and has_body_policy else ("not-applicable" if not is_gmail else "missing"),
-            blocking=is_gmail and not has_body_policy,
-            evidence={
-                "body_sha256": optional_text(details.get("body_sha256")),
-                "subject_present": bool(details.get("subject")),
-                "body_preview_present": bool(details.get("body_preview")),
-            },
-            required_before_report=["use body hash/preview as a review aid, not standalone mailbox proof"],
-        ),
-        slot(
-            "drive-photos-sidecar-exif-merge",
-            "pending-provider-sidecar-validate" if is_drive_or_photos else "not-applicable",
-            blocking=is_drive_or_photos,
-            evidence={
-                "product_family": product_family,
-                "sidecar_merge_status": optional_text(review_profile.get("sidecar_merge_status")),
-            },
-            required_before_report=["merge Drive/Photos metadata sidecars and validate EXIF/timezone semantics"],
-        ),
-        slot(
-            "location-activity-timezone-source",
-            "complete" if is_location_or_activity and has_location_activity_timestamp else (
-                "not-applicable" if not is_location_or_activity else "pending-validation"
-            ),
-            blocking=is_location_or_activity and not has_location_activity_timestamp,
-            evidence={
-                "product_family": product_family,
-                "timestamp": optional_text(details.get("timestamp")),
-                "timezone_semantics_status": optional_text(review_profile.get("timezone_semantics_status")),
-            },
-            required_before_report=["document source timezone and cloud-vs-device timeline semantics"],
-        ),
-        slot(
-            "selected-products-export-scope",
-            "external-scope-manifest-required",
-            blocking=True,
-            evidence={
-                "selected_products_manifest_attached": bool(review_profile.get("selected_products_manifest_attached")),
-                "provider_scope_verified": bool(validation_checks.get("provider_scope_verified")),
-            },
-            required_before_report=["attach selected Takeout products, account owner, and export timestamp"],
-        ),
-        slot(
-            "original-takeout-archive-completeness",
-            "external-archive-proof-required",
-            blocking=True,
-            evidence={
-                "archive_entry_name": optional_text(details.get("archive_entry_name")),
-                "archive_embedded_row": bool(validation_checks.get("archive_embedded_row")),
-                "original_archive_hash_verified": bool(review_profile.get("original_takeout_archive_hash_verified")),
-            },
-            required_before_report=["prove split archive completeness, password state, and original archive SHA256"],
-        ),
-        slot(
-            "provider-native-row-diff",
-            "pending-cross-tool-validate",
-            blocking=True,
-            evidence={"provider_native_diff_status": optional_text(review_profile.get("provider_native_diff_status"))},
-            required_before_report=["diff selected rows against Google Takeout index/admin/API/native output"],
-        ),
-        slot(
-            "duplicate-thread-timezone-corpus",
-            "external-corpus-required",
-            blocking=True,
-            evidence={"product_family": product_family},
-            required_before_report=["validate duplicate suppression, Gmail threading, and timezone semantics on known-answer exports"],
-        ),
-        slot(
-            "deleted-retention-sharing-semantics",
-            "external-provider-policy-required",
-            blocking=True,
-            evidence={
-                "deleted_or_retention_state_status": optional_text(
-                    review_profile.get("deleted_or_retention_state_status")
-                )
-            },
-            required_before_report=["document deleted-state, retention, sharing, and export-scope limitations"],
-        ),
-        slot(
-            "provider-schema-version-tracking",
-            "external-schema-matrix-required",
-            blocking=True,
-            evidence={"parser_version": PARSER_VERSION, "source_format": optional_text(details.get("source_format"))},
-            required_before_report=["track Google product schema versions and parser compatibility for the export date"],
-        ),
-        slot(
-            "independent-google-export-review",
-            "independent-review-required",
-            blocking=True,
-            evidence={"gap_id": "#37"},
-            required_before_report=["attach independent reviewer signoff before commercial/report-grade wording"],
+        *_google_takeout_external_slots(
+            product_family=product_family,
+            details=details,
+            review_profile=review_profile,
         ),
     ]
     ready_slot_count = sum(1 for item in slots if item["status"] == "complete")
@@ -420,9 +403,7 @@ def build_google_takeout_report_grade_validation_plan(
             "attach independent review before commercial-grade or testimony-grade claims",
         ],
     }
-    plan["manifest_sha256"] = stable_cloud_json_sha256(
-        {key: value for key, value in plan.items() if key != "manifest_sha256"}
-    )
+    plan["manifest_sha256"] = stable_cloud_json_sha256(plan)
     return plan
 
 
@@ -455,7 +436,7 @@ def google_takeout_review_profile(
         "account": ["account_email", "account_name", "timestamp"],
     }
     expected = primary_pivots.get(product_family, ["timestamp", "source_hashes"])
-    present = [pivot for pivot in expected if optional_text(details.get(pivot)) or details.get(pivot) not in (None, "", [])]
+    present = present_pivots(details, expected)
     source_lower = source_path.lower()
     return {
         "profile_version": "google-takeout-review-v1",

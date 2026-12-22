@@ -3,10 +3,74 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from typing import Any
 
 from ...core.forensic_accuracy import build_accuracy_gate
-from .constants import CLOUD_TRUSTED_DIFF_BLOCKERS, CLOUD_TRUSTED_DIFF_TOOLS
-from .values import sha256_text
+from .constants import (
+    CLOUD_PROVIDER_EXPORTS,
+    CLOUD_TRUSTED_DIFF_BLOCKERS,
+    CLOUD_TRUSTED_DIFF_CHECKS,
+    CLOUD_TRUSTED_DIFF_TOOLS,
+)
+from .evidence_refs import cloud_manifest_refs, review_viewer_controls_present
+from .values import mapping_field, sha256_text
+
+PROVIDER_GATES: dict[int, dict[str, Any]] = {
+    37: {
+        "family": "google",
+        "service_terms": ("google", "gmail"),
+        "detected": "Google service/profile detection",
+        "strategy": "Google Takeout product matrix strategy",
+        "review_profile": "Google Takeout product review profile",
+        "row_pivot_check": "google_takeout_row_pivot_present",
+        "row_pivot": "Google Takeout row pivot inventory",
+        "artifact_types": {"cloud-mail", "cloud-file", "cloud-activity", "cloud-location"},
+        "normalized": "Gmail/Drive/Activity/Location normalization",
+        "source_hash": "source hash and export-scope warning",
+        "limitations": ("sidecar/media/linkage limitation", "provider schema/timezone warning"),
+        "parser_manifest": "Google Takeout parser manifest",
+        "row_citation": "Google Takeout source row citation",
+        "viewer_controls": "Google Takeout review viewer controls",
+        "validation_plan": "Google Takeout report-grade validation plan",
+        "ready_slots": "Google Takeout report-grade ready slots",
+    },
+    38: {
+        "family": "apple-icloud",
+        "service_terms": ("icloud", "apple"),
+        "detected": "Apple/iCloud service profile detection",
+        "strategy": "iCloud export scope strategy",
+        "review_profile": "iCloud account/file/photo review profile",
+        "row_pivot_check": "icloud_row_pivot_present",
+        "row_pivot": "iCloud row pivot inventory",
+        "artifact_types": {"cloud-account", "cloud-file", "cloud-mail"},
+        "normalized": "account/file/photo metadata normalization",
+        "source_hash": "source hash and export-scope warning",
+        "limitations": ("ADP/shared-album limitation warning", "provider retention/schema warning"),
+        "parser_manifest": "iCloud export parser manifest",
+        "row_citation": "iCloud export source row citation",
+        "viewer_controls": "iCloud export review viewer controls",
+        "validation_plan": "iCloud export report-grade validation plan",
+        "ready_slots": "iCloud export report-grade ready slots",
+    },
+    39: {
+        "family": "microsoft-365",
+        "service_terms": ("microsoft", "teams", "onedrive"),
+        "detected": "Microsoft 365 service profile detection",
+        "strategy": "M365/Teams eDiscovery strategy",
+        "review_profile": "M365 workload review profile",
+        "row_pivot_check": "m365_row_pivot_present",
+        "row_pivot": "M365 row pivot inventory",
+        "artifact_types": {"cloud-mail", "cloud-file", "cloud-message", "cloud-audit"},
+        "normalized": "mail/file/message/audit normalization",
+        "source_hash": "source hash and eDiscovery/export warning",
+        "limitations": ("permissions/retention/deleted limitation", "provider schema/timestamp warning"),
+        "parser_manifest": "M365 export parser manifest",
+        "row_citation": "M365 export source row citation",
+        "viewer_controls": "M365 export review viewer controls",
+        "validation_plan": "M365 export report-grade validation plan",
+        "ready_slots": "M365 export report-grade ready slots",
+    },
+}
 
 
 def cloud_core_accuracy_gates(
@@ -20,7 +84,6 @@ def cloud_core_accuracy_gates(
     source_index: int,
     source_path: str,
 ) -> list[dict[str, object]]:
-    validation = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
     evidence_refs = [
         f"source_path:{source_path}",
         f"source_index:{source_index}",
@@ -29,180 +92,81 @@ def cloud_core_accuracy_gates(
     ]
     if source_hashes.get("sha256"):
         evidence_refs.append(f"source_sha256:{source_hashes['sha256']}")
-    export_manifest = (
-        details.get("cloud_export_import_manifest")
-        if isinstance(details.get("cloud_export_import_manifest"), Mapping)
-        else {}
-    )
-    if export_manifest.get("manifest_sha256"):
-        evidence_refs.append(f"cloud_export_manifest_sha256:{export_manifest['manifest_sha256']}")
-    google_manifest = (
-        details.get("google_takeout_parser_manifest")
-        if isinstance(details.get("google_takeout_parser_manifest"), Mapping)
-        else {}
-    )
-    if google_manifest.get("manifest_sha256"):
-        evidence_refs.append(f"google_takeout_parser_manifest_sha256:{google_manifest['manifest_sha256']}")
-    google_report_plan = (
-        details.get("google_takeout_report_grade_validation_plan")
-        if isinstance(details.get("google_takeout_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    if google_report_plan.get("manifest_sha256"):
-        evidence_refs.append(
-            f"google_takeout_report_grade_validation_plan_sha256:{google_report_plan['manifest_sha256']}"
-        )
-    icloud_manifest = (
-        details.get("icloud_export_parser_manifest")
-        if isinstance(details.get("icloud_export_parser_manifest"), Mapping)
-        else {}
-    )
-    if icloud_manifest.get("manifest_sha256"):
-        evidence_refs.append(f"icloud_export_parser_manifest_sha256:{icloud_manifest['manifest_sha256']}")
-    icloud_report_plan = (
-        details.get("icloud_export_report_grade_validation_plan")
-        if isinstance(details.get("icloud_export_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    if icloud_report_plan.get("manifest_sha256"):
-        evidence_refs.append(
-            f"icloud_export_report_grade_validation_plan_sha256:{icloud_report_plan['manifest_sha256']}"
-        )
-    m365_manifest = (
-        details.get("m365_export_parser_manifest")
-        if isinstance(details.get("m365_export_parser_manifest"), Mapping)
-        else {}
-    )
-    if m365_manifest.get("manifest_sha256"):
-        evidence_refs.append(f"m365_export_parser_manifest_sha256:{m365_manifest['manifest_sha256']}")
-    m365_report_plan = (
-        details.get("m365_export_report_grade_validation_plan")
-        if isinstance(details.get("m365_export_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    if m365_report_plan.get("manifest_sha256"):
-        evidence_refs.append(
-            f"m365_export_report_grade_validation_plan_sha256:{m365_report_plan['manifest_sha256']}"
-        )
-    archive_manifest = (
-        details.get("cloud_archive_manifest")
-        if isinstance(details.get("cloud_archive_manifest"), Mapping)
-        else {}
-    )
-    if archive_manifest.get("manifest_sha256"):
-        evidence_refs.append(f"cloud_archive_manifest_sha256:{archive_manifest['manifest_sha256']}")
-    trusted_diff = details.get("cloud_trusted_diff") if isinstance(details.get("cloud_trusted_diff"), Mapping) else {}
+    evidence_refs.extend(cloud_manifest_refs(details))
+    trusted_diff = mapping_field(details, "cloud_trusted_diff")
     if trusted_diff:
         evidence_refs.append(f"trusted_diff_status:{trusted_diff.get('status', '')}")
         evidence_refs.append(f"trusted_tool:{trusted_diff.get('trusted_tool', '')}")
     gates: list[dict[str, object]] = []
     for gap_id in gap_ids:
         number = int(gap_id.strip("#"))
-        satisfied: list[str] = []
-        if number == 37:
-            if family == "google" or "google" in service or "gmail" in service:
-                satisfied.append("Google service/profile detection")
-            if details.get("cloud_provider_strategy_profile"):
-                satisfied.append("Google Takeout product matrix strategy")
-            if details.get("google_takeout_review_profile"):
-                satisfied.append("Google Takeout product review profile")
-            if validation.get("google_takeout_row_pivot_present"):
-                satisfied.append("Google Takeout row pivot inventory")
-            if artifact_type in {"cloud-mail", "cloud-file", "cloud-activity", "cloud-location"}:
-                satisfied.append("Gmail/Drive/Activity/Location normalization")
-            if source_hashes.get("sha256") and not validation.get("provider_scope_verified"):
-                satisfied.append("source hash and export-scope warning")
-            if details.get("commercial_grade_blockers"):
-                satisfied.append("sidecar/media/linkage limitation")
-                satisfied.append("provider schema/timezone warning")
-            if export_manifest:
-                satisfied.append("cloud export import manifest")
-                if isinstance(export_manifest.get("source_viewer_locator"), Mapping):
-                    satisfied.append("cloud export source locator")
-            if archive_manifest:
-                satisfied.append("cloud provider archive manifest")
-            if google_manifest:
-                satisfied.append("Google Takeout parser manifest")
-                if isinstance(google_manifest.get("row_citation"), Mapping) and google_manifest.get("row_citation", {}).get("row_hash"):
-                    satisfied.append("Google Takeout source row citation")
-                if isinstance(google_manifest.get("large_data_controls"), Mapping) and google_manifest.get("large_data_controls", {}).get("viewer_default"):
-                    satisfied.append("Google Takeout review viewer controls")
-            if google_report_plan:
-                satisfied.append("Google Takeout report-grade validation plan")
-                if int(google_report_plan.get("ready_slot_count") or 0) >= 4:
-                    satisfied.append("Google Takeout report-grade ready slots")
-            if trusted_diff.get("status") == "pass" and int(trusted_diff.get("gap_number") or 0) == 37:
-                satisfied.append("trusted Google Takeout/provider diff pass")
-        elif number == 38:
-            if family == "apple-icloud" or "icloud" in service or "apple" in service:
-                satisfied.append("Apple/iCloud service profile detection")
-            if details.get("cloud_provider_strategy_profile"):
-                satisfied.append("iCloud export scope strategy")
-            if details.get("icloud_export_review_profile"):
-                satisfied.append("iCloud account/file/photo review profile")
-            if validation.get("icloud_row_pivot_present"):
-                satisfied.append("iCloud row pivot inventory")
-            if artifact_type in {"cloud-account", "cloud-file", "cloud-mail"}:
-                satisfied.append("account/file/photo metadata normalization")
-            if source_hashes.get("sha256") and not validation.get("provider_scope_verified"):
-                satisfied.append("source hash and export-scope warning")
-            if details.get("commercial_grade_blockers"):
-                satisfied.append("ADP/shared-album limitation warning")
-                satisfied.append("provider retention/schema warning")
-            if export_manifest:
-                satisfied.append("cloud export import manifest")
-                if isinstance(export_manifest.get("source_viewer_locator"), Mapping):
-                    satisfied.append("cloud export source locator")
-            if archive_manifest:
-                satisfied.append("cloud provider archive manifest")
-            if icloud_manifest:
-                satisfied.append("iCloud export parser manifest")
-                if isinstance(icloud_manifest.get("row_citation"), Mapping) and icloud_manifest.get("row_citation", {}).get("row_hash"):
-                    satisfied.append("iCloud export source row citation")
-                if isinstance(icloud_manifest.get("large_data_controls"), Mapping) and icloud_manifest.get("large_data_controls", {}).get("viewer_default"):
-                    satisfied.append("iCloud export review viewer controls")
-            if icloud_report_plan:
-                satisfied.append("iCloud export report-grade validation plan")
-                if int(icloud_report_plan.get("ready_slot_count") or 0) >= 4:
-                    satisfied.append("iCloud export report-grade ready slots")
-            if trusted_diff.get("status") == "pass" and int(trusted_diff.get("gap_number") or 0) == 38:
-                satisfied.append("trusted iCloud/provider export diff pass")
-        elif number == 39:
-            if family == "microsoft-365" or "microsoft" in service or "teams" in service or "onedrive" in service:
-                satisfied.append("Microsoft 365 service profile detection")
-            if details.get("cloud_provider_strategy_profile"):
-                satisfied.append("M365/Teams eDiscovery strategy")
-            if details.get("m365_export_review_profile"):
-                satisfied.append("M365 workload review profile")
-            if validation.get("m365_row_pivot_present"):
-                satisfied.append("M365 row pivot inventory")
-            if artifact_type in {"cloud-mail", "cloud-file", "cloud-message", "cloud-audit"}:
-                satisfied.append("mail/file/message/audit normalization")
-            if source_hashes.get("sha256") and not validation.get("provider_scope_verified"):
-                satisfied.append("source hash and eDiscovery/export warning")
-            if details.get("commercial_grade_blockers"):
-                satisfied.append("permissions/retention/deleted limitation")
-                satisfied.append("provider schema/timestamp warning")
-            if export_manifest:
-                satisfied.append("cloud export import manifest")
-                if isinstance(export_manifest.get("source_viewer_locator"), Mapping):
-                    satisfied.append("cloud export source locator")
-            if archive_manifest:
-                satisfied.append("cloud provider archive manifest")
-            if m365_manifest:
-                satisfied.append("M365 export parser manifest")
-                if isinstance(m365_manifest.get("row_citation"), Mapping) and m365_manifest.get("row_citation", {}).get("row_hash"):
-                    satisfied.append("M365 export source row citation")
-                if isinstance(m365_manifest.get("large_data_controls"), Mapping) and m365_manifest.get("large_data_controls", {}).get("viewer_default"):
-                    satisfied.append("M365 export review viewer controls")
-            if m365_report_plan:
-                satisfied.append("M365 export report-grade validation plan")
-                if int(m365_report_plan.get("ready_slot_count") or 0) >= 4:
-                    satisfied.append("M365 export report-grade ready slots")
-            if trusted_diff.get("status") == "pass" and int(trusted_diff.get("gap_number") or 0) == 39:
-                satisfied.append("trusted M365/eDiscovery export diff pass")
+        satisfied = (
+            satisfied_provider_checks(
+                number,
+                family=family,
+                service=service,
+                artifact_type=artifact_type,
+                source_hashes=source_hashes,
+                details=details,
+            )
+            if number in PROVIDER_GATES
+            else []
+        )
         gates.append(build_accuracy_gate(number, satisfied_checks=satisfied, evidence_refs=evidence_refs))
     return gates
+
+
+def satisfied_provider_checks(
+    number: int,
+    *,
+    family: str,
+    service: str,
+    artifact_type: str,
+    source_hashes: Mapping[str, str],
+    details: Mapping[str, object],
+) -> list[str]:
+    """Checks of one provider gate (#37 Google, #38 iCloud, #39 Microsoft 365) that the row satisfies."""
+    gate = PROVIDER_GATES[number]
+    export = CLOUD_PROVIDER_EXPORTS[gate["family"]]
+    validation = mapping_field(details, "validation_checks")
+    export_manifest = mapping_field(details, "cloud_export_import_manifest")
+    parser_manifest = mapping_field(details, f"{export}_parser_manifest")
+    validation_plan = mapping_field(details, f"{export}_report_grade_validation_plan")
+    trusted_diff = mapping_field(details, "cloud_trusted_diff")
+    satisfied: list[str] = []
+    if family == gate["family"] or any(term in service for term in gate["service_terms"]):
+        satisfied.append(gate["detected"])
+    if details.get("cloud_provider_strategy_profile"):
+        satisfied.append(gate["strategy"])
+    if details.get(f"{export}_review_profile"):
+        satisfied.append(gate["review_profile"])
+    if validation.get(gate["row_pivot_check"]):
+        satisfied.append(gate["row_pivot"])
+    if artifact_type in gate["artifact_types"]:
+        satisfied.append(gate["normalized"])
+    if source_hashes.get("sha256") and not validation.get("provider_scope_verified"):
+        satisfied.append(gate["source_hash"])
+    if details.get("commercial_grade_blockers"):
+        satisfied.extend(gate["limitations"])
+    if export_manifest:
+        satisfied.append("cloud export import manifest")
+        if isinstance(export_manifest.get("source_viewer_locator"), Mapping):
+            satisfied.append("cloud export source locator")
+    if mapping_field(details, "cloud_archive_manifest"):
+        satisfied.append("cloud provider archive manifest")
+    if parser_manifest:
+        satisfied.append(gate["parser_manifest"])
+        if mapping_field(parser_manifest, "row_citation").get("row_hash"):
+            satisfied.append(gate["row_citation"])
+        if review_viewer_controls_present(details, export):
+            satisfied.append(gate["viewer_controls"])
+    if validation_plan:
+        satisfied.append(gate["validation_plan"])
+        if int(validation_plan.get("ready_slot_count") or 0) >= 4:
+            satisfied.append(gate["ready_slots"])
+    if trusted_diff.get("status") == "pass" and int(trusted_diff.get("gap_number") or 0) == number:
+        satisfied.append(CLOUD_TRUSTED_DIFF_CHECKS[number])
+    return satisfied
 
 
 def build_cloud_export_trusted_diff(

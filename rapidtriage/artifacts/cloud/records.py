@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from .accuracy import cloud_core_accuracy_gates
-from .constants import CLOUD_NATIVE_CAPABILITIES, PARSER_VERSION, PROVIDER_NAME
+from .constants import (
+    CLOUD_NATIVE_CAPABILITIES,
+    CLOUD_PROVIDER_EXPORTS,
+    PARSER_VERSION,
+    PROVIDER_NAME,
+)
 from .google_takeout import (
     build_google_takeout_parser_manifest,
     build_google_takeout_report_grade_validation_plan,
@@ -37,6 +42,110 @@ from .review import (
     cloud_validation_matrix,
 )
 from .uplift import cloud_commercial_uplift_evidence
+from .values import mapping_field
+
+REVIEW_PROFILES: dict[str, tuple[Callable[..., dict[str, object]], str, str, str]] = {
+    "google": (
+        google_takeout_review_profile,
+        "product_family",
+        "google_takeout_product_inferred",
+        "google_takeout_row_pivot_present",
+    ),
+    "apple-icloud": (
+        icloud_export_review_profile,
+        "product_family",
+        "icloud_product_inferred",
+        "icloud_row_pivot_present",
+    ),
+    "microsoft-365": (
+        m365_export_review_profile,
+        "workload_family",
+        "m365_workload_inferred",
+        "m365_row_pivot_present",
+    ),
+}
+PLAN_BUILDERS: dict[str, tuple[Callable[..., dict[str, object]], Callable[..., dict[str, object]]]] = {
+    "google": (build_google_takeout_parser_manifest, build_google_takeout_report_grade_validation_plan),
+    "apple-icloud": (build_icloud_export_parser_manifest, build_icloud_export_report_grade_validation_plan),
+    "microsoft-365": (build_m365_export_parser_manifest, build_m365_export_report_grade_validation_plan),
+}
+
+
+def merge_validation_checks(details: dict[str, object], checks: Mapping[str, object]) -> None:
+    merged = dict(details.get("validation_checks") or {})
+    merged.update(checks)
+    details["validation_checks"] = merged
+
+
+def attach_provider_review_profile(
+    details: dict[str, object],
+    *,
+    family: str,
+    service: str,
+    artifact_type: str,
+    source_path: str,
+) -> None:
+    """Add the review profile of the row's provider family and its validation checks."""
+    build_profile, family_field, inferred_check, pivot_check = REVIEW_PROFILES[family]
+    profile_field = f"{CLOUD_PROVIDER_EXPORTS[family]}_review_profile"
+    profile = build_profile(
+        family=family,
+        service=service,
+        artifact_type=artifact_type,
+        source_path=source_path,
+        details=details,
+    )
+    details[profile_field] = profile
+    merge_validation_checks(
+        details,
+        {
+            f"{profile_field}_emitted": True,
+            inferred_check: bool(profile.get(family_field)),
+            pivot_check: bool(profile.get("primary_pivot_present")),
+        },
+    )
+
+
+def attach_provider_validation_plan(
+    details: dict[str, object],
+    *,
+    family: str,
+    service: str,
+    artifact_type: str,
+    source_index: int,
+    source_hashes: Mapping[str, str],
+    source_path: str,
+) -> None:
+    """Add the parser manifest and report-grade validation plan of the row's provider family."""
+    export = CLOUD_PROVIDER_EXPORTS[family]
+    build_manifest, build_plan = PLAN_BUILDERS[family]
+    manifest = build_manifest(
+        artifact_type=artifact_type,
+        service=service,
+        source_index=source_index,
+        source_hashes=source_hashes,
+        source_path=source_path,
+        details=details,
+    )
+    details[f"{export}_parser_manifest"] = manifest
+    details[f"{export}_parser_manifest_hash"] = manifest["manifest_sha256"]
+    plan = build_plan(
+        artifact_type=artifact_type,
+        service=service,
+        source_index=source_index,
+        source_hashes=source_hashes,
+        source_path=source_path,
+        details=details,
+    )
+    details[f"{export}_report_grade_validation_plan"] = plan
+    details[f"{export}_report_grade_validation_plan_hash"] = plan["manifest_sha256"]
+    merge_validation_checks(
+        details,
+        {
+            f"{export}_report_grade_validation_plan_emitted": True,
+            f"{export}_report_grade_ready_slots": plan.get("ready_slot_count", 0),
+        },
+    )
 
 
 def build_record(
@@ -60,60 +169,14 @@ def build_record(
             details=detail_payload,
         ),
     )
-    google_review_profile = google_takeout_review_profile(
-        family=family,
-        service=service,
-        artifact_type=artifact_type,
-        source_path=resolved_source_path,
-        details=detail_payload,
-    )
-    if google_review_profile:
-        detail_payload["google_takeout_review_profile"] = google_review_profile
-        checks = dict(detail_payload.get("validation_checks") or {})
-        checks.update(
-            {
-                "google_takeout_review_profile_emitted": True,
-                "google_takeout_product_inferred": bool(google_review_profile.get("product_family")),
-                "google_takeout_row_pivot_present": bool(google_review_profile.get("primary_pivot_present")),
-            }
+    if family in CLOUD_PROVIDER_EXPORTS:
+        attach_provider_review_profile(
+            detail_payload,
+            family=family,
+            service=service,
+            artifact_type=artifact_type,
+            source_path=resolved_source_path,
         )
-        detail_payload["validation_checks"] = checks
-    icloud_review_profile = icloud_export_review_profile(
-        family=family,
-        service=service,
-        artifact_type=artifact_type,
-        source_path=resolved_source_path,
-        details=detail_payload,
-    )
-    if icloud_review_profile:
-        detail_payload["icloud_export_review_profile"] = icloud_review_profile
-        checks = dict(detail_payload.get("validation_checks") or {})
-        checks.update(
-            {
-                "icloud_export_review_profile_emitted": True,
-                "icloud_product_inferred": bool(icloud_review_profile.get("product_family")),
-                "icloud_row_pivot_present": bool(icloud_review_profile.get("primary_pivot_present")),
-            }
-        )
-        detail_payload["validation_checks"] = checks
-    m365_review_profile = m365_export_review_profile(
-        family=family,
-        service=service,
-        artifact_type=artifact_type,
-        source_path=resolved_source_path,
-        details=detail_payload,
-    )
-    if m365_review_profile:
-        detail_payload["m365_export_review_profile"] = m365_review_profile
-        checks = dict(detail_payload.get("validation_checks") or {})
-        checks.update(
-            {
-                "m365_export_review_profile_emitted": True,
-                "m365_workload_inferred": bool(m365_review_profile.get("workload_family")),
-                "m365_row_pivot_present": bool(m365_review_profile.get("primary_pivot_present")),
-            }
-        )
-        detail_payload["validation_checks"] = checks
     detail_payload["cloud_export_import_manifest"] = build_cloud_export_import_manifest(
         artifact_type=artifact_type,
         family=family,
@@ -124,114 +187,17 @@ def build_record(
         details=detail_payload,
     )
     detail_payload["cloud_export_import_manifest_hash"] = detail_payload["cloud_export_import_manifest"]["manifest_sha256"]
-    if family == "google":
-        detail_payload["google_takeout_parser_manifest"] = build_google_takeout_parser_manifest(
-            artifact_type=artifact_type,
+    if family in CLOUD_PROVIDER_EXPORTS:
+        attach_provider_validation_plan(
+            detail_payload,
+            family=family,
             service=service,
+            artifact_type=artifact_type,
             source_index=source_index,
             source_hashes=source_hashes,
             source_path=resolved_source_path,
-            details=detail_payload,
         )
-        detail_payload["google_takeout_parser_manifest_hash"] = detail_payload["google_takeout_parser_manifest"][
-            "manifest_sha256"
-        ]
-        detail_payload["google_takeout_report_grade_validation_plan"] = (
-            build_google_takeout_report_grade_validation_plan(
-                artifact_type=artifact_type,
-                service=service,
-                source_index=source_index,
-                source_hashes=source_hashes,
-                source_path=resolved_source_path,
-                details=detail_payload,
-            )
-        )
-        detail_payload["google_takeout_report_grade_validation_plan_hash"] = detail_payload[
-            "google_takeout_report_grade_validation_plan"
-        ]["manifest_sha256"]
-        checks = dict(detail_payload.get("validation_checks") or {})
-        checks.update(
-            {
-                "google_takeout_report_grade_validation_plan_emitted": True,
-                "google_takeout_report_grade_ready_slots": detail_payload[
-                    "google_takeout_report_grade_validation_plan"
-                ].get("ready_slot_count", 0),
-            }
-        )
-        detail_payload["validation_checks"] = checks
-    if family == "apple-icloud":
-        detail_payload["icloud_export_parser_manifest"] = build_icloud_export_parser_manifest(
-            artifact_type=artifact_type,
-            service=service,
-            source_index=source_index,
-            source_hashes=source_hashes,
-            source_path=resolved_source_path,
-            details=detail_payload,
-        )
-        detail_payload["icloud_export_parser_manifest_hash"] = detail_payload["icloud_export_parser_manifest"][
-            "manifest_sha256"
-        ]
-        detail_payload["icloud_export_report_grade_validation_plan"] = (
-            build_icloud_export_report_grade_validation_plan(
-                artifact_type=artifact_type,
-                service=service,
-                source_index=source_index,
-                source_hashes=source_hashes,
-                source_path=resolved_source_path,
-                details=detail_payload,
-            )
-        )
-        detail_payload["icloud_export_report_grade_validation_plan_hash"] = detail_payload[
-            "icloud_export_report_grade_validation_plan"
-        ]["manifest_sha256"]
-        checks = dict(detail_payload.get("validation_checks") or {})
-        checks.update(
-            {
-                "icloud_export_report_grade_validation_plan_emitted": True,
-                "icloud_export_report_grade_ready_slots": detail_payload[
-                    "icloud_export_report_grade_validation_plan"
-                ].get("ready_slot_count", 0),
-            }
-        )
-        detail_payload["validation_checks"] = checks
-    if family == "microsoft-365":
-        detail_payload["m365_export_parser_manifest"] = build_m365_export_parser_manifest(
-            artifact_type=artifact_type,
-            service=service,
-            source_index=source_index,
-            source_hashes=source_hashes,
-            source_path=resolved_source_path,
-            details=detail_payload,
-        )
-        detail_payload["m365_export_parser_manifest_hash"] = detail_payload["m365_export_parser_manifest"][
-            "manifest_sha256"
-        ]
-        detail_payload["m365_export_report_grade_validation_plan"] = (
-            build_m365_export_report_grade_validation_plan(
-                artifact_type=artifact_type,
-                service=service,
-                source_index=source_index,
-                source_hashes=source_hashes,
-                source_path=resolved_source_path,
-                details=detail_payload,
-            )
-        )
-        detail_payload["m365_export_report_grade_validation_plan_hash"] = detail_payload[
-            "m365_export_report_grade_validation_plan"
-        ]["manifest_sha256"]
-        checks = dict(detail_payload.get("validation_checks") or {})
-        checks.update(
-            {
-                "m365_export_report_grade_validation_plan_emitted": True,
-                "m365_export_report_grade_ready_slots": detail_payload[
-                    "m365_export_report_grade_validation_plan"
-                ].get("ready_slot_count", 0),
-            }
-        )
-        detail_payload["validation_checks"] = checks
-    validation_checks = detail_payload.get("validation_checks")
-    if not isinstance(validation_checks, Mapping):
-        validation_checks = {}
+    validation_checks = mapping_field(detail_payload, "validation_checks")
     report_grade = cloud_report_grade_assessment(gap_ids, family, service)
     return ArtifactRecord(
         provider=PROVIDER_NAME,

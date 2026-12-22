@@ -10,7 +10,13 @@ from email import policy
 from .classification import service_from_path
 from .constants import CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
-from .values import first_value, normalize_timestamp, optional_text, sha256_text
+from .values import (
+    first_value,
+    mapping_field,
+    normalize_timestamp,
+    optional_text,
+    sha256_text,
+)
 
 
 def extract_mbox_message_rows(data: bytes) -> list[Mapping[str, object]]:
@@ -117,7 +123,7 @@ def normalize_mail_thread_subject(subject: str) -> str:
 def normalize_cloud_mail(row: Mapping[str, object], *, source_path: str) -> dict[str, object]:
     subject = optional_text(first_value(row, ("subject", "Subject", "title")))
     body = optional_text(first_value(row, ("body", "snippet", "text", "plainText", "bodyPreview")))
-    thread_profile = row.get("gmailThreadProfile") if isinstance(row.get("gmailThreadProfile"), Mapping) else {}
+    thread_profile = mapping_field(row, "gmailThreadProfile")
     archive_fields = {
         key: row[key]
         for key in (

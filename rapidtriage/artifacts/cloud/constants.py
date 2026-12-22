@@ -70,6 +70,21 @@ CLOUD_TRUSTED_DIFF_TOOLS = {
         "provider-known-answer",
     },
 }
+CLOUD_PROVIDER_EXPORTS = {
+    "google": "google_takeout",
+    "apple-icloud": "icloud_export",
+    "microsoft-365": "m365_export",
+}
+CLOUD_MANIFEST_REFS = (
+    ("cloud_export_import_manifest", "cloud_export_manifest_sha256"),
+    ("google_takeout_parser_manifest", "google_takeout_parser_manifest_sha256"),
+    ("google_takeout_report_grade_validation_plan", "google_takeout_report_grade_validation_plan_sha256"),
+    ("icloud_export_parser_manifest", "icloud_export_parser_manifest_sha256"),
+    ("icloud_export_report_grade_validation_plan", "icloud_export_report_grade_validation_plan_sha256"),
+    ("m365_export_parser_manifest", "m365_export_parser_manifest_sha256"),
+    ("m365_export_report_grade_validation_plan", "m365_export_report_grade_validation_plan_sha256"),
+    ("cloud_archive_manifest", "cloud_archive_manifest_sha256"),
+)
 GOOGLE_TAKEOUT_REPORT_GRADE_VALIDATION_PLAN_VERSION = "google-takeout-report-grade-validation-plan-v1"
 GOOGLE_TAKEOUT_REPORT_GRADE_VALIDATION_BLOCKERS = [
     "google-takeout-selected-products-manifest-required",

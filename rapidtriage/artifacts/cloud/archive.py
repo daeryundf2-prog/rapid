@@ -267,7 +267,5 @@ def build_cloud_archive_manifest(
             "known-answer-cloud-export-corpus-required",
         ],
     }
-    manifest["manifest_sha256"] = stable_cloud_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_cloud_json_sha256(manifest)
     return manifest

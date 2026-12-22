@@ -74,7 +74,7 @@ def normalize_cloud_actor(value: object) -> str:
         )
         if email_value:
             return optional_text(email_value)
-        application = value.get("application") if isinstance(value.get("application"), Mapping) else {}
+        application = mapping_field(value, "application")
         app_value = first_value(application, ("displayName", "id"))
         if app_value:
             return optional_text(app_value)
@@ -155,8 +155,6 @@ def stable_cloud_json_sha256(value: Mapping[str, object] | list[object] | str) -
 
 
 def sha256_text(value: str) -> str:
-    import hashlib
-
     return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
 
 
@@ -198,3 +196,22 @@ def optional_text(value: object) -> str:
     if value in (None, ""):
         return ""
     return str(value)
+
+
+def mapping_field(source: Mapping[str, object], key: str) -> Mapping[str, object]:
+    """``source[key]`` when it is a mapping, else an empty mapping."""
+    value = source.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
+def text_fields(source: Mapping[str, object], keys: Iterable[str]) -> dict[str, str]:
+    """The non-empty ``keys`` of ``source`` as text."""
+    return {key: text for key in keys if (text := optional_text(source.get(key)))}
+
+
+def present_pivots(details: Mapping[str, object], expected: Iterable[str]) -> list[str]:
+    return [
+        pivot
+        for pivot in expected
+        if optional_text(details.get(pivot)) or details.get(pivot) not in (None, "", [])
+    ]

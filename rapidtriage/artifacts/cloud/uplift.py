@@ -5,10 +5,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from .constants import (
+    CLOUD_PROVIDER_EXPORTS,
     CLOUD_REPORT_GRADE_BLOCKERS,
     CLOUD_TRUSTED_DIFF_BLOCKERS,
     CLOUD_TRUSTED_DIFF_TOOLS,
     FUNCTIONAL_EXPANSION_BATCH_ID,
+)
+from .evidence_refs import (
+    cloud_manifest_refs,
+    provider_export_controls,
+    review_viewer_controls_present,
 )
 from .review import (
     cloud_qc_prep_contracts,
@@ -16,7 +22,7 @@ from .review import (
     cloud_reportability_decision,
     cloud_validation_matrix,
 )
-from .values import optional_text
+from .values import mapping_field, optional_text
 
 
 def cloud_export_import_functional_profile(
@@ -30,46 +36,25 @@ def cloud_export_import_functional_profile(
     details: Mapping[str, object],
     trusted_diff: Mapping[str, object],
 ) -> dict[str, object]:
-    export_manifest = (
-        details.get("cloud_export_import_manifest")
-        if isinstance(details.get("cloud_export_import_manifest"), Mapping)
-        else {}
-    )
-    google_manifest = (
-        details.get("google_takeout_parser_manifest")
-        if isinstance(details.get("google_takeout_parser_manifest"), Mapping)
-        else {}
-    )
-    google_report_plan = (
-        details.get("google_takeout_report_grade_validation_plan")
-        if isinstance(details.get("google_takeout_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    icloud_manifest = (
-        details.get("icloud_export_parser_manifest")
-        if isinstance(details.get("icloud_export_parser_manifest"), Mapping)
-        else {}
-    )
-    icloud_report_plan = (
-        details.get("icloud_export_report_grade_validation_plan")
-        if isinstance(details.get("icloud_export_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    m365_manifest = (
-        details.get("m365_export_parser_manifest")
-        if isinstance(details.get("m365_export_parser_manifest"), Mapping)
-        else {}
-    )
-    m365_report_plan = (
-        details.get("m365_export_report_grade_validation_plan")
-        if isinstance(details.get("m365_export_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    archive_manifest = (
-        details.get("cloud_archive_manifest")
-        if isinstance(details.get("cloud_archive_manifest"), Mapping)
-        else {}
-    )
+    export_manifest = mapping_field(details, "cloud_export_import_manifest")
+    archive_manifest = mapping_field(details, "cloud_archive_manifest")
+    provider_passed: dict[str, bool] = {}
+    provider_failed: dict[str, bool] = {}
+    export = CLOUD_PROVIDER_EXPORTS.get(family)
+    if export:
+        label = export.replace("_", "-")
+        parser_manifest = mapping_field(details, f"{export}_parser_manifest")
+        validation_plan = mapping_field(details, f"{export}_report_grade_validation_plan")
+        row_citation = mapping_field(parser_manifest, "row_citation")
+        provider_passed = {
+            f"{label}-parser-manifest-emitted": bool(parser_manifest),
+            f"{label}-report-grade-validation-plan-emitted": bool(validation_plan),
+            f"{label}-source-locator-emitted": isinstance(row_citation.get("source_viewer_locator"), Mapping),
+        }
+        provider_failed = {
+            f"{label}-parser-manifest-not-emitted": not parser_manifest,
+            f"{label}-report-grade-validation-plan-not-emitted": not validation_plan,
+        }
     failed_checks = [
         check
         for check, failed in {
@@ -77,15 +62,7 @@ def cloud_export_import_functional_profile(
             "original-cloud-export-hash-not-verified": not validation_checks.get("original_export_hash_verified"),
             "provider-known-answer-corpus-required": not validation_checks.get("provider_known_answer_validated"),
             "cloud-export-import-manifest-not-emitted": not export_manifest,
-            "google-takeout-parser-manifest-not-emitted": family == "google" and not google_manifest,
-            "google-takeout-report-grade-validation-plan-not-emitted": family == "google"
-            and not google_report_plan,
-            "icloud-export-parser-manifest-not-emitted": family == "apple-icloud" and not icloud_manifest,
-            "icloud-export-report-grade-validation-plan-not-emitted": family == "apple-icloud"
-            and not icloud_report_plan,
-            "m365-export-parser-manifest-not-emitted": family == "microsoft-365" and not m365_manifest,
-            "m365-export-report-grade-validation-plan-not-emitted": family == "microsoft-365"
-            and not m365_report_plan,
+            **provider_failed,
             "trusted-provider-export-diff-required": trusted_diff.get("status") != "pass",
         }.items()
         if failed
@@ -112,49 +89,14 @@ def cloud_export_import_functional_profile(
             "deleted_cloud_object_recovery": False,
             "tenant_permission_graph_complete": False,
             "strategy_track": optional_text(
-                details.get("cloud_provider_strategy_profile", {}).get("selected_track")
-                if isinstance(details.get("cloud_provider_strategy_profile"), Mapping)
-                else ""
+                mapping_field(details, "cloud_provider_strategy_profile").get("selected_track")
             ),
             "cloud_export_import_manifest_hash": optional_text(export_manifest.get("manifest_sha256")),
             "cloud_export_import_manifest_emitted": bool(export_manifest),
             "source_viewer_locator_emitted": isinstance(export_manifest.get("source_viewer_locator"), Mapping),
-            "google_takeout_parser_manifest_hash": optional_text(google_manifest.get("manifest_sha256")),
-            "google_takeout_report_grade_validation_plan_hash": optional_text(
-                google_report_plan.get("manifest_sha256")
-            ),
-            "google_takeout_report_grade_ready_slot_count": int(google_report_plan.get("ready_slot_count") or 0),
-            "google_takeout_report_grade_blocking_slot_count": int(
-                google_report_plan.get("blocking_slot_count") or 0
-            ),
-            "google_takeout_source_row_citation_present": bool(
-                isinstance(google_manifest.get("row_citation"), Mapping)
-                and google_manifest.get("row_citation", {}).get("row_hash")
-            ),
-            "icloud_export_parser_manifest_hash": optional_text(icloud_manifest.get("manifest_sha256")),
-            "icloud_export_report_grade_validation_plan_hash": optional_text(
-                icloud_report_plan.get("manifest_sha256")
-            ),
-            "icloud_export_report_grade_ready_slot_count": int(icloud_report_plan.get("ready_slot_count") or 0),
-            "icloud_export_report_grade_blocking_slot_count": int(
-                icloud_report_plan.get("blocking_slot_count") or 0
-            ),
-            "icloud_export_source_row_citation_present": bool(
-                isinstance(icloud_manifest.get("row_citation"), Mapping)
-                and icloud_manifest.get("row_citation", {}).get("row_hash")
-            ),
-            "m365_export_parser_manifest_hash": optional_text(m365_manifest.get("manifest_sha256")),
-            "m365_export_report_grade_validation_plan_hash": optional_text(
-                m365_report_plan.get("manifest_sha256")
-            ),
-            "m365_export_report_grade_ready_slot_count": int(m365_report_plan.get("ready_slot_count") or 0),
-            "m365_export_report_grade_blocking_slot_count": int(
-                m365_report_plan.get("blocking_slot_count") or 0
-            ),
-            "m365_export_source_row_citation_present": bool(
-                isinstance(m365_manifest.get("row_citation"), Mapping)
-                and m365_manifest.get("row_citation", {}).get("row_hash")
-            ),
+            **provider_export_controls(details, "google_takeout"),
+            **provider_export_controls(details, "icloud_export"),
+            **provider_export_controls(details, "m365_export"),
             "cloud_archive_manifest_hash": optional_text(archive_manifest.get("manifest_sha256")),
             "cloud_archive_manifest_emitted": bool(archive_manifest),
             "cloud_archive_entry_count": int(details.get("archive_entry_count") or 0),
@@ -169,24 +111,7 @@ def cloud_export_import_functional_profile(
             for check, passed in {
                 "cloud-export-import-manifest-emitted": bool(export_manifest),
                 "cloud-export-source-locator-emitted": isinstance(export_manifest.get("source_viewer_locator"), Mapping),
-                "google-takeout-parser-manifest-emitted": family == "google" and bool(google_manifest),
-                "google-takeout-report-grade-validation-plan-emitted": family == "google"
-                and bool(google_report_plan),
-                "google-takeout-source-locator-emitted": family == "google"
-                and isinstance(google_manifest.get("row_citation"), Mapping)
-                and isinstance(google_manifest.get("row_citation", {}).get("source_viewer_locator"), Mapping),
-                "icloud-export-parser-manifest-emitted": family == "apple-icloud" and bool(icloud_manifest),
-                "icloud-export-report-grade-validation-plan-emitted": family == "apple-icloud"
-                and bool(icloud_report_plan),
-                "icloud-export-source-locator-emitted": family == "apple-icloud"
-                and isinstance(icloud_manifest.get("row_citation"), Mapping)
-                and isinstance(icloud_manifest.get("row_citation", {}).get("source_viewer_locator"), Mapping),
-                "m365-export-parser-manifest-emitted": family == "microsoft-365" and bool(m365_manifest),
-                "m365-export-report-grade-validation-plan-emitted": family == "microsoft-365"
-                and bool(m365_report_plan),
-                "m365-export-source-locator-emitted": family == "microsoft-365"
-                and isinstance(m365_manifest.get("row_citation"), Mapping)
-                and isinstance(m365_manifest.get("row_citation", {}).get("source_viewer_locator"), Mapping),
+                **provider_passed,
                 "cloud-provider-archive-manifest-emitted": bool(archive_manifest),
                 "cloud-source-hash-preserved": bool(source_hashes.get("sha256")),
             }.items()
@@ -213,7 +138,7 @@ def cloud_commercial_uplift_evidence(
     source_path: str,
 ) -> dict[str, object]:
     matrix = cloud_validation_matrix(validation_checks)
-    trusted_diff = details.get("cloud_trusted_diff") if isinstance(details.get("cloud_trusted_diff"), Mapping) else {}
+    trusted_diff = mapping_field(details, "cloud_trusted_diff")
     item_numbers = sorted(
         int(gap_id.lstrip("#"))
         for gap_id in gap_ids
@@ -232,72 +157,16 @@ def cloud_commercial_uplift_evidence(
         f"service:{service}",
         f"artifact_type:{artifact_type}",
     ]
-    export_manifest = (
-        details.get("cloud_export_import_manifest")
-        if isinstance(details.get("cloud_export_import_manifest"), Mapping)
-        else {}
-    )
-    if export_manifest.get("manifest_sha256"):
-        source_refs.append(f"cloud_export_manifest_sha256:{export_manifest['manifest_sha256']}")
-    google_manifest = (
-        details.get("google_takeout_parser_manifest")
-        if isinstance(details.get("google_takeout_parser_manifest"), Mapping)
-        else {}
-    )
-    if google_manifest.get("manifest_sha256"):
-        source_refs.append(f"google_takeout_parser_manifest_sha256:{google_manifest['manifest_sha256']}")
-    google_report_plan = (
-        details.get("google_takeout_report_grade_validation_plan")
-        if isinstance(details.get("google_takeout_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    if google_report_plan.get("manifest_sha256"):
-        source_refs.append(
-            f"google_takeout_report_grade_validation_plan_sha256:{google_report_plan['manifest_sha256']}"
-        )
-    icloud_manifest = (
-        details.get("icloud_export_parser_manifest")
-        if isinstance(details.get("icloud_export_parser_manifest"), Mapping)
-        else {}
-    )
-    if icloud_manifest.get("manifest_sha256"):
-        source_refs.append(f"icloud_export_parser_manifest_sha256:{icloud_manifest['manifest_sha256']}")
-    icloud_report_plan = (
-        details.get("icloud_export_report_grade_validation_plan")
-        if isinstance(details.get("icloud_export_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    if icloud_report_plan.get("manifest_sha256"):
-        source_refs.append(
-            f"icloud_export_report_grade_validation_plan_sha256:{icloud_report_plan['manifest_sha256']}"
-        )
-    m365_manifest = (
-        details.get("m365_export_parser_manifest")
-        if isinstance(details.get("m365_export_parser_manifest"), Mapping)
-        else {}
-    )
-    if m365_manifest.get("manifest_sha256"):
-        source_refs.append(f"m365_export_parser_manifest_sha256:{m365_manifest['manifest_sha256']}")
-    m365_report_plan = (
-        details.get("m365_export_report_grade_validation_plan")
-        if isinstance(details.get("m365_export_report_grade_validation_plan"), Mapping)
-        else {}
-    )
-    if m365_report_plan.get("manifest_sha256"):
-        source_refs.append(
-            f"m365_export_report_grade_validation_plan_sha256:{m365_report_plan['manifest_sha256']}"
-        )
-    archive_manifest = (
-        details.get("cloud_archive_manifest")
-        if isinstance(details.get("cloud_archive_manifest"), Mapping)
-        else {}
-    )
-    if archive_manifest.get("manifest_sha256"):
-        source_refs.append(f"cloud_archive_manifest_sha256:{archive_manifest['manifest_sha256']}")
+    export_manifest = mapping_field(details, "cloud_export_import_manifest")
+    source_refs.extend(cloud_manifest_refs(details))
     for key in ("subject", "file_name", "chat_id", "operation", "account_email", "message_id", "file_id"):
         value = optional_text(details.get(key))
         if value:
             source_refs.append(f"{key}:{value}")
+    provider_controls: dict[str, object] = {}
+    for export in CLOUD_PROVIDER_EXPORTS.values():
+        provider_controls.update(provider_export_controls(details, export))
+        provider_controls[f"{export}_viewer_controls_present"] = review_viewer_controls_present(details, export)
     passed_validation_matrix_ids = [str(item.get("id")) for item in matrix if item.get("passed")]
     failed_validation_matrix_ids = [str(item.get("id")) for item in matrix if not item.get("passed")]
     passed_issue_matrix_ids = [str(item.get("id")) for item in issue_matrix if item.get("passed")]
@@ -321,11 +190,7 @@ def cloud_commercial_uplift_evidence(
             trusted_diff=trusted_diff,
         ),
         "source_refs": source_refs,
-        "cloud_provider_strategy_profile": (
-            dict(details["cloud_provider_strategy_profile"])
-            if isinstance(details.get("cloud_provider_strategy_profile"), Mapping)
-            else {}
-        ),
+        "cloud_provider_strategy_profile": dict(mapping_field(details, "cloud_provider_strategy_profile")),
         "functional_priority_profile": cloud_export_import_functional_profile(
             family=family,
             service=service,
@@ -364,54 +229,7 @@ def cloud_commercial_uplift_evidence(
             "collaboration_message_review_profile_present": bool(details.get("collaboration_message_review_profile")),
             "cloud_export_import_manifest_hash": optional_text(export_manifest.get("manifest_sha256")),
             "cloud_export_source_locator_present": isinstance(export_manifest.get("source_viewer_locator"), Mapping),
-            "google_takeout_parser_manifest_hash": optional_text(google_manifest.get("manifest_sha256")),
-            "google_takeout_report_grade_validation_plan_hash": optional_text(
-                google_report_plan.get("manifest_sha256")
-            ),
-            "google_takeout_report_grade_ready_slot_count": int(google_report_plan.get("ready_slot_count") or 0),
-            "google_takeout_report_grade_blocking_slot_count": int(
-                google_report_plan.get("blocking_slot_count") or 0
-            ),
-            "google_takeout_source_row_citation_present": bool(
-                isinstance(google_manifest.get("row_citation"), Mapping)
-                and google_manifest.get("row_citation", {}).get("row_hash")
-            ),
-            "google_takeout_viewer_controls_present": bool(
-                isinstance(google_manifest.get("large_data_controls"), Mapping)
-                and google_manifest.get("large_data_controls", {}).get("viewer_default")
-            ),
-            "icloud_export_parser_manifest_hash": optional_text(icloud_manifest.get("manifest_sha256")),
-            "icloud_export_report_grade_validation_plan_hash": optional_text(
-                icloud_report_plan.get("manifest_sha256")
-            ),
-            "icloud_export_report_grade_ready_slot_count": int(icloud_report_plan.get("ready_slot_count") or 0),
-            "icloud_export_report_grade_blocking_slot_count": int(
-                icloud_report_plan.get("blocking_slot_count") or 0
-            ),
-            "icloud_export_source_row_citation_present": bool(
-                isinstance(icloud_manifest.get("row_citation"), Mapping)
-                and icloud_manifest.get("row_citation", {}).get("row_hash")
-            ),
-            "icloud_export_viewer_controls_present": bool(
-                isinstance(icloud_manifest.get("large_data_controls"), Mapping)
-                and icloud_manifest.get("large_data_controls", {}).get("viewer_default")
-            ),
-            "m365_export_parser_manifest_hash": optional_text(m365_manifest.get("manifest_sha256")),
-            "m365_export_report_grade_validation_plan_hash": optional_text(
-                m365_report_plan.get("manifest_sha256")
-            ),
-            "m365_export_report_grade_ready_slot_count": int(m365_report_plan.get("ready_slot_count") or 0),
-            "m365_export_report_grade_blocking_slot_count": int(
-                m365_report_plan.get("blocking_slot_count") or 0
-            ),
-            "m365_export_source_row_citation_present": bool(
-                isinstance(m365_manifest.get("row_citation"), Mapping)
-                and m365_manifest.get("row_citation", {}).get("row_hash")
-            ),
-            "m365_export_viewer_controls_present": bool(
-                isinstance(m365_manifest.get("large_data_controls"), Mapping)
-                and m365_manifest.get("large_data_controls", {}).get("viewer_default")
-            ),
+            **provider_controls,
             "deleted_cloud_object_recovery": False,
             "tenant_permission_graph_complete": False,
             "known_answer_cloud_corpus_required": True,

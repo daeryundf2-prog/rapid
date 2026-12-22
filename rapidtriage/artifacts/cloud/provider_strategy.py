@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from .constants import CLOUD_PROVIDER_PROFILES, FUNCTIONAL_EXPANSION_BATCH_ID
-from .values import optional_text, stable_cloud_json_sha256
+from .values import mapping_field, optional_text, stable_cloud_json_sha256, text_fields
 
 
 def build_cloud_export_import_manifest(
@@ -18,35 +18,15 @@ def build_cloud_export_import_manifest(
     source_path: str,
     details: Mapping[str, object],
 ) -> dict[str, object]:
-    strategy = (
-        details.get("cloud_provider_strategy_profile")
-        if isinstance(details.get("cloud_provider_strategy_profile"), Mapping)
-        else {}
-    )
-    google_profile = (
-        details.get("google_takeout_review_profile")
-        if isinstance(details.get("google_takeout_review_profile"), Mapping)
-        else {}
-    )
-    icloud_profile = (
-        details.get("icloud_export_review_profile")
-        if isinstance(details.get("icloud_export_review_profile"), Mapping)
-        else {}
-    )
-    m365_profile = (
-        details.get("m365_export_review_profile")
-        if isinstance(details.get("m365_export_review_profile"), Mapping)
-        else {}
-    )
-    collaboration_profile = (
-        details.get("collaboration_message_review_profile")
-        if isinstance(details.get("collaboration_message_review_profile"), Mapping)
-        else {}
-    )
+    strategy = mapping_field(details, "cloud_provider_strategy_profile")
+    google_profile = mapping_field(details, "google_takeout_review_profile")
+    icloud_profile = mapping_field(details, "icloud_export_review_profile")
+    m365_profile = mapping_field(details, "m365_export_review_profile")
+    collaboration_profile = mapping_field(details, "collaboration_message_review_profile")
     primary_profile = google_profile or icloud_profile or m365_profile or collaboration_profile
-    row_pivots = {
-        key: optional_text(details.get(key))
-        for key in (
+    row_pivots = text_fields(
+        details,
+        (
             "message_id",
             "thread_root_id",
             "thread_parent_id",
@@ -71,9 +51,8 @@ def build_cloud_export_import_manifest(
             "archive_json_row_index",
             "archive_csv_row_index",
             "csv_row_index",
-        )
-        if optional_text(details.get(key))
-    }
+        ),
+    )
     manifest: dict[str, object] = {
         "manifest_version": "cloud-export-import-manifest-v1",
         "item_number": 55,
@@ -125,9 +104,7 @@ def build_cloud_export_import_manifest(
         ],
         "validation_status": "implemented-usable-validation-required",
     }
-    manifest["manifest_sha256"] = stable_cloud_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_cloud_json_sha256(manifest)
     return manifest
 
 
