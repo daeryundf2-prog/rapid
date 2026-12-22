@@ -16,6 +16,7 @@ export const TASK_CORE: FieldDef[] = [
   { key: ["start_boundaries"], label: "시작 시각(트리거)" },
   { key: ["actions"], label: "동작" },
   { key: ["principals"], label: "주체" },
+  { key: ["enabled"], label: "사용" },
   { key: ["hidden"], label: "숨김" },
   { key: ["normalized_action"], label: "동작 분류" },
   t(["registration_date"], "등록", "registered", fromNested("task_temporal_profile.registration_date")),

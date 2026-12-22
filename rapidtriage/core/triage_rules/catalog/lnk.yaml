@@ -67,16 +67,16 @@ families:
   - key: hostname
     semantic: device
     label: 호스트 이름
-  - key: droid_volume_id
+  - key: tracker_data.droid_volume_identifier
     label: Droid 볼륨 ID
     format: mono
-  - key: droid_file_id
+  - key: tracker_data.droid_file_identifier
     label: Droid 파일 ID
     format: mono
-  - key: birth_droid_volume_id
+  - key: tracker_data.birth_droid_volume_identifier
     label: 최초 Droid 볼륨 ID
     format: mono
-  - key: birth_droid_file_id
+  - key: tracker_data.birth_droid_file_identifier
     label: 최초 Droid 파일 ID
     format: mono
   - key: tracker_droid_file_mac_address

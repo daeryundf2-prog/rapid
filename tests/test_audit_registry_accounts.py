@@ -11,10 +11,12 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.windows.os_account.native_sam import decode_sam_group_c
 from rapidtriage.artifacts.windows.registry import (
     NativeRegistryHive,
     collect_reg_export,
     collect_registry_hive,
+    iter_registry_free_cell_candidates,
 )
 from tests.registry_engine_diff import open_engine, rust_module
 from tests.test_parser_quality_registry import (
@@ -660,6 +662,23 @@ class TaskTests(CollectorTestCase):
         profile = record.details["task_temporal_profile"]
         self.assertEqual((profile["enabled_trigger_count"], profile["disabled_trigger_count"]), (1, 1))
 
+    def test_a_task_switched_off_as_a_whole_is_named(self) -> None:
+        """[MS-TSCH] 2.5.6 settingsType: Enabled has the default "true", Hidden "false"; a trigger has its own Enabled."""
+        for settings, expected in (("", (True, False)), ("<Settings><Enabled>false</Enabled><Hidden>true</Hidden></Settings>", (False, True))):
+            with self.subTest(settings):
+                (record,) = self.tasks(Task=TASK_XML.replace("<Actions", settings + "<Actions").encode("utf-16"))
+                self.assertEqual((record.details["enabled"], record.details["hidden"]), expected)
+
+    def test_com_handler_action_names_its_class(self) -> None:
+        """[MS-TSCH] 2.5.8.2 comHandlerActionType: the task runs the COM class ClassId, there is no command."""
+        class_id = "{58FB76B9-AC85-4E55-AC04-427593B1D060}"
+        content = TASK_XML.replace(
+            "<Exec><Command>C:\\x.exe</Command></Exec>", f"<ComHandler><ClassId>{class_id}</ClassId></ComHandler>"
+        )
+        (record,) = self.tasks(Task=content.encode("utf-16"))
+        (action,) = record.details["actions"]
+        self.assertEqual((action["action_type"], action["class_id"], record.details["command"]), ("ComHandler", class_id, ""))
+
     def test_damaged_task_is_reported_beside_its_neighbour(self) -> None:
         good = TASK_XML.encode("utf-16")
         records = self.tasks(Damaged=good[: len(good) // 2], Good=good)
@@ -788,7 +807,7 @@ class ProfileSidTests(unittest.TestCase):
                 lines += [f"[HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-21-1-2-3-{rid}]"]
                 lines += [f'"ProfileImagePath"="C:\\Users\\{folder}"']
             (root / "software-profilelist.reg").write_text("\n".join(lines), encoding="utf-8")
-            found = {name: [item["sid"] for item in profile_sid_candidates(root, name)] for name in ("kim", "kim lee")}
+            found = {name: [item["sid"] for item in profile_sid_candidates(root, name, root / "Users" / name)] for name in ("kim", "kim lee")}
         self.assertEqual(found, {"kim": ["S-1-5-21-1-2-3-1004"], "kim lee": ["S-1-5-21-1-2-3-1002"]})
         self.assertTrue(all(re.fullmatch(r"S-1-5-21-1-2-3-\d+", sid) for sids in found.values() for sid in sids))
 
@@ -818,7 +837,7 @@ class ProfileHiveTests(CollectorTestCase):
         path = self.root / "Windows" / "System32" / "config" / "SOFTWARE"
         path.parent.mkdir(parents=True)
         path.write_bytes(text.encode("utf-16-le"))
-        self.assertEqual({item["sid"] for item in profile_sid_candidates(self.root, "kim")}, {"S-1-5-21-1-2-3-1002"})
+        self.assertEqual({item["sid"] for item in profile_sid_candidates(self.root, "kim", self.root / "Users")}, {"S-1-5-21-1-2-3-1002"})
 
 
 class RunningWindowsTests(CollectorTestCase):
@@ -861,6 +880,8 @@ class RunningWindowsTests(CollectorTestCase):
             write_hive(self.root, f"{folder}/System32/config/SOFTWARE", HiveWriter().build(root))
         found = windows_user_profile_attribution(self.root / "Users" / "kim" / "a.db", root=self.root)
         self.assertEqual(found["sid"], "S-1-5-21-2-2-3-1001")
+        old = windows_user_profile_attribution(self.root / "Windows.old" / "Users" / "kim" / "a.db", root=self.root)
+        self.assertEqual([item["sid"] for item in old["sid_candidates"]], ["S-1-5-21-1-2-3-1001"])
 
 
 class EarlierInstallationSidTests(CollectorTestCase):
@@ -901,6 +922,128 @@ class NetworkKeyClassificationTests(unittest.TestCase):
             found = classify_user_activity_key(f"{user}\\Network\\Z")
             assert found is not None
             self.assertEqual(found["category"], "network-share")
+
+
+class DomainGroupTests(unittest.TestCase):
+    # WHY: public evidence of the format: C value of SAM\\Domains\\Account\\Groups\\00000201 in the hive test_data/SAM of github.com/libyal/winreg-kb.
+    GROUP_C = bytes.fromhex(
+        "020001000102000007000000910000000000000000000000b000000002000100b00000000800000000000000b80000001c00"
+        "000000000000d400000064000000030000000100148090000000a00000001400000044000000020030000200000002c01400"
+        "0e00050101010000000000010000000002c01400ffff1f0001010000000000050700000002004c0003000000000014001100"
+        "0200010100000000000100000000000018001f000f0001020000000000052000000020020000000018001f000f0001020000"
+        "00000005200000002402000001020000000000052000000020020000010200000000000520000000200200004e006f006e00"
+        "65004f007200640069006e00610072007900200075007300650072007300f4010000f5010000e9030000"
+    ).ljust(380, b"\x00")
+
+    def test_members_of_a_domain_group(self) -> None:
+        """winreg-kb "Domains", Groups C value data: RID at 4, descriptors at 32, 44 and 56 relative to offset 68; the
+        member array has room for 25 RIDs and three are in use."""
+        self.assertEqual(
+            decode_sam_group_c(self.GROUP_C),
+            {"rid": 513, "group_name": "None", "comment": "Ordinary users", "member_count": 3, "member_rids": [500, 501, 1001]},
+        )
+
+
+class MergedFreeCellTests(CollectorTestCase):
+    @staticmethod
+    def cell(payload: bytes, *, free: bool = False) -> bytes:
+        size = -(-(len(payload) + 4) // 8) * 8
+        return struct.pack("<i", size if free else -size) + payload.ljust(size - 4, b"\x00")
+
+    @staticmethod
+    def with_free_bin(hive: bytes, cells: bytes) -> bytes:
+        """``hive`` with one more bin that is a single free cell holding ``cells``."""
+        size = 4096 - 32
+        body = struct.pack("<i", size) + cells[4:].ljust(size - 4, b"\x00")
+        header = b"hbin" + struct.pack("<2I", len(hive) - 4096, 4096) + bytes(20)
+        blob = bytearray(hive + header + body)
+        struct.pack_into("<I", blob, 0x28, len(blob) - 4096)
+        checksum = 0
+        for (word,) in struct.iter_unpack("<I", blob[:0x1FC]):
+            checksum ^= word
+        struct.pack_into("<I", blob, 0x1FC, checksum)
+        return bytes(blob)
+
+    def test_cells_inside_a_joined_free_cell_are_listed(self) -> None:
+        """regf "Unallocated cell": adjacent unallocated cells are coalesced, "this is why a single unallocated cell may
+        contain multiple remnant records"; yarp RegistryRecover.py scans the whole free cell for nk and vk."""
+
+        def vk(name: bytes, value_type: int = REG_DWORD) -> bytes:
+            return b"vk" + struct.pack("<HIIIHH", len(name), 0x80000004, 7, value_type, 1, 0) + name
+
+        nk = bytearray(b"nk" + struct.pack("<HQ", 0x20, UNIX_EPOCH_FILETIME + 10_000_000) + bytes(64))
+        struct.pack_into("<H", nk, 0x48, 4)
+        cells = [
+            self.cell(vk(b"First"), free=True),
+            self.cell(bytes(nk) + b"Gone"),
+            self.cell(b"\x01" * 20),
+            self.cell(vk(b"Second"), free=True),
+            self.cell(vk(b"BadType", 0x12345)),
+            self.cell(b"text vk inside a string"),
+        ]
+        plain = HiveWriter().build(Key("ROOT"))
+        blob = self.with_free_bin(plain, b"".join(cells))
+        hive = write_hive(self.root, "SOFTWARE", blob)
+        for engine in engines():
+            with self.subTest(engine):
+                opened = open_engine(blob, engine)
+                try:
+                    found, stats = iter_registry_free_cell_candidates(opened)
+                finally:
+                    opened.close()
+                self.assertEqual(
+                    [(item["name"], item["cell_scan_method"]) for item in found],
+                    [("First", "hbin-walk"), ("Gone", "merged-free-cell"), ("Second", "merged-free-cell")],
+                )
+                self.assertEqual(found[1]["cell_offset"], len(plain) + 32 + len(cells[0]))
+                self.assertEqual(found[1]["last_written_at"], "1970-01-01T00:00:01+00:00")
+                self.assertEqual((stats["merged_free_nk"], stats["merged_free_vk"]), (1, 1))
+        rows = [
+            record.details["name"] for record in collect_registry_hive(hive) if record.artifact_type == "registry-deleted-cell-candidate"
+        ]
+        self.assertEqual(rows, ["First", "Gone", "Second"])
+
+
+class CollectorLimitTests(CollectorTestCase):
+    def test_every_app_package_folder_has_a_row(self) -> None:
+        """Windows keeps one folder per user and package below ``AppData\\Local\\Packages``; five users pass 500 folders."""
+        from rapidtriage.artifacts.windows.system import (
+            collect_activity_notification_uwp_artifacts,
+        )
+
+        for user in ("kim", "lee"):
+            for number in range(260):
+                (self.root / f"Users/{user}/AppData/Local/Packages/App{number:03}_8wekyb3d8bbwe").mkdir(parents=True)
+        rows = [record.details for record in collect_activity_notification_uwp_artifacts(self.root)]
+        self.assertEqual(len(rows), 520)
+        self.assertEqual({row["profile_attribution"]["profile_name"] for row in rows}, {"kim", "lee"})
+        self.assertEqual(rows[-1]["profile_attribution"]["relative_path"], str(Path("AppData/Local/Packages/App259_8wekyb3d8bbwe")))
+
+    def test_every_recall_snapshot_has_a_row(self) -> None:
+        """Recall takes a snapshot every few seconds; 2,000 files are a few hours."""
+        from rapidtriage.artifacts.windows.system.recall import (
+            collect_windows_recall_artifacts,
+        )
+
+        store = self.root / "Users/kim/AppData/Local/CoreAIPlatform.00/UKP/{1}"
+        (store / "ImageStore").mkdir(parents=True)
+        (store / "ukg.db").write_bytes(b"")
+        for number in range(2_001):
+            (store / f"ImageStore/{number}.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+        rows = list(collect_windows_recall_artifacts(self.root))
+        self.assertEqual((len(rows), rows[-1].artifact_type), (2_002, "windows-recall-database"))
+
+    def test_recall_snapshots_have_no_extension_and_other_pictures_are_not_recall(self) -> None:
+        """TotalRecall (totalrecall_original_2024/totalrecall.py) renames each file of ImageStore to add ``.jpg``."""
+        from rapidtriage.artifacts.windows.system.recall import windows_recall_path_role
+
+        root = Path("cases/recall")
+        expected = {
+            "Users/kim/AppData/Local/CoreAIPlatform.00/UKP/{1}/ImageStore/1b2c": "snapshot",
+            "Users/kim/Pictures/product-recall.png": "",
+            "Users/kim/Pictures/a.png": "",
+        }
+        self.assertEqual({name: windows_recall_path_role(root / name, root) for name in expected}, expected)
 
 
 if __name__ == "__main__":
