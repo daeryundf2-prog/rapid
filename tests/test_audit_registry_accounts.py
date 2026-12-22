@@ -920,6 +920,20 @@ class CollectorLimitTests(CollectorTestCase):
         self.assertEqual({row["profile_attribution"]["profile_name"] for row in rows}, {"kim", "lee"})
         self.assertEqual(rows[-1]["profile_attribution"]["relative_path"], str(Path("AppData/Local/Packages/App259_8wekyb3d8bbwe")))
 
+    def test_every_recall_snapshot_has_a_row(self) -> None:
+        """Recall takes a snapshot every few seconds; 2,000 files are a few hours."""
+        from rapidtriage.artifacts.windows.system.recall import (
+            collect_windows_recall_artifacts,
+        )
+
+        store = self.root / "Users/kim/AppData/Local/CoreAIPlatform.00/UKP/{1}"
+        (store / "ImageStore").mkdir(parents=True)
+        (store / "ukg.db").write_bytes(b"")
+        for number in range(2_001):
+            (store / f"ImageStore/{number}.jpg").write_bytes(b"\xff\xd8\xff\xd9")
+        rows = list(collect_windows_recall_artifacts(self.root))
+        self.assertEqual((len(rows), rows[-1].artifact_type), (2_002, "windows-recall-database"))
+
 
 if __name__ == "__main__":
     unittest.main()
