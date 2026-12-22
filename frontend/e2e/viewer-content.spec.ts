@@ -1,10 +1,10 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { HEADERS, removeScratch, TOKEN } from "./helpers";
 
-const TOKEN = "e2e-token";
 let base: string | undefined;
 let runId: string;
 
@@ -57,7 +57,7 @@ with wave.open(str(root / 'sound.wav'), 'wb') as f:
     { cwd: join(import.meta.dirname, "../..") },
   );
   const response = await request.post("/api/runs", {
-    headers: { "X-RapidTriage-Token": TOKEN },
+    headers: HEADERS,
     data: { root, mode: "fraud", output_dir: join(base, "run"), read_only: true, wait: true },
   });
   expect(response.status(), await response.text()).toBe(202);
@@ -67,18 +67,6 @@ with wave.open(str(root / 'sound.wav'), 'wb') as f:
 test.afterAll(() => {
   if (base) removeScratch(base);
 });
-
-/**
- * WHY: The server can still write run output (case DB, search history) under the scratch directory
- * after the last response; a leftover temporary directory must not change the evidence checks' verdict.
- */
-function removeScratch(dir: string) {
-  try {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  } catch (error) {
-    console.warn(`left scratch directory ${dir}: ${error}`);
-  }
-}
 
 async function openFile(page: Page, file: string, inventoryCategory?: "other" | "videos") {
   await page.goto(`/v2/#token=${TOKEN}`);

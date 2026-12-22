@@ -1,26 +1,14 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, type Locator, type Page, test } from "@playwright/test";
+import { runSampleCase, TOKEN } from "./helpers";
 
 // Smoke tests for the redesigned console (Layout.tsx testids: workbench-shell, tree-region,
 // grid-region, viewer-region; viewer region is named "원본 뷰어"). Rewritten from the
 // pre-redesign three-pane selectors (case-queue-pane, .run-item, provenance-block, ...).
-const TOKEN = "e2e-token";
-const HEADERS = { "X-RapidTriage-Token": TOKEN };
 
 let runId = "";
 
 test.beforeAll(async ({ request }) => {
-  const outputDir = mkdtempSync(join(tmpdir(), "rt-v2-e2e-sample-"));
-  const response = await request.post("/api/sample-case/run", {
-    headers: HEADERS,
-    data: { output_dir: outputDir, overwrite: true, read_only: true },
-  });
-  expect(response.status()).toBe(201);
-  const body = (await response.json()) as { run?: { run_id?: string } };
-  runId = body.run?.run_id ?? "";
-  expect(runId).not.toBe("");
+  ({ runId } = await runSampleCase(request, "rt-v2-e2e-sample-"));
 });
 
 test("workbench shell renders the tree, grid and viewer regions and switches the colour mode", async ({

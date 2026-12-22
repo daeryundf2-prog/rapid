@@ -1,13 +1,9 @@
 // Accessibility E2E (plan §4.4, Q-A1, Q-A3, Q-A6). Authored for the redesigned console;
 // not executed by the S5 stream. `@axe-core/playwright` is not installed (npm ls is empty,
 // offline), so the rule set below is self-contained and runs in-page.
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { runSampleCase, TOKEN } from "./helpers";
 
-const TOKEN = "e2e-token";
-const HEADERS = { "X-RapidTriage-Token": TOKEN };
 const COLLECTIONS = [
   "intake",
   "search",
@@ -36,19 +32,11 @@ const COLLECTIONS = [
 let runId = "";
 
 test.beforeAll(async ({ request }) => {
-  const outputDir = mkdtempSync(join(tmpdir(), "rt-v2-a11y-sample-"));
-  const created = await request.post("/api/sample-case/run", {
-    headers: HEADERS,
-    data: { output_dir: outputDir, overwrite: true, read_only: true },
-  });
-  expect(created.status()).toBe(201);
   /*
    * WHY: GET /api/runs lists the newest run first, which may be another worker's; Q-A1 and Q-A3 write
    * verdicts and bookmarks, so each worker works on the run it created.
    */
-  const body = (await created.json()) as { run?: { run_id?: string } };
-  runId = body.run?.run_id ?? "";
-  expect(runId).not.toBe("");
+  ({ runId } = await runSampleCase(request, "rt-v2-a11y-sample-"));
 });
 
 async function openRoute(page: Page, collection: string) {

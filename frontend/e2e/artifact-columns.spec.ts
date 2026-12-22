@@ -2,13 +2,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type APIRequestContext, expect, test } from "@playwright/test";
+import { HEADERS, TOKEN } from "./helpers";
 
 // Plan artifact-columns §5 "A": promote a record field from the column menu, sort its header on
 // the server (building → ready), and check the first row follows the server order. Skips when
 // the backend has no server sort yet (§4.1 `sort` object / `record_index`) or the served bundle
 // predates the field picker (the lead rebuilds rapidtriage/web/static after integration).
-const TOKEN = "e2e-token";
-const HEADERS = { "X-RapidTriage-Token": TOKEN };
 
 interface KindPage {
   artifacts?: Array<{ record_index?: number; details?: Record<string, unknown> }>;

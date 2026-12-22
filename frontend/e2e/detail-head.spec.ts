@@ -1,33 +1,16 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { HEADERS, openList, removeScratch, runSampleCase } from "./helpers";
 
 // WHY: The viewer and list position update separately after a row step; stable buttons preserve focus across both renders (#123, https://www.w3.org/WAI/ARIA/apg/practices/keyboard-interface/#focusabilityofdisabledcontrols).
-const TOKEN = "e2e-token";
-const HEADERS = { "X-RapidTriage-Token": TOKEN };
 
 let runId = "";
 
 test.beforeAll(async ({ request }) => {
-  const outputDir = mkdtempSync(join(tmpdir(), "rt-v2-e2e-detail-head-"));
-  const response = await request.post("/api/sample-case/run", {
-    headers: HEADERS,
-    data: { output_dir: outputDir, overwrite: true, read_only: true },
-  });
-  expect(response.status()).toBe(201);
-  runId = ((await response.json()) as { run?: { run_id?: string } }).run?.run_id ?? "";
-  expect(runId).not.toBe("");
+  ({ runId } = await runSampleCase(request, "rt-v2-e2e-detail-head-"));
 });
-
-async function open(page: Page, hash: string) {
-  await page.goto(`/v2/#token=${TOKEN}`);
-  await expect(page).not.toHaveURL(/token=/);
-  await page.evaluate((next) => {
-    window.location.hash = next;
-  }, hash);
-  await expect(page.getByTestId("grid-region")).toBeVisible();
-}
 
 const focusedLabel = (page: Page) =>
   page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? "");
@@ -60,7 +43,7 @@ async function stepWithKeys(page: Page) {
 
 test("S3 head ↑ / ↓ keep the keyboard focus (1440, viewer pane)", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await open(page, `#/case/${runId}/explore/files`);
+  await openList(page, `#/case/${runId}/explore/files`);
   const first = page.locator('[role="grid"] [role="row"][aria-rowindex="2"]').first();
   await first.click();
   await expect(page.getByTestId("detail-context")).toBeVisible();
@@ -69,7 +52,7 @@ test("S3 head ↑ / ↓ keep the keyboard focus (1440, viewer pane)", async ({ p
 
 test("S3 head ↑ / ↓ keep the keyboard focus inside the 390 viewer drawer", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await open(page, `#/case/${runId}/explore/files`);
+  await openList(page, `#/case/${runId}/explore/files`);
   const first = page.locator('[role="grid"] [role="row"][aria-rowindex="2"]').first();
   await first.click();
   await first.focus();
@@ -97,7 +80,7 @@ test("S3 history from another run cannot step the active grid at a matching row 
     const second = created.run_id;
     expect(second).not.toBe(runId);
     await page.setViewportSize({ width: 1440, height: 900 });
-    await open(page, `#/case/${runId}/explore/files`);
+    await openList(page, `#/case/${runId}/explore/files`);
     const first = page.locator('[role="grid"] [role="row"][aria-rowindex="2"]').first();
     const viewer = page.getByRole("region", { name: "원본 뷰어" });
     const title = viewer.getByRole("heading", { level: 2 }).first();
@@ -133,15 +116,3 @@ test("S3 history from another run cannot step the active grid at a matching row 
     removeScratch(outputDir);
   }
 });
-
-/**
- * WHY: The server can still write run output (case DB, search history) under the scratch directory
- * after the last response; a leftover temporary directory must not change the evidence checks' verdict.
- */
-function removeScratch(dir: string) {
-  try {
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
-  } catch (error) {
-    console.warn(`left scratch directory ${dir}: ${error}`);
-  }
-}

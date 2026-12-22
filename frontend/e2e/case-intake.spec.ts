@@ -5,9 +5,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
-
-const TOKEN = "e2e-token";
-const HEADERS = { "X-RapidTriage-Token": TOKEN };
+import { HEADERS, runSampleCase, TOKEN } from "./helpers";
 
 function evidenceFolder(): string {
   const root = mkdtempSync(join(tmpdir(), "rt-e2e-case-evidence-"));
@@ -236,13 +234,7 @@ test("Q-X1 review: register-only evidence is pre-checked, saved and skipped", as
 });
 
 test("Q-X2: a run without a case keeps working and offers 케이스에 연결", async ({ page, request }) => {
-  const outputDir = mkdtempSync(join(tmpdir(), "rt-e2e-caseless-"));
-  const created = await request.post("/api/sample-case/run", {
-    headers: HEADERS,
-    data: { output_dir: outputDir, overwrite: true, read_only: true },
-  });
-  expect(created.status()).toBe(201);
-  const runId = ((await created.json()) as { run: { run_id: string } }).run.run_id;
+  const { runId } = await runSampleCase(request, "rt-e2e-caseless-");
   const caseNumber = `E2E-LINK-${Date.now()}`;
   const made = await request.post("/api/cases", { headers: HEADERS, data: { case_number: caseNumber } });
   expect(made.status()).toBe(201);
