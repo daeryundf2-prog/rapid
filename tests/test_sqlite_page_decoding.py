@@ -277,6 +277,24 @@ class FreelistTests(DatabaseCase):
         cut = {row["rowid"]: row for row in sqlite_freelist_deleted_table_rows(self.path, max_rows=1000)}
         self.assertEqual(cut, {key: row for key, row in whole.items() if row["page_number"] != last_page})
 
+    def test_rows_survive_a_trunk_chain_that_is_not_read_to_its_end(self) -> None:
+        """1.5: the chain may have any number of trunks; the ones read before a limit or a damage stay valid."""
+        inserted = self.build(rows=22000)
+        profile = self.profile()
+        self.assertEqual(profile["anomalies"], ["freelist-trunk-preview-limit-reached"])
+        rows = sqlite_freelist_deleted_table_rows(self.path)
+        self.assertEqual(len(rows), 20)
+        for row in rows:
+            self.assertEqual(values_of(row), list(inserted[row["rowid"]]))
+        original = self.path.read_bytes()
+        trunk = (profile["first_trunk_page"] - 1) * PAGE
+        for position, value, expected in ((trunk, profile["first_trunk_page"], 20), (trunk, 0xFFFFFF, 20), (trunk + 4, PAGE, 0)):
+            with self.subTest(position=position - trunk, value=value):
+                data = bytearray(original)
+                struct.pack_into(">I", data, position, value)
+                self.path.write_bytes(bytes(data))
+                self.assertEqual(len(sqlite_freelist_deleted_table_rows(self.path)), expected)
+
     def test_damaged_trunk_chain_is_reported(self) -> None:
         self.build()
         original = self.path.read_bytes()

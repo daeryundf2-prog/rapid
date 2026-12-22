@@ -108,10 +108,11 @@ def sqlite_freelist_deleted_table_rows(
     WHY: freeing a page only unlinks it from the freelist/btree as evidence of allocator
     bookkeeping; SQLite never zeroes the bytes, so a table-leaf page freed by a DELETE
     without a VACUUM keeps its old cells readable until the page is reused.
+    A long or damaged trunk chain still gives the rows of the trunks read before it stopped.
     """
     header_profile = sqlite_database_header_profile(database_path)
     freelist_profile = sqlite_freelist_profile(database_path, header_profile)
-    if freelist_profile.get("status") != "parsed":
+    if freelist_profile.get("status") not in {"parsed", "parsed-with-anomalies"}:
         return []
     page_size = int(header_profile.get("page_size") or 0)
     if page_size <= 0:
@@ -123,7 +124,8 @@ def sqlite_freelist_deleted_table_rows(
     rootpage_map = sqlite_schema_rootpage_map(sqlite_schema_profile(database_path))
     leaf_pages: list[int] = []
     for trunk in freelist_profile.get("trunk_pages", []):
-        if isinstance(trunk, dict):
+        # WHY: a leaf count larger than the page means this is no trunk page, so its numbers may name live pages.
+        if isinstance(trunk, dict) and "freelist-leaf-count-exceeds-page" not in trunk.get("anomalies", []):
             leaf_pages.extend(int(leaf) for leaf in trunk.get("leaf_pages_preview", []) or [])
     rows: list[dict[str, object]] = []
     for page_number in leaf_pages:
