@@ -1,0 +1,140 @@
+"""Bounded folder walks and SQLite reads of mail client profiles."""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import re
+import sqlite3
+from collections.abc import Iterable, Iterator, Mapping
+from pathlib import Path
+
+from .constants import (
+    MAX_SQLITE_BYTES,
+    MAX_SQLITE_ROWS,
+    MAX_WALK_FILES,
+    NON_MBOX_SUFFIXES,
+    SQLITE_HEADER,
+)
+
+
+def _path_key(path: Path) -> str:
+    return os.path.normcase(os.path.normpath(str(path)))
+
+
+def is_extensionless_mbox(path: Path) -> bool:
+    """A Thunderbird-style mbox: no ``.msf``/known suffix, and a ``<name>.msf`` pair or a ``From `` first line."""
+    if path.suffix.lower() in NON_MBOX_SUFFIXES or path.name.lower().endswith(".msf"):
+        return False
+    try:
+        if path.with_name(path.name + ".msf").is_file():
+            return True
+        with path.open("rb") as handle:
+            return handle.read(5) == b"From "
+    except OSError:
+        return False
+
+
+# --- module helpers -------------------------------------------------------------------------------
+
+
+def _child_dirs(directory: Path) -> list[Path]:
+    try:
+        return sorted((item for item in directory.iterdir() if item.is_dir()), key=lambda item: item.name.lower())
+    except OSError:
+        return []
+
+
+def _walk(root: Path, limit: int = MAX_WALK_FILES) -> Iterator[Path]:
+    count = 0
+    for directory, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames.sort(key=str.lower)
+        for name in sorted(filenames, key=str.lower):
+            yield Path(directory) / name
+            count += 1
+            if count >= limit:
+                return
+
+
+def _mbox_files(server_dir: Path) -> list[Path]:
+    return [path for path in _walk(server_dir) if is_extensionless_mbox(path)]
+
+
+def _folder_name(server_dir: Path, mbox: Path) -> str:
+    parts = list(mbox.relative_to(server_dir).parts)
+    return "/".join(part[:-4] if part.lower().endswith(".sbd") else part for part in parts)
+
+
+def _server_directories(accounts: Iterable[Mapping[str, object]]) -> dict[str, str]:
+    """``"imapmail/<dir>"`` → account label, from ``directory-rel`` (``[ProfD]ImapMail/host``) or ``directory``."""
+    mapping: dict[str, str] = {}
+    for account in accounts:
+        directory = str(account.get("server_directory") or "").replace("\\", "/")
+        if not directory:
+            continue
+        directory = directory.removeprefix("[ProfD]")
+        parts = [part for part in directory.split("/") if part]
+        if len(parts) >= 2:
+            mapping[f"{parts[-2]}/{parts[-1]}".lower()] = str(account.get("account") or parts[-1])
+    return mapping
+
+
+def _presence(root: Path, names: Iterable[str]) -> list[dict[str, object]]:
+    listed: list[dict[str, object]] = []
+    for name in names:
+        try:
+            stat_result = (root / name).stat()
+        except OSError:
+            continue
+        listed.append(
+            {
+                "name": name,
+                "bytes": stat_result.st_size,
+                "modified": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
+                "content_read": False,
+            }
+        )
+    return listed
+
+
+def _read_text(path: Path, limit: int) -> str:
+    with path.open("rb") as handle:
+        data = handle.read(limit)
+    if data.startswith(b"\xef\xbb\xbf"):
+        data = data[3:]
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16", errors="replace")
+    return data.decode("utf-8", errors="replace")
+
+
+def _sqlite_ok(path: Path) -> bool:
+    try:
+        if path.stat().st_size > MAX_SQLITE_BYTES:
+            return False
+        with path.open("rb") as handle:
+            return handle.read(16) == SQLITE_HEADER
+    except OSError:
+        return False
+
+
+def _tables(connection: sqlite3.Connection) -> dict[str, str]:
+    connection.execute("SELECT name FROM sqlite_master LIMIT 1").fetchall()
+    names = [str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
+    return {name.lower(): name for name in names if re.fullmatch(r"[A-Za-z0-9_]+", name)}
+
+
+def _gloda_texts(connection: sqlite3.Connection, table: str) -> dict[str, dict[str, object]]:
+    """Gloda full-text rows keyed by docid; the body is read up to 4,000 characters (its length is kept)."""
+    columns = {str(row[1]).lower() for row in connection.execute(f'PRAGMA table_info("{table}")').fetchall()}
+    wanted = [name for name in ("c1subject", "c2attachmentnames", "c3author", "c4recipients") if name in columns]
+    body = ", substr(c0body, 1, 4000) AS c0body, length(c0body) AS body_length" if "c0body" in columns else ""
+    select = ", ".join(["docid", *wanted]) + body
+    cursor = connection.execute(f'SELECT {select} FROM "{table}" LIMIT ?', (MAX_SQLITE_ROWS,))
+    names = [str(item[0]).lower() for item in cursor.description or ()]
+    return {str(row[0]): dict(zip(names, row, strict=False)) for row in cursor.fetchall()}
+
+
+def _rows(connection: sqlite3.Connection, table: str, limit: int = MAX_SQLITE_ROWS) -> list[dict[str, object]]:
+    cursor = connection.execute(f'SELECT * FROM "{table}" LIMIT ?', (limit,))
+    names = [str(item[0]).lower() for item in cursor.description or ()]
+    return [dict(zip(names, row, strict=False)) for row in cursor.fetchall()]

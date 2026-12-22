@@ -1,56 +1,16 @@
-"""Desktop mail clients (plan r5-residual L1; re-audit §3 item 11): ``email-clients`` provider.
-
-Per user profile (``iter_windows_user_homes``):
-
-* **Thunderbird** — ``AppData\\Roaming\\Thunderbird\\Profiles\\<profile>``:
-  ``Mail`` / ``ImapMail`` folders are extensionless mbox files paired with a
-  ``<name>.msf`` summary (a file without the pair counts only when it starts
-  with ``From ``); ``.sbd`` directories nest sub-folders. ``X-Mozilla-Status``
-  gives the read and expunged (deleted, not yet compacted) flags.
-  ``global-messages-db.sqlite`` (Gloda search index) adds messages that are in
-  the index but not in any parsed mbox (``deleted_state: index-only``) and the
-  people seen in mail; ``abook.sqlite`` / ``history.sqlite`` give contacts,
-  ``calendar-data\\local.sqlite`` calendar events, and ``prefs.js`` the
-  accounts, identities, servers and SMTP servers.
-  ``logins.json`` / ``key4.db`` / ``key3.db`` / ``signons.sqlite`` are listed
-  by name, size and time only — never opened (R5 policy: no credential reading).
-* **Windows Mail** (Mail and Calendar app, support ended 2024-12) —
-  ``AppData\\Local\\Packages\\microsoft.windowscommunicationsapps_8wekyb3d8bbwe\\LocalState\\Indexed\\LiveComm\\<account>\\<ver>\\Mail\\*.eml``
-  and ``Att``; ``store.vol`` (ESE) is read only through ``ese_native`` as a
-  bounded table inventory plus e-mail address candidates.
-* **Windows Live Mail** — ``AppData\\Local\\Microsoft\\Windows Live Mail\\<account>\\<folder>\\*.eml``,
-  ``*.oeaccount`` account XML (server / address / user name tags only; any
-  tag containing ``Password`` is skipped) and ``Mail.MSMessageStore`` (ESE,
-  same bounded inventory).
-
-Messages reuse the normalised ``email-message`` / ``email-attachment`` /
-``contact`` / ``calendar-event`` rows of :mod:`.email_pst`, attributed with
-``mail_client``, ``account`` and ``folder``. ``email-client-account`` (one per
-account/identity), ``email-client-profile`` (one per client root: version,
-folders, counts, credential-store presence, caps), ``email-client-store`` (ESE
-stores) and ``email-client-parse-error`` (one unreadable source; the collect
-continues) are the client-specific rows.
-
-The generic ``email`` provider skips ``.eml`` files under the Windows Mail and
-Live Mail roots and extensionless mbox files under Thunderbird profiles
-(:func:`client_mail_path_filter`), so each message appears once.
-"""
+"""Collector of Thunderbird, Windows Mail and Windows Live Mail profiles."""
 
 from __future__ import annotations
 
-import datetime as dt
 import email
 import hashlib
-import json
-import os
 import re
-import sqlite3
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..core.models import ArtifactRecord
-from .email_pst import (
+from ...core.models import ArtifactRecord
+from ..email_pst import (
     HEADER_POLICY,
     base_details,
     calendar_record,
@@ -58,303 +18,57 @@ from .email_pst import (
     mbox_message,
     message_records,
 )
-from .windows.common import iter_windows_user_homes, open_sqlite_snapshot
-
-PARSER = "email-clients"
-PARSER_VERSION = "email-clients-v1"
-SQLITE_HEADER = b"SQLite format 3\x00"
-ESE_SIGNATURE = bytes.fromhex("efcdab89")
-
-MAX_WALK_FILES = 100_000
-MAX_MBOX_READ_BYTES = 512 * 1024 * 1024
-MAX_PROFILE_MBOX_BYTES = 2 * 1024 * 1024 * 1024
-MAX_MESSAGE_BYTES = 32 * 1024 * 1024
-MAX_MESSAGES_PER_ROOT = 50_000
-MAX_EML_BYTES = 64 * 1024 * 1024
-MAX_SQLITE_BYTES = 1024 * 1024 * 1024
-MAX_SQLITE_ROWS = 50_000
-MAX_PREFS_BYTES = 8 * 1024 * 1024
-MAX_ESE_BYTES = 256 * 1024 * 1024
-MAX_ESE_ROWS_COUNTED = 200_000
-MAX_ESE_SCAN_BYTES = 16 * 1024 * 1024
-MAX_ADDRESS_CANDIDATES = 200
-
-THUNDERBIRD = "Thunderbird"
-WINDOWS_MAIL = "Windows Mail"
-WINDOWS_LIVE_MAIL = "Windows Live Mail"
-CLIENT_LABELS_KO = {THUNDERBIRD: "Thunderbird", WINDOWS_MAIL: "Windows 메일(메일 및 일정)", WINDOWS_LIVE_MAIL: "Windows Live Mail"}
-CLIENT_IDS = {THUNDERBIRD: "thunderbird", WINDOWS_MAIL: "windows-mail", WINDOWS_LIVE_MAIL: "windows-live-mail"}
-
-THUNDERBIRD_PROFILES = ("appdata", "roaming", "thunderbird", "profiles")
-LIVECOMM = ("appdata", "local", "packages", "microsoft.windowscommunicationsapps_8wekyb3d8bbwe", "localstate", "indexed", "livecomm")
-LIVECOMM_PARTS = ("AppData", "Local", "Packages", "microsoft.windowscommunicationsapps_8wekyb3d8bbwe", "LocalState", "Indexed", "LiveComm")
-LIVE_MAIL = ("appdata", "local", "microsoft", "windows live mail")
-CREDENTIAL_STORE_FILES = ("logins.json", "key4.db", "key3.db", "signons.sqlite", "logins-backup.json")
-# ``News`` holds newsgroup folders (same mbox + .msf layout); the email provider skips the whole profile.
-MAIL_STORE_DIRS = ("Mail", "ImapMail", "News")
-NON_MBOX_SUFFIXES = frozenset({".msf", ".dat", ".json", ".js", ".html", ".htm", ".sqlite", ".db", ".txt", ".ini", ".xml", ".log", ".bak", ".eml"})
-MOZ_READ = 0x0001
-MOZ_REPLIED = 0x0002
-MOZ_MARKED = 0x0004
-MOZ_EXPUNGED = 0x0008
-EMAIL_RE = re.compile(rb"[A-Za-z0-9._%+\-]{1,64}@[A-Za-z0-9.\-]{1,190}\.[A-Za-z]{2,24}")
-PREF_RE = re.compile(r'^\s*user_pref\(\s*"((?:[^"\\]|\\.)+)"\s*,\s*(.+?)\s*\)\s*;\s*$')
-PREF_PREFIXES = ("mail.identity.", "mail.server.", "mail.account.", "mail.smtpserver.", "mail.accountmanager.")
-_SECRET_MARKERS = ("password", "passwd", "token", "secret", "oauth", "credential", "cookie")
-OEACCOUNT_TAG_RE = re.compile(r"<([A-Za-z0-9_]+)(?:\s[^>]*)?>([^<]{0,512})</\1>")
-OEACCOUNT_TAG_ALLOW = re.compile(r"(email_address|server|user_name|account_name|display_name|port|secure_connection)", re.IGNORECASE)
-PRTIME_DIVISOR = 1_000_000
-
-
-# --- path ownership (shared with the generic email provider) ----------------------------------
-
-
-def client_mail_path_filter(root: Path) -> Callable[[Path], str]:
-    """``path → client`` for the ``email`` provider: which client root (if any) owns a file under ``root``.
-
-    Mirrors :func:`iter_windows_user_homes`: ``root\\Users\\<user>\\…`` or a profile root
-    holding ``AppData``. Returns ``""`` for files no client provider reads.
-    """
-    try:
-        users = (root / "Users").is_dir()
-        profile = not users and (root / "AppData").is_dir()
-    except OSError:
-        users = profile = False
-    if not users and not profile:
-        return lambda _path: ""
-    root_parts = len(root.parts)
-
-    def owner(path: Path) -> str:
-        parts = [part.lower() for part in path.parts[root_parts:]]
-        if users:
-            if len(parts) < 3 or parts[0] != "users":
-                return ""
-            parts = parts[2:]
-        if tuple(parts[: len(LIVECOMM)]) == LIVECOMM:
-            return WINDOWS_MAIL
-        if tuple(parts[: len(LIVE_MAIL)]) == LIVE_MAIL:
-            return WINDOWS_LIVE_MAIL
-        if tuple(parts[: len(THUNDERBIRD_PROFILES)]) == THUNDERBIRD_PROFILES:
-            return THUNDERBIRD
-        return ""
-
-    return owner
-
-
-def _path_key(path: Path) -> str:
-    return os.path.normcase(os.path.normpath(str(path)))
-
-
-def windows_mail_eml_paths(livecomm: Path) -> list[Path]:
-    """``.eml`` files of a Windows Mail ``LiveComm`` root in the order :meth:`EmailClientsProvider._windows_mail` reads them."""
-    return [path for account_dir in _child_dirs(livecomm) for path in _walk(account_dir) if path.suffix.lower() == ".eml"]
-
-
-def live_mail_eml_paths(live_mail: Path) -> list[Path]:
-    """``.eml`` files of a Windows Live Mail root in the order :meth:`EmailClientsProvider._live_mail` reads them."""
-    paths = sorted(live_mail.glob("*.eml"), key=lambda item: item.name.lower())
-    paths.extend(path for account_dir in _child_dirs(live_mail) for path in _walk(account_dir) if path.suffix.lower() == ".eml")
-    return paths
-
-
-def client_consumed_eml_paths(root: Path) -> set[str]:
-    """Normalised paths of the ``.eml`` files the email-clients provider parses (Windows Mail / Live Mail).
-
-    Only the first :data:`MAX_MESSAGES_PER_ROOT` messages of a client root (and the files its bounded
-    walk reaches) are read there, so the generic ``email`` provider skips exactly these and still parses
-    the rest — no message is lost when a root hits its cap."""
-    consumed: set[str] = set()
-    for user_home in iter_windows_user_homes(root):
-        roots = (
-            (user_home.joinpath(*LIVECOMM_PARTS), windows_mail_eml_paths),
-            (user_home / "AppData" / "Local" / "Microsoft" / "Windows Live Mail", live_mail_eml_paths),
-        )
-        for client_root, enumerate_paths in roots:
-            try:
-                if not client_root.is_dir():
-                    continue
-                consumed.update(_path_key(path) for path in enumerate_paths(client_root)[:MAX_MESSAGES_PER_ROOT])
-            except OSError:
-                continue
-    return consumed
-
-
-def is_extensionless_mbox(path: Path) -> bool:
-    """A Thunderbird-style mbox: no ``.msf``/known suffix, and a ``<name>.msf`` pair or a ``From `` first line."""
-    if path.suffix.lower() in NON_MBOX_SUFFIXES or path.name.lower().endswith(".msf"):
-        return False
-    try:
-        if path.with_name(path.name + ".msf").is_file():
-            return True
-        with path.open("rb") as handle:
-            return handle.read(5) == b"From "
-    except OSError:
-        return False
-
-
-# --- small parsers ------------------------------------------------------------------------------
-
-
-def parse_prefs_js(text: str) -> dict[str, object]:
-    """Account-related ``user_pref`` values of ``prefs.js`` (secret-named prefs are dropped)."""
-    prefs: dict[str, object] = {}
-    for line in text.splitlines():
-        match = PREF_RE.match(line)
-        if match is None:
-            continue
-        name = match.group(1)
-        if not name.startswith(PREF_PREFIXES) or any(marker in name.lower() for marker in _SECRET_MARKERS):
-            continue
-        raw = match.group(2)
-        value: object
-        if raw.startswith('"'):
-            try:
-                value = json.loads(raw)
-            except ValueError:
-                value = raw.strip('"')
-        elif raw in ("true", "false"):
-            value = raw == "true"
-        else:
-            try:
-                value = int(raw)
-            except ValueError:
-                value = raw
-        prefs[name] = value
-    return prefs
-
-
-def thunderbird_accounts(prefs: Mapping[str, object]) -> list[dict[str, object]]:
-    """Accounts (server + identities + SMTP) from parsed prefs; servers without an account entry are kept too."""
-
-    def group(prefix: str) -> dict[str, dict[str, object]]:
-        grouped: dict[str, dict[str, object]] = {}
-        for name, value in prefs.items():
-            if name.startswith(prefix):
-                key, _, attribute = name[len(prefix):].partition(".")
-                if key and attribute:
-                    grouped.setdefault(key, {})[attribute] = value
-        return grouped
-
-    identities = group("mail.identity.")
-    servers = group("mail.server.")
-    smtp = group("mail.smtpserver.")
-    accounts = group("mail.account.")
-    rows: list[dict[str, object]] = []
-    used_servers: set[str] = set()
-    for account_key, account in sorted(accounts.items()):
-        server_key = str(account.get("server") or "")
-        used_servers.add(server_key)
-        identity_keys = [item.strip() for item in str(account.get("identities") or "").split(",") if item.strip()]
-        rows.append(_account_row(account_key, server_key, servers.get(server_key, {}), identity_keys, identities, smtp))
-    for server_key, server in sorted(servers.items()):
-        if server_key not in used_servers:
-            rows.append(_account_row("", server_key, server, [], identities, smtp))
-    return rows
-
-
-def _account_row(account_key: str, server_key: str, server: Mapping[str, object], identity_keys: list[str],
-                 identities: Mapping[str, Mapping[str, object]], smtp: Mapping[str, Mapping[str, object]]) -> dict[str, object]:
-    found = [identities.get(key, {}) for key in identity_keys]
-    emails = [str(item.get("useremail") or "") for item in found if item.get("useremail")]
-    names = [str(item.get("fullName") or "") for item in found if item.get("fullName")]
-    smtp_keys = [str(item.get("smtpServer") or "") for item in found if item.get("smtpServer")]
-    smtp_hosts = [str(smtp.get(key, {}).get("hostname") or "") for key in smtp_keys if smtp.get(key, {}).get("hostname")]
-    hostname = str(server.get("hostname") or "")
-    username = str(server.get("userName") or "")
-    directory = str(server.get("directory-rel") or server.get("directory") or "")
-    return {
-        "account_key": account_key,
-        "server_key": server_key,
-        "server_type": str(server.get("type") or ""),
-        "server_hostname": hostname,
-        "server_port": server.get("port"),
-        "server_username": username,
-        "server_directory": directory,
-        "server_name": str(server.get("name") or ""),
-        "identity_keys": identity_keys,
-        "identity_emails": emails,
-        "identity_names": names,
-        "smtp_hosts": smtp_hosts,
-        "account": emails[0] if emails else (f"{username}@{hostname}" if username and hostname and "@" not in username else username or hostname),
-    }
-
-
-def iter_mbox_messages(path: Path, *, read_limit: int, message_limit: int = MAX_MESSAGE_BYTES,
-                       digest: hashlib._Hash | None = None) -> Iterator[tuple[int, bytes, bool]]:
-    """``(offset, message bytes, truncated)`` of an mbox, streaming; ``From `` after a blank line starts a message."""
-    offset = 0
-    start = -1
-    buffer = bytearray()
-    truncated = False
-    previous_blank = True
-    with path.open("rb") as handle:
-        for line in handle:
-            if offset >= read_limit:
-                break
-            if digest is not None:
-                digest.update(line)
-            if line.startswith(b"From ") and previous_blank:
-                if start >= 0:
-                    yield start, bytes(buffer), truncated
-                start, buffer, truncated = offset, bytearray(), False
-            elif start >= 0:
-                if len(buffer) + len(line) <= message_limit:
-                    buffer += line
-                else:
-                    truncated = True
-            previous_blank = line in (b"\n", b"\r\n")
-            offset += len(line)
-    if start >= 0:
-        yield start, bytes(buffer), truncated
-
-
-def mozilla_status(message: email.message.Message) -> int | None:
-    raw = str(message.get("X-Mozilla-Status") or "").strip()
-    try:
-        return int(raw, 16) if raw else None
-    except ValueError:
-        return None
-
-
-def prtime_iso(value: object) -> str:
-    """PRTime (µs since 1970, Mozilla) → ISO UTC; seconds/ms tolerated by magnitude."""
-    try:
-        number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
-        return ""
-    if number <= 0:
-        return ""
-    if number > 1e14:
-        number /= PRTIME_DIVISOR
-    elif number > 1e11:
-        number /= 1000
-    if not 946_684_800 <= number <= 4_102_444_800:
-        return ""
-    return dt.datetime.fromtimestamp(number, dt.timezone.utc).isoformat().replace("+00:00", "Z")
-
-
-def normalize_message_id(value: object) -> str:
-    return str(value or "").strip().strip("<>").strip().lower()
-
-
-def address_candidates(blob: bytes, limit: int = MAX_ADDRESS_CANDIDATES) -> list[str]:
-    """ASCII and UTF-16LE e-mail address strings in a bounded byte range."""
-    found: dict[str, None] = {}
-    for match in EMAIL_RE.finditer(blob):
-        found.setdefault(match.group(0).decode("ascii", "ignore").lower(), None)
-        if len(found) >= limit:
-            return list(found)
-    for shift in (0, 1):
-        try:
-            text = blob[shift: len(blob) - ((len(blob) - shift) % 2)].decode("utf-16-le", errors="ignore")
-        except ValueError:  # pragma: no cover - errors=ignore never raises
-            continue
-        for match in EMAIL_RE.finditer(text.encode("ascii", "ignore")):
-            found.setdefault(match.group(0).decode("ascii", "ignore").lower(), None)
-            if len(found) >= limit:
-                return list(found)
-    return list(found)
-
+from ..windows.common import iter_windows_user_homes, open_sqlite_snapshot
+from .constants import (
+    _SECRET_MARKERS,
+    CLIENT_IDS,
+    CLIENT_LABELS_KO,
+    CREDENTIAL_STORE_FILES,
+    ESE_SIGNATURE,
+    LIVECOMM_PARTS,
+    MAIL_STORE_DIRS,
+    MAX_EML_BYTES,
+    MAX_ESE_BYTES,
+    MAX_ESE_ROWS_COUNTED,
+    MAX_ESE_SCAN_BYTES,
+    MAX_MBOX_READ_BYTES,
+    MAX_MESSAGES_PER_ROOT,
+    MAX_PREFS_BYTES,
+    MAX_PROFILE_MBOX_BYTES,
+    MOZ_EXPUNGED,
+    MOZ_MARKED,
+    MOZ_READ,
+    MOZ_REPLIED,
+    OEACCOUNT_TAG_ALLOW,
+    OEACCOUNT_TAG_RE,
+    PARSER,
+    PARSER_VERSION,
+    THUNDERBIRD,
+    WINDOWS_LIVE_MAIL,
+    WINDOWS_MAIL,
+)
+from .mail_stores import (
+    address_candidates,
+    iter_mbox_messages,
+    mozilla_status,
+    normalize_message_id,
+    parse_prefs_js,
+    prtime_iso,
+    thunderbird_accounts,
+)
+from .readers import (
+    _child_dirs,
+    _folder_name,
+    _gloda_texts,
+    _mbox_files,
+    _presence,
+    _read_text,
+    _rows,
+    _server_directories,
+    _sqlite_ok,
+    _tables,
+    _walk,
+)
 
 # --- provider -----------------------------------------------------------------------------------
 
@@ -469,7 +183,7 @@ class EmailClientsProvider:
     def _message(self, run: _ClientRun, raw: bytes, *, store: Path, source_format: str, folder: str, account: str,
                  recovery_method: str, offset: int | None, index: int, truncated: bool, source_sha256: str) -> list[ArtifactRecord]:
         """Normalised rows of one RFC 5322 message (``email_pst.mbox_message`` + client attribution)."""
-        from ..core.triage_rules.email import folder_is_deleted
+        from ...core.triage_rules.email import folder_is_deleted
 
         parsed = email.message_from_bytes(raw, policy=HEADER_POLICY)
         status = mozilla_status(parsed)
@@ -834,7 +548,7 @@ class EmailClientsProvider:
         self._add(run, ArtifactRecord(self.name, "email-client-account", str(path), True, details))
 
     def _ese_store(self, run: _ClientRun, path: Path, account: str) -> None:
-        from .windows.ese_native import EseDatabase
+        from ..windows.ese_native import EseDatabase
 
         size = path.stat().st_size
         with path.open("rb") as handle:
@@ -937,108 +651,3 @@ class EmailClientsProvider:
             "timestamp_source": "none-profile-row",
         }
         return ArtifactRecord(self.name, "email-client-profile", str(run.root), True, details)
-
-
-# --- module helpers -------------------------------------------------------------------------------
-
-
-def _child_dirs(directory: Path) -> list[Path]:
-    try:
-        return sorted((item for item in directory.iterdir() if item.is_dir()), key=lambda item: item.name.lower())
-    except OSError:
-        return []
-
-
-def _walk(root: Path, limit: int = MAX_WALK_FILES) -> Iterator[Path]:
-    count = 0
-    for directory, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames.sort(key=str.lower)
-        for name in sorted(filenames, key=str.lower):
-            yield Path(directory) / name
-            count += 1
-            if count >= limit:
-                return
-
-
-def _mbox_files(server_dir: Path) -> list[Path]:
-    return [path for path in _walk(server_dir) if is_extensionless_mbox(path)]
-
-
-def _folder_name(server_dir: Path, mbox: Path) -> str:
-    parts = list(mbox.relative_to(server_dir).parts)
-    return "/".join(part[:-4] if part.lower().endswith(".sbd") else part for part in parts)
-
-
-def _server_directories(accounts: Iterable[Mapping[str, object]]) -> dict[str, str]:
-    """``"imapmail/<dir>"`` → account label, from ``directory-rel`` (``[ProfD]ImapMail/host``) or ``directory``."""
-    mapping: dict[str, str] = {}
-    for account in accounts:
-        directory = str(account.get("server_directory") or "").replace("\\", "/")
-        if not directory:
-            continue
-        directory = directory.removeprefix("[ProfD]")
-        parts = [part for part in directory.split("/") if part]
-        if len(parts) >= 2:
-            mapping[f"{parts[-2]}/{parts[-1]}".lower()] = str(account.get("account") or parts[-1])
-    return mapping
-
-
-def _presence(root: Path, names: Iterable[str]) -> list[dict[str, object]]:
-    listed: list[dict[str, object]] = []
-    for name in names:
-        try:
-            stat_result = (root / name).stat()
-        except OSError:
-            continue
-        listed.append(
-            {
-                "name": name,
-                "bytes": stat_result.st_size,
-                "modified": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
-                "content_read": False,
-            }
-        )
-    return listed
-
-
-def _read_text(path: Path, limit: int) -> str:
-    with path.open("rb") as handle:
-        data = handle.read(limit)
-    if data.startswith(b"\xef\xbb\xbf"):
-        data = data[3:]
-    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return data.decode("utf-16", errors="replace")
-    return data.decode("utf-8", errors="replace")
-
-
-def _sqlite_ok(path: Path) -> bool:
-    try:
-        if path.stat().st_size > MAX_SQLITE_BYTES:
-            return False
-        with path.open("rb") as handle:
-            return handle.read(16) == SQLITE_HEADER
-    except OSError:
-        return False
-
-
-def _tables(connection: sqlite3.Connection) -> dict[str, str]:
-    connection.execute("SELECT name FROM sqlite_master LIMIT 1").fetchall()
-    names = [str(row[0]) for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
-    return {name.lower(): name for name in names if re.fullmatch(r"[A-Za-z0-9_]+", name)}
-
-
-def _gloda_texts(connection: sqlite3.Connection, table: str) -> dict[str, dict[str, object]]:
-    """Gloda full-text rows keyed by docid; the body is read up to 4,000 characters (its length is kept)."""
-    columns = {str(row[1]).lower() for row in connection.execute(f'PRAGMA table_info("{table}")').fetchall()}
-    wanted = [name for name in ("c1subject", "c2attachmentnames", "c3author", "c4recipients") if name in columns]
-    body = ", substr(c0body, 1, 4000) AS c0body, length(c0body) AS body_length" if "c0body" in columns else ""
-    select = ", ".join(["docid", *wanted]) + body
-    cursor = connection.execute(f'SELECT {select} FROM "{table}" LIMIT ?', (MAX_SQLITE_ROWS,))
-    names = [str(item[0]).lower() for item in cursor.description or ()]
-    return {str(row[0]): dict(zip(names, row, strict=False)) for row in cursor.fetchall()}
-
-
-def _rows(connection: sqlite3.Connection, table: str, limit: int = MAX_SQLITE_ROWS) -> list[dict[str, object]]:
-    cursor = connection.execute(f'SELECT * FROM "{table}" LIMIT ?', (limit,))
-    names = [str(item[0]).lower() for item in cursor.description or ()]
-    return [dict(zip(names, row, strict=False)) for row in cursor.fetchall()]
