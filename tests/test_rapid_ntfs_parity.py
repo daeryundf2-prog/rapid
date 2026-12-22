@@ -501,7 +501,7 @@ class NtfsEngineSwitchTests(unittest.TestCase):
             for path in package.rglob("*.py")
             if "resolve_ntfs_engine" in path.read_text(encoding="utf-8") and path.name != "ntfs_native.py"
         )
-        self.assertEqual(users, ["api/app/analysis_kinds.py", "artifacts/windows/filesystem.py"])
+        self.assertEqual(users, ["api/app/analysis_kinds.py", "artifacts/windows/filesystem/provider.py"])
 
     def test_generator_produces_odd_tick_journal(self) -> None:
         journal, filetimes = synth.parity_usn_journal()

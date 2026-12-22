@@ -55,7 +55,7 @@ class RunProgressTaskProgressTests(unittest.TestCase):
 class WindowsFilesystemProgressTests(unittest.TestCase):
     def collect_messages(self, *, threaded: bool) -> tuple[list[str], dict]:
         messages: list[str] = []
-        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(filesystem, "PROVIDER_SCAN_REPORT_EVERY", 2):
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(filesystem.signature_mismatch, "PROVIDER_SCAN_REPORT_EVERY", 2):
             root = Path(tmp_dir) / "evidence"
             make_signature_tree(root)
             payload = run_artifact_collection(

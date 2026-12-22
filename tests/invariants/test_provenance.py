@@ -286,7 +286,7 @@ def signature_build(directory, revision):
     with installed_test_module(directory, name, source) as (module, sha):
         with (
             patch.object(ntfs_native, "load_native_ntfs_parser", return_value=(module, "")),
-            patch.object(filesystem, "load_native_ntfs_parser", return_value=(module, "")),
+            patch.object(filesystem.signatures, "load_native_ntfs_parser", return_value=(module, "")),
         ):
             yield module, sha
 
