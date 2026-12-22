@@ -357,6 +357,32 @@ class WebDataTests(unittest.TestCase):
             [(79, "ADDRESS_HOME_SORTING_CODE"), (81, "ADDRESS_HOME_DEPENDENT_LOCALITY"), (82, "TYPE_82")],
         )
 
+    def test_google_account_cards_are_rows_without_a_local_card(self) -> None:
+        """payments_autofill_table.cc: a server card is a ``masked_credit_cards`` row (id, last four, expiry) with its use
+        in ``server_card_metadata``; ``credit_cards`` holds only cards saved on the device. ``use_date`` is
+        microseconds since 1601 there and Unix seconds in ``credit_cards``."""
+        server = f"""
+            CREATE TABLE masked_credit_cards (id VARCHAR, name_on_card VARCHAR, network VARCHAR, last_four VARCHAR, exp_month INTEGER, exp_year INTEGER);
+            CREATE TABLE server_card_metadata (id VARCHAR NOT NULL, use_count INTEGER, use_date INTEGER, billing_address_id VARCHAR);
+            INSERT INTO masked_credit_cards VALUES ('server-1', 'Sample Person', 'visaCC', '4242', 1, 2030), ('server-2', '', '', NULL, 0, 0);
+            INSERT INTO server_card_metadata VALUES ('server-1', 3, {WEBKIT_US}, '');
+            """
+        local = f"""
+            CREATE TABLE credit_cards (guid VARCHAR, name_on_card VARCHAR, expiration_month INTEGER, expiration_year INTEGER, card_number_encrypted BLOB, date_modified INTEGER, use_count INTEGER, use_date INTEGER);
+            INSERT INTO credit_cards VALUES ('local-1', 'Sample Person', 2, 2031, x'01', {UNIX_S}, 1, {UNIX_S});
+            """
+        for script, tables in ((server, ["masked_credit_cards"] * 2), (local + server, ["credit_cards", "masked_credit_cards", "masked_credit_cards"])):
+            with self.subTest(tables=tables):
+                rows = self.rows(script, chromium_autofill.chromium_web_data_reader)
+                self.assertEqual([r["source_table"] for r in rows], tables)
+                first, second = rows[-2:]
+                self.assertEqual(
+                    (first["guid"], first["card_number_masked"], first["card_number_stored"], first["expiration_month"], first["expiration_year"], first["use_count"], first["use_date"], first["timestamp"]),
+                    ("server-1", "**** **** **** 4242", False, 1, 2030, 3, INSTANT, None),
+                )
+                self.assertNotIn("Sample Person", json.dumps(first, ensure_ascii=False))
+                self.assertEqual((second["guid"], second["card_number_masked"], second["use_count"], second["use_date"]), ("server-2", "****", None, None))
+
     def test_edge_flagged_value_never_reaches_the_row(self) -> None:
         """``is_masked`` marks a value Edge itself hides; the row may say it exists, not what it is."""
         (row,) = self.rows(
