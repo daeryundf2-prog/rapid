@@ -62,11 +62,11 @@ def compute_partition_gaps(
     # WHY: evidence bytes can sit in unpartitioned sectors a partition-only view never reads.
     Each returned row reports ``start_sector``, ``sector_count``, ``size_bytes`` and whether the
     range holds data (``has_data``, ``nonzero_sector_count``, ``first_nonzero_sector``,
-    ``last_nonzero_sector``). Returns ``[]`` when ``partitions`` is empty or is the single
-    ``whole_media`` row ``native_partition_table`` returns for a volume image (no table to have
-    gaps around).
+    ``last_nonzero_sector``). Returns ``[]`` when ``partitions`` is empty or is the single row of
+    a volume image (``whole_media`` from ``native_partition_table``, ``whole_volume_filesystem`` from fsstat: no
+    table to have gaps around).
     """
-    rows = [row for row in partitions if not row.get("whole_media")]
+    rows = [row for row in partitions if not (row.get("whole_media") or row.get("whole_volume_filesystem"))]
     if not rows:
         return []
     with open_image_media(Path(image)) as (handle, _media_kind):

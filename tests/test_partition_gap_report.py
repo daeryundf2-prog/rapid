@@ -165,6 +165,13 @@ class ReportedRangeTests(unittest.TestCase):
                     [(1, 99, None), (150, 150, 250)],
                 )
 
+    def test_volume_image_has_no_area_outside_its_filesystem(self) -> None:
+        """The row fsstat gives for a volume without a partition table covers the whole image."""
+        image = self.root / "volume.dd"
+        image.write_bytes(b"\x55" * (40 * SECTOR))
+        row = {"start_sector": 0, "sector_count": 0, "sector_size_bytes": SECTOR, "size_bytes": 0, "whole_volume_filesystem": True}
+        self.assertEqual(self.facts(image, [row])["lines"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
