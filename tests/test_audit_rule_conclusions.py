@@ -370,6 +370,14 @@ class CloudAuditTests(unittest.TestCase):
         flags, _ = run_rows({"cloud-export": rows})
         self.assertEqual([flag["index"] for flag in flags["cloud.delete_after_share"]], [1])
 
+    def test_gap_between_photo_and_upload_is_the_same_in_both_directions(self) -> None:
+        """Google Takeout photo JSON: 30 days and 1 hour is 30 days, whichever of the two times is earlier."""
+        day = 86400
+        for taken, created in ((1_700_000_000, 1_700_000_000 + 30 * day + 3600), (1_700_000_000 + 30 * day + 3600, 1_700_000_000)):
+            raw = {"photoTakenTime": {"timestamp": str(taken)}, "creationTime": {"timestamp": str(created)}}
+            flags, _ = run_rows({"cloud-export": [{"artifact_type": "cloud-file", "path": "a.jpg.json", "details": {"raw": raw}}]})
+            self.assertEqual([flag["evidence"]["gap_days"] for flag in flags["cloud.taken_vs_creation_gap"]], [30])
+
 
 if __name__ == "__main__":
     unittest.main()

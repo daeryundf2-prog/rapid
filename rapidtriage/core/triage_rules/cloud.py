@@ -226,10 +226,10 @@ class TakenVsCreation(Rule):
         created = takeout_time(row, "creationTime") or row.time("creation_time")
         if taken is None or created is None:
             return None
-        gap = abs((created - taken).days)
-        if gap <= int(self.param("max_gap_days", 30)):
+        gap = abs(created - taken)
+        if gap <= dt.timedelta(days=float(self.param("max_gap_days", 30))):
             return None
-        return RuleResult(evidence(photo_taken=taken, creation=created, gap_days=gap))
+        return RuleResult(evidence(photo_taken=taken, creation=created, gap_days=gap.days))
 
 
 @register("cloud.json_exif_gps_mismatch")
