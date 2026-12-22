@@ -151,5 +151,21 @@ class SamHashPresenceTests(unittest.TestCase):
         self.assertIsNone(decode_native_sam_v(raw)["nt_hash_present"])
 
 
+class SamNameTests(CollectorTestCase):
+    def test_account_keeps_its_names_entry_when_v_is_missing(self) -> None:
+        """The type field of the default value of ``Users\\Names\\<name>`` is the RID (chntpw, dissect.target)."""
+        from rapidtriage.artifacts.windows.os_account.native_sam import (
+            collect_native_sam_records,
+        )
+
+        root = Key("ROOT")
+        users = root.path("SAM\\Domains\\Account\\Users")
+        users.path("Names\\kim").value("", 1001, b"")
+        users.path("000003E9").value("F", REG_BINARY, b"\x00" * 0x50)
+        records, found = collect_native_sam_records(write_hive(self.root, "SAM", HiveWriter().build(root)))
+        self.assertTrue(found)
+        self.assertEqual([record.details["user_name"] for record in records], ["kim"])
+
+
 if __name__ == "__main__":
     unittest.main()
