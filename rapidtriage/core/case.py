@@ -3,19 +3,29 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import os
 import re
-from collections.abc import Mapping
+import time
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 from .artifact_profiles import read_payload_record, resolve_records_path
-from .audit import write_text_atomic
+from .audit import try_lock_file, write_text_atomic
 from .json_safe import json_default
 from .schema_validation import SchemaValidationError, load_schema, validate
+
+CASE_JSON_LOCK_TIMEOUT_SECONDS = 30.0
+CASE_JSON_LOCK_POLL_SECONDS = 0.05
 
 
 class CaseBookmarkError(ValueError):
     """Raised when case/bookmark input is invalid."""
+
+
+class CaseJsonBusyError(CaseBookmarkError):
+    """Another writer kept the case JSON for the whole wait; nothing was changed."""
 
 
 PATH_KEYS = (
@@ -107,6 +117,34 @@ def load_case_payload(path: Path) -> dict[str, object]:
     if not isinstance(bookmarks, list):
         raise CaseBookmarkError(f"case JSON must include a bookmarks array: {resolved}")
     return payload
+
+
+@contextmanager
+def case_json_lock(path: Path, *, timeout: float = CASE_JSON_LOCK_TIMEOUT_SECONDS) -> Iterator[None]:
+    """Hold ``path`` for one load-change-save, across threads and processes (web server, CLI).
+
+    Without it the later of two writers saves the payload it loaded before the other's save and
+    drops that decision. The lock is an OS lock on ``.<name>.lock`` beside the case JSON, so a
+    killed writer releases it.
+    """
+    resolved = path.expanduser().resolve()
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            descriptor = try_lock_file(resolved.with_name(f".{resolved.name}.lock"), mode=0o666)
+        except OSError as exc:
+            raise CaseBookmarkError(f"케이스 JSON을 잠글 수 없어 저장하지 않았습니다: {resolved} ({exc})") from exc
+        if descriptor is not None:
+            break
+        if time.monotonic() >= deadline:
+            raise CaseJsonBusyError(
+                f"다른 프로세스가 케이스 JSON을 저장하는 중이라 아무것도 바꾸지 않았습니다. 잠시 뒤 다시 저장하세요: {resolved}"
+            )
+        time.sleep(CASE_JSON_LOCK_POLL_SECONDS)
+    try:
+        yield
+    finally:
+        os.close(descriptor)
 
 
 def save_case_payload(path: Path, payload: Mapping[str, object]) -> None:

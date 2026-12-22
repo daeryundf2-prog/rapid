@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import json
+import threading
 from pathlib import Path
 
 import pytest
 
+from rapidtriage.cli import case as cli_case
+from rapidtriage.cli import main
 from rapidtriage.core import case
 
 
@@ -49,3 +52,38 @@ def test_interrupted_save_keeps_the_previous_decisions(tmp_path: Path) -> None:
 def test_pointer_index_must_be_a_json_pointer_index(tmp_path: Path, index: str) -> None:
     with pytest.raises(case.CaseBookmarkError):
         _bookmark(tmp_path / "case.json", _source(tmp_path, 11 if index == "1_0" else 3), f"/events/{index}")
+
+
+def test_two_writers_of_one_case_both_keep_their_bookmark(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    case_path, source = tmp_path / "case.json", _source(tmp_path)
+    build = cli_case.create_or_update_case_payload
+
+    def save(pointer: str) -> None:
+        main(["case", str(case_path), "--source", str(source), "--pointer", pointer, "--review-status", "relevant"])
+
+    second = threading.Thread(target=save, args=("/events/1",))
+
+    def build_while_another_writer_saves(*args: object, **kwargs: object) -> dict[str, object]:
+        payload = build(*args, **kwargs)
+        if kwargs["source_pointer"] == "/events/0":
+            second.start()
+            second.join(timeout=1.0)
+        return payload
+
+    monkeypatch.setattr(cli_case, "create_or_update_case_payload", build_while_another_writer_saves)
+    save("/events/0")
+    second.join(timeout=30)
+
+    saved = case.load_case_payload(case_path)["bookmarks"]
+    assert sorted(item["reference"]["pointer"] for item in saved) == ["/events/0", "/events/1"]
+
+
+def test_writer_gives_up_with_a_reason_when_the_case_stays_locked(tmp_path: Path) -> None:
+    case_path = tmp_path / "case.json"
+
+    with (
+        case.case_json_lock(case_path),
+        pytest.raises(case.CaseBookmarkError, match="다른 프로세스"),
+        case.case_json_lock(case_path, timeout=0.1),
+    ):
+        pass

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import errno
 import hashlib
 import json
 import logging
@@ -213,6 +214,27 @@ def write_text_atomic(path: Path, text: str) -> None:
         except OSError as exc:
             # WHY: some mounts (FUSE, vboxsf, WSL) refuse a folder fsync with EINVAL after the evidence record was already replaced; the write itself succeeded.
             LOGGER.warning("folder fsync failed after writing %s: %s", path, exc)
+
+
+def try_lock_file(path: Path, *, mode: int = 0o600) -> int | None:
+    """A descriptor holding the lock on ``path`` until closed (or this process ends); ``None`` when it is held."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(path, os.O_RDWR | os.O_CREAT, mode)
+    try:
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(descriptor, msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        os.close(descriptor)
+        if exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+            return None
+        raise
+    return descriptor
 
 
 def write_audit_record(
