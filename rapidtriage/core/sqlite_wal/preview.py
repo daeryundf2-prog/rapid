@@ -1,0 +1,188 @@
+"""WAL preview assembly, safe copies and the Markdown view."""
+
+from __future__ import annotations
+
+import datetime as dt
+import shutil
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+
+from ..docs import write_result
+from .constants import SQLITE_WAL_PREVIEW_VERSION, SqliteWalPreviewError
+from .files import (
+    file_row,
+    missing_file_row,
+    missing_safe_copy,
+    path_is_relative_to,
+    sqlite_sidecar_paths,
+    stable_sqlite_wal_hash,
+)
+from .freelist import sqlite_freelist_profile
+from .schema import sqlite_database_header_profile, sqlite_schema_profile
+from .trusted_diff import (
+    sqlite_deleted_candidate_false_positive_profile,
+    sqlite_trusted_semantic_diff_profile,
+)
+from .trusted_tools import sqlite_trusted_tool_profile
+from .wal_frames import (
+    annotate_wal_records_with_schema,
+    missing_wal_info,
+    parse_sqlite_wal_file,
+    sqlite_wal_deleted_record_candidate_count,
+    sqlite_wal_freeblock_preview_count,
+    sqlite_wal_schema_mapped_record_count,
+)
+
+
+def build_sqlite_wal_preview(
+    *,
+    database_path: Path,
+    output_dir: Path | None = None,
+    max_frames: int = 20,
+    preferred_trusted_tool: str | None = None,
+    trusted_tool_timeout_seconds: int = 300,
+    tool_resolver: Callable[[str], str | None] = shutil.which,
+    command_runner: Callable[..., subprocess.CompletedProcess[str]] = subprocess.run,
+) -> dict[str, object]:
+    database_path = database_path.expanduser().resolve()
+    if not database_path.is_file():
+        raise SqliteWalPreviewError(f"SQLite database not found: {database_path}")
+    if max_frames <= 0:
+        raise SqliteWalPreviewError("max_frames must be greater than zero")
+    if output_dir is not None:
+        output_dir = output_dir.expanduser().resolve()
+        output_dir.mkdir(parents=True, exist_ok=True)
+    safe_copy = build_sqlite_safe_copy(database_path, output_dir=output_dir) if output_dir is not None else missing_safe_copy(database_path)
+    analysis_database_path = Path(safe_copy["analysis_database_path"]) if safe_copy.get("analysis_database_path") else database_path
+    wal_path = analysis_database_path.with_name(analysis_database_path.name + "-wal")
+    shm_path = analysis_database_path.with_name(analysis_database_path.name + "-shm")
+    wal_info = parse_sqlite_wal_file(wal_path, max_frames=max_frames) if wal_path.is_file() else missing_wal_info(wal_path)
+    schema_profile = sqlite_schema_profile(analysis_database_path)
+    wal_info = annotate_wal_records_with_schema(wal_info, schema_profile)
+    database_header_profile = sqlite_database_header_profile(analysis_database_path)
+    freelist_profile = sqlite_freelist_profile(analysis_database_path, database_header_profile)
+    trusted_tool_profile = sqlite_trusted_tool_profile(
+        database_path=analysis_database_path,
+        wal_path=wal_path,
+        output_dir=output_dir,
+        schema_profile=schema_profile,
+        preferred_tool=preferred_trusted_tool,
+        timeout_seconds=trusted_tool_timeout_seconds,
+        tool_resolver=tool_resolver,
+        command_runner=command_runner,
+    )
+    trusted_semantic_diff_profile = sqlite_trusted_semantic_diff_profile(wal_info, trusted_tool_profile)
+    candidate_false_positive_profile = sqlite_deleted_candidate_false_positive_profile()
+    payload_core: dict[str, object] = {
+        "command": "sqlite-wal-preview",
+        "profile_version": SQLITE_WAL_PREVIEW_VERSION,
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "database": file_row(database_path),
+        "analysis_database": file_row(analysis_database_path),
+        "safe_copy": safe_copy,
+        "wal": wal_info,
+        "shm": file_row(shm_path) if shm_path.is_file() else {"path": str(shm_path), "exists": False},
+        "schema_profile": schema_profile,
+        "database_header_profile": database_header_profile,
+        "freelist_profile": freelist_profile,
+        "trusted_tool_profile": trusted_tool_profile,
+        "trusted_semantic_diff_profile": trusted_semantic_diff_profile,
+        "candidate_false_positive_profile": candidate_false_positive_profile,
+        "recovery_scope": {
+            "wal_detected": bool(wal_info.get("exists")),
+            "frame_preview_count": len(wal_info.get("frames", [])) if isinstance(wal_info.get("frames"), list) else 0,
+            "deleted_row_recovery_attempted": False,
+            "schema_aware_carving_attempted": False,
+            "schema_profile_available": schema_profile.get("status") == "parsed",
+            "schema_aware_record_mapping_attempted": schema_profile.get("status") == "parsed",
+            "schema_mapped_record_count": sqlite_wal_schema_mapped_record_count(wal_info),
+            "deleted_record_candidate_count": sqlite_wal_deleted_record_candidate_count(wal_info),
+            "trusted_tool_comparison_status": trusted_tool_profile.get("status"),
+            "trusted_tool_comparison_ready": trusted_tool_profile.get("summary", {}).get("ready_for_candidate_diff", False),
+            "trusted_semantic_diff_status": trusted_semantic_diff_profile.get("status"),
+            "trusted_semantic_match_count": trusted_semantic_diff_profile.get("matched_candidate_count", 0),
+            "candidate_false_positive_status": candidate_false_positive_profile.get("status"),
+            "freelist_profile_available": freelist_profile.get("status") in {"parsed", "empty"},
+            "freeblock_preview_count": sqlite_wal_freeblock_preview_count(wal_info),
+        },
+        "limitations": [
+            "MVP previews WAL frames, page hashes, freeblock chains, freelist trunk metadata, and conservative deleted-record candidates; candidates require trusted-tool validation before reporting as recovered rows.",
+            "Report-grade recovery requires schema-aware carving and trusted tool comparison such as sqlite-dissect/xsqlite.",
+            "Output-backed runs create a hashed working copy of the database with matching -wal/-shm files before preview.",
+        ],
+        "commercial_grade_ready": False,
+        "commercial_grade_blockers": [
+            "schema-aware-wal-row-recovery-required",
+            "freelist-freeblock-carving-required",
+            "trusted-sqlite-dissect-xsqlite-diff-required",
+        ],
+    }
+    payload = {**payload_core, "manifest_sha256": stable_sqlite_wal_hash(payload_core)}
+    if output_dir is not None:
+        json_path = output_dir / "sqlite-wal-preview.json"
+        markdown_path = output_dir / "sqlite-wal-preview.md"
+        write_result(payload, json_path)
+        markdown_path.write_text(render_sqlite_wal_preview_markdown(payload), encoding="utf-8")
+        payload["outputs"] = {"json": str(json_path), "markdown": str(markdown_path)}
+    return payload
+
+
+def build_sqlite_safe_copy(database_path: Path, *, output_dir: Path) -> dict[str, object]:
+    copy_dir = output_dir / "sqlite-wal-evidence-copy"
+    if path_is_relative_to(database_path, copy_dir):
+        raise SqliteWalPreviewError("SQLite WAL output copy directory must not contain the source database")
+    if copy_dir.exists():
+        shutil.rmtree(copy_dir)
+    copy_dir.mkdir(parents=True, exist_ok=True)
+    copy_rows = []
+    for source_path in sqlite_sidecar_paths(database_path):
+        destination_path = copy_dir / source_path.name
+        if not source_path.exists():
+            copy_rows.append({"source": missing_file_row(source_path), "copy": missing_file_row(destination_path), "copied": False, "source_stable": None})
+            continue
+        source_before = file_row(source_path)
+        shutil.copy2(source_path, destination_path)
+        copy_row = file_row(destination_path)
+        source_after = file_row(source_path)
+        copy_rows.append(
+            {
+                "source": source_after,
+                "source_before_sha256": source_before["sha256"],
+                "copy": copy_row,
+                "copied": True,
+                "source_stable": source_before["sha256"] == source_after["sha256"],
+                "copy_matches_source_after": copy_row["sha256"] == source_after["sha256"],
+            }
+        )
+    analysis_database_path = copy_dir / database_path.name
+    wal_copy = analysis_database_path.with_name(analysis_database_path.name + "-wal")
+    return {
+        "profile_version": "sqlite-sidecar-safe-copy-v1",
+        "copy_directory": str(copy_dir),
+        "analysis_database_path": str(analysis_database_path),
+        "copied_count": sum(1 for row in copy_rows if row["copied"]),
+        "source_stable": all(row["source_stable"] is not False for row in copy_rows),
+        "database_copied": analysis_database_path.is_file(),
+        "wal_copied": wal_copy.is_file(),
+        "sidecars": copy_rows,
+        "purpose": "Parse a working copy so recovery preview does not mutate the source SQLite evidence set.",
+    }
+
+
+def render_sqlite_wal_preview_markdown(payload: dict[str, object]) -> str:
+    wal = payload.get("wal") if isinstance(payload.get("wal"), dict) else {}
+    return "\n".join(
+        [
+            "# SQLite WAL Recovery MVP Preview",
+            "",
+            f"- Database: `{payload['database']['path']}`",
+            f"- WAL status: `{wal.get('status', '')}`",
+            f"- Estimated frames: `{wal.get('estimated_frame_count', 0)}`",
+            f"- Preview frames: `{wal.get('preview_frame_count', 0)}`",
+            f"- Manifest SHA256: `{payload['manifest_sha256']}`",
+            "",
+            "This MVP preserves WAL evidence and previews frame/page hashes; deleted-row reconstruction is a later validation step.",
+            "",
+        ]
+    )
