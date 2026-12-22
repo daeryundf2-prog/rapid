@@ -79,6 +79,7 @@ NOTICES_NAME = "THIRD-PARTY-NOTICES.txt"
 SUMS_NAME = "SHA256SUMS"
 DOCS = (
     "rapidtriage-windows-quickstart.md",
+    "rapidtriage-user-guide-ko.md",
     "rapidtriage-user-guide.md",
     "rapidtriage-sample-case.md",
     "rapidtriage-e01-workflow.md",
