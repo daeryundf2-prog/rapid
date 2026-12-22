@@ -36,6 +36,9 @@ RECORD_IDENTITY_FIELDS: tuple[str, ...] = (
     "entry_name",
     "mft_record_reference",
 )
+# WHY: these rows are the source records themselves, while their path or row number repeats within one timestamp:
+# one SRUM interval holds a row per user and interface, and a row number is unique only within its SQLite table.
+ROW_RECORD_TYPES = frozenset({"srum-network-usage", "srum-app-resource-usage", "notification-row-candidate"})
 LABEL_ALIAS_PREFIXES: tuple[str, ...] = ("lnk-",)
 
 

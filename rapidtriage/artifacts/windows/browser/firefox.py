@@ -331,8 +331,8 @@ def firefox_download_rows(
         state = browser_int(payload.get("state"))
         file_size = browser_int(payload.get("fileSize")) or 0
         annotated_at = unix_micros_to_iso(anchor["dateAdded"])
-        # The TRANSITION_DOWNLOAD visit on the source URL is the download start; the annotation date is the fallback.
-        # WHY: a place's last_visit_date also moves with every later ordinary visit, so it is no download timestamp.
+        # WHY: the TRANSITION_DOWNLOAD visit carries the download start timestamp (the annotation date is the fallback);
+        # a place's last_visit_date also moves with every later ordinary visit.
         started_at = unix_micros_to_iso(started.get(place_id)) or annotated_at
         records.append(
             firefox_download_record(

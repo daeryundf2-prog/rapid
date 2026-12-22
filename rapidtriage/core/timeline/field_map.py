@@ -140,7 +140,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     # WHY: candidate SQLite timestamp text keeps an offset-free value as written with "timezone": "unknown" (system.py).
     "srum-row-candidate": (F("normalized_time", "event", timezone=""),),
     "srum-network-usage": (F("timestamp", "srum-record"),),
-    "srum-app-usage": (F("timestamp", "srum-record"),),
+    "srum-app-resource-usage": (F("timestamp", "srum-record"),),
     "bam-entry": (F("timestamp", "run"),),
     # --- filesystem ------------------------------------------------------
     "mft-record": (
@@ -358,7 +358,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "browser-login": (F("date_created", "login-created"), F("date_last_used", "last-used")),
     "browser-bookmark": (F("created_at", "bookmark-added"),),
     "browser-extension": (F("install_time", "installed"),),
-    # macOS browsers have no per-visit rows: the profile summary row is the only one with these times.
+    # WHY: macOS browsers have no per-visit rows, so the profile summary row is the only evidence of these visits.
     "macos-browser-history-downloads": _BROWSER_FIELDS,
     "macos-quarantine-event": (F("timestamp", "quarantine-added"),),
     # --- apps / media ----------------------------------------------------

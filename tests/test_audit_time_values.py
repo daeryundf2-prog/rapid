@@ -29,6 +29,7 @@ from rapidtriage.artifacts.windows.browser.chromium_profile import (
 from rapidtriage.artifacts.windows.browser.firefox import (
     collect_firefox_profile_rows,
 )
+from rapidtriage.artifacts.windows.execution.srum_export import collect_srum_imports
 from rapidtriage.artifacts.windows.phone_link import decode_phone_time
 from rapidtriage.artifacts.windows.system.sqlite_inventory import (
     normalize_sqlite_time_value,
@@ -41,12 +42,13 @@ from rapidtriage.core.case_db.time_analysis import (
 )
 from rapidtriage.core.search_index.writer import _timeline_offset
 from rapidtriage.core.source_reader.previews import build_archived_source_preview
+from rapidtriage.core.timeline.artifact_events import extract_artifact_events
 from rapidtriage.core.timeline.builder import TimelineBuilder
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 from rapidtriage.core.timeline.stats import TimelineStats
 from rapidtriage.core.timeline_export import normalize_event
 
-# 2023-11-14T22:13:20Z: Unix 1700000000 s, 978307200 s before it is the Mac epoch 2001, 11644473600 s the 1601 epoch.
+# WHY: one timestamp in every epoch: 2023-11-14T22:13:20Z is Unix 1700000000 s, 978307200 s before it is the Mac epoch 2001, 11644473600 s the 1601 epoch.
 UNIX_S = 1_700_000_000
 MAC_S = UNIX_S - 978_307_200
 WEBKIT_US = (UNIX_S + 11_644_473_600) * 1_000_000
@@ -256,6 +258,34 @@ class MergedEventTests(unittest.TestCase):
         (event,) = builder.events()
         details = event["details"]
         self.assertEqual((len(details["also_in"]), details["also_in_count"], details["also_in_truncated"]), (5, 7, True))
+
+    def test_rows_of_two_users_in_one_srum_interval_are_two_events(self) -> None:
+        """SRUM writes one row per application, user and interface for each interval."""
+        with tempfile.TemporaryDirectory() as tmp:
+            for name, columns in (("SrumNetwork.csv", "BytesSent,BytesRecvd"), ("SrumApp.csv", "ForegroundCycleTime,FaceTime")):
+                rows = "".join(f"2024-05-06 07:00:00,C:\\\\Windows\\\\explorer.exe,{sid},1,2\n" for sid in ("S-1-5-21-1-1001", "S-1-5-21-1-1002"))
+                (Path(tmp) / name).write_text(f"Timestamp,Application,Sid,{columns}\n{rows}", encoding="utf-8")
+            records = [{"artifact_type": row.artifact_type, "path": row.path, "details": row.details} for row in collect_srum_imports(Path(tmp))]
+        builder = TimelineBuilder(TimelineStats())
+        builder.extend(extract_artifact_events({"kind": "windows-execution", "artifacts": records}, Path("a.json")))
+        self.assertEqual(
+            sorted((event["event_type"], event["timestamp"], event["details"].get("user")) for event in builder.events()),
+            [
+                (f"artifact-{kind}-record", "2024-05-06T07:00:00+00:00", sid)
+                for kind in ("srum-app-resource-usage", "srum-network-usage")
+                for sid in ("S-1-5-21-1-1001", "S-1-5-21-1-1002")
+            ],
+        )
+
+    def test_rows_of_two_tables_with_one_row_number_are_two_events(self) -> None:
+        """SQLite: a rowid identifies a row within its table (wpndatabase.db ``Notification`` and ``NotificationHandler``)."""
+        rows = [
+            {"artifact_type": "notification-row-candidate", "path": "wpndatabase.db", "details": {"table": table, "rowid": 1, "normalized_time": "2024-05-06T07:08:10+00:00"}}
+            for table in ("Notification", "NotificationHandler")
+        ]
+        builder = TimelineBuilder(TimelineStats())
+        builder.extend(extract_artifact_events({"kind": "windows-system", "artifacts": rows}, Path("a.json")))
+        self.assertEqual([event["details"]["table"] for event in builder.events()], ["Notification", "NotificationHandler"])
 
 
 class ZipEntryTimeTests(TempCase):
