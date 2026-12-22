@@ -66,34 +66,6 @@ from .helpers import (
     add_web_arguments,
 )
 
-HELP_FORMATTER = argparse.RawDescriptionHelpFormatter
-TOP_LEVEL_EPILOG = """Examples:
-  rapidtriage manifest . --output rapidtriage-manifest.json
-  rapidtriage docs . -k incident -k registry --output rapidtriage-docs.json
-  rapidtriage files . --category documents --ext docx --modified-after 2025-01-01
-  rapidtriage extract rapidtriage-docs.json ./docs-out --kind pdf
-"""
-MANIFEST_EPILOG = """Examples:
-  rapidtriage manifest .
-  rapidtriage manifest /cases/image-mount --output case-manifest.json
-"""
-DOCS_EPILOG = """Examples:
-  rapidtriage docs . -k incident -k registry
-  rapidtriage docs /cases/image-mount -k password --limit 250 --output docs-hits.json
-  rapidtriage docs /cases/image-mount -k password --index-output docs-index.json
-"""
-FILES_EPILOG = """Examples:
-  rapidtriage files .
-  rapidtriage files /cases/image-mount --category executables --ext exe --modified-after 2025-01-01
-  rapidtriage files . --name-contains note --path-contains desktop --output desktop-notes.json
-"""
-EXTRACT_EPILOG = f"""Examples:
-  rapidtriage extract rapidtriage-files.json ./extract-out
-  rapidtriage extract rapidtriage-files.json ./extract-out --category documents --ext txt
-  rapidtriage extract rapidtriage-docs.json ./docs-out --kind pdf --manifest ./docs-out/{DEFAULT_EXTRACT_MANIFEST_NAME}
-  rapidtriage extract rapidtriage-files.json ./extract-out --dry-run --max-file-count 100
-"""
-
 
 def register_document_commands(sub: argparse._SubParsersAction) -> None:
     """docs, docs-index-search and manifest."""
@@ -2390,11 +2362,5 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 __all__ = [
-    "DOCS_EPILOG",
-    "EXTRACT_EPILOG",
-    "FILES_EPILOG",
-    "HELP_FORMATTER",
-    "MANIFEST_EPILOG",
-    "TOP_LEVEL_EPILOG",
     "build_parser",
 ]

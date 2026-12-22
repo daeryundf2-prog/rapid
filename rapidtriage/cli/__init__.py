@@ -32,15 +32,7 @@ from .helpers import (
     parse_named_cli_values,
     write_kakaotalk_message_residue_csv,
 )
-from .parser import (
-    DOCS_EPILOG,
-    EXTRACT_EPILOG,
-    FILES_EPILOG,
-    HELP_FORMATTER,
-    MANIFEST_EPILOG,
-    TOP_LEVEL_EPILOG,
-    build_parser,
-)
+from .parser import build_parser
 from .web import build_web_parser, run_web_server, web_main
 
 HANDLERS = {
@@ -94,13 +86,7 @@ def web_app_main(argv=None) -> int:
     return web_main(argv)
 
 __all__ = [
-    "DOCS_EPILOG",
-    "EXTRACT_EPILOG",
-    "FILES_EPILOG",
     "HANDLERS",
-    "HELP_FORMATTER",
-    "MANIFEST_EPILOG",
-    "TOP_LEVEL_EPILOG",
     "add_rules_argument",
     "add_web_arguments",
     "app_main",
