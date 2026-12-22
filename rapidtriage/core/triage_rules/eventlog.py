@@ -8,6 +8,7 @@ from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping
 
 from .base import (
+    ENCODED_COMMAND,
     ENCODED_POWERSHELL,
     EVENTLOG,
     FlagContext,
@@ -666,7 +667,7 @@ class SuspiciousPowerShell(Rule):
         if not text:
             return None
         reasons = []
-        if ENCODED_POWERSHELL.search(text) and re.search(r"-e(?:nc(?:odedcommand)?)?\s+[A-Za-z0-9+/=]{16,}", text, re.IGNORECASE):
+        if ENCODED_COMMAND.search(text):
             reasons.append("-EncodedCommand/-enc")
         if _NONINTERACTIVE_HIDDEN.search(text):
             reasons.append("NonInteractive + 숨김 창(-w hidden)")

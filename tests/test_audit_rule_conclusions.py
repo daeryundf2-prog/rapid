@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 import tempfile
@@ -193,6 +194,23 @@ class ClassicPowerShellTests(unittest.TestCase):
         self.assertEqual([flag["evidence"]["host_application"] for flag in flags["eventlog.suspicious_powershell"]], [command])
         other = collect_events([self.engine_event(400, ("Microsoft-Windows-Kernel-PnP/Configuration", "Microsoft-Windows-Kernel-PnP"), command)])
         self.assertNotIn("eventlog.suspicious_powershell", run_rows({"eventlog": other})[0])
+
+class EncodedCommandTests(unittest.TestCase):
+    PAYLOAD = base64.b64encode("Write-Output 'synthetic'".encode("utf-16-le")).decode("ascii")
+
+    def test_every_spelling_powershell_accepts_is_an_encoded_command(self) -> None:
+        """PowerShell CommandLineParameterParser.MatchSwitch: "encodedcommand" from its first letter on, "ec", after a dash or "/"."""
+        spellings = ["-e", "-ec", "-en", "-enc", "-enco", "-encodedcom", "-EncodedCommand", "/enc", "/ec", "\u2013enc"]
+        for switch in spellings:
+            data = [("NewProcessName", r"C:\Windows\System32\cmd.exe"), ("CommandLine", f"powershell -nop {switch} {self.PAYLOAD}")]
+            rows = [row for row in collect_events([event_xml(4688, 5, 0, data)]) if row["artifact_type"] == "eventlog-event"]
+            self.assertEqual(len(run_rows({"eventlog": rows})[0].get("eventlog.encoded_powershell", [])), 1, switch)
+
+    def test_execution_policy_is_no_encoded_command(self) -> None:
+        """PowerShell -ExecutionPolicy starts with the same letter and takes a word."""
+        for command in ("powershell -ex RemoteSignedPolicyName", "robocopy C:/a D:/b /E SomeVeryLongFileName"):
+            data = [("NewProcessName", r"C:\Windows\System32\cmd.exe"), ("CommandLine", command)]
+            self.assertNotIn("eventlog.encoded_powershell", run_rows({"eventlog": collect_events([event_xml(4688, 5, 0, data)])})[0])
 
 
 if __name__ == "__main__":

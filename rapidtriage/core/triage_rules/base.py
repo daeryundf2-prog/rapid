@@ -575,8 +575,14 @@ LOLBINS = (
     "hh.exe",
     "cmstp",
 )
+# powershell.exe takes "-e", "-ec" and every prefix of "-encodedcommand", after any dash or "/"
+# ("/e" alone is left out: it is a common switch of other programs).
+_ENCODED_NAMES = "|".join(["encodedcommand"[:length] for length in range(14, 1, -1)] + ["ec"])
+ENCODED_COMMAND = re.compile(
+    rf"(?:^|[\s\"'])(?:[-\u2013\u2014\u2015](?:{_ENCODED_NAMES}|e)|/(?:{_ENCODED_NAMES}))\s+[\"']?[A-Za-z0-9+/=]{{16,}}", re.IGNORECASE
+)
 ENCODED_POWERSHELL = re.compile(
-    r"(?:^|\s)-e(?:nc(?:odedcommand)?|c)?\s+[A-Za-z0-9+/=]{16,}|frombase64string|\biex\b|invoke-expression|downloadstring|-encodedcommand",
+    ENCODED_COMMAND.pattern + r"|frombase64string|\biex\b|invoke-expression|downloadstring|-encodedcommand",
     re.IGNORECASE,
 )
 
