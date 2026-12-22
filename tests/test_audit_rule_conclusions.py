@@ -378,6 +378,15 @@ class CloudAuditTests(unittest.TestCase):
             flags, _ = run_rows({"cloud-export": [{"artifact_type": "cloud-file", "path": "a.jpg.json", "details": {"raw": raw}}]})
             self.assertEqual([flag["evidence"]["gap_days"] for flag in flags["cloud.taken_vs_creation_gap"]], [30])
 
+class ShortcutMachineTests(unittest.TestCase):
+    def test_long_host_name_is_not_another_machine(self) -> None:
+        """MS-SHLLINK 2.5.10 MachineID is a NetBIOS name; MS-NBTE limits it to 15 characters, the event log's Computer is not."""
+        rows = {"eventlog": collect_events([logon(1, 0, computer="ACCOUNTING-LAPTOP-07.corp.example")])}
+        for machine, flagged in (("accounting-lapt", 0), ("sales-laptop-07", 1)):
+            link = {"target_path": r"C:\Data\plan.docx", "tracker_machine_id": machine}
+            rows["recent-files"] = [{"artifact_type": "recent-shortcut", "path": "plan.lnk", "details": link}]
+            self.assertEqual(len(run_rows(rows)[0].get("lnk.foreign_machine", [])), flagged, machine)
+
 
 if __name__ == "__main__":
     unittest.main()

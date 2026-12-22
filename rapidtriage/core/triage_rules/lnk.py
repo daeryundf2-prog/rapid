@@ -23,6 +23,7 @@ from .base import (
 )
 from .registry import removable_letters
 
+NETBIOS_NAME_LENGTH = 15
 SHORTCUT_TYPES = ("recent-shortcut", "shell-shortcut")
 SHORTCUT = select(types=SHORTCUT_TYPES, kinds={"recent-files", "windows-system", "windows-filesystem"})
 EXECUTABLE_EXTENSIONS = frozenset({"exe", "scr", "bat", "cmd", "ps1", "vbs", "vbe", "js", "jse", "hta", "msi", "com", "pif", "wsf", "dll", "cpl"})
@@ -186,11 +187,12 @@ class ForeignMachine(Rule):
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
-        hosts = {name.casefold() for name in ctx.hostnames if name}
+        # WHY: the tracker holds a NetBIOS name, at most 15 characters; event evidence gives the full DNS host name.
+        hosts = {name.casefold()[:NETBIOS_NAME_LENGTH] for name in ctx.hostnames if name}
         if not hosts:
             return  # host name unknown: nothing to compare against
         for ref, machine, target in self.machines:
-            if machine.casefold() not in hosts:
+            if machine.casefold()[:NETBIOS_NAME_LENGTH] not in hosts:
                 yield ref, RuleResult(evidence(machine_id=machine, host_names=sorted(ctx.hostnames), target=target))
 
 
