@@ -134,6 +134,19 @@ class SrumUsageRowTests(unittest.TestCase):
         inventory, rows = collect(tables)
         self.assertEqual((len(rows), inventory["schema_rows_truncated"], inventory["schema_row_tables_cut"]), (8, False, []))
 
+    def test_a_long_table_does_not_hide_the_other_usage_tables(self) -> None:
+        def table(name: str, count: int) -> tuple:
+            return name, USAGE_COLUMNS, [usage_row(number, 45292.75, 7, 9) for number in range(1, count + 1)]
+
+        tables = [self.MAP, table(NETWORK_USAGE, 9), table(ENERGY_USAGE_LONG_TERM, 2)]
+        with mock.patch.object(srum_schema_rows, "MAX_NATIVE_SRUM_SCHEMA_ROWS", 6):
+            inventory, rows = collect(tables)
+        listed = {name: sum(row["table_name"] == name for row in rows) for name in (NETWORK_USAGE, ENERGY_USAGE_LONG_TERM)}
+        self.assertEqual(listed, {NETWORK_USAGE: 4, ENERGY_USAGE_LONG_TERM: 2})
+        self.assertEqual(
+            inventory["schema_row_tables_cut"], [{"table_name": NETWORK_USAGE, "row_count": 9, "emitted_row_count": 4}]
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

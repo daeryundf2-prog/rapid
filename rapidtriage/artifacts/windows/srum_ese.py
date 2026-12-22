@@ -206,12 +206,24 @@ def srum_id_map(tables: Iterable[EseTable], db: EseDatabase) -> dict[int, dict[s
     return deleted | live
 
 
-def iter_srudb_schema_rows(
-    path: Path, *, row_limit: int, max_bytes: int = SRUM_NATIVE_DECODE_MAX_BYTES
-) -> Iterable[dict[str, object]]:
-    """Rows of the SRUM tables: up to ``row_limit`` of the usage tables and as many of SruDbIdMapTable.
+def srum_row_limits(row_counts: Mapping[str, int], limit: int) -> dict[str, int]:
+    """Rows to list of each SRUM table: ``limit`` rows shared by the usage tables and as many of SruDbIdMapTable.
 
-    The id map only names what the usage rows point at, so its rows never take the place of usage rows."""
+    Each usage table gets an equal share; what a short table leaves goes to the longer ones, so a table with many
+    rows never hides another table. The id map only names what the usage rows point at and has its own limit."""
+    limits = {SRUM_ID_MAP_TABLE: limit}
+    usage = sorted((count, name) for name, count in row_counts.items() if is_srum_data_table(name) and name != SRUM_ID_MAP_TABLE)
+    remaining = limit
+    for position, (count, name) in enumerate(usage):
+        limits[name] = min(count, remaining // (len(usage) - position))
+        remaining -= limits[name]
+    return limits
+
+
+def iter_srudb_schema_rows(
+    path: Path, *, row_limits: Mapping[str, int], max_bytes: int = SRUM_NATIVE_DECODE_MAX_BYTES
+) -> Iterable[dict[str, object]]:
+    """Rows of the SRUM tables, up to ``row_limits`` of each table (:func:`srum_row_limits`)."""
     try:
         stat_result = path.stat()
         if stat_result.st_size > max_bytes:
@@ -221,13 +233,8 @@ def iter_srudb_schema_rows(
         return
     db = EseDatabase(blob)
     id_map = srum_id_map(db.tables, db)
-    remaining = {True: row_limit, False: row_limit}
     for table in db.tables:
-        if not is_srum_data_table(table.name):
-            continue
-        is_id_map = table.name == SRUM_ID_MAP_TABLE
-        for node, row, markers in islice(db.iter_table_rows(table), remaining[is_id_map]):
-            remaining[is_id_map] -= 1
+        for node, row, markers in islice(db.iter_table_rows(table), row_limits.get(table.name, 0)):
             yield {
                 "table_name": table.name,
                 "table_root_page": table.root_page,

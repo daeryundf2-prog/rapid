@@ -61,6 +61,13 @@ class MachineAndWalletTests(TemporaryRoot):
             [("2024-01-02T00:00:00Z", "last-used", "", "2024-01-02T00:00:00Z"), ("2024-01-01T00:00:00Z", "modified", "2024-01-01T00:00:00Z", "2024-01-02T00:00:00Z")],
         )
 
+    def test_every_ethereum_keystore_file_counts(self) -> None:
+        """go-ethereum accounts/keystore keyFileName: ``UTC--<time>--<address>``."""
+        for number in range(45):
+            self.write(f"Users/kim/AppData/Roaming/Ethereum/keystore/UTC--2024-01-01T00-00-00.0Z--{number:040x}", "{}")
+        [row] = [record.details for record in wallets.collect_wallets_in_homes(self.root, "p", set())]
+        self.assertEqual((row["file_count"], row["public_address_count"], len(row["public_addresses"])), (45, 45, 20))
+
 
 if __name__ == "__main__":
     unittest.main()

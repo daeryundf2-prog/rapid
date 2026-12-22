@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._shared import collection_error_record, guarded_records
 from ..._walk import iter_evidence_paths
 from .credential_stores import collect_credential_store_presence
 from .mcafee import MCAFEE_LOG_NAMES, mcafee_log_records
@@ -82,29 +83,18 @@ def collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord]
         collect_ahnlab_v3,
     )
     for collector in collectors:
-        try:
-            for record in collector(root, provider):
-                if counter.allow(record.artifact_type):
-                    yield record
-        except Exception as exc:
-            # WHY: evidence completeness: a stopped collector is reported and the others still run.
-            yield _collection_error(root, provider, f"{type(exc).__name__}: {exc}"[:500], reason="collector-stopped", collector=collector.__name__)
+        for record in guarded_records(provider, root, collector(root, provider), collector=collector.__name__):
+            if counter.allow(record.artifact_type):
+                yield record
     for artifact_type, dropped in sorted(counter.dropped.items()):
-        yield _collection_error(
-            root,
+        yield collection_error_record(
             provider,
+            root,
             f"{artifact_type}: {dropped} rows above the limit of {MAX_ROWS_PER_TYPE} are not listed",
             reason="row-limit-reached",
             limited_artifact_type=artifact_type,
             omitted_row_count=dropped,
         )
-
-
-def _collection_error(root: Path, provider: str, error: str, **fields: object) -> ArtifactRecord:
-    path = str(root.resolve())
-    details = {"source_path": path, "parser_error": True, "error": error, "collection_status": "unreadable-partial", **fields}
-    return ArtifactRecord(provider=provider, artifact_type="collection-error", path=path, supported=True, details=details)
-
 
 
 def collect_walk_dispatched(root: Path, provider: str) -> Iterable[ArtifactRecord]:
