@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 import random
 import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.core import e01_hash
 from rapidtriage.core.e01 import build_e01_segment_set_profile
 from tests.ewf_writer import CHUNK, ewf_segments
 
@@ -25,6 +27,35 @@ class SegmentSetCase(unittest.TestCase):
             if number not in missing:
                 (self.root / f"disk.E{number:02d}").write_bytes(data)
         return self.root / "disk.E01"
+
+
+@unittest.skipIf(e01_hash.pyewf is None, "pyewf is not installed")
+class MediaHashTests(SegmentSetCase):
+    def media(self, source: Path) -> dict[str, object]:
+        self.payload = e01_hash.run_e01_streaming_hash(source_path=source, output_dir=self.root / "out")
+        return self.payload["media"]
+
+    def test_media_digest_equals_the_stored_acquisition_hash(self) -> None:
+        for chunks in (100, 3):
+            with self.subTest(chunks_per_segment=chunks):
+                media = self.media(self.write(ewf_segments(MEDIA, chunks_per_segment=chunks)))
+                self.assertEqual(media["media_size_bytes"], len(MEDIA))
+                self.assertEqual(media["digests"]["sha256"], hashlib.sha256(MEDIA).hexdigest())
+                for name in ("md5", "sha1"):
+                    self.assertEqual(media["embedded_hashes"][name], hashlib.new(name, MEDIA).hexdigest())
+                    self.assertEqual(media["digests"][name], media["embedded_hashes"][name])
+                for path in (self.root / "out").iterdir():
+                    path.unlink()
+
+    def test_missing_segment_leaves_the_container_hashes(self) -> None:
+        segments = ewf_segments(MEDIA, chunks_per_segment=3)
+        source = self.write(segments, missing=(4,))
+        media = self.media(source)
+        self.assertEqual((media["available"], media["digests"], media["bytes_hashed"]), (False, {}, 0))
+        self.assertEqual(media["embedded_hashes"], {})
+        self.assertIn("\ub9e4\uccb4", media["reason"])
+        self.assertEqual(self.payload["digests"]["sha256"], hashlib.sha256(b"".join(segments[:3])).hexdigest())
+        self.assertEqual(len(self.payload["segment_digests"]), 3)
 
 
 class SegmentSetProfileTests(SegmentSetCase):

@@ -36,6 +36,7 @@ def _media_hash_unavailable(reason: str) -> dict[str, object]:
         "embedded_hashes": {},
         "digests": {},
         "media_size_bytes": 0,
+        "bytes_hashed": 0,
     }
 
 
@@ -70,7 +71,12 @@ def compute_ewf_media_hash(
             for hasher in hashers.values():
                 hasher.update(chunk)
             bytes_read += len(chunk)
+        if bytes_read != media_size:
+            # WHY: the acquisition hash covers the whole media, so a digest of a part is no media hash.
+            return _media_hash_unavailable(f"EWF 매체 {media_size:,}바이트 중 {bytes_read:,}바이트만 읽어 매체 해시를 계산하지 못했습니다")
         digests = {name: hasher.hexdigest() for name, hasher in hashers.items()}
+    except OSError as exc:
+        return _media_hash_unavailable(f"EWF 매체를 끝까지 읽지 못해 매체 해시를 계산하지 못했습니다(세그먼트 누락 또는 손상): {exc}")
     finally:
         handle.close()
     return {
