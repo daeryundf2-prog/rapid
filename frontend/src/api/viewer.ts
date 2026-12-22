@@ -308,7 +308,7 @@ export interface SqliteWalPreview {
   wal: {
     exists?: boolean;
     status?: string;
-    header?: { page_size?: number; checkpoint_sequence?: number };
+    header?: { page_size?: number; checkpoint_sequence?: number; checksum_valid?: boolean };
     estimated_frame_count?: number;
     preview_frame_count?: number;
     frames?: Array<{
@@ -316,6 +316,8 @@ export interface SqliteWalPreview {
       page_number: number;
       is_commit_frame?: boolean;
       salt_matches_header?: boolean;
+      /** WHY: SQLite file format 4.2: a frame counts only when its running checksum and all before it hold. */
+      checksum_valid?: boolean;
     }>;
   };
   recovery_scope?: { deleted_record_candidate_count?: number; schema_mapped_record_count?: number };

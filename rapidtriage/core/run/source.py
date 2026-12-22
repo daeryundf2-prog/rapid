@@ -98,6 +98,8 @@ def build_run_source_record(
             "analysis_root": str(image_result.extract_dir),
             "stage_dir": str(image_result.stage_dir),
             "tool": image_result.tool,
+            "extraction_status": image_result.extraction_status,
+            "warnings": list(image_result.warnings),
             "source_integrity": image_result.source_integrity,
             "commercial_grade_ready": image_result.commercial_grade_ready,
         }

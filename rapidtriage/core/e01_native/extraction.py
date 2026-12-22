@@ -20,6 +20,7 @@ from ..e01_lazy import (
     prepare_catalog_tree,
     project_catalog_tree,
 )
+from .damaged_files import container_damage_report
 from .limits import (
     ExtractSpaceGuard,
     native_extract_file_limit,
@@ -29,6 +30,7 @@ from .limits import (
 from .media import (
     NTFS,
     EwfSectorReader,
+    ewf_sector_size,
     open_ewf_segments,
     reference_engine_problem,
     require_ntfs_engine,
@@ -282,6 +284,11 @@ def extract_e01_native(
             # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
             if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
                 system_artifacts["mft"] = str(mft_path)
+        damage_fields = {}
+        if hasattr(handle, "damage"):
+            damage_fields["container_damage"] = container_damage_report(
+                handle, volume, byte_offset=byte_offset, sector_size=ewf_sector_size(handle)
+            )
         if lazy:
             # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
             extract_engine = {**extract_engine, "active": "rust"}
@@ -291,6 +298,7 @@ def extract_e01_native(
         engine_fields = {"extract_engine": extract_engine} if engine_ran_or_fell_back else {}
         return {
             **engine_fields,
+            **damage_fields,
             "media_size_bytes": int(handle.get_media_size()),
             "sector_size_bytes": sector_size,
             "partition_table": partitions,

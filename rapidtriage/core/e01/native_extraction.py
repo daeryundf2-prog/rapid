@@ -33,6 +33,7 @@ from .checkpoint import (
 )
 from .context import ExtractionContext
 from .contract import E01ExtractionError
+from .damage_warnings import container_damage_warnings
 from .partitions import (
     _enrich_native_partitions,
     build_partition_selection_metadata,
@@ -134,6 +135,7 @@ def _extract_e01_native_fallback(
         # Records whose output name another record already took: tagged name (or none), source
         # path and MFT segment/sequence of each (first 1,000; stats count all).
         "native_output_name_collisions": list(result.get("output_name_collisions") or []),
+        **({"container_damage": result["container_damage"]} if result.get("container_damage") else {}),
         "native_uninitialized_tails": list(result.get("uninitialized_tails") or []),
         # WHY: e01_catalog records the catalog JSONL pass's stats (files/bytes/errors/seconds) when
         # written, else {"written": False, "reason": ...}, for the recovered-root manifest's provenance.
@@ -176,6 +178,7 @@ def _extract_e01_native_fallback(
     if extract_engine.get("notice_ko"):
         warnings.append(str(extract_engine["notice_ko"]))
     warnings.extend(_native_coverage_warnings(stats))
+    warnings.extend(container_damage_warnings(dict(result.get("container_damage") or {})))
     return E01ExtractionResult(
         source_path=source_path,
         stage_dir=context.stage,

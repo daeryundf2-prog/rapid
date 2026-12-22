@@ -88,6 +88,15 @@ function WalBanner({
             {wal.data.recovery_scope?.deleted_record_candidate_count ?? 0}건 (신뢰 도구 검증 전에는 단서로만
             사용)
           </p>
+          {wal.data.wal.header?.checksum_valid === false ? (
+            <p className="viewer-note">
+              WAL 헤더의 체크섬이 맞지 않아 SQLite는 이 WAL의 프레임을 하나도 적용하지 않습니다.
+            </p>
+          ) : (wal.data.wal.frames || []).some((frame) => frame.checksum_valid === false) ? (
+            <p className="viewer-note">
+              체크섬이 맞지 않는 프레임부터는 SQLite가 적용하지 않습니다(손상되었거나 이전 WAL의 남은 내용).
+            </p>
+          ) : null}
           <table className="viewer-table">
             <thead>
               <tr>
@@ -95,6 +104,7 @@ function WalBanner({
                 <th scope="col">페이지</th>
                 <th scope="col">커밋</th>
                 <th scope="col">솔트 일치</th>
+                <th scope="col">체크섬 일치</th>
               </tr>
             </thead>
             <tbody>
@@ -104,6 +114,9 @@ function WalBanner({
                   <td>{frame.page_number}</td>
                   <td>{frame.is_commit_frame ? "예" : "아니오"}</td>
                   <td>{frame.salt_matches_header ? "예" : "아니오"}</td>
+                  <td>
+                    {frame.checksum_valid === undefined ? "미확인" : frame.checksum_valid ? "예" : "아니오"}
+                  </td>
                 </tr>
               ))}
             </tbody>

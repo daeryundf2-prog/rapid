@@ -15,7 +15,11 @@ import unicodedata
 import unittest
 from pathlib import Path
 from typing import ClassVar
+from unittest.mock import patch
 
+from rapidtriage.artifacts.windows.filesystem.ads import (
+    collect_recovered_ads_artifacts,
+)
 from rapidtriage.core.extraction_failures import (
     ADS_SOURCE_ID,
     E01_STAGE_STATUS_NAME,
@@ -39,11 +43,14 @@ from rapidtriage.core.extraction_failures.sidecars import (
     load_extraction_inode_index,
 )
 from rapidtriage.core.extraction_failures.stage_files import (
+    ADS_MAP_NAME,
     EXTRACTION_FAILURES_NAME,
     EXTRACTION_INODE_MAP_NAME,
     GAP_RECOVERY_SUMMARY_NAME,
     ZERO_BYTE_LISTING_NAME,
 )
+from rapidtriage.core.files.candidates import build_sidecar_file_candidate
+from rapidtriage.core.files.categories import DEFAULT_FILE_CATEGORIES
 from tests.test_rapidtriage_extraction_gaps import LONG_REL, fls_row
 
 
@@ -192,6 +199,26 @@ class GapRecoverySidecarTests(TempCase):
             self.assertEqual(row.modified_at, "2024-10-07T22:23:30+00:00")
         self.assertEqual([row["stream_name"] for row in iter_recovered_ads_rows(self.root)], ["Zone.Identifier", "payload"])
         self.assertEqual(load_extraction_inode_index(self.root), {"users/evidence.txt": 64})
+
+    def test_content_of_another_size_than_listed_is_not_recovered(self) -> None:
+        """tsk_fs_name_print_long prints the size of the attribute; icat stops at the first byte it cannot read."""
+        with patch.dict(self.CONTENT, {"30-128-7": b"in a", "72": b"cut"}):
+            summary = self.run_recovery()
+        ads = {row["stream_name"]: row["status"] for row in json.loads((self.stage / ADS_MAP_NAME).read_text(encoding="utf-8"))["streams"]}
+        self.assertEqual(ads, {"Zone.Identifier": "recovered", "damaged": "icat-failed", "payload": "size-mismatch"})
+        self.assertEqual((summary["ads"]["recovered_count"], summary["ads"]["size_mismatch_count"]), (1, 1))
+        self.assertEqual([summary["long_path"][key] for key in ("recovered_count", "size_mismatch_count", "failed_count")], [1, 1, 0])
+        self.assertTrue([text for text in summary["warnings"] if "1 alternate data streams were read with another size" in text])
+        rows = {row.relative_path: row for row in iter_extraction_sidecar_files(self.root)}
+        for path, sizes in (("Users:payload", (4, 11)), (LONG_REL.replace("report", "shorter"), (3, 9))):
+            with self.subTest(path=path):
+                self.assertEqual((rows[path].size, rows[path].listing_size, rows[path].size_matches), (*sizes, False))
+                recovery = build_sidecar_file_candidate(self.root, rows[path], DEFAULT_FILE_CATEGORIES + ("executables",)).recovery
+                self.assertEqual((recovery["confidence"], recovery["listing_size"]), ("medium", sizes[1]))
+                self.assertIn(f"The copy has {sizes[0]} bytes, the file system lists {sizes[1]}", " ".join(recovery["limitations"]))
+        details = {row.details["stream_name"]: row.details for row in collect_recovered_ads_artifacts(self.root)}
+        self.assertEqual((details["payload"]["content_status"], details["payload"]["listing_size"]), ("size-mismatch", 11))
+        self.assertEqual(details["Zone.Identifier"]["content_status"], "recovered")
 
     def test_a_name_without_metadata_is_reported_and_is_no_zero_byte_file(self) -> None:
         """tsk_fs_name_print_long: without metadata it prints ``-`` as inode type, zero times and size 0."""

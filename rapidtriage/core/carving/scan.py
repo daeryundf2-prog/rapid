@@ -7,6 +7,7 @@ from collections.abc import Callable, Sequence
 from contextlib import ExitStack
 from pathlib import Path
 
+from .allocation import source_deletion_state
 from .candidates import _CLAIM_END, _buffer_matches, _build_candidate_entry, _Claims
 from .publication import _stage_extracts
 from .signatures import STATUS_REJECTED, CarvingError, CarvingSignature
@@ -76,6 +77,7 @@ def _scan_source(
     tail = b""
     base = 0  # file offset of buffer[0]
     claims = _Claims()
+    deletion_state = source_deletion_state(path, source_root)
     staged = extract and expected_sha256 is not None
     with (
         _stage_extracts(output_dir, entries, staged) as destination,
@@ -141,6 +143,7 @@ def _scan_source(
                         extract=extract,
                         max_carve_bytes=max_carve_bytes,
                         probe=probe,
+                        deletion_state=deletion_state,
                     )
                 finally:
                     handle.seek(position)

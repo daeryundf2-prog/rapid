@@ -289,6 +289,13 @@ def _carve_image_unallocated(
                 "image_unallocated_scanned_bytes": stats.bytes_read,
                 "image_unallocated_truncated": truncated,
             }
+            damaged_sectors = source.damaged_sector_count
+            if damaged_sectors:
+                summary["image_unallocated_status"] = "partial"
+                summary["image_damaged_sector_count"] = damaged_sectors
+                summary["image_unallocated_error"] = (
+                    f"E01 컨테이너의 섹터 {damaged_sectors:,}개가 손상되어(체크섬 불일치) 0으로 읽혔습니다. 그 자리의 URL은 찾지 못했습니다"
+                )
             if read_error:
                 summary["image_unallocated_error"] = f"이미지 미할당 영역을 읽는 중 오류로 중단했습니다(찾은 후보는 유지): {read_error[0]}"
     except NtfsUnallocError as exc:

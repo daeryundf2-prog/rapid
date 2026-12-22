@@ -4,6 +4,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -30,6 +31,12 @@ class _FakeEwfHandle:
 
     def get_media_size(self) -> int:
         return len(self._media)
+
+    def get_chunk_size(self) -> int:
+        return 32768
+
+    def tell(self) -> int:
+        return self._pos
 
     def read(self, size: int) -> bytes:
         chunk = self._media[self._pos : self._pos + size]
@@ -134,6 +141,29 @@ class RapidTriageE01HashTests(unittest.TestCase):
                 payload = run_e01_streaming_hash(source_path=source, output_dir=root / "hash-out")
         self.assertTrue(payload["media"]["available"])
         self.assertNotEqual(payload["media"]["digests"]["md5"], payload["media"]["embedded_hashes"]["md5"])
+
+    def test_a_source_that_changes_while_it_is_hashed_has_no_hash(self) -> None:
+        """FIPS 180-4 digests one message: bytes read before and after a write belong to no state of the file."""
+        for change in ("grow", "same-size"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as temp:
+                source = Path(temp) / "memory.raw"
+                source.write_bytes(b"A" * 4096)
+                original = e01_hash.write_e01_hash_checkpoint
+
+                def changing(*args, source=source, change=change, original=original, **kwargs) -> None:
+                    original(*args, **kwargs)
+                    if kwargs["bytes_hashed"] == 1024:
+                        with source.open("r+b") as handle:
+                            handle.seek(0 if change == "same-size" else 4096)
+                            handle.write(b"B" * 10)
+                        stamp = source.stat().st_mtime_ns + 1_000_000_000
+                        os.utime(source, ns=(stamp, stamp))
+
+                with patch.object(e01_hash, "write_e01_hash_checkpoint", changing), self.assertRaisesRegex(e01_hash.E01StreamingHashError, "memory.raw"):
+                    run_e01_streaming_hash(source_path=source, output_dir=Path(temp) / "out", chunk_size=1024, checkpoint_interval_bytes=1024)
+                self.assertFalse((Path(temp) / "out" / "e01-streaming-hash.json").exists())
+                checkpoint = json.loads((Path(temp) / "out" / "e01-streaming-hash-checkpoint.json").read_text(encoding="utf-8"))
+                self.assertEqual(checkpoint["status"], "running")
 
     def test_ewf_media_hash_unavailable_without_pyewf(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
