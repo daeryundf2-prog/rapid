@@ -234,6 +234,32 @@ class AutostartTests(LinuxTests):
         self.assertEqual([row.get("container_id") for row in self.records("linux-container-config")], [None, "b"])
 
 
+class TimelineTests(LinuxTests):
+    def test_each_dated_row_gives_one_event(self) -> None:
+        """audit msg=audit(epoch) and #epoch are UTC; dpkg ``log.c`` writes local time (localtime_r) without a zone."""
+        self.write("var/log/audit/audit.log", "type=SYSCALL msg=audit(1700000000.012:41): uid=1000\n")
+        self.write("home/kim/.bash_history", "#1700000000\nid\n")
+        self.write("var/log/dpkg.log", "2024-04-27 12:00:00 install demo:amd64 <none> 1.0\n")
+        self.write("var/lib/docker/containers/a/config.v2.json", '{"ID": "a", "Created": "2024-04-27T12:00:00Z"}')
+        payload = {
+            "kind": "linux-system",
+            "artifacts": [
+                {"artifact_type": record.artifact_type, "path": record.path, "details": record.details}
+                for record in LinuxSystemArtifactsProvider().collect(self.root)
+            ],
+        }
+        events = {(event["timestamp"][:19], event["timezone"], event["timestamp_kind"]) for event in extract_artifact_events(payload, self.root)}
+        self.assertEqual(
+            events,
+            {
+                ("2023-11-14T22:13:20", "UTC", "event"),
+                ("2023-11-14T22:13:20", "UTC", "run"),
+                ("2024-04-27T12:00:00", "local-unknown", "event"),
+                ("2024-04-27T12:00:00", "UTC", "created"),
+            },
+        )
+
+
 class AccountAndPackageTests(LinuxTests):
     def test_a_system_account_that_can_log_on_is_listed(self) -> None:
         self.write(

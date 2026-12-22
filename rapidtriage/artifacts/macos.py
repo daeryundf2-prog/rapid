@@ -48,6 +48,18 @@ LAUNCH_AGENT_DIRS = (
     ("Library", "LaunchAgents"),
     ("Library", "LaunchDaemons"),
 )
+LAUNCH_START_KEYS = (
+    "RunAtLoad",
+    "KeepAlive",
+    "StartInterval",
+    "StartCalendarInterval",
+    "WatchPaths",
+    "QueueDirectories",
+    "StartOnMount",
+    "Sockets",
+    "MachServices",
+    "LaunchEvents",
+)
 USER_TCC_DB = ("Library", "Application Support", "com.apple.TCC", "TCC.db")
 TCC_AUTH_VALUES = {0: False, 1: "unknown", 2: True, 3: "limited"}
 SYSTEM_TCC_DB = ("Library", "Application Support", "com.apple.TCC", "TCC.db")
@@ -623,9 +635,7 @@ def collect_launch_agent_dir(path: Path, *, owner: str) -> Iterable[ArtifactReco
 
 def launch_start_conditions(details: Mapping[str, object]) -> list[str]:
     """The keys that make launchd start the job by itself (launchd.plist(5)); KeepAlive starts it at load too."""
-    keys = ("RunAtLoad", "KeepAlive", "StartInterval", "StartCalendarInterval", "WatchPaths", "QueueDirectories",
-            "StartOnMount", "Sockets", "MachServices", "LaunchEvents")  # fmt: skip
-    return [key for key in keys if details.get(key) not in (None, False, 0, "") and details.get(key) != []]
+    return [key for key in LAUNCH_START_KEYS if details.get(key)]
 
 
 def collect_macos_native_inventory(root: Path) -> Iterable[ArtifactRecord]:
