@@ -231,7 +231,7 @@ export function getReviewHistory(
   runId: string,
   target: { collection: string; kind?: string; locator: string } | { target_type: string; target_id: string },
   signal?: AbortSignal,
-): Promise<{ entries: ReviewHistoryEntry[] }> {
+): Promise<{ entries: ReviewHistoryEntry[]; entry_count?: number }> {
   const params =
     "target_type" in target
       ? new URLSearchParams({ target_type: target.target_type, target_id: target.target_id })

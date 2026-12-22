@@ -803,12 +803,16 @@ class CaseIntake:
             history = connection.execute(
                 "SELECT * FROM case_note_history WHERE case_id = ? ORDER BY id DESC LIMIT 500", (case_id,)
             ).fetchall()
+            history_count = connection.execute(
+                "SELECT COUNT(*) FROM case_note_history WHERE case_id = ?", (case_id,)
+            ).fetchone()[0]
         notes = [self._note_payload(row) for row in rows]
         active = [note for note in notes if not note["deleted_at"]]
         return {
             "notes": notes if include_deleted else active,
             "count": len(active),
             "deleted_count": len(notes) - len(active),
+            "history_count": int(history_count),
             "history": [
                 {
                     "id": int(row["id"]),

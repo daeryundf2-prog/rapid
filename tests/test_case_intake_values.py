@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import sqlite3
 from pathlib import Path
 
 import pytest
@@ -40,3 +42,15 @@ def test_a_check_that_gave_no_digest_does_not_show_an_earlier_one(intake: CaseIn
     row = intake.get_evidence("C-1", citation)
     assert (row["hash_status"], row["hashes"]) == (status, {})
 
+
+def test_note_history_tells_how_many_records_it_left_out(intake: CaseIntake, tmp_path: Path) -> None:
+    intake.add_note("C-1", text="first", author="kim")
+    with contextlib.closing(sqlite3.connect(tmp_path / "cases.db")) as connection, connection:
+        connection.executemany(
+            "INSERT INTO case_note_history (note_id, case_id, action, at, text) VALUES (1, 'C-1', 'created', 't', ?)",
+            [(str(number),) for number in range(500)],
+        )
+
+    notes = intake.list_notes("C-1")
+
+    assert (len(notes["history"]), notes["history_count"]) == (500, 501)

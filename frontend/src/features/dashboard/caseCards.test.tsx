@@ -146,6 +146,7 @@ let notes = {
   ],
   count: 1,
   deleted_count: 0,
+  history_count: 1,
   history: [
     {
       id: 1,

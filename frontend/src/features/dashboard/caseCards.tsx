@@ -504,8 +504,13 @@ export function CaseMemoCard({
         이력{" "}
         {showHistory
           ? "접기"
-          : `보기 (${formatCount(notes.history.length)}건 · 삭제 ${formatCount(notes.deleted_count)}건)`}
+          : `보기 (${formatCount(notes.history_count)}건 · 삭제 ${formatCount(notes.deleted_count)}건)`}
       </button>
+      {showHistory && notes.history_count > notes.history.length ? (
+        <p>
+          최근 {formatCount(notes.history.length)}건만 보입니다 (전체 {formatCount(notes.history_count)}건)
+        </p>
+      ) : null}
       {showHistory ? (
         <ol className="dash-memo-history" aria-label="메모 이력">
           {notes.history.map((entry) => (

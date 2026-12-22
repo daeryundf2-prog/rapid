@@ -33,7 +33,7 @@ def review_history(
     """Mark history of the row named by its run-output locator or its case-DB target."""
     job = get_finished_job(store, run_id)
     database_path, case_id = canonical_run_case(job.summary, run_id)
-    payload: dict[str, object] = {"command": "case-db.review-history", "run_id": run_id, "case_id": case_id, "entries": []}
+    payload: dict[str, object] = {"command": "case-db.review-history", "run_id": run_id, "case_id": case_id, "entries": [], "entry_count": 0}
     if not database_path.is_file():
         return payload
     try:
@@ -59,6 +59,10 @@ def review_history(
         for entry in entries:
             entry["memory_refs"] = refs.get(int(entry["version"]), [])  # type: ignore[call-overload]
         payload["entries"] = entries
+        payload["entry_count"] = connection.execute(
+            "SELECT COUNT(*) FROM review_mark_history WHERE case_id = ? AND target_type = ? AND target_id = ?",
+            (case_id, target_type, target_id),
+        ).fetchone()[0]
     except sqlite3.Error as exc:
         raise HTTPException(status_code=500, detail="케이스 DB에서 검토 이력을 읽을 수 없습니다.") from exc
     finally:
