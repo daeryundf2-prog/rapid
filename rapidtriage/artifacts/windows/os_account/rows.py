@@ -15,12 +15,12 @@ from .review import (
 
 
 def reg_export_record(
-    artifact_type: str,
     source_path: str,
     source_hashes: Mapping[str, str],
     index: int,
     fields: Mapping[str, object],
     *,
+    artifact_type: str,
     parser: str,
     coverage_status: str = "mapped-reg-export",
 ) -> ArtifactRecord:

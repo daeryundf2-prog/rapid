@@ -119,7 +119,6 @@ def _account_lifecycle_record(
         context_row_count=len(security_context_rows),
     )
     return reg_export_record(
-        "windows-account-lifecycle",
         source_path,
         source_hashes,
         index,
@@ -195,6 +194,7 @@ def _account_lifecycle_record(
             "raw_preview": f"{user_name} {rid}".strip(),
         },
         parser="windows-account-lifecycle-reg-export",
+        artifact_type="windows-account-lifecycle",
     )
 
 

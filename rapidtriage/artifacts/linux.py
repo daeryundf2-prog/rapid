@@ -105,12 +105,12 @@ def looks_like_linux_evidence(root: Path) -> bool:
 
 
 def source_record(
-    artifact_type: str,
     parser: str,
     path: Path,
     source_hashes: dict[str, str],
     fields: dict[str, object],
     *,
+    artifact_type: str,
     coverage: str = "parsed",
 ) -> ArtifactRecord:
     """One row of a hashed source file: the shared provenance keys, then the parser's ``fields``."""
@@ -233,7 +233,6 @@ def collect_shell_history(user_root: Path) -> Iterable[ArtifactRecord]:
             flags = command_risk_flags(command)
             yield source_record(
                 "linux-shell-history",
-                "linux-shell-history",
                 path,
                 source_hashes,
                 {
@@ -245,6 +244,7 @@ def collect_shell_history(user_root: Path) -> Iterable[ArtifactRecord]:
                     "risk_flags": flags,
                     "risk_score": command_risk_score(flags),
                 },
+                artifact_type="linux-shell-history",
             )
 
 
@@ -267,7 +267,6 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
                 continue
             parsed = parse_authorized_key(line)
             yield source_record(
-                "linux-ssh-authorized-key",
                 "linux-ssh-authorized-keys",
                 authorized,
                 source_hashes,
@@ -277,6 +276,7 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
                     **parsed,
                     "risk_flags": ssh_key_risk_flags(parsed),
                 },
+                artifact_type="linux-ssh-authorized-key",
             )
     known_hosts = ssh_dir / "known_hosts"
     if known_hosts.is_file():
@@ -285,7 +285,6 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
             if not line or line.startswith("#"):
                 continue
             yield source_record(
-                "linux-ssh-known-host",
                 "linux-ssh-known-hosts",
                 known_hosts,
                 source_hashes,
@@ -295,6 +294,7 @@ def collect_ssh_artifacts(user_root: Path) -> Iterable[ArtifactRecord]:
                     "host_pattern": line.split()[0] if line.split() else "",
                     "raw_preview": line[:240],
                 },
+                artifact_type="linux-ssh-known-host",
             )
 
 
@@ -338,7 +338,6 @@ def collect_auth_logs(root: Path) -> Iterable[ArtifactRecord]:
                 continue
             flags = auth_log_risk_flags(parsed)
             yield source_record(
-                "linux-auth-log-event",
                 "linux-auth-log",
                 path,
                 source_hashes,
@@ -348,6 +347,7 @@ def collect_auth_logs(root: Path) -> Iterable[ArtifactRecord]:
                     "risk_flags": flags,
                     "risk_score": auth_log_risk_score(flags),
                 },
+                artifact_type="linux-auth-log-event",
             )
 
 
@@ -363,7 +363,6 @@ def collect_auditd_logs(root: Path) -> Iterable[ArtifactRecord]:
                 continue
             flags = auditd_risk_flags(parsed)
             yield source_record(
-                "linux-auditd-event",
                 "linux-auditd-log",
                 path,
                 source_hashes,
@@ -373,6 +372,7 @@ def collect_auditd_logs(root: Path) -> Iterable[ArtifactRecord]:
                     "risk_flags": flags,
                     "risk_score": auditd_risk_score(flags),
                 },
+                artifact_type="linux-auditd-event",
             )
 
 
@@ -429,7 +429,6 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         source_hashes, lines = yield from hashed_text_lines(status_path, max_lines=MAX_LOG_LINES * 4)
         for index, package in enumerate(parse_dpkg_status(lines)):
             yield source_record(
-                "linux-package",
                 "linux-dpkg-status",
                 status_path,
                 source_hashes,
@@ -437,6 +436,7 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                     "source_index": index,
                     **package,
                 },
+                artifact_type="linux-package",
             )
     for relative_parts in DPKG_LOG_RELATIVE_PATHS:
         path = root.joinpath(*relative_parts)
@@ -445,13 +445,13 @@ def collect_package_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         source_hashes, lines = yield from hashed_text_lines(path, max_lines=MAX_LOG_LINES)
         for row in parse_dpkg_log(lines):
             yield source_record(
-                "linux-package-event",
                 "linux-dpkg-log",
                 path,
                 source_hashes,
                 {
                     **row,
                 },
+                artifact_type="linux-package-event",
             )
 
 
@@ -519,7 +519,6 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         details = parse_docker_container_config(config_path, source.read())
         flags = container_risk_flags(details)
         yield source_record(
-            "linux-container-config",
             "linux-docker-container-config",
             config_path,
             source_hashes,
@@ -529,6 +528,7 @@ def collect_container_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 "risk_score": command_risk_score(flags),
             },
             coverage="parsed" if details else "inventory",
+            artifact_type="linux-container-config",
         )
 
 
@@ -635,7 +635,6 @@ def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterab
         command = str(parsed.get("command") or "")
         flags = ["scheduled-command", *command_risk_flags(command)]
         yield source_record(
-            "linux-cron-entry",
             "linux-cron",
             path,
             source_hashes,
@@ -646,6 +645,7 @@ def collect_cron_file(path: Path, *, owner: str, has_user_field: bool) -> Iterab
                 "risk_flags": sorted(set(flags)),
                 "risk_score": command_risk_score(flags),
             },
+            artifact_type="linux-cron-entry",
         )
 
 
@@ -684,7 +684,6 @@ def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
             flags = systemd_risk_flags(details, unit_path)
             yield source_record(
                 "linux-systemd-service",
-                "linux-systemd-service",
                 unit_path,
                 source_hashes,
                 {
@@ -693,6 +692,7 @@ def collect_systemd_units(root: Path) -> Iterable[ArtifactRecord]:
                     "risk_flags": flags,
                     "risk_score": command_risk_score([*flags, *command_risk_flags(command)]),
                 },
+                artifact_type="linux-systemd-service",
             )
 
 

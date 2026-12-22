@@ -39,7 +39,6 @@ def build_system_security_records(path: Path, hints: dict[str, object], source_h
 def _service_record(source_path: str, source_hashes: dict[str, str], index: int, service: dict[str, object]) -> ArtifactRecord:
     risk_flags = service_risk_flags(service)
     return reg_export_record(
-        "windows-service-config",
         source_path,
         source_hashes,
         index,
@@ -60,12 +59,12 @@ def _service_record(source_path: str, source_hashes: dict[str, str], index: int,
             "raw_preview": str(service.get("key", "")),
         },
         parser="windows-system-service-reg-export",
+        artifact_type="windows-service-config",
     )
 
 
 def _mounted_device_record(source_path: str, source_hashes: dict[str, str], index: int, device: dict[str, object]) -> ArtifactRecord:
     return reg_export_record(
-        "windows-mounted-device",
         source_path,
         source_hashes,
         index,
@@ -83,6 +82,7 @@ def _mounted_device_record(source_path: str, source_hashes: dict[str, str], inde
             "raw_preview": str(device.get("key", "")),
         },
         parser="windows-mounted-device-reg-export",
+        artifact_type="windows-mounted-device",
     )
 
 
@@ -125,7 +125,6 @@ def _lsa_policy_record(source_path: str, source_hashes: dict[str, str], index: i
         },
     )
     return reg_export_record(
-        "windows-lsa-policy-location",
         source_path,
         source_hashes,
         index,
@@ -158,6 +157,7 @@ def _lsa_policy_record(source_path: str, source_hashes: dict[str, str], index: i
         },
         parser="windows-security-lsa-reg-export",
         coverage_status="sensitive-location-present",
+        artifact_type="windows-lsa-policy-location",
     )
 
 
@@ -203,7 +203,6 @@ def _privilege_record(source_path: str, source_hashes: dict[str, str], index: in
         gate_fields=assignment,
     )
     return reg_export_record(
-        "windows-privilege-assignment",
         source_path,
         source_hashes,
         index,
@@ -224,6 +223,7 @@ def _privilege_record(source_path: str, source_hashes: dict[str, str], index: in
             "raw_preview": str(item.get("key", "")),
         },
         parser="windows-security-privilege-reg-export",
+        artifact_type="windows-privilege-assignment",
     )
 
 
@@ -260,7 +260,6 @@ def _group_membership_record(source_path: str, source_hashes: dict[str, str], in
         gate_fields=group,
     )
     return reg_export_record(
-        "windows-group-membership",
         source_path,
         source_hashes,
         index,
@@ -289,6 +288,7 @@ def _group_membership_record(source_path: str, source_hashes: dict[str, str], in
             "raw_preview": str(group.get("key", "")),
         },
         parser="windows-sam-group-membership-reg-export",
+        artifact_type="windows-group-membership",
     )
 
 
