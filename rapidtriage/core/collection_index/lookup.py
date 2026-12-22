@@ -349,7 +349,7 @@ def validate_content(path: Path) -> os.stat_result | None:
 @contextmanager
 def open_content(path: Path):
     if isinstance(path, MemoryFile):
-        with path.open() as stream:
+        with path.open("rb") as stream:
             yield stream
         return
     data = catalog_only_bytes(path)

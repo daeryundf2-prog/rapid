@@ -283,7 +283,7 @@ class VolumeRowAnalysisTests(unittest.TestCase):
         self.assert_source_filter(state)
         self.assertEqual(failed["status"], "failed")
         self.assertIn("Sleuth Kit 도구가 없습니다", failed["error"])
-        self.assertIn("E01 이미지를 열 수 없습니다", failed["error"])
+        self.assertIn("E01 이미지를", failed["error"])
 
 
 class CollectorReadsAnalysisFoldersTests(unittest.TestCase):

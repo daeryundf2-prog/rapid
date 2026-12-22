@@ -22,8 +22,8 @@ Python, 인터넷, 관리자 권한 없이 실행합니다. 64비트 Windows 10 
 
 파일이 저장되는 곳
   이 폴더에는 아무것도 저장하지 않습니다. 읽기 전용 폴더나 USB에서도 실행됩니다.
-  실행 목록과 설정     %LOCALAPPDATA%\RapidTriage
-  사건 DB와 사용자 설정  %USERPROFILE%\.rapidtriage
+  실행 목록과 사건 DB   %LOCALAPPDATA%\RapidTriage
+  확장 기능과 오류 보고서 %USERPROFILE%\.rapidtriage
   분석 결과          실행할 때 고른 폴더
   새 버전으로 바꾸거나 이 폴더를 지워도 위 폴더는 그대로 남습니다.
 
