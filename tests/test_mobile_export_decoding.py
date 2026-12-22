@@ -266,6 +266,18 @@ class IosBackupTests(_Temp):
                 path = self.write(name, b"x")
                 self.assertEqual(build_android_app_data_profile(Path(name), "p", "database")["candidate_store_family"], expected, path)
 
+    def test_encryption_flag_is_in_the_manifest_plist(self) -> None:
+        """An iOS backup folder keeps ``IsEncrypted`` in Manifest.plist (libimobiledevice idevicebackup2.c reads it
+        there); Info.plist and Status.plist have no such key."""
+        manifest = self.write("Manifest.db", b"x")
+        self.write("Info.plist", plistlib.dumps({"Device Name": "x"}))
+        state = lambda: ios_backup.build_ios_backup_root_profile(manifest, [], {})["encrypted_backup_state"]
+        self.assertEqual(state(), "not-indicated")
+        for encrypted, expected in ((True, "encrypted-or-unknown"), (False, "not-indicated")):
+            with self.subTest(encrypted=encrypted):
+                self.write("Manifest.plist", plistlib.dumps({"IsEncrypted": encrypted, "Lockdown": {}}))
+                self.assertEqual(state(), expected)
+
     def test_damaged_xml_plist_does_not_stop_the_collection(self) -> None:
         """plistlib raises expat's own error for cut XML, AttributeError for a bad date and LookupError for an encoding
         it does not know; a value nested thousands of levels deep exhausts the stack when it is shown."""
