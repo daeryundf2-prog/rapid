@@ -1,0 +1,221 @@
+"""macOS browser, quarantine, TCC and KnowledgeC databases: which epoch, which user, which profile.
+
+Mac absolute time (CFAbsoluteTime / Core Data) counts seconds from 2001-01-01 UTC, 978307200 s after the Unix
+epoch, so 1700000000 (2023-11-14T22:13:20Z) is 721692800. Chromium counts us from 1601, Firefox us from 1970.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
+
+from rapidtriage.artifacts import knowledgec, macos
+
+UNIX_S = 1_700_000_000
+MAC_S = 721_692_800
+WEBKIT_US = 13_344_473_600_000_000
+INSTANT = "2023-11-14T22:13:20+00:00"
+SUPPORT = "Library/Application Support"
+
+
+class _Temp(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = Path(temp.name) / "Users" / "sample"
+        self.home.mkdir(parents=True)
+
+    def sqlite(self, relative: str, script: str) -> Path:
+        path = self.home / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(path)) as db:
+            db.executescript(script)
+            db.commit()
+        return path
+
+
+class BrowserEpochTests(_Temp):
+    def chrome(self, relative: str, url: str) -> None:
+        self.sqlite(
+            relative,
+            f"""
+            CREATE TABLE urls (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER, typed_count INTEGER, last_visit_time INTEGER);
+            CREATE TABLE visits (id INTEGER PRIMARY KEY, url INTEGER, visit_time INTEGER, transition INTEGER, visit_duration INTEGER);
+            CREATE TABLE downloads (id INTEGER PRIMARY KEY, target_path TEXT, start_time INTEGER, end_time INTEGER, total_bytes INTEGER, state INTEGER);
+            CREATE TABLE downloads_url_chains (id INTEGER, chain_index INTEGER, url TEXT);
+            INSERT INTO urls VALUES (1, '{url}', 'Title', 3, 1, {WEBKIT_US});
+            INSERT INTO visits VALUES (1, 1, {WEBKIT_US}, 1, 0);
+            INSERT INTO downloads VALUES (4, '/Users/sample/Downloads/a.zip', {WEBKIT_US + 1_000_000}, 0, 10, 1);
+            INSERT INTO downloads_url_chains VALUES (4, 1, 'https://cdn.example/a.zip'), (4, 0, '{url}');
+            """,
+        )
+
+    def test_each_browser_uses_its_own_epoch_and_profile(self) -> None:
+        """history_database.cc (Chromium), nsNavHistory (Firefox PRTime) and Safari History.db (CFAbsoluteTime):
+        three different numbers for one instant. Reading one with another's epoch moves it by 31 or 369 years."""
+        self.chrome(f"{SUPPORT}/Google/Chrome/Profile 1/History", "https://chrome.example/")
+        self.chrome(f"{SUPPORT}/BraveSoftware/Brave-Browser/Default/History", "https://brave.example/")
+        (self.home / SUPPORT / "Google/Chrome/Local State").write_text("{}", encoding="utf-8")
+        self.sqlite(
+            f"{SUPPORT}/Firefox/Profiles/ab12.default/places.sqlite",
+            f"""
+            CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visit_count INTEGER);
+            CREATE TABLE moz_historyvisits (id INTEGER PRIMARY KEY, place_id INTEGER, visit_date INTEGER);
+            INSERT INTO moz_places VALUES (1, 'https://firefox.example/', NULL, 2);
+            INSERT INTO moz_historyvisits VALUES (1, 1, {UNIX_S - 5}000000), (2, 1, {UNIX_S}000000);
+            """,
+        )
+        (self.home / SUPPORT / "Firefox/Profiles/empty").mkdir()
+        self.sqlite(
+            "Library/Safari/History.db",
+            f"""
+            CREATE TABLE history_items (id INTEGER PRIMARY KEY, url TEXT);
+            CREATE TABLE history_visits (id INTEGER PRIMARY KEY, history_item INTEGER, visit_time REAL, title TEXT);
+            INSERT INTO history_items VALUES (1, 'https://safari.example/');
+            INSERT INTO history_visits VALUES (1, 1, {MAC_S}, 'Safari');
+            """,
+        )
+        rows = [r.details for r in macos.collect_macos_browsers(self.home) if r.artifact_type == "macos-browser-history-downloads"]
+        self.assertEqual(
+            [(r["user"], r["browser"], r["profile"], r["history"][0]["url"], r["history"][0]["last_visited_at"]) for r in rows],
+            [
+                ("sample", "chrome", "Profile 1", "https://chrome.example/", INSTANT),
+                ("sample", "brave", "Default", "https://brave.example/", INSTANT),
+                ("sample", "firefox", "ab12.default", "https://firefox.example/", INSTANT),
+                ("sample", "safari", "Default", "https://safari.example/", INSTANT),
+            ],
+        )
+        (download,) = rows[0]["downloads"]
+        self.assertEqual((download["started_at"], download["ended_at"], download["source_url"], download["target_path"]),
+                         ("2023-11-14T22:13:21+00:00", None, "https://chrome.example/", "/Users/sample/Downloads/a.zip"))
+
+    def test_profile_without_history_keeps_its_storage(self) -> None:
+        """Cleared history leaves cookies and web storage behind; the profile must stay visible with its name."""
+        self.sqlite(f"{SUPPORT}/Microsoft Edge/Profile 3/Cookies", "CREATE TABLE cookies (host_key TEXT)")
+        (row,) = macos.collect_macos_browsers(self.home)
+        self.assertEqual(row.artifact_type, "macos-browser-storage-inventory")
+        self.assertEqual((row.details["browser"], row.details["profile"], row.details["user"]), ("edge", "Profile 3", "sample"))
+
+
+class SafariTests(_Temp):
+    def test_items_without_visits_and_a_wrecked_database(self) -> None:
+        path = self.sqlite(
+            "History.db",
+            f"""
+            CREATE TABLE history_items (id INTEGER PRIMARY KEY, url TEXT);
+            CREATE TABLE history_visits (id INTEGER PRIMARY KEY, history_item INTEGER, visit_time REAL, title TEXT);
+            INSERT INTO history_items VALUES (1, 'https://a.example/'), (2, 'https://b.example/'), (3, NULL);
+            INSERT INTO history_visits VALUES (1, 1, {MAC_S}.25, 'x'), (2, 1, {MAC_S - 9}, 'older'), (3, 3, {MAC_S}, 'lost');
+            """,
+        )
+        self.assertEqual(
+            [(r["url"], r["visit_count"], r["last_visited_at"]) for r in macos.extract_safari_history(path)],
+            [("https://a.example/", 2, "2023-11-14T22:13:20.250000+00:00"), ("https://b.example/", 0, "")],
+        )
+        wrecked = path.read_bytes()[:16] + b"\xff" * 4000
+        path.write_bytes(wrecked)
+        self.assertEqual(macos.extract_safari_history(path), [])
+
+    def test_only_web_downloads_of_safari_count_as_safari_downloads(self) -> None:
+        """LSQuarantineEvent.LSQuarantineTimeStamp is CFAbsoluteTime; every app that sets the quarantine flag writes here."""
+        path = self.sqlite(
+            "events",
+            f"""
+            CREATE TABLE LSQuarantineEvent (LSQuarantineTimeStamp REAL, LSQuarantineAgentName TEXT, LSQuarantineDataURLString TEXT,
+                LSQuarantineOriginURLString TEXT, LSQuarantineSenderName TEXT);
+            INSERT INTO LSQuarantineEvent VALUES ({MAC_S}, 'Safari', 'https://a.example/a.dmg', 'https://a.example/', NULL),
+                ({MAC_S + 1}, 'Mail', 'https://b.example/b.dmg', NULL, 'sender'), ({MAC_S + 2}, 'Safari', 'file:///local', NULL, NULL),
+                ({MAC_S + 3}, 'Safari', NULL, 'https://c.example/', NULL);
+            """,
+        )
+        rows = macos.extract_safari_download_rows_from_quarantine(path)
+        self.assertEqual(
+            [(r["source_url"], r["tab_url"], r["started_at"], r["source_row_id"]) for r in rows],
+            [("https://c.example/", "https://c.example/", "2023-11-14T22:13:23+00:00", 4), ("https://a.example/a.dmg", "https://a.example/", INSTANT, 1)],
+        )
+        self.assertEqual(len(macos.extract_quarantine_rows(path)), 4)
+
+
+class TccTests(_Temp):
+    def test_schemas_before_and_after_big_sur(self) -> None:
+        """macOS 11 replaced ``allowed`` (0/1) by ``auth_value`` (0 denied, 2 allowed). ``last_modified`` is Unix
+        seconds here, unlike every other database in the same folder tree."""
+        old = self.sqlite(
+            "old.db",
+            f"""
+            CREATE TABLE access (service TEXT, client TEXT, client_type INTEGER, allowed INTEGER, prompt_count INTEGER, csreq BLOB, last_modified INTEGER);
+            INSERT INTO access VALUES ('kTCCServiceCamera', 'com.example.a', 0, 1, 1, x'00', {UNIX_S}), ('kTCCServiceCamera', 'com.example.b', 0, 0, 2, NULL, 0);
+            """,
+        )
+        self.assertEqual(
+            [(r["client"], r["allowed"], r["last_modified_at"], r["prompt_count"]) for r in macos.extract_tcc_rows(old)],
+            [("com.example.a", True, INSTANT, 1), ("com.example.b", False, "", 2)],
+        )
+        new = self.sqlite(
+            "new.db",
+            """
+            CREATE TABLE access (service TEXT, client TEXT, auth_value INTEGER, indirect_object_identifier TEXT);
+            INSERT INTO access VALUES ('kTCCServiceAppleEvents', 'com.example.a', 2, 'com.apple.finder'), ('kTCCServiceAppleEvents', 'com.example.b', 0, NULL),
+                ('kTCCServiceAppleEvents', 'com.example.c', NULL, NULL), ('kTCCServiceAppleEvents', 'com.example.d', 'junk', NULL);
+            """,
+        )
+        self.assertEqual([r["allowed"] for r in macos.extract_tcc_rows(new)], [True, False, "", ""])
+        self.assertEqual(macos.extract_tcc_rows(new)[0]["indirect_object_identifier"], "com.apple.finder")
+        self.assertIsNot(macos.allowed_from_tcc(auth_value=1, allowed=None), True)  # 1 = unknown
+
+    def test_a_denied_request_is_not_scored_as_a_grant(self) -> None:
+        denied = {"service": "kTCCServiceScreenCapture", "client": "/bin/sh", "allowed": False}
+        self.assertEqual(macos.tcc_risk_flags(denied), ["high-value-privacy-permission", "scriptable-client"])
+        self.assertIn("permission-allowed", macos.tcc_risk_flags(denied | {"allowed": True}))
+
+    def test_absolute_time_limits(self) -> None:
+        self.assertEqual(macos.isoformat_from_macos_absolute(MAC_S), INSTANT)
+        self.assertEqual(macos.isoformat_from_macos_absolute(-1), "2000-12-31T23:59:59+00:00")
+        for value in (None, "", "text", 1e300, float("inf"), float("nan")):
+            with self.subTest(value=value):
+                self.assertEqual(macos.isoformat_from_macos_absolute(value), "")
+
+
+class KnowledgeCTests(_Temp):
+    def rows(self, script: str) -> list:
+        self.sqlite(str(knowledgec.USER_DB), script)
+        return list(knowledgec.KnowledgeCProvider().collect(self.home.parent.parent))
+
+    def test_interval_belongs_to_the_home_folder_and_uses_mac_time(self) -> None:
+        """Core Data ``ZSTARTDATE`` / ``ZENDDATE`` are seconds since 2001 UTC; a stream-less row of another entity
+        is no event; the value column that is not NULL wins in the order string, integer, double."""
+        rows = self.rows(
+            f"""
+            CREATE TABLE ZOBJECT (Z_PK INTEGER PRIMARY KEY, ZSTREAMNAME TEXT, ZSTARTDATE REAL, ZENDDATE REAL, ZVALUESTRING TEXT, ZVALUEINTEGER INTEGER, ZVALUEDOUBLE REAL);
+            INSERT INTO ZOBJECT VALUES (5, '/device/isLocked', {MAC_S}, {MAC_S + 60}, NULL, 0, 0.5), (6, NULL, {MAC_S}, {MAC_S}, 'x', 1, NULL),
+                (9, '/app/inFocus', {MAC_S}.5, NULL, 'com.example.app', 7, NULL);
+            """
+        )
+        self.assertEqual(
+            [(r.details["owner"], r.details["source_row_id"], r.details["start_at"], r.details["end_at"], r.details["value"], r.details["bundle_id"]) for r in rows],
+            [
+                ("sample", 5, INSTANT, "2023-11-14T22:14:20+00:00", 0, None),
+                ("sample", 9, "2023-11-14T22:13:20.500000+00:00", None, "com.example.app", "com.example.app"),
+            ],
+        )
+
+    def test_infinite_double_is_kept_as_text(self) -> None:
+        """SQLite stores 9e999 as +Inf (datatype3); JSON has no such number, so the row must not carry a raw one."""
+        (row,) = self.rows("CREATE TABLE ZOBJECT (ZSTREAMNAME, ZSTARTDATE, ZVALUEDOUBLE); INSERT INTO ZOBJECT VALUES ('/app/usage', 9e999, 9e999);")
+        self.assertEqual((row.details["value"], row.details["start_at"], row.details["start_raw"]), ("inf", None, "inf"))
+        self.assertIn("invalid-start-time", row.details["warnings"])
+
+    def test_split_utf8_at_the_value_limit(self) -> None:
+        """RFC 3629: 가 is EA B0 80. The cut must not turn the kept text into undecodable or wrong characters."""
+        with patch.object(knowledgec, "MAX_VALUE_BYTES", 4):
+            (row,) = self.rows("CREATE TABLE ZOBJECT (ZSTREAMNAME, ZVALUESTRING); INSERT INTO ZOBJECT VALUES ('/app/usage', 'a가가');")
+        self.assertEqual(row.details["value"], "a가")
+        self.assertIn("value-truncated:ZVALUESTRING", row.details["warnings"])
+
+
+if __name__ == "__main__":
+    unittest.main()
