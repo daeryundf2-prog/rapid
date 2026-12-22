@@ -2983,7 +2983,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertEqual(details["question_count"], 1)
         self.assertEqual(details["answer_count"], 1)
         self.assertEqual(details["transcript_validation_checks"]["service_side_export_parsed"], True)
-        self.assertEqual(details["transcript_validation_checks"]["service_side_export_validated"], True)
+        self.assertIs(details["transcript_validation_checks"]["service_side_export_validated"], False)
         self.assertIn("ai_service_export_parser_manifest", details)
         self.assertEqual(
             details["ai_service_export_parser_manifest"]["manifest_version"],

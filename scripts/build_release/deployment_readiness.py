@@ -39,14 +39,19 @@ def build_deployment_readiness_row(
             break
     ready_slot_count = int(report_plan.get("ready_slot_count") or 0)
     blocking_slot_count = int(report_plan.get("blocking_slot_count") or 0)
+    package_prefix = "release-manifest.package_readiness."
+    package_keys = [ref.rpartition(".")[2] for ref in internal_evidence_refs if ref.startswith(package_prefix)]
+    internal_validated = bool(package_keys) and all(package_payload.get(key) for key in package_keys)
     row_core: dict[str, object] = {
         "item_number": item_number,
         "commercial_gap_id": gap_id,
         "name": name,
-        "status": "implemented-usable-internal-validated-external-evidence-required",
+        "status": "implemented-usable-internal-validated-external-evidence-required"
+        if internal_validated
+        else "implemented-usable-internal-evidence-missing",
         "implemented": True,
         "usable": True,
-        "internal_validated": True,
+        "internal_validated": internal_validated,
         "commercial_grade": False,
         "commercial_claim_allowed": False,
         "ready_slot_count": ready_slot_count,

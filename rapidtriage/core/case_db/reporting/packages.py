@@ -46,7 +46,7 @@ def build_report_quality_matrix(
             and row["validation_warning_manifest_hash"]
             and row["legal_limitation_manifest_hash"]
             for row in rows
-        ) if rows else True,
+        ) if rows else None,
         "commercial_claim_allowed": False,
         "blockers": [
             "trusted-parser-confidence-calibration-diff-required",
@@ -138,7 +138,7 @@ def build_case_db_report_generation_package(
         "manifest": manifest,
         "hash_bundle": hash_bundle,
         "hash_bundle_sha256": manifest["hash_bundle_sha256"],
-        "ready_for_case_export": True,
+        "ready_for_case_export": bool(items),
         "ready_for_court_report": False,
         "blockers": manifest["blockers"],
     }
@@ -316,7 +316,7 @@ def build_court_exhibit_package_manifest(
         "court_exhibit_readiness_matrix": exhibit_readiness_matrix,
         "court_exhibit_readiness_matrix_hash": exhibit_readiness_matrix["matrix_hash"],
         "package_hash": package_hash,
-        "ready_for_internal_handoff": True,
+        "ready_for_internal_handoff": bool(exhibits),
         "ready_for_court_report": False,
         "blockers": manifest["blockers"],
     }
