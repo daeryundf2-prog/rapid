@@ -6,7 +6,6 @@ import bisect
 
 from .pages import EseColumn
 
-
 SYSTEM_CATALOG_TABLES = frozenset({"MSysObjects", "MSysObjectsShadow"})
 
 
