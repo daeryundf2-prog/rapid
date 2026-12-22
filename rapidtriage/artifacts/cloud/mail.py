@@ -6,7 +6,7 @@ import email
 import re
 from collections.abc import Mapping
 
-from ...core.mail_decoding import MAIL_POLICY
+from ...core.mail_decoding import MAIL_POLICY, part_content
 from .._shared import mapping_field, optional_text, sha256_text
 from .classification import service_from_path
 from .constants import CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT
@@ -49,13 +49,13 @@ def extract_email_text_body(message: email.message.Message) -> str:
             if part.get_content_type() != "text/plain":
                 continue
             try:
-                return optional_text(part.get_content())
+                return optional_text(part_content(part))
             except (LookupError, UnicodeDecodeError, AttributeError):
                 payload = part.get_payload(decode=True)
                 return decode_email_payload(payload)
         return ""
     try:
-        return optional_text(message.get_content())
+        return optional_text(part_content(message))
     except (LookupError, UnicodeDecodeError, AttributeError):
         payload = message.get_payload(decode=True)
         return decode_email_payload(payload)

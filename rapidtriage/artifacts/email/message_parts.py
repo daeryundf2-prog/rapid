@@ -11,7 +11,7 @@ from email import policy
 from email.message import EmailMessage
 from email.utils import getaddresses, parseaddr
 
-from ...core.mail_decoding import MAIL_POLICY, parse_mail_date
+from ...core.mail_decoding import MAIL_POLICY, parse_mail_date, part_content
 from .._shared import sha256_text
 from .constants import (
     EMAIL_ATTACHMENT_PREVIEW_BYTES,
@@ -48,7 +48,7 @@ def message_body_summary(message: EmailMessage) -> tuple[str, str, bool]:
     parts: list[str] = []
     for part in message_body_parts(message):
         try:
-            text = part.get_content()
+            text = part_content(part)
         except (LookupError, UnicodeDecodeError, AttributeError):
             continue
         if isinstance(text, str):

@@ -9,7 +9,7 @@ from collections.abc import Mapping, Sequence
 from email import policy
 from pathlib import Path
 
-from ...core.mail_decoding import MAIL_HEADER_FACTORY, parse_mail_date
+from ...core.mail_decoding import MAIL_HEADER_FACTORY, MailPolicy, parse_mail_date
 from .constants import EXPORT_TEXT_LIMIT, TOOL_TIME_FORMATS
 
 
@@ -19,7 +19,7 @@ class _RawHeader(str):
     cached: tuple[policy.EmailPolicy, str, object] | None = None
 
 
-class _MemoHeaderPolicy(policy.EmailPolicy):
+class _MemoHeaderPolicy(MailPolicy):
     """Reuse parsed headers during repeated MIME lookups on the same message."""
 
     def header_source_parse(self, sourcelines):  # type: ignore[no-untyped-def]

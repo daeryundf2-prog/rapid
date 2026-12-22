@@ -14,7 +14,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ..core.docs import write_result
-from ..core.mail_decoding import MAIL_POLICY
+from ..core.mail_decoding import MAIL_POLICY, part_content
 from ..core.submission import compute_hashes
 from ._walk import sorted_evidence_files
 from .email import (
@@ -595,7 +595,7 @@ def external_email_body_preview(message: email.message.EmailMessage) -> str:
     if message.is_multipart():
         for part in message_body_parts(message):
             try:
-                value = part.get_content()
+                value = part_content(part)
             except Exception:
                 continue
             if isinstance(value, str) and value.strip():
@@ -604,7 +604,7 @@ def external_email_body_preview(message: email.message.EmailMessage) -> str:
                 break
     else:
         try:
-            value = message.get_content()
+            value = part_content(message)
         except Exception:
             value = ""
         if isinstance(value, str):

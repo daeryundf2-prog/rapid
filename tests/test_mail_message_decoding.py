@@ -15,6 +15,10 @@ from email.message import EmailMessage
 from pathlib import Path
 from unittest import mock
 
+from rapidtriage.api.app.email.messages import (
+    read_email_messages_with_diagnostics,
+    summarize_email_message,
+)
 from rapidtriage.artifacts.cloud.mail import (
     extract_email_text_body,
     extract_mbox_message_rows,
@@ -26,6 +30,9 @@ from rapidtriage.artifacts.email.message_parts import (
 )
 from rapidtriage.artifacts.email.sources import collect_emlx, split_emlx
 from rapidtriage.artifacts.email.trusted_diff import build_email_trusted_diff
+from rapidtriage.artifacts.email_pst import normalize_readpst_tree
+from rapidtriage.core.docs import extract_text
+from rapidtriage.core.mail_decoding import MAIL_POLICY
 
 
 def parse(raw: bytes) -> EmailMessage:
@@ -61,6 +68,40 @@ class BodyTests(unittest.TestCase):
                 self.assertEqual((preview, truncated), ("한글 ok", False))
                 self.assertEqual(digest, hashlib.sha256("한글 ok".encode()).hexdigest())
                 self.assertEqual(extract_email_text_body(parse(raw)).strip(), "한글 ok")
+
+    def test_hangul_outside_ks_x_1001(self) -> None:
+        """WHATWG Encoding 4.2: these labels all name the EUC-KR encoding, whose index is code page 949.
+        똠 (8C 63) and 뢔 are not among the 2,350 syllables of KS X 1001."""
+        text = "똠방각하 뢔 계약"
+        for label in ("euc-kr", "KS_C_5601-1987", "windows-949", "ksc5601", "korean"):
+            encoded = base64.b64encode(text.encode("cp949"))
+            name = label.encode()
+            raw = (
+                b"From a\nSubject: =?" + name + b"?B?" + encoded + b"?=\nMIME-Version: 1.0\nContent-Type: multipart/mixed; boundary=M\n\n"
+                b"--M\nContent-Type: text/plain; charset=" + name + b"\nContent-Transfer-Encoding: base64\n\n" + encoded + b"\n"
+                b"--M\nContent-Type: application/zip\nContent-Disposition: attachment;\n filename*=" + name + b"''%8Cc.zip\nContent-Transfer-Encoding: base64\n\nUEs=\n--M--\n"
+            )
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "a.mbox"
+                path.write_bytes(raw)
+                row = next(iter(sources.collect_mbox(path))).details
+                self.assertEqual((row["subject"], row["body_preview"]), (text, text))
+                self.assertEqual([entry["filename"] for entry in row["attachments"]], ["똠.zip"])
+                cloud = extract_mbox_message_rows(raw)[0]
+                self.assertEqual((cloud["subject"], cloud["body"].strip()), (text, text))
+                pst = normalize_readpst_tree(Path(tmp), base={"source_path": "m.pst"})[0][0].details
+                self.assertEqual((pst["subject"], pst["body_preview"], pst["attachments"][0]["filename"]), (text, text, "똠.zip"))
+                indexed = extract_text(path, "mbox")
+                self.assertEqual(indexed.count(text), 2)
+                viewer = read_email_messages_with_diagnostics(path, ".mbox")[0][0]
+                summary = summarize_email_message(viewer, 1, source_path=path)
+                self.assertEqual((summary["subject"], summary["body_preview"].strip()), (text, text))
+
+    def test_reading_a_korean_label_keeps_the_stored_header(self) -> None:
+        raw = b"Subject: =?euc-kr?B?jGM=?=\n\nx\n"
+        message = email.message_from_bytes(raw, policy=MAIL_POLICY)
+        self.assertEqual(str(message["Subject"]), "똠")
+        self.assertEqual(message.as_bytes(), raw)
 
     def test_body_of_nested_multiparts_and_their_attachments(self) -> None:
         """RFC 2046 5.1 nesting, preamble and epilogue; RFC 2231 3 / 4 filename continuation in UTF-8 (계약.txt)."""

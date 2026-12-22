@@ -13,7 +13,7 @@ from urllib.parse import urlparse
 
 from ....artifacts.email import attachment_payloads, message_body_parts
 from ....core.docs import redact_document_text
-from ....core.mail_decoding import MAIL_POLICY, parse_mail_date
+from ....core.mail_decoding import MAIL_POLICY, parse_mail_date, part_content
 from ..constants import (
     EMAIL_ATTACHMENT_EXPORT_MAX_BYTES,
     EMAIL_BODY_PREVIEW_CHARS,
@@ -184,7 +184,7 @@ def summarize_email_message(source: EmailSource, index: int, *, source_path: Pat
     body_parts = []
     for part in message_body_parts(message):
         try:
-            body_parts.append(part.get_content())
+            body_parts.append(part_content(part))
         except (LookupError, UnicodeDecodeError):
             continue
     raw_body = "\n".join(str(part) for part in body_parts)

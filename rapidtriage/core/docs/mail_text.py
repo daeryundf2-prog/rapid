@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .. import collection_index
 from ..doc_text import decode_text_bytes, read_document_bytes
-from ..mail_decoding import MAIL_POLICY
+from ..mail_decoding import MAIL_POLICY, part_content
 
 BOUNDED_MAIL_CONTAINER_SCAN_LIMIT = 2 * 1024 * 1024
 
@@ -72,7 +72,7 @@ def _email_part_to_text(part: EmailMessage) -> str:
     if content_type not in {"text/plain", "text/html"}:
         return ""
     try:
-        content = part.get_content()
+        content = part_content(part)
     except (LookupError, UnicodeDecodeError):
         # WHY: decoding the bytes with the same unknown MIME charset again aborts the entire document scan.
         content = decode_text_bytes(part.get_payload(decode=True) or b"")

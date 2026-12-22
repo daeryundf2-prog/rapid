@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from email.message import EmailMessage
 from pathlib import Path
 
-from ...core.mail_decoding import parse_mail_date
+from ...core.mail_decoding import parse_mail_date, part_content
 from ...core.models import ArtifactRecord
 from ...core.triage_rules.email import folder_is_deleted
 from .calendar import parse_ics_events, parse_vcards
@@ -62,7 +62,7 @@ def mime_attachments(message: EmailMessage) -> list[dict[str, object]]:
 def mbox_message(message: EmailMessage, *, folder: str, deleted: str) -> dict[str, object]:
     try:
         body_part = message.get_body(preferencelist=("plain", "html"))
-        body = body_part.get_content() if body_part is not None else ""
+        body = part_content(body_part) if body_part is not None else ""
     except (LookupError, ValueError, AttributeError):
         body = ""
     attachments = mime_attachments(message)
