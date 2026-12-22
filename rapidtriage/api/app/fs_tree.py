@@ -525,7 +525,8 @@ def special_kind(row: Mapping[str, object]) -> str | None:
         return "slack"
     if kind == "orphan-record" or "orphan" in markers:
         return "orphan"
-    if kind == "carved" or state == "unallocated-candidate" or "unallocated" in markers:
+    # WHY: a carved evidence row can state that its bytes lie in an allocated or deleted file; one without a state is from free space.
+    if state == "unallocated-candidate" or "unallocated" in markers or (kind == "carved" and not state):
         return "unallocated"
     return None
 

@@ -20,6 +20,7 @@ from ..recovery import (
     VALIDATION_VALIDATED,
     build_recovery_record,
 )
+from .allocation import UNKNOWN
 from .signatures import (
     CARVED_FAMILIES,
     HEADER_PROBE_BYTES,
@@ -92,7 +93,7 @@ class _Claims:
 
 
 def _rejected_entry(
-    path: Path, offset: int, signature: CarvingSignature, rejection: str
+    path: Path, offset: int, signature: CarvingSignature, rejection: str, deletion_state: str
 ) -> dict[str, object]:
     return {
         "source_path": str(path),
@@ -110,6 +111,7 @@ def _rejected_entry(
             source_path=path,
             offset=offset,
             rejection=rejection,
+            deletion_state=deletion_state,
         ),
     }
 
@@ -134,6 +136,7 @@ def _build_candidate_entry(
     extract: bool,
     max_carve_bytes: int,
     probe: bytes | None = None,
+    deletion_state: str = UNKNOWN,
 ) -> dict[str, object] | None:
     """One candidate entry, or ``None`` when the validator says "not this format" (silent)."""
     limit = max_carve_bytes if signature.max_bytes is None else min(max_carve_bytes, signature.max_bytes)
@@ -148,7 +151,7 @@ def _build_candidate_entry(
     if rejection is not None:
         if rejection.startswith("truncated-") and offset + len(probe) >= file_size:
             return None  # a header cut by the end of the file is not a false positive (silent)
-        entry = None if formats.is_silent(rejection) else _rejected_entry(path, offset, signature, rejection)
+        entry = None if formats.is_silent(rejection) else _rejected_entry(path, offset, signature, rejection, deletion_state)
         if entry is not None and rejection in RANGE_CLAIMING_REJECTIONS:
             entry[_CLAIM_END] = offset + len(probe)
         return entry
@@ -158,14 +161,14 @@ def _build_candidate_entry(
         handle.seek(offset)
         early = _safe_call(signature.walker, handle.read(PREWALK_BYTES))
         if isinstance(early, str) and not formats.prefix_dependent(early):
-            return None if formats.is_silent(early) else _rejected_entry(path, offset, signature, early)
+            return None if formats.is_silent(early) else _rejected_entry(path, offset, signature, early, deletion_state)
     handle.seek(offset)
     window = handle.read(window_size)
     if len(window) != window_size:
         raise OSError(f"short read in candidate window: {path}")
     boundary = _safe_call(signature.walker, window) if signature.walker is not None else None
     if isinstance(boundary, str):
-        return None if formats.is_silent(boundary) else _rejected_entry(path, offset, signature, boundary)
+        return None if formats.is_silent(boundary) else _rejected_entry(path, offset, signature, boundary, deletion_state)
     claim_end: int | None = None
     if boundary is not None:
         length, status, boundary_method = boundary[:3]
@@ -197,6 +200,7 @@ def _build_candidate_entry(
             source_path=path,
             offset=offset,
             boundary_method=boundary_method,
+            deletion_state=deletion_state,
         ),
     }
     if claim_end is not None:
@@ -323,6 +327,7 @@ def carved_recovery_record(
     offset: int,
     boundary_method: str | None = None,
     rejection: str | None = None,
+    deletion_state: str = UNKNOWN,
 ) -> dict[str, object]:
     if status == STATUS_REJECTED:
         kind, validation, boundary = CANDIDATE_KIND_CARVED, VALIDATION_REJECTED, "signature-header"
@@ -334,7 +339,7 @@ def carved_recovery_record(
         kind,
         confidence=_status_confidence(status),
         validation_status=validation,
-        deletion_state="unallocated-candidate",
+        deletion_state=deletion_state,
         source_path=str(source_path),
         source_offset=offset,
         boundary_method=boundary,
