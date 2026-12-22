@@ -50,7 +50,6 @@ class ParallelDocumentIndexTests(unittest.TestCase):
     def assert_same_search(self, reference: Path, database: Path) -> None:
         with closing(sqlite3.connect(reference)) as expected, closing(sqlite3.connect(database)) as actual:
             for table in TABLES:
-                # Compares every token of the index with the stored documents.
                 actual.execute(f"INSERT INTO {table}({table}, rank) VALUES('integrity-check', 1)")
                 for query in QUERIES[table]:
                     with self.subTest(table=table, query=query):

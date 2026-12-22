@@ -133,7 +133,7 @@ def _run_triage_stages(
 
         write_result(docs_payload, paths.docs)
         write_result(files_payload, paths.files)
-        # The later stages read the file rows from the output instead of keeping them in memory.
+        # WHY: a file row takes about 4,000 bytes of memory; the later stages read the rows from the output instead.
         for member in ("candidates", "inventory"):
             if member in files_payload:
                 files_payload[member] = StoredArray(paths.files, member, len(files_payload[member]))

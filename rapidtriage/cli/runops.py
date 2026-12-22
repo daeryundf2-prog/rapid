@@ -208,7 +208,7 @@ class _ProgressLine:
             self._write("")
 
     def _write(self, text: str) -> None:
-        # WHY: spaces, not an ANSI erase: a Windows console prints escape codes unless a program enabled them.
+        # WHY: a Windows console prints ANSI escape bytes as text unless a program enabled them; spaces erase everywhere.
         columns = sum(map(_columns, text))
         sys.stderr.write(f"\r{text}{' ' * (self._shown_columns - columns)}\r")
         sys.stderr.flush()

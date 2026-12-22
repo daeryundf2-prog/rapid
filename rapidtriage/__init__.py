@@ -9,6 +9,6 @@ __version__ = "0.2.0"
 # rapidtriage runs after this package init, so no evidence image header can make it allocate more
 # than the decode ceiling Pillow and the media guard use. An operator's own value is kept.
 os.environ.setdefault("OPENCV_IO_MAX_IMAGE_PIXELS", str(IMAGE_MAX_PIXELS))
-# WHY: OpenBLAS reserves about 32 MB of commit per CPU thread when numpy loads (600 MB on a 20-thread
-# PC, in every process), and rapidtriage calls no linear algebra. An operator's own value is kept.
+# WHY: OpenBLAS reserves about 32 million bytes of commit per CPU thread when numpy loads (measured: 672 MB on a
+# 20-thread PC, 61 MB with one), and rapidtriage calls no linear algebra. An operator's own value is kept.
 os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")

@@ -63,7 +63,6 @@ class PhaseRateTests(unittest.TestCase):
         return [rate.observe(CountMessage(label, done, total), now) for now, label, done, total in reports][-1]
 
     def test_the_remaining_time_follows_the_recent_speed(self) -> None:
-        # 100 per second for 100 s, then 10 per second for the last 100 s.
         reports = [(now, "검사", now * 100 if now <= 100 else 10_000 + (now - 100) * 10, 12_000) for now in range(201)]
         phase = self.observe(reports)
         self.assertEqual((phase["rate_per_second"], phase["window_seconds"], phase["remaining_seconds"]), (10.0, 60.0, 100))

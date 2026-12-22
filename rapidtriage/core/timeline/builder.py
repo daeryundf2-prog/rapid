@@ -38,8 +38,8 @@ class TimelineBuilder:
     def __init__(self, stats: TimelineStats, spool: EventSpool | None = None) -> None:
         self.stats = stats
         self.spool = EventSpool() if spool is None else spool
-        # WHY: equal counts are listed in first-seen order (Counter.most_common), and the extraction that
-        # feeds ``extend`` counts the same fields: its input's own counts come first, then the merges here.
+        # WHY: the summary format lists equal counts in first-seen order (Counter.most_common); the extraction
+        # feeding ``extend`` counts the same fields, and its counts of one input come before the merges here.
         self._label_merges: Counter[str] = Counter()
         self._key_level_collapsed: Counter[str] = Counter()
 

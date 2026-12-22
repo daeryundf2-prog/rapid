@@ -62,7 +62,6 @@ class ParallelDocumentIndex:
             for table in tables
         }
         self._paths = [scratch.with_name(f"{scratch.name}.{number}.tmp") for number in range(workers)]
-        # A long document is tens of MB: the queue holds one waiting document per worker.
         self._rows: queue.Queue[tuple[int, str, str] | None] = queue.Queue(maxsize=workers)
         self._errors: list[Exception] = []
         self._threads = [
@@ -91,7 +90,7 @@ class ParallelDocumentIndex:
             try:
                 self._copy_index(table)
             except FtsFormatError:
-                # The documents are in the content table already: let FTS5 index them itself.
+                # WHY: the documents are already in the content table, and FTS5 documents 'rebuild' for that format.
                 self._connection.execute(f"INSERT INTO {table}({table}) VALUES('rebuild')")
 
     def _stop_workers(self) -> None:
@@ -106,11 +105,12 @@ class ParallelDocumentIndex:
             path.unlink(missing_ok=True)
 
     def _index(self, path: Path) -> None:
+        """Thread body. After a failure it still takes rows, so :meth:`add` never waits for a dead worker."""
         try:
             self._index_rows(path)
         except Exception as exc:
             self._errors.append(exc)
-            while self._rows.get() is not None:  # keep add() from waiting for a dead worker
+            while self._rows.get() is not None:
                 pass
 
     def _index_rows(self, path: Path) -> None:
@@ -168,7 +168,7 @@ class ParallelDocumentIndex:
                 f"INSERT INTO {table}_docsize(id, sz) VALUES (?, ?)",
             )
         cookie = _block(self._connection, table, STRUCTURE_ROWID)[:COOKIE_BYTES]
-        # One level without a running merge, holding every segment: levels, segments, write counter; merging, segments.
+        # WHY: fts5_index.c structure record format: levels, segments, write counter; per level: merging, segments.
         structure = [1, len(parts), 0, 0, len(parts)]
         for number, (_worker, segment) in enumerate(parts, start=1):
             structure += [number, segment.first_page, segment.last_page]

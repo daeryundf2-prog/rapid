@@ -537,7 +537,6 @@ class _CandidateWalk:
         self.time_origin = time_origin
         self.inventory = inventory
         self.signature_sink = signature_sink
-        # Most files share one of a few outcomes: every path refers to the same object.
         self.signature_outcomes: dict[str, SignatureScan] = {}
         self.candidates: list[FileCandidate] = []
         self.scanned_files = 0
