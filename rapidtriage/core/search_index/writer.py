@@ -1,0 +1,267 @@
+"""Batched index writer and the per-output write loops."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import sqlite3
+from collections import Counter
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from ..artifact_profiles import read_artifact_output_head, resolve_records_path
+from ..json_stream import JsonStreamError
+from .build_inputs import (
+    CANCEL_EVERY_ROWS,
+    iter_jsonl_rows,
+    iter_kind_output,
+    large_types,
+    source_signature,
+)
+from .flatteners import document_meta, flatten_analysis_row, flatten_artifact_row
+from .row_values import (
+    ARTIFACT_TEXT_MAX_CHARS,
+    FIELDS_MAX_CHARS,
+    LIST_MAX_ITEMS,
+    BuildContext,
+    Doc,
+    ts_family,
+)
+from .textutil import nfc, parse_offset, path_key, target_path_key
+
+BATCH_ROWS = 4000
+# Small artifact types (aggregates such as browser-history-downloads, jumplist
+# automatic destinations) keep up to the plan's 64 KB / 1,000 list items.
+SMALL_TYPE_TEXT_MAX_CHARS = 64 * 1024
+SMALL_TYPE_LIST_MAX_ITEMS = 1000
+
+
+# ---------------------------------------------------------------------------
+# writer
+# ---------------------------------------------------------------------------
+
+DOC_COLUMNS = (
+    "doc_id, group_id, collection, kind, locator, analysis_id, domain, artifact_type, title, path, path_fold, path2, path2_fold, "
+    "ext, size, ts, ts_kind, ts_family, ts_labels, actor, actor_sid, computer, md5, sha1, sha256, text, fields_json, deleted, "
+    "sig_mismatch, in_archive, pii_count, truncated"
+)
+DOC_INSERT = f"INSERT INTO search_doc ({DOC_COLUMNS}) VALUES ({', '.join('?' for _ in DOC_COLUMNS.split(','))})"
+
+
+class IndexWriter:
+    """Assigns doc ids, expands per-time rows and batches inserts."""
+
+    def __init__(self, connection: sqlite3.Connection, ctx: BuildContext, *, next_id: int = 1, fts_inline: bool = False) -> None:
+        self.connection = connection
+        self.ctx = ctx
+        self.next_id = next_id
+        self.fts_inline = fts_inline
+        self.docs: list[tuple[object, ...]] = []
+        self.fields: list[tuple[object, ...]] = []
+        self.hashes: list[tuple[object, ...]] = []
+        self.fts: list[tuple[int, str]] = []
+        self.doc_count = 0
+        self.row_count = 0
+        self.text_bytes = 0
+        self.by_domain: Counter[str] = Counter()
+
+    def add(self, doc: Doc) -> None:
+        display_path = self.ctx.evidence_path(doc.path)
+        body = "\n".join(part for part in doc.body if part)
+        if len(body) > doc.text_cap:
+            body = body[: doc.text_cap]
+            doc.cuts["text-truncated:body"] += 1
+        text = nfc("\n".join(part for part in (doc.title, display_path if doc.text_path else "", body) if part))
+        if len(text) > doc.text_cap + 1024:
+            text = text[: doc.text_cap + 1024]
+            doc.cuts["text-truncated:title"] += 1
+        truncated = 1 if doc.cuts else 0
+        for key, count in doc.cuts.items():
+            reason, _sep, name = key.partition(":")
+            self.ctx.skipped[reason] += count
+            self.ctx.skipped_fields.setdefault(reason, Counter())[name] += count
+        path2 = doc.path2.strip()
+        path2_fold = target_path_key(path2) if path2 else ""
+        fold_path = path_key(display_path)
+        name = fold_path.rsplit("/", 1)[-1]
+        ext = name.rsplit(".", 1)[-1] if "." in name and not name.startswith("!") else ""
+        hashes = {alg: value for alg, value in doc.hashes}
+        times = sorted(set(doc.times), key=lambda item: (item[0], item[1])) or [(None, "", ())]
+        primary = self.next_id
+        fields_json = json.dumps(doc.fields, ensure_ascii=False, default=str)[:FIELDS_MAX_CHARS] if doc.fields else "{}"
+        for position, (millis, label, labels) in enumerate(times):
+            doc_id = self.next_id
+            self.next_id += 1
+            extra = [item for item in labels if item != label]
+            self.docs.append(
+                (
+                    doc_id,
+                    primary,
+                    doc.collection,
+                    doc.kind,
+                    doc.locator,
+                    doc.analysis_id,
+                    doc.domain,
+                    doc.artifact_type,
+                    nfc(doc.title)[:512],
+                    display_path,
+                    fold_path,
+                    path2[:2048],
+                    path2_fold[:2048],
+                    ext[:16],
+                    doc.size,
+                    millis,
+                    label,
+                    ts_family(label) if label else "",
+                    ",".join(extra),
+                    nfc(doc.actor)[:256],
+                    doc.actor_sid[:128],
+                    nfc(doc.computer)[:256],
+                    hashes.get("md5", ""),
+                    hashes.get("sha1", ""),
+                    hashes.get("sha256", ""),
+                    text if position == 0 else None,
+                    fields_json if position == 0 else "{}",
+                    doc.deleted,
+                    doc.sig_mismatch,
+                    doc.in_archive,
+                    0,
+                    truncated,
+                )
+            )
+            self.row_count += 1
+        if self.fts_inline:
+            self.fts.append((primary, text))
+        self.fields.extend((primary, name, value, value_int) for name, value, value_int in doc.search_fields)
+        self.hashes.extend((alg, value, primary) for alg, value in doc.hashes)
+        self.doc_count += 1
+        self.text_bytes += len(text.encode("utf-8"))
+        self.by_domain[doc.domain] += 1
+        if len(self.docs) >= BATCH_ROWS:
+            self.flush()
+
+    def flush(self) -> None:
+        if self.docs:
+            self.connection.executemany(DOC_INSERT, self.docs)
+            self.docs.clear()
+        if self.fields:
+            self.connection.executemany("INSERT INTO search_field(doc_id, name, value_fold, value_int) VALUES (?, ?, ?, ?)", self.fields)
+            self.fields.clear()
+        if self.hashes:
+            self.connection.executemany("INSERT INTO search_hash(algorithm, value, doc_id) VALUES (?, ?, ?)", self.hashes)
+            self.hashes.clear()
+        if self.fts:
+            self.connection.executemany("INSERT INTO search_text(rowid, text) VALUES (?, ?)", self.fts)
+            self.fts.clear()
+
+
+# ---------------------------------------------------------------------------
+# build
+# ---------------------------------------------------------------------------
+
+
+class BuildCancelled(Exception):
+    pass
+
+
+@dataclass
+class BuildHooks:
+    """Progress/cancel callbacks of a build (the analysis runner adapts its context)."""
+
+    set_total: Callable[[int], None] = lambda total: None
+    advance: Callable[[str], None] = lambda message: None
+    check_cancel: Callable[[], None] = lambda: None
+
+
+def _registry_offset(row: Mapping[str, object]) -> dt.timedelta | None:
+    details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
+    minutes = details.get("utc_offset_minutes")
+    if isinstance(minutes, int) and not isinstance(minutes, bool) and abs(minutes) <= 14 * 60:
+        return dt.timedelta(minutes=minutes)
+    return parse_offset(details.get("utc_offset"))
+
+
+def _timeline_offset(path: Path | None) -> dt.timedelta | None:
+    if path is None or not path.is_file():
+        return None
+    try:
+        from ..json_stream import read_member
+
+        summary = read_member(path, "summary")
+    except (JsonStreamError, OSError, ValueError, KeyError):
+        return None
+    evidence = summary.get("timezone", {}).get("evidence_timezone") if isinstance(summary, Mapping) and isinstance(summary.get("timezone"), Mapping) else None
+    if isinstance(evidence, Mapping) and isinstance(evidence.get("bias_minutes"), int):
+        return dt.timedelta(minutes=-int(evidence["bias_minutes"]))
+    return None
+
+
+def _write_kind(writer: IndexWriter, ctx: BuildContext, kind: str, path: Path, hooks: BuildHooks, sources: dict[str, object]) -> None:
+    head_signature = source_signature(path)
+    if head_signature is None:
+        ctx.skipped["missing-output"] += 1
+        return
+    sources[str(path)] = head_signature
+    try:
+        large = large_types(read_artifact_output_head(path))
+    except (JsonStreamError, OSError, ValueError):
+        large = set()
+    count = 0
+    for record_index, row, text in iter_kind_output(path):
+        count += 1
+        if count % CANCEL_EVERY_ROWS == 0:
+            hooks.check_cancel()
+        if row is None:
+            ctx.skipped["invalid-record"] += 1
+            continue
+        if kind == "windows-registry" and ctx.tz_offset is None and row.get("artifact_type") == "windows-timezone":
+            ctx.tz_offset = _registry_offset(row)
+        if str(row.get("artifact_type") or "") in large:
+            ctx.row_text_cap, ctx.row_list_cap = ARTIFACT_TEXT_MAX_CHARS, LIST_MAX_ITEMS
+        else:
+            ctx.row_text_cap, ctx.row_list_cap = SMALL_TYPE_TEXT_MAX_CHARS, SMALL_TYPE_LIST_MAX_ITEMS
+        for doc in flatten_artifact_row(ctx, kind, record_index, row, text):
+            writer.add(doc)
+    try:
+        head = read_artifact_output_head(path)
+        records = resolve_records_path(head, path)
+        if records is not None:
+            signature = source_signature(records)
+            if signature is not None:
+                sources[str(records)] = signature
+    except (JsonStreamError, OSError, ValueError):
+        pass
+
+
+def _write_analysis(writer: IndexWriter, ctx: BuildContext, analysis: Mapping[str, object], hooks: BuildHooks) -> int:
+    analysis_id = str(analysis["analysis_id"])
+    rows_path = ctx.output_dir / "analyses" / analysis_id / "rows.jsonl"
+    if not rows_path.is_file():
+        return 0
+    written = 0
+    for index, row in iter_jsonl_rows(rows_path, limit=int(analysis.get("row_count") or 0)):
+        if index % CANCEL_EVERY_ROWS == 0:
+            hooks.check_cancel()
+        if row is None:
+            ctx.skipped["invalid-record"] += 1
+            continue
+        writer.add(flatten_analysis_row(ctx, analysis_id, str(analysis.get("kind") or ""), index, row))
+        written += 1
+    return written
+
+
+def _collect_doc_meta(ctx: BuildContext, path: Path | None, hooks: BuildHooks) -> None:
+    if path is None or not path.is_file():
+        return
+    for position, (_index, row, _text) in enumerate(iter_kind_output(path)):
+        if position % CANCEL_EVERY_ROWS == 0:
+            hooks.check_cancel()
+        if row is None or row.get("artifact_type") != "document-metadata-risk":
+            continue
+        details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
+        meta = document_meta(details)
+        source = str(details.get("source_path") or row.get("path") or "")
+        if meta and source:
+            ctx.doc_meta.setdefault(os.path.normcase(source), meta)
