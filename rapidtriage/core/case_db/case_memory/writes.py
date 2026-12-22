@@ -42,7 +42,7 @@ def _audit(
     params: Mapping[str, object],
     timestamp: str,
 ) -> None:
-    """``audit_event`` row of a memory write (the review mark's snapshot style, database.py)."""
+    """``audit_event`` row of a memory write (the review mark's snapshot style, database/review_marks.py)."""
     connection.execute(
         """
         INSERT INTO audit_event (

@@ -320,7 +320,7 @@ class CaseMemoryApiTests(unittest.TestCase):
             failed = self.client.post(url, json={**body, "dry_run": False})
         self.assertEqual(failed.status_code, 400, failed.text)
         self.assertEqual(self.query("SELECT COUNT(*) FROM review_mark", run_id=run_id), [(0,)])
-        with mock.patch.object(CaseDatabase, "_write_review_marks", side_effect=CaseDatabaseError("marks failed")):
+        with mock.patch("rapidtriage.core.case_db.database.case_database.write_review_marks", side_effect=CaseDatabaseError("marks failed")):
             self.assertEqual(self.client.post(url, json={**body, "dry_run": False}).status_code, 400)
         self.assertEqual(self.query("SELECT COUNT(*) FROM case_memory_entry", run_id=run_id), [(0,)])
         applied = self.client.post(url, json={**body, "dry_run": False})

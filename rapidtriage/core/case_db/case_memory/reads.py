@@ -284,7 +284,7 @@ def search_entries(
     if text:
         if len(text) <= SUBSTRING_QUERY_MAX_CHARS:
             # WHY: trigram cannot match 1-2 characters and unicode61 misses them inside words
-            # (the document search rule, case_db/search.py), so the byte-exact note text is scanned.
+            # (the document search rule, case_db/search/documents.py), so the byte-exact note text is scanned.
             mode = "substring"
             where += " AND instr(lower(text), lower(?)) > 0"
             params.append(text)
