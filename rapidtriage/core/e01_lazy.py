@@ -168,7 +168,7 @@ def write_plan(path: Path, rows: Sequence[_ROW], meta: Mapping[str, object]) -> 
 
 
 def read_plan_meta(path: Path) -> dict[str, Any]:
-    con = sqlite3.connect(f"file:{path.as_posix()}?mode=ro", uri=True)
+    con = sqlite3.connect(f"{path.absolute().as_uri()}?mode=ro", uri=True)
     try:
         return {key: json.loads(value) for key, value in con.execute("SELECT key, value FROM meta")}
     finally:
@@ -212,7 +212,7 @@ class PlanTree:
         self._relpaths: dict[int, str] = {0: ""}
         self._by_name: dict[tuple[int, str], TreeEntry] = {}
         self._children: dict[int, list[TreeEntry]] = {}
-        con = sqlite3.connect(f"file:{plan_path.as_posix()}?mode=ro", uri=True)
+        con = sqlite3.connect(f"{plan_path.absolute().as_uri()}?mode=ro", uri=True)
         try:
             rows = con.execute(
                 "SELECT id, parent, name, upper, is_dir, relpath, size, atime_ns, mtime_ns FROM entries WHERE parent IS NOT NULL"

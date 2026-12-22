@@ -35,9 +35,13 @@ from rapidtriage.artifacts.windows.messenger.files import _walk_files
 from rapidtriage.core import e01_lazy
 from rapidtriage.core.app_data_coverage import scan_unclaimed_app_data
 from rapidtriage.core.artifacts import run_artifact_collection
+from rapidtriage.core.case_db.database import CaseDatabase
+from rapidtriage.core.case_db.schema import assert_supported_existing_schema_version
+from rapidtriage.core.cross_case import _open_readonly
 from rapidtriage.core.doc_text.hwp import extract_hwpx_text
 from rapidtriage.core.doc_text.inflate import TextTooLarge
 from rapidtriage.core.files import guarded_evidence_root
+from rapidtriage.core.large_case_readiness.case_db_profile import profile_case_db
 from rapidtriage.core.rules.text_extract import extract_text_for_rule_matching
 from rapidtriage.core.sqlite_snapshot import open_sqlite_snapshot
 
@@ -240,8 +244,6 @@ class PathTextTests(unittest.TestCase):
         self.assertIn(Path(r"\\rt-host\share\case\a.txt"), candidates)
 
     def test_case_database_import(self) -> None:
-        from rapidtriage.core.case_db.database import CaseDatabase
-
         database = CaseDatabase(self.root / "case.sqlite")
         for text in UNC_FORMS:
             self.assertIsNone(database._file_id_for(text))
@@ -367,6 +369,30 @@ class LimitTests(unittest.TestCase):
         self.assertEqual((ios["device_name"], ios["product_type"]), ("", "iPhone15,2"))
         self.assertEqual(emlx_trailer_metadata(data), {"trailer_format": "unparsed"})
         self.assertEqual(emlx_trailer_metadata(plistlib.dumps({"flags": [1, 2]}))["trailer_metadata"], {"flags": [1, 2]})
+
+
+class CaseFolderNameTests(unittest.TestCase):
+    def test_case_folder_name(self) -> None:
+        """SQLite documentation, "Uniform Resource Identifiers"."""
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name).resolve() / "case #1 100%41"
+            folder.mkdir()
+            path = folder / "case.db"
+            CaseDatabase(path).initialize()
+            self.assertGreater(profile_case_db(path)["table_count"], 0)
+            with contextlib.closing(sqlite3.connect(path)) as connection:
+                connection.execute("UPDATE schema_info SET value = '99999' WHERE key = 'schema_version'")
+                connection.commit()
+            with self.assertRaisesRegex(Exception, "99999"):
+                assert_supported_existing_schema_version(path)
+            with self.assertRaisesRegex(Exception, "99999"):
+                _open_readonly(path)
+            plan = folder / "plan.db"
+            e01_lazy.write_plan(plan, [(0, None, "", "", 1, "", 0, None, None), (1, 0, "a", "A", 0, "a", 3, None, None)], {"k": 1})
+            self.assertEqual(e01_lazy.read_plan_meta(plan), {"k": 1})
+            tree = e01_lazy.PlanTree(plan, lambda: None)
+            self.assertEqual(tree._by_name[(0, "A")].size, 3)
+            self.assertEqual(sorted(item.name for item in folder.parent.iterdir()), [folder.name])
 
 
 if __name__ == "__main__":
