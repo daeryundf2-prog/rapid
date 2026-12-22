@@ -565,6 +565,9 @@ def decode_binxml_template_value(value_blob: bytes, value_type: int) -> tuple[st
         value = int.from_bytes(value_blob[:8], "little", signed=signed)
         text = f"0x{value:016x}" if value_type == 0x15 else str(value)
         return text, value
+    if value_type == 0x10 and len(value_blob) in {4, 8}:
+        value = int.from_bytes(value_blob, "little")
+        return f"0x{value:x}", value
     if value_type == 0x0D and value_blob:
         value = value_blob[0] != 0
         return str(value).lower(), value
