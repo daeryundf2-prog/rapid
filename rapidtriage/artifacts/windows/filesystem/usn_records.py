@@ -5,18 +5,13 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from ..._shared import flag_names, stable_json_sha256
 from .constants import (
     NTFS_FILE_ATTRIBUTE_NAMES,
     USN_RECORD_SCAN_LIMIT,
     USN_V4_EXTENT_PREVIEW_LIMIT,
 )
-from .values import (
-    filetime_to_iso,
-    flag_names,
-    int_from,
-    ntfs_stable_sha256,
-    split_mft_reference,
-)
+from .values import filetime_to_iso, int_from, split_mft_reference
 
 _USN_NONZERO_BYTE = re.compile(rb"[^\x00]")
 USN_LARGE_RECORD_THRESHOLD = 512
@@ -143,7 +138,7 @@ def usn_scan_cursor_window_profile(scan_metadata: Mapping[str, object]) -> dict[
             "usn-trusted-parser-window-diff-required",
         ],
     }
-    profile["window_hash"] = ntfs_stable_sha256(profile)
+    profile["window_hash"] = stable_json_sha256(profile)
     return profile
 
 

@@ -2,24 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 import xml.etree.ElementTree as ET
-from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..._shared import local_name
 from .constants import PARSER_VERSION
-
-
-def stable_windows_system_json_sha256(value: Mapping[str, object] | Sequence[object] | str) -> str:
-    payload = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("utf-8", errors="replace")).hexdigest()
-
-
-def mapping_field(row: Mapping[str, object], key: str) -> Mapping[str, object]:
-    """``row[key]`` when it is a mapping, otherwise an empty one."""
-    value = row.get(key)
-    return value if isinstance(value, Mapping) else {}
 
 
 def source_details(path: Path, source_format: str) -> dict[str, object]:
@@ -59,12 +46,6 @@ def first_element(root: ET.Element, target_name: str) -> ET.Element | None:
         if local_name(element.tag) == target_name:
             return element
     return None
-
-
-def local_name(tag: str) -> str:
-    if "}" in tag:
-        return tag.rsplit("}", 1)[1]
-    return tag
 
 
 def parse_bool_text(value: str) -> bool | None:

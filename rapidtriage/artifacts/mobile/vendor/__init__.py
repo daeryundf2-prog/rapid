@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from ..._shared import optional_text
 from ..constants import CHAT_APP_PROFILES, VENDOR_SCHEMA_REGISTRY
 from ..detect import service_family
 from ..helpers import (
@@ -10,7 +11,6 @@ from ..helpers import (
     _mobile_matrix_status,
     chat_app_blockers,
     chat_app_gap_ids,
-    optional_text,
     stable_mobile_sha256,
 )
 from ..messengers import chat_app_profile

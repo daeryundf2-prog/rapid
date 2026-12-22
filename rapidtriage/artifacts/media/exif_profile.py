@@ -7,10 +7,10 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .._shared import mapping_field
 from .pixels import open_evidence_image, pillow_image, pixels_over_ceiling
 from .structure import scan_image_structure
 from .tiff import EXIF_GPS_TAGS, exif_scalar
-from .values import mapping_field
 
 EXIF_DATETIME_RE = re.compile(r"^\s*(\d{4})[:\-](\d{2})[:\-](\d{2})[ T](\d{2}):(\d{2}):(\d{2})")
 EXIF_OFFSET_RE = re.compile(r"^[+-]\d{2}:\d{2}$")

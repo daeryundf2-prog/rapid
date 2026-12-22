@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from .._shared import mapping_field, optional_text
 from .constants import CLOUD_MANIFEST_REFS
-from .values import mapping_field, optional_text
 
 
 def cloud_manifest_refs(details: Mapping[str, object]) -> list[str]:

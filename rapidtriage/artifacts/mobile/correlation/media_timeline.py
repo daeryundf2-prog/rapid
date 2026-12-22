@@ -5,14 +5,16 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from ....core.report_grade import validation_slot
+from ..._shared import optional_text
 from ..constants import (
     MAX_MOBILE_CORRELATION_TIMELINE_ROWS,
     MOBILE_CORRELATION_TRUSTED_DIFF_BLOCKERS,
     MOBILE_TIMELINE_REPORT_GRADE_BLOCKERS,
     MOBILE_TIMELINE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
 )
-from ..helpers import optional_text, sha256_text, stable_mobile_sha256
-from ..validation_plans import seal_manifest, validation_slot, validation_slot_blockers
+from ..helpers import sha256_text, stable_mobile_sha256
+from ..validation_plans import seal_manifest, validation_slot_blockers
 
 
 def build_message_media_links(
@@ -341,14 +343,14 @@ def build_mobile_timeline_report_grade_validation_plan(
     event_cap = int(timeline_profile.get("event_cap") or MAX_MOBILE_CORRELATION_TIMELINE_ROWS)
 
     validation_slots = [
-        validation_slot(
-            "mobile-timeline-source-row-counts-preserved",
-            ready=True,
-            evidence=(
+        {
+            "slot_id": "mobile-timeline-source-row-counts-preserved",
+            "status": "complete",
+            "evidence": (
                 f"messages={len(message_rows)} media={len(media_rows)} "
                 f"contacts={len(contact_rows)} calls={len(call_rows)}"
             ),
-        ),
+        },
         validation_slot(
             "mobile-timeline-profile-emitted",
             ready=timeline_profile.get("profile_version") == "mobile-timeline-correlation-v1",

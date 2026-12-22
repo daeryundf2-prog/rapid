@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import open_sqlite_snapshot
+from .._shared import quote_sqlite_identifier
 from .clients import (
     ClientInstance,
 )
@@ -46,7 +47,6 @@ from .sqlite_schema import (
     chain_from_parent,
     find_column,
     find_table,
-    quote_identifier,
     record_table_inventory,
     select_cells,
 )
@@ -189,8 +189,8 @@ def onedrive_folders(
     name_col = find_column(columns, "folderName", "name", "folder_name")
     if id_col and parent_col and name_col:
         cursor = connection.execute(
-            f"SELECT {quote_identifier(id_col)}, {quote_identifier(parent_col)}, {quote_identifier(name_col)} "
-            f"FROM {quote_identifier(table)} LIMIT ?",
+            f"SELECT {quote_sqlite_identifier(id_col)}, {quote_sqlite_identifier(parent_col)}, {quote_sqlite_identifier(name_col)} "
+            f"FROM {quote_sqlite_identifier(table)} LIMIT ?",
             (MAX_TREE_NODES,),
         )
         for resource, parent, name in cursor:
@@ -211,7 +211,7 @@ def onedrive_scopes(
     if scope_id:
         selected = [col for col in (scope_id, url_col, remote_col, tenant_col) if col]
         cursor = connection.execute(
-            f"SELECT {', '.join(quote_identifier(col) for col in selected)} FROM {quote_identifier(table)} LIMIT 1000"
+            f"SELECT {', '.join(quote_sqlite_identifier(col) for col in selected)} FROM {quote_sqlite_identifier(table)} LIMIT 1000"
         )
         for row in cursor:
             values = dict(zip(selected, row))

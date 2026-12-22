@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._shared import first_url
 from ..common import build_forensic_review
 from .citation import windows_edb_report_citation_manifest
 from .constants import (
@@ -28,7 +29,7 @@ from .row_candidates import (
     detect_search_table_families,
     page_candidate_confidence,
 )
-from .values import extension_from_name, filename_from_path, first_url
+from .values import extension_from_name, filename_from_path
 
 
 def build_edb_candidate_records(path: Path, inventory_details: Mapping[str, object]) -> list[ArtifactRecord]:

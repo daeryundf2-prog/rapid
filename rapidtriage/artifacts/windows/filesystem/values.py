@@ -3,47 +3,15 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
-import json
 import re
 from collections.abc import Iterable, Mapping
 
 WINDOWS_PATH_RE = re.compile(r"(?i)(?:[a-z]:\\|\\\\|\\device\\)[^\x00\r\n\t\"'<>|]{4,260}")
 
 
-def ntfs_stable_sha256(value: object) -> str:
-    return hashlib.sha256(
-        json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
-
-
-def mapping_field(source: Mapping[str, object], key: str) -> Mapping[str, object]:
-    """``source[key]`` when it is a mapping, else an empty one."""
-    value = source.get(key)
-    return value if isinstance(value, Mapping) else {}
-
-
 def mapping_items(source: Mapping[str, object], key: str) -> list[Mapping[str, object]]:
     """The mappings in the list ``source[key]``."""
     return [item for item in source.get(key) or [] if isinstance(item, Mapping)]
-
-
-def normalize_key(value: object) -> str:
-    return "".join(ch for ch in str(value).lower() if ch.isalnum())
-
-
-def normalized_fields(row: Mapping[str, object]) -> dict[str, object]:
-    """``row`` keyed by :func:`normalize_key`, ready for :func:`first_value`."""
-    return {normalize_key(key): value for key, value in row.items()}
-
-
-def first_value(fields: Mapping[str, object], *keys: str) -> object:
-    """First non-empty value of ``keys`` in :func:`normalized_fields` output, else ``""``."""
-    for key in keys:
-        value = fields.get(normalize_key(key))
-        if value not in (None, ""):
-            return value
-    return ""
 
 
 def truthy(value: object) -> bool:
@@ -137,10 +105,6 @@ def extract_path_candidates(strings: list[str]) -> list[str]:
             if candidate not in candidates:
                 candidates.append(candidate)
     return candidates
-
-
-def flag_names(value: int, names: Mapping[int, str]) -> list[str]:
-    return [name for flag, name in names.items() if value & flag]
 
 
 def count_values(values: Iterable[object]) -> list[dict[str, object]]:

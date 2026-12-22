@@ -2,17 +2,14 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping, Sequence
 
+from ..._shared import mapping_field, normalized_diff_value
+from ..row_values import first_alias, normalized_diff_list, normalized_int_text
 from .citation import windows_edb_trusted_diff_contract
 from .constants import (
     WINDOWS_EDB_TRUSTED_DIFF_REQUIRED_FIELDS,
     WINDOWS_SEARCH_TRUSTED_TOOLS,
-)
-from .values import (
-    mapping_field,
-    normalize_key,
 )
 
 
@@ -185,43 +182,6 @@ def build_simple_trusted_row_diff(
             "blockers": [] if status == "pass" else [blocker],
         },
     }
-
-
-def first_alias(row: Mapping[str, object], *aliases: str) -> object:
-    normalized = {normalize_key(key): value for key, value in row.items()}
-    for alias in aliases:
-        value = normalized.get(normalize_key(alias))
-        if value not in (None, ""):
-            return value
-    return ""
-
-
-def normalized_diff_value(value: object) -> str:
-    return " ".join(str(value or "").strip().lower().replace("\\", "/").split())
-
-
-def normalized_diff_list(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    if isinstance(value, str):
-        parts = [part.strip() for part in re.split(r"[,;|]", value) if part.strip()]
-    elif isinstance(value, Sequence):
-        parts = [str(item).strip() for item in value if str(item).strip()]
-    else:
-        parts = [str(value).strip()]
-    return "|".join(sorted({normalized_diff_value(part) for part in parts if part}))
-
-
-def normalized_int_text(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    text = str(value).strip()
-    if not text:
-        return ""
-    try:
-        return str(int(text, 0))
-    except ValueError:
-        return normalized_diff_value(text)
 
 
 def normalized_deleted_state(value: object) -> str:

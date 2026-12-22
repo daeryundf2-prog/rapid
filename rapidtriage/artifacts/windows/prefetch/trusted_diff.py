@@ -4,15 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
-from .constants import PREFETCH_TRUSTED_TOOLS
-from .values import (
+from ..._shared import mapping_field, normalized_diff_value
+from ..row_values import (
+    diff_row_payload,
     first_alias,
     first_present,
-    mapping_field,
-    normalized_diff_list,
-    normalized_diff_value,
     normalized_int_text,
 )
+from .constants import PREFETCH_TRUSTED_TOOLS
+from .values import normalized_diff_list
 
 
 def build_prefetch_trusted_diff(
@@ -48,7 +48,7 @@ def index_prefetch_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[
     """
     grouped: dict[str, list[dict[str, str]]] = {}
     for row in rows:
-        payload = prefetch_diff_row_payload(row)
+        payload = diff_row_payload(row)
         version_metadata = mapping_field(payload, "prefetch_version_metadata")
         compression = mapping_field(payload, "prefetch_compression")
         section_profile = mapping_field(payload, "prefetch_section_bounds_profile")
@@ -158,18 +158,6 @@ def reconcile_prefetch_acquisition_identity(
         "ambiguous_unresolved_count": ambiguous,
         "status": "acquisition-identity-unresolved" if unresolved else "acquisition-identity-compared",
     }
-
-
-def prefetch_diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
-    details = row.get("details")
-    if not isinstance(details, Mapping):
-        return row
-    payload = dict(details)
-    for key, value in row.items():
-        if key == "details":
-            continue
-        payload.setdefault(key, value)
-    return payload
 
 
 def build_prefetch_diff_payload(

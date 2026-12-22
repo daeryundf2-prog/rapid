@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ..._shared import trusted_field_reader
 from ..constants import (
     MOBILE_CORRELATION_TRUSTED_DIFF_BLOCKERS,
     MOBILE_CORRELATION_TRUSTED_TOOLS,
 )
-from ..detect import trusted_field_reader
 
 
 def build_mobile_correlation_trusted_diff(

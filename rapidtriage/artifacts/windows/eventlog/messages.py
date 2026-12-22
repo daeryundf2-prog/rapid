@@ -5,15 +5,10 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from ..._shared import mapping_field
 from .message_catalog import event_message_catalog_entry, normalize_manifest_map_value
 from .provider_identity import PROVIDER_MESSAGE_FAMILIES, resolved_event_provider
-from .values import (
-    first_data_text,
-    list_field,
-    mapping_field,
-    normalize_key,
-    unique_texts,
-)
+from .values import first_data_text, list_field, normalize_key, unique_texts
 
 # Built-in message templates keyed by EventID, each bound to the category that
 # EVENT_CATEGORY_TABLE assigns from (provider, EventID). An EventID alone never

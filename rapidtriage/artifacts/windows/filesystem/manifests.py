@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ..._shared import mapping_field, stable_json_sha256
 from .constants import (
     MFT_REPORT_GRADE_BLOCKERS,
     NATIVE_SCAN_LIMIT,
@@ -25,7 +26,7 @@ from .review import (
     usn_journal_replay_profile,
     validation_matrix_ids,
 )
-from .values import mapping_field, mapping_items, ntfs_stable_sha256
+from .values import mapping_items
 
 
 def mft_parser_depth_manifest(details: Mapping[str, object]) -> dict[str, object]:
@@ -74,7 +75,7 @@ def mft_parser_depth_manifest(details: Mapping[str, object]) -> dict[str, object
         "artifact_type": "mft-record",
         "source": source,
         "record_identity": record_identity,
-        "record_identity_hash": ntfs_stable_sha256(record_identity),
+        "record_identity_hash": stable_json_sha256(record_identity),
         "usa_validation": {
             "magic_valid": bool(validation_checks.get("magic_valid")),
             "sequence_fixup_valid": bool(validation_checks.get("sequence_fixup_valid")),
@@ -108,7 +109,7 @@ def mft_parser_depth_manifest(details: Mapping[str, object]) -> dict[str, object
             "bounded_attribute_list_resolved_entry_count": int(attribute_list_profile.get("resolved_entry_count") or 0),
             "bounded_attribute_list_unresolved_entry_count": int(attribute_list_profile.get("unresolved_entry_count") or 0),
             "attribute_list_resolution_status": str(attribute_list_profile.get("resolution_status") or ""),
-            "attribute_list_resolution_profile_hash": ntfs_stable_sha256(
+            "attribute_list_resolution_profile_hash": stable_json_sha256(
                 attribute_list_profile.get("bounded_resolution_profile") or {}
             ),
             "attribute_list_blockers": list(attribute_list_profile.get("blockers") or []),
@@ -186,7 +187,7 @@ def mft_parser_depth_manifest(details: Mapping[str, object]) -> dict[str, object
             "diff record identity, timestamps, paths, and data-run facts against trusted tool output",
         ],
     }
-    manifest_payload["manifest_sha256"] = ntfs_stable_sha256(manifest_payload)
+    manifest_payload["manifest_sha256"] = stable_json_sha256(manifest_payload)
     return manifest_payload
 
 
@@ -225,7 +226,7 @@ def usn_timeline_depth_manifest(details: Mapping[str, object]) -> dict[str, obje
         "artifact_type": "usn-record",
         "source": source,
         "record_identity": record_identity,
-        "record_identity_hash": ntfs_stable_sha256(record_identity),
+        "record_identity_hash": stable_json_sha256(record_identity),
         "record_layout_validation": {
             "validation_status": str(details.get("validation_status") or "unknown"),
             "record_length": details.get("record_length", ""),
@@ -326,7 +327,7 @@ def usn_timeline_depth_manifest(details: Mapping[str, object]) -> dict[str, obje
             "diff critical timeline facts against MFTECmd/UsnJrnl2Csv/TSK output",
         ],
     }
-    manifest_payload["manifest_sha256"] = ntfs_stable_sha256(manifest_payload)
+    manifest_payload["manifest_sha256"] = stable_json_sha256(manifest_payload)
     return manifest_payload
 
 
@@ -364,7 +365,7 @@ def ntfs_report_citation_manifest(family: str, details: Mapping[str, object]) ->
         "source_sha256": str(hashes.get("sha256") or ""),
         "source_index": details.get("source_index", ""),
         "row_identity": row_identity,
-        "row_identity_hash": ntfs_stable_sha256(row_identity),
+        "row_identity_hash": stable_json_sha256(row_identity),
         "citation_refs": citation_refs,
         "citation_ref_count": len(citation_refs),
         "validation_summary": {
@@ -382,7 +383,7 @@ def ntfs_report_citation_manifest(family: str, details: Mapping[str, object]) ->
         },
         "viewer_entrypoints": ntfs_viewer_entrypoints(family, details),
     }
-    manifest_payload["manifest_sha256"] = ntfs_stable_sha256(manifest_payload)
+    manifest_payload["manifest_sha256"] = stable_json_sha256(manifest_payload)
     return manifest_payload
 
 
@@ -437,7 +438,7 @@ def ntfs_record_source_viewer_locator(family: str, details: Mapping[str, object]
         ],
     }
     payload = {**base_payload, **(_mft_record_locator(details) if family == "mft" else _usn_record_locator(details))}
-    payload["locator_sha256"] = ntfs_stable_sha256(payload)
+    payload["locator_sha256"] = stable_json_sha256(payload)
     return payload
 
 
@@ -565,7 +566,7 @@ def ntfs_mft_citation_refs(details: Mapping[str, object]) -> list[dict[str, obje
                 "file_path": str(details.get("file_path") or ""),
                 "parent_reference": str(details.get("parent_reference") or ""),
                 "file_name_entry_count": len(file_name_entries),
-                "path_hash": ntfs_stable_sha256(
+                "path_hash": stable_json_sha256(
                     {
                         "file_path": str(details.get("file_path") or ""),
                         "file_name_entries": file_name_entries[:5],

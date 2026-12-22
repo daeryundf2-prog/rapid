@@ -4,8 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from .._shared import mapping_field, optional_text, stable_text_or_json_sha256
 from .constants import CLOUD_PROVIDER_PROFILES, FUNCTIONAL_EXPANSION_BATCH_ID
-from .values import mapping_field, optional_text, stable_cloud_json_sha256, text_fields
+from .values import text_fields
 
 
 def build_cloud_export_import_manifest(
@@ -104,7 +105,7 @@ def build_cloud_export_import_manifest(
         ],
         "validation_status": "implemented-usable-validation-required",
     }
-    manifest["manifest_sha256"] = stable_cloud_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_text_or_json_sha256(manifest)
     return manifest
 
 

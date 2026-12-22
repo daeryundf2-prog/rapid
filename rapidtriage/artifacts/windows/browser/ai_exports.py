@@ -9,7 +9,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import hashed_source_or_refusal
+from ..._shared import hashed_source_or_refusal, stable_json_sha256
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .ai_export_rows import extract_ai_export_rows, parse_ai_export_payloads
@@ -38,12 +38,7 @@ from .constants import (
     PROVIDER_NAME,
 )
 from .urls import detect_ai_service, infer_ai_service_from_path
-from .values import (
-    count_field,
-    safe_browser_file_hashes,
-    stable_browser_sha256,
-    windows_browser_user_profile,
-)
+from .values import count_field, safe_browser_file_hashes, windows_browser_user_profile
 
 
 def collect_ai_service_export_artifacts(
@@ -458,5 +453,5 @@ def build_ai_service_export_parser_manifest(
         },
         "validation_status": "service-export-parsed-validation-required",
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256(manifest)
     return manifest

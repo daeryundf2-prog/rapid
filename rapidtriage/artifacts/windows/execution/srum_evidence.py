@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
+from ..._shared import stable_json_sha256_lossy
 from ..ese import ESE_SCAN_READ_SIZE
 from .constants import (
     EXECUTION_DIFF_COMPARE_FIELDS,
@@ -17,11 +18,7 @@ from .validation import (
     execution_diff_required_fields,
     execution_reportability_decision,
 )
-from .values import (
-    looks_like_executable_path,
-    normalize_execution_path,
-    stable_execution_json_sha256,
-)
+from .values import looks_like_executable_path, normalize_execution_path
 
 
 def srum_database_evidence(
@@ -224,7 +221,7 @@ def srum_report_citation_manifest(
             "ref_id": "srum-table-or-app",
             "table_family": table_family,
             "app_id": app_id,
-            "normalized_app_hash": stable_execution_json_sha256(normalized_app),
+            "normalized_app_hash": stable_json_sha256_lossy(normalized_app),
         },
         {
             "kind": "srum-counter-semantics",
@@ -271,7 +268,7 @@ def srum_report_citation_manifest(
             "format": source_format,
         },
         "row_identity": row_identity,
-        "row_identity_hash": stable_execution_json_sha256(row_identity),
+        "row_identity_hash": stable_json_sha256_lossy(row_identity),
         "citation_refs": citation_refs,
         "citation_ref_count": len(citation_refs),
         "validation_summary": {
@@ -323,7 +320,7 @@ def srum_report_citation_manifest(
             ),
         },
     }
-    manifest["manifest_sha256"] = stable_execution_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256_lossy(manifest)
     return manifest
 
 

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ...core.report_grade import as_list, as_mapping
+from .._shared import optional_text
 from .constants import (
     ACCOUNT_KEYS,
     APP_KEYS,
@@ -21,29 +23,7 @@ from .constants import (
     SCREEN_TIME_KEYS,
     VENDOR_HINTS,
 )
-from .helpers import (
-    list_or_empty,
-    mapping_or_empty,
-    mobile_artifact_goal,
-    normalize_key,
-    normalized_mobile_diff_value,
-    optional_text,
-)
-
-
-def trusted_field_reader(row: Mapping[str, object]) -> Callable[..., str]:
-    """Reader of a trusted-diff row: the first non-empty field among some aliases, normalized for comparison."""
-    normalized = {normalize_key(key): value for key, value in row.items()}
-
-    def field(*aliases: str) -> str:
-        for alias in aliases:
-            value = normalized.get(normalize_key(alias))
-            if value not in (None, ""):
-                return normalized_mobile_diff_value(value)
-        return ""
-
-    return field
-
+from .helpers import mobile_artifact_goal
 
 _HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
 
@@ -218,10 +198,10 @@ def build_mobile_analyst_review_profile(
         manifest = details.get("ios_backup_parser_manifest")
     if not isinstance(manifest, Mapping):
         manifest = {}
-    viewer_locator = mapping_or_empty(manifest.get("source_viewer_locator"))
-    validation_checks = mapping_or_empty(details.get("validation_checks"))
-    failed_checks = list_or_empty(report_grade.get("failed_check_ids"))
-    risk_flags = list_or_empty(details.get("risk_flags"))
+    viewer_locator = as_mapping(manifest.get("source_viewer_locator"))
+    validation_checks = as_mapping(details.get("validation_checks"))
+    failed_checks = as_list(report_grade.get("failed_check_ids"))
+    risk_flags = as_list(details.get("risk_flags"))
     summary_parts = [artifact_type, source_tool or "unknown-tool"]
     service = optional_text(details.get("service"))
     if service:

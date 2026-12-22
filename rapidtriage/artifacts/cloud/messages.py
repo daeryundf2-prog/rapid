@@ -4,16 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from .._shared import optional_text, sha256_text
 from .classification import service_from_path
 from .row_checks import cloud_blockers, cloud_text_risk_flags, cloud_validation_checks
 from .values import (
     first_value,
     normalize_cloud_actor,
     normalize_timestamp,
-    optional_text,
     preview_json,
     sequence_value,
-    sha256_text,
 )
 
 

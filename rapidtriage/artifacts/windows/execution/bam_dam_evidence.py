@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+from ..._shared import stable_json_sha256_lossy
 from .constants import (
     BAM_DAM_ROW_CLUSTER_WINDOW_BYTES,
     EXECUTION_DIFF_COMPARE_FIELDS,
@@ -31,7 +32,6 @@ from .values import (
     looks_like_executable_path,
     normalize_execution_path,
     parse_timestamp_value,
-    stable_execution_json_sha256,
     unique_preserve_order,
 )
 
@@ -259,7 +259,7 @@ def bam_dam_row_manifest(
             "viewer_locator": source_locator,
         },
         "row_identity": row_identity,
-        "row_identity_hash": stable_execution_json_sha256(row_identity),
+        "row_identity_hash": stable_json_sha256_lossy(row_identity),
         "decode_profile": dict(decode_profile),
         "row_cluster_evidence": dict(row_cluster_evidence),
         "trusted_diff_contract": trusted_diff_contract,
@@ -288,7 +288,7 @@ def bam_dam_row_manifest(
             ),
         },
     }
-    manifest["manifest_sha256"] = stable_execution_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256_lossy(manifest)
     return manifest
 
 
@@ -360,7 +360,7 @@ def bam_dam_report_citation_manifest(
         {
             "kind": "bam-dam-program-identity",
             "ref_id": "bam-dam-program-identity",
-            "normalized_path_sha256": stable_execution_json_sha256(normalized_path),
+            "normalized_path_sha256": stable_json_sha256_lossy(normalized_path),
             "file_name": row_identity["file_name"],
             "device_path": row_identity["device_path"],
         },
@@ -400,7 +400,7 @@ def bam_dam_report_citation_manifest(
             "format": source_format,
         },
         "row_identity": row_identity,
-        "row_identity_hash": stable_execution_json_sha256(row_identity),
+        "row_identity_hash": stable_json_sha256_lossy(row_identity),
         "citation_refs": citation_refs,
         "citation_ref_count": len(citation_refs),
         "validation_summary": {
@@ -421,7 +421,7 @@ def bam_dam_report_citation_manifest(
             ),
         },
     }
-    manifest["manifest_sha256"] = stable_execution_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256_lossy(manifest)
     return manifest
 
 

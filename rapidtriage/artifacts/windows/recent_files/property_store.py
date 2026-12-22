@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import struct
 
+from ..._shared import filetime_to_iso
 from .constants import (
     MAX_LNK_PROPERTY_STORE_GUID_CANDIDATES,
     MAX_LNK_PROPERTY_STORE_STRING_CANDIDATES,
@@ -17,7 +18,6 @@ from .values import (
     read_u16,
     read_u32,
     read_u64,
-    windows_filetime_to_iso,
 )
 
 
@@ -113,7 +113,7 @@ def decode_typed_property_value(typed: bytes) -> tuple[str, object]:
         size = read_u32(body, 0)
         return "VT_BSTR", body[4 : 4 + size].decode("utf-16le", errors="replace").rstrip("\x00")
     if vt == 0x40:  # VT_FILETIME
-        return "VT_FILETIME", windows_filetime_to_iso(read_u64(body, 0))
+        return "VT_FILETIME", filetime_to_iso(read_u64(body, 0))
     if vt == 0x48:  # VT_CLSID
         return "VT_CLSID", format_guid_le(body[:16])
     if vt in (0x13, 0x17):

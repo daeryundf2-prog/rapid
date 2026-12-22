@@ -23,20 +23,12 @@ from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 
+from ..core.report_grade import as_list
 from ..core.sqlite_snapshot import open_sqlite_snapshot, sqlite_snapshot_reference
+from ._shared import dict_or_empty
 from .ai_agent_cataly import column_sql, text_values
 from .ai_agent_editor import DB_BYTES, database_bytes
-from .ai_agent_records import (
-    clean,
-    flag,
-    items,
-    listed,
-    mapping,
-    number,
-    stamped,
-    text_of,
-    utc,
-)
+from .ai_agent_records import clean, flag, listed, number, stamped, text_of, utc
 
 KIND = "orca-bots"
 DOCUMENT_BYTES = 8 << 20
@@ -171,14 +163,14 @@ def orca(src, path: Path, mode: str, memory_text: bool = False):
 def bot_row(src, bot, layout):
     """The bot record (``BotSchema``): name, agent and model, permission mode, the channels it takes requests from
     and its chat. Members are counted by service; their names and IDs are not exported."""
-    slack_apps = [mapping(app) for app in items(bot.get("slackApps")) or [bot.get("slack")] if isinstance(app, dict)]
-    linear = [mapping(ws) for ws in items(bot.get("linearWorkspaces")) or [bot.get("linear")] if isinstance(ws, dict)]
-    members = [mapping(m) for m in items(bot.get("members"))]
+    slack_apps = [dict_or_empty(app) for app in as_list(bot.get("slackApps")) or [bot.get("slack")] if isinstance(app, dict)]
+    linear = [dict_or_empty(ws) for ws in as_list(bot.get("linearWorkspaces")) or [bot.get("linear")] if isinstance(ws, dict)]
+    members = [dict_or_empty(m) for m in as_list(bot.get("members"))]
     sources = sorted({text_of(m.get("source")) or "slack" for m in members})
     channels = [name for name, present in (("slack", slack_apps), ("linear", linear),
                                            ("github", isinstance(bot.get("github"), dict))) if present]
-    launch = mapping(bot.get("launch"))
-    look = mapping(bot.get("lookAround"))
+    launch = dict_or_empty(bot.get("launch"))
+    look = dict_or_empty(bot.get("lookAround"))
     out = replace(src, session=text_of(bot.get("chatSessionId"))).row(
         "bot", timestamp=bot.get("createdAt"), unit="ms", text=bot.get("name"), model=launch.get("model"),
         bot_id=bot.get("id"), bot_folder=bot.get("folder"), bot_agent=bot.get("agent"),
@@ -202,7 +194,7 @@ def profile_bots(src, doc, path):
 
 def bots_of(src, doc, layout):
     for key in ("bots", "botsNewerAgents"):
-        for index, bot in enumerate(items(doc.get(key))):
+        for index, bot in enumerate(as_list(doc.get(key))):
             if isinstance(bot, dict):
                 yield bot_row(replace(src, location={**src.location, "entry_key": key, "entry_index": index}), bot,
                               layout)
@@ -213,7 +205,7 @@ def bot_home(src, doc, path):
     if not isinstance(doc, dict):
         yield src.note("invalid-config-shape")
         return
-    members = [mapping(m) for m in items(doc.get("members"))]
+    members = [dict_or_empty(m) for m in as_list(doc.get("members"))]
     out = src.row("bot", text=doc.get("name"), bot_id=doc.get("id"), bot_folder=path.parent.name,
                   bot_agent=doc.get("agent"), member_count=number(len(members)), record_layout="bot-home")
     yield listed(out, "member_sources", sorted({text_of(m.get("source")) or "slack" for m in members}))
@@ -249,10 +241,10 @@ def memory_history(src, doc, path, with_text):
         return
     bot_id = urllib.parse.unquote(path.name[:-len(".json")])
     for index, entry in enumerate(doc):
-        entry = mapping(entry)
-        by = mapping(entry.get("by"))
-        change = mapping(entry.get("change"))
-        added, removed = items(change.get("added")), items(change.get("removed"))
+        entry = dict_or_empty(entry)
+        by = dict_or_empty(entry.get("by"))
+        change = dict_or_empty(entry.get("change"))
+        added, removed = as_list(change.get("added")), as_list(change.get("removed"))
         out = replace(src, location={"source_offset": 0, "entry_index": index},
                       session=text_of(by.get("sessionId"))).row(
             "bot-memory-change", timestamp=entry.get("at"), unit="ms", bot_id=bot_id, change_id=entry.get("id"),
@@ -262,29 +254,29 @@ def memory_history(src, doc, path, with_text):
             out.details["flags"].append("content-not-exported")
             yield out
             continue
-        listed(out, "added_lines", [mapping(line).get("line") for line in added])
-        yield listed(out, "removed_lines", [mapping(line).get("line") for line in removed])
+        listed(out, "added_lines", [dict_or_empty(line).get("line") for line in added])
+        yield listed(out, "removed_lines", [dict_or_empty(line).get("line") for line in removed])
 
 
 def look_around(src, doc, path):
     """``bot-look-around.json``: each bot's background look-around and tidy-up runs (their agent session, start, end
     and error) and the suggestions they left. Dismissals are not exported."""
-    if not isinstance(mapping(doc).get("bots"), dict):
+    if not isinstance(dict_or_empty(doc).get("bots"), dict):
         yield src.note("invalid-config-shape")
         return
     for bot_id, look in doc["bots"].items():
-        look = mapping(look)
-        runs = [("look-around", run) for run in items(look.get("runs"))]
-        runs += [("tidy-up", run) for run in items(mapping(look.get("tidyUp")).get("runs"))]
+        look = dict_or_empty(look)
+        runs = [("look-around", run) for run in as_list(look.get("runs"))]
+        runs += [("tidy-up", run) for run in as_list(dict_or_empty(look.get("tidyUp")).get("runs"))]
         for index, (kind, run) in enumerate(runs):
-            run = mapping(run)
+            run = dict_or_empty(run)
             out = replace(src, location={"source_offset": 0, "entry_key": bot_id, "entry_index": index},
                           session=text_of(run.get("sessionId"))).row(
                 "bot-run", timestamp=run.get("startedAt"), unit="ms", text=run.get("error"), bot_id=bot_id,
                 run_kind=kind, asleep=flag(run.get("asleep")), usage_limited=flag("usageLimited" in run))
             yield stamped(out, ended_utc=ms(run.get("endedAt")))
-        for index, suggestion in enumerate(items(look.get("suggestions"))):
-            suggestion = mapping(suggestion)
+        for index, suggestion in enumerate(as_list(look.get("suggestions"))):
+            suggestion = dict_or_empty(suggestion)
             out = replace(src, location={"source_offset": 0, "entry_key": bot_id, "suggestion_index": index},
                           session=text_of(suggestion.get("runSessionId"))).row(
                 "bot-suggestion", timestamp=suggestion.get("createdAt"), unit="ms", text=suggestion.get("title"),
@@ -303,9 +295,9 @@ def profile_index(src, doc, path):
     if type(doc.get("schemaVersion")) is int:
         src.version = str(doc["schemaVersion"])
     active = doc.get("activeProfileId")
-    for index, profile in enumerate(items(doc.get("profiles"))):
-        profile = mapping(profile)
-        cloud = mapping(profile.get("cloud"))
+    for index, profile in enumerate(as_list(doc.get("profiles"))):
+        profile = dict_or_empty(profile)
+        cloud = dict_or_empty(profile.get("cloud"))
         out = replace(src, location={"source_offset": 0, "entry_index": index}).row(
             "cloud-profile", timestamp=profile.get("createdAt"), unit="ms", text=profile.get("name"),
             profile_id=profile.get("id"), profile_kind=profile.get("kind"),
@@ -320,7 +312,7 @@ def cloud_session(src, doc, path):
     """``profiles/<id>/account-session.json.enc``: the Orca Cloud session, sealed with Electron safeStorage (or
     orcad's host key, or in plain text in development builds). Only the seal format and save time are exported;
     the ciphertext and any plain session are not."""
-    doc = mapping(doc)
+    doc = dict_or_empty(doc)
     out = src.row("secret-file", file_name=path.name, profile_id=path.parent.name,
                   session_format=doc.get("format"))
     return stamped(out, saved_utc=ms(doc.get("savedAt")))
@@ -391,8 +383,8 @@ def item_link(src, row, context):
 def bot_item(src, row, context):
     """``items``: the bot's to-do list (``Items`` tab): title, description, what done means, status, where it came
     from, close note and its links: pull requests, URLs, files and the dispatches that worked it."""
-    source = mapping(json_cell(row["source"]))
-    made_by = mapping(json_cell(row["made_by"]))
+    source = dict_or_empty(json_cell(row["source"]))
+    made_by = dict_or_empty(json_cell(row["made_by"]))
     links = context.get(row["uid"], {})
     out = replace(src, session=text_of(row["chat_id"])).row(
         "bot-item", timestamp=row["created_at"], unit="ms", text=row["title"], item_id=row["uid"],
@@ -408,8 +400,8 @@ def bot_item(src, row, context):
 def item_event(src, row, context):
     """``item_events``: made, edited, status, commented, linked, snoozed and unsnoozed, with the actor (a bot's chat,
     the owner or Orca). A comment's text, a status move and its note are exported; other event data by key name."""
-    actor = mapping(json_cell(row["actor"]))
-    data = mapping(json_cell(row["data"]))
+    actor = dict_or_empty(json_cell(row["actor"]))
+    data = dict_or_empty(json_cell(row["data"]))
     out = replace(src, session=text_of(actor.get("chatId"))).row(
         "bot-item-event", timestamp=row["created_at"], unit="ms", text=data.get("text") or data.get("note"),
         item_id=row["item_uid"], event_kind=row["kind"], actor_kind=actor.get("kind"), actor_bot=actor.get("botId"),
@@ -433,8 +425,8 @@ def orchestration_utc(value):
 def bot_request(src, row, context):
     """``bot_requests``: a request one bot (or a person through a connector) put to another bot, with purpose
     (status, handoff, question), depth and the original request text, and its outcome when one was recorded."""
-    record = mapping(json_cell(row["record"]))
-    outcome = mapping(context.get(row["message_id"]))
+    record = dict_or_empty(json_cell(row["record"]))
+    outcome = dict_or_empty(context.get(row["message_id"]))
     out = sqlite_row(src, "bot-request", row["created_at"], text=record.get("request"), message_id=row["message_id"],
                      root_key=row["root_key"], from_bot_id=row["from_bot_id"], from_bot_name=record.get("fromBotName"),
                      to_bot_id=row["to_bot_id"], to_bot_name=record.get("toBotName"), purpose=row["purpose"],

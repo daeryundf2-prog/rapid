@@ -5,12 +5,9 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+from ..._shared import first_url, mapping_field
 from .constants import WINDOWS_SEARCH_TABLE_MARKERS
-from .values import (
-    filename_from_path,
-    first_url,
-    mapping_field,
-)
+from .values import filename_from_path
 
 
 def build_search_content_candidates(pivots: Mapping[str, object], *, limit: int = 50) -> list[str]:

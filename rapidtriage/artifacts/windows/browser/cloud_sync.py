@@ -10,6 +10,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._shared import normalize_key, quote_sqlite_identifier
 from ..._walk import sorted_evidence_files
 from ..common import (
     isoformat_from_timestamp,
@@ -116,8 +117,8 @@ def collect_desktop_cloud_sync_row_candidates(
                     continue
                 sql = (
                     "SELECT rowid, "
-                    + ", ".join(quote_sync_identifier(column) for column in selected_columns)
-                    + f" FROM {quote_sync_identifier(table_name)} LIMIT ?"
+                    + ", ".join(quote_sqlite_identifier(column) for column in selected_columns)
+                    + f" FROM {quote_sqlite_identifier(table_name)} LIMIT ?"
                 )
                 try:
                     rows = connection.execute(sql, (DESKTOP_CLOUD_SYNC_ROW_LIMIT - emitted,)).fetchall()
@@ -348,16 +349,12 @@ def desktop_cloud_sync_selected_columns(columns: Sequence[str]) -> list[str]:
     )
     selected: list[str] = []
     for column in columns:
-        normalized = normalize_sync_name(column)
+        normalized = normalize_key(column)
         if any(term in normalized for term in wanted_terms):
             selected.append(column)
         if len(selected) >= 16:
             break
     return selected
-
-
-def normalize_sync_name(value: object) -> str:
-    return "".join(character for character in str(value).lower() if character.isalnum())
 
 
 def normalize_sync_value(value: object) -> str:
@@ -371,13 +368,13 @@ def normalize_sync_value(value: object) -> str:
 
 
 def first_sync_value(values: Mapping[str, str], names: Sequence[str]) -> str:
-    normalized_to_value = {normalize_sync_name(key): value for key, value in values.items() if value}
+    normalized_to_value = {normalize_key(key): value for key, value in values.items() if value}
     for name in names:
-        normalized = normalize_sync_name(name)
+        normalized = normalize_key(name)
         if normalized in normalized_to_value:
             return normalized_to_value[normalized]
     for name in names:
-        normalized = normalize_sync_name(name)
+        normalized = normalize_key(name)
         for key, value in normalized_to_value.items():
             if normalized in key:
                 return value
@@ -387,7 +384,7 @@ def first_sync_value(values: Mapping[str, str], names: Sequence[str]) -> str:
 def sync_timestamp_candidates(values: Mapping[str, str]) -> dict[str, str]:
     timestamps: dict[str, str] = {}
     for column, value in values.items():
-        normalized = normalize_sync_name(column)
+        normalized = normalize_key(column)
         if value and any(term in normalized for term in ("time", "date", "created", "modified", "updated")):
             timestamps[column] = normalize_sync_timestamp(value)
     return timestamps
@@ -448,7 +445,3 @@ def cloud_sync_row_risk_flags(values: Mapping[str, str], semantic_hints: Sequenc
     if re.search(r"(?i)[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", lowered):
         flags.append("cloud-account-email-candidate")
     return browser_unique_preserve_order(flags)
-
-
-def quote_sync_identifier(value: str) -> str:
-    return '"' + value.replace('"', '""') + '"'

@@ -6,11 +6,15 @@ from bisect import bisect_left
 from collections.abc import Mapping, Sequence
 
 from ....core.recovery import build_recovery_record
-from ..._shared import decode_utf16le_string, read_u32, sha256_text
+from ..._shared import (
+    decode_utf16le_string,
+    read_u32,
+    sha256_text,
+    stable_json_sha256_lossy,
+)
 from ..registry_depth import SECRET_VALUE_NAMES
 from .cells import registry_relative_to_file_offset
 from .report_grade import matrix_ids
-from .values import stable_registry_json_sha256
 
 
 def registry_recovery_evidence(
@@ -57,9 +61,9 @@ def registry_recovery_evidence(
     neighbor_context = dict(allocator_neighbor_context or {})
     if neighbor_context:
         evidence_reasons.append("allocator:neighbor-context-recorded")
-    allocator_context_hash = stable_registry_json_sha256(allocator_context)
+    allocator_context_hash = stable_json_sha256_lossy(allocator_context)
     allocator_neighbor_context_hash = (
-        stable_registry_json_sha256(neighbor_context) if neighbor_context else ""
+        stable_json_sha256_lossy(neighbor_context) if neighbor_context else ""
     )
     return {
         "candidate_kind": candidate_kind,
@@ -144,7 +148,7 @@ def registry_recovery_identity_profile(
     return {
         "profile_version": "registry-recovery-identity-profile-v1",
         "identity": identity,
-        "identity_hash": stable_registry_json_sha256(identity),
+        "identity_hash": stable_json_sha256_lossy(identity),
         "allocator_context_hash": identity["allocator_context_hash"],
         "allocator_neighbor_context_hash": identity["allocator_neighbor_context_hash"],
         "commercial_diff_required_fields": [

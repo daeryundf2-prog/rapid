@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ....core.report_grade import validation_slot
+from ..._shared import optional_text
 from ..constants import (
     MOBILE_ACTOR_REPORT_GRADE_BLOCKERS,
     MOBILE_ACTOR_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     MOBILE_CORRELATION_TRUSTED_DIFF_BLOCKERS,
 )
-from ..helpers import optional_text, sha256_text, stable_mobile_sha256, unique_non_empty
-from ..validation_plans import seal_manifest, validation_slot, validation_slot_blockers
+from ..helpers import sha256_text, stable_mobile_sha256, unique_non_empty
+from ..validation_plans import seal_manifest, validation_slot_blockers
 
 
 def build_unified_contact_call_sms_view(

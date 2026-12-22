@@ -7,6 +7,7 @@ from pathlib import Path, PureWindowsPath
 
 from ....core.artifact_profiles import cap_list_field
 from ....core.filetime import filetime_to_iso_7
+from ..._shared import filetime_to_iso, read_u16, read_u32, read_u64, stable_json_sha256
 from .constants import (
     MAX_CANDIDATES,
     MAX_FILE_REFERENCE_CANDIDATES,
@@ -30,15 +31,8 @@ from .constants import (
     PREFETCH_VOLUME_ENTRY_SIZE,
 )
 from .mam import decompress_mam_prefetch
-from .review import prefetch_stable_sha256, prefetch_validation_checks
-from .values import (
-    extract_utf16le_strings,
-    filetime_to_iso,
-    prefetch_executable_entry,
-    read_u16,
-    read_u32,
-    read_u64,
-)
+from .review import prefetch_validation_checks
+from .values import extract_utf16le_strings, prefetch_executable_entry
 
 
 def prefetch_header_hints(path: Path) -> dict[str, object]:
@@ -621,10 +615,10 @@ def prefetch_section_bounds_profile(
     }
     if compression_probe.get("detected") and not decompressed:
         profile["bounds_status"] = "compressed-not-decompressed"
-        profile["section_profile_hash"] = prefetch_stable_sha256(profile)
+        profile["section_profile_hash"] = stable_json_sha256(profile)
         return profile
     if not supported:
-        profile["section_profile_hash"] = prefetch_stable_sha256(profile)
+        profile["section_profile_hash"] = stable_json_sha256(profile)
         return profile
 
     sections: list[dict[str, object]] = []
@@ -669,7 +663,7 @@ def prefetch_section_bounds_profile(
         if profile["declared_sections_within_file"]
         else "section-locators-recorded"
     )
-    profile["section_profile_hash"] = prefetch_stable_sha256(profile)
+    profile["section_profile_hash"] = stable_json_sha256(profile)
     return profile
 
 

@@ -14,6 +14,7 @@ from ....core.recovery import (
     CANDIDATE_KIND_ORPHAN_RECORD,
     build_recovery_record,
 )
+from ..._shared import mapping_field
 from ..common import build_forensic_review
 from .constants import (
     MFT_REPORT_GRADE_BLOCKERS,
@@ -39,7 +40,6 @@ from .values import (
     count_values,
     extract_path_candidates,
     extract_utf16_strings,
-    mapping_field,
     mapping_items,
 )
 

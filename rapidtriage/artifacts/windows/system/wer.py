@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
+from ..._shared import read_u16, read_u32
 from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp
 from .constants import (
@@ -248,10 +249,10 @@ def parse_minidump_header(data: bytes) -> dict[str, object]:
     """
     if len(data) < 32 or data[:4] != MINIDUMP_SIGNATURE:
         return {"minidump_parse_status": "not-minidump"}
-    version = read_u32_le(data, 4)
-    stream_count = read_u32_le(data, 8)
-    directory_rva = read_u32_le(data, 12)
-    time_date_stamp = read_u32_le(data, 20)
+    version = read_u32(data, 4)
+    stream_count = read_u32(data, 8)
+    directory_rva = read_u32(data, 12)
+    time_date_stamp = read_u32(data, 20)
     flags = int.from_bytes(data[24:32], "little")
     result: dict[str, object] = {
         "minidump_parse_status": "parsed",
@@ -269,9 +270,9 @@ def parse_minidump_header(data: bytes) -> dict[str, object]:
         if base + 12 > len(data):
             result["minidump_directory_status"] = "out-of-buffer"
             break
-        stream_type = read_u32_le(data, base)
-        size = read_u32_le(data, base + 4)
-        rva = read_u32_le(data, base + 8)
+        stream_type = read_u32(data, base)
+        size = read_u32(data, base + 4)
+        rva = read_u32(data, base + 8)
         streams.append(
             {
                 "type": stream_type,
@@ -287,42 +288,42 @@ def parse_minidump_header(data: bytes) -> dict[str, object]:
             continue
         rva, size, stream_type = int(stream["rva"]), int(stream["size"]), int(stream["type"])
         if stream_type == 7 and size >= 32:
-            architecture = read_u16_le(data, rva)
-            major, minor, build = read_u32_le(data, rva + 8), read_u32_le(data, rva + 12), read_u32_le(data, rva + 16)
+            architecture = read_u16(data, rva)
+            major, minor, build = read_u32(data, rva + 8), read_u32(data, rva + 12), read_u32(data, rva + 16)
             result.update(
                 {
                     "minidump_processor_architecture": MINIDUMP_ARCHITECTURES.get(architecture, f"0x{architecture:04x}"),
                     "minidump_processor_count": data[rva + 6],
                     "minidump_product_type": data[rva + 7],
                     "minidump_os_version": f"{major}.{minor}.{build}",
-                    "minidump_os_platform_id": read_u32_le(data, rva + 20),
-                    "minidump_csd_version": read_minidump_string(data, read_u32_le(data, rva + 24)),
+                    "minidump_os_platform_id": read_u32(data, rva + 20),
+                    "minidump_csd_version": read_minidump_string(data, read_u32(data, rva + 24)),
                 }
             )
         elif stream_type == 15 and size >= 24:
-            misc_flags = read_u32_le(data, rva + 4)
+            misc_flags = read_u32(data, rva + 4)
             if misc_flags & 0x1:
-                result["minidump_process_id"] = read_u32_le(data, rva + 8)
+                result["minidump_process_id"] = read_u32(data, rva + 8)
             if misc_flags & 0x2:
-                create_time = read_u32_le(data, rva + 12)
+                create_time = read_u32(data, rva + 12)
                 result["minidump_process_create_time"] = (
                     (UNIX_EPOCH + dt.timedelta(seconds=create_time)).isoformat() if create_time else ""
                 )
-                result["minidump_process_user_time_s"] = read_u32_le(data, rva + 16)
-                result["minidump_process_kernel_time_s"] = read_u32_le(data, rva + 20)
+                result["minidump_process_user_time_s"] = read_u32(data, rva + 16)
+                result["minidump_process_kernel_time_s"] = read_u32(data, rva + 20)
         elif stream_type == 6 and size >= 168:
             result.update(
                 {
-                    "minidump_exception_thread_id": read_u32_le(data, rva),
-                    "minidump_exception_code": f"0x{read_u32_le(data, rva + 8):08X}",
-                    "minidump_exception_flags": read_u32_le(data, rva + 12),
+                    "minidump_exception_thread_id": read_u32(data, rva),
+                    "minidump_exception_code": f"0x{read_u32(data, rva + 8):08X}",
+                    "minidump_exception_flags": read_u32(data, rva + 12),
                     "minidump_exception_address": f"0x{int.from_bytes(data[rva + 24 : rva + 32], 'little'):016X}",
                 }
             )
         elif stream_type == 3 and size >= 4:
-            result["minidump_thread_count"] = read_u32_le(data, rva)
+            result["minidump_thread_count"] = read_u32(data, rva)
         elif stream_type == 4 and size >= 4:
-            count = read_u32_le(data, rva)
+            count = read_u32(data, rva)
             modules = minidump_modules(data, rva + 4, min(count, MINIDUMP_MAX_MODULES))
             result["minidump_module_count"] = count
             result["minidump_modules"] = modules
@@ -337,19 +338,19 @@ def minidump_modules(data: bytes, offset: int, count: int) -> list[dict[str, obj
         base = offset + index * 108
         if base + 108 > len(data):
             break
-        version_ms = read_u32_le(data, base + 24 + 8)
-        version_ls = read_u32_le(data, base + 24 + 12)
+        version_ms = read_u32(data, base + 24 + 8)
+        version_ls = read_u32(data, base + 24 + 12)
         modules.append(
             {
-                "name": read_minidump_string(data, read_u32_le(data, base + 20)),
+                "name": read_minidump_string(data, read_u32(data, base + 20)),
                 "base_of_image": f"0x{int.from_bytes(data[base : base + 8], 'little'):016X}",
-                "size_of_image": read_u32_le(data, base + 8),
-                "checksum": read_u32_le(data, base + 12),
+                "size_of_image": read_u32(data, base + 8),
+                "checksum": read_u32(data, base + 12),
                 # PE TimeDateStamp; reproducible Windows builds store a hash here, not a time.
-                "time_date_stamp": read_u32_le(data, base + 16),
+                "time_date_stamp": read_u32(data, base + 16),
                 "file_version": (
                     f"{version_ms >> 16}.{version_ms & 0xFFFF}.{version_ls >> 16}.{version_ls & 0xFFFF}"
-                    if read_u32_le(data, base + 24) == 0xFEEF04BD
+                    if read_u32(data, base + 24) == 0xFEEF04BD
                     else ""
                 ),
             }
@@ -361,18 +362,10 @@ def read_minidump_string(data: bytes, rva: int) -> str:
     """MINIDUMP_STRING: u32 byte length + UTF-16LE buffer."""
     if not rva or rva + 4 > len(data):
         return ""
-    length = read_u32_le(data, rva)
+    length = read_u32(data, rva)
     if length > 0x10000 or rva + 4 + length > len(data):
         return ""
     return data[rva + 4 : rva + 4 + length].decode("utf-16le", errors="replace")
-
-
-def read_u32_le(data: bytes, offset: int) -> int:
-    return int.from_bytes(data[offset : offset + 4], "little") if 0 <= offset and offset + 4 <= len(data) else 0
-
-
-def read_u16_le(data: bytes, offset: int) -> int:
-    return int.from_bytes(data[offset : offset + 2], "little") if 0 <= offset and offset + 2 <= len(data) else 0
 
 
 UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)

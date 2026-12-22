@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 
+from ....core.report_grade import as_mapping
 from .constants import EXECUTION_DIFF_COMPARE_FIELDS, EXECUTION_TRUSTED_TOOL_HINTS
 from .srum_evidence import srum_execution_caveat
 from .validation import execution_diff_required_fields
@@ -258,7 +259,7 @@ SRUM_IDENTITY_FIELDS = (
 
 def execution_diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
     """Row details completed from their nested evidence and manifests; a field the row states itself wins."""
-    details = _mapping(row.get("details"))
+    details = as_mapping(row.get("details"))
     if not details:
         return row
     payload = dict(details)
@@ -279,11 +280,11 @@ def _fill_from_hive_family(payload: dict[str, object], family: str) -> None:
             _fill_missing_sha1(payload, evidence)
     manifest = payload.get(f"{family}_row_manifest")
     if isinstance(manifest, Mapping):
-        identity = _mapping(manifest.get("row_identity"))
+        identity = as_mapping(manifest.get("row_identity"))
         _fill_missing(payload, identity, HIVE_IDENTITY_FIELDS[family])
         if family == "amcache":
             _fill_missing_sha1(payload, identity)
-        elif _mapping(manifest.get("reportability")):
+        elif as_mapping(manifest.get("reportability")):
             payload.setdefault("execution_caveat", HIVE_MANIFEST_CAVEATS[family])
 
 
@@ -302,16 +303,12 @@ def _fill_from_srum(payload: dict[str, object]) -> None:
             _fill_missing(payload, counters, COUNTER_FIELDS)
     manifest = payload.get("srum_report_citation_manifest")
     if isinstance(manifest, Mapping):
-        identity = _mapping(manifest.get("row_identity"))
+        identity = as_mapping(manifest.get("row_identity"))
         _fill_missing(payload, identity, SRUM_IDENTITY_FIELDS)
-        _fill_missing(payload, _mapping(identity.get("counter_values")), COUNTER_FIELDS)
-        reportability = _mapping(manifest.get("reportability"))
+        _fill_missing(payload, as_mapping(identity.get("counter_values")), COUNTER_FIELDS)
+        reportability = as_mapping(manifest.get("reportability"))
         if reportability:
             payload.setdefault("execution_caveat", reportability.get("semantics_warning", srum_execution_caveat("")))
-
-
-def _mapping(value: object) -> Mapping[str, object]:
-    return value if isinstance(value, Mapping) else {}
 
 
 def _fill_missing(payload: dict[str, object], source: Mapping[str, object], fields: Sequence[str]) -> None:

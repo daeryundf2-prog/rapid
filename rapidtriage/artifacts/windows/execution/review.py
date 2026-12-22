@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ..._shared import stable_json_sha256_lossy
 from ..ese import ESE_SCAN_READ_SIZE
 from .constants import (
     EXECUTION_ANALYST_REVIEW_CATALOG,
@@ -23,7 +24,7 @@ from .validation import (
     execution_reportability_decision,
     execution_validation_matrix,
 )
-from .values import bounded_execution_value, stable_execution_json_sha256
+from .values import bounded_execution_value
 
 
 def execution_native_depth_family(artifact_type: str) -> str:
@@ -207,7 +208,7 @@ def execution_native_depth_profile(
             "promote to commercial-grade only after OS-version native decode and broad fixture validation pass",
         ],
     }
-    profile["profile_sha256"] = stable_execution_json_sha256(profile)
+    profile["profile_sha256"] = stable_json_sha256_lossy(profile)
     return profile
 
 

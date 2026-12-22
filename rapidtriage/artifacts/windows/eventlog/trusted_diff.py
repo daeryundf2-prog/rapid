@@ -6,14 +6,16 @@ import hashlib
 import html
 import re
 from collections import Counter, defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
+from ..._shared import mapping_field
+from ..row_values import keyed_rows
 from .constants import (
     EVTX_TRUSTED_DIFF_COMPARE_FIELDS,
     EVTX_TRUSTED_DIFF_IDENTITY_FIELDS,
     TRUSTED_EVTX_TOOL_HINTS,
 )
-from .values import list_field, mapping_field
+from .values import list_field
 
 
 def evtx_commercial_blocker_analysis(blockers: Sequence[object]) -> list[dict[str, object]]:
@@ -197,8 +199,8 @@ def build_evtx_message_rendering_diff(
     """Compare rendered EVTX messages against Event Viewer or trusted parser exports."""
 
     tool_name = str(trusted_tool or "").strip()
-    rapid_by_key = _keyed_rows(rapid_records, _normalize_evtx_message_record)
-    trusted_by_key = _keyed_rows(trusted_records, _normalize_evtx_message_record)
+    rapid_by_key = keyed_rows(rapid_records, _normalize_evtx_message_record)
+    trusted_by_key = keyed_rows(trusted_records, _normalize_evtx_message_record)
 
     missing_in_trusted = sorted(key for key in rapid_by_key if key not in trusted_by_key)
     extra_in_trusted = sorted(key for key in trusted_by_key if key not in rapid_by_key)
@@ -271,8 +273,8 @@ def build_evtx_recovery_corpus_diff(
     """Compare recovered/corrupt EVTX candidates with hand-labeled or second-parser offsets."""
 
     oracle_name = str(oracle or "").strip()
-    rapid_by_key = _keyed_rows(rapid_candidates, _normalize_evtx_recovery_candidate)
-    oracle_by_key = _keyed_rows(oracle_candidates, _normalize_evtx_recovery_candidate)
+    rapid_by_key = keyed_rows(rapid_candidates, _normalize_evtx_recovery_candidate)
+    oracle_by_key = keyed_rows(oracle_candidates, _normalize_evtx_recovery_candidate)
 
     missing_in_oracle = sorted(key for key in rapid_by_key if key not in oracle_by_key)
     extra_in_oracle = sorted(key for key in oracle_by_key if key not in rapid_by_key)
@@ -333,14 +335,6 @@ def _diff_status(has_evidence: bool, has_differences: bool) -> str:
 def _is_trusted_evtx_tool(tool_name: str) -> bool:
     normalized = re.sub(r"[^a-z0-9]+", "", tool_name.lower())
     return any(hint in normalized for hint in TRUSTED_EVTX_TOOL_HINTS)
-
-
-def _keyed_rows(
-    records: Sequence[Mapping[str, object]],
-    normalize: Callable[[Mapping[str, object]], tuple[str, dict[str, str]]],
-) -> dict[str, dict[str, str]]:
-    """Normalized rows by key; a later row of one key wins and rows without a key are left out."""
-    return {key: row for key, row in map(normalize, records) if key}
 
 
 def _normalize_evtx_diff_record(record: Mapping[str, object]) -> tuple[str, dict[str, str]]:

@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import open_sqlite_snapshot
-from .._shared import read_prefix, sha256_text
+from .._shared import normalize_key, read_prefix, sha256_text, sqlite_table_names
 from .._walk import sorted_evidence_files
 from .constants import (
     DESKTOP_AI_TABLE_LIMIT,
@@ -30,7 +30,6 @@ from .constants import (
 from .values import (
     first_matching_column,
     first_regex_match,
-    normalize_column,
     normalize_sqlite_time,
     optional_text,
     redact_note_preview,
@@ -38,7 +37,6 @@ from .values import (
     safe_stat,
     sqlite_rows_query,
     sqlite_table_columns,
-    sqlite_table_names,
 )
 
 
@@ -353,7 +351,7 @@ def jsonl_role_message(line: str) -> str:
 
 
 def local_llm_prompt_direction(value: str) -> str:
-    normalized = normalize_column(value)
+    normalized = normalize_key(value)
     lowered = value.lower()
     if normalized in {"user", "human", "prompt", "input"} or "user:" in lowered or "human:" in lowered:
         return "user-prompt-candidate"

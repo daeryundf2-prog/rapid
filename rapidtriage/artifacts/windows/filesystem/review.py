@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping, Sequence
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ..._shared import bounded_review_value, mapping_field
 from .constants import (
     MFT_REPORT_GRADE_BLOCKERS,
     NATIVE_SCAN_LIMIT,
@@ -16,7 +15,7 @@ from .constants import (
     USN_RECORD_SCAN_LIMIT,
     USN_REPORT_GRADE_BLOCKERS,
 )
-from .values import mapping_field, mapping_items
+from .values import mapping_items
 
 
 def ntfs_validation_matrix(checks: Mapping[str, object]) -> list[dict[str, object]]:
@@ -366,7 +365,7 @@ def ntfs_analyst_review_profile(family: str, artifact_scope: str, details: Mappi
     for pivot in catalog["primary_pivots"]:
         value = details.get(pivot)
         if value not in ("", None, [], {}):
-            source_values[pivot] = bounded_ntfs_review_value(value)
+            source_values[pivot] = bounded_review_value(value)
     failed_checks = sorted(str(key) for key, value in validation_checks.items() if not bool(value))
     blockers |= set(str(item) for item in report_grade.get("blockers", []) if str(item))
     blockers.add("mft-trusted-parser-diff-required" if family == "mft" else "usn-trusted-parser-diff-required")
@@ -392,20 +391,6 @@ def ntfs_analyst_review_profile(family: str, artifact_scope: str, details: Mappi
             "after trusted parser diff, full-volume/path-cache validation, and source citation checks."
         ),
     }
-
-
-def bounded_ntfs_review_value(value: object) -> object:
-    if isinstance(value, str):
-        return value[:1000]
-    if isinstance(value, (int, float, bool)) or value is None:
-        return value
-    try:
-        text = json.dumps(value, ensure_ascii=False, sort_keys=True)
-    except (TypeError, ValueError):
-        return str(value)[:1000]
-    if len(text) <= 2000:
-        return value
-    return {"truncated_json_preview": text[:2000], "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
 
 
 def mft_full_parser_profile(artifact_scope: str, details: Mapping[str, object]) -> dict[str, object]:

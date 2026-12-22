@@ -8,7 +8,7 @@ from itertools import chain
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import file_hashes
+from ..._shared import file_hashes, stable_json_sha256_lossy
 from ..._walk import iter_evidence_paths
 from ..registry_depth import (
     DepthStats,
@@ -55,7 +55,6 @@ from .transaction_logs import (
     registry_transaction_log_evidence,
     registry_transaction_replay_validation_profile,
 )
-from .values import stable_registry_json_sha256
 
 
 class WindowsRegistryProvider:
@@ -128,7 +127,7 @@ def collect_registry_hive(
         transaction_log_evidence = registry_transaction_log_evidence(path, hive_metadata=metadata)
         replay_validation_profile = registry_transaction_replay_validation_profile(metadata, transaction_log_evidence)
         transaction_log_evidence["replay_validation_profile"] = replay_validation_profile
-        transaction_log_evidence["replay_validation_profile_hash"] = stable_registry_json_sha256(replay_validation_profile)
+        transaction_log_evidence["replay_validation_profile_hash"] = stable_json_sha256_lossy(replay_validation_profile)
         metadata["transaction_log_evidence"] = transaction_log_evidence
         disclosure = registry_transaction_disclosure(transaction_log_evidence)
         mount = registry_hive_mount(path, hive, context)

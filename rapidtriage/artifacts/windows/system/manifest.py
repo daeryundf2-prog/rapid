@@ -7,7 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from ..._shared import read_prefix
+from ..._shared import mapping_field, read_prefix, stable_json_sha256_lossy
 from .constants import (
     PARSER_VERSION,
     SYSTEM_NATIVE_CAPABILITIES,
@@ -15,7 +15,7 @@ from .constants import (
     WMI_SCAN_LIMIT,
 )
 from .review import system_commercial_uplift_evidence, system_reportability_decision
-from .values import mapping_field, read_bounded_text, stable_windows_system_json_sha256
+from .values import read_bounded_text
 
 
 def with_system_deep_parser_manifest(artifact_family: str, details: dict[str, object]) -> dict[str, object]:
@@ -214,7 +214,7 @@ def system_deep_parser_manifest(artifact_family: str, details: Mapping[str, obje
             "attach known-answer corpus and trusted-tool diff for every critical row used in a report",
         ],
     }
-    manifest_payload["manifest_sha256"] = stable_windows_system_json_sha256(manifest_payload)
+    manifest_payload["manifest_sha256"] = stable_json_sha256_lossy(manifest_payload)
     return manifest_payload
 
 
@@ -366,7 +366,7 @@ def system_source_citation_profile(artifact_family: str, details: Mapping[str, o
         "field_citations": field_citations,
         "line_references": line_references,
         "binary_offset_references": binary_refs,
-        "semantic_identity_hash": stable_windows_system_json_sha256(semantics),
+        "semantic_identity_hash": stable_json_sha256_lossy(semantics),
         "correlation_targets": system_correlation_targets(artifact_family),
         "reportability_decision": system_reportability_decision(artifact_family, report_grade),
         "validation_summary": {
@@ -381,7 +381,7 @@ def system_source_citation_profile(artifact_family: str, details: Mapping[str, o
         **profile_payload["source_viewer_locator"],
         "source_path": "",
     }
-    profile_payload["profile_sha256"] = stable_windows_system_json_sha256(hash_payload)
+    profile_payload["profile_sha256"] = stable_json_sha256_lossy(hash_payload)
     return profile_payload
 
 
@@ -521,7 +521,7 @@ def source_line_references(
                 "field": str(citation.get("field") or ""),
                 "line_number": line_number,
                 "line_preview": line_text[:240],
-                "value_sha256": stable_windows_system_json_sha256(value),
+                "value_sha256": stable_json_sha256_lossy(value),
             }
         )
         if len(refs) >= 25:
@@ -577,7 +577,7 @@ def source_binary_offset_references(
                     "offset": offset,
                     "encoding": encoding,
                     "length": len(needle),
-                    "value_sha256": stable_windows_system_json_sha256(value),
+                    "value_sha256": stable_json_sha256_lossy(value),
                 }
             )
             break

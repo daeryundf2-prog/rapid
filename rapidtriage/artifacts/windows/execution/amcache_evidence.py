@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+from ..._shared import stable_json_sha256_lossy
 from .constants import (
     AMCACHE_ROW_CLUSTER_WINDOW_BYTES,
     EXECUTION_DIFF_COMPARE_FIELDS,
@@ -32,7 +33,6 @@ from .values import (
     looks_like_executable_path,
     normalize_execution_path,
     parse_timestamp_value,
-    stable_execution_json_sha256,
     unique_preserve_order,
 )
 
@@ -260,7 +260,7 @@ def amcache_report_citation_manifest(
         {
             "kind": "amcache-program-identity",
             "ref_id": "amcache-program-identity",
-            "normalized_path_sha256": stable_execution_json_sha256(normalized_path),
+            "normalized_path_sha256": stable_json_sha256_lossy(normalized_path),
             "sha1_candidates": row_identity["sha1_candidates"],
             "file_name": row_identity["file_name"],
         },
@@ -300,7 +300,7 @@ def amcache_report_citation_manifest(
             "format": source_format,
         },
         "row_identity": row_identity,
-        "row_identity_hash": stable_execution_json_sha256(row_identity),
+        "row_identity_hash": stable_json_sha256_lossy(row_identity),
         "citation_refs": citation_refs,
         "citation_ref_count": len(citation_refs),
         "validation_summary": {
@@ -317,7 +317,7 @@ def amcache_report_citation_manifest(
             "blockers": list(report_grade.get("blockers") or []),
         },
     }
-    manifest["manifest_sha256"] = stable_execution_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256_lossy(manifest)
     return manifest
 
 
@@ -456,7 +456,7 @@ def amcache_row_manifest(
             "format": source_format,
         },
         "row_identity": row_identity,
-        "row_identity_hash": stable_execution_json_sha256(row_identity),
+        "row_identity_hash": stable_json_sha256_lossy(row_identity),
         "schema_version_profile": dict(schema_version_profile),
         "source_viewer_locator": {
             "viewer": "registry-export" if source_format == "reg" else "source-hex",
@@ -499,7 +499,7 @@ def amcache_row_manifest(
             "native_row_decode_required_for_commercial_claims": True,
         },
     }
-    row_manifest["manifest_sha256"] = stable_execution_json_sha256(row_manifest)
+    row_manifest["manifest_sha256"] = stable_json_sha256_lossy(row_manifest)
     return row_manifest
 
 

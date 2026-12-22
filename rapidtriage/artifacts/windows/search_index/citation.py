@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ..._shared import stable_json_sha256_lossy
 from .constants import (
     PARSER_VERSION,
     QC_PREP_WINDOWS_EDB_ITEM,
@@ -12,11 +13,7 @@ from .constants import (
     WINDOWS_SEARCH_CAPABILITIES,
     WINDOWS_SEARCH_TRUSTED_TOOLS,
 )
-from .values import (
-    filename_from_path,
-    normalize_windows_search_path,
-    stable_search_json_sha256,
-)
+from .values import filename_from_path, normalize_windows_search_path
 
 
 def windows_edb_semantics_warning(artifact_scope: str) -> str:
@@ -76,7 +73,7 @@ def windows_edb_citation_refs(
         {
             "kind": "windows-edb-path-url-content",
             "ref_id": "windows-edb-path-url-content",
-            "normalized_path_sha256": stable_search_json_sha256(row_identity["normalized_path"]),
+            "normalized_path_sha256": stable_json_sha256_lossy(row_identity["normalized_path"]),
             "url": row_identity["url"],
             "content_hash": row_identity["content_hash"],
             "field_status": {
@@ -172,7 +169,7 @@ def windows_edb_report_citation_manifest(
         "normalized_path": normalized_path,
         "file_name": filename_from_path(item_path),
         "url": url,
-        "content_hash": stable_search_json_sha256(content_snippet) if content_snippet else "",
+        "content_hash": stable_json_sha256_lossy(content_snippet) if content_snippet else "",
         "timestamp": timestamp,
         "timestamp_semantics": "source-tool-export-timestamp" if artifact_scope == "source-tool-export" else "not-decoded-native-edb",
         "deleted_state": deleted_state,
@@ -233,7 +230,7 @@ def windows_edb_report_citation_manifest(
             "format": source_format,
         },
         "row_identity": row_identity,
-        "row_identity_hash": stable_search_json_sha256(row_identity),
+        "row_identity_hash": stable_json_sha256_lossy(row_identity),
         "citation_refs": citation_refs,
         "citation_ref_count": len(citation_refs),
         "trusted_diff_contract": windows_edb_trusted_diff_contract(artifact_scope),
@@ -257,5 +254,5 @@ def windows_edb_report_citation_manifest(
             ),
         },
     }
-    manifest["manifest_sha256"] = stable_search_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256_lossy(manifest)
     return manifest

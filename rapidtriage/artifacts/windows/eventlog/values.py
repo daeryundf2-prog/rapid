@@ -4,20 +4,14 @@ from __future__ import annotations
 
 import datetime as dt
 import functools
-import json
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.filetime import event_timestamp_utc_ticks
 from ....core.models import ArtifactRecord
-from ..._shared import decode_utf16le_string, sha256_text
+from ..._shared import decode_utf16le_string
 from .constants import EVTX_RECORD_STATE_LIVE, MAX_NATIVE_EVTX_STRINGS, PROVIDER_NAME
-
-
-def stable_eventlog_json_sha256(value: Mapping[str, object] | Sequence[object] | str) -> str:
-    return sha256_text(json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")))
-
 
 EVTX_FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
 # Slack/out-of-range guard: FILETIME values before 1980-01-01 or later than
@@ -214,16 +208,6 @@ def unique_texts(values: Sequence[str]) -> list[str]:
     return output
 
 
-def regex_text_candidates(strings: Sequence[str], pattern: re.Pattern[str]) -> list[str]:
-    candidates: list[str] = []
-    for value in strings:
-        for match in pattern.finditer(value):
-            candidate = match.group(0).rstrip(".,);]")
-            if candidate not in candidates:
-                candidates.append(candidate)
-    return candidates
-
-
 def first_matching_string(values: Sequence[str], *needles: str) -> str:
     lowered_needles = [needle.lower() for needle in needles if needle]
     for value in values:
@@ -245,12 +229,6 @@ def _normalize_key_text(text: str) -> str:
     # Event field names repeat across every event; memoizing keeps the
     # per-event first_data_text() lookups off the regex engine.
     return _NON_ALNUM_KEY_RE.sub("", text.lower())
-
-
-def mapping_field(source: Mapping[str, object], key: str) -> Mapping[str, object]:
-    """``source[key]`` when it is a mapping, else an empty one."""
-    value = source.get(key)
-    return value if isinstance(value, Mapping) else {}
 
 
 def list_field(source: Mapping[str, object], key: str) -> list[object]:

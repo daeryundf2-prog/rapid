@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
+from .._shared import mapping_field
 from .constants import (
     MEDIA_NATIVE_CAPABILITIES,
     MEDIA_REPORT_GRADE_BLOCKERS,
@@ -14,7 +15,6 @@ from .constants import (
     MEDIA_TRUSTED_DIFF_CHECKS,
     MEDIA_TRUSTED_TOOLS,
 )
-from .values import mapping_field
 
 
 def media_report_grade_assessment() -> dict[str, object]:

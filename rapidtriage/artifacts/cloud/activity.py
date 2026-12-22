@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from .._shared import normalize_key, optional_text
 from .classification import (
     infer_iaas_provider,
     is_m365_unified_audit_row,
@@ -19,10 +20,8 @@ from .values import (
     e7_to_decimal,
     first_value,
     nested_value,
-    normalize_key,
     normalize_products,
     normalize_timestamp,
-    optional_text,
     preview_json,
 )
 

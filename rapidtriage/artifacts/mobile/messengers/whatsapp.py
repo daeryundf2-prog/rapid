@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.report_grade import as_list, as_mapping
+from ..._shared import optional_text
 from ..constants import (
     WHATSAPP_REPORT_GRADE_BLOCKERS,
     WHATSAPP_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -13,9 +15,6 @@ from ..helpers import (
     classify_whatsapp_media,
     first_value,
     is_whatsapp_jid,
-    list_or_empty,
-    mapping_or_empty,
-    optional_text,
     source_record_id,
     whatsapp_actor_shape,
 )
@@ -126,9 +125,9 @@ def build_whatsapp_parser_manifest(
     details: Mapping[str, object],
 ) -> dict[str, object]:
     """WhatsApp-specific review manifest for exports and msgstore inventory."""
-    message_profile = mapping_or_empty(details.get("whatsapp_message_review_profile"))
-    database_profile = mapping_or_empty(details.get("whatsapp_database_review_profile"))
-    validation = mapping_or_empty(details.get("validation_checks"))
+    message_profile = as_mapping(details.get("whatsapp_message_review_profile"))
+    database_profile = as_mapping(details.get("whatsapp_database_review_profile"))
+    validation = as_mapping(details.get("validation_checks"))
     table_inventory = table_inventory_by_column(
         details,
         "jid_column_candidates",
@@ -226,13 +225,13 @@ def build_whatsapp_report_grade_validation_plan(
     source_path: Path,
     details: Mapping[str, object],
 ) -> dict[str, object]:
-    parser_manifest = mapping_or_empty(details.get("whatsapp_parser_manifest"))
-    messenger_manifest = mapping_or_empty(details.get("messenger_export_framework_manifest"))
-    message_profile = mapping_or_empty(details.get("whatsapp_message_review_profile"))
-    database_profile = mapping_or_empty(details.get("whatsapp_database_review_profile"))
-    row_citation = mapping_or_empty(parser_manifest.get("row_citation"))
-    source_locator = mapping_or_empty(row_citation.get("source_viewer_locator"))
-    table_summaries = list_or_empty(details.get("table_summaries"))
+    parser_manifest = as_mapping(details.get("whatsapp_parser_manifest"))
+    messenger_manifest = as_mapping(details.get("messenger_export_framework_manifest"))
+    message_profile = as_mapping(details.get("whatsapp_message_review_profile"))
+    database_profile = as_mapping(details.get("whatsapp_database_review_profile"))
+    row_citation = as_mapping(parser_manifest.get("row_citation"))
+    source_locator = as_mapping(row_citation.get("source_viewer_locator"))
+    table_summaries = as_list(details.get("table_summaries"))
     source_sha256 = optional_text(source_hashes.get("sha256"))
     message_hash_present = bool(optional_text(details.get("message_text_sha256")))
     jid_or_media_present = bool(

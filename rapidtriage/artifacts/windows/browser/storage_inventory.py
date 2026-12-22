@@ -9,6 +9,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..._shared import mapping_field, read_prefix, stable_json_sha256
 from ..._walk import iter_evidence_paths
 from ..common import isoformat_from_timestamp, open_sqlite_snapshot
 from .constants import (
@@ -29,14 +30,7 @@ from .constants import (
     QC_PREP_BROWSER_SESSION_CONTRACT,
     QC_PREP_BROWSER_SESSION_ITEM,
 )
-from .values import (
-    SQLITE_HEADER,
-    count_field,
-    file_hashes,
-    mapping_field,
-    relative_profile_path,
-    stable_browser_sha256,
-)
+from .values import SQLITE_HEADER, count_field, file_hashes, relative_profile_path
 
 
 def source_context_profiles(storage_inventory: Sequence[Mapping[str, object]]) -> list[Mapping[str, object]]:
@@ -152,7 +146,7 @@ def build_browser_storage_citation_manifest(
         },
         "validation_status": "inventory-implemented-validation-required",
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256(manifest)
     return manifest
 
 
@@ -271,7 +265,7 @@ def build_browser_storage_depth_manifest(
             "attach Hindsight/BrowserHistoryView/Velociraptor or browser-native trusted diff for critical rows",
         ],
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256(manifest)
     return manifest
 
 
@@ -326,7 +320,7 @@ def browser_storage_row_citation(
     }
     return {
         **citation_payload,
-        "row_hash": stable_browser_sha256(citation_payload),
+        "row_hash": stable_json_sha256(citation_payload),
         "source_viewer_locator": {
             "viewer": "file" if not bool(row.get("is_file")) else "sqlite-or-file",
             "profile_dir": str(profile_dir.resolve()),
@@ -526,7 +520,7 @@ def browser_storage_source_context_profile(
     for entry in hash_payload["entries"]:
         if isinstance(entry, dict):
             entry["source_path"] = ""
-    profile["profile_sha256"] = stable_browser_sha256(hash_payload)
+    profile["profile_sha256"] = stable_json_sha256(hash_payload)
     return profile
 
 
@@ -540,7 +534,7 @@ def browser_storage_source_entry(
         stat = file_path.stat()
     except OSError:
         stat = None
-    header = read_browser_prefix(file_path, min(MAX_BROWSER_STORAGE_CONTEXT_BYTES, 4096))
+    header = read_prefix(file_path, min(MAX_BROWSER_STORAGE_CONTEXT_BYTES, 4096))
     entry: dict[str, object] = {
         "relative_path": relative_profile_path(profile_dir, file_path),
         "source_path": str(file_path.resolve()),
@@ -566,18 +560,10 @@ def browser_storage_source_entry(
     structured_preview = browser_structured_preview_context(file_path, header)
     if structured_preview:
         entry["structured_preview"] = structured_preview
-    entry["entry_hash"] = stable_browser_sha256(
+    entry["entry_hash"] = stable_json_sha256(
         {key: value for key, value in entry.items() if key != "source_path"}
     )
     return entry
-
-
-def read_browser_prefix(path: Path, limit: int) -> bytes:
-    try:
-        with path.open("rb") as handle:
-            return handle.read(limit)
-    except OSError:
-        return b""
 
 
 def browser_storage_file_kind(path: Path, header: bytes) -> str:

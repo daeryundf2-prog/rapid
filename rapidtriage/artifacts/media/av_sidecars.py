@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
 from ...core.submission import compute_hashes
+from .._shared import mapping_field
 from .constants import AV_EXTENSIONS, CODEC_METADATA_SIDECAR_MAX_BYTES
 from .pixels import preview_image_profile
 from .text_sidecars import (
@@ -16,7 +17,7 @@ from .text_sidecars import (
     ocr_sidecar_candidates,
     translation_sidecar_candidates,
 )
-from .values import mapping_field, parse_float, parse_int
+from .values import parse_float, parse_int
 
 
 def media_preview_candidates(path: Path) -> Iterator[Path]:

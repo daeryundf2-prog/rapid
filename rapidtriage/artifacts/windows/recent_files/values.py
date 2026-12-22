@@ -3,15 +3,15 @@
 from __future__ import annotations
 
 import hashlib
-import json
 import os
 import re
 import struct
 import uuid
-from collections.abc import Iterable, Mapping
-from datetime import datetime, timedelta, timezone
+from collections.abc import Iterable
+from datetime import datetime, timezone
 
 from ....core.filetime import filetime_to_iso_7
+from ..._shared import filetime_to_iso
 from .constants import LNK_CLSID
 
 # Path scans stop at any control character (e.g. the 0x1A count prefix of the next StringData
@@ -59,19 +59,7 @@ def uuid_v1_time(raw: bytes) -> str:
         return ""
     # 1582-10-15 -> 1601-01-01 is 18 years + leap days = 5748192000000000 ticks.
     filetime = value.time - 5_748_192_000_000_000
-    return windows_filetime_to_iso(filetime) if filetime > 0 else ""
-
-
-def mapping_field(row: Mapping[str, object], key: str) -> Mapping[str, object]:
-    """``row[key]`` when it holds a mapping, else an empty dict."""
-    value = row.get(key)
-    return value if isinstance(value, Mapping) else {}
-
-
-def recent_stable_sha256(value: object) -> str:
-    return hashlib.sha256(
-        json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    return filetime_to_iso(filetime) if filetime > 0 else ""
 
 
 def decode_destlist_hostname(raw: bytes) -> tuple[str, str]:
@@ -158,10 +146,6 @@ def first_non_empty(*values: object) -> str:
     return ""
 
 
-def flag_names(value: int, names: dict[int, str]) -> list[str]:
-    return [name for flag, name in names.items() if value & flag]
-
-
 def format_guid_le(data: bytes) -> str:
     if len(data) != 16:
         return ""
@@ -176,21 +160,8 @@ def filetime_100ns_fields(name: str, value: int) -> dict[str, object]:
     return {f"{name}_100ns": filetime_to_iso_7(value) or "", f"{name}_filetime": value}
 
 
-def windows_filetime_to_iso(value: int) -> str:
-    """FILETIME -> ISO-8601 UTC with integer arithmetic (no float, pre-1970 safe)."""
-    if value <= 0:
-        return ""
-    try:
-        return (FILETIME_EPOCH + timedelta(microseconds=value // 10)).isoformat()
-    except OverflowError:
-        return ""
-
-
-FILETIME_EPOCH = datetime(1601, 1, 1, tzinfo=timezone.utc)
-
-
 def plausible_filetime_to_iso(value: int) -> str:
-    timestamp = windows_filetime_to_iso(value)
+    timestamp = filetime_to_iso(value)
     if not timestamp:
         return ""
     try:

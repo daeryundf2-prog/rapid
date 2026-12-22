@@ -9,6 +9,7 @@ from ....core.models import ArtifactRecord
 from ..._shared import file_hashes
 from ..common import build_forensic_review
 from ..registry import read_u32
+from ..registry.values import filetime_to_iso_ticks
 from .constants import (
     EXECUTION_NATIVE_CAPABILITIES,
     MAX_NATIVE_SHIMCACHE_SCAN_BYTES,
@@ -48,7 +49,6 @@ from .validation import (
     execution_risk_flags,
     execution_validation_matrix,
 )
-from .values import filetime_to_iso
 
 
 def collect_native_shimcache_system_hives(root: Path) -> Iterable[ArtifactRecord]:
@@ -332,13 +332,13 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
                 low = read_u32(body, cursor + 12)
                 high = read_u32(body, cursor + 16)
                 entry["exec_flag"] = bool(flags & 0x2)
-                entry["last_mod_date"] = filetime_to_iso((high << 32) | low)
+                entry["last_mod_date"] = filetime_to_iso_ticks((high << 32) | low)
         else:
             if cursor + 8 <= len(body):
                 low = read_u32(body, cursor)
                 high = read_u32(body, cursor + 4)
                 if low + high:
-                    entry["last_mod_date"] = filetime_to_iso((high << 32) | low)
+                    entry["last_mod_date"] = filetime_to_iso_ticks((high << 32) | low)
                 else:
                     position = entry_start + entry_len
                     continue

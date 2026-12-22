@@ -4,6 +4,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ...core.forensic_accuracy import build_accuracy_gate
+from ...core.report_grade import as_list, as_mapping
+from .._shared import optional_text
 from ..review import build_forensic_review
 from .constants import (
     FUNCTIONAL_EXPANSION_BATCH_ID,
@@ -20,13 +22,10 @@ from .constants import (
     PARSER_VERSION,
 )
 from .helpers import (
-    list_or_empty,
-    mapping_or_empty,
     mobile_artifact_goal,
     mobile_commercial_gap_ids,
     mobile_validation_matrix,
     normalize_keys,
-    optional_text,
     source_record_id,
 )
 from .manifests import (
@@ -215,8 +214,8 @@ def _vendor_import_profile(
     details: Mapping[str, object],
     trusted_diff: Mapping[str, object],
 ) -> dict[str, object]:
-    vendor_import_manifest = mapping_or_empty(details.get("mobile_vendor_import_manifest"))
-    vendor_schema_mapper_manifest = mapping_or_empty(details.get("mobile_vendor_schema_mapper_manifest"))
+    vendor_import_manifest = as_mapping(details.get("mobile_vendor_import_manifest"))
+    vendor_schema_mapper_manifest = as_mapping(details.get("mobile_vendor_schema_mapper_manifest"))
     return {
         "batch_id": FUNCTIONAL_EXPANSION_BATCH_ID,
         "item_number": 52,
@@ -274,11 +273,11 @@ def _vendor_import_profile(
 def _ios_backup_keychain_profile(
     artifact_type: str, validation_checks: Mapping[str, object], details: Mapping[str, object]
 ) -> dict[str, object]:
-    ios_parser_manifest = mapping_or_empty(details.get("ios_backup_parser_manifest"))
-    ios_deep_parser_manifest = mapping_or_empty(details.get("ios_backup_deep_parser_manifest"))
-    ios_validation_plan = mapping_or_empty(details.get("ios_backup_report_grade_validation_plan"))
-    ios_keychain_deep_manifest = mapping_or_empty(details.get("ios_keychain_deep_inventory_manifest"))
-    ios_keychain_validation_plan = mapping_or_empty(details.get("ios_keychain_report_grade_validation_plan"))
+    ios_parser_manifest = as_mapping(details.get("ios_backup_parser_manifest"))
+    ios_deep_parser_manifest = as_mapping(details.get("ios_backup_deep_parser_manifest"))
+    ios_validation_plan = as_mapping(details.get("ios_backup_report_grade_validation_plan"))
+    ios_keychain_deep_manifest = as_mapping(details.get("ios_keychain_deep_inventory_manifest"))
+    ios_keychain_validation_plan = as_mapping(details.get("ios_keychain_report_grade_validation_plan"))
     return {
         "batch_id": FUNCTIONAL_EXPANSION_BATCH_ID,
         "item_number": 53,
@@ -438,15 +437,15 @@ def mobile_commercial_uplift_evidence(
         if isinstance(details.get("mobile_trusted_diff"), Mapping)
         else {"status": "not-attached", "commercial_grade_evidence": False}
     )
-    source_profile = mapping_or_empty(details.get("mobile_export_source_profile"))
-    vendor_import_manifest = mapping_or_empty(details.get("mobile_vendor_import_manifest"))
-    vendor_schema_mapper_manifest = mapping_or_empty(details.get("mobile_vendor_schema_mapper_manifest"))
-    vendor_validation_plan = mapping_or_empty(details.get("mobile_vendor_export_validation_plan"))
-    ios_parser_manifest = mapping_or_empty(details.get("ios_backup_parser_manifest"))
-    ios_deep_parser_manifest = mapping_or_empty(details.get("ios_backup_deep_parser_manifest"))
-    ios_validation_plan = mapping_or_empty(details.get("ios_backup_report_grade_validation_plan"))
-    ios_keychain_deep_manifest = mapping_or_empty(details.get("ios_keychain_deep_inventory_manifest"))
-    ios_keychain_validation_plan = mapping_or_empty(details.get("ios_keychain_report_grade_validation_plan"))
+    source_profile = as_mapping(details.get("mobile_export_source_profile"))
+    vendor_import_manifest = as_mapping(details.get("mobile_vendor_import_manifest"))
+    vendor_schema_mapper_manifest = as_mapping(details.get("mobile_vendor_schema_mapper_manifest"))
+    vendor_validation_plan = as_mapping(details.get("mobile_vendor_export_validation_plan"))
+    ios_parser_manifest = as_mapping(details.get("ios_backup_parser_manifest"))
+    ios_deep_parser_manifest = as_mapping(details.get("ios_backup_deep_parser_manifest"))
+    ios_validation_plan = as_mapping(details.get("ios_backup_report_grade_validation_plan"))
+    ios_keychain_deep_manifest = as_mapping(details.get("ios_keychain_deep_inventory_manifest"))
+    ios_keychain_validation_plan = as_mapping(details.get("ios_keychain_report_grade_validation_plan"))
     functional_priority_profiles = mobile_functional_expansion_profiles(
         artifact_type=artifact_type,
         source_tool=source_tool,
@@ -507,10 +506,10 @@ def mobile_commercial_uplift_evidence(
                 vendor_validation_plan.get("manifest_sha256")
             ),
             "mobile_vendor_export_validation_ready_slot_count": len(
-                list_or_empty(vendor_validation_plan.get("ready_slot_ids"))
+                as_list(vendor_validation_plan.get("ready_slot_ids"))
             ),
             "mobile_vendor_export_validation_blocking_slot_count": len(
-                list_or_empty(vendor_validation_plan.get("blocking_slot_ids"))
+                as_list(vendor_validation_plan.get("blocking_slot_ids"))
             ),
             "ios_backup_parser_manifest_hash": optional_text(ios_parser_manifest.get("manifest_sha256")),
             "ios_backup_source_locator_present": isinstance(
@@ -526,10 +525,10 @@ def mobile_commercial_uplift_evidence(
                 ios_validation_plan.get("manifest_sha256")
             ),
             "ios_backup_report_grade_validation_ready_slot_count": len(
-                list_or_empty(ios_validation_plan.get("ready_slot_ids"))
+                as_list(ios_validation_plan.get("ready_slot_ids"))
             ),
             "ios_backup_report_grade_validation_blocking_slot_count": len(
-                list_or_empty(ios_validation_plan.get("blocking_slot_ids"))
+                as_list(ios_validation_plan.get("blocking_slot_ids"))
             ),
             "ios_keychain_deep_inventory_manifest_hash": optional_text(
                 ios_keychain_deep_manifest.get("manifest_sha256")
@@ -541,10 +540,10 @@ def mobile_commercial_uplift_evidence(
                 ios_keychain_validation_plan.get("manifest_sha256")
             ),
             "ios_keychain_report_grade_validation_ready_slot_count": len(
-                list_or_empty(ios_keychain_validation_plan.get("ready_slot_ids"))
+                as_list(ios_keychain_validation_plan.get("ready_slot_ids"))
             ),
             "ios_keychain_report_grade_validation_blocking_slot_count": len(
-                list_or_empty(ios_keychain_validation_plan.get("blocking_slot_ids"))
+                as_list(ios_keychain_validation_plan.get("blocking_slot_ids"))
             ),
             "vendor_export_manifest_present": bool(source_profile.get("vendor_export_manifest_present")),
             "vendor_tool_version": source_profile.get("vendor_tool_version"),
@@ -719,7 +718,7 @@ def _vendor_export_checks(
     record_id: str,
     details: Mapping[str, object],
 ) -> list[str]:
-    validation = mapping_or_empty(details.get("validation_checks"))
+    validation = as_mapping(details.get("validation_checks"))
     satisfied = []
     if source_tool and source_format and PARSER_VERSION:
         satisfied.append("source tool/version/profile detection")
@@ -736,15 +735,15 @@ def _vendor_export_checks(
     satisfied.extend(_manifest_checks(details, "mobile_vendor_import_manifest", "mobile vendor import manifest", "mobile vendor source row locator"))
     satisfied.extend(_manifest_checks(details, "mobile_vendor_schema_mapper_manifest", "vendor schema mapper manifest", "vendor schema mapper source locator"))
     satisfied.extend(_plan_checks(details, "mobile_vendor_export_validation_plan", "vendor export validation plan", "vendor export validation ready slots"))
-    if mapping_or_empty(details.get("mobile_schema_compatibility_matrix")).get("matrix_rows"):
+    if as_mapping(details.get("mobile_schema_compatibility_matrix")).get("matrix_rows"):
         satisfied.append("mobile schema compatibility matrix")
-    if mapping_or_empty(details.get("mobile_trusted_diff")).get("status") == "pass":
+    if as_mapping(details.get("mobile_trusted_diff")).get("status") == "pass":
         satisfied.append("trusted vendor mobile export diff pass")
     return satisfied
 
 
 def _ios_backup_checks(artifact_type: str, details: Mapping[str, object]) -> list[str]:
-    validation = mapping_or_empty(details.get("validation_checks"))
+    validation = as_mapping(details.get("validation_checks"))
     satisfied = []
     if details.get("file_id") and details.get("domain") and details.get("logical_path"):
         satisfied.append("Manifest.db domain/fileID mapping")
@@ -755,7 +754,7 @@ def _ios_backup_checks(artifact_type: str, details: Mapping[str, object]) -> lis
     satisfied.extend(_manifest_checks(details, "ios_backup_parser_manifest", "iOS backup parser manifest", "iOS backup source locator"))
     satisfied.extend(_manifest_checks(details, "ios_backup_deep_parser_manifest", "iOS backup deep parser manifest", "iOS backup deep parser source locator"))
     satisfied.extend(_plan_checks(details, "ios_backup_report_grade_validation_plan", "iOS backup report-grade validation plan", "iOS backup validation ready slots"))
-    if mapping_or_empty(details.get("mobile_schema_compatibility_matrix")).get("matrix_rows"):
+    if as_mapping(details.get("mobile_schema_compatibility_matrix")).get("matrix_rows"):
         satisfied.append("mobile schema compatibility matrix")
     if artifact_type == "ios-backup-source" and validation.get("manifest_db_present"):
         satisfied.append("Manifest.db domain/fileID mapping")
@@ -767,13 +766,13 @@ def _ios_backup_checks(artifact_type: str, details: Mapping[str, object]) -> lis
         satisfied.append("app database schema detection")
     if details.get("commercial_grade_blockers"):
         satisfied.append("deleted-record limitation warning")
-    if mapping_or_empty(details.get("mobile_trusted_diff")).get("status") == "pass":
+    if as_mapping(details.get("mobile_trusted_diff")).get("status") == "pass":
         satisfied.append("trusted iOS backup manifest diff pass")
     return satisfied
 
 
 def _ios_keychain_checks(details: Mapping[str, object]) -> list[str]:
-    validation = mapping_or_empty(details.get("validation_checks"))
+    validation = as_mapping(details.get("validation_checks"))
     satisfied = []
     if validation.get("values_redacted") and not validation.get("secrets_extracted"):
         satisfied.append("secret values redacted by default")
@@ -786,14 +785,14 @@ def _ios_keychain_checks(details: Mapping[str, object]) -> list[str]:
     authority_gate = details.get("ios_keychain_authority_gate")
     if isinstance(authority_gate, Mapping) and authority_gate.get("secret_reveal_allowed") is False:
         satisfied.append("secret reveal authority profile")
-    if list_or_empty(details.get("table_summaries")) or validation.get("opened_readonly"):
+    if as_list(details.get("table_summaries")) or validation.get("opened_readonly"):
         satisfied.append("record count/table inventory")
     satisfied.extend(_manifest_checks(details, "ios_backup_parser_manifest", "iOS backup parser manifest", "iOS keychain source locator"))
     satisfied.extend(_manifest_checks(details, "ios_keychain_deep_inventory_manifest", "iOS keychain deep inventory manifest", "iOS keychain deep inventory source locator"))
     satisfied.extend(_plan_checks(details, "ios_keychain_report_grade_validation_plan", "iOS keychain report-grade validation plan", "iOS keychain validation ready slots"))
     if details.get("controlled_reveal_audit"):
         satisfied.append("audit log for any controlled reveal")
-    if mapping_or_empty(details.get("mobile_trusted_diff")).get("status") == "pass":
+    if as_mapping(details.get("mobile_trusted_diff")).get("status") == "pass":
         satisfied.append("trusted iOS keychain inventory diff pass")
     return satisfied
 

@@ -2,9 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .detect import (
-    trusted_field_reader,
-)
+from .._shared import trusted_field_reader
 
 
 def index_mobile_trusted_rows(rows: list[Mapping[str, object]]) -> dict[str, dict[str, str]]:

@@ -6,6 +6,7 @@ import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..._shared import read_prefix
 from ...mobile.helpers import (
     chat_table_is_message_candidate,
     safe_sqlite_identifier,
@@ -23,12 +24,12 @@ from .classify import (
     parse_chat_time,
 )
 from .file_stores import read_encrypted_store
-from .files import SQLITE_HEADER, _read_head, _snapshot_size
+from .files import SQLITE_HEADER, _snapshot_size
 from .vocabulary import CONTACT_STRONG_KEYS
 
 
 def read_sqlite_store(run: AppRun, path: Path) -> None:
-    header = _read_head(path, 16)
+    header = read_prefix(path, 16)
     if header != SQLITE_HEADER:
         read_encrypted_store(run, path)
         return

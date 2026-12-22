@@ -9,11 +9,11 @@ from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from ..._shared import normalize_key, stable_json_sha256
 from ..common import isoformat_from_timestamp
 from .ai_storage import role_to_direction, useful_conversation_text
 from .constants import MAX_AI_CONVERSATION_ROWS
 from .urls import detect_ai_service
-from .values import normalize_key, stable_browser_sha256
 
 CONVERSATION_CHILD_KEYS = ("mapping", "messages", "chat_messages", "turns", "items", "conversations", "conversation")
 
@@ -317,7 +317,7 @@ def build_ai_export_row(
         "export_schema": "service-export-json",
         "export_schema_profile": dict(export_schema_profile),
         "export_schema_id": str(export_schema_profile.get("schema_id") or ""),
-        "row_citation_hash": stable_browser_sha256(row_citation_material),
+        "row_citation_hash": stable_json_sha256(row_citation_material),
         "evidence_note": "Recovered from a service export JSON/JSONL file; verify provider schema/version and account scope before reporting completeness.",
     }
 

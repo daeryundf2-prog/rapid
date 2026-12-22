@@ -5,13 +5,13 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping, Sequence
 
+from ..._shared import mapping_field
 from .mft_attributes import parse_mft_attributes
 from .mft_timestamps import mft_timestamp_validation
 from .values import (
     extract_path_candidates,
     extract_utf16_strings,
     int_from,
-    mapping_field,
     mapping_items,
 )
 

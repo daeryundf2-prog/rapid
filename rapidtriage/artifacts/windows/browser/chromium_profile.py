@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ..._shared import mapping_field
 from .chromium_autofill import chromium_login_reader, chromium_web_data_reader
 from .chromium_history import (
     chromium_favicon_reader,
@@ -29,7 +30,6 @@ from .values import (
     browser_int,
     chromium_transition_profile,
     first_existing,
-    mapping_field,
     webkit_micros_to_iso,
 )
 

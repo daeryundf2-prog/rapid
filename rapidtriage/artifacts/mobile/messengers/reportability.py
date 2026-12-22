@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ....core.report_grade import as_list, as_mapping
+from ..._shared import optional_text
 from ...review import build_forensic_review
 from ..constants import (
     CHAT_APP_GAP_IDS,
@@ -14,13 +16,7 @@ from ..constants import (
     MAX_SQLITE_TABLES,
 )
 from ..detect import service_family
-from ..helpers import (
-    chat_app_blockers,
-    chat_app_gap_ids,
-    list_or_empty,
-    mapping_or_empty,
-    optional_text,
-)
+from ..helpers import chat_app_blockers, chat_app_gap_ids
 from ..validation_plans import manifest_refs
 from .service_profiles import (
     MESSENGER_KEY_PREFIXES,
@@ -101,7 +97,7 @@ def chat_app_commercial_uplift_evidence(
     issue_matrix = [
         item for item in details.get("chat_app_issue_matrix") or [] if isinstance(item, Mapping)
     ]
-    table_summaries = list_or_empty(details.get("table_summaries"))
+    table_summaries = as_list(details.get("table_summaries"))
     objectives = {
         31: "Expose KakaoTalk export/database evidence, BigBang compatibility state, and schema/encryption/deleted-record blockers.",
         32: "Expose WhatsApp export/database evidence, msgstore/contact/media pivots, and crypt/deleted-row blockers.",
@@ -128,7 +124,7 @@ def chat_app_commercial_uplift_evidence(
         if isinstance(details.get("chat_app_trusted_diff"), Mapping)
         else {"status": "not-attached", "commercial_grade_evidence": False}
     )
-    messenger_manifest = mapping_or_empty(details.get("messenger_export_framework_manifest"))
+    messenger_manifest = as_mapping(details.get("messenger_export_framework_manifest"))
     source_refs.extend(manifest_refs(details, MESSENGER_MANIFEST_REFS))
     return {
         "batch_id": "commercial-uplift-031-035",
@@ -170,7 +166,7 @@ def chat_app_commercial_uplift_evidence(
             "table_summary_count": len(table_summaries),
             "messenger_export_framework_manifest_hash": optional_text(messenger_manifest.get("manifest_sha256")),
             "messenger_row_citation_present": bool(
-                mapping_or_empty(messenger_manifest.get("row_citation")).get("row_hash")
+                as_mapping(messenger_manifest.get("row_citation")).get("row_hash")
             ),
             "messenger_table_citation_count": int(messenger_manifest.get("table_citation_count") or 0),
             **_service_manifest_controls(details),
@@ -201,7 +197,7 @@ def _service_manifest_controls(details: Mapping[str, object]) -> dict[str, objec
                 f"{prefix}_report_grade_validation_blocking_slot_count": int(plan.get("blocking_slot_count") or 0),
                 f"{prefix}_source_row_citation_present": bool(row_citation.get("row_hash")),
                 f"{prefix}_review_viewer_controls_present": bool(
-                    mapping_or_empty(manifest.get("large_data_controls")).get("viewer_default")
+                    as_mapping(manifest.get("large_data_controls")).get("viewer_default")
                 ),
             }
         )
@@ -220,9 +216,9 @@ def messenger_export_functional_profile(
     failed_issue_matrix_ids: list[str],
     trusted_diff: Mapping[str, object],
 ) -> dict[str, object]:
-    table_summaries = list_or_empty(details.get("table_summaries"))
-    messenger_manifest = mapping_or_empty(details.get("messenger_export_framework_manifest"))
-    row_citation = mapping_or_empty(messenger_manifest.get("row_citation"))
+    table_summaries = as_list(details.get("table_summaries"))
+    messenger_manifest = as_mapping(details.get("messenger_export_framework_manifest"))
+    row_citation = as_mapping(messenger_manifest.get("row_citation"))
     service_records = _service_records(details)
     failed_checks: list[str] = []
     if not service or service not in CHAT_APP_GAP_IDS:
@@ -319,9 +315,9 @@ def _service_records(
     """Parser manifest, validation plan and row citation of each messenger family, empty when not attached."""
     records = {}
     for prefix in MESSENGER_KEY_PREFIXES:
-        manifest = mapping_or_empty(details.get(f"{prefix}_parser_manifest"))
-        plan = mapping_or_empty(details.get(f"{prefix}_report_grade_validation_plan"))
-        records[prefix] = (manifest, plan, mapping_or_empty(manifest.get("row_citation")))
+        manifest = as_mapping(details.get(f"{prefix}_parser_manifest"))
+        plan = as_mapping(details.get(f"{prefix}_report_grade_validation_plan"))
+        records[prefix] = (manifest, plan, as_mapping(manifest.get("row_citation")))
     return records
 
 

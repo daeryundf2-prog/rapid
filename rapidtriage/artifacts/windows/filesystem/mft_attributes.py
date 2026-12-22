@@ -5,12 +5,12 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Mapping
 
+from ..._shared import flag_names
 from .constants import NTFS_FILE_ATTRIBUTE_NAMES
 from .values import (
     FILETIME_OUT_OF_RANGE_ISO,
     align8,
     filetime_to_iso,
-    flag_names,
     int_from,
     split_mft_reference,
 )

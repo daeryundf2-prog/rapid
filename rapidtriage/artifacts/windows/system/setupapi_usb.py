@@ -9,10 +9,11 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
+from ..._shared import mapping_field
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
-from .values import mapping_field, source_details
+from .values import source_details
 
 # Listed SetupAPI devices/entries per row; totals are always counted in full.
 SETUPAPI_DEVICE_SAMPLE_LIMIT = 100

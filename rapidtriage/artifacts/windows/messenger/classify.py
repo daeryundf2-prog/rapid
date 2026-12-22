@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import html
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from ..._shared import sha256_text
 from .carving import _maybe_json
 from .vocabulary import (
     _KNOWN_KEYS,
@@ -135,10 +135,6 @@ def _bool_flag(value: object) -> bool | None:
     if text in {"false", "0", "no", "n", "in", "incoming", "received"}:
         return False
     return None
-
-
-def _sha256_text(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
 
 
 def _email_of(*values: object) -> str:
@@ -285,7 +281,7 @@ def classify_object(record: Mapping[object, object], *, max_text_chars: int, own
             "direction": direction,
             "message_text": text,
             "message_text_preview": text[:240],
-            "message_text_sha256": _sha256_text(text) if text else "",
+            "message_text_sha256": sha256_text(text) if text else "",
             "message_text_truncated": truncated,
             "message_format": text_format,
             "message_id": message_id,

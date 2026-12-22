@@ -5,8 +5,9 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping, Sequence
 
+from ..._shared import mapping_field, normalized_diff_value
+from ..row_values import diff_row_payload, first_alias, normalized_int_text
 from .constants import JUMPLIST_TRUSTED_TOOLS, LNK_TRUSTED_TOOLS
-from .values import mapping_field
 
 
 def build_jumplist_trusted_diff(
@@ -115,18 +116,6 @@ def index_lnk_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, 
             ),
         }
     return indexed
-
-
-def diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
-    details = row.get("details")
-    if not isinstance(details, Mapping):
-        return row
-    payload = dict(details)
-    for key, value in row.items():
-        if key == "details":
-            continue
-        payload.setdefault(key, value)
-    return payload
 
 
 def build_trusted_diff_payload(
@@ -266,35 +255,6 @@ def jumplist_diff_key(*, app_id: str, entry_id: str, target_path: str, stream_pa
     if app_id and entry_offset and target_path:
         return f"{app_id}|{entry_offset}|{target_path}"
     return "|".join(item for item in (app_id, entry_id, stream_path, target_path, entry_offset) if item)
-
-
-def first_alias(row: Mapping[str, object], *aliases: str) -> object:
-    normalized = {normalize_key(key): value for key, value in row.items()}
-    for alias in aliases:
-        value = normalized.get(normalize_key(alias))
-        if value not in (None, ""):
-            return value
-    return ""
-
-
-def normalize_key(value: object) -> str:
-    return "".join(ch for ch in str(value).lower() if ch.isalnum())
-
-
-def normalized_diff_value(value: object) -> str:
-    return " ".join(str(value or "").strip().lower().replace("\\", "/").split())
-
-
-def normalized_int_text(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    text = str(value).strip()
-    if not text:
-        return ""
-    try:
-        return str(int(text, 0))
-    except ValueError:
-        return normalized_diff_value(text)
 
 
 def normalized_diff_list(value: object) -> str:

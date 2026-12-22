@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ..._shared import mapping_field, stable_json_sha256
 from .constants import (
     LNK_HEADER_SIZE,
     MAX_LNK_EXTRA_DATA_BLOCKS,
@@ -13,10 +14,6 @@ from .constants import (
     QC_PREP_LNK_CONTRACT,
     QC_PREP_LNK_GOAL,
     QC_PREP_LNK_ITEM,
-)
-from .values import (
-    mapping_field,
-    recent_stable_sha256,
 )
 
 
@@ -132,7 +129,7 @@ def lnk_target_context_citation_profile(details: Mapping[str, object]) -> dict[s
         },
         "target_context": {
             **target_context,
-            "target_identity_hash": recent_stable_sha256(target_context),
+            "target_identity_hash": stable_json_sha256(target_context),
         },
         "field_sources": field_sources,
         "link_info_bounds": {
@@ -167,7 +164,7 @@ def lnk_target_context_citation_profile(details: Mapping[str, object]) -> dict[s
             "embedded_path_count": sum(len(block.get("embedded_paths") or []) for block in property_blocks),
             "string_candidate_count": sum(len(block.get("string_candidates") or []) for block in property_blocks),
             "guid_candidate_count": sum(len(block.get("guid_candidates") or []) for block in property_blocks),
-            "candidate_profile_hash": recent_stable_sha256(
+            "candidate_profile_hash": stable_json_sha256(
                 [
                     {
                         "embedded_paths": list(block.get("embedded_paths") or []),
@@ -194,7 +191,7 @@ def lnk_target_context_citation_profile(details: Mapping[str, object]) -> dict[s
         **profile_payload["source_viewer_locator"],
         "source_path": "",
     }
-    profile_payload["profile_sha256"] = recent_stable_sha256(hash_payload)
+    profile_payload["profile_sha256"] = stable_json_sha256(hash_payload)
     return profile_payload
 
 
@@ -232,7 +229,7 @@ def lnk_metadata_depth_manifest(details: Mapping[str, object]) -> dict[str, obje
             "command_line_arguments": str(details.get("command_line_arguments") or ""),
             "icon_location": str(details.get("icon_location") or ""),
             "tracker_machine_id": str(tracker.get("machine_id") or ""),
-            "identity_hash": recent_stable_sha256(
+            "identity_hash": stable_json_sha256(
                 {
                     "target_path": str(details.get("target_path") or ""),
                     "working_dir": str(details.get("working_dir") or ""),
@@ -351,7 +348,7 @@ def lnk_metadata_depth_manifest(details: Mapping[str, object]) -> dict[str, obje
             "attach LECmd or equivalent trusted parser record-level diff for critical shortcuts",
         ],
     }
-    manifest_payload["manifest_sha256"] = recent_stable_sha256(manifest_payload)
+    manifest_payload["manifest_sha256"] = stable_json_sha256(manifest_payload)
     return manifest_payload
 
 

@@ -7,7 +7,7 @@ from collections import Counter
 from collections.abc import Mapping
 
 from ....core.forensic_accuracy import build_accuracy_gate
-from ..._shared import counter_items
+from ..._shared import counter_items, mapping_field
 from .constants import (
     EVTX_FIELD_DECODED_STATUSES,
     MAX_NATIVE_EVTX_BINXML_TOKENS,
@@ -22,7 +22,7 @@ from .constants import (
 )
 from .recovery import native_evtx_report_grade_assessment
 from .trusted_diff import evtx_commercial_blocker_analysis
-from .values import list_field, mapping_field
+from .values import list_field
 
 
 def native_evtx_record_provenance(details: Mapping[str, object]) -> dict[str, object]:

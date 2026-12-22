@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from .values import mapping_field, mapping_items
+from ..._shared import mapping_field
+from .values import mapping_items
 
 
 def usn_record_number_from_record(record: Mapping[str, object], decoded_key: str, raw_key: str) -> int | None:

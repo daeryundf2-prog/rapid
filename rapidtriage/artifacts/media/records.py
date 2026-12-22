@@ -11,6 +11,7 @@ from ...core.hash_cache import compute_hashes_cached
 from ...core.image_io import IMAGE_MAX_SOURCE_BYTES
 from ...core.models import ArtifactRecord
 from ...core.submission import compute_hashes
+from .._shared import mapping_field
 from .accuracy import (
     media_core_accuracy_gates,
     media_image_commercial_uplift_evidence,
@@ -67,7 +68,7 @@ from .pixels import (
 )
 from .psd import psd_detail_fields
 from .structure import format_family, scan_image_structure
-from .values import mapping_field, parse_int
+from .values import parse_int
 
 
 def build_media_av_record(

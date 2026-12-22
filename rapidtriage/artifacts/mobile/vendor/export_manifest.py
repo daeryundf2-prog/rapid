@@ -7,6 +7,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ....core.hash_cache import read_hashed_bytes
+from ....core.report_grade import as_mapping
+from ..._shared import optional_text
 from ..constants import (
     FUNCTIONAL_EXPANSION_BATCH_ID,
     MAX_ROWS_PER_SOURCE,
@@ -20,9 +22,7 @@ from ..helpers import (
     _mobile_vendor_export_validation_command,
     discover_vendor_export_manifest,
     first_value,
-    mapping_or_empty,
     normalize_keys,
-    optional_text,
     source_record_id,
 )
 from ..validation_plans import report_slot_ids, seal_manifest
@@ -535,8 +535,8 @@ def build_mobile_vendor_import_manifest(
     source_path: Path,
     details: Mapping[str, object],
 ) -> dict[str, object]:
-    source_profile = mapping_or_empty(details.get("mobile_export_source_profile"))
-    vendor_manifest_profile = mapping_or_empty(details.get("vendor_export_manifest_profile"))
+    source_profile = as_mapping(details.get("mobile_export_source_profile"))
+    vendor_manifest_profile = as_mapping(details.get("vendor_export_manifest_profile"))
     registry = VENDOR_SCHEMA_REGISTRY.get(source_tool, {})
     normalized_raw = normalize_keys(details.get("raw")) if isinstance(details.get("raw"), Mapping) else {}
     manifest: dict[str, object] = {

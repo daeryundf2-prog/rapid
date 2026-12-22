@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 
+from ..._shared import stable_json_sha256_lossy
 from .constants import (
     EXECUTION_DIFF_COMPARE_FIELDS,
     EXECUTION_NATIVE_CAPABILITIES,
@@ -32,7 +33,6 @@ from .values import (
     looks_like_executable_path,
     normalize_execution_path,
     parse_timestamp_value,
-    stable_execution_json_sha256,
     unique_preserve_order,
 )
 
@@ -147,7 +147,7 @@ def shimcache_layout_profile(
                 "cross-artifact-execution-correlation-required",
             }
         ),
-        "profile_hash": stable_execution_json_sha256(
+        "profile_hash": stable_json_sha256_lossy(
             {
                 "source_format": source_format,
                 "source_key": source_key,
@@ -209,7 +209,7 @@ def shimcache_row_manifest(
             "format": source_format,
         },
         "row_identity": row_identity,
-        "row_identity_hash": stable_execution_json_sha256(row_identity),
+        "row_identity_hash": stable_json_sha256_lossy(row_identity),
         "layout_profile": dict(layout_profile),
         "source_viewer_locator": {
             "viewer": "registry-export" if source_format == "reg" else "source-hex",
@@ -254,7 +254,7 @@ def shimcache_row_manifest(
             "native_binary_layout_required_for_commercial_claims": True,
         },
     }
-    row_manifest["manifest_sha256"] = stable_execution_json_sha256(row_manifest)
+    row_manifest["manifest_sha256"] = stable_json_sha256_lossy(row_manifest)
     return row_manifest
 
 
@@ -303,7 +303,7 @@ def shimcache_report_citation_manifest(
         {
             "kind": "shimcache-program-identity",
             "ref_id": "shimcache-program-identity",
-            "normalized_path_sha256": stable_execution_json_sha256(normalized_path),
+            "normalized_path_sha256": stable_json_sha256_lossy(normalized_path),
             "file_name": row_identity["file_name"],
             "standalone_execution_proof": False,
         },
@@ -352,7 +352,7 @@ def shimcache_report_citation_manifest(
             "format": source_format,
         },
         "row_identity": row_identity,
-        "row_identity_hash": stable_execution_json_sha256(row_identity),
+        "row_identity_hash": stable_json_sha256_lossy(row_identity),
         "citation_refs": citation_refs,
         "citation_ref_count": len(citation_refs),
         "validation_summary": {
@@ -373,7 +373,7 @@ def shimcache_report_citation_manifest(
             ),
         },
     }
-    manifest["manifest_sha256"] = stable_execution_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256_lossy(manifest)
     return manifest
 
 

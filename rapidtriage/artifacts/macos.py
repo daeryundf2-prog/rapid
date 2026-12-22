@@ -9,7 +9,7 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from ..core.models import ArtifactRecord
-from ._shared import file_hashes, hashed_source_or_refusal
+from ._shared import file_hashes, hashed_source_or_refusal, regex_candidates
 from ._walk import iter_evidence_paths, sorted_evidence_files
 from .windows.browser import (
     build_browser_artifacts,
@@ -579,8 +579,8 @@ def build_macos_native_record(root: Path, path: Path, *, artifact_type: str, par
         return source
     blob, source_hashes = source.read(), source.hashes
     strings = extract_macos_strings(blob)
-    path_candidates = extract_unique_matches(strings, MACOS_PATH_RE)
-    url_candidates = extract_unique_matches(strings, URL_RE)
+    path_candidates = regex_candidates(strings, MACOS_PATH_RE)
+    url_candidates = regex_candidates(strings, URL_RE)
     risk_flags = macos_native_risk_flags(strings)
     return ArtifactRecord(
         provider=MacOsSystemArtifactsProvider.name,
@@ -658,16 +658,6 @@ def extract_macos_strings(blob: bytes, *, min_chars: int = 4, limit: int = 250) 
                 if len(strings) >= limit:
                     return strings
     return strings
-
-
-def extract_unique_matches(strings: list[str], pattern: re.Pattern[str]) -> list[str]:
-    values: list[str] = []
-    for text in strings:
-        for match in pattern.finditer(text):
-            value = match.group(0).rstrip(".,);]")
-            if value not in values:
-                values.append(value)
-    return values
 
 
 def macos_native_risk_flags(strings: list[str]) -> list[str]:

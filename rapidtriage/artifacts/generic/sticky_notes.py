@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import open_sqlite_snapshot
-from .._shared import read_prefix, sha256_text
+from .._shared import normalize_key, read_prefix, sha256_text, sqlite_table_names
 from .._walk import sorted_evidence_files
 from .constants import (
     EMAIL_RE,
@@ -24,14 +24,12 @@ from .values import (
     boolish,
     first_matching_column,
     first_regex_match,
-    normalize_column,
     normalize_sqlite_time,
     optional_text,
     redact_note_preview,
     safe_source_hashes,
     sqlite_count_rows,
     sqlite_table_columns,
-    sqlite_table_names,
 )
 
 
@@ -230,7 +228,7 @@ def sticky_note_candidate_tables(connection: sqlite3.Connection) -> list[tuple[s
             columns = sqlite_table_columns(connection, table_name)
         except sqlite3.Error:
             continue
-        normalized = {normalize_column(column) for column in columns}
+        normalized = {normalize_key(column) for column in columns}
         if normalized.intersection({"text", "content", "body", "note", "plain", "payload"}):
             candidates.append((table_name, columns))
     return candidates

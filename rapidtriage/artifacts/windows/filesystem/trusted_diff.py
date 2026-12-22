@@ -2,10 +2,17 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterable, Mapping, Sequence
 
-from .values import first_value, mapping_field, normalized_fields
+from ..._shared import mapping_field, normalized_diff_value
+from ..row_values import (
+    diff_row_payload,
+    first_present,
+    first_value,
+    normalized_diff_list,
+    normalized_fields,
+    normalized_int_text,
+)
 
 MFT_TRUSTED_TOOLS = {"mftecmd", "tsk", "sleuthkit", "fls", "istat", "velociraptor"}
 USN_TRUSTED_TOOLS = {"mftecmd", "usnjrnl2csv", "usnparser", "velociraptor", "tsk", "sleuthkit"}
@@ -150,18 +157,6 @@ def index_mft_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, 
     return indexed
 
 
-def diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
-    details = row.get("details")
-    if not isinstance(details, Mapping):
-        return row
-    payload = dict(details)
-    for key, value in row.items():
-        if key == "details":
-            continue
-        payload.setdefault(key, value)
-    return payload
-
-
 def mft_diff_key(*, record_number: str, path: str, record_offset: str) -> str:
     if record_number and path:
         return f"{record_number}|{path}"
@@ -172,13 +167,6 @@ def mft_diff_key(*, record_number: str, path: str, record_offset: str) -> str:
     return path or record_offset
 
 
-def first_present(*values: object) -> object:
-    for value in values:
-        if value not in (None, ""):
-            return value
-    return ""
-
-
 def first_mapping(value: object) -> Mapping[str, object]:
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         for item in value:
@@ -187,30 +175,6 @@ def first_mapping(value: object) -> Mapping[str, object]:
     if isinstance(value, Mapping):
         return value
     return {}
-
-
-def normalized_diff_list(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    if isinstance(value, str):
-        parts = [part.strip() for part in re.split(r"[,;|]", value) if part.strip()]
-    elif isinstance(value, Sequence):
-        parts = [str(item).strip() for item in value if str(item).strip()]
-    else:
-        parts = [str(value).strip()]
-    return "|".join(sorted({normalized_diff_value(part) for part in parts if part}))
-
-
-def normalized_int_text(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    text = str(value).strip()
-    if not text:
-        return ""
-    try:
-        return str(int(text, 0))
-    except ValueError:
-        return normalized_diff_value(text)
 
 
 def normalized_deleted_state(fields: Mapping[str, object]) -> str:
@@ -390,8 +354,6 @@ def usn_state_replay_diff_key(
     return "|".join(item for item in (frn, transition, file_name, cursor) if item)
 
 
-
-
 def usn_diff_key(*, usn: str, frn: str, name: str, record_cursor: str) -> str:
     if usn and frn and name:
         return f"{usn}|{frn}|{name}"
@@ -452,7 +414,3 @@ def build_ntfs_trusted_diff(
             "blockers": [] if status == "pass" else [blocker],
         },
     }
-
-
-def normalized_diff_value(value: object) -> str:
-    return " ".join(str(value or "").strip().lower().replace("\\", "/").split())

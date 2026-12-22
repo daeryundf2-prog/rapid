@@ -6,6 +6,7 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from .._shared import stable_text_or_json_sha256
 from .constants import (
     CLOUD_ARCHIVE_ENTRY_LIMIT,
     CLOUD_ARCHIVE_PARSE_ENTRY_LIMIT,
@@ -13,7 +14,7 @@ from .constants import (
 )
 from .row_checks import cloud_blockers
 from .scope import CloudExportScope
-from .values import stable_cloud_json_sha256, zip_datetime_iso
+from .values import zip_datetime_iso
 
 
 def cloud_archive_row_context(
@@ -267,5 +268,5 @@ def build_cloud_archive_manifest(
             "known-answer-cloud-export-corpus-required",
         ],
     }
-    manifest["manifest_sha256"] = stable_cloud_json_sha256(manifest)
+    manifest["manifest_sha256"] = stable_text_or_json_sha256(manifest)
     return manifest

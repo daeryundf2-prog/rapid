@@ -9,14 +9,14 @@ from pathlib import Path
 
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
-from ..._shared import read_prefix
+from ..._shared import mapping_field, read_prefix
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from ..thumbcache import DAMAGED_ENTRY_STATUSES as THUMBCACHE_DAMAGED_STATUSES
 from ..thumbcache import PARSER_VERSION as THUMBCACHE_PARSER_VERSION
 from ..thumbcache import parse_thumbcache_file
 from .constants import PROVIDER_NAME
-from .values import mapping_field, source_details, unique_preserve_order
+from .values import source_details, unique_preserve_order
 
 
 def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:

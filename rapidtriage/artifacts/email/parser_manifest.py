@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-from .._shared import sha256_text
+from .._shared import mapping_field, sha256_text, stable_json_sha256
 from .constants import (
     CONTAINER_SCAN_LIMIT,
     EMAIL_ATTACHMENT_PREVIEW_BYTES,
@@ -18,12 +18,7 @@ from .constants import (
     MAX_CONTAINER_CANDIDATES,
     MAX_MBOX_MESSAGES,
 )
-from .values import (
-    email_blockers,
-    email_format_profile,
-    mapping_field,
-    stable_email_sha256,
-)
+from .values import email_blockers, email_format_profile
 
 
 def build_email_mailbox_parser_manifest(
@@ -72,7 +67,7 @@ def build_email_mailbox_parser_manifest(
         "source_sha256": source_hashes.get("sha256", ""),
         "row_citation": {
             **message_payload,
-            "row_hash": stable_email_sha256(message_payload),
+            "row_hash": stable_json_sha256(message_payload),
             "source_viewer_locator": {
                 "viewer": "email-message-row" if artifact_type == "email-message" else "email-mailbox-inventory",
                 "source_path": str(source_path.resolve()),
@@ -165,7 +160,7 @@ def build_email_mailbox_parser_manifest(
         ],
         "reporting_status": "email-review-ready-not-commercial-grade",
     }
-    manifest["manifest_sha256"] = stable_email_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256(manifest)
     return manifest
 
 
@@ -234,7 +229,7 @@ def _report_evidence_slots(
             "header-body-attachment-inventory",
             "complete" if message_or_candidate_present else "missing",
             description="Headers/body hash/attachment metadata or bounded mailbox candidates are inventoried.",
-            evidence_ref=f"validation_checks:{stable_email_sha256(dict(validation)) if validation else ''}",
+            evidence_ref=f"validation_checks:{stable_json_sha256(dict(validation)) if validation else ''}",
         ),
         _evidence_slot(
             "thread-participant-profile",
@@ -408,5 +403,5 @@ def build_email_report_grade_validation_plan(
             "Carry source hash, row citation hash, parser version, trusted diff, and privilege review into report exhibits.",
         ],
     }
-    plan["manifest_sha256"] = stable_email_sha256(plan)
+    plan["manifest_sha256"] = stable_json_sha256(plan)
     return plan

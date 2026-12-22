@@ -5,7 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from .values import count_values, mapping_field, mapping_items
+from ..._shared import mapping_field
+from .values import count_values, mapping_items
 
 
 def nearest_mft_path_cache(

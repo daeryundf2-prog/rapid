@@ -7,6 +7,8 @@ import plistlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.report_grade import as_mapping
+from ..._shared import optional_text
 from ..constants import (
     FUNCTIONAL_EXPANSION_BATCH_ID,
     IOS_BACKUP_REPORT_GRADE_BLOCKERS,
@@ -24,9 +26,7 @@ from ..helpers import (
     first_truthy,
     ios_backup_file_risk_flags,
     looks_like_ios_backup_path,
-    mapping_or_empty,
     normalize_timestamp,
-    optional_text,
     sha256_text,
     source_record_id,
 )
@@ -253,10 +253,10 @@ def build_ios_backup_report_grade_validation_plan(
     output_root = backup_root / "ios-backup-rapidtriage-validation"
     encrypted_state = optional_text(root_profile.get("encrypted_backup_state"))
     encrypted_or_unknown = encrypted_state not in {"", "not-indicated"}
-    required_files = mapping_or_empty(root_profile.get("required_files"))
-    keychain_file = mapping_or_empty(root_profile.get("keychain_file"))
+    required_files = as_mapping(root_profile.get("required_files"))
+    keychain_file = as_mapping(root_profile.get("keychain_file"))
     manifest_row_count = int(scope_profile.get("manifest_row_count") or len(manifest_rows))
-    app_candidates = mapping_or_empty(deep_parser_manifest.get("app_database_candidates"))
+    app_candidates = as_mapping(deep_parser_manifest.get("app_database_candidates"))
     validation_commands = [
         _mobile_vendor_export_validation_command(
             "source-backup-manifest",
@@ -558,13 +558,13 @@ def build_ios_backup_parser_manifest(
     source_path: Path,
     details: Mapping[str, object],
 ) -> dict[str, object]:
-    validation = mapping_or_empty(details.get("validation_checks"))
-    file_profile = mapping_or_empty(details.get("ios_backup_file_profile"))
-    scope_profile = mapping_or_empty(details.get("ios_backup_scope_profile"))
-    root_profile = mapping_or_empty(details.get("ios_backup_root_profile"))
-    root_file_profile = mapping_or_empty(details.get("ios_backup_root_file_profile"))
-    keychain_scope = mapping_or_empty(details.get("ios_keychain_scope_profile"))
-    authority_gate = mapping_or_empty(details.get("ios_keychain_authority_gate"))
+    validation = as_mapping(details.get("validation_checks"))
+    file_profile = as_mapping(details.get("ios_backup_file_profile"))
+    scope_profile = as_mapping(details.get("ios_backup_scope_profile"))
+    root_profile = as_mapping(details.get("ios_backup_root_profile"))
+    root_file_profile = as_mapping(details.get("ios_backup_root_file_profile"))
+    keychain_scope = as_mapping(details.get("ios_keychain_scope_profile"))
+    authority_gate = as_mapping(details.get("ios_keychain_authority_gate"))
     if artifact_type == "ios-backup-file":
         viewer = "ios-manifest-file-row"
         locator_payload = {

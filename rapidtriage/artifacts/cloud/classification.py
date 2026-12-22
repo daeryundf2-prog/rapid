@@ -6,7 +6,8 @@ import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
-from .values import nested_value, normalize_key, optional_text
+from .._shared import normalize_key, optional_text
+from .values import nested_value
 
 CLOUD_HINT_WORD_RE = re.compile(r"[^0-9a-z]+")
 CLOUD_MAIL_SENDER_KEYS = {"from", "sender", "senderemailaddress", "fromaddress", "senderaddress", "fromemail"}

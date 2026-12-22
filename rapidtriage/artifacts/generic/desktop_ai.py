@@ -9,7 +9,7 @@ from pathlib import Path
 
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import open_sqlite_snapshot
-from .._shared import sha256_text
+from .._shared import normalize_key, sha256_text, sqlite_table_names
 from .._walk import sorted_evidence_files
 from .constants import (
     DESKTOP_AI_APP_PATH_TERMS,
@@ -26,7 +26,6 @@ from .constants import (
 from .values import (
     first_matching_column,
     first_regex_match,
-    normalize_column,
     normalize_sqlite_time,
     optional_text,
     redact_note_preview,
@@ -35,7 +34,6 @@ from .values import (
     sqlite_count_rows,
     sqlite_rows_query,
     sqlite_table_columns,
-    sqlite_table_names,
 )
 
 
@@ -240,7 +238,7 @@ def desktop_ai_sqlite_profile(path: Path) -> dict[str, object]:
             row_count = sqlite_count_rows(connection, table_name)
             table_profile = {"name": table_name, "columns": columns, "row_count": row_count}
             tables.append(table_profile)
-            normalized_columns = {normalize_column(column) for column in columns}
+            normalized_columns = {normalize_key(column) for column in columns}
             if normalized_columns.intersection({"role", "author", "sender", "content", "text", "message", "prompt", "answer", "response"}):
                 message_candidates.append(table_profile)
     return {
@@ -264,8 +262,8 @@ def desktop_ai_app_risk_flags(path: Path, sqlite_profile: Mapping[str, object]) 
 
 
 def desktop_ai_message_direction(role_hint: str, content_column: str) -> str:
-    normalized_role = normalize_column(role_hint)
-    normalized_column = normalize_column(content_column)
+    normalized_role = normalize_key(role_hint)
+    normalized_column = normalize_key(content_column)
     if normalized_role in {"user", "human", "client", "prompt"} or normalized_column == "prompt":
         return "user-prompt-candidate"
     if normalized_role in {"assistant", "ai", "bot", "model", "system"}:

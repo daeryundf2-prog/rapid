@@ -6,7 +6,7 @@ from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import file_hashes
+from ..._shared import file_hashes, first_url
 from ..common import build_forensic_review
 from .constants import EXECUTION_NATIVE_CAPABILITIES, PARSER_VERSION, PROVIDER_NAME
 from .review import execution_analyst_review_profile, execution_core_accuracy_gates
@@ -20,11 +20,7 @@ from .srum_evidence import (
 )
 from .srum_schema_rows import build_srum_schema_row_records
 from .validation import execution_report_grade_assessment, execution_validation_matrix
-from .values import (
-    display_name_for_execution_key,
-    executable_path_from_candidate,
-    first_url,
-)
+from .values import display_name_for_execution_key, executable_path_from_candidate
 
 
 def build_srum_database_pivot_records(path: Path, inventory_details: Mapping[str, object]) -> Iterable[ArtifactRecord]:

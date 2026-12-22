@@ -10,6 +10,8 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....core.models import ArtifactRecord
+from ..._shared import normalize_key
+from ..row_values import first_value
 from .citation import windows_edb_report_citation_manifest
 from .constants import PARSER_VERSION, PROVIDER_NAME, WINDOWS_SEARCH_CAPABILITIES
 from .review import (
@@ -18,13 +20,7 @@ from .review import (
     search_index_validation_matrix,
     windows_search_analyst_review_profile,
 )
-from .values import (
-    extension_from_name,
-    filename_from_path,
-    first_value,
-    normalize_key,
-    normalize_timestamp,
-)
+from .values import extension_from_name, filename_from_path, normalize_timestamp
 
 
 def build_search_index_entry(

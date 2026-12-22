@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ....core.report_grade import as_mapping
 from .constants import (
     MAX_HIVE_CELL_RECORDS,
     MAX_HIVE_CELL_SCAN_BYTES,
@@ -13,7 +14,6 @@ from .constants import (
     PARSER_VERSION,
     REGISTRY_REPORT_GRADE_BLOCKERS,
 )
-from .values import mapping_or_empty
 
 
 def matrix_ids(validation_matrix: Sequence[Mapping[str, object]], *, passed: bool) -> list[str]:
@@ -53,7 +53,7 @@ def registry_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[s
     recovery_profile = details["recovery_profile"]
     recovery_identity_profile = details["recovery_identity_profile"]
     transaction_log_evidence = details["transaction_log_evidence"]
-    replay_validation_profile = mapping_or_empty(transaction_log_evidence.get("replay_validation_profile"))
+    replay_validation_profile = as_mapping(transaction_log_evidence.get("replay_validation_profile"))
     return {
         "batch_id": "commercial-uplift-001-005",
         "item_numbers": [5],
@@ -135,7 +135,7 @@ def registry_native_depth_readiness_profile(
     report_grade = details["report_grade_assessment"]
     transaction_log_evidence = details["transaction_log_evidence"]
     recovery_profile = details["recovery_profile"]
-    replay_validation_profile = mapping_or_empty(transaction_log_evidence.get("replay_validation_profile"))
+    replay_validation_profile = as_mapping(transaction_log_evidence.get("replay_validation_profile"))
     decoded_components = registry_depth_components(details, transaction_log_evidence)
     total_components = len(decoded_components)
     decoded_count = sum(1 for value in decoded_components.values() if value)

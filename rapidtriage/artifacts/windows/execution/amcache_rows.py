@@ -5,13 +5,13 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Mapping, Sequence
 
+from ..registry.values import filetime_to_iso_ticks
 from .constants import (
     AMCACHE_EXTENDED_SECTIONS,
     AMCACHE_INVENTORY_SECTIONS,
     AMCACHE_MASKED_VALUE_NAMES,
 )
 from .hives import decode_native_hive
-from .values import filetime_to_iso
 
 
 def decode_amcache_schema_rows(blob: object) -> tuple[list[dict[str, object]], dict[str, object]]:
@@ -147,7 +147,7 @@ def amcache_inventory_fields(section: str, key_name: str, values: Mapping[str, s
         return {
             "census_category": key_name or "(root)",
             "os_version": get("OsVersion"),
-            "last_full_sync_at": filetime_to_iso(int(last_full_sync)) if last_full_sync.isdigit() else "",
+            "last_full_sync_at": filetime_to_iso_ticks(int(last_full_sync)) if last_full_sync.isdigit() else "",
             "os_oobe_at": amcache_us_datetime_iso(get("OSOOBEDateTime")),
         }
     return {}

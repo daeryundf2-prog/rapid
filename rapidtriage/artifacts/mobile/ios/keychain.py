@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..._shared import optional_text
 from ..constants import (
     IOS_KEYCHAIN_REPORT_GRADE_BLOCKERS,
     IOS_KEYCHAIN_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -16,7 +17,6 @@ from ..constants import (
 from ..helpers import (
     _mobile_vendor_export_validation_command,
     looks_like_ios_backup_path,
-    optional_text,
 )
 from ..validation_plans import report_slot_ids, seal_manifest
 

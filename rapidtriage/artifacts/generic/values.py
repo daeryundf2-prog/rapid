@@ -9,7 +9,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from ...core.submission import compute_hashes
-from .._shared import sha256_text
+from .._shared import normalize_key, quote_sqlite_identifier, sha256_text
 from .constants import LARGE_FILE_HASH_DEFER_BYTES
 
 W3CDTF_ZONE_RE = re.compile(r"(?:Z|[+-]\d{2}:?\d{2})$")
@@ -58,17 +58,6 @@ def sqlite_count_rows(connection: sqlite3.Connection, table_name: str) -> int | 
     except sqlite3.Error:
         return None
     return int(row["count"] or 0) if row is not None else None
-
-
-def quote_sqlite_identifier(value: str) -> str:
-    return '"' + value.replace('"', '""') + '"'
-
-
-def sqlite_table_names(connection: sqlite3.Connection) -> list[str]:
-    rows = connection.execute(
-        "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name"
-    ).fetchall()
-    return [str(row[0]) for row in rows]
 
 
 def sqlite_table_columns(connection: sqlite3.Connection, table_name: str) -> list[str]:
@@ -122,21 +111,17 @@ def first_regex_match(value: str, pattern: re.Pattern[str]) -> str:
 
 
 def first_matching_column(columns: Sequence[str], names: Sequence[str]) -> str:
-    by_normalized = {normalize_column(column): column for column in columns}
+    by_normalized = {normalize_key(column): column for column in columns}
     for name in names:
-        column = by_normalized.get(normalize_column(name))
+        column = by_normalized.get(normalize_key(name))
         if column:
             return column
     for normalized_name in names:
-        wanted = normalize_column(normalized_name)
+        wanted = normalize_key(normalized_name)
         for column in columns:
-            if wanted in normalize_column(column):
+            if wanted in normalize_key(column):
                 return column
     return ""
-
-
-def normalize_column(value: object) -> str:
-    return "".join(character for character in str(value).lower() if character.isalnum())
 
 
 def unique_values(values: Sequence[str]) -> list[str]:

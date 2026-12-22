@@ -6,6 +6,7 @@ import hashlib
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..._shared import mapping_field, stable_json_sha256
 from .constants import (
     AI_SERVICE_DOMAINS,
     AI_TRANSCRIPT_BLOCKERS,
@@ -18,7 +19,7 @@ from .constants import (
     QC_PREP_AI_TRANSCRIPT_GOAL,
     QC_PREP_AI_TRANSCRIPT_ITEM,
 )
-from .values import count_field, mapping_field, stable_browser_sha256
+from .values import count_field
 
 
 def count_direction(conversation_rows: Sequence[Mapping[str, object]], direction: str) -> int:
@@ -232,7 +233,7 @@ def build_ai_transcript_candidate_manifest(
         },
         "validation_status": "candidate-paired-validation-required",
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256(manifest)
     return manifest
 
 
@@ -322,7 +323,7 @@ def build_ai_transcript_schema_validation_manifest(
             "cite source storage offsets and hashes for every reportable prompt/answer pair",
         ],
     }
-    manifest["manifest_sha256"] = stable_browser_sha256(manifest)
+    manifest["manifest_sha256"] = stable_json_sha256(manifest)
     return manifest
 
 
@@ -360,7 +361,7 @@ def ai_conversation_candidate_citation(
     }
     return {
         **citation_payload,
-        "row_hash": stable_browser_sha256(citation_payload),
+        "row_hash": stable_json_sha256(citation_payload),
         "source_viewer_locator": {
             "viewer": "json-pointer" if row.get("source_json_pointer") else "text-offset",
             "profile_dir": str(profile_dir.resolve()),
@@ -399,7 +400,7 @@ def ai_transcript_pair_citation(pair: Mapping[str, object], *, source_index: int
     }
     return {
         **citation_payload,
-        "row_hash": stable_browser_sha256(citation_payload),
+        "row_hash": stable_json_sha256(citation_payload),
         "source_viewer_locators": [
             {
                 "role": "question",

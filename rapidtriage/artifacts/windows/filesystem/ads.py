@@ -13,11 +13,11 @@ from pathlib import Path
 from ....core.content_signatures import WINDOWS_PE_KIND
 from ....core.extraction_failures import ADS_SOURCE_ID, iter_recovered_ads_rows
 from ....core.models import ArtifactRecord
+from ..._shared import mapping_field
 from ..._walk import sorted_evidence_files
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .signatures import detect_file_signature
 from .source_files import file_hashes, read_prefix
-from .values import mapping_field
 
 ADS_SCAN_FILE_LIMIT = 10000
 ADS_PREFIX_SCAN_LIMIT = 4096

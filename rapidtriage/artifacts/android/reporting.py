@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 
 from ...core.forensic_accuracy import build_accuracy_gate
+from ...core.report_grade import as_list
+from .._shared import dict_or_empty
 from ..review import build_forensic_review
 from .constants import (
     ANDROID_QC_PREP_CONTRACT,
@@ -15,7 +17,6 @@ from .constants import (
     FUNCTIONAL_EXPANSION_BATCH_ID,
     MAX_APP_DATA_FILES,
 )
-from .values import dict_or_empty, list_or_empty
 
 
 def android_validation_matrix(checks: dict[str, object]) -> list[dict[str, object]]:
@@ -359,7 +360,7 @@ def android_core_accuracy_gates(number: int, details: dict[str, object]) -> list
 
 def _app_data_checks(details: dict[str, object]) -> list[str]:
     validation = dict_or_empty(details.get("validation_checks"))
-    risk_flags = list_or_empty(details.get("risk_flags"))
+    risk_flags = as_list(details.get("risk_flags"))
     satisfied: list[str] = []
     if details.get("package") and details.get("source_path"):
         satisfied.append("package/path attribution")
@@ -465,7 +466,7 @@ def build_android_analyst_review_profile(details: Mapping[str, object], *, gap_i
     apk_manifest = dict_or_empty(details.get("android_apk_deep_analysis_manifest"))
     viewer_locator = dict_or_empty(parser_manifest.get("source_viewer_locator"))
     validation_checks = dict_or_empty(details.get("validation_checks"))
-    risk_flags = list_or_empty(details.get("risk_flags"))
+    risk_flags = as_list(details.get("risk_flags"))
     hashes = dict_or_empty(details.get("hashes"))
     package = str(details.get("package") or "")
     not_proof_of = [
@@ -526,7 +527,7 @@ def build_android_analyst_review_profile(details: Mapping[str, object], *, gap_i
             "data_category": str(details.get("data_category") or ""),
             "dex_count": int(details.get("dex_count") or 0),
             "native_library_count": int(details.get("native_library_count") or 0),
-            "dangerous_permission_count": len(list_or_empty(details.get("dangerous_permissions"))),
+            "dangerous_permission_count": len(as_list(details.get("dangerous_permissions"))),
             "sqlite_table_count": int(
                 dict_or_empty(
                     dict_or_empty(details.get("android_app_data_profile")).get("sqlite_schema_inventory")

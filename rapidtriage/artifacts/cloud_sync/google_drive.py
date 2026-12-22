@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 from ...core.models import ArtifactRecord
 from ...core.sqlite_snapshot import open_sqlite_snapshot
+from .._shared import quote_sqlite_identifier
 from ..url_redaction import redact_url
 from .clients import (
     ClientInstance,
@@ -36,7 +37,6 @@ from .sqlite_schema import (
     find_table,
     item_names,
     parent_links,
-    quote_identifier,
     record_table_inventory,
     select_cells,
 )
@@ -103,7 +103,7 @@ def google_account_hints(connection: sqlite3.Connection, tables: Mapping[str, Se
         value_col = find_column(columns, "data_value", "value")
         if lowered in ("data", "properties", "property", "preferences", "settings") and key_col and value_col:
             for key, value in connection.execute(
-                f"SELECT {quote_identifier(key_col)}, {quote_identifier(value_col)} FROM {quote_identifier(table)} LIMIT 2000"
+                f"SELECT {quote_sqlite_identifier(key_col)}, {quote_sqlite_identifier(value_col)} FROM {quote_sqlite_identifier(table)} LIMIT 2000"
             ):
                 text = str(scalar(value) or "")
                 key_text = str(key or "").lower()
@@ -119,7 +119,7 @@ def google_account_hints(connection: sqlite3.Connection, tables: Mapping[str, Se
             selected = path_cols + account_cols
             if selected:
                 for row in connection.execute(
-                    f"SELECT {', '.join(quote_identifier(name) for name in selected)} FROM {quote_identifier(table)} LIMIT 200"
+                    f"SELECT {', '.join(quote_sqlite_identifier(name) for name in selected)} FROM {quote_sqlite_identifier(table)} LIMIT 200"
                 ):
                     for name, value in zip(selected, row):
                         text = str(scalar(value) or "")
@@ -273,9 +273,9 @@ def drivefs_items(collector: CloudSyncCollector, instance: ClientInstance, path:
     parents = parent_links(
         connection, tables, relation, ("item_stable_id", "child_stable_id"), ("parent_stable_id",)
     )
-    folder_filter = f" WHERE {quote_identifier(col['folder'])} = 1" if col["folder"] else ""
+    folder_filter = f" WHERE {quote_sqlite_identifier(col['folder'])} = 1" if col["folder"] else ""
     names = item_names(connection, table, col["stable"], col["title"], where=folder_filter)
-    where = f" WHERE {quote_identifier(col['folder'])} = 0 OR {quote_identifier(col['folder'])} IS NULL" if col["folder"] else ""
+    where = f" WHERE {quote_sqlite_identifier(col['folder'])} = 0 OR {quote_sqlite_identifier(col['folder'])} IS NULL" if col["folder"] else ""
     rows: list[ArtifactRecord] = []
     chains: ChainCache = {}
     for rowid, cells in select_cells(connection, table, col, MAX_FILE_ROWS_PER_SOURCE + 1, where=where):

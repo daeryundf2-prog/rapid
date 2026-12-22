@@ -100,13 +100,3 @@ def unique_strings(values: list[str]) -> list[str]:
         if len(unique) >= 500:
             break
     return unique
-
-
-def regex_candidates(strings: list[str], pattern: re.Pattern[str]) -> list[str]:
-    candidates: list[str] = []
-    for value in strings:
-        for match in pattern.finditer(value):
-            candidate = match.group(0).rstrip(".,);]")
-            if candidate not in candidates:
-                candidates.append(candidate)
-    return candidates

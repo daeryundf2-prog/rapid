@@ -6,6 +6,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from ...core.forensic_accuracy import build_accuracy_gate
+from .._shared import mapping_field, sha256_text
 from .constants import (
     CLOUD_PROVIDER_EXPORTS,
     CLOUD_TRUSTED_DIFF_BLOCKERS,
@@ -13,7 +14,6 @@ from .constants import (
     CLOUD_TRUSTED_DIFF_TOOLS,
 )
 from .evidence_refs import cloud_manifest_refs, review_viewer_controls_present
-from .values import mapping_field, sha256_text
 
 PROVIDER_GATES: dict[int, dict[str, Any]] = {
     37: {

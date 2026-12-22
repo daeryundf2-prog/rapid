@@ -13,7 +13,14 @@ from pathlib import Path
 from typing import NamedTuple
 
 from ....core.models import ArtifactRecord
-from ..._shared import counter_items, file_hashes, read_u16, read_u64
+from ..._shared import (
+    counter_items,
+    file_hashes,
+    mapping_field,
+    read_u16,
+    read_u64,
+    stable_json_sha256_lossy,
+)
 from ..evtx_engine import NativeEvtxChunkDecoder, count_python_fallback
 from .binxml_decoder import (
     EVTX_DECODED_BINXML_STATUS,
@@ -113,10 +120,8 @@ from .values import (
     filetime_to_iso,
     filetime_to_iso_100ns,
     list_field,
-    mapping_field,
     normalize_timestamp,
     resolved_path_text,
-    stable_eventlog_json_sha256,
     unique_texts,
 )
 
@@ -649,7 +654,7 @@ def build_native_evtx_event_record(
             "evtx_validation_checks": native_evtx_validation_checks(integrity, chunk_context, recovery_context, binxml),
             "evtx_validation_matrix": native_evtx_validation_matrix(integrity, chunk_context, recovery_context, binxml),
             "evtx_binxml_grammar_coverage_profile": grammar_profile,
-            "evtx_binxml_grammar_coverage_profile_hash": stable_eventlog_json_sha256(grammar_profile),
+            "evtx_binxml_grammar_coverage_profile_hash": stable_json_sha256_lossy(grammar_profile),
             "evtx_system_decode": {key: value for key, value in fields.system_decode.items() if key != "value_fields"},
             "evtx_file_header": dict(context.file_header),
             "evtx_chunk_context": chunk_context,

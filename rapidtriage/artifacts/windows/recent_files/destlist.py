@@ -8,6 +8,7 @@ import uuid
 from collections.abc import Mapping, Sequence
 
 from ....core.filetime import filetime_to_iso_7
+from ..._shared import filetime_to_iso, stable_json_sha256
 from .constants import (
     DESTLIST_HEADER_SIZE,
     MAX_DESTLIST_CANDIDATE_TIMES,
@@ -22,12 +23,10 @@ from .values import (
     read_u16,
     read_u32,
     read_u64,
-    recent_stable_sha256,
     sha256_bytes,
     uuid_v1_mac,
     uuid_v1_node,
     uuid_v1_time,
-    windows_filetime_to_iso,
 )
 
 DESTLIST_ENTRY_LAYOUTS: tuple[tuple[str, int], ...] = (
@@ -80,7 +79,7 @@ def parse_destlist_entries_strict(
         raw_file_droid = data[offset + 0x18 : offset + 0x28]
         file_droid_node, file_droid_node_kind = uuid_v1_node(raw_file_droid)
         last_modified_filetime = read_u64(data, offset + 0x64)
-        last_modified_at = windows_filetime_to_iso(last_modified_filetime)
+        last_modified_at = filetime_to_iso(last_modified_filetime)
         pin_status = struct.unpack_from("<i", data, offset + 0x6C)[0]
         entry_bytes = data[offset:entry_end]
         linked = stream_name in lnk_stream_names
@@ -420,7 +419,7 @@ def best_destlist_entry_candidate(
         "entry_sha256": citation["entry_sha256"],
         "destlist_entry_citation": {
             **citation,
-            "citation_hash": recent_stable_sha256(citation),
+            "citation_hash": stable_json_sha256(citation),
             "reportability": "candidate-destlist-entry-citation",
             "commercial_blockers": [
                 "destlist-os-version-specific-field-validation-required",

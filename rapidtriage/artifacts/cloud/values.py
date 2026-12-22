@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import csv
 import datetime as dt
-import hashlib
 import io
 import json
 import zipfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+
+from .._shared import mapping_field, normalize_key, optional_text
 
 
 def load_json(path: Path) -> object | None:
@@ -142,22 +143,6 @@ def zip_datetime_iso(info: zipfile.ZipInfo) -> str:
         return ""
 
 
-def normalize_key(value: object) -> str:
-    return "".join(character for character in str(value).lower() if character.isalnum())
-
-
-def stable_cloud_json_sha256(value: Mapping[str, object] | list[object] | str) -> str:
-    if isinstance(value, str):
-        payload = value
-    else:
-        payload = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str)
-    return hashlib.sha256(payload.encode("utf-8", errors="ignore")).hexdigest()
-
-
-def sha256_text(value: str) -> str:
-    return hashlib.sha256(value.encode("utf-8", errors="replace")).hexdigest()
-
-
 def e7_to_decimal(value: object) -> float | None:
     try:
         return round(float(value) / 10_000_000, 7)
@@ -190,18 +175,6 @@ def normalize_products(value: object) -> list[str]:
     if value:
         return [str(value)]
     return []
-
-
-def optional_text(value: object) -> str:
-    if value in (None, ""):
-        return ""
-    return str(value)
-
-
-def mapping_field(source: Mapping[str, object], key: str) -> Mapping[str, object]:
-    """``source[key]`` when it is a mapping, else an empty mapping."""
-    value = source.get(key)
-    return value if isinstance(value, Mapping) else {}
 
 
 def text_fields(source: Mapping[str, object], keys: Iterable[str]) -> dict[str, str]:

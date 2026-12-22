@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
 from ....core.forensic_accuracy import build_accuracy_gate
+from ..._shared import mapping_field, stable_json_sha256
 from .constants import (
     MAX_PREFETCH_SCAN_BYTES,
     MAX_REASONABLE_RUN_COUNT,
@@ -20,10 +19,7 @@ from .constants import (
     QC_PREP_PREFETCH_GOAL,
     QC_PREP_PREFETCH_ITEM,
 )
-from .values import (
-    mapping_field,
-    parse_iso_datetime,
-)
+from .values import parse_iso_datetime
 
 
 def prefetch_validation_checks(
@@ -331,12 +327,6 @@ def prefetch_analyst_review_profile(details: Mapping[str, object]) -> dict[str, 
     }
 
 
-def prefetch_stable_sha256(value: object) -> str:
-    return hashlib.sha256(
-        json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
-
-
 def prefetch_execution_depth_manifest(details: Mapping[str, object]) -> dict[str, object]:
     hashes = mapping_field(details, "source_hashes")
     checks = mapping_field(details, "prefetch_validation_checks")
@@ -373,7 +363,7 @@ def prefetch_execution_depth_manifest(details: Mapping[str, object]) -> dict[str
             "size": details.get("size", ""),
         },
         "row_identity": row_identity,
-        "row_identity_hash": prefetch_stable_sha256(row_identity),
+        "row_identity_hash": stable_json_sha256(row_identity),
         "format_validation": {
             "binary_format_detected": bool(details.get("binary_format_detected")),
             "scca_signature": bool(checks.get("has_scca_signature")),
@@ -477,7 +467,7 @@ def prefetch_execution_depth_manifest(details: Mapping[str, object]) -> dict[str
             "correlate execution claim with Amcache, BAM/DAM, SRUM, EVTX, MFT, or USN evidence",
         ],
     }
-    manifest_payload["manifest_sha256"] = prefetch_stable_sha256(manifest_payload)
+    manifest_payload["manifest_sha256"] = stable_json_sha256(manifest_payload)
     return manifest_payload
 
 

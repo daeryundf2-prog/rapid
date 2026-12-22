@@ -6,6 +6,7 @@ from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ...core.models import ArtifactRecord
+from .._shared import mapping_field
 from .accuracy import cloud_core_accuracy_gates
 from .constants import (
     CLOUD_NATIVE_CAPABILITIES,
@@ -42,7 +43,6 @@ from .review import (
     cloud_validation_matrix,
 )
 from .uplift import cloud_commercial_uplift_evidence
-from .values import mapping_field
 
 REVIEW_PROFILES: dict[str, tuple[Callable[..., dict[str, object]], str, str, str]] = {
     "google": (

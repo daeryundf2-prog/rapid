@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 
+from ....core.report_grade import as_mapping
 from ..._shared import sha256_text
-from .values import mapping_or_empty
+from ..row_values import keyed_rows
 
 REGISTRY_TRUSTED_TOOL_HINTS = ("regipper", "regripper", "registryexplorer", "pythonregistry", "recmd", "regexport")
 
@@ -43,13 +44,6 @@ DELETED_CELL_COMPARE_FIELDS = (
 )
 
 
-def _rows_by_id(
-    rows: Sequence[Mapping[str, object]],
-    normalize: Callable[[Mapping[str, object]], tuple[str, dict[str, str]]],
-) -> dict[str, dict[str, str]]:
-    return {row_id: fields for row_id, fields in map(normalize, rows) if row_id}
-
-
 def _field_mismatches(
     rapid_rows: Mapping[str, Mapping[str, str]],
     reference_rows: Mapping[str, Mapping[str, str]],
@@ -82,8 +76,8 @@ def build_registry_key_tree_diff(
     """Compare native registry key-tree rows against a trusted parser or exported .reg view."""
 
     tool_name = str(trusted_tool or "").strip()
-    rapid_by_path = _rows_by_id(rapid_nodes, _normalize_registry_key_tree_node)
-    trusted_by_path = _rows_by_id(trusted_nodes, _normalize_registry_key_tree_node)
+    rapid_by_path = keyed_rows(rapid_nodes, _normalize_registry_key_tree_node)
+    trusted_by_path = keyed_rows(trusted_nodes, _normalize_registry_key_tree_node)
     missing_in_trusted = sorted(rapid_by_path.keys() - trusted_by_path.keys())
     extra_in_trusted = sorted(trusted_by_path.keys() - rapid_by_path.keys())
     mismatches = _field_mismatches(
@@ -135,8 +129,8 @@ def build_registry_deleted_cell_diff(
     """Compare deleted/free registry cell candidates with a labeled corpus or second parser."""
 
     oracle_name = str(oracle or "").strip()
-    rapid_by_offset = _rows_by_id(rapid_candidates, _normalize_registry_deleted_cell_candidate)
-    oracle_by_offset = _rows_by_id(oracle_candidates, _normalize_registry_deleted_cell_candidate)
+    rapid_by_offset = keyed_rows(rapid_candidates, _normalize_registry_deleted_cell_candidate)
+    oracle_by_offset = keyed_rows(oracle_candidates, _normalize_registry_deleted_cell_candidate)
     missing_in_oracle = sorted(rapid_by_offset.keys() - oracle_by_offset.keys())
     extra_in_oracle = sorted(oracle_by_offset.keys() - rapid_by_offset.keys())
     mismatches = _field_mismatches(
@@ -215,9 +209,9 @@ def _first_value(name: str, *sources: Mapping[str, object]) -> object:
 
 def _normalize_registry_key_tree_node(node: Mapping[str, object]) -> tuple[str, dict[str, str]]:
     node = _registry_row_payload(node)
-    row_identity = mapping_or_empty(mapping_or_empty(node.get("registry_report_citation_manifest")).get("row_identity"))
-    relationships = mapping_or_empty(node.get("registry_key_tree_relationships"))
-    reconstruction = mapping_or_empty(node.get("registry_key_tree_reconstruction_profile"))
+    row_identity = as_mapping(as_mapping(node.get("registry_report_citation_manifest")).get("row_identity"))
+    relationships = as_mapping(node.get("registry_key_tree_relationships"))
+    reconstruction = as_mapping(node.get("registry_key_tree_reconstruction_profile"))
     key_path = str(node.get("key_path") or node.get("path") or node.get("key") or "").strip()
     if not key_path:
         key_path = str(row_identity.get("key_path") or row_identity.get("key") or "").strip()
@@ -279,13 +273,13 @@ def _normalize_registry_bool_string(value: object, *, default: bool | None) -> s
 
 def _normalize_registry_deleted_cell_candidate(candidate: Mapping[str, object]) -> tuple[str, dict[str, str]]:
     candidate = _registry_row_payload(candidate)
-    row_identity = mapping_or_empty(mapping_or_empty(candidate.get("registry_report_citation_manifest")).get("row_identity"))
-    profile = mapping_or_empty(candidate.get("registry_recovery_validation_profile"))
-    evidence = mapping_or_empty(candidate.get("registry_recovery_evidence"))
+    row_identity = as_mapping(as_mapping(candidate.get("registry_report_citation_manifest")).get("row_identity"))
+    profile = as_mapping(candidate.get("registry_recovery_validation_profile"))
+    evidence = as_mapping(candidate.get("registry_recovery_evidence"))
     identity_profile = candidate.get("registry_recovery_identity_profile")
     if not isinstance(identity_profile, Mapping):
-        identity_profile = mapping_or_empty(profile.get("recovery_identity_profile"))
-    identity = mapping_or_empty(identity_profile.get("identity"))
+        identity_profile = as_mapping(profile.get("recovery_identity_profile"))
+    identity = as_mapping(identity_profile.get("identity"))
     row_sources = (candidate, row_identity, identity)
     all_sources = (*row_sources, profile, evidence)
     offset = str(
@@ -349,7 +343,7 @@ def _normalize_registry_deleted_cell_candidate(candidate: Mapping[str, object]) 
 def _registry_row_payload(record: Mapping[str, object]) -> Mapping[str, object]:
     """Accept flat registry exports and RapidTriage artifact rows with nested details."""
 
-    details = mapping_or_empty(record.get("details"))
+    details = as_mapping(record.get("details"))
     if not details:
         return record
     flattened = dict(details)

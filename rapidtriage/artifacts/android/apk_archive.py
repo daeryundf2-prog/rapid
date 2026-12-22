@@ -7,6 +7,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
+from .._shared import local_name
 from .constants import (
     ANDROID_NAMESPACE,
     ANDROID_NATIVE_CAPABILITIES,
@@ -164,12 +165,6 @@ def component_summary(element: ET.Element) -> dict[str, str]:
         "permission": sdk_attr(element, "permission"),
         "enabled": sdk_attr(element, "enabled"),
     }
-
-
-def local_name(tag: str) -> str:
-    if "}" in tag:
-        return tag.rsplit("}", 1)[1]
-    return tag
 
 
 def dangerous_permissions(permissions: list[str]) -> list[str]:

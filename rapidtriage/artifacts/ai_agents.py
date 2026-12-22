@@ -17,13 +17,15 @@ else:
 
 from ..core.ai_agent_kinds import AI_AGENT_LABELS
 from ..core.models import ArtifactRecord
+from ..core.report_grade import as_list
+from ._shared import dict_or_empty
 from ._walk import iter_evidence_paths
 from .ai_agent_cataly import cataly, identify_cataly
 from .ai_agent_dori import dori, identify_dori
 from .ai_agent_editor import editor, editor_value, prompt_history
 from .ai_agent_herdr import herdr, identify_herdr
 from .ai_agent_orca import identify_orca, orca
-from .ai_agent_records import Source, content, items, mapping
+from .ai_agent_records import Source, content
 from .ai_agent_sessions import (
     claude,
     claude_history,
@@ -93,7 +95,7 @@ def pi_header_agent(path: Path) -> str | None:
     agent = "pi-family"
     for index, raw in enumerate(head[:2]):
         try:
-            doc = mapping(json.loads(raw.decode("utf-8")))
+            doc = dict_or_empty(json.loads(raw.decode("utf-8")))
         except (ValueError, RecursionError):
             return None
         if index == 0 and doc.get("type") == "title" and doc.get("v") == 1:
@@ -162,27 +164,27 @@ def configuration(src, doc):
         model = model.get("name", "")
     if src.kind != "agent-mcp":
         yield src.row(
-            "settings", model=model, env_names=list(mapping(doc.get("env"))),
-            permission_mode=mapping(doc.get("permissions")).get("defaultMode"),
+            "settings", model=model, env_names=list(dict_or_empty(doc.get("env"))),
+            permission_mode=dict_or_empty(doc.get("permissions")).get("defaultMode"),
             approval_policy=doc.get("approval_policy"), sandbox_mode=doc.get("sandbox_mode"),
         )
         return
     sections = [(None, doc)]
     if src.agent == "claude-code":
-        sections.extend((key, mapping(value)) for key, value in mapping(doc.get("projects")).items())
+        sections.extend((key, dict_or_empty(value)) for key, value in dict_or_empty(doc.get("projects")).items())
     for project, section in sections:
         servers = section.get("mcp_servers" if src.agent == "codex-cli" else "mcpServers")
         if servers is None and src.agent == "editor-chat":
             servers = section.get("servers")
         if servers is not None and not isinstance(servers, dict):
             yield src.note("invalid-server-map")
-        for name, server in mapping(servers).items():
+        for name, server in dict_or_empty(servers).items():
             if not isinstance(server, dict):
                 yield src.note("invalid-server-config", server_name=name)
                 continue
-            env = list(mapping(server.get("env")))
-            env.extend(items(server.get("env_vars")))
-            env.extend(mapping(server.get("env_http_headers")).values())
+            env = list(dict_or_empty(server.get("env")))
+            env.extend(as_list(server.get("env_vars")))
+            env.extend(dict_or_empty(server.get("env_http_headers")).values())
             if isinstance(server.get("bearer_token_env_var"), str):
                 env.append(server["bearer_token_env_var"])
             # Arguments, headers and URLs may contain unlabelled credentials.
@@ -197,12 +199,12 @@ def pi_settings(src, doc, mode):
         yield src.note("invalid-config-shape")
         return
     if mode == "models":
-        for name, provider in mapping(doc.get("providers")).items():
-            models = [mapping(model).get("id") for model in items(mapping(provider).get("models"))]
+        for name, provider in dict_or_empty(doc.get("providers")).items():
+            models = [dict_or_empty(model).get("id") for model in as_list(dict_or_empty(provider).get("models"))]
             yield src.row("settings", provider=name, model_ids=models)
         return
     # omp ``config.yml`` assigns models to roles; pi-family ``settings.json`` names a default provider and model.
-    roles = {k: v for k, v in mapping(doc.get("modelRoles")).items() if isinstance(k, str) and isinstance(v, str)}
+    roles = {k: v for k, v in dict_or_empty(doc.get("modelRoles")).items() if isinstance(k, str) and isinstance(v, str)}
     yield src.row("settings", model=roles.get("default", doc.get("defaultModel", "")),
                   provider=doc.get("defaultProvider", ""), model_roles="; ".join(f"{k}={v}" for k, v in roles.items()))
 
@@ -274,12 +276,12 @@ def next_turn(record, turn):
     if record.get("type") != "turn_context":
         return turn
     count = turn[1] + 1
-    ident = mapping(record.get("payload")).get("turn_id")
+    ident = dict_or_empty(record.get("payload")).get("turn_id")
     return (("turn_id", ident) if isinstance(ident, str) and ident else ("turn_context", count)), count
 
 
 def progress_message(record):
-    payload = mapping(record.get("payload"))
+    payload = dict_or_empty(record.get("payload"))
     event = payload.get("type")
     text = payload.get("message")
     if record.get("type") == "event_msg" and event in ("user_message", "agent_message") and isinstance(text, str):
@@ -295,9 +297,9 @@ def replay_counts(path):
     progress_seen = replays_seen = 0
     turn = (("turn_context", 0), 0)
     for _, obj, _reason in line_records(path):
-        record = mapping(obj)
+        record = dict_or_empty(obj)
         turn = next_turn(record, turn)
-        payload = mapping(record.get("payload"))
+        payload = dict_or_empty(record.get("payload"))
         role = payload.get("role")
         message = progress_message(record)
         if message is not None:
@@ -326,7 +328,7 @@ def pi_active_entries(path):
     for _, doc, reason in line_records(path):
         if reason == "stream-byte-limit":
             return None
-        record = mapping(doc)
+        record = dict_or_empty(doc)
         ident = record.get("id")
         if record.get("type") == "session" or not isinstance(ident, str):
             continue
@@ -352,7 +354,7 @@ def pi_session_lines(src, path):
         if reason:
             yield line_note(src, reason)
             continue
-        record = mapping(doc)
+        record = dict_or_empty(doc)
         if not header:
             if record.get("type") == "title" and location["source_line"] == 1:
                 continue
@@ -382,7 +384,7 @@ def json_lines(src, path, mode):
             yield line_note(src, reason)
             continue
         if src.agent == "codex-cli" and mode == "session":
-            record = mapping(doc)
+            record = dict_or_empty(doc)
             turn = next_turn(record, turn)
             if record.get("type") == "event_msg":
                 message = progress_message(record)
