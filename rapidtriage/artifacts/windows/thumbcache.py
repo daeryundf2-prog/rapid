@@ -158,6 +158,8 @@ def parse_thumbcache_file(
         }
     start = int(header["entry_scan_offset"])  # type: ignore[arg-type]
     available = int(header["first_available_entry_offset"])  # type: ignore[arg-type]
+    if available < int(header["first_entry_offset"]):  # type: ignore[arg-type]
+        available = file_size
     # Bound the entire parser, including payload decoding, to the allocated bytes.
     allocated = blob[:available]
     entries_in_unread_tail = start < available and available > len(blob)
@@ -209,7 +211,7 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
     else:
         first_entry = first_available = entry_count = None
     status = "parsed" if version in ENTRY_HEADER_SIZES else "unsupported-format-version"
-    if first_entry is not None and not FILE_HEADER_SIZE <= first_entry <= first_available:
+    if first_available is not None and first_available < FILE_HEADER_SIZE:
         status = "invalid-entry-range"
     type_names = CACHE_TYPE_NAMES.get(version, ())
     return {
@@ -221,7 +223,9 @@ def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
         "first_entry_offset": first_entry,
         "first_available_entry_offset": first_available,
         "reported_entry_count": entry_count,
-        "entry_scan_offset": first_entry,
+        # WHY: the format stores the entries as one array behind the file header; the index of a used
+        # Windows 10 cache points at entries below the "first entry" offset, so it does not start the array.
+        "entry_scan_offset": FILE_HEADER_SIZE,
     }
 
 

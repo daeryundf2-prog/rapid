@@ -118,21 +118,25 @@ class ThumbcacheParserTests(unittest.TestCase):
                         self.assertTrue(capped["scan_truncated"])
                         self.assertFalse(capped["entries_truncated"])
 
-    def test_start_beyond_read_window_does_not_restart_at_file_header(self) -> None:
+    def test_entries_below_the_first_entry_offset_are_read(self) -> None:
+        """libwtcdb "Cache file": the 24-byte file header, then the array of cache entries. In a used Windows 10
+        ``thumbcache_96.db`` the header named offset 1,241,262,568 while ``thumbcache_idx.db`` pointed, with equal
+        hashes, at 51,794 entries below it; Thumbcache Viewer starts at offset 24 as well."""
         png = png_bytes((1, 2, 3), (2, 2))
-        stale = build_cache_entry(entry_hash=1, identifier="stale", data=png)
-        live = build_cache_entry(entry_hash=2, identifier="live", data=png)
-        start = FILE_HEADER_SIZE + len(stale) + 32
-        header = b"CMMM" + struct.pack("<5I", 32, 4, 0, start, start + len(live))
+        entries = [build_cache_entry(entry_hash=index, identifier=f"{index:x}", data=png) for index in (1, 2)]
+        end = FILE_HEADER_SIZE + sum(map(len, entries))
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "thumbcache_256.db"
-            path.write_bytes(header + stale + bytes(32) + live)
-            for cap in (start - 1, start):
-                with self.subTest(cap=cap):
-                    profile = parse_thumbcache_file(path, scan_limit=cap)
-                    self.assertEqual(profile["entries"], [])
-                    self.assertTrue(profile["entries_truncated"])
-            self.assertEqual([row["identifier_string"] for row in parse_thumbcache_file(path)["entries"]], ["live"])
+            for first, available in ((FILE_HEADER_SIZE + len(entries[0]), end), (0, end), (end - 8, FILE_HEADER_SIZE + 8)):
+                with self.subTest(first=first, available=available):
+                    path.write_bytes(b"CMMM" + struct.pack("<5I", 32, 4, 0, first, available) + b"".join(entries))
+                    profile = parse_thumbcache_file(path)
+                    self.assertEqual(profile["header_status"], "parsed")
+                    self.assertEqual([row["identifier_string"] for row in profile["entries"]], ["1", "2"])
+                    self.assertFalse(profile["entries_truncated"])
+                    capped = parse_thumbcache_file(path, scan_limit=FILE_HEADER_SIZE + len(entries[0]))
+                    self.assertEqual([row["identifier_string"] for row in capped["entries"]], ["1"])
+                    self.assertTrue(capped["entries_truncated"])
 
     def test_entry_straddling_free_space_is_diagnosed_without_decoding(self) -> None:
         entry = build_cache_entry(entry_hash=1, identifier="demo", data=png_bytes((1, 2, 3), (2, 2)))
@@ -150,7 +154,7 @@ class ThumbcacheParserTests(unittest.TestCase):
         entry = build_cache_entry(entry_hash=1, identifier="demo", data=png_bytes((1, 2, 3), (2, 2)))
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "thumbcache_256.db"
-            for start, end in ((0, FILE_HEADER_SIZE + len(entry)), (FILE_HEADER_SIZE, 0)):
+            for start, end in ((0, 0), (FILE_HEADER_SIZE, 0)):
                 with self.subTest(start=start, end=end):
                     path.write_bytes(b"CMMM" + struct.pack("<5I", 32, 4, 0, start, end) + entry)
                     profile = parse_thumbcache_file(path)
