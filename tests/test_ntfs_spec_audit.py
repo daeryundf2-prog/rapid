@@ -355,5 +355,24 @@ class NtfsMetaRowTests(unittest.TestCase):
         self.assertEqual({rows[number]["path_status"] for number in (41, 43, 45)}, {"extension-record-of-base-entry"})
 
 
+class ExtensionRecordTests(unittest.TestCase):
+    def test_collector_rows_of_a_base_record_and_its_extension_records(self) -> None:
+        """libfsntfs, "The MFT entry header": a base record file reference marks an entry with "additional attributes for another MFT entry"."""
+        root = synth.reference(5, 5)
+        blob = synth.build_mft([
+            synth.MftSpec(5, sequence=5, directory=True, names=[(".", synth.WIN32_AND_DOS, root)]),
+            synth.MftSpec(40, sequence=7, attribute_list_entries=[(0x30, synth.reference(41, 1), 1), (0x80, synth.reference(42, 1), 4)]),
+            synth.MftSpec(41, base_reference=synth.reference(40, 7), standard_information=False, names=[("Big file.vhdx", synth.WIN32, root)]),
+            synth.MftSpec(42, base_reference=synth.reference(40, 7), standard_information=False, nonresident_runlist=synth.RUNLIST_MIXED),
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "$MFT").write_bytes(blob)
+            rows = {row.details["record_number"]: row.details for row in filesystem.collect_native_ntfs_artifacts(Path(tmp)) if row.artifact_type == "mft-record"}
+        self.assertEqual(rows["40"]["file_path"], "\\Big file.vhdx")
+        kinds = {number: (rows[number]["recovery"]["candidate_kind"], rows[number]["recovery"].get("subtype")) for number in ("40", "42")}
+        self.assertEqual(kinds, {"40": ("existing", None), "42": ("existing", "mft-extension-record")})
+        self.assertIn("$MFT record 40 (sequence 7)", rows["42"]["recovery"]["limitations"][0])
+
+
 if __name__ == "__main__":
     unittest.main()

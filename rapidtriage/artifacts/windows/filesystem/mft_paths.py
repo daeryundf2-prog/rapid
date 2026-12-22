@@ -36,6 +36,13 @@ def nearest_mft_path_cache(
 
 def build_mft_bounded_path_cache(records: Sequence[Mapping[str, object]]) -> dict[int, dict[str, object]]:
     nodes: dict[int, dict[str, object]] = {}
+    extension_names: dict[int, list[Mapping[str, object]]] = {}
+    for record in records:
+        # WHY: Record format: a full record moves whole attributes, $FILE_NAME too, to extension records that name
+        # their base record (number and sequence number) in the header.
+        if record.get("base_file_reference"):
+            base = int(record["base_file_reference"])
+            extension_names.setdefault(base, []).extend(mapping_items(record, "file_name_entries"))
     for record in records:
         # A slot number derived from damaged geometry (truncated record, bad
         # allocated length) may name another file's slot; such a record must
@@ -45,12 +52,15 @@ def build_mft_bounded_path_cache(records: Sequence[Mapping[str, object]]) -> dic
         record_number = int(record.get("record_number_candidate") or 0)
         if record_number < 0:
             continue
-        file_name_entry = mft_preferred_file_name_entry(record)
+        sequence = int(record.get("sequence_number") or 0)
+        generation = sequence - 1 if record.get("in_use") is False else sequence
+        moved = extension_names.get(generation << 48 | record_number) or []
+        file_name_entry = mft_preferred_file_name_entry({"file_name_entries": [*mapping_items(record, "file_name_entries"), *moved]})
         parent_reference = mapping_field(file_name_entry, "parent_reference")
         name = str(file_name_entry.get("file_name") or "")
         nodes[record_number] = {
             "record_number": record_number,
-            "sequence_number": int(record.get("sequence_number") or 0),
+            "sequence_number": sequence,
             "name": name,
             "parent_record_number": parent_reference.get("record_number", ""),
             "parent_sequence_number": parent_reference.get("sequence_number", ""),

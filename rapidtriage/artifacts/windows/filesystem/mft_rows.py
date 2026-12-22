@@ -45,6 +45,7 @@ from .values import (
     extract_path_candidates,
     extract_utf16_strings,
     mapping_items,
+    split_mft_reference,
 )
 
 
@@ -170,7 +171,7 @@ def mft_recovery_record(record: Mapping[str, object], file_path: str) -> dict[st
     """Classify a native MFT FILE record in the unified taxonomy.
 
     `in_use` maps to deleted-entry; a live record with no resolvable
-    path maps to orphan-record; otherwise existing. Confidence stays
+    path maps to orphan-record unless it extends another record; otherwise existing. Confidence stays
     medium/low because data-run decoding is not performed.
     """
     in_use = bool(record.get("in_use"))
@@ -186,6 +187,20 @@ def mft_recovery_record(record: Mapping[str, object], file_path: str) -> dict[st
                 "The in-use flag marks this record as deleted metadata; "
                 "content recovery requires data-run decoding, which is not "
                 "report-grade validated."
+            ),
+        )
+    if record.get("base_file_reference"):
+        base = split_mft_reference(int(record["base_file_reference"]))
+        return build_recovery_record(
+            CANDIDATE_KIND_EXISTING,
+            subtype="mft-extension-record",
+            confidence="high",
+            deletion_state="allocated",
+            source_record_id=record.get("record_number_candidate"),
+            source_offset=record.get("record_offset"),
+            limitation=(
+                f"Extension record of $MFT record {base['record_number']} (sequence {base['sequence_number']}): "
+                "it holds more attributes of that file and is not a file of its own."
             ),
         )
     if not file_path:
