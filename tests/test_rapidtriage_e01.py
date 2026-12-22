@@ -2595,7 +2595,9 @@ Units are in 512-byte sectors
             output_dir = root / "run-out"
             image_path.write_bytes(b"raw")
 
-            def fake_extract(source_path: Path, stage_dir: Path, *, partition_start_sector=None) -> DiskImageExtractionResult:
+            def fake_extract(
+                source_path: Path, stage_dir: Path, *, partition_start_sector=None, on_progress=None
+            ) -> DiskImageExtractionResult:
                 extract_dir = stage_dir / "filesystem"
                 extract_dir.mkdir(parents=True, exist_ok=True)
                 build_run_fixture(extract_dir)

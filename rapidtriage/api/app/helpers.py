@@ -25,7 +25,12 @@ from ...core.case import (
 from ...core.case_catalog import default_case_catalog_path
 from ...core.collection_index import scratch_outside
 from ...core.compare import stable_payload_sha256  # noqa: F401 - re-exported
-from ...core.disk_image import is_raw_image_path, missing_raw_image_tools
+from ...core.disk_image import (
+    discover_split_image_parts,
+    is_raw_image_path,
+    missing_raw_image_tools,
+    native_raw_filesystems,
+)
 from ...core.e01 import (
     is_e01_path,
     missing_e01_tools,
@@ -290,6 +295,10 @@ def _approved_image_blocker(path: Path, identities: Mapping[str, FileIdentity]) 
                     return ""
     elif is_raw_image_path(path):
         missing = missing_raw_image_tools()
+        if missing:
+            with approved_image(path, identities) as image_path:
+                if native_raw_filesystems(discover_split_image_parts(image_path)):
+                    return ""
     elif is_archive_image_path(path):
         missing = missing_archive_image_tools(path.suffix)
     elif is_virtual_disk_path(path):

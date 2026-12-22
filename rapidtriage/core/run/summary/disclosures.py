@@ -61,6 +61,7 @@ def build_run_disclosures(
     indicators_payload: Mapping[str, object],
     artifact_payloads: Mapping[str, Mapping[str, object]],
     steps: Sequence[Mapping[str, object]],
+    image_extraction_notes: Sequence[str] = (),
 ) -> dict[str, object]:
     """Report-facing limits of this run (parser-quality r1, plan section 2)."""
     files_summary = files_payload.get("summary") if isinstance(files_payload.get("summary"), Mapping) else {}
@@ -82,6 +83,7 @@ def build_run_disclosures(
                     break
     timezone = timeline_summary.get("timezone") if isinstance(timeline_summary.get("timezone"), Mapping) else {}
     return {
+        "image_extraction_notes": [str(note) for note in image_extraction_notes],
         "time_origin": files_summary.get("time_origin"),
         "acquisition_copy_note": (
             "폴더(추출 사본) 입력: 파일의 호스트 수정·생성·접근 시각은 취득/복사 시각이므로 "

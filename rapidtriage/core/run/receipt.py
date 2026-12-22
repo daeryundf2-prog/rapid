@@ -81,7 +81,9 @@ def native_engine_executions(
     prefix = E01_EXTRACT_METADATA_PREFIX
     if manifest.get(prefix):
         outcomes["e01-extract"] = {"engine": str(manifest[prefix]), "fallback_reason": str(manifest.get(f"{prefix}_fallback_reason") or "")}
-    elif manifest.get("engine") == E01_PYTHON_EXTRACT_ENGINE_LABEL:
+    elif manifest.get("engine") in (
+        E01_PYTHON_EXTRACT_ENGINE_LABEL, E01_PYTHON_EXTRACT_ENGINE_LABEL.replace("pyewf+", "raw+")
+    ):
         outcomes["e01-extract"] = {"engine": PYTHON, "fallback_reason": ""}
 
     summary = (files_payload or {}).get("summary")

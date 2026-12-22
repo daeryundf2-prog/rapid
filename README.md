@@ -249,8 +249,8 @@ MD5, SHA-1, SHA-256과 기존 픽셀 처리 방식을 재현합니다. 오디오
 | --- | --- | --- |
 | 일반 폴더 | 직접 scan, manifest, docs, artifacts, timeline | 가장 안정적 |
 | 마운트 이미지 | 폴더 source처럼 처리 | 읽기 전용 mount 권장 |
-| E01/Ex01 | optional libewf/Sleuth Kit workflow 또는 export/mount | native 상용급 parity는 외부 검증 필요 |
-| RAW/split image | adapter와 workflow metadata 지원 | split gap과 partition 검증 필요 |
+| E01/Ex01 | NTFS·FAT12/16/32·exFAT 파티션은 내장 판독기로 추출. 다른 파일시스템은 libewf/Sleuth Kit 또는 export/mount | native 상용급 parity는 외부 검증 필요 |
+| RAW/split image | Sleuth Kit으로 추출. 없으면 NTFS·FAT12/16/32·exFAT 파티션을 내장 판독기로 추출 | split gap과 partition 검증 필요 |
 | VHD/VHDX/VMDK/VDI/QCOW | virtual disk workflow, qemu-img 중심 증거 | snapshot/differencing chain은 QC 필요 |
 | ISO/DMG/WIM/SWM | archive image workflow | 암호화/손상 이미지는 limitation |
 | ZIP/TAR archive | bounded extraction/search workflow | 압축폭탄 방어 cap 유지 필요 |
