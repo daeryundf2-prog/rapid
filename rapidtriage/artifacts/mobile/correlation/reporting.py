@@ -112,18 +112,15 @@ def mobile_correlation_commercial_uplift_evidence(
     ]
     if not validation_checks.get("correlation_validated_against_known_answer"):
         failed_validation_check_ids.append("correlation_validated_against_known_answer")
-    if timeline_validation_plan:
-        passed_validation_check_ids.append("mobile_timeline_report_grade_validation_plan_present")
-        if int(timeline_validation_plan.get("ready_slot_count") or 0) >= 6:
-            passed_validation_check_ids.append("mobile_timeline_report_grade_ready_slots")
-    if actor_validation_plan:
-        passed_validation_check_ids.append("mobile_actor_report_grade_validation_plan_present")
-        if int(actor_validation_plan.get("ready_slot_count") or 0) >= 6:
-            passed_validation_check_ids.append("mobile_actor_report_grade_ready_slots")
-    if schema_validation_plan:
-        passed_validation_check_ids.append("mobile_schema_report_grade_validation_plan_present")
-        if int(schema_validation_plan.get("ready_slot_count") or 0) >= 6:
-            passed_validation_check_ids.append("mobile_schema_report_grade_ready_slots")
+    for track, plan in (
+        ("timeline", timeline_validation_plan),
+        ("actor", actor_validation_plan),
+        ("schema", schema_validation_plan),
+    ):
+        if plan:
+            passed_validation_check_ids.append(f"mobile_{track}_report_grade_validation_plan_present")
+            if int(plan.get("ready_slot_count") or 0) >= 6:
+                passed_validation_check_ids.append(f"mobile_{track}_report_grade_ready_slots")
     return {
         "batch_id": "commercial-uplift-041-045",
         "item_numbers": [43, 44, 45],
@@ -142,21 +139,15 @@ def mobile_correlation_commercial_uplift_evidence(
             schema_validation_plan=schema_validation_plan,
         ),
         "source_refs": [
-            f"service:{service}" for service in services[:20]
-        ] + [
-            f"mobile_correlation_citation_manifest_sha256:{citation_manifest.get('manifest_sha256', '')}"
-        ] + [
+            *(f"service:{service}" for service in services[:20]),
+            f"mobile_correlation_citation_manifest_sha256:{citation_manifest.get('manifest_sha256', '')}",
             "mobile_timeline_report_grade_validation_plan_sha256:"
-            f"{timeline_validation_plan.get('validation_plan_sha256', '')}"
-        ] + [
-            f"mobile_actor_citation_manifest_sha256:{actor_citation_manifest.get('manifest_sha256', '')}"
-        ] + [
-            f"mobile_actor_report_grade_validation_plan_sha256:{actor_validation_plan.get('validation_plan_sha256', '')}"
-        ] + [
-            f"mobile_schema_version_manifest_sha256:{schema_version_manifest.get('manifest_sha256', '')}"
-        ] + [
+            f"{timeline_validation_plan.get('validation_plan_sha256', '')}",
+            f"mobile_actor_citation_manifest_sha256:{actor_citation_manifest.get('manifest_sha256', '')}",
+            f"mobile_actor_report_grade_validation_plan_sha256:{actor_validation_plan.get('validation_plan_sha256', '')}",
+            f"mobile_schema_version_manifest_sha256:{schema_version_manifest.get('manifest_sha256', '')}",
             "mobile_schema_report_grade_validation_plan_sha256:"
-            f"{schema_validation_plan.get('validation_plan_sha256', '')}"
+            f"{schema_validation_plan.get('validation_plan_sha256', '')}",
         ],
         "passed_validation_check_ids": sorted(set(passed_validation_check_ids)),
         "failed_validation_check_ids": sorted(set(failed_validation_check_ids)),
@@ -182,16 +173,7 @@ def mobile_correlation_commercial_uplift_evidence(
             "timeline_profile_present": bool(timeline_profile),
             "citation_manifest_present": bool(citation_manifest),
             "citation_manifest_hash": str(citation_manifest.get("manifest_sha256") or ""),
-            "timeline_report_grade_validation_plan_present": bool(timeline_validation_plan),
-            "timeline_report_grade_validation_plan_hash": str(
-                timeline_validation_plan.get("validation_plan_sha256") or ""
-            ),
-            "timeline_report_grade_ready_slot_count": int(
-                timeline_validation_plan.get("ready_slot_count") or 0
-            ),
-            "timeline_report_grade_blocking_slot_count": int(
-                timeline_validation_plan.get("blocking_slot_count") or 0
-            ),
+            **_plan_controls("timeline", timeline_validation_plan),
             "timeline_event_citation_count": int(citation_manifest.get("timeline_event_citation_count") or 0),
             "message_media_link_citation_count": int(
                 citation_manifest.get("message_media_link_citation_count") or 0
@@ -201,10 +183,7 @@ def mobile_correlation_commercial_uplift_evidence(
             "actor_review_profile_present": bool(actor_review_profile),
             "actor_citation_manifest_present": bool(actor_citation_manifest),
             "actor_citation_manifest_hash": str(actor_citation_manifest.get("manifest_sha256") or ""),
-            "actor_report_grade_validation_plan_present": bool(actor_validation_plan),
-            "actor_report_grade_validation_plan_hash": str(actor_validation_plan.get("validation_plan_sha256") or ""),
-            "actor_report_grade_ready_slot_count": int(actor_validation_plan.get("ready_slot_count") or 0),
-            "actor_report_grade_blocking_slot_count": int(actor_validation_plan.get("blocking_slot_count") or 0),
+            **_plan_controls("actor", actor_validation_plan),
             "actor_citation_entry_count": int(actor_citation_manifest.get("actor_entry_count") or 0),
             "raw_actor_values_serialized": bool(actor_citation_manifest.get("raw_actor_values_serialized")),
             "actor_review_queue_count": int(actor_review_profile.get("review_queue_count") or 0),
@@ -218,16 +197,20 @@ def mobile_correlation_commercial_uplift_evidence(
             "schema_version_manifest_hash": str(schema_version_manifest.get("manifest_sha256") or ""),
             "schema_version_manifest_entry_count": int(schema_version_manifest.get("schema_entry_count") or 0),
             "schema_version_manifest_release_gate_blocked": bool(schema_version_manifest.get("release_gate_blocked")),
-            "schema_report_grade_validation_plan_present": bool(schema_validation_plan),
-            "schema_report_grade_validation_plan_hash": str(
-                schema_validation_plan.get("validation_plan_sha256") or ""
-            ),
-            "schema_report_grade_ready_slot_count": int(schema_validation_plan.get("ready_slot_count") or 0),
-            "schema_report_grade_blocking_slot_count": int(schema_validation_plan.get("blocking_slot_count") or 0),
+            **_plan_controls("schema", schema_validation_plan),
             "device_wide_timeline_ready": False,
             "known_answer_correlation_required": True,
         },
         "reporting_status": "candidate-correlation-validation-required",
+    }
+
+
+def _plan_controls(track: str, plan: Mapping[str, object]) -> dict[str, object]:
+    return {
+        f"{track}_report_grade_validation_plan_present": bool(plan),
+        f"{track}_report_grade_validation_plan_hash": str(plan.get("validation_plan_sha256") or ""),
+        f"{track}_report_grade_ready_slot_count": int(plan.get("ready_slot_count") or 0),
+        f"{track}_report_grade_blocking_slot_count": int(plan.get("blocking_slot_count") or 0),
     }
 
 
@@ -268,20 +251,9 @@ def mobile_correlation_reportability_decision(
         "media_count": media_count,
         "unified_actor_count": unified_actor_count,
         "schema_version_count": schema_version_count,
-        "timeline_report_grade_validation_plan_present": bool(timeline_validation_plan),
-        "timeline_report_grade_validation_plan_hash": str(
-            timeline_validation_plan.get("validation_plan_sha256") or ""
-        ),
-        "timeline_report_grade_ready_slot_count": int(timeline_validation_plan.get("ready_slot_count") or 0),
-        "timeline_report_grade_blocking_slot_count": int(timeline_validation_plan.get("blocking_slot_count") or 0),
-        "actor_report_grade_validation_plan_present": bool(actor_validation_plan),
-        "actor_report_grade_validation_plan_hash": str(actor_validation_plan.get("validation_plan_sha256") or ""),
-        "actor_report_grade_ready_slot_count": int(actor_validation_plan.get("ready_slot_count") or 0),
-        "actor_report_grade_blocking_slot_count": int(actor_validation_plan.get("blocking_slot_count") or 0),
-        "schema_report_grade_validation_plan_present": bool(schema_validation_plan),
-        "schema_report_grade_validation_plan_hash": str(schema_validation_plan.get("validation_plan_sha256") or ""),
-        "schema_report_grade_ready_slot_count": int(schema_validation_plan.get("ready_slot_count") or 0),
-        "schema_report_grade_blocking_slot_count": int(schema_validation_plan.get("blocking_slot_count") or 0),
+        **_plan_controls("timeline", timeline_validation_plan),
+        **_plan_controls("actor", actor_validation_plan),
+        **_plan_controls("schema", schema_validation_plan),
         "ready_for_court_report": False,
         "required_before_report": [
             "validate device-wide timeline joins, timezone assumptions, and attachment recovery",

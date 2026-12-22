@@ -18,7 +18,7 @@ from ..helpers import (
     looks_like_ios_backup_path,
     optional_text,
 )
-from ..validation_plans import seal_manifest
+from ..validation_plans import report_slot_ids, seal_manifest
 
 
 def build_ios_keychain_table_profile(table_name: str, columns: Sequence[str]) -> dict[str, object]:
@@ -410,12 +410,7 @@ def build_ios_keychain_report_grade_validation_plan(
             "required_materials": ["keychain DB hash", "redacted inventory output", "trusted diff", "authority/audit log if revealed"],
         },
     ]
-    ready_slots = [slot["id"] for slot in evidence_slots if str(slot.get("status", "")).startswith("complete")]
-    blocker_slots = [
-        slot["id"]
-        for slot in evidence_slots
-        if slot.get("required_before_report") and not str(slot.get("status", "")).startswith("complete")
-    ]
+    ready_slots, blocker_slots = report_slot_ids(evidence_slots)
     payload: dict[str, object] = {
         "profile_version": IOS_KEYCHAIN_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 28,

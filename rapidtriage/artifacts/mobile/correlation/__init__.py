@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .accuracy_gates import mobile_correlation_core_accuracy_gates
 from .actors import (
     build_mobile_actor_citation_manifest,
     build_mobile_actor_report_grade_validation_plan,
@@ -40,6 +41,7 @@ __all__ = [
     "build_unified_contact_call_sms_view",
     "index_mobile_correlation_rows",
     "mobile_correlation_commercial_uplift_evidence",
+    "mobile_correlation_core_accuracy_gates",
     "mobile_correlation_forensic_review",
     "mobile_correlation_report_grade_assessment",
     "mobile_correlation_reportability_decision",

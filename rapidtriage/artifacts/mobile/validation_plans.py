@@ -32,6 +32,17 @@ def evidence_slot_summary(evidence_slots: list[dict[str, object]]) -> dict[str, 
     }
 
 
+def report_slot_ids(evidence_slots: list[dict[str, object]]) -> tuple[list[object], list[object]]:
+    """Ids of the complete slots, and of the incomplete ones a report requires."""
+    ready, blocking = [], []
+    for slot in evidence_slots:
+        if str(slot.get("status", "")).startswith("complete"):
+            ready.append(slot["id"])
+        elif slot.get("required_before_report"):
+            blocking.append(slot["id"])
+    return ready, blocking
+
+
 def validation_slot(
     slot_id: str,
     *,

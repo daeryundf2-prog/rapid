@@ -30,7 +30,7 @@ from ..helpers import (
     sha256_text,
     source_record_id,
 )
-from ..validation_plans import seal_manifest
+from ..validation_plans import report_slot_ids, seal_manifest
 
 
 def build_ios_backup_scope_profile(
@@ -424,12 +424,7 @@ def build_ios_backup_report_grade_validation_plan(
             "required_materials": ["backup acquisition log", "Manifest.db hash", "trusted diff", "authority record if encrypted"],
         },
     ]
-    ready_slots = [slot["id"] for slot in evidence_slots if str(slot.get("status", "")).startswith("complete")]
-    blocker_slots = [
-        slot["id"]
-        for slot in evidence_slots
-        if slot.get("required_before_report") and not str(slot.get("status", "")).startswith("complete")
-    ]
+    ready_slots, blocker_slots = report_slot_ids(evidence_slots)
     payload: dict[str, object] = {
         "profile_version": IOS_BACKUP_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 27,

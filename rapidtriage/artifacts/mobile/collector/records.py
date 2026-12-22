@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..constants import PARSER_VERSION
+from ..correlation import mobile_correlation_core_accuracy_gates
 from ..detect import build_mobile_analyst_review_profile
 from ..gates import (
     build_mobile_forensic_review,
@@ -21,7 +22,6 @@ from ..helpers import (
     chat_app_gap_ids,
     mapping_or_empty,
     mobile_commercial_gap_ids,
-    mobile_correlation_core_accuracy_gates,
     mobile_validation_matrix,
     optional_text,
     source_record_id,
