@@ -63,9 +63,10 @@ class LossyNameTests(TempCase):
 
     def test_question_marks_stand_for_exactly_one_character_each(self) -> None:
         self.put("Users/\uae40\ucca0\uc218/\ubcf4\uace0\uc11c 1.docx")
+        case_insensitive = (self.root / "users").exists()
         for hint, present in (
             ("Users/???/??? 1.docx", True),
-            ("users/???/??? 1.DOCX", True),
+            ("users/???/??? 1.DOCX", case_insensitive),
             ("Users/???", True),
             ("Users/\uae40??/??? 1.docx", True),
             ("Users/??/??? 1.docx", False),
