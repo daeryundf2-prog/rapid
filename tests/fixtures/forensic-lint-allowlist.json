@@ -63,7 +63,7 @@
     1,
     "The caller passes the hive instance status after decoding, including fallback."
   ],
-  "engine-source|rapidtriage/core/e01.py|_extract_e01_native_fallback|86cba17dd8dc84afe5cb": [
+  "engine-source|rapidtriage/core/e01/native_extraction.py|_extract_e01_native_fallback|436d2c8f4630bba66db9": [
     2,
     "The native extraction result supplies the active label after the extractor returns."
   ],
@@ -147,14 +147,6 @@
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
-  "split-open|rapidtriage/artifacts/windows/execution.py|collect_srum_imports|c9ecaae0162a9f9f1614": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
-  "split-open|rapidtriage/artifacts/windows/execution.py|collect_srum_imports|cada5dae1022c400f64e": [
-    1,
-    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
-  ],
   "split-open|rapidtriage/artifacts/windows/execution/amcache.py|build_native_amcache_records|cbbeece60de47abc8502": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
@@ -168,6 +160,14 @@
     "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
   ],
   "split-open|rapidtriage/artifacts/windows/execution/shimcache.py|build_native_shimcache_records|cbbeece60de47abc8502": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/execution/srum_export.py|collect_srum_imports|5978008628c0720b62ca": [
+    1,
+    "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
+  ],
+  "split-open|rapidtriage/artifacts/windows/execution/srum_export.py|collect_srum_imports|da3e151d01601c1e31b7": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
