@@ -7,7 +7,13 @@ from collections.abc import Mapping
 
 from .message_catalog import event_message_catalog_entry, normalize_manifest_map_value
 from .provider_identity import PROVIDER_MESSAGE_FAMILIES, resolved_event_provider
-from .values import first_data_text, normalize_key, unique_texts
+from .values import (
+    first_data_text,
+    list_field,
+    mapping_field,
+    normalize_key,
+    unique_texts,
+)
 
 # Built-in message templates keyed by EventID, each bound to the category that
 # EVENT_CATEGORY_TABLE assigns from (provider, EventID). An EventID alone never
@@ -109,7 +115,12 @@ def render_event_message(
         external_message = first_data_text(data, "RenderedMessage", "Message", "MapDescription", "EventMessage")
         message_source = "imported-export-field"
         renderer = "external-export-field"
-    template_ids = native_evtx_template_ids(data)
+    identity = {
+        "provider_name": provider_name,
+        "event_id": event_id,
+        "event_category": category,
+        "template_ids": native_evtx_template_ids(data),
+    }
     if external_message:
         rendering: dict[str, object] = {
             "status": "external-message",
@@ -117,10 +128,7 @@ def render_event_message(
             "message_source": message_source,
             "rendering_confidence": 0.98,
             "provider_resource_required": False,
-            "provider_name": provider_name,
-            "event_id": event_id,
-            "event_category": category,
-            "template_ids": template_ids,
+            **identity,
             "validation_required": False,
             "rendering_limitations": [],
             "warnings": [],
@@ -139,98 +147,108 @@ def render_event_message(
     provider = resolved_event_provider(provider_name, provider_guid)
     catalog_entry = event_message_catalog_entry(message_catalog or {}, provider_name, event_id, provider_guid=provider_guid)
     if catalog_entry:
-        message, missing_fields, used_fields = render_message_template(
-            str(catalog_entry["message"]),
-            data,
-            field_value_maps=catalog_entry.get("manifest_field_value_maps")
-            if isinstance(catalog_entry.get("manifest_field_value_maps"), Mapping)
-            else {},
-        )
-        validation_required = bool(catalog_entry.get("validation_required", False))
-        message_source = "provider-message-catalog"
-        return {
-            "status": "rendered-provider-catalog-template",
-            "message": message[:4000],
-            "message_source": message_source,
-            "rendering_confidence": 0.91 if is_native_evtx else 0.94,
-            "provider_resource_required": False,
-            "provider_name": provider_name,
-            "event_id": event_id,
-            "event_category": category,
-            "template_ids": template_ids,
-            "used_fields": used_fields,
-            "missing_fields": missing_fields,
-            "available_field_summary": event_message_field_summary(data),
-            "validation_required": validation_required,
-            "rendering_limitations": [],
-            "warnings": [str(item) for item in catalog_entry.get("warnings", []) if str(item)]
-            if isinstance(catalog_entry.get("warnings"), list)
-            else [],
-            "provenance": event_message_provenance(
-                data=data,
-                is_native_evtx=is_native_evtx,
-                message_source=message_source,
-                renderer="provider-message-catalog",
-                validation_required=validation_required,
-                provider_message_resource_resolved=True,
-                provider_message_resource_source={
-                    "catalog_path": str(catalog_entry.get("catalog_path") or ""),
-                    "source": str(catalog_entry.get("source") or catalog_entry.get("version") or ""),
-                    "source_type": str(catalog_entry.get("source_type") or ""),
-                    "locale": str(catalog_entry.get("locale") or ""),
-                    "message_id": str(catalog_entry.get("message_id") or catalog_entry.get("resource_id") or ""),
-                    "manifest_template_id": str(catalog_entry.get("manifest_template_id") or ""),
-                    "manifest_template_fields": list(catalog_entry.get("manifest_template_fields") or [])
-                    if isinstance(catalog_entry.get("manifest_template_fields"), list)
-                    else [],
-                    "manifest_template_field_specs": list(catalog_entry.get("manifest_template_field_specs") or [])
-                    if isinstance(catalog_entry.get("manifest_template_field_specs"), list)
-                    else [],
-                    "manifest_value_map_fields": sorted(
-                        str(key)
-                        for key in (catalog_entry.get("manifest_field_value_maps") or {})
-                        if isinstance(catalog_entry.get("manifest_field_value_maps"), Mapping)
-                        and str(key)
-                        and normalize_key(str(key)) != str(key)
-                    )[:100],
-                    "extraction_tool": str(catalog_entry.get("extraction_tool") or ""),
-                    "template_sha256": str(catalog_entry.get("template_sha256") or ""),
-                },
-            ),
-        }
-
+        return _catalog_message_rendering(catalog_entry, data, identity, is_native_evtx=is_native_evtx)
     template = event_message_template(provider, event_id, category)
     if template:
-        message, missing_fields, used_fields = render_message_template(template, data)
-        message_source = "rapidtriage-builtin-event-template"
-        return {
-            "status": "rendered-builtin-template",
-            "message": message[:4000],
-            "message_source": message_source,
-            "rendering_confidence": 0.72 if is_native_evtx else 0.84,
-            "provider_resource_required": is_native_evtx,
-            "provider_name": provider_name,
-            "event_id": event_id,
-            "event_category": category,
-            "template_ids": template_ids,
-            "used_fields": used_fields,
-            "missing_fields": missing_fields,
-            "available_field_summary": event_message_field_summary(data),
-            "validation_required": is_native_evtx,
-            "rendering_limitations": ["provider-resource-not-used"] if is_native_evtx else [],
-            "warnings": ["validate-against-provider-message-resource"] if is_native_evtx else [],
-            "provenance": event_message_provenance(
-                data=data,
-                is_native_evtx=is_native_evtx,
-                message_source=message_source,
-                renderer="rapidtriage-builtin-template",
-                validation_required=is_native_evtx,
-            ),
-        }
-
+        return _builtin_message_rendering(template, data, identity, is_native_evtx=is_native_evtx)
     preview = str(data.get("native_message_preview") or raw_preview or "")
+    return _unresolved_message_rendering(preview, data, identity, is_native_evtx=is_native_evtx)
+
+
+def _catalog_message_rendering(
+    catalog_entry: Mapping[str, object],
+    data: Mapping[str, object],
+    identity: Mapping[str, object],
+    *,
+    is_native_evtx: bool,
+) -> dict[str, object]:
+    message, missing_fields, used_fields = render_message_template(
+        str(catalog_entry["message"]),
+        data,
+        field_value_maps=mapping_field(catalog_entry, "manifest_field_value_maps"),
+    )
+    validation_required = bool(catalog_entry.get("validation_required", False))
+    message_source = "provider-message-catalog"
+    return {
+        "status": "rendered-provider-catalog-template",
+        "message": message[:4000],
+        "message_source": message_source,
+        "rendering_confidence": 0.91 if is_native_evtx else 0.94,
+        "provider_resource_required": False,
+        **identity,
+        "used_fields": used_fields,
+        "missing_fields": missing_fields,
+        "available_field_summary": event_message_field_summary(data),
+        "validation_required": validation_required,
+        "rendering_limitations": [],
+        "warnings": [str(item) for item in list_field(catalog_entry, "warnings") if str(item)],
+        "provenance": event_message_provenance(
+            data=data,
+            is_native_evtx=is_native_evtx,
+            message_source=message_source,
+            renderer="provider-message-catalog",
+            validation_required=validation_required,
+            provider_message_resource_resolved=True,
+            provider_message_resource_source=_catalog_entry_source(catalog_entry),
+        ),
+    }
+
+
+def _catalog_entry_source(catalog_entry: Mapping[str, object]) -> dict[str, object]:
+    return {
+        "catalog_path": str(catalog_entry.get("catalog_path") or ""),
+        "source": str(catalog_entry.get("source") or catalog_entry.get("version") or ""),
+        "source_type": str(catalog_entry.get("source_type") or ""),
+        "locale": str(catalog_entry.get("locale") or ""),
+        "message_id": str(catalog_entry.get("message_id") or catalog_entry.get("resource_id") or ""),
+        "manifest_template_id": str(catalog_entry.get("manifest_template_id") or ""),
+        "manifest_template_fields": list(list_field(catalog_entry, "manifest_template_fields")),
+        "manifest_template_field_specs": list(list_field(catalog_entry, "manifest_template_field_specs")),
+        "manifest_value_map_fields": sorted(
+            str(key)
+            for key in (catalog_entry.get("manifest_field_value_maps") or {})
+            if isinstance(catalog_entry.get("manifest_field_value_maps"), Mapping)
+            and str(key)
+            and normalize_key(str(key)) != str(key)
+        )[:100],
+        "extraction_tool": str(catalog_entry.get("extraction_tool") or ""),
+        "template_sha256": str(catalog_entry.get("template_sha256") or ""),
+    }
+
+
+def _builtin_message_rendering(
+    template: str, data: Mapping[str, object], identity: Mapping[str, object], *, is_native_evtx: bool
+) -> dict[str, object]:
+    message, missing_fields, used_fields = render_message_template(template, data)
+    message_source = "rapidtriage-builtin-event-template"
+    return {
+        "status": "rendered-builtin-template",
+        "message": message[:4000],
+        "message_source": message_source,
+        "rendering_confidence": 0.72 if is_native_evtx else 0.84,
+        "provider_resource_required": is_native_evtx,
+        **identity,
+        "used_fields": used_fields,
+        "missing_fields": missing_fields,
+        "available_field_summary": event_message_field_summary(data),
+        "validation_required": is_native_evtx,
+        "rendering_limitations": ["provider-resource-not-used"] if is_native_evtx else [],
+        "warnings": ["validate-against-provider-message-resource"] if is_native_evtx else [],
+        "provenance": event_message_provenance(
+            data=data,
+            is_native_evtx=is_native_evtx,
+            message_source=message_source,
+            renderer="rapidtriage-builtin-template",
+            validation_required=is_native_evtx,
+        ),
+    }
+
+
+def _unresolved_message_rendering(
+    preview: str, data: Mapping[str, object], identity: Mapping[str, object], *, is_native_evtx: bool
+) -> dict[str, object]:
     warnings = ["provider-message-resource-not-resolved"] if is_native_evtx else []
-    if template_ids and is_native_evtx:
+    if identity["template_ids"] and is_native_evtx:
         warnings.append("native-template-id-preserved")
     message_source = "binxml-rendered-preview" if preview else "unavailable"
     return {
@@ -239,10 +257,7 @@ def render_event_message(
         "message_source": message_source,
         "rendering_confidence": 0.42 if is_native_evtx and preview else 0.2,
         "provider_resource_required": is_native_evtx,
-        "provider_name": provider_name,
-        "event_id": event_id,
-        "event_category": category,
-        "template_ids": template_ids,
+        **identity,
         "available_field_summary": event_message_field_summary(data),
         "validation_required": is_native_evtx,
         "rendering_limitations": ["provider-message-resource-not-resolved"] if is_native_evtx else [],
@@ -282,7 +297,7 @@ def event_message_provenance(
         )
         return provenance
 
-    binxml = data.get("evtx_binxml") if isinstance(data.get("evtx_binxml"), Mapping) else {}
+    binxml = mapping_field(data, "evtx_binxml")
     provenance.update(
         {
             "native_binxml_status": str(data.get("evtx_binxml_status") or ""),
@@ -297,12 +312,12 @@ def event_message_provenance(
 
 
 def event_message_field_summary(data: Mapping[str, object]) -> dict[str, object]:
-    binxml = data.get("evtx_binxml") if isinstance(data.get("evtx_binxml"), Mapping) else {}
-    system_fields = data.get("binxml_system_fields") if isinstance(data.get("binxml_system_fields"), Mapping) else {}
-    event_data_fields = data.get("binxml_event_data_fields") if isinstance(data.get("binxml_event_data_fields"), Mapping) else {}
-    user_data_fields = data.get("binxml_user_data_fields") if isinstance(data.get("binxml_user_data_fields"), Mapping) else {}
-    event_data_sequence = data.get("binxml_event_data_sequence") if isinstance(data.get("binxml_event_data_sequence"), list) else []
-    value_field_map = binxml.get("value_field_map") if isinstance(binxml.get("value_field_map"), Mapping) else {}
+    binxml = mapping_field(data, "evtx_binxml")
+    system_fields = mapping_field(data, "binxml_system_fields")
+    event_data_fields = mapping_field(data, "binxml_event_data_fields")
+    user_data_fields = mapping_field(data, "binxml_user_data_fields")
+    event_data_sequence = list_field(data, "binxml_event_data_sequence")
+    value_field_map = mapping_field(binxml, "value_field_map")
     return {
         "system_field_names": sorted(str(key) for key in system_fields),
         "event_data_field_names": sorted(str(key) for key in event_data_fields),
@@ -428,8 +443,8 @@ def event_message_positional_values(data: Mapping[str, object]) -> list[str]:
     if values:
         return values
 
-    binxml = data.get("evtx_binxml") if isinstance(data.get("evtx_binxml"), Mapping) else {}
-    template_values = binxml.get("template_values") if isinstance(binxml.get("template_values"), list) else []
+    binxml = mapping_field(data, "evtx_binxml")
+    template_values = list_field(binxml, "template_values")
     for item in template_values:
         if not isinstance(item, Mapping):
             continue
@@ -452,13 +467,11 @@ def native_evtx_template_ids(data: Mapping[str, object]) -> list[str]:
     binxml = data.get("evtx_binxml") if isinstance(data, Mapping) else {}
     if not isinstance(binxml, Mapping):
         return []
-    candidates: list[str] = []
-    if isinstance(binxml.get("template_ids"), list):
-        candidates.extend(str(item) for item in binxml.get("template_ids", []) if str(item))
+    candidates = [str(item) for item in list_field(binxml, "template_ids") if str(item)]
     template_id = str(binxml.get("template_id") or "")
     if template_id:
         candidates.append(template_id)
-    for item in binxml.get("value_fields", []) if isinstance(binxml.get("value_fields"), list) else []:
+    for item in list_field(binxml, "value_fields"):
         if isinstance(item, Mapping) and item.get("template_id"):
             candidates.append(str(item.get("template_id")))
     return sorted(set(candidates))

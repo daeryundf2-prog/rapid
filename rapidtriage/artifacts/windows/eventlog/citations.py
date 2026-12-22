@@ -6,25 +6,17 @@ from collections.abc import Mapping
 
 from ..._shared import sha256_text
 from .constants import PARSER_VERSION
-from .values import stable_eventlog_json_sha256
+from .values import list_field, mapping_field, stable_eventlog_json_sha256
 
 
 def native_evtx_report_citation_manifest(details: Mapping[str, object]) -> dict[str, object]:
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    provenance = details.get("evtx_record_provenance") if isinstance(details.get("evtx_record_provenance"), Mapping) else {}
-    rendering = details.get("message_rendering") if isinstance(details.get("message_rendering"), Mapping) else {}
-    report_grade = (
-        details.get("evtx_report_grade_assessment")
-        if isinstance(details.get("evtx_report_grade_assessment"), Mapping)
-        else {}
-    )
-    validation_matrix = details.get("evtx_validation_matrix") if isinstance(details.get("evtx_validation_matrix"), list) else []
-    event_data_sequence = (
-        details.get("binxml_event_data_sequence")
-        if isinstance(details.get("binxml_event_data_sequence"), list)
-        else []
-    )
-    rendering_provenance = rendering.get("provenance") if isinstance(rendering.get("provenance"), Mapping) else {}
+    hashes = mapping_field(details, "source_hashes")
+    provenance = mapping_field(details, "evtx_record_provenance")
+    rendering = mapping_field(details, "message_rendering")
+    report_grade = mapping_field(details, "evtx_report_grade_assessment")
+    validation_matrix = list_field(details, "evtx_validation_matrix")
+    event_data_sequence = list_field(details, "binxml_event_data_sequence")
+    rendering_provenance = mapping_field(rendering, "provenance")
     citation_refs: list[dict[str, object]] = [
         {
             "kind": "evtx-record",
@@ -129,33 +121,13 @@ def native_evtx_report_citation_manifest(details: Mapping[str, object]) -> dict[
 
 
 def native_evtx_recovery_report_citation_manifest(details: Mapping[str, object]) -> dict[str, object]:
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    recovery_context = (
-        details.get("evtx_recovery_context")
-        if isinstance(details.get("evtx_recovery_context"), Mapping)
-        else {}
-    )
-    recovery_evidence = (
-        details.get("evtx_recovery_evidence")
-        if isinstance(details.get("evtx_recovery_evidence"), Mapping)
-        else {}
-    )
-    validation_profile = (
-        details.get("evtx_recovery_validation_profile")
-        if isinstance(details.get("evtx_recovery_validation_profile"), Mapping)
-        else {}
-    )
-    integrity = (
-        details.get("evtx_record_integrity")
-        if isinstance(details.get("evtx_record_integrity"), Mapping)
-        else {}
-    )
-    chunk_context = (
-        details.get("evtx_chunk_context")
-        if isinstance(details.get("evtx_chunk_context"), Mapping)
-        else {}
-    )
-    validation_matrix = details.get("evtx_validation_matrix") if isinstance(details.get("evtx_validation_matrix"), list) else []
+    hashes = mapping_field(details, "source_hashes")
+    recovery_context = mapping_field(details, "evtx_recovery_context")
+    recovery_evidence = mapping_field(details, "evtx_recovery_evidence")
+    validation_profile = mapping_field(details, "evtx_recovery_validation_profile")
+    integrity = mapping_field(details, "evtx_record_integrity")
+    chunk_context = mapping_field(details, "evtx_chunk_context")
+    validation_matrix = list_field(details, "evtx_validation_matrix")
     passed_checks = [
         str(item.get("id"))
         for item in validation_matrix
@@ -207,9 +179,7 @@ def native_evtx_recovery_report_citation_manifest(details: Mapping[str, object])
             "allocation_status": recovery_context.get("allocation_status", ""),
             "confidence": recovery_context.get("confidence", 0),
             "confidence_band": recovery_context.get("confidence_band", ""),
-            "required_independent_checks": list(validation_profile.get("required_independent_checks") or [])
-            if isinstance(validation_profile.get("required_independent_checks"), list)
-            else [],
+            "required_independent_checks": list(list_field(validation_profile, "required_independent_checks")),
         },
     ]
     manifest: dict[str, object] = {
@@ -241,15 +211,9 @@ def native_evtx_recovery_report_citation_manifest(details: Mapping[str, object])
                 "declared_size_valid": bool(integrity.get("declared_size_valid")),
                 "trailing_size_valid": bool(integrity.get("trailing_size_valid")),
             },
-            "evidence_reasons": list(recovery_evidence.get("evidence_reasons") or [])
-            if isinstance(recovery_evidence.get("evidence_reasons"), list)
-            else [],
-            "caution_labels": list(recovery_context.get("caution_labels") or [])
-            if isinstance(recovery_context.get("caution_labels"), list)
-            else [],
-            "required_independent_checks": list(validation_profile.get("required_independent_checks") or [])
-            if isinstance(validation_profile.get("required_independent_checks"), list)
-            else [],
+            "evidence_reasons": list(list_field(recovery_evidence, "evidence_reasons")),
+            "caution_labels": list(list_field(recovery_context, "caution_labels")),
+            "required_independent_checks": list(list_field(validation_profile, "required_independent_checks")),
         },
         "reportability": {
             "allowed_use": "evtx-recovery-triage-pivot-only",
@@ -257,9 +221,7 @@ def native_evtx_recovery_report_citation_manifest(details: Mapping[str, object])
             "validation_required": True,
             "blockers": list(
                 (
-                    validation_profile.get("reportability_decision")
-                    if isinstance(validation_profile.get("reportability_decision"), Mapping)
-                    else {}
+                    mapping_field(validation_profile, "reportability_decision")
                 ).get("blockers")
                 or ["deleted-corrupt-recovery-corpus-diff-required"]
             ),

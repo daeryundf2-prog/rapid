@@ -22,13 +22,14 @@ from .constants import (
 )
 from .recovery import native_evtx_report_grade_assessment
 from .trusted_diff import evtx_commercial_blocker_analysis
+from .values import list_field, mapping_field
 
 
 def native_evtx_record_provenance(details: Mapping[str, object]) -> dict[str, object]:
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    chunk = details.get("evtx_chunk_context") if isinstance(details.get("evtx_chunk_context"), Mapping) else {}
-    integrity = details.get("evtx_record_integrity") if isinstance(details.get("evtx_record_integrity"), Mapping) else {}
-    matrix = details.get("evtx_validation_matrix") if isinstance(details.get("evtx_validation_matrix"), list) else []
+    hashes = mapping_field(details, "source_hashes")
+    chunk = mapping_field(details, "evtx_chunk_context")
+    integrity = mapping_field(details, "evtx_record_integrity")
+    matrix = list_field(details, "evtx_validation_matrix")
     return {
         "profile_version": "evtx-record-provenance-v1",
         "source_path": str(details.get("source_path") or ""),
@@ -55,10 +56,10 @@ def native_evtx_record_provenance(details: Mapping[str, object]) -> dict[str, ob
 
 
 def native_evtx_binxml_grammar_coverage_profile(binxml: Mapping[str, object]) -> dict[str, object]:
-    token_rows = binxml.get("token_counts") if isinstance(binxml.get("token_counts"), list) else []
-    value_rows = binxml.get("decoded_value_type_counts") if isinstance(binxml.get("decoded_value_type_counts"), list) else []
-    value_fields = binxml.get("value_fields") if isinstance(binxml.get("value_fields"), list) else []
-    warnings = [str(item) for item in binxml.get("warnings", []) if str(item)] if isinstance(binxml.get("warnings"), list) else []
+    token_rows = list_field(binxml, "token_counts")
+    value_rows = list_field(binxml, "decoded_value_type_counts")
+    value_fields = list_field(binxml, "value_fields")
+    warnings = [str(item) for item in list_field(binxml, "warnings") if str(item)]
 
     observed_tokens: Counter[str] = Counter()
     unsupported_tokens: Counter[str] = Counter()
@@ -132,7 +133,7 @@ def native_evtx_binxml_grammar_coverage_profile(binxml: Mapping[str, object]) ->
         "triage_value_types": sorted(NATIVE_EVTX_TRIAGE_VALUE_TYPES),
         "unknown_value_types": unknown_value_types,
         "unvalidated_value_types": unvalidated_value_types,
-        "element_count": len(binxml.get("elements") or []) if isinstance(binxml.get("elements"), list) else 0,
+        "element_count": len(list_field(binxml, "elements")),
         "value_field_count": len(value_fields),
         "template_value_count": int(binxml.get("template_value_count") or 0),
         "template_substitution_count": int(binxml.get("template_substitution_count") or 0),
@@ -153,20 +154,16 @@ def native_evtx_binxml_grammar_coverage_profile(binxml: Mapping[str, object]) ->
 
 
 def native_evtx_native_parse_profile(details: Mapping[str, object]) -> dict[str, object]:
-    binxml = details.get("evtx_binxml") if isinstance(details.get("evtx_binxml"), Mapping) else {}
+    binxml = mapping_field(details, "evtx_binxml")
     grammar_profile = (
         details.get("evtx_binxml_grammar_coverage_profile")
         if isinstance(details.get("evtx_binxml_grammar_coverage_profile"), Mapping)
         else native_evtx_binxml_grammar_coverage_profile(binxml)
     )
-    value_fields = binxml.get("value_fields") if isinstance(binxml.get("value_fields"), list) else []
-    system_fields = details.get("binxml_system_fields") if isinstance(details.get("binxml_system_fields"), Mapping) else {}
-    event_data_fields = (
-        details.get("binxml_event_data_fields")
-        if isinstance(details.get("binxml_event_data_fields"), Mapping)
-        else {}
-    )
-    user_data_fields = details.get("binxml_user_data_fields") if isinstance(details.get("binxml_user_data_fields"), Mapping) else {}
+    value_fields = list_field(binxml, "value_fields")
+    system_fields = mapping_field(details, "binxml_system_fields")
+    event_data_fields = mapping_field(details, "binxml_event_data_fields")
+    user_data_fields = mapping_field(details, "binxml_user_data_fields")
     decoded_types = Counter(
         str(item.get("value_type") or "")
         for item in value_fields
@@ -220,13 +217,9 @@ def native_evtx_native_parse_profile(details: Mapping[str, object]) -> dict[str,
 
 
 def native_evtx_message_rendering_profile(details: Mapping[str, object]) -> dict[str, object]:
-    rendering = details.get("message_rendering") if isinstance(details.get("message_rendering"), Mapping) else {}
-    provenance = rendering.get("provenance") if isinstance(rendering.get("provenance"), Mapping) else {}
-    provider_source = (
-        provenance.get("provider_message_resource_source")
-        if isinstance(provenance.get("provider_message_resource_source"), Mapping)
-        else {}
-    )
+    rendering = mapping_field(details, "message_rendering")
+    provenance = mapping_field(rendering, "provenance")
+    provider_source = mapping_field(provenance, "provider_message_resource_source")
     provider_resolved = bool(provenance.get("provider_message_resource_resolved"))
     blockers = []
     if not provider_resolved:
@@ -266,26 +259,10 @@ def native_evtx_commercial_readiness_profile(details: Mapping[str, object]) -> d
         if isinstance(details.get("evtx_message_rendering_profile"), Mapping)
         else native_evtx_message_rendering_profile(details)
     )
-    recovery_profile = (
-        details.get("evtx_recovery_validation_profile")
-        if isinstance(details.get("evtx_recovery_validation_profile"), Mapping)
-        else {}
-    )
-    trusted_diff = (
-        details.get("evtx_trusted_tool_record_diff")
-        if isinstance(details.get("evtx_trusted_tool_record_diff"), Mapping)
-        else {}
-    )
-    message_diff = (
-        details.get("evtx_message_rendering_diff")
-        if isinstance(details.get("evtx_message_rendering_diff"), Mapping)
-        else {}
-    )
-    recovery_diff = (
-        details.get("evtx_recovery_corpus_diff")
-        if isinstance(details.get("evtx_recovery_corpus_diff"), Mapping)
-        else {}
-    )
+    recovery_profile = mapping_field(details, "evtx_recovery_validation_profile")
+    trusted_diff = mapping_field(details, "evtx_trusted_tool_record_diff")
+    message_diff = mapping_field(details, "evtx_message_rendering_diff")
+    recovery_diff = mapping_field(details, "evtx_recovery_corpus_diff")
     blockers = list(report_grade.get("blockers") or [])
     blocker_rows = evtx_commercial_blocker_analysis(blockers)
     engineering_blockers = [row["blocker"] for row in blocker_rows if row["owner"] == "engineering"]
@@ -357,20 +334,12 @@ def native_evtx_commercial_readiness_profile(details: Mapping[str, object]) -> d
 
 
 def native_evtx_core_accuracy_gates(details: Mapping[str, object]) -> list[dict[str, object]]:
-    checks = details.get("evtx_validation_checks") if isinstance(details.get("evtx_validation_checks"), Mapping) else {}
-    recovery = details.get("evtx_recovery_context") if isinstance(details.get("evtx_recovery_context"), Mapping) else {}
-    message = details.get("message_rendering") if isinstance(details.get("message_rendering"), Mapping) else {}
-    message_diff = (
-        details.get("evtx_message_rendering_diff")
-        if isinstance(details.get("evtx_message_rendering_diff"), Mapping)
-        else {}
-    )
-    matrix = details.get("evtx_validation_matrix") if isinstance(details.get("evtx_validation_matrix"), list) else []
-    recovery_diff = (
-        details.get("evtx_recovery_corpus_diff")
-        if isinstance(details.get("evtx_recovery_corpus_diff"), Mapping)
-        else {}
-    )
+    checks = mapping_field(details, "evtx_validation_checks")
+    recovery = mapping_field(details, "evtx_recovery_context")
+    message = mapping_field(details, "message_rendering")
+    message_diff = mapping_field(details, "evtx_message_rendering_diff")
+    matrix = list_field(details, "evtx_validation_matrix")
+    recovery_diff = mapping_field(details, "evtx_recovery_corpus_diff")
     matrix_ids = {
         str(item.get("id"))
         for item in matrix
@@ -379,26 +348,10 @@ def native_evtx_core_accuracy_gates(details: Mapping[str, object]) -> list[dict[
     binxml_status = str(
         details.get("evtx_binxml_status") or details.get("binxml_status") or checks.get("binxml_status") or ""
     )
-    event_data_sequence = (
-        details.get("binxml_event_data_sequence")
-        if isinstance(details.get("binxml_event_data_sequence"), list)
-        else []
-    )
-    event_data_values_by_name = (
-        details.get("binxml_event_data_values_by_name")
-        if isinstance(details.get("binxml_event_data_values_by_name"), Mapping)
-        else {}
-    )
-    trusted_diff = (
-        details.get("evtx_trusted_tool_record_diff")
-        if isinstance(details.get("evtx_trusted_tool_record_diff"), Mapping)
-        else {}
-    )
-    grammar_profile = (
-        details.get("evtx_binxml_grammar_coverage_profile")
-        if isinstance(details.get("evtx_binxml_grammar_coverage_profile"), Mapping)
-        else {}
-    )
+    event_data_sequence = list_field(details, "binxml_event_data_sequence")
+    event_data_values_by_name = mapping_field(details, "binxml_event_data_values_by_name")
+    trusted_diff = mapping_field(details, "evtx_trusted_tool_record_diff")
+    grammar_profile = mapping_field(details, "evtx_binxml_grammar_coverage_profile")
     source_refs = [
         f"source_path:{details.get('source_path', '')}",
         f"record_id:{details.get('record_id', '')}",
@@ -466,13 +419,9 @@ def native_evtx_core_accuracy_gates(details: Mapping[str, object]) -> list[dict[
 
 
 def native_evtx_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[str, object]:
-    checks = details.get("evtx_validation_checks") if isinstance(details.get("evtx_validation_checks"), Mapping) else {}
-    matrix = details.get("evtx_validation_matrix") if isinstance(details.get("evtx_validation_matrix"), list) else []
-    report_grade = (
-        details.get("evtx_report_grade_assessment")
-        if isinstance(details.get("evtx_report_grade_assessment"), Mapping)
-        else {}
-    )
+    checks = mapping_field(details, "evtx_validation_checks")
+    matrix = list_field(details, "evtx_validation_matrix")
+    report_grade = mapping_field(details, "evtx_report_grade_assessment")
     passed_matrix = [
         str(item.get("id"))
         for item in matrix
@@ -483,21 +432,9 @@ def native_evtx_commercial_uplift_evidence(details: Mapping[str, object]) -> dic
         for item in matrix
         if isinstance(item, Mapping) and not item.get("passed")
     ]
-    trusted_diff = (
-        details.get("evtx_trusted_tool_record_diff")
-        if isinstance(details.get("evtx_trusted_tool_record_diff"), Mapping)
-        else {}
-    )
-    message_diff = (
-        details.get("evtx_message_rendering_diff")
-        if isinstance(details.get("evtx_message_rendering_diff"), Mapping)
-        else {}
-    )
-    recovery_diff = (
-        details.get("evtx_recovery_corpus_diff")
-        if isinstance(details.get("evtx_recovery_corpus_diff"), Mapping)
-        else {}
-    )
+    trusted_diff = mapping_field(details, "evtx_trusted_tool_record_diff")
+    message_diff = mapping_field(details, "evtx_message_rendering_diff")
+    recovery_diff = mapping_field(details, "evtx_recovery_corpus_diff")
     return {
         "batch_id": "commercial-uplift-001-005",
         "item_numbers": [1, 2, 3],

@@ -39,7 +39,6 @@ def iter_evtx_record_candidates(
 ) -> Iterable[NativeEvtxRecordCandidate]:
     """Legacy magic scan of ``blob[start:end]`` (regions without a chunk header). No count cap."""
     offset = start
-    emitted = 0
     scan_end = len(blob) if end is None else min(end, len(blob))
     while True:
         offset = blob.find(EVTX_RECORD_MAGIC, offset, scan_end)
@@ -52,7 +51,6 @@ def iter_evtx_record_candidates(
             yield NativeEvtxRecordCandidate(
                 offset, declared_size, record_blob[:4096], False, "declared-size-too-small", available_size
             )
-            emitted += 1
             offset += len(EVTX_RECORD_MAGIC)
             continue
         if declared_size > MAX_NATIVE_EVTX_RECORD_SIZE:
@@ -60,7 +58,6 @@ def iter_evtx_record_candidates(
             yield NativeEvtxRecordCandidate(
                 offset, declared_size, record_blob, False, "declared-size-too-large", available_size
             )
-            emitted += 1
             offset += len(EVTX_RECORD_MAGIC)
             continue
         if offset + declared_size > len(blob):
@@ -68,13 +65,11 @@ def iter_evtx_record_candidates(
             yield NativeEvtxRecordCandidate(
                 offset, declared_size, record_blob, False, "record-extends-past-eof", available_size
             )
-            emitted += 1
             offset += len(EVTX_RECORD_MAGIC)
             continue
         yield NativeEvtxRecordCandidate(
             offset, declared_size, blob[offset : offset + declared_size], True, "record-size-plausible", available_size
         )
-        emitted += 1
         offset += declared_size
 
 
@@ -270,10 +265,8 @@ def native_evtx_sequence(record_id: int, previous_record_id: int | None) -> dict
         status = "contiguous"
     elif record_id > previous_record_id + 1:
         status = "gap"
-    elif record_id <= previous_record_id:
-        status = "non-monotonic"
     else:
-        status = "unknown"
+        status = "non-monotonic"
     return {
         "status": status,
         "previous_record_id": previous_record_id or "",
@@ -359,9 +352,6 @@ def iter_native_evtx_regions(blob: bytes | mmap.mmap) -> Iterable[tuple[str, int
         index += 1
     if gap_start is not None:
         yield ("gap", gap_start, total)
-    elif offset < total and total > EVTX_FILE_HEADER_SIZE and offset > EVTX_FILE_HEADER_SIZE:
-        # Short trailing remainder smaller than a chunk signature.
-        return
 
 
 def native_evtx_live_record_ids(blob: bytes | mmap.mmap, declared_chunks: int) -> set[int]:

@@ -7,7 +7,12 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from .constants import NATIVE_EVTX_BINXML_STATUS
-from .values import channel_hint_from_path, first_matching_string
+from .values import (
+    channel_hint_from_path,
+    first_matching_string,
+    list_field,
+    mapping_field,
+)
 
 
 def native_evtx_indicators(strings: Sequence[str], path: Path) -> dict[str, object]:
@@ -69,9 +74,9 @@ def native_evtx_parameter_candidates(
                 continue
             name = str(item.get("element_path") or item.get("element") or "BinXmlValue")
             candidates.append({"name": name, "value": text, "confidence": "binxml-value-text"})
-    for value in indicators.get("url_candidates", []) if isinstance(indicators.get("url_candidates"), list) else []:
+    for value in list_field(indicators, "url_candidates"):
         candidates.append({"name": "Url", "value": str(value), "confidence": "string-pivot"})
-    for value in indicators.get("path_candidates", []) if isinstance(indicators.get("path_candidates"), list) else []:
+    for value in list_field(indicators, "path_candidates"):
         candidates.append({"name": "Path", "value": str(value), "confidence": "string-pivot"})
     return candidates[:50]
 
@@ -367,7 +372,7 @@ def native_evtx_confidence(details: Mapping[str, object]) -> float:
         score += 0.05
     if details.get("channel"):
         score += 0.05
-    integrity = details.get("evtx_record_integrity") if isinstance(details.get("evtx_record_integrity"), Mapping) else {}
+    integrity = mapping_field(details, "evtx_record_integrity")
     if integrity.get("declared_size_valid"):
         score += 0.05
     if integrity.get("trailing_size_valid"):
@@ -378,7 +383,7 @@ def native_evtx_confidence(details: Mapping[str, object]) -> float:
         score += 0.05
     if details.get("evtx_binxml_status") == "decoded":
         score += 0.1
-    recovery = details.get("evtx_recovery_context") if isinstance(details.get("evtx_recovery_context"), Mapping) else {}
+    recovery = mapping_field(details, "evtx_recovery_context")
     if recovery.get("status") in {"slack-or-deleted-record-candidate", "corrupt-record-candidate"}:
         score = min(score, float(recovery.get("confidence") or 0.6))
     return min(0.82, round(score, 2))

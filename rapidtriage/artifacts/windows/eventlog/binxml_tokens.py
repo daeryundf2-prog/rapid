@@ -7,6 +7,7 @@ import html
 import struct
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
 
 from ..._shared import counter_items, decode_utf16le_string, read_u16, read_u32
 from .binxml_values import (
@@ -30,216 +31,231 @@ from .constants import (
 from .values import filetime_to_iso
 
 
+@dataclass(slots=True)
+class _BinxmlScan:
+    """What one pass over a BinXML token stream collected."""
+
+    stack: list[tuple[str, str]] = field(default_factory=list)  # (name, path) of the open elements
+    elements: list[Mapping[str, object]] = field(default_factory=list)
+    value_fields: list[Mapping[str, object]] = field(default_factory=list)
+    template_values: list[Mapping[str, object]] = field(default_factory=list)
+    template_ids: list[str] = field(default_factory=list)
+    tokens: Counter[str] = field(default_factory=Counter)
+    rendered: list[str] = field(default_factory=list)
+    version: dict[str, object] = field(default_factory=dict)
+    warnings: list[str] = field(default_factory=list)
+
+    def status(self) -> str:
+        if not self.elements and not self.value_fields:
+            return NATIVE_EVTX_BINXML_STATUS
+        return "partial-tokenized" if self.warnings else "basic-rendered"
+
+    def substitution_count(self) -> int:
+        return sum(1 for item in self.value_fields if item.get("confidence") == "binxml-template-substitution")
+
+
 def parse_native_evtx_binxml(payload: bytes) -> dict[str, object]:
     if len(payload) < 4 or payload[0] != 0x0F:
         return {"status": NATIVE_EVTX_BINXML_STATUS, "reason": "missing-fragment-header"}
 
-    offset = 0
-    stack: list[dict[str, object]] = []
-    elements: list[dict[str, object]] = []
-    value_fields: list[dict[str, object]] = []
-    template_values: list[dict[str, object]] = []
-    template_ids: list[str] = []
-    tokens: Counter[str] = Counter()
-    rendered: list[str] = []
-    version: dict[str, object] = {}
-    warnings: list[str] = []
+    scan = _scan_binxml_tokens(payload)
+    substitution_count = scan.substitution_count()
+    return {
+        "status": "template-substituted-partial" if substitution_count else scan.status(),
+        "version": scan.version,
+        "token_counts": counter_items(scan.tokens),
+        "elements": scan.elements[:100],
+        "value_fields": scan.value_fields[:100],
+        "value_field_map": binxml_value_field_map(scan.value_fields),
+        "decoded_value_type_counts": binxml_value_type_counts(scan.value_fields),
+        "template_values": scan.template_values[:100],
+        "template_ids": sorted(set(scan.template_ids)),
+        "template_value_count": len(scan.template_values),
+        "template_substitution_count": substitution_count,
+        "rendered_preview": "".join(scan.rendered)[:4000],
+        "token_count": sum(scan.tokens.values()),
+        "unsupported_token_count": sum(1 for item in scan.warnings if item.startswith("unsupported")),
+        "warnings": scan.warnings[:25],
+    }
 
-    while offset < len(payload) and sum(tokens.values()) < MAX_NATIVE_EVTX_BINXML_TOKENS:
+
+def _scan_binxml_tokens(
+    payload: bytes,
+    *,
+    template_body: bool = False,
+    substitutions: Sequence[Mapping[str, object]] = (),
+) -> _BinxmlScan:
+    """Walk the tokens of a fragment, or of a template definition whose substitution tokens take ``substitutions``."""
+    scan = _BinxmlScan()
+    offset = 0
+    while offset < len(payload) and sum(scan.tokens.values()) < MAX_NATIVE_EVTX_BINXML_TOKENS:
         token = payload[offset]
         token_kind = token & 0xBF
         more = bool(token & 0x40)
-        tokens[binxml_token_name(token)] += 1
+        scan.tokens[binxml_token_name(token)] += 1
+        element, path = scan.stack[-1] if scan.stack else ("", "")
 
         if token == 0x00:
-            offset += 1
             break
         if token_kind == 0x0F:
             if offset + 4 > len(payload):
-                warnings.append("truncated-fragment-header")
+                scan.warnings.append("truncated-fragment-header")
                 break
-            version = {
+            scan.version = {
                 "major_version": payload[offset + 1],
                 "minor_version": payload[offset + 2],
                 "flags": payload[offset + 3],
             }
             offset += 4
-            continue
-        if token_kind == 0x01:
-            next_offset = offset + 1
-            dependency_id = read_u16(payload, next_offset)
-            byte_length = read_u32(payload, next_offset + 2)
-            name, after_name = read_binxml_name(payload, next_offset + 6)
+        elif token_kind == 0x01:
+            name, after_name = read_binxml_name(payload, offset + 7)
             if not name:
-                warnings.append(f"truncated-start-element:{offset}")
+                scan.warnings.append(f"truncated-start-element:{offset}")
                 break
-            path = "/".join([str(item.get("name") or "") for item in stack] + [name])
-            stack.append({"name": name, "path": path, "open": False})
-            elements.append(
+            element_path = f"{path}/{name}" if scan.stack else name
+            scan.stack.append((name, element_path))
+            scan.elements.append(
                 {
                     "name": name,
-                    "path": path,
+                    "path": element_path,
                     "offset": offset,
-                    "dependency_id": dependency_id,
-                    "byte_length": byte_length,
+                    "dependency_id": read_u16(payload, offset + 1),
+                    "byte_length": read_u32(payload, offset + 3),
                     "has_attribute_list": more,
                 }
             )
-            rendered.append(f"<{name}")
+            scan.rendered.append(f"<{name}")
             offset = after_name
-            continue
-        if token_kind == 0x06:
+        elif token_kind == 0x06:
             name, after_name = read_binxml_name(payload, offset + 1)
             if not name:
-                warnings.append(f"truncated-attribute:{offset}")
+                scan.warnings.append(f"truncated-attribute:{offset}")
                 break
             detail = read_inline_binxml_value_detail(payload, after_name)
             text = str(detail.get("text") or "")
-            after_value = int(detail.get("next_offset") or after_name)
-            value_type = str(detail.get("value_type") or "")
-            current_path = str(stack[-1].get("path") or "") if stack else ""
-            field = {
-                "element": str(stack[-1].get("name") or "") if stack else "",
-                "element_path": f"{current_path}/@{name}" if current_path else f"@{name}",
+            value_field = {
+                "element": element,
+                "element_path": f"{path}/@{name}" if path else f"@{name}",
                 "attribute": name,
                 "text": text,
-                "value_type": value_type,
+                "value_type": str(detail.get("value_type") or ""),
                 "offset": offset,
                 "confidence": "binxml-attribute",
                 "more": more,
             }
-            if isinstance(detail.get("nested_binxml"), Mapping):
-                field["nested_binxml"] = dict(detail["nested_binxml"])
-            value_fields.append(field)
-            rendered.append(f' {name}="{html.escape(text)}"')
-            offset = after_value
-            continue
-        if token_kind == 0x02:
-            if stack:
-                stack[-1]["open"] = True
-            rendered.append(">")
+            _attach_nested_binxml(value_field, detail)
+            scan.value_fields.append(value_field)
+            scan.rendered.append(f' {name}="{html.escape(text)}"')
+            offset = int(detail.get("next_offset") or after_name)
+        elif token_kind == 0x02:
+            scan.rendered.append(">")
             offset += 1
-            continue
-        if token_kind == 0x03:
-            rendered.append("/>")
-            if stack:
-                stack.pop()
+        elif token_kind == 0x03:
+            scan.rendered.append("/>")
+            if scan.stack:
+                scan.stack.pop()
             offset += 1
-            continue
-        if token_kind == 0x04:
-            name = str(stack.pop().get("name") or "") if stack else ""
-            rendered.append(f"</{name}>")
+        elif token_kind == 0x04:
+            if scan.stack:
+                scan.stack.pop()
+            scan.rendered.append(f"</{element}>")
             offset += 1
-            continue
-        if token_kind == 0x05:
+        elif token_kind == 0x05:
             detail = read_inline_binxml_value_detail(payload, offset)
             text = str(detail.get("text") or "")
-            after_value = int(detail.get("next_offset") or offset + 1)
-            value_type = str(detail.get("value_type") or "")
-            current = stack[-1] if stack else {}
-            current_path = str(current.get("path") or "")
-            field = {
-                "element": str(current.get("name") or ""),
-                "element_path": current_path,
+            value_field = {
+                "element": element,
+                "element_path": path,
                 "text": text,
-                "value_type": value_type,
+                "value_type": str(detail.get("value_type") or ""),
                 "offset": offset,
                 "confidence": "binxml-value-text",
                 "more": more,
             }
-            if isinstance(detail.get("nested_binxml"), Mapping):
-                field["nested_binxml"] = dict(detail["nested_binxml"])
-            value_fields.append(field)
-            rendered.append(html.escape(text))
-            offset = after_value
-            continue
-        if token_kind in {0x07, 0x08, 0x09, 0x0A, 0x0B}:
-            current = stack[-1] if stack else {}
-            parsed = parse_binxml_misc_token(payload, offset, current_path=str(current.get("path") or ""))
-            warnings.extend(parsed["warnings"])
-            value_fields.extend(parsed["value_fields"])
-            rendered.append(str(parsed.get("rendered") or ""))
+            _attach_nested_binxml(value_field, detail)
+            scan.value_fields.append(value_field)
+            scan.rendered.append(html.escape(text))
+            offset = int(detail.get("next_offset") or offset + 1)
+        elif token_kind in {0x07, 0x08, 0x09, 0x0A, 0x0B}:
+            parsed = parse_binxml_misc_token(payload, offset, current_path=path)
+            scan.warnings.extend(parsed["warnings"])
+            scan.value_fields.extend(parsed["value_fields"])
+            scan.rendered.append(str(parsed.get("rendered") or ""))
             offset = int(parsed.get("next_offset") or offset + 1)
-            continue
-        if token_kind == 0x0C:
+        elif token_kind == 0x0C and not template_body:
             template = parse_binxml_template_instance(payload, offset)
-            template_id = str(template.get("template_id") or "")
-            if template_id:
-                template_ids.append(template_id)
-            elements.extend(item for item in template.get("elements", []) if isinstance(item, Mapping))
-            value_fields.extend(item for item in template.get("value_fields", []) if isinstance(item, Mapping))
-            template_values.extend(item for item in template.get("template_values", []) if isinstance(item, Mapping))
-            rendered.append(str(template.get("rendered_preview") or ""))
-            warnings.extend(str(item) for item in template.get("warnings", []) if str(item))
-            template_counts = template.get("token_counts", [])
-            if isinstance(template_counts, list):
-                for item in template_counts:
-                    if isinstance(item, Mapping):
-                        tokens[str(item.get("value") or "unknown")] += int(item.get("count") or 0)
+            _merge_template_instance(scan, template)
             offset = int(template.get("next_offset") or offset + 1)
-            continue
+        elif token_kind in {0x0D, 0x0E} and template_body:
+            if offset + 4 > len(payload):
+                scan.warnings.append(f"truncated-substitution:{offset}")
+                break
+            _apply_substitution(scan, payload, offset, substitutions, optional=token_kind == 0x0E)
+            offset += 4
+        else:
+            scan.warnings.append(f"unsupported-{'template-' if template_body else ''}token:0x{token:02x}@{offset}")
+            offset += 1
+    return scan
 
-        warnings.append(f"unsupported-token:0x{token:02x}@{offset}")
-        offset += 1
 
-    has_template_substitution = any(
-        isinstance(item, Mapping) and item.get("confidence") == "binxml-template-substitution"
-        for item in value_fields
-    )
-    status = "template-substituted-partial" if has_template_substitution else (
-        "basic-rendered" if elements or value_fields else NATIVE_EVTX_BINXML_STATUS
-    )
-    if warnings and not has_template_substitution:
-        status = "partial-tokenized" if elements or value_fields else NATIVE_EVTX_BINXML_STATUS
-    return {
-        "status": status,
-        "version": version,
-        "token_counts": counter_items(tokens),
-        "elements": elements[:100],
-        "value_fields": value_fields[:100],
-        "value_field_map": binxml_value_field_map(value_fields),
-        "decoded_value_type_counts": binxml_value_type_counts(value_fields),
-        "template_values": template_values[:100],
-        "template_ids": sorted(set(template_ids)),
-        "template_value_count": len(template_values),
-        "template_substitution_count": sum(
-            1
-            for item in value_fields
-            if isinstance(item, Mapping) and item.get("confidence") == "binxml-template-substitution"
-        ),
-        "rendered_preview": "".join(rendered)[:4000],
-        "token_count": sum(tokens.values()),
-        "unsupported_token_count": sum(1 for item in warnings if str(item).startswith("unsupported")),
-        "warnings": warnings[:25],
+def _attach_nested_binxml(value_field: dict[str, object], source: Mapping[str, object]) -> None:
+    nested = source.get("nested_binxml")
+    if isinstance(nested, Mapping):
+        value_field["nested_binxml"] = dict(nested)
+
+
+def _merge_template_instance(scan: _BinxmlScan, template: Mapping[str, object]) -> None:
+    template_id = str(template.get("template_id") or "")
+    if template_id:
+        scan.template_ids.append(template_id)
+    scan.elements.extend(template["elements"])
+    scan.value_fields.extend(template["value_fields"])
+    scan.template_values.extend(template.get("template_values", []))
+    scan.rendered.append(str(template["rendered_preview"]))
+    scan.warnings.extend(template["warnings"])
+    for item in template["token_counts"]:
+        scan.tokens[str(item.get("value") or "unknown")] += int(item.get("count") or 0)
+
+
+def _apply_substitution(
+    scan: _BinxmlScan,
+    payload: bytes,
+    offset: int,
+    substitutions: Sequence[Mapping[str, object]],
+    *,
+    optional: bool,
+) -> None:
+    substitution_id = read_u16(payload, offset + 1)
+    expected_type = binxml_value_type_name(payload[offset + 3])
+    value = substitutions[substitution_id] if substitution_id < len(substitutions) else {}
+    text = str(value.get("text") or "")
+    if not text and optional:
+        return
+    element, path = scan.stack[-1] if scan.stack else ("", "")
+    value_field = {
+        "element": element,
+        "element_path": path,
+        "text": text,
+        "value_type": str(value.get("value_type") or expected_type),
+        "offset": offset,
+        "confidence": "binxml-template-substitution",
+        "substitution_id": substitution_id,
+        "expected_value_type": expected_type,
+        "optional": optional,
     }
+    _attach_nested_binxml(value_field, value)
+    scan.value_fields.append(value_field)
+    scan.rendered.append(html.escape(text))
 
 
 def parse_binxml_template_instance(blob: bytes, offset: int) -> dict[str, object]:
-    warnings: list[str] = []
     cursor = offset + 1
     if cursor >= len(blob) or blob[cursor] != 0xB0:
-        return {
-            "status": "template-header-invalid",
-            "offset": offset,
-            "next_offset": offset + 1,
-            "warnings": [f"template-marker-missing:{offset}"],
-            "elements": [],
-            "value_fields": [],
-            "rendered_preview": "",
-            "token_counts": [],
-        }
+        return _template_instance_failure("template-header-invalid", offset, offset + 1, f"template-marker-missing:{offset}")
     if cursor + 21 > len(blob):
-        return {
-            "status": "template-header-truncated",
-            "offset": offset,
-            "next_offset": len(blob),
-            "warnings": [f"template-header-truncated:{offset}"],
-            "elements": [],
-            "value_fields": [],
-            "rendered_preview": "",
-            "token_counts": [],
-        }
+        return _template_instance_failure("template-header-truncated", offset, len(blob), f"template-header-truncated:{offset}")
 
+    warnings: list[str] = []
     template_id = format_guid_le(blob[cursor + 1 : cursor + 17])
     template_length = read_u32(blob, cursor + 17)
     body_start = cursor + 21
@@ -251,8 +267,8 @@ def parse_binxml_template_instance(blob: bytes, offset: int) -> dict[str, object
 
     values, values_next_offset, value_warnings = read_binxml_template_values(blob, body_end)
     warnings.extend(value_warnings)
-    fragment = parse_binxml_fragment_tokens(blob[body_start:body_end], substitutions=values)
-    warnings.extend(str(item) for item in fragment.get("warnings", []) if str(item))
+    body = _scan_binxml_tokens(blob[body_start:body_end], template_body=True, substitutions=values)
+    warnings.extend(body.warnings[:25])
     value_fields = [
         {
             "element": "TemplateInstance",
@@ -264,10 +280,10 @@ def parse_binxml_template_instance(blob: bytes, offset: int) -> dict[str, object
             "template_marker": "0xb0",
             "template_id": template_id,
             "template_definition_length": template_length,
-        }
+        },
+        *values,
+        *body.value_fields,
     ]
-    value_fields.extend(values)
-    value_fields.extend(item for item in fragment.get("value_fields", []) if isinstance(item, Mapping))
     return {
         "status": "template-substituted-partial" if values else "template-tokenized",
         "offset": offset,
@@ -276,195 +292,24 @@ def parse_binxml_template_instance(blob: bytes, offset: int) -> dict[str, object
         "template_definition_length": template_length,
         "template_value_count": len(values),
         "template_values": values[:100],
-        "elements": list(fragment.get("elements", []))[:100],
+        "elements": body.elements[:100],
         "value_fields": value_fields[:150],
-        "rendered_preview": str(fragment.get("rendered_preview") or "")[:4000],
-        "token_counts": list(fragment.get("token_counts", [])),
+        "rendered_preview": "".join(body.rendered)[:4000],
+        "token_counts": counter_items(body.tokens),
         "warnings": warnings[:25],
     }
 
 
-def parse_binxml_fragment_tokens(
-    payload: bytes,
-    *,
-    substitutions: Sequence[Mapping[str, object]] | None = None,
-) -> dict[str, object]:
-    offset = 0
-    stack: list[dict[str, object]] = []
-    elements: list[dict[str, object]] = []
-    value_fields: list[dict[str, object]] = []
-    tokens: Counter[str] = Counter()
-    rendered: list[str] = []
-    version: dict[str, object] = {}
-    warnings: list[str] = []
-    substitution_values = list(substitutions or [])
-
-    while offset < len(payload) and sum(tokens.values()) < MAX_NATIVE_EVTX_BINXML_TOKENS:
-        token = payload[offset]
-        token_kind = token & 0xBF
-        more = bool(token & 0x40)
-        tokens[binxml_token_name(token)] += 1
-        if token == 0x00:
-            offset += 1
-            break
-        if token_kind == 0x0F:
-            if offset + 4 > len(payload):
-                warnings.append("truncated-fragment-header")
-                break
-            version = {
-                "major_version": payload[offset + 1],
-                "minor_version": payload[offset + 2],
-                "flags": payload[offset + 3],
-            }
-            offset += 4
-            continue
-        if token_kind == 0x01:
-            next_offset = offset + 1
-            dependency_id = read_u16(payload, next_offset)
-            byte_length = read_u32(payload, next_offset + 2)
-            name, after_name = read_binxml_name(payload, next_offset + 6)
-            if not name:
-                warnings.append(f"truncated-start-element:{offset}")
-                break
-            path = "/".join([str(item.get("name") or "") for item in stack] + [name])
-            stack.append({"name": name, "path": path, "open": False})
-            elements.append(
-                {
-                    "name": name,
-                    "path": path,
-                    "offset": offset,
-                    "dependency_id": dependency_id,
-                    "byte_length": byte_length,
-                    "has_attribute_list": more,
-                }
-            )
-            rendered.append(f"<{name}")
-            offset = after_name
-            continue
-        if token_kind == 0x06:
-            name, after_name = read_binxml_name(payload, offset + 1)
-            if not name:
-                warnings.append(f"truncated-attribute:{offset}")
-                break
-            detail = read_inline_binxml_value_detail(payload, after_name)
-            text = str(detail.get("text") or "")
-            after_value = int(detail.get("next_offset") or after_name)
-            value_type = str(detail.get("value_type") or "")
-            current_path = str(stack[-1].get("path") or "") if stack else ""
-            field = {
-                "element": str(stack[-1].get("name") or "") if stack else "",
-                "element_path": f"{current_path}/@{name}" if current_path else f"@{name}",
-                "attribute": name,
-                "text": text,
-                "value_type": value_type,
-                "offset": offset,
-                "confidence": "binxml-attribute",
-                "more": more,
-            }
-            if isinstance(detail.get("nested_binxml"), Mapping):
-                field["nested_binxml"] = dict(detail["nested_binxml"])
-            value_fields.append(field)
-            rendered.append(f' {name}="{html.escape(text)}"')
-            offset = after_value
-            continue
-        if token_kind == 0x02:
-            if stack:
-                stack[-1]["open"] = True
-            rendered.append(">")
-            offset += 1
-            continue
-        if token_kind == 0x03:
-            rendered.append("/>")
-            if stack:
-                stack.pop()
-            offset += 1
-            continue
-        if token_kind == 0x04:
-            name = str(stack.pop().get("name") or "") if stack else ""
-            rendered.append(f"</{name}>")
-            offset += 1
-            continue
-        if token_kind == 0x05:
-            detail = read_inline_binxml_value_detail(payload, offset)
-            text = str(detail.get("text") or "")
-            after_value = int(detail.get("next_offset") or offset + 1)
-            value_type = str(detail.get("value_type") or "")
-            current = stack[-1] if stack else {}
-            current_path = str(current.get("path") or "")
-            field = {
-                "element": str(current.get("name") or ""),
-                "element_path": current_path,
-                "text": text,
-                "value_type": value_type,
-                "offset": offset,
-                "confidence": "binxml-value-text",
-                "more": more,
-            }
-            if isinstance(detail.get("nested_binxml"), Mapping):
-                field["nested_binxml"] = dict(detail["nested_binxml"])
-            value_fields.append(field)
-            rendered.append(html.escape(text))
-            offset = after_value
-            continue
-        if token_kind in {0x07, 0x08, 0x09, 0x0A, 0x0B}:
-            current = stack[-1] if stack else {}
-            parsed = parse_binxml_misc_token(payload, offset, current_path=str(current.get("path") or ""))
-            warnings.extend(parsed["warnings"])
-            value_fields.extend(parsed["value_fields"])
-            rendered.append(str(parsed.get("rendered") or ""))
-            offset = int(parsed.get("next_offset") or offset + 1)
-            continue
-        if token_kind in {0x0D, 0x0E}:
-            if offset + 4 > len(payload):
-                warnings.append(f"truncated-substitution:{offset}")
-                break
-            substitution_id = read_u16(payload, offset + 1)
-            expected_type = payload[offset + 3]
-            current = stack[-1] if stack else {}
-            current_path = str(current.get("path") or "")
-            value = substitution_values[substitution_id] if substitution_id < len(substitution_values) else {}
-            text = str(value.get("text") or "") if isinstance(value, Mapping) else ""
-            value_type = str(value.get("value_type") or binxml_value_type_name(expected_type)) if isinstance(value, Mapping) else binxml_value_type_name(expected_type)
-            optional = token_kind == 0x0E
-            if not text and optional:
-                offset += 4
-                continue
-            value_fields.append(
-                {
-                    "element": str(current.get("name") or ""),
-                    "element_path": current_path,
-                    "text": text,
-                    "value_type": value_type,
-                    "offset": offset,
-                    "confidence": "binxml-template-substitution",
-                    "substitution_id": substitution_id,
-                    "expected_value_type": binxml_value_type_name(expected_type),
-                    "optional": optional,
-                }
-            )
-            if isinstance(value, Mapping) and isinstance(value.get("nested_binxml"), Mapping):
-                value_fields[-1]["nested_binxml"] = dict(value["nested_binxml"])
-            rendered.append(html.escape(text))
-            offset += 4
-            continue
-        warnings.append(f"unsupported-template-token:0x{token:02x}@{offset}")
-        offset += 1
-
-    status = "basic-rendered" if elements or value_fields else NATIVE_EVTX_BINXML_STATUS
-    if warnings:
-        status = "partial-tokenized" if elements or value_fields else NATIVE_EVTX_BINXML_STATUS
+def _template_instance_failure(status: str, offset: int, next_offset: int, warning: str) -> dict[str, object]:
     return {
         "status": status,
-        "version": version,
-        "token_counts": counter_items(tokens),
-        "elements": elements,
-        "value_fields": value_fields,
-        "value_field_map": binxml_value_field_map(value_fields),
-        "decoded_value_type_counts": binxml_value_type_counts(value_fields),
-        "rendered_preview": "".join(rendered)[:4000],
-        "token_count": sum(tokens.values()),
-        "unsupported_token_count": sum(1 for item in warnings if str(item).startswith("unsupported")),
-        "warnings": warnings[:25],
+        "offset": offset,
+        "next_offset": next_offset,
+        "warnings": [warning],
+        "elements": [],
+        "value_fields": [],
+        "rendered_preview": "",
+        "token_counts": [],
     }
 
 
@@ -571,6 +416,27 @@ def parse_binxml_misc_token(blob: bytes, offset: int, *, current_path: str) -> d
     }
 
 
+_TRUNCATED_STRING_TYPES = {0x01: "truncated-string", 0x02: "truncated-ansi-string"}
+_INLINE_FIXED_VALUE_SIZES = {
+    0x03: 1,
+    0x04: 1,
+    0x05: 2,
+    0x06: 2,
+    0x07: 4,
+    0x08: 4,
+    0x09: 8,
+    0x0A: 8,
+    0x0B: 4,
+    0x0C: 8,
+    0x0D: 4,
+    0x0F: 16,
+    0x11: 8,
+    0x12: 16,
+    0x14: 4,
+    0x15: 8,
+}
+
+
 def read_inline_binxml_value_detail(blob: bytes, offset: int) -> dict[str, object]:
     if offset + 2 > len(blob):
         return {"text": "", "next_offset": offset + 1, "value_type": "truncated"}
@@ -583,34 +449,16 @@ def read_inline_binxml_value_detail(blob: bytes, offset: int) -> dict[str, objec
 
     if value_type == 0x00:
         return {"text": "", "next_offset": offset + 2, "value_type": value_type_name}
-    if value_type == 0x01:
+    if value_type in {0x01, 0x02, 0x0E, 0x21}:
+        truncated_type = _TRUNCATED_STRING_TYPES.get(value_type, f"truncated-{value_type_name.lower()}")
         if offset + 4 > len(blob):
-            return {"text": "", "next_offset": len(blob), "value_type": "truncated-string"}
-        char_count = read_u16(blob, offset + 2)
+            return {"text": "", "next_offset": len(blob), "value_type": truncated_type}
         start = offset + 4
-        end = start + char_count * 2
+        end = start + read_u16(blob, offset + 2) * (2 if value_type == 0x01 else 1)
         if end > len(blob):
-            return {"text": "", "next_offset": len(blob), "value_type": "truncated-string"}
-        text = decode_utf16le_string(blob[start:end])
-        return {"text": text, "next_offset": end, "value_type": value_type_name}
-    if value_type == 0x02:
-        if offset + 4 > len(blob):
-            return {"text": "", "next_offset": len(blob), "value_type": "truncated-ansi-string"}
-        byte_count = read_u16(blob, offset + 2)
-        start = offset + 4
-        end = start + byte_count
-        if end > len(blob):
-            return {"text": "", "next_offset": len(blob), "value_type": "truncated-ansi-string"}
-        text, _ = decode_binxml_template_value(blob[start:end], value_type)
-        return {"text": text, "next_offset": end, "value_type": value_type_name}
-    if value_type in {0x0E, 0x21}:
-        if offset + 4 > len(blob):
-            return {"text": "", "next_offset": len(blob), "value_type": f"truncated-{value_type_name.lower()}"}
-        byte_count = read_u16(blob, offset + 2)
-        start = offset + 4
-        end = start + byte_count
-        if end > len(blob):
-            return {"text": "", "next_offset": len(blob), "value_type": f"truncated-{value_type_name.lower()}"}
+            return {"text": "", "next_offset": len(blob), "value_type": truncated_type}
+        if value_type == 0x01:
+            return {"text": decode_utf16le_string(blob[start:end]), "next_offset": end, "value_type": value_type_name}
         text, value = decode_binxml_template_value(blob[start:end], value_type)
         detail: dict[str, object] = {"text": text, "next_offset": end, "value_type": value_type_name}
         if value_type == 0x21 and isinstance(value, Mapping):
@@ -620,33 +468,13 @@ def read_inline_binxml_value_detail(blob: bytes, offset: int) -> dict[str, objec
         start = offset + 2
         if start + 8 > len(blob):
             return {"text": "", "next_offset": len(blob), "value_type": "truncated-sid"}
-        sub_authority_count = blob[start + 1]
-        byte_count = 8 + sub_authority_count * 4
-        end = start + byte_count
+        end = start + 8 + blob[start + 1] * 4
         if end > len(blob):
             return {"text": "", "next_offset": len(blob), "value_type": "truncated-sid"}
         text, _ = decode_binxml_template_value(blob[start:end], value_type)
         return {"text": text, "next_offset": end, "value_type": value_type_name}
 
-    fixed_lengths = {
-        0x03: 1,
-        0x04: 1,
-        0x05: 2,
-        0x06: 2,
-        0x07: 4,
-        0x08: 4,
-        0x09: 8,
-        0x0A: 8,
-        0x0B: 4,
-        0x0C: 8,
-        0x0D: 4,
-        0x0F: 16,
-        0x11: 8,
-        0x12: 16,
-        0x14: 4,
-        0x15: 8,
-    }
-    byte_count = fixed_lengths.get(value_type)
+    byte_count = _INLINE_FIXED_VALUE_SIZES.get(value_type)
     if byte_count is None:
         return {"text": "", "next_offset": offset + 2, "value_type": f"unsupported-type-0x{value_type:02x}"}
     start = offset + 2
@@ -780,49 +608,51 @@ def parse_nested_binxml_value(value_blob: bytes) -> dict[str, object]:
             "value_text_preview": "",
             "warnings": ["nested-binxml-size-cap-exceeded"],
         }
-    parsed = parse_native_evtx_binxml(value_blob) if value_blob.startswith(b"\x0f") else parse_binxml_fragment_tokens(value_blob)
-    value_fields = parsed.get("value_fields") if isinstance(parsed, Mapping) and isinstance(parsed.get("value_fields"), list) else []
-    value_text_preview = " ".join(
-        str(item.get("text") or "")
-        for item in value_fields
-        if isinstance(item, Mapping) and str(item.get("text") or "").strip()
-    )[:1000]
+    is_fragment = value_blob.startswith(b"\x0f")
+    # WHY: a fragment header is four bytes; a shorter EVTX value has no tokens to report.
+    scan = _BinxmlScan() if is_fragment and len(value_blob) < 4 else _scan_binxml_tokens(value_blob, template_body=not is_fragment)
+    value_fields = scan.value_fields[:100] if is_fragment else scan.value_fields
+    substituted = is_fragment and scan.substitution_count() > 0
     return {
         "profile_version": "evtx-nested-binxml-value-v1",
-        "status": str(parsed.get("status") or NATIVE_EVTX_BINXML_STATUS) if isinstance(parsed, Mapping) else NATIVE_EVTX_BINXML_STATUS,
+        "status": "template-substituted-partial" if substituted else scan.status(),
         "byte_count": len(value_blob),
         "sha256": hashlib.sha256(value_blob).hexdigest(),
-        "rendered_preview": str(parsed.get("rendered_preview") or "")[:1000] if isinstance(parsed, Mapping) else "",
-        "value_text_preview": value_text_preview,
+        "rendered_preview": "".join(scan.rendered)[:1000],
+        "value_text_preview": " ".join(
+            str(item.get("text") or "") for item in value_fields if str(item.get("text") or "").strip()
+        )[:1000],
         "value_field_count": len(value_fields),
-        "value_field_map": dict(parsed.get("value_field_map")) if isinstance(parsed, Mapping) and isinstance(parsed.get("value_field_map"), Mapping) else {},
-        "decoded_value_type_counts": list(parsed.get("decoded_value_type_counts", [])) if isinstance(parsed, Mapping) and isinstance(parsed.get("decoded_value_type_counts"), list) else [],
-        "token_counts": list(parsed.get("token_counts", [])) if isinstance(parsed, Mapping) and isinstance(parsed.get("token_counts"), list) else [],
-        "template_ids": list(parsed.get("template_ids", [])) if isinstance(parsed, Mapping) and isinstance(parsed.get("template_ids"), list) else [],
-        "warnings": list(parsed.get("warnings", []))[:10] if isinstance(parsed, Mapping) and isinstance(parsed.get("warnings"), list) else [],
+        "value_field_map": binxml_value_field_map(scan.value_fields),
+        "decoded_value_type_counts": binxml_value_type_counts(scan.value_fields),
+        "token_counts": counter_items(scan.tokens),
+        "template_ids": sorted(set(scan.template_ids)),
+        "warnings": scan.warnings[:10],
     }
+
+
+_BINXML_TOKEN_NAMES = {
+    0x00: "EOFToken",
+    0x01: "OpenStartElementToken",
+    0x41: "OpenStartElementTokenMore",
+    0x02: "CloseStartElementToken",
+    0x03: "CloseEmptyElementToken",
+    0x04: "EndElementToken",
+    0x05: "ValueTextToken",
+    0x45: "ValueTextTokenMore",
+    0x06: "AttributeToken",
+    0x46: "AttributeTokenMore",
+    0x07: "CDataSectionToken",
+    0x08: "CharRefToken",
+    0x09: "EntityRefToken",
+    0x0A: "PITargetToken",
+    0x0B: "PIDataToken",
+    0x0C: "TemplateInstanceToken",
+    0x0D: "NormalSubstitutionToken",
+    0x0E: "OptionalSubstitutionToken",
+    0x0F: "FragmentHeaderToken",
+}
 
 
 def binxml_token_name(token: int) -> str:
-    names = {
-        0x00: "EOFToken",
-        0x01: "OpenStartElementToken",
-        0x41: "OpenStartElementTokenMore",
-        0x02: "CloseStartElementToken",
-        0x03: "CloseEmptyElementToken",
-        0x04: "EndElementToken",
-        0x05: "ValueTextToken",
-        0x45: "ValueTextTokenMore",
-        0x06: "AttributeToken",
-        0x46: "AttributeTokenMore",
-        0x07: "CDataSectionToken",
-        0x08: "CharRefToken",
-        0x09: "EntityRefToken",
-        0x0A: "PITargetToken",
-        0x0B: "PIDataToken",
-        0x0C: "TemplateInstanceToken",
-        0x0D: "NormalSubstitutionToken",
-        0x0E: "OptionalSubstitutionToken",
-        0x0F: "FragmentHeaderToken",
-    }
-    return names.get(token, f"UnknownToken0x{token:02x}")
+    return _BINXML_TOKEN_NAMES.get(token, f"UnknownToken0x{token:02x}")

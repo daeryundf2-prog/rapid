@@ -23,7 +23,7 @@ from .provider_identity import (
     recorded_provider_identity,
     resolved_event_provider,
 )
-from .values import decoded_event_fields, event_order_ticks, event_record
+from .values import decoded_event_fields, event_order_ticks, event_record, mapping_field
 
 BUILTIN_RULEPACK_VERSION = "eventlog-builtin-rules-v2"
 
@@ -576,7 +576,7 @@ def build_builtin_detection_record(source_record: ArtifactRecord, rule: Mapping[
     if details.get("parser") == EVTX_NATIVE_PARSER:
         # WHY: The viewer needs EVTX field and timestamp provenance to distinguish decoded
         # System values from inferred values when explaining a detection.
-        indicators = details.get("native_indicators") if isinstance(details.get("native_indicators"), Mapping) else {}
+        indicators = mapping_field(details, "native_indicators")
         detection_details["evtx_binxml_status"] = str(details.get("evtx_binxml_status") or "")
         detection_details["evtx_channel_hint_source"] = str(
             details.get("evtx_channel_hint_source") or indicators.get("channel_hint_source") or "unknown"

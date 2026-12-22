@@ -14,6 +14,7 @@ from .constants import (
     NATIVE_EVTX_REPORT_GRADE_BLOCKERS,
 )
 from .evtx_regions import NativeEvtxRecordCandidate
+from .values import list_field, mapping_field
 
 
 def native_evtx_record_integrity(record_blob: bytes, offset: int) -> dict[str, object]:
@@ -131,12 +132,8 @@ def native_evtx_recovery_evidence(
         "recovery_status": str(recovery_context.get("status") or ""),
         "confidence": float(recovery_context.get("confidence") or 0),
         "confidence_band": str(recovery_context.get("confidence_band") or ""),
-        "confidence_factors": list(recovery_context.get("confidence_factors") or [])
-        if isinstance(recovery_context.get("confidence_factors"), list)
-        else [],
-        "confidence_penalties": list(recovery_context.get("confidence_penalties") or [])
-        if isinstance(recovery_context.get("confidence_penalties"), list)
-        else [],
+        "confidence_factors": list(list_field(recovery_context, "confidence_factors")),
+        "confidence_penalties": list(list_field(recovery_context, "confidence_penalties")),
         "record_relative_offset": int(chunk_context.get("record_relative_offset") or 0),
         "free_space_offset": int(chunk_context.get("free_space_offset") or 0),
         "last_record_offset": int(chunk_context.get("last_record_offset") or 0),
@@ -164,7 +161,6 @@ def native_evtx_recovery_validation_profile(
             "chunk-boundary-context-valid",
             "binxml-field-decode-review",
         ]
-        reportable_without_secondary = False
     elif status == "slack-or-deleted-record-candidate":
         fixture_class = "slack-or-deleted-record"
         required_checks = [
@@ -173,7 +169,6 @@ def native_evtx_recovery_validation_profile(
             "adjacent-record-sequence-review",
             "known-answer-deleted-record-fixture-match",
         ]
-        reportable_without_secondary = False
     elif status == "corrupt-record-candidate":
         fixture_class = "corrupt-or-truncated-record"
         required_checks = [
@@ -182,7 +177,6 @@ def native_evtx_recovery_validation_profile(
             "manual-hex-offset-review",
             "known-answer-corrupt-record-fixture-match",
         ]
-        reportable_without_secondary = False
     else:
         fixture_class = "unknown-recovery-candidate"
         required_checks = [
@@ -190,23 +184,20 @@ def native_evtx_recovery_validation_profile(
             "second-parser-confirmation",
             "known-answer-fixture-match",
         ]
-        reportable_without_secondary = False
     return {
         "profile_version": "evtx-recovery-validation-v1",
         "candidate_class": fixture_class,
         "recovery_status": status,
         "allocation_status": allocation_status,
         "confidence": float(recovery_context.get("confidence") or 0),
-        "reportable_without_secondary_validation": reportable_without_secondary,
+        "reportable_without_secondary_validation": False,
         "reportability_decision": native_evtx_recovery_reportability_decision(
             status=status,
             recovery_context=recovery_context,
             recovery_evidence=recovery_evidence,
         ),
         "required_independent_checks": required_checks,
-        "evidence_reasons": list(recovery_evidence.get("evidence_reasons") or [])
-        if isinstance(recovery_evidence.get("evidence_reasons"), list)
-        else [],
+        "evidence_reasons": list(list_field(recovery_evidence, "evidence_reasons")),
         "known_answer_corpus_requirement": (
             "Validate this candidate class against live, slack/deleted, and corrupt/truncated EVTX fixtures "
             "before using it as standalone testimony."
@@ -314,11 +305,7 @@ def native_evtx_validation_required(binxml_status: str, recovery_context: Mappin
 
 
 def native_evtx_validation_reasons(binxml_status: str, recovery_context: Mapping[str, object]) -> list[str]:
-    reasons = [
-        str(item)
-        for item in recovery_context.get("caution_labels", [])
-        if str(item)
-    ] if isinstance(recovery_context.get("caution_labels"), list) else []
+    reasons = [str(item) for item in list_field(recovery_context, "caution_labels") if str(item)]
     if binxml_status not in EVTX_FIELD_DECODED_STATUSES:
         reasons.append(f"binxml-status:{binxml_status or 'unknown'}")
     return sorted(set(reasons))
@@ -332,9 +319,9 @@ def native_evtx_validation_checks(
 ) -> dict[str, object]:
     decoded_types = Counter(
         str(item.get("value_type") or "unknown")
-        for item in binxml.get("value_fields", [])
+        for item in list_field(binxml, "value_fields")
         if isinstance(item, Mapping) and item.get("value_type")
-    ) if isinstance(binxml.get("value_fields"), list) else Counter()
+    )
     checks = {
         "record_magic_valid": bool(integrity.get("magic_valid")),
         "declared_size_valid": bool(integrity.get("declared_size_valid")),
@@ -351,7 +338,7 @@ def native_evtx_validation_checks(
         "value_field_map_present": bool(binxml.get("value_field_map")),
         "template_value_count": int(binxml.get("template_value_count") or 0),
         "template_substitution_count": int(binxml.get("template_substitution_count") or 0),
-        "template_ids": list(binxml.get("template_ids") or []) if isinstance(binxml.get("template_ids"), list) else [],
+        "template_ids": list(list_field(binxml, "template_ids")),
     }
     checks["passes_basic_record_integrity"] = (
         checks["record_magic_valid"]
@@ -424,25 +411,13 @@ def native_evtx_validation_matrix(
 
 def native_evtx_report_grade_assessment(details: Mapping[str, object]) -> dict[str, object]:
     blockers: list[str] = []
-    checks = details.get("evtx_validation_checks") if isinstance(details.get("evtx_validation_checks"), Mapping) else {}
-    message = details.get("message_rendering") if isinstance(details.get("message_rendering"), Mapping) else {}
-    recovery = details.get("evtx_recovery_context") if isinstance(details.get("evtx_recovery_context"), Mapping) else {}
-    chunk = details.get("evtx_chunk_context") if isinstance(details.get("evtx_chunk_context"), Mapping) else {}
-    trusted_diff = (
-        details.get("evtx_trusted_tool_record_diff")
-        if isinstance(details.get("evtx_trusted_tool_record_diff"), Mapping)
-        else {}
-    )
-    message_diff = (
-        details.get("evtx_message_rendering_diff")
-        if isinstance(details.get("evtx_message_rendering_diff"), Mapping)
-        else {}
-    )
-    recovery_diff = (
-        details.get("evtx_recovery_corpus_diff")
-        if isinstance(details.get("evtx_recovery_corpus_diff"), Mapping)
-        else {}
-    )
+    checks = mapping_field(details, "evtx_validation_checks")
+    message = mapping_field(details, "message_rendering")
+    recovery = mapping_field(details, "evtx_recovery_context")
+    chunk = mapping_field(details, "evtx_chunk_context")
+    trusted_diff = mapping_field(details, "evtx_trusted_tool_record_diff")
+    message_diff = mapping_field(details, "evtx_message_rendering_diff")
+    recovery_diff = mapping_field(details, "evtx_recovery_corpus_diff")
     binxml_status = str(details.get("evtx_binxml_status") or details.get("binxml_status") or checks.get("binxml_status") or "")
 
     if not checks.get("passes_basic_record_integrity"):
@@ -453,34 +428,24 @@ def native_evtx_report_grade_assessment(details: Mapping[str, object]) -> dict[s
         blockers.append("chunk-boundary-not-validated")
     if recovery.get("status") != "recoverable-record":
         blockers.append("deleted-or-corrupt-record-independent-validation-required")
-    if message and message.get("provider_resource_required") and not (
-        isinstance(message.get("provenance"), Mapping)
-        and message["provenance"].get("provider_message_resource_resolved")
-    ):
+    provider_resource_resolved = bool(
+        mapping_field(message, "provenance").get("provider_message_resource_resolved")
+    )
+    if message.get("provider_resource_required") and not provider_resource_resolved:
         blockers.append("provider-message-resource-rendering-required")
-    if trusted_diff.get("status") != "pass":
-        blockers.append("trusted-tool-record-diff-required")
-    if message_diff.get("status") != "pass":
-        blockers.append("trusted-rendered-message-diff-required")
-    if recovery_diff.get("status") != "pass":
-        blockers.append("deleted-corrupt-recovery-corpus-diff-required")
     if details.get("validation_required"):
         blockers.append("native-record-validation-required")
 
-    static_blockers = list(NATIVE_EVTX_REPORT_GRADE_BLOCKERS)
-    if trusted_diff.get("status") == "pass" and "trusted-tool-record-diff-required" in static_blockers:
-        static_blockers.remove("trusted-tool-record-diff-required")
-    if message_diff.get("status") == "pass" and "trusted-rendered-message-diff-required" in static_blockers:
-        static_blockers.remove("trusted-rendered-message-diff-required")
-    if recovery_diff.get("status") == "pass" and "deleted-corrupt-recovery-corpus-diff-required" in static_blockers:
-        static_blockers.remove("deleted-corrupt-recovery-corpus-diff-required")
-    if (
-        isinstance(message.get("provenance"), Mapping)
-        and message["provenance"].get("provider_message_resource_resolved")
-        and "provider-message-resource-rendering-not-implemented" in static_blockers
-    ):
-        static_blockers.remove("provider-message-resource-rendering-not-implemented")
-    blockers.extend(static_blockers)
+    cleared: set[str] = set()
+    if trusted_diff.get("status") == "pass":
+        cleared.add("trusted-tool-record-diff-required")
+    if message_diff.get("status") == "pass":
+        cleared.add("trusted-rendered-message-diff-required")
+    if recovery_diff.get("status") == "pass":
+        cleared.add("deleted-corrupt-recovery-corpus-diff-required")
+    if provider_resource_resolved:
+        cleared.add("provider-message-resource-rendering-not-implemented")
+    blockers.extend(blocker for blocker in NATIVE_EVTX_REPORT_GRADE_BLOCKERS if blocker not in cleared)
     blockers = sorted(set(blockers))
     report_grade_ready = not blockers
     if report_grade_ready:

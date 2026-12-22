@@ -29,7 +29,7 @@ from .constants import (
     EVTX_FILE_HEADER_SIZE,
     EVTX_NATIVE_PARSER,
 )
-from .values import int_text
+from .values import int_text, mapping_field
 
 _TRIAGE_CONTROL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
@@ -142,7 +142,7 @@ def triage_eventlog_details(details: Mapping[str, object]) -> dict[str, object]:
         if cut_fields:
             slim["event_data_truncated_fields"] = cut_fields
     elif is_native:
-        binxml = details.get("evtx_binxml") if isinstance(details.get("evtx_binxml"), Mapping) else {}
+        binxml = mapping_field(details, "evtx_binxml")
         values = _native_event_data_values(binxml)
         if values:
             slim["event_data_values"] = [_bounded_text(value)[0] for value in values]
@@ -153,15 +153,11 @@ def triage_eventlog_details(details: Mapping[str, object]) -> dict[str, object]:
                 slim["extracted_strings"] = [_bounded_text(item, EVENTLOG_TRIAGE_STRING_MAX_CHARS)[0] for item in strings]
                 cap_list_field(slim, "extracted_strings", EVENTLOG_TRIAGE_STRING_MAX_ITEMS)
     if is_native:
-        integrity = details.get("evtx_record_integrity") if isinstance(details.get("evtx_record_integrity"), Mapping) else {}
-        sequence = details.get("evtx_record_sequence") if isinstance(details.get("evtx_record_sequence"), Mapping) else {}
-        indicators = details.get("native_indicators") if isinstance(details.get("native_indicators"), Mapping) else {}
-        chunk_context = details.get("evtx_chunk_context") if isinstance(details.get("evtx_chunk_context"), Mapping) else {}
-        report_grade = (
-            details.get("evtx_report_grade_assessment")
-            if isinstance(details.get("evtx_report_grade_assessment"), Mapping)
-            else {}
-        )
+        integrity = mapping_field(details, "evtx_record_integrity")
+        sequence = mapping_field(details, "evtx_record_sequence")
+        indicators = mapping_field(details, "native_indicators")
+        chunk_context = mapping_field(details, "evtx_chunk_context")
+        report_grade = mapping_field(details, "evtx_report_grade_assessment")
         chunk_offset = int_text(chunk_context.get("chunk_offset"))
         slim["evtx_integrity_status"] = (
             "trailing-size-valid" if integrity.get("trailing_size_valid") else "trailing-size-unverified"

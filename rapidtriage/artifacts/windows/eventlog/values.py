@@ -247,6 +247,18 @@ def _normalize_key_text(text: str) -> str:
     return _NON_ALNUM_KEY_RE.sub("", text.lower())
 
 
+def mapping_field(source: Mapping[str, object], key: str) -> Mapping[str, object]:
+    """``source[key]`` when it is a mapping, else an empty one."""
+    value = source.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
+def list_field(source: Mapping[str, object], key: str) -> list[object]:
+    """``source[key]`` when it is a list, else an empty one."""
+    value = source.get(key)
+    return value if isinstance(value, list) else []
+
+
 def first_value(row: Mapping[str, object], *keys: str) -> object:
     for key in keys:
         value = row.get(normalize_key(key))

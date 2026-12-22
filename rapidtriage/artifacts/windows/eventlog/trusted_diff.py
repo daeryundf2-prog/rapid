@@ -13,6 +13,7 @@ from .constants import (
     EVTX_TRUSTED_DIFF_IDENTITY_FIELDS,
     TRUSTED_EVTX_TOOL_HINTS,
 )
+from .values import list_field, mapping_field
 
 
 def evtx_commercial_blocker_analysis(blockers: Sequence[object]) -> list[dict[str, object]]:
@@ -409,7 +410,7 @@ def _normalize_evtx_message_record(record: Mapping[str, object]) -> tuple[str, d
     )
     if not key:
         return "", {}
-    message_rendering = record.get("message_rendering") if isinstance(record.get("message_rendering"), Mapping) else {}
+    message_rendering = mapping_field(record, "message_rendering")
     message = _first_present_string(record, ("event_message", "message", "rendered_message"))
     if not message and message_rendering:
         message = str(message_rendering.get("message") or message_rendering.get("event_message") or "")
@@ -426,17 +427,13 @@ def _normalize_evtx_message_record(record: Mapping[str, object]) -> tuple[str, d
 
 def _normalize_evtx_recovery_candidate(candidate: Mapping[str, object]) -> tuple[str, dict[str, str]]:
     candidate = _evtx_row_payload(candidate)
-    evidence = candidate.get("evtx_recovery_evidence") if isinstance(candidate.get("evtx_recovery_evidence"), Mapping) else {}
-    context = candidate.get("evtx_recovery_context") if isinstance(candidate.get("evtx_recovery_context"), Mapping) else {}
-    integrity = candidate.get("evtx_record_integrity") if isinstance(candidate.get("evtx_record_integrity"), Mapping) else {}
-    chunk = candidate.get("evtx_chunk_context") if isinstance(candidate.get("evtx_chunk_context"), Mapping) else {}
-    manifest = (
-        candidate.get("evtx_recovery_report_citation_manifest")
-        if isinstance(candidate.get("evtx_recovery_report_citation_manifest"), Mapping)
-        else {}
-    )
-    manifest_identity = manifest.get("row_identity") if isinstance(manifest.get("row_identity"), Mapping) else {}
-    manifest_refs = manifest.get("citation_refs") if isinstance(manifest.get("citation_refs"), list) else []
+    evidence = mapping_field(candidate, "evtx_recovery_evidence")
+    context = mapping_field(candidate, "evtx_recovery_context")
+    integrity = mapping_field(candidate, "evtx_record_integrity")
+    chunk = mapping_field(candidate, "evtx_chunk_context")
+    manifest = mapping_field(candidate, "evtx_recovery_report_citation_manifest")
+    manifest_identity = mapping_field(manifest, "row_identity")
+    manifest_refs = list_field(manifest, "citation_refs")
     manifest_record_ref = next(
         (
             item
@@ -508,7 +505,7 @@ def _normalize_evtx_recovery_candidate(candidate: Mapping[str, object]) -> tuple
 def _evtx_row_payload(record: Mapping[str, object]) -> Mapping[str, object]:
     """Accept flat exports and RapidTriage artifact rows with nested details."""
 
-    details = record.get("details") if isinstance(record.get("details"), Mapping) else {}
+    details = mapping_field(record, "details")
     if not details:
         return record
     flattened = dict(details)

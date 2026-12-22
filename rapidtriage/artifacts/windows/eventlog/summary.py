@@ -23,6 +23,7 @@ from .values import (
     filetime_to_iso_100ns,
     int_text,
     is_active_event_record,
+    mapping_field,
 )
 
 
@@ -182,9 +183,9 @@ class EventlogSummaryAccumulator:
         self._inc("parser_status_counts", "event", str(details.get("coverage_status") or ""))
         self._inc("reportability_counts", "event", str(details.get("reportability") or ""))
         if details.get("parser") == "windows-eventlog-evtx-native":
-            integrity = details.get("evtx_record_integrity") if isinstance(details.get("evtx_record_integrity"), Mapping) else {}
-            sequence = details.get("evtx_record_sequence") if isinstance(details.get("evtx_record_sequence"), Mapping) else {}
-            native_indicators = details.get("native_indicators") if isinstance(details.get("native_indicators"), Mapping) else {}
+            integrity = mapping_field(details, "evtx_record_integrity")
+            sequence = mapping_field(details, "evtx_record_sequence")
+            native_indicators = mapping_field(details, "native_indicators")
             # Triage-projected events carry the same labels as short codes.
             self._inc(
                 "native_integrity_counts", "event",
@@ -204,12 +205,8 @@ class EventlogSummaryAccumulator:
             self._inc("native_binxml_status_counts", "event", str(details.get("evtx_binxml_status") or "unknown"))
             self._inc("native_recovery_status_counts", "event", str(details.get("evtx_recovery_status") or "unknown"))
             self._inc("native_allocation_status_counts", "event", str(details.get("evtx_allocation_status") or "unknown"))
-            chunk_context = details.get("evtx_chunk_context") if isinstance(details.get("evtx_chunk_context"), Mapping) else {}
-            report_grade = (
-                details.get("evtx_report_grade_assessment")
-                if isinstance(details.get("evtx_report_grade_assessment"), Mapping)
-                else {}
-            )
+            chunk_context = mapping_field(details, "evtx_chunk_context")
+            report_grade = mapping_field(details, "evtx_report_grade_assessment")
             self._inc(
                 "native_boundary_status_counts", "event",
                 str(details.get("evtx_chunk_boundary_status") or chunk_context.get("chunk_boundary_status") or "unknown"),
@@ -266,7 +263,7 @@ class EventlogSummaryAccumulator:
         source_path = str(details.get("source_path") or record.path)
         timestamp = str(details.get("timestamp") or details.get("event_created_at") or "")
         record_id = int_text(details.get("record_id"))
-        rule = details.get("rule") if isinstance(details.get("rule"), Mapping) else {}
+        rule = mapping_field(details, "rule")
         rule_id = str(rule.get("id") or rule.get("title") or "")
         rule_level = str(rule.get("level") or "")
         # Live detections and detections on recovery candidates are counted apart.
@@ -314,19 +311,15 @@ class EventlogSummaryAccumulator:
         self._inc("reportability_counts", "candidate", str(details.get("reportability") or ""))
         self._inc("native_recovery_status_counts", "candidate", str(details.get("evtx_recovery_status") or "unknown"))
         self._inc("native_allocation_status_counts", "candidate", str(details.get("evtx_allocation_status") or "unknown"))
-        chunk_context = details.get("evtx_chunk_context") if isinstance(details.get("evtx_chunk_context"), Mapping) else {}
-        report_grade = (
-            details.get("evtx_report_grade_assessment")
-            if isinstance(details.get("evtx_report_grade_assessment"), Mapping)
-            else {}
-        )
+        chunk_context = mapping_field(details, "evtx_chunk_context")
+        report_grade = mapping_field(details, "evtx_report_grade_assessment")
         self._inc("native_boundary_status_counts", "candidate", str(chunk_context.get("chunk_boundary_status") or "unknown"))
         self._inc("native_report_grade_status_counts", "candidate", str(report_grade.get("status") or "unknown"))
 
     def _add_chunk(self, record: ArtifactRecord) -> None:
         details = record.details
         self.source_paths.add(str(details.get("source_path") or record.path))
-        integrity = details.get("evtx_chunk_integrity") if isinstance(details.get("evtx_chunk_integrity"), Mapping) else {}
+        integrity = mapping_field(details, "evtx_chunk_integrity")
         self._inc(
             "native_chunk_integrity_counts", "chunk",
             "structure-plausible" if integrity.get("structure_plausible") else "structure-warning",

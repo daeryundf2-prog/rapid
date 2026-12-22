@@ -16,6 +16,7 @@ from .values import (
     first_nonempty,
     int_text,
     is_active_event_record,
+    mapping_field,
     normalize_key,
 )
 
@@ -53,7 +54,7 @@ def logon_session_input_record(record: ArtifactRecord) -> ArtifactRecord:
     """Keep only what ``build_logon_session_records`` reads from an event."""
     details = record.details if isinstance(record.details, Mapping) else {}
     light = {key: details[key] for key in _LOGON_SESSION_INPUT_KEYS if key in details}
-    data = details.get("data") if isinstance(details.get("data"), Mapping) else {}
+    data = mapping_field(details, "data")
     light["data"] = {key: value for key, value in data.items() if normalize_key(key) in _LOGON_ID_DATA_KEYS}
     return ArtifactRecord(
         provider=record.provider,
@@ -280,7 +281,7 @@ def build_logon_session_record(
 
 
 def logon_session_key_and_basis(details: Mapping[str, object]) -> tuple[str, str]:
-    data = details.get("data") if isinstance(details.get("data"), Mapping) else {}
+    data = mapping_field(details, "data")
     logon_id = str(details.get("logon_id") or "") or first_data_text(data, "TargetLogonId", "LogonId", "SubjectLogonId")
     computer = str(details.get("computer") or "")
     user = str(details.get("user_name") or details.get("target_user_name") or details.get("subject_user_name") or "")
@@ -300,7 +301,7 @@ def logon_session_key_and_basis(details: Mapping[str, object]) -> tuple[str, str
 
 
 def logon_session_event_ref(details: Mapping[str, object]) -> dict[str, object]:
-    data = details.get("data") if isinstance(details.get("data"), Mapping) else {}
+    data = mapping_field(details, "data")
     return {
         "timestamp": details.get("timestamp") or details.get("event_created_at") or "",
         "event_id": details.get("event_id") or "",
