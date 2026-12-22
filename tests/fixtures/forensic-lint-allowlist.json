@@ -27,7 +27,7 @@
     1,
     "The FILETIME limit is a fixed calendar difference; no host conversion occurs."
   ],
-  "DTZ001|rapidtriage/artifacts/windows/registry_depth.py|systemtime_text|06b64592692ecaca0818": [
+  "DTZ001|rapidtriage/artifacts/windows/registry_depth/values.py|systemtime_text|06b64592692ecaca0818": [
     1,
     "Checks SYSTEMTIME calendar validity before emitting the original components."
   ],
@@ -219,11 +219,11 @@
     1,
     "Legacy binary reader has distinct hash and parse failure paths; migration requires preserving its error evidence."
   ],
-  "split-open|rapidtriage/artifacts/windows/registry.py|collect_registry_hive|cbbeece60de47abc8502": [
+  "split-open|rapidtriage/artifacts/windows/registry/provider.py|collect_registry_hive|cbbeece60de47abc8502": [
     1,
     "Legacy incremental reader needs a shared descriptor while retaining row caps and per-file errors."
   ],
-  "split-open|rapidtriage/artifacts/windows/registry.py|registry_transaction_log_evidence|cda62d2a3c0f6d5f4426": [
+  "split-open|rapidtriage/artifacts/windows/registry/transaction_logs.py|registry_transaction_log_evidence|cda62d2a3c0f6d5f4426": [
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
   ],
