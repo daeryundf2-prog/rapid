@@ -13,6 +13,11 @@ export const EXECUTION_DOMAIN: DomainDef = {
       target: a("linux-system", ["linux-shell-history"]),
     },
     {
+      id: "exec-macos-shell-history",
+      label: "macOS 셸 명령 이력",
+      target: a("macos-system", ["macos-shell-history"]),
+    },
+    {
       id: "exec-carved",
       label: `실행 파일(PE) ${CARVED_LABEL}`,
       target: carved([...CARVED_KINDS.executables]),

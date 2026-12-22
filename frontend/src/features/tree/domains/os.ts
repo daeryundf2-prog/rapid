@@ -153,6 +153,16 @@ export const OS_DOMAIN: DomainDef = {
       label: "macOS 자동 실행(LaunchAgent)",
       target: a("macos-system", ["macos-launch-agent"]),
     },
+    {
+      id: "os-macos-login-item",
+      label: "macOS 로그인·백그라운드 항목",
+      target: a("macos-system", ["macos-login-item"]),
+    },
+    {
+      id: "os-macos-install-history",
+      label: "macOS 설치 이력",
+      target: a("macos-system", ["macos-install-history"]),
+    },
     { id: "os-installed", label: "설치 프로그램(Windows)", target: a("windows-system", ["uwp-package"]) },
     {
       id: "os-installed-linux",
@@ -160,7 +170,7 @@ export const OS_DOMAIN: DomainDef = {
       target: a("linux-system", ["linux-package", "linux-package-event"]),
       typeLabels: {
         "linux-package": "설치 패키지(dpkg status)",
-        "linux-package-event": "패키지 변경 기록(dpkg.log)",
+        "linux-package-event": "패키지 변경 기록(dpkg·apt·dnf 로그)",
       },
     },
     { id: "os-tasks", label: "작업 스케줄러", target: a("windows-system", ["task-scheduler-task"]) },
@@ -198,8 +208,9 @@ export const OS_DOMAIN: DomainDef = {
     },
     {
       id: "os-services-linux",
-      label: "서비스(Linux systemd)",
-      target: a("linux-system", ["linux-systemd-service"]),
+      label: "서비스·타이머(Linux systemd)",
+      target: a("linux-system", ["linux-systemd-service", "linux-systemd-timer"]),
+      typeLabels: { "linux-systemd-service": "서비스", "linux-systemd-timer": "타이머" },
     },
     { id: "os-wer", label: "WER", target: a("windows-system", ["wer-report"]) },
     {

@@ -90,7 +90,7 @@ def make_journal(entries, *, compact=False, keyed=False, state=0):
                      objects[-1], len(objects))
     struct.pack_into("<4Q", data, 152, len(entries), len(entries), int(bool(entries)),
                      offsets["arrays"][0] if entries else 0)
-    if entries:  # realtime of the first and the last entry, monotonic time of the last
+    if entries:  # WHY: header format: realtime of the first and the last entry, monotonic time of the last
         struct.pack_into("<3Q", data, 184, 1_000_001, len(entries) * 1_000_001, len(entries) * 50)
     return data, offsets
 

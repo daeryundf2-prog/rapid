@@ -1,5 +1,5 @@
 {
- "version": "86b3a95ea00b10be",
+ "version": "b0f6c6c96982f8fd",
  "families": [
   {
    "id": "sam-account",
@@ -7281,9 +7281,10 @@
   },
   {
    "id": "linux-systemd-unit",
-   "label": "Linux systemd 서비스",
+   "label": "Linux systemd 서비스·타이머",
    "types": [
-    "linux-systemd-service"
+    "linux-systemd-service",
+    "linux-systemd-timer"
    ],
    "core_columns": [
     {
@@ -7296,6 +7297,11 @@
      "label": "실행 명령 (ExecStart)",
      "format": "mono",
      "width": 420
+    },
+    {
+     "key": "schedule",
+     "label": "시작 조건 (타이머)",
+     "format": "mono"
     },
     {
      "key": "user",
@@ -7324,6 +7330,46 @@
     }
    ],
    "aux_columns": [
+    {
+     "key": "activates",
+     "label": "타이머가 시작하는 유닛",
+     "format": "mono"
+    },
+    {
+     "key": "persistent",
+     "label": "놓친 실행 보충 (Persistent)"
+    },
+    {
+     "key": "exec_start_post",
+     "label": "사후 실행 명령 (ExecStartPost)",
+     "format": "mono"
+    },
+    {
+     "key": "drop_in_files",
+     "label": "덮어쓴 설정 파일 (drop-in)"
+    },
+    {
+     "key": "overridden_by",
+     "label": "이 파일 대신 쓰이는 유닛 파일",
+     "format": "path"
+    },
+    {
+     "key": "unit_file_found",
+     "label": "유닛 파일 있음"
+    },
+    {
+     "key": "unit_scope",
+     "label": "적용 범위",
+     "value_labels": {
+      "system": "시스템",
+      "user": "사용자 세션"
+     }
+    },
+    {
+     "key": "unit_owner",
+     "semantic": "account",
+     "label": "유닛 소유 계정"
+    },
     {
      "key": "risk_flags",
      "label": "위험 표시"
@@ -7431,12 +7477,15 @@
       "upgrade": "업그레이드",
       "remove": "제거",
       "purge": "완전 제거",
-      "status": "상태 변경"
+      "status": "상태 변경",
+      "downgrade": "이전 버전 설치",
+      "reinstall": "다시 설치",
+      "replaced": "새 버전으로 교체됨"
      }
     },
     {
      "key": "timestamp",
-     "label": "변경 시각(로컬 시각, 시간대 미기록)",
+     "label": "변경 시각(원문에 시간대가 없으면 현지 시각)",
      "format": "time",
      "ts_kind": "event",
      "width": 200
@@ -7461,6 +7510,40 @@
     }
    ],
    "aux_columns": [
+    {
+     "key": "previous_version",
+     "label": "이전 버전",
+     "format": "mono"
+    },
+    {
+     "key": "command_line",
+     "label": "패키지 명령줄",
+     "format": "mono",
+     "width": 320
+    },
+    {
+     "key": "requested_by",
+     "semantic": "account",
+     "label": "요청 계정"
+    },
+    {
+     "key": "installed_automatically",
+     "label": "의존성으로 설치"
+    },
+    {
+     "key": "transaction_end",
+     "label": "작업 종료 시각(현지 시각)",
+     "format": "mono"
+    },
+    {
+     "key": "transaction_error",
+     "label": "작업 오류"
+    },
+    {
+     "key": "timestamp_hint",
+     "label": "로그 시각(원문)",
+     "format": "mono"
+    },
     {
      "key": "maintainer",
      "label": "관리자"
@@ -7583,9 +7666,50 @@
      "key": "gecos",
      "semantic": "person",
      "label": "계정 설명 (GECOS)"
+    },
+    {
+     "key": "password_status",
+     "label": "암호 상태",
+     "value_labels": {
+      "set": "설정됨",
+      "locked": "잠김",
+      "empty": "암호 없이 로그인",
+      "no-password": "암호 로그인 불가"
+     }
+    },
+    {
+     "key": "password_last_changed_on",
+     "label": "암호 변경일",
+     "format": "time",
+     "ts_kind": "password-last-set"
     }
    ],
    "aux_columns": [
+    {
+     "key": "password_hash_method",
+     "label": "암호 해시 방식",
+     "format": "mono"
+    },
+    {
+     "key": "account_expires_on",
+     "label": "계정 만료일",
+     "format": "time",
+     "ts_kind": "account-expires"
+    },
+    {
+     "key": "password_max_days",
+     "label": "암호 최대 사용일",
+     "format": "number"
+    },
+    {
+     "key": "password_change_required",
+     "label": "다음 로그인 때 암호 변경"
+    },
+    {
+     "key": "shadow_source_line",
+     "label": "shadow 줄 번호",
+     "format": "number"
+    },
     {
      "key": "coverage_status",
      "label": "수집 상태",
@@ -8395,6 +8519,247 @@
    ],
    "rules": [
     "antiforensics.launch_agent_runs_something_changeable"
+   ]
+  },
+  {
+   "id": "macos-login-item",
+   "label": "macOS 로그인·백그라운드 항목",
+   "types": [
+    "macos-login-item"
+   ],
+   "core_columns": [
+    {
+     "key": "item_name",
+     "label": "항목 이름"
+    },
+    {
+     "key": "program",
+     "semantic": "path",
+     "label": "실행 대상",
+     "format": "path"
+    },
+    {
+     "key": "item_kinds",
+     "label": "종류",
+     "value_labels": {
+      "user-item": "사용자 항목",
+      "app": "앱",
+      "login-item": "로그인 항목",
+      "agent": "에이전트(로그인 시)",
+      "daemon": "데몬(부팅 시)",
+      "developer": "개발자 묶음",
+      "spotlight": "Spotlight 확장",
+      "quicklook": "훑어보기 확장",
+      "legacy": "launchd plist",
+      "curated": "Apple 등재"
+     }
+    },
+    {
+     "key": "item_states",
+     "label": "상태",
+     "value_labels": {
+      "enabled": "켜짐",
+      "allowed": "허용됨",
+      "hidden": "숨김",
+      "notified": "사용자에게 알림"
+     }
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "사용자"
+    },
+    {
+     "key": "developer_name",
+     "label": "개발자"
+    },
+    {
+     "key": "item_modified_at",
+     "label": "항목 변경 시각",
+     "format": "time",
+     "ts_kind": "item-modified"
+    },
+    {
+     "key": "executable_modified_at",
+     "label": "실행 파일 수정 시각",
+     "format": "time",
+     "ts_kind": "target-modified"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "arguments",
+     "label": "실행 인자"
+    },
+    {
+     "key": "url",
+     "semantic": "url",
+     "label": "등록 위치 (URL)",
+     "format": "url"
+    },
+    {
+     "key": "target_created_at",
+     "label": "대상 생성 시각",
+     "format": "time",
+     "ts_kind": "target-created"
+    },
+    {
+     "key": "bundle_identifier",
+     "label": "번들 ID",
+     "format": "mono"
+    },
+    {
+     "key": "team_identifier",
+     "label": "팀 ID",
+     "format": "mono"
+    },
+    {
+     "key": "container",
+     "label": "상위 항목",
+     "format": "mono"
+    },
+    {
+     "key": "volume_name",
+     "label": "볼륨 이름"
+    },
+    {
+     "key": "uid",
+     "label": "사용자 ID (UID)",
+     "format": "mono"
+    },
+    {
+     "key": "user_uuid",
+     "label": "사용자 UUID",
+     "format": "mono"
+    },
+    {
+     "key": "source_format",
+     "label": "원본 형식",
+     "value_labels": {
+      "btm": "BackgroundItems-v*.btm (macOS 13 이후)",
+      "backgrounditems": "backgrounditems.btm (macOS 10.13~12)",
+      "loginitems-plist": "com.apple.loginitems.plist (macOS 10.12 이전)"
+     }
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "macos-install-history",
+   "label": "macOS 설치 이력",
+   "types": [
+    "macos-install-history"
+   ],
+   "core_columns": [
+    {
+     "key": "installed_at",
+     "label": "설치 시각",
+     "format": "time",
+     "ts_kind": "installed"
+    },
+    {
+     "key": "name",
+     "label": "설치 항목"
+    },
+    {
+     "key": "version",
+     "label": "버전",
+     "format": "mono"
+    },
+    {
+     "key": "process_name",
+     "label": "설치한 프로그램"
+    },
+    {
+     "key": "package_identifiers",
+     "label": "패키지 ID"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "content_type",
+     "label": "내용 종류",
+     "format": "mono"
+    },
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    },
+    {
+     "key": "source_index",
+     "label": "기록 순번(0부터)",
+     "format": "number"
+    }
+   ],
+   "rules": []
+  },
+  {
+   "id": "macos-shell-history",
+   "label": "macOS 셸 명령 이력",
+   "types": [
+    "macos-shell-history"
+   ],
+   "core_columns": [
+    {
+     "key": "command",
+     "label": "실행 명령어",
+     "format": "mono",
+     "width": 420
+    },
+    {
+     "key": "user",
+     "semantic": "account",
+     "label": "계정"
+    },
+    {
+     "key": "timestamp",
+     "label": "실행 시각",
+     "format": "time",
+     "ts_kind": "run"
+    },
+    {
+     "key": "shell_history",
+     "label": "이력 파일",
+     "format": "mono"
+    },
+    {
+     "key": "session_id",
+     "label": "터미널 세션 ID",
+     "format": "mono"
+    }
+   ],
+   "aux_columns": [
+    {
+     "key": "source_path",
+     "semantic": "path",
+     "label": "원본 경로",
+     "format": "path"
+    },
+    {
+     "key": "source_offset",
+     "label": "이력 줄 번호",
+     "format": "number"
+    },
+    {
+     "key": "risk_flags",
+     "label": "위험 표시"
+    },
+    {
+     "key": "risk_score",
+     "label": "위험 점수",
+     "format": "number"
+    }
+   ],
+   "rules": [
+    "antiforensics.shell_history_fetched_and_ran_something"
    ]
   },
   {
