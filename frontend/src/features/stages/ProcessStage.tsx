@@ -214,7 +214,7 @@ export function ProcessPage() {
           처리 계획을 불러오지 못했습니다: {plan.error.message}
         </p>
       ) : null}
-      <StepList runId={runId} planned={Boolean(plan.data)} />
+      <StepList runId={runId} planned={Boolean(plan.data) || plan.isLoading} />
       <section aria-labelledby="process-analyses-heading">
         <h3 id="process-analyses-heading">추가 분석</h3>
         {unavailable ? <p className="analysis-desc">이 서버는 분석 작업을 지원하지 않습니다.</p> : null}
