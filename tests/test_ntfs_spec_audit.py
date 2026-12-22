@@ -642,10 +642,23 @@ class InventoryLimitTests(unittest.TestCase):
         whole = self.inventory("$MFT", synth.bench_mft(3))
         self.assertEqual((whole["record_limit_reached"], whole["scan_truncated"]), (False, False))
 
-    def test_journal_behind_a_long_hole_is_not_exhausted(self) -> None:
-        """winioctl.h FSCTL_CREATE_USN_JOURNAL: the start of $J is freed, so an export begins with a hole of zeros."""
-        details = self.inventory("$J", bytes(17 * 1024 * 1024) + synth.usn_v2("a.txt", 0x100, 1, 2, 3, synth.ticks(1)))
-        self.assertEqual((details["native_record_count"], details["scan_metadata"]["scan_truncated"], details["next_cursor_available"]), (0, True, True))
+    def test_journal_that_starts_with_a_hole_is_read_from_its_first_page(self) -> None:
+        """winioctl.h, FSCTL_CREATE_USN_JOURNAL: the start of $J is freed; USN_RECORD_V2.Usn is the offset of the record in $J."""
+        hole = 17 * 1024 * 1024 + 8_192
+        journal = b"".join(synth.usn_v2(f"{index:06d}.txt", 0x100, synth.reference(40, 1), USERS, hole + 80 * index, synth.ticks(1)) for index in range(3))
+        self.assertEqual(len(journal), 240)
+        inventory, *rows = [spec["row"]["details"] for spec in collected({"$J": bytes(hole) + journal + bytes(4096 - 240)})]
+        self.assertEqual([row["file_name"] for row in rows], ["000000.txt", "000001.txt", "000002.txt"])
+        self.assertEqual([row["record_offset"] for row in rows], [row["usn"] for row in rows])
+        self.assertEqual((inventory["scan_start_offset"], inventory["scan_end_offset"], inventory["scan_bytes"]), (hole, hole + 4096, 4096))
+        self.assertEqual((inventory["scan_metadata"]["scan_truncated"], inventory["scan_metadata"]["first_record_offset"]), (False, hole))
+
+    def test_journal_longer_than_the_limit_is_not_exhausted(self) -> None:
+        hole = 8_192
+        journal = synth.usn_v2("a.txt", 0x100, 1, 2, hole, synth.ticks(1)) + bytes(16 * 1024 * 1024)
+        details = self.inventory("$J", bytes(hole) + journal)
+        self.assertEqual((details["native_record_count"], details["scan_start_offset"], details["scan_end_offset"]), (1, hole, hole + 16 * 1024 * 1024))
+        self.assertTrue(details["scan_metadata"]["scan_truncated"] and details["next_cursor_available"])
         self.assertEqual(details["cursor_window_profile"]["window_boundary_reason"], "more-bytes-after-window")
         self.assertFalse(details["validation_checks"]["full_journal_pagination_validated"])
 

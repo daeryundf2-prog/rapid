@@ -23,7 +23,7 @@ from .mft_rows import build_mft_inventory_record, build_native_mft_record
 from .recycle_bin import collect_recycle_bin_artifacts
 from .signature_mismatch import collect_signature_mismatch_artifacts
 from .source_files import file_hashes, read_prefix
-from .usn_records import parse_usn_records
+from .usn_records import scan_usn_journal
 from .usn_rows import build_native_usn_record, build_usn_journal_inventory_record
 
 
@@ -114,7 +114,8 @@ def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             inventory = build_usn_journal_inventory_record(path, bounded_path_cache, source_hashes=usn_source_hashes)
             inventory.details.update(engine.provenance("usn"))
             yield inventory
-            for index, record in enumerate(parse_usn_records(read_prefix(path, NATIVE_SCAN_LIMIT))):
+            _blob, scan = scan_usn_journal(path, read_prefix(path, NATIVE_SCAN_LIMIT), inventory.details["scan_start_offset"])
+            for index, record in enumerate(scan["records"]):
                 yield build_native_usn_record(
                     path, record, index, bounded_path_cache,
                     source_hashes=usn_source_hashes, resolved_source_path=str(resolved),

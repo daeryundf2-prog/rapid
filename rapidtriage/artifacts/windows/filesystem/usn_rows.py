@@ -38,7 +38,7 @@ from .usn_paths import (
     usn_sequence_number_from_record,
 )
 from .usn_records import (
-    parse_usn_record_scan,
+    scan_usn_journal,
     usn_cursor_pagination_profile,
     usn_scan_cursor_window_profile,
 )
@@ -54,9 +54,8 @@ def build_usn_journal_inventory_record(
 ) -> ArtifactRecord:
     resolved_source_hashes = dict(source_hashes) if source_hashes is not None else file_hashes(path)
     stat_result = path.stat()
-    blob = read_prefix(path, NATIVE_SCAN_LIMIT)
-    scan = parse_usn_record_scan(blob)
-    scan["scan_truncated"] = stat_result.st_size > len(blob)
+    blob, scan = scan_usn_journal(path, read_prefix(path, NATIVE_SCAN_LIMIT))
+    scan["scan_truncated"] = stat_result.st_size > scan["scan_end_offset"]
     if scan["scan_truncated"] and not scan["next_cursor_available"]:
         scan.update(next_cursor_offset=scan["last_scanned_offset"], resume_start_offset=scan["last_scanned_offset"], next_cursor_available=True)
         scan["cursor_window_profile"] = usn_scan_cursor_window_profile(scan)
@@ -97,6 +96,8 @@ def build_usn_journal_inventory_record(
             "size": stat_result.st_size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "scan_bytes": len(blob),
+            "scan_start_offset": scan_metadata["scan_start_offset"],
+            "scan_end_offset": scan_metadata["scan_end_offset"],
             "scan_metadata": scan_metadata,
             "usn_replay_inventory_profile": replay_inventory,
             "record_limit": USN_RECORD_SCAN_LIMIT,
