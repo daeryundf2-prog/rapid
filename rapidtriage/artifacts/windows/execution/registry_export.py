@@ -133,7 +133,7 @@ def build_execution_registry_key_records(
         )
 
 
-# WHY: every .reg row lists all three families in this order, blank for the families it does not belong to.
+# WHY: .reg evidence rows share one schema: all three families in this order, blank where the key is another's.
 REG_EXPORT_FAMILY_FIELDS = (
     "amcache_evidence",
     "amcache_schema_profile",

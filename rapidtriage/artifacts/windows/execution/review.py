@@ -56,8 +56,8 @@ def execution_native_depth_level(artifact_type: str, source_format: str) -> str:
     return "source-specific-execution-pivot"
 
 
-# WHY: a row counts as natively decoded only when the decoder exists and the row's own check says it ran;
-# otherwise the family's blocker stays. Order: capability, row check, blocker.
+# WHY: an evidence row counts as natively decoded only when the decoder exists and the row's own check says it
+# ran; otherwise the family's blocker stays. Order: capability, row check, blocker.
 NATIVE_DECODE_GATES = {
     "amcache": (
         "native_amcache_schema_decode",
@@ -283,122 +283,137 @@ def execution_analyst_review_profile(
 def execution_core_accuracy_gates(artifact_type: str, details: Mapping[str, object]) -> list[dict[str, object]]:
     checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
     hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
+    trusted_diff = (
+        details.get("execution_trusted_diff")
+        if isinstance(details.get("execution_trusted_diff"), Mapping)
+        else {}
+    )
+    diff_passed = trusted_diff.get("status") == "pass"
+    if artifact_type in {"amcache-entry", "amcache-hive"}:
+        gate_number, satisfied = 7, satisfied_amcache_checks(details, checks, diff_passed)
+    elif artifact_type == "shimcache-entry":
+        gate_number, satisfied = 8, satisfied_shimcache_checks(details, checks, diff_passed)
+    elif artifact_type == "bam-entry":
+        gate_number, satisfied = 9, satisfied_bam_dam_checks(details, checks, diff_passed)
+    elif artifact_type.startswith("srum-"):
+        gate_number, satisfied = 10, satisfied_srum_checks(artifact_type, details, checks, diff_passed)
+    else:
+        return []
     evidence_refs = [
         f"source_path:{details.get('source_path', '')}",
         f"source_index:{details.get('source_index', '')}",
     ]
     if hashes.get("sha256"):
         evidence_refs.append(f"source_sha256:{hashes['sha256']}")
-    amcache_manifest_hash = str(details.get("amcache_row_manifest_hash") or "")
-    if amcache_manifest_hash:
-        evidence_refs.append(f"amcache_row_manifest_sha256:{amcache_manifest_hash}")
-    shimcache_manifest_hash = str(details.get("shimcache_row_manifest_hash") or "")
-    if shimcache_manifest_hash:
-        evidence_refs.append(f"shimcache_row_manifest_sha256:{shimcache_manifest_hash}")
-    bam_dam_manifest_hash = str(details.get("bam_dam_row_manifest_hash") or "")
-    if bam_dam_manifest_hash:
-        evidence_refs.append(f"bam_dam_row_manifest_sha256:{bam_dam_manifest_hash}")
-    srum_manifest_hash = str(details.get("srum_report_citation_manifest_hash") or "")
-    if srum_manifest_hash:
-        evidence_refs.append(f"srum_report_citation_manifest_sha256:{srum_manifest_hash}")
+    for field, label in (
+        ("amcache_row_manifest_hash", "amcache_row_manifest_sha256"),
+        ("shimcache_row_manifest_hash", "shimcache_row_manifest_sha256"),
+        ("bam_dam_row_manifest_hash", "bam_dam_row_manifest_sha256"),
+        ("srum_report_citation_manifest_hash", "srum_report_citation_manifest_sha256"),
+    ):
+        if details.get(field):
+            evidence_refs.append(f"{label}:{details[field]}")
+    return [build_accuracy_gate(gate_number, satisfied_checks=satisfied, evidence_refs=evidence_refs)]
 
-    if artifact_type == "amcache-hive":
-        artifact_type = "amcache-entry"
-    trusted_diff = (
-        details.get("execution_trusted_diff")
-        if isinstance(details.get("execution_trusted_diff"), Mapping)
+
+def satisfied_amcache_checks(
+    details: Mapping[str, object], checks: Mapping[str, object], trusted_diff_passed: bool
+) -> list[str]:
+    satisfied: list[str] = []
+    if details.get("source_format") or checks.get("native_schema_decoding_available") is not None:
+        satisfied.append("schema-version detection")
+    if details.get("executable_path") or details.get("sha1") or details.get("sha1_candidates") or details.get("publisher"):
+        satisfied.append("path/hash/publisher extraction")
+    if details.get("source_offset") or checks.get("has_row_cluster_candidate") or checks.get("has_row_cluster_candidates"):
+        satisfied.append("bounded Amcache row-cluster provenance")
+    if details.get("amcache_row_manifest_hash"):
+        satisfied.append("stable Amcache row manifest")
+    if details.get("timestamp_source") or checks.get("has_timestamp") or checks.get("requires_second_parser_validation"):
+        satisfied.append("timestamp source labeling")
+    satisfied.append("execution caveat wording")
+    if checks.get("requires_second_parser_validation") or not EXECUTION_NATIVE_CAPABILITIES["native_amcache_schema_decode"]:
+        satisfied.append("deleted/legacy schema fallback warnings")
+    if trusted_diff_passed:
+        satisfied.append("trusted Amcache parser diff pass")
+    return satisfied
+
+
+def satisfied_shimcache_checks(
+    details: Mapping[str, object], checks: Mapping[str, object], trusted_diff_passed: bool
+) -> list[str]:
+    satisfied: list[str] = []
+    if checks.get("requires_correlation") or not EXECUTION_NATIVE_CAPABILITIES["native_shimcache_binary_decode"]:
+        satisfied.append("OS layout selection")
+    if details.get("executable_path") or details.get("timestamp"):
+        satisfied.append("path/timestamp/flag decoding")
+    if details.get("source_offset") is not None or checks.get("has_source_offset") or checks.get("has_source_offsets"):
+        satisfied.append("bounded native AppCompatCache path provenance")
+    if details.get("cache_order") is not None or checks.get("has_cache_order"):
+        satisfied.append("cache order preservation")
+    if details.get("source_key") or details.get("source_index", "") != "":
+        satisfied.append("entry order preservation")
+    if details.get("shimcache_row_manifest_hash"):
+        satisfied.append("stable ShimCache row manifest")
+    satisfied.append("not-proof-of-execution warning")
+    if EXECUTION_NATIVE_CAPABILITIES["native_shimcache_binary_decode"]:
+        satisfied.append("malformed binary bounds checks")
+    if trusted_diff_passed:
+        satisfied.append("trusted ShimCache parser diff pass")
+    return satisfied
+
+
+def satisfied_bam_dam_checks(
+    details: Mapping[str, object], checks: Mapping[str, object], trusted_diff_passed: bool
+) -> list[str]:
+    satisfied: list[str] = []
+    if details.get("user_sid") or checks.get("has_user"):
+        satisfied.append("SID extraction")
+    if details.get("device_path") or details.get("executable_path"):
+        satisfied.append("device path normalization")
+    if details.get("timestamp") or checks.get("has_timestamp"):
+        satisfied.append("FILETIME validity")
+    if details.get("source_offset") is not None or checks.get("has_source_offset"):
+        satisfied.append("bounded native BAM/DAM path provenance")
+    if details.get("bam_dam_row_manifest_hash"):
+        satisfied.append("stable BAM/DAM row manifest")
+    if "CurrentControlSet" in str(details.get("source_key") or ""):
+        satisfied.append("ControlSet attribution")
+    satisfied.append("execution-semantics warning")
+    if trusted_diff_passed:
+        satisfied.append("trusted BAM/DAM parser diff pass")
+    return satisfied
+
+
+def satisfied_srum_checks(
+    artifact_type: str, details: Mapping[str, object], checks: Mapping[str, object], trusted_diff_passed: bool
+) -> list[str]:
+    satisfied: list[str] = []
+    native_validation = (
+        details.get("native_srudb_validation")
+        if isinstance(details.get("native_srudb_validation"), Mapping)
         else {}
     )
-
-    if artifact_type == "amcache-entry":
-        satisfied: list[str] = []
-        if details.get("source_format") or checks.get("native_schema_decoding_available") is not None:
-            satisfied.append("schema-version detection")
-        if details.get("executable_path") or details.get("sha1") or details.get("sha1_candidates") or details.get("publisher"):
-            satisfied.append("path/hash/publisher extraction")
-        if details.get("source_offset") or checks.get("has_row_cluster_candidate") or checks.get("has_row_cluster_candidates"):
-            satisfied.append("bounded Amcache row-cluster provenance")
-        if amcache_manifest_hash:
-            satisfied.append("stable Amcache row manifest")
-        if details.get("timestamp_source") or checks.get("has_timestamp") or checks.get("requires_second_parser_validation"):
-            satisfied.append("timestamp source labeling")
-        satisfied.append("execution caveat wording")
-        if checks.get("requires_second_parser_validation") or not EXECUTION_NATIVE_CAPABILITIES["native_amcache_schema_decode"]:
-            satisfied.append("deleted/legacy schema fallback warnings")
-        if trusted_diff.get("status") == "pass":
-            satisfied.append("trusted Amcache parser diff pass")
-        return [build_accuracy_gate(7, satisfied_checks=satisfied, evidence_refs=evidence_refs)]
-
-    if artifact_type == "shimcache-entry":
-        satisfied = []
-        if checks.get("requires_correlation") or not EXECUTION_NATIVE_CAPABILITIES["native_shimcache_binary_decode"]:
-            satisfied.append("OS layout selection")
-        if details.get("executable_path") or details.get("timestamp"):
-            satisfied.append("path/timestamp/flag decoding")
-        if details.get("source_offset") is not None or checks.get("has_source_offset") or checks.get("has_source_offsets"):
-            satisfied.append("bounded native AppCompatCache path provenance")
-        if details.get("cache_order") is not None or checks.get("has_cache_order"):
-            satisfied.append("cache order preservation")
-        if details.get("source_key") or details.get("source_index", "") != "":
-            satisfied.append("entry order preservation")
-        if shimcache_manifest_hash:
-            satisfied.append("stable ShimCache row manifest")
-        satisfied.append("not-proof-of-execution warning")
-        if EXECUTION_NATIVE_CAPABILITIES["native_shimcache_binary_decode"]:
-            satisfied.append("malformed binary bounds checks")
-        if trusted_diff.get("status") == "pass":
-            satisfied.append("trusted ShimCache parser diff pass")
-        return [build_accuracy_gate(8, satisfied_checks=satisfied, evidence_refs=evidence_refs)]
-
-    if artifact_type == "bam-entry":
-        satisfied = []
-        if details.get("user_sid") or checks.get("has_user"):
-            satisfied.append("SID extraction")
-        if details.get("device_path") or details.get("executable_path"):
-            satisfied.append("device path normalization")
-        if details.get("timestamp") or checks.get("has_timestamp"):
-            satisfied.append("FILETIME validity")
-        if details.get("source_offset") is not None or checks.get("has_source_offset"):
-            satisfied.append("bounded native BAM/DAM path provenance")
-        if bam_dam_manifest_hash:
-            satisfied.append("stable BAM/DAM row manifest")
-        if "CurrentControlSet" in str(details.get("source_key") or ""):
-            satisfied.append("ControlSet attribution")
-        satisfied.append("execution-semantics warning")
-        if trusted_diff.get("status") == "pass":
-            satisfied.append("trusted BAM/DAM parser diff pass")
-        return [build_accuracy_gate(9, satisfied_checks=satisfied, evidence_refs=evidence_refs)]
-
-    if artifact_type.startswith("srum-"):
-        satisfied = []
-        native_validation = (
-            details.get("native_srudb_validation")
-            if isinstance(details.get("native_srudb_validation"), Mapping)
-            else {}
-        )
-        if native_validation.get("page_size_plausible") or checks.get("ese_signature_valid"):
-            satisfied.append("ESE header/page-size validation")
-        if details.get("table_family") or details.get("table_candidate_count") or checks.get("has_native_srum_table_candidates"):
-            satisfied.append("catalog/table mapping")
-        if details.get("counter_candidates") or details.get("bytes_sent") or details.get("bytes_received") or checks.get("has_counter_candidates"):
-            satisfied.append("tagged column decoding")
-        if details.get("timestamp") or checks.get("has_timestamp_candidate") or details.get("energy_usage") or details.get("cpu_time"):
-            satisfied.append("counter/timestamp semantics")
-        if details.get("row_candidate_count") or artifact_type == "srum-row-candidate":
-            satisfied.append("native-row confidence scoring")
-        if details.get("nearby_string_count") or checks.get("has_srum_row_cluster_context"):
-            satisfied.append("bounded SRUM row-cluster context")
-        if details.get("field_presence_profile") or checks.get("has_srum_field_presence_profile"):
-            satisfied.append("SRUM field presence profile")
-        if srum_manifest_hash:
-            satisfied.append("stable SRUM citation manifest")
-        if details.get("execution_caveat"):
-            satisfied.append("SRUM semantics warning")
-        if trusted_diff.get("status") == "pass":
-            satisfied.append("trusted SRUM parser row diff pass")
-        return [build_accuracy_gate(10, satisfied_checks=satisfied, evidence_refs=evidence_refs)]
-
-    return []
+    if native_validation.get("page_size_plausible") or checks.get("ese_signature_valid"):
+        satisfied.append("ESE header/page-size validation")
+    if details.get("table_family") or details.get("table_candidate_count") or checks.get("has_native_srum_table_candidates"):
+        satisfied.append("catalog/table mapping")
+    if details.get("counter_candidates") or details.get("bytes_sent") or details.get("bytes_received") or checks.get("has_counter_candidates"):
+        satisfied.append("tagged column decoding")
+    if details.get("timestamp") or checks.get("has_timestamp_candidate") or details.get("energy_usage") or details.get("cpu_time"):
+        satisfied.append("counter/timestamp semantics")
+    if details.get("row_candidate_count") or artifact_type == "srum-row-candidate":
+        satisfied.append("native-row confidence scoring")
+    if details.get("nearby_string_count") or checks.get("has_srum_row_cluster_context"):
+        satisfied.append("bounded SRUM row-cluster context")
+    if details.get("field_presence_profile") or checks.get("has_srum_field_presence_profile"):
+        satisfied.append("SRUM field presence profile")
+    if details.get("srum_report_citation_manifest_hash"):
+        satisfied.append("stable SRUM citation manifest")
+    if details.get("execution_caveat"):
+        satisfied.append("SRUM semantics warning")
+    if trusted_diff_passed:
+        satisfied.append("trusted SRUM parser row diff pass")
+    return satisfied
 
 
 def execution_commercial_uplift_evidence(artifact_type: str, details: Mapping[str, object]) -> dict[str, object]:
