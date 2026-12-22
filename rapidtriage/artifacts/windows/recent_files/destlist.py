@@ -71,11 +71,11 @@ def parse_destlist_entries_strict(
         property_store_size = read_u32(data, path_end) if trailer else 0
         entry_end = path_end + trailer + property_store_size
         if path_chars > DESTLIST_MAX_PATH_CHARS or entry_end > len(data):
-            return None
+            return entries or None
         raw_path = data[offset + fixed_size : path_end]
         path = raw_path.decode("utf-16le", errors="replace")
         if "\x00" in path:
-            return None
+            return entries or None
         entry_number = read_u32(data, offset + 0x58)
         stream_name = f"{entry_number:x}"
         hostname, hostname_encoding = decode_destlist_hostname(data[offset + 0x48 : offset + 0x58])

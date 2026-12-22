@@ -55,6 +55,17 @@ class DestListLayoutTests(unittest.TestCase):
                     ],
                 )
 
+    def test_a_damaged_entry_does_not_hide_the_entries_before_it(self) -> None:
+        """DestList.cs keeps the entries it has read and stops at the one whose path runs past the stream."""
+        damaged = bytearray(entry(3))
+        struct.pack_into("<H", damaged, 0x80, 0x7000)
+        metadata = parse([entry(1), entry(2), bytes(damaged), entry(4)])
+        self.assertEqual([item["path"] for item in metadata["destlist_entries_all"]], ["C:\\d\\1.txt", "C:\\d\\2.txt"])
+        self.assertEqual(
+            (metadata["destlist_layout_status"], metadata["destlist_entry_coverage"], metadata["destlist_unparsed_entry_count"]),
+            ("decoded-destlist-v6", "partial", 2),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
