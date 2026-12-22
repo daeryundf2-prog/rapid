@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .filetime import LOCAL_TIMEZONE_LABELS
+from .report_markdown import markdown_code, markdown_line
 from .timeline import activity_count_lines
 
 
@@ -374,7 +375,7 @@ def render_run_markdown_report(report_context: Mapping[str, object]) -> str:
     if report_context["compare_results"]:
         for item in report_context["compare_results"][:10]:
             lines.append(
-                f"- `{item.get('timestamp')}` `{item.get('status')}` `{item.get('path')}` — {item.get('summary')}"
+                f"- `{item.get('timestamp')}` `{item.get('status')}` {markdown_code(item.get('path'))} — {markdown_line(item.get('summary'))}"
             )
     else:
         lines.append("- none provided (attach compare JSON findings here when available).")
@@ -391,7 +392,7 @@ def append_processing_sections(lines: list[str], processing: Mapping[str, object
         for item in processing["warnings"][:20]:
             if not isinstance(item, dict):
                 continue
-            lines.append(f"- `{item.get('step')}` [{item.get('level')}]: {item.get('message')}")
+            lines.append(f"- `{item.get('step')}` [{item.get('level')}]: {markdown_line(item.get('message'))}")
     else:
         lines.append("- none")
 
@@ -459,7 +460,7 @@ def append_summary_sections(lines: list[str], summary: Mapping[str, object]) -> 
         lambda row: f"- `{row['kind']}`: count={row['artifact_count']} output=`{row['output']}`",
     )
     lines.extend(["", "### Matched keyword counts", ""])
-    append_rows_or_none(lines, summary["matched_keyword_counts"], lambda row: f"- `{row['keyword']}`: {row['count']}")
+    append_rows_or_none(lines, summary["matched_keyword_counts"], lambda row: f"- {markdown_code(row['keyword'])}: {row['count']}")
     lines.extend(["", "### File category counts", ""])
     append_rows_or_none(lines, summary["file_category_counts"], lambda row: f"- `{row['category']}`: {row['count']}")
 
@@ -474,7 +475,7 @@ def append_hit_sections(lines: list[str], report_context: Mapping[str, object]) 
         lines,
         report_context["ioc_hits"][:10],
         lambda hit: (
-            f"- `{hit.get('type')}` `{hit.get('value')}`"
+            f"- `{hit.get('type')}` {markdown_code(hit.get('value'))}"
             f" (rule=`{hit.get('rule_id')}`, count={hit.get('count', 1)})"
         ),
     )
@@ -483,7 +484,7 @@ def append_hit_sections(lines: list[str], report_context: Mapping[str, object]) 
         lines,
         report_context["indicator_summary"],
         lambda item: (
-            f"- `{item.get('type')}` `{item.get('value')}`"
+            f"- `{item.get('type')}` {markdown_code(item.get('value'))}"
             f" count={item.get('count', 0)} classification=`{item.get('classification', '')}`"
             f" flags={', '.join(str(flag) for flag in item.get('risk_flags', [])) or 'none'}"
             f" rules={', '.join(str(rule) for rule in item.get('matched_rules', [])) or 'none'}"
@@ -651,7 +652,7 @@ def build_key_hit_rows(
             if not isinstance(hit, dict):
                 continue
             rows.append(
-                f"IOC `{hit.get('value')}` detected via `{hit.get('type')}`"
+                f"IOC {markdown_code(hit.get('value'))} detected via `{hit.get('type')}`"
                 f" (rule `{hit.get('rule_id')}`)"
             )
 
@@ -659,13 +660,13 @@ def build_key_hit_rows(
         if not isinstance(item, dict):
             continue
         keywords = ", ".join(str(keyword) for keyword in item.get("matched_keywords", []))
-        rows.append(f"Document hit `{item.get('path')}` keywords={keywords or 'none'}")
+        rows.append(f"Document hit {markdown_code(item.get('path'))} keywords={markdown_line(keywords or 'none')}")
 
     for item in files_payload.get("candidates", [])[:2]:
         if not isinstance(item, dict):
             continue
         rows.append(
-            f"File candidate `{item.get('path')}` categories={', '.join(str(value) for value in item.get('categories', []))}"
+            f"File candidate {markdown_code(item.get('path'))} categories={', '.join(str(value) for value in item.get('categories', []))}"
         )
 
     for kind, payload in artifact_payloads.items():
@@ -678,7 +679,7 @@ def build_key_hit_rows(
             if not isinstance(event, dict):
                 continue
             rows.append(
-                f"Timeline event `{event.get('timestamp')}` `{event.get('event_type')}` at `{event.get('path')}`"
+                f"Timeline event `{event.get('timestamp')}` `{event.get('event_type')}` at {markdown_code(event.get('path'))}"
             )
     return rows[:12]
 
@@ -772,9 +773,9 @@ def append_related_document_rows(lines: list[str], rows: object) -> None:
             if not isinstance(item, dict):
                 continue
             lines.append(
-                f"- `{item['path']}` kind={item['kind']} keywords={', '.join(item['matched_keywords']) or 'none'}"
+                f"- {markdown_code(item['path'])} kind={item['kind']} keywords={markdown_line(', '.join(item['matched_keywords']) or 'none')}"
             )
-            lines.append(f"  - preview: {item['preview']}")
+            lines.append(f"  - preview: {markdown_line(item['preview'])}")
     else:
         lines.append("- none")
 
@@ -797,7 +798,7 @@ def append_candidate_rows(lines: list[str], rows: object) -> None:
             if not isinstance(item, dict):
                 continue
             lines.append(
-                f"- `{item['path']}` categories={', '.join(item['categories'])} size={item['size']} {candidate_modified_text(item)}"
+                f"- {markdown_code(item['path'])} categories={', '.join(item['categories'])} size={item['size']} {candidate_modified_text(item)}"
             )
     else:
         lines.append("- none")
@@ -808,9 +809,9 @@ def append_artifact_rows(lines: list[str], rows: object) -> None:
         for item in rows:
             if not isinstance(item, dict):
                 continue
-            reading = f" — {item['reading']}" if item.get("reading") else ""
+            reading = f" — {markdown_line(item['reading'])}" if item.get("reading") else ""
             lines.append(
-                f"- [{item['kind']}] `{item['artifact_type']}` `{item['path']}`"
+                f"- [{item['kind']}] `{item['artifact_type']}` {markdown_code(item['path'])}"
                 f" provider=`{item['provider']}` supported={item['supported']}{reading}"
             )
     else:
@@ -824,7 +825,7 @@ def append_timeline_section_rows(lines: list[str], rows: object) -> None:
                 continue
             zone = " (시간대 미확정: 오프셋 없는 현지 시각 원문)" if item.get("timezone") in LOCAL_TIMEZONE_LABELS else ""
             lines.append(
-                f"- `{item['timestamp']}`{zone} `{item['source']}` `{item['event_type']}` `{item['path']}` — {item['summary']}"
+                f"- `{item['timestamp']}`{zone} `{item['source']}` `{item['event_type']}` {markdown_code(item['path'])} — {markdown_line(item['summary'])}"
             )
     else:
         lines.append("- none")
@@ -850,7 +851,7 @@ def append_extract_section(lines: list[str], section: Mapping[str, object]) -> N
             if not isinstance(item, dict):
                 continue
             lines.append(
-                f"  - `{item.get('original_path')}` -> `{item.get('extracted_path')}` sha256=`{item.get('sha256')}`"
+                f"  - {markdown_code(item.get('original_path'))} -> {markdown_code(item.get('extracted_path'))} sha256=`{item.get('sha256')}`"
             )
     else:
         lines.append("- Entries: none")
@@ -861,5 +862,5 @@ def append_extract_section(lines: list[str], section: Mapping[str, object]) -> N
         for item in skipped[:10]:
             if not isinstance(item, dict):
                 continue
-            lines.append(f"  - `{item.get('original_path')}` reason={item.get('reason')}")
+            lines.append(f"  - {markdown_code(item.get('original_path'))} reason={markdown_line(item.get('reason'))}")
     lines.append("")
