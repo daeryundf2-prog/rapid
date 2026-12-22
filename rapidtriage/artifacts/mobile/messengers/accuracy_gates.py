@@ -7,7 +7,13 @@ from collections.abc import Mapping
 from ....core.forensic_accuracy import build_accuracy_gate
 from ..constants import CHAT_APP_TRUSTED_DIFF_CHECKS
 from ..helpers import chat_app_gap_ids, list_or_empty, mapping_or_empty, optional_text
-from .service_profiles import messenger_manifest_refs
+from ..validation_plans import manifest_refs
+from .service_profiles import MESSENGER_MANIFEST_REFS
+
+_MANIFEST_REFS = (
+    *MESSENGER_MANIFEST_REFS,
+    ("messenger_schema_compatibility_matrix", "messenger_schema_compatibility_matrix"),
+)
 
 
 def chat_app_core_accuracy_gates(
@@ -32,12 +38,7 @@ def chat_app_core_accuracy_gates(
     ]
     if source_hashes.get("sha256"):
         evidence_refs.append(f"source_sha256:{source_hashes['sha256']}")
-    evidence_refs.extend(messenger_manifest_refs(details))
-    matrix_hash = optional_text(
-        mapping_or_empty(details.get("messenger_schema_compatibility_matrix")).get("manifest_sha256")
-    )
-    if matrix_hash:
-        evidence_refs.append(f"messenger_schema_compatibility_matrix_sha256:{matrix_hash}")
+    evidence_refs.extend(manifest_refs(details, _MANIFEST_REFS))
     trusted_diff = mapping_or_empty(details.get("chat_app_trusted_diff"))
     gates: list[dict[str, object]] = []
     for gap_id in gap_ids:

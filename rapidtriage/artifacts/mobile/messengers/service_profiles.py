@@ -15,26 +15,19 @@ from ..detect import service_family
 from ..helpers import (
     chat_app_blockers,
     chat_app_gap_ids,
-    mapping_or_empty,
     optional_text,
 )
 from .kakaotalk import kakaotalk_compatibility_assessment
 
 MESSENGER_KEY_PREFIXES = ("kakaotalk", "whatsapp", "telegram", "signal", "extended_messenger")
-
-
-def messenger_manifest_refs(details: Mapping[str, object]) -> list[str]:
-    """``<name>_sha256:<hash>`` references of the messenger manifests and plans attached to a row."""
-    keys = [("messenger_manifest", "messenger_export_framework_manifest")]
-    for prefix in MESSENGER_KEY_PREFIXES:
-        for kind in ("parser_manifest", "report_grade_validation_plan"):
-            keys.append((f"{prefix}_{kind}", f"{prefix}_{kind}"))
-    refs = []
-    for name, key in keys:
-        digest = optional_text(mapping_or_empty(details.get(key)).get("manifest_sha256"))
-        if digest:
-            refs.append(f"{name}_sha256:{digest}")
-    return refs
+MESSENGER_MANIFEST_REFS = (
+    ("messenger_manifest", "messenger_export_framework_manifest"),
+    *(
+        (f"{prefix}_{kind}", f"{prefix}_{kind}")
+        for prefix in MESSENGER_KEY_PREFIXES
+        for kind in ("parser_manifest", "report_grade_validation_plan")
+    ),
+)
 
 
 def chat_app_qc_prep_item_numbers(service: str) -> list[int]:

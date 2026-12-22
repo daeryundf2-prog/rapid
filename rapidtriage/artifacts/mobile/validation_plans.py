@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
-from .helpers import stable_mobile_sha256
+from .helpers import mapping_or_empty, optional_text, stable_mobile_sha256
 
 
 def seal_manifest(manifest: dict[str, object], key: str = "manifest_sha256") -> dict[str, object]:
     """Add the hash of the finished manifest to it under ``key``."""
     manifest[key] = stable_mobile_sha256(manifest)
     return manifest
+
+
+def manifest_refs(details: Mapping[str, object], refs: Iterable[tuple[str, str]]) -> list[str]:
+    """``<name>_sha256:<hash>`` for each ``(name, details key)`` whose manifest is attached and hashed."""
+    digests = ((name, optional_text(mapping_or_empty(details.get(key)).get("manifest_sha256"))) for name, key in refs)
+    return [f"{name}_sha256:{digest}" for name, digest in digests if digest]
 
 
 def evidence_slot_summary(evidence_slots: list[dict[str, object]]) -> dict[str, object]:

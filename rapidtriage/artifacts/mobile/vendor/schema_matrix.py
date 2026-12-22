@@ -182,6 +182,204 @@ def build_mobile_schema_compatibility_matrix(
     return matrix
 
 
+def _vendor_export_rows(
+    source_tool: str, source_format: str, details: Mapping[str, object]
+) -> list[dict[str, object]]:
+    source_profile = mapping_or_empty(details.get("mobile_export_source_profile"))
+    vendor_manifest = mapping_or_empty(details.get("vendor_export_manifest_profile"))
+    mapper_manifest = mapping_or_empty(details.get("mobile_vendor_schema_mapper_manifest"))
+    validation_plan = mapping_or_empty(details.get("mobile_vendor_export_validation_plan"))
+    matrix_rows: list[dict[str, object]] = []
+    observed_artifacts = list_or_empty(source_profile.get("detected_artifact_types"))
+    registry_profile = source_profile.get("vendor_schema_registry_profile")
+    schema_versions: list[str] = []
+    if isinstance(registry_profile, Mapping):
+        raw_versions = registry_profile.get("schema_versions")
+        if isinstance(raw_versions, list):
+            schema_versions = [optional_text(value) for value in raw_versions if optional_text(value)]
+    for vendor, registry in sorted(VENDOR_SCHEMA_REGISTRY.items()):
+        observed_vendor = vendor == source_tool
+        metadata_complete = observed_vendor and all(
+            bool(vendor_manifest.get(key))
+            for key in ("vendor_tool_version", "source_hash_matches_manifest", "original_acquisition_hash_present")
+        )
+        matrix_rows.append(
+            {
+                "row_id": f"vendor-export:{vendor}",
+                "scope": "vendor-export",
+                "item_number": 26,
+                "target": vendor,
+                "vendor_family": optional_text(registry.get("family") or vendor),
+                "observed_in_source": observed_vendor,
+                "source_tool_version": optional_text(
+                    vendor_manifest.get("vendor_tool_version") or source_profile.get("vendor_tool_version")
+                )
+                if observed_vendor
+                else "",
+                "schema_versions": schema_versions if observed_vendor else [],
+                "source_format": source_format if observed_vendor else "",
+                "required_export_metadata": list(registry.get("required_export_metadata", ())),
+                "metadata_linkage_complete": bool(metadata_complete),
+                "expected_artifact_families": list(registry.get("expected_artifacts", ())),
+                "observed_artifact_types": observed_artifacts if observed_vendor else [],
+                "mapper_manifest_sha256": optional_text(mapper_manifest.get("manifest_sha256")) if observed_vendor else "",
+                "validation_plan_sha256": optional_text(validation_plan.get("manifest_sha256")) if observed_vendor else "",
+                "known_answer_validated": False,
+                "commercial_grade_ready": False,
+                "status": _mobile_matrix_status(False, observed_vendor),
+                "blockers": [
+                    "per-vendor-version-schema-fixtures-required",
+                    "trusted-vendor-mobile-export-diff-required",
+                ],
+            }
+        )
+    for mapper in list_or_empty(mapper_manifest.get("artifact_mappers")):
+        if not isinstance(mapper, Mapping):
+            continue
+        observed_mapper = bool(mapper.get("observed"))
+        matrix_rows.append(
+            {
+                "row_id": f"vendor-mapper:{optional_text(mapper.get('family'))}",
+                "scope": "vendor-artifact-mapper",
+                "item_number": 26,
+                "target": optional_text(mapper.get("family")),
+                "output_artifact_type": optional_text(mapper.get("output_artifact_type")),
+                "observed_in_source": observed_mapper,
+                "normalized_row_count": int(mapper.get("normalized_row_count") or 0),
+                "semantic_fields": list(mapper.get("semantic_fields", ())),
+                "known_answer_validated": False,
+                "commercial_grade_ready": False,
+                "status": _mobile_matrix_status(False, observed_mapper),
+                "blockers": [
+                    "mapper-field-semantics-known-answer-required",
+                    "deleted-record-semantics-known-answer-required",
+                ],
+            }
+        )
+    return matrix_rows
+
+
+def _ios_backup_rows(artifact_type: str, details: Mapping[str, object]) -> list[dict[str, object]]:
+    validation_checks = mapping_or_empty(details.get("validation_checks"))
+    root_profile = mapping_or_empty(details.get("ios_backup_root_profile"))
+    scope_profile = mapping_or_empty(details.get("ios_backup_scope_profile"))
+    is_keychain = artifact_type == "ios-keychain-inventory"
+    return [
+        {
+            "row_id": "ios-backup:manifest-db",
+            "scope": "ios-backup",
+            "item_number": 27,
+            "target": "Manifest.db / Info.plist / Status.plist",
+            "observed_in_source": artifact_type != "ios-keychain-inventory",
+            "product_version": optional_text(root_profile.get("product_version") or details.get("product_version")),
+            "manifest_row_count": int(scope_profile.get("manifest_row_count") or details.get("manifest_row_count") or 0),
+            "required_files_present": bool(root_profile.get("required_files_present") or validation_checks.get("required_backup_files_present")),
+            "encrypted_backup_unlocked": bool(validation_checks.get("encrypted_backup_unlocked")),
+            "commercial_grade_ready": False,
+            "status": _mobile_matrix_status(False, artifact_type != "ios-keychain-inventory"),
+            "blockers": [
+                "trusted-ios-backup-parser-diff-required",
+                "encrypted-backup-authority-review-required",
+            ],
+        },
+        {
+            "row_id": "ios-keychain:redacted-inventory",
+            "scope": "ios-keychain",
+            "item_number": 28,
+            "target": "keychain inventory",
+            "observed_in_source": is_keychain or bool(root_profile.get("keychain_file")),
+            "values_redacted": bool(validation_checks.get("values_redacted", True)),
+            "secrets_extracted": bool(validation_checks.get("secrets_extracted")),
+            "lawful_authority_gate_required": True,
+            "commercial_grade_ready": False,
+            "status": _mobile_matrix_status(False, is_keychain or bool(root_profile.get("keychain_file"))),
+            "blockers": [
+                "trusted-ios-keychain-inventory-diff-required",
+                "lawful-authority-and-controlled-reveal-audit-required",
+            ],
+        },
+    ]
+
+
+def _app_package_row(details: Mapping[str, object]) -> dict[str, object]:
+    package = optional_text(details.get("package") or details.get("bundle_id") or details.get("bundle") or details.get("app_id"))
+    return {
+        "row_id": f"android-app-package:{package or 'unknown'}",
+        "scope": "android-app-or-ios-bundle",
+        "item_numbers": [29, 30],
+        "target": package or optional_text(details.get("app_name") or "unknown"),
+        "observed_in_source": True,
+        "app_version": optional_text(details.get("version") or details.get("app_version")),
+        "apk_or_app_data_inventory": True,
+        "native_app_database_decoded": False,
+        "permission_risk_model_present": bool(details.get("risk_flags")),
+        "commercial_grade_ready": False,
+        "status": "inventory-only-validation-required",
+        "blockers": [
+            "android-backup-artifact-known-answer-required",
+            "apk-binary-manifest-and-data-schema-validation-required",
+        ],
+    }
+
+
+def _messenger_service_rows(
+    service: str, source_tool: str, source_index: int, details: Mapping[str, object]
+) -> list[dict[str, object]]:
+    matrix_rows: list[dict[str, object]] = []
+    selected_services = {
+        "KakaoTalk",
+        "WhatsApp",
+        "Telegram",
+        "Signal",
+        "LINE",
+        "Discord",
+        "Instagram",
+        "WeChat",
+    }
+    for chat_profile in CHAT_APP_PROFILES:
+        chat_service = optional_text(chat_profile.get("service"))
+        if chat_service not in selected_services and chat_service != service:
+            continue
+        observed_chat = chat_service == service
+        chat_gap_ids = chat_app_gap_ids(chat_service)
+        blockers = chat_app_blockers(chat_service)
+        if chat_service == "KakaoTalk":
+            blockers = sorted(
+                {
+                    *blockers,
+                    "post-bigbang-known-answer-corpus-required",
+                    "kakaotalk-version-and-memory-key-boundary-validation-required",
+                }
+            )
+        matrix_rows.append(
+            {
+                "row_id": f"messenger-service:{service_family(chat_service)}",
+                "scope": "messenger-service",
+                "item_numbers": _gap_item_numbers(chat_gap_ids),
+                "target": chat_service,
+                "observed_in_source": observed_chat,
+                "aliases": list(chat_profile.get("aliases", ())),
+                "message_tables": list(chat_profile.get("message_tables", ())),
+                "source_tool": source_tool if observed_chat else "",
+                "app_version": optional_text(details.get("app_version")) if observed_chat else "",
+                "schema_version": optional_text(details.get("schema_version")) if observed_chat else "",
+                "strategy_track": optional_text(
+                    (details.get("chat_app_strategy_profile") or {}).get("selected_track")
+                    if isinstance(details.get("chat_app_strategy_profile"), Mapping)
+                    else ""
+                )
+                if observed_chat
+                else "supported-profile",
+                "row_citation_present": bool(details.get("source_record_id") or source_index is not None) if observed_chat else False,
+                "known_answer_validated": False,
+                "commercial_grade_ready": False,
+                "status": _mobile_matrix_status(False, observed_chat),
+                "blockers": blockers,
+            }
+        )
+    return matrix_rows
+
+
 def _schema_matrix_without_sha256(
     *,
     artifact_type: str,
@@ -195,203 +393,17 @@ def _schema_matrix_without_sha256(
 ) -> dict[str, object]:
     """Matrix body; ``details`` is the ``_schema_matrix_details`` projection."""
     service = optional_text(details.get("service"))
-    profile = chat_app_profile(service) if service else None
-    source_profile = mapping_or_empty(details.get("mobile_export_source_profile"))
-    vendor_manifest = mapping_or_empty(details.get("vendor_export_manifest_profile"))
-    mapper_manifest = mapping_or_empty(details.get("mobile_vendor_schema_mapper_manifest"))
-    validation_plan = mapping_or_empty(details.get("mobile_vendor_export_validation_plan"))
-    validation_checks = mapping_or_empty(details.get("validation_checks"))
     matrix_rows: list[dict[str, object]] = []
-    base_item_numbers = _gap_item_numbers(gap_ids)
-
     if "#26" in gap_ids:
-        observed_artifacts = list_or_empty(source_profile.get("detected_artifact_types"))
-        registry_profile = source_profile.get("vendor_schema_registry_profile")
-        schema_versions: list[str] = []
-        if isinstance(registry_profile, Mapping):
-            raw_versions = registry_profile.get("schema_versions")
-            if isinstance(raw_versions, list):
-                schema_versions = [optional_text(value) for value in raw_versions if optional_text(value)]
-        for vendor, registry in sorted(VENDOR_SCHEMA_REGISTRY.items()):
-            observed_vendor = vendor == source_tool
-            metadata_complete = observed_vendor and all(
-                bool(vendor_manifest.get(key))
-                for key in ("vendor_tool_version", "source_hash_matches_manifest", "original_acquisition_hash_present")
-            )
-            matrix_rows.append(
-                {
-                    "row_id": f"vendor-export:{vendor}",
-                    "scope": "vendor-export",
-                    "item_number": 26,
-                    "target": vendor,
-                    "vendor_family": optional_text(registry.get("family") or vendor),
-                    "observed_in_source": observed_vendor,
-                    "source_tool_version": optional_text(
-                        vendor_manifest.get("vendor_tool_version") or source_profile.get("vendor_tool_version")
-                    )
-                    if observed_vendor
-                    else "",
-                    "schema_versions": schema_versions if observed_vendor else [],
-                    "source_format": source_format if observed_vendor else "",
-                    "required_export_metadata": list(registry.get("required_export_metadata", ())),
-                    "metadata_linkage_complete": bool(metadata_complete),
-                    "expected_artifact_families": list(registry.get("expected_artifacts", ())),
-                    "observed_artifact_types": observed_artifacts if observed_vendor else [],
-                    "mapper_manifest_sha256": optional_text(mapper_manifest.get("manifest_sha256")) if observed_vendor else "",
-                    "validation_plan_sha256": optional_text(validation_plan.get("manifest_sha256")) if observed_vendor else "",
-                    "known_answer_validated": False,
-                    "commercial_grade_ready": False,
-                    "status": _mobile_matrix_status(False, observed_vendor),
-                    "blockers": [
-                        "per-vendor-version-schema-fixtures-required",
-                        "trusted-vendor-mobile-export-diff-required",
-                    ],
-                }
-            )
-        artifact_mappers = mapper_manifest.get("artifact_mappers")
-        if isinstance(artifact_mappers, list):
-            for mapper in artifact_mappers:
-                if not isinstance(mapper, Mapping):
-                    continue
-                observed_mapper = bool(mapper.get("observed"))
-                matrix_rows.append(
-                    {
-                        "row_id": f"vendor-mapper:{optional_text(mapper.get('family'))}",
-                        "scope": "vendor-artifact-mapper",
-                        "item_number": 26,
-                        "target": optional_text(mapper.get("family")),
-                        "output_artifact_type": optional_text(mapper.get("output_artifact_type")),
-                        "observed_in_source": observed_mapper,
-                        "normalized_row_count": int(mapper.get("normalized_row_count") or 0),
-                        "semantic_fields": list(mapper.get("semantic_fields", ())),
-                        "known_answer_validated": False,
-                        "commercial_grade_ready": False,
-                        "status": _mobile_matrix_status(False, observed_mapper),
-                        "blockers": [
-                            "mapper-field-semantics-known-answer-required",
-                            "deleted-record-semantics-known-answer-required",
-                        ],
-                    }
-                )
-
+        matrix_rows.extend(_vendor_export_rows(source_tool, source_format, details))
     if artifact_type in {"ios-backup-file", "ios-backup-source", "ios-backup-metadata", "ios-keychain-inventory"}:
-        root_profile = mapping_or_empty(details.get("ios_backup_root_profile"))
-        scope_profile = mapping_or_empty(details.get("ios_backup_scope_profile"))
-        is_keychain = artifact_type == "ios-keychain-inventory"
-        matrix_rows.append(
-            {
-                "row_id": "ios-backup:manifest-db",
-                "scope": "ios-backup",
-                "item_number": 27,
-                "target": "Manifest.db / Info.plist / Status.plist",
-                "observed_in_source": artifact_type != "ios-keychain-inventory",
-                "product_version": optional_text(root_profile.get("product_version") or details.get("product_version")),
-                "manifest_row_count": int(scope_profile.get("manifest_row_count") or details.get("manifest_row_count") or 0),
-                "required_files_present": bool(root_profile.get("required_files_present") or validation_checks.get("required_backup_files_present")),
-                "encrypted_backup_unlocked": bool(validation_checks.get("encrypted_backup_unlocked")),
-                "commercial_grade_ready": False,
-                "status": _mobile_matrix_status(False, artifact_type != "ios-keychain-inventory"),
-                "blockers": [
-                    "trusted-ios-backup-parser-diff-required",
-                    "encrypted-backup-authority-review-required",
-                ],
-            }
-        )
-        matrix_rows.append(
-            {
-                "row_id": "ios-keychain:redacted-inventory",
-                "scope": "ios-keychain",
-                "item_number": 28,
-                "target": "keychain inventory",
-                "observed_in_source": is_keychain or bool(root_profile.get("keychain_file")),
-                "values_redacted": bool(validation_checks.get("values_redacted", True)),
-                "secrets_extracted": bool(validation_checks.get("secrets_extracted")),
-                "lawful_authority_gate_required": True,
-                "commercial_grade_ready": False,
-                "status": _mobile_matrix_status(False, is_keychain or bool(root_profile.get("keychain_file"))),
-                "blockers": [
-                    "trusted-ios-keychain-inventory-diff-required",
-                    "lawful-authority-and-controlled-reveal-audit-required",
-                ],
-            }
-        )
-
+        matrix_rows.extend(_ios_backup_rows(artifact_type, details))
     if artifact_type == "mobile-app":
-        package = optional_text(details.get("package") or details.get("bundle_id") or details.get("bundle") or details.get("app_id"))
-        matrix_rows.append(
-            {
-                "row_id": f"android-app-package:{package or 'unknown'}",
-                "scope": "android-app-or-ios-bundle",
-                "item_numbers": [29, 30],
-                "target": package or optional_text(details.get("app_name") or "unknown"),
-                "observed_in_source": True,
-                "app_version": optional_text(details.get("version") or details.get("app_version")),
-                "apk_or_app_data_inventory": True,
-                "native_app_database_decoded": False,
-                "permission_risk_model_present": bool(details.get("risk_flags")),
-                "commercial_grade_ready": False,
-                "status": "inventory-only-validation-required",
-                "blockers": [
-                    "android-backup-artifact-known-answer-required",
-                    "apk-binary-manifest-and-data-schema-validation-required",
-                ],
-            }
-        )
-
+        matrix_rows.append(_app_package_row(details))
     if service:
-        selected_services = {
-            "KakaoTalk",
-            "WhatsApp",
-            "Telegram",
-            "Signal",
-            "LINE",
-            "Discord",
-            "Instagram",
-            "WeChat",
-        }
-        for chat_profile in CHAT_APP_PROFILES:
-            chat_service = optional_text(chat_profile.get("service"))
-            if chat_service not in selected_services and chat_service != service:
-                continue
-            observed_chat = chat_service == service
-            chat_gap_ids = chat_app_gap_ids(chat_service)
-            blockers = chat_app_blockers(chat_service)
-            if chat_service == "KakaoTalk":
-                blockers = sorted(
-                    {
-                        *blockers,
-                        "post-bigbang-known-answer-corpus-required",
-                        "kakaotalk-version-and-memory-key-boundary-validation-required",
-                    }
-                )
-            matrix_rows.append(
-                {
-                    "row_id": f"messenger-service:{service_family(chat_service)}",
-                    "scope": "messenger-service",
-                    "item_numbers": _gap_item_numbers(chat_gap_ids),
-                    "target": chat_service,
-                    "observed_in_source": observed_chat,
-                    "aliases": list(chat_profile.get("aliases", ())),
-                    "message_tables": list(chat_profile.get("message_tables", ())),
-                    "source_tool": source_tool if observed_chat else "",
-                    "app_version": optional_text(details.get("app_version")) if observed_chat else "",
-                    "schema_version": optional_text(details.get("schema_version")) if observed_chat else "",
-                    "strategy_track": optional_text(
-                        (details.get("chat_app_strategy_profile") or {}).get("selected_track")
-                        if isinstance(details.get("chat_app_strategy_profile"), Mapping)
-                        else ""
-                    )
-                    if observed_chat
-                    else "supported-profile",
-                    "row_citation_present": bool(details.get("source_record_id") or source_index is not None) if observed_chat else False,
-                    "known_answer_validated": False,
-                    "commercial_grade_ready": False,
-                    "status": _mobile_matrix_status(False, observed_chat),
-                    "blockers": blockers,
-                }
-            )
+        matrix_rows.extend(_messenger_service_rows(service, source_tool, source_index, details))
 
-    row_item_numbers = _matrix_item_numbers(matrix_rows, base_item_numbers)
+    row_item_numbers = _matrix_item_numbers(matrix_rows, _gap_item_numbers(gap_ids))
     row_blockers = sorted(
         {
             str(blocker)
@@ -421,7 +433,7 @@ def _schema_matrix_without_sha256(
         "gap_ids": list(gap_ids),
         "item_numbers": row_item_numbers,
         "service": service,
-        "known_service_profile": profile is not None if service else False,
+        "known_service_profile": bool(service) and chat_app_profile(service) is not None,
         "matrix_row_count": len(matrix_rows),
         "matrix_rows": matrix_rows,
         "coverage": {

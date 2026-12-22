@@ -21,12 +21,13 @@ from ..helpers import (
     mapping_or_empty,
     optional_text,
 )
+from ..validation_plans import manifest_refs
 from .service_profiles import (
     MESSENGER_KEY_PREFIXES,
+    MESSENGER_MANIFEST_REFS,
     chat_app_qc_prep_contracts,
     chat_app_qc_prep_item_numbers,
     chat_app_report_grade_assessment,
-    messenger_manifest_refs,
 )
 
 
@@ -128,7 +129,7 @@ def chat_app_commercial_uplift_evidence(
         else {"status": "not-attached", "commercial_grade_evidence": False}
     )
     messenger_manifest = mapping_or_empty(details.get("messenger_export_framework_manifest"))
-    source_refs.extend(messenger_manifest_refs(details))
+    source_refs.extend(manifest_refs(details, MESSENGER_MANIFEST_REFS))
     return {
         "batch_id": "commercial-uplift-031-035",
         "item_numbers": item_numbers,
