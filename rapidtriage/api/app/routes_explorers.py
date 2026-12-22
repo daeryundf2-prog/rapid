@@ -22,11 +22,12 @@ from collections.abc import Mapping
 from fastapi import APIRouter, HTTPException, Query
 
 from ...core.jobs import RunJobStore
-from .analyses import ANALYSIS_RUNNER, run_scope
+from .analyses import ANALYSIS_RUNNER, RunScope, run_scope
 from .files_ntfs import latest_parsed_ntfs_analysis
 from .fs_tree import (
     FS_INDEX_CACHE,
     SCOPES,
+    FsIndex,
     decode_cursor,
     files_output_key,
     files_roots,
@@ -64,6 +65,7 @@ from .registry_tree import (
     REGISTRY_TREE_MAX_LIMIT,
     REGISTRY_VALUES_DEFAULT_LIMIT,
     REGISTRY_VALUES_MAX_LIMIT,
+    RegistryIndex,
     collected_value_names,
     key_children,
     key_summary,
@@ -83,13 +85,214 @@ def _newest_completed(output_dir: object, kind: str) -> Mapping[str, object] | N
     return None
 
 
-def build_explorers_router(store: RunJobStore) -> APIRouter:
-    router = APIRouter()
+def _completed(store: RunJobStore, run_id: str) -> None:
+    job = get_job(store, run_id)
+    if job.summary is None:
+        raise HTTPException(status_code=409, detail="완료된 처리 작업이 아닙니다")
 
-    def _completed(run_id: str) -> None:
-        job = get_job(store, run_id)
-        if job.summary is None:
-            raise HTTPException(status_code=409, detail="완료된 처리 작업이 아닙니다")
+
+def _folder_index(store: RunJobStore, run_id: str) -> tuple[FsIndex, Mapping[str, object]]:
+    """The folder index of the files output and the payload (or its row-index stand-in) it was built from."""
+    files_path = get_output_path(store, run_id, "files")
+    # WHY: Sharing the /files byte index avoids decoding the whole inventory on each click when the index is usable.
+    big = large_output_index(files_path)
+    if big is not None:
+        try:
+            payload = {k: big.value(k) for k in ("scan_scope_root", "root") if k in big.keys()}
+            payload.update({k: LazyRows(big, k) for k in SCOPES if big.count(k) is not None})
+            index = FS_INDEX_CACHE.get(files_output_key(run_id, files_path, big.revision), payload)
+        except StaleIndexError:
+            big = None
+    if big is None:
+        key, payload = stable_files_payload(store, run_id)
+        index = FS_INDEX_CACHE.get(key, payload)
+    return index, payload
+
+
+def _volume_summary(
+    root: str | None, scope_info: RunScope | None, ntfs_state: Mapping[str, object] | None
+) -> dict[str, object]:
+    volume: dict[str, object] = {
+        "id": "volume-1",
+        "label": "볼륨 1",
+        "root": root,
+        "filesystem": None,
+        "partition_start_sector": None,
+        "source_image": None,
+    }
+    if scope_info is not None:
+        source = scope_info.source
+        if str(source.get("type") or "") not in {"", "folder", "directory"}:
+            volume["source_image"] = source.get("source_path")
+        if ntfs_state is not None:
+            summary = ntfs_state.get("summary") if isinstance(ntfs_state.get("summary"), Mapping) else {}
+            partition = summary.get("partition") if isinstance(summary.get("partition"), Mapping) else {}
+            volume["filesystem"] = "NTFS"
+            volume["partition_start_sector"] = partition.get("start_sector")
+    volume["label"] = (
+        f"볼륨 1 · 파티션 시작 섹터 {volume['partition_start_sector']}"
+        if volume["partition_start_sector"] is not None
+        else "볼륨 1 (스캔 루트)"
+    )
+    return volume
+
+
+def folder_level(
+    store: RunJobStore, run_id: str, path: str | None, scope: str | None, limit: str | None, after: str | None
+) -> dict[str, object]:
+    """One folder of the files output with its child folders."""
+    _completed(store, run_id)
+    wanted_scope = parse_scope(scope)
+    page_limit = parse_limit(limit)
+    cursor = decode_cursor(after)
+    index, payload = _folder_index(store, run_id)
+    roots = files_roots(payload)
+    parts = parse_folder_path(path, roots)
+    node = require_folder(index, parts)
+    children, next_after, child_total = folder_children(index, node, wanted_scope, limit=page_limit, after=cursor)
+    try:
+        scope_info = run_scope(store, run_id, require_ready=False)
+    except HTTPException:
+        scope_info = None
+    ntfs_state = latest_parsed_ntfs_analysis(scope_info) if scope_info is not None else None
+    response: dict[str, object] = {
+        "run_id": run_id,
+        "scope": wanted_scope,
+        "scope_counts": {item: int(index.total_n[item][0]) for item in SCOPES},
+        "volume": _volume_summary(roots[0] if roots else None, scope_info, ntfs_state),
+        "node": folder_summary(index, node, wanted_scope),
+        "breadcrumb": index.breadcrumb(node),
+        "children": children,
+        "child_total": child_total,
+        "limit": page_limit,
+        "next_after": next_after,
+        "index": index_info(index, wanted_scope),
+    }
+    if node == 0:
+        carve_state = _newest_completed(scope_info.output_dir, "carve") if scope_info is not None else None
+        shown, hidden = special_nodes(special_counts(index), ntfs_state, carve_state)
+        response["special_nodes"] = shown
+        response["hidden_special_nodes"] = hidden
+    return response
+
+
+def _described_hives(index: RegistryIndex) -> list[dict[str, object]]:
+    """The hives by mount and path; hives sharing a name and mount are told apart by their folder."""
+    hives = sorted(index.hives.values(), key=lambda item: (item.mount.casefold(), item.path.casefold()))
+    described = [item.describe(index) for item in hives]
+    names = Counter(str(item["label"]).casefold() for item in described)
+    for item in described:
+        if names[str(item["label"]).casefold()] > 1:
+            # Two hives with one name and mount (BBI, bbimigrate\BBI): add the folder.
+            folder = str(item["path"]).replace("\\", "/").rsplit("/", 2)[-2:-1]
+            item["label"] = f"{item['name']} — {folder[0] if folder else ''} ({item['mount']})"
+    return described
+
+
+def registry_level(
+    store: RunJobStore, run_id: str, hive: str | None, key: str | None, limit: str | None, after: str | None
+) -> dict[str, object]:
+    """The run's hives, or one key with its child keys."""
+    _completed(store, run_id)
+    page_limit = parse_limit(limit, default=REGISTRY_TREE_DEFAULT_LIMIT, maximum=REGISTRY_TREE_MAX_LIMIT)
+    cursor = decode_cursor(after)
+    index = load_registry_index(store, run_id)
+    if hive is None or not hive.strip():
+        if key:
+            raise HTTPException(status_code=422, detail="key를 쓰려면 hive(하이브 id)를 함께 지정하세요")
+        if index is None:
+            return {"run_id": run_id, "hives": [], "reason": NO_REGISTRY_REASON, "index": None}
+        return {"run_id": run_id, "hives": _described_hives(index), "index": registry_index_info(index)}
+    if index is None:
+        raise HTTPException(status_code=404, detail=NO_REGISTRY_REASON)
+    hive_info = require_hive(index, hive)
+    node = require_key(index, hive_info, key)
+    children, next_after, child_total = key_children(index, hive_info, node, limit=page_limit, after=cursor)
+    return {
+        "run_id": run_id,
+        "hive": hive_info.describe(index),
+        "key": key_summary(index, hive_info, node),
+        "breadcrumb": index.breadcrumb(hive_info, node),
+        "children": children,
+        "child_total": child_total,
+        "limit": page_limit,
+        "next_after": next_after,
+        "index": registry_index_info(index),
+    }
+
+
+def _key_citation(hive_path: str, summary: Mapping[str, object], cell_offset: int) -> dict[str, object]:
+    """Where the key was read from, as text and as fields."""
+    citation_parts = [hive_path, str(summary["key_path"])]
+    if summary.get("last_written_at"):
+        citation_parts.append(f"마지막 기록 {summary['last_written_at']}")
+    if cell_offset >= 0:
+        citation_parts.append(f"셀 오프셋 0x{cell_offset:X}")
+    return {
+        "text": " › ".join(citation_parts),
+        "hive_path": hive_path,
+        "key_path": summary["key_path"],
+        "last_written_at": summary.get("last_written_at"),
+        "cell_offset": cell_offset if cell_offset >= 0 else None,
+        "kind": REGISTRY_KIND,
+        "record_index": summary.get("record_index"),
+        "locator": f"/artifacts/{summary['record_index']}" if summary.get("record_index") is not None else None,
+    }
+
+
+def registry_key_values(
+    store: RunJobStore, run_id: str, hive: str | None, key: str | None, limit: str | None
+) -> dict[str, object]:
+    """A key's values, citation and linked artifact rows."""
+    _completed(store, run_id)
+    page_limit = parse_limit(limit, default=REGISTRY_VALUES_DEFAULT_LIMIT, maximum=REGISTRY_VALUES_MAX_LIMIT)
+    index = load_registry_index(store, run_id)
+    if index is None:
+        raise HTTPException(status_code=404, detail=NO_REGISTRY_REASON)
+    hive_info = require_hive(index, hive)
+    node = require_key(index, hive_info, key)
+    summary = key_summary(index, hive_info, node)
+    values: list[dict[str, object]] = []
+    value_total = 0
+    status = "parsed"
+    reason: str | None = None
+    try:
+        hive_file = resolve_allowed_source_file(store, run_id, hive_info.path)
+    except HTTPException:
+        hive_file = None
+        reason = "하이브 원본 파일을 처리 작업의 증거 루트에서 찾을 수 없어 수집된 값 이름만 보여 줍니다"
+    if hive_file is not None:
+        try:
+            values, value_total, reason = read_key_values(index, hive_info, node, hive_file, limit=page_limit)
+        except OSError as exc:
+            reason = f"하이브 파일을 읽지 못했습니다: {exc.__class__.__name__}"
+    if hive_file is None or reason is not None:
+        status = "names-only"
+        names = collected_value_names(store, run_id, index, node)
+        value_total = len(names)
+        values = [
+            {"name": name, "display_name": name or "(기본값)", "type": None, "type_code": None, "data_size": None,
+             "data_hex": None, "data_truncated": False, "decoded": None, "decoded_kind": "unavailable"}
+            for name in names[:page_limit]
+        ]
+    response: dict[str, object] = {
+        "run_id": run_id,
+        "hive": hive_info.describe(index),
+        "key": summary,
+        "values": values,
+        "value_total": value_total,
+        "values_status": status,
+        "limit": page_limit,
+        "citation": _key_citation(hive_info.path, summary, int(index.cell_offsets[node])),
+        **linked_rows(index, node),
+    }
+    if reason:
+        response["reason"] = reason
+    return response
+
+
+def _register_folder_routes(router: APIRouter, store: RunJobStore) -> None:
+    """The file system explorer."""
 
     @router.get("/api/runs/{run_id}/fs-tree")
     def get_fs_tree(
@@ -113,73 +316,11 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
         or a completed ntfs-meta / carve analysis (``analysis``) has them; the others are listed in
         ``hidden_special_nodes`` with a Korean ``reason``. Bad parameters are a Korean 422, an unknown
         folder a 404."""
-        _completed(run_id)
-        wanted_scope = parse_scope(scope)
-        page_limit = parse_limit(limit)
-        cursor = decode_cursor(after)
-        files_path = get_output_path(store, run_id, "files")
-        # WHY: Sharing the /files byte index avoids decoding the whole inventory on each click when the index is usable.
-        big = large_output_index(files_path)
-        if big is not None:
-            try:
-                payload = {k: big.value(k) for k in ("scan_scope_root", "root") if k in big.keys()}
-                payload.update({k: LazyRows(big, k) for k in SCOPES if big.count(k) is not None})
-                index = FS_INDEX_CACHE.get(files_output_key(run_id, files_path, big.revision), payload)
-            except StaleIndexError:
-                big = None
-        if big is None:
-            key, payload = stable_files_payload(store, run_id)
-            index = FS_INDEX_CACHE.get(key, payload)
-        roots = files_roots(payload)
-        parts = parse_folder_path(path, roots)
-        node = require_folder(index, parts)
-        children, next_after, child_total = folder_children(index, node, wanted_scope, limit=page_limit, after=cursor)
-        try:
-            scope_info = run_scope(store, run_id, require_ready=False)
-        except HTTPException:
-            scope_info = None
-        ntfs_state = latest_parsed_ntfs_analysis(scope_info) if scope_info is not None else None
-        volume: dict[str, object] = {
-            "id": "volume-1",
-            "label": "볼륨 1",
-            "root": roots[0] if roots else None,
-            "filesystem": None,
-            "partition_start_sector": None,
-            "source_image": None,
-        }
-        if scope_info is not None:
-            source = scope_info.source
-            if str(source.get("type") or "") not in {"", "folder", "directory"}:
-                volume["source_image"] = source.get("source_path")
-            if ntfs_state is not None:
-                summary = ntfs_state.get("summary") if isinstance(ntfs_state.get("summary"), Mapping) else {}
-                partition = summary.get("partition") if isinstance(summary.get("partition"), Mapping) else {}
-                volume["filesystem"] = "NTFS"
-                volume["partition_start_sector"] = partition.get("start_sector")
-        volume["label"] = (
-            f"볼륨 1 · 파티션 시작 섹터 {volume['partition_start_sector']}"
-            if volume["partition_start_sector"] is not None
-            else "볼륨 1 (스캔 루트)"
-        )
-        response: dict[str, object] = {
-            "run_id": run_id,
-            "scope": wanted_scope,
-            "scope_counts": {item: int(index.total_n[item][0]) for item in SCOPES},
-            "volume": volume,
-            "node": folder_summary(index, node, wanted_scope),
-            "breadcrumb": index.breadcrumb(node),
-            "children": children,
-            "child_total": child_total,
-            "limit": page_limit,
-            "next_after": next_after,
-            "index": index_info(index, wanted_scope),
-        }
-        if node == 0:
-            carve_state = _newest_completed(scope_info.output_dir, "carve") if scope_info is not None else None
-            shown, hidden = special_nodes(special_counts(index), ntfs_state, carve_state)
-            response["special_nodes"] = shown
-            response["hidden_special_nodes"] = hidden
-        return response
+        return folder_level(store, run_id, path, scope, limit, after)
+
+
+def _register_registry_routes(router: APIRouter, store: RunJobStore) -> None:
+    """The registry explorer."""
 
     @router.get("/api/runs/{run_id}/registry-tree")
     def get_registry_tree(
@@ -198,40 +339,7 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
         parent the collector did not emit) and ``linked_row_count``. Children are sorted by name;
         ``limit`` 1–1000 (default 200), ``after`` = the previous ``next_after``. Unknown hive / key: 404;
         bad parameters: Korean 422."""
-        _completed(run_id)
-        page_limit = parse_limit(limit, default=REGISTRY_TREE_DEFAULT_LIMIT, maximum=REGISTRY_TREE_MAX_LIMIT)
-        cursor = decode_cursor(after)
-        index = load_registry_index(store, run_id)
-        if hive is None or not hive.strip():
-            if key:
-                raise HTTPException(status_code=422, detail="key를 쓰려면 hive(하이브 id)를 함께 지정하세요")
-            if index is None:
-                return {"run_id": run_id, "hives": [], "reason": NO_REGISTRY_REASON, "index": None}
-            hives = sorted(index.hives.values(), key=lambda item: (item.mount.casefold(), item.path.casefold()))
-            described = [item.describe(index) for item in hives]
-            names = Counter(str(item["label"]).casefold() for item in described)
-            for item in described:
-                if names[str(item["label"]).casefold()] > 1:
-                    # Two hives with one name and mount (BBI, bbimigrate\BBI): add the folder.
-                    folder = str(item["path"]).replace("\\", "/").rsplit("/", 2)[-2:-1]
-                    item["label"] = f"{item['name']} — {folder[0] if folder else ''} ({item['mount']})"
-            return {"run_id": run_id, "hives": described, "index": registry_index_info(index)}
-        if index is None:
-            raise HTTPException(status_code=404, detail=NO_REGISTRY_REASON)
-        hive_info = require_hive(index, hive)
-        node = require_key(index, hive_info, key)
-        children, next_after, child_total = key_children(index, hive_info, node, limit=page_limit, after=cursor)
-        return {
-            "run_id": run_id,
-            "hive": hive_info.describe(index),
-            "key": key_summary(index, hive_info, node),
-            "breadcrumb": index.breadcrumb(hive_info, node),
-            "children": children,
-            "child_total": child_total,
-            "limit": page_limit,
-            "next_after": next_after,
-            "index": registry_index_info(index),
-        }
+        return registry_level(store, run_id, hive, key, limit, after)
 
     @router.get("/api/runs/{run_id}/registry-values")
     def get_registry_values(
@@ -249,66 +357,11 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
         reason. ``citation.text`` = hive path, key path, last-written time and cell offset.
         ``artifact_rows`` = rows of ``windows-registry``/``windows-shellbags``/``windows-os-account``
         produced from this key (jump targets; ≤ 50, ``artifact_row_total`` counts all)."""
-        _completed(run_id)
-        page_limit = parse_limit(limit, default=REGISTRY_VALUES_DEFAULT_LIMIT, maximum=REGISTRY_VALUES_MAX_LIMIT)
-        index = load_registry_index(store, run_id)
-        if index is None:
-            raise HTTPException(status_code=404, detail=NO_REGISTRY_REASON)
-        hive_info = require_hive(index, hive)
-        node = require_key(index, hive_info, key)
-        summary = key_summary(index, hive_info, node)
-        values: list[dict[str, object]] = []
-        value_total = 0
-        status = "parsed"
-        reason: str | None = None
-        try:
-            hive_file = resolve_allowed_source_file(store, run_id, hive_info.path)
-        except HTTPException:
-            hive_file = None
-            reason = "하이브 원본 파일을 처리 작업의 증거 루트에서 찾을 수 없어 수집된 값 이름만 보여 줍니다"
-        if hive_file is not None:
-            try:
-                values, value_total, reason = read_key_values(index, hive_info, node, hive_file, limit=page_limit)
-            except OSError as exc:
-                reason = f"하이브 파일을 읽지 못했습니다: {exc.__class__.__name__}"
-        if hive_file is None or reason is not None:
-            status = "names-only"
-            names = collected_value_names(store, run_id, index, node)
-            value_total = len(names)
-            values = [
-                {"name": name, "display_name": name or "(기본값)", "type": None, "type_code": None, "data_size": None,
-                 "data_hex": None, "data_truncated": False, "decoded": None, "decoded_kind": "unavailable"}
-                for name in names[:page_limit]
-            ]
-        cell_offset = int(index.cell_offsets[node])
-        citation_parts = [hive_info.path, str(summary["key_path"])]
-        if summary.get("last_written_at"):
-            citation_parts.append(f"마지막 기록 {summary['last_written_at']}")
-        if cell_offset >= 0:
-            citation_parts.append(f"셀 오프셋 0x{cell_offset:X}")
-        response: dict[str, object] = {
-            "run_id": run_id,
-            "hive": hive_info.describe(index),
-            "key": summary,
-            "values": values,
-            "value_total": value_total,
-            "values_status": status,
-            "limit": page_limit,
-            "citation": {
-                "text": " › ".join(citation_parts),
-                "hive_path": hive_info.path,
-                "key_path": summary["key_path"],
-                "last_written_at": summary.get("last_written_at"),
-                "cell_offset": cell_offset if cell_offset >= 0 else None,
-                "kind": REGISTRY_KIND,
-                "record_index": summary.get("record_index"),
-                "locator": f"/artifacts/{summary['record_index']}" if summary.get("record_index") is not None else None,
-            },
-            **linked_rows(index, node),
-        }
-        if reason:
-            response["reason"] = reason
-        return response
+        return registry_key_values(store, run_id, hive, key, limit)
+
+
+def _register_media_routes(router: APIRouter, store: RunJobStore) -> None:
+    """Similar images and image groups."""
 
     @router.get("/api/runs/{run_id}/media/similar")
     def get_media_similar(
@@ -326,7 +379,7 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
         {indexed, with_phash, same_hash, near, matched, returned}, index}``. Sorted by distance then
         path; ``limit`` 1–500 (default 100). ``ref`` not in the image rows: 404; without a pHash: 409;
         bad parameters: Korean 422."""
-        _completed(run_id)
+        _completed(store, run_id)
         distance = parse_distance(max_distance)
         page_limit = parse_media_limit(limit)
         index = load_media_index(store, run_id)
@@ -346,9 +399,15 @@ def build_explorers_router(store: RunJobStore) -> APIRouter:
         -> ``{by, groups: [{key, label, count, sample_paths}], index}``; the group without EXIF data has
         ``key = ""`` and comes last. ``key=`` adds ``paths``/``records`` (≤ 2000), ``path_total`` and
         ``paths_truncated`` of that group (unknown key: 404). Bad ``by``: Korean 422."""
-        _completed(run_id)
+        _completed(store, run_id)
         group_by = parse_group_by(by)
         index = load_media_index(store, run_id)
         return {"run_id": run_id, **media_groups(index, group_by, key)}
 
+
+def build_explorers_router(store: RunJobStore) -> APIRouter:
+    router = APIRouter()
+    _register_folder_routes(router, store)
+    _register_registry_routes(router, store)
+    _register_media_routes(router, store)
     return router
