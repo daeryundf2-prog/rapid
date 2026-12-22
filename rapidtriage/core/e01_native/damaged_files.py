@@ -16,7 +16,7 @@ from ..ewf_chunks import (
     overlap,
 )
 from ..ntfs_unalloc import NtfsUnallocError
-from ..ntfs_volume import apply_fixups
+from ..ntfs_volume import apply_fixups, ntfs_name
 from .ntfs_volume_facts import NtfsVolumeFacts, record_attributes
 
 _ATTRIBUTE_NAMES = {0x20: "$ATTRIBUTE_LIST", 0x80: "$DATA", 0xA0: "$INDEX_ALLOCATION", 0xB0: "$BITMAP"}
@@ -46,7 +46,7 @@ class _Paths:
                 if len(value) < 66 or len(value) < 66 + 2 * value[64]:
                     continue
                 parent = int.from_bytes(value[:8], "little")
-                name = value[66 : 66 + 2 * value[64]].decode("utf-16-le", "replace")
+                name = ntfs_name(value[66 : 66 + 2 * value[64]])
                 found = (name, parent & _SEGMENT_MASK, parent >> 48)
                 if value[65] != _DOS_NAME:
                     break

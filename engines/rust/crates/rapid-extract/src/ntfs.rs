@@ -22,7 +22,7 @@ pub use attributes::{
     FileNameInfo, Parsed, RecordTimes, ReparseInfo, FILE_NAME_DOS,
 };
 pub use index::{DirEntry, Index, IndexEntry};
-pub use raw::{apply_fixup, utf16_strict};
+pub use raw::{apply_fixup, utf16_name};
 pub use stream::{Run, Stream};
 pub use volume::{DirectReader, Volume};
 
