@@ -240,6 +240,12 @@ class FreeblockTests(DatabaseCase):
         candidates = sqlite_page_profile(page_number=2, page=page, page_size=PAGE)["deleted_record_candidate_profile"]["candidates"]
         self.assertEqual([c["rowid"] for c in candidates], [-1])
 
+    def test_a_payload_longer_than_its_record_is_not_a_candidate(self) -> None:
+        """2.1: a record is a header and one value per serial type, so the lengths must add up to the payload length."""
+        page = self.page_with_freeblock_body(bytes([16, 1, 2, 0]) + bytes([10, 77, 4, 0, 23, 1]) + b"ghost\x03")
+        candidates = sqlite_page_profile(page_number=2, page=page, page_size=PAGE)["deleted_record_candidate_profile"]["candidates"]
+        self.assertEqual([(c["rowid"], values_of(c["record_profile"])) for c in candidates], [(77, [None, "ghost", 3])])
+
     def page_with_freeblock_body(self, body: bytes) -> bytes:
         page = bytearray(PAGE)
         page[0] = 0x0D

@@ -166,7 +166,8 @@ def sqlite_deleted_record_candidate_at(
         return None
     payload = page[payload_offset:payload_end]
     record_profile = sqlite_record_preview(payload, text_encoding)
-    if record_profile.get("status") != "parsed":
+    # WHY: a record is exactly its header and its values; a longer payload length is not one and would hide real rows behind it.
+    if record_profile.get("status") != "parsed" or record_profile.get("consumed_payload_bytes") != payload_length.value:
         return None
     serial_types = record_profile.get("serial_types")
     if not isinstance(serial_types, list) or not serial_types:
