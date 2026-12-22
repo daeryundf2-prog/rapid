@@ -86,7 +86,9 @@ class TimeZoneTransitionTests(unittest.TestCase):
         self.assertEqual(fields["standard_start"], {**rule, "month": 11, "day": 1})
 
     def test_weekday_is_the_last_field(self) -> None:
-        from rapidtriage.artifacts.windows.registry.timezone import timezone_transition_rule
+        from rapidtriage.artifacts.windows.registry.timezone import (
+            timezone_transition_rule,
+        )
 
         rule = timezone_transition_rule(struct.pack("<8H", 0, 4, 1, 23, 59, 59, 999, 4))
         assert rule is not None
