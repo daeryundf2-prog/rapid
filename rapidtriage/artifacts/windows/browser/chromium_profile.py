@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import re
 from collections.abc import Mapping
@@ -10,6 +9,7 @@ from pathlib import Path
 
 from ....core.models import ArtifactRecord
 from ..._shared import mapping_field
+from ..common import isoformat_from_timestamp
 from .chromium_autofill import chromium_login_reader, chromium_web_data_reader
 from .chromium_history import (
     chromium_favicon_reader,
@@ -26,7 +26,6 @@ from .row_records import (
     read_profile_json,
 )
 from .values import (
-    UNIX_EPOCH,
     browser_int,
     chromium_transition_profile,
     first_existing,
@@ -456,7 +455,7 @@ def chromium_local_state_rows(
             row_context = BrowserRowContext(provider=provider, user=user, browser=browser, profile=str(profile_dir_name))
             active = webkit_micros_to_iso(entry.get("active_time")) if isinstance(entry.get("active_time"), (int, str)) else None
             if active is None and isinstance(entry.get("active_time"), float):
-                active = (UNIX_EPOCH + dt.timedelta(seconds=float(entry["active_time"]))).isoformat()
+                active = isoformat_from_timestamp(entry["active_time"])
             records.append(
                 browser_row_record(
                     row_context,

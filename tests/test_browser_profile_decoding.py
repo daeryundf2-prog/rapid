@@ -138,6 +138,18 @@ class LocalStateTests(_Temp):
         self.assertEqual((second["profile"], second["profile_name"]), ("Profile 2", "Second"))
         self.assertEqual((second["account_emails"], second["timestamp"], second["timestamp_kind"]), ([], None, ""))
 
+    def test_unset_and_impossible_active_times_keep_every_profile(self) -> None:
+        """A null ``base::Time`` is written as 0.0: never active, not 1970-01-01. RFC 8259 numbers have no limit, so
+        a damaged value can lie beyond any date; the profile stays and so do its neighbours."""
+        for value in ("1e300", "-1e300", "NaN", "Infinity", "0.0"):
+            with self.subTest(value=value):
+                payload = '{"profile": {"info_cache": {"A": {"active_time": VALUE, "name": "a"}, "B": {"active_time": 1700000000.0}}}}'
+                rows = self.rows(payload.replace("VALUE", value))
+                self.assertEqual(
+                    [(r.details["profile"], r.details["timestamp"], r.details["timestamp_kind"]) for r in rows],
+                    [("A", None, ""), ("B", INSTANT, "profile-last-active")],
+                )
+
     def test_damaged_local_state_is_reported(self) -> None:
         """RFC 8259 text cut short, and a file of NULs (failed copy): both leave a visible row, never silence."""
         (cut,) = self.rows('{"profile": {"info_cache": {"Default": {')
