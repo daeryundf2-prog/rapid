@@ -12,8 +12,8 @@
   ],
   "properties": {
     "plan_status": {
-      "enum": ["skipped", "cancelled"],
-      "description": "Run plan: the timeline task did not run; the payload is the zero-row shape (core/run/planned_out.py)"
+      "enum": ["skipped", "cancelled", "partial"],
+      "$comment": "Run plan: the timeline task did not run (zero-row shape, core/run/planned_out.py), or was cancelled while it ran (partial: the events collected so far)"
     },
     "plan_reason": {
       "type": "string"
@@ -80,7 +80,11 @@
       ],
       "properties": {
         "plan_status": {
-          "enum": ["skipped", "cancelled"]
+          "enum": ["skipped", "cancelled", "partial"]
+        },
+        "unread_input_count": {
+          "type": "integer",
+          "$comment": "Artifact inputs a cancelled timeline stage did not open"
         },
         "plan_reason": {
           "type": "string"

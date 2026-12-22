@@ -13,7 +13,11 @@ from ..files import file_time_origin_for_input_kind, is_tool_output_dir
 from ..input_root import InputRoot, resolve_input_root
 from ..link_safe_walk import RootLinkGuard
 from ..models import DocumentCandidate, DocumentMatch
-from ..provider_progress import PROVIDER_SCAN_REPORT_EVERY
+from ..provider_progress import (
+    PROVIDER_SCAN_REPORT_EVERY,
+    StageCancelled,
+    stage_cancelled,
+)
 from ..rules import RuleSet, annotate_docs_payload
 from ..textnorm import locate_normalized, normalize_nfc, normalize_search_text
 from .archive_members import ArchiveScan, ZipDocuments
@@ -32,6 +36,10 @@ from .result_writer import write_result
 
 DocsProgress = Callable[[int, str], None]
 """``(documents extracted so far, Korean phase message)`` of a docs search (run progress)."""
+
+TEXT_STATUS_CANCELLED = "cancelled"
+"""``text_status`` of a listed document whose text a cancelled docs stage did not read."""
+CANCELLED_TEXT_REASON = "실행 중 취소: 본문을 추출하지 않음"
 
 
 def scan_document_candidates(
@@ -64,6 +72,8 @@ def _scan_candidates(
     for dirpath, dirnames, files in collection_index.document_walk(input_root.root_path):
         dirnames[:] = [name for name in dirnames if not is_tool_output_dir(Path(dirpath) / name)]
         for name in files:
+            if stage_cancelled():
+                return candidates
             seen += 1
             if on_progress is not None and seen % PROVIDER_SCAN_REPORT_EVERY == 0:
                 on_progress(0, f"문서 후보 찾는 중 · 파일 {seen:,}개 확인 · 후보 {len(candidates):,}개")
@@ -179,19 +189,34 @@ def run_docs_search(
     extracted text in candidate order (the run pipeline spools it for the
     persist step's case DB so documents are not extracted twice).
     ``on_progress(documents_done, message)`` reports the candidate walk, the
-    text extraction and the index build (minutes each on a full volume)."""
+    text extraction and the index build (minutes each on a full volume).
+
+    Texts are kept in memory only for ``index_output`` (every document) or
+    ``rule_set`` (keyword hits, the rows the rules read). When the run stage
+    is cancelled, the documents not read yet stay listed with ``text_status``
+    ``cancelled`` and no index is written."""
     input_root = resolve_input_root(root, kind=input_kind)
     normalized = [normalize_search_text(item) for item in keywords]
     archives, archive_scan = ZipDocuments(), ArchiveScan()
     candidates = scan_document_candidates(
         input_root, limit=limit, on_progress=on_progress, archives=archives, archive_scan=archive_scan
     )
+    listing_cancelled = stage_cancelled()
     matches: list[DocumentMatch] = []
     text_by_path: dict[str, str] = {}
+    unread_count = 0
     extraction_errors: list[dict[str, object]] = []
     status_counts: Counter[str] = Counter()
     method_counts: Counter[str] = Counter()
     for done, candidate in enumerate(candidates):
+        if stage_cancelled():
+            candidate.text_status = TEXT_STATUS_CANCELLED
+            candidate.text_reason = CANCELLED_TEXT_REASON
+            status_counts[TEXT_STATUS_CANCELLED] += 1
+            unread_count += 1
+            if text_sink is not None:
+                text_sink(candidate.path, "", f"{TEXT_STATUS_CANCELLED}: {CANCELLED_TEXT_REASON}")
+            continue
         if on_progress is not None:
             on_progress(done, f"문서 텍스트 추출 중 · {done:,}/{len(candidates):,}개")
         result, extraction_error, error_record = _extract_candidate_text(candidate, archives)
@@ -210,7 +235,8 @@ def run_docs_search(
         if result.not_indexed and not extraction_error:
             # Not an exception, but the document was not (fully) indexed: say so.
             extraction_error = result.not_indexed
-        text_by_path[candidate.path] = text
+        if index_output is not None:
+            text_by_path[candidate.path] = text
         if text_sink is not None:
             text_sink(candidate.path, text, extraction_error)
         haystack = normalize_search_text(text) if normalized else ""
@@ -219,6 +245,8 @@ def run_docs_search(
         candidate.matched_keywords = list(matched)
         if not matched:
             continue
+        if rule_set is not None:
+            text_by_path[candidate.path] = text
         matches.append(
             DocumentMatch(
                 path=candidate.path,
@@ -230,6 +258,8 @@ def run_docs_search(
             )
         )
     archives.close()
+    if on_progress is not None and not unread_count:
+        on_progress(len(candidates), f"문서 텍스트 추출 중 · {len(candidates):,}/{len(candidates):,}개")
     payload = {
         "command": "docs",
         "root": str(input_root.root_path),
@@ -262,23 +292,19 @@ def run_docs_search(
         payload["summary"]["extraction_error_count"] = len(extraction_errors)
         payload["summary"]["skipped_document_count"] = len(extraction_errors)
         payload["extraction_errors"] = extraction_errors
+    if unread_count:
+        payload["summary"]["unread_document_count"] = unread_count
+    if listing_cancelled:
+        payload["summary"]["candidate_listing_complete"] = False
     if rule_set is not None:
         annotate_docs_payload(payload, rule_set, text_by_path=text_by_path)
-    if index_output is not None:
+    if index_output is not None and not (unread_count or listing_cancelled):
         if on_progress is not None:
             on_progress(len(candidates), f"문서 검색 색인 만드는 중 · 문서 {len(candidates):,}개")
-        index_payload = build_docs_index(input_root, candidates, text_by_path)
-        # Machine-read inverted index: written compact (C JSON encoder);
-        # the indented writer took minutes on large cases.
-        write_result(index_payload, index_output, indent=None)
-        payload["index"] = {
-            "command": "docs-index",
-            "path": str(index_output),
-            "strategy": index_payload["strategy"],
-            "version": index_payload["version"],
-            "document_count": index_payload["summary"]["indexed_document_count"],
-            "term_count": index_payload["summary"]["term_count"],
-        }
+        try:
+            payload["index"] = _write_docs_index(input_root, candidates, text_by_path, index_output)
+        except StageCancelled:
+            index_output.unlink(missing_ok=True)
     return payload
 
 
@@ -290,6 +316,24 @@ def build_attachment_summary(candidates: Sequence[DocumentCandidate]) -> dict[st
         "count": indexed + statuses.total(),
         "indexed_count": indexed,
         "not_indexed_status_counts": dict(sorted(statuses.items())),
+    }
+
+
+def _write_docs_index(
+    input_root: InputRoot, candidates: Sequence[DocumentCandidate], text_by_path: dict[str, str], index_output: Path
+) -> dict[str, object]:
+    """Write the inverted index beside the docs output; the ``index`` block of the docs payload."""
+    index_payload = build_docs_index(input_root, candidates, text_by_path)
+    # Machine-read inverted index: written compact (C JSON encoder);
+    # the indented writer took minutes on large cases.
+    write_result(index_payload, index_output, indent=None)
+    return {
+        "command": "docs-index",
+        "path": str(index_output),
+        "strategy": index_payload["strategy"],
+        "version": index_payload["version"],
+        "document_count": index_payload["summary"]["indexed_document_count"],
+        "term_count": index_payload["summary"]["term_count"],
     }
 
 

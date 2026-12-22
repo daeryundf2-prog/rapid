@@ -7,6 +7,8 @@ from pathlib import Path
 
 from ..artifact_profiles import iter_payload_records
 from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks
+from ..provider_progress import stage_tick
+from .builder import STAGE_CHECK_EVENTS
 from .context import MAX_CONTEXT_VALUE_LENGTH, _short, compact_event_context
 from .detail_events import _record_identity, iter_artifact_detail_events
 from .field_map import (
@@ -40,6 +42,8 @@ def extract_artifact_events(
     # (profile-expanded) from ``records_path`` instead. ``row_index`` matches
     # the case DB's ``/artifacts/<row_index>`` locator.
     for row_index, artifact in enumerate(iter_payload_records(payload, payload_path=input_path)):
+        if row_index % STAGE_CHECK_EVENTS == 0 and stage_tick(f"타임라인 만드는 중 · {kind or input_path.name} 행", row_index):
+            break
         artifact_type = str(artifact.get("artifact_type", "artifact"))
         artifact_path = str(artifact.get("path", ""))
         provider = str(artifact.get("provider", ""))

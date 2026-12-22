@@ -201,6 +201,7 @@ class RapidTriageRunTests(unittest.TestCase):
                 read_only=True,
                 max_file_count=2,
                 overwrite=True,
+                docs_index=True,
             )
 
             docs_payload = json.loads((output_dir / "rapidtriage-docs.json").read_text(encoding="utf-8"))
@@ -1927,7 +1928,7 @@ class RapidTriageRunTests(unittest.TestCase):
             build_run_fixture(root)
 
             exit_code = main(
-                ["run", str(root), "--mode", mode, "--output-dir", str(output_dir), "--extract"]
+                ["run", str(root), "--mode", mode, "--output-dir", str(output_dir), "--extract", "--docs-index"]
             )
 
             self.assertEqual(exit_code, 0)

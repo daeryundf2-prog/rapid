@@ -70,7 +70,7 @@ def build_step_rows(
             warning_level=docs_warning_level(docs_payload),
             warning_messages=docs_warning_messages(docs_payload),
         ),
-        annotate_step(
+        *([annotate_step(
             {
                 "name": "docs-index",
                 "status": "completed",
@@ -81,7 +81,7 @@ def build_step_rows(
             },
             warning_level=docs_index_warning_level(docs_payload),
             warning_messages=docs_index_warning_messages(docs_payload),
-        ),
+        )] if "docs_index" in outputs else []),
         annotate_step(
             {
                 "name": "files",

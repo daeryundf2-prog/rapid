@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TextIO
 
 from ..json_safe import json_default
+from ..provider_progress import raise_if_stage_cancelled
 
 
 def _write_compact_docs_index(payload: dict[str, object], handle: TextIO) -> None:
@@ -31,6 +32,8 @@ def _write_compact_docs_index(payload: dict[str, object], handle: TextIO) -> Non
             return
         handle.write("{")
         for index, (key, value) in enumerate(fields.items()):
+            if index % 1024 == 0:
+                raise_if_stage_cancelled()
             if index:
                 handle.write(", ")
             handle.write(encode(key) + ": ")

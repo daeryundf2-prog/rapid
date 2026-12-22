@@ -228,6 +228,9 @@
         "extract": {
           "type": "boolean"
         },
+        "docs_index": {
+          "type": "boolean"
+        },
         "max_extract_size_bytes": {
           "type": "integer"
         },

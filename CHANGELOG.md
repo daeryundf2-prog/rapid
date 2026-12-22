@@ -391,6 +391,14 @@
 
 ### Changed
 
+- A run writes `rapidtriage-docs-index.json` only with `rapidtriage run --docs-index`
+  (API `docs_index: true`). It was built in memory on every run although only
+  `docs-index-search` reads it; console and unified search use the case DB. Scripts that
+  read this file must add the option. The fingerprint, docs, files and timeline stages can
+  now be cancelled while they run: they keep what they had (`plan_status: partial`),
+  `--resume` rebuilds them, and progress shows file counts. Binary checks, SQLite header and
+  freelist reads, browser AI storage and large JSON/JSONL event log exports no longer load
+  the whole file.
 - `near:(a, b, n)` search walks the two phrases' hits in text order and stops at the first
   pair within `n` words, instead of indexing every word of each candidate row. Results are
   unchanged (`tests/test_search_query.py` compares it with the word-index definition);
