@@ -888,7 +888,7 @@ class RapidTriageApiTests(unittest.TestCase):
                 ):
                     copies.clear()
                     self.assertEqual(bounded_get(route, params).status_code, 200, route)
-                    self.assertEqual({path.parent for path in copies}, {run_dir}, route)
+                    self.assertEqual({path.parent.resolve() for path in copies}, {run_dir.resolve()}, route)
                     self.assertFalse(any(path.exists() for path in copies), route)
 
         search_summary = search.json()["summary"]
