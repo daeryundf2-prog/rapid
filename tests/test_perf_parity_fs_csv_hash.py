@@ -100,7 +100,7 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
                         return real_hashes(source)
                 return real_hashes(source)
 
-            with mock.patch.object(fs, "file_hashes", side_effect=fail_first_read) as hash_file:
+            with mock.patch.object(fs.imports, "file_hashes", side_effect=fail_first_read) as hash_file:
                 rows = _new_import_records(path.parent)
             self.assertEqual([row.details["source_hashes"] for row in rows], [{}, expected, expected])
             self.assertEqual(hash_file.call_count, 2)
@@ -225,7 +225,7 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
                     replacement.replace(path)
                 return real_hashes(source)
 
-            with mock.patch.object(fs, "file_hashes", side_effect=replace_then_hash) as hash_file:
+            with mock.patch.object(fs.imports, "file_hashes", side_effect=replace_then_hash) as hash_file:
                 return list(fs.WindowsFilesystemProvider().collect(root))
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -282,8 +282,10 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
             def version(info):
                 return file_version(info)[:4]
 
-            with mock.patch.object(fs, "_import_source_version", side_effect=version), mock.patch.object(
-                fs, "file_hashes", side_effect=rewrite_then_hash,
+            with mock.patch.object(fs.imports, "_import_source_version", side_effect=version), mock.patch.object(
+                fs.source_files, "_import_source_version", side_effect=version,
+            ), mock.patch.object(
+                fs.imports, "file_hashes", side_effect=rewrite_then_hash,
             ):
                 rows = _new_import_records(root)
             self.assertEqual([row.details["file_path"] for row in rows], ["b"])

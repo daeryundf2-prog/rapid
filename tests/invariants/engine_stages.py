@@ -77,7 +77,7 @@ def observe_folder_producers():
         for key, owner, name in (
             ("evtx", eventlog.EvtxChunkDecoder, "decode_record"),
             ("registry", registry.NativeRegistryHive, "utf16le_strings"),
-            ("ntfs", filesystem, "parse_mft_record_headers"),
+            ("ntfs", filesystem.provider, "parse_mft_record_headers"),
         ):
             stack.enter_context(patch.object(owner, name, watch(key, getattr(owner, name))))
         yield seen

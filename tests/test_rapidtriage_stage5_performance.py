@@ -73,7 +73,10 @@ class Stage5SourceHashCallCountTests(unittest.TestCase):
                 calls.append(str(path))
                 return real_file_hashes(path)
 
-            with patch("rapidtriage.artifacts.windows.filesystem.file_hashes", side_effect=counting):
+            with (
+                patch("rapidtriage.artifacts.windows.filesystem.provider.file_hashes", side_effect=counting),
+                patch("rapidtriage.artifacts.windows.filesystem.mft_rows.file_hashes", side_effect=counting),
+            ):
                 artifacts = list(collect_native_ntfs_artifacts(root))
 
         mft_rows = [a for a in artifacts if a.artifact_type == "mft-record"]
@@ -88,7 +91,7 @@ class Stage5SourceHashCallCountTests(unittest.TestCase):
             path = Path(temp) / "$MFT"
             path.write_bytes(b"data")
             with patch(
-                "rapidtriage.artifacts.windows.filesystem.file_hashes",
+                "rapidtriage.artifacts.windows.filesystem.mft_rows.file_hashes",
                 side_effect=AssertionError("file_hashes must not run when source_hashes supplied"),
             ):
                 record = build_native_mft_record(
@@ -104,7 +107,7 @@ class Stage5SourceHashCallCountTests(unittest.TestCase):
             path = Path(temp) / "$UsnJrnl"
             path.write_bytes(b"data")
             with patch(
-                "rapidtriage.artifacts.windows.filesystem.file_hashes",
+                "rapidtriage.artifacts.windows.filesystem.usn_rows.file_hashes",
                 side_effect=AssertionError("file_hashes must not run when source_hashes supplied"),
             ):
                 record = build_native_usn_record(

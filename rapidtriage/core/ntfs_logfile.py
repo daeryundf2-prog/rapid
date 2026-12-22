@@ -463,6 +463,41 @@ def _read_restart_pages(head: bytes, scan: LogFileScan) -> int:
     return system_page_size
 
 
+def _read_record_page(page: bytes, page_offset: int, scan: LogFileScan) -> bytes | None:
+    """The page with its fixups applied, or ``None`` (counted in ``scan``) when it holds no records."""
+    magic = page[:4]
+    if magic == b"RSTR":
+        return None
+    if magic in (b"\xff\xff\xff\xff", b"\x00\x00\x00\x00"):
+        scan.empty_pages += 1
+        return None
+    if magic != b"RCRD":
+        scan.corrupt(page_offset, f"알 수 없는 페이지 서명 {magic.hex()}")
+        return None
+    try:
+        return apply_fixups(page)
+    except FixupError as exc:
+        scan.corrupt(page_offset, f"픽스업 오류: {exc}")
+        return None
+
+
+def _next_header(
+    fixed: bytes, position: int, page_end: int, page_offset: int, scan: LogFileScan
+) -> tuple[_Header | None, int]:
+    """``(record header at position, end of the area its data may fill)``."""
+    header = _read_header(fixed, position, page_end, scan)
+    if header is not None or position < page_end:
+        return header, page_end
+    # ``next_record_offset`` may name the start of a record that continues on
+    # the next page: accept it when its LSN belongs to this page.
+    page_size = scan.page_size
+    header = _read_header(fixed, position, page_size, scan)
+    expected = _lsn_offset(header.this_lsn, scan.seq_number_bits) if header is not None else None
+    if expected is None or not page_offset <= expected < page_offset + page_size:
+        return None, page_size
+    return header, page_size
+
+
 def iter_logfile_rows(
     path: Path,
     *,
@@ -531,9 +566,7 @@ def iter_logfile_rows(
             scan.record_count += 1
             return True
 
-        while True:
-            if offset + page_size > size:
-                break
+        while offset + page_size <= size:
             if check_cancel is not None and pages % 256 == 0:
                 check_cancel()
             if offset >= max_bytes:
@@ -547,19 +580,7 @@ def iter_logfile_rows(
             pages += 1
             page_offset = offset
             offset += page_size
-            magic = page[:4]
-            fixed: bytes | None = None
-            if magic == b"RSTR":
-                pass
-            elif magic in (b"\xff\xff\xff\xff", b"\x00\x00\x00\x00"):
-                scan.empty_pages += 1
-            elif magic != b"RCRD":
-                scan.corrupt(page_offset, f"알 수 없는 페이지 서명 {magic.hex()}")
-            else:
-                try:
-                    fixed = apply_fixups(page)
-                except FixupError as exc:
-                    scan.corrupt(page_offset, f"픽스업 오류: {exc}")
+            fixed = _read_record_page(page, page_offset, scan)
             if fixed is None:
                 if pending is not None:  # the continuation page is unusable: flag the record
                     row = finish(pending, complete=False)
@@ -591,16 +612,7 @@ def iter_logfile_rows(
                 position = data_offset + ((take + 7) & ~7)
                 page_end = max(page_end, position)
             for _ in range(MAX_RECORDS_PER_PAGE):
-                limit = page_end
-                header = _read_header(fixed, position, page_end, scan)
-                if header is None and position >= page_end:
-                    # ``next_record_offset`` may name the start of a record that continues on
-                    # the next page: accept it when its LSN belongs to this page.
-                    header = _read_header(fixed, position, page_size, scan)
-                    expected = _lsn_offset(header.this_lsn, scan.seq_number_bits) if header is not None else None
-                    if header is None or expected is None or not page_offset <= expected < page_offset + page_size:
-                        break
-                    limit = page_size
+                header, limit = _next_header(fixed, position, page_end, page_offset, scan)
                 if header is None:
                     break
                 header.page_offset = page_offset

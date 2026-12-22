@@ -1,0 +1,130 @@
+"""The windows-filesystem provider and its native $MFT and $UsnJrnl scan."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+
+from ....core.models import ArtifactRecord
+from ....core.ntfs_native import PYTHON_ONLY_FIELDS, resolve_ntfs_engine
+from ....core.provider_progress import report_provider_progress
+from ..._walk import sorted_evidence_files
+from ..system_extras import collect_ntfs_volume_information
+from ..vss import collect_vss_shadow_copies
+from .ads import collect_ads_stream_artifacts, collect_recovered_ads_artifacts
+from .constants import NATIVE_SCAN_LIMIT, PROVIDER_NAME
+from .imports import SUPPORTED_SUFFIXES, _collect_import_records, artifact_family
+from .indx import collect_ntfs_indx_artifacts
+from .logfile import collect_ntfs_logfile_artifacts
+from .mft_paths import build_mft_bounded_path_cache, nearest_mft_path_cache
+from .mft_records import parse_mft_record_headers
+from .mft_rows import build_mft_inventory_record, build_native_mft_record
+from .recycle_bin import collect_recycle_bin_artifacts
+from .signature_mismatch import collect_signature_mismatch_artifacts
+from .source_files import file_hashes, read_prefix
+from .usn_records import parse_usn_records
+from .usn_rows import build_native_usn_record, build_usn_journal_inventory_record
+
+
+class WindowsFilesystemProvider:
+    name = PROVIDER_NAME
+    collector_kind = "windows-filesystem"
+    description = "Windows MFT, USN Journal and $I30 index imports plus bounded native NTFS inventory"
+    target_platform = "windows"
+
+    def supported(self) -> bool:
+        return True
+
+    def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        # Each phase walks the whole evidence tree; on a full volume most of them yield few or
+        # no rows for minutes, so the phase is reported (run progress message) as it starts.
+        report_provider_progress("$MFT·$UsnJrnl 원본 검사 중")
+        yield from collect_native_ntfs_artifacts(root)
+        report_provider_progress("$LogFile 검사 중")
+        yield from collect_ntfs_logfile_artifacts(root)
+        report_provider_progress("디렉터리 인덱스($I30) 검사 중")
+        yield from collect_ntfs_indx_artifacts(root)
+        report_provider_progress("휴지통($Recycle.Bin) 검사 중")
+        yield from collect_recycle_bin_artifacts(root)
+        report_provider_progress("대체 데이터 스트림(ADS) 검사 중")
+        yield from collect_ads_stream_artifacts(root)
+        yield from collect_recovered_ads_artifacts(root)
+        report_provider_progress("파일 서명 검사 준비 중 · 파일 목록 정리")
+        yield from collect_signature_mismatch_artifacts(root)
+        report_provider_progress("NTFS 볼륨 정보 확인 중")
+        # R5 L2: $Boot VBR + $MFT record 3 ($Volume) -> ntfs-volume-information.
+        yield from collect_ntfs_volume_information(root, self.name)
+        report_provider_progress("볼륨 쉐도 복사본(VSS) 카탈로그 확인 중")
+        # \System Volume Information VSS catalog -> vss-store-catalog / vss-shadow-copy.
+        yield from collect_vss_shadow_copies(root, self.name)
+        report_provider_progress("MFT·USN 내보내기 파일(CSV/JSON) 검사 중")
+        for path in sorted_evidence_files(root):
+            if path.suffix.lower() not in SUPPORTED_SUFFIXES:
+                continue
+            family = artifact_family(path)
+            if not family:
+                continue
+            yield from _collect_import_records(path, family, root)
+
+
+def collect_native_ntfs_artifacts(root: Path) -> Iterable[ArtifactRecord]:
+    seen: set[Path] = set()
+    # The review profiles and record samples read every Python-only field (hashes,
+    # attribute-list resolution, the USN cursor window), so this collector always
+    # parses with Python; a RAPIDTRIAGE_NTFS_ENGINE=rust request is recorded with why.
+    engine = resolve_ntfs_engine(reads_python_only=PYTHON_ONLY_FIELDS)
+    candidate_paths = sorted_evidence_files(root)
+    mft_records_by_path: dict[Path, list[dict[str, object]]] = {}
+    mft_path_caches_by_volume: dict[Path, dict[int, dict[str, object]]] = {}
+    for path in candidate_paths:
+        if is_native_mft_path(path):
+            resolved = path.resolve()
+            mft_records = parse_mft_record_headers(read_prefix(path, NATIVE_SCAN_LIMIT))
+            mft_records_by_path[resolved] = mft_records
+            mft_path_caches_by_volume[resolved.parent] = build_mft_bounded_path_cache(mft_records)
+    for path in candidate_paths:
+        # WHY: Only the $MFT/$UsnJrnl NTFS sources can yield rows here and the file name
+        # decides that, so every other path is skipped before its stat and before the
+        # one-realpath-per-component resolution below (previously one of each per file).
+        if not (is_native_mft_path(path) or is_native_usn_path(path)):
+            continue
+        if not path.is_file():
+            continue
+        resolved = path.resolve()
+        if resolved in seen:
+            continue
+        if is_native_mft_path(path):
+            mft_source_hashes = file_hashes(path)
+            inventory = build_mft_inventory_record(path, source_hashes=mft_source_hashes)
+            inventory.details.update(engine.provenance("mft"))
+            yield inventory
+            mft_records = mft_records_by_path.get(resolved) or parse_mft_record_headers(read_prefix(path, NATIVE_SCAN_LIMIT))
+            bounded_path_cache = mft_path_caches_by_volume.get(resolved.parent) or build_mft_bounded_path_cache(mft_records)
+            for index, record in enumerate(mft_records):
+                yield build_native_mft_record(
+                    path, record, index, bounded_path_cache,
+                    source_hashes=mft_source_hashes, resolved_source_path=str(resolved),
+                )
+            seen.add(resolved)
+        elif is_native_usn_path(path):
+            bounded_path_cache = nearest_mft_path_cache(path, mft_path_caches_by_volume)
+            usn_source_hashes = file_hashes(path)
+            inventory = build_usn_journal_inventory_record(path, bounded_path_cache, source_hashes=usn_source_hashes)
+            inventory.details.update(engine.provenance("usn"))
+            yield inventory
+            for index, record in enumerate(parse_usn_records(read_prefix(path, NATIVE_SCAN_LIMIT))):
+                yield build_native_usn_record(
+                    path, record, index, bounded_path_cache,
+                    source_hashes=usn_source_hashes, resolved_source_path=str(resolved),
+                )
+            seen.add(resolved)
+
+
+def is_native_mft_path(path: Path) -> bool:
+    return path.name.lower() == "$mft"
+
+
+def is_native_usn_path(path: Path) -> bool:
+    name = path.name.lower()
+    parent_blob = str(path.parent).lower()
+    return name in {"$j", "$usnjrnl"} or (name.endswith(".usn") and "usn" in parent_blob)
