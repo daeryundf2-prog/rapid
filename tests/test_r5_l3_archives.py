@@ -278,6 +278,30 @@ class IsoTests(unittest.TestCase):
         with self.assertRaises(IsoFormatError):
             list_iso(bad)
 
+    def iso_with_root(self, *records: bytes, sectors: int = 40) -> Path:
+        """A primary-only image whose root directory holds ``records`` after the two dot entries."""
+        image = bytearray(iso_image(joliet=False))
+        root = dir_record(b"\x00", 20, 2048, directory=True) + dir_record(b"\x01", 20, 2048, directory=True) + b"".join(records)
+        image[20 * 2048 : 21 * 2048] = root.ljust(2048, b"\x00")
+        path = self.base / "custom.iso"
+        path.write_bytes(bytes(image)[: sectors * 2048])
+        return path
+
+    def test_file_in_several_extents_is_one_entry(self) -> None:
+        """ECMA-119 9.1.6 bit 7: the record is not the final one of the file; a file over 4 GiB needs that."""
+        section = 0xFFFFF800
+        first = bytearray(dir_record(b"DISK.VHD;1", 30, section, directory=False))
+        first[25] |= 0x80
+        last = dir_record(b"DISK.VHD;1", 30 + section // 2048, 4096, directory=False)
+        listing = list_iso(self.iso_with_root(bytes(first), last, dir_record(b"Z.TXT;1", 31, 3, directory=False)))
+        self.assertEqual(
+            [(entry["name"], entry["uncompressed_size"], entry["extent_lba"], entry["extent_in_image"]) for entry in listing["entries"]],
+            [("DISK.VHD", section + 4096, 30, False), ("Z.TXT", 3, 31, True)],
+        )
+        self.assertEqual(listing["total_uncompressed_size"], section + 4096 + 3)
+        cut = list_iso(self.iso_with_root(bytes(first), dir_record(b"Z.TXT;1", 31, 3, directory=False)))
+        self.assertEqual([(entry["name"], entry["uncompressed_size"]) for entry in cut["entries"]], [("DISK.VHD", section), ("Z.TXT", 3)])
+
 
 class InventoryHookTests(unittest.TestCase):
     def test_archive_inventory_rows(self) -> None:

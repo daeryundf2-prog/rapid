@@ -188,9 +188,23 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                 break
             handle.seek(extent * block)
             data = handle.read(size)
+            open_sections: dict[str, object] | None = None
+            open_name = b""
             for child_extent, child_size, flags, recorded, raw_name in _records(data, block):
                 if raw_name in (b"\x00", b"\x01"):
                     continue
+                if open_sections is not None and raw_name == open_name:
+                    # WHY: ECMA-119 9.1.6: after a record with bit 7 set, the next one is a further extent of the same file.
+                    open_sections["compressed_size"] = open_sections["uncompressed_size"] = (
+                        int(open_sections["uncompressed_size"]) + child_size  # type: ignore[call-overload]
+                    )
+                    open_sections["extent_in_image"] = (
+                        bool(open_sections["extent_in_image"]) and child_extent * block + child_size <= image_size
+                    )
+                    if not flags & 0x80:
+                        open_sections = None
+                    continue
+                open_sections = None
                 name = _name(raw_name, is_joliet)
                 full = f"{parent}/{name}" if parent else name
                 is_dir = bool(flags & 0x02)
@@ -213,6 +227,8 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                         "extent_in_image": child_extent * block + child_size <= image_size,
                     }
                 )
+                if flags & 0x80 and not is_dir:
+                    open_sections, open_name = entries[-1], raw_name
                 if is_dir:
                     if depth + 1 > MAX_DEPTH:
                         notes.append("depth-cap-reached")
