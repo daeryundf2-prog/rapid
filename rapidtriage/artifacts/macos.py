@@ -42,7 +42,7 @@ LAUNCH_AGENT_DIRS = (
     ("Library", "LaunchDaemons"),
 )
 USER_TCC_DB = ("Library", "Application Support", "com.apple.TCC", "TCC.db")
-TCC_AUTH_VALUES = {0: False, 2: True, 3: "limited"}
+TCC_AUTH_VALUES = {0: False, 1: "unknown", 2: True, 3: "limited"}
 SYSTEM_TCC_DB = ("Library", "Application Support", "com.apple.TCC", "TCC.db")
 MACOS_NATIVE_TARGETS = (
     ("macos-unified-log-file", "macos-unified-log-native-inventory", ("private", "var", "db", "diagnostics"), {".tracev3", ".uuidtext", ".timesync"}),
@@ -514,18 +514,19 @@ def normalize_sqlite_value(value: object) -> object:
 
 
 def allowed_from_tcc(*, auth_value: object, allowed: object) -> bool | str:
-    """``access.auth_value`` (macOS 11): 0 denied, 1 unknown, 2 allowed, 3 limited; ``allowed`` before. ``""`` is unknown."""
+    """``access.auth_value`` (macOS 11): 0 denied, 1 unknown, 2 allowed, 3 limited; ``allowed`` (0 / 1) before.
+    A missing or undefined value is ``"unknown"``, never a denial."""
     if auth_value not in (None, ""):
         try:
-            return TCC_AUTH_VALUES.get(int(auth_value), "")
+            return TCC_AUTH_VALUES.get(int(auth_value), "unknown")
         except (TypeError, ValueError):
-            return ""
+            return "unknown"
     if allowed not in (None, ""):
         try:
             return bool(int(allowed))
         except (TypeError, ValueError):
-            return ""
-    return ""
+            return "unknown"
+    return "unknown"
 
 
 def isoformat_from_unix_seconds(value: object) -> str:

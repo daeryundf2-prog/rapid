@@ -212,7 +212,7 @@ class TccTests(_Temp):
                 ('kTCCServiceAppleEvents', 'com.example.c', NULL, NULL), ('kTCCServiceAppleEvents', 'com.example.d', 'junk', NULL);
             """,
         )
-        self.assertEqual([r["allowed"] for r in macos.extract_tcc_rows(new)], [True, False, "", ""])
+        self.assertEqual([r["allowed"] for r in macos.extract_tcc_rows(new)], [True, False, "unknown", "unknown"])
         self.assertEqual(macos.extract_tcc_rows(new)[0]["indirect_object_identifier"], "com.apple.finder")
 
     def test_unknown_and_limited_access_are_not_denials(self) -> None:
@@ -226,7 +226,7 @@ class TccTests(_Temp):
             """,
         )
         rows = macos.extract_tcc_rows(path)
-        self.assertEqual([(r["auth_value"], r["allowed"]) for r in rows], [(0, False), (1, ""), (2, True), (3, "limited"), (9, "")])
+        self.assertEqual([(r["auth_value"], r["allowed"]) for r in rows], [(0, False), (1, "unknown"), (2, True), (3, "limited"), (9, "unknown")])
         self.assertEqual([("permission-allowed" in macos.tcc_risk_flags(r)) for r in rows], [False, False, True, False, False])
 
     def test_a_denied_request_is_not_scored_as_a_grant(self) -> None:
