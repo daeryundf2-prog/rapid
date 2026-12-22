@@ -2,15 +2,33 @@
 
 from __future__ import annotations
 
-from pathlib import Path
+from collections.abc import Mapping
 
-from ..e01_native import ExtractProgress
+from .. import e01_native
+from ..e01_extract_engine import (
+    E01_CATALOG_FILE_NAME,
+    E01_PYTHON_EXTRACT_ENGINE_LABEL,
+    SELECTIVE_EXTRACT_SKIP_EXTENSIONS,
+    e01_selective_enabled,
+    extract_engine_metadata,
+    run_e01_catalog,
+)
+from ..e01_native import (
+    MAX_NATIVE_EXTRACT_FILES,
+    NATIVE_EXTRACT_FILES_CEILING,
+    NATIVE_MAX_EXTRACT_FILES_ENV,
+    NATIVE_MIN_FREE_GB_ENV,
+    NATIVE_MOUNT_STRATEGY,
+    ExtractProgress,
+)
 from .checkpoint import (
     build_e01_resume_status,
     build_tsk_recover_recovery_scope,
+    set_checkpoint_stage,
     write_e01_stage_checkpoint,
 )
-from .contract import E01_STAGE_CHECKPOINT_VERSION, E01ExtractionError
+from .context import ExtractionContext
+from .contract import E01ExtractionError
 from .partitions import (
     _enrich_native_partitions,
     build_partition_selection_metadata,
@@ -26,98 +44,33 @@ from .segments import describe_source_integrity, discover_e01_segments
 
 
 def _extract_e01_native_fallback(
+    context: ExtractionContext,
     *,
-    source_path: Path,
-    stage: Path,
-    mount_dir: Path,
-    extract_dir: Path,
-    checkpoint_path: Path,
-    source_signature: dict[str, object],
-    segment_set_profile: dict[str, object],
-    partition_start_sector: int | None,
-    tool_preflight: tuple[dict[str, object], ...],
-    missing_tools: list[str],
-    command_history: list[dict[str, object]],
-    engine_note: str = "fallback",
+    engine_note: str,
     on_progress: ExtractProgress | None = None,
 ) -> E01ExtractionResult:
-    """Recover files with pyewf + dissect.ntfs (in-process, no external tools)."""
-    from ..e01_extract_engine import (
-        E01_CATALOG_FILE_NAME,
-        E01_PYTHON_EXTRACT_ENGINE_LABEL,
-        SELECTIVE_EXTRACT_SKIP_EXTENSIONS,
-        e01_selective_enabled,
-        extract_engine_metadata,
-        run_e01_catalog,
-    )
-    from ..e01_native import (
-        MAX_NATIVE_EXTRACT_FILES,
-        NATIVE_EXTRACT_FILES_CEILING,
-        NATIVE_MAX_EXTRACT_FILES_ENV,
-        NATIVE_MIN_FREE_GB_ENV,
-        NATIVE_MOUNT_STRATEGY,
-        extract_e01_native,
-    )
+    """Recover files with pyewf + dissect.ntfs (in-process, no external tools).
 
-    recovery_scope = build_tsk_recover_recovery_scope()
-    recovery_scope = {
-        **recovery_scope,
-        "tool": "pyewf+dissect.ntfs",
-        "note": (
-            "Native Python decode path: pyewf reads the EWF segment set and "
-            "dissect.ntfs walks the selected NTFS partition (allocated tree "
-            "walk plus a best-effort deleted-record MFT sweep under "
-            "_deleted_mft/). Engineering-grade path; not a trusted-tool "
-            "substitute."
-        ),
-    }
-    checkpoint_payload: dict[str, object] = {
-        "profile_version": E01_STAGE_CHECKPOINT_VERSION,
-        "source_signature": source_signature,
-        "requested_start_sector": partition_start_sector,
-        "segment_set_profile": segment_set_profile,
-        "recovery_scope": recovery_scope,
-        "mount_strategy": NATIVE_MOUNT_STRATEGY,
-        "tool_inputs": {
-            "mount_tool": "pyewf",
-            "partition_tool": "native-mbr-gpt",
-            "recovery_tool": "dissect.ntfs",
-            "recovery_scope": recovery_scope,
-            "requested_start_sector": partition_start_sector,
-            "engine_note": engine_note,
-        },
-        "completed": False,
-        "resume_ready": False,
-        "stages": {
-            "dependency-preflight": {
-                "status": "completed",
-                "missing_tools": list(missing_tools),
-                "mount_strategy": NATIVE_MOUNT_STRATEGY,
-            },
-            "mount-ewf": {
-                "status": "completed",
-                "engine": "pyewf",
-            },
-        },
-        "command_history": command_history,
-    }
+    ``engine_note``: ``preferred`` (auto mode) or ``requested`` (native engine forced).
+    """
+    source_path, extract_dir = context.source_path, context.extract_dir
+    checkpoint_path, command_history = context.checkpoint_path, context.command_history
+    checkpoint_payload = _native_checkpoint_payload(context, engine_note)
+    recovery_scope = checkpoint_payload["recovery_scope"]
     write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
 
     try:
         segments = discover_e01_segments(source_path)
-        result = extract_e01_native(
+        result = e01_native.extract_e01_native(
             source_path,
             segments,
             extract_dir,
-            partition_start_sector=partition_start_sector,
-            system_dir=stage / "_system",
+            partition_start_sector=context.requested_start_sector,
+            system_dir=context.stage / "_system",
             on_progress=on_progress,
         )
     except Exception as exc:
-        checkpoint_payload["stages"] = {
-            **dict(checkpoint_payload.get("stages") or {}),
-            "native-filesystem-recovery": {"status": "failed", "error": str(exc)},
-        }
+        set_checkpoint_stage(checkpoint_payload, "native-filesystem-recovery", {"status": "failed", "error": str(exc)})
         write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
         raise E01ExtractionError(f"native E01 extraction failed: {exc}") from exc
 
@@ -128,7 +81,7 @@ def _extract_e01_native_fallback(
         partition_table,
         selected_start_sector=selected_start_sector,
         recommended_start_sector=recommended_sector,
-        requested_start_sector=partition_start_sector,
+        requested_start_sector=context.requested_start_sector,
     )
     marked = mark_selected_partition(
         partition_table,
@@ -139,18 +92,20 @@ def _extract_e01_native_fallback(
     # Present only when the Rust engine ran or a requested/attempted one fell back (e01_native).
     extract_engine = dict(result.get("extract_engine") or {})
     engine_label = "pyewf+rapid-extract(rust)" if extract_engine.get("active") == "rust" else E01_PYTHON_EXTRACT_ENGINE_LABEL
+    selected_partition = dict(result.get("selected_partition") or {})
+    byte_offset = int(selected_partition.get("byte_offset") or 0)
+    partition_size = int(selected_partition.get("size_bytes") or 0)
     # WHY: the catalog JSONL pass runs over the same segments/partition extraction used, written
     # next to `extract_dir` (never inside it, so collectors never walk it); run_e01_catalog's own
     # flag check keeps it off by default, and a failure here is recorded, never failing the run.
-    selected_partition = dict(result.get("selected_partition") or {})
     materialization = dict(result.get("materialization") or {})
     catalog_status = (
         dict(materialization["catalog"])
         if materialization.get("mode") == "lazy"
         else run_e01_catalog(
             segments=segments,
-            byte_offset=int(selected_partition.get("byte_offset") or 0),
-            size=int(selected_partition.get("size_bytes") or 0),
+            byte_offset=byte_offset,
+            size=partition_size,
             out_path=extract_dir.parent / E01_CATALOG_FILE_NAME,
         )
     )
@@ -168,13 +123,10 @@ def _extract_e01_native_fallback(
         from ..collection_index import register_e01_image_source
 
         register_e01_image_source(
-            extract_dir.parent, segments=segments,
-            partition_offset=int(selected_partition.get("byte_offset") or 0),
-            partition_size=int(selected_partition.get("size_bytes") or 0),
+            extract_dir.parent, segments=segments, partition_offset=byte_offset, partition_size=partition_size
         )
-    recovered_manifest = build_recovered_root_manifest(extract_dir)
     recovered_manifest = {
-        **recovered_manifest,
+        **build_recovered_root_manifest(extract_dir),
         "native_extraction_stats": stats,
         "engine": engine_label,
         **({"extract_engine": extract_engine} if extract_engine else {}),
@@ -201,9 +153,10 @@ def _extract_e01_native_fallback(
             "name_collisions_unresolved": stats.get("name_collisions_unresolved"),
         }
     )
+    set_checkpoint_stage(checkpoint_payload, "partition-enumeration", {"status": "completed", "engine": "native-mbr-gpt"})
+    set_checkpoint_stage(checkpoint_payload, "native-filesystem-recovery", {"status": "completed"})
     checkpoint_payload.update(
         {
-            "command_history": command_history,
             "partition_table": marked,
             "partition_selection": partition_selection,
             "completed": True,
@@ -212,43 +165,96 @@ def _extract_e01_native_fallback(
             "raw_image_path": str(source_path),
             "recovered_root_manifest": recovered_manifest,
             "recovered_inventory_fingerprint": recovered_inventory_fingerprint(recovered_manifest),
-            "stages": {
-                **dict(checkpoint_payload.get("stages") or {}),
-                "partition-enumeration": {"status": "completed", "engine": "native-mbr-gpt"},
-                "native-filesystem-recovery": {"status": "completed"},
-            },
         }
     )
     write_e01_stage_checkpoint(checkpoint_path, checkpoint_payload)
-    if engine_note == "preferred":
-        lead_warning = (
-            "pyewf + dissect.ntfs decoded the E01/Ex01 segment set in-process "
-            "(native engine preferred in auto mode). Validate recovered content "
-            "against case requirements; this is an engineering-grade path, not "
-            "a trusted-tool substitute."
-        )
-    elif engine_note == "requested":
-        lead_warning = (
-            "pyewf + dissect.ntfs decoded the E01/Ex01 segment set in-process "
-            "because the native engine was explicitly requested. Validate "
-            "recovered content against case requirements; this is an "
-            "engineering-grade path, not a trusted-tool substitute."
-        )
-    else:
-        lead_warning = (
-            "ewfmount/Sleuth Kit were unavailable; pyewf + dissect.ntfs decoded "
-            "the E01/Ex01 segment set natively. Validate recovered content "
-            "against case requirements; this is an engineering-grade path, not "
-            "a trusted-tool substitute."
-        )
     warnings = [
-        lead_warning,
+        _NATIVE_LEAD_WARNINGS[engine_note],
         "Native recovery walks the allocated NTFS tree and performs a "
         "best-effort deleted-record sweep; ADS streams, reparse targets, and "
         "encrypted volumes are not expanded.",
     ]
     if extract_engine.get("notice_ko"):
         warnings.append(str(extract_engine["notice_ko"]))
+    warnings.extend(_native_coverage_warnings(stats))
+    return E01ExtractionResult(
+        source_path=source_path,
+        stage_dir=context.stage,
+        mount_dir=context.mount_dir,
+        raw_image_path=source_path,
+        extract_dir=extract_dir,
+        partition_start_sector=selected_start_sector,
+        source_integrity=describe_source_integrity(source_path),
+        tool_preflight=tuple(context.tool_preflight),
+        partition_table=tuple(marked),
+        partition_selection=partition_selection,
+        command_history=tuple(command_history),
+        warnings=tuple(warnings),
+        resume_status=build_e01_resume_status(checkpoint_path, checkpoint_payload, resumed=False),
+        recovered_root_manifest=recovered_manifest,
+        segment_set_profile=context.segment_set_profile,
+        recovery_scope=recovery_scope,
+        mount_strategy=NATIVE_MOUNT_STRATEGY,
+    )
+
+
+def _native_checkpoint_payload(context: ExtractionContext, engine_note: str) -> dict[str, object]:
+    recovery_scope = {
+        **build_tsk_recover_recovery_scope(),
+        "tool": "pyewf+dissect.ntfs",
+        "note": (
+            "Native Python decode path: pyewf reads the EWF segment set and "
+            "dissect.ntfs walks the selected NTFS partition (allocated tree "
+            "walk plus a best-effort deleted-record MFT sweep under "
+            "_deleted_mft/). Engineering-grade path; not a trusted-tool "
+            "substitute."
+        ),
+    }
+    return context.checkpoint_payload(
+        recovery_scope=recovery_scope,
+        mount_strategy=NATIVE_MOUNT_STRATEGY,
+        tool_inputs={
+            "mount_tool": "pyewf",
+            "partition_tool": "native-mbr-gpt",
+            "recovery_tool": "dissect.ntfs",
+            "recovery_scope": recovery_scope,
+            "requested_start_sector": context.requested_start_sector,
+            "engine_note": engine_note,
+        },
+        stages={
+            "dependency-preflight": {
+                "status": "completed",
+                "missing_tools": list(context.missing_tools),
+                "mount_strategy": NATIVE_MOUNT_STRATEGY,
+            },
+            "mount-ewf": {
+                "status": "completed",
+                "engine": "pyewf",
+            },
+        },
+        command_history=context.command_history,
+    )
+
+
+_NATIVE_LEAD_WARNINGS = {
+    "preferred": (
+        "pyewf + dissect.ntfs decoded the E01/Ex01 segment set in-process "
+        "(native engine preferred in auto mode). Validate recovered content "
+        "against case requirements; this is an engineering-grade path, not "
+        "a trusted-tool substitute."
+    ),
+    "requested": (
+        "pyewf + dissect.ntfs decoded the E01/Ex01 segment set in-process "
+        "because the native engine was explicitly requested. Validate "
+        "recovered content against case requirements; this is an "
+        "engineering-grade path, not a trusted-tool substitute."
+    ),
+}
+
+
+def _native_coverage_warnings(stats: Mapping[str, object]) -> list[str]:
+    """What the walk did not write, or wrote under another name or time."""
+    warnings: list[str] = []
     if stats.get("truncated"):
         # The active cap, applied separately to the allocated tree and to the deleted-record
         # sweep: RAPIDTRIAGE_NATIVE_MAX_EXTRACT_FILES when set, else sized from the $MFT.
@@ -297,22 +303,4 @@ def _extract_e01_native_fallback(
             "the output drive refused it. Parser fields read from those copies' file times "
             "(source_file_mtime, ...) are not evidence times."
         )
-    return E01ExtractionResult(
-        source_path=source_path,
-        stage_dir=stage,
-        mount_dir=mount_dir,
-        raw_image_path=source_path,
-        extract_dir=extract_dir,
-        partition_start_sector=selected_start_sector,
-        source_integrity=describe_source_integrity(source_path),
-        tool_preflight=tuple(tool_preflight),
-        partition_table=tuple(marked),
-        partition_selection=partition_selection,
-        command_history=tuple(command_history),
-        warnings=tuple(warnings),
-        resume_status=build_e01_resume_status(checkpoint_path, checkpoint_payload, resumed=False),
-        recovered_root_manifest=recovered_manifest,
-        segment_set_profile=segment_set_profile,
-        recovery_scope=recovery_scope,
-        mount_strategy=NATIVE_MOUNT_STRATEGY,
-    )
+    return warnings

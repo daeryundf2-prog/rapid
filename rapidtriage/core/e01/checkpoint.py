@@ -83,6 +83,10 @@ def write_e01_stage_checkpoint(path: Path, payload: Mapping[str, object]) -> Non
     temp_path.replace(path)
 
 
+def set_checkpoint_stage(payload: dict[str, object], name: str, row: Mapping[str, object]) -> None:
+    payload["stages"] = {**dict(payload.get("stages") or {}), name: row}
+
+
 def tsk_recover_tool_inputs_match(tool_inputs: Mapping[str, object]) -> bool:
     recovery_scope = tool_inputs.get("recovery_scope")
     if not isinstance(recovery_scope, Mapping):

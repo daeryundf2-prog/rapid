@@ -1,0 +1,35 @@
+"""Inputs one E01/Ex01 extraction shares across its stages."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+
+from .contract import E01_STAGE_CHECKPOINT_VERSION
+
+
+@dataclass(frozen=True)
+class ExtractionContext:
+    source_path: Path
+    stage: Path
+    mount_dir: Path
+    extract_dir: Path
+    checkpoint_path: Path
+    source_signature: dict[str, object]
+    segment_set_profile: dict[str, object]
+    requested_start_sector: int | None
+    tool_preflight: list[dict[str, object]]
+    missing_tools: list[str]
+    command_history: list[dict[str, object]]
+
+    def checkpoint_payload(self, **fields: object) -> dict[str, object]:
+        """A checkpoint of a run that has not completed yet, with the run's own ``fields``."""
+        return {
+            "profile_version": E01_STAGE_CHECKPOINT_VERSION,
+            "source_signature": self.source_signature,
+            "requested_start_sector": self.requested_start_sector,
+            "segment_set_profile": self.segment_set_profile,
+            "completed": False,
+            "resume_ready": False,
+            **fields,
+        }
