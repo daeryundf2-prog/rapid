@@ -388,5 +388,20 @@ class TimestampRuleTests(unittest.TestCase):
         self.assertEqual(backdated["anomaly_indicators"], ["created_at:sia-earlier-than-fna"])
 
 
+class UsnPathClaimTests(unittest.TestCase):
+    def test_path_below_an_unknown_folder_is_not_complete(self) -> None:
+        """The parent "reports" is in the scan, its own parent (record 9000) is not: \\reports\\a.txt has no known start."""
+        specs = [
+            synth.MftSpec(50, sequence=4, directory=True, names=[("reports", synth.WIN32, synth.reference(9_000, 1))]),
+            synth.MftSpec(60, sequence=7, names=[("a.txt", synth.WIN32, synth.reference(50, 4))]),
+        ]
+        cache = filesystem.build_mft_bounded_path_cache(filesystem.parse_mft_record_headers(synth.build_mft(specs)))
+        for name in ("a.txt", "earlier name.txt"):
+            (record,) = filesystem.parse_usn_record_scan(synth.usn_v2(name, 0x100, synth.reference(60, 7), synth.reference(50, 4), 0, synth.ticks(1)))["records"]
+            found = filesystem.usn_bounded_mft_path_correlation(record, cache)
+            with self.subTest(name=name):
+                self.assertEqual((found["path_candidate"], found["complete_within_bounded_mft_cache"]), (f"\\reports\\{name}", False))
+
+
 if __name__ == "__main__":
     unittest.main()

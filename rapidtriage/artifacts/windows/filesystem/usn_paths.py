@@ -101,6 +101,7 @@ def usn_bounded_mft_path_correlation(
     current_is_record_state = current_name_match is not False and current_parent_match is not False
     path_candidate = ""
     source = "none"
+    used: Mapping[str, object] | None = None
     status = "no-mft-path-cache-attached" if not mft_path_cache else "no-matching-frn-in-bounded-mft-cache"
     # A historical path through the parent is only valid when the parent slot
     # still holds the same generation; otherwise the current path is a later
@@ -114,10 +115,12 @@ def usn_bounded_mft_path_correlation(
     ):
         path_candidate = str(current.get("path") or "")
         source = "file-reference-cache"
+        used = current
         status = "matched-file-reference-cache"
     elif isinstance(parent, Mapping) and parent.get("path") and file_name and not parent_sequence_mismatch:
         path_candidate = f"{str(parent['path']).rstrip(chr(92))}\\{file_name}"
         source = "parent-reference-cache-plus-usn-name"
+        used = parent
         status = "combined-parent-cache-and-usn-name"
     elif isinstance(parent, Mapping) and parent.get("path") and not parent_sequence_mismatch:
         path_candidate = str(parent.get("path") or "")
@@ -156,10 +159,7 @@ def usn_bounded_mft_path_correlation(
         "parent_reference_cache_hit": isinstance(parent, Mapping),
         "cache_entry_count": len(mft_path_cache),
         "file_reference_link": file_reference_link,
-        "complete_within_bounded_mft_cache": status in {
-            "matched-file-reference-cache",
-            "combined-parent-cache-and-usn-name",
-        },
+        "complete_within_bounded_mft_cache": used is not None and used.get("complete_within_bounded_scan") is True,
         "current_mft_path": dict(current or {}),
         "parent_mft_path": dict(parent or {}),
         "commercial_grade_ready": False,
