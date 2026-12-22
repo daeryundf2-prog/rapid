@@ -1189,20 +1189,6 @@ def case_search_scan_candidate_limit(limit: int) -> int:
     return min(CASE_DB_SEARCH_SCAN_ROW_LIMIT, requested)
 
 
-def dedupe_matches(matches: list[dict[str, object]], *, limit: int) -> list[dict[str, object]]:
-    output = []
-    seen: set[tuple[str, str]] = set()
-    for match in matches:
-        key = (str(match.get("target_type") or ""), str(match.get("target_id") or ""))
-        if key in seen:
-            continue
-        seen.add(key)
-        output.append(match)
-        if limit and len(output) >= limit:
-            break
-    return output
-
-
 def artifact_fts_has_rows(connection: sqlite3.Connection, case_id: str) -> bool:
     try:
         row = connection.execute(

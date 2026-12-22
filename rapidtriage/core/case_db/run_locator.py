@@ -45,7 +45,6 @@ from .helpers import normalize_path_for_db
 ARTIFACT_LOCATOR_KEY = "source_locator"
 INDICATOR_PARSER_NAME = "rapidtriage-indicators"
 SCANNER_COVERAGE = "local-rule-ioc-scanner"
-LOCATOR_COLLECTIONS = ("files", "docs", "timeline", "indicators", "artifacts")
 # Longest row ordinal a locator may carry (``/events/<n>``): far above any run's row count.
 MAX_ORDINAL_DIGITS = 12
 # Search-hit sources -> grid collection.

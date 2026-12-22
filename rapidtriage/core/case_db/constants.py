@@ -44,29 +44,10 @@ CHAIN_OF_CUSTODY_GAP_ID = "#86"
 CUSTODY_REPORT_GRADE_VALIDATION_PLAN_VERSION = "custody-report-grade-validation-plan-v1"
 
 
-CUSTODY_REPORT_GRADE_BLOCKERS = [
-    "trusted-custody-event-manifest-diff-missing",
-    "signed-custody-handoff-required",
-    "acquisition-device-metadata-required",
-    "write-blocker-metadata-required",
-    "lab-custody-policy-required",
-]
-
-
 ACQUISITION_HASH_GAP_ID = "#87"
 
 
 ACQUISITION_HASH_REPORT_GRADE_VALIDATION_PLAN_VERSION = "acquisition-hash-report-grade-validation-plan-v1"
-
-
-ACQUISITION_HASH_REPORT_GRADE_BLOCKERS = [
-    "trusted-acquisition-hash-manifest-diff-missing",
-    "whole-device-acquisition-hash-required",
-    "source-hash-completeness-required",
-    "write-blocker-metadata-required",
-    "operator-acquisition-log-required",
-    "hash-tool-version-capture-required",
-]
 
 
 IMMUTABLE_AUDIT_GAP_ID = "#88"
@@ -75,30 +56,10 @@ IMMUTABLE_AUDIT_GAP_ID = "#88"
 IMMUTABLE_AUDIT_REPORT_GRADE_VALIDATION_PLAN_VERSION = "immutable-audit-report-grade-validation-plan-v1"
 
 
-IMMUTABLE_AUDIT_REPORT_GRADE_BLOCKERS = [
-    "trusted-audit-hash-chain-manifest-diff-missing",
-    "database-level-audit-append-only-required",
-    "external-audit-chain-notarization-required",
-    "signed-audit-export-bundle-required",
-    "multi-user-identity-binding-required",
-    "audit-retention-policy-required",
-]
-
-
 REPORT_REPRODUCIBILITY_GAP_ID = "#89"
 
 
 REPORT_REPRODUCIBILITY_REPORT_GRADE_VALIDATION_PLAN_VERSION = "report-reproducibility-report-grade-validation-plan-v1"
-
-
-REPORT_REPRODUCIBILITY_REPORT_GRADE_BLOCKERS = [
-    "trusted-report-replay-manifest-diff-missing",
-    "cross-platform-byte-for-byte-replay-required",
-    "same-input-repeat-run-log-required",
-    "report-template-version-lock-required",
-    "volatile-field-normalization-review-required",
-    "release-build-replay-evidence-required",
-]
 
 
 SOURCE_PROVENANCE_GAP_ID = "#90"

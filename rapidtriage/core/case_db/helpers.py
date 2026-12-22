@@ -15,25 +15,11 @@ from ..textnorm import normalize_nfc, normalize_search_term, normalize_search_te
 from .base import (
     CaseDatabaseError,
 )
-from .schema import (
-    list_tables,
-)
 
 
 def count_rows(connection: sqlite3.Connection, table_name: str, case_id: str) -> int:
     row = connection.execute(f"SELECT COUNT(*) AS count FROM {table_name} WHERE case_id = ?", (case_id,)).fetchone()
     return int(row["count"]) if row is not None else 0
-
-
-def require_tables(connection: sqlite3.Connection, table_names: Iterable[str]) -> None:
-    existing = set(list_tables(connection))
-    missing = sorted(set(table_names) - existing)
-    if missing:
-        raise CaseDatabaseError(f"case DB is missing required tables: {', '.join(missing)}")
-
-
-def row_to_dict(row: Mapping[str, object]) -> dict[str, object]:
-    return {key: row[key] for key in row.keys()}
 
 
 def read_output(outputs: Mapping[str, object], name: str) -> dict[str, object]:
