@@ -216,7 +216,7 @@ class VolumeRowAnalysisTests(unittest.TestCase):
             }
             return {"outputs": outputs, "extraction_status": "partial", "partition": {"start_sector": 2048}, "skipped": []}
 
-        with patch.object(analysis_kinds, "NTFS_EXTRACTOR", fake_extract):
+        with patch.object(analysis_kinds.ntfs_meta, "NTFS_EXTRACTOR", fake_extract):
             state = self.run_analysis()
         details = self.assert_volume_row(state)
         self.assertTrue(details["boot_source_path"].endswith("$Boot"))
@@ -268,7 +268,7 @@ class VolumeRowAnalysisTests(unittest.TestCase):
         def no_tools(*_args, **_kwargs):
             raise NTFSMetadataError("missing Sleuth Kit tools: mmls, fls, icat")
 
-        with patch.object(analysis_kinds, "NTFS_EXTRACTOR", no_tools):
+        with patch.object(analysis_kinds.ntfs_meta, "NTFS_EXTRACTOR", no_tools):
             state = self.run_analysis({"image_path": str(image.path)})
             failed = self.run_analysis()  # the run's disk.E01 is not a readable image
         self.assertEqual(state["status"], "completed", state)

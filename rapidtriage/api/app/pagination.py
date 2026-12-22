@@ -14,6 +14,7 @@ from .constants import (
     PAGINATION_TRUSTED_TOOLS,
     VIEWER_WORKFLOW_GAP_IDS,
 )
+from .helpers import ascii_json_sha256
 from .jsonl_records import iter_artifact_records
 from .viewer_core import (
     build_cursor_api_coverage_manifest,
@@ -183,7 +184,7 @@ def build_pagination_cursor_manifest(
         "previous_cursor": previous_cursor,
         "has_more": bool(has_more),
     }
-    page_window_id = hashlib.sha256(json.dumps(page_window_core, sort_keys=True).encode("utf-8")).hexdigest()
+    page_window_id = ascii_json_sha256(page_window_core)
     endpoint_id = hashlib.sha256(f"pagination:{collection_name}".encode()).hexdigest()
     manifest_core = {
         "profile": "pagination-cursor-manifest-v1",
@@ -209,7 +210,7 @@ def build_pagination_cursor_manifest(
         "commercial_gap_ids": [VIEWER_WORKFLOW_GAP_IDS["pagination"]],
         "commercial_claim_allowed": False,
     }
-    manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
+    manifest_hash = ascii_json_sha256(manifest_core)
     return {**manifest_core, "manifest_hash": manifest_hash}
 
 
@@ -249,7 +250,7 @@ def build_pagination_cursor_report_grade_validation_plan(
             "slot_id": "cursor-token-hashes",
             "status": "ready",
             "evidence_ref": "pagination_manifest.cursor_token_hashes",
-            "evidence_hash": hashlib.sha256(json.dumps(cursor_hashes, sort_keys=True).encode("utf-8")).hexdigest(),
+            "evidence_hash": ascii_json_sha256(cursor_hashes),
             "description": "Cursor, next cursor, and previous cursor tokens are hash-recorded without exposing opaque tokens as evidence values.",
         },
         {
@@ -280,9 +281,7 @@ def build_pagination_cursor_report_grade_validation_plan(
             "slot_id": "snapshot-limitation-disclosure",
             "status": "ready",
             "evidence_ref": "pagination_manifest.snapshot_policy",
-            "evidence_hash": hashlib.sha256(
-                json.dumps(pagination_manifest.get("snapshot_policy") or {}, sort_keys=True).encode("utf-8")
-            ).hexdigest(),
+            "evidence_hash": ascii_json_sha256(pagination_manifest.get("snapshot_policy") or {}),
             "description": "Offset-compatible cursors disclose that they are not snapshot-isolated database cursors.",
         },
     ]
@@ -351,7 +350,7 @@ def build_pagination_cursor_report_grade_validation_plan(
         "ready_for_court_report": False,
         "report_use_warning": "Use as internal cursor-page evidence only until snapshot cursors, trusted diffs, endpoint-wide compatibility, and large-case latency evidence are attached.",
     }
-    validation_plan_sha256 = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_sha256 = ascii_json_sha256(plan_core)
     return {
         **plan_core,
         "validation_plan_sha256": validation_plan_sha256,

@@ -459,7 +459,7 @@ class TriageFlagsApiTests(unittest.TestCase):
         with (
             TestClient(producer, headers={"X-RapidTriage-Token": TOKEN}) as client,
             patch.object(triage_engine, "run_triage_flags", wait_before_scan),
-            patch.object(analyses, "write_terminal_json", wait_before_save),
+            patch.object(analyses.context, "write_terminal_json", wait_before_save),
             patch.object(triage_flags, "SOURCE_CACHE_TTL_SECONDS", 60),
         ):
             try:
