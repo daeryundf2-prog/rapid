@@ -39,12 +39,16 @@ def split_export_key(key: str) -> tuple[str, str, str, str] | None:
     return None
 
 
+def unescape_reg_string(text: str) -> str:
+    """Text of a quoted ``.reg`` name or string: ``\\\\`` is one backslash and ``\\"`` one quote."""
+    return re.sub(r'\\([\\"])', r"\1", text)
+
+
 def decode_export_value(raw: str) -> object:
     """A ``.reg`` value literal as the hive reader would decode it (str, int, list, bytes)."""
     value = raw.strip()
     if value.startswith('"'):
-        body = value[1:-1] if value.endswith('"') and len(value) >= 2 else value[1:]
-        return body.replace('\\"', '"').replace("\\\\", "\\")
+        return unescape_reg_string(value[1:-1] if value.endswith('"') and len(value) >= 2 else value[1:])
     lowered = value.casefold()
     if lowered.startswith("dword:"):
         try:
@@ -127,7 +131,7 @@ def iter_export_keys(
             match = re.match(r'^"((?:[^"\\]|\\.)*)"=(.*)$', stripped)
             if not match:
                 continue
-            name, literal = match.group(1).replace('\\"', '"').replace("\\\\", "\\"), match.group(2)
+            name, literal = unescape_reg_string(match.group(1)), match.group(2)
         else:
             continue
         if literal.strip() == "-":

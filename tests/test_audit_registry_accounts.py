@@ -204,5 +204,27 @@ class ExportedAccountControlTests(unittest.TestCase):
                 self.assertNotIn("LOCKOUT", account["uac_flags"])
 
 
+class ExportedNameEscapeTests(unittest.TestCase):
+    def test_backslashes_of_names_and_strings_are_escaped(self) -> None:
+        """Microsoft Learn, "Distributing Registry Changes": a backslash in a .reg name or string is written twice."""
+        from rapidtriage.artifacts.windows.os_account.reg_hints import (
+            parse_registry_hints,
+        )
+
+        hints = parse_registry_hints(
+            "Windows Registry Editor Version 5.00\r\n\r\n"
+            "[HKEY_LOCAL_MACHINE\\SYSTEM\\MountedDevices]\r\n"
+            '"\\\\DosDevices\\\\E:"=hex:01,02,03,04,00,00,10,00,00,00,00,00\r\n'
+            '"\\\\??\\\\Volume{a03fc990-3c72-11f0-90f3-8cb0e992a14a}"=hex:01,02,03,04,00,00,10,00,00,00,00,00\r\n\r\n'
+            "[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Agent]\r\n"
+            '"ImagePath"="\\"C:\\\\Program Files\\\\Agent\\\\agent.exe\\" -k"\r\n'
+        )
+        devices = hints["mounted_devices"].values()
+        self.assertEqual([device["drive_letter"] for device in devices if device["drive_letter"]], ["\\DosDevices\\E:"])
+        self.assertIn("\\??\\Volume{a03fc990-3c72-11f0-90f3-8cb0e992a14a}", [device["volume_guid"] for device in devices])
+        (service,) = hints["services"].values()
+        self.assertEqual(service["image_path"], '"C:\\Program Files\\Agent\\agent.exe" -k')
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -68,6 +68,7 @@ from .reg_export import (
     iter_export_keys,
     read_export_lines,
     read_export_snapshot,
+    unescape_reg_string,
 )
 from .rows import TIMESTAMP_KINDS, DepthRow, DepthStats
 from .sources import ExportKeySource, HiveKeySource, KeyView, RegistryValueMap
@@ -115,4 +116,5 @@ __all__ = [
     "startup_approved_rows",
     "startup_approved_state",
     "systemtime_text",
+    "unescape_reg_string",
 ]

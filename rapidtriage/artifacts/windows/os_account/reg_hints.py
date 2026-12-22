@@ -6,6 +6,7 @@ import copy
 import hashlib
 import re
 
+from ..registry_depth import unescape_reg_string
 from .constants import PROFILE_LIST_KEY, SAM_DOMAINS
 from .keys import (
     account_name_from_key,
@@ -339,7 +340,7 @@ def parse_reg_value(line: str, key: str = "", *, ansi: bool = False) -> tuple[st
     if "=" not in line:
         return "", ""
     raw_name, raw_value = line.split("=", 1)
-    name = raw_name.strip().strip('"')
+    name = unescape_reg_string(raw_name.strip().strip('"'))
     value = raw_value.strip()
     # reg.exe encodes a SAM Names RID in the default value's registry type.
     if raw_name.strip() == "@" and account_name_from_key(key) and is_sam_user_key(key):
@@ -347,7 +348,7 @@ def parse_reg_value(line: str, key: str = "", *, ansi: bool = False) -> tuple[st
         if rid_type:
             return name, str(int(rid_type[1], 16))
     if value.startswith('"') and value.endswith('"'):
-        value = value[1:-1]
+        value = unescape_reg_string(value[1:-1])
     elif value.lower().startswith("hex(2):"):
         # WHY: Format rule: a REGEDIT4 export writes REG_EXPAND_SZ in the ANSI code page, a version 5.00 export in UTF-16LE.
         value = decode_reg_expand_sz(value[7:], "cp949" if ansi else "utf-16le")
