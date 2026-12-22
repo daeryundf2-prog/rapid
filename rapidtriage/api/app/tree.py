@@ -389,7 +389,6 @@ def _case_bookmark_count(store: RunJobStore, run_id: str) -> int:
 
 LIVE_MESSAGE = "처리 작업 진행 중 · 완료된 그룹만 표시 · 검색/타임라인은 마무리 후"
 LIVE_STOPPED_MESSAGE = "처리 작업이 끝나지 않았습니다 · 완료된 그룹만 표시 · 이어서 실행하면 나머지를 처리합니다"
-LIVE_READABLE_TASK_STATUSES = frozenset({"completed", "partial"})
 TASK_STATE_REASONS = {
     "skipped": "건너뜀",
     "cancelled": "취소됨",

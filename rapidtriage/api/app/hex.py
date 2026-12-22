@@ -279,6 +279,17 @@ def hex_range_review_link_profile(package: Mapping[str, object]) -> dict[str, ob
     return {**profile, "profile_hash": stable_payload_sha256({**profile, "core": core})}
 
 
+def _hex_row_entry(row: Mapping[str, object]) -> dict[str, object]:
+    """A hex row as a manifest lists it, with its row hash."""
+    row_core = {
+        "offset": row.get("offset"),
+        "offset_hex": str(row.get("offset_hex") or ""),
+        "hex": str(row.get("hex") or ""),
+        "ascii_sha256": hashlib.sha256(str(row.get("ascii") or "").encode("utf-8", errors="replace")).hexdigest(),
+    }
+    return {**row_core, "row_hash": stable_payload_sha256(row_core)}
+
+
 def build_hex_preview_manifest(
     *,
     source_path: Path,
@@ -287,15 +298,7 @@ def build_hex_preview_manifest(
     truncated: bool,
     range_profile: Mapping[str, object],
 ) -> dict[str, object]:
-    row_entries: list[dict[str, object]] = []
-    for row in rows[:256]:
-        row_core = {
-            "offset": row.get("offset"),
-            "offset_hex": str(row.get("offset_hex") or ""),
-            "hex": str(row.get("hex") or ""),
-            "ascii_sha256": hashlib.sha256(str(row.get("ascii") or "").encode("utf-8", errors="replace")).hexdigest(),
-        }
-        row_entries.append({**row_core, "row_hash": stable_payload_sha256(row_core)})
+    row_entries = [_hex_row_entry(row) for row in rows[:256]]
     manifest_core: dict[str, object] = {
         "manifest_version": "hex-preview-source-locator-manifest-v1",
         "item_number": 53,
@@ -461,15 +464,7 @@ def build_hex_range_proof_manifest(
     include_source_hashes: bool,
     citation_id: str,
 ) -> dict[str, object]:
-    row_entries: list[dict[str, object]] = []
-    for row in rows:
-        row_core = {
-            "offset": row.get("offset"),
-            "offset_hex": str(row.get("offset_hex") or ""),
-            "hex": str(row.get("hex") or ""),
-            "ascii_sha256": hashlib.sha256(str(row.get("ascii") or "").encode("utf-8", errors="replace")).hexdigest(),
-        }
-        row_entries.append({**row_core, "row_hash": stable_payload_sha256(row_core)})
+    row_entries = [_hex_row_entry(row) for row in rows]
     manifest_core: dict[str, object] = {
         "manifest_version": "hex-range-proof-manifest-v1",
         "item_number": 53,

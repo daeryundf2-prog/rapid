@@ -114,6 +114,7 @@ MATCH_METHOD_NONE = "none"
 
 
 def ntfs_path_key(value: object) -> str:
+    """NFC + casefold path key with ``/`` separators (no leading separator)."""
     text = unicodedata.normalize("NFC", str(value or "")).replace("\\", "/").casefold()
     return text.strip("/")
 

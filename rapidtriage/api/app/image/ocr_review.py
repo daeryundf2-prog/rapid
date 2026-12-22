@@ -143,6 +143,54 @@ def build_source_ocr_queue_page_manifest(
     return {**manifest_core, "manifest_hash": stable_payload_sha256(manifest_core)}
 
 
+def _korean_ocr_gates(
+    source_path: Path,
+    details: Mapping[str, object],
+    workflow: Mapping[str, object],
+    ocr_sidecar: Mapping[str, object],
+    translation_sidecar: Mapping[str, object],
+) -> list[Mapping[str, object]]:
+    """The Korean OCR gates of the image record, or one built from its workflow and sidecars."""
+    recorded = [
+        gate
+        for gate in details.get("core_accuracy_gates", [])
+        if isinstance(gate, Mapping) and str(gate.get("gap_id")) == VIEWER_WORKFLOW_GAP_IDS["korean_ocr"]
+    ]
+    if recorded:
+        return recorded
+    return [
+        build_accuracy_gate(
+            59,
+            satisfied_checks=[
+                "Korean language hinting" if workflow.get("language_hints") else "workflow profile emitted",
+                "translation sidecar import" if translation_sidecar else "translation requirement disclosed",
+                "human translation validation warning",
+            ],
+            evidence_refs=[
+                f"source_path:{source_path}",
+                f"ocr_sidecar:{ocr_sidecar.get('source_path', '')}",
+                f"translation_sidecar:{translation_sidecar.get('source_path', '')}",
+            ],
+        )
+    ]
+
+
+def _uplift_with_validation_plan(recorded: object, validation_plan: Mapping[str, object]) -> dict[str, object]:
+    """The image record's uplift evidence with this review's validation plan in its controls."""
+    commercial_uplift = dict(recorded) if isinstance(recorded, Mapping) else {}
+    if commercial_uplift:
+        controls = (
+            dict(commercial_uplift.get("large_data_controls"))
+            if isinstance(commercial_uplift.get("large_data_controls"), Mapping)
+            else {}
+        )
+        controls["source_ocr_translation_report_grade_validation_plan_hash"] = validation_plan["validation_plan_sha256"]
+        controls["source_ocr_translation_report_grade_ready_slot_count"] = validation_plan["ready_slot_count"]
+        controls["source_ocr_translation_report_grade_blocking_slot_count"] = validation_plan["blocking_slot_count"]
+        commercial_uplift["large_data_controls"] = controls
+    return commercial_uplift
+
+
 def build_source_ocr_translation_package(*, run_id: str, source_path: Path, include_text: bool) -> dict[str, object]:
     try:
         from ....artifacts.media import (
@@ -199,43 +247,9 @@ def build_source_ocr_translation_package(*, run_id: str, source_path: Path, incl
         review_manifest=review_manifest,
         trusted_diffs=trusted_diffs,
     )
-    core_gates = [
-        gate
-        for gate in details.get("core_accuracy_gates", [])
-        if isinstance(gate, Mapping) and str(gate.get("gap_id")) == VIEWER_WORKFLOW_GAP_IDS["korean_ocr"]
-    ]
-    if not core_gates:
-        core_gates = [
-            build_accuracy_gate(
-                59,
-                satisfied_checks=[
-                    "Korean language hinting" if workflow.get("language_hints") else "workflow profile emitted",
-                    "translation sidecar import" if translation_sidecar else "translation requirement disclosed",
-                    "human translation validation warning",
-                ],
-                evidence_refs=[
-                    f"source_path:{source_path}",
-                    f"ocr_sidecar:{ocr_sidecar.get('source_path', '')}",
-                    f"translation_sidecar:{translation_sidecar.get('source_path', '')}",
-                ],
-            )
-        ]
+    core_gates = _korean_ocr_gates(source_path, details, workflow, ocr_sidecar, translation_sidecar)
     core_gates = augment_ocr_translation_core_gates(core_gates, review_manifest, validation_plan=validation_plan)
-    commercial_uplift = (
-        dict(details.get("commercial_uplift_evidence"))
-        if isinstance(details.get("commercial_uplift_evidence"), Mapping)
-        else {}
-    )
-    if commercial_uplift:
-        controls = (
-            dict(commercial_uplift.get("large_data_controls"))
-            if isinstance(commercial_uplift.get("large_data_controls"), Mapping)
-            else {}
-        )
-        controls["source_ocr_translation_report_grade_validation_plan_hash"] = validation_plan["validation_plan_sha256"]
-        controls["source_ocr_translation_report_grade_ready_slot_count"] = validation_plan["ready_slot_count"]
-        controls["source_ocr_translation_report_grade_blocking_slot_count"] = validation_plan["blocking_slot_count"]
-        commercial_uplift["large_data_controls"] = controls
+    commercial_uplift = _uplift_with_validation_plan(details.get("commercial_uplift_evidence"), validation_plan)
     return {
         "command": "source-ocr-translation",
         "profile_version": "source-ocr-translation-review-v1",

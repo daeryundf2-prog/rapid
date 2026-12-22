@@ -23,28 +23,23 @@ from ..analyses import (
     RunScope,
     analyses_root,
 )
+from ..files_ntfs import ntfs_path_key
 from ..jsonl_records import iter_artifact_records, iter_jsonl_records
 from .base import _Options
 
 
-def _row_path_key(value: object) -> str:
-    """NFC + casefold path key with ``/`` separators (no leading separator)."""
-    text = unicodedata.normalize("NFC", str(value or "")).replace("\\", "/").casefold()
-    return text.strip("/")
-
-
 def _row_path_keys(value: object) -> list[str]:
-    """``_row_path_key`` of ``value`` as given and, for an absolute path, of its resolved form.
+    """``ntfs_path_key`` of ``value`` as given and, for an absolute path, of its resolved form.
 
     Rows record paths as their walk saw them (resolved roots), older rows and
     callers may spell the same file through a symlinked directory or a
     Windows 8.3 short name: both spellings must find the same stored result.
     """
-    keys = [_row_path_key(value)]
+    keys = [ntfs_path_key(value)]
     text = str(value or "")
     if text and os.path.isabs(text):
         try:
-            resolved = _row_path_key(Path(text).resolve())
+            resolved = ntfs_path_key(Path(text).resolve())
         except (OSError, RuntimeError, ValueError):
             resolved = None
         if resolved is not None and resolved not in keys:

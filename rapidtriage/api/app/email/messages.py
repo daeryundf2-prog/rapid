@@ -63,11 +63,6 @@ def read_bounded_email_bytes(source_path: Path, *, max_bytes: int | None = None)
     return raw, diagnostics
 
 
-def parse_mbox_messages(source_path: Path) -> list[email.message.EmailMessage]:
-    sources, _diagnostics = parse_mbox_messages_with_diagnostics(source_path)
-    return [source.message for source in sources]
-
-
 def parse_mbox_messages_with_diagnostics(source_path: Path) -> tuple[list[EmailSource], dict[str, object]]:
     raw, diagnostics = read_bounded_email_bytes(source_path)
     separators = list(re.finditer(rb"(?m)^From .*$", raw))
@@ -120,11 +115,6 @@ def read_email_messages_with_diagnostics(source_path: Path, suffix: str) -> tupl
         )
         return [EmailSource(email.message_from_bytes(parse_raw, policy=policy.default), parse_raw, 0)], diagnostics
     return parse_mbox_messages_with_diagnostics(source_path)
-
-
-def read_email_messages(source_path: Path, suffix: str) -> list[email.message.EmailMessage]:
-    sources, _diagnostics = read_email_messages_with_diagnostics(source_path, suffix)
-    return [source.message for source in sources]
 
 
 # A URL in a mail body: RFC 3986 characters only, so prose glued to it (Korean particles such as
