@@ -33,6 +33,7 @@ from .e01.workflow_records import (
     recovered_file_count,
     sector_offset_arguments,
     split_evidence_slots,
+    table_sector_size,
     trusted_workflow_diff_command,
     validation_command,
 )
@@ -410,7 +411,7 @@ def build_virtual_disk_report_grade_validation_plan(
         source,
         converted_raw,
         output_root,
-        start_sector=expected_partition_start_sector,
+        offset=sector_offset_arguments(expected_partition_start_sector, table_sector_size(partition_rows)),
         converted_hashed=bool(converted_row.get("sha256")),
     )
     evidence_slots = _virtual_disk_evidence_slots(
@@ -476,7 +477,7 @@ def _virtual_disk_validation_commands(
     converted_raw: Path,
     output_root: Path,
     *,
-    start_sector: int | None,
+    offset: Sequence[str],
     converted_hashed: bool,
 ) -> list[dict[str, object]]:
     nested_status = "pending-run" if converted_hashed else "pending-conversion"
@@ -524,18 +525,18 @@ def _virtual_disk_validation_commands(
         ),
         validation_command(
             "trusted-filesystem-stats",
-            ["fsstat", *sector_offset_arguments(start_sector), str(converted_raw)],
+            ["fsstat", *offset, str(converted_raw)],
             purpose="Preserve filesystem metadata transcript for the selected converted-RAW partition.",
             expected_output=str(output_root / "fsstat-selected-filesystem.txt"),
             trusted_tool=True,
-            status="pending-partition-selection" if start_sector is None else "pending-run",
+            status="pending-partition-selection" if not offset else "pending-run",
         ),
         validation_command(
             "read-only-recovery",
             [
                 "tsk_recover",
                 *TSK_RECOVER_SCOPE_FLAGS,
-                *sector_offset_arguments(start_sector),
+                *offset,
                 str(converted_raw),
                 str(output_root / "filesystem"),
             ],

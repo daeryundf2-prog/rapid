@@ -55,7 +55,7 @@ from .tools import (
     tsk_recover_timeout_seconds,
     unmount_e01_mount,
 )
-from .workflow_records import sector_offset_arguments
+from .workflow_records import sector_offset_arguments, table_sector_size
 
 EWFMOUNT_STRATEGY = "ewfmount-fuse"
 DIRECT_EWF_STRATEGY = "sleuthkit-direct-ewf"
@@ -250,7 +250,7 @@ def extract_e01_external(
             extract_dir=extract_dir,
             raw_image=raw_image,
             start_sector=start_sector,
-            sector_size=_table_sector_size(partition_table),
+            sector_size=table_sector_size(partition_table),
             runner=runner,
             stream_runner=stream_runner,
             tool_resolver=tool_resolver,
@@ -405,10 +405,6 @@ def _enumerate_partitions(
     return partition_table, recommended_sector, start_sector
 
 
-def _table_sector_size(partition_table: list[dict[str, object]]) -> int:
-    return int(partition_table[0].get("sector_size_bytes") or 512) if partition_table else 512
-
-
 def _run_tsk_recover(
     context: ExtractionContext,
     checkpoint_payload: dict[str, object],
@@ -420,7 +416,7 @@ def _run_tsk_recover(
     recover_command = [
         "tsk_recover",
         *TSK_RECOVER_SCOPE_FLAGS,
-        *sector_offset_arguments(start_sector, _table_sector_size(partition_table)),
+        *sector_offset_arguments(start_sector, table_sector_size(partition_table)),
         str(raw_image),
         str(context.extract_dir),
     ]

@@ -24,7 +24,9 @@ def _section(kind: bytes, offset: int, body: bytes, *, last: bool = False) -> by
 
 
 def ewf_segments(
-    media: bytes, *, chunks_per_segment: int = 1 << 20, damaged_chunk: int | None = None, read_errors: list[tuple[int, int]] | None = None
+    media: bytes, *, chunks_per_segment: int = 1 << 20, damaged_chunk: int | None = None,
+    read_errors: list[tuple[int, int]] | None = None,
+    sector_size: int = 512,
 ) -> list[bytes]:
     """The segment files of ``media`` (whole sectors): every other chunk deflated, the rest where that is shorter.
 
@@ -34,7 +36,7 @@ def ewf_segments(
     pieces = [media[start : start + CHUNK] for start in range(0, len(media), CHUNK)]
     header = zlib.compress(b"1\nmain\nc\tn\ta\te\tt\tm\tu\tp\r\n1\t1\ttest\tx\t\t2024 5 1 9 30 0\t2024 5 1 9 30 0\t0\r\n\r\n")
     volume = struct.pack(
-        "<B3sIIIQIIIB3sIIIB3sII16s963s5s", 1, b"", len(pieces), SECTORS_PER_CHUNK, 512, len(media) // 512,
+        "<B3sIIIQIIIB3sIIIB3sII16s963s5s", 1, b"", len(pieces), CHUNK // sector_size, sector_size, len(media) // sector_size,
         0, 0, 0, 1, b"", 0, 0, 0, 1, b"", 64, 0, bytes(16), b"", b"",
     )
     segments = []
