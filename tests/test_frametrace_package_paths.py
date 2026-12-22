@@ -63,6 +63,20 @@ class ConfinementTests(PackageCase):
         self.assertEqual(candidate, {"path": "D:/cam/X.MP4", "extension": "mp4", "size": 7, "modified_at": "2024-01-01"})
 
 
+    def test_file_url_is_decoded_to_the_path_it_names(self) -> None:
+        """RFC 8089 (file URL) 2 and appendix E.2 (drive letter), E.3 (UNC); RFC 3986 2.1 (percent-encoding)."""
+        for url, path in (
+            ("file:///evidence/my%20cam.mp4", "/evidence/my cam.mp4"),
+            ("file:///evidence/%ED%95%9C%EA%B8%80%23.mp4", "/evidence/\ud55c\uae00#.mp4"),
+            ("file:///C:/evidence/cam1.mp4", "C:/evidence/cam1.mp4"),
+            ("file://localhost/evidence/x.mp4", "/evidence/x.mp4"),
+            ("FILE://nas/share/x.mp4", "//nas/share/x.mp4"),
+            ("https://cam.example/a%20b.mp4", "https://cam.example/a%20b.mp4"),
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(video_source_path({"file_url": url}, self.package), path)
+
+
 class VerificationTests(PackageCase):
     def test_each_kind_of_damage_has_its_own_status(self) -> None:
         manifest_path = self.package / "package-manifest.json"

@@ -28,6 +28,7 @@ import re
 import tempfile
 from collections.abc import Mapping
 from pathlib import Path
+from urllib.parse import unquote
 
 from .case_db import CaseDatabase, open_case_database
 
@@ -218,8 +219,12 @@ def video_source_path(video: Mapping[str, object], package_dir: Path) -> str:
         if member is not None:
             return str(member)
     file_url = str(video.get("file_url") or "").strip()
-    if file_url.startswith("file://"):
-        return file_url.removeprefix("file://")
+    if file_url.lower().startswith("file://"):
+        host, slash, path = file_url[len("file://") :].partition("/")
+        path = unquote(slash + path)
+        if re.match(r"/[A-Za-z]:(?:/|$)", path):
+            path = path[1:]
+        return path if host.lower() in ("", "localhost") else f"//{host}{path}"
     return file_url
 
 
