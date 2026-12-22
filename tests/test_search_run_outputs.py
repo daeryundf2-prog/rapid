@@ -8,7 +8,14 @@ import unittest
 from pathlib import Path
 from typing import ClassVar
 
+from rapidtriage.core.case_db import open_case_database
+from rapidtriage.core.columnar_store import (
+    query_columnar_artifact_records,
+    write_parquet_artifacts,
+)
 from rapidtriage.core.keyword_packs import KeywordPackError, resolve_keyword_packs
+from rapidtriage.core.run.persist import CASE_DB_FILE_NAME
+from rapidtriage.core.search import run_unified_search
 from rapidtriage.core.search.sources import (
     search_docs,
     search_files,
@@ -94,6 +101,64 @@ class FileSearchTests(RunOutputCase):
         text = output.read_text(encoding="utf-8")
         output.write_text(text[: text.index("plan-2")], encoding="utf-8")
         self.assertEqual(len(search_files({"files": str(output)}, ["plan"], limit=0)), 2)
+
+
+class EscapedValueSearchTests(RunOutputCase):
+    """RFC 8259 section 7: a backslash, a quote and a control character are written escaped in JSON text, the value itself is not."""
+
+    ROW: ClassVar[dict[str, object]] = {
+        "path": "C:\\Users\\kim\\a.docx", "name": "a.docx", "artifact_type": "sample",
+        "details": {"note": 'he said "send it"\tnow\nkim \\new\\table', "literal": "\\u0041 \\n"},
+    }
+    FOUND = ("C:\\Users\\kim", 'said "send', "it\"\tnow", "\\new\\table", "\\u0041", "\\n")
+    # WHY: only the JSON format contains these; the evidence value does not.
+    NOT_FOUND = ("C:\\\\Users", '\\"send', "tnow", "nkim")
+
+    def outputs(self) -> dict[str, str]:
+        event = {"timestamp": "2024-01-01T00:00:00Z", "event_type": "e", "path": self.ROW["path"], "summary": self.ROW["details"]["note"], "source": self.ROW["details"]["literal"]}
+        indicator = {"type": "path", "value": self.ROW["path"], "note": self.ROW["details"]}
+        return {
+            "files": self.write("files.json", {"candidates": [{"path": self.ROW["path"], "name": "a.docx"}]}),
+            "artifacts_sample": self.write("sample.json", {"artifacts": [self.ROW]}),
+            "timeline": self.write("timeline.json", {"events": [event]}),
+            "indicators": self.write("indicators.json", {"indicators": [indicator], "ioc_scanner_hits": [{**indicator, "rule_id": "R"}]}),
+        }
+
+    def test_values_are_found_as_they_read_in_every_source_and_backend(self) -> None:
+        database = self.root / CASE_DB_FILE_NAME
+        summary = {"root": str(self.root), "output_dir": str(self.root), "outputs": {**self.outputs(), "case_db": str(database)}}
+        open_case_database(database).import_run_output(summary, case_id="synthetic", hash_files=False)
+        notes = ["artifacts", "indicators", "indicators", "timeline"]
+        everywhere = sorted([*notes, "files"])
+        for indexed in (False, True):
+            for keywords, mode, expected in (
+                *(([keyword], "exact", everywhere if keyword in str(self.ROW["path"]) else notes) for keyword in self.FOUND),
+                *(([keyword], "exact", []) for keyword in self.NOT_FOUND),
+                ([r"C:\\Users\\\w+\\a"], "regex", everywhere),
+            ):
+                with self.subTest(indexed=indexed, keywords=keywords):
+                    result = run_unified_search(summary, keywords, search_mode=mode, include_ocr=False, include_analysis=False, use_case_db=indexed)
+                    self.assertEqual(result["backend"], "fts" if indexed else "scan")
+                    self.assertEqual(sorted(match["source"] for match in result["matches"]), expected)
+
+    def test_case_search_names_the_path_keyword(self) -> None:
+        database = open_case_database(self.root / "case.db")
+        database.import_run_output({"root": str(self.root), "outputs": {"artifacts_sample": self.outputs()["artifacts_sample"]}}, case_id="synthetic", hash_files=False)
+        for keyword in ("C:\\Users\\kim", "Users\\KIM"):
+            matches = database.search_case(case_id="synthetic", keywords=[keyword])["matches"]
+            self.assertEqual([match["matched_keywords"] for match in matches], [[keyword]], keyword)
+
+    def test_columnar_query_finds_the_path(self) -> None:
+        store = self.root / "rows.parquet"
+        record = {
+            "schema": "ArtifactRecordV1", "artifact_id": "A1", "artifact_family": "f", "artifact_type": "t", "parser": "p", "parser_version": "1",
+            "source": {"case_id": "C", "source_id": "S", "source_path": "x", "offset": 0, "length": 1, "hashes": {"sha256": "ab" * 32}},
+            "confidence": 0.5, "validation_required": True, "commercial_grade_ready": False, "commercial_grade_blockers": ["v"],
+            "legal_limitations": ["l"], "fields": {"event_id": 7, "target": self.ROW["path"]},
+        }
+        self.assertEqual(write_parquet_artifacts([record], output_path=store).record_count, 1)
+        for keyword, count in (("C:\\Users\\KIM", 1), ('"event_id": 7', 1), ("C:\\Users\\lee", 0)):
+            self.assertEqual(query_columnar_artifact_records(parquet_path=store, keyword=keyword)["total_count"], count, keyword)
 
 
 class DocumentSearchTests(RunOutputCase):

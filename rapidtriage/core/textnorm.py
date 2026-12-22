@@ -17,6 +17,9 @@ Only matching and indexing normalize. Provider output values stay as parsed.
   ``\\d``). ``unicode61`` folds case and strips diacritics but does not compose
   Hangul jamo, so NFC on both the inserted text and the MATCH query is what
   makes NFD Korean searchable.
+* :func:`json_search_text` - the text of a JSON-encoded row with its string
+  escapes undone. A keyword is typed as the value reads (``C:\\Users\\kim``),
+  not as JSON writes it (``C:\\\\Users\\\\kim``).
 * :func:`locate_normalized` - find a normalized needle in original text and
   return the matching span on the NFC form of that text, for previews.
   Normalization changes string length (NFD -> NFC shrinks, ``ß`` -> ``ss``
@@ -26,9 +29,11 @@ Only matching and indexing normalize. Provider output values stay as parsed.
 from __future__ import annotations
 
 import functools
+import re
 import unicodedata
 
 __all__ = [
+    "json_search_text",
     "locate_normalized",
     "normalize_nfc",
     "normalize_search_term",
@@ -52,6 +57,23 @@ def normalize_search_text(value: str) -> str:
     if value.isascii():
         return value.lower()
     return unicodedata.normalize("NFC", value).casefold()
+
+
+_JSON_ESCAPES = (('\\"', '"'), ("\\n", "\n"), ("\\r", "\r"), ("\\t", "\t"), ("\\b", "\b"), ("\\f", "\f"))
+_JSON_UNICODE_ESCAPE_RE = re.compile(r"\\u([0-9a-f]{4})")
+
+
+def json_search_text(encoded: str) -> str:
+    """``encoded`` (``json.dumps(..., ensure_ascii=False)`` output) with its RFC 8259 string escapes undone."""
+    if "\\" not in encoded:
+        return encoded
+    # WHY: the JSON format has no raw control character, so NUL can stand for the escaped backslash until the other escapes are undone.
+    text = encoded.replace("\\\\", "\0")
+    for escape, char in _JSON_ESCAPES:
+        text = text.replace(escape, char)
+    if "\\" not in text:
+        return text.replace("\0", "\\")
+    return "\\".join(_JSON_UNICODE_ESCAPE_RE.sub(lambda match: chr(int(match[1], 16)), part) for part in text.split("\0"))
 
 
 @functools.lru_cache(maxsize=8192)

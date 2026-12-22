@@ -605,8 +605,11 @@ def query_columnar_artifact_records(
         conditions.append("artifact_type = ?")
         parameters.append(artifact_type)
     if keyword:
-        conditions.append("lower(fields_json) LIKE ?")
-        parameters.append(f"%{keyword.lower()}%")
+        lowered = keyword.lower()
+        # WHY: fields_json is JSON text, where a backslash, quote or tab inside a value is written escaped (RFC 8259 s7).
+        patterns = dict.fromkeys((lowered, json.dumps(lowered, ensure_ascii=False)[1:-1]))
+        conditions.append(f"({' OR '.join(['lower(fields_json) LIKE ?'] * len(patterns))})")
+        parameters.extend(f"%{pattern}%" for pattern in patterns)
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     started = time.perf_counter()
     with duckdb.connect(database=":memory:") as connection:
