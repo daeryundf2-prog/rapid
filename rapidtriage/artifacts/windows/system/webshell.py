@@ -8,6 +8,7 @@ import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Iterable, Mapping, Sequence
+from functools import partial
 from pathlib import Path
 
 from ....core.audit import compute_sha256
@@ -17,17 +18,17 @@ from ..._shared import mapping_field, read_prefix, stable_json_sha256_lossy
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PARSER_VERSION, PROVIDER_NAME
-from .values import decode_text_auto, preview_text, source_details
+from .values import decode_text_auto, source_details
 from .web_logs import (
     WEB_SOURCE_SUFFIXES,
     build_web_server_log_record,
     decode_url_for_triage,
+    extract_query_keys,
     is_web_server_log_path,
     normalize_web_log_time,
-    normalized_request_uri,
-    parse_web_server_log_lines,
+    script_uri_name,
     web_log_source_ip,
-    web_request_suspicion_profile,
+    web_request_risk_flags,
 )
 
 LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
@@ -56,14 +57,27 @@ EXECUTION_PRIMITIVES = {
 
 
 def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRecord]:
-    for path in sorted_evidence_files(root):
-        if path.suffix.lower() in WEB_SOURCE_SUFFIXES:
-            yield build_webshell_candidate(path, root)
-        elif is_web_server_log_path(path):
-            yield build_web_server_log_record(path, root)
+    files = sorted_evidence_files(root)
+    sources = [path for path in files if path.suffix.lower() in WEB_SOURCE_SUFFIXES]
+    logs = [path for path in files if is_web_server_log_path(path)]
+    files_by_name: dict[str, list[Path]] = {}
+    if logs:
+        for path in files:
+            files_by_name.setdefault(path.name.lower(), []).append(path)
+    index = WebRequestIndex(path.name.lower() for path in sources)
+    for path in logs:
+        log_sha256 = compute_sha256(path)
+        yield build_web_server_log_record(path, log_sha256, files_by_name, partial(index.add, path, log_sha256))
+        index.log_count += 1
+    iis_profiles = iis_application_host_profiles(root) if sources else []
+    for path in sources:
+        yield build_webshell_candidate(path, iis_profiles, index)
 
 
-def build_webshell_candidate(path: Path, root: Path) -> ArtifactRecord:
+def build_webshell_candidate(
+    path: Path, iis_profiles: Sequence[Mapping[str, object]], index: WebRequestIndex
+) -> ArtifactRecord:
+    source_hash = compute_sha256(path)
     text = decode_text_auto(read_prefix(path, WEB_SOURCE_READ_LIMIT))
     lowered = text.lower()
     semantic_profile = webshell_semantic_profile(path, text)
@@ -77,11 +91,10 @@ def build_webshell_candidate(path: Path, root: Path) -> ArtifactRecord:
     )
     evidence_spans = webshell_evidence_spans(text, suspicious_terms)
     rule_sidecars = find_webshell_rule_sidecars(path)
-    iis_site_correlation = correlate_webshell_to_iis_config(root, path)
-    web_log_correlation = correlate_webshell_to_web_logs(root, path)
+    iis_site_correlation = correlate_webshell_to_iis_config(iis_profiles, path)
+    web_log_correlation = correlate_webshell_to_web_logs(index, path)
     stat_result = path.stat()
     timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation)
-    source_hash = compute_sha256(path)
     risk_score = webshell_risk_score(suspicious_terms, semantic_profile, rule_sidecars=rule_sidecars)
     citation_package = webshell_report_citation_package(
         path=path,
@@ -392,8 +405,9 @@ def normalize_webshell_rule_matches(payload: Mapping[str, object], *, limit: int
     return matches
 
 
-def correlate_webshell_to_iis_config(root: Path, path: Path) -> dict[str, object]:
-    config_profiles = iis_application_host_profiles(root)
+def correlate_webshell_to_iis_config(
+    config_profiles: Sequence[Mapping[str, object]], path: Path
+) -> dict[str, object]:
     matches: list[dict[str, object]] = []
     resolved_path = path.resolve()
     for profile in config_profiles:
@@ -445,49 +459,48 @@ def correlate_webshell_to_iis_config(root: Path, path: Path) -> dict[str, object
     }
 
 
-def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80) -> dict[str, object]:
-    target_basename = path.name.lower()
-    matches: list[dict[str, object]] = []
-    source_ips: set[str] = set()
-    normalized_times: list[str] = []
-    suspicious_count = 0
-    scanned_logs = 0
-    for log_path in sorted_evidence_files(root):
-        if scanned_logs >= max_logs:
-            break
-        if not is_web_server_log_path(log_path):
-            continue
-        scanned_logs += 1
-        log_sha256 = ""
-        text = preview_text(log_path, limit=20_000)
-        parsed_log = parse_web_server_log_lines([line for line in text.splitlines() if line.strip()])
-        rows = parsed_log.get("row_samples") if isinstance(parsed_log.get("row_samples"), list) else []
-        for row in rows:
-            if not isinstance(row, Mapping):
-                continue
-            uri = normalized_request_uri(row)
-            decoded_uri = decode_url_for_triage(uri)
-            raw_basename = Path(uri.split("?", 1)[0]).name.lower()
-            decoded_basename = Path(decoded_uri.split("?", 1)[0]).name.lower()
-            if target_basename not in {raw_basename, decoded_basename}:
-                continue
-            time_profile = normalize_web_log_time(row)
-            suspicion = web_request_suspicion_profile(row, uri, time_profile=time_profile)
-            source_ip = web_log_source_ip(row)
-            if source_ip:
-                source_ips.add(source_ip)
-            normalized_time = time_profile.get("iso8601")
-            if isinstance(normalized_time, str) and normalized_time:
-                normalized_times.append(normalized_time)
-            risk_flags = suspicion.get("risk_flags") if isinstance(suspicion.get("risk_flags"), list) else []
-            if risk_flags:
-                suspicious_count += 1
-            log_sha256 = log_sha256 or compute_sha256(log_path)
-            matches.append(
+class _RequestGroup:
+    """All logged requests for one URI path."""
+
+    def __init__(self) -> None:
+        self.count = 0
+        self.suspicious_count = 0
+        self.times: list[str] = []
+        self.source_ips: set[str] = set()
+        self.matches: list[dict[str, object]] = []
+
+
+class WebRequestIndex:
+    """Requests of the server logs for the scripts of the evidence, by script name and URI path."""
+
+    def __init__(self, script_names: Iterable[str]) -> None:
+        self.script_names = frozenset(script_names)
+        self.log_count = 0
+        self.groups: dict[str, dict[str, _RequestGroup]] = {}
+
+    def add(self, log_path: Path, log_sha256: str, row: Mapping[str, str], uri: str, log_format: str) -> None:
+        name = script_uri_name(uri)
+        if name not in self.script_names:
+            return
+        decoded_uri = decode_url_for_triage(uri)
+        uri_path = decoded_uri.split("?", 1)[0].lower()
+        group = self.groups.setdefault(name, {}).setdefault(uri_path, _RequestGroup())
+        time_profile = normalize_web_log_time(row)
+        normalized_time = time_profile["iso8601"]
+        risk_flags = web_request_risk_flags(row, uri)
+        source_ip = web_log_source_ip(row)
+        group.count += 1
+        group.suspicious_count += bool(risk_flags)
+        if source_ip:
+            group.source_ips.add(source_ip)
+        if normalized_time:
+            group.times = [min([*group.times, str(normalized_time)]), max([*group.times, str(normalized_time)])]
+        if len(group.matches) < 25:
+            group.matches.append(
                 {
                     "log_path": str(log_path.resolve()),
                     "log_sha256": log_sha256,
-                    "log_format": parsed_log.get("format", "unknown"),
+                    "log_format": log_format,
                     "method": row.get("cs-method") or row.get("method") or "",
                     "status": row.get("sc-status") or row.get("status") or "",
                     "source_ip": source_ip,
@@ -497,27 +510,33 @@ def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80
                     "normalized_time": normalized_time,
                     "time_parse_status": time_profile.get("parse_status"),
                     "risk_flags": risk_flags,
-                    "query_keys": suspicion.get("query_keys", []),
+                    "query_keys": extract_query_keys(uri),
                     "match_basis": "web-log-request-basename",
                     "validation_required": True,
                 }
             )
-    sorted_times = sorted(normalized_times)
+
+
+def correlate_webshell_to_web_logs(index: WebRequestIndex, path: Path) -> dict[str, object]:
+    groups = list(index.groups.get(path.name.lower(), {}).values())
+    times = sorted(time for group in groups for time in group.times)
+    source_ips = sorted(set().union(*(group.source_ips for group in groups)))
+    matches = sorted(
+        (match for group in groups for match in group.matches), key=lambda match: str(match["normalized_time"] or "~")
+    )
     return {
         "profile_version": "webshell-log-correlation-v1",
         "status": "matched" if matches else "no-log-match",
-        "scanned_log_count": scanned_logs,
-        "matched_request_count": len(matches),
-        "suspicious_request_count": suspicious_count,
-        "source_ips": sorted(source_ips)[:50],
-        "first_seen": sorted_times[0] if sorted_times else None,
-        "last_seen": sorted_times[-1] if sorted_times else None,
+        "scanned_log_count": index.log_count,
+        "matched_request_count": sum(group.count for group in groups),
+        "suspicious_request_count": sum(group.suspicious_count for group in groups),
+        "source_ip_count": len(source_ips),
+        "source_ips": source_ips[:50],
+        "first_seen": times[0] if times else None,
+        "last_seen": times[-1] if times else None,
         "matches": matches[:25],
         "validation_required": True,
-        "commercial_grade_blockers": [
-            "bounded-log-scan-not-full-server-log-corpus",
-            "timezone-and-log-retention-validation-required",
-        ],
+        "commercial_grade_blockers": ["timezone-and-log-retention-validation-required"],
     }
 
 

@@ -136,5 +136,30 @@ class IisSiteTests(WebSourceTestCase):
         self.assertEqual(resolve_iis_physical_path(self.root, r"%windir%\Web"), self.root / "Windows" / "Web")
 
 
+W3C_FIELDS = "#Fields: date time c-ip cs-method cs-uri-stem cs-uri-query sc-status cs(User-Agent)\r\n"
+
+
+class ServerLogTests(WebSourceTestCase):
+    """W3C Extended Log File Format as IIS writes it (Microsoft Learn, "W3C Logging")."""
+
+    LOG = "inetpub/logs/LogFiles/W3SVC1/u_ex260501.log"
+
+    def test_every_request_of_a_long_log_is_counted_and_correlated(self) -> None:
+        self.put("inetpub/wwwroot/up.aspx", "<html/>")
+        quiet = "".join(f"2026-05-01 00:{i // 60:02}:{i % 60:02} 10.0.0.1 GET /a.css - 200 Edge\r\n" for i in range(3_000))
+        hits = "".join(f"2026-05-01 09:00:{i:02} 10.0.0.{i} POST /up.aspx cmd=x 500 Edge\r\n" for i in range(60))
+        self.put(self.LOG, W3C_FIELDS + quiet + hits)
+        rows = self.rows()
+        log = rows[self.LOG]
+        self.assertEqual((log["parsed_row_count"], log["line_count_sampled"], log["suspicious_line_count"]), (3_060, 3_061, 60))
+        self.assertEqual(log["parsed_log"]["status_counts"], {"200": 3_000, "500": 60})
+        self.assertEqual(log["parsed_log"]["suspicious_request_count"], 60)
+        self.assertEqual(log["request_file_correlation"]["matches"][0]["request_basename"], "up.aspx")
+        found = rows["inetpub/wwwroot/up.aspx"]["webshell_log_correlation"]
+        self.assertEqual((found["matched_request_count"], found["source_ip_count"], found["scanned_log_count"]), (60, 60, 1))
+        self.assertEqual((found["first_seen"], found["last_seen"]), ("2026-05-01T09:00:00+00:00", "2026-05-01T09:00:59+00:00"))
+        self.assertEqual((len(found["matches"]), found["matches"][0]["source_ip"]), (25, "10.0.0.0"))
+
+
 if __name__ == "__main__":
     unittest.main()
