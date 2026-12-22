@@ -16,7 +16,7 @@ from .evidence_slots import (
     plan_slots,
     release_artifact_hash_rows,
 )
-from .hashing import stable_release_sha256
+from .hashing import is_python_distribution, stable_release_sha256
 
 
 def build_macos_notarization_evidence_manifest(
@@ -83,22 +83,21 @@ def build_macos_package_workflow_manifest(
             "sha256": artifact.get("sha256"),
         }
         for artifact in artifacts
-        if artifact.get("name") == "rapidtriage-portable.zip"
-        or str(artifact.get("name") or "").endswith((".whl", ".tar.gz"))
+        if is_python_distribution(artifact.get("name"))
     ]
     manifest: dict[str, object] = {
         "profile_version": "macos-package-workflow-manifest-v1",
         "item_number": 59,
         "commercial_gap_ids": [MACOS_NOTARIZED_PACKAGE_GAP_ID],
         "commercial_claim_allowed": False,
-        "target_outputs": ["rapidtriage.pkg", "rapidtriage.dmg", "rapidtriage-portable.zip"],
+        "target_outputs": ["rapidtriage.pkg", "rapidtriage.dmg"],
         "payload_hashes": payload_hashes,
         "launcher_entries": [
             "scripts/start-rapidtriage.sh",
             "scripts/smoke-test-rapidtriage.sh",
         ],
         "package_workflow_steps": [
-            {"step": "assemble portable payload", "status": "implemented", "owner": "build-release.py"},
+            {"step": "build wheel/sdist", "status": "implemented-when-build-enabled", "owner": "python -m build"},
             {"step": "wrap pkg/dmg", "status": "external-tool-required", "owner": "release engineer"},
             {"step": "codesign app/package", "status": "external-evidence-required", "owner": "release engineer"},
             {"step": "submit notarization", "status": "external-evidence-required", "owner": "release engineer"},
@@ -155,10 +154,10 @@ def build_macos_notarization_report_grade_validation_plan(
     )
     ready_slots, blocking_slots, add_ready, add_blocking = plan_slots("release engineer")
 
-    if "rapidtriage-portable.zip" in artifact_names:
-        add_ready("portable-payload-present", "rapidtriage-portable.zip included in release artifacts", "artifacts")
+    if any(map(is_python_distribution, artifact_names)):
+        add_ready("python-distribution-present", "wheel or sdist included in release artifacts", "artifacts")
     else:
-        add_blocking("portable-payload-present", "portable-payload-missing", "rapidtriage-portable.zip release artifact")
+        add_blocking("python-distribution-present", "python-distribution-missing", "wheel or sdist release artifact")
     if release_artifact_hashes:
         add_ready(
             "release-artifact-hashes",

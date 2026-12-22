@@ -36,7 +36,7 @@ def _run(script: Path, *args: str, env: dict[str, str] | None = None) -> subproc
 def _release_dir(tmp_dir: str) -> Path:
     release_dir = Path(tmp_dir) / "release"
     release_dir.mkdir()
-    (release_dir / "rapidtriage-portable.zip").write_bytes(b"portable-payload")
+    (release_dir / "rapidtriage-1.0-windows-x64.zip").write_bytes(b"portable-payload")
     (release_dir / "SHA256SUMS").write_text("placeholder  SHA256SUMS\n", encoding="utf-8")
     return release_dir
 
@@ -52,7 +52,7 @@ class ReleaseSigningTests(unittest.TestCase):
 
         expected = hashlib.sha256(b"portable-payload").hexdigest()
         self.assertEqual(manifest["profile_version"], "release-signature-manifest-v1")
-        self.assertEqual(manifest["files"]["rapidtriage-portable.zip"]["sha256"], expected)
+        self.assertEqual(manifest["files"]["rapidtriage-1.0-windows-x64.zip"]["sha256"], expected)
         self.assertIn("SHA256SUMS", manifest["files"])
         self.assertNotIn(MANIFEST_NAME, manifest["files"])
         self.assertEqual(manifest["file_count"], 2)
@@ -97,7 +97,7 @@ class ReleaseSigningTests(unittest.TestCase):
             release_dir = _release_dir(tmp_dir)
             signed = _run(SIGN_SCRIPT, "--release-dir", str(release_dir), env=SIGNING_ENV)
             self.assertEqual(signed.returncode, 0, signed.stderr)
-            (release_dir / "rapidtriage-portable.zip").write_bytes(b"tampered")
+            (release_dir / "rapidtriage-1.0-windows-x64.zip").write_bytes(b"tampered")
 
             verified = _run(SIGN_SCRIPT, "--release-dir", str(release_dir), "--verify", env=SIGNING_ENV)
 

@@ -229,8 +229,8 @@ def write_update_manifest(output_dir: Path) -> None:
     update_evidence_manifest = build_auto_update_channel_evidence_manifest(artifacts, trusted_diff)
     channel = "manual"
     enterprise_disable = True
-    rollback_guidance = "Keep the previous portable ZIP and SHA256SUMS until the new release smoke tests pass."
-    signature_policy = "Public distribution requires signed Windows/macOS artifacts; portable ZIP distribution must verify SHA256SUMS."
+    rollback_guidance = "Keep the previous Windows bundle or wheel and SHA256SUMS until the new release smoke tests pass."
+    signature_policy = "Public distribution requires signed Windows/macOS artifacts; ZIP and wheel distribution must verify SHA256SUMS."
     auto_update_report_grade_validation_plan = build_auto_update_report_grade_validation_plan(
         update_evidence_manifest=update_evidence_manifest,
         artifacts=artifacts,

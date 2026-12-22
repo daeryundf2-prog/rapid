@@ -5591,7 +5591,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertTrue(
                 all(step["commercial_uplift_evidence"]["batch_id"] == "commercial-uplift-066-070" for step in canceled.to_dict()["steps"])
             )
-    def test_build_release_script_can_assemble_portable_zip_without_building_wheel(self) -> None:
+    def test_build_release_script_writes_the_records_without_building_a_program(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             output_dir = Path(tmp_dir) / "release"
             result = subprocess.run(
@@ -5609,7 +5609,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             )
 
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertTrue((output_dir / "rapidtriage-portable.zip").is_file())
+            self.assertEqual(list(output_dir.glob("*.zip")), [], "a ZIP without a program must not be released")
             self.assertTrue((output_dir / "SHA256SUMS").is_file())
             self.assertTrue((output_dir / "dependency-inventory.txt").is_file())
             self.assertTrue((output_dir / "release-manifest.json").is_file())
@@ -5619,33 +5619,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertTrue((output_dir / "deployment-readiness-manifest.json").is_file())
             self.assertTrue((output_dir / "rapidtriage-commercial-readiness.json").is_file())
             self.assertTrue((output_dir / "rapidtriage-commercial-readiness.md").is_file())
-            with zipfile.ZipFile(output_dir / "rapidtriage-portable.zip") as archive:
-                names = set(archive.namelist())
-            self.assertIn("scripts/start-rapidtriage.sh", names)
-            self.assertIn("scripts/smoke-test-rapidtriage.sh", names)
-            self.assertIn("scripts/summarize-smoke.py", names)
-            self.assertIn("scripts/verify-release-evidence.py", names)
-            self.assertIn("scripts/check-dependencies.py", names)
-            self.assertIn("scripts/crash-export-smoke.py", names)
-            self.assertIn("scripts/crash-redaction-review.py", names)
-            self.assertIn("scripts/parser-sandbox-smoke.py", names)
-            self.assertIn("scripts/security-hardening-review.py", names)
-            self.assertIn("scripts/external-release-evidence-template.py", names)
-            self.assertIn("scripts/hostile-evidence-containment-template.py", names)
-            self.assertIn("scripts/independent-operations-evidence-template.py", names)
-            self.assertIn("scripts/windows/start-rapidtriage.ps1", names)
-            self.assertIn("scripts/windows/smoke-test-rapidtriage.ps1", names)
-            self.assertIn("scripts/windows/smoke-test-rapidtriage.bat", names)
-            self.assertIn("docs/rapidtriage-macos-linux-quickstart.md", names)
-            self.assertIn("docs/rapidtriage-fresh-machine-smoke-test.md", names)
-            self.assertIn("docs/rapidtriage-sample-case.md", names)
-            self.assertIn("docs/rapidtriage-support-sla.md", names)
-            self.assertIn("docs/rapidtriage-lts-hotfix-policy.md", names)
-            self.assertIn("docs/rapidtriage-training-curriculum.md", names)
-            self.assertIn("docs/rapidtriage-admin-deployment-guide.md", names)
-            self.assertIn("docs/rapidtriage-commercial-parity-backlog.md", names)
             checksums = (output_dir / "SHA256SUMS").read_text(encoding="utf-8")
-            self.assertIn("rapidtriage-portable.zip", checksums)
             self.assertIn("dependency-inventory.txt", checksums)
             self.assertIn("release-manifest.json", checksums)
             self.assertIn("update-manifest.json", checksums)
@@ -5657,7 +5631,6 @@ class RapidTriageOpsTests(unittest.TestCase):
                 (output_dir / "deployment-readiness-manifest.json").read_text(encoding="utf-8")
             )
             artifact_names = {item["name"] for item in manifest["artifacts"]}
-            self.assertIn("rapidtriage-portable.zip", artifact_names)
             self.assertIn("deployment-readiness-manifest.json", artifact_names)
             self.assertEqual(manifest["commercial_readiness"]["status"], "commercial-gaps-present")
             self.assertFalse(manifest["commercial_readiness"]["commercial_claim_allowed"])
@@ -5708,7 +5681,7 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertEqual(clean_smoke["profile_version"], "clean-machine-smoke-profile-v1")
             self.assertEqual(clean_smoke["platform_count"], 3)
             self.assertEqual(clean_smoke["external_evidence_required_count"], 3)
-            self.assertTrue(all(row["scripts_packaged_by_portable_zip"] for row in clean_smoke["rows"]))
+            self.assertTrue(all(row["scripts_in_source_checkout"] for row in clean_smoke["rows"]))
             self.assertIn("#101", manifest["package_readiness"]["windows_signed_installer"]["commercial_gap_ids"])
             self.assertEqual(manifest["package_readiness"]["windows_signed_installer"]["core_accuracy_gates"][0]["gap_id"], "#101")
             windows_signing_manifest = manifest["package_readiness"]["windows_signed_installer"][
@@ -6512,9 +6485,10 @@ class RapidTriageOpsTests(unittest.TestCase):
                 packaging_plan["local_outputs"]["portable_zip"]["windows_portable_mode_manifest_hash"],
                 portable_manifest["manifest_hash"],
             )
-            self.assertTrue(portable_manifest["portable_zip_present"])
-            self.assertFalse(portable_manifest["missing_zip_entries"])
-            self.assertIn("scripts/windows/start-rapidtriage.ps1", portable_manifest["double_click_entrypoints"])
+            self.assertFalse(portable_manifest["portable_zip_present"])
+            self.assertEqual(portable_manifest["missing_zip_entries"], portable_manifest["required_zip_entries"])
+            self.assertEqual(portable_manifest["validation_status"], "windows-bundle-not-built")
+            self.assertEqual(packaging_plan["local_outputs"]["portable_zip"]["status"], "not-built")
             self.assertEqual(packaging_plan["platform_packages"]["windows"]["current_status"], "external-signing-required")
             self.assertIn("#101", packaging_plan["platform_packages"]["windows"]["commercial_gap_ids"])
             self.assertEqual(packaging_plan["platform_packages"]["windows"]["core_accuracy_gates"][0]["gap_id"], "#101")

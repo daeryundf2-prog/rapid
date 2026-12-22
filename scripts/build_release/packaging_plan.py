@@ -15,6 +15,7 @@ from .constants import (
     WINDOWS_SIGNED_INSTALLER_GAP_ID,
     WINDOWS_SIGNING_TRUSTED_DIFF_BLOCKER_101,
 )
+from .hashing import WINDOWS_BUNDLE_NAME
 from .packaging_gates import (
     missing_release_packaging_trusted_diff,
     release_packaging_core_accuracy_gate,
@@ -36,8 +37,8 @@ def write_packaging_plan(output_dir: Path) -> None:
         ],
         "local_outputs": {
             "portable_zip": {
-                "path": "rapidtriage-portable.zip",
-                "status": "generated",
+                "path": windows_portable_mode_manifest["portable_zip"] or WINDOWS_BUNDLE_NAME,
+                "status": "generated" if windows_portable_mode_manifest["portable_zip_present"] else "not-built",
                 "verification": ["SHA256SUMS", "release-manifest.json", "fresh-machine smoke test"],
                 "functional_priority_profile": release_packaging_functional_priority_profile("portable"),
                 "windows_portable_mode_manifest": windows_portable_mode_manifest,
@@ -65,8 +66,8 @@ def write_packaging_plan(output_dir: Path) -> None:
                 "trusted_packaging_diff": missing_release_packaging_trusted_diff(101),
                 "blockers": [WINDOWS_SIGNING_TRUSTED_DIFF_BLOCKER_101],
                 "build_steps": [
-                    "Build wheel/sdist and portable ZIP with scripts/build-release.py.",
-                    "Wrap the release payload with the selected Windows installer tool.",
+                    "Build the Windows bundle with scripts/build-windows-bundle.py.",
+                    "Wrap the bundle with the selected Windows installer tool.",
                     "Sign installer with Authenticode and trusted timestamp authority.",
                     "Run scripts/windows smoke test on a fresh Windows host.",
                 ],
@@ -86,7 +87,7 @@ def write_packaging_plan(output_dir: Path) -> None:
                 "trusted_packaging_diff": missing_release_packaging_trusted_diff(102),
                 "blockers": [MACOS_NOTARIZATION_TRUSTED_DIFF_BLOCKER_102],
                 "build_steps": [
-                    "Build wheel/sdist and portable ZIP with scripts/build-release.py.",
+                    "Build wheel/sdist with scripts/build-release.py.",
                     "Wrap launcher and payload into pkg/dmg with hardened runtime settings where applicable.",
                     "Codesign package/app and submit for Apple notarization.",
                     "Run Gatekeeper assessment and macOS smoke test on a fresh host.",
@@ -103,11 +104,11 @@ def write_packaging_plan(output_dir: Path) -> None:
                 "core_accuracy_gates": release_packaging_core_accuracy_gate(103),
                 "functional_priority_profile": release_packaging_functional_priority_profile("linux"),
                 "target_outputs": ["deb", "rpm", "AppImage"],
-                "current_status": "portable-zip-wheel-ready-package-wrapper-pending",
+                "current_status": "wheel-ready-package-wrapper-pending",
                 "trusted_packaging_diff": missing_release_packaging_trusted_diff(103),
                 "blockers": [LINUX_PACKAGE_TRUSTED_DIFF_BLOCKER_103],
                 "build_steps": [
-                    "Build wheel/sdist and portable ZIP with scripts/build-release.py.",
+                    "Build wheel/sdist with scripts/build-release.py.",
                     "Generate distro package metadata from pyproject and dependency inventory.",
                     "Build deb/rpm/AppImage in clean containers.",
                     "Run install/uninstall and web smoke tests on target distributions.",
@@ -123,7 +124,7 @@ def write_packaging_plan(output_dir: Path) -> None:
         "release_gates": [
             "Do not claim signed Windows installer until Authenticode evidence is attached.",
             "Do not claim notarized macOS package until notary and Gatekeeper evidence is attached.",
-            "Do not claim Linux package support beyond portable ZIP/wheel until deb/rpm/AppImage smoke evidence is attached.",
+            "Do not claim Linux package support beyond wheel/sdist until deb/rpm/AppImage smoke evidence is attached.",
             "Do not enable public auto-update until artifacts are hosted, signed, and rollback-tested.",
         ],
     }

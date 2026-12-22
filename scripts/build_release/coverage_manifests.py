@@ -65,7 +65,7 @@ def build_admin_guide_coverage_manifest(repo: Path, output_dir: Path) -> dict[st
     ]
     documents, corpus = read_document_corpus(repo, output_dir, document_paths)
     coverage_requirements = {
-        "install": ["install", "portable", "wheel"],
+        "install": ["install", "bundle", "wheel"],
         "update": ["update", "reinstall", "upgrade"],
         "auth": ["auth-token", "token"],
         "network": ["localhost", "127.0.0.1", "internet"],
@@ -99,7 +99,7 @@ def build_admin_guide_coverage_manifest(repo: Path, output_dir: Path) -> dict[st
         "verification_commands": [
             "python scripts/build-release.py --output-dir release --skip-build",
             "python scripts/build-release.py --output-dir release --verify",
-            "python -m unittest tests.test_rapidtriage_ops.RapidTriageOpsTests.test_build_release_script_can_assemble_portable_zip_without_building_wheel",
+            "python -m unittest tests.test_rapidtriage_ops.RapidTriageOpsTests.test_build_release_script_writes_the_records_without_building_a_program",
         ],
         "blockers": [
             "fresh-admin-deployment-proof-not-attached",
@@ -176,7 +176,6 @@ def build_release_discipline_manifest(repo: Path, output_dir: Path) -> dict[str,
     }
     section_checks = keyword_checks(corpus, required_release_sections)
     required_files = [
-        "rapidtriage-portable.zip",
         "dependency-inventory.txt",
         "packaging-plan.json",
         "packaging-plan.md",

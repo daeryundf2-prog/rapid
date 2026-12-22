@@ -127,6 +127,8 @@ Windows:
 .\scripts\windows\start-rapidtriage.ps1
 ```
 
+Python과 인터넷이 없는 Windows PC에는 `rapidtriage-<버전>-windows-x64.zip`을 압축 해제하고 `start-rapidtriage.bat`를 실행합니다. 자세한 내용은 [Windows 빠른 시작](docs/rapidtriage-windows-quickstart.md)에 있습니다.
+
 직접 실행:
 
 ```bash

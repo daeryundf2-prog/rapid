@@ -16,6 +16,7 @@ from types import ModuleType
 from unittest.mock import patch
 
 from rapidtriage.core.native_engines import ENGINES
+from scripts.build_release.windows import build_windows_portable_mode_manifest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -30,6 +31,8 @@ def load(path: str) -> ModuleType:
 
 builder = load("scripts/build-windows-bundle.py")
 launcher = load("scripts/windows-bundle/launcher.py")
+release = load("scripts/build-release.py")
+evidence = load("scripts/verify-release-evidence.py")
 
 
 def pe_importing(dll: str) -> bytes:
@@ -161,6 +164,35 @@ class BundleBuilderTests(TemporaryFolderTestCase):
         self.assertEqual(code, 1)
         self.assertIn("scripts/absent.py is missing", errors.getvalue())
         self.assertEqual(list(self.root.iterdir()), [])
+
+
+class ReleaseWithBundleTests(TemporaryFolderTestCase):
+    def bundle(self, entries: list[str]) -> Path:
+        path = self.root / "rapidtriage-1.2.3-windows-x64.zip"
+        with zipfile.ZipFile(path, "w") as archive:
+            for entry in entries:
+                archive.writestr(f"RapidTriage-1.2.3/{entry}", "")
+        return path
+
+    def test_the_release_check_wants_a_bundle_that_holds_the_program(self) -> None:
+        check = evidence.check_windows_bundle
+        self.assertEqual(check(self.root, required=False)["status"], "skip")
+        self.assertEqual(check(self.root, required=True)["status"], "fail")
+        complete = build_windows_portable_mode_manifest(self.root)["required_zip_entries"]
+        self.bundle(complete)
+        self.assertEqual(check(self.root, required=True)["status"], "pass")
+        self.bundle([entry for entry in complete if entry != "app/python/python.exe"])
+        result = check(self.root, required=False)
+        self.assertEqual(result["status"], "fail")
+        self.assertIn("app/python/python.exe", result["detail"])
+
+    def test_build_release_takes_only_a_bundle_built_by_the_bundle_script(self) -> None:
+        other = self.root / "rapidtriage-portable.zip"
+        other.write_bytes(b"")
+        with contextlib.redirect_stderr(io.StringIO()) as errors, self.assertRaises(SystemExit):
+            release.main(["--skip-build", "--output-dir", str(self.root / "release"), "--windows-bundle", str(other)])
+        self.assertIn("--windows-bundle is not a ZIP built by", errors.getvalue())
+        self.assertFalse((self.root / "release").exists())
 
 
 class BundleLauncherTests(TemporaryFolderTestCase):

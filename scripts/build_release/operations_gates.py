@@ -147,7 +147,7 @@ def operations_documents_core_accuracy_gates(
                 satisfied.append(ready_check)
         if trusted_diffs and trusted_diffs.get(number, {}).get("status") == "pass" and number in trusted_checks:
             satisfied.append(trusted_checks[number])
-        evidence_refs = ["rapidtriage-portable.zip", "docs operations package", "scripts/check-dependencies.py"]
+        evidence_refs = ["release-manifest.json", "docs operations package", "scripts/check-dependencies.py"]
         if report_grade_plan.get("validation_plan_hash"):
             evidence_refs.append(
                 f"operations_document_{number}_report_grade_validation_plan_sha256:{report_grade_plan['validation_plan_hash']}"

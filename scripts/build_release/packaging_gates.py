@@ -18,6 +18,7 @@ from .constants import (
     WINDOWS_SIGNED_INSTALLER_GAP_ID,
     WINDOWS_SIGNING_TRUSTED_DIFF_BLOCKER_101,
 )
+from .hashing import WINDOWS_BUNDLE_NAME
 
 PACKAGING_GAP_IDS = {
     101: WINDOWS_SIGNED_INSTALLER_GAP_ID,
@@ -126,7 +127,6 @@ def release_packaging_functional_priority_profile(target: str) -> dict[str, obje
             "implemented_controls": {
                 "portable_payload_generated": True,
                 "windows_launcher_packaged": True,
-                "fresh_windows_smoke_script_packaged": True,
                 "installer_workflow_manifest_declared": True,
                 "installer_evidence_slots_declared": True,
                 "authenticode_signature_attached": False,
@@ -141,11 +141,10 @@ def release_packaging_functional_priority_profile(target: str) -> dict[str, obje
         "portable": {
             "item_number": 58,
             "implementation_track": "windows-portable-mode",
-            "status": "portable-zip-generated-smoke-required",
-            "target_outputs": ["rapidtriage-portable.zip"],
+            "status": "windows-bundle-buildable-smoke-required",
+            "target_outputs": [WINDOWS_BUNDLE_NAME],
             "implemented_controls": {
                 "double_click_windows_launcher_packaged": True,
-                "shell_launcher_packaged": True,
                 "dependency_inventory_packaged": True,
                 "optional_forensic_tool_preflight_documented": True,
                 "windows_portable_mode_manifest_emitted": True,
@@ -159,9 +158,7 @@ def release_packaging_functional_priority_profile(target: str) -> dict[str, obje
             "status": "package-plan-ready-external-notarization-required",
             "target_outputs": ["pkg", "dmg"],
             "implemented_controls": {
-                "portable_payload_generated": True,
-                "macos_linux_launcher_packaged": True,
-                "macos_smoke_script_packaged": True,
+                "wheel_sdist_supported": True,
                 "package_workflow_manifest_declared": True,
                 "notarization_evidence_slots_declared": True,
                 "codesign_attached": False,
@@ -178,13 +175,11 @@ def release_packaging_functional_priority_profile(target: str) -> dict[str, obje
         "linux": {
             "item_number": 60,
             "implementation_track": "linux-packages",
-            "status": "portable-wheel-ready-distro-packages-pending",
+            "status": "wheel-ready-distro-packages-pending",
             "target_outputs": ["deb", "rpm", "AppImage"],
             "implemented_controls": {
-                "portable_payload_generated": True,
                 "wheel_sdist_supported": True,
                 "dependency_inventory_packaged": True,
-                "linux_smoke_script_packaged": True,
                 "linux_package_workflow_manifest_declared": True,
                 "package_evidence_slots_declared": True,
                 "deb_build_attached": False,

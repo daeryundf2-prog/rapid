@@ -21,14 +21,15 @@ evidence bundle afterwards.
 ## Windows: Authenticode signing
 
 ```powershell
-# 1. Build the unsigned payload
-py -3.12 -m pip install -e .
-python scripts/build-release.py --output-dir release
+# 1. Build the bundle, then the per-user installer over its folder (Inno Setup 6)
+python scripts/build-windows-bundle.py --wheel <rapidtriage-*-cp312-cp312-win_amd64.whl>
+iscc /DAppVersion=<version> /DBundleDir=<absolute path of the RapidTriage-<version> folder> /O"$PWD\release" scripts\windows-bundle\installer.iss
 
-# 2. Sign the EXE/MSI payloads (repeat for every launcher binary)
+# 2. Sign the installer. python.exe inside the bundle already carries the Python Software Foundation's
+#    signature; the .bat launchers cannot carry one.
 signtool sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 ^
   /f cert.pfx /p <pfx-password> ^
-  release\rapidtriage-portable.zip.enclosed-launcher\*.exe
+  release\rapidtriage-*-setup.exe
 
 # 3. Verify signature and timestamp chain
 signtool verify /pa /all /tw release\*.exe
@@ -76,12 +77,12 @@ Attach Gatekeeper assessment output and notarytool log to the
 fpm -s dir -t deb -n rapidtriage -v 0.2.0 \
   --description "Local-first rapid forensic triage console" \
   --license "Proprietary" \
-  release/rapidtriage-portable/=/opt/rapidtriage
+  <staged install folder>/=/opt/rapidtriage
 
 # rpm
 fpm -s dir -t rpm -n rapidtriage -v 0.2.0 \
   --description "Local-first rapid forensic triage console" \
-  release/rapidtriage-portable/=/opt/rapidtriage
+  <staged install folder>/=/opt/rapidtriage
 
 # AppImage (linuxdeploy appdir workflow)
 ./linuxdeploy --appdir AppDir --output appimage

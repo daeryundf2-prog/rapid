@@ -190,7 +190,7 @@ def linux_package_readiness(artifacts: list[dict[str, object]]) -> dict[str, obj
             report_grade_validation_plan=linux_package_report_grade_validation_plan,
         ),
         "functional_priority_profile": release_packaging_functional_priority_profile("linux"),
-        "supported_outputs": ["portable zip", "wheel", "sdist"],
+        "supported_outputs": ["wheel", "sdist"],
         "future_outputs": ["deb", "rpm", "AppImage"],
         "plan": "packaging-plan.json",
         "linux_package_evidence_manifest": linux_package_evidence_manifest,
