@@ -4469,7 +4469,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertEqual(native_mft[0]["details"]["mft_record_evidence"]["record_identity"]["sequence_number"], 3)
             self.assertEqual(
                 native_mft[0]["details"]["mft_record_evidence"]["path_evidence"]["primary_path"],
-                r"C:\Users\alice\Desktop\deleted.txt",
+                "deleted.txt",
             )
             self.assertEqual(
                 native_mft[0]["details"]["mft_record_evidence"]["path_evidence"]["parent_reference_decoded"]["record_number"],
@@ -4563,7 +4563,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertFalse(native_mft[0]["details"]["mft_full_parser_profile"]["decoded_components"]["attribute_list_resolution"])
             self.assertEqual(
                 native_mft[0]["details"]["mft_full_parser_profile"]["path_reconstruction_profile"]["source_mode"],
-                "full-path-string-candidate",
+                "filename-plus-parent-reference-only",
             )
             self.assertIn(
                 "mft-full-volume-path-cache-required",
@@ -4602,7 +4602,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertEqual(mft_locator["parent_frn_record_number"], 5)
             self.assertEqual(mft_locator["sequence"], 3)
             self.assertEqual(mft_locator["record_offset"], 0)
-            self.assertEqual(mft_locator["path_confidence"], "full-path-string-candidate")
+            self.assertEqual(mft_locator["path_confidence"], "filename-plus-parent-reference-only")
             self.assertIn("$MFT record 0", mft_locator["source_citation"])
             self.assertEqual(len(mft_locator["source_sha256"]), 64)
             self.assertEqual(native_mft[0]["details"]["source_viewer_locator"], mft_locator)

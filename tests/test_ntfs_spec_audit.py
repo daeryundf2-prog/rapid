@@ -818,6 +818,14 @@ class KnownPathTests(unittest.TestCase):
         self.assertEqual([found["mft", number]["path_status"] for number in ("40", "41")], ["reconstructed-bounded-parent-cache", "partial-parent-outside-bounded-scan"])
         self.assertEqual([(found["usn", number]["file_path"], found["usn", number]["file_name"]) for number in ("40", "41")], [("\\plans\\a.txt", "a.txt"), ("lost.txt", "lost.txt")])
 
+    def test_text_in_the_record_is_not_the_path_of_the_file(self) -> None:
+        """libfsntfs, "The file name attribute": the place of a file is its parent reference; a text in $DATA is what somebody wrote."""
+        note = "C:\\Backup\\old\\a.txt\0".encode("utf-16le")
+        record = synth.MftSpec(40, names=[("a.txt", synth.WIN32, synth.reference(9_000, 1))], resident_data=note)
+        rows = [spec["row"]["details"] for spec in collected({"$MFT": synth.build_mft([ROOT_RECORD, record])})]
+        (row,) = [row for row in rows if row.get("record_number") == "40"]
+        self.assertEqual((row["file_path"], row["path_status"], row["path_candidates"]), ("a.txt", "partial-parent-outside-bounded-scan", ["C:\\Backup\\old\\a.txt"]))
+
     def test_inventory_reads_the_path_texts_after_the_fixups(self) -> None:
         """libfsntfs, "The fix-up values": the last two bytes of each 512-byte block are kept in the record header."""
         text = "C:\\Users\\kim\\Documents\\" + "salary-" * 20 + "2024.xlsx"
