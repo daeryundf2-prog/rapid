@@ -16,6 +16,8 @@ from .constants import (
     TAMPER_EVIDENT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     TAMPER_EVIDENT_TRUSTED_DIFF_BLOCKER_100,
     TAMPER_EVIDENT_TRUSTED_TOOLS,
+    normalize_trusted_value,
+    stable_payload_sha256,
 )
 
 
@@ -137,23 +139,23 @@ def build_tamper_evident_audit_manifest(
         "commercial_gap_ids": [TAMPER_EVIDENT_AUDIT_BUNDLE_GAP_ID],
         "commercial_claim_allowed": False,
     }
-    return {**manifest_core, "manifest_hash": stable_bundle_sha256(manifest_core)}
+    return {**manifest_core, "manifest_hash": stable_payload_sha256(manifest_core)}
 
 
-def build_tamper_evident_report_grade_validation_plan(
+def _tamper_evident_ready_slots(
     *,
     entries: Sequence[Mapping[str, object]],
     head_hash: str,
     tamper_manifest: Mapping[str, object],
     trusted_diff: Mapping[str, object],
-) -> dict[str, object]:
-    trusted_status = str(trusted_diff.get("status") or "missing")
+    trusted_status: str,
+) -> list[dict[str, object]]:
     verification_matrix = (
         tamper_manifest.get("verification_matrix")
         if isinstance(tamper_manifest.get("verification_matrix"), Mapping)
         else {}
     )
-    ready_slots = [
+    return [
         {
             "slot_id": "generated-output-entry-hashes",
             "status": "complete",
@@ -213,6 +215,15 @@ def build_tamper_evident_report_grade_validation_plan(
             },
         },
     ]
+
+
+def _tamper_evident_blocking_slots(
+    *,
+    entries: Sequence[Mapping[str, object]],
+    head_hash: str,
+    tamper_manifest: Mapping[str, object],
+    trusted_status: str,
+) -> list[dict[str, object]]:
     blocking_slots: list[dict[str, object]] = []
     if not entries:
         blocking_slots.append(
@@ -299,6 +310,30 @@ def build_tamper_evident_report_grade_validation_plan(
             },
         ]
     )
+    return blocking_slots
+
+
+def build_tamper_evident_report_grade_validation_plan(
+    *,
+    entries: Sequence[Mapping[str, object]],
+    head_hash: str,
+    tamper_manifest: Mapping[str, object],
+    trusted_diff: Mapping[str, object],
+) -> dict[str, object]:
+    trusted_status = str(trusted_diff.get("status") or "missing")
+    ready_slots = _tamper_evident_ready_slots(
+        entries=entries,
+        head_hash=head_hash,
+        tamper_manifest=tamper_manifest,
+        trusted_diff=trusted_diff,
+        trusted_status=trusted_status,
+    )
+    blocking_slots = _tamper_evident_blocking_slots(
+        entries=entries,
+        head_hash=head_hash,
+        tamper_manifest=tamper_manifest,
+        trusted_status=trusted_status,
+    )
     plan_core: dict[str, object] = {
         "profile_version": TAMPER_EVIDENT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 100,
@@ -318,7 +353,7 @@ def build_tamper_evident_report_grade_validation_plan(
         "commercial_claim_allowed": False,
         "reporting_boundary": "This plan makes the export hash chain auditable, but commercial tamper-evidence claims require trusted recompute/signature attestation, detached signing or notarization, archive hash manifests, signing-key custody evidence, and long-term verification policy.",
     }
-    return {**plan_core, "validation_plan_sha256": stable_bundle_sha256(plan_core)}
+    return {**plan_core, "validation_plan_sha256": stable_payload_sha256(plan_core)}
 
 
 def build_tamper_verification_matrix(*, entries: Sequence[Mapping[str, object]], head_hash: str) -> dict[str, object]:
@@ -334,7 +369,7 @@ def build_tamper_verification_matrix(*, entries: Sequence[Mapping[str, object]],
             "previous_hash_matches_chain": str(entry.get("previous_entry_hash") or "") == previous,
         }
         previous = str(entry.get("entry_hash") or "")
-        rows.append({**row_core, "row_hash": stable_bundle_sha256(row_core)})
+        rows.append({**row_core, "row_hash": stable_payload_sha256(row_core)})
     matrix_core = {
         "profile_version": "tamper-verification-matrix-v1",
         "item_number": 100,
@@ -345,13 +380,7 @@ def build_tamper_verification_matrix(*, entries: Sequence[Mapping[str, object]],
         "chain_links_valid": all(row.get("previous_hash_matches_chain") for row in rows) if rows else True,
         "commercial_claim_allowed": False,
     }
-    return {**matrix_core, "matrix_hash": stable_bundle_sha256(matrix_core)}
-
-
-def stable_bundle_sha256(payload: Mapping[str, object] | Sequence[Mapping[str, object]]) -> str:
-    return hashlib.sha256(
-        json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
-    ).hexdigest()
+    return {**matrix_core, "matrix_hash": stable_payload_sha256(matrix_core)}
 
 
 def build_tamper_evident_trusted_diff(
@@ -369,8 +398,8 @@ def build_tamper_evident_trusted_diff(
     ]
     mismatches = []
     for field in compared_fields:
-        rapid_value = normalize_tamper_evident_value(rapid_bundle.get(field))
-        trusted_value = normalize_tamper_evident_value(trusted_bundle.get(field))
+        rapid_value = normalize_trusted_value(rapid_bundle.get(field))
+        trusted_value = normalize_trusted_value(trusted_bundle.get(field))
         if rapid_value != trusted_value:
             mismatches.append({"field": field, "rapid": rapid_value, "trusted": trusted_value})
     status = "pass" if not mismatches and trusted_tool in TAMPER_EVIDENT_TRUSTED_TOOLS else "fail"
@@ -382,14 +411,6 @@ def build_tamper_evident_trusted_diff(
         "mismatches": mismatches,
         "blocker": None if status == "pass" else TAMPER_EVIDENT_TRUSTED_DIFF_BLOCKER_100,
     }
-
-
-def normalize_tamper_evident_value(value: object) -> object:
-    if isinstance(value, list):
-        return sorted(json.dumps(item, ensure_ascii=False, sort_keys=True, default=str) for item in value)
-    if isinstance(value, Mapping):
-        return json.dumps(dict(value), ensure_ascii=False, sort_keys=True, default=str)
-    return value
 
 
 def tamper_evident_bundle_core_accuracy_gates(

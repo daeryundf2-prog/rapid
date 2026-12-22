@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import zipfile
 from collections.abc import Mapping, Sequence
+from functools import partial
 from pathlib import Path
 
 from ..audit import keep_previous_version
@@ -22,6 +23,54 @@ from .court_exhibit import build_court_exhibit_index
 from .readiness import build_submission_readiness_matrix
 from .reviewer_html import render_reviewer_html
 from .tamper_evident import build_tamper_evident_audit_bundle
+
+
+def _member_manifest(
+    manifest: Mapping[str, object],
+    submission_readiness: Mapping[str, object],
+    *,
+    attribution: Mapping[str, str],
+    output_dir: Path,
+    zip_path: Path,
+    bundle_manifest_path: Path,
+    court_exhibit_path: Path,
+    outputs: Mapping[str, str],
+) -> dict[str, object]:
+    """The manifest stored inside the archive, which cannot carry the archive's own hash."""
+    summary = manifest.get("summary") if isinstance(manifest.get("summary"), Mapping) else {}
+    return {
+        "command": "bundle-member-manifest",
+        "manifest_role": "in-archive-member",
+        "manifest_scope": "pre-archive-member-list",
+        "archive_hash_policy": "detached-external-manifest-only",
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        **attribution,
+        "case_id": manifest.get("case_id", ""),
+        "output_dir": str(output_dir),
+        "archive": str(zip_path),
+        "archive_hashes": {},
+        "archive_hashes_status": "omitted-from-zip-to-avoid-self-referential-hash",
+        "external_authoritative_manifest": str(bundle_manifest_path),
+        "summary": {
+            "hashed_item_count": summary.get("hashed_item_count", 0),
+            "skipped_count": summary.get("skipped_count", 0),
+        },
+        "outputs": outputs,
+        "submission_readiness_matrix_hash": submission_readiness["matrix_hash"],
+        "submission_readiness_state": {
+            "profile_version": submission_readiness["profile_version"],
+            "ready_for_court_report": submission_readiness["ready_for_court_report"],
+            "external_evidence_required": submission_readiness["external_evidence_required"],
+            "blockers": submission_readiness["blockers"],
+            "archive_hash_scope": "detached-external-manifest-only",
+        },
+        "custody_note": "Reviewer bundle contains review metadata, selected evidence hashes, and report drafts; it does not include the original evidence image.",
+        "court_exhibit_package": {
+            "index": str(court_exhibit_path),
+            "status": "review-package-ready",
+            "note": "Use the exhibit index with the archive SHA256; original evidence images remain outside this bundle.",
+        },
+    }
 
 
 def build_submission_bundle(
@@ -109,96 +158,59 @@ def build_submission_bundle(
         },
     }
     write_result(audit, audit_path)
+    review_outputs = [
+        ("submission_manifest", manifest_path),
+        ("selected_evidence", selected_path),
+        ("report_markdown", Path(report_exports["md"])),
+        ("report_html", Path(report_exports["html"])),
+        ("report_docx", Path(report_exports["docx"])),
+        ("report_pdf", Path(report_exports["pdf"])),
+        ("report_export_manifest", Path(report_exports["manifest"])),
+        ("reviewer_html", reviewer_path),
+    ]
     court_exhibit_index = build_court_exhibit_index(
         manifest=manifest,
         selected=selected,
         output_paths=[
-            ("submission_manifest", manifest_path),
-            ("selected_evidence", selected_path),
-            ("report_markdown", Path(report_exports["md"])),
-            ("report_html", Path(report_exports["html"])),
-            ("report_docx", Path(report_exports["docx"])),
-            ("report_pdf", Path(report_exports["pdf"])),
-            ("report_export_manifest", Path(report_exports["manifest"])),
-            ("reviewer_html", reviewer_path),
+            *review_outputs,
             ("bundle_audit", audit_path),
         ],
     )
     write_result(court_exhibit_index, court_exhibit_path)
     tamper_audit_bundle = build_tamper_evident_audit_bundle(
         output_paths=[
-            ("submission_manifest", manifest_path),
-            ("selected_evidence", selected_path),
-            ("report_markdown", Path(report_exports["md"])),
-            ("report_html", Path(report_exports["html"])),
-            ("report_docx", Path(report_exports["docx"])),
-            ("report_pdf", Path(report_exports["pdf"])),
-            ("report_export_manifest", Path(report_exports["manifest"])),
-            ("reviewer_html", reviewer_path),
+            *review_outputs,
             ("court_exhibit_index", court_exhibit_path),
             ("bundle_audit", audit_path),
         ],
     )
     write_result(tamper_audit_bundle, tamper_audit_path)
-    submission_readiness = build_submission_readiness_matrix(
+    build_readiness = partial(
+        build_submission_readiness_matrix,
         manifest=manifest,
         selected=selected,
         report_exports=report_exports,
         court_exhibit_index=court_exhibit_index,
         tamper_audit_bundle=tamper_audit_bundle,
         archive_path=zip_path,
-        archive_hashes={},
         bundle_manifest_path=bundle_manifest_path,
     )
+    submission_readiness = build_readiness(archive_hashes={})
     write_result(submission_readiness, submission_readiness_path)
-    preliminary_manifest = {
-        "command": "bundle-member-manifest",
-        "manifest_role": "in-archive-member",
-        "manifest_scope": "pre-archive-member-list",
-        "archive_hash_policy": "detached-external-manifest-only",
-        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
-        **attribution,
-        "case_id": manifest.get("case_id", ""),
-        "output_dir": str(output_dir),
-        "archive": str(zip_path),
-        "archive_hashes": {},
-        "archive_hashes_status": "omitted-from-zip-to-avoid-self-referential-hash",
-        "external_authoritative_manifest": str(bundle_manifest_path),
-        "summary": {
-            "hashed_item_count": manifest.get("summary", {}).get("hashed_item_count", 0)
-            if isinstance(manifest.get("summary"), Mapping)
-            else 0,
-            "skipped_count": manifest.get("summary", {}).get("skipped_count", 0)
-            if isinstance(manifest.get("summary"), Mapping)
-            else 0,
-        },
-        "outputs": audit["outputs"] | {"audit": str(audit_path), "archive": str(zip_path)},
-        "submission_readiness_matrix_hash": submission_readiness["matrix_hash"],
-        "submission_readiness_state": {
-            "profile_version": submission_readiness["profile_version"],
-            "ready_for_court_report": submission_readiness["ready_for_court_report"],
-            "external_evidence_required": submission_readiness["external_evidence_required"],
-            "blockers": submission_readiness["blockers"],
-            "archive_hash_scope": "detached-external-manifest-only",
-        },
-        "custody_note": "Reviewer bundle contains review metadata, selected evidence hashes, and report drafts; it does not include the original evidence image.",
-        "court_exhibit_package": {
-            "index": str(court_exhibit_path),
-            "status": "review-package-ready",
-            "note": "Use the exhibit index with the archive SHA256; original evidence images remain outside this bundle.",
-        },
-    }
+    preliminary_manifest = _member_manifest(
+        manifest,
+        submission_readiness,
+        attribution=attribution,
+        output_dir=output_dir,
+        zip_path=zip_path,
+        bundle_manifest_path=bundle_manifest_path,
+        court_exhibit_path=court_exhibit_path,
+        outputs=audit["outputs"] | {"audit": str(audit_path), "archive": str(zip_path)},
+    )
     write_result(preliminary_manifest, bundle_manifest_path)
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         for path in (
-            manifest_path,
-            selected_path,
-            Path(report_exports["md"]),
-            Path(report_exports["html"]),
-            Path(report_exports["docx"]),
-            Path(report_exports["pdf"]),
-            Path(report_exports["manifest"]),
-            reviewer_path,
+            *(path for _, path in review_outputs),
             court_exhibit_path,
             tamper_audit_path,
             submission_readiness_path,
@@ -207,16 +219,7 @@ def build_submission_bundle(
         ):
             archive.write(path, path.name)
     integrity = compute_hashes(zip_path)
-    submission_readiness = build_submission_readiness_matrix(
-        manifest=manifest,
-        selected=selected,
-        report_exports=report_exports,
-        court_exhibit_index=court_exhibit_index,
-        tamper_audit_bundle=tamper_audit_bundle,
-        archive_path=zip_path,
-        archive_hashes=integrity,
-        bundle_manifest_path=bundle_manifest_path,
-    )
+    submission_readiness = build_readiness(archive_hashes=integrity)
     write_result(submission_readiness, submission_readiness_path)
     bundle_manifest = {
         **preliminary_manifest,

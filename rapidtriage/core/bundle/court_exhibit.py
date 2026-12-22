@@ -16,6 +16,7 @@ from .constants import (
     COURT_EXHIBIT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94,
     COURT_EXHIBIT_TRUSTED_TOOLS,
+    normalize_trusted_value,
     stable_payload_sha256,
 )
 
@@ -170,15 +171,15 @@ def build_court_exhibit_package_manifest(
     return {**manifest_core, "manifest_hash": manifest_hash}
 
 
-def build_court_exhibit_report_grade_validation_plan(
+def _court_exhibit_ready_slots(
     *,
     exhibits: Sequence[Mapping[str, object]],
     output_hashes: Sequence[Mapping[str, object]],
     exhibit_manifest: Mapping[str, object],
     trusted_diff: Mapping[str, object] | None,
+    trusted_status: str,
     verification_steps: Sequence[str],
-) -> dict[str, object]:
-    trusted_status = str(trusted_diff.get("status") or "missing") if trusted_diff else "missing"
+) -> list[dict[str, object]]:
     signing_slots = (
         exhibit_manifest.get("signing_slots")
         if isinstance(exhibit_manifest.get("signing_slots"), Mapping)
@@ -189,7 +190,7 @@ def build_court_exhibit_report_grade_validation_plan(
         if isinstance(exhibit_manifest.get("output_hash_manifest"), list)
         else []
     )
-    ready_slots = [
+    return [
         {
             "slot_id": "exhibit-rows-and-row-hashes",
             "status": "complete",
@@ -252,6 +253,15 @@ def build_court_exhibit_report_grade_validation_plan(
             },
         },
     ]
+
+
+def _court_exhibit_blocking_slots(
+    *,
+    exhibits: Sequence[Mapping[str, object]],
+    output_hashes: Sequence[Mapping[str, object]],
+    exhibit_manifest: Mapping[str, object],
+    trusted_status: str,
+) -> list[dict[str, object]]:
     blocking_slots: list[dict[str, object]] = []
     if not exhibits:
         blocking_slots.append(
@@ -322,6 +332,32 @@ def build_court_exhibit_report_grade_validation_plan(
                 "required_evidence": "final ZIP/archive hash signed after all outputs and exhibit indexes are written",
             },
         ]
+    )
+    return blocking_slots
+
+
+def build_court_exhibit_report_grade_validation_plan(
+    *,
+    exhibits: Sequence[Mapping[str, object]],
+    output_hashes: Sequence[Mapping[str, object]],
+    exhibit_manifest: Mapping[str, object],
+    trusted_diff: Mapping[str, object] | None,
+    verification_steps: Sequence[str],
+) -> dict[str, object]:
+    trusted_status = str(trusted_diff.get("status") or "missing") if trusted_diff else "missing"
+    ready_slots = _court_exhibit_ready_slots(
+        exhibits=exhibits,
+        output_hashes=output_hashes,
+        exhibit_manifest=exhibit_manifest,
+        trusted_diff=trusted_diff,
+        trusted_status=trusted_status,
+        verification_steps=verification_steps,
+    )
+    blocking_slots = _court_exhibit_blocking_slots(
+        exhibits=exhibits,
+        output_hashes=output_hashes,
+        exhibit_manifest=exhibit_manifest,
+        trusted_status=trusted_status,
     )
     plan_core: dict[str, object] = {
         "profile_version": COURT_EXHIBIT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -414,8 +450,8 @@ def build_court_exhibit_trusted_diff(
         "court_exhibit_report_grade_validation_plan_hash",
     )
     for field in compared_fields:
-        rapid_value = normalize_court_exhibit_value(rapid_index.get(field))
-        trusted_value = normalize_court_exhibit_value(trusted_index.get(field))
+        rapid_value = normalize_trusted_value(rapid_index.get(field))
+        trusted_value = normalize_trusted_value(trusted_index.get(field))
         if rapid_value != trusted_value:
             mismatches.append({"field": field, "rapid": rapid_value, "trusted": trusted_value})
     status = "pass" if not mismatches and trusted_tool in COURT_EXHIBIT_TRUSTED_TOOLS else "fail"
@@ -427,11 +463,3 @@ def build_court_exhibit_trusted_diff(
         "mismatches": mismatches,
         "blocker": None if status == "pass" else COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94,
     }
-
-
-def normalize_court_exhibit_value(value: object) -> object:
-    if isinstance(value, list):
-        return sorted(json.dumps(item, ensure_ascii=False, sort_keys=True, default=str) for item in value)
-    if isinstance(value, Mapping):
-        return json.dumps(dict(value), ensure_ascii=False, sort_keys=True, default=str)
-    return value

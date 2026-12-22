@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from ..case_report import write_case_report_exports
 from .builder import build_submission_bundle
 from .constants import BundleError
 from .court_exhibit import (
@@ -23,5 +22,4 @@ __all__ = [
     "court_exhibit_core_accuracy_gates",
     "render_reviewer_html",
     "tamper_evident_bundle_core_accuracy_gates",
-    "write_case_report_exports",
 ]
