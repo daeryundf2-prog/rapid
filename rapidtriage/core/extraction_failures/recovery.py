@@ -471,7 +471,7 @@ def write_extraction_inode_map(
             counts[method] = counts.get(method, 0) + 1
             handle.write(
                 json.dumps(
-                    {"relative_path": _json_text(rel), "inode": entry.inode, "size": entry.size, "match": method},
+                    {"relative_path": rel, "inode": entry.inode, "size": entry.size, "match": method},
                     ensure_ascii=False,
                 )
                 + "\n"
@@ -480,7 +480,7 @@ def write_extraction_inode_map(
             counts["unmatched"] = counts.get("unmatched", 0) + 1
             handle.write(
                 json.dumps(
-                    {"relative_path": _json_text(item.relative_path), "inode": None, "size": item.size, "match": "unmatched"},
+                    {"relative_path": item.relative_path, "inode": None, "size": item.size, "match": "unmatched"},
                     ensure_ascii=False,
                 )
                 + "\n"
