@@ -150,7 +150,7 @@ class MftNameTests(unittest.TestCase):
             synth.MftSpec(41, resident_data=note),
             synth.MftSpec(42, names=[("secret.docx", synth.WIN32, synth.reference(5, 5))], resident_data=note),
         )
-        self.assertEqual([rows[number]["file_path"] for number in ("40", "41", "42")], ["todo.txt", "", "C:\\Users\\kim\\secret.docx"])
+        self.assertEqual([rows[number]["file_path"] for number in ("40", "41", "42")], ["\\todo.txt", "", "\\secret.docx"])
         self.assertEqual(rows["40"]["path_candidates"], ["C:\\Users\\kim\\secret.docx"])
         self.assertEqual(rows["40"]["mft_path_reconstruction_profile"]["best_available_path"], "\\todo.txt")
         self.assertEqual(rows["41"]["mft_bounded_parent_path"]["path"], "")
@@ -164,7 +164,7 @@ class MftNameTests(unittest.TestCase):
             synth.MftSpec(39, directory=True, names=[("DOCUME~1", synth.DOS, root), ("Documents and Settings", synth.WIN32, root)]),
             synth.MftSpec(40, names=[("SALARY~1.XLS", synth.DOS, documents), ("Salary table 2024.xlsx", synth.WIN32, documents)]),
         )
-        self.assertEqual(rows["40"]["file_path"], "Salary table 2024.xlsx")
+        self.assertEqual(rows["40"]["file_path"], "\\Documents and Settings\\Salary table 2024.xlsx")
         profile = rows["40"]["mft_path_reconstruction_profile"]
         self.assertEqual((profile["best_file_name"], profile["best_available_path"]), ("Salary table 2024.xlsx", "\\Documents and Settings\\Salary table 2024.xlsx"))
         self.assertEqual([entry["file_name"] for entry in rows["40"]["file_name_entries"]], ["SALARY~1.XLS", "Salary table 2024.xlsx"])
@@ -733,8 +733,8 @@ class SeveralVolumesTests(unittest.TestCase):
         journal = synth.usn_v2("report.docx", 0x8000_8000, synth.reference(40, 1), ROOT, 8, synth.ticks(1))
         backdated, other = self.backdated("report.docx"), self.backdated("holiday.jpg")
         for files, path, flagged in (
-            ({"C/$MFT": backdated, "C/$Extend/$UsnJrnl/$J": journal}, "\\report.docx", ["report.docx"]),
-            ({"C/$MFT": backdated, "C/$J": journal}, "\\report.docx", ["report.docx"]),
+            ({"C/$MFT": backdated, "C/$Extend/$UsnJrnl/$J": journal}, "\\report.docx", ["\\report.docx"]),
+            ({"C/$MFT": backdated, "C/$J": journal}, "\\report.docx", ["\\report.docx"]),
             ({"$MFT": other, "D/$Extend/$J": journal}, "", []),
             ({"C/$MFT": other, "D/$MFT": self.backdated("report.docx"), "C/x/$Extend/$J": journal}, "", []),
         ):
@@ -743,6 +743,30 @@ class SeveralVolumesTests(unittest.TestCase):
                 (row,) = [spec["row"]["details"] for spec in rows if spec["row"]["artifact_type"] == "usn-record"]
                 self.assertEqual(row["usn_bounded_mft_path"]["path_candidate"], path)
                 self.assertEqual(flagged_paths(rows, "ntfs.usn_basic_info_change"), flagged)
+
+
+class KnownPathTests(unittest.TestCase):
+    """libfsntfs, "The file name attribute": a $FILE_NAME holds the name and the reference of the parent directory."""
+
+    def test_rows_name_the_file_by_its_path_when_every_folder_is_known(self) -> None:
+        plans = synth.MftSpec(50, directory=True, names=[("plans", synth.WIN32, ROOT)])
+        lost = synth.MftSpec(41, names=[("lost.txt", synth.WIN32, synth.reference(9_000, 1))])
+        mft = synth.build_mft([ROOT_RECORD, synth.MftSpec(40, names=[("a.txt", synth.WIN32, synth.reference(50, 1))]), lost, plans])
+        journal = b"".join(
+            synth.usn_v2(name, 0x100, synth.reference(number, 1), synth.reference(parent, 1), 8, synth.ticks(1))
+            for name, number, parent in (("a.txt", 40, 50), ("lost.txt", 41, 9_000))
+        )
+        rows = [spec["row"]["details"] for spec in collected({"$MFT": mft, "$J": journal})]
+        found = {(row["artifact_family"], row["record_number"]): row for row in rows if row.get("record_number")}
+        self.assertEqual([found["mft", number]["file_path"] for number in ("40", "41")], ["\\plans\\a.txt", "lost.txt"])
+        self.assertEqual([found["mft", number]["path_status"] for number in ("40", "41")], ["reconstructed-bounded-parent-cache", "partial-parent-outside-bounded-scan"])
+        self.assertEqual([(found["usn", number]["file_path"], found["usn", number]["file_name"]) for number in ("40", "41")], [("\\plans\\a.txt", "a.txt"), ("lost.txt", "lost.txt")])
+
+    def test_inventory_reads_the_path_texts_after_the_fixups(self) -> None:
+        """libfsntfs, "The fix-up values": the last two bytes of each 512-byte block are kept in the record header."""
+        text = "C:\\Users\\kim\\Documents\\" + "salary-" * 20 + "2024.xlsx"
+        mft = synth.build_mft([synth.MftSpec(0, names=[("list.txt", synth.WIN32, ROOT)], resident_data=(text + "\0").encode("utf-16le"))])
+        self.assertEqual(collected({"$MFT": mft})[0]["row"]["details"]["path_candidates"], [text])
 
 if __name__ == "__main__":
     unittest.main()

@@ -229,6 +229,8 @@ def build_native_usn_record(
     resolved_source_hashes = dict(source_hashes) if source_hashes is not None else file_hashes(path)
     source_path_text = resolved_source_path or str(path.resolve())
     bounded_mft_path = usn_bounded_mft_path_correlation(record, mft_path_cache or {})
+    file_name = str(record.get("file_name") or "")
+    file_path = str(bounded_mft_path["path_candidate"]) if bounded_mft_path["complete_within_bounded_mft_cache"] else file_name
     record_number = usn_record_number_from_record(record, "file_reference_number_decoded", "file_reference_number")
     details = {
         "parser": "windows-usn-native",
@@ -244,7 +246,8 @@ def build_native_usn_record(
         "sequence_number": usn_sequence_number_from_record(record, "file_reference_number_decoded", "file_reference_number"),
         "file_reference_number": str(record.get("file_reference_number") or ""),
         "parent_reference": str(record.get("parent_file_reference_number") or ""),
-        "file_path": str(record.get("file_name") or ""),
+        "file_name": file_name,
+        "file_path": file_path,
         "timestamp": str(record.get("timestamp") or ""),
         "timestamp_source": "usn_filetime" if record.get("timestamp") else "invalid_or_missing_filetime",
         "deleted_hint": bool(record.get("deleted_hint")),
@@ -287,7 +290,7 @@ def build_native_usn_record(
                 "source_path": source_path_text,
                 "source_hashes": dict(resolved_source_hashes),
                 "source_index": index,
-                "file_path": str(record.get("file_name") or ""),
+                "file_path": file_path,
                 "timestamp": str(record.get("timestamp") or ""),
                 "reason_flags": list(record.get("reason_flags") or []),
                 "rename_hint": str(record.get("rename_hint") or ""),
