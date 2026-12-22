@@ -354,6 +354,22 @@ def build_candidate_query(
     return " OR ".join(dict.fromkeys(expressions))
 
 
+def split_indexed_keywords(
+    connection: sqlite3.Connection, fts_table: str, keywords: Sequence[str]
+) -> tuple[dict[str, str], list[str]]:
+    """``({keyword: candidate query}, keywords the index cannot narrow)`` for substring search over ``fts_table``."""
+    db_path = Path(str(connection.execute("PRAGMA database_list").fetchone()[2]))
+    needles = {keyword: normalize_search_text(keyword) for keyword in keywords}
+    tokens = fts_tokenize(connection, [*needles.values(), *map(_edge_probe, needles.values())])
+    queries = {
+        keyword: build_candidate_query(connection, db_path, fts_table, [[needle]], tokens) for keyword, needle in needles.items()
+    }
+    return (
+        {keyword: query for keyword, query in queries.items() if query is not None},
+        [keyword for keyword, query in queries.items() if query is None],
+    )
+
+
 # -- result collection --------------------------------------------------------
 
 

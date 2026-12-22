@@ -396,6 +396,7 @@ class CaseDatabase(RunImports):
                 cursor_offset=page_offset,
                 retrieval_limit=retrieval_limit,
                 scan_candidate_limit=scan_candidate_limit,
+                keywords=normalized_keywords,
             )
             matches, document_errors = collect_case_matches(
                 connection,

@@ -16,7 +16,7 @@ from ..fts import case_db_search_index_health
 from ..helpers import stable_payload_sha256
 from ..review import build_review_queue_source_viewer_locator
 from .cursors import case_search_source_requested
-from .records import fts_has_rows
+from .records import fts_has_rows, keywords_outside_index
 
 
 def case_table_has_more_than_scan_limit(
@@ -50,6 +50,7 @@ def build_case_search_execution_plan(
     cursor_offset: int,
     retrieval_limit: int,
     scan_candidate_limit: int,
+    keywords: Sequence[str] = (),
 ) -> dict[str, object]:
     requested_sources = sorted(source_filter)
     search_index_health = case_db_search_index_health(connection, case_id)
@@ -70,6 +71,10 @@ def build_case_search_execution_plan(
         fts_table: str = "",
         notes: Sequence[str] = (),
     ) -> None:
+        scanned = keywords_outside_index(connection, table_name, case_id, list(keywords)) if fts_table and source != "documents" else []
+        if scanned:
+            uses_scan_cap = True
+            notes = (*notes, f"looked up by a bounded scan, not by the index: {', '.join(scanned)}")
         health = health_by_source.get(source, {})
         health_status = str(health.get("status") or "unknown")
         missing_index_rows = int(health.get("missing_index_rows") or 0)

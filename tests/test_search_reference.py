@@ -95,6 +95,60 @@ class UnifiedSearchReferenceTests(unittest.TestCase):
                 self.assertEqual(expected - self.found(summary, keyword), set())
 
 
+class CaseSearchReferenceTests(unittest.TestCase):
+    """``case-search`` answers against the imported rows."""
+
+    def import_texts(self, texts: list[str], indicators: list[str] | None = None) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        data = {
+            "artifacts_sample": {"artifacts": [{"artifact_type": "sample-row", "path": f"a{i}", "details": {"message": t}} for i, t in enumerate(texts)]},
+            "files": {"candidates": [{"path": f"f{i}/{t}", "extension": ".txt"} for i, t in enumerate(texts)]},
+            "timeline": {"events": [{"timestamp": "2024-05-01T00:00:00+00:00", "event_type": "sample", "path": f"t{i}", "summary": t} for i, t in enumerate(texts)]},
+            "indicators": {"indicators": [{"type": "url", "value": value} for value in indicators or []]},
+        }
+        outputs = {}
+        for name, payload in data.items():
+            output = root / f"{name}.json"
+            output.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            outputs[name] = str(output)
+        self.database = open_case_database(root / "case.db")
+        self.database.import_run_output({"root": str(root), "output_dir": str(root), "outputs": outputs}, case_id="case", hash_files=False)
+
+    def search(self, *keywords: str, **options) -> dict[str, object]:
+        return self.database.search_case(case_id="case", keywords=list(keywords), **options)
+
+    def test_every_row_the_reference_finds_is_found_with_its_keywords(self) -> None:
+        source = random.Random(7)
+        texts = [generated_text(source).replace("\\", "/") for _ in range(25)]
+        self.import_texts(texts)
+        with self.database.connect() as connection:
+            first = {name: connection.execute(f"SELECT MIN(id) FROM {table}").fetchone()[0] for name, table in (("artifacts", "artifact"), ("files", "file_record"), ("timeline", "event"))}
+        for _ in range(40):
+            keywords = [keyword for keyword in (generated_keyword(source, texts), generated_keyword(source, texts)) if keyword]
+            result = self.search(*keywords, limit=1000)
+            for name, base in first.items():
+                found = {int(match["target_id"]) - base: {reference(word) for word in match["matched_keywords"]} for match in result["matches"] if match["source"] == name}
+                for index, text in enumerate(texts):
+                    expected = {reference(keyword) for keyword in keywords if reference(keyword) in reference(text)}
+                    with self.subTest(source=name, keywords=keywords, text=text):
+                        self.assertEqual(expected - found.get(index, set()), set())
+
+    def test_a_hit_on_the_exact_word_does_not_hide_the_word_inside_others(self) -> None:
+        self.import_texts(["급여 대장", "2024급여대장을 보냄", "무관"])
+        result = self.search("급여")
+        self.assertEqual(result["summary"]["source_counts"], {"artifacts": 2, "files": 2, "timeline": 2})
+        self.assertEqual(result["summary"]["keyword_counts"], {"급여": 6})
+
+    def test_a_keyword_the_index_cannot_look_up_is_disclosed_as_a_bounded_scan(self) -> None:
+        self.import_texts(["★ 중요", "무관"])
+        plan = {row["source"]: row for row in self.search("★")["large_case_search_plan"]["sources"]}
+        self.assertEqual(self.search("★")["summary"]["source_counts"], {"artifacts": 1, "files": 1, "timeline": 1})
+        self.assertIsNotNone(plan["artifacts"]["scan_candidate_limit"])
+        self.assertTrue(any("★" in note for note in plan["artifacts"]["notes"]))
+
+
 class ScanLimitTests(unittest.TestCase):
     """``limit`` counts the rows the result shows, on both backends."""
 
