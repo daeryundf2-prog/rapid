@@ -5,13 +5,15 @@ from __future__ import annotations
 import datetime as dt
 
 from ..._shared import decode_utf16le_string
+from ..registry_depth import unescape_reg_string
 from .constants import MAX_HIVE_STRINGS
 
 
 def clean_reg_value(value: object) -> str:
+    """A ``.reg`` value literal as text: the content of a quoted string, any other literal as written."""
     text = str(value or "").strip()
     if len(text) >= 2 and text.startswith('"') and text.endswith('"'):
-        return text[1:-1]
+        return unescape_reg_string(text[1:-1])
     return text
 
 

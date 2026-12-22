@@ -5075,7 +5075,7 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
             self.assertIn("network-share", categories)
             run_mru = next(record for record in records if record.details["user_activity_category"] == "run-dialog-mru")
             run_mru_command = next(row for row in run_mru.details["normalized_activity_rows"] if row["value_name"] == "a")
-            self.assertEqual(run_mru_command["display_value"], r"notepad.exe C:\\Users\\alice\\notes.txt")
+            self.assertEqual(run_mru_command["display_value"], r"notepad.exe C:\Users\alice\notes.txt")
             recent = next(record for record in records if record.details["user_activity_category"] == "recent-document")
             recent_row = next(row for row in recent.details["normalized_activity_rows"] if row["value_name"] == "0")
             self.assertEqual(recent.details["decoded_values"]["0"]["recent_document_hint"], "report.docx")

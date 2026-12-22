@@ -13,6 +13,7 @@ from ..registry_depth import (
     is_secret_value,
     iter_logical_lines,
     read_export_snapshot,
+    unescape_reg_string,
 )
 from .analyst_review import registry_analyst_review_profile
 from .citations import registry_record_source_viewer_locator
@@ -28,7 +29,7 @@ from .user_activity import (
 from .values import clean_reg_value
 
 REGISTRY_EXPORT_PATTERN = re.compile(r"^\[(?P<key>.+)]$")
-REGISTRY_VALUE_PATTERN = re.compile(r'^(?P<name>@|"[^"]+")=(?P<value>.*)$')
+REGISTRY_VALUE_PATTERN = re.compile(r'^(?P<name>@|"(?:[^"\\]|\\.)+")=(?P<value>.*)$')
 
 
 def collect_reg_export(
@@ -62,7 +63,7 @@ def collect_reg_export(
         value_match = REGISTRY_VALUE_PATTERN.match(stripped)
         if current_key and value_match:
             raw_name = value_match.group("name")
-            name = "(default)" if raw_name == "@" else raw_name.strip('"')
+            name = "(default)" if raw_name == "@" else unescape_reg_string(raw_name[1:-1])
             values[name] = value_match.group("value")
     if current_key:
         yield from _export_key_records(path, current_key, values, source_hashes, oversized)

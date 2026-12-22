@@ -249,5 +249,24 @@ class ExportContinuationTests(CollectorTestCase):
         )
 
 
+class ExportStringTests(CollectorTestCase):
+    def test_strings_and_names_are_unescaped(self) -> None:
+        """Microsoft Learn, "Distributing Registry Changes": backslash and quote are escaped with a backslash."""
+        paths = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\TypedPaths"
+        cache = "HKEY_CURRENT_USER\\Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\Shell\\MuiCache"
+        run = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+        rows = self.export_rows(
+            f'[{paths}]\r\n"url1"="C:\\\\Users\\\\kim\\\\자료"\r\n\r\n'
+            f'[{cache}]\r\n"C:\\\\Tools\\\\a.exe.FriendlyAppName"="A Tool"\r\n\r\n'
+            f'[{run}]\r\n"Agent"="\\"C:\\\\Program Files\\\\Agent\\\\agent.exe\\" -q"\r\n'
+        )
+        self.assertEqual(rows[paths]["normalized_activity_rows"][0]["display_value"], "C:\\Users\\kim\\자료")
+        self.assertEqual(
+            rows[cache]["normalized_activity_rows"][0]["display_value"], "C:\\Tools\\a.exe.FriendlyAppName -> A Tool"
+        )
+        self.assertEqual(rows[run]["normalized_activity_rows"][0]["display_value"], '"C:\\Program Files\\Agent\\agent.exe" -q')
+        self.assertEqual(rows[run]["decoded_values"]["Agent"]["executable_hint"], "C:\\Program Files\\Agent\\agent.exe")
+
+
 if __name__ == "__main__":
     unittest.main()
