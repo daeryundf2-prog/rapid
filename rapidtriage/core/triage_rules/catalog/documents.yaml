@@ -185,8 +185,8 @@ rules:
   family: document
   grade: B
   label_ko: 매크로·OLE·DDE
-  rationale_ko: 'vbaProject.bin·OLE 개체·DDE 존재: 악성 또는 자동화.'
-  false_positive_ko: 업무 매크로. 한컴이 모든 HWPX에 넣는 기본 스크립트(Scripts/headerScripts.js·sourceScripts.js)는 제외.
+  rationale_ko: 'vbaProject.bin·OLE 개체·DDE 존재: 악성 또는 자동화. OLE 개체는 OOXML·DOC·XLS에서, DDE는 OOXML에서만 확인.'
+  false_positive_ko: 업무 매크로, 문서에 넣은 표·수식 개체. 한컴이 모든 HWPX에 넣는 기본 스크립트(Scripts/headerScripts.js·sourceScripts.js)는 제외.
   sources: *id001
   version: 2
   status: verified
@@ -247,7 +247,7 @@ rules:
   family: document
   grade: C
   label_ko: PDF 증분 저장
-  rationale_ko: '%%EOF가 여러 개: 생성 뒤 사후 수정.'
+  rationale_ko: '첫 저장 뒤에 덧붙인 교차 참조 구역(/Prev)이 있음: 생성 뒤 수정.'
   false_positive_ko: 전자 서명·양식 입력.
   sources: *id001
   version: 1
@@ -257,7 +257,7 @@ rules:
   family: document
   grade: C
   label_ko: 변경 추적 작성자 다수
-  rationale_ko: '변경 추적·메모 작성자가 여럿이거나 작성자와 다른 이름: 협업·타인 개입.'
+  rationale_ko: '변경 추적·메모 작성자가 여럿이거나 작성자와 다른 이름: 협업·타인 개입. OOXML 문서에서만 확인.'
   false_positive_ko: 정상 검토.
   sources: *id001
   version: 1

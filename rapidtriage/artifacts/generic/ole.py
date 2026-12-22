@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import mmap
+import re
 import struct
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -183,6 +184,12 @@ def ole_document_profile(path: Path, suffix: str) -> dict[str, object]:
         }
 
 
+def ole_object_storages(stream_names: Sequence[str]) -> set[str]:
+    """Storages of embedded objects: ``ObjectPool/_<id>`` of a DOC file, ``MBD<id>`` of an XLS file ([MS-DOC] 2.1.10, [MS-XLS] 2.1.7)."""
+    found = {re.match(r"(?i)(?:ObjectPool/[^/]+|MBD[0-9A-F]{8})(?=/)", name) for name in stream_names}
+    return {match.group(0) for match in found if match}
+
+
 def ole_profile_from_compound(compound: CompoundFile, family: str) -> dict[str, object]:
     stream_names = sorted(name for name, index in compound.paths.items() if compound.entries[index]["type"] == 2)
     metadata: dict[str, object] = {}
@@ -255,6 +262,7 @@ def ole_profile_from_compound(compound: CompoundFile, family: str) -> dict[str, 
         "properties": {key: value for key, value in metadata.items()},
         "normalized_metadata": metadata,
         "property_sets": property_sets,
+        "ole_object_count": len(ole_object_storages(stream_names)),
         "ole_stream_count": len(stream_names),
         "ole_streams": stream_names[:200],
         "ole_streams_truncated": len(stream_names) > 200,
