@@ -50,6 +50,7 @@ from .known_good import (
     HASH_TOKEN_RE,
     KNOWN_GOOD_FEED_FILE_SUFFIXES,
     build_known_good_index_payload,
+    is_nsrl_malicious_record,
     load_known_good_hash_feeds,
     parse_known_good_hash_feed,
 )
@@ -139,6 +140,7 @@ __all__ = [
     "file_time_origin_for_input_kind",
     "inner_dir_pruned_below",
     "is_active_run_output_dir",
+    "is_nsrl_malicious_record",
     "is_tool_output_dir",
     "iter_evidence_files",
     "iter_evidence_paths",

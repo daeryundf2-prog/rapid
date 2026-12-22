@@ -42,6 +42,12 @@ NSRL_RDS_HEADER_FIELDS = {"sha1", "md5", "crc32", "filename", "filesize", "produ
 KNOWN_GOOD_SOURCE_FIELD_LIMIT = 160
 
 
+def is_nsrl_malicious_record(record: Mapping[str, object]) -> bool:
+    """An NSRL RDS file record with SpecialCode ``M`` ("malicious file"): its hashes are not known-good."""
+    source = record.get("source")
+    return isinstance(source, Mapping) and str(source.get("nsrl_special_code") or "").strip().upper() == "M"
+
+
 def _parsed_feeds(
     paths: Sequence[str | Path], archived: Sequence[Mapping[str, object]] | None
 ) -> Iterator[tuple[Path, dict[str, object]]]:
@@ -87,6 +93,7 @@ def load_known_good_hash_feeds(
     feed_summaries: list[dict[str, object]] = []
     duplicate_count = 0
     rejected_token_count = 0
+    malicious: set[tuple[str, str]] = set()
 
     for feed_path, parsed_feed in _parsed_feeds(paths, archived):
         feed_paths.append(feed_path)
@@ -95,6 +102,7 @@ def load_known_good_hash_feeds(
         accepted_for_feed = 0
         rejected_for_feed = 0
         duplicates_for_feed = 0
+        malicious_for_feed = 0
         for record in raw_records:
             if not isinstance(record, Mapping):
                 rejected_for_feed += 1
@@ -104,6 +112,10 @@ def load_known_good_hash_feeds(
                 rejected_for_feed += 1
                 continue
             algorithm, value = normalized
+            if is_nsrl_malicious_record(record):
+                malicious.add(normalized)
+                malicious_for_feed += 1
+                continue
             if value in index[algorithm]:
                 duplicates_for_feed += 1
                 continue
@@ -125,6 +137,7 @@ def load_known_good_hash_feeds(
             "accepted_hash_count": accepted_for_feed,
             "duplicate_hash_count": duplicates_for_feed,
             "rejected_token_count": rejected_for_feed,
+            "malicious_hash_count": malicious_for_feed,
             "cumulative_hash_count_before": before_count,
             "cumulative_hash_count_after": after_count,
         }
@@ -139,6 +152,11 @@ def load_known_good_hash_feeds(
                 feed_summary[extra_key] = parsed_feed[extra_key]
         feed_summaries.append(feed_summary)
 
+    # WHY: NSRL lists one hash per product; a hash with SpecialCode M in any record is not known-good.
+    for algorithm, value in malicious:
+        index[algorithm].discard(value)
+        source_index[algorithm].pop(value, None)
+
     return {
         "hashes": index,
         "hash_sources": source_index,
@@ -146,6 +164,7 @@ def load_known_good_hash_feeds(
         "feed_summaries": feed_summaries,
         "duplicate_count": duplicate_count,
         "rejected_token_count": rejected_token_count,
+        "malicious_hash_count": len(malicious),
     }
 
 
@@ -190,6 +209,7 @@ def build_known_good_index_payload(paths: Sequence[str | Path]) -> dict[str, obj
         "known_good_hash_counts_by_algorithm": hash_counts,
         "duplicate_feed_hash_count": int(known_good_index.get("duplicate_count", 0)),
         "rejected_feed_token_count": int(known_good_index.get("rejected_token_count", 0)),
+        "malicious_feed_hash_count": int(known_good_index.get("malicious_hash_count", 0)),
         "nsrl_rds_feed_count": sum(
             1
             for item in known_good_index.get("feed_summaries", [])
@@ -696,6 +716,7 @@ def apply_known_good_hash_profile(
         "feed_summaries": feed_summaries,
         "duplicate_feed_hash_count": int(known_good_index.get("duplicate_count", 0)),
         "rejected_feed_token_count": int(known_good_index.get("rejected_token_count", 0)),
+        "malicious_feed_hash_count": int(known_good_index.get("malicious_hash_count", 0)),
         "match_count": match_count,
         "suppressed_count": len(suppressed_candidates) if hide_known_good else 0,
         "skipped_large_count": skipped_large_count,

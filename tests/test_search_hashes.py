@@ -136,6 +136,18 @@ class HashSearchTests(unittest.TestCase):
             read_hash_set(summary["id"])
         self.assertEqual(caught.exception.status, 404)
 
+    def test_nsrl_malicious_records_are_not_known_good(self) -> None:
+        # WHY: NSRL RDS format, table 2: SpecialCode "M" marks a malicious file; the same hash can also be listed as normal.
+        lines = ["SHA-1,MD5,CRC32,FileName,FileSize,ProductCode,OpSystemCode,SpecialCode"]
+        for index, code in ((0, ""), (1, "M"), (1, ""), (2, "S")):
+            lines.append(f'{self.file_hashes[index]["sha1"]},{self.file_hashes[index]["md5"]},0,f{index}.exe,1,1,WIN,{code}')
+        data = "\n".join(lines).encode("utf-8")
+        summary = create_hash_set(name="NSRL", label="known-good", data=data, filename="NSRLFile.txt")
+        self.assertEqual(summary["count_by_algorithm"], {"md5": 2, "sha1": 2})
+        self.assertEqual([(row["line"], "SpecialCode M" in row["reason"]) for row in summary["rejected_lines"]], [(3, True)])
+        self.assertEqual(self.query_total(f"hashset:{summary['id']}"), 2)
+        self.assertEqual(create_hash_set(name="NSRL", label="known-bad", data=data, filename="NSRLFile.txt")["count_by_algorithm"], {"md5": 3, "sha1": 3})
+
     def test_text_hash_set_rejects_lines(self) -> None:
         text = "# 수사기관 제공 목록\n" + self.file_hashes[0]["sha256"] + "\n" + "not a hash\n\n" + self.file_hashes[1]["md5"].upper() + "  file1\n"
         summary = create_hash_set(name="custom", label="known-bad", data=text.encode("utf-8"))

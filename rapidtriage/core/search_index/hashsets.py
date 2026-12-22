@@ -22,7 +22,11 @@ import uuid
 from collections import Counter
 from pathlib import Path
 
-from ..files import HASH_TOKEN_RE, parse_known_good_hash_feed
+from ..files import (
+    HASH_TOKEN_RE,
+    is_nsrl_malicious_record,
+    parse_known_good_hash_feed,
+)
 from .textutil import normalize_hash
 
 DATA_DIR_ENV = "RAPIDTRIAGE_DATA_DIR"
@@ -81,7 +85,7 @@ def _parse_text_lines(text: str) -> tuple[list[tuple[str, str]], list[dict[str, 
     return hashes, rejected, rejected_count
 
 
-def _parse_csv(data: bytes, filename: str) -> tuple[list[tuple[str, str]], list[dict[str, object]], int, str]:
+def _parse_csv(data: bytes, filename: str, label: str) -> tuple[list[tuple[str, str]], list[dict[str, object]], int, str]:
     suffix = ".csv"
     with tempfile.TemporaryDirectory(prefix="rapidtriage-hashset-") as directory:
         path = Path(directory) / f"upload{suffix}"
@@ -89,6 +93,8 @@ def _parse_csv(data: bytes, filename: str) -> tuple[list[tuple[str, str]], list[
         parsed = parse_known_good_hash_feed(path)
     records = parsed.get("records") if isinstance(parsed.get("records"), list) else []
     hashes: list[tuple[str, str]] = []
+    malicious: set[tuple[str, str]] = set()
+    malicious_rows: set[int] = set()
     rows_with_hash: set[int] = set()
     for record in records:
         if not isinstance(record, dict):
@@ -97,6 +103,9 @@ def _parse_csv(data: bytes, filename: str) -> tuple[list[tuple[str, str]], list[
         if normalized is None:
             continue
         hashes.append(normalized)
+        if label == "known-good" and is_nsrl_malicious_record(record):
+            malicious.add(normalized)
+            malicious_rows.add(int(record["source"].get("row_number") or 0))
         source = record.get("source") if isinstance(record.get("source"), dict) else {}
         if isinstance(source.get("row_number"), int):
             rows_with_hash.add(int(source["row_number"]))
@@ -105,10 +114,12 @@ def _parse_csv(data: bytes, filename: str) -> tuple[list[tuple[str, str]], list[
     row_count = int(parsed.get("row_count") or 0)
     if rows_with_hash:
         for number in range(2, row_count + 2):
-            if number not in rows_with_hash:
+            if number not in rows_with_hash or number in malicious_rows:
                 rejected_count += 1
                 if len(rejected) < MAX_REJECTED:
-                    rejected.append({"line": number, "reason": "해시 열에 해시가 없습니다"})
+                    reason = "NSRL SpecialCode M(악성 파일)이라 known-good에 넣지 않았습니다" if number in malicious_rows else "해시 열에 해시가 없습니다"
+                    rejected.append({"line": number, "reason": reason})
+    hashes = [item for item in hashes if item not in malicious]
     return hashes, rejected, rejected_count, str(parsed.get("format") or "csv")
 
 
@@ -132,7 +143,7 @@ def create_hash_set(*, name: str, label: str, data: bytes, filename: str = "", u
         raise HashSetError("해시 세트 파일이 텍스트가 아닙니다")
     text_head = data[:65536].decode("utf-8-sig", errors="replace")
     if _looks_csv(text_head, filename):
-        hashes, rejected, rejected_count, feed_format = _parse_csv(data, filename)
+        hashes, rejected, rejected_count, feed_format = _parse_csv(data, filename, label)
     else:
         hashes, rejected, rejected_count = _parse_text_lines(data.decode("utf-8-sig", errors="replace"))
         feed_format = "text"
