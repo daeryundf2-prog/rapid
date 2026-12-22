@@ -594,6 +594,8 @@ def export_case_uco_jsonld(
     output_path = resolve_case_uco_output(database.path, normalized_case_id, output)
     try:
         with database.connect() as connection:
+            # WHY: one read transaction, so the exported evidence rows and their counts are of one moment while another process writes.
+            connection.execute("BEGIN")
             schema_version = get_schema_version(connection)
             document = build_case_uco_document(
                 connection,
