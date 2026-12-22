@@ -42,6 +42,7 @@ CRASH_REPORT_GRADE_BLOCKERS = [
     "crash-dashboard-release-smoke-required",
 ]
 FUNCTIONAL_OPS_BATCH_ID = "commercial-uplift-061-065"
+SENSITIVE_CONTEXT_TOKENS = ("token", "secret", "password", "credential", "cookie")
 
 
 def crash_log_dir() -> Path:
@@ -401,7 +402,7 @@ def crash_reporting_functional_profile(
     sensitive_context_keys = [
         key
         for key in context
-        if any(token in str(key).lower() for token in ("token", "secret", "password", "credential", "cookie"))
+        if any(token in str(key).lower() for token in SENSITIVE_CONTEXT_TOKENS)
     ]
     failed_checks = ["trusted-crash-redaction-export-diff-required", "operator-export-ui-smoke-not-attached"]
     if trusted_diff.get("status") == "pass":
@@ -805,9 +806,6 @@ def build_crash_report_grade_validation_plan(
     }
     plan["validation_plan_hash"] = stable_crash_sha256(plan)
     return plan
-
-
-SENSITIVE_CONTEXT_TOKENS = ("token", "secret", "password", "credential", "cookie")
 
 
 def sanitize_context(context: Mapping[str, object]) -> dict[str, object]:
