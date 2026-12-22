@@ -369,20 +369,15 @@ def trim_report_inline_text(value: str, *, limit: int = 240) -> str:
     return f"{normalized[: limit - 3]}..."
 
 
-def build_case_indicator_rows(case_payload: Mapping[str, object], *, limit: int = 20) -> list[dict[str, object]]:
-    return build_case_source_review_rows(case_payload, "indicators", limit=limit)
+def build_case_indicator_rows(case_payload: Mapping[str, object]) -> list[dict[str, object]]:
+    return build_case_source_review_rows(case_payload, "indicators")
 
 
-def build_case_compare_rows(case_payload: Mapping[str, object], *, limit: int = 20) -> list[dict[str, object]]:
-    return build_case_source_review_rows(case_payload, "compare", limit=limit)
+def build_case_compare_rows(case_payload: Mapping[str, object]) -> list[dict[str, object]]:
+    return build_case_source_review_rows(case_payload, "compare")
 
 
-def build_case_source_review_rows(
-    case_payload: Mapping[str, object],
-    source_command: str,
-    *,
-    limit: int = 20,
-) -> list[dict[str, object]]:
+def build_case_source_review_rows(case_payload: Mapping[str, object], source_command: str) -> list[dict[str, object]]:
     bookmarks = case_payload.get("bookmarks")
     if not isinstance(bookmarks, list):
         return []
@@ -403,8 +398,6 @@ def build_case_source_review_rows(
                 "note": str(bookmark.get("note") or ""),
             }
         )
-        if len(rows) >= limit:
-            break
     return rows
 
 

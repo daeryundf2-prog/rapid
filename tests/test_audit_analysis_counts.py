@@ -11,6 +11,7 @@ from rapidtriage.core.analysis.correlated_timeline import build_correlated_timel
 from rapidtriage.core.analysis.entities import build_entity_view
 from rapidtriage.core.run.summary.disclosures import summarize_input_row_truncation
 from rapidtriage.core.timeline.stats import TimelineStats
+from rapidtriage.core.case_report import build_case_report_markdown
 from rapidtriage.core.reporting import append_extract_section, append_hit_sections
 
 
@@ -104,6 +105,32 @@ class TimelineCountTests(unittest.TestCase):
         stats = TimelineStats()
         stats.unmapped_types.update({f"type-{index}": 1 for index in range(130)})
         self.assertEqual(sum(stats.as_dict()["unmapped_artifact_type_counts"].values()), 130)
+
+    def _report(self, template: str, *, run_summary: dict[str, object], bookmarks: list[dict[str, object]], items: list[dict[str, object]]) -> str:
+        return build_case_report_markdown(
+            run_summary=run_summary,
+            case_payload={"bookmarks": bookmarks, "summary": {}},
+            submission_manifest={"items": items, "summary": {}, "generated_at": "2024-05-03T00:00:00+00:00"},
+            metadata={"template": template},
+        )
+
+    def test_every_reviewed_indicator_is_in_the_case_report(self) -> None:
+        """The examiner's own reviewed items are the content of section 4: none may be missing without a word."""
+        bookmarks = [{"summary": f"ioc-{index}", "reference": {"command": "indicators"}, "review": {}} for index in range(25)]
+        text = self._report("legal-handoff", run_summary={"steps": []}, bookmarks=bookmarks, items=[])
+        self.assertEqual([index for index in range(25) if f"ioc-{index}`" not in text], [])
+
+    def test_expert_report_says_its_evidence_table_is_shortened(self) -> None:
+        """Chapter 2 lists the handed-over evidence; 60 items in the manifest are not 50."""
+        items = [{"path": f"e{index}.bin", "sha256": "0" * 64} for index in range(60)]
+        text = self._report("korean-expert", run_summary={"steps": []}, bookmarks=[], items=items)
+        self.assertIn("앞의 50건만 적었다. 전체 60건은 부록", text)
+
+    def test_expert_report_states_the_validation_issues_of_the_run(self) -> None:
+        """Run summaries store the number under summary.counts (core/run/summary/run_summary.py), not at the top level."""
+        run_summary = {"steps": [], "summary": {"counts": {"validation_issues": 7}}}
+        text = self._report("korean-expert", run_summary=run_summary, bookmarks=[], items=[])
+        self.assertIn("- 검증 상태: validation_issues=7", text)
 
 
 if __name__ == "__main__":
