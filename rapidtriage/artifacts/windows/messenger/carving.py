@@ -83,6 +83,8 @@ def decode_v8_value(blob: bytes, position: int) -> tuple[object, int]:
                 shift += 7
                 if shift > 35:
                     return _MISSING, position
+            else:
+                return _MISSING, position
             if tag == 0x49:
                 value = (value >> 1) ^ -(value & 1)
             return value, cursor
