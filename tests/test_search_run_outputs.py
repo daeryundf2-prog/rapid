@@ -247,6 +247,17 @@ class KeywordPackFileTests(RunOutputCase):
         with self.assertRaises(KeywordPackError):
             resolve_keyword_packs([], pack_names=["no-such-pack"])
 
+    def test_a_pack_whose_keywords_cannot_be_read_is_an_error(self) -> None:
+        for payload in ({"terms": ["급여"]}, {"keywords": []}, {"packs": {"ko": {"keywords": ["급여"]}}}):
+            with self.subTest(payload=payload), self.assertRaises(KeywordPackError):
+                self.resolve(payload, "typed")
+        path = self.root / "ansi.json"
+        path.write_text('["급여"]', encoding="cp949")
+        with self.assertRaises(KeywordPackError):
+            resolve_keyword_packs(["typed"], pack_files=[path])
+        path.write_text('["급여"]', encoding="utf-8-sig")
+        self.assertEqual(resolve_keyword_packs([], pack_files=[path]), ["급여"])
+
 
 if __name__ == "__main__":
     unittest.main()
