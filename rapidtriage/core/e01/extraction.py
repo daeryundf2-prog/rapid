@@ -13,6 +13,8 @@ from ..e01_native import (
     ExtractProgress,
     native_e01_available,
     native_e01_status,
+    ntfs_engine_choice,
+    ntfs_engine_label,
 )
 from ..extraction_failures import StreamRunner
 from .checkpoint import (
@@ -51,12 +53,15 @@ from .tools import collect_tool_preflight, default_runner, missing_e01_tools
 
 E01_ENGINE_ENV_VAR = "RAPIDTRIAGE_E01_ENGINE"
 E01_ENGINE_CHOICES = ("auto", "native", "external")
+_NATIVE_INSTALL_HINT = (
+    "Install the `native-e01` extra (pyewf) and a Rapid build that carries the Rust engine (rapid_extract_native)"
+)
 
 
 def resolve_e01_engine(engine: str | None = None) -> str:
     """Resolve the E01 decoding engine: explicit argument > env > ``auto``.
 
-    ``auto`` prefers the in-process pyewf + dissect.ntfs path and falls back
+    ``auto`` prefers the in-process pyewf + rapid-extract path and falls back
     to ewfmount/Sleuth Kit when the native path is unavailable or fails.
     ``native`` forces the in-process path; ``external`` forces ewfmount/TSK.
     """
@@ -127,7 +132,7 @@ def extract_e01_to_directory(
             missing_modules = "; ".join(native_e01_status()["problems"])
             raise E01ExtractionError(
                 f"native E01 engine requested but modules are unavailable: {missing_modules}. "
-                "Install the `native-e01` extra (pyewf + dissect.ntfs), select engine=external, "
+                f"{_NATIVE_INSTALL_HINT}, select engine=external, "
                 f"or unset {E01_ENGINE_ENV_VAR}."
             )
         return _extract_e01_native_fallback(context, engine_note="requested", on_progress=on_progress)
@@ -142,7 +147,7 @@ def extract_e01_to_directory(
                 {
                     "stage": "native-filesystem-recovery",
                     "purpose": "native-filesystem-recovery",
-                    "command": ["pyewf+dissect.ntfs", str(source_path)],
+                    "command": [ntfs_engine_label(ntfs_engine_choice()[0]), str(source_path)],
                     "status": "failed",
                     "error": str(exc),
                     "fallback": "external-tools",
@@ -241,7 +246,10 @@ def _record_missing_tools(context: ExtractionContext, native_failure: E01Extract
         }
     }
     payload = context.checkpoint_payload(stages=stages)
-    native_context = ""
+    native_problems = "; ".join(native_e01_status()["problems"])
+    native_context = (
+        f" In-process decoding is not available either: {native_problems}. {_NATIVE_INSTALL_HINT}." if native_problems else ""
+    )
     if native_failure is not None:
         payload["mount_strategy"] = NATIVE_MOUNT_STRATEGY
         stages["native-filesystem-recovery"] = {
