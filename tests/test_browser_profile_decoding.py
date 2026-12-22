@@ -20,6 +20,7 @@ from rapidtriage.artifacts.windows.browser import (
     chromium_autofill,
     chromium_profile,
     cloud_sync,
+    cookies,
     firefox,
     values,
 )
@@ -353,6 +354,21 @@ class WebDataTests(unittest.TestCase):
         self.assertNotIn("ultramarine", json.dumps(row, ensure_ascii=False))
         self.assertTrue(row["value_masked"])
         self.assertEqual((row["field_name"], row["domain"], row["timestamp"], row["use_count"]), ("Colour", "shop.example", INSTANT, 4))
+
+    def test_firefox_cookie_expiry_unit_follows_the_schema_version(self) -> None:
+        """CookiePersistentStorage.cpp: the step from schema 15 to 16 is ``UPDATE moz_cookies SET expiry = expiry * 1000``;
+        ``creationTime`` and ``lastAccessed`` stay microseconds."""
+        for version, expiry in ((15, UNIX_S), (16, UNIX_S * 1000), (17, UNIX_S * 1000)):
+            with self.subTest(version=version):
+                (row,) = self.rows(
+                    f"""
+                    PRAGMA user_version = {version};
+                    CREATE TABLE moz_cookies (id INTEGER PRIMARY KEY, name TEXT, value TEXT, host TEXT, expiry INTEGER, creationTime INTEGER);
+                    INSERT INTO moz_cookies VALUES (1, 'a', 'v', '.example.test', {expiry}, {UNIX_S}000000);
+                    """,
+                    cookies.firefox_cookie_reader,
+                )
+                self.assertEqual((row["expires_at"], row["created_at"], row["expiry_raw"], row["is_persistent"]), (INSTANT, INSTANT, expiry, True))
 
 
 class FirefoxPlacesTests(unittest.TestCase):

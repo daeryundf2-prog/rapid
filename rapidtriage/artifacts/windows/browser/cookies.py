@@ -22,6 +22,7 @@ from .values import (
     sqlite_table_columns,
     sqlite_table_exists,
     unix_micros_to_iso,
+    unix_millis_to_iso,
     unix_seconds_to_iso,
     webkit_micros_to_iso,
 )
@@ -30,6 +31,7 @@ CHROMIUM_COOKIE_SAMESITE = {-1: "UNSPECIFIED", 0: "NO_RESTRICTION", 1: "LAX", 2:
 # moz_cookies.sameSite: 0 = none, 1 = lax, 2 = strict (Chromium numbers the same
 # way, so the rendered name matches the Chromium ``samesite`` column).
 FIREFOX_COOKIE_SAMESITE = {0: "NO_RESTRICTION", 1: "LAX", 2: "STRICT"}
+FIREFOX_COOKIE_EXPIRY_MILLIS_SCHEMA = 16
 BROWSER_COOKIE_VALUE_POLICY = "쿠키 값은 수집하지 않음(존재 여부만 기록)"
 MAX_ANALYTICS_COOKIE_ROWS = 20_000
 
@@ -199,8 +201,9 @@ def firefox_cookie_reader(context: BrowserRowContext):
     Chromium cookie rows) plus the allow-listed analytics cookies.
 
     The three Firefox cookie times do not share one unit: ``creationTime`` and
-    ``lastAccessed`` are PRTime (microseconds since 1970), ``expiry`` is plain
-    Unix seconds. The cookie value itself is never collected, only its presence
+    ``lastAccessed`` are PRTime (microseconds since 1970), ``expiry`` is Unix
+    seconds up to schema version 15 and milliseconds from version 16
+    (CookiePersistentStorage.cpp). The cookie value itself is never collected, only its presence
     (same ``value_policy`` as the Chromium reader)."""
 
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
@@ -216,6 +219,8 @@ def firefox_cookie_reader(context: BrowserRowContext):
         select = ", ".join(column_or_null(columns, name) for name in wanted)
         value_length = "length(value) AS value_length" if "value" in columns else "0 AS value_length"
         order = "creationTime, rowid" if "creationTime" in columns else "rowid"
+        schema_version = connection.execute("PRAGMA user_version").fetchone()[0]
+        expiry_to_iso = unix_millis_to_iso if schema_version >= FIREFOX_COOKIE_EXPIRY_MILLIS_SCHEMA else unix_seconds_to_iso
         records: list[ArtifactRecord] = []
         for row in connection.execute(f"SELECT rowid AS source_rowid, {select}, {value_length} FROM moz_cookies ORDER BY {order}"):
             created_at = unix_micros_to_iso(row["creationTime"])
@@ -238,7 +243,7 @@ def firefox_cookie_reader(context: BrowserRowContext):
                         "created_at": created_at,
                         "last_accessed_at": unix_micros_to_iso(row["lastAccessed"]),
                         "last_updated_at": None,
-                        "expires_at": unix_seconds_to_iso(expiry),
+                        "expires_at": expiry_to_iso(expiry),
                         "session_cookie": not bool(expiry),
                         "is_secure": bool(row["isSecure"]),
                         "is_httponly": bool(row["isHttpOnly"]),
