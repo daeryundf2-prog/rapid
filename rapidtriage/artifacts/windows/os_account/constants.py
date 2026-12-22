@@ -19,11 +19,11 @@ SAM_V_STRING_LAYOUT = (
     ("full_name", 0x18),
     ("comment", 0x24),
     ("user_comment", 0x30),
-    ("home_directory", 0x3C),
-    ("home_drive", 0x48),
-    ("logon_script", 0x54),
-    ("profile_path", 0x60),
-    ("workstations", 0x6C),
+    ("home_directory", 0x48),
+    ("home_drive", 0x54),
+    ("logon_script", 0x60),
+    ("profile_path", 0x6C),
+    ("workstations", 0x78),
 )
 SAM_BUILTIN_KEY_NAMES = {"SAM", "Domains", "Account", "Users", "Names", "Builtin", "Aliases", "Groups"}
 HKLM = r"(?:HKEY_LOCAL_MACHINE|HKLM)"

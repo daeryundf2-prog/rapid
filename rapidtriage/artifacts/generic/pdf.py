@@ -8,6 +8,7 @@ import re
 import zlib
 from pathlib import Path
 
+from .._shared import find_bytes
 from .values import W3CDTF_ZONE_RE, unique_values
 
 PDF_INFO_KEYS = {
@@ -168,10 +169,10 @@ def pdf_trailer_dictionaries(data: bytes | mmap.mmap) -> list[tuple[str, bytes]]
             return b""
         window = data[offset : offset + 32].lstrip()
         if window.startswith(b"xref"):
-            keyword = data.find(b"trailer", offset)
+            keyword = find_bytes(data, b"trailer", offset)
             if keyword < 0:
                 return b""
-            start = data.find(b"<<", keyword)
+            start = find_bytes(data, b"<<", keyword)
             return pdf_dictionary_at(data, start) if start >= 0 else b""
         header = re.match(rb"\s*\d+\s+\d+\s+obj\s*", data[offset : offset + 64])
         if header:
@@ -215,7 +216,7 @@ def pdf_find_object(data: bytes | mmap.mmap, number: int, generation: int) -> tu
     for match in pattern.finditer(data):
         last = match
     if last is not None:
-        end = data.find(b"endobj", last.end())
+        end = find_bytes(data, b"endobj", last.end())
         stop = end if end >= 0 else min(len(data), last.end() + 65536)
         return bytes(data[last.end() : stop]), "indirect-object"
     for match in re.finditer(rb"/Type\s*/ObjStm", data):
@@ -227,7 +228,7 @@ def pdf_find_object(data: bytes | mmap.mmap, number: int, generation: int) -> tu
 
 def pdf_object_from_stream(data: bytes | mmap.mmap, type_offset: int, number: int) -> bytes | None:
     dict_start = data.rfind(b"obj", max(0, type_offset - 4096), type_offset)
-    stream_index = data.find(b"stream", type_offset, type_offset + 4096)
+    stream_index = find_bytes(data, b"stream", type_offset, type_offset + 4096)
     if dict_start < 0 or stream_index < 0:
         return None
     header = bytes(data[dict_start:stream_index])
@@ -240,7 +241,7 @@ def pdf_object_from_stream(data: bytes | mmap.mmap, type_offset: int, number: in
         start += 2
     elif data[start : start + 1] in (b"\n", b"\r"):
         start += 1
-    end = data.find(b"endstream", start)
+    end = find_bytes(data, b"endstream", start)
     if end < 0:
         return None
     try:

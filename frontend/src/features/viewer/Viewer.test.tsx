@@ -4,6 +4,7 @@ import { LiveRegion } from "../../a11y";
 import { resetAnnouncer } from "../../a11y/announcer";
 import type { GridRow } from "../../contracts/collection";
 import type { CommandContext } from "../../contracts/command";
+import { makeRow } from "../grid/columns/common";
 import {
   getCommand,
   getViewerTarget,
@@ -15,6 +16,7 @@ import {
   useViewerRouteMode,
 } from "./adapter";
 import { clearCaseDbCache } from "./citation";
+import { PARTIAL_COPY_REASON } from "./fullRecord";
 import { type Handler, installFetch, jsonResponse, metadata, preview, target } from "./testSupport";
 import { Viewer } from "./Viewer";
 
@@ -480,6 +482,26 @@ describe("Viewer — toolbar actions", () => {
     click.mockRestore();
     await waitFor(() => expect(live()).not.toBe(previous));
     expect(live()).toContain("원본 다운로드 요청: file.bin");
+  });
+
+  it("copies the record JSON of a whole record and says why it cannot without one", async () => {
+    await show({ preview_type: "text", extension: ".txt", text: "hi" });
+    const reason = () => tool("viewer.copyRecordJson").getAttribute("data-disabled-reason");
+    expect(reason()).toBe("뷰어에 표시된 레코드가 없습니다.");
+
+    const ref = { collection: "artifacts", kind: "eventlog", locator: "/artifacts/3" } as const;
+    const details = { event_id: 4624, user: "alice" };
+    const partial = makeRow(ref, { title: "4624" }, { details, detailsOmitted: ["event_data"] });
+    act(() => setViewerTarget(target({ ref }), partial));
+    expect(reason()).toBe(PARTIAL_COPY_REASON);
+
+    act(() => setViewerTarget(target({ ref }), makeRow(ref, { title: "4624" }, { details })));
+    expect(reason()).toBeNull();
+    fireEvent.click(tool("viewer.copyRecordJson"));
+    await waitFor(() => expect(clipboard).toEqual([JSON.stringify(details, null, 2)]));
+
+    act(() => setViewerTarget(null));
+    expect(reason()).toBe("뷰어에 표시된 레코드가 없습니다.");
   });
 
   it("copies a one-line citation with path, sha256, locator and run id", async () => {
