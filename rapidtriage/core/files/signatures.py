@@ -243,11 +243,12 @@ def apply_file_signature_profile(
             skip_counts["empty"] += 1
         if outcome.mismatch_direction:
             direction_counts[outcome.mismatch_direction] += 1
-        for tallied, seen in (
-            ("checked", outcome.checked), ("read_error", outcome.read_error), ("unrecognized", outcome.unrecognized)
-        ):
-            if seen:
-                counts[tallied] += 1
+        if outcome.checked:
+            counts["checked"] += 1
+        if outcome.read_error:
+            counts["read_error"] += 1
+        if outcome.unrecognized:
+            counts["unrecognized"] += 1
         return outcome.signature
 
     def record_mismatch(path_text: str, name: str, extension: str, size: object, modified_at: object, signature: Mapping[str, object]) -> None:
