@@ -250,6 +250,12 @@ rules:
             with self.subTest(text=text[:20]), self.assertRaises(RuleConfigError):
                 parse_simple_yaml(text)
 
+    def test_refusal_says_how_to_write_the_value(self) -> None:
+        for text, advice in (("a: 1\nk: *.exe", r"line 2: .*single quotes, for example '\*\.exe'"), ('k: "C:\\Users"', r"line 1: .*single quotes, for example 'C:\\Users'"),
+                             ('k: "\\d+"', "backslash in double quotes")):
+            with self.subTest(text=text), self.assertRaisesRegex(RuleConfigError, advice):
+                parse_simple_yaml(text)
+
     def test_dedent_ends_nested_blocks(self) -> None:
         text = "a:\n  - x: 1\n    y:\n      - 2\n      - 3\n    z: 4\n  - 5\nb:\n  c:\n    d: 6\ne: 7"
         self.assertEqual(parse_simple_yaml(text), {"a": [{"x": 1, "y": [2, 3], "z": 4}, 5], "b": {"c": {"d": 6}}, "e": 7})

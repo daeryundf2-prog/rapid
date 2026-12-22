@@ -5,9 +5,12 @@ from __future__ import annotations
 import functools
 import json
 import re
-from typing import ClassVar
+from typing import TYPE_CHECKING, ClassVar
 
 from .model import RuleConfigError
+
+if TYPE_CHECKING:
+    import yaml
 
 
 @functools.lru_cache(maxsize=1)
@@ -53,6 +56,16 @@ def _rule_loader() -> type:
     return RuleLoader
 
 
+def _yaml_advice(exc: yaml.MarkedYAMLError) -> str:
+    """How to write the two usual rule terms that YAML does not allow: ``*.exe`` and ``"C:\\Users"``."""
+    where = f"{exc.context} {exc.problem}"
+    if "alias" in where:
+        return "a value that starts with '*' needs single quotes, for example '*.exe'"
+    if "escape" in where or "hexdecimal" in where:
+        return r"a backslash in double quotes starts an escape; write the value in single quotes, for example 'C:\Users'"
+    return "write a value with special characters in single quotes"
+
+
 def parse_simple_yaml(text: str) -> object:
     try:
         return json.loads(text)
@@ -67,7 +80,7 @@ def parse_simple_yaml(text: str) -> object:
         value = yaml.load(text, Loader=_rule_loader())
     except yaml.MarkedYAMLError as exc:
         line = f" in line {exc.problem_mark.line + 1}" if exc.problem_mark else ""
-        raise RuleConfigError(f"invalid YAML{line}: {exc.problem}; put text with special characters in single quotes") from exc
+        raise RuleConfigError(f"invalid YAML{line}: {exc.problem}; {_yaml_advice(exc)}") from exc
     except yaml.YAMLError as exc:
         raise RuleConfigError(f"invalid YAML: {exc}") from exc
     except RecursionError:
