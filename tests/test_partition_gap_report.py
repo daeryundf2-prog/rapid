@@ -138,5 +138,33 @@ def last_sector_count(total_sectors: int) -> int:
     return last_usable - 2048 + 1
 
 
+class ReportedRangeTests(unittest.TestCase):
+    """The report covers the whole disk and says "empty" only about sectors it has read."""
+
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+
+    def facts(self, image: Path, partitions: list[dict[str, object]] | None = None) -> dict[str, object]:
+        if partitions is None:
+            with e01_native.open_image_media(image) as (handle, _kind):
+                partitions, _sector = e01_native.native_partition_table(handle)
+        return e01_native.partition_gap_facts(image, partitions)
+
+    def test_split_raw_image_is_read_to_its_last_part(self) -> None:
+        data = _mbr_image(300, part_start=100, part_count=50)
+        data[250 * SECTOR] = 0xFF
+        for number in range(3):
+            (self.root / f"disk.{number + 1:03d}").write_bytes(data[number * 100 * SECTOR : (number + 1) * 100 * SECTOR])
+        for selected in ("disk.001", "disk.002"):
+            with self.subTest(selected):
+                gaps = self.facts(self.root / selected)["gaps"]
+                self.assertEqual(
+                    [(gap["start_sector"], gap["sector_count"], gap["first_nonzero_sector"]) for gap in gaps],
+                    [(1, 99, None), (150, 150, 250)],
+                )
+
+
 if __name__ == "__main__":
     unittest.main()
