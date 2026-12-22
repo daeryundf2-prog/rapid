@@ -37,13 +37,17 @@ def collect_zip_mail(path: Path) -> Iterator[ArtifactRecord]:
         with open_zip_archive(path) as archive:
             yield from _archive_rows(path, archive)
     except ArchiveEntryError as exc:
-        yield failed_source_record(
-            PROVIDER_NAME,
+        yield _unread_row(
             path,
             f"{path.name}을(를) ZIP으로 열지 못해 안에 메일이 있는지 확인하지 못했습니다({exc}). "
             "원본이 손상됐거나 분할 압축인지 확인하고 다시 확보하세요.",
             error_type=type(exc.__cause__ or exc).__name__,
         )
+
+
+def _unread_row(path: Path, reason_ko: str, **details: object) -> ArtifactRecord:
+    """Mail the ZIP keeps unread. The stage still completes: collecting it again reads the same bytes."""
+    return failed_source_record(PROVIDER_NAME, path, reason_ko, collection_status="source-unreadable", **details)
 
 
 def _archive_rows(path: Path, archive: zipfile.ZipFile) -> Iterator[ArtifactRecord]:
@@ -70,8 +74,7 @@ def _archive_rows(path: Path, archive: zipfile.ZipFile) -> Iterator[ArtifactReco
         for info, name, suffix in members:
             yield from _member_rows(path, archive, info, name, suffix, archive_sha256)
     if encrypted:
-        yield failed_source_record(
-            PROVIDER_NAME,
+        yield _unread_row(
             path,
             f"{path.name} 안의 메일 {encrypted:,}개가 암호로 잠겨 있어 읽지 못했습니다. "
             "암호를 받아 압축을 푼 폴더를 다시 분석하세요.",
@@ -79,15 +82,13 @@ def _archive_rows(path: Path, archive: zipfile.ZipFile) -> Iterator[ArtifactReco
         )
     if containers:
         counts = ", ".join(f"{suffix} {count:,}개" for suffix, count in sorted(containers.items()))
-        yield failed_source_record(
-            PROVIDER_NAME,
+        yield _unread_row(
             path,
             f"{path.name} 안의 Outlook 메일 파일({counts})은 풀지 않았습니다. 압축을 푼 폴더를 다시 분석하세요.",
             unread_entry_count=containers.total(),
         )
     if nested:
-        yield failed_source_record(
-            PROVIDER_NAME,
+        yield _unread_row(
             path,
             f"{path.name} 안의 압축 파일 {nested:,}개는 열지 않아 그 안의 메일을 확인하지 못했습니다. "
             "압축을 푼 폴더를 다시 분석하세요.",
@@ -145,8 +146,7 @@ def _member_rows(
             return
     except MEMBER_READ_ERRORS as exc:
         reason = f"{type(exc).__name__}: {exc}"
-    yield failed_source_record(
-        PROVIDER_NAME,
+    yield _unread_row(
         path,
         f"{path.name} 안의 메일 하나를 읽지 못했습니다({reason}). 원본 ZIP이 손상됐는지 확인하고 이 항목만 따로 풀어 다시 분석하세요.",
         archive_entry_name=name,
