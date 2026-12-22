@@ -1,7 +1,6 @@
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { announce, DisabledReason } from "../../a11y";
 import {
-  fetchSourceBlob,
   fetchSourceMetadata,
   fetchSourcePreview,
   type SourceMetadata,
@@ -11,78 +10,48 @@ import { CLASSIC_COLLAPSE_REASON, collapseViewerPane } from "../../commands/buil
 import { runCommand as runShellCommand } from "../../commands/registry";
 import { MiddlePath } from "../../components/MiddlePath";
 import type { Command } from "../../contracts/command";
-import type { MarkAction, ViewerMode, ViewerTarget } from "../../contracts/viewer";
 import { Icon } from "../../icons";
 import { useAppStore } from "../../state/store";
-import { resolveCaseLink } from "../case/caseLink";
 import { FlagBanner } from "../flags/FlagCell";
 import { currentTimezone } from "../grid/columns/common";
-import { storeNotice } from "../grid/reviewActions";
 import { useViewPrefs } from "../review/viewPrefs";
 import {
   acknowledgeViewerFocus,
   dispatchCommand,
   getCommand,
-  registerCommand,
   setViewerTarget,
   useCommandContext,
   useCommandsVersion,
   useHighlightTerms,
   useRouteFilterKey,
   useViewerFocusRequest,
-  useViewerRouteMode,
   useViewerRowContext,
   useViewerTarget,
 } from "./adapter";
-import { applyMark, buildCitation, MARK_LABELS } from "./citation";
-import {
-  buildViewerCommands,
-  NO_TARGET_REASON,
-  ROWS_FOR_SOURCE_COMMAND,
-  VIEWER_COMMAND_IDS,
-  type ViewerController,
-  writeClipboard,
-} from "./commands";
+import { NO_TARGET_REASON, ROWS_FOR_SOURCE_COMMAND, VIEWER_COMMAND_IDS, writeClipboard } from "./commands";
 import { DetailContext } from "./DetailContext";
-import { layoutFields } from "./fieldSheets";
-import { PARTIAL_COPY_REASON, useFullRecordStatus } from "./fullRecord";
+import { useFullRecordStatus } from "./fullRecord";
 import { targetKey } from "./history";
 import { ModeTabs, panelId, tabId, tabModes, VIEWER_PANEL_ID } from "./ModeTabs";
-import { resolveModes } from "./modes";
 import { PivotStrip } from "./PivotStrip";
 import { POPOUT_COMMAND_ID } from "./popout/host";
 import { RecordHead } from "./RecordHead";
 import { recordByteRange } from "./record";
 import { type RecordOpen, recordHeadModel } from "./recordHeadModel";
-import { viewerSession } from "./session";
 import { useSourceRecord } from "./sourceRecord";
+import { targetTitle } from "./targetTitle";
 import { errorText, useAsync } from "./useAsync";
+import { useSourceHash } from "./useSourceHash";
+import { useViewerCommands } from "./useViewerCommands";
+import { useViewerHistory } from "./useViewerHistory";
+import { useViewerMode } from "./useViewerMode";
 import { ViewerBody } from "./ViewerBody";
 import { ViewerToolbar } from "./ViewerToolbar";
+import { viewerActions } from "./viewerActions";
 import "./viewer.css";
 
 /** Files up to this size get their SHA-256 computed automatically after load. */
 export const AUTO_HASH_MAX_BYTES = 32 * 1024 * 1024;
-
-function baseName(path: string): string {
-  const parts = path.split(/[\\/]|::/);
-  return parts[parts.length - 1] || path;
-}
-
-/**
- * Viewer heading: the file name, else the row's own title (a cross-case indicator, an NTFS
- * record) — a bare locator ("/rows/0") only when the row has no title at all.
- */
-export function targetTitle(
-  target: ViewerTarget,
-  preview: SourcePreview | null,
-  row?: { title?: string; ref?: { locator: string } } | null,
-): string {
-  if (preview?.name) return preview.name;
-  if (target.sourcePath) return baseName(target.sourcePath);
-  const rowTitle = row && row.ref?.locator === target.ref.locator ? row.title?.trim() : "";
-  return rowTitle || target.ref.locator;
-}
 
 export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   const target = useViewerTarget();
@@ -112,67 +81,15 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
   );
   const preview = previewState.status === "ok" ? previewState.data : null;
 
-  // ---- hashes (on demand; automatic for small files) ----------------------
-  const [hashed, setHashed] = useState<{
-    key: string;
-    data: SourceMetadata | null;
-    busy: boolean;
-    error?: string;
-  }>({ key: "", data: null, busy: false });
-  const hashedForFile = hashed.key === fileKey ? hashed : null;
-  const metadata = hashedForFile?.data ?? (metaState.status === "ok" ? metaState.data : null);
-  const freeSha =
-    preview?.image?.hashes?.sha256 ||
-    preview?.media?.source_hashes?.sha256 ||
-    metadata?.hashes?.sha256 ||
-    null;
-  const hashPromise = useRef<{ key: string; promise: Promise<string | null> } | null>(null);
-  const hashAbort = useRef<AbortController | null>(null);
-  const currentFileKey = useRef<string | null>(fileKey);
-  currentFileKey.current = fileKey;
-
-  useEffect(() => {
-    return () => {
-      hashAbort.current?.abort();
-      hashAbort.current = null;
-      if (hashPromise.current?.key === fileKey) hashPromise.current = null;
-    };
-  }, [fileKey]);
-
-  const ensureSha256 = useCallback(async (): Promise<string | null> => {
-    if (!fileKey || !path) return null;
-    if (freeSha && !preview?.container_path) return freeSha;
-    if (hashedForFile?.data?.hashes?.sha256) return hashedForFile.data.hashes.sha256;
-    if (hashPromise.current?.key === fileKey) return hashPromise.current.promise;
-    const reqKey = fileKey;
-    hashAbort.current?.abort();
-    const controller = new AbortController();
-    hashAbort.current = controller;
-    setHashed({ key: reqKey, data: null, busy: true });
-    const promise = fetchSourceMetadata(runId, path, { hash: true, signal: controller.signal }).then(
-      (data) => {
-        if (hashAbort.current === controller) hashAbort.current = null;
-        if (hashPromise.current?.promise === promise) hashPromise.current = null;
-        if (controller.signal.aborted || currentFileKey.current !== reqKey) {
-          return data.hashes?.sha256 ?? null;
-        }
-        setHashed({ key: reqKey, data, busy: false });
-        return data.hashes?.sha256 ?? null;
-      },
-      (error: unknown) => {
-        if (hashAbort.current === controller) hashAbort.current = null;
-        if (hashPromise.current?.promise === promise) hashPromise.current = null;
-        if (!controller.signal.aborted && currentFileKey.current === reqKey) {
-          setHashed({ key: reqKey, data: null, busy: false, error: errorText(error) });
-        }
-        throw error;
-      },
-    );
-    hashPromise.current = { key: reqKey, promise };
-    return promise;
-  }, [fileKey, path, runId, freeSha, preview?.container_path, hashedForFile]);
-
-  const metaSize = metaState.status === "ok" ? metaState.data.size : null;
+  const loadedMeta = metaState.status === "ok" ? metaState.data : null;
+  const { metadata, hashBusy, hashError, ensureSha256 } = useSourceHash({
+    runId,
+    path,
+    fileKey,
+    preview,
+    loaded: loadedMeta,
+  });
+  const metaSize = loadedMeta?.size ?? null;
 
   // Decoded artifact rows carry the record's byte range (F2): hex opens there.
   const highlight = useMemo(
@@ -194,40 +111,7 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     }
   }, [target, path, previewState]);
 
-  // ---- modes --------------------------------------------------------------
-  const { modes, best } = useMemo(
-    () =>
-      resolveModes({
-        target,
-        preview,
-        previewError: previewState.status === "error" ? previewState.error : null,
-        loading: previewState.status === "loading",
-      }),
-    [target, preview, previewState],
-  );
-  const { mode: routeMode, setMode: setRouteMode } = useViewerRouteMode();
-  // The chosen tab lives in the viewer session so a remount (stage switch) keeps it.
-  const [userMode, setUserModeState] = useState(() => viewerSession().userMode);
-  const setUserMode = useCallback((value: { key: string; mode: ViewerMode } | null) => {
-    viewerSession().userMode = value;
-    setUserModeState(value);
-  }, []);
-  // URL `mode=` restores the tab for the first target; later rows auto-select again.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once per target key
-  useEffect(() => {
-    if (!key) return;
-    if (!viewerSession().restoredMode) {
-      viewerSession().restoredMode = true;
-      if (routeMode) setUserMode({ key, mode: routeMode });
-      return;
-    }
-    if (routeMode !== undefined && userMode?.key !== key) setRouteMode(undefined);
-  }, [key]);
-  const userChoice =
-    userMode && userMode.key === key && modes.find((m) => m.mode === userMode.mode)?.available
-      ? userMode.mode
-      : null;
-  const activeMode: ViewerMode = userChoice ?? best ?? target?.preferredMode ?? "meta";
+  const { modes, best, userChoice, activeMode, selectMode } = useViewerMode(target, key, previewState);
   // Record first (F18): artifact rows and events with a source record list 메타 before hex.
   const recordFirst = target?.ref.collection === "artifacts" || target?.preferredMode === "meta";
   const tabs = tabModes(modes, recordFirst);
@@ -245,176 +129,26 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
     if (!metaShown) return;
     if (metaSize !== null && metaSize <= AUTO_HASH_MAX_BYTES) ensureSha256().catch(() => undefined);
   }, [fileKey, metaSize, metaShown]);
-  const selectMode = useCallback(
-    (mode: ViewerMode) => {
-      if (key) setUserMode({ key, mode });
-      setRouteMode(mode);
-    },
-    [key, setRouteMode, setUserMode],
-  );
-
-  // ---- history ------------------------------------------------------------
-  // Alt+←/→ history survives a remount of the viewer (review B2-3): it lives in the session.
-  const history = useRef(viewerSession().history);
-  const historyRows = useRef(viewerSession().rows);
-  const [, bumpHistory] = useReducer((value: number) => value + 1, 0);
-  useEffect(() => {
-    if (!target) return;
-    history.current.visit(target);
-    historyRows.current.set(targetKey(target), row);
-    bumpHistory();
-  }, [target, row]);
-  const goHistory = useCallback((direction: "back" | "forward") => {
-    const next = direction === "back" ? history.current.back() : history.current.forward();
-    if (next) setViewerTarget(next, historyRows.current.get(targetKey(next)) ?? null);
-    bumpHistory();
-  }, []);
+  const history = useViewerHistory(target, row);
 
   // ---- session marks ------------------------------------------------------
   const [marks, setMarks] = useState<Record<string, string[]>>({});
 
-  // ---- controller + commands ----------------------------------------------
-  const controller = useRef<ViewerController | null>(null);
-  controller.current = {
-    getTarget: () => target,
-    openOriginal: async () => {
-      if (!target?.sourcePath) return;
-      try {
-        const blob = await fetchSourceBlob(target.runId, target.sourcePath);
-        // Bytes only: were the link ever navigated instead of downloaded, an evidence HTML/SVG
-        // would otherwise run as a document in the console's origin (a blob: URL shares it).
-        const url = URL.createObjectURL(blob.slice(0, blob.size, "application/octet-stream"));
-        const anchor = document.createElement("a");
-        anchor.href = url;
-        // An archive member downloads as itself (source-file streams the member's bytes).
-        anchor.download = baseName(target.sourcePath);
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 60_000);
-        announce(`원본 다운로드 요청: ${anchor.download}`);
-      } catch (error) {
-        announce(`원본 열기 실패: ${errorText(error)}`);
-      }
-    },
-    copyHash: async () => {
-      try {
-        const sha = await ensureSha256();
-        if (!sha) throw new Error("SHA-256을 계산하지 못했습니다.");
-        await writeClipboard(sha);
-        announce(`SHA-256을 복사했습니다: ${sha.slice(0, 12)}…`);
-      } catch (error) {
-        announce(`해시 복사 실패: ${errorText(error)}`);
-      }
-    },
-    copyPath: async () => {
-      if (!target?.sourcePath) return;
-      try {
-        await writeClipboard(target.sourcePath);
-        announce("경로를 복사했습니다.");
-      } catch (error) {
-        announce(`경로 복사 실패: ${errorText(error)}`);
-      }
-    },
-    copyCitation: async () => {
-      if (!target) return;
-      try {
-        let sha: string | null = null;
-        let hashFailure = "";
-        if (target.sourcePath) {
-          try {
-            sha = await ensureSha256();
-          } catch (error) {
-            hashFailure = errorText(error);
-          }
-        }
-        // WHY: a citation must never pass for a hashed one: without the file's sha256 the evidence field stays machine-readable (sha256=none) and a separate 해시= field says why, in Korean.
-        const unhashed = Boolean(target.sourcePath) && !sha;
-        const hashNote = unhashed ? `; 해시=없음${hashFailure ? "(계산 실패)" : ""}` : "";
-        // The case prefix (사건/증거) must be known first (the viewer window loads it on demand).
-        await resolveCaseLink(target.runId);
-        const citation = buildCitation(
-          { ...target, highlight },
-          unhashed ? "none" : sha,
-          row,
-          currentTimezone(),
-        );
-        await writeClipboard(citation + hashNote);
-        announce(
-          sha || !target.sourcePath
-            ? "인용을 복사했습니다."
-            : `인용을 해시 없이 복사했습니다${hashFailure ? ` — 해시 계산 실패: ${hashFailure}` : ""}.`,
-        );
-      } catch (error) {
-        announce(`인용 복사 실패: ${errorText(error)}`);
-      }
-    },
-    recordJsonReason: () => {
-      if (!row) return "뷰어에 표시된 레코드가 없습니다.";
-      return partialRecord ? PARTIAL_COPY_REASON : undefined;
-    },
-    copyRecordJson: async () => {
-      if (!row || partialRecord) return;
-      const details = row.fields.details;
-      const record = details && typeof details === "object" ? details : layoutFields(row);
-      try {
-        await writeClipboard(JSON.stringify(record, null, 2));
-        announce("레코드 JSON을 복사했습니다.");
-      } catch (error) {
-        announce(`복사 실패: ${errorText(error)}`);
-      }
-    },
-    mark: async (action: MarkAction) => {
-      if (!target) return;
-      try {
-        const result = await applyMark(target, action, row);
-        const markKey = targetKey(target);
+  const commands = useViewerCommands({
+    ...viewerActions({
+      target,
+      row,
+      highlight,
+      partial: Boolean(partialRecord),
+      ensureSha256,
+      onMarked: (markKey, label) =>
         setMarks((current) => ({
           ...current,
-          [markKey]: [
-            ...(current[markKey] || []).filter((m) => m !== MARK_LABELS[action]),
-            MARK_LABELS[action],
-          ],
-        }));
-        announce(`표시됨: ${MARK_LABELS[action]}${storeNotice(result)}`);
-        // The viewer window (U-F2) tells the main window to refresh its grid's review data.
-        window.dispatchEvent(
-          new CustomEvent("rapidtriage:viewer-marked", { detail: { runId: target.runId } }),
-        );
-      } catch (error) {
-        announce(`표시 실패: ${errorText(error)}`);
-      }
-    },
-    back: () => goHistory("back"),
-    forward: () => goHistory("forward"),
-    canBack: () => history.current.canBack(),
-    canForward: () => history.current.canForward(),
-  };
-
-  const commands = useMemo(
-    () =>
-      buildViewerCommands({
-        getTarget: () => controller.current?.getTarget() ?? null,
-        openOriginal: () => controller.current?.openOriginal() ?? Promise.resolve(),
-        copyHash: () => controller.current?.copyHash() ?? Promise.resolve(),
-        copyPath: () => controller.current?.copyPath() ?? Promise.resolve(),
-        copyCitation: () => controller.current?.copyCitation() ?? Promise.resolve(),
-        copyRecordJson: () => controller.current?.copyRecordJson() ?? Promise.resolve(),
-        recordJsonReason: () => controller.current?.recordJsonReason() ?? NO_TARGET_REASON,
-        mark: (action) => controller.current?.mark(action) ?? Promise.resolve(),
-        back: () => controller.current?.back(),
-        forward: () => controller.current?.forward(),
-        canBack: () => controller.current?.canBack() ?? false,
-        canForward: () => controller.current?.canForward() ?? false,
-      }),
-    [],
-  );
-  useEffect(() => {
-    const unregister = commands.map((command) => registerCommand(command));
-    return () => {
-      for (const off of unregister) off();
-    };
-  }, [commands]);
+          [markKey]: [...(current[markKey] || []).filter((m) => m !== label), label],
+        })),
+    }),
+    ...history,
+  });
 
   const byId = (id: string) => commands.find((command) => command.id === id) as Command;
   const sourceCommands = [
@@ -525,23 +259,23 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
       {/* One header line (visual-polish S5): history · title · review + action menus; then one tab row. */}
       <div className="viewer-header">
         <div className="viewer-nav">
-          <DisabledReason reason={history.current.canBack() ? undefined : "이전에 본 대상이 없습니다."}>
+          <DisabledReason reason={history.canBack() ? undefined : "이전에 본 대상이 없습니다."}>
             <button
               type="button"
               className="viewer-icon-button"
               aria-label="이전 대상 (Alt+←)"
-              title={history.current.canBack() ? "이전 대상 (Alt+←)" : undefined}
+              title={history.canBack() ? "이전 대상 (Alt+←)" : undefined}
               onClick={() => runCommand(byId(VIEWER_COMMAND_IDS.back))}
             >
               <Icon name="arrow-left" />
             </button>
           </DisabledReason>
-          <DisabledReason reason={history.current.canForward() ? undefined : "다음 대상이 없습니다."}>
+          <DisabledReason reason={history.canForward() ? undefined : "다음 대상이 없습니다."}>
             <button
               type="button"
               className="viewer-icon-button"
               aria-label="다음 대상 (Alt+→)"
-              title={history.current.canForward() ? "다음 대상 (Alt+→)" : undefined}
+              title={history.canForward() ? "다음 대상 (Alt+→)" : undefined}
               onClick={() => runCommand(byId(VIEWER_COMMAND_IDS.forward))}
             >
               <Icon name="arrow-right" />
@@ -651,8 +385,8 @@ export function Viewer({ drawer = false }: { drawer?: boolean } = {}) {
             highlight={highlight}
             previewState={previewState}
             metadata={metadata}
-            metadataError={metaState.status === "error" ? metaState.error : (hashedForFile?.error ?? null)}
-            hashBusy={Boolean(hashedForFile?.busy)}
+            metadataError={metaState.status === "error" ? metaState.error : hashError}
+            hashBusy={hashBusy}
             row={row}
             sessionMarks={key ? marks[key] || [] : []}
             terms={terms}
