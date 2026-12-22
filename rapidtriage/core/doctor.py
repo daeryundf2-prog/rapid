@@ -13,6 +13,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .. import __version__
 from .wsl import WSL_DRIVE_WARNING, warn_wsl_drive_paths
 
 ToolResolver = Callable[[str], str | None]
@@ -111,6 +112,7 @@ def run_doctor(
     overall_status = ERROR if counts[ERROR] else WARN if counts[WARN] else OK
     return {
         "command": "doctor",
+        "version": __version__,
         "status": overall_status,
         "summary": {
             "ok": counts[OK],
@@ -459,6 +461,7 @@ def format_doctor_text(payload: dict[str, object]) -> str:
     paths = payload["paths"]
     lines = [
         "rapidtriage doctor",
+        f"Version: {payload['version']}",
         f"Status: {payload['status']}",
         f"Checks: {summary['ok']} ok, {summary['warn']} warn, {summary['error']} error",
         f"Platform: {platform_info['system']} {platform_info['release']} ({platform_info['machine']})",

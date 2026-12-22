@@ -6,6 +6,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 
+from ... import __version__
 from ...core.browse import BrowseError, browse_directory, foreign_path_message
 from ...core.collect_plan import (
     CollectPlanError,
@@ -93,7 +94,7 @@ def _register_status_routes(router: APIRouter) -> None:
 
     @router.get("/api/health")
     def health() -> dict[str, str]:
-        return {"status": "ok"}
+        return {"status": "ok", "version": __version__}
 
 
     @router.get("/api/workbench/smoke-contract")

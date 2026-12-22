@@ -8,6 +8,7 @@ import sys
 import textwrap
 from pathlib import Path
 
+from .. import __version__
 from ..core.case_access_policy import CASE_ACCESS_ENV, load_case_access_policy
 from ..core.case_catalog import default_case_catalog_path
 from ..core.local_paths import (
@@ -89,6 +90,7 @@ def build_web_parser() -> argparse.ArgumentParser:
             """
         ),
     )
+    parser.add_argument("--version", action="version", version=f"rapidtriage {__version__}")
     add_web_arguments(parser)
     return parser
 

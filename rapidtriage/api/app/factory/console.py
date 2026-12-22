@@ -144,7 +144,13 @@ class ConsoleStaticFiles(StaticFiles):
 
 
 def _mount_console(api: FastAPI) -> None:
-    """Serve the built console at ``/v2`` and ``/`` when it is there."""
+    """Serve the built console at ``/v2`` and ``/`` when it is there.
+
+    Python takes file types from the Windows registry, where other software can leave ``.js`` as
+    ``text/plain``; a browser then refuses the module scripts (``nosniff``) and the page stays blank.
+    """
+    mimetypes.add_type("text/javascript", ".js")
+    mimetypes.add_type("text/css", ".css")
     v2_dir = WEB_STATIC_DIR / "v2"
     if v2_dir.is_dir():
         api.mount("/v2", ConsoleStaticFiles(directory=v2_dir, html=True), name="rapidtriage-v2")
