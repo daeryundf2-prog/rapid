@@ -107,6 +107,8 @@ class TimelineStats:
         evidence payloads (command lines, script blocks, reference lists,
         ``payload_truncated_rows``): only the latter become step warnings.
         """
+        if artifact_type == "eventlog-summary":
+            return  # restates the tallies of the eventlog-file rows
         flagged = False
         previewed = False
         unscanned = details.get("unscanned_candidate_count")

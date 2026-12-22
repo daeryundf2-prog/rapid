@@ -9,6 +9,8 @@ from tests.test_audit_rule_conclusions import collect_events, event_xml, logon
 from rapidtriage.core.analysis.clusters import build_result_clusters
 from rapidtriage.core.analysis.correlated_timeline import build_correlated_timeline
 from rapidtriage.core.analysis.entities import build_entity_view
+from rapidtriage.core.run.summary.disclosures import summarize_input_row_truncation
+from rapidtriage.core.timeline.stats import TimelineStats
 from rapidtriage.core.reporting import append_extract_section, append_hit_sections
 
 
@@ -84,6 +86,17 @@ class ReportListTests(unittest.TestCase):
             {"title": "", "source_command": "", "output_dir": "", "selected_count": 10, "extracted_count": 10, "skipped_count": 0, "entries": entries},
         )
         self.assertFalse([line for line in lines if "외" in line])
+
+    def test_one_cut_row_is_reported_as_one(self) -> None:
+        """eventlog-file / eventlog-summary tallies (docs/rapidtriage-output-schemas.md) restate the rows that carry the flag."""
+        stats = TimelineStats()
+        stats.observe_row_truncation("eventlog", "eventlog-event", {"script_block_text_truncated": True, "event_message_truncated": True})
+        stats.observe_row_truncation("eventlog", "eventlog-event", {"event_message_truncated": True})
+        for restating in ("eventlog-file", "eventlog-summary"):
+            stats.observe_row_truncation("eventlog", restating, {"payload_truncated_rows": 1, "text_truncated_rows": 2})
+        step = {"name": "artifacts-eventlog", "row_truncation": stats.row_truncation_disclosure()["eventlog"]}
+        total = summarize_input_row_truncation([step])
+        self.assertEqual((total["payload_truncated_rows"], total["preview_truncated_rows"]), (1, 1))
 
 
 if __name__ == "__main__":
