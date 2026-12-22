@@ -205,6 +205,32 @@ class ReportedRangeTests(unittest.TestCase):
         self.assertEqual((before["has_data"], before["nonzero_sector_count"], before["unread_sector_count"]), (True, 1, 40))
         self.assertEqual((after["last_nonzero_sector"], after["unread_sector_count"]), (299, 0))
 
+    def test_extended_boot_records_are_table_structures(self) -> None:
+        """The record before each logical drive is part of the partition table, as the MBR in sector 0 is."""
+        data = _mbr_image(400, part_start=100, part_count=300, part_type=0x05)
+        for record, start, count in ((100, 10, 90), (200, 10, 190)):
+            data[record * SECTOR : (record + 1) * SECTOR] = _mbr_image(1, part_start=start, part_count=count)
+        struct.pack_into("<B", data, 100 * SECTOR + 0x1CE + 4, 0x05)
+        struct.pack_into("<II", data, 100 * SECTOR + 0x1CE + 8, 100, 200)
+        data[205 * SECTOR] = 0xFF
+        image = self.root / "logical.dd"
+        image.write_bytes(data)
+        self.assertEqual(
+            [(gap["start_sector"], gap["sector_count"], gap["first_nonzero_sector"]) for gap in self.facts(image)["gaps"]],
+            [(1, 109, None), (200, 10, 205)],
+        )
+
+    def test_sectors_after_the_backup_gpt_are_reported(self) -> None:
+        """UEFI 5.3.1: the backup header is the last sector of the disk; a copy to a larger disk leaves more behind it."""
+        data, _first, last_usable = _gpt_image(4096, part_start=34, part_count=4096 - 35 - 34 + 1)
+        image = self.root / "grown.dd"
+        image.write_bytes(bytes(data) + bytes(100 * SECTOR) + b"\x01" * SECTOR + bytes(99 * SECTOR))
+        self.assertEqual(last_usable, 4061)
+        self.assertEqual(
+            [(gap["start_sector"], gap["sector_count"], gap["first_nonzero_sector"]) for gap in self.facts(image)["gaps"]],
+            [(4096, 200, 4196)],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

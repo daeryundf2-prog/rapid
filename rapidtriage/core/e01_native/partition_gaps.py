@@ -6,23 +6,22 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from .media import EwfSectorReader, open_image_media
-from .partitions import read_gpt
+from .partitions import extended_boot_records, read_gpt
 
 GAP_SCAN_CHUNK_SECTORS = 2048  # WHY: bytes read per chunk while scanning a gap sector range for evidence data (1 MiB at 512-byte sectors).
 
 
-def _gpt_usable_lba_range(reader: EwfSectorReader, sector_size: int) -> tuple[int, int] | None:
-    """``(first_usable_lba, last_usable_lba)`` of the GPT; None when the disk has none (MBR or volume image)."""
-    reader.seek(0)
-    table = read_gpt(reader, reader.read(sector_size), sector_size)
-    return None if table is None else (table.first_usable_lba, table.last_usable_lba)
-
-
 def _gap_data_scan(
-    reader: EwfSectorReader, start_sector: int, sector_count: int, sector_size: int, chunk_sectors: int
+    reader: EwfSectorReader,
+    start_sector: int,
+    sector_count: int,
+    sector_size: int,
+    chunk_sectors: int,
+    table_sectors: frozenset[int],
 ) -> tuple[int, int | None, int | None, int]:
     """``(nonzero_sector_count, first_nonzero_sector, last_nonzero_sector, unread_sector_count)`` over
-    ``[start_sector, start_sector + sector_count)``, read ``chunk_sectors`` at a time."""
+    ``[start_sector, start_sector + sector_count)``, read ``chunk_sectors`` at a time.
+    ``table_sectors`` hold partition table records, which are not data."""
     nonzero_count = 0
     unread = 0
     first_nonzero: int | None = None
@@ -39,7 +38,7 @@ def _gap_data_scan(
         got = len(data) // sector_size
         unread += take - got
         for index in range(got):
-            if data[index * sector_size : (index + 1) * sector_size] != zero_sector:
+            if data[index * sector_size : (index + 1) * sector_size] != zero_sector and sector + index not in table_sectors:
                 nonzero_count += 1
                 if first_nonzero is None:
                     first_nonzero = sector + index
@@ -55,7 +54,7 @@ def compute_partition_gaps(
     chunk_sectors: int | None = None,
 ) -> list[dict[str, object]]:
     """Sector ranges outside every partition of ``image`` (before the first, between, and
-    after the last), excluding the MBR/GPT table structures themselves.
+    after the last), excluding the MBR/GPT table structures and extended boot records themselves.
 
     # WHY: evidence bytes can sit in unpartitioned sectors a partition-only view never reads.
     Each returned row reports ``start_sector``, ``sector_count``, ``size_bytes`` and whether the
@@ -71,8 +70,12 @@ def compute_partition_gaps(
     with open_image_media(Path(image)) as (handle, _media_kind):
         reader = EwfSectorReader(handle)
         media_sectors = int(handle.get_media_size()) // sector_size
-        bounds = _gpt_usable_lba_range(reader, sector_size)
-        lower, upper = bounds if bounds is not None else (1, media_sectors - 1)
+        sector0 = reader.read(sector_size)
+        gpt = read_gpt(reader, sector0, sector_size)
+        lower, upper = (gpt.first_usable_lba, gpt.last_usable_lba) if gpt is not None else (1, media_sectors - 1)
+        table_sectors = frozenset(
+            sector for sector, _data in (extended_boot_records(reader, sector0, sector_size) if gpt is None else ())
+        )
         ranges: list[tuple[int, int]] = []
         cursor = lower
         for row in sorted(rows, key=lambda item: int(item.get("start_sector") or 0)):
@@ -83,12 +86,16 @@ def compute_partition_gaps(
             cursor = max(cursor, start + count)
         if cursor <= upper:
             ranges.append((cursor, upper - cursor + 1))
+        if gpt is not None and gpt.source == "gpt-primary":
+            # WHY: UEFI 5.3.1: the backup header ends the disk; a copy to a larger disk has more sectors after it.
+            table_end = max(gpt.alternate_lba, upper, cursor - 1) + 1
+            ranges.append((table_end, media_sectors - table_end))
         results: list[dict[str, object]] = []
         for gap_start, gap_count in ranges:
             if gap_count <= 0:
                 continue
             nonzero, first_nz, last_nz, unread = _gap_data_scan(
-                reader, gap_start, gap_count, sector_size, chunk_sectors or GAP_SCAN_CHUNK_SECTORS
+                reader, gap_start, gap_count, sector_size, chunk_sectors or GAP_SCAN_CHUNK_SECTORS, table_sectors
             )
             results.append(
                 {
