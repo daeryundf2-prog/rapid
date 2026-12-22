@@ -333,7 +333,8 @@ def main() -> int:
                 start_new_session=os.name == "posix",
             )
             try:
-                status = proc.wait(timeout=args.minutes * 60 + 5)
+                # WHY: the worker hashes every package byte before its campaign time starts; a busy machine needs seconds for that.
+                status = proc.wait(timeout=args.minutes * 60 + 30)
             finally:
                 # WHY: A surviving helper could keep writing campaign artifacts after the supervisor exits.
                 if os.name == "posix":
