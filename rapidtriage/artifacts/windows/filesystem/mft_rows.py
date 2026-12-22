@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
+from ....core.ntfs_set_back import SetBack
 from ....core.recovery import (
     CANDIDATE_KIND_DELETED_ENTRY,
     CANDIDATE_KIND_EXISTING,
@@ -251,6 +252,8 @@ def build_native_mft_record(
     *,
     source_hashes: Mapping[str, str] | None = None,
     resolved_source_path: str = "",
+    set_back: SetBack | None = None,
+    journal_read: bool = False,
 ) -> ArtifactRecord:
     resolved_source_hashes = dict(source_hashes) if source_hashes is not None else file_hashes(path)
     # WHY: Resolving the NTFS source once per record costs one lstat per path component
@@ -270,7 +273,7 @@ def build_native_mft_record(
     file_path = mft_own_path_string(record) or str(primary_file_name.get("file_name") or "")
     if bounded_parent_path.get("complete_within_bounded_scan") or not file_path:
         file_path = str(bounded_parent_path.get("path") or file_path)
-    timestamp_stomping = mft_timestamp_stomping_analysis(standard_information, file_name_entries)
+    timestamp_stomping = mft_timestamp_stomping_analysis(standard_information, file_name_entries, set_back, journal_read=journal_read)
     risk_flags = list(timestamp_stomping.get("risk_flags") or [])
     details = {
         "parser": "windows-mft-native",
@@ -325,7 +328,7 @@ def build_native_mft_record(
         "data_attributes": list(record.get("data_attributes") or [])[:10],
         "timestamp_validation": dict(record.get("timestamp_validation") or {}),
         "timestamp_stomping_analysis": timestamp_stomping,
-        "time_stomping_suspected": bool(timestamp_stomping.get("suspected")),
+        "time_stomping_suspected": timestamp_stomping["suspected"],
         "risk_flags": risk_flags,
         "validation_status": str(record.get("validation_status") or "unknown"),
         "validation_warnings": list(record.get("validation_warnings") or []),
