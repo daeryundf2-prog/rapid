@@ -8,6 +8,7 @@ import mimetypes
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     PREVIEW_SANDBOX_GAP_ID,
     PREVIEW_SANDBOX_REPORT_GRADE_BLOCKERS,
@@ -198,6 +199,7 @@ def preview_sandbox_report_grade_validation_plan(*, policy_manifest: Mapping[str
             "required_evidence": "browser E2E evidence that preview pages do not execute active content or contact networks",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": PREVIEW_SANDBOX_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 73,

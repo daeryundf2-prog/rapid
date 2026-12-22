@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping, Sequence
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..validation_state import move_unrecorded_slots, not_validated
 from .duplicate_groups import DEDUPLICATE_CONTENT_GAP_ID
 
 FUNCTIONAL_SCALE_BATCH_ID = "commercial-uplift-031-035"
@@ -340,6 +341,7 @@ def duplicate_content_report_grade_validation_plan(
             "required_evidence": "case-level version history proving suppression decisions survive reruns without drift",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     trusted_status = str((trusted_diff or {}).get("status") or "missing")
     plan_core = {
         "profile_version": DUPLICATE_CONTENT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -458,7 +460,7 @@ def duplicate_suppression_functional_profile(
         "status": "implemented-hash-identical-grouping-validation-required",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": {
             "duplicate_group_count": len(groups),
@@ -574,7 +576,7 @@ def build_duplicate_content_trusted_diff(
                 mismatches.append({"sha256": sha256, "field": field, "rapid": rapid_value, "trusted": trusted_value})
     for sha256 in sorted(set(rapid_index) - set(trusted_index)):
         mismatches.append({"sha256": sha256, "field": "group", "rapid": "present", "trusted": None})
-    status = "pass" if not mismatches and trusted_tool in DUPLICATE_CONTENT_TRUSTED_TOOLS else "fail"
+    status = "pass" if trusted_groups and not mismatches and trusted_tool in DUPLICATE_CONTENT_TRUSTED_TOOLS else "fail"
     return {
         "status": status,
         "trusted_tool": trusted_tool,

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..docs import write_result
 from ..forensic_accuracy import build_accuracy_gate
+from ..validation_state import move_unrecorded_slots, not_validated
 from .claims import performance_commercial_uplift_evidence
 from .constants import (
     DEFAULT_STRESS_SIZE_TB,
@@ -493,6 +494,7 @@ def build_stress_test_validation_plan(
             "required_artifacts": ["second-lab run log", "result hash comparison", "reviewer signoff"],
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": STRESS_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 67,
@@ -531,7 +533,7 @@ def stress_functional_profile(
         "status": "runbook-generated-real-hardware-evidence-required",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": {
             "scenario_sizes_tb": [scenario.get("size_tb") for scenario in scenarios],

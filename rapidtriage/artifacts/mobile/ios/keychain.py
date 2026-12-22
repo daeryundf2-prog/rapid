@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ....core.validation_state import not_validated
 from ..._shared import optional_text
 from ..constants import (
     IOS_KEYCHAIN_REPORT_GRADE_BLOCKERS,
@@ -220,7 +221,7 @@ def build_ios_keychain_deep_inventory_manifest(
         "validation": {
             "implemented": True,
             "usable": True,
-            "internal_fixture_validated": True,
+            **not_validated("internal_fixture_validated"),
             "opened_readonly": bool(validation.get("opened_readonly")),
             "values_redacted": bool(validation.get("values_redacted", True)),
             "secrets_not_extracted": not bool(validation.get("secrets_extracted")),

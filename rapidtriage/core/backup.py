@@ -13,6 +13,7 @@ from .case_db import SCHEMA_VERSION
 from .forensic_accuracy import build_accuracy_gate
 from .submission import compute_hashes
 from .trusted_diff import canonical_mismatches, trusted_diff_result
+from .validation_state import move_unrecorded_slots
 
 
 class BackupError(ValueError):
@@ -297,9 +298,7 @@ def build_migration_readiness(path: Path) -> dict[str, object]:
             build_accuracy_gate(
                 111,
                 satisfied_checks=[
-                    "backup manifest generated",
-                    "database hashes captured",
-                    "schema inventory captured",
+                    *(["schema inventory captured"] if schema.get("table_count") is not None else []),
                     "migration rehearsal requirement recorded",
                 ],
                 evidence_refs=[f"current_schema_version:{current}", f"expected_schema_version:{expected}"],
@@ -505,7 +504,7 @@ def build_backup_restore_report_grade_validation_plan(
             "slot_id": "backup-restore-file-hash-inventory",
             "status": "ready",
             "evidence_ref": f"{command}.backup_restore_continuity_manifest.file_hashes",
-            "evidence_hash": stable_backup_sha256(file_hashes),
+            "evidence_hash": stable_backup_sha256(file_hashes) if file_hashes else "",
         },
         {
             "slot_id": "backup-restore-schema-migration-readiness",
@@ -583,6 +582,7 @@ def build_backup_restore_report_grade_validation_plan(
                 "required_evidence": required_evidence,
             }
         )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
     plan: dict[str, object] = {
         "profile_version": BACKUP_RESTORE_REPORT_GRADE_VALIDATION_PLAN_VERSION,

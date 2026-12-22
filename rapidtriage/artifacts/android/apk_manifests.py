@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from ...core.report_grade import as_list
+from ...core.validation_state import not_validated
 from .._shared import dict_or_empty
 from .constants import (
     ANDROID_APK_REPORT_GRADE_BLOCKERS,
@@ -109,8 +110,8 @@ def build_android_apk_deep_analysis_manifest(details: dict[str, object]) -> dict
         "validation": {
             "implemented": True,
             "usable": True,
-            "internal_fixture_validated": True,
-            "valid_zip": bool(details.get("valid_zip", True)),
+            **not_validated("internal_fixture_validated"),
+            "valid_zip": bool(details.get("valid_zip")),
             "manifest_or_package_context": bool(details.get("package") or details.get("manifest_format")),
             "string_pivots_bounded": True,
             "trusted_apk_tool_diff_attached": False,

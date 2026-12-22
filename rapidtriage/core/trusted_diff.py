@@ -42,11 +42,18 @@ def exact_mismatches(
     trusted: Mapping[str, object],
     fields: Sequence[str],
 ) -> list[dict[str, object]]:
-    return [
+    return _nothing_to_compare(trusted, fields) or [
         {"field": field, "rapid": rapid.get(field), "trusted": trusted.get(field)}
         for field in fields
         if rapid.get(field) != trusted.get(field)
     ]
+
+
+def _nothing_to_compare(trusted: Mapping[str, object], fields: Sequence[str]) -> list[dict[str, object]]:
+    """One mismatch when the trusted payload has none of the fields: two empty payloads do not agree on anything."""
+    if any(trusted.get(field) not in (None, "", [], {}) for field in fields):
+        return []
+    return [{"field": "*", "rapid": None, "trusted": None, "reason": "trusted-payload-has-no-compared-field"}]
 
 
 def canonical_mismatches(
@@ -55,7 +62,7 @@ def canonical_mismatches(
     fields: Sequence[str],
 ) -> list[dict[str, object]]:
     """Fields whose values differ once lists are order-free and mappings are canonical JSON; tuples compare as they are."""
-    mismatches = []
+    mismatches = _nothing_to_compare(trusted, fields)
     for field in fields:
         rapid_value = _canonical_value(rapid.get(field))
         trusted_value = _canonical_value(trusted.get(field))

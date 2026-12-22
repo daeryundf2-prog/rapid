@@ -24,7 +24,7 @@ def build_benchmark_trusted_diff(
         tolerance = max(abs(trusted_value) * 0.05, 0.001)
         if abs(rapid_value - trusted_value) > tolerance:
             mismatched.append({"metric": name, "rapid": rapid_value, "trusted": trusted_value, "tolerance": tolerance})
-    status = "pass" if not missing and not mismatched else "fail"
+    status = "pass" if trusted_metrics and not missing and not mismatched else "fail"
     return {
         "profile": "benchmark-trusted-hardware-threshold-diff-v1",
         "item_number": 66,
@@ -52,7 +52,7 @@ def build_stress_run_trusted_diff(
         for key in sorted(set(rapid_index).intersection(trusted_index))
         if rapid_index[key] != trusted_index[key]
     ]
-    status = "pass" if not missing and not unexpected and not mismatched else "fail"
+    status = "pass" if trusted_scenarios and not missing and not unexpected and not mismatched else "fail"
     return {
         "profile": "stress-run-trusted-log-diff-v1",
         "item_number": 67,

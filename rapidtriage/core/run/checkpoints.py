@@ -14,6 +14,7 @@ from pathlib import Path
 
 from ..docs import write_result
 from ..forensic_accuracy import build_accuracy_gate
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     CHECKPOINT_RESUME_GAP_ID,
     CHECKPOINT_RESUME_REPORT_GRADE_BLOCKERS,
@@ -361,12 +362,15 @@ def checkpoint_resume_report_grade_validation_plan(
         for item in checkpoints
         if isinstance(item, Mapping)
     ]
-    checkpoint_size_head_hash = hashlib.sha256(
-        json.dumps(checkpoint_size_rows, sort_keys=True).encode("utf-8")
-    ).hexdigest()
-    input_fingerprint_hash = hashlib.sha256(
-        str(input_fingerprint.get("fingerprint") or "").encode("utf-8", errors="replace")
-    ).hexdigest()
+    checkpoint_size_head_hash = (
+        hashlib.sha256(json.dumps(checkpoint_size_rows, sort_keys=True).encode("utf-8")).hexdigest()
+        if checkpoint_size_rows
+        else ""
+    )
+    fingerprint = str(input_fingerprint.get("fingerprint") or "")
+    input_fingerprint_hash = (
+        hashlib.sha256(fingerprint.encode("utf-8", errors="replace")).hexdigest() if fingerprint else ""
+    )
     ready_slots: list[dict[str, object]] = [
         {
             "slot_id": "checkpoint-stage-rows",
@@ -449,6 +453,7 @@ def checkpoint_resume_report_grade_validation_plan(
             "required_evidence": "Case DB replay proving resumed imports do not duplicate indexed artifacts",
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core = {
         "profile_version": CHECKPOINT_RESUME_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 70,
@@ -550,7 +555,7 @@ def build_checkpoint_resume_trusted_diff(
         for key in sorted(set(rapid_index).intersection(trusted_index))
         if rapid_index[key] != trusted_index[key]
     ]
-    status = "pass" if not missing and not unexpected and not mismatched else "fail"
+    status = "pass" if trusted_checkpoints and not missing and not unexpected and not mismatched else "fail"
     return {
         "profile": "checkpoint-resume-trusted-manifest-diff-v1",
         "item_number": 70,

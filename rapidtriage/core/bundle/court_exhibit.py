@@ -11,6 +11,7 @@ from pathlib import Path
 from ..forensic_accuracy import build_accuracy_gate
 from ..submission import compute_hashes
 from ..trusted_diff import canonical_mismatches, trusted_diff_result
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     COURT_EXHIBIT_EXPORT_GAP_ID,
     COURT_EXHIBIT_REPORT_GRADE_BLOCKERS,
@@ -359,6 +360,7 @@ def build_court_exhibit_report_grade_validation_plan(
         exhibit_manifest=exhibit_manifest,
         trusted_status=trusted_status,
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": COURT_EXHIBIT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 94,

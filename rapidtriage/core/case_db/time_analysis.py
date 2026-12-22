@@ -7,6 +7,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 
 from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     CLOCK_SKEW_ANALYSIS_GAP_ID,
     CLOCK_SKEW_REPORT_GRADE_BLOCKERS,
@@ -292,6 +293,7 @@ def build_timezone_report_grade_validation_plan(
             ),
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": TIMEZONE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 97,
@@ -637,6 +639,7 @@ def build_clock_skew_report_grade_validation_plan(
             ),
         ]
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": CLOCK_SKEW_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 98,

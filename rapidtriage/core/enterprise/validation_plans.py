@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     COLLABORATION_AUDIT_REPORT_GRADE_BLOCKERS,
     COLLABORATION_AUDIT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -74,6 +75,7 @@ def _slot_summary(
     blocking_slots: list[dict[str, object]],
     blocker_catalog: list[str],
 ) -> dict[str, object]:
+    move_unrecorded_slots(ready_slots, blocking_slots)
     return {
         "trusted_diff_status": str(trusted_diff.get("status") or ""),
         "trusted_diff_blocker": trusted_diff.get("blocker"),

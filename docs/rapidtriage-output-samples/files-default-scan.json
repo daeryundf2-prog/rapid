@@ -605,7 +605,8 @@
       "ready_for_commercial_claim": false,
       "status": "implemented-hash-identical-grouping-validation-required",
       "usable": true,
-      "validated": true,
+      "validated": null,
+      "validated_reason": "not-checked: this output was not compared with a known answer, a trusted tool or a second parser",
       "validation_evidence": [
         "files-output-emits-functional-duplicate-suppression-profile",
         "unit-test-asserts-duplicate-profile-contract"
@@ -961,7 +962,7 @@
         "content-addressed-lookup-mode-required",
         "multi-run-stale-cache-replay-required"
       ],
-      "blocking_slot_count": 6,
+      "blocking_slot_count": 7,
       "blocking_slots": [
         {
           "blocker": "trusted-hash-cache-manifest-diff-missing",
@@ -998,6 +999,14 @@
           "required_evidence": "multi-run corpus proving stale entries are invalidated without false cache hits",
           "slot_id": "multi-run-stale-cache-replay",
           "status": "blocked"
+        },
+        {
+          "blocker": "same-path-invalidation-proof-not-recorded",
+          "description": "Same-path stale entry invalidation evidence is hashed for regression review.",
+          "evidence_hash": "<HASH_CACHE_SLOT_HASH>",
+          "evidence_ref": "invalidation_proof_hash",
+          "slot_id": "same-path-invalidation-proof",
+          "status": "not-recorded"
         }
       ],
       "cache_session_id": "<HASH_CACHE_SESSION_ID>",
@@ -1023,7 +1032,7 @@
       "persistence_row_head_hash": "<HASH_CACHE_PERSISTENCE_ROW_HEAD_HASH>",
       "profile_version": "hash-cache-report-grade-validation-plan-v1",
       "ready_for_court_report": false,
-      "ready_slot_count": 6,
+      "ready_slot_count": 5,
       "ready_slots": [
         {
           "description": "File-scan outputs archive the hash cache manifest used for review.",
@@ -1059,13 +1068,6 @@
           "evidence_ref": "snapshot_contract_hash",
           "slot_id": "explicit-snapshot-export-import-contract",
           "status": "ready"
-        },
-        {
-          "description": "Same-path stale entry invalidation evidence is hashed for regression review.",
-          "evidence_hash": "<HASH_CACHE_SLOT_HASH>",
-          "evidence_ref": "invalidation_proof_hash",
-          "slot_id": "same-path-invalidation-proof",
-          "status": "ready"
         }
       ],
       "report_use_warning": "Use as process-local hash-cache evidence with explicit snapshots only; do not claim automatic large-case cache acceleration until blocker slots are satisfied.",
@@ -1080,8 +1082,8 @@
     "miss_count": "<HASH_CACHE_MISS_COUNT>",
     "persistence_manifest_hash": "<HASH_CACHE_PERSISTENCE_MANIFEST_HASH>",
     "ready_for_court_report": false,
-    "report_grade_blocking_slot_count": 6,
-    "report_grade_ready_slot_count": 6,
+    "report_grade_blocking_slot_count": 7,
+    "report_grade_ready_slot_count": 5,
     "status": "in-process-path-size-mtime-cache-validation-plan-emitted",
     "trusted_hash_cache_diff": {
       "blocker": "trusted-hash-cache-manifest-diff-missing",

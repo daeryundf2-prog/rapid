@@ -9,6 +9,7 @@ from pathlib import Path
 from xml.parsers.expat import ExpatError
 
 from ....core.report_grade import as_mapping
+from ....core.validation_state import not_validated
 from ..._shared import optional_text
 from ..constants import (
     FUNCTIONAL_EXPANSION_BATCH_ID,
@@ -228,7 +229,7 @@ def build_ios_backup_deep_parser_manifest(
         "validation": {
             "implemented": True,
             "usable": True,
-            "internal_fixture_validated": True,
+            **not_validated("internal_fixture_validated"),
             "manifest_opened_readonly": bool(validation.get("opened_readonly")),
             "required_backup_files_present": bool(root_profile.get("required_files_present")),
             "encrypted_backup_authority_attached": False,

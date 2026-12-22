@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ....core.hash_cache import read_hashed_bytes
 from ....core.report_grade import as_mapping
+from ....core.validation_state import not_validated
 from ..._shared import optional_text
 from ..constants import (
     FUNCTIONAL_EXPANSION_BATCH_ID,
@@ -291,7 +292,7 @@ def build_mobile_vendor_schema_mapper_manifest(
         "validation": {
             "implemented": True,
             "usable": True,
-            "internal_fixture_validated": True,
+            **not_validated("internal_fixture_validated"),
             "vendor_version_schema_matrix_present": bool(registry),
             "source_hash_linked_to_sidecar": source_hash_matches,
             "original_acquisition_hash_recorded": original_hash_present,

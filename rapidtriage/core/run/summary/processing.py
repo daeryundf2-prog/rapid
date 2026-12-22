@@ -201,7 +201,7 @@ def _incremental_indexing_block(
             validation_ids=[
                 "input fingerprint emitted",
                 "path/size/mtime metadata captured",
-                "reuse decision manifest emitted",
+                *(["reuse decision manifest emitted"] if reuse_decision_manifest.get("manifest_hash") else []),
                 "incremental indexing report-grade validation plan emitted",
                 "incremental indexing report-grade ready slots emitted",
                 "per-file reindex limitation warning",

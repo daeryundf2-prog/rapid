@@ -11,6 +11,7 @@ from pathlib import Path
 from ..forensic_accuracy import build_accuracy_gate
 from ..submission import compute_hashes
 from ..trusted_diff import canonical_mismatches, trusted_diff_result
+from ..validation_state import move_unrecorded_slots
 from .constants import (
     TAMPER_EVIDENT_AUDIT_BUNDLE_GAP_ID,
     TAMPER_EVIDENT_REPORT_GRADE_BLOCKERS,
@@ -334,6 +335,7 @@ def build_tamper_evident_report_grade_validation_plan(
         tamper_manifest=tamper_manifest,
         trusted_status=trusted_status,
     )
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": TAMPER_EVIDENT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 100,
@@ -376,8 +378,8 @@ def build_tamper_verification_matrix(*, entries: Sequence[Mapping[str, object]],
         "entry_count": len(entries),
         "rows": rows,
         "head_hash": head_hash,
-        "head_hash_matches_last_entry": head_hash == previous,
-        "chain_links_valid": all(row.get("previous_hash_matches_chain") for row in rows) if rows else True,
+        "head_hash_matches_last_entry": head_hash == previous if rows else None,
+        "chain_links_valid": all(row.get("previous_hash_matches_chain") for row in rows) if rows else None,
         "commercial_claim_allowed": False,
     }
     return {**matrix_core, "matrix_hash": stable_payload_sha256(matrix_core)}

@@ -10,6 +10,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..forensic_accuracy import build_accuracy_gate
+from ..validation_state import move_unrecorded_slots, not_validated
 from .constants import (
     BENCHMARK_GAP_ID,
     BENCHMARK_REPORT_GRADE_BLOCKERS,
@@ -340,6 +341,7 @@ def build_benchmark_scale_validation_plan(
             "required_artifacts": ["independent run log", "machine profile", "result hash comparison"],
         },
     ]
+    move_unrecorded_slots(ready_slots, blocking_slots)
     plan_core: dict[str, object] = {
         "profile_version": BENCHMARK_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 66,
@@ -419,7 +421,7 @@ def benchmark_functional_profile(
         "status": "implemented-synthetic-benchmark-validation-required",
         "implemented": True,
         "usable": True,
-        "validated": True,
+        **not_validated(),
         "ready_for_commercial_claim": False,
         "controls": {
             "file_count": file_count,
