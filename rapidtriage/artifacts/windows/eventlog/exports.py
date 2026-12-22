@@ -16,7 +16,7 @@ from ....core.safe_xml import (
     reject_unsafe_xml_constructs,
     safe_xml_parse,
 )
-from ..._shared import file_hashes, local_name
+from ..._shared import CSV_EXTRA_FIELDS_KEY, file_hashes, local_name
 from ..legacy_evt import EvtFormatError, iter_evt_records
 from .constants import (
     EVENT_EXPORT_IDENTITY_PROBE_ROWS,
@@ -302,7 +302,7 @@ def collect_csv_events(
     source_hashes = file_hashes(path)
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle)
+            reader = csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY)
             # JSON 쪽과 같은 이유: 머리글에 이벤트 신원이 하나도 없으면 이벤트 내보내기가 아니다.
             if reader.fieldnames and not mapping_has_event_identity(dict.fromkeys(reader.fieldnames)):
                 stats["skipped_without_event_identity"] = True

@@ -13,6 +13,7 @@ from typing import BinaryIO
 
 from ....core import collection_index
 from ....core.models import ArtifactRecord
+from ..._shared import CSV_EXTRA_FIELDS_KEY
 from ..row_values import first_value, normalized_fields
 from .constants import NTFS_FILESYSTEM_CAPABILITIES, PARSER_VERSION, PROVIDER_NAME
 from .review import (
@@ -84,7 +85,7 @@ def _import_rows(path: Path, stream: BinaryIO) -> Generator[Mapping[str, object]
     text = io.TextIOWrapper(stream, encoding="utf-8-sig", newline="" if csv_input else None)
     try:
         if csv_input:
-            yield from csv.DictReader(text)
+            yield from csv.DictReader(text, restkey=CSV_EXTRA_FIELDS_KEY)
         else:
             yield from _json_rows(path, text.read())
     finally:

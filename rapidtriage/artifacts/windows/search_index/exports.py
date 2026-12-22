@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ....core.models import ArtifactRecord
-from ..._shared import normalize_key
+from ..._shared import CSV_EXTRA_FIELDS_KEY, normalize_key
 from ..row_values import first_value
 from .citation import windows_edb_report_citation_manifest
 from .constants import PARSER_VERSION, PROVIDER_NAME, WINDOWS_SEARCH_CAPABILITIES
@@ -145,7 +145,7 @@ def build_search_index_entry(
 def iter_csv_rows(stream: BinaryIO) -> Iterable[Mapping[str, object]]:
     try:
         with io.TextIOWrapper(stream, encoding="utf-8-sig", newline="") as handle:
-            yield from csv.DictReader(handle)
+            yield from csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY)
     except (OSError, UnicodeError, csv.Error):
         return
 

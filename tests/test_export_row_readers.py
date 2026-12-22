@@ -15,6 +15,8 @@ from rapidtriage.artifacts.windows.eventlog.exports import (
     collect_json_like_events,
 )
 from rapidtriage.artifacts.windows.execution.srum_export import collect_srum_imports
+from rapidtriage.artifacts.windows.filesystem import WindowsFilesystemProvider
+from rapidtriage.artifacts.windows.filesystem import imports as filesystem_imports
 from rapidtriage.artifacts.windows.search_index import exports as search_exports
 from rapidtriage.artifacts.windows.search_index.provider import (
     WindowsSearchIndexProvider,
@@ -67,6 +69,40 @@ class CsvEventTests(TemporaryRoot):
     def test_table_without_an_event_identity_column_is_not_an_event_log(self) -> None:
         rows, stats = self.collect(b"name,version,license\r\nevents,1.0,MIT\r\n")
         self.assertEqual((rows, stats["skipped_reason"]), ([], "no-event-identity-in-header"))
+
+
+class CsvExtraCellTests(TemporaryRoot):
+    """A row with more cells than the header is still a row, and its extra cells stay visible."""
+
+    def assert_extra(self, rows: list[dict[str, object]], raw_key: str = "raw") -> None:
+        self.assertEqual([row[raw_key].get("csv_extra_fields") for row in rows], [["extra", "more"], None])
+        self.assertIn('"csv_extra_fields": ["extra", "more"]', rows[0]["raw_preview"])
+
+    def test_event_log(self) -> None:
+        path = self.write("events.csv", b"EventID,Computer\r\n4624,PC,extra,more\r\n4625,PC\r\n")
+        rows = [record.details for record in collect_csv_events(path)]
+        self.assertEqual([row["event_id"] for row in rows], ["4624", "4625"])
+        self.assert_extra(rows, "data")
+
+    def test_srum(self) -> None:
+        self.write("SRUM/network.csv", b"AppId,BytesSent\r\na.exe,1,extra,more\r\nb.exe,2\r\n")
+        rows = [record.details for record in collect_srum_imports(self.root)]
+        self.assertEqual([row["bytes_sent"] for row in rows], [1, 2])
+        self.assert_extra(rows)
+
+    def test_mft(self) -> None:
+        self.write("mft.csv", b"EntryNumber,FileName\r\n50,a.txt,extra,more\r\n51,b.txt\r\n")
+        rows = [record.details for record in WindowsFilesystemProvider().collect(self.root) if record.artifact_type == "mft-record"]
+        self.assertEqual([row["record_number"] for row in rows], ["50", "51"])
+        self.assert_extra(rows)
+
+    def test_windows_search(self) -> None:
+        self.write("windows-search/export.csv", b"DocID,Path\r\n1,C:\\a.txt,extra,more\r\n2,C:\\b.txt\r\n")
+        rows = [record.details for record in WindowsSearchIndexProvider().collect(self.root) if record.artifact_type == "windows-search-index-entry"]
+        self.assertEqual([row["entry_id"] for row in rows], ["1", "2"])
+        self.assert_extra(rows)
+
+
 
 
 class JsonEventTests(TemporaryRoot):
