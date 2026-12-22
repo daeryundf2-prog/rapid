@@ -53,5 +53,19 @@ class Windows8EntryTests(unittest.TestCase):
                     )
 
 
+class Windows10EntryTests(unittest.TestCase):
+    def test_entry_without_a_file_time_is_kept_in_its_place(self) -> None:
+        """AppCompatCacheParser gives every entry a position; a zero FILETIME only means that no time is stored."""
+        entries = [win10_entry("C:\\a.exe"), win10_entry("C:\\no-time.exe", modified=0), win10_entry("C:\\c.exe")]
+        for name, header in WIN10_HEADERS.items():
+            with self.subTest(name=name):
+                rows, profile = decode_shimcache_value_data(header + b"".join(entries))
+                self.assertEqual((profile["format"], profile["entry_count"]), (name, 3))
+                self.assertEqual(
+                    [(row["cache_order"], row["path"], row["last_mod_date"]) for row in rows],
+                    [(0, "C:\\a.exe", MODIFIED_TEXT), (1, "C:\\no-time.exe", ""), (2, "C:\\c.exe", MODIFIED_TEXT)],
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

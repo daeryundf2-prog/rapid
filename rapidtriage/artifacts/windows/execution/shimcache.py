@@ -333,13 +333,7 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
                 entry["last_mod_date"] = filetime_to_iso_ticks(int.from_bytes(body[cursor + 8 : cursor + 16], "little"))
         else:
             if cursor + 8 <= len(body):
-                low = read_u32(body, cursor)
-                high = read_u32(body, cursor + 4)
-                if low + high:
-                    entry["last_mod_date"] = filetime_to_iso_ticks((high << 32) | low)
-                else:
-                    position = entry_start + entry_len
-                    continue
+                entry["last_mod_date"] = filetime_to_iso_ticks(int.from_bytes(body[cursor : cursor + 8], "little"))
         entries.append(entry)
         order += 1
         position = entry_start + entry_len
