@@ -86,5 +86,18 @@ class MftScanTests(unittest.TestCase):
         self.assertEqual([record["record_number_candidate"] for record in records], list(range(60)))
 
 
+class AttributeListTests(unittest.TestCase):
+    """libfsntfs, "The attribute list entry": file reference, attribute identifier, first VCN."""
+
+    def resolution(self, *specs: synth.MftSpec) -> dict[str, object]:
+        return filesystem.parse_mft_record_headers(synth.build_mft(list(specs)))[0]["attribute_list_resolution"]
+
+    def test_entries_of_record_zero_are_found(self) -> None:
+        """A fragmented $MFT lists the attributes that stay in record 0 with a reference to record 0."""
+        listed = [(0x10, synth.reference(0, 1), 0), (0x80, synth.reference(0, 1), 4)]
+        resolution = self.resolution(synth.MftSpec(0, attribute_list_entries=listed, nonresident_runlist=synth.RUNLIST_MIXED))
+        self.assertEqual((resolution["resolution_status"], resolution["unresolved_entries"]), ("all-resolved-bounded-scan", []))
+
+
 if __name__ == "__main__":
     unittest.main()

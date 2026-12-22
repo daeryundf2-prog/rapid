@@ -277,11 +277,8 @@ def enrich_mft_records_with_attribute_list_resolution(
     mutable_records = [dict(record) for record in records]
     records_by_number: dict[int, Mapping[str, object]] = {}
     for record in mutable_records:
-        try:
-            record_number = int(record.get("record_number_candidate") or -1)
-        except (TypeError, ValueError):
-            continue
-        if record_number >= 0:
+        record_number = record.get("record_number_candidate")
+        if isinstance(record_number, int) and record_number >= 0:
             records_by_number[record_number] = record
 
     for record in mutable_records:
