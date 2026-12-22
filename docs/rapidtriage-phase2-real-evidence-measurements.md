@@ -376,10 +376,14 @@ branch/leaf traversal, MSysObjects catalog bootstrap, fixed/variable/
 tagged record fields, text/int/GUID/binary/OLE-date values). It feeds
 `analyze_srudb_native` (`native_ese_catalog`) and emits bounded
 `srum-schema-row` records (`MAX_NATIVE_SRUM_SCHEMA_ROWS = 20,000`,
-system `MSys*`/`*LT` tables excluded, per-row `record_file_offset`).
+system `MSys*` tables excluded, per-row `record_file_offset`).
+Correction: `{FEE4E14F-02A9-4550-B5CE-5FA2DA202E37}LT` was excluded as a
+system table; it is the long-term Energy Usage table and its rows are
+emitted now. The limit applies to the usage tables; `SruDbIdMapTable`
+rows have a limit of their own.
 
-Comparison target: real `SRUDB.dat` (104 MB, dirty state=3, 4096-byte
-pages) against `dissect.esedb` row decode
+Comparison target: real `SRUDB.dat` (104 MB, database state 3 = clean
+shutdown, 4096-byte pages) against `dissect.esedb` row decode
 (`scripts/srum-reference-diff.py`).
 
 | Metric | Result |
@@ -396,9 +400,10 @@ final tagged-field boundary (`data_end == len(record)` is legal).
 Automation double → ISO string; dissect returns the raw int64, so the
 diff normalizes both sides column-aware.
 
-Limitations (kept as blockers/caveats): the database is dirty
-(state=3) and **no transaction-log replay** is performed, so tail rows
-may be missing; long-value (`TAGFLD_SEPARATED`) and compressed tagged
+Limitations (kept as blockers/caveats): **no transaction-log replay** is
+performed, so tail rows of a dirty database may be missing (an earlier
+version of this page called state 3 dirty: JET_dbstateDirtyShutdown is 2,
+JET_dbstateCleanShutdown is 3); long-value (`TAGFLD_SEPARATED`) and compressed tagged
 payloads are surfaced as markers, not resolved; SRUM table GUID →
 semantic family mapping still requires independent validation;
 `srum-schema-row` records stay `reportability: review` with
