@@ -704,6 +704,21 @@ class ExportControlSetTests(unittest.TestCase):
         self.assertEqual((row.fields["dll_name"], row.fields["control_set"]), ("current.dll", "ControlSet002"))
 
 
+class HostsFileTests(CollectorTestCase):
+    def rows(self, text: str) -> list[dict[str, object]]:
+        from rapidtriage.artifacts.windows.system.network import collect_hosts_file
+
+        path = self.root / "Windows" / "System32" / "drivers" / "etc" / "hosts"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode())
+        return [record.details for record in collect_hosts_file(self.root)]
+
+    def test_entry_below_thousands_of_lines_is_found(self) -> None:
+        """Malware hides hosts entries below blank or comment lines (MITRE ATT&CK T1565.001); the resolver reads them all."""
+        entry, summary = self.rows("# note\r\n" * 6000 + "\r\n" * 6000 + "203.0.113.9 bank.example\r\n")
+        self.assertEqual((entry["line_number"], entry["host_name"]), (12001, "bank.example"))
+        self.assertEqual((summary["entry_count"], summary["scan_truncated"]), (1, False))
+
 class FirewallLogTests(CollectorTestCase):
     def test_every_entry_is_counted(self) -> None:
         """pfirewall.log grows to its configured size (4,096 KB by default), far beyond 500 lines."""
@@ -713,7 +728,7 @@ class FirewallLogTests(CollectorTestCase):
         lines = [f"2024-05-01 10:00:00 {'DROP' if index % 3 else 'ALLOW'} TCP 10.0.0.1 10.0.0.2" for index in range(3000)]
         path = self.root / "Windows" / "System32" / "LogFiles" / "Firewall" / "pfirewall.log"
         path.parent.mkdir(parents=True)
-        path.write_text(head + "\r\n".join(lines), encoding="utf-8")
+        path.write_bytes((head + "\r\n".join(lines)).encode())
         (record,) = collect_firewall_logs(self.root)
         self.assertEqual((record.details["entry_count"], record.details["blocked_count"]), (3000, 2000))
         self.assertEqual(len(record.details["sample_entries"]), 20)

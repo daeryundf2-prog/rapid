@@ -40,7 +40,6 @@ HOSTS_FILE_PATHS = (
     ("Windows", "System32", "drivers", "etc", "hosts"),
     ("Windows", "System32", "drivers", "etc", "hosts.ics"),
 )
-HOSTS_MAX_LINES = 5000
 HOSTS_MAX_BYTES = 4 * 1024 * 1024
 HOSTS_MAX_ENTRIES = 1000
 HOSTS_MAX_NAMES_PER_LINE = 20
@@ -136,7 +135,7 @@ def parse_hosts_lines(lines: Sequence[str]) -> tuple[list[dict[str, object]], in
     entries: list[dict[str, object]] = []
     comment_lines = 0
     unparsed_lines = 0
-    for line_number, line in enumerate(lines[:HOSTS_MAX_LINES], start=1):
+    for line_number, line in enumerate(lines, start=1):
         stripped = line.strip()
         if not stripped:
             continue
