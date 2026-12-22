@@ -245,18 +245,18 @@ def _select_ntfs_partition(
         sector = select_mmls_filesystem(mmls_output)
     except E01ExtractionError as exc:
         raise NTFSMetadataError(str(exc)) from exc
+    # WHY: Partition table format: type 0x07 and "Basic data" also stand for exFAT and other volumes, so a description does not
+    # make a volume NTFS. Raw images can check the boot-sector OEM ID directly; EWF containers must go through fsstat.
+    ewf = image_is_ewf(source)
+    for row in sorted(partitions, key=lambda r: (r["start_sector"] != sector, -int(r.get("sector_count") or 0))):
+        start = int(row["start_sector"])
+        if not ewf:
+            if partition_has_ntfs_oem_id(source, int(row.get("byte_offset") or 0)):
+                return start, "mmls-description" if start == sector else "ntfs-oem-id-probe"
+        elif "ntfs" in probe_partition_filesystem(runner, source, start, int(row.get("sector_size_bytes") or 512)):
+            return start, "mmls-description" if start == sector else "fsstat-probe"
     if sector is not None:
         return sector, "mmls-description"
-    # Localized/corrupted mmls description text (e.g. codepage
-    # mojibake) defeats token matching; probe candidate partitions
-    # for NTFS instead. Raw images can check the boot-sector OEM
-    # ID directly; EWF containers must go through fsstat.
-    ewf = image_is_ewf(source)
-    for row in sorted(partitions, key=lambda r: -int(r.get("sector_count") or 0)):
-        if not ewf and partition_has_ntfs_oem_id(source, int(row.get("byte_offset") or 0)):
-            return int(row["start_sector"]), "ntfs-oem-id-probe"
-        if "ntfs" in probe_partition_filesystem(runner, source, int(row["start_sector"]), int(row.get("sector_size_bytes") or 512)):
-            return int(row["start_sector"]), "fsstat-probe"
     raise NTFSMetadataError("no filesystem partition found in mmls output")
 
 
@@ -376,6 +376,9 @@ def extract_ntfs_metadata(
             "filesystem_guess": partition_row.get("filesystem_guess", ""),
             "description": partition_row.get("description", ""),
             "selection_method": selection_method,
+            "not_examined_start_sectors": [
+                int(row["start_sector"]) for row in partitions if row["start_sector"] != sector and row.get("supported_filesystem_hint")
+            ],
             "filesystem_verified": (
                 "ntfs" in probe_partition_filesystem(runner, source, sector, sector_size)
                 if image_is_ewf(source)

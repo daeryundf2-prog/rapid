@@ -322,6 +322,18 @@ class SyntheticDiskTests(unittest.TestCase):
         self.assertEqual((found["extraction_status"], found["partition"]["byte_offset"]), ("complete", 24_576))
         self.assertEqual({name: content(entry) for name, entry in found["outputs"].items()}, {"mft": "C:0", "usn_journal": "C:138837-128-686", "logfile": "C:2", "boot": "C:7"})
 
+    def test_ntfs_partition_is_chosen_and_the_others_are_named(self) -> None:
+        """A GPT "Basic data partition" (MS basic data GUID) can hold exFAT; only the volume says what it is."""
+        disk = SyntheticDisk(
+            self.folder,
+            {2048: (90_000, "Basic data partition", ""), 100_000: (50_000, "Basic data partition", "C"), 200_000: (40_000, "Basic data partition", "D")},
+        )
+        found = disk.extract()
+        self.assertEqual((found["extraction_status"], content(found["outputs"]["mft"])), ("complete", "C:0"))
+        partition = found["partition"]
+        self.assertEqual((partition["start_sector"], partition["selection_method"], partition["filesystem_verified"]), (100_000, "ntfs-oem-id-probe", True))
+        self.assertEqual(partition["not_examined_start_sectors"], [2048, 200_000])
+
 
 if __name__ == "__main__":
     unittest.main()
