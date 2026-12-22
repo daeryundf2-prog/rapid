@@ -57,9 +57,9 @@ class SignatureScan(NamedTuple):
 def signature_scan_from_head(name: str, extension: str, header: bytes, *, read_error: str = "") -> SignatureScan:
     """The signature outcome for one file from header bytes already read.
 
-    Same rules, same skip list and same branch order as the check inside
-    :func:`apply_file_signature_profile`, so a scan taken while the file inventory
-    reads its head is the scan that pass would have made for the same bytes.
+    :func:`apply_file_signature_profile` settles its own reads here too, so a scan
+    taken while the file inventory reads its head is the scan that pass would have
+    made for the same bytes.
     ``read_error`` names the error class when the header could not be read at all.
     """
     rules = _shared_signature_rules_full()
@@ -204,54 +204,25 @@ def apply_file_signature_profile(
     target is, for its digests). The tallies below are the same for the same
     outcome, so the profile is the one the read-per-file code would have built.
     """
-    checked_count = 0
-    mismatch_candidates: list[dict[str, object]] = []
-    unrecognized_known_extension_count = 0
-    read_error_count = 0
+    rules = _shared_signature_rules_full()
+    head_bytes = SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
+    counts: Counter[str] = Counter()
     skip_counts: Counter[str] = Counter()
     direction_counts: Counter[str] = Counter()
+    mismatch_candidates: list[dict[str, object]] = []
 
-    rules = _shared_signature_rules_full()
-    expected_by_extension = rules["expected"]
-
-    def tally(outcome: SignatureScan) -> dict[str, object]:
-        nonlocal checked_count, unrecognized_known_extension_count, read_error_count
-        if outcome.skipped:
-            skip_counts[outcome.skipped] += 1
-        if outcome.empty:
-            skip_counts["empty"] += 1
-        if outcome.checked:
-            checked_count += 1
-        if outcome.read_error:
-            read_error_count += 1
-        if outcome.unrecognized:
-            unrecognized_known_extension_count += 1
-        if outcome.mismatch_direction:
-            direction_counts[outcome.mismatch_direction] += 1
-        return outcome.signature
-
-    def check(path_text: str, name: str, extension: str) -> dict[str, object] | None:
-        if precomputed is not None and (hash_targets is None or path_text not in hash_targets):
+    def scan(path_text: str, name: str, extension: str) -> SignatureScan:
+        hash_target = hash_targets is not None and path_text in hash_targets
+        if precomputed is not None and not hash_target:
             outcome = precomputed.get(path_text)
             if outcome is not None:
-                return tally(outcome)
-        expected = sorted(expected_by_extension.get(extension, set()))
-        signature: dict[str, object] = {
-            "status": "not-applicable",
-            "detected": None,
-            "expected": expected,
-            "mismatch": False,
-            "risk_flags": [],
-        }
-        skip = _signature_skip_reason(name, extension)
-        if skip:
-            return tally(SignatureScan(signature, skipped=skip))
-        if not expected and rules["sniff"] is None:
-            return tally(SignatureScan(signature))
-        head_bytes = SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES
-        wants_hashes = hash_targets is not None and path_text in hash_targets
+                return outcome
+        if _signature_skip_reason(name, extension) or (
+            rules["sniff"] is None and not rules["expected"].get(extension)
+        ):
+            return signature_scan_from_head(name, extension, b"")
         try:
-            if wants_hashes:
+            if hash_target:
                 header, file_hashes, read_stat = hash_cache.read_head_and_hashes(Path(path_text), head_bytes)
                 if file_hashes is not None:
                     if hashes_out is not None:
@@ -261,8 +232,19 @@ def apply_file_signature_profile(
             else:
                 header = collection_index.read_current_head(Path(path_text), head_bytes)
         except OSError as exc:
-            return tally(SignatureScan({**signature, "status": "read-error", "error": exc.__class__.__name__}, read_error=True))
-        return tally(signature_scan_from_head(name, extension, header))
+            return signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
+        return signature_scan_from_head(name, extension, header)
+
+    def check(path_text: str, name: str, extension: str) -> dict[str, object]:
+        outcome = scan(path_text, name, extension)
+        if outcome.skipped:
+            skip_counts[outcome.skipped] += 1
+        if outcome.empty:
+            skip_counts["empty"] += 1
+        if outcome.mismatch_direction:
+            direction_counts[outcome.mismatch_direction] += 1
+        counts.update(checked=outcome.checked, read_error=outcome.read_error, unrecognized=outcome.unrecognized)
+        return outcome.signature
 
     def record_mismatch(path_text: str, name: str, extension: str, size: object, modified_at: object, signature: Mapping[str, object]) -> None:
         mismatch_candidates.append(
@@ -302,22 +284,20 @@ def apply_file_signature_profile(
             inventory_mismatches += 1
             record_mismatch(path_text, name, extension, record.get("size"), record.get("source_file_mtime") or record.get("fs_modified_at"), signature)
 
-    mismatch_candidates_truncated = len(mismatch_candidates) > 200
-    mismatch_head = mismatch_candidates[:200]
     profile_core = {
         "profile": "file-signature-mismatch-v1",
         "profile_version": "file-signature-mismatch-v2",
         "capability_id": "file-system-signature-mismatch",
         "commercial_gap_ids": [SIGNATURE_MISMATCH_GAP_ID],
-        "checked_count": checked_count,
+        "checked_count": counts["checked"],
         "mismatch_count": len(mismatch_candidates),
         "mismatch_direction_counts": dict(sorted(direction_counts.items())),
-        "unrecognized_known_extension_count": unrecognized_known_extension_count,
-        "read_error_count": read_error_count,
-        "mismatch_candidates_truncated": mismatch_candidates_truncated,
-        "max_header_bytes": SHARED_SIGNATURE_SCAN_BYTES if rules["sniff"] is not None else MAX_SIGNATURE_HEADER_BYTES,
+        "unrecognized_known_extension_count": counts["unrecognized"],
+        "read_error_count": counts["read_error"],
+        "mismatch_candidates_truncated": len(mismatch_candidates) > 200,
+        "max_header_bytes": head_bytes,
         "known_signature_count": len(SIGNATURE_RULES),
-        "known_extensions": sorted(expected_by_extension),
+        "known_extensions": sorted(rules["expected"]),
         "signature_table": "rapidtriage.artifacts.windows.filesystem" if rules["sniff"] is not None else "core.files",
         "population": {
             "candidate_count": len(candidate_payloads),
@@ -347,7 +327,7 @@ def apply_file_signature_profile(
     profile_hash = hashlib.sha256(json.dumps(profile_core, sort_keys=True).encode("utf-8")).hexdigest()
     return {
         "profile": {**profile_core, "profile_hash": profile_hash},
-        "mismatch_candidates": mismatch_head,
+        "mismatch_candidates": mismatch_candidates[:200],
     }
 
 

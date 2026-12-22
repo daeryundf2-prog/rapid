@@ -277,12 +277,15 @@ _KNOWN_CATEGORY_EXTENSIONS = frozenset(
 )
 
 
+FileClassification = tuple[list[str], dict[str, list[str]], str | None]  # categories, reasons, magic id
+
+
 def classify_file_categories(
     path: Path,
     *,
     root: Path | None,
     magic_probe: Callable[[Path, str], str | None] | None = None,
-) -> tuple[list[str], dict[str, list[str]], str | None]:
+) -> FileClassification:
     """Categories a file belongs to across every table, with reasons.
 
     Returns ``(categories, reasons, magic_id)``; ``categories`` is

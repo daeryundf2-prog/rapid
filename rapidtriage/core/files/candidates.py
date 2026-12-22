@@ -21,7 +21,7 @@ from ..extraction_failures import (
 from ..filetime import unix_ns_to_iso
 from ..models import FileCandidate
 from ..recovery import CANDIDATE_KIND_EXISTING, build_recovery_record
-from .categories import classify_file_categories
+from .categories import FileClassification, classify_file_categories
 
 WINDOWS_FILE_ATTRIBUTE_NAMES: tuple[tuple[int, str], ...] = (
     (0x1, "readonly"),
@@ -212,7 +212,7 @@ def build_file_candidate(
     *,
     root: Path | None = None,
     time_origin: str = TIME_ORIGIN_ACQUISITION_COPY,
-    classification: tuple[list[str], dict[str, list[str]], str | None] | None = None,
+    classification: FileClassification | None = None,
 ) -> FileCandidate | None:
     """FileCandidate for ``path`` when it belongs to a selected category.
 

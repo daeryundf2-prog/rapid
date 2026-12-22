@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import datetime as dt
 import os
-import stat as stat_module
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import partial
 from itertools import chain
 from pathlib import Path
@@ -44,6 +43,7 @@ from .categories import (
     ALL_FILE_CATEGORIES,
     MAGIC_PROBE_EXTENSIONS,
     OTHER_CATEGORY,
+    FileClassification,
     classify_file_categories,
 )
 from .duplicate_groups import (
@@ -82,7 +82,6 @@ from .text_duplicates import (
     fuzzy_text_size_and_extension_match,
 )
 
-EXECUTABLE_BITS = stat_module.S_IXUSR | stat_module.S_IXGRP | stat_module.S_IXOTH
 EXCLUSION_CATEGORY_NOT_SELECTED = "category-not-selected"
 INVENTORY_NOTE = (
     "선택되지 않은 범주(기타 포함)의 파일도 경로·크기·시각·범주·속성만 inventory에 기록합니다 "
@@ -216,14 +215,7 @@ def run_files_scan(
         fuzzy_stats["truncated"] = True
         fuzzy_stats["truncation_reasons"].append("collection_limit")
     if collection_index.index_for(input_root.root_path) is not None:
-        for row in chain(candidate_payloads, inventory or ()):
-            path = Path(row["path"])
-            reason = collection_index.collection_error_for(path)
-            if reason:
-                row["collection_error"] = reason
-                row["file_signature"] = {"status": "read-error", "error": "changed during collection"}
-                row.pop("hashes", None)
-                row.pop("hash_scope", None)
+        _mark_changed_rows(chain(candidate_payloads, inventory or ()))
     time_provenance = build_file_time_provenance(visible_candidates, time_origin=time_origin, input_kind=input_root.kind)
     duplicate_content_manifest = build_duplicate_content_manifest(
         duplicate_groups,
@@ -339,6 +331,17 @@ def run_files_scan(
     return payload
 
 
+def _mark_changed_rows(rows: Iterable[dict[str, object]]) -> None:
+    """Withdraw the signature and hashes of every row whose file changed since it was listed."""
+    for row in rows:
+        reason = collection_index.collection_error_for(Path(row["path"]))
+        if reason:
+            row["collection_error"] = reason
+            row["file_signature"] = {"status": "read-error", "error": "changed during collection"}
+            row.pop("hashes", None)
+            row.pop("hash_scope", None)
+
+
 def build_file_time_provenance(
     candidates: Sequence[FileCandidate],
     *,
@@ -395,220 +398,262 @@ def scan_file_candidates(
     inventory row whose extension needs the category probe, so the signature pass
     does not read that head again.
     """
-    candidates: list[FileCandidate] = []
-    scanned_files = 0
-    pending = [root]
-    # E01 extraction roots carry sidecars (inode map, long-path/zero-byte/ADS
-    # recoveries) written by the extraction gap stage; plain folders do not.
-    extraction_stage = extraction_stage_for_root(root)
-    inode_index = load_extraction_inode_index(root) if extraction_stage is not None else {}
-    listing_times = load_listing_time_index(root) if extraction_stage is not None else {}
-    on_disk_keys: set[str] | None = set() if extraction_stage is not None else None
-    root_text = str(root)
-    reason_counts: Counter[str] = Counter()
-    not_selected_counts: Counter[str] = Counter()
-    selected = set(categories)
+    walk = _CandidateWalk(
+        root,
+        categories=categories,
+        name_contains=name_contains,
+        path_contains=path_contains,
+        extensions=extensions,
+        modified_after=modified_after,
+        modified_before=modified_before,
+        limit=limit,
+        time_origin=time_origin,
+        inventory=inventory,
+        signature_sink=signature_sink,
+    )
+    walk.scan_tree()
+    if walk.extraction_stage is not None:
+        walk.add_sidecar_files()
+    walk.candidates.sort(key=lambda item: (-item.modified_epoch, item.path))
+    if exclusions is not None:
+        exclusions.clear()
+        exclusions.update(walk.exclusions())
+    return walk.candidates, walk.scanned_files
 
-    def filter_reason(candidate: FileCandidate) -> str | None:
-        if normalized_path_mismatch(candidate.path, path_contains):
-            return "path-filter"
-        if normalized_name_mismatch(candidate.name, name_contains):
-            return "name-filter"
-        if extensions and candidate.extension not in extensions:
-            return "extension-filter"
-        # Date filters use the filesystem time when one is known; an
-        # acquisition copy's host time is the copy time.
-        epoch = iso_to_epoch(candidate.fs_modified_at) if candidate.fs_modified_at else candidate.modified_epoch
-        modified_dt = _naive_local_datetime(epoch)
-        if modified_after and modified_dt < modified_after:
-            return "modified-filter"
-        if modified_before and modified_dt > modified_before:
-            return "modified-filter"
-        return None
 
-    def add_inventory(
-        path: Path, entry_stat: os.stat_result, classification, reason: str, relative_key: str,
-        scan: SignatureScan | None = None,
+class _CandidateWalk:
+    """One walk of the scan root: its candidates and the count of every file left out."""
+
+    def __init__(
+        self,
+        root: Path,
+        *,
+        categories: Sequence[str],
+        name_contains: Sequence[str],
+        path_contains: Sequence[str],
+        extensions: Sequence[str],
+        modified_after: dt.datetime | None,
+        modified_before: dt.datetime | None,
+        limit: int,
+        time_origin: str,
+        inventory: list[dict[str, object]] | None,
+        signature_sink: dict[str, SignatureScan] | None,
     ) -> None:
-        if inventory is None:
-            return
-        record = build_file_candidate(
-            path,
-            entry_stat,
-            list(classification[0]) or [OTHER_CATEGORY],
-            root=root,
-            time_origin=time_origin,
-            classification=classification,
-        )
-        if record is None:
-            return
-        if inode_index:
-            inode = inode_index.get(relative_key)
-            listing = listing_times.get(inode) if inode is not None else None
-            if listing:
-                apply_listing_times(record, listing)
-        if signature_sink is not None and scan is not None:
-            signature_sink[record.path] = scan
-        inventory.append(file_inventory_record(record, reason=reason))
+        self.root = root
+        self.categories = categories
+        self.selected = set(categories)
+        self.name_contains = name_contains
+        self.path_contains = path_contains
+        self.extensions = extensions
+        self.modified_after = modified_after
+        self.modified_before = modified_before
+        self.limit = limit
+        self.time_origin = time_origin
+        self.inventory = inventory
+        self.signature_sink = signature_sink
+        self.candidates: list[FileCandidate] = []
+        self.scanned_files = 0
+        self.limit_reached = False
+        self.limit_text_file_count = 0
+        self.reason_counts: Counter[str] = Counter()
+        self.not_selected_counts: Counter[str] = Counter()
+        # E01 extraction roots carry sidecars (inode map, long-path/zero-byte/ADS
+        # recoveries) written by the extraction gap stage; plain folders do not.
+        self.extraction_stage = extraction_stage_for_root(root)
+        extracted = self.extraction_stage is not None
+        self.inode_index = load_extraction_inode_index(root) if extracted else {}
+        self.listing_times = load_listing_time_index(root) if extracted else {}
+        self.on_disk_keys: set[str] | None = set() if extracted else None
 
-    def classify_and_build(path: Path, entry_stat: os.stat_result, relative_key: str = "") -> FileCandidate | None:
-        magic_id: str | None = None
-        scan: SignatureScan | None = None
-        extension = path.suffix.lower()
-        probe_needed = extension in MAGIC_PROBE_EXTENSIONS or extension not in _KNOWN_CATEGORY_EXTENSIONS
-        # WHY: the walk reads a head only where the category probe needs one. A known
-        # extension keeps base's opens -- the signature pass reads it as before -- so an
-        # inventory-off run never opens a file base left closed, and a duplicate hash
-        # target is not opened once in the walk and once for its digests (review P2-2).
-        if signature_sink is not None and probe_needed:
-            magic_id, scan = scan_file_head(path, path.name, extension)
-        classification = classify_file_categories(
-            path,
-            root=root,
-            magic_probe=(
-                (lambda _path, _extension: magic_id) if signature_sink is not None and probe_needed else None
-            ),
-        )
-        candidate = build_file_candidate(
-            path,
-            entry_stat,
-            categories,
-            root=root,
-            time_origin=time_origin,
-            classification=classification,
-        )
-        if candidate is None:
-            reason_counts[EXCLUSION_CATEGORY_NOT_SELECTED] += 1
-            for category in classification[0]:
-                if category not in selected:
-                    not_selected_counts[category] += 1
-            add_inventory(path, entry_stat, classification, EXCLUSION_CATEGORY_NOT_SELECTED, relative_key, scan)
-        else:
-            candidate_classification[candidate.path] = classification
-            if signature_sink is not None and scan is not None:
-                signature_sink[candidate.path] = scan
-        return candidate
-
-    candidate_classification: dict[str, object] = {}
-    limit_reached = False
-    limit_text_file_count = 0
-
-    def count_limit_exclusion(path: Path, size: int, build: Callable[[], FileCandidate | None]) -> None:
-        nonlocal limit_text_file_count
-        reason_counts["limit"] += 1
-        if fuzzy_text_size_and_extension_match(path.suffix.lower(), size):
-            candidate = build()
-            if candidate is not None and filter_reason(candidate) is None:
-                limit_text_file_count += 1
-
-    while pending:
-        current = pending.pop()
-        try:
-            with collection_index.scandir(current) as entries:
-                for entry in entries:
-                    try:
-                        if entry.is_dir(follow_symlinks=False):
-                            if is_tool_output_dir(Path(entry.path)):
-                                reason_counts[EXCLUSION_TOOL_OUTPUT_DIR] += 1
+    def scan_tree(self) -> None:
+        """Visit every file below the root, skipping the tool's own output folders."""
+        root_text = str(self.root)
+        pending = [self.root]
+        while pending:
+            current = pending.pop()
+            try:
+                with collection_index.scandir(current) as entries:
+                    for entry in entries:
+                        try:
+                            if entry.is_dir(follow_symlinks=False):
+                                if is_tool_output_dir(Path(entry.path)):
+                                    self.reason_counts[EXCLUSION_TOOL_OUTPUT_DIR] += 1
+                                    continue
+                                pending.append(Path(entry.path))
                                 continue
-                            pending.append(Path(entry.path))
+                            if not entry.is_file(follow_symlinks=False):
+                                continue
+                            entry_stat = entry.stat(follow_symlinks=False)
+                        except (FileNotFoundError, PermissionError, OSError):
+                            self.reason_counts["stat-error"] += 1
                             continue
-                        if not entry.is_file(follow_symlinks=False):
-                            continue
-                        entry_stat = entry.stat(follow_symlinks=False)
-                    except (FileNotFoundError, PermissionError, OSError):
-                        reason_counts["stat-error"] += 1
-                        continue
-                    scanned_files += 1
-                    relative_key = ""
-                    if on_disk_keys is not None:
-                        relative_key = normalize_relative_key(entry.path[len(root_text) :])
-                        on_disk_keys.add(relative_key)
-                    if limit_reached:
-                        path = Path(entry.path)
-                        count_limit_exclusion(
-                            path, entry_stat.st_size,
-                            partial(build_file_candidate, path, entry_stat, categories, root=root, time_origin=time_origin),
-                        )
-                        continue
-                    candidate = classify_and_build(Path(entry.path), entry_stat, relative_key)
-                    if candidate is None:
-                        continue
-                    reason = filter_reason(candidate)
-                    if reason is not None:
-                        reason_counts[reason] += 1
-                        classification = candidate_classification.pop(candidate.path, None)
-                        if classification is not None:
-                            scan = signature_sink.get(candidate.path) if signature_sink is not None else None
-                            add_inventory(Path(entry.path), entry_stat, classification, reason, relative_key, scan)
-                        continue
-                    candidate_classification.pop(candidate.path, None)
-                    if inode_index:
-                        inode = inode_index.get(relative_key)
-                        if inode is not None:
-                            candidate.recovery["mft_ref"] = inode
-                            listing = listing_times.get(inode)
-                            if listing:
-                                apply_listing_times(candidate, listing)
-                    candidates.append(candidate)
-                    if limit and len(candidates) >= limit:
-                        limit_reached = True
-        except (FileNotFoundError, NotADirectoryError, PermissionError):
-            reason_counts["directory-unreadable"] += 1
-            continue
+                        self.scanned_files += 1
+                        relative_key = ""
+                        if self.on_disk_keys is not None:
+                            relative_key = normalize_relative_key(entry.path[len(root_text) :])
+                            self.on_disk_keys.add(relative_key)
+                        self._visit_file(Path(entry.path), entry_stat, relative_key)
+            except (FileNotFoundError, NotADirectoryError, PermissionError):
+                self.reason_counts["directory-unreadable"] += 1
+                continue
 
-    if extraction_stage is not None:
-        on_disk_inodes = {inode_index[key] for key in on_disk_keys or () if key in inode_index}
+    def add_sidecar_files(self) -> None:
+        """Add the files the extraction recovered or listed outside the tree."""
+        root, categories = self.root, self.categories
+        on_disk_inodes = {self.inode_index[key] for key in self.on_disk_keys or () if key in self.inode_index}
         for sidecar in iter_extraction_sidecar_files(root):
             if sidecar.source_id == ZERO_BYTE_SOURCE_ID:
                 # Prefer inode identity; fall back to case-insensitive relative path
                 # because listing names are code-page decoded and may be lossy.
                 if sidecar.inode is not None and sidecar.inode in on_disk_inodes:
                     continue
-                if normalize_relative_key(sidecar.relative_path) in (on_disk_keys or ()):
+                if normalize_relative_key(sidecar.relative_path) in (self.on_disk_keys or ()):
                     continue
-            if limit_reached:
-                count_limit_exclusion(
+            if self.limit_reached:
+                self._count_limit_exclusion(
                     Path(sidecar.relative_path), sidecar.size, partial(build_sidecar_file_candidate, root, sidecar, categories),
                 )
                 continue
             candidate = build_sidecar_file_candidate(root, sidecar, categories)
-            reason = EXCLUSION_CATEGORY_NOT_SELECTED if candidate is None else filter_reason(candidate)
+            reason = EXCLUSION_CATEGORY_NOT_SELECTED if candidate is None else self._filter_reason(candidate)
             if reason is not None:
-                reason_counts[reason] += 1
-                if inventory is None:
+                self.reason_counts[reason] += 1
+                if self.inventory is None:
                     continue
                 candidate = build_sidecar_file_candidate(root, sidecar, ALL_FILE_CATEGORIES)
             if candidate is None:
                 continue
             if candidate.is_deleted is None and sidecar.inode is not None:
-                listing = listing_times.get(sidecar.inode)
+                listing = self.listing_times.get(sidecar.inode)
                 if listing and isinstance(listing.get("deleted"), bool):
                     candidate.is_deleted = bool(listing["deleted"])
                     sync_deletion_state(candidate)
-            if reason is not None and inventory is not None:
-                inventory.append(file_inventory_record(candidate, reason=reason))
+            if reason is not None and self.inventory is not None:
+                self.inventory.append(file_inventory_record(candidate, reason=reason))
                 if reason == EXCLUSION_CATEGORY_NOT_SELECTED:
-                    not_selected_counts.update(candidate.categories)
+                    self.not_selected_counts.update(candidate.categories)
                 continue
-            candidates.append(candidate)
-            if limit and len(candidates) >= limit:
-                limit_reached = True
+            self._add_candidate(candidate)
 
-    candidates.sort(key=lambda item: (-item.modified_epoch, item.path))
-    if exclusions is not None:
-        exclusions.clear()
-        exclusions.update(
-            {
-                "total": sum(count for reason, count in reason_counts.items() if reason not in {"stat-error", "directory-unreadable", EXCLUSION_TOOL_OUTPUT_DIR}),
-                "reasons": dict(sorted(reason_counts.items())),
-                "category_not_selected": dict(sorted(not_selected_counts.items())),
-                "selected_categories": list(categories),
-                "limit_reached": limit_reached,
-                "limit_text_file_count": limit_text_file_count,
-            }
+    def exclusions(self) -> dict[str, object]:
+        """The disclosure of every scanned file that did not become a candidate."""
+        reason_counts = self.reason_counts
+        return {
+            "total": sum(count for reason, count in reason_counts.items() if reason not in {"stat-error", "directory-unreadable", EXCLUSION_TOOL_OUTPUT_DIR}),
+            "reasons": dict(sorted(reason_counts.items())),
+            "category_not_selected": dict(sorted(self.not_selected_counts.items())),
+            "selected_categories": list(self.categories),
+            "limit_reached": self.limit_reached,
+            "limit_text_file_count": self.limit_text_file_count,
+        }
+
+    def _visit_file(self, path: Path, entry_stat: os.stat_result, relative_key: str) -> None:
+        if self.limit_reached:
+            self._count_limit_exclusion(
+                path, entry_stat.st_size,
+                partial(build_file_candidate, path, entry_stat, self.categories, root=self.root, time_origin=self.time_origin),
+            )
+            return
+        classification, scan = self._classify(path)
+        candidate = build_file_candidate(
+            path,
+            entry_stat,
+            self.categories,
+            root=self.root,
+            time_origin=self.time_origin,
+            classification=classification,
         )
-    return candidates, scanned_files
+        if candidate is None:
+            self.reason_counts[EXCLUSION_CATEGORY_NOT_SELECTED] += 1
+            for category in classification[0]:
+                if category not in self.selected:
+                    self.not_selected_counts[category] += 1
+            self._add_inventory(path, entry_stat, classification, EXCLUSION_CATEGORY_NOT_SELECTED, relative_key, scan)
+            return
+        if self.signature_sink is not None and scan is not None:
+            self.signature_sink[candidate.path] = scan
+        reason = self._filter_reason(candidate)
+        if reason is not None:
+            self.reason_counts[reason] += 1
+            self._add_inventory(path, entry_stat, classification, reason, relative_key, scan)
+            return
+        if self.inode_index:
+            inode = self.inode_index.get(relative_key)
+            if inode is not None:
+                candidate.recovery["mft_ref"] = inode
+                listing = self.listing_times.get(inode)
+                if listing:
+                    apply_listing_times(candidate, listing)
+        self._add_candidate(candidate)
+
+    def _classify(self, path: Path) -> tuple[FileClassification, SignatureScan | None]:
+        """The file's categories, and its signature outcome when its head was read for them."""
+        if self.signature_sink is not None:
+            extension = path.suffix.lower()
+            # WHY: the walk reads a head only where the category probe needs one. A known
+            # extension keeps base's opens -- the signature pass reads it as before -- so an
+            # inventory-off run never opens a file base left closed, and a duplicate hash
+            # target is not opened once in the walk and once for its digests (review P2-2).
+            if extension in MAGIC_PROBE_EXTENSIONS or extension not in _KNOWN_CATEGORY_EXTENSIONS:
+                magic_id, scan = scan_file_head(path, path.name, extension)
+                return classify_file_categories(
+                    path, root=self.root, magic_probe=lambda _path, _extension: magic_id
+                ), scan
+        return classify_file_categories(path, root=self.root), None
+
+    def _filter_reason(self, candidate: FileCandidate) -> str | None:
+        if normalized_path_mismatch(candidate.path, self.path_contains):
+            return "path-filter"
+        if normalized_name_mismatch(candidate.name, self.name_contains):
+            return "name-filter"
+        if self.extensions and candidate.extension not in self.extensions:
+            return "extension-filter"
+        # Date filters use the filesystem time when one is known; an
+        # acquisition copy's host time is the copy time.
+        epoch = iso_to_epoch(candidate.fs_modified_at) if candidate.fs_modified_at else candidate.modified_epoch
+        modified_dt = _naive_local_datetime(epoch)
+        if self.modified_after and modified_dt < self.modified_after:
+            return "modified-filter"
+        if self.modified_before and modified_dt > self.modified_before:
+            return "modified-filter"
+        return None
+
+    def _add_candidate(self, candidate: FileCandidate) -> None:
+        self.candidates.append(candidate)
+        if self.limit and len(self.candidates) >= self.limit:
+            self.limit_reached = True
+
+    def _add_inventory(
+        self, path: Path, entry_stat: os.stat_result, classification: FileClassification, reason: str,
+        relative_key: str, scan: SignatureScan | None,
+    ) -> None:
+        if self.inventory is None:
+            return
+        record = build_file_candidate(
+            path,
+            entry_stat,
+            list(classification[0]) or [OTHER_CATEGORY],
+            root=self.root,
+            time_origin=self.time_origin,
+            classification=classification,
+        )
+        if record is None:
+            return
+        if self.inode_index:
+            inode = self.inode_index.get(relative_key)
+            listing = self.listing_times.get(inode) if inode is not None else None
+            if listing:
+                apply_listing_times(record, listing)
+        if self.signature_sink is not None and scan is not None:
+            self.signature_sink[record.path] = scan
+        self.inventory.append(file_inventory_record(record, reason=reason))
+
+    def _count_limit_exclusion(self, path: Path, size: int, build: Callable[[], FileCandidate | None]) -> None:
+        self.reason_counts["limit"] += 1
+        if fuzzy_text_size_and_extension_match(path.suffix.lower(), size):
+            candidate = build()
+            if candidate is not None and self._filter_reason(candidate) is None:
+                self.limit_text_file_count += 1
 
 
 def _naive_local_datetime(epoch: float) -> dt.datetime:
