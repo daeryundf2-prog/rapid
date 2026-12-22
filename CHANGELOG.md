@@ -4,6 +4,16 @@
 
 ### Added
 
+- Linux package history: installs, upgrades and removals from the `apt` and `dnf` logs, with the command and
+  user where recorded.
+- Linux systemd timers, and password settings from `shadow` (method, last change, expiry; never the hash).
+- macOS shell history with session, installed software history, and login items (all versions up to macOS 13 and
+  later) with program, developer and state.
+- macOS FSEvents logs: paths with their change flags. The format holds no time.
+- LZ4 in the macOS unified log and the systemd journal, and Zstandard in the journal (needs Python 3.14 or the
+  package `backports.zstd`).
+- `case-db --rebuild-search-indexes` also brings a case database of an older version up to date.
+- `case-restore --force`.
 - `rapidtriage report-numbers REPORT.md --case … --manifest … --run-summary …`
   checks a case report's numbers against the records it was made from
   (`rapidtriage/core/report_number_check.py`). The count and size lines the
@@ -707,6 +717,135 @@
 
 ### Fixed
 
+- **Results of earlier runs can differ from a new run on the same evidence.** Many values were checked
+  against their format specifications and corrected; the entries below name them. What to do:
+  - Process a case again, or use `--resume`, when it relies on file system times and paths, registry, SRUM,
+    ShimCache, Amcache, Linux, macOS or mobile rows. `--resume` now builds the derived outputs of another
+    program version again, so the first resume after an update takes longer. Rows it keeps are named in the
+    report and in `disclosures.reused_from_other_builds`; run without `--resume` to collect them again.
+  - Case databases imported earlier miss some search hits. The search says so; run
+    `case-db --rebuild-search-indexes` (or resume the run). Verdicts and bookmarks stay on their rows.
+    Do not import the run again for this.
+  - Search indexes built earlier are shown as outdated and have to be rebuilt.
+  - `case-restore` refuses a backup whose SHA-256 does not match its manifest, or that has none
+    (exit code 2). It restored such a file before. `--force` restores it anyway.
+  - The custody hashes of evidence rows and `markdown_sha256` in case reports differ from older exports.
+  - Existing `carve` checkpoints keep their old results. Carve again to get the corrected ones.
+  - Rule files with unknown keys are refused, and YARA rules the program cannot apply are named as skipped.
+  - A flag names the version of its rule; corrected rules have a higher version than in older runs.
+  - Native engines have to be rebuilt with the program. An older build is not used; Python does the work.
+- Validation helpers no longer pass wrong results. **Checks that passed before can fail now.**
+  - `trusted-diff`: two tools that agree on a result the manifest rules out (a recovered `must_not_recover`
+    item, an `error` for `must_list_metadata`) fail. Sizes written as `100.0` are compared; they were read
+    as missing. The same SHA-256 in upper case is no longer a mismatch.
+  - `build-evidence-bundle`: later segments of a split image (`.E02`, `.Ex02`, `.002`) block like the first
+    one; schema copies are typed `schema`.
+  - `normalize-trusted-export`: a path that starts with a quote no longer swallows the rows behind it, a
+    blank status is counted, and a file that is not UTF-8 is an error result, not a traceback.
+  - `forensic-validation-batches-assess`: a pack without datasets is not ready.
+  - `image-workflow-validate`: rows behind the 50,000 row cap were dropped without notice; such a comparison
+    now has the status `incomplete-row-cap-reached`.
+- SQLite search in the source viewer and `source-search` finds text in columns of any declared type
+  (`LONGVARCHAR`, `VARCHAR(255)`, `INTEGER`, `BLOB`, ...) and in every column of a wide table. It missed them
+  and reported a full scan. One text value that is not UTF-8 no longer ends the search.
+  `source-search` reports `truncated` when its row limit left rows unread.
+- A resumed SQLite search returns every hit once. With several tables cut at the row limit, or two hits in
+  one row, hits were lost. **An older `sqlite_resume_token` is refused with 400; repeat the search.**
+- Search offsets and snippets are right in text that contains `İ` (U+0130).
+- The two SQLite WAL byte orders were swapped in `sqlite-wal-preview` and the source viewer.
+- Case notes, bookmarks and carried review marks cite the row the grid shows when the records file holds a
+  damaged line; they could cite and hash the row next to it.
+- A sorted, filtered artifact page past the 2,000,000 row cap reports its total as unknown and `truncated`; it
+  showed the partial count as exact. The console toolbar shows "n건 이상".
+- The cross-device indicator comparison works when one run's indicators file is damaged, and
+  `devices[].indicators_status` tells a missing or unreadable file from a run without indicators.
+- Commands given a copied or moved run folder read and write that folder. They read the original run's files,
+  and `search-index` and `run-attach-validation-diff` wrote into it. The search index of an imported copy is no
+  longer built from the original's outputs.
+- NTFS times and paths. Paths use the long name and are no longer taken from a folder whose entry was
+  reused. File sizes, record numbers and attributes of `$MFT` and change journal rows are right, records
+  behind damage are read, and a deleted entry is no longer reported because of an old copy of a live name.
+  "Time stomping" is only claimed when the change journal shows that the times were set after the file was
+  made. Before, nearly every installed Windows file was flagged. Without the journal the field is empty.
+- NTFS alternate streams are listed for folders too, and a scan that ended early says so. The extracted copy
+  of a file whose end was never written holds zeros there, as Windows reads it, so its hash can change.
+- Imported MFTECmd files: deleted and existing files were the wrong way round. `$MFT`, `$J` and `$I30`
+  exports are recognised by their columns and keep path, times and reasons.
+- ShimCache: the caches of Windows XP to Server 2008 R2 are decoded, and a cache that stops at a damaged entry
+  is marked. Amcache shows the file's own times and says when its SHA-1 covers only the start of a file.
+- SRUM: application and user are resolved or marked as unresolved, times have a time zone, and every table gets
+  a share of the row limit. Values of SRUM and Windows Search databases that could not be decompressed are
+  marked instead of shown as text. Exports in other encodings are read.
+- Text found by scanning a whole hive no longer borrows a user, time or hash from its neighbours.
+- The user activity view separates opened folders and traces that a program existed from executions. A file's
+  modified time is no longer shown as the time of an action, or as the last run of an installed program.
+- Registry: deleted values no longer show data that belongs to a live value, and a hive with changes still in
+  its log is marked. The USB dates "installed" and "first installed" were swapped. Daylight saving rules,
+  recent-document order and `.reg` text are read correctly. Current hives come before those of `Windows.old`.
+- System accounts from `.reg` exports: boot, shutdown and logon times are right; damaged values are named.
+- Scheduled tasks show whether the task, not only its trigger, is enabled, with user, privilege level and
+  repetition. Damaged task files are reported. Counts of Defender settings, firewall log lines, BITS links
+  and web requests cover everything that was read, not only the listed samples. Thumbnail caches
+  of Windows 10 and 11 that gave no rows are read, with up to 5,000 entries each instead of 200.
+- Event logs: more records with damaged neighbours are read, record gaps are counted per computer, a second
+  copy of a log is not counted twice, and message texts use the right values. Fields that were never set are
+  left out instead of shown empty.
+- Linux: line numbers, years of log lines, failed and refused logins, `sudo` details, audit command lines, SSH
+  key fingerprints, and systemd units with their overrides are read correctly. Cut or damaged logs are reported.
+- macOS: launch items show how they start and for whom. The unified log reads compressed records and shows level
+  and library; at the row limit it says which period was read. Of the systemd journal and KnowledgeC the
+  newest entries are read, not the oldest.
+- Privacy permissions on macOS: "limited" and "unknown" are no longer shown as "not allowed".
+- Browsers: history times of Internet Explorer have the right meaning, card rows stored by the Google account,
+  Firefox cookie expiry and full download paths are shown, and a damaged database no longer hides the profile.
+  A user name is no longer taken from the folder the evidence was copied to.
+- Mail: Korean mail in extended encodings, unknown encodings, attachments without a name and items enclosed in
+  Outlook mail are shown. A mail with an impossible date no longer hides its folder. Attachment numbers can
+  shift. Text of a mailbox with more than 25 mails says how many were not read.
+- Mobile and cloud exports: damaged files keep the rows before the break and are reported. Direction, duration
+  and service stay empty when the source does not state them. Full Telegram exports, Android secondary users and
+  text message databases in `adb` backups are read.
+- Photos and videos: XMP and IPTC dates, heights below sea level and unset durations are right.
+- Documents: more PDF, RTF, HWP/HWPX, Excel and PowerPoint files give their text, and the result says what is
+  missing. Tracked-change authors, comments, embedded objects and earlier PDF versions are listed. A damaged
+  part no longer hides the rest.
+- Archives: RAR, 7z and ZIP files with hidden file names are recognised, damaged ISO images and archive images
+  are marked as partial, and ZIP times are no longer shown as UTC because their zone is not recorded.
+- E01 images: more than 99 segments, damaged parts and sectors the acquisition could not read are recognised
+  and listed; they read as zeros without a word before. `e01-hash` keeps the container hashes when a segment
+  is missing, and fails when a file changes while it is read.
+- Disks: a damaged partition table is replaced by its backup copy. Logical partitions, 4,096-byte sectors and
+  images of a single volume are read. VHD and VHDX disks that hold only changes name their parent.
+- Extraction reports files that are shorter than listed and names that could not be recovered. No file is
+  overwritten by another one of the same name.
+- Carving: adjacent videos are separate files, RAR 4 archives are found, and the deletion state is only claimed
+  where the source shows it.
+- SQLite: deleted rows with long values, UTF-16 text and negative row numbers are recovered; WAL frames are
+  checked, and a deleted-row comparison no longer matches different rows.
+- Timeline: times without a zone are no longer treated as UTC in the time analysis. `timeline-export` states how
+  many events matched and refuses a time bound it cannot read. Merged events count all their rows.
+- Indicators no longer list values of the loaded rules or hashes of the program's own settings. Hashes with a
+  label in mail and documents are found, links in `<…|…>` form are cut correctly, and a domain matches only itself
+  and its subdomains. STIX and MISP type names are understood.
+- Known-good lists: files that NSRL marks as malicious are no longer hidden.
+- Flags: rules that could not judge anything are listed with the reason instead of looking like a clean result.
+  No rule claims a missing file when the file list is incomplete.
+- Case search and run search find words inside other words, more fields and Korean text in either Unicode form.
+  They say why a result is incomplete, and count all rows of a hash.
+- Reports, exports and histories say how many rows they leave out, and write "not recorded" instead of an
+  assumed value. The Excel export marks cells it had to cut and outputs it could not read.
+- Case data: decisions and bookmarks stay on their evidence row after a resume. Two programs no longer overwrite
+  each other's case file (HTTP 409). A backup includes the latest changes. Importing a run with a damaged output
+  keeps the rest and names what is missing. A bookmark address must be a valid JSON pointer.
+- The audit trail records its state at every export and backup, and reports when an earlier entry was changed,
+  added or removed afterwards.
+- Input lists, evidence hashes and check times belong together, and folders that could not be read are counted.
+- Comparisons with other tools: rows without a common field, equal names alone, or an empty reference no longer
+  pass. Comparisons that were cut are a warning. **Results that passed before can fail now.**
+- Readiness and validation outputs no longer say "validated" or "passed" where no check ran; the value is empty.
+- Files whose names are not valid Unicode no longer stop a run. They are shown as `%udXXX`, and rows, exports and
+  the console can open them.
+- `cloud-collect` stops at a cut or unreadable page and reports it.
 - Event logs no longer crash the program on Python 3.11.0–3.11.4. `mmap.find` in those releases
   reads one byte past the searched range (CPython gh-105235), which killed the process on an
   undamaged EVTX whose last 64 KiB chunk was preallocated and empty, on records whose declared
