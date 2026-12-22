@@ -73,6 +73,15 @@ class FixupStrideTests(unittest.TestCase):
             fields = ntfs_volume.read_volume_information(boot, mft)
         self.assertEqual((fields["bytes_per_sector"], fields["mft_record_size"], fields["volume_label"]), (4096, 4096, label))
 
+    def test_volume_record_of_a_4kn_disk_without_its_boot_sector(self) -> None:
+        """libfsntfs, "MFT entry header": offset 28 holds the total entry size (without $Boot, 1,024 was assumed)."""
+        volume = large_sector_record([synth._resident(0x60, "자료".encode("utf-16-le"), attribute_id=1)])
+        with tempfile.TemporaryDirectory() as tmp:
+            mft = Path(tmp, "$MFT")
+            mft.write_bytes(large_sector_record([]) * 3 + volume)
+            fields = ntfs_volume.read_volume_information(None, mft)
+        self.assertEqual((fields["volume_record_status"], fields.get("volume_label")), ("parsed", "자료"))
+
     def test_first_run_across_a_block_end_of_a_4kn_record(self) -> None:
         padding = synth._resident(0x50, bytes(344), attribute_id=1)
         runs = b"\x43" + (16).to_bytes(3, "little") + struct.pack("<I", 0x01020304) + b"\x00"
