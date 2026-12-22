@@ -24,6 +24,9 @@ from rapidtriage.artifacts.windows.browser import (
     firefox,
     values,
 )
+from rapidtriage.artifacts.windows.browser.chromium_history import (
+    extract_chromium_downloads,
+)
 from rapidtriage.artifacts.windows.browser.row_records import BrowserRowContext
 
 UNIX_S = 1_700_000_000
@@ -555,6 +558,22 @@ class CloudSyncDatabaseTests(_Temp):
         with patch.object(cloud_sync, "DESKTOP_CLOUD_SYNC_ROW_LIMIT", 4):
             rows = self.collect()[1:]
         self.assertEqual([r.details["local_path_candidate"] for r in rows], ["file_a-0", "file_a-1", "file_a-2", "file_b-0"])
+
+
+class LegacyChromiumDownloadTests(unittest.TestCase):
+    def test_a_download_of_an_old_chrome_has_its_file_address_and_time(self) -> None:
+        """plaso ``chrome_8_history``: until Chrome 25 ``downloads`` has ``full_path``, ``url`` and ``start_time`` in Unix
+        seconds. Its public sample chrome/History gave 1601-01-01T00:21:46 without file and address."""
+        connection = sqlite3.connect(":memory:")
+        connection.row_factory = sqlite3.Row
+        connection.execute(
+            "CREATE TABLE downloads (id INTEGER, full_path TEXT, url TEXT, start_time INTEGER, received_bytes INTEGER, "
+            "total_bytes INTEGER, state INTEGER)"
+        )
+        connection.execute("INSERT INTO downloads VALUES (1, '/home/a/x.exe', 'http://x.example/x.exe', 1306139730, 5, 5, 1)")
+        [row] = extract_chromium_downloads(connection)
+        self.assertEqual(row["started_at"], "2011-05-23T08:35:30+00:00")
+        self.assertEqual((row["target_path"], row["source_url"]), ("/home/a/x.exe", "http://x.example/x.exe"))
 
 
 if __name__ == "__main__":

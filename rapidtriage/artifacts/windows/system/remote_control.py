@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -26,6 +27,50 @@ REMOTE_CONTROL_PRODUCTS = {
     # R5 L2: LogMeIn (Pro/Central, Rescue, Hamachi) -- %ProgramData%\LogMeIn\*.log, LMIGuardian, Program Files\LogMeIn.
     "logmein": ("logmein", "lmiguardian", "lmi_rescue", "lmirescue"),
 }
+
+
+# WHY: format of TeamViewer Connections.txt and Connections_incoming.txt: partner id, partner name (incoming only), start and
+# end in UTC, local user, connection type, session id.
+TEAMVIEWER_CONNECTION_RE = re.compile(
+    r"^(?P<partner_id>\d+)\s+(?:(?P<partner_name>\S.*?)\s+)?"
+    r"(?P<start>\d\d-\d\d-\d{4} \d\d:\d\d:\d\d)\s+(?P<end>\d\d-\d\d-\d{4} \d\d:\d\d:\d\d)\s+"
+    r"(?P<local_user>\S.*?)\s+(?P<connection_type>\S+)\s+(?P<session_id>\{[0-9A-Fa-f-]+\})\s*$"
+)
+TEAMVIEWER_SESSION_LIMIT = 2_000
+
+
+def teamviewer_connection_sessions(path: Path, blob: bytes) -> list[dict[str, object]]:
+    """The sessions of a TeamViewer connection list, in file order; empty for every other file."""
+    if path.name.lower() not in {"connections.txt", "connections_incoming.txt"}:
+        return []
+    text = blob.decode("utf-16" if blob[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
+    sessions: list[dict[str, object]] = []
+    for number, line in enumerate(text.splitlines(), start=1):
+        match = TEAMVIEWER_CONNECTION_RE.match(line)
+        if match is None or len(sessions) >= TEAMVIEWER_SESSION_LIMIT:
+            continue
+        try:
+            started, ended = (
+                dt.datetime.strptime(match[key], "%d-%m-%Y %H:%M:%S").replace(tzinfo=dt.timezone.utc).isoformat()
+                for key in ("start", "end")
+            )
+        except ValueError:
+            continue
+        sessions.append(
+            {
+                "timestamp": started,
+                "ended_at": ended,
+                "direction": "incoming" if "incoming" in path.name.lower() else "outgoing",
+                **{key: match[key] or "" for key in ("partner_id", "partner_name", "local_user", "connection_type", "session_id")},
+                "source_line": number,
+                "text_preview": line[:240],
+                "ip_candidates": [],
+                "url_candidates": [],
+                "has_transfer_terms": match["connection_type"].lower() == "filetransfer",
+                "confidence": "high",
+            }
+        )
+    return sessions
 
 
 def remote_control_session_profile(

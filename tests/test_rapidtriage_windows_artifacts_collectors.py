@@ -5650,7 +5650,6 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
                     "firewall-log",
                     "wer-report",
                     "zone-identifier",
-                    "web-server-log",
                 },
             )
             task = next(artifact for artifact in system_provider["artifacts"] if artifact["artifact_type"] == "task-scheduler-task")
