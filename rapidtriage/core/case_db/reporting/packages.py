@@ -69,6 +69,7 @@ def build_case_db_report_generation_package(
     verification_counts: Mapping[str, int],
     item_preview_limit: int = 200,
     synthetic_media_summary: Mapping[str, object] | None = None,
+    omitted_item_count: int = 0,
 ) -> dict[str, object]:
     markdown_document, markdown_truncated = render_case_db_report_markdown(
         case_id=case_id,
@@ -78,6 +79,7 @@ def build_case_db_report_generation_package(
         verification_counts=verification_counts,
         item_preview_limit=item_preview_limit,
         synthetic_media_summary=synthetic_media_summary,
+        omitted_item_count=omitted_item_count,
     )
     item_row_hashes = [
         stable_payload_sha256({"row_type": "case-db-report-generation-item", "row": item})
@@ -155,12 +157,14 @@ def render_case_db_report_markdown(
     verification_counts: Mapping[str, int],
     item_preview_limit: int,
     synthetic_media_summary: Mapping[str, object] | None = None,
+    omitted_item_count: int = 0,
 ) -> tuple[str, bool]:
     lines = [
         "# RapidForensic Case DB Report Export",
         "",
         f"- Case ID: `{case_id}`",
         f"- Selected report candidates: {len(items)}",
+        *([f"- Items left out by the item limit: {omitted_item_count}"] if omitted_item_count else []),
         f"- Citation rows: {len(citation_index)}",
         f"- Review status counts: `{json.dumps(dict(sorted(status_counts.items())), ensure_ascii=False, sort_keys=True)}`",
         f"- Verification status counts: `{json.dumps(dict(sorted(verification_counts.items())), ensure_ascii=False, sort_keys=True)}`",
