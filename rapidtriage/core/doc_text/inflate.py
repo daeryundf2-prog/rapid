@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import zipfile
 import zlib
 
 MAX_DECOMPRESSED_STREAM_BYTES = 64 * 1024 * 1024
@@ -9,6 +10,15 @@ MAX_DECOMPRESSED_STREAM_BYTES = 64 * 1024 * 1024
 
 class TextTooLarge(ValueError):
     """A stream inflates past the extraction limit (docs.TextExtractionTooLarge)."""
+
+
+def read_zip_member(archive: zipfile.ZipFile, name: str, limit: int = MAX_DECOMPRESSED_STREAM_BYTES) -> bytes:
+    """One whole member; ``TextTooLarge`` when it holds more than ``limit`` bytes."""
+    info = archive.getinfo(name)
+    # WHY: zipfile returns no more than the size in the ZIP directory format, so that size bounds the read.
+    if info.file_size > limit:
+        raise TextTooLarge(f"{name} expands to {info.file_size:,} bytes, over the {limit:,}-byte limit")
+    return archive.read(info)
 
 
 def _inflate(data: bytes, *, raw: bool, limit: int = MAX_DECOMPRESSED_STREAM_BYTES, label: str = "") -> bytes:

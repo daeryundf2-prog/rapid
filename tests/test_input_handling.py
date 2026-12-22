@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import functools
+import hashlib
 import io
 import json
 import ntpath
@@ -14,13 +15,21 @@ import subprocess
 import sys
 import tempfile
 import threading
+import tracemalloc
 import unittest
+import zipfile
+import zlib
 from pathlib import Path
 from unittest import mock
 
 import dashcam_tools
+from rapidtriage.artifacts.android.apk_archive import parse_apk_zip
+from rapidtriage.artifacts.generic.zip_document import zip_document_profile
 from rapidtriage.core import e01_lazy
 from rapidtriage.core.artifacts import run_artifact_collection
+from rapidtriage.core.doc_text.hwp import extract_hwpx_text
+from rapidtriage.core.doc_text.inflate import TextTooLarge
+from rapidtriage.core.rules.text_extract import extract_text_for_rule_matching
 from rapidtriage.core.sqlite_snapshot import open_sqlite_snapshot
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -250,6 +259,57 @@ class LimitTests(unittest.TestCase):
             with self.assertRaisesRegex(sqlite3.DatabaseError, "not authorized"):
                 connection.execute("SELECT id FROM urls").fetchall()
             self.assertEqual(connection.execute("SELECT id FROM visits").fetchone()[0], 7)
+
+    def write_zip(self, name: str, member: str, others: dict[str, bytes]) -> Path:
+        path = self.root / name
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
+            for other, data in others.items():
+                archive.writestr(other, data)
+            with archive.open(member, "w") as handle:
+                for _ in range(80):
+                    handle.write(bytes(1024 * 1024))
+        return path
+
+    def measure(self, call):
+        tracemalloc.start()
+        try:
+            result = call()
+            return result, tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+
+    def test_document_parts(self) -> None:
+        """APPNOTE.TXT 4.4.9 (uncompressed size)."""
+        part = self.write_zip("a.odt", "meta.xml", {"mimetype": b"application/vnd.oasis.opendocument.text"})
+        profile, peak = self.measure(lambda: zip_document_profile(part, ".odt"))
+        self.assertLess(peak, 8 << 20)
+        self.assertEqual((profile["analysis_status"], profile["properties"]), ("parsed", {}))
+
+        apk = self.write_zip("a.apk", "lib/arm64-v8a/libx.so", {"classes.dex": b"dex\n035\0 http://host.example/x"})
+        with zipfile.ZipFile(apk) as archive:
+            parsed, peak = self.measure(lambda: parse_apk_zip(archive))
+        self.assertLess(peak, 16 << 20)
+        digests = {row["entry"]: (row["size"], row["sha256"]) for row in parsed["entry_hashes"]}
+        self.assertEqual(digests["lib/arm64-v8a/libx.so"], (80 << 20, hashlib.sha256(bytes(80 << 20)).hexdigest()))
+        manifest = self.write_zip("b.apk", "AndroidManifest.xml", {})
+        with zipfile.ZipFile(manifest) as archive:
+            self.assertEqual(parse_apk_zip(archive)["manifest_format"], "unreadable")
+
+        docx = self.write_zip("a.docx", "word/document.xml", {})
+        self.assertLess(self.measure(lambda: extract_text_for_rule_matching(docx))[1], 8 << 20)
+        hwpx = self.write_zip("a.hwpx", "Preview/PrvText.txt", {"mimetype": b"application/hwp+zip"})
+        with self.assertRaises(TextTooLarge):
+            extract_hwpx_text(hwpx)
+
+        stream = zlib.compress(bytes(8 << 20) + b"(late)")
+        pdf = self.root / "a.pdf"
+        pdf.write_bytes(b"%PDF-1.4\n" + b"1 0 obj\nstream\n" + zlib.compress(b"(first)") + b"\nendstream\n"
+                        + (b"stream\n" + stream + b"\nendstream\n") * 20)
+        with mock.patch("rapidtriage.core.rules.text_extract.PDF_INFLATED_TOTAL_BYTES", 1 << 20):
+            text, peak = self.measure(lambda: extract_text_for_rule_matching(pdf))
+        self.assertIn("first", text[0])
+        self.assertNotIn("late", text[0])
+        self.assertLess(peak, 8 << 20)
 
 
 if __name__ == "__main__":

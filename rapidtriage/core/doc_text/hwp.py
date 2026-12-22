@@ -14,7 +14,7 @@ from xml.etree import ElementTree as ET
 from .. import collection_index
 from ..safe_xml import safe_xml_fromstring
 from .decoding import DocumentText, finalize
-from .inflate import _inflate
+from .inflate import _inflate, read_zip_member
 from .ole import OleError, open_ole
 
 # --- HWP 5.0 ------------------------------------------------------------------
@@ -138,7 +138,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
             return DocumentText("", status="error", method="hwpx-zip", reason=f"ZIP 아님: {exc}")
         names = archive.namelist()
         if "META-INF/manifest.xml" in names:
-            manifest = archive.read("META-INF/manifest.xml")
+            manifest = read_zip_member(archive, "META-INF/manifest.xml", max_member_bytes)
             if b"encryption-data" in manifest or b"encrypt" in manifest.lower():
                 return finalize("", method="hwpx-zip", encrypted=True, empty_reason="암호화된 HWPX(manifest encryption-data)")
         sections = sorted(
@@ -165,6 +165,6 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
                 if line:
                     texts.append(line)
         if not sections and "Preview/PrvText.txt" in names:
-            texts.append(archive.read("Preview/PrvText.txt").decode("utf-8", errors="ignore"))
+            texts.append(read_zip_member(archive, "Preview/PrvText.txt", max_member_bytes).decode("utf-8", errors="ignore"))
             warnings.append("본문 대신 Preview/PrvText.txt 사용")
     return finalize("\n".join(texts), method="hwpx-section-xml", warnings=warnings)
