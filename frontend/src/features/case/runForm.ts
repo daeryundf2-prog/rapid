@@ -6,7 +6,6 @@ export interface RunForm {
   mode: string;
   inputKind: string;
   outputDir: string;
-  collectProfile: string;
   maxExtractMb: string;
   maxFileCount: string;
   partitionSector: string;
@@ -26,7 +25,6 @@ export const DEFAULT_RUN_FORM: RunForm = {
   mode: "fraud",
   inputKind: "",
   outputDir: "",
-  collectProfile: "",
   maxExtractMb: "0",
   maxFileCount: "0",
   partitionSector: "",

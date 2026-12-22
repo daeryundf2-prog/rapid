@@ -10,11 +10,6 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 
 from ...core.browse import BrowseError, browse_directory, foreign_path_message
-from ...core.collect_plan import (
-    CollectPlanError,
-    build_collect_plan,
-    supported_collect_profiles,
-)
 from ...core.commercial_readiness import (
     CommercialReadinessError,
     build_commercial_readiness_report,
@@ -44,7 +39,6 @@ from .analyses import browse_server_roots
 from .case_workspace import CaseWorkspace, checked_local_path
 from .helpers import get_job
 from .models import (
-    CollectPlanRequest,
     EvidenceIdentifyRequest,
 )
 from .runops import (
@@ -247,12 +241,7 @@ def _register_evidence_routes(router: APIRouter, store: RunJobStore | None) -> N
 
 
 def _register_catalog_routes(router: APIRouter) -> None:
-    """Collection profiles and plans, keyword and question packs, capabilities."""
-
-    @router.get("/api/collect/profiles")
-    def collect_profiles() -> dict[str, object]:
-        return {"profiles": list(supported_collect_profiles())}
-
+    """Keyword and question packs, capabilities."""
 
     @router.get("/api/keyword-packs")
     def keyword_packs() -> dict[str, object]:
@@ -269,18 +258,6 @@ def _register_catalog_routes(router: APIRouter) -> None:
         try:
             return {"command": "question-packs", **question_pack_catalog()}
         except QuestionPackError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
-
-
-    @router.post("/api/collect/plan")
-    def collect_plan(request: CollectPlanRequest) -> dict[str, object]:
-        try:
-            return build_collect_plan(
-                Path(checked_local_path(request.root, label="수집 계획 루트", confine_to_analysis_roots=True)).resolve(),
-                profile=request.profile,
-                input_kind=request.input_kind,
-            )
-        except (CollectPlanError, OSError, ValueError) as exc:
             raise HTTPException(status_code=400, detail=str(exc))
 
 

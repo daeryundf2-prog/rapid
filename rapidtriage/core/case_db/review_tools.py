@@ -1,5 +1,5 @@
 """Review-tool operations (AXIOM adoption E3, plan §3.3): case tags, tag batches with
-hash propagation, histogram baselines and a mark's change history.
+hash propagation and a mark's change history.
 
 Every function takes an open, writable connection on which ``apply_schema``
 already ran (``CaseDatabase.connect`` + ``apply_schema``), so one request is
@@ -45,8 +45,6 @@ _SOURCE_TABLES = {
     "indexed_document": "indexed_document",
     "event": "event",
 }
-BASELINE_NAME_MAX = 80
-BASELINE_MAX_CATEGORIES = 2_000
 _UNSET = object()
 
 
@@ -772,71 +770,3 @@ def review_mark_history_entries(
             }
         )
     return entries
-
-
-# --- histogram baselines ---------------------------------------------------------------
-
-
-def _baseline_to_dict(row: sqlite3.Row, *, with_counts: bool = False) -> dict[str, object]:
-    try:
-        counts = json.loads(str(row["counts_json"] or "{}"))
-    except json.JSONDecodeError:
-        counts = {}
-    payload: dict[str, object] = {
-        "id": int(row["id"]),
-        "case_id": str(row["case_id"]),
-        "name": str(row["name"]),
-        "run_id": str(row["run_id"] or ""),
-        "created_by": str(row["created_by"] or ""),
-        "created_at": str(row["created_at"] or ""),
-        "category_count": len(counts) if isinstance(counts, dict) else 0,
-    }
-    if with_counts:
-        payload["counts"] = counts if isinstance(counts, dict) else {}
-    return payload
-
-
-def create_histogram_baseline(
-    connection: sqlite3.Connection,
-    case_id: str,
-    *,
-    name: object,
-    run_id: str,
-    counts: Mapping[str, Mapping[str, object]],
-    actor: str = "",
-) -> dict[str, object]:
-    clean = " ".join(str(name or "").split())
-    if not clean:
-        raise ReviewToolError("기준선 이름을 입력하세요.", status=422)
-    if len(clean) > BASELINE_NAME_MAX:
-        raise ReviewToolError(f"기준선 이름은 {BASELINE_NAME_MAX}자 이하여야 합니다.", status=422)
-    if len(counts) > BASELINE_MAX_CATEGORIES:
-        raise ReviewToolError(f"기준선 범주는 {BASELINE_MAX_CATEGORIES:,}개까지 저장할 수 있습니다.", status=422)
-    if connection.execute("SELECT 1 FROM histogram_baseline WHERE case_id = ? AND name = ?", (case_id, clean)).fetchone():
-        raise ReviewToolError(f"같은 이름의 기준선이 이미 있습니다: {clean}", status=409)
-    stored = {
-        str(key): {"label": str(value.get("label") or key), "count": int(value.get("count") or 0)}
-        for key, value in counts.items()
-    }
-    cursor = connection.execute(
-        "INSERT INTO histogram_baseline (case_id, name, run_id, created_by, created_at, counts_json) VALUES (?, ?, ?, ?, ?, ?)",
-        (case_id, clean, run_id, actor or "local-user", now_iso(), json.dumps(stored, ensure_ascii=False, sort_keys=True)),
-    )
-    row = connection.execute("SELECT * FROM histogram_baseline WHERE id = ?", (int(cursor.lastrowid or 0),)).fetchone()
-    return _baseline_to_dict(row, with_counts=True)
-
-
-def list_histogram_baselines(connection: sqlite3.Connection, case_id: str) -> list[dict[str, object]]:
-    rows = connection.execute(
-        "SELECT * FROM histogram_baseline WHERE case_id = ? ORDER BY created_at DESC, id DESC", (case_id,)
-    ).fetchall()
-    return [_baseline_to_dict(row) for row in rows]
-
-
-def get_histogram_baseline(connection: sqlite3.Connection, case_id: str, baseline_id: int) -> dict[str, object]:
-    row = connection.execute(
-        "SELECT * FROM histogram_baseline WHERE case_id = ? AND id = ?", (case_id, baseline_id)
-    ).fetchone()
-    if row is None:
-        raise ReviewToolError(f"기준선을 찾을 수 없습니다: {baseline_id}", status=404)
-    return _baseline_to_dict(row, with_counts=True)

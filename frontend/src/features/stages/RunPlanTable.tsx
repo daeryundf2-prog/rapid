@@ -9,26 +9,14 @@
  */
 
 import { type KeyboardEvent, useMemo, useRef, useState } from "react";
-import { DisabledReason } from "../../a11y";
 import { isPlanPolling, type RunPlan } from "../../api/runPlan";
 import { normalizeRunStatus } from "../../api/runs";
-import { NO_QUEUED_REASON, NOT_RUNNING_REASON } from "../../commands/builtin";
-import { Icon } from "../../icons";
 import { PlanGroupRow, type PlanRowProps, PlanTaskRow } from "./RunPlanRows";
 import { durationText, planSummaryText, type RowRef, rowKey, startedMs } from "./runPlanModel";
 import { useNow } from "./useNow";
 import { useRunPlanControl, useRunPlanTransitions } from "./useRunPlanControl";
 
-export function RunPlanTable({
-  runId,
-  plan,
-  controls = true,
-}: {
-  runId: string;
-  plan: RunPlan;
-  /** Show "모두 취소" / "지금까지로 마치기" above the table (the 처리 run card carries its own). */
-  controls?: boolean;
-}) {
+export function RunPlanTable({ runId, plan }: { runId: string; plan: RunPlan }) {
   const runStatus = normalizeRunStatus(plan.run_status);
   const runActive = isPlanPolling(runStatus);
   const now = useNow(runActive);
@@ -57,7 +45,6 @@ export function RunPlanTable({
   const startMs = startedMs(plan.started_at);
   const elapsedMs = runActive && Number.isFinite(startMs) ? now - startMs : (plan.elapsed_ms ?? Number.NaN);
   const summary = planSummaryText(plan, { elapsed: durationText(elapsedMs) });
-  const queued = plan.counts.tasks.queued;
 
   const toggle = (groupId: string) =>
     setExpanded((prev) => {
@@ -145,47 +132,27 @@ export function RunPlanTable({
     if (handled) event.preventDefault();
   };
 
-  const cancelAllReason = runActive ? undefined : NOT_RUNNING_REASON;
-  const finishReason = !runActive ? NOT_RUNNING_REASON : queued === 0 ? NO_QUEUED_REASON : undefined;
+  // WHY: a task that failed, was cut short or cancelled can mean missing evidence, so only a clean finished plan folds.
+  const { failed, partial, cancelled } = plan.counts.tasks;
+  const settled = !runActive && !plan.stale && failed + partial + cancelled === 0;
 
   return (
-    <section className="stage-section process-plan run-plan" aria-labelledby="run-plan-title">
-      <div className="process-plan-head">
+    <details
+      className="stage-section process-plan run-plan"
+      aria-labelledby="run-plan-title"
+      open={!settled}
+      data-testid="run-plan"
+    >
+      <summary className="process-plan-head">
         <h3 id="run-plan-title">처리 계획</h3>
-        <p className="process-plan-tally" data-testid="run-plan-summary">
+        <span className="process-plan-tally" data-testid="run-plan-summary">
           {summary}
-        </p>
-      </div>
+        </span>
+      </summary>
       {plan.stale ? (
         <p className="run-plan-stale" data-testid="run-plan-stale">
           응답 없음 · 처리 작업 프로세스의 신호가 90초 넘게 없습니다
         </p>
-      ) : null}
-      {controls ? (
-        <div className="analysis-actions run-plan-controls">
-          <DisabledReason reason={busy ? "요청을 보내는 중입니다" : cancelAllReason}>
-            <button
-              type="button"
-              className="button"
-              data-testid="run-plan-cancel-all"
-              onClick={() => void send("cancel_all", undefined, "모두 취소")}
-            >
-              <Icon name="stop" />
-              <span>모두 취소</span>
-            </button>
-          </DisabledReason>
-          <DisabledReason reason={busy ? "요청을 보내는 중입니다" : finishReason}>
-            <button
-              type="button"
-              className="button"
-              data-testid="run-plan-finish"
-              onClick={() => void send("finish", undefined, "지금까지로 마치기")}
-            >
-              <Icon name="check" />
-              <span>지금까지로 마치기</span>
-            </button>
-          </DisabledReason>
-        </div>
       ) : null}
       <div className="process-plan-wrap">
         <table
@@ -250,6 +217,6 @@ export function RunPlanTable({
           </tbody>
         </table>
       </div>
-    </section>
+    </details>
   );
 }

@@ -1,4 +1,4 @@
-"""Routes for a run's summary, output files, tree, dashboard, notes and issues."""
+"""Routes for a run's summary, output files, tree, dashboard and notes."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ from ..helpers import (
 )
 from ..models import RunCaseNotesRequest
 from ..runops import build_run_output_preview, build_run_viewer_workflow_validation
-from ..tree import build_run_issues, build_run_tree
+from ..tree import build_run_tree
 
 CAPABILITY_RESPONSE_CACHE_MAX_ENTRIES = 16
 _CAPABILITY_RESPONSE_CACHE: dict[tuple[object, ...], dict[str, object]] = {}
@@ -127,7 +127,7 @@ def register_result_routes(router: APIRouter, store: RunJobStore) -> None:
 
 
 def register_overview_routes(router: APIRouter, store: RunJobStore) -> None:
-    """Tree, dashboard, briefing, case notes and issues of a run."""
+    """Tree, dashboard, briefing and case notes of a run."""
 
     @router.get("/api/runs/{run_id}/tree")
     def get_run_tree(run_id: str) -> dict[str, object]:
@@ -165,8 +165,3 @@ def register_overview_routes(router: APIRouter, store: RunJobStore) -> None:
         except OSError as exc:
             raise HTTPException(status_code=500, detail=str(exc))
         return {"run_id": run_id, **saved}
-
-
-    @router.get("/api/runs/{run_id}/issues")
-    def get_run_issues(run_id: str) -> dict[str, object]:
-        return build_run_issues(store, run_id)

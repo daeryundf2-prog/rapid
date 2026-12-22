@@ -29,7 +29,6 @@ export function ImportDialog({
       resetArtifactCountsCache(job.run_id);
       resetFullRecordCache(job.run_id);
       void queryClient.resetQueries({ queryKey: ["collection", job.run_id, "artifacts"] });
-      void queryClient.resetQueries({ queryKey: ["artifact-family-counts", job.run_id] });
       void queryClient.invalidateQueries({ queryKey: ["runs"] });
       onNotice?.("완료된 처리 작업을 불러왔습니다.");
       navigate({ runId: job.run_id, collection: "intake" });

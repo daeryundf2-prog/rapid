@@ -1,10 +1,4 @@
-/**
- * Top of the 접수 dashboard (design overhaul F6/F7/F9): statuses with their subject, 먼저 할 일,
- * the case's key numbers (each naming what it counts) and activity by date. Data shaping lives
- * in ./overview.ts; this file only renders and routes.
- */
-
-import { type ReactNode, useId, useState } from "react";
+import { type ReactNode, useId } from "react";
 import type { ReviewCounts } from "../../api/caseDb";
 import type { CaseDetail } from "../../api/cases";
 import type { BriefingLine, BriefingRoute, BriefingSeverity } from "../../api/dashboard";
@@ -13,8 +7,8 @@ import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
 import type { ReviewStatus } from "../../contracts/collection";
 import { Icon, type IconName } from "../../icons";
+import { serializeRoute } from "../../router";
 import { useRoute } from "../../state/hooks";
-import { zoneShort } from "../../utils/time";
 import { useRehash } from "../case/IntegritySeal";
 import type { Seal } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
@@ -22,7 +16,6 @@ import { formatCount } from "../grid/gridUtils";
 import { UNKNOWN_COUNT } from "../tree/model/analysisCounts";
 import type { TreeModelNode } from "../tree/model/types";
 import {
-  activityList,
   type QuestionCard,
   type TodoItem,
   todoNoneSentence,
@@ -34,11 +27,19 @@ import type { RunDetail } from "./useDashboardData";
 
 // --- 상태 (F9) -------------------------------------------------------------------
 
-// WHY: every status names its subject; a finished run without errors answers no evidence question, so only 처리 오류 n (n > 0), a running or failed state, and 사건 show.
-export function DashStatus({ run, caseDetail }: { run: RunDetail; caseDetail: CaseDetail | undefined }) {
+// WHY: every status names its subject; a finished run without errors or warnings answers no evidence question, so 처리 오류 n and 처리 경고 n show only when n > 0.
+export function DashStatus({
+  run,
+  caseDetail,
+  warnings,
+}: {
+  run: RunDetail;
+  caseDetail: CaseDetail | undefined;
+  warnings: number;
+}) {
   const errors = run.progress?.error_count ?? 0;
   const showStatus = normalizeRunStatus(run.status) !== "completed";
-  if (!showStatus && errors <= 0 && !caseDetail) return null;
+  if (!showStatus && errors <= 0 && warnings <= 0 && !caseDetail) return null;
   return (
     <dl className="dash-status" data-testid="dash-status">
       {showStatus ? (
@@ -53,6 +54,21 @@ export function DashStatus({ run, caseDetail }: { run: RunDetail; caseDetail: Ca
         <div>
           <dt>처리 오류</dt>
           <dd className="num">{formatCount(errors)}</dd>
+        </div>
+      ) : null}
+      {warnings > 0 ? (
+        <div>
+          <dt>처리 경고</dt>
+          <dd className="num">
+            <a
+              className="dash-link"
+              data-testid="dash-warnings"
+              href={serializeRoute({ runId: run.run_id ?? "", collection: "process" })}
+              aria-label={`처리 경고 ${formatCount(warnings)}건, 처리 화면에서 보기`}
+            >
+              {formatCount(warnings)}건
+            </a>
+          </dd>
         </div>
       ) : null}
       {caseDetail ? (
@@ -154,12 +170,12 @@ export function TodoList({
       <h2 id={headingId}>먼저 할 일</h2>
       {items.length ? (
         <ul className="dash-todo-list">
-          {items.map((item) => (
+          {items.map((item, index) => (
             <li key={item.id} className="dash-todo-item" data-severity={item.severity}>
               <Icon name={TODO_ICON[item.severity]} size={16} className="dash-todo-icon" />
               <span className="dash-todo-text">{item.text}</span>
               <ReasonButton
-                className="button"
+                className={index === 0 ? "button primary" : "button"}
                 reason={item.id === "hash" && rehash.isPending ? "요청 중입니다" : undefined}
                 onClick={() => act(item)}
               >
@@ -207,6 +223,7 @@ function FigureList({
 }) {
   const verdicts = verdictCount(review);
   const busiest = activity.busiest;
+  const undetermined = histogram.data?.zone_undetermined_events ?? 0;
   const busiestText = !events
     ? { value: "없음", pop: "시각이 있는 이벤트가 없습니다" }
     : histogram.isError
@@ -217,7 +234,7 @@ function FigureList({
             value: activity.busiestHour
               ? `${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)}`
               : busiest.label,
-            pop: `${busiest.label} · ${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (전체 ${formatCount(activity.total)}건의 ${activity.total ? Math.round(((activity.busiestHour?.count ?? busiest.count) / activity.total) * 100) : 0}%)`,
+            pop: `${busiest.label} · ${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (전체 ${formatCount(activity.total)}건의 ${activity.total ? Math.round(((activity.busiestHour?.count ?? busiest.count) / activity.total) * 100) : 0}%)${undetermined ? ` · 시간대 미확정 ${formatCount(undetermined)}건 제외` : ""}`,
           };
   return (
     <ul className="dash-figures" aria-label="질문별 첫 답">
@@ -389,147 +406,21 @@ export function OverviewFigures({
     body = <p className="dash-note">사건 숫자를 불러오는 중입니다…</p>;
   } else {
     body = (
-      <>
-        <FigureList
-          headingId={headingId}
-          cards={cards}
-          events={events}
-          range={range}
-          review={review}
-          onOpenNode={onOpenNode}
-          onOpenReview={onOpenReview}
-        />
-        <p className="dash-note" data-testid="overview-totals">
-          전체 파일·아티팩트·타임라인·지표 후보의 전체 수는 왼쪽 트리의 ‘전체 보기’와 ‘고급’에 있습니다.
-        </p>
-      </>
+      <FigureList
+        headingId={headingId}
+        cards={cards}
+        events={events}
+        range={range}
+        review={review}
+        onOpenNode={onOpenNode}
+        onOpenReview={onOpenReview}
+      />
     );
   }
   return (
     <section className="dash-overview" aria-labelledby={headingId} data-testid="dash-overview">
       <h2 id={headingId}>사건 개요</h2>
       {body}
-    </section>
-  );
-}
-
-// --- 날짜별 활동 (F6) ------------------------------------------------------------
-
-/** Bars past this count scroll inside the section. */
-const ACTIVITY_SCROLL_FROM = 14;
-
-export function ActivityByDate({
-  runId,
-  completed,
-  events,
-}: {
-  runId: string;
-  completed: boolean;
-  /** The run's timeline event count (summary); 0 = nothing to draw, undefined = unknown yet. */
-  events: number | undefined;
-}) {
-  const [unfolded, setUnfolded] = useState(false);
-  const headingId = useId();
-  const { histogram, activity, openRange, clock, timezone } = useActivity(
-    runId,
-    completed && Boolean(events),
-  );
-  const undetermined = histogram.data?.zone_undetermined_events ?? 0;
-  const zone = zoneShort(timezone, new Date(activity.busiest?.startMs ?? Date.now()));
-
-  let body: ReactNode;
-  if (!completed) body = <p className="dash-note">처리가 끝나면 날짜별 이벤트 수를 보여 줍니다.</p>;
-  else if (events === 0) body = <p className="dash-note">시각이 있는 이벤트가 없습니다.</p>;
-  else if (events === undefined) body = <p className="dash-note">날짜별 활동을 불러오는 중입니다…</p>;
-  else if (histogram.isPending) body = <p className="dash-note">날짜별 활동을 불러오는 중입니다…</p>;
-  else if (histogram.isError)
-    body = <p className="error-banner">날짜별 활동을 불러오지 못했습니다: {histogram.error.message}</p>;
-  else if (!activity.busiest) body = <p className="dash-note">시각이 있는 이벤트가 없습니다.</p>;
-  else {
-    const busiest = activity.busiest;
-    const list = activityList(activity, unfolded);
-    const share = activity.total ? Math.round((busiest.count / activity.total) * 100) : 0;
-    const unitWord = activity.unit === "day" ? "날" : activity.unit === "month" ? "달" : "구간";
-    body = (
-      <>
-        <div className="dash-activity-lead">
-          <p>
-            가장 붐빈 {unitWord}은 <strong>{busiest.label}</strong>로 {formatCount(busiest.count)}건입니다
-            (전체 {formatCount(activity.total)}건의 {share}%).
-            {activity.busiestHour
-              ? ` 그날 가장 많은 시간은 ${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)} (${formatCount(activity.busiestHour.count)}건)입니다.`
-              : ""}
-          </p>
-          {activity.unit === "range" ? (
-            <p className="dash-note" data-testid="activity-ranges">
-              서버 집계 구간이 {zone} 하루 경계와 맞지 않아, 날짜로 나누지 않고 집계 구간 그대로 보여 줍니다.
-            </p>
-          ) : null}
-          <button
-            data-testid="activity-by-date.button.open-range"
-            type="button"
-            className="button"
-            onClick={() => openRange(busiest.startMs, busiest.endMs)}
-          >
-            이 {unitWord} 타임라인 열기
-          </button>
-        </div>
-        <ol
-          className={`dash-days${list.bars.length > ACTIVITY_SCROLL_FROM ? " is-scroll" : ""}`}
-          aria-label={`${activity.unit === "day" ? "날짜별" : activity.unit === "month" ? "달별" : "집계 구간별"} 이벤트 수${unfolded ? "" : ", 많은 순"} (${zone})`}
-        >
-          {list.bars.map((bar) => (
-            <li key={bar.startMs}>
-              <button
-                data-testid="activity-by-date.button.open-range-2"
-                type="button"
-                className="dash-day"
-                data-busiest={bar === busiest ? "true" : undefined}
-                onClick={() => openRange(bar.startMs, bar.endMs)}
-                aria-label={`${bar.label} ${formatCount(bar.count)}건, 타임라인 열기`}
-              >
-                <span className="dash-day-label">{bar.label}</span>
-                <span className="dash-day-track" aria-hidden="true">
-                  <span
-                    className="dash-day-fill"
-                    style={{ inlineSize: `${bar.count ? Math.max(2, bar.ratio * 100) : 0}%` }}
-                  />
-                </span>
-                <span className="dash-day-count">{formatCount(bar.count)}</span>
-              </button>
-            </li>
-          ))}
-        </ol>
-        {list.emptyTotal ? (
-          <p className="dash-note" data-testid="activity-fold">
-            {unfolded
-              ? `0건 구간 ${formatCount(list.emptyTotal)}개를 포함해 날짜순으로 보는 중입니다. `
-              : `0건 구간 ${formatCount(list.foldedEmpty)}개 접힘. `}
-            <button
-              data-testid="activity-by-date.button.fold"
-              type="button"
-              className="dash-link"
-              aria-expanded={unfolded}
-              onClick={() => setUnfolded((value) => !value)}
-            >
-              {unfolded ? "접기" : "펼치기"}
-            </button>
-          </p>
-        ) : null}
-      </>
-    );
-  }
-  return (
-    <section className="dash-activity" aria-labelledby={headingId} data-testid="dash-activity">
-      <h2 id={headingId}>
-        날짜별 활동 <span className="dash-section-meta">{zone} 기준</span>
-      </h2>
-      {body}
-      {undetermined ? (
-        <p className="dash-note">
-          시간대가 정해지지 않은 현지 시각 {formatCount(undetermined)}건은 날짜별 활동에서 제외됩니다.
-        </p>
-      ) : null}
     </section>
   );
 }

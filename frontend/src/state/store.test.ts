@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { ViewerTarget } from "../contracts/viewer";
 import { parseHash } from "../router";
 import { DENSITY_KEY, effectiveTheme, initPrefs, PANELS_KEY, THEME_KEY, THEMES } from "./slices/prefs";
-import { anyRunActive, currentRun } from "./slices/runs";
+import { currentRun } from "./slices/runs";
 import { rowKeyOf } from "./slices/selection";
 import { resetAppStore, useAppStore } from "./store";
 
@@ -169,13 +169,10 @@ describe("prefs slice", () => {
     expect(["dark", "light"]).toContain(document.documentElement.dataset.theme);
   });
 
-  it("cycles three densities and applies data-density", () => {
+  it("applies the chosen density as data-density and keeps it", () => {
     expect(s().density).toBe("default");
-    s().cycleDensity();
-    expect(s().density).toBe("comfortable");
-    expect(document.documentElement.dataset.density).toBe("comfortable");
-    s().cycleDensity();
-    expect(s().density).toBe("compact");
+    s().setDensity("compact");
+    expect(document.documentElement.dataset.density).toBe("compact");
     expect(window.localStorage.getItem(DENSITY_KEY)).toBe("compact");
   });
 
@@ -207,6 +204,5 @@ describe("overlay + runs slices", () => {
     ]);
     s().navigate({ runId: "a", collection: "intake" });
     expect(currentRun(s())?.run_id).toBe("a");
-    expect(anyRunActive(s())).toBe(true);
   });
 });

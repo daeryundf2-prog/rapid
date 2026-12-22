@@ -65,7 +65,7 @@ from ...core.jobs import file_revision
 from .artifact_sort import TIME_KEYS
 
 if TYPE_CHECKING:
-    from .artifact_family_chart import FamilySelection
+    from .artifact_family import FamilySelection
 
 COLLECTIONS = ("artifacts", "files", "timeline")
 WEEKDAYS: tuple[str, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")

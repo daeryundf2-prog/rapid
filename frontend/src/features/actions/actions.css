@@ -135,20 +135,3 @@
   margin: 0;
   color: var(--danger);
 }
-
-.action-agent summary {
-  cursor: pointer;
-  color: var(--text-muted);
-}
-
-.action-agent pre {
-  max-height: 220px;
-  overflow: auto;
-  margin: var(--space-2) 0 0;
-  padding: var(--space-2) var(--space-3);
-  font-family: var(--font-mono);
-  font-size: var(--fs-table-aux);
-  background: var(--surface-0);
-  border: 1px solid var(--line-subtle);
-  border-radius: var(--radius);
-}

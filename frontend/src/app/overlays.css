@@ -186,58 +186,6 @@
   font-weight: 600;
 }
 
-/* 화면 설정 (colour mode): one radio row per mode, name over a one-line hint. */
-.settings-modes {
-  margin: 0;
-  padding: var(--space-2) var(--space-3) var(--space-3);
-  border: none;
-  overflow: auto;
-}
-
-.settings-modes legend {
-  padding: var(--space-2) 0;
-  font-size: var(--fs-panel-title);
-  font-weight: 600;
-}
-
-.settings-mode {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  padding: var(--space-2);
-  border-radius: var(--radius);
-  cursor: pointer;
-}
-
-.settings-mode:hover {
-  background: var(--bg-hover);
-}
-
-.settings-mode:has(input:checked) {
-  background: var(--bg-selected);
-}
-
-.settings-mode input {
-  margin: var(--space-1) 0 0;
-  accent-color: var(--accent);
-}
-
-.settings-mode-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.settings-mode-label {
-  font-size: var(--fs-body);
-  color: var(--text);
-}
-
-.settings-mode-hint {
-  font-size: var(--fs-aux);
-  color: var(--text-muted);
-}
-
 .drawer-scrim {
   position: absolute;
   inset: 0;

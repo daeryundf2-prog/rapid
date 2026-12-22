@@ -664,18 +664,9 @@ kbd {
   }
 }
 
-/* Phones: 실행 keeps its icon (the label stays the accessible name) and the case name gives way,
-   so the global search shows its placeholder instead of one letter (fe-audit A4). */
+/* Phones: the case name gives way, so the global search shows its placeholder instead of one
+   letter (fe-audit A4). */
 @media (max-width: 599.98px) {
-  .topbar-case [data-command="case.run-dialog"] > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-  }
-
   .topbar-case {
     max-width: 34%;
   }
@@ -722,6 +713,15 @@ kbd {
   .topbar .global-search {
     min-width: 72px;
   }
+}
+
+/* Case picker foot: start, bring in, switch or delete a case without the palette. */
+.case-picker-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-top: 1px solid var(--line-subtle);
 }
 
 /* --- buttons: controls.css (.button .primary/.secondary/.ghost/.danger, .icon-btn) --- */

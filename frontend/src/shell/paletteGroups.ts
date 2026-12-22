@@ -26,8 +26,9 @@ export const GROUP_LABEL: Record<CommandGroup, string> = {
   app: "앱",
 };
 
-/** Commands that only make sense as keys, not as palette entries. */
-const HIDDEN_IN_PALETTE = new Set(["app.palette", "app.close"]);
+// WHY: `review.mark.*` already lists each verdict once; the viewer's and batch bar's buttons judge the same rows.
+const HIDDEN_IN_PALETTE =
+  /^(app\.(palette|close)|viewer\.mark\..+|grid\.batch\.(relevant|needs-review|excluded|bookmark|include-in-report))$/;
 
 export interface PaletteItem {
   key: string;
@@ -59,7 +60,7 @@ export function buildPaletteGroups(
   // shell's navigate.* and the tree's tree.goto.*): show it once (plan U2).
   const seen = new Set<string>();
   for (const command of commands) {
-    if (HIDDEN_IN_PALETTE.has(command.id)) continue;
+    if (HIDDEN_IN_PALETTE.test(command.id)) continue;
     const dedupeKey = `${command.group}\u0000${command.label}`;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);

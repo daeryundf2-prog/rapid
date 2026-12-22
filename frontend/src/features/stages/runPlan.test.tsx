@@ -338,51 +338,24 @@ describe("처리 계획표 (RunPlanTable)", () => {
     expect(useAppStore.getState().notice?.text).toContain("거부");
   });
 
-  it("모두 취소 / 지금까지로 마치기 post cancel_all / finish and explain when they cannot", async () => {
-    const calls = installFetch({
-      "/plan/control": () => jsonResponse({ accepted: [], rejected: [], plan: fixture() }, 202),
-    });
-    // 모두 취소 asks first: declining sends nothing.
-    const confirm = vi.fn(() => false);
-    vi.stubGlobal("confirm", confirm);
-    const { unmount } = renderWithClient(<RunPlanTable runId={RUN} plan={fixture()} />);
-    fireEvent.click(screen.getByRole("button", { name: "모두 취소" }));
-    expect(confirm).toHaveBeenCalledWith(expect.stringContaining("남은 처리를 모두 취소할까요"));
-    expect(calls).toHaveLength(0);
-    confirm.mockReturnValue(true);
-    fireEvent.click(screen.getByRole("button", { name: "모두 취소" }));
-    await waitFor(() => expect(calls[0]?.body).toEqual({ action: "cancel_all" }));
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "지금까지로 마치기" }).getAttribute("aria-disabled"),
-      ).toBeNull(),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "지금까지로 마치기" }));
-    await waitFor(() => expect(calls[1]?.body).toEqual({ action: "finish" }));
+  it("folds a clean finished plan and keeps one with a failed task open", () => {
+    const plan = fixture({ run_status: "completed" });
+    plan.counts.tasks = counts({ total: 7, completed: 6, skipped: 1 });
+    const { unmount } = renderWithClient(<RunPlanTable runId={RUN} plan={plan} />);
+    expect(screen.getByTestId("run-plan").hasAttribute("open")).toBe(false);
     unmount();
+    plan.counts.tasks = counts({ total: 7, completed: 5, skipped: 1, failed: 1 });
+    renderWithClient(<RunPlanTable runId={RUN} plan={plan} />);
+    expect(screen.getByTestId("run-plan").hasAttribute("open")).toBe(true);
+  });
 
-    // Nothing queued: 마치기 has nothing to cancel.
-    const noQueue = fixture();
-    noQueue.counts.tasks.queued = 0;
-    const view = renderWithClient(<RunPlanTable runId={RUN} plan={noQueue} />);
-    expect(
-      screen.getByRole("button", { name: "지금까지로 마치기" }).getAttribute("data-disabled-reason"),
-    ).toBe("대기 중인 태스크가 없습니다");
-    view.unmount();
-
-    // A finished run: every control says the run is not running.
+  it("a finished run: every row control says the run is not running", () => {
     renderWithClient(<RunPlanTable runId={RUN} plan={fixture({ run_status: "completed" })} />);
-    for (const name of [
-      "모두 취소",
-      "지금까지로 마치기",
-      "이벤트 로그 그룹 취소",
-      "웹 브라우저 그룹 건너뛰기",
-    ]) {
+    for (const name of ["이벤트 로그 그룹 취소", "웹 브라우저 그룹 건너뛰기"]) {
       expect(screen.getByRole("button", { name }).getAttribute("data-disabled-reason")).toBe(
         "실행 중인 처리 작업이 아닙니다",
       );
     }
-    expect(calls).toHaveLength(2);
   });
 
   it("announces a finished group once (polite) and refreshes the tree and artifact pages", () => {
@@ -445,7 +418,7 @@ describe("처리 page with a plan", () => {
     registerCommands(caseCommands(client));
     renderWithClient(<ProcessPage />, client);
     expect(await screen.findByRole("treegrid", { name: "처리 계획표" })).toBeTruthy();
-    expect(screen.queryByRole("table", { name: "처리 단계" })).toBeNull();
+    expect(screen.queryByTestId("process-quiet-steps")).toBeNull();
     expect(screen.getByTestId("process-cancel-all").getAttribute("aria-disabled")).toBeNull();
     expect(screen.getByTestId("process-finish").getAttribute("aria-disabled")).toBeNull();
     expect(screen.queryByTestId("process-resume")).toBeNull();
@@ -498,7 +471,7 @@ describe("처리 page with a plan", () => {
       "/analyses": () => jsonResponse({ analyses: [] }),
     });
     renderWithClient(<ProcessPage />);
-    expect(await screen.findByRole("table", { name: "처리 단계" })).toBeTruthy();
+    expect(await screen.findByTestId("process-quiet-steps")).toBeTruthy();
     expect(screen.queryByRole("treegrid")).toBeNull();
     expect(screen.queryByTestId("process-run-actions")).toBeNull();
     // A 404 is "no plan" (older run): no error note.

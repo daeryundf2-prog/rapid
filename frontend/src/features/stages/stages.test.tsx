@@ -21,7 +21,6 @@ import { useAppStore } from "../../state/store";
 import { registerAnalysisCommands } from "../analysis/commands";
 import { useAnalysisStore } from "../analysis/store";
 import { useCaseLinks } from "../case/caseLink";
-import { useExportHistory } from "../case/exports";
 import { installFetch, jsonResponse } from "../grid/testSupport";
 import { ProcessPanel } from "./ProcessPanel";
 import { ProcessPage } from "./ProcessStage";
@@ -240,12 +239,12 @@ describe("처리 stage (Q-IA-3)", () => {
       `#/case/${RUN}/explore/analysis/carve?id=c2`,
     );
     // Step ids read in Korean (files → 파일 목록).
-    expect(screen.getByRole("table", { name: "처리 단계" }).textContent).toContain("파일 목록");
+    expect(screen.getByTestId("process-quiet-steps").textContent).toContain("파일 목록");
     // Every analysis kind has its card.
     expect(screen.getAllByTestId(/^analysis-card-/)).toHaveLength(7);
   });
 
-  it("panel cards show state, last run and a run button; the plan table reads counts and notes (S8)", async () => {
+  it("the panel lists each analysis with its state; the page has the last run; the plan table reads counts and notes (S8)", async () => {
     setRoute(`#/case/${RUN}/process`);
     installFetch({
       "/summary": () =>
@@ -288,21 +287,23 @@ describe("처리 stage (Q-IA-3)", () => {
       </>,
     );
     const panel = screen.getByTestId("process-panel");
-    const card = await within(panel).findByTestId("process-analysis-carve");
-    await waitFor(() => expect(within(card).getByRole("link").getAttribute("aria-label")).toBe("카빙, 완료"));
-    expect(card.textContent).toContain("35건");
+    const line = await within(panel).findByTestId("process-analysis-carve");
+    await waitFor(() => expect(within(line).getByRole("link").getAttribute("aria-label")).toBe("카빙, 완료"));
+    expect(
+      within(screen.getByTestId("analysis-card-carve")).getByTestId("analysis-last").textContent,
+    ).toContain("35건");
     const idle = within(panel).getByTestId("process-analysis-ocr-batch");
     expect(idle.textContent).toContain("미실행");
-    expect(idle.textContent).not.toContain("아직 실행하지 않았습니다");
-    // Cards come before the run list, each with its own run button.
     const order = within(panel)
       .getAllByRole("heading")
       .map((h) => h.textContent);
     expect(order).toEqual(["추가 분석", "처리 작업"]);
-    fireEvent.click(within(card).getByRole("button", { name: "카빙 실행" }));
+    fireEvent.click(
+      within(screen.getByTestId("analysis-card-carve")).getByRole("button", { name: "카빙 실행…" }),
+    );
     await waitFor(() => expect(useAnalysisStore.getState().dialog?.kind).toBe("carve"));
 
-    const table = await screen.findByRole("table", { name: "처리 단계" });
+    const table = await screen.findByTestId("process-quiet-steps");
     expect(table.textContent).toContain("후보 4,770");
     expect(table.textContent).toContain("스캔 19,033");
     expect(table.textContent).toContain("기본 설정에서 꺼짐");
@@ -396,25 +397,31 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
 
   it("the report page: checklist, the included items, one primary export, files folded (F16)", async () => {
     setRoute(`#/case/${RUN}/report/outputs`);
-    useExportHistory.setState({
-      records: [
-        {
-          runId: RUN,
-          kind: "case-report",
-          label: "보고서",
-          fileName: "case-report.html",
-          at: "2026-10-12T00:00:00Z",
-        },
-        {
-          runId: "other",
-          kind: "case-report",
-          label: "보고서",
-          fileName: "x.html",
-          at: "2026-10-12T00:00:00Z",
-        },
-      ],
-    });
     installFetch({
+      "/dashboard": () =>
+        jsonResponse({
+          exports: [
+            {
+              name: "rapidtriage-case-report.html",
+              type: "case-report",
+              label: "보고서 (HTML)",
+              created_at: "2026-10-12T00:00:00Z",
+              size: 10,
+              status: "완료",
+              download_url: `/api/runs/${RUN}/case-report/file/html`,
+            },
+            {
+              name: "sel-1.zip",
+              type: "extract",
+              label: "선택 추출",
+              created_at: "2026-10-11T00:30:00Z",
+              size: null,
+              status: "zip 미생성",
+              item_count: 3,
+              download_url: `/api/runs/${RUN}/extract/sel-1/file`,
+            },
+          ],
+        }),
       "/review-counts": () =>
         jsonResponse({
           by_status: { relevant: 2 },
@@ -482,8 +489,10 @@ describe("검토 / 보고 stages (Q-IA-5)", () => {
     // ONE primary export; the other formats say who they are for.
     expect(screen.getAllByRole("button", { name: /^보고서 내보내기/ })).toHaveLength(1);
     expect(screen.getByText(/다른 검수자용/)).toBeTruthy();
-    const history = screen.getByRole("table", { name: "내보내기 이력" });
-    expect(within(history).getAllByRole("row")).toHaveLength(2);
+    const history = await screen.findByRole("table", { name: "내보내기 이력" });
+    expect(within(history).getAllByRole("row")).toHaveLength(3);
+    expect(history.textContent).toContain("zip 미생성 · 3건");
+    expect(within(history).getByRole("button", { name: "sel-1.zip 내려받기" })).toBeTruthy();
     // The run's files are folded; the grid mounts only when opened.
     expect(screen.queryByTestId("grid-stub")).toBeNull();
     const summary = await screen.findByText("처리 결과 파일 (2)");

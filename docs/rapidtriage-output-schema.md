@@ -448,10 +448,9 @@ Run summaries written before this block existed are backfilled by the API with t
 
 ### v2 workbench browse endpoints
 
-The React workbench (`/v2`) reads the same run outputs through two additional browse endpoints:
+The React workbench (`/v2`) reads the same run outputs through one additional browse endpoint:
 
 - `GET /api/runs/{run_id}/tree` — returns `{"run_id", "root", "nodes"}` where `nodes` is the evidence-tree hierarchy with per-node `id`, `label`, `count`, optional `collection` (`files`, `artifacts`, `docs`, `timeline`, `indicators`, `review`, `issues`), optional `kind`/`artifact_type`/`category` filters, and nested `children`. Artifact nodes are grouped into analyst-facing categories (OS 계정, 이벤트 로그, 레지스트리, 실행 흔적, 파일 사용, 원격 접속, 브라우저, 메신저·메일, 클라우드 내보내기, 모바일, 미디어, 문서, 메모리, 파일시스템·시스템) and per-node counts come from each output's `summary` block via a bounded head scan, so the endpoint does not fully parse multi-MB artifact payloads. Node counts follow `summary.counts` semantics.
-- `GET /api/runs/{run_id}/issues` — returns `{"issues": [...], "count"}` with normalized validation-issue rows (`step`, `kind` = `단계 경고`/`파서 오류`, `level`, `message`). Rows mirror the canonical formula: `processing.warnings` entries plus `parser_errors` entries extracted from each `artifacts_*` output. `count` equals `summary.counts.validation_issues` for the same run.
 
 `highlights` currently contains:
 

@@ -380,7 +380,7 @@ describe("처리 left panel (8, 9)", () => {
       "/analyses": () => jsonResponse({ analyses: [] }),
     });
     renderWithClient(<ProcessPage />);
-    const table = await screen.findByRole("table", { name: "처리 단계" });
+    const table = await screen.findByRole("table", { name: "완료·건너뛴 처리 단계", hidden: true });
     expect(table.textContent).toContain("완료");
     expect(table.textContent).toContain("건너뜀");
     expect(table.textContent).not.toMatch(/completed|skipped/);

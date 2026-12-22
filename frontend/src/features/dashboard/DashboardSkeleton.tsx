@@ -1,19 +1,18 @@
 import { WaitPanel } from "../../components/WaitPanel";
-import { CARD_IDS, CARD_META } from "./cardCatalog";
+import { CARD_IDS, CARD_TITLE } from "./cardCatalog";
 
-export function DashboardSkeleton({ hidden }: { hidden: readonly string[] }) {
+export function DashboardSkeleton() {
   // The final card shells in their final order, skeleton lines inside (review #11): nothing
   // jumps when the data arrives.
-  const shells = CARD_IDS.filter((id) => !hidden.includes(id));
   return (
     <div className="dash" data-testid="intake-pane" aria-busy="true">
       <WaitPanel className="floating dash-wait" label="케이스 여는 중…" testId="dash-wait" />
       <div className="dash-grid">
-        {shells.map((id) => (
-          <section key={id} className="dash-card" aria-label={CARD_META[id].title}>
+        {CARD_IDS.map((id) => (
+          <section key={id} className="dash-card" aria-label={CARD_TITLE[id]}>
             <div className="dash-card-head">
               {/* Not a heading yet: the loaded card's own h2 replaces it (one outline). */}
-              <span className="dash-card-title-static">{CARD_META[id].title}</span>
+              <span className="dash-card-title-static">{CARD_TITLE[id]}</span>
             </div>
             <div className="dash-card-body">
               <div className="dash-skeleton" aria-hidden="true">

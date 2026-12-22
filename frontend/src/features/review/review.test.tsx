@@ -1,18 +1,14 @@
-// AXIOM adoption E3 (plan §3.3): tag manager, digit tag keys, propagation, classic split,
-// media blur persistence, baseline compare bars, selection CSV.
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CaseTag } from "../../api/reviewTools";
-import { CLASSIC_COLLAPSE_REASON, collapseViewerPane, collapseViewerReason } from "../../commands/paneFocus";
 import { NO_RUN_REASON } from "../../commands/reasons";
 import { getCommand, registerCommands, resetCommandRegistry, runCommand } from "../../commands/registry";
 import { reviewCommands, tagKeyLabel } from "../../commands/review";
 import { NO_ROW_REASON } from "../../commands/verdict";
 import type { GridRow } from "../../contracts/collection";
 import type { ViewerTarget } from "../../contracts/viewer";
-import { Layout } from "../../shell/Layout";
 import { dispatchShortcut } from "../../shortcuts";
 import { resetAppStore, useAppStore } from "../../state/store";
 import { mockFetch, renderWithQuery } from "../case/testUtils";
@@ -23,15 +19,7 @@ import type { ColumnSpec } from "../grid/types";
 import { showCaseTagNodes } from "../stages/ReviewPanel";
 import { propagationItems } from "../viewer/menuItems";
 import { ImageView } from "../viewer/views/ImageView";
-import { CompareBars, compareBarTarget, deltaText } from "./BaselineHistogram";
-import {
-  CLASSIC_SPLIT_COMMAND,
-  CLASSIC_STAGE_REASON,
-  MEDIA_BLUR_COMMAND,
-  mediaBlurReason,
-  NO_MEDIA_VIEW_REASON,
-  reviewToolCommands,
-} from "./commands";
+import { MEDIA_BLUR_COMMAND, mediaBlurReason, NO_MEDIA_VIEW_REASON, reviewToolCommands } from "./commands";
 import { buildSelectionCsv, CSV_BOM, csvCell, NONE, TRAILING_HEADERS } from "./csv";
 import {
   CSV_COMMAND,
@@ -50,15 +38,7 @@ import { TagManagerDialog } from "./TagManagerDialog";
 import { resetTagKeyFlights, unboundKeyReason } from "./tagKeys";
 import { loadCaseTags, resetCaseTagStore, sortTags } from "./tagStore";
 import { draftReason, SYSTEM_TAG_REASON } from "./useTagManager";
-import {
-  CLASSIC_LAYOUT_KEY,
-  CLASSIC_SPLIT_KEY,
-  MEDIA_BLUR_KEY,
-  readClassicLayout,
-  reloadViewPrefs,
-  useViewPrefs,
-  writeClassicLayout,
-} from "./viewPrefs";
+import { MEDIA_BLUR_KEY, reloadViewPrefs, useViewPrefs } from "./viewPrefs";
 
 const announceMock = vi.hoisted(() => vi.fn());
 vi.mock("../../a11y", async (importOriginal) => ({
@@ -521,7 +501,7 @@ describe("media blur covers the viewer gallery strip", () => {
   });
 });
 
-describe("media blur, classic collapse, CSV notice, tag nodes", () => {
+describe("media blur, CSV notice, tag nodes", () => {
   it("미디어 흐리게 says why on pages without media", () => {
     expect(mediaBlurReason()).toBe(NO_RUN_REASON);
     useAppStore.getState().navigate({ runId: "r1", collection: "intake" });
@@ -532,23 +512,6 @@ describe("media blur, classic collapse, CSV notice, tag nodes", () => {
     );
     useAppStore.getState().navigate({ runId: "r1", collection: "files" });
     expect(mediaBlurReason()).toBeUndefined();
-  });
-
-  it("뷰어 접기 is refused in the classic split (no hidden collapsed state); the split heights persist", () => {
-    useAppStore.getState().navigate({ runId: "r1", collection: "files" });
-    useAppStore.setState({ viewerIsDrawer: false, viewerPane: "auto" });
-    expect(collapseViewerReason()).toBeUndefined();
-    act(() => useViewPrefs.getState().setClassicSplit(true));
-    expect(collapseViewerReason()).toBe(CLASSIC_COLLAPSE_REASON);
-    collapseViewerPane();
-    expect(useAppStore.getState().viewerPane).toBe("auto");
-    expect(announceMock).toHaveBeenCalledWith(CLASSIC_COLLAPSE_REASON);
-    expect(readClassicLayout()).toBeNull();
-    writeClassicLayout({ "pane-grid": 62.5, "pane-viewer": 37.5 });
-    expect(window.localStorage.getItem(CLASSIC_LAYOUT_KEY)).toBe('{"pane-grid":62.5,"pane-viewer":37.5}');
-    expect(readClassicLayout()).toEqual({ "pane-grid": 62.5, "pane-viewer": 37.5 });
-    window.localStorage.setItem(CLASSIC_LAYOUT_KEY, "{broken");
-    expect(readClassicLayout()).toBeNull();
   });
 
   it("CSV export names selected rows that were not loaded instead of dropping them silently", () => {
@@ -575,29 +538,8 @@ describe("media blur, classic collapse, CSV notice, tag nodes", () => {
   });
 });
 
-describe("classic split and media blur", () => {
+describe("media blur", () => {
   beforeEach(() => registerCommands(reviewToolCommands()));
-
-  it("` toggles the classic split on 탐색·검토, persists it and says why elsewhere", async () => {
-    useAppStore.getState().navigate({ runId: "r1", collection: "intake" });
-    expect(await runCommand(CLASSIC_SPLIT_COMMAND)).toEqual({ ok: false, reason: CLASSIC_STAGE_REASON });
-    useAppStore.getState().navigate({ runId: "r1", collection: "files" });
-    const event = new KeyboardEvent("keydown", {
-      key: "`",
-      code: "Backquote",
-      bubbles: true,
-      cancelable: true,
-    });
-    Object.defineProperty(event, "target", { value: document.body });
-    expect(dispatchShortcut(event)).toBe(true);
-    await waitFor(() => expect(useViewPrefs.getState().classicSplit).toBe(true));
-    expect(window.localStorage.getItem(CLASSIC_SPLIT_KEY)).toBe("1");
-    // A reload reads it back.
-    useViewPrefs.setState({ classicSplit: false });
-    reloadViewPrefs();
-    expect(useViewPrefs.getState().classicSplit).toBe(true);
-    expect(announceMock).toHaveBeenCalledWith("클래식 분할 보기를 켰습니다. 격자 위, 세부 정보 아래");
-  });
 
   it("Shift+B toggles media blur; storage failures never throw", async () => {
     useAppStore.getState().navigate({ runId: "r1", collection: "files" });
@@ -624,114 +566,6 @@ describe("classic split and media blur", () => {
       throw new Error("blocked");
     });
     expect(() => reloadViewPrefs()).not.toThrow();
-  });
-});
-
-describe("classic split layout", () => {
-  it("renders the grid above and the viewer below while on, and the side viewer when off", () => {
-    if (!("ResizeObserver" in window)) {
-      class RO {
-        observe() {}
-        unobserve() {}
-        disconnect() {}
-      }
-      Object.assign(window, { ResizeObserver: RO });
-      Object.assign(globalThis, { ResizeObserver: RO });
-    }
-    useAppStore.getState().navigate({ runId: "r1", collection: "files" });
-    useViewPrefs.getState().setClassicSplit(true);
-    const view = render(<Layout />);
-    expect(screen.getByTestId("workbench-shell").getAttribute("data-split")).toBe("classic");
-    const viewer = screen.getByTestId("viewer-region");
-    expect(viewer.getAttribute("aria-label")).toBe("뷰어 패널 (아래)");
-    // Grid first, viewer second in the vertical group (DOM order = reading order).
-    const grid = screen.getByTestId("grid-region");
-    expect(grid.compareDocumentPosition(viewer) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    act(() => useViewPrefs.getState().setClassicSplit(false));
-    expect(screen.getByTestId("workbench-shell").getAttribute("data-split")).toBeNull();
-    expect(screen.getByTestId("viewer-region").getAttribute("aria-label")).toBe("뷰어 패널");
-    // On 접수 (no viewer column) the preference does not apply.
-    act(() => {
-      useViewPrefs.getState().setClassicSplit(true);
-      useAppStore.getState().navigate({ runId: "r1", collection: "intake" });
-    });
-    expect(screen.getByTestId("workbench-shell").getAttribute("data-split")).toBeNull();
-    view.unmount();
-  });
-});
-
-describe("baseline compare bars", () => {
-  it("draw two bars per category with signed deltas, sorted by count then Korean label", () => {
-    render(
-      <CompareBars
-        baselineName="처리 직후"
-        bars={[
-          { key: "kind:b", label: "나 종류", group: "artifact", count: 5, baseline_count: 8, delta: -3 },
-          { key: "kind:a", label: "가 종류", group: "artifact", count: 5, baseline_count: 2, delta: 3 },
-          {
-            key: "collection:files",
-            label: "파일",
-            group: "collection",
-            count: 40,
-            baseline_count: 40,
-            delta: 0,
-          },
-        ]}
-      />,
-    );
-    const rows = screen.getAllByTestId("hist-compare-row");
-    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
-      "파일: 현재 40건, 기준선 40건, 증감 0",
-      "나 종류: 현재 5건, 기준선 8건, 증감 −3",
-      "가 종류: 현재 5건, 기준선 2건, 증감 +3",
-    ]);
-    expect(screen.getByText(/기준선 '처리 직후' 50건/)).toBeTruthy();
-    expect(deltaText(-1200)).toBe("−1,200");
-  });
-
-  it("keep click-to-open in compare mode (Q-A3) and colour deltas neutrally", () => {
-    const onOpen = vi.fn();
-    render(
-      <CompareBars
-        baselineName="처리 직후"
-        onOpen={onOpen}
-        bars={[
-          {
-            key: "kind:eventlog",
-            label: "이벤트 로그",
-            group: "artifact",
-            count: 9,
-            baseline_count: 4,
-            delta: 5,
-          },
-          {
-            key: "collection:files",
-            label: "파일",
-            group: "collection",
-            count: 3,
-            baseline_count: 7,
-            delta: -4,
-          },
-          { key: "other:x", label: "기타", group: "collection", count: 1, baseline_count: 1, delta: 0 },
-        ]}
-      />,
-    );
-    const rows = screen.getAllByTestId("hist-compare-row");
-    expect(rows.map((row) => row.tagName)).toEqual(["BUTTON", "BUTTON", "BUTTON"]);
-    expect(rows[0]?.getAttribute("aria-label")).toBe("이벤트 로그: 현재 9건, 기준선 4건, 증감 +5, 노드 열기");
-    fireEvent.click(rows[0] as HTMLElement);
-    expect(onOpen).toHaveBeenCalledWith(expect.objectContaining({ key: "kind:eventlog" }));
-    fireEvent.click(rows[1] as HTMLElement);
-    expect(onOpen).toHaveBeenLastCalledWith(expect.objectContaining({ key: "collection:files" }));
-    // A category with nothing to open is not a dead button.
-    expect((rows[2] as HTMLButtonElement).disabled).toBe(true);
-    expect(compareBarTarget("kind:eventlog")).toEqual({ collection: "artifacts", kind: "eventlog" });
-    expect(compareBarTarget("collection:files")).toEqual({ collection: "files" });
-    expect(compareBarTarget("collection:bogus")).toBeNull();
-    const css = readFileSync(resolve(__dirname, "review.css"), "utf8");
-    const deltaRules = css.slice(css.indexOf('.hist-compare-delta[data-sign="up"]'));
-    expect(deltaRules.slice(0, deltaRules.indexOf("}"))).toContain("var(--info)");
-    expect(css).not.toMatch(/hist-compare-delta\[data-sign="(up|down)"\][^}]*var\(--(ok|danger)\)/);
   });
 });
 

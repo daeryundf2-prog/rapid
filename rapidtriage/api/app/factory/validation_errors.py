@@ -15,7 +15,7 @@ from ..routes_cases import CASE_FIELD_LABELS
 
 ANALYSIS_POST_PATH = re.compile(r"/api/runs/[^/]+/analyses")
 # Review-tool bodies (AXIOM E3) also get Korean 422 messages, the tag batch included.
-REVIEW_TOOL_BODY_PATH = re.compile(r"/api/cases/[^/]+/(tags(/[^/]+)?|histogram-baselines)|/api/case-db/review-batch")
+REVIEW_TOOL_BODY_PATH = re.compile(r"/api/cases/[^/]+/tags(/[^/]+)?|/api/case-db/review-batch")
 REVIEW_BATCH_FIELD_LABELS = {
     "database": "케이스 DB(database)",
     "case_id": "케이스(case_id)",

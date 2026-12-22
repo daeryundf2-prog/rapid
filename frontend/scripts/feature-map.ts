@@ -29,12 +29,6 @@ const get = (...paths: string[]) => paths.map((p) => `GET ${runApi}/${p}`);
 const post = (path: string) => `POST ${runApi}/${path}`;
 const caseApi = "/api/cases/{caseId}";
 const reviewApi = ["POST /api/case-db/review-batch"];
-const exportApi = [
-  post("case-report"),
-  post("reviewer-bundle"),
-  ...get("submission-manifest", "validation-package"),
-];
-
 const screenApis: Record<string, string[]> = {
   intake: get("dashboard", "summary", "processing-snapshot"),
   process: get("plan", "analyses"),
@@ -45,7 +39,7 @@ const screenApis: Record<string, string[]> = {
   registry: get("registry-tree", "registry-values"),
   search: [...get("search"), post("search/query"), post("search/count")],
   review: get("review-map", "case", "review-counts"),
-  outputs: get("output-files", "review-map", "case", "review-counts"),
+  outputs: get("dashboard", "output-files", "review-map", "case", "review-counts"),
 };
 
 const screenSelectors: Record<string, Selector> = {
@@ -56,7 +50,7 @@ const screenSelectors: Record<string, Selector> = {
   derived: { testId: "derived-pane" },
   "user-activity": { testId: "user-activity-pane" },
   "installed-programs": { testId: "installed-programs-pane" },
-  analysis: { role: "region", name: "분석 결과" },
+  analysis: { testId: "analysis-pane" },
 };
 
 const viewRoutes = {
@@ -64,7 +58,6 @@ const viewRoutes = {
   thumbnails: route("files", { view: "thumbnails" }),
   chat: route("artifacts", { kind: "mobile-export", view: "chat" }),
   histogram: route("timeline", { view: "histogram" }),
-  cards: route("files", { view: "cards" }),
   map: route("artifacts", { view: "map" }),
 };
 
@@ -87,7 +80,7 @@ function locationFor(file: string): string {
   if (file.includes("/analysis/")) return route("analysis", { kind: "ocr-batch" });
   if (/ProcessStage|ProcessPanel|StepList|AnalysisCard|RunPlanTable|RunPlanRows/.test(file))
     return route("process");
-  if (/ReviewReportStage|ReportPreview/.test(file)) return route("outputs");
+  if (/ReviewReportStage|ReportPreview|ExportHistory/.test(file)) return route("outputs");
   if (file.includes("ReviewPanel")) return route("review");
   if (file.includes("ReportDialog")) return route("outputs");
   if (file.includes("RegistryExplorer")) return route("registry");
@@ -100,17 +93,16 @@ function locationFor(file: string): string {
         ThumbnailView: "thumbnails",
         ChatView: "chat",
         HistogramView: "histogram",
-        CardView: "cards",
         MapView: "map",
       } as const
-    )[basename(file, ".tsx") as "CardView"];
+    )[basename(file, ".tsx") as "MapView"];
     if (key) return viewRoutes[key];
     if (file.includes("Timeline")) return route("timeline");
   }
-  if (/TimelineCells|BaselineHistogram/.test(file)) return route("timeline");
+  if (/TimelineCells/.test(file)) return route("timeline");
   if (/FileCells/.test(file)) return route("files");
   if (file.includes("/review/")) return route("review");
-  if (/Landing|TokenGate|Wizard|RunDialog|ImportDialog|DoctorDialog|CasePicker/.test(file)) return root;
+  if (/Landing|TokenGate|Wizard|RunDialog|ImportDialog|CasePicker/.test(file)) return root;
   if (file.includes("/case/")) return route("intake");
   return route("artifacts");
 }
@@ -129,8 +121,8 @@ const apiById: Record<string, string[]> = {
   "process-resume": [post("retry")],
   "process-restart": [post("retry")],
   "report-include-relevant": reviewApi,
-  "report-export-primary": [post("case-report"), ...get("case-report/file/{format}")],
-  "export-submit": exportApi,
+  "report-export-primary": get("review-counts"),
+  "export-submit": [post("case-report"), ...get("case-report/file/{format}")],
   "case-picker": ["GET /api/runs", "GET /api/cases"],
   "landing-sample": ["POST /api/sample-case/run"],
   "case-info": [`GET ${caseApi}`],
@@ -160,7 +152,6 @@ const apiById: Record<string, string[]> = {
   "sqlite-wal-banner": get("source-sqlite-wal-preview"),
 };
 const apiByDialog: Record<string, string[]> = {
-  "환경 점검": ["GET /api/doctor"],
   "케이스 전환": ["GET /api/cases", "GET /api/runs"],
   "케이스 만들기": ["GET /api/run-plan/preview"],
   "사건 정보 편집": [`GET ${caseApi}`],
@@ -168,7 +159,7 @@ const apiByDialog: Record<string, string[]> = {
   "케이스에 연결": ["GET /api/cases"],
   "런 추가": [`GET ${caseApi}`, "GET /api/run-plan/preview"],
   "보고서 내보내기": get("review-counts"),
-  "케이스 없이 빠른 런": ["GET /api/collect/profiles", "GET /api/run-plan/preview"],
+  "케이스 없이 빠른 처리 작업": ["GET /api/run-plan/preview"],
   "태그 관리": [`GET ${caseApi}/tags`],
   "처리 문제 · {reasonLabel}": get("problems"),
 };
@@ -219,7 +210,7 @@ export function generateMap(src: string) {
       "screen",
       label,
       screenSelectors[id] ?? { role: "grid", name: `${label} 목록` },
-      route(id),
+      route(id, id === "analysis" ? { kind: "ocr-batch" } : {}),
       screenApis[id] ?? get(id),
     );
   }

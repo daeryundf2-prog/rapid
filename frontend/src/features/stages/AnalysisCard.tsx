@@ -62,12 +62,10 @@ export function AnalysisCard({
       aria-labelledby={titleId}
       data-testid={`analysis-card-${node.id}`}
     >
-      <h3 id={titleId}>
-        <Icon name={nodeStateIcon(last ? (isAllFailed(last) ? "failed" : last.status) : null)} />
-        {node.label}
-      </h3>
+      <h3 id={titleId}>{node.label}</h3>
       <p className="analysis-desc">{node.description}</p>
       <p className="analysis-last" data-testid="analysis-last">
+        {last ? <Icon name={nodeStateIcon(isAllFailed(last) ? "failed" : last.status)} /> : null}
         {lastStateText(last, timezone)}
       </p>
       {active ? (
@@ -85,12 +83,7 @@ export function AnalysisCard({
       ) : null}
       <div className="analysis-actions">
         {node.kinds.map((kind) => (
-          <CommandButton
-            key={kind}
-            command={runCommandId(kind)}
-            variant={jobs.length ? "default" : "primary"}
-            showReason
-          />
+          <CommandButton key={kind} command={runCommandId(kind)} showReason />
         ))}
         {active ? (
           // This card's own job — not `analysis.cancel`, whose target follows the route.
@@ -114,7 +107,6 @@ export function AnalysisCard({
             <span>분석 취소</span>
           </button>
         ) : null}
-        {resultLinks.length === 0 ? <span className="analysis-desc">결과 없음</span> : null}
       </div>
       {resultLinks.length ? (
         <ul className="analysis-result-links" aria-label={`${node.label} 결과`}>

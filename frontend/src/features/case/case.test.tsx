@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULT_SEARCH_OPTIONS, searchQueryString } from "../../api/keywordPacks";
 import { DeleteCaseDialog } from "./CasePicker";
 import { buildCaseCommands } from "./commands";
-import { DoctorDialog } from "./DoctorDialog";
 import { useCaseDialogs } from "./dialogs";
 import { NO_CANDIDATES_REASON } from "./exports";
 import { ImportDialog } from "./ImportDialog";
@@ -146,9 +145,6 @@ describe("RunDialog", () => {
     const submit = screen.getByRole("button", { name: "실행" });
     expect(submit.getAttribute("aria-disabled")).toBe("true");
     expect(submit.getAttribute("title")).toBe("실행 중 처리 작업이 있습니다");
-    expect(screen.getByRole("button", { name: "샘플 실행" }).getAttribute("title")).toBe(
-      "실행 중 처리 작업이 있습니다",
-    );
   });
 
   it("browses the server filesystem and picks a path", async () => {
@@ -171,16 +167,6 @@ describe("RunDialog", () => {
     expect((screen.getByLabelText(/증거 경로/) as HTMLInputElement).value).toBe("/ev/disk.E01");
     // The 처리 그룹 preview loads on open too (R4 V1); the browse call is the only other one.
     expect(calls.filter((c) => !c.url.startsWith("/api/run-plan/preview"))[0]?.url).toBe("/api/browse");
-  });
-
-  it("sample run posts to /api/sample-case/run", async () => {
-    const { calls } = mockFetch({
-      "POST /api/sample-case/run": { command: "sample-case.run", run: { run_id: "s1", status: "completed" } },
-    });
-    renderWithQuery(<RunDialog runIsActive={false} onClose={() => undefined} />);
-    fireEvent.click(screen.getByRole("button", { name: "샘플 실행" }));
-    await waitFor(() => expect(window.location.hash).toBe("#/case/s1/intake"));
-    expect(calls.find((c) => c.method === "POST")?.body).toEqual({});
   });
 });
 
@@ -214,26 +200,6 @@ describe("DeleteCaseDialog", () => {
   });
 });
 
-describe("DoctorDialog", () => {
-  it("renders /api/doctor as a checklist", async () => {
-    mockFetch({
-      "GET /api/doctor": {
-        command: "doctor",
-        status: "warn",
-        summary: { ok: 1, warn: 1, error: 0, check_count: 2 },
-        checks: [
-          { name: "python", category: "runtime", status: "ok", summary: "Python 3.12" },
-          { name: "tesseract", category: "tool", status: "warn", summary: "없음", remediation: "설치하세요" },
-        ],
-      },
-    });
-    renderWithQuery(<DoctorDialog onClose={() => undefined} />);
-    const list = await screen.findByRole("list", { name: "점검 항목" });
-    expect(list.querySelectorAll("li")).toHaveLength(2);
-    expect(list.textContent).toContain("조치: 설치하세요");
-  });
-});
-
 describe("ReportDialog / export commands", () => {
   const review = (candidates: number) => ({
     run_id: "r1",
@@ -246,19 +212,14 @@ describe("ReportDialog / export commands", () => {
     report_candidates: candidates,
   });
 
-  it("disables report exports with 보고서 포함 0건 but keeps the validation package", async () => {
+  it("says why the report cannot be exported with 보고서 포함 0건", async () => {
     mockFetch({ "GET /api/runs/r1/review-counts": review(0) });
     renderWithQuery(<ReportDialog runId="r1" runIsActive={false} onClose={() => undefined} />);
     await screen.findByText("보고서 포함 0건");
-    // One radio group + one primary 내보내기 carrying the chosen kind's single reason (review #4).
     const submit = screen.getByRole("button", { name: "내보내기" });
-    expect(screen.getByRole("radio", { name: "보고서" })).toHaveProperty("checked", true);
     await waitFor(() => expect(submit.getAttribute("aria-disabled")).toBe("true"));
     expect(submit.getAttribute("title")).toBe(NO_CANDIDATES_REASON);
     expect(screen.getAllByTestId("disabled-reason")).toHaveLength(1);
-    fireEvent.click(screen.getByRole("radio", { name: "검증 패키지" }));
-    expect(submit.getAttribute("aria-disabled")).toBeNull();
-    expect(screen.queryByLabelText("보고서 형식")).toBeNull();
   });
 
   it("creates the case report then downloads the chosen format", async () => {
@@ -293,15 +254,15 @@ describe("ReportDialog / export commands", () => {
     const reason = (id: string, over = {}) =>
       withZero.find((c) => c.id === id)?.disabledReason?.({ ...ctx, ...over });
     // The three gated exports share one reason, and that reason names the key that lifts it.
-    expect(reason("export.case-report")).toBe(NO_CANDIDATES_REASON);
-    expect(reason("export.case-report")).toContain("Shift R");
+    expect(reason("export.open")).toBe(NO_CANDIDATES_REASON);
+    expect(reason("export.open")).toContain("Shift R");
     expect(reason("export.reviewer-bundle")).toBe(NO_CANDIDATES_REASON);
     expect(reason("export.submission-manifest")).toBe(NO_CANDIDATES_REASON);
     expect(reason("export.validation-package")).toBeUndefined();
-    expect(reason("export.case-report", { runId: null })).toBe("열린 케이스가 없습니다");
+    expect(reason("export.open", { runId: null })).toBe("열린 케이스가 없습니다");
     expect(
       buildCaseCommands({ reportCandidates: 2 })
-        .find((c) => c.id === "export.case-report")
+        .find((c) => c.id === "export.open")
         ?.disabledReason?.(ctx),
     ).toBeUndefined();
   });
@@ -316,7 +277,6 @@ describe("case / search commands", () => {
       [
         "case.create",
         "case.delete",
-        "case.doctor",
         "case.edit",
         "case.evidence.add",
         "case.import",
@@ -326,7 +286,6 @@ describe("case / search commands", () => {
         "case.sample",
         "case.switch",
         "export.artifact-export",
-        "export.case-report",
         "export.open",
         "export.reviewer-bundle",
         "export.submission-manifest",
@@ -350,11 +309,9 @@ describe("case / search commands", () => {
     expect(find("search.save")?.disabledReason?.(ctx)).toBe("저장할 검색어가 없습니다");
   });
 
-  it("case.run opens the run dialog; case.doctor the doctor", () => {
+  it("case.run opens the run dialog", () => {
     find("case.run")?.run(ctx);
     expect(useCaseDialogs.getState().open).toBe("run");
-    find("case.doctor")?.run(ctx);
-    expect(useCaseDialogs.getState().open).toBe("doctor");
   });
 });
 

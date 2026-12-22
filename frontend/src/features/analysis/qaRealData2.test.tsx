@@ -127,11 +127,14 @@ describe("2. processing plan steps in Korean", () => {
       "/analyses": () => jsonResponse({ analyses: [] }),
     });
     renderWithClient(<ProcessPage />);
-    const table = await screen.findByRole("table", { name: "처리 단계" });
+    const table = await screen.findByRole("table", { name: "확인할 처리 단계" });
     expect(table.textContent).toContain("누락 위험 점검");
     expect(table.textContent).toContain("경고");
-    expect(table.textContent).toContain("완료 · 알림");
-    expect(table.textContent).not.toMatch(/silent-failure-detector|warning|notice/);
+    const quiet = screen.getByTestId("process-quiet-steps");
+    expect(quiet.hasAttribute("open")).toBe(false);
+    expect(quiet.textContent).toContain("나머지 완료·건너뛴 단계 1개");
+    expect(quiet.textContent).toContain("완료 · 알림");
+    expect(`${table.textContent}${quiet.textContent}`).not.toMatch(/silent-failure-detector|warning|notice/);
   });
 });
 

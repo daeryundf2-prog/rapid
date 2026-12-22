@@ -12,7 +12,7 @@ const histogram = get("timeline-histogram");
 const archive = get("source-archive-entries");
 const sqlite = get("source-sqlite-table");
 const picker = ["GET /api/cases", "GET /api/runs"];
-const quickRun = ["GET /api/collect/profiles", "GET /api/run-plan/preview"];
+const quickRun = ["GET /api/run-plan/preview"];
 // WHY: Files and artifacts share grid controls. The active collection determines which request appears in the network log.
 const rowPages = [
   ...get("files", "docs", "artifacts", "timeline", "indicators", "analyses/{analysisId}/rows"),
@@ -28,10 +28,7 @@ export const actionApis: Record<string, string[]> = {
   "LinkCaseDialog.button.연결": [`POST ${caseUrl}/runs/link`],
   "LinkCaseDialog.dialog.케이스에 연결": ["GET /api/cases", ...get("processing-snapshot")],
   "ImportDialog.button.불러오기": ["POST /api/runs/import"],
-  "RunDialog.button.샘플 실행": ["POST /api/sample-case/run"],
-  "RunDialog.button.수집 계획 보기": ["POST /api/collect/plan"],
   "RunDialog.button.실행": ["POST /api/runs"],
-  "DoctorDialog.button.다시 점검": ["GET /api/doctor"],
   "TokenForm.button.연결": ["GET /api/runs"],
   "wizard-next": ["POST /api/cases/evidence-check", "GET /api/run-plan/preview"],
   "BrowsePanel.button.상위 폴더": browse,
@@ -46,8 +43,6 @@ export const actionApis: Record<string, string[]> = {
   "landing-open": picker,
   "tree-slot.button.case-switch": picker,
   "landing-run": quickRun,
-  "run-dialog-button": quickRun,
-  "tree-slot.button.case-run-dialog": quickRun,
   "case-info-card.button.case-edit": [`GET ${caseUrl}`],
   "case-evidence-card.button.case-evidence-add": [`GET ${caseUrl}`],
   "case-evidence-card.button.open-dialog": [`GET ${caseUrl}`, "GET /api/run-plan/preview"],
@@ -56,15 +51,14 @@ export const actionApis: Record<string, string[]> = {
   "todo-list.button.act": [`POST ${caseUrl}/evidence/{citationId}/hash`],
   "problems-card.button.open-dialog": get("problems"),
   "OverviewFigures.button.처리 문제 보기": get("problems"),
-  "exports-card.button.download-file": get(
+  "export-history.button.download-file": get(
     "case-report/file/{format}",
     "reviewer-bundle/file",
     "submission-manifest/file",
     "validation-package/file",
+    "artifact-export/file",
     "extract/{name}/file",
   ),
-  "run-plan-cancel-all": planControl,
-  "run-plan-finish": planControl,
   "run-plan-table.button.icon-btn-run-plan-x": planControl,
   "run-plan-table.button.icon-btn-run-plan-x-2": planControl,
   "run-plan-open": get("plan"),
@@ -81,21 +75,12 @@ export const actionApis: Record<string, string[]> = {
   "TagManagerDialog.button.삭제": [post("case-db/ensure"), `DELETE ${caseUrl}/tags/{tagId}`, ...tags],
   "tag-manager": tags,
   "review-panel.button.tag-manager-command": tags,
-  "baseline-save": [
-    post("case-db/ensure"),
-    `POST ${caseUrl}/histogram-baselines`,
-    ...get("review-counts"),
-    `GET ${caseUrl}/histogram-baselines`,
-  ],
-  "hist-baseline": [...get("histogram", "review-counts"), `GET ${caseUrl}/histogram-baselines`],
-  "baseline-histogram.combobox.select-id": get("histogram"),
   "action-dialog.button.apply": [post("actions/mark")],
   "action-dialog.radio.set-relation": [post("actions/select")],
   "ActionDialog.spinbutton.앞뒤 분": [post("actions/select")],
   "DataGrid.button.ZIP 내려받기": get("extract/{name}/file"),
   "DataGrid.button.다시 시도": gridPages,
   "GridFooter.button.다음 페이지 불러오기": gridPages,
-  "CardView.button.더 불러오기": rowPages,
   "MapView.button.더 불러오기": get("artifacts"),
   "ChatView.button.더 불러오기": get("artifacts"),
   "ThumbnailView.button.더 불러오기": get("files", "artifacts", "source-thumbnail", "source-file"),

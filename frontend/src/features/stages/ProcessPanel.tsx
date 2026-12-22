@@ -1,25 +1,13 @@
 import { useState } from "react";
-import { DisabledReason } from "../../a11y";
-import { type AnalysisState, isAnalysisActive } from "../../api/analyses";
 import { runDisplayName } from "../../app/collections";
-import { useCommandState } from "../../commands/registry";
 import { StatusBadge, statusLabel } from "../../components/Badge";
 import { chipToneOf, ToneChip } from "../../components/ToneChip";
-import { Icon } from "../../icons";
 import { serializeRoute } from "../../router";
 import { formatElapsed } from "../../shell/runProgressText";
 import { useRoute, useRuns, useTimezone } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
 import { formatTimestamp } from "../../utils/time";
-import { runCommandId } from "../analysis/commands";
-import {
-  ANALYSIS_NODES,
-  isAllFailed,
-  latestForNode,
-  nodeStateLabel,
-  progressText,
-  STATUS_LABEL,
-} from "../analysis/kinds";
+import { ANALYSIS_NODES, isAllFailed, latestForNode, nodeStateLabel } from "../analysis/kinds";
 import { useAnalyses } from "../analysis/store";
 import { formatCount } from "../grid/gridUtils";
 import { useNow } from "./useNow";
@@ -81,44 +69,6 @@ export function disambiguatedRunNames(runs: readonly RunLike[], timezone: string
   return out;
 }
 
-/** "완료 · 10-12 21:37 · 35건" — the compact last-run line of a 처리 panel card. */
-export function lastRunShort(job: AnalysisState | undefined, timezone: string): string {
-  if (!job) return "아직 실행하지 않았습니다";
-  const when = job.finished_at ?? job.started_at ?? job.created_at;
-  const parts = [isAllFailed(job) ? "전부 실패" : STATUS_LABEL[job.status]];
-  if (when) parts.push(formatTimestamp(when, timezone, { precision: "minute" }));
-  if (job.status === "completed" || job.status === "cancelled") parts.push(`${formatCount(job.row_count)}건`);
-  if (isAnalysisActive(job)) {
-    const progress = progressText(job);
-    if (progress) parts.push(progress);
-  }
-  return parts.join(" · ");
-}
-
-/** Run button of a panel card: the node's first analysis kind, opening its options dialog. */
-function PanelRunButton({ kind, label }: { kind: string; label: string }) {
-  const { command, disabledReason, run } = useCommandState(runCommandId(kind));
-  if (!command) return null;
-  return (
-    <DisabledReason reason={disabledReason}>
-      <button
-        type="button"
-        className="icon-btn process-card-run"
-        aria-label={`${label} 실행`}
-        title={disabledReason ? undefined : command.label}
-        data-command={command.id}
-        onClick={() => void run()}
-      >
-        <Icon name="play" />
-      </button>
-    </DisabledReason>
-  );
-}
-
-/**
- * Left panel of the 처리 stage (visual-polish S8): one card per analysis — state, last run,
- * run button — first, then the recent runs (RECENT_RUN_COUNT, "더 보기").
- */
 export function ProcessPanel() {
   const { route } = useRoute();
   const { runs } = useRuns();
@@ -135,10 +85,9 @@ export function ProcessPanel() {
   return (
     <div className="stage-panel" data-testid="process-panel">
       <h2 id="process-analyses-title">추가 분석</h2>
-      <ul aria-labelledby="process-analyses-title" className="process-cards">
+      <ul aria-labelledby="process-analyses-title">
         {runId
           ? ANALYSIS_NODES.map((node) => {
-              const nodeJobs = analyses.filter((job) => (node.kinds as string[]).includes(job.kind));
               const last = latestForNode(analyses, node);
               const current = route.collection === "process" && route.kind === node.id;
               const state = nodeStateLabel(last?.status ?? null);
@@ -146,26 +95,22 @@ export function ProcessPanel() {
               return (
                 <li
                   key={node.id}
-                  className={`process-card${current ? " is-current" : ""}`}
                   data-testid={`process-analysis-${node.id}`}
                   data-state={failed ? "failed" : (last?.status ?? "none")}
                 >
                   <a
-                    className="process-card-link"
+                    className="stage-link"
                     href={serializeRoute({ runId, collection: "process", kind: node.id })}
                     aria-current={current ? "page" : undefined}
                     aria-label={`${node.label}, ${state}`}
                   >
-                    {/* State as a dot + text chip (review #11): no leading status glyph. */}
-                    <span className="process-card-title">{node.label}</span>
-                    <ToneChip tone={chipToneOf(failed ? "failed" : (last?.status ?? null))}>{state}</ToneChip>
+                    <span className="stage-link-title">{node.label}</span>
+                    {last ? (
+                      <ToneChip tone={chipToneOf(failed ? "failed" : last.status)}>{state}</ToneChip>
+                    ) : (
+                      <span className="stage-link-state">{state}</span>
+                    )}
                   </a>
-                  {last ? (
-                    <span className="process-card-last">
-                      {lastRunShort(nodeJobs.find(isAnalysisActive) ?? last, timezone)}
-                    </span>
-                  ) : null}
-                  <PanelRunButton kind={node.kinds[0] as string} label={node.label} />
                 </li>
               );
             })

@@ -112,7 +112,7 @@ export function ProcessingSummary({ runId, name }: { runId: string; name: string
           type="button"
           className="ps-link"
           data-testid="summary-records"
-          onClick={() => navigate({ runId, collection: "artifacts", report: true })}
+          onClick={() => navigate({ runId, collection: "artifacts" })}
         >
           <Label name="records" />
           <b>{count(counts?.artifacts, "건")}</b>
@@ -122,7 +122,7 @@ export function ProcessingSummary({ runId, name }: { runId: string; name: string
           type="button"
           className="ps-link"
           data-testid="summary-timeline"
-          onClick={() => navigate({ runId, collection: "timeline", report: true })}
+          onClick={() => navigate({ runId, collection: "timeline" })}
         >
           <Label name="timeline" />
           <b>{count(counts?.timeline_events, "건")}</b>
@@ -134,7 +134,7 @@ export function ProcessingSummary({ runId, name }: { runId: string; name: string
           type="button"
           className="ps-problem"
           data-testid="summary-exceptions"
-          onClick={() => navigate({ runId, collection: "intake" })}
+          onClick={() => navigate({ runId, collection: "process" })}
         >
           <Label name="exceptions" />
           <b>{count(exceptions, "건")}</b>

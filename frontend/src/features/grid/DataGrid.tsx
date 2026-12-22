@@ -638,8 +638,6 @@ export function DataGrid(props: DataGridProps = {}) {
     identity: runId ? querySig : null,
     error: cq.error,
     result: clientTextFilter ? filteredCount(cq.result, cq.loadedRows.length, displayCount) : cq.result,
-    backend: cq.backend,
-    elapsedMs: cq.elapsedMs,
     fetchingFirstPage: cq.fetchingFirstPage,
     sort: serverSorted ? routeSort : undefined,
     sortState,
@@ -678,7 +676,6 @@ export function DataGrid(props: DataGridProps = {}) {
         ?.emptyHint
     : undefined;
   const statusLines = gridStatusLines(cq, ntfsJoin);
-  const currentPage = Math.min(cq.pageCount ?? 1, Math.floor(firstVisible / cq.pageSize) + 1);
   const emptyState = gridEmptyState({
     runId,
     ref,
@@ -718,6 +715,7 @@ export function DataGrid(props: DataGridProps = {}) {
   // 열 설정 overflow at the end of the 조건 줄 (U-F1): 열 선택 (+ catalogue auxiliary columns,
   // record fields) and the column-filter row; 열 구성 / 밀도 live in the 조건 panel.
   const auxIds = family ? auxColumnIds(family).filter((id) => columns.some((c) => c.id === id)) : [];
+  const toggleReport = () => shell.patchRoute({ report: reporting ? undefined : true }, { replace: true });
   const columnMenu = (
     <ColumnMenu
       preset={preset}
@@ -761,6 +759,7 @@ export function DataGrid(props: DataGridProps = {}) {
             }
           : undefined
       }
+      onReport={reportable ? toggleReport : undefined}
     />
   );
   const choosePreset = (next: GridPreset) => {
@@ -792,16 +791,15 @@ export function DataGrid(props: DataGridProps = {}) {
           CSV를 사용하세요.
         </div>
       )}
-      {reportable && runId && (
+      {reporting && (
         <ReportStrip
-          runId={runId}
           columns={reportColumns}
           focused={focusedRow}
           selectedRow={draft?.rows.length === 1 ? draft.rows[0] : undefined}
           selection={selectedKeys.size}
           reason={draftReason}
           filters={columnFilters?.length ?? 0}
-          toggle={() => shell.patchRoute({ report: reporting ? undefined : true }, { replace: true })}
+          toggle={toggleReport}
           download={() => {
             void exportDraft().then(
               (notice) => toast.show(notice, "info"),
@@ -993,12 +991,8 @@ export function DataGrid(props: DataGridProps = {}) {
       </div>
 
       <GridFooter
-        page={currentPage}
-        pageCount={cq.pageCount}
         total={exactResultCount}
         shown={displayCount}
-        backend={cq.backend}
-        elapsedMs={cq.elapsedMs}
         truncated={cq.truncated}
         filtering={needle !== ""}
         serverTextFilter={serverTextFilter}

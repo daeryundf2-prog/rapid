@@ -54,20 +54,6 @@ function mergeKindNodes(nodes: TreeNode[]): TreeNode | undefined {
   };
 }
 
-/** Kind-level artifact nodes (skipping the grouping level), one per kind, largest first. */
-export function artifactKindNodes(tree: RunTree | undefined): TreeNode[] {
-  const byKind = new Map<string, TreeNode[]>();
-  for (const node of allKindNodes(tree)) {
-    const list = byKind.get(node.kind as string) ?? [];
-    list.push(node);
-    byKind.set(node.kind as string, list);
-  }
-  return [...byKind.values()]
-    .map((nodes) => mergeKindNodes(nodes) as TreeNode)
-    .filter((node) => node.count > 0)
-    .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label));
-}
-
 export function findServerNode(tree: RunTree | undefined, id: string): TreeNode | undefined {
   let found: TreeNode | undefined;
   const visit = (node: TreeNode) => {

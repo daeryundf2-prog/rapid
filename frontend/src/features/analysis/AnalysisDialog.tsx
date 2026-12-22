@@ -80,7 +80,6 @@ export function AnalysisDialog({
           collection: "analysis",
           kind: node,
           analysisId: created.analysis_id,
-          report: true,
         });
       else openAnalysis(runId, kind, created.analysis_id);
       onClose();

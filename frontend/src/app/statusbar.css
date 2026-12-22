@@ -148,16 +148,6 @@
   flex: 1;
 }
 
-.status-notice {
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.status-notice.error {
-  color: var(--danger);
-}
-
 .status-connection.error {
   color: var(--danger);
 }
@@ -226,7 +216,7 @@
   flex: none;
 }
 
-/* 지금 어디 · 판정 대상 · 쓸 수 있는 키 (F15): yields first, its keys clip at the end. */
+/* 지금 어디 · 판정 대상 (F15): yields first. */
 .status-hint {
   display: flex;
   align-items: center;
@@ -235,7 +225,6 @@
   min-width: 0;
   overflow: hidden;
   padding-left: var(--space-3);
-  border-left: 1px solid var(--line-subtle);
 }
 
 /* The hint itself fills the bar's middle; the spacer after it is not needed while it shows. */
@@ -254,33 +243,6 @@
 .status-hint-scope strong {
   color: var(--text);
   font-weight: 600;
-}
-
-.status-hint-keys {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  flex: 0 1 auto;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.status-hint-key {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex: none;
-}
-
-.status-hint-key > span {
-  margin-left: var(--space-1);
-}
-
-.status-hint kbd {
-  min-width: 1.4em;
-  padding: 0 var(--space-1);
-  line-height: 1.3;
-  font-size: var(--fs-aux);
 }
 
 /* The timezone menu replaces the inline select below 1280 px (F22, #121 review): the select and
@@ -347,7 +309,6 @@
 }
 
 @media (max-width: 1023.98px) {
-  .status-hint-keys,
   .status-run .status-elapsed,
   .status-run [data-testid="run-plan-open"] {
     display: none;

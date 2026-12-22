@@ -4,15 +4,13 @@
  * viewer (S2, via viewerBridge).
  */
 
-import { useEffect } from "react";
 import { CommandButton } from "../commands/CommandButton";
 import { lazyFeature } from "../components/lazyFeature";
 import { AnalysisProgressChip } from "../features/analysis/AnalysisProgressChip";
-import { useCaseDialogs } from "../features/case/dialogs";
 import { IntegritySeal } from "../features/case/IntegritySeal";
 import { fsExplorerOpen } from "../features/explorers/fsRoute";
 import { stageOf } from "../router";
-import { registerSlot, type SlotProps } from "../shell/slots";
+import { registerSlot } from "../shell/slots";
 import { useRoute } from "../state/hooks";
 import { connectGridToShell } from "./gridBridge";
 import { ViewSwitch } from "./ViewSwitch";
@@ -45,9 +43,6 @@ const ProcessPanel = lazyFeature(() => import("../features/stages/ProcessPanel")
 const ReportPage = lazyFeature(() =>
   import("../features/stages/ReviewReportStage").then((m) => m.ReportPage),
 );
-const ReportPanel = lazyFeature(() =>
-  import("../features/stages/ReviewReportStage").then((m) => m.ReportPanel),
-);
 const ReviewPanel = lazyFeature(() => import("../features/stages/ReviewPanel").then((m) => m.ReviewPanel));
 const IntakePane = lazyFeature(() => import("./IntakePane").then((m) => m.IntakePane));
 
@@ -60,8 +55,6 @@ function TreeSlot() {
         return <ProcessPanel />;
       case "review":
         return <ReviewPanel />;
-      case "report":
-        return <ReportPanel />;
       default:
         // 접수 and 탐색: the domain tree (증거 소스 first).
         return <EvidenceTree runId={route.runId} />;
@@ -72,7 +65,6 @@ function TreeSlot() {
       <p className="pane-empty">열린 케이스가 없습니다.</p>
       <CommandButton command="case.create" label="케이스 만들기…" />
       <CommandButton command="case.switch" label="케이스 열기…" />
-      <CommandButton command="case.run-dialog" />
     </div>
   );
 }
@@ -106,16 +98,6 @@ function GridSlot() {
   return route.runId && fsExplorerOpen(route) ? <FsExplorerLayout>{grid}</FsExplorerLayout> : grid;
 }
 
-/** "실행/불러오기" opens S4's run dialog (hosted by CaseFeature). */
-function RunDialogBridge({ open, onClose }: SlotProps["run-dialog"]) {
-  useEffect(() => {
-    if (!open) return;
-    useCaseDialogs.getState().openDialog("run");
-    onClose();
-  }, [open, onClose]);
-  return null;
-}
-
 let registered = false;
 
 export function registerAppSlots(): void {
@@ -126,7 +108,6 @@ export function registerAppSlots(): void {
   connectGridToShell();
   registerSlot("viewer", Viewer);
   connectViewerToShell();
-  registerSlot("run-dialog", RunDialogBridge);
   registerSlot("status-extra", AnalysisProgressChip);
   registerSlot("integrity-seal", IntegritySeal);
 }
