@@ -1,0 +1,82 @@
+"""Web source and web server log rows against the script languages, the IIS schema and the log formats.
+
+Script text that a virus scanner takes for a web shell never appears whole in this file or on disk: the scanner
+of the test machine would block it.
+"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from rapidtriage.artifacts.windows.system import (
+    collect_webshell_and_server_log_artifacts,
+)
+from rapidtriage.artifacts.windows.system.webshell import (
+    webshell_evidence_spans,
+    webshell_semantic_profile,
+)
+
+
+class WebSourceTestCase(unittest.TestCase):
+    def setUp(self) -> None:
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+    def put(self, relative: str, data: str | bytes) -> Path:
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data.encode() if isinstance(data, str) else data)
+        return path
+
+    def rows(self) -> dict[str, dict]:
+        """Details of the collected rows by path below the evidence root."""
+        base = self.root.resolve()
+        return {
+            Path(record.path).relative_to(base).as_posix(): record.details
+            for record in collect_webshell_and_server_log_artifacts(self.root)
+        }
+
+    def source(self, text: str, name: str = "inetpub/wwwroot/page.aspx") -> dict:
+        self.put(name, text)
+        return self.rows()[name]
+
+
+class ExecutionPrimitiveTests(WebSourceTestCase):
+    def test_an_ordinary_page_has_no_execution_primitive(self) -> None:
+        """``using System;`` imports a namespace and ``Eval("Title")`` in a data-binding expression reads a field
+        (Microsoft Learn, "Data-Binding Expressions Overview"); PHP ``curl_exec`` sends an HTTP request."""
+        page = (
+            '<%@ Import Namespace="System.Data" %>\nusing System;\n<%# Eval("Title") %><%# Eval("Day", "{0:d}") %>\n'
+            'string id = Request.QueryString["id"]; // executable\ncommand.ExecuteReader();\n'
+        )
+        for name, text in (("a.aspx", page), ("b.php", "<?php $id = $_GET['id']; curl_exec($c); $db->exec('x'); ?>")):
+            with self.subTest(name):
+                details = self.source(text, name)
+                self.assertEqual(details["webshell_semantic_profile"]["execution_primitives"], [])
+                self.assertNotIn("system", details["suspicious_terms"])
+                self.assertNotEqual(details["webshell_semantic_profile"]["review_priority"], "high")
+
+    def test_calls_that_run_code_are_named_where_they_stand(self) -> None:
+        """PHP Manual "Program execution Functions"; VBScript ``Eval``/``Execute``; .NET ``Process.Start``."""
+        cases = (
+            ("a.asp", "ev|al req|uest(1)", "eval", (1, 1)),
+            ("b.asp", "x = 1\nexe|cute req|uest(1)", "execute", (2, 1)),
+            ("c.php", "$system = 1;\n@sys|tem ($a);", "system", (2, 2)),
+            ("d.php", "pcntl|_exec($a);", "exec", (1, 1)),
+            ("e.aspx", "using System;\nPro|cess.Start(a);", "process.start", (2, 1)),
+            ("f.jsp", "Run|time.getRun|time().exec(a);", "runtime.getruntime", (1, 1)),
+        )
+        for name, text, primitive, place in cases:
+            with self.subTest(name):
+                source = text.replace("|", "")
+                found = webshell_semantic_profile(Path(name), source)["execution_primitives"]
+                self.assertEqual(found, [primitive])
+                spans = webshell_evidence_spans(source, found)
+                self.assertEqual([(span["line_number"], span["column"]) for span in spans], [place])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -30,6 +30,28 @@ from .web_logs import (
     web_request_suspicion_profile,
 )
 
+REQUEST_VALUE = r"\s*\(?\s*request\b"
+# WHY: a web page names ``System.Web`` or binds ``Eval("Title")`` without running anything, so the evidence
+# for an execution primitive is the call, not the word.
+EXECUTION_PRIMITIVES = {
+    name: re.compile(pattern, re.IGNORECASE)
+    for name, pattern in (
+        ("eval", rf"\beval(?:\s*\((?!\s*([\"'])[\w.\[\] ]+\1\s*[,)])|{REQUEST_VALUE})"),
+        ("execute", rf"(?<![\w.>])execute{REQUEST_VALUE}|\bexecuteglobal\b"),
+        ("assert", r"(?<![\w.>])assert\s*\("),
+        ("system", r"(?<![\w.>])system\s*\("),
+        ("passthru", r"\bpassthru\s*\("),
+        ("shell_exec", r"\bshell_exec\s*\("),
+        ("exec", r"(?<![\w.>])(?:pcntl_)?exec\s*\("),
+        ("cmd.exe", r"cmd\.exe"),
+        ("powershell", r"powershell"),
+        ("wscript.shell", r"wscript\.shell"),
+        ("processstartinfo", r"\bprocessstartinfo\b"),
+        ("process.start", r"\bprocess\s*\.\s*start\s*\(|\.startinfo\b"),
+        ("runtime.getruntime", r"\bruntime\s*\.\s*getruntime\b"),
+    )
+}
+
 
 def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
@@ -43,25 +65,14 @@ def build_webshell_candidate(path: Path, root: Path) -> ArtifactRecord:
     text = preview_text(path, limit=20_000)
     lowered = text.lower()
     semantic_profile = webshell_semantic_profile(path, text)
-    suspicious_terms = [
-        term
-        for term in (
-            "eval(",
-            "base64_decode",
-            "cmd.exe",
-            "powershell",
-            "wscript.shell",
-            "request[",
-            "request.form",
-            "request.querystring",
-            "system(",
-            "passthru(",
-            "shell_exec",
-            "processstartinfo",
-        )
-        if term in lowered
-    ]
-    suspicious_terms = sorted(set(suspicious_terms + list(semantic_profile.get("execution_primitives", []))))
+    primitives = list(semantic_profile.get("execution_primitives", []))
+    suspicious_terms = sorted(
+        {
+            *primitives,
+            *(f"{name}(" for name in ("eval", "system", "passthru") if name in primitives),
+            *(term for term in ("base64_decode", "request[", "request.form", "request.querystring") if term in lowered),
+        }
+    )
     evidence_spans = webshell_evidence_spans(text, suspicious_terms)
     rule_sidecars = find_webshell_rule_sidecars(path)
     iis_site_correlation = correlate_webshell_to_iis_config(root, path)
@@ -646,14 +657,17 @@ def resolve_iis_physical_path(root: Path, physical_path: str) -> Path:
 
 def webshell_evidence_spans(text: str, terms: Sequence[str], *, limit: int = 50) -> list[dict[str, object]]:
     spans: list[dict[str, object]] = []
-    lowered_terms = sorted({term.lower() for term in terms if term}, key=len, reverse=True)
+    patterns = [
+        (term, EXECUTION_PRIMITIVES.get(term.rstrip("(")) or re.compile(re.escape(term), re.IGNORECASE))
+        for term in sorted({term.lower() for term in terms if term}, key=len, reverse=True)
+    ]
     offset = 0
     for line_number, line in enumerate(text.splitlines(), start=1):
-        lowered_line = line.lower()
-        for term in lowered_terms:
-            column = lowered_line.find(term)
-            if column < 0:
+        for term, pattern in patterns:
+            match = pattern.search(line)
+            if match is None:
                 continue
+            column = match.start()
             preview = line.strip()[:500]
             spans.append(
                 {
@@ -675,23 +689,7 @@ def webshell_evidence_spans(text: str, terms: Sequence[str], *, limit: int = 50)
 
 def webshell_semantic_profile(path: Path, text: str) -> dict[str, object]:
     lowered = text.lower()
-    execution_primitives = sorted(
-        token
-        for token in (
-            "eval",
-            "assert",
-            "system",
-            "passthru",
-            "shell_exec",
-            "exec",
-            "cmd.exe",
-            "powershell",
-            "wscript.shell",
-            "processstartinfo",
-            "runtime.getruntime",
-        )
-        if token in lowered
-    )
+    execution_primitives = sorted(name for name, pattern in EXECUTION_PRIMITIVES.items() if pattern.search(text))
     request_parameters = extract_webshell_request_parameters(text)
     obfuscation_indicators = sorted(
         token
