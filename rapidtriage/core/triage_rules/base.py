@@ -89,7 +89,7 @@ class RowView:
         return str(value).strip()
 
     def ev(self, *names: str) -> object:
-        """First non-empty EventData/UserData value among ``names`` (case-insensitive)."""
+        """First non-empty EventData/UserData value among ``names`` (without spaces, case-insensitive)."""
         if self._lower_event is None:
             merged: dict[str, object] = {}
             for key in EVENT_DATA_KEYS:
@@ -98,7 +98,8 @@ class RowView:
                     for name, value in data.items():
                         if isinstance(value, list) and len(value) == 1:
                             value = value[0]
-                        merged.setdefault(str(name).lower(), value)
+                        # Some providers' manifests name fields with spaces (Defender 5007 "New Value").
+                        merged.setdefault(str(name).lower().replace(" ", ""), value)
             self._lower_event = merged
         for name in names:
             value = self._lower_event.get(name.lower())

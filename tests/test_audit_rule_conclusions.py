@@ -121,6 +121,16 @@ class LogonBurstTests(unittest.TestCase):
         counts = {item["id"]: item["count"] for item in summary["policy_sources"]}
         self.assertEqual(counts["process_creation_4688"], 1)
 
+class DefenderExclusionTests(unittest.TestCase):
+    SOURCE = ("Microsoft-Windows-Windows Defender/Operational", "Microsoft-Windows-Windows Defender")
+
+    def test_event_5007_is_read_under_its_manifest_field_names(self) -> None:
+        """Splunk data source 27f18792 (recorded 5007): the fields are "Old Value" and "New Value", with a space."""
+        new_value = r"HKLM\SOFTWARE\Microsoft\Windows Defender\Exclusions\Paths\C:\Users\Public = 0x0"
+        data = [("Product Name", "Microsoft Defender Antivirus"), ("Old Value", ""), ("New Value", new_value)]
+        flags, _ = run_rows({"eventlog": collect_events([event_xml(5007, 3745, 0, data, source=self.SOURCE)])})
+        self.assertEqual([flag["evidence"]["new_value"] for flag in flags["eventlog.defender_exclusion_added"]], [new_value] )
+
 
 if __name__ == "__main__":
     unittest.main()

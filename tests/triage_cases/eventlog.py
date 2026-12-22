@@ -61,7 +61,7 @@ def task_xml(command: str, arguments: str = "") -> str:
 
 
 def defender_5007(new_value: str) -> dict[str, object]:
-    return event("5007", "Microsoft-Windows-Windows Defender/Operational", "Microsoft-Windows-Windows Defender", event_data={"NewValue": new_value})
+    return event("5007", "Microsoft-Windows-Windows Defender/Operational", "Microsoft-Windows-Windows Defender", event_data={"Product Name": "Microsoft Defender Antivirus", "New Value": new_value})
 
 
 def bits_transfer(url: str) -> dict[str, object]:
