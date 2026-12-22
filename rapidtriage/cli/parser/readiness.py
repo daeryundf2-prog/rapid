@@ -6,10 +6,6 @@ import argparse
 import textwrap
 
 from ...core.commercial_readiness import MATURITY_GATE_ORDER
-from ...core.forensic_validation_plan import (
-    DEFAULT_FORENSIC_VALIDATION_ITEMS,
-    DEFAULT_FORENSIC_VALIDATION_PACK_ITEMS,
-)
 
 
 def register_commercial_readiness_command(sub: argparse._SubParsersAction) -> None:
@@ -90,111 +86,6 @@ def register_commercial_readiness_command(sub: argparse._SubParsersAction) -> No
     )
     commercial_readiness.add_argument("--strict", action="store_true", help="Exit non-zero when commercial gaps remain")
     commercial_readiness.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-
-def register_forensic_validation_commands(sub: argparse._SubParsersAction) -> None:
-    """forensic-validation-*."""
-    forensic_validation_plan = sub.add_parser(
-        "forensic-validation-plan",
-        help="Build a focused validation execution plan for forensic items",
-        description="Build a machine-readable execution plan for forensic validation items, defaulting to #1-#120",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=textwrap.dedent(
-            """\
-            Examples:
-              rapidtriage forensic-validation-plan --json
-              rapidtriage forensic-validation-plan --items 1-120 --output-dir ./forensic-validation-plan
-            """
-        ),
-    )
-    forensic_validation_plan.add_argument(
-        "--items",
-        default=DEFAULT_FORENSIC_VALIDATION_ITEMS,
-        help=f"Item range/list to include (default: {DEFAULT_FORENSIC_VALIDATION_ITEMS})",
-    )
-    forensic_validation_plan.add_argument("--output-dir", help="Optional directory for JSON and Markdown plan outputs")
-    forensic_validation_plan.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-    forensic_validation_pack = sub.add_parser(
-        "forensic-validation-pack",
-        help="Create an executable evidence pack for a focused forensic validation batch",
-        description="Create dataset templates, trusted-reference commands, and row-level diff contracts for a small validation batch",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=textwrap.dedent(
-            """\
-            Examples:
-              rapidtriage forensic-validation-pack --items 1-5 --output-dir ./evtx-registry-pack --json
-              rapidtriage forensic-validation-pack --items 12-13 --output-dir ./ntfs-pack
-            """
-        ),
-    )
-    forensic_validation_pack.add_argument(
-        "--items",
-        default=DEFAULT_FORENSIC_VALIDATION_PACK_ITEMS,
-        help=f"Item range/list to include (default: {DEFAULT_FORENSIC_VALIDATION_PACK_ITEMS})",
-    )
-    forensic_validation_pack.add_argument("--output-dir", required=True, help="Directory for pack JSON, Markdown, dataset template, and command checklist")
-    forensic_validation_pack.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-    forensic_validation_pack_assess = sub.add_parser(
-        "forensic-validation-pack-assess",
-        help="Assess whether a populated forensic validation pack is ready for validation gates",
-        description="Check evidence path presence, SHA256 expectations, reviewer signoff, and row-level diff readiness for a validation pack",
-    )
-    forensic_validation_pack_assess.add_argument("--pack", required=True, help="Path to rapidtriage-forensic-validation-pack.json")
-    forensic_validation_pack_assess.add_argument("--output", help="Optional JSON assessment output path")
-    forensic_validation_pack_assess.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-    forensic_validation_batches = sub.add_parser(
-        "forensic-validation-batches",
-        help="Write five-item validation packs for a full forensic item range",
-        description="Create plan output plus one executable validation pack per five-item batch, defaulting to #1-#120",
-    )
-    forensic_validation_batches.add_argument(
-        "--items",
-        default=DEFAULT_FORENSIC_VALIDATION_ITEMS,
-        help=f"Item range/list to include (default: {DEFAULT_FORENSIC_VALIDATION_ITEMS})",
-    )
-    forensic_validation_batches.add_argument("--output-dir", required=True, help="Directory for the plan and batch pack folders")
-    forensic_validation_batches.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-    forensic_validation_batches_assess = sub.add_parser(
-        "forensic-validation-batches-assess",
-        help="Assess all validation packs under a batch root directory",
-        description="Assess every batch-*/rapidtriage-forensic-validation-pack.json under a validation batch root",
-    )
-    forensic_validation_batches_assess.add_argument("--root-dir", required=True, help="Directory created by forensic-validation-batches")
-    forensic_validation_batches_assess.add_argument("--output", help="Optional JSON assessment output path")
-    forensic_validation_batches_assess.add_argument(
-        "--strict-external",
-        action="store_true",
-        help="Exit non-zero unless every dataset is backed by non-smoke external validation evidence",
-    )
-    forensic_validation_batches_assess.add_argument(
-        "--strict-commercial",
-        action="store_true",
-        help="Exit non-zero unless every dataset is commercial-grade ready",
-    )
-    forensic_validation_batches_assess.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-    forensic_validation_smoke_populate = sub.add_parser(
-        "forensic-validation-smoke-populate",
-        help="Populate validation batches with deterministic internal smoke evidence",
-        description="Fill every generated validation pack dataset with synthetic evidence and clean internal diff output for plumbing verification",
-    )
-    forensic_validation_smoke_populate.add_argument("--root-dir", required=True, help="Directory created by forensic-validation-batches")
-    forensic_validation_smoke_populate.add_argument("--output", help="Optional JSON smoke manifest output path")
-    forensic_validation_smoke_populate.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-    forensic_validation_evidence_import = sub.add_parser(
-        "forensic-validation-evidence-import",
-        help="Import external validation evidence paths into generated validation batches",
-        description="Apply a manifest of source/RapidTriage/reference/diff/signoff paths to validation packs and rerun aggregate assessment",
-    )
-    forensic_validation_evidence_import.add_argument("--root-dir", required=True, help="Directory created by forensic-validation-batches")
-    forensic_validation_evidence_import.add_argument("--manifest", required=True, help="JSON manifest with datasets and evidence paths")
-    forensic_validation_evidence_import.add_argument("--output", help="Optional JSON import manifest output path")
-    forensic_validation_evidence_import.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
 
 def register_confidence_commands(sub: argparse._SubParsersAction) -> None:
