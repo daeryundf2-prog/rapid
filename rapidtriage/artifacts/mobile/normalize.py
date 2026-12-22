@@ -357,8 +357,12 @@ def normalize_browser(row: Mapping[str, object]) -> dict[str, object]:
 
 
 def normalize_location(row: Mapping[str, object]) -> dict[str, object]:
-    latitude = mobile_decimal_location(first_value(row, ("latitude", "lat", "latitudee7")))
-    longitude = mobile_decimal_location(first_value(row, ("longitude", "lon", "lng", "longitudee7")))
+    latitude = mobile_decimal_location(first_value(row, ("latitude", "lat")), limit=90)
+    if latitude is None:
+        latitude = mobile_decimal_location(row.get("latitudee7"), limit=90, e7=True)
+    longitude = mobile_decimal_location(first_value(row, ("longitude", "lon", "lng")))
+    if longitude is None:
+        longitude = mobile_decimal_location(row.get("longitudee7"), e7=True)
     label = optional_text(first_value(row, ("placename", "address", "location", "name", "label")))
     source_device = optional_text(first_value(row, ("sourcedevice", "device", "devicename", "account", "source")))
     return {

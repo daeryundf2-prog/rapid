@@ -37,6 +37,19 @@ class MobileRowAttributionTests(unittest.TestCase):
                 self.assertEqual(normalized({**sms, **change}, "sms.csv")[1]["service"], "WhatsApp")
         self.assertEqual(normalized(sms, "WhatsApp/messages.csv")[1]["service"], "WhatsApp")
 
+    def test_coordinates_stay_on_the_globe(self) -> None:
+        """RFC 5870 (geo URI, WGS-84): latitude is -90..90, longitude -180..180. Google Takeout: E7 fields are degrees * 10**7."""
+        for row, expected in (
+            ({"Latitude": "37.5665", "Longitude": "126.978"}, (37.5665, 126.978)),
+            ({"Latitude": "126.978", "Longitude": "37.5665"}, (None, 37.5665)),
+            ({"latitudeE7": 90, "longitudeE7": -120}, (0.000009, -0.000012)),
+            ({"latitudeE7": 375665000, "longitudeE7": 1269780000}, (37.5665, 126.978)),
+        ):
+            with self.subTest(row):
+                kind, details = normalized(row, "locations.json")
+                self.assertEqual((kind, details["latitude"], details["longitude"]), ("mobile-location", *expected))
+                self.assertEqual("precise-location" in details["risk_flags"], None not in expected)
+
 
 if __name__ == "__main__":
     unittest.main()

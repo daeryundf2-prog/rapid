@@ -101,7 +101,8 @@ def detect_artifact_type(row: Mapping[str, object], path: Path) -> str:
     return ""
 
 
-def mobile_decimal_location(value: object) -> float | None:
+def mobile_decimal_location(value: object, *, limit: int = 180, e7: bool = False) -> float | None:
+    """Degrees of a coordinate no larger than ``limit``; ``e7`` names a field that stores degrees times 10**7."""
     text = optional_text(value).strip()
     if not text:
         return None
@@ -109,9 +110,9 @@ def mobile_decimal_location(value: object) -> float | None:
         number = float(text)
     except ValueError:
         return None
-    if abs(number) > 180 and number.is_integer():
+    if e7 or (abs(number) > 180 and number.is_integer()):
         number = number / 10_000_000
-    if -180 <= number <= 180:
+    if -limit <= number <= limit:
         return number
     return None
 
