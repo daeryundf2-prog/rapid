@@ -10,11 +10,11 @@ from ..._shared import read_prefix
 from ..common import iter_windows_user_homes
 from .values import (
     APPDATA_ROAMING,
-    MAX_DIR_FILES,
     MAX_KEY_FILE_BYTES,
     base_details,
     file_mtime,
     file_size,
+    folder_entries,
     make_record,
 )
 
@@ -53,10 +53,6 @@ def is_user_writable(path_text: str) -> bool:
     return any(marker in lowered for marker in USER_WRITABLE_MARKERS)
 
 
-# ---------------------------------------------------------------------------
-# Startup folders
-# ---------------------------------------------------------------------------
-
 
 def startup_folders(root: Path) -> Iterator[tuple[Path, str, str]]:
     for home in iter_windows_user_homes(root):
@@ -64,13 +60,36 @@ def startup_folders(root: Path) -> Iterator[tuple[Path, str, str]]:
     yield root.joinpath(*MACHINE_STARTUP), "machine", ""
 
 
-def collect_startup_folder_items(root: Path, provider: str) -> Iterable[ArtifactRecord]:
+def shortcut_fields(path: Path) -> dict[str, object]:
     from ..recent_files import parse_lnk_metadata_from_bytes
 
+    try:
+        lnk = parse_lnk_metadata_from_bytes(read_prefix(path, MAX_KEY_FILE_BYTES))
+    except (ValueError, IndexError, UnicodeError) as exc:
+        lnk = {"lnk_parse_status": f"error: {type(exc).__name__}"}
+    target = str(lnk.get("target_path") or "")
+    arguments = str(lnk.get("command_line_arguments") or "")
+    return {
+        "item_kind": "shortcut",
+        "item_kind_label": "바로 가기(LNK)",
+        "lnk_parse_status": lnk.get("lnk_parse_status", ""),
+        "target_path": target,
+        "command_line_arguments": arguments[:1000],
+        "command": f"{target} {arguments}".strip(),
+        "working_directory": str(lnk.get("working_dir") or ""),
+        "target_created_at": lnk.get("target_created_at", ""),
+        "target_modified_at": lnk.get("target_modified_at", ""),
+        "target_accessed_at": lnk.get("target_accessed_at", ""),
+        "volume_serial_number": lnk.get("volume_serial_number", ""),
+        "tracker_machine_id": lnk.get("tracker_machine_id", ""),
+    }
+
+
+def collect_startup_folder_items(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     for folder, scope, user in startup_folders(root):
         if not folder.is_dir():
             continue
-        for path in sorted(folder.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]:
+        for path in folder_entries(folder):
             if not path.is_file() or path.name.lower() in STARTUP_SKIP_NAMES:
                 continue
             suffix = path.suffix.lower()
@@ -90,31 +109,11 @@ def collect_startup_folder_items(root: Path, provider: str) -> Iterable[Artifact
             timestamp = ""
             timestamp_kind = ""
             if suffix == ".lnk":
-                try:
-                    lnk = parse_lnk_metadata_from_bytes(read_prefix(path, MAX_KEY_FILE_BYTES))
-                except (ValueError, IndexError, UnicodeError) as exc:
-                    lnk = {"lnk_parse_status": f"error: {type(exc).__name__}"}
-                target = str(lnk.get("target_path") or "")
-                arguments = str(lnk.get("command_line_arguments") or "")
-                fields.update(
-                    {
-                        "item_kind": "shortcut",
-                        "item_kind_label": "바로 가기(LNK)",
-                        "lnk_parse_status": lnk.get("lnk_parse_status", ""),
-                        "target_path": target,
-                        "command_line_arguments": arguments[:1000],
-                        "command": f"{target} {arguments}".strip(),
-                        "working_directory": str(lnk.get("working_dir") or ""),
-                        "target_created_at": lnk.get("target_created_at", ""),
-                        "target_modified_at": lnk.get("target_modified_at", ""),
-                        "target_accessed_at": lnk.get("target_accessed_at", ""),
-                        "volume_serial_number": lnk.get("volume_serial_number", ""),
-                        "tracker_machine_id": lnk.get("tracker_machine_id", ""),
-                    }
-                )
+                shortcut = shortcut_fields(path)
+                fields.update(shortcut)
                 for key, kind in (("target_modified_at", "target-modified"), ("target_created_at", "target-created")):
-                    if lnk.get(key):
-                        timestamp, timestamp_kind = str(lnk[key]), kind
+                    if shortcut[key]:
+                        timestamp, timestamp_kind = str(shortcut[key]), kind
                         break
             else:
                 kind, kind_label = (

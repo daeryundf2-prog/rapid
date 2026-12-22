@@ -19,6 +19,7 @@ from .values import (
     base_details,
     file_mtime,
     file_size,
+    folder_entries,
     make_record,
     user_of,
 )
@@ -65,9 +66,6 @@ WALLET_EXTENSION_CONTAINERS = {
 INDEXEDDB_EXTENSION = re.compile(r"^chrome-extension_(?P<id>[a-p]{32})_0\.indexeddb\.(?:leveldb|blob)$")
 BDB_BTREE_MAGIC = 0x00053162
 ETH_KEYSTORE_ADDRESS = re.compile(r"--(?P<address>[0-9a-fA-F]{40})$")
-
-
-# --- Crypto wallets ------------------------------------------------------------------
 
 
 def _wallet_details(path: Path, root: Path, *, product: str, product_label: str, wallet_kind: str) -> dict[str, object]:
@@ -187,11 +185,7 @@ def electrum_public_addresses(document: Mapping[str, object]) -> list[str]:
                 found.extend(item for item in value if isinstance(item, str) and re.fullmatch(r"[A-Za-z0-9]{25,90}", item))
         if not found:  # imported-address wallets: {address: {...}}
             found.extend(key for key in addresses if isinstance(key, str) and re.fullmatch(r"[A-Za-z0-9]{25,90}", key))
-    seen: list[str] = []
-    for item in found:
-        if item not in seen:
-            seen.append(item)
-    return seen
+    return list(dict.fromkeys(found))
 
 
 def collect_wallets_in_homes(root: Path, provider: str, handled: set[str]) -> Iterable[ArtifactRecord]:
@@ -213,7 +207,7 @@ def collect_wallets_in_homes(root: Path, provider: str, handled: set[str]) -> It
             if not target.is_dir():
                 continue
             if entry == "electrum-dir":
-                for path in sorted(target.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]:
+                for path in folder_entries(target):
                     if path.is_file():
                         yield electrum_wallet_record(path, provider, root, (product, label))
             elif product == "bitcoin-core":

@@ -1,4 +1,4 @@
-"""Secret-bearing files: which are withheld and how saved secrets are masked in text."""
+"""Secret-bearing files: which are withheld, and the text policy for docs output, docs index and case DB."""
 
 from __future__ import annotations
 
@@ -6,10 +6,6 @@ import re
 from pathlib import Path
 
 from .wallets import INDEXEDDB_EXTENSION, WALLET_EXTENSION_CONTAINERS, WALLET_EXTENSIONS
-
-# ---------------------------------------------------------------------------
-# Secret-bearing files: document text policy (docs output, docs index, case DB)
-# ---------------------------------------------------------------------------
 
 # Folder sequences (lower-cased path parts) whose files hold keys, seeds or credential blobs.
 SECRET_STORE_SEQUENCES: tuple[tuple[str, ...], ...] = (

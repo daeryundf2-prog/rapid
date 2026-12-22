@@ -63,10 +63,6 @@ class _Counter:
         return True
 
 
-# ---------------------------------------------------------------------------
-# Provider entry points
-# ---------------------------------------------------------------------------
-
 
 def collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     """All ``windows-system`` R5 L2 rows of an evidence root (each collector isolated)."""
@@ -92,12 +88,9 @@ def collect_system_extras(root: Path, provider: str) -> Iterable[ArtifactRecord]
             continue
 
 
-# ---------------------------------------------------------------------------
-# One walk: VM configs, wallets, McAfee logs, .ppk and WinSCP.ini outside AppData
-# ---------------------------------------------------------------------------
-
 
 def collect_walk_dispatched(root: Path, provider: str) -> Iterable[ArtifactRecord]:
+    """One walk: VM configs, wallets, McAfee logs, .ppk and WinSCP.ini outside AppData."""
     handled: set[str] = set()
     yield from collect_wallets_in_homes(root, provider, handled)
     seen_extension_dirs: set[str] = set()
@@ -108,9 +101,8 @@ def collect_walk_dispatched(root: Path, provider: str) -> Iterable[ArtifactRecor
         try:
             if parent in WALLET_EXTENSION_CONTAINERS and name in WALLET_EXTENSIONS and path.is_dir():
                 yield from wallet_extension_record(path, provider, root, WALLET_EXTENSION_CONTAINERS[parent], seen_extension_dirs)
-            elif parent == "indexeddb" and INDEXEDDB_EXTENSION.match(name) and path.is_dir():
-                match = INDEXEDDB_EXTENSION.match(name)
-                if match and match.group("id") in WALLET_EXTENSIONS:
+            elif parent == "indexeddb" and (match := INDEXEDDB_EXTENSION.match(name)) and path.is_dir():
+                if match.group("id") in WALLET_EXTENSIONS:
                     yield from wallet_extension_record(path, provider, root, "indexeddb", seen_extension_dirs, extension_id=match.group("id"))
             elif not path.is_file():
                 continue

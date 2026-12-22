@@ -67,9 +67,6 @@ AV_THREAT_PATTERNS = (
 AV_USER = re.compile(r"(?i)(?:<(?P<angle>[^<>\\]{1,64}(?:\\[^<>]{1,64})?)>|\b(?P<domain>(?:NT AUTHORITY|[A-Z0-9][A-Z0-9_.-]{0,30})\\[^\s\t\\]{1,64}))")
 
 
-# --- McAfee logs -------------------------------------------------------------------
-
-
 def av_time_text(match: re.Match[str]) -> str:
     date = match.group("date")
     if "/" in date:

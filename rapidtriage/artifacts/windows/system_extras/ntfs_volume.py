@@ -11,11 +11,6 @@ from ....core.ntfs_volume import read_volume_information
 from ..._walk import iter_evidence_paths
 from .values import base_details, make_record, sha256_of
 
-# ---------------------------------------------------------------------------
-# NTFS volume information ($Boot VBR + $MFT record 3 = $Volume)
-# ---------------------------------------------------------------------------
-
-
 # Run output folders whose ``ntfs-meta`` analyses extracted ``$Boot`` / ``$MFT`` (R6 S2):
 # ``<root>/rapidtriage-run*/analyses/<id>/ntfs/`` (a folder run; the evidence walk itself prunes
 # run outputs) and ``<run output>/analyses/<id>/ntfs/`` when ``root`` lies inside a run output

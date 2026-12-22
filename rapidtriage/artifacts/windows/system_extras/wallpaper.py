@@ -10,20 +10,16 @@ from ..._shared import read_prefix
 from ..common import iter_windows_user_homes
 from .values import (
     APPDATA_ROAMING,
-    MAX_DIR_FILES,
     base_details,
     file_mtime,
     file_size,
+    folder_entries,
     make_record,
 )
 
 THEMES = (*APPDATA_ROAMING, "Microsoft", "Windows", "Themes")
 IMAGE_MAGIC = (("jpeg", b"\xff\xd8\xff"), ("png", b"\x89PNG\r\n\x1a\n"), ("bmp", b"BM"), ("webp", b"RIFF"))
 
-
-# ---------------------------------------------------------------------------
-# Wallpaper files
-# ---------------------------------------------------------------------------
 
 
 def image_info(data: bytes) -> dict[str, object]:
@@ -66,7 +62,7 @@ def collect_wallpaper_files(root: Path, provider: str) -> Iterable[ArtifactRecor
         candidates = [themes / "TranscodedWallpaper", themes / "TranscodedWallpaper.jpg"]
         cached = themes / "CachedFiles"
         if cached.is_dir():
-            candidates.extend(sorted(cached.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES])
+            candidates.extend(folder_entries(cached))
         for path in candidates:
             if not path.is_file():
                 continue

@@ -8,17 +8,18 @@ import hashlib
 import re
 from collections.abc import Iterable
 from pathlib import Path
+from urllib.parse import unquote
 
 from ....core.models import ArtifactRecord
 from ..._shared import read_prefix
 from ..common import iter_windows_user_homes
 from .values import (
     APPDATA_ROAMING,
-    MAX_DIR_FILES,
     MAX_KEY_FILE_BYTES,
     base_details,
     file_mtime,
     file_size,
+    folder_entries,
     iter_lines,
     make_record,
     read_text,
@@ -116,26 +117,22 @@ def parse_public_key_line(line: str) -> dict[str, object]:
     }
 
 
-# ---------------------------------------------------------------------------
-# SSH: OpenSSH, ProgramData\ssh, WinSCP.ini, PuTTY .ppk
-# ---------------------------------------------------------------------------
-
 
 def collect_ssh_files(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     for home in iter_windows_user_homes(root):
         ssh_dir = home / ".ssh"
         if ssh_dir.is_dir():
             yield from _ssh_directory(ssh_dir, provider, user=home.name, scope="user")
-        for ini in (home.joinpath(*APPDATA_ROAMING, "WinSCP.ini"),):
-            if ini.is_file():
-                yield from parse_winscp_ini(ini, provider, user=home.name)
+        ini = home.joinpath(*APPDATA_ROAMING, "WinSCP.ini")
+        if ini.is_file():
+            yield from parse_winscp_ini(ini, provider, user=home.name)
     program_ssh = root / "ProgramData" / "ssh"
     if program_ssh.is_dir():
         yield from _ssh_directory(program_ssh, provider, user="", scope="machine")
 
 
 def _ssh_directory(directory: Path, provider: str, *, user: str, scope: str) -> Iterable[ArtifactRecord]:
-    for path in sorted(directory.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]:
+    for path in folder_entries(directory):
         if not path.is_file():
             continue
         name = path.name.lower()
@@ -461,8 +458,6 @@ def parse_ini_sections(text_value: str) -> list[tuple[str, int, dict[str, str]]]
 
 
 def parse_winscp_ini(path: Path, provider: str, *, user: str) -> Iterable[ArtifactRecord]:
-    from urllib.parse import unquote
-
     hashes = sha256_of(path)
     for section, number, values in parse_ini_sections(read_text(path)):
         lowered = section.lower()

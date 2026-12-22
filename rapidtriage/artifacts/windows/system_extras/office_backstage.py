@@ -28,10 +28,6 @@ BACKSTAGE_LOCATION_KEYS = ("url", "fullpath", "path", "fileurl", "weburl", "reso
 BACKSTAGE_MODIFIED_BY_KEYS = ("lastmodifiedby", "modifiedby", "editor", "author", "lastmodifiedbyname")
 
 
-# ---------------------------------------------------------------------------
-# Office Backstage
-# ---------------------------------------------------------------------------
-
 
 def collect_office_backstage(root: Path, provider: str) -> Iterable[ArtifactRecord]:
     for home in iter_windows_user_homes(root):

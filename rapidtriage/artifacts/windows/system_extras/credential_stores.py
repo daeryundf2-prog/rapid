@@ -16,6 +16,7 @@ from .values import (
     base_details,
     file_mtime,
     file_size,
+    folder_entries,
     make_record,
 )
 
@@ -39,26 +40,22 @@ VAULT_SUFFIX_KINDS = {".vcrd": ("vault-credential", "보관소 자격 증명(.vc
 SID_PATTERN = re.compile(r"^S-1-\d+(?:-\d+)+$", re.IGNORECASE)
 
 
-# ---------------------------------------------------------------------------
-# Credentials / Vault / Protect presence
-# ---------------------------------------------------------------------------
-
 
 def _credential_entries(base: Path, family: str) -> Iterator[tuple[Path, str, str, str]]:
     """``(file, store kind, sid, container guid)`` under one Credentials/Vault/Protect root."""
     if family == "credential-file":
-        for path in sorted(base.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]:
+        for path in folder_entries(base):
             if path.is_file():
                 yield path, "credential-file", "", ""
     elif family == "vault":
-        for container in sorted(base.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]:
+        for container in folder_entries(base):
             if not container.is_dir():
                 continue
-            for path in sorted(container.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]:
+            for path in folder_entries(container):
                 if path.is_file():
                     yield path, VAULT_SUFFIX_KINDS.get(path.suffix.lower(), ("vault-other", ""))[0], "", container.name
     else:
-        for entry in sorted(base.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]:
+        for entry in folder_entries(base):
             if entry.is_file():
                 yield entry, "dpapi-credhist" if entry.name.upper() == "CREDHIST" else "protect-other", "", ""
             elif entry.is_dir() and SID_PATTERN.match(entry.name):

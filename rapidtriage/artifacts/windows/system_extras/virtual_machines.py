@@ -27,9 +27,6 @@ VMWARE_MRU_KEY = re.compile(r"^pref\.mruvm(?P<index>\d+)\.(?P<field>filename|dis
 VMLS_KEY = re.compile(r"^vmlist(?P<index>\d+)\.(?P<field>config|displayname)$", re.IGNORECASE)
 
 
-# --- VM configs -------------------------------------------------------------------
-
-
 def parse_vmx_text(text_value: str) -> dict[str, str]:
     values: dict[str, str] = {}
     for _number, raw in iter_lines(text_value, 20_000):
@@ -82,13 +79,18 @@ def vmx_records(path: Path, provider: str, root: Path) -> Iterable[ArtifactRecor
     yield make_record(provider, "vm-config", path, details)
 
 
-def vmware_mru_records(path: Path, provider: str, root: Path) -> Iterable[ArtifactRecord]:
+def vmware_indexed_entries(path: Path, pattern: re.Pattern[str]) -> list[tuple[int, dict[str, str]]]:
+    """``(index, fields)`` of the numbered keys of a VMware settings file, in index order."""
     grouped: dict[int, dict[str, str]] = {}
     for key, value in parse_vmx_text(read_text(path)).items():
-        match = VMWARE_MRU_KEY.match(key)
+        match = pattern.match(key)
         if match:
             grouped.setdefault(int(match.group("index")), {})[match.group("field").lower()] = value
-    for index, item in sorted(grouped.items()):
+    return sorted(grouped.items())
+
+
+def vmware_mru_records(path: Path, provider: str, root: Path) -> Iterable[ArtifactRecord]:
+    for index, item in vmware_indexed_entries(path, VMWARE_MRU_KEY):
         details = vm_details(path, root, product="vmware", product_label="VMware", source_kind="vmware-mru", source_label="VMware 최근 VM(preferences.ini)")
         details.update(
             {
@@ -102,12 +104,7 @@ def vmware_mru_records(path: Path, provider: str, root: Path) -> Iterable[Artifa
 
 
 def vmware_inventory_records(path: Path, provider: str, root: Path) -> Iterable[ArtifactRecord]:
-    grouped: dict[int, dict[str, str]] = {}
-    for key, value in parse_vmx_text(read_text(path)).items():
-        match = VMLS_KEY.match(key)
-        if match:
-            grouped.setdefault(int(match.group("index")), {})[match.group("field").lower()] = value
-    for index, item in sorted(grouped.items()):
+    for index, item in vmware_indexed_entries(path, VMLS_KEY):
         if not item.get("config"):
             continue
         details = vm_details(path, root, product="vmware", product_label="VMware", source_kind="vmware-inventory", source_label="VMware 라이브러리(inventory.vmls)")

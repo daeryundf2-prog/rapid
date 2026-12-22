@@ -23,9 +23,10 @@ APPDATA_ROAMING = ("AppData", "Roaming")
 APPDATA_LOCAL = ("AppData", "Local")
 
 
-# ---------------------------------------------------------------------------
-# Shared helpers
-# ---------------------------------------------------------------------------
+
+def folder_entries(folder: Path) -> list[Path]:
+    """Direct children of ``folder`` in case-insensitive name order, at most ``MAX_DIR_FILES``."""
+    return sorted(folder.iterdir(), key=lambda item: item.name.lower())[:MAX_DIR_FILES]
 
 
 def file_size(path: Path) -> int | None:
