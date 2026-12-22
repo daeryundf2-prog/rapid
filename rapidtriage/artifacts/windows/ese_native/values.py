@@ -37,9 +37,7 @@ def decompress_ese_value(buf: bytes, *, max_output: int | None = None) -> bytes 
 
     Mirrors dissect.esedb.compression.decompress: 7-bit ASCII/UNICODE are
     decoded natively; XPRESS uses dissect.util when importable (dev-only
-    dependency); XPRESS9/XPRESS10 are unsupported upstream too. Every other
-    identifier (SCRUB, LZ4, unassigned) is unsupported as well: ESE's
-    ErrDecompress fails on it, so the stored bytes are never the value.
+    dependency); XPRESS9/XPRESS10 are unsupported upstream too.
 
     ``max_output`` (default ``ESE_MAX_LONG_VALUE_BYTES``) caps the result for
     every scheme, also when dissect.util supplies XPRESS: an XPRESS output above
@@ -49,11 +47,10 @@ def decompress_ese_value(buf: bytes, *, max_output: int | None = None) -> bytes 
         return None
     limit = ESE_MAX_LONG_VALUE_BYTES if max_output is None else max(0, min(max_output, ESE_MAX_LONG_VALUE_BYTES))
     identifier = buf[0] >> 3
-    if identifier in (1, 2):
-        # WHY: the format's header byte holds the bits used in the last byte minus one; the rest is padding.
-        characters = max(0, (len(buf) - 2) * 8 + (buf[0] & 7) + 1) // 7
-        wide = identifier == 2
-        return _sevenbit_decompress(buf[1:], wide=wide)[: min(limit, characters * (2 if wide else 1))]
+    if identifier == 1:
+        return _sevenbit_decompress(buf[1:], wide=False)[:limit]
+    if identifier == 2:
+        return _sevenbit_decompress(buf[1:], wide=True)[:limit]
     if identifier == 3:
         try:
             from dissect.util.compression import lzxpress
@@ -66,7 +63,9 @@ def decompress_ese_value(buf: bytes, *, max_output: int | None = None) -> bytes 
         if len(out) > limit:
             return None
         return bytes(out)
-    return None
+    if identifier in (5, 6):
+        return None
+    return buf
 
 
 def parse_column_value(column: EseColumn, raw: bytes) -> Any:

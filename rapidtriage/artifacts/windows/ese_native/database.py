@@ -436,11 +436,9 @@ class EseDatabase:
                 break
             if len(chunk) != span:
                 decompressed = decompress_ese_value(chunk, max_output=span)
-                if decompressed is not None:
-                    chunk = decompressed
-                elif not chunk or 1 <= chunk[0] >> 3 <= 7:
-                    # WHY: chunks carry no compression flag; an id the format never assigned means short plain bytes.
+                if decompressed is None:
                     return None
+                chunk = decompressed
             out.append(chunk[:span])
             position = next_offset
         return b"".join(out)[:size]
