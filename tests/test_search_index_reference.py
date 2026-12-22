@@ -5,7 +5,9 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from rapidtriage.core.artifact_profiles import hoist_constant_blocks
 from rapidtriage.core.search_index.build import build_search_index, index_meta
 from rapidtriage.core.search_index.engine import (
     Budget,
@@ -20,13 +22,15 @@ from tests.search_index_fixture import write_analysis, write_kind
 class IndexedRowsCase(unittest.TestCase):
     """A run with one artifact output, indexed."""
 
-    def build(self, rows: list[dict[str, object]], kind: str = "sample") -> None:
+    def build(self, rows: list[dict[str, object]], kind: str = "sample", *, hoist: bool = False) -> None:
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.run_dir = Path(temp.name) / "run"
         self.run_dir.mkdir()
         rows = [{"artifact_type": "sample-row", "path": f"/ev/{index}.dat", **row} for index, row in enumerate(rows)]
-        self.summary = {"root": "/ev", "output_dir": str(self.run_dir), "outputs": {f"artifacts_{kind}": str(write_kind(self.run_dir, kind, rows))}}
+        rows, profiles = hoist_constant_blocks(rows) if hoist else (rows, None)
+        output = write_kind(self.run_dir, kind, rows, profiles=profiles)
+        self.summary = {"root": "/ev", "output_dir": str(self.run_dir), "outputs": {f"artifacts_{kind}": str(output)}}
         self.index = self.run_dir / INDEX_FILE_NAME
         self.result = build_search_index(self.run_dir, self.summary)
 
@@ -97,7 +101,44 @@ class PathQueryTests(IndexedRowsCase):
         self.assertEqual([row["path"] for row in self.query("type:sample-row")["rows"]], ["/a.txt", "/ev-copy/b.txt"])
 
 
+class DisclosureTests(IndexedRowsCase):
+    def warnings(self, q: str) -> str:
+        return "\n".join(self.query(q)["query"]["parsed"]["warnings"])
+
+    def test_a_keyword_of_a_kind_that_is_not_indexed_is_named(self) -> None:
+        self.build([{"details": {"message": "포트 4624 열림", "logon": "4624", "blob": "0a1b2c3d" * 4 + "ff", "when": "2024-05-01T10:22:33Z"}}])
+        for keyword, told in (
+            ("4624", "5자리 이하 숫자"), ('"2024-05-01"', "값 전체가 시각"), ("0a1b2c3d", "24자 이상 16진수"),
+            ("포트", ""), ("462400", ""), ("facade", ""), ("a1" * 32, ""),
+        ):
+            with self.subTest(keyword=keyword):
+                self.assertEqual("값 전체가" in self.warnings(keyword), bool(told))
+                self.assertIn(told, self.warnings(keyword))
+        self.assertIn("정규식", self.warnings("없는낱말"))
+        self.assertNotIn("정규식", self.warnings("포트"))
+
+    def test_a_value_all_rows_of_a_large_type_share_is_named(self) -> None:
+        rows = [{"details": {"message": f"행{index}", "vendor": "공통제조사", "parser_name": "숨은파서"}} for index in range(4)]
+        with mock.patch("rapidtriage.core.search_index.build_inputs.SMALL_TYPE_ROWS", 3):
+            self.build(rows, hoist=True)
+        self.assertEqual(self.found("행2"), [2])
+        self.assertEqual(self.found("공통제조사"), [])
+        self.assertIn("sample-row 유형의 모든 행에 있는 값(vendor)", self.warnings("공통제조"))
+        self.assertNotIn("모든 행", self.warnings("숨은파서") + self.warnings("행2"))
+
+    def test_an_outdated_index_gives_its_reasons_and_the_action(self) -> None:
+        self.build([{"details": {"message": "행"}}])
+        result = run_query(self.index, index_meta(self.index) or {}, QueryRequest(q="행"), budget=Budget(15), stale_reasons=["색인 형식이 바뀌었습니다"])
+        self.assertEqual((result["index"]["stale"], result["index"]["stale_reasons"]), (True, ["색인 형식이 바뀌었습니다"]))
+        self.assertTrue(any("색인 형식이 바뀌었습니다" in text and "다시 만드세요" in text for text in result["query"]["parsed"]["warnings"]))
+
+
 class FacetTests(IndexedRowsCase):
+    def test_a_facet_list_says_how_many_values_it_leaves_out(self) -> None:
+        self.build([{"details": {"user_name": f"user{index:02d}", "message": "행"}} for index in range(23)])
+        facets = self.query("행")["facets"]
+        self.assertEqual((len(facets["actor"]), facets["unlisted_values"]["actor"], facets["unlisted_values"]["domain"]), (20, 3, 0))
+
     def test_a_facet_count_equals_the_rows_its_filter_shows(self) -> None:
         names = ("Admin", "admin", "ADMIN", "admin", "bsh", "김경리")
         self.build([{"details": {"user_name": name, "computer": f"PC-{name}", "message": "행"}} for name in names])

@@ -16,6 +16,7 @@ from .values import ascii_lower
 MAX_GAPS = 500
 MAX_BUCKETS = 2000
 FACET_LIMITS = (("domain", 50), ("collection", 10), ("artifact_type", 30), ("actor", 20), ("computer", 20))
+TS_KIND_LIMIT = 30
 BUCKETS = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600, "6h": 21600, "1d": 86400, "1w": 604800}
 AUTO_BUCKETS = (60, 300, 900, 1800, 3600, 21600, 86400, 604800, 2592000)
 AUTO_MAX_BUCKETS = 240
@@ -60,13 +61,17 @@ def _merge_case(counter: Counter[str]) -> Counter[str]:
 
 def _facet_payload(counters: Mapping[str, Counter[str]], ts_kinds: Counter[str], *, exact: bool) -> dict[str, object]:
     payload: dict[str, object] = {"exact": exact}
+    unlisted: dict[str, int] = {}
     for name, limit in FACET_LIMITS:
         counter = _merge_case(counters[name]) if name in {"actor", "computer"} else counters[name]
-        ordered = sorted(counter.items(), key=lambda item: (-item[1], item[0]))[:limit]
-        payload[name] = [{"key": key, "count": count} for key, count in ordered]
-    ordered_kinds = sorted(((key, count) for key, count in ts_kinds.items() if count > 0), key=lambda item: (-item[1], item[0]))[:30]
-    payload["ts_kind"] = [{"key": key, "count": count} for key, count in ordered_kinds]
-    order = ["exact", "domain", "collection", "artifact_type", "ts_kind", "actor", "computer"]
+        ordered = sorted(counter.items(), key=lambda item: (-item[1], item[0]))
+        payload[name] = [{"key": key, "count": count} for key, count in ordered[:limit]]
+        unlisted[name] = max(0, len(ordered) - limit)
+    ordered_kinds = sorted(((key, count) for key, count in ts_kinds.items() if count > 0), key=lambda item: (-item[1], item[0]))
+    payload["ts_kind"] = [{"key": key, "count": count} for key, count in ordered_kinds[:TS_KIND_LIMIT]]
+    unlisted["ts_kind"] = max(0, len(ordered_kinds) - TS_KIND_LIMIT)
+    payload["unlisted_values"] = unlisted
+    order = ["exact", "domain", "collection", "artifact_type", "ts_kind", "actor", "computer", "unlisted_values"]
     return {key: payload[key] for key in order}
 
 
@@ -206,4 +211,4 @@ def find_gaps(connection: sqlite3.Connection, gap_seconds: int, tz: dt.timedelta
     return [{"start": ms_to_iso(int(a), tz), "end": ms_to_iso(int(b), tz), "seconds": (int(b) - int(a)) // 1000} for a, b in rows]
 
 
-EMPTY_FACETS = {"domain": [], "collection": [], "artifact_type": [], "ts_kind": [], "actor": [], "computer": []}
+EMPTY_FACETS = {"domain": [], "collection": [], "artifact_type": [], "ts_kind": [], "actor": [], "computer": [], "unlisted_values": {}}

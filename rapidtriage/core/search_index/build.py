@@ -287,6 +287,7 @@ def build_search_index(
             "skipped": dict(ctx.skipped),
             "skipped_fields": skipped_fields_payload(ctx.skipped_fields),
             "truncated_by_domain": truncated_by_domain(connection),
+            "shared_values": ctx.shared_values,
             "tokenizer": tokenizer,
         }
         write_meta(

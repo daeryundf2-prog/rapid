@@ -12,6 +12,7 @@ from pathlib import Path
 from ...files import CATEGORY_RULES
 from ..query import Group, Node, Not, QueryError, Term, Value, validate_regex
 from ..regex_guard import GuardedRegex
+from ..row_values import unindexed_value_note
 from ..schema import TOKENIZER_TRIGRAM
 from ..textutil import HASH_LENGTHS, fold, nfc, normalize_hash, path_key
 from .values import (
@@ -250,6 +251,8 @@ class Compiler:
             self.warn_letter_case(literal)
             if not negated and self.mode == "set":
                 self.ctx.text_terms.append((name, literal))
+                if note := unindexed_value_note(literal):
+                    self.ctx.warn(f"'{literal}': {note}")
             digest = normalize_hash(literal)
             if digest is not None:
                 # WHY: record digests are kept in search_hash and left out of the text index.
