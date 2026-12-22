@@ -130,6 +130,29 @@ def extract_hwp_text(path: Path) -> DocumentText:
 # --- HWPX ---------------------------------------------------------------------
 
 
+# WHY: KS X 6101 (OWPML), ParaList schema: characters that are elements inside the mixed content of a ``t`` element.
+_HWPX_TEXT_ELEMENTS = {"tab": "\t", "lineBreak": "\n", "hyphen": "-", "nbSpace": " ", "fwSpace": " "}
+
+
+def _hwpx_paragraph_text(paragraph: ET.Element) -> str:
+    """Text of the paragraph's own runs; paragraphs inside its tables, boxes and notes are paragraphs of their own."""
+    parts: list[str] = []
+    pending = list(reversed(paragraph))
+    while pending:
+        element = pending.pop()
+        name = element.tag.rsplit("}", 1)[-1]
+        if name == "p":
+            continue
+        if name != "t":
+            pending.extend(reversed(element))
+            continue
+        parts.append(element.text or "")
+        for child in element:
+            parts.append(_HWPX_TEXT_ELEMENTS.get(child.tag.rsplit("}", 1)[-1], ""))
+            parts.append(child.tail or "")
+    return "".join(parts)
+
+
 def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -> DocumentText:
     with ExitStack() as handles:
         stream = handles.enter_context(collection_index.open_content(path))
@@ -176,8 +199,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
             for paragraph in root.iter():
                 if not paragraph.tag.endswith("}p"):
                     continue
-                runs = [node.text or "" for node in paragraph.iter() if node.tag.endswith("}t")]
-                line = "".join(runs).strip()
+                line = _hwpx_paragraph_text(paragraph).strip()
                 if line:
                     texts.append(line)
         if not sections and "Preview/PrvText.txt" in names:

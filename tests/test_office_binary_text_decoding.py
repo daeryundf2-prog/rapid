@@ -122,6 +122,20 @@ class HwpxTests(unittest.TestCase):
         self.assertEqual((found.status, found.text), ("ok", "계약서\n열"))
         self.assertEqual([warning.split(":")[0] for warning in found.warnings], ["Contents/section3.xml"])
 
+    def test_text_goes_on_after_an_element_inside_it(self) -> None:
+        """KS X 6101, ParaList schema: ``t`` has mixed content; tab, lineBreak, hyphen, nbSpace and fwSpace stand for
+        characters, markpenBegin / markpenEnd, titleMark and the track change marks for none."""
+        body = "<hp:p><hp:run><hp:t>abc<hp:tab/>def<hp:lineBreak/>ghi<hp:nbSpace/>j<hp:fwSpace/>k 02<hp:hyphen/>555 계<hp:markpenBegin/>약<hp:markpenEnd/>서</hp:t></hp:run><hp:run><hp:t><hp:titleMark/>끝</hp:t></hp:run></hp:p>"
+        self.assertEqual(hwpx({"Contents/section0.xml": SECTION % body}).text, "abc\tdef\nghi j k 02-555 계약서끝")
+
+    def test_table_cells_are_separate_paragraphs_and_appear_once(self) -> None:
+        """KS X 6101: a table cell holds a subList with its own paragraphs, inside a run of the paragraph with the table."""
+        cell = "<hp:tc><hp:subList><hp:p><hp:run><hp:t>%s</hp:t></hp:run>%s</hp:p></hp:subList></hp:tc>"
+        inner = "<hp:run><hp:tbl><hp:tr>" + cell % ("안쪽", "") + "</hp:tr></hp:tbl></hp:run>"
+        table = "<hp:tbl><hp:tr>" + cell % ("010-1234", "") + cell % ("5678", inner) + "</hp:tr></hp:tbl>"
+        body = f"<hp:p><hp:run><hp:t>앞</hp:t>{table}<hp:t>뒤</hp:t></hp:run></hp:p><hp:p><hp:run>{table}</hp:run></hp:p>"
+        self.assertEqual(hwpx({"Contents/section0.xml": SECTION % body}).text.split("\n"), ["앞뒤", "010-1234", "5678", "안쪽", "010-1234", "5678", "안쪽"])
+
     def test_damaged_deflate_member_keeps_the_other_sections(self) -> None:
         """RFC 1951 3.2.3: a deflate block of type 11 is an error. The row says how many sections were not read."""
         body = SECTION % "<hp:p><hp:run><hp:t>%s</hp:t></hp:run></hp:p>"
