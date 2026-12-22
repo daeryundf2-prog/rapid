@@ -1,0 +1,229 @@
+"""Events of an artifact payload."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from pathlib import Path
+
+from ..artifact_profiles import iter_payload_records
+from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks
+from .context import MAX_CONTEXT_VALUE_LENGTH, _short, compact_event_context
+from .detail_events import _record_identity, iter_artifact_detail_events
+from .field_map import (
+    EVENTLOG_TYPES,
+    TIMELINE_AGGREGATE_TYPES,
+    TIMELINE_BUILD_STAMP_FIELDS,
+)
+from .inventory import MAX_SUMMARY_LENGTH, InventoryKeyTimes
+from .stats import TimelineStats
+from .times import normalize_event_time
+from .timezones import detect_evidence_timezone
+
+# What names one row under a shared key LastWrite (value, entry path, ...), first present wins.
+KEY_ROW_VALUE_FIELDS: tuple[str, ...] = ("application", "value_name", "name", "path", "raw_preview")
+
+
+# --- artifacts ---------------------------------------------------------------
+
+
+def extract_artifact_events(
+    payload: Mapping[str, object],
+    input_path: Path,
+    *,
+    stats: TimelineStats | None = None,
+) -> list[dict[str, object]]:
+    events: list[dict[str, object]] = []
+    inventory = InventoryKeyTimes()
+    kind = str(payload.get("kind", ""))
+    present_types = _payload_artifact_types(payload)
+    # JSONL-backed run payloads keep only a preview inline; stream every row
+    # (profile-expanded) from ``records_path`` instead. ``row_index`` matches
+    # the case DB's ``/artifacts/<row_index>`` locator.
+    for row_index, artifact in enumerate(iter_payload_records(payload, payload_path=input_path)):
+        artifact_type = str(artifact.get("artifact_type", "artifact"))
+        artifact_path = str(artifact.get("path", ""))
+        provider = str(artifact.get("provider", ""))
+        details = artifact.get("details")
+        if not isinstance(details, dict):
+            continue
+        if stats is not None:
+            if stats.evidence_timezone is None:
+                stats.evidence_timezone = detect_evidence_timezone(artifact_type, details)
+            stats.observe_row_truncation(kind, artifact_type, details)
+        superseded_by = TIMELINE_AGGREGATE_TYPES.get(artifact_type)
+        if superseded_by and present_types & set(superseded_by):
+            if stats is not None:
+                stats.aggregate_types_skipped[artifact_type] += 1
+            continue
+        if stats is not None:
+            for field_name in TIMELINE_BUILD_STAMP_FIELDS.get(artifact_type, ()):
+                if details.get(field_name) not in (None, "", 0):
+                    stats.build_stamp_fields[f"{artifact_type}.{field_name}"] += 1
+        # ``output`` + ``row_index`` name the run output row; ``input_file`` tells
+        # apart two inputs of one kind (the same row index in different exports).
+        source_record = {"output": f"artifacts_{kind}" if kind else "", "row_index": row_index, "input_file": str(input_path)}
+        for detail_event in iter_artifact_detail_events(artifact_type, details, stats=stats):
+            event_type = str(detail_event["event_type"])
+            declared_timezone = str(detail_event.get("timezone") or "")
+            normalized = normalize_event_time(
+                detail_event["timestamp"],
+                stats=stats,
+                event_type=event_type,
+                field_path=f"{artifact_type}.{detail_event['field_path']}",
+                timezone=declared_timezone,
+            )
+            if normalized is None:
+                continue
+            timestamp, timezone, source_timezone = normalized
+            if detail_event.get("scope") == "inventory":
+                inventory.add(
+                    artifact_type=artifact_type,
+                    details=details,
+                    detail_event=detail_event,
+                    timestamp=timestamp,
+                    timezone=timezone,
+                    kind=kind,
+                    provider=provider,
+                    source_record=source_record,
+                )
+                continue
+            context = compact_event_context(detail_event["context"], event_path=artifact_path)
+            identity = detail_event.get("identity") or _record_identity(details) or f"row={row_index}"
+            element_identity = str(detail_event.get("element_identity") or "")
+            event_details: dict[str, object] = {
+                "kind": kind,
+                "provider": provider,
+                "artifact_type": artifact_type,
+                "field_path": detail_event["field_path"],
+                "source_record": source_record,
+                **context,
+            }
+            if element_identity:
+                event_details["element"] = _short(element_identity, MAX_CONTEXT_VALUE_LENGTH)
+            if source_timezone:
+                event_details["source_timezone"] = source_timezone
+            if timezone in LOCAL_TIMEZONE_LABELS and not declared_timezone:
+                event_details["timezone_declared"] = False
+            elif timezone not in LOCAL_TIMEZONE_LABELS:
+                # Exact UTC instant as decimal 100 ns ticks (a string: JSON
+                # readers that use doubles would round an 18-digit integer).
+                ticks = event_timestamp_utc_ticks(timestamp)[0]
+                if ticks is not None:
+                    event_details["timestamp_utc_ticks"] = str(ticks)
+            event: dict[str, object] = {
+                "timestamp": timestamp,
+                "timestamp_kind": detail_event["timestamp_kind"],
+                "timezone": timezone,
+                "source": "artifacts",
+                "event_type": event_type,
+                "path": artifact_path,
+                "summary": _short(build_artifact_summary(artifact_type, artifact_path, context), MAX_SUMMARY_LENGTH),
+                "details": event_details,
+                "record_key": f"{artifact_path}|{identity}|{element_identity}",
+                "_scope": detail_event.get("scope") or "row",
+            }
+            if detail_event.get("scope") == "key":
+                value = next((details[name] for name in KEY_ROW_VALUE_FIELDS if details.get(name) not in (None, "")), "")
+                event["_key_row"] = {
+                    "artifact_type": artifact_type,
+                    **source_record,
+                    "value": _short(str(value), MAX_CONTEXT_VALUE_LENGTH),
+                }
+            extra_labels = [label for label in detail_event.get("extra_labels") or () if label != event["timestamp_kind"]]
+            if extra_labels:
+                event["labels"] = [event["timestamp_kind"], *dict.fromkeys(extra_labels)]
+                if stats is not None:
+                    stats.label_merges[event_type] += len(event["labels"]) - 1
+            events.append(event)
+    events.extend(inventory.events(stats))
+    return events
+
+
+def _payload_artifact_types(payload: Mapping[str, object]) -> set[str]:
+    summary = payload.get("summary")
+    counts = summary.get("artifact_type_counts") if isinstance(summary, Mapping) else None
+    if isinstance(counts, Mapping):
+        return {str(name) for name, count in counts.items() if count}
+    rows = payload.get("artifacts")
+    if isinstance(rows, list) and not (payload.get("records_path") or payload.get("records_file")):
+        return {str(row.get("artifact_type")) for row in rows if isinstance(row, Mapping)}
+    return set()
+
+
+# --- summaries / report ------------------------------------------------------
+
+
+def field_label(name: str, value: object) -> str:
+    return f"{name}={value}" if value not in (None, "") else ""
+
+
+def build_artifact_summary(artifact_type: str, artifact_path: str, context: Mapping[str, object]) -> str:
+    if artifact_type == "macos-knowledgec-event":
+        return " ".join(str(item) for item in ("KnowledgeC", context.get("stream"), context.get("bundle_id")) if item)
+    if artifact_type == "macos-unified-log-event":
+        return " · ".join(str(item) for item in (
+            "macOS 통합 로그", context.get("event_type"), context.get("process"), context.get("message"),
+        ) if item)
+    if artifact_type == "linux-journald-entry":
+        return f"journald #{context.get('sequence_number', '')}"
+    if artifact_type in EVENTLOG_TYPES:
+        label = "EventLog detection" if artifact_type == "eventlog-detection" else "EventLog event"
+        if context.get("recovery_candidate"):
+            label = f"EventLog recovery candidate ({context.get('record_state')}, not a live record)"
+        bits = [
+            field_label("id", context.get("event_id")),
+            str(context.get("event_category") or ""),
+            field_label("channel", context.get("channel")),
+            field_label("user", context.get("user_name") or context.get("target_user_name") or context.get("subject_user_name")),
+            field_label("src", context.get("source_ip")),
+            field_label("cmd", context.get("command_line") or context.get("script_block_text")),
+        ]
+        return f"{label}: {' '.join(bit for bit in bits if bit)}".strip()
+    if artifact_type == "recycle-bin-entry":
+        name = Path(artifact_path).name or artifact_path
+        original = str(context.get("original_path") or "")
+        payload = str(context.get("paired_payload_path") or "")
+        if context.get("recycle_body_status") == "missing":
+            body = "대응 본문 없음($R 없음, 내용 복원 불가)"
+        elif context.get("recycle_body_status") == "present":
+            body = f"대응 $R 본문 있음: {Path(payload).name or payload}"
+        else:
+            body = ""
+        bits = [name, original, f"— {body}" if body else ""]
+        return f"Artifact event: {artifact_type} {' '.join(bit for bit in bits if bit)}"
+    if artifact_type == "usb-setupapi-device-install-candidate":
+        bits = [
+            "SetupAPI device install section start:",
+            str(context.get("device_id") or Path(artifact_path).name),
+            f"— 원문 현지 시각 {context.get('section_start')}" if context.get("section_start") else "",
+            "(시간대 미확정: UTC 오프셋 없음)",
+        ]
+        return " ".join(bit for bit in bits if bit)
+    if artifact_type == "agent-message" and context.get("attribution"):
+        # omp records who initiated a turn; role ``user`` alone would read an agent-written prompt as typed.
+        return (f"Artifact event: {artifact_type} (role {context.get('role') or '-'}, "
+                f"attribution {context['attribution']}) {Path(artifact_path).name}")
+    if "ai_service" in context:
+        bits = [
+            str(context.get("ai_service") or "AI service"),
+            str(context.get("query_hint") or context.get("prompt_hint") or context.get("title") or context.get("url") or ""),
+        ]
+        return f"AI usage: {' '.join(bit for bit in bits if bit)}".strip()
+    if "url" in context:
+        return f"Artifact event: {artifact_type} {context['url']}"
+    if "source_url" in context:
+        return f"Artifact event: {artifact_type} {context['source_url']}"
+    if context.get("target_path"):
+        return f"Artifact event: {artifact_type} {context['target_path']}"
+    if context.get("executable_path"):
+        return f"Artifact event: {artifact_type} {context['executable_path']}"
+    if context.get("key_path"):
+        return f"Artifact event: {artifact_type} {context['key_path']}"
+    if "timeline_type" in context and str(context.get("timeline_type") or "").startswith("usn-"):
+        label = str(context.get("event_label") or context.get("timeline_type") or "USN timeline candidate")
+        path = str(context.get("path_candidate") or context.get("file_name") or "")
+        return f"{label} {path}".strip()
+    if "entry_name" in context:
+        return f"Artifact event: {artifact_type} {context['entry_name']}"
+    label = Path(artifact_path).name or artifact_path or artifact_type
+    return f"Artifact event: {artifact_type} {label}"
