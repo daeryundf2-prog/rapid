@@ -36,13 +36,39 @@ class ExecutionExportTests(unittest.TestCase):
     def bam(self, *literals: str) -> dict[str, object]:
         names = ("notepad.exe", "calc.exe")
         values = [(f"\\\\Device\\\\HarddiskVolume3\\\\Windows\\\\{name}", literal) for name, literal in zip(names, literals)]
-        (row,) = self.collect(SID_KEY, ("Version", "dword:00000001"), *values)
+        row = self.collect(SID_KEY, ("Version", "dword:00000001"), *values)[0]
         self.assertEqual(row["executable_path"], "\\Device\\HarddiskVolume3\\Windows\\notepad.exe")
         return row
 
     def test_bam_binary_value_starts_with_the_last_run_time(self) -> None:
         row = self.bam(binary(NEW_YEAR_2024))
         self.assertEqual((row["timestamp"], row["timestamp_source"]), ("2024-01-01T00:00:00+00:00", "bam_value_filetime"))
+
+    def test_each_program_value_is_a_row_as_in_a_hive(self) -> None:
+        later = (133_485_408_000_000_000 + 600_000_000).to_bytes(8, "little") + bytes(16)
+        app = "Microsoft.WindowsCalculator_8wekyb3d8bbwe"
+        rows = self.collect(
+            SID_KEY,
+            ("Version", "dword:00000001"),
+            ("SequenceNumber", "dword:00000009"),
+            ("\\\\Device\\\\HarddiskVolume3\\\\a.exe", binary(NEW_YEAR_2024)),
+            (app, binary(later)),
+            ("\\\\Device\\\\HarddiskVolume3\\\\c.com", binary(bytes(24))),
+        )
+        self.assertEqual(
+            [(row["executable_path"], row["timestamp"], row["user_sid"]) for row in rows],
+            [
+                ("\\Device\\HarddiskVolume3\\a.exe", "2024-01-01T00:00:00+00:00", "S-1-5-21-1-2-3-1001"),
+                (app, "2024-01-01T00:01:00+00:00", "S-1-5-21-1-2-3-1001"),
+                ("\\Device\\HarddiskVolume3\\c.com", "", "S-1-5-21-1-2-3-1001"),
+            ],
+        )
+        self.assertEqual(rows[1]["values"], {app: later.hex(), "Version": "1", "SequenceNumber": "9"})
+        self.assertEqual(len({row["bam_dam_row_manifest_hash"] for row in rows}), 3)
+
+    def test_key_without_programs_keeps_its_row(self) -> None:
+        (row,) = self.collect(SID_KEY, ("Version", "dword:00000001"))
+        self.assertEqual((row["executable_path"], row["timestamp"]), ("", ""))
 
     def test_time_of_another_program_is_not_used(self) -> None:
         for literal in (binary(bytes(24)), binary(NEW_YEAR_2024[:7]), "hex:00,1ff,00"):
