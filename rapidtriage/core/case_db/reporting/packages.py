@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 
+from ...report_markdown import markdown_code, markdown_line
 from ..constants import COURT_EXHIBIT_EXPORT_GAP_ID
 from ..helpers import nested_mapping_str, stable_payload_sha256
 
@@ -172,11 +173,11 @@ def render_case_db_report_markdown(
         blockers = profile.get("blockers") if isinstance(profile.get("blockers"), list) else []
         lines.extend(
             [
-                f"### {index}. {item.get('title') or item.get('target_citation_id') or 'report candidate'!s}",
+                f"### {index}. {markdown_line(item.get('title') or item.get('target_citation_id') or 'report candidate')}",
                 "",
                 f"- Review citation: `{item.get('review_citation_id', '')}`",
                 f"- Source citation: `{item.get('target_citation_id', '')}`",
-                f"- Source path: `{profile.get('source_path') or item.get('path') or ''}`",
+                f"- Source path: {markdown_code(profile.get('source_path') or item.get('path') or '')}",
                 f"- Review status: `{review.get('status', '')}` / verification `{review.get('verification_status', '')}`",
                 f"- Parser: `{profile.get('parser', '')}` version `{profile.get('parser_version', '')}` confidence `{profile.get('parser_confidence', '')}`",
                 f"- Source hash: `{profile.get('source_hash_status', 'missing')}`; locator: `{profile.get('source_locator_status', 'missing')}`",
@@ -218,7 +219,7 @@ def render_case_db_report_markdown(
     )
     for citation in citation_index[:item_preview_limit]:
         lines.append(
-            f"- `{citation.get('citation_id', '')}` {citation.get('role', '')}: {citation.get('copy_safe_citation', '')}"
+            f"- `{citation.get('citation_id', '')}` {citation.get('role', '')}: {markdown_line(citation.get('copy_safe_citation', ''))}"
         )
     if len(citation_index) > item_preview_limit:
         truncated = True

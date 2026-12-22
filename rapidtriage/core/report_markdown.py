@@ -10,6 +10,8 @@ differently in every format. Values are therefore encoded, never pasted:
   value starts or ends with a backtick or a space), so its content is literal.
 * :func:`markdown_text` backslash-escapes the inline markup characters of
   plain text (CommonMark backslash escapes).
+* :func:`markdown_line` does the same for a one-line field, so a line break in
+  the value cannot start a heading or a list entry of its own.
 
 :func:`inline_segments` is the matching reader the exporters use.
 """
@@ -48,6 +50,11 @@ def markdown_text(value: object) -> str:
         else:
             out.append(char)
     return "".join(out)
+
+
+def markdown_line(value: object) -> str:
+    """:func:`markdown_text` for a value that must stay on its line: control characters show as pictures."""
+    return markdown_text(str(value).translate(CONTROL_PICTURES))
 
 
 def inline_segments(value: str) -> list[tuple[str, str]]:
