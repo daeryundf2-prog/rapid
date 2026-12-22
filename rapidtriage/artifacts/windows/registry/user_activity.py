@@ -8,6 +8,7 @@ import struct
 from collections.abc import Mapping, Sequence
 
 from ....core.report_grade import as_mapping
+from ..._shared import parse_hex_bytes
 from .indicators import executable_hint, suspicious_value_flags
 from .values import clean_reg_value, decode_registry_sz, extract_utf16le_strings
 
@@ -265,21 +266,9 @@ def decode_rot13_registry_value_name(value: str) -> str:
 
 
 def reg_export_hex_to_bytes(value: str) -> bytes:
-    text = value.strip()
-    if not text.lower().startswith("hex"):
-        return b""
-    _, _, body = text.partition(":")
-    if not body:
-        return b""
-    cleaned = re.sub(r"[^0-9a-fA-F]", "", body)
-    if len(cleaned) < 2:
-        return b""
-    if len(cleaned) % 2:
-        cleaned = cleaned[:-1]
-    try:
-        return bytes.fromhex(cleaned)
-    except ValueError:
-        return b""
+    """Octets of a ``hex:`` literal, ``b""`` for another literal and when one of them is damaged."""
+    kind, _, body = value.strip().partition(":")
+    return parse_hex_bytes(body) if kind.lower().startswith("hex") else b""
 
 
 def export_mru_positions(lowered_key: str, values: Mapping[str, str]) -> dict[str, int]:

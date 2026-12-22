@@ -321,5 +321,55 @@ class AnsiExportTests(unittest.TestCase):
                 self.assertEqual((values["Path"], values["List"]), (path, items))
 
 
+class ShortIntegerTests(CollectorTestCase):
+    def test_integer_value_without_its_bytes_is_not_zero(self) -> None:
+        """regf "Key value": the data size may be 0 (value isn't set). REG_DWORD needs 4 bytes and REG_QWORD 8."""
+        root = Key("ROOT")
+        for name, value_type, data in (
+            ("dword-empty", REG_DWORD, b""),
+            ("dword-short", REG_DWORD, b"\x02\x00"),
+            ("big-endian-short", 5, b"\x02"),
+            ("qword-short", REG_QWORD, b"\x01\x02\x03\x04"),
+            ("dword", REG_DWORD, dword(2)),
+            ("big-endian", 5, b"\x00\x00\x00\x02"),
+            ("qword", REG_QWORD, struct.pack("<Q", 2**40)),
+        ):
+            root.value(name, value_type, data)
+        blob = HiveWriter().build(root)
+        for engine in engines():
+            with self.subTest(engine=engine):
+                hive = open_engine(blob, engine)
+                self.assertEqual(
+                    dict(hive.values_dict(hive.root)),
+                    {
+                        "dword-empty": b"",
+                        "dword-short": b"\x02\x00",
+                        "big-endian-short": b"\x02",
+                        "qword-short": b"\x01\x02\x03\x04",
+                        "dword": 2,
+                        "big-endian": 2,
+                        "qword": 2**40,
+                    },
+                )
+                hive.close()
+
+    def test_exported_integers(self) -> None:
+        """The same rule for the hex(4), hex(5) and hex(b) literals of a .reg export."""
+        from rapidtriage.artifacts.windows.registry_depth import decode_export_value
+
+        cases = {"hex(4):02,00,00,00": 2, "hex(5):00,00,00,02": 2, "hex(b):02,00,00,00,00,00,00,00": 2}
+        cases |= {"hex(4):": b"", "hex(5):02": b"\x02", "hex(b):02,00": b"\x02\x00"}
+        for literal, expected in cases.items():
+            with self.subTest(literal=literal):
+                self.assertEqual(decode_export_value(literal), expected)
+
+    def test_service_without_start_bytes_is_not_a_boot_service(self) -> None:
+        root = Key("ROOT")
+        root.path("Select").value("Current", REG_DWORD, dword(1))
+        root.path("ControlSet001\\Services\\Damaged").value("Start", REG_DWORD, b"").value("ImagePath", REG_SZ, sz("C:\\x.exe"))
+        (row,) = self.hive_rows("Windows/System32/config/SYSTEM", HiveWriter().build(root))["windows-service-config"]
+        self.assertEqual((row["start"], row["start_label"], row["autostart"]), (None, "", False))
+
+
 if __name__ == "__main__":
     unittest.main()

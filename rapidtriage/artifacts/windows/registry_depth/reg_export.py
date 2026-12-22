@@ -7,7 +7,11 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
-from ..._shared import hashed_source_or_refusal, unreadable_source_record
+from ..._shared import (
+    hashed_source_or_refusal,
+    parse_hex_bytes,
+    unreadable_source_record,
+)
 from .constants import MAX_EXPORT_BYTES, MAX_EXPORT_VALUE_CHARS
 from .rows import DepthStats
 from .sources import ExportKeySource
@@ -60,12 +64,9 @@ def decode_export_value(raw: str, *, ansi: bool = False) -> object:
             return value
     if lowered.startswith("hex"):
         type_text, _, body = value.partition(":")
-        cleaned = re.sub(r"[^0-9a-fA-F]", "", body)
-        cleaned = cleaned[: len(cleaned) - (len(cleaned) % 2)]
-        try:
-            data = bytes.fromhex(cleaned)
-        except ValueError:
-            return b""
+        data = parse_hex_bytes(body)
+        if not data and body.strip(" ,\\"):
+            return value  # a damaged octet: the literal is kept, not regrouped into other bytes
         value_type = type_text[4:-1] if type_text.casefold().startswith("hex(") else ""
         if ansi and value_type in {"1", "2", "7"}:
             data = data.decode("cp949", errors="replace").encode("utf-16-le")
@@ -74,10 +75,12 @@ def decode_export_value(raw: str, *, ansi: bool = False) -> object:
         if value_type == "7":
             even = data[: len(data) - (len(data) % 2)]
             return [item for item in even.decode("utf-16-le", errors="replace").split("\x00") if item]
-        if value_type.casefold() == "b":
+        if value_type.casefold() == "b" and len(data) >= 8:
             return int.from_bytes(data[:8], "little")
-        if value_type == "4":
+        if value_type == "4" and len(data) >= 4:
             return int.from_bytes(data[:4], "little")
+        if value_type == "5" and len(data) >= 4:
+            return int.from_bytes(data[:4], "big")
         return data
     return value
 

@@ -93,16 +93,17 @@ def decode_native_registry_name(raw: bytes, *, compressed: bool) -> tuple[str, s
 
 
 def decode_registry_value_data(value_type: int, raw: bytes) -> object:
+    """Value data by its type; an integer whose bytes are not all there stays the bytes it has, never 0."""
     if value_type in (1, 2, 6):
         return decode_registry_sz(raw)
     if value_type == 7:
         text = raw[: len(raw) - (len(raw) % 2)].decode("utf-16-le", errors="replace")
         return [item for item in text.split("\x00") if item]
-    if value_type == 4:
+    if value_type == 4 and len(raw) >= 4:
         return int.from_bytes(raw[:4], "little")
-    if value_type == 5:
+    if value_type == 5 and len(raw) >= 4:
         return int.from_bytes(raw[:4], "big")
-    if value_type == 11:
+    if value_type == 11 and len(raw) >= 8:
         return int.from_bytes(raw[:8], "little")
     return raw
 
@@ -128,6 +129,10 @@ def registry_signed_dword(value: object) -> int | None:
     if not isinstance(value, int):
         return None
     return value - 0x100000000 if value & 0x80000000 else value
+
+
+def registry_int(value: object) -> int | None:
+    return value if isinstance(value, int) else None
 
 
 def registry_unix_time_iso(value: object) -> str:

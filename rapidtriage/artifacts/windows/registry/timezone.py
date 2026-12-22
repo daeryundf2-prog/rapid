@@ -11,7 +11,7 @@ from ....core.models import ArtifactRecord
 from ..registry_depth import iter_export_keys, read_export_lines
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .hive_rows import NativeHiveRowContext
-from .values import registry_signed_dword, registry_text
+from .values import registry_int, registry_signed_dword, registry_text
 
 TIMEZONE_EXPORT_KEY_PATTERN = re.compile(
     r"\\(?P<control_set>ControlSet\d{3}|CurrentControlSet)\\Control\\TimeZoneInformation$", re.IGNORECASE
@@ -64,7 +64,7 @@ def timezone_fields(values: Mapping[str, object]) -> dict[str, object]:
         "daylight_bias_minutes": registry_signed_dword(values.get("DaylightBias")),
         "standard_start": timezone_transition_rule(values.get("StandardStart")),
         "daylight_start": timezone_transition_rule(values.get("DaylightStart")),
-        "dynamic_daylight_time_disabled": values.get("DynamicDaylightTimeDisabled"),
+        "dynamic_daylight_time_disabled": registry_int(values.get("DynamicDaylightTimeDisabled")),
         "utc_offset": utc_offset,
         "utc_offset_minutes": offset_minutes,
         "bias_semantics": "Bias = UTC − 현지시각(분). UTC 오프셋은 −ActiveTimeBias(없으면 −Bias)",

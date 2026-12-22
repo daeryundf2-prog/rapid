@@ -11,6 +11,7 @@ from .indicators import executable_hint, suspicious_value_flags
 from .values import (
     filetime_to_iso_ticks,
     registry_filetime_from_bytes,
+    registry_int,
     registry_text,
     registry_unix_time_iso,
 )
@@ -43,7 +44,7 @@ def software_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRec
                 "display_version": registry_text(values.get("DisplayVersion")),
                 "edition_id": registry_text(values.get("EditionID")),
                 "current_build": registry_text(values.get("CurrentBuild") or values.get("CurrentBuildNumber")),
-                "ubr": values.get("UBR"),
+                "ubr": registry_int(values.get("UBR")),
                 "registered_owner": registry_text(values.get("RegisteredOwner")),
                 "registered_organization": registry_text(values.get("RegisteredOrganization")),
                 "install_date": registry_unix_time_iso(values.get("InstallDate")),
@@ -64,8 +65,8 @@ def software_hive_records(context: NativeHiveRowContext) -> Iterable[ArtifactRec
             fields={
                 "sid": str(profile.name),
                 "profile_image_path": registry_text(values.get("ProfileImagePath")),
-                "state": values.get("State"),
-                "flags": values.get("Flags"),
+                "state": registry_int(values.get("State")),
+                "flags": registry_int(values.get("Flags")),
                 "local_profile_load_time": load_time,
             },
             timestamp=load_time or profile.last_written_at,
