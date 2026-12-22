@@ -30,8 +30,9 @@ def is_other_mftecmd_output(fields: Mapping[str, object]) -> bool:
 
 
 def mftecmd_time_fields(fields: Mapping[str, object]) -> dict[str, object]:
-    """``si_*``/``fn_*`` times and the timestomping comparison of one $MFT row, empty for rows of another tool.
+    """``si_*``/``fn_*`` times and their comparison of one $MFT row, empty for rows of another tool.
 
+    The row is read without the $J export, so it makes no claim about time stomping (rule ``ntfs.si_before_fn`` joins them).
     A row of an alternate stream repeats the times of its host file's row, so it gets none.
     """
     if "useczeros" not in fields or str(first_value(fields, "isads")).lower() == "true":
@@ -55,8 +56,6 @@ def mftecmd_time_fields(fields: Mapping[str, object]) -> dict[str, object]:
         **({"fn_times_same_as_si": same} if same else {}),
         **({"si_created_before_fn": earlier == "true"} if earlier in {"true", "false"} else {}),
         "timestamp_stomping_analysis": analysis,
-        "time_stomping_suspected": bool(analysis["suspected"]),
-        "risk_flags": analysis["risk_flags"],
     }
 
 
