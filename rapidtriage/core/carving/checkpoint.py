@@ -15,6 +15,7 @@ from .scan import SCAN_OVERLAP_BYTES
 from .signatures import SIGNATURE_KINDS, STATUS_REJECTED, CarvingError, CarvingSignature
 from .sources import (
     SCAN_CHUNK_BYTES,
+    SourceInventory,
     _directory_identity,
     _entry_identity,
     _hash_window,
@@ -64,12 +65,10 @@ def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError) -> 
 
 
 def _load_checkpoint(
-    checkpoint_path: Path, fingerprint: str, root: Path,
-    source_stamps: dict[str, _SourceStamp | None], max_scan_bytes: int, source_errors: dict[str, str],
-    extensions: set[str], max_candidates: int, extract: bool, visited_directories: set[Path],
-    directory_errors: dict[str, dict[str, object]],
-    pending_entry_ids: dict[str, dict[str, int] | None], non_sources: set[str],
+    checkpoint_path: Path, fingerprint: str, root: Path, inventory: SourceInventory,
+    *, max_scan_bytes: int, extensions: set[str], max_candidates: int, extract: bool,
 ) -> dict[str, object]:
+    source_stamps, pending_entry_ids = inventory.stamps, inventory.pending_entry_ids
     try:
         state = json.loads(checkpoint_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError) as exc:
@@ -111,11 +110,11 @@ def _load_checkpoint(
     for name, error in pending.items():
         path = Path(name)
         recorded_identity = error.get("identity") if isinstance(error, dict) else None
-        if path not in visited_directories or not recorded_identity or recorded_identity != _directory_identity(path):
+        if path not in inventory.visited_directories or not recorded_identity or recorded_identity != _directory_identity(path):
             raise CarvingError(f"cannot resume: cannot verify input directory: {path}")
         if error.get("allow_discovery") is True:
             pending_dirs.add(path)
-    for name, current_error in directory_errors.items():
+    for name, current_error in inventory.directory_errors.items():
         path = Path(name)
         current_error["allow_discovery"] = path in pending_dirs or not pending_dirs.isdisjoint(path.parents)
     # WHY: Only a previously unenumerated subtree can reveal new source records on resume.
@@ -127,11 +126,11 @@ def _load_checkpoint(
         raise CarvingError("cannot resume: invalid pending source identities")
     reclassified = set()
     for key in recorded:
-        if recorded[key] is None and key in missing and (key in source_stamps or key in non_sources):
+        if recorded[key] is None and key in missing and (key in source_stamps or key in inventory.non_sources):
             current_id = pending_entry_ids[key] if key in pending_entry_ids else _entry_identity(root / key)
             if not current_id or previous_ids.get(key) != current_id:
                 raise CarvingError(f"cannot resume: cannot verify pending input source: {root / key}")
-            if key in non_sources:
+            if key in inventory.non_sources:
                 reclassified.add(key)
         elif key not in source_stamps or recorded[key] != source_stamps[key]:
             raise CarvingError(f"cannot resume: input source changed: {root / key}")
@@ -166,7 +165,7 @@ def _load_checkpoint(
             if key in completed or isinstance(exc, FileNotFoundError):
                 raise CarvingError(f"cannot resume: cannot verify input source {path}: {exc}") from exc
             # WHY: A pending source keeps its checkpoint digest so a later retry can detect changed bytes.
-            source_errors[key] = f"read-error:{exc}"
+            inventory.errors[key] = f"read-error:{exc}"
             continue
         except CarvingError as exc:
             raise CarvingError(f"cannot resume: cannot verify input source {path}: {exc}") from exc
@@ -318,7 +317,7 @@ def _write_checkpoint(
     fingerprint: str,
     *,
     root: Path,
-    source_stamps: dict[str, _SourceStamp | None],
+    inventory: SourceInventory,
     scanned_hashes: dict[str, str],
     completed_sources: set[str],
     entries: Sequence[dict[str, object]],
@@ -327,17 +326,15 @@ def _write_checkpoint(
     scanned_bytes: int,
     complete: bool = False,
     generation: str,
-    directory_errors: dict[str, dict[str, object]],
-    pending_entry_ids: dict[str, dict[str, int] | None],
 ) -> None:
     state = {
         "schema": CARVE_CHECKPOINT_SCHEMA,
         "generation": generation,
         "config_fingerprint": fingerprint,
         "root": str(root),
-        "source_stamps": source_stamps,
-        "directory_errors": directory_errors,
-        "pending_entry_ids": pending_entry_ids,
+        "source_stamps": inventory.stamps,
+        "directory_errors": inventory.directory_errors,
+        "pending_entry_ids": inventory.pending_entry_ids,
         "scanned_sha256": scanned_hashes,
         "complete": complete,
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),

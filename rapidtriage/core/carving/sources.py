@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import os
 import stat
 import unicodedata
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypedDict
 
@@ -43,14 +45,6 @@ def _hash_window(handle, remaining: int, *, copy_to=None) -> str:
             raise OSError("short write in carving verification spool")
         remaining -= len(chunk)
     return digest.hexdigest()
-
-
-def iter_carving_sources(
-    root: Path, *, on_error: Callable[[OSError], None] | None = None,
-    visited: set[Path] | None = None, exclude_dir: Path | None = None,
-) -> Iterable[Path]:
-    for path, _ in _iter_carving_entries(root, on_error=on_error, visited=visited, exclude_dir=exclude_dir):
-        yield path
 
 
 def _iter_carving_entries(
@@ -171,3 +165,58 @@ def _source_stamp(info: os.stat_result, path: Path) -> _SourceStamp:
     if path.is_symlink():
         stamp["link_target"] = os.readlink(path)
     return stamp
+
+
+@dataclass
+class SourceInventory:
+    """What one walk of the source tree found; keys are paths relative to the source root."""
+
+    paths: list[Path] = field(default_factory=list)
+    stamps: dict[str, _SourceStamp | None] = field(default_factory=dict)
+    errors: dict[str, str] = field(default_factory=dict)
+    pending_entry_ids: dict[str, dict[str, int] | None] = field(default_factory=dict)
+    non_sources: set[str] = field(default_factory=set)
+    visited_directories: set[Path] = field(default_factory=set)
+    directory_errors: dict[str, dict[str, object]] = field(default_factory=dict)
+
+
+def enumerate_sources(
+    source_root: Path, *, extensions: set[str], generated: set[Path], extract_dir: Path | None
+) -> SourceInventory:
+    """List and stamp the source files, leaving out ``generated`` files and everything in ``extract_dir``."""
+    inventory = SourceInventory()
+
+    def enumeration_failed(exc: OSError) -> None:
+        path = Path(exc.filename)
+        inventory.visited_directories.add(path)
+        inventory.directory_errors[str(path)] = {
+            "reason": f"enumeration-error:{exc}",
+            "identity": _directory_identity(path),
+            "allow_discovery": True,
+        }
+
+    for path, entry in _iter_carving_entries(
+        source_root, on_error=enumeration_failed, visited=inventory.visited_directories,
+        exclude_dir=extract_dir, include_directory_links=True,
+    ):
+        if path in generated or (extract_dir is not None and path.is_relative_to(extract_dir)):
+            continue
+        if extensions and path.suffix.lower() not in extensions:
+            continue
+        key = _source_key(path, source_root)
+        try:
+            info = path.stat()
+            if not stat.S_ISREG(info.st_mode):
+                inventory.non_sources.add(key)
+                continue
+            inventory.stamps[key] = _source_stamp(info, path)
+        except OSError as exc:
+            if exc.errno in (errno.ENOENT, errno.ENOTDIR, errno.ELOOP) and path.is_symlink():
+                inventory.non_sources.add(key)
+                continue
+            inventory.pending_entry_ids[key] = _entry_identity(path, entry)
+            inventory.stamps[key] = None
+            inventory.errors[key] = f"stat-error:{exc}"
+        inventory.paths.append(path)
+    inventory.paths.sort(key=lambda p: str(p).lower())
+    return inventory
