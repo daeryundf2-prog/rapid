@@ -82,7 +82,7 @@ DOCUMENT_STATUS_TEXT = {
     "audio": "음성",
     "binary-rejected": "비인쇄 문자 비율 초과",
     "database": "데이터베이스",
-    "document": "설정·마크업 문서",
+    "document": "설정·로그·마크업 파일",
     "email": "메일 보관 파일",
     "empty": "빈 첨부",
     "encrypted": "암호화",

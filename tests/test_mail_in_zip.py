@@ -146,7 +146,7 @@ class MailInZipTests(unittest.TestCase):
         self.assertEqual([item["status"] for item in result.attachments], ["ok", "ok"])
 
     def test_documents_of_an_attached_zip_are_read_and_the_rest_is_counted(self) -> None:
-        inner = write_zip(self.root.parent / "inner.zip", {"폴더/조건.docx": docx_bytes("압축 안 문구"), "a.png": b"\x89PNG"})
+        inner = write_zip(self.root.parent / "inner.zip", {"폴더/조건.docx": docx_bytes("압축 안 문구"), "a.png": b"\x89PNG", "app.log": b"x"})
         locked = write_zip(self.root.parent / "locked.zip", {"b.docx": docx_bytes("잠긴 문구")})
         encrypt_flag(locked)
         source = self.root / "m.eml"
@@ -159,6 +159,7 @@ class MailInZipTests(unittest.TestCase):
                 "자료.zip": "ok",
                 "자료.zip::폴더/조건.docx": "ok",
                 "자료.zip::a.png": "image",
+                "자료.zip::app.log": "document",
                 "잠김.zip": "no-text",
                 "잠김.zip::b.docx": "encrypted",
             },

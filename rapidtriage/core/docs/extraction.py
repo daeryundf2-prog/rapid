@@ -32,7 +32,7 @@ from ..doc_text import finalize as finalize_document_text
 from ..mail_decoding import is_attachment_part
 from ..memory_file import MemoryFile
 from ..zip_members import ARCHIVED_SOURCE_SEPARATOR, zip_entry_name
-from .archive_members import EncryptedMemberError, ZipDocuments
+from .archive_members import ARCHIVED_DOC_EXTS, EncryptedMemberError, ZipDocuments
 from .formats import (
     HANCOM_OOXML_KINDS,
     HTML_EXTS,
@@ -213,7 +213,9 @@ def _extract_attached_zip(
                 label = f"{name}{ARCHIVED_SOURCE_SEPARATOR}{member}"
                 kind, nested = suffix.lstrip("."), []
                 reason = refusal_reason(info)
-                if info.flag_bits & 0x1:
+                if suffix in SUPPORTED_DOC_EXTS - ARCHIVED_DOC_EXTS:
+                    result = DocumentText("", status="document", reason="압축 파일 안의 설정·로그·마크업 파일은 색인하지 않음")
+                elif info.flag_bits & 0x1:
                     result = DocumentText("", status="encrypted", encrypted=True, reason=ENCRYPTED_ENTRY_MESSAGE)
                 elif reason is not None or info.file_size > budget or len(entries) >= MAX_ZIP_TEXT_MEMBER_COUNT:
                     result = DocumentText("", status="too-large", reason=reason or "첨부 압축 파일의 읽기 한도 초과")
