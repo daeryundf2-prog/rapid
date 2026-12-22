@@ -127,7 +127,7 @@ class ImageAndScanContract(unittest.TestCase):
         with (
             patch.dict(os.environ, env), patch.dict(run.RUN_PROFILES, {"seizure": profile}),
             patch("rapidtriage.core.docs.all_providers", return_value=[provider]),
-            patch.object(artifacts, "get_artifact_collector", {provider.name: provider}.__getitem__),
+            patch.object(artifacts.collection, "get_artifact_collector", {provider.name: provider}.__getitem__),
             patch.object(e01, "native_e01_available", return_value=True),
             patch.object(e01_native, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
             patch.object(e01_native, "NTFS", return_value=fs),

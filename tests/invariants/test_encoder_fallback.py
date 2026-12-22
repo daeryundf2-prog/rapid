@@ -25,7 +25,7 @@ class EncoderFallbackContract(unittest.TestCase):
 
         def collect(name, kernels):
             path = base / f"{name}.jsonl"
-            with patch.object(artifacts, "_native_row_kernels", return_value=kernels):
+            with patch.object(artifacts.streaming, "_native_row_kernels", return_value=kernels):
                 result = artifacts.run_artifact_collection(
                     source, kind="eventlog", records_path=path, use_cache=False,
                     collector_options={"evtx_engine": "python"},
