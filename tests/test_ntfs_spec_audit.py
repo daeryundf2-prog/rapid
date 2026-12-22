@@ -234,5 +234,19 @@ class UsnReferenceTests(unittest.TestCase):
         self.assertEqual((found["path_candidate"], found["parent_file_reference_number"]), ("", ""))
 
 
+    def test_record_number_of_a_change_record_is_the_mft_record(self) -> None:
+        """MS FILE_REFERENCE: 48 bits of record number, 16 bits of sequence number; the row and its $MFT row name the same record."""
+        reference = synth.reference(40, 7)
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "$MFT").write_bytes(synth.build_mft([synth.MftSpec(40, sequence=7, names=[("a.txt", synth.WIN32, USERS)])]))
+            Path(tmp, "$J").write_bytes(synth.usn_v2("a.txt", 0x8000, reference, USERS, 8, synth.ticks(1)))
+            rows = {row.artifact_type: row.details for row in filesystem.collect_native_ntfs_artifacts(Path(tmp))}
+        usn, mft = rows["usn-record"], rows["mft-record"]
+        self.assertEqual((usn["record_number"], usn["sequence_number"], usn["file_reference_number"]), ("40", 7, str(reference)))
+        self.assertEqual((usn["record_number"], usn["sequence_number"]), (mft["record_number"], mft["sequence_number"]))
+        self.assertEqual((usn["source_viewer_locator"]["frn"], mft["source_viewer_locator"]["frn"]), (str(reference), str(reference)))
+        self.assertIn(f"FRN {reference} ", usn["source_viewer_locator"]["source_citation"])
+
+
 if __name__ == "__main__":
     unittest.main()

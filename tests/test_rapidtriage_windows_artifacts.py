@@ -4598,7 +4598,7 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertEqual(mft_locator["viewer"], "ntfs-mft-record")
             self.assertEqual(mft_locator["record_locator_type"], "mft-file-record")
             self.assertEqual(mft_locator["record_number"], "0")
-            self.assertEqual(mft_locator["frn"], "0")
+            self.assertEqual(mft_locator["frn"], str(3 << 48))
             self.assertEqual(mft_locator["parent_frn_record_number"], 5)
             self.assertEqual(mft_locator["sequence"], 3)
             self.assertEqual(mft_locator["record_offset"], 0)
