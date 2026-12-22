@@ -60,7 +60,7 @@
 
 통합 검증(2026-10-14): `python -m unittest discover -s tests` 전체, ruff, vulture(80), compileall, `scripts/check-doc-refs.py`, `scripts/update-api-snapshot.py`(경로 변화 없음), `git diff --check`, 변경 파일 NUL/CRLF 검사. 출력 샘플 5종은 `scripts/update-output-samples.py`로 재생성(호스트 의존 값 `source_file_ctime`·호스트 속성은 테스트 정규화에서 마스킹).
 
-API 계약(통합 단계): `/tree` kind 노드의 `collection_status`·`skip_reasons`·`skipped_row_count` 전달, 리뷰 docs 로케이터 `/candidates/<n>`, `/files` NTFS 조인에 `$SI`/`$FN` 시각·`is_deleted`·`attributes`, `/docs` `candidates` 페이지와 `matched` 필터(`matched=1` = 이전 `results`), `canonical_run_case`의 `legacy_run_case_ids()` 확인 — `docs/plans/analysis-workbench-p1-2026-10-12.md` §3.3, `tests/test_parser_quality_integration.py`.
+API 계약(통합 단계): `/tree` kind 노드의 `collection_status`·`skip_reasons`·`skipped_row_count` 전달, 리뷰 docs 로케이터 `/candidates/<n>`, `/files` NTFS 조인에 `$SI`/`$FN` 시각·`is_deleted`·`attributes`, `/docs` `candidates` 페이지와 `matched` 필터(`matched=1` = 이전 `results`), `canonical_run_case`의 `legacy_run_case_ids()` 확인 — analysis-workbench-p1-2026-10-12(삭제된 계획, git 이력) §3.3, `tests/test_parser_quality_integration.py`.
 
 남은 일:
 - Prefetch 출력 크기(실데이터 약 1 GB): 참조 경로 전수 보존의 대가 — 행 분리 또는 별도 JSONL 필요.
@@ -102,7 +102,7 @@ R2-A(아티팩트)·R2-B(코어·케이스 DB)·R2-C(성능) 변경 위에서 �
 
 통합 단계 변경:
 - 출력 샘플: `manifest-windows-artifacts.json` 재생성. 불일치는 비결정적 순서가 아니었다 — 이전 샘플의 LNK `embedded_paths`에 두 StringData 문자열이 제어 문자(0x18)로 붙은 값(`...Case Notes.docx\u0018C:\Users\alice\Documents`)이 들어 있었고, R2-A가 경로 스캔을 제어 문자에서 끊도록 고쳐 두 경로로 나뉘었다(정렬된 집합이라 순서는 결정적). 그 밖에 `machine_id_encoding`, EVTX 절단 공개 필드(`text_truncated_*`, `payload_truncated_rows`, `triage_text_limits`), `stale_below_first_record_count` 추가.
-- API `/files`: `scope=candidates|inventory`(기본 candidates), 두 scope 모두 `category` 필터, `candidate_count`/`inventory_count`(없으면 `null` + `inventory_note`), 고른 목록만 응답에 싣는다. NTFS 조인 뒤 `recovery.deletion_state`(inventory 행은 `deletion_state`)를 최종 `is_deleted`에 맞춘다(allocated/deleted/unknown만 갱신). `/tree` inventory 범주 노드("기타")에 `scope:"inventory"`. 계약은 `docs/plans/analysis-workbench-p1-2026-10-12.md` §3.3, 스키마는 `docs/rapidtriage-output-schemas.md` `files`, 테스트 `tests/test_parser_quality_integration.py`(`FilesInventoryScopeTests`, `test_join_keeps_deletion_state_in_step_with_is_deleted`). OpenAPI 스냅숏은 경로 변화 없음.
+- API `/files`: `scope=candidates|inventory`(기본 candidates), 두 scope 모두 `category` 필터, `candidate_count`/`inventory_count`(없으면 `null` + `inventory_note`), 고른 목록만 응답에 싣는다. NTFS 조인 뒤 `recovery.deletion_state`(inventory 행은 `deletion_state`)를 최종 `is_deleted`에 맞춘다(allocated/deleted/unknown만 갱신). `/tree` inventory 범주 노드("기타")에 `scope:"inventory"`. 계약은 analysis-workbench-p1-2026-10-12(삭제된 계획, git 이력) §3.3, 스키마는 `docs/rapidtriage-output-schemas.md` `files`, 테스트 `tests/test_parser_quality_integration.py`(`FilesInventoryScopeTests`, `test_join_keeps_deletion_state_in_step_with_is_deleted`). OpenAPI 스냅숏은 경로 변화 없음.
 
 남은 일(2라운드 이후):
 - 아티팩트 단계 제공자 프로세스 풀: 여전히 GIL 아래 스레드 8개(스레드 시간 4,262 s / 단계 594 s). 행 순서·ID 불변 조건으로 설계 필요.

@@ -2,7 +2,6 @@
 
 [![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue.svg?style=flat-square&logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-005571?style=flat-square&logo=fastapi)](https://fastapi.tiangolo.com/)
-[![Taxonomy](https://img.shields.io/badge/Taxonomy-51%20Targets-brightgreen.svg?style=flat-square)](docs/)
 [![Architecture: Local-First](https://img.shields.io/badge/Architecture-Local--First%20DFIR-orange.svg?style=flat-square)](rapidtriage/)
 
 > **Local-First Digital Forensic Triage Workbench & Evidentiary Analysis Pipeline**  
@@ -17,7 +16,6 @@ E01/Ex01 워크플로우 산출물, 마운트된 이미지, RAW/가상 디스크
 
 - `rapidtriage/`
 - `rapidtriage/web/static/`
-- `docs/rapidforensic-*`
 - `docs/rapidtriage-*`
 - `scripts/`
 - `tests/`
@@ -28,25 +26,10 @@ Rapid는 현재 로컬 triage, 샘플 케이스, 마운트/추출된 증거 폴�
 문서 검색, 브라우저/AI 사용 흔적, Windows 아티팩트 중심 수집 workflow,
 리뷰 상태, 보고서 후보 생성까지는 사용할 수 있습니다.
 
-다만 AXIOM, EnCase, Nuix, Maestro WISDOM 같은 상용 포렌식 제품을 대체한다고
-주장할 단계는 아닙니다. 내부 구현과 검증 패키지는 많이 확장되었지만, 실제
-Windows E01 검증, trusted-tool row diff, 독립 검증, 서명된 설치파일,
-notarization, 대용량 실장비 스트레스 증거가 아직 필요합니다.
-
-| 항목 | 현재 증거 |
-| --- | --- |
-| 사용자 노출 forensic target | 51개 taxonomy target covered |
-| collector surface | 23개 |
-| artifact type literal | 약 190개 |
-| 내부 validation package | 120/120 연결 |
-| 내부 readiness score | 최신 Mac-local 증거 기준 90/100 |
-| commercial-grade gate | 0/120, 의도적으로 차단 |
-| 상용급 claim | 금지, `commercial_claim_allowed=false` |
-
-관련 문서:
-
-- [Commercial parity backlog](docs/rapidtriage-commercial-parity-backlog.md)
-- [Known limitations](docs/rapidtriage-known-limitations.md)
+다만 상용 포렌식 제품을 대체한다고 주장할 단계는 아닙니다. 실제 Windows E01
+검증, 다른 도구와의 행 단위 비교, 독립 검증, 서명된 설치파일이 아직 필요합니다.
+수집기별로 못 읽는 것과 검증하지 않은 것은
+[Known limitations](docs/rapidtriage-known-limitations.md)에 적습니다.
 
 ## 누구를 위한 도구인가
 
@@ -172,7 +155,7 @@ rapidtriage sample --run --overwrite
 8. 원본 preview와 citation metadata를 확인한 뒤 결과를 신뢰합니다.
 9. 리뷰 상태를 부여합니다: relevant, needs-review, excluded, include-in-report.
 10. 보고서 후보와 제출 bundle을 생성합니다.
-11. validation/readiness check를 실행하고 limitation을 보존합니다.
+11. 다른 도구와 비교하고 limitation을 보존합니다.
 
 ## 주요 CLI 명령
 
@@ -196,9 +179,6 @@ rapidtriage sample --run --overwrite
 | 리뷰 상태 부여 | `rapidtriage case-review <case.db> --case-id CASE-001 --target-type indexed_document --target-id 1 --status relevant` |
 | 보고서 후보 export | `rapidtriage case-db-report <case.db> --case-id CASE-001 --output report-candidates.json` |
 | 제출 bundle 생성 | `rapidtriage bundle <case-json> --allowed-root <evidence-root> --output-dir <bundle-dir>` |
-| taxonomy audit | `rapidtriage taxonomy-audit --strict` |
-| validation package | `rapidtriage validation --output-dir ./rapidtriage-validation --overwrite` |
-| commercial readiness | `rapidtriage commercial-readiness --json` |
 
 전체 명령 목록은 다음으로 확인합니다.
 
@@ -269,7 +249,7 @@ MD5, SHA-1, SHA-256과 기존 픽셀 처리 방식을 재현합니다. 오디오
 - timestamp anomaly 후보
 - bounded extraction과 copy manifest
 - E01/Ex01, RAW, virtual disk, archive, mounted-image workflow
-- hash cache, known-good/NSRL index, duplicate detection, large-case readiness
+- hash cache, known-good/NSRL index, duplicate detection
 
 ### Windows 아티팩트
 
@@ -335,11 +315,9 @@ UI는 일반 탐색기가 아니라 포렌식 리뷰 흐름에 맞추는 중입�
 - `docs.json`
 - `artifacts.json`
 - `timeline.json`
-- `normalized-case.json`
 - `case.db`
 - `report-candidates.json`
 - `validation package`
-- `commercial-readiness.json`
 - `submission bundle`
 
 보고서 후보에는 가능한 경우 source path, source hash, parser version,
@@ -351,18 +329,14 @@ offset/index/table pointer, reviewer state, limitation text, citation metadata�
 빠른 로컬 점검:
 
 ```bash
-python -m unittest tests.test_rapidtriage_web_static tests.test_rapidtriage_artifact_taxonomy
-python -m rapidtriage taxonomy-audit --strict
-python -m rapidtriage commercial-readiness --json
+python -m unittest tests.test_rapidtriage_web_static tests.test_cli_command_help
+python -m rapidtriage doctor
 ```
 
 Mac-local 전체 검증 명령 (출력 폴더는 저장소 밖에 두십시오):
 
 ```bash
 sh scripts/smoke-test-rapidtriage.sh --output-dir ../rapid-qc/smoke --venv-dir .venv --port 8879
-python -m rapidtriage macos-live-smoke --output-dir ../rapid-qc/macos-live-smoke --benchmark-file-count 500 --fts-record-count 5000 --keyword password --overwrite --json
-python -m rapidtriage taxonomy-audit --strict --json
-python -m rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-001-120-known-answer.json --json
 ```
 
 실제 release 전에는 아래 증거를 추가해야 합니다.
@@ -401,14 +375,12 @@ python -m rapidtriage commercial-readiness --validation-package docs/validation/
 - [Windows quickstart](docs/rapidtriage-windows-quickstart.md)
 - [E01 workflow](docs/rapidtriage-e01-workflow.md)
 - [Known limitations](docs/rapidtriage-known-limitations.md)
-- [Visible forensic feature taxonomy](docs/rapidforensic-visible-forensic-feature-taxonomy.md)
 - [Output schema](docs/rapidtriage-output-schema.md)
 - [Extended output schemas](docs/rapidtriage-output-schemas.md)
 - [Manifest schema](rapidtriage/schemas/manifest.schema.json)
 - [Compare schema](rapidtriage/schemas/compare.schema.json)
 - [Rule engine and IOC lookup](docs/rapidtriage-rule-engine.md)
 - [Rule engine sample](docs/samples/rapidtriage-rules.sample.yaml)
-- [Commercial parity backlog](docs/rapidtriage-commercial-parity-backlog.md)
 - [Release checklist](docs/rapidtriage-release-checklist.md)
 
 Output contract samples:
@@ -440,24 +412,7 @@ rapidtriage artifacts . --kind browser
 `compare` compares two individual evidence/export files and validates against
 `rapidtriage/schemas/compare.schema.json`.
 
-Validation batch 문서:
-
-- [Core #1-#5](docs/rapidtriage-core-forensics-001-005-validation.md)
-- [Core #6-#10](docs/rapidtriage-core-forensics-006-010-validation.md)
-- [Core #11-#15](docs/rapidtriage-core-forensics-011-015-validation.md)
-- [Core #16-#20](docs/rapidtriage-core-forensics-016-020-validation.md)
-- [Core #21-#25](docs/rapidtriage-core-forensics-021-025-validation.md)
-- [Core #26-#30](docs/rapidtriage-core-forensics-026-030-validation.md)
-- [Core #31-#40](docs/rapidtriage-core-forensics-031-040-validation.md)
-- [Core #41-#50](docs/rapidtriage-core-forensics-041-050-validation.md)
-- [Core #51-#60](docs/rapidtriage-core-forensics-051-060-validation.md)
-- [Core #61-#70](docs/rapidtriage-core-forensics-061-070-validation.md)
-- [Core #71-#80](docs/rapidtriage-core-forensics-071-080-validation.md)
-- [Core #81-#90](docs/rapidtriage-core-forensics-081-090-validation.md)
-- [Core #91-#100](docs/rapidtriage-core-forensics-091-100-validation.md)
-- [Core #101-#120](docs/rapidtriage-core-forensics-101-120-validation.md)
-
-Known-answer evidence는 `docs/validation/` 아래에 있습니다.
+검증 기록과 known-answer 자료는 `docs/validation/` 아래에 있습니다.
 
 ## 개발자 참고
 

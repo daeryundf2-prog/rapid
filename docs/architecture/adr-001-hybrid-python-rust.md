@@ -40,5 +40,5 @@ Negative:
 - A Rust workspace exists under `engines/rust`.
 - A `rapid-worker` binary can emit an `ArtifactRecordV1` JSONL row for a noop parser.
 - Python has a worker client that handles success, timeout, nonzero exit, and malformed JSONL.
-- Worker outputs include source reference, parser name/version, confidence, validation status, and commercial-readiness flags.
+- Worker outputs include source reference, parser name/version, confidence, validation status, and validation flags.
 - Existing Python tests continue to pass.
