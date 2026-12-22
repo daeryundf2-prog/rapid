@@ -9,8 +9,14 @@ from pathlib import Path
 from fastapi import HTTPException
 from pydantic import Field
 
-from ..analyses import AnalysisContext, AnalysisFailure, RunScope, run_scope
-from .base import _Options, _write_json
+from ..analyses import (
+    AnalysisContext,
+    AnalysisFailure,
+    RunScope,
+    atomic_write_json,
+    run_scope,
+)
+from .base import _Options
 
 # --- cross-case -------------------------------------------------------------------------
 
@@ -209,7 +215,7 @@ def run_cross_case(ctx: AnalysisContext) -> None:
     finally:
         locator.close()
     ctx.advance(pair_count)
-    _write_json(ctx.directory / "cross-case-correlation.json", report)
+    atomic_write_json(ctx.directory / "cross-case-correlation.json", report)
     ctx.summary.update(
         {
             "case_ids": run_ids,

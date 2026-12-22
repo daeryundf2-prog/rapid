@@ -114,30 +114,54 @@ def _mft_data_size(record: Mapping[str, object], file_name: Mapping[str, object]
     return int(value) if isinstance(value, int) else None
 
 
-def parse_mft_file(
-    ctx: AnalysisContext,
-    mft_path: Path,
-    nodes: _NodeView,
-    record_size: int,
-    *,
-    mismatch_reference: dt.datetime | None = None,
+def _mft_row_details(
+    record: Mapping[str, object], file_name: Mapping[str, object], parent: Mapping[str, object], *, number: int, record_offset: int
 ) -> dict[str, object]:
-    """Parse ``MFT.bin`` chunk by chunk into rows (paths via the bounded parent cache).
+    """Row details of one FILE record, before its path is reconstructed."""
+    name = str(file_name.get("file_name") or "")
+    si = record.get("standard_information") if isinstance(record.get("standard_information"), Mapping) else {}
+    si_times = si.get("timestamps") if isinstance(si.get("timestamps"), Mapping) else {}
+    fn_times = file_name.get("timestamps") if isinstance(file_name.get("timestamps"), Mapping) else {}
+    return {
+        "entry_number": number,
+        "sequence_number": record.get("sequence_number"),
+        "in_use": bool(record.get("in_use")),
+        "directory": bool(record.get("directory")),
+        # Unnamed records (no $FILE_NAME: extension/unused records) carry
+        # name null; the console titles them by entry_number + in_use.
+        "name": name or None,
+        "parent_entry_number": parent.get("record_number"),
+        "size": _mft_data_size(record, file_name),
+        "created_at": si_times.get("created_at") or fn_times.get("created_at"),
+        "modified_at": si_times.get("modified_at") or fn_times.get("modified_at"),
+        "mft_modified_at": si_times.get("mft_modified_at") or fn_times.get("mft_modified_at"),
+        "accessed_at": si_times.get("accessed_at") or fn_times.get("accessed_at"),
+        # $STANDARD_INFORMATION and $FILE_NAME times kept apart
+        # (the merged fields above prefer $SI and fall back to $FN).
+        "si_created_at": si_times.get("created_at"),
+        "si_modified_at": si_times.get("modified_at"),
+        "si_mft_modified_at": si_times.get("mft_modified_at"),
+        "si_accessed_at": si_times.get("accessed_at"),
+        "fn_created_at": fn_times.get("created_at"),
+        "fn_modified_at": fn_times.get("modified_at"),
+        "fn_mft_modified_at": fn_times.get("mft_modified_at"),
+        "fn_accessed_at": fn_times.get("accessed_at"),
+        "file_attributes": si.get("file_attributes") if si else file_name.get("file_attributes"),
+        "attributes": list(si.get("file_attribute_names") or [])
+        if si
+        else list(file_name.get("file_attribute_names") or []),
+        "record_offset": record_offset,
+        "flags": record.get("flags"),
+        "validation_status": record.get("validation_status"),
+    }
 
-    With ``mismatch_reference`` (the analysis start), every MFT row whose $SI/$FN
-    times disagree is followed by an ``ntfs-timestamp-mismatch`` row
-    (``core.ntfs_timestamps``) that points back at it (``mft_row_index``).
-    """
-    from ....artifacts.windows.filesystem import (
-        mft_preferred_file_name_entry,
-        resolve_mft_bounded_path,
-    )
-    from ....core.ntfs_native import resolve_ntfs_engine
 
-    # Reads no Python-only field (tests/test_rapid_ntfs_parity.py audits every key read).
-    engine = resolve_ntfs_engine()
+def _stage_mft_records(
+    ctx: AnalysisContext, engine, mft_path: Path, nodes: _NodeView, record_size: int, staging: Path
+) -> int:
+    """Write the row details of every record to ``staging`` and its name and parent to ``nodes``; the record count."""
+    from ....artifacts.windows.filesystem import mft_preferred_file_name_entry
 
-    staging = ctx.directory / "mft-records.staging.jsonl"
     record_count = 0
     with mft_path.open("rb") as handle, staging.open("w", encoding="utf-8") as out:
         base = 0
@@ -153,71 +177,105 @@ def parse_mft_file(
                 number = (base + offset) // record_size
                 file_name = mft_preferred_file_name_entry(record)
                 parent = file_name.get("parent_reference") if isinstance(file_name.get("parent_reference"), Mapping) else {}
-                name = str(file_name.get("file_name") or "")
                 nodes.add(
                     number,
                     sequence=int(record.get("sequence_number") or 0),
-                    name=name,
+                    name=str(file_name.get("file_name") or ""),
                     parent=parent.get("record_number", ""),
                     parent_sequence=parent.get("sequence_number", ""),
                     namespace=str(file_name.get("namespace") or ""),
                 )
-                si = record.get("standard_information") if isinstance(record.get("standard_information"), Mapping) else {}
-                si_times = si.get("timestamps") if isinstance(si.get("timestamps"), Mapping) else {}
-                fn_times = file_name.get("timestamps") if isinstance(file_name.get("timestamps"), Mapping) else {}
-                out.write(
-                    json.dumps(
-                        {
-                            "entry_number": number,
-                            "sequence_number": record.get("sequence_number"),
-                            "in_use": bool(record.get("in_use")),
-                            "directory": bool(record.get("directory")),
-                            # Unnamed records (no $FILE_NAME: extension/unused records) carry
-                            # name null; the console titles them by entry_number + in_use.
-                            "name": name or None,
-                            "parent_entry_number": parent.get("record_number"),
-                            "size": _mft_data_size(record, file_name),
-                            "created_at": si_times.get("created_at") or fn_times.get("created_at"),
-                            "modified_at": si_times.get("modified_at") or fn_times.get("modified_at"),
-                            "mft_modified_at": si_times.get("mft_modified_at") or fn_times.get("mft_modified_at"),
-                            "accessed_at": si_times.get("accessed_at") or fn_times.get("accessed_at"),
-                            # $STANDARD_INFORMATION and $FILE_NAME times kept apart
-                            # (the merged fields above prefer $SI and fall back to $FN).
-                            "si_created_at": si_times.get("created_at"),
-                            "si_modified_at": si_times.get("modified_at"),
-                            "si_mft_modified_at": si_times.get("mft_modified_at"),
-                            "si_accessed_at": si_times.get("accessed_at"),
-                            "fn_created_at": fn_times.get("created_at"),
-                            "fn_modified_at": fn_times.get("modified_at"),
-                            "fn_mft_modified_at": fn_times.get("mft_modified_at"),
-                            "fn_accessed_at": fn_times.get("accessed_at"),
-                            "file_attributes": si.get("file_attributes") if si else file_name.get("file_attributes"),
-                            "attributes": list(si.get("file_attribute_names") or [])
-                            if si
-                            else list(file_name.get("file_attribute_names") or []),
-                            "record_offset": base + offset,
-                            "flags": record.get("flags"),
-                            "validation_status": record.get("validation_status"),
-                        },
-                        ensure_ascii=False,
-                    )
-                    + "\n"
-                )
+                details = _mft_row_details(record, file_name, parent, number=number, record_offset=base + offset)
+                out.write(json.dumps(details, ensure_ascii=False) + "\n")
                 record_count += 1
             chunk_records = len(blob) // record_size
             base += len(blob)
             ctx.advance(chunk_records, message=f"MFT 파싱 · 레코드 {record_count:,}개")
+    return record_count
+
+
+class _MismatchRows:
+    """Writer + counters of the ``ntfs-timestamp-mismatch`` rows of one $MFT."""
+
+    def __init__(self, ctx: AnalysisContext, reference: dt.datetime) -> None:
+        self.ctx = ctx
+        self.reference = reference
+        self.si_before_fn_seconds = si_before_fn_threshold()
+        self.reasons: Counter[str] = Counter()
+        self.reasons_all: Counter[str] = Counter()
+        self.rows = 0
+        self.total = 0
+        self.in_use = 0
+        self.deleted = 0
+        self.capped = False
+
+    def write(self, details: Mapping[str, object], *, path: str, mft_row_index: int) -> None:
+        """The mismatch row of the MFT row ``mft_row_index`` when its $SI/$FN times disagree (row cap applied)."""
+        mismatch = timestamp_mismatch_row(
+            details, reference=self.reference, mft_row_index=mft_row_index, si_before_fn_seconds=self.si_before_fn_seconds
+        )
+        if mismatch is None:
+            return
+        self.total += 1
+        self.reasons_all.update(mismatch["reasons"])  # type: ignore[arg-type]
+        if self.rows >= TIMESTAMP_MISMATCH_MAX_ROWS:
+            self.capped = True
+            return
+        self.reasons.update(mismatch["reasons"])  # type: ignore[arg-type]
+        self.rows += 1
+        # Same rule as the in_use=true/false row filter: only a boolean counts; a row
+        # without one is reported apart (never as deleted).
+        if mismatch.get("in_use") is True:
+            self.in_use += 1
+        elif mismatch.get("in_use") is False:
+            self.deleted += 1
+        self.ctx.write_row(self.ctx.row(mismatch, path=path, artifact_type=TIMESTAMP_MISMATCH_TYPE))
+
+    def summary(self) -> dict[str, object]:
+        return {
+            "timestamp_mismatch_status": "parsed",
+            "timestamp_mismatch_count": self.rows,
+            # Rows of in-use / deleted MFT records (the tree's default node shows in-use only).
+            "timestamp_mismatch_in_use_count": self.in_use,
+            "timestamp_mismatch_deleted_count": self.deleted,
+            "timestamp_mismatch_in_use_unknown_count": self.rows - self.in_use - self.deleted,
+            # Reasons of the rows written (consistent with timestamp_mismatch_count) and of every
+            # mismatching record, including those past the row cap.
+            "timestamp_mismatch_reason_counts": dict(self.reasons),
+            "timestamp_mismatch_reason_counts_all": dict(self.reasons_all),
+            "timestamp_mismatch_total_count": self.total,
+            "timestamp_mismatch_capped": self.capped,
+            "timestamp_mismatch_si_before_fn_seconds": self.si_before_fn_seconds,
+            "timestamp_mismatch_reference_time": self.reference.isoformat(),
+        }
+
+
+def parse_mft_file(
+    ctx: AnalysisContext,
+    mft_path: Path,
+    nodes: _NodeView,
+    record_size: int,
+    *,
+    mismatch_reference: dt.datetime | None = None,
+) -> dict[str, object]:
+    """Parse ``MFT.bin`` chunk by chunk into rows (paths via the bounded parent cache).
+
+    With ``mismatch_reference`` (the analysis start), every MFT row whose $SI/$FN
+    times disagree is followed by an ``ntfs-timestamp-mismatch`` row
+    (``core.ntfs_timestamps``) that points back at it (``mft_row_index``).
+    """
+    from ....artifacts.windows.filesystem import resolve_mft_bounded_path
+    from ....core.ntfs_native import resolve_ntfs_engine
+
+    # Reads no Python-only field (tests/test_rapid_ntfs_parity.py audits every key read).
+    engine = resolve_ntfs_engine()
+
+    staging = ctx.directory / "mft-records.staging.jsonl"
+    record_count = _stage_mft_records(ctx, engine, mft_path, nodes, record_size, staging)
     ctx.set_message("MFT 경로 재구성 중")
     status_counts: Counter[str] = Counter()
     in_use = 0
-    mismatch_reasons: Counter[str] = Counter()
-    mismatch_reasons_all: Counter[str] = Counter()
-    mismatch_rows = 0
-    mismatch_total = 0
-    mismatch_in_use = 0
-    mismatch_deleted = 0
-    mismatch_capped = False
-    si_before_fn_seconds = si_before_fn_threshold()
+    mismatches = _MismatchRows(ctx, mismatch_reference) if mismatch_reference is not None else None
     with staging.open("r", encoding="utf-8") as handle:
         for index, line in enumerate(handle):
             if index % 4096 == 0:
@@ -231,56 +289,18 @@ def parse_mft_file(
             in_use += 1 if details.get("in_use") else 0
             mft_row_index = ctx.rows_written
             ctx.write_row(ctx.row(details, path=path))
-            if mismatch_reference is None:
-                continue
-            mismatch = timestamp_mismatch_row(
-                details, reference=mismatch_reference, mft_row_index=mft_row_index, si_before_fn_seconds=si_before_fn_seconds
-            )
-            if mismatch is None:
-                continue
-            mismatch_total += 1
-            mismatch_reasons_all.update(mismatch["reasons"])  # type: ignore[arg-type]
-            if mismatch_rows >= TIMESTAMP_MISMATCH_MAX_ROWS:
-                mismatch_capped = True
-                continue
-            mismatch_reasons.update(mismatch["reasons"])  # type: ignore[arg-type]
-            mismatch_rows += 1
-            # Same rule as the in_use=true/false row filter: only a boolean counts; a row
-            # without one is reported apart (never as deleted).
-            if mismatch.get("in_use") is True:
-                mismatch_in_use += 1
-            elif mismatch.get("in_use") is False:
-                mismatch_deleted += 1
-            ctx.write_row(ctx.row(mismatch, path=path, artifact_type=TIMESTAMP_MISMATCH_TYPE))
+            if mismatches is not None:
+                mismatches.write(details, path=path, mft_row_index=mft_row_index)
     staging.unlink(missing_ok=True)
-    result: dict[str, object] = {
+    return {
         "mft_record_size": record_size,
         "mft_record_count": record_count,
         "mft_in_use_count": in_use,
         "mft_deleted_count": record_count - in_use,
         "path_status_counts": dict(status_counts),
         **engine.provenance("mft"),
+        **(mismatches.summary() if mismatches is not None else {}),
     }
-    if mismatch_reference is not None:
-        result.update(
-            {
-                "timestamp_mismatch_status": "parsed",
-                "timestamp_mismatch_count": mismatch_rows,
-                # Rows of in-use / deleted MFT records (the tree's default node shows in-use only).
-                "timestamp_mismatch_in_use_count": mismatch_in_use,
-                "timestamp_mismatch_deleted_count": mismatch_deleted,
-                "timestamp_mismatch_in_use_unknown_count": mismatch_rows - mismatch_in_use - mismatch_deleted,
-                # Reasons of the rows written (consistent with timestamp_mismatch_count) and of every
-                # mismatching record, including those past the row cap.
-                "timestamp_mismatch_reason_counts": dict(mismatch_reasons),
-                "timestamp_mismatch_reason_counts_all": dict(mismatch_reasons_all),
-                "timestamp_mismatch_total_count": mismatch_total,
-                "timestamp_mismatch_capped": mismatch_capped,
-                "timestamp_mismatch_si_before_fn_seconds": si_before_fn_seconds,
-                "timestamp_mismatch_reference_time": mismatch_reference.isoformat(),
-            }
-        )
-    return result
 
 
 def parse_usn_file(ctx: AnalysisContext, journal_path: Path, nodes: _NodeView) -> dict[str, object]:

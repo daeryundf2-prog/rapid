@@ -17,10 +17,11 @@ from ..analyses import (
     _root_forms,
     _under_any,
     analyses_root,
+    atomic_write_json,
     extra_analysis_roots,
 )
 from ..helpers import allowed_source_roots
-from .base import GIB, _Options, _write_json
+from .base import GIB, _Options
 
 # --- VSC ------------------------------------------------------------------------
 
@@ -49,7 +50,7 @@ def run_vsc_discover(ctx: AnalysisContext) -> None:
     except VscCompareError as exc:
         raise AnalysisFailure(f"VSC 탐색 실패: {exc}") from exc
     excluded = _confine_discovery(payload, ctx.scope)
-    _write_json(ctx.directory / "vsc-discovery.json", payload)
+    atomic_write_json(ctx.directory / "vsc-discovery.json", payload)
     for snapshot in payload.get("snapshots") or []:
         ctx.write_row(
             ctx.row(
@@ -169,7 +170,7 @@ def run_vsc_compare(ctx: AnalysisContext) -> None:
         ctx.advance()
     for comparison in comparisons:
         comparison["records"] = []  # rows.jsonl holds them
-    _write_json(ctx.directory / "vsc-compare.json", payload)
+    atomic_write_json(ctx.directory / "vsc-compare.json", payload)
     # Counts are exact over every change; only the row listing is capped
     # (deleted -> modified -> added), and a cap hit is stated in Korean.
     change_count = sum(int((c.get("summary") or {}).get("change_count") or 0) for c in comparisons)
@@ -310,7 +311,7 @@ def run_vsc_extract(ctx: AnalysisContext) -> None:
             )
         )
         ctx.advance()
-    _write_json(ctx.directory / "rapidtriage-vsc-extract.json", manifest)
+    atomic_write_json(ctx.directory / "rapidtriage-vsc-extract.json", manifest)
     summary = manifest.get("summary") if isinstance(manifest.get("summary"), Mapping) else {}
     ctx.summary.update({"evidence_root": manifest.get("evidence_root"), **summary})
     ctx.summary["comparison_summary"] = manifest.get("comparison_summary")

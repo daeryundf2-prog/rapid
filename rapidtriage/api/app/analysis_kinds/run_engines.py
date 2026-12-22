@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Literal
 
@@ -187,12 +187,8 @@ class TriageFlagsOptions(_Options):
         return self
 
 
-def triage_inputs(scope: RunScope, *, include_analyses: bool, own_id: str | None = None):
-    """Engine inputs of a run: per-kind artifacts outputs, the files output and completed analyses some rule reads."""
-    from ....core.triage_rules import load_catalog
-    from ....core.triage_rules.engine import TriageInputs, build_rules
-    from ....core.triage_rules.stage import TRIAGE_ANALYSIS_KIND
-
+def _run_row_outputs(scope: RunScope) -> tuple[dict[str, Path], Path | None]:
+    """``({artifact kind: output path}, files output path)`` of the readable outputs of a run."""
     outputs = scope.summary.get("outputs") if isinstance(scope.summary.get("outputs"), Mapping) else {}
     artifacts: dict[str, Path] = {}
     files_path: Path | None = None
@@ -205,23 +201,45 @@ def triage_inputs(scope: RunScope, *, include_analyses: bool, own_id: str | None
             artifacts[str(name).removeprefix("artifacts_")] = path
         elif name == "files":
             files_path = path
+    return artifacts, files_path
+
+
+def _completed_analyses(
+    scope: RunScope, *, skipped_kinds: Collection[str], own_id: str | None
+) -> list[tuple[str, str, Path, int]]:
+    """``(analysis id, kind, rows path, row count)`` of the run's other completed analyses with rows."""
+    analyses: list[tuple[str, str, Path, int]] = []
+    for state in ANALYSIS_RUNNER.list_states(scope.output_dir):
+        analysis_id = str(state.get("analysis_id") or "")
+        kind = str(state.get("kind") or "")
+        row_count = int(state.get("row_count") or 0)
+        if (
+            analysis_id == own_id
+            or kind in skipped_kinds
+            or state.get("status") != "completed"
+            or row_count <= 0
+            or not ANALYSIS_ID_PATTERN.fullmatch(analysis_id)
+        ):
+            continue
+        analyses.append((analysis_id, kind, analyses_root(scope.output_dir) / analysis_id / ROWS_FILE_NAME, row_count))
+    return analyses
+
+
+def triage_inputs(scope: RunScope, *, include_analyses: bool, own_id: str | None = None):
+    """Engine inputs of a run: per-kind artifacts outputs, the files output and completed analyses some rule reads."""
+    from ....core.triage_rules import load_catalog
+    from ....core.triage_rules.engine import TriageInputs, build_rules
+    from ....core.triage_rules.stage import TRIAGE_ANALYSIS_KIND
+
+    artifacts, files_path = _run_row_outputs(scope)
     analyses: list[tuple[str, str, Path, int]] = []
     if include_analyses:
         rules = build_rules(load_catalog())
-        for state in ANALYSIS_RUNNER.list_states(scope.output_dir):
-            analysis_id = str(state.get("analysis_id") or "")
-            kind = str(state.get("kind") or "")
-            row_count = int(state.get("row_count") or 0)
-            if (
-                analysis_id == own_id
-                or kind == TRIAGE_ANALYSIS_KIND
-                or state.get("status") != "completed"
-                or row_count <= 0
-                or not ANALYSIS_ID_PATTERN.fullmatch(analysis_id)
-            ):
-                continue
-            if any(rule.accepts("analysis", kind, f"{kind}-row") for rule in rules):
-                analyses.append((analysis_id, kind, analyses_root(scope.output_dir) / analysis_id / ROWS_FILE_NAME, row_count))
+        analyses = [
+            row
+            for row in _completed_analyses(scope, skipped_kinds=(TRIAGE_ANALYSIS_KIND,), own_id=own_id)
+            if any(rule.accepts("analysis", row[1], f"{row[1]}-row") for rule in rules)
+        ]
     return TriageInputs(output_dir=scope.output_dir, artifact_payloads=artifacts, files_path=files_path, analyses=analyses)
 
 
@@ -294,33 +312,8 @@ def derived_inputs(scope: RunScope, *, include_analyses: bool, own_id: str | Non
     from ....core.derived.engine import SKIPPED_ANALYSIS_KINDS
     from ....core.triage_rules.engine import TriageInputs
 
-    outputs = scope.summary.get("outputs") if isinstance(scope.summary.get("outputs"), Mapping) else {}
-    artifacts: dict[str, Path] = {}
-    files_path: Path | None = None
-    for name in sorted(outputs):
-        try:
-            path = scope.store.output_path(scope.run_id, str(name))
-        except (KeyError, RuntimeError, PermissionError, FileNotFoundError, OSError):
-            continue
-        if str(name).startswith("artifacts_"):
-            artifacts[str(name).removeprefix("artifacts_")] = path
-        elif name == "files":
-            files_path = path
-    analyses: list[tuple[str, str, Path, int]] = []
-    if include_analyses:
-        for state in ANALYSIS_RUNNER.list_states(scope.output_dir):
-            analysis_id = str(state.get("analysis_id") or "")
-            kind = str(state.get("kind") or "")
-            row_count = int(state.get("row_count") or 0)
-            if (
-                analysis_id == own_id
-                or kind in SKIPPED_ANALYSIS_KINDS
-                or state.get("status") != "completed"
-                or row_count <= 0
-                or not ANALYSIS_ID_PATTERN.fullmatch(analysis_id)
-            ):
-                continue
-            analyses.append((analysis_id, kind, analyses_root(scope.output_dir) / analysis_id / ROWS_FILE_NAME, row_count))
+    artifacts, files_path = _run_row_outputs(scope)
+    analyses = _completed_analyses(scope, skipped_kinds=SKIPPED_ANALYSIS_KINDS, own_id=own_id) if include_analyses else []
     return TriageInputs(output_dir=scope.output_dir, artifact_payloads=artifacts, files_path=files_path, analyses=analyses)
 
 

@@ -114,6 +114,12 @@ def _native_boot_manifest(ctx: AnalysisContext, image: Path, options: NtfsMetaOp
         raise AnalysisFailure(f"NTFS 메타 추출 실패: {tool_message} (부트 섹터 직접 읽기도 실패: {exc})") from exc
 
 
+def _output_path(outputs: Mapping[str, object], name: str) -> Path | None:
+    """Path of one extraction output, ``None`` when it was not written."""
+    entry = outputs.get(name)
+    return Path(str(entry["path"])) if isinstance(entry, Mapping) and entry.get("path") else None
+
+
 def write_volume_information_row(ctx: AnalysisContext, outputs: Mapping[str, object]) -> None:
     """One ``ntfs-volume-information`` row from ``outputs.boot`` (VBR) and ``outputs.mft`` (record 3 =
     ``$Volume``) when either decodes; the volume serial (``%08X`` like LNK), cluster size and label
@@ -135,14 +141,10 @@ def write_volume_information_row(ctx: AnalysisContext, outputs: Mapping[str, obj
 def _write_volume_information_row(ctx: AnalysisContext, outputs: Mapping[str, object]) -> None:
     from ....core.ntfs_volume import read_volume_information, volume_information_decoded
 
-    def entry_path(name: str) -> Path | None:
-        entry = outputs.get(name)
-        if isinstance(entry, Mapping) and entry.get("path"):
-            path = Path(str(entry["path"]))
-            return path if path.is_file() else None
-        return None
-
-    boot_path, mft_path = entry_path("boot"), entry_path("mft")
+    boot_path, mft_path = (
+        path if path is not None and path.is_file() else None
+        for path in (_output_path(outputs, "boot"), _output_path(outputs, "mft"))
+    )
     if boot_path is None and mft_path is None:
         ctx.summary["volume_information_status"] = "absent"
         return
@@ -181,59 +183,118 @@ def _write_volume_information_row(ctx: AnalysisContext, outputs: Mapping[str, ob
     )
 
 
-def run_ntfs_meta(ctx: AnalysisContext) -> None:
+def _raw_mft_manifest(ctx: AnalysisContext, options: NtfsMetaOptions, image: Path) -> dict[str, object]:
+    """Extraction manifest of an already-extracted raw ``$MFT`` and its checked ``$Boot``."""
+    # Already-extracted raw $MFT: parsed in place, no Sleuth Kit and no copy.
+    ctx.set_total(2, unit="단계·레코드", message="추출한 $MFT 파일을 바로 파싱합니다")
+    try:
+        size = image.stat().st_size
+    except OSError as exc:
+        raise AnalysisFailure(f"$MFT 파일을 읽을 수 없습니다: {exc}") from exc
+    manifest: dict[str, object] = {
+        "extraction_status": "not-needed-raw-mft",
+        "partition": None,
+        "skipped": [],
+        "outputs": {"mft": {"path": str(image), "size_bytes": size, "sha256": None, "extraction_mode": "raw-mft-input"}},
+        "manifest_path": None,
+    }
+    verdict, boot_reason = _sibling_boot_check(Path(str(options.boot_path)), image) if options.boot_path else ("", "")
+    if options.boot_path and verdict == "mismatch":
+        # R6 S2 review: a $Boot of another volume is skipped with the reason, never used.
+        manifest["skipped"].append({"target": "boot", "reason": f"{boot_reason}: {options.boot_path}"})  # type: ignore[attr-defined]
+    elif options.boot_path:
+        boot = Path(str(options.boot_path))
+        manifest["outputs"]["boot"] = {  # type: ignore[index]
+            "path": str(boot), "size_bytes": boot.stat().st_size if boot.is_file() else None,
+            "sha256": None, "extraction_mode": "sibling-boot-input",
+        }
+        ctx.summary["boot_volume_check"] = verdict
+        if boot_reason:
+            ctx.summary["boot_volume_check_note"] = boot_reason
+    else:
+        manifest["skipped"].append({"target": "boot", "reason": "$MFT 옆에 $Boot 파일이 없습니다"})  # type: ignore[attr-defined]
+    return manifest
+
+
+def _image_manifest(ctx: AnalysisContext, options: NtfsMetaOptions, image: Path) -> Mapping[str, object]:
+    """Extraction manifest of a disk image (Sleuth Kit; natively only ``$Boot`` without it)."""
     from ....core.ntfs_metadata import NTFSMetadataError
 
+    ctx.set_total(2, unit="단계·레코드", message="Sleuth Kit으로 $MFT·$UsnJrnl 추출 중")
+    try:
+        return NTFS_EXTRACTOR(
+            image,
+            ctx.directory / "ntfs",
+            partition_start_sector=options.partition_start_sector,
+            sparse_journal=not options.full_journal,
+        )
+    except NTFSMetadataError as exc:
+        message = str(exc)
+        if not message.startswith("missing Sleuth Kit tools"):
+            raise AnalysisFailure(f"NTFS 메타 추출 실패: {message}") from exc
+        message = f"Sleuth Kit 도구가 없습니다({message.split(':', 1)[-1].strip()}). mmls·fls·icat를 PATH에 설치하세요"
+        return _native_boot_manifest(ctx, image, options, message)
+    except OSError as exc:
+        raise AnalysisFailure(f"NTFS 메타 추출 실패: {exc}") from exc
+
+
+def _parse_mft_stage(
+    ctx: AnalysisContext, options: NtfsMetaOptions, image: Path, mft_path: Path, nodes: _NodeView
+) -> bool:
+    """Parse the ``$MFT`` into rows; ``False`` when it is over the record limit (said in the summary)."""
+    record_size = mft_record_size(mft_path)
+    estimated = mft_path.stat().st_size // record_size
+    if estimated > MFT_MAX_PARSE_RECORDS:
+        ctx.summary.update(
+            {
+                "parse_status": "too_large",
+                "mft_record_size": record_size,
+                "parse_skipped_reason": (
+                    f"$MFT 레코드 {estimated:,}개가 파싱 한도({MFT_MAX_PARSE_RECORDS:,}개)를 넘어 "
+                    "MFT 행을 만들지 않았습니다(추출 파일은 보존됨)"
+                ),
+            }
+        )
+        return False
+    ctx.set_total(2 + estimated, message="MFT 파싱 중")
+    reference, basis = mismatch_reference_time(image) if options.timestamp_mismatch else (None, "")
+    ctx.summary.update(parse_mft_file(ctx, mft_path, nodes, record_size, mismatch_reference=reference))
+    if reference is not None:
+        ctx.summary["timestamp_mismatch_reference_basis"] = basis
+    else:
+        ctx.summary["timestamp_mismatch_status"] = "disabled"
+    return True
+
+
+def _parse_logfile_stage(
+    ctx: AnalysisContext,
+    options: NtfsMetaOptions,
+    image: Path,
+    logfile_path: Path,
+    *,
+    outputs: Mapping[str, object],
+    partition: object,
+) -> None:
+    mft_path = _output_path(outputs, "mft")
+    boot_path = _output_path(outputs, "boot")
+    cluster = ntfs_cluster_size(
+        image if options.source != "mft" else None,
+        partition if isinstance(partition, Mapping) else None,
+        [logfile_path, *([mft_path] if mft_path else [])],
+        # source="mft": only the $Boot that passed the same-volume check is used.
+        sibling_boot=options.source != "mft",
+        boot_files=[boot_path] if boot_path else [],
+    )
+    mft_size = int(ctx.summary.get("mft_record_size") or MFT_RECORD_SIZE)
+    ctx.summary.update(parse_logfile(ctx, logfile_path, mft_record_size=mft_size, cluster_size=cluster))
+
+
+def run_ntfs_meta(ctx: AnalysisContext) -> None:
     options: NtfsMetaOptions = ctx.options  # type: ignore[assignment]
     image = Path(str(options.image_path))
     ctx.summary["image"] = str(image)
     ctx.summary["source"] = options.source or "image"
-    if options.source == "mft":
-        # Already-extracted raw $MFT: parsed in place, no Sleuth Kit and no copy.
-        ctx.set_total(2, unit="단계·레코드", message="추출한 $MFT 파일을 바로 파싱합니다")
-        try:
-            size = image.stat().st_size
-        except OSError as exc:
-            raise AnalysisFailure(f"$MFT 파일을 읽을 수 없습니다: {exc}") from exc
-        manifest: Mapping[str, object] = {
-            "extraction_status": "not-needed-raw-mft",
-            "partition": None,
-            "skipped": [],
-            "outputs": {"mft": {"path": str(image), "size_bytes": size, "sha256": None, "extraction_mode": "raw-mft-input"}},
-            "manifest_path": None,
-        }
-        verdict, boot_reason = _sibling_boot_check(Path(str(options.boot_path)), image) if options.boot_path else ("", "")
-        if options.boot_path and verdict == "mismatch":
-            # R6 S2 review: a $Boot of another volume is skipped with the reason, never used.
-            manifest["skipped"].append({"target": "boot", "reason": f"{boot_reason}: {options.boot_path}"})  # type: ignore[attr-defined]
-        elif options.boot_path:
-            boot = Path(str(options.boot_path))
-            manifest["outputs"]["boot"] = {  # type: ignore[index]
-                "path": str(boot), "size_bytes": boot.stat().st_size if boot.is_file() else None,
-                "sha256": None, "extraction_mode": "sibling-boot-input",
-            }
-            ctx.summary["boot_volume_check"] = verdict
-            if boot_reason:
-                ctx.summary["boot_volume_check_note"] = boot_reason
-        else:
-            manifest["skipped"].append({"target": "boot", "reason": "$MFT 옆에 $Boot 파일이 없습니다"})  # type: ignore[attr-defined]
-    else:
-        ctx.set_total(2, unit="단계·레코드", message="Sleuth Kit으로 $MFT·$UsnJrnl 추출 중")
-        try:
-            manifest = NTFS_EXTRACTOR(
-                image,
-                ctx.directory / "ntfs",
-                partition_start_sector=options.partition_start_sector,
-                sparse_journal=not options.full_journal,
-            )
-        except NTFSMetadataError as exc:
-            message = str(exc)
-            if not message.startswith("missing Sleuth Kit tools"):
-                raise AnalysisFailure(f"NTFS 메타 추출 실패: {message}") from exc
-            message = f"Sleuth Kit 도구가 없습니다({message.split(':', 1)[-1].strip()}). mmls·fls·icat를 PATH에 설치하세요"
-            manifest = _native_boot_manifest(ctx, image, options, message)
-        except OSError as exc:
-            raise AnalysisFailure(f"NTFS 메타 추출 실패: {exc}") from exc
+    manifest = _raw_mft_manifest(ctx, options, image) if options.source == "mft" else _image_manifest(ctx, options, image)
     outputs = manifest.get("outputs") if isinstance(manifest.get("outputs"), Mapping) else {}
     ctx.summary.update(
         {
@@ -255,7 +316,6 @@ def run_ntfs_meta(ctx: AnalysisContext) -> None:
         write_volume_information_row(ctx, outputs)
         return
     nodes = _NodeView()
-    mft = outputs.get("mft") if isinstance(outputs.get("mft"), Mapping) else None
     ctx.summary["parse_status"] = "parsed"
     ranges: dict[str, dict[str, int]] = {}
 
@@ -269,57 +329,26 @@ def run_ntfs_meta(ctx: AnalysisContext) -> None:
         for source in sources:
             ranges[source] = {"start": start[0], "end": end[0], "start_byte": start[1], "end_byte": end[1]}
 
-    if mft and mft.get("path"):
-        mft_path = Path(str(mft["path"]))
-        record_size = mft_record_size(mft_path)
-        estimated = mft_path.stat().st_size // record_size
-        if estimated > MFT_MAX_PARSE_RECORDS:
-            ctx.summary.update(
-                {
-                    "parse_status": "too_large",
-                    "mft_record_size": record_size,
-                    "parse_skipped_reason": (
-                        f"$MFT 레코드 {estimated:,}개가 파싱 한도({MFT_MAX_PARSE_RECORDS:,}개)를 넘어 "
-                        "MFT 행을 만들지 않았습니다(추출 파일은 보존됨)"
-                    ),
-                }
-            )
-        else:
-            ctx.set_total(2 + estimated, message="MFT 파싱 중")
-            mft_start = here()
-            reference, basis = mismatch_reference_time(image) if options.timestamp_mismatch else (None, "")
-            ctx.summary.update(parse_mft_file(ctx, mft_path, nodes, record_size, mismatch_reference=reference))
+    mft_path = _output_path(outputs, "mft")
+    if mft_path:
+        mft_start = here()
+        if _parse_mft_stage(ctx, options, image, mft_path, nodes):
             mark(("mft", "timestamp-mismatch"), mft_start)
-            if reference is not None:
-                ctx.summary["timestamp_mismatch_reference_basis"] = basis
-            if reference is None:
-                ctx.summary["timestamp_mismatch_status"] = "disabled"
     if "timestamp_mismatch_status" not in ctx.summary:
         ctx.summary["timestamp_mismatch_status"] = "no-mft" if ctx.summary["parse_status"] == "parsed" else "too-large"
-    journal = outputs.get("usn_journal") if isinstance(outputs.get("usn_journal"), Mapping) else None
-    if journal and journal.get("path"):
+    journal_path = _output_path(outputs, "usn_journal")
+    if journal_path:
         usn_start = here()
-        ctx.summary.update(parse_usn_file(ctx, Path(str(journal["path"])), nodes))
+        ctx.summary.update(parse_usn_file(ctx, journal_path, nodes))
         mark(("usn",), usn_start)
-    logfile = outputs.get("logfile") if isinstance(outputs.get("logfile"), Mapping) else None
-    logfile_path = (logfile or {}).get("path") or options.logfile_path
+    logfile_path = _output_path(outputs, "logfile") or options.logfile_path
     if not options.logfile:
         ctx.summary["logfile_status"] = "disabled"
     elif logfile_path:
-        mft_size = int(ctx.summary.get("mft_record_size") or MFT_RECORD_SIZE)
-        siblings = [Path(str(logfile_path))] + ([Path(str(mft["path"]))] if mft and mft.get("path") else [])
-        boot = outputs.get("boot") if isinstance(outputs.get("boot"), Mapping) else None
-        boot_files = [Path(str(boot["path"]))] if boot and boot.get("path") else []
-        cluster = ntfs_cluster_size(
-            image if options.source != "mft" else None,
-            manifest.get("partition") if isinstance(manifest.get("partition"), Mapping) else None,
-            siblings,
-            # source="mft": only the $Boot that passed the same-volume check is used.
-            sibling_boot=options.source != "mft",
-            boot_files=boot_files,
-        )
         logfile_start = here()
-        ctx.summary.update(parse_logfile(ctx, Path(str(logfile_path)), mft_record_size=mft_size, cluster_size=cluster))
+        _parse_logfile_stage(
+            ctx, options, image, Path(logfile_path), outputs=outputs, partition=manifest.get("partition")
+        )
         mark(("logfile-transaction",), logfile_start)
     else:
         ctx.summary["logfile_status"] = "absent"

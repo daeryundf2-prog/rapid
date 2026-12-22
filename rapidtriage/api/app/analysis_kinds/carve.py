@@ -100,48 +100,36 @@ def _iter_spooled(spool: Path) -> Iterator[Path]:
                 yield Path(json.loads(line))
 
 
-def _carve_sources(
-    ctx: AnalysisContext,
-    options: CarveOptions,
-    root: Path,
-    signatures,
-    spool: Path,
-    source_count: int,
-    walk_stats: WalkStats,
-) -> None:
-    carved_dir = ctx.directory / "carved"
-    if options.extract:
-        carved_dir.mkdir(parents=True, exist_ok=True)
-    ctx.set_total(source_count, unit="파일", message=f"소스 파일 {source_count}개")
-    candidates = 0
-    rejected = 0
-    rejected_rows = 0
-    scanned_files = 0
-    scanned_bytes = 0
-    kind_counts: Counter[str] = Counter()
-    status_counts: Counter[str] = Counter()
-    skipped: list[dict[str, object]] = []
-    cap_reached = False
+class _CarveTally:
+    """Row writer + counters of one carve."""
 
-    def emit(entry: dict[str, object]) -> None:
+    def __init__(self, ctx: AnalysisContext, options: CarveOptions) -> None:
+        self.ctx = ctx
+        self.options = options
+        self.candidates = 0
+        self.rejected = 0
+        self.rejected_rows = 0
+        self.kind_counts: Counter[str] = Counter()
+        self.status_counts: Counter[str] = Counter()
+
+    def write(self, entry: dict[str, object]) -> None:
         # Rows are written as each candidate is built, so a cancel inside a
         # large file keeps the candidates found before it.
-        nonlocal candidates, rejected, rejected_rows
         status = str(entry.get("status") or "")
         if status == STATUS_REJECTED:
-            rejected += 1
-            if not options.include_rejected or rejected_rows >= options.max_candidates:
+            self.rejected += 1
+            if not self.options.include_rejected or self.rejected_rows >= self.options.max_candidates:
                 return
-            rejected_rows += 1
+            self.rejected_rows += 1
         else:
-            candidates += 1
-            kind_counts[str(entry.get("kind"))] += 1
-        status_counts[status] += 1
+            self.candidates += 1
+            self.kind_counts[str(entry.get("kind"))] += 1
+        self.status_counts[status] += 1
         notes = status
         if entry.get("rejected_reason"):
             notes = f"{status}: {entry['rejected_reason']}"
-        ctx.write_row(
-            ctx.row(
+        self.ctx.write_row(
+            self.ctx.row(
                 {
                     "signature_kind": entry.get("kind"),
                     "source_path": entry.get("source_path"),
@@ -170,9 +158,29 @@ def _carve_sources(
             )
         )
 
+
+def _carve_sources(
+    ctx: AnalysisContext,
+    options: CarveOptions,
+    root: Path,
+    signatures,
+    spool: Path,
+    source_count: int,
+    walk_stats: WalkStats,
+) -> None:
+    carved_dir = ctx.directory / "carved"
+    if options.extract:
+        carved_dir.mkdir(parents=True, exist_ok=True)
+    ctx.set_total(source_count, unit="파일", message=f"소스 파일 {source_count}개")
+    tally = _CarveTally(ctx, options)
+    scanned_files = 0
+    scanned_bytes = 0
+    skipped: list[dict[str, object]] = []
+    cap_reached = False
+
     for path in _iter_spooled(spool):
         ctx.check_cancel()
-        if candidates >= options.max_candidates:
+        if tally.candidates >= options.max_candidates:
             cap_reached = True
             break
         try:
@@ -194,10 +202,10 @@ def _carve_sources(
                 output_dir=carved_dir,
                 extract=options.extract,
                 max_carve_bytes=options.max_carve_bytes,
-                remaining=options.max_candidates - candidates,
+                remaining=options.max_candidates - tally.candidates,
                 signatures=signatures,
                 check_cancel=ctx.check_cancel,
-                on_entry=emit,
+                on_entry=tally.write,
                 count_rejected=False,
             )
         except OSError as exc:
@@ -206,8 +214,8 @@ def _carve_sources(
             continue
         scanned_files += 1
         scanned_bytes += scanned
-        ctx.advance(message=f"{path.name} · 후보 {candidates}건")
-    if cap_reached or candidates >= options.max_candidates:
+        ctx.advance(message=f"{path.name} · 후보 {tally.candidates}건")
+    if cap_reached or tally.candidates >= options.max_candidates:
         # Remaining sources are skipped by the cap: the job is done, not 2% done.
         done = ctx.progress_done()
         ctx.set_total(done, message=f"후보 상한 {options.max_candidates}건 도달 · 파일 {done}/{source_count}개 확인")
@@ -220,13 +228,13 @@ def _carve_sources(
             "pruned_output_dir_count": walk_stats.pruned_dirs,
             "scanned_file_count": scanned_files,
             "scanned_byte_count": scanned_bytes,
-            "candidate_count": candidates,
+            "candidate_count": tally.candidates,
             # Structurally rejected header matches: never counted toward the cap.
-            "rejected_count": rejected,
-            "rejected_row_count": rejected_rows,
-            "candidate_cap_reached": cap_reached or candidates >= options.max_candidates,
-            "kind_counts": dict(kind_counts),
-            "status_counts": dict(status_counts),
+            "rejected_count": tally.rejected,
+            "rejected_row_count": tally.rejected_rows,
+            "candidate_cap_reached": cap_reached or tally.candidates >= options.max_candidates,
+            "kind_counts": dict(tally.kind_counts),
+            "status_counts": dict(tally.status_counts),
             "skipped_count": len(skipped),
             "skipped": skipped[:200],
             "extract_dir": str(carved_dir) if options.extract else None,

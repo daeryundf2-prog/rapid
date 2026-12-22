@@ -1,9 +1,9 @@
-"""Shared base of the analysis kinds: options model, evidence walk, JSON output."""
+"""Shared base of the analysis kinds: options model and evidence walk."""
 
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
@@ -60,12 +60,3 @@ def iter_evidence_files(
 
 class _Options(BaseModel):
     model_config = ConfigDict(extra="forbid")
-
-
-# --- shared -------------------------------------------------------------------------------
-
-
-def _write_json(path: Path, payload: Mapping[str, object]) -> None:
-    from ..analyses import atomic_write_json
-
-    atomic_write_json(path, payload)
