@@ -34,6 +34,52 @@ from .viewer_snapshot import (
 SQLITE_SEARCH_TABLE_SECONDS = 5.0
 
 
+@dataclass(frozen=True, slots=True)
+class _TablePoint:
+    """Where the scan of one table starts: a row, and in it the columns behind ``after_column`` ("" = all)."""
+
+    table: str
+    row_number: int = 1
+    after_column: str = ""
+
+    def as_state(self) -> dict[str, object]:
+        state: dict[str, object] = {"table": self.table, "next_row_number": self.row_number}
+        if self.after_column:
+            state["after_column"] = self.after_column
+        return state
+
+
+def _scan_plan(
+    tables: Sequence[str], resume_state: Mapping[str, object] | None
+) -> tuple[list[_TablePoint], list[_TablePoint], bool]:
+    """``(started, unread, found)``: tables to continue, tables to read whole, and whether all named tables exist.
+
+    A resume state continues ``table`` and each of ``pending_tables`` at its next row, then every table from
+    ``next_table`` on (``None``: no other table is left). Without a ``next_table`` key the tables behind
+    ``table`` are all unread.
+    """
+    resume = resume_state or {}
+    if not resume.get("table"):
+        return [], [_TablePoint(table) for table in tables], True
+    pending = resume.get("pending_tables")
+    starts = {
+        str(item["table"]): _TablePoint(
+            str(item["table"]),
+            max(1, optional_int_for_api(item.get("next_row_number")) or 1),
+            str(item.get("after_column") or ""),
+        )
+        for item in [resume, *(pending if isinstance(pending, list) else [])]
+    }
+    positions = {table: index for index, table in enumerate(tables)}
+    if "next_table" in resume:
+        first_unread = positions.get(resume["next_table"], len(tables))
+    else:
+        first_unread = positions.get(resume["table"], len(tables)) + 1
+    started = [starts[table] for table in tables if table in starts]
+    unread = [_TablePoint(table) for table in tables[first_unread:] if table not in starts]
+    return started, unread, len(started) == len(starts) and resume.get("next_table") in (None, *tables)
+
+
 @dataclass(slots=True)
 class _SearchState:
     """What one search has scanned and found, its position, and where a resumed request continues."""
@@ -46,13 +92,12 @@ class _SearchState:
     result_limit_reached: bool = False
     time_budget_exceeded: bool = False
     resume_state: dict[str, object] | None = None
-    table_start_row_number: int = 1
+    cut_points: list[dict[str, object]] = field(default_factory=list)
     next_row_number: int = 1
 
-    def resume_point(self, table: str, next_row_number: int, reason: str) -> dict[str, object]:
+    def resume_point(self, point: _TablePoint, reason: str) -> dict[str, object]:
         return {
-            "table": table,
-            "next_row_number": next_row_number,
+            **point.as_state(),
             "reason": reason,
             "scanned_row_count": self.scanned_rows,
             "match_count": len(self.matches),
@@ -68,13 +113,14 @@ def _row_matches(
     start_row_number: int,
     rowid_available: bool,
     text_columns: Sequence[str],
+    first_column: int,
     primary_key_columns: Sequence[str],
     keywords: Sequence[str],
     context: int,
     row_scan_limit: int | None,
 ) -> Iterator[dict[str, object]]:
     """One match per text column of ``row`` that holds a keyword (the first keyword found in it)."""
-    for column in text_columns:
+    for column in text_columns[first_column:]:
         value = row[column]
         if value is None:
             continue
@@ -128,7 +174,7 @@ def _row_matches(
 def _search_table(
     connection: sqlite3.Connection,
     budget: SqliteViewerBudget,
-    table: str,
+    start: _TablePoint,
     state: _SearchState,
     *,
     source_path: Path,
@@ -137,7 +183,8 @@ def _search_table(
     context: int,
     row_scan_limit: int | None,
 ) -> bool:
-    """Search one table from ``state.table_start_row_number``; ``True`` when the search stops here."""
+    """Search one table from ``start``; ``True`` when the search stops here."""
+    table = start.table
     quoted = quote_sqlite_identifier(table)
     column_rows = connection.execute(f"PRAGMA table_info({quoted})").fetchall()
     text_columns = [
@@ -151,7 +198,8 @@ def _search_table(
     state.scanned_tables += 1
     scan_columns = [*text_columns, *[column for column in primary_key_columns if column not in text_columns]]
     scan_limit = int(row_scan_limit or 0)
-    start_row_number = state.table_start_row_number
+    start_row_number = start.row_number
+    resumed_column = text_columns.index(start.after_column) + 1 if start.after_column in text_columns else 0
     table_offset = max(0, start_row_number - 1)
     page_sql = ""
     params: list[object] = []
@@ -171,11 +219,13 @@ def _search_table(
                     row_number = start_row_number + page_row_index
                     if scan_limit > 0 and page_row_index >= scan_limit:
                         state.truncated_tables.append(table)
-                        state.resume_state = state.resume_point(table, row_number, "sqlite-row-scan-limit")
+                        cut = _TablePoint(table, row_number)
+                        state.cut_points.append(cut.as_state())
+                        state.resume_state = state.resume_point(cut, "sqlite-row-scan-limit")
                         break
                     state.scanned_rows += 1
                     state.next_row_number = row_number + 1
-                    for match in _row_matches(
+                    row_matches = _row_matches(
                         row,
                         source_path=source_path,
                         table=table,
@@ -183,16 +233,24 @@ def _search_table(
                         start_row_number=start_row_number,
                         rowid_available=rowid_available,
                         text_columns=text_columns,
+                        first_column=resumed_column if page_row_index == 0 else 0,
                         primary_key_columns=primary_key_columns,
                         keywords=keywords,
                         context=context,
                         row_scan_limit=row_scan_limit,
-                    ):
+                    )
+                    for match in row_matches:
                         state.matches.append(match)
                         if len(state.matches) >= limit:
                             state.result_limit_reached = True
+                            rest_of_row = next(row_matches, None) is not None
+                            stop = (
+                                _TablePoint(table, row_number, str(match["column"]))
+                                if rest_of_row
+                                else _TablePoint(table, row_number + 1)
+                            )
                             state.resume_state = {
-                                **state.resume_point(table, row_number + 1, "result-limit"),
+                                **state.resume_point(stop, "result-limit"),
                                 "rowid": match["rowid"],
                             }
                             return True
@@ -207,7 +265,7 @@ def _search_table(
         if state.next_row_number > start_row_number:
             # WHY: a table still returning evidence rows is not dropped; the SQLite search stops here and
             # the resume state continues this table from its next row.
-            state.resume_state = state.resume_point(table, state.next_row_number, "sqlite-table-time-budget")
+            state.resume_state = state.resume_point(_TablePoint(table, state.next_row_number), "sqlite-table-time-budget")
             return True
         # WHY: a runaway evidence SQLite VIEW that returned no row is skipped and disclosed so the remaining tables are still searched.
         state.skipped_tables.append(
@@ -231,60 +289,63 @@ def search_sqlite_file(
     resume_state: Mapping[str, object] | None = None,
 ) -> tuple[list[dict[str, object]], bool, dict[str, object]]:
     state = _SearchState()
-    resume_table = str((resume_state or {}).get("table") or "")
-    resume_next_row_number = max(1, optional_int_for_api((resume_state or {}).get("next_row_number")) or 1)
-    resume_consumed = not bool(resume_table)
+    resume_consumed = not (resume_state or {}).get("table")
     provenance: dict[str, object] = {}
 
     with open_sqlite_viewer_snapshot(source_path, provenance=provenance) as (connection, budget):
-        tables: list[str] = []
-        table_index = 0
-        table = ""
+        started: list[_TablePoint] = []
+        plan: list[_TablePoint] = []
+        plan_index = 0
+        start: _TablePoint | None = None
+        stopped = False
         table_started_at = time.monotonic()
         try:
-            tables = list_sqlite_tables(connection)
-            for table_index, table in enumerate(tables):
+            started, unread, resume_consumed = _scan_plan(list_sqlite_tables(connection), resume_state)
+            plan = [*started, *unread]
+            for plan_index, start in enumerate(plan):
                 if len(state.matches) >= limit:
                     break
-                state.table_start_row_number = 1
-                if resume_table and not resume_consumed:
-                    if table != resume_table:
-                        continue
-                    state.table_start_row_number = resume_next_row_number
-                    resume_consumed = True
-                state.next_row_number = state.table_start_row_number
+                state.next_row_number = start.row_number
                 table_started_at = time.monotonic()
-                if _search_table(
+                stopped = _search_table(
                     connection,
                     budget,
-                    table,
+                    start,
                     state,
                     source_path=source_path,
                     keywords=keywords,
                     limit=limit,
                     context=context,
                     row_scan_limit=row_scan_limit,
-                ):
+                )
+                if stopped:
                     break
         except sqlite3.OperationalError as exc:
-            if not (table and _sqlite_interrupted(exc) and budget.request.reason is not None):
+            if not (start and _sqlite_interrupted(exc) and budget.request.reason is not None):
                 raise
             # WHY: an evidence SQLite VIEW can stall a search; keep the rows already matched and resume from this row.
             state.time_budget_exceeded = True
-            state.truncated_tables.append(table)
-            resume_at: tuple[str, int] | None = (table, state.next_row_number)
+            state.truncated_tables.append(start.table)
+            no_row_read = state.next_row_number == start.row_number
+            resume_at: _TablePoint | None = start if no_row_read else _TablePoint(start.table, state.next_row_number)
             # WHY: a table that had most of the request budget and yielded no row would pin the resume point
             # forever; skip it (disclosed) so the evidence in later tables is still reached.
-            if state.next_row_number == state.table_start_row_number and (
-                time.monotonic() - table_started_at >= budget.request.seconds / 2
-            ):
+            if no_row_read and time.monotonic() - table_started_at >= budget.request.seconds / 2:
                 state.skipped_tables.append(
-                    {"table": table, "reason": "sqlite-time-budget", "next_row_number": state.next_row_number}
+                    {"table": start.table, "reason": "sqlite-time-budget", "next_row_number": state.next_row_number}
                 )
-                later_tables = tables[table_index + 1 :]
-                resume_at = (later_tables[0], 1) if later_tables else None
-            # WHY: the time-budget point is past any earlier row-scan-limit point, so no SQLite table is rescanned on resume.
-            state.resume_state = state.resume_point(*resume_at, "sqlite-time-budget") if resume_at else None
+                plan_index += 1
+                resume_at = plan[plan_index] if plan_index < len(plan) else None
+            if resume_at is not None:
+                stopped = True
+                state.resume_state = state.resume_point(resume_at, "sqlite-time-budget")
+    if state.resume_state is not None:
+        # WHY: every SQLite table cut at the row limit keeps its own next row; one shared point would drop the others' rows.
+        rest = plan_index + 1 if stopped else len(plan)
+        cut = state.cut_points if stopped else state.cut_points[:-1]
+        later = plan[max(rest, len(started)) :]
+        state.resume_state["pending_tables"] = [*cut, *(point.as_state() for point in plan[rest : len(started)])]
+        state.resume_state["next_table"] = later[0].table if later else None
     truncated = bool(state.truncated_tables) or state.result_limit_reached
     return state.matches, truncated, {
         "sqlite_scanned_table_count": state.scanned_tables,

@@ -56,11 +56,22 @@ def _decode_token_state(
 def encode_source_search_resume_token(*, source_path: Path, keywords: Sequence[str], state: Mapping[str, object]) -> str:
     return _encode_token(
         SQLITE_TOKEN_PROFILE,
-        ("table", "next_row_number", "reason", "scanned_row_count", "match_count", "rowid"),
+        (
+            "table", "next_row_number", "after_column", "pending_tables", "next_table",
+            "reason", "scanned_row_count", "match_count", "rowid",
+        ),
         source_path=source_path,
         keywords=keywords,
         state=state,
     )
+
+
+def _table_state(state: Mapping[str, object]) -> dict[str, object]:
+    return {
+        "table": str(state["table"]),
+        "next_row_number": max(1, optional_int_for_api(state.get("next_row_number")) or 1),
+        "after_column": str(state.get("after_column") or ""),
+    }
 
 
 def decode_source_search_resume_token(
@@ -74,9 +85,18 @@ def decode_source_search_resume_token(
     )
     if not isinstance(state, Mapping) or not state.get("table") or "next_row_number" not in state:
         raise HTTPException(status_code=400, detail="sqlite_resume_token is missing resume state")
+    pending = state.get("pending_tables")
+    # WHY: a token without these keys names one SQLite table only; the search that issued it could drop rows of the
+    # others and skip text columns, so continuing it would present an incomplete evidence search as a full one.
+    if "next_table" not in state or not isinstance(pending, list):
+        raise HTTPException(
+            status_code=400,
+            detail="sqlite_resume_token was issued by an older version whose search could miss rows; repeat the search without it",
+        )
     return {
-        "table": str(state.get("table") or ""),
-        "next_row_number": max(1, optional_int_for_api(state.get("next_row_number")) or 1),
+        **_table_state(state),
+        "pending_tables": [_table_state(item) for item in pending if isinstance(item, Mapping) and item.get("table")],
+        "next_table": str(state["next_table"]) if state["next_table"] else None,
         "reason": str(state.get("reason") or "resume-token"),
         "scanned_row_count": optional_int_for_api(state.get("scanned_row_count")) or 0,
         "match_count": optional_int_for_api(state.get("match_count")) or 0,

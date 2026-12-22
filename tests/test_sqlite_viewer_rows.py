@@ -24,6 +24,10 @@ try:
         sqlite_wal_sidecar_info,
     )
 
+    from rapidtriage.api.app.runops import (
+        build_source_search,
+        encode_source_search_resume_token,
+    )
     from rapidtriage.core.source_reader.search import search_sqlite_source
 
     HAS_FASTAPI = True
@@ -200,6 +204,57 @@ class KeywordSearchTests(_DatabaseCase):
         rest, truncated, _ = self.search("needle", row_scan_limit=3, resume_state=found["sqlite_resume_state"])
         self.assertEqual(([m["line"] for m in rest], truncated), (["a:4"], False))
         self.assertEqual([m["rowid"] for m in rest], [5])
+
+    def drain(self, **changes: object) -> list[tuple[str, str]]:
+        """``(line, column)`` of every hit, following the resume state to the end."""
+        hits: list[tuple[str, str]] = []
+        state = None
+        for _ in range(100):
+            matches, truncated, found = self.search("needle", resume_state=state, **changes)
+            hits += [(match["line"], match["column"]) for match in matches]
+            state = found["sqlite_resume_state"]
+            self.assertTrue(found["sqlite_resume_consumed"])
+            self.assertEqual(truncated, state is not None)
+            if state is None:
+                return hits
+        raise AssertionError("the search never ends")
+
+    def test_resume_reaches_every_row_of_every_cut_table_once(self) -> None:
+        """Tables of 5, 1, 0, 7 and 2 rows with two hits a row: any mix of row and result limits returns each hit once."""
+        counts = {"a": 5, "b": 1, "c": 0, "d": 7, "e": 2}
+        self.create("".join(f"CREATE TABLE {name} (v TEXT, n INTEGER, w TEXT);" for name in counts))
+        with closing(sqlite3.connect(self.path)) as connection:
+            for name, count in counts.items():
+                connection.executemany(f"INSERT INTO {name} VALUES ('needle', 1, 'a needle')", [()] * count)
+            connection.commit()
+        every = sorted((f"{name}:{row}", column) for name, count in counts.items() for row in range(1, count + 1) for column in "vw")
+        for row_scan_limit in (None, 1, 2, 3, 50):
+            for limit in (1, 2, 3, 5, 50):
+                with self.subTest(row_scan_limit=row_scan_limit, limit=limit):
+                    self.assertEqual(sorted(self.drain(row_scan_limit=row_scan_limit, limit=limit)), every)
+
+    def test_resume_token_carries_every_open_table_and_an_old_one_is_refused(self) -> None:
+        self.create("CREATE TABLE a (v TEXT, w TEXT); CREATE TABLE b (v TEXT, w TEXT)", "a", [("needle", "needle")] * 3)
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.executemany("INSERT INTO b VALUES (?, ?)", [("needle", "needle")] * 3)
+            connection.commit()
+        token = None
+        hits: list[tuple[str, str]] = []
+        for _ in range(20):
+            found = build_source_search(self.path, ["needle"], limit=3, sqlite_row_scan_limit=2, sqlite_resume_token=token)
+            hits += [(match["line"], match["column"]) for match in found["matches"]]
+            token = found["summary"].get("sqlite_resume_token")
+            if token is None:
+                break
+        self.assertEqual(sorted(hits), [(f"{table}:{row}", column) for table in "ab" for row in (1, 2, 3) for column in "vw"])
+
+        old = encode_source_search_resume_token(
+            source_path=self.path, keywords=["needle"], state={"table": "b", "next_row_number": 3, "reason": "sqlite-row-scan-limit"}
+        )
+        with self.assertRaises(HTTPException) as raised:
+            build_source_search(self.path, ["needle"], sqlite_resume_token=old)
+        self.assertEqual(raised.exception.status_code, 400)
+        self.assertIn("older version", raised.exception.detail)
 
     def test_resume_point_of_a_table_that_is_gone_is_not_a_clean_empty_result(self) -> None:
         self.create("CREATE TABLE a (v TEXT)", "a", [("needle",)])
