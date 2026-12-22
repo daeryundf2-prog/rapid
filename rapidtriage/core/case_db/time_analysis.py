@@ -345,10 +345,12 @@ def build_timezone_validation(
     for row in rows:
         timestamp = str(row["timestamp"] or "")
         timezone = str(row["timezone"] or "")
-        if not timezone:
+        has_offset = event_timestamp_utc_ticks(timestamp)[1] == "iso-offset"
+        zone_basis = timezone or ("offset-in-timestamp" if has_offset else "")
+        if not zone_basis:
             missing += 1
         else:
-            timezone_counts[timezone] = timezone_counts.get(timezone, 0) + 1
+            timezone_counts[zone_basis] = timezone_counts.get(zone_basis, 0) + 1
         normalized = parse_event_timestamp(timestamp)
         wall_clock = is_wall_clock(timestamp, timezone)
         if len(samples) < 20:
@@ -364,6 +366,8 @@ def build_timezone_validation(
                             if wall_clock
                             else "source-timezone-preserved"
                             if timezone
+                            else "timestamp-offset-applied"
+                            if has_offset
                             else "assume-utc-because-source-timezone-missing"
                         ),
                         "timestamp_kind": str(row["timestamp_kind"] or ""),
