@@ -14,9 +14,11 @@ import sqlite3
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 
+from .audit_events import insert_audit_event
 from .base import CaseDatabaseError, now_iso
+from .citations import next_citation_id_for_connection
 from .constants import REVIEW_TARGET_TYPES
-from .database import insert_review_history, next_citation_id_for_connection
+from .database import insert_review_history
 from .helpers import media_file_hashes, parse_json_object
 from .review import normalize_review_priority, review_mark_to_dict, review_target_exists
 from .review_schema import (
@@ -31,23 +33,6 @@ from .review_schema import (
 )
 from .review_undo import history_undo_select_sql
 from .schema import artifact_data_select_sql, artifact_row_data_json
-
-__all__ = [
-    "HASH_COLUMNS",
-    "PROPAGATION_CAP",
-    "apply_tag_ids",
-    "create_case_tag",
-    "create_histogram_baseline",
-    "delete_case_tag",
-    "get_histogram_baseline",
-    "hash_propagation_targets",
-    "list_case_tags",
-    "list_histogram_baselines",
-    "review_mark_history_entries",
-    "tag_to_dict",
-    "target_hashes",
-    "update_case_tag",
-]
 
 PROPAGATION_CAP = 10_000
 HASH_COLUMNS = ("hash_md5", "hash_sha1", "hash_sha256")
@@ -69,28 +54,16 @@ _UNSET = object()
 
 
 def _audit(connection: sqlite3.Connection, case_id: str, actor: str, action: str, target_id: str, params: Mapping[str, object]) -> None:
-    connection.execute(
-        """
-        INSERT INTO audit_event (
-            citation_id, case_id, actor, action, target_type, target_id,
-            timestamp, tool_name, tool_version, params_json, result, error
-        )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        """,
-        (
-            next_citation_id_for_connection(connection, case_id, "audit"),
-            case_id,
-            actor or "local-user",
-            action,
-            "case_tag" if action.startswith("tag.") else "review_mark",
-            target_id,
-            now_iso(),
-            "rapidtriage",
-            "",
-            json.dumps(dict(params), ensure_ascii=False, sort_keys=True),
-            "ok",
-            "",
-        ),
+    insert_audit_event(
+        connection,
+        citation_id=next_citation_id_for_connection(connection, case_id, "audit"),
+        case_id=case_id,
+        actor=actor or "local-user",
+        action=action,
+        target_type="case_tag" if action.startswith("tag.") else "review_mark",
+        target_id=target_id,
+        timestamp=now_iso(),
+        params_json=json.dumps(dict(params), ensure_ascii=False, sort_keys=True),
     )
 
 

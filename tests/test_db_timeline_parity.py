@@ -80,7 +80,7 @@ def write_timeline(root: Path, outputs: dict[str, Path]) -> dict:
 
 def persist(root: Path, outputs: dict[str, Path]) -> dict:
     with ExitStack() as stack:
-        for module in ("database", "bulk_import", "review_schema"):
+        for module in ("database.case_database", "database.run_import", "bulk_import", "review_schema"):
             stack.enter_context(patch(f"rapidtriage.core.case_db.{module}.now_iso", new=REFERENCE.isoformat))
         result = build_run_case_db(root, outputs, root=str(root))
     if result["status"] != "completed":
@@ -132,15 +132,15 @@ import json
 import os
 import sys
 from pathlib import Path
-from rapidtriage.core.case_db import database
+from rapidtriage.core.case_db.database import run_import
 from rapidtriage.core.run.persist import build_run_case_db
 
-insert = database.bulk_import_run_events
+insert = run_import.bulk_import_run_events
 def interrupt(*args, **kwargs):
     insert(*args, **kwargs)
     os._exit(73)
 
-database.bulk_import_run_events = interrupt
+run_import.bulk_import_run_events = interrupt
 build_run_case_db(Path(sys.argv[1]), json.loads(sys.argv[2]), root=sys.argv[1])
 """
             paths = {key: str(value) for key, value in outputs.items()}

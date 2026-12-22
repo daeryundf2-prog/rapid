@@ -357,6 +357,122 @@ def _table_count(connection: sqlite3.Connection, table: str, case_id: str) -> in
     return int(row["count"]) if row is not None else 0
 
 
+def _provenance_nodes(
+    evidence_rows: Sequence[Mapping[str, object]],
+    acquisition_rows: Sequence[Mapping[str, object]],
+    evidence_children: Mapping[int, Sequence[str]],
+) -> list[dict[str, object]]:
+    """Provenance records of the evidence sources, then of the acquisitions they do not summarize."""
+    # Evidence-source provenance records reference their child observables. The first
+    # acquisition of a source is summarized on its provenance node; every other acquisition
+    # (re-acquisition of the same source, unlinked control) gets its own node with its own
+    # citation and source hash, so none of the exported rows drops out of the graph.
+    nodes: list[dict[str, object]] = []
+    embedded_acquisition_ids: set[int] = set()
+    evidence_ids_by_citation: dict[str, str] = {}
+    for evidence_row in evidence_rows:
+        citation_id = str(evidence_row["citation_id"])
+        acquisition = next(
+            (
+                row
+                for row in acquisition_rows
+                if str(row["evidence_source_citation_id"] or "") == citation_id
+            ),
+            None,
+        )
+        node = _evidence_provenance_node(
+            evidence_row,
+            child_ids=evidence_children.get(int(evidence_row["id"]), []),
+            acquisition=acquisition,
+        )
+        nodes.append(node)
+        evidence_ids_by_citation[citation_id] = str(node["@id"])
+        if acquisition is not None:
+            embedded_acquisition_ids.add(int(acquisition["id"]))
+    for acquisition_row in acquisition_rows:
+        if int(acquisition_row["id"]) in embedded_acquisition_ids:
+            continue
+        source_citation = str(acquisition_row["evidence_source_citation_id"] or "")
+        linked_id = evidence_ids_by_citation.get(source_citation)
+        nodes.append(_acquisition_provenance_node(acquisition_row, linked_id=linked_id))
+    return nodes
+
+
+def _relationship_nodes(
+    rows: Mapping[str, Sequence[Mapping[str, object]]],
+    nodes: Sequence[Mapping[str, object]],
+) -> list[dict[str, object]]:
+    """Observable relationships: artifact -> file, event -> file/artifact, hash_record -> cited target."""
+    file_ids = {int(row["id"]): _node_id("file", str(row["citation_id"]), row["id"]) for row in rows["file_record"]}
+    artifact_ids = {int(row["id"]): _node_id("artifact", str(row["citation_id"]), row["id"]) for row in rows["artifact"]}
+    node_id_by_citation: dict[str, str] = {}
+    for node in nodes:
+        citation = str(node.get("rapidtriage:citationId") or "")
+        if citation:
+            node_id_by_citation.setdefault(citation, str(node["@id"]))
+
+    relationships: list[dict[str, object]] = []
+
+    def relate(row: Mapping[str, object], row_kind: str, target: str | None, kind: str, suffix: str = "") -> None:
+        if not target:
+            return
+        slug = normalize_identifier(str(row["citation_id"]), fallback=str(row["id"]))
+        relationships.append(
+            _relationship_node(
+                f"kb:relationship-{row_kind}-{slug}{suffix}",
+                source=_node_id(row_kind, str(row["citation_id"]), row["id"]),
+                target=target,
+                kind=kind,
+            )
+        )
+
+    for artifact_row in rows["artifact"]:
+        if artifact_row["file_record_id"] is not None:
+            relate(artifact_row, "artifact", file_ids.get(int(artifact_row["file_record_id"])), "derived-from")
+    for event_row in rows["event"]:
+        for column, lookup, kind in (
+            ("file_record_id", file_ids, "occurred-on"),
+            ("artifact_id", artifact_ids, "referenced-artifact"),
+        ):
+            if event_row[column] is not None:
+                relate(event_row, "event", lookup.get(int(event_row[column])), kind, suffix=f"-{kind}")
+    for hash_row in rows["hash_record"]:
+        relate(hash_row, "hash", node_id_by_citation.get(str(hash_row["target_id"] or "")), "hash-of")
+    return relationships
+
+
+def _case_bundle_node(
+    case_row: sqlite3.Row, case_id: str, nodes: Sequence[Mapping[str, object]]
+) -> dict[str, object]:
+    bundle: dict[str, object] = {
+        "@id": f"kb:case-{normalize_identifier(case_id, fallback='case')}",
+        "@type": [
+            "uco-core:UcoObject",
+            "uco-core:Bundle",
+            "case-investigation:Investigation",
+        ],
+        "uco-core:name": str(case_row["name"] or case_id),
+        "uco-core:description": str(case_row["description"] or ""),
+        "uco-core:specVersion": "UCO-1.3.0",
+        "case-investigation:focus": "rapidtriage case database export",
+        "rapidtriage:caseId": case_id,
+        "rapidtriage:examiner": str(case_row["examiner"] or ""),
+        "rapidtriage:organization": str(case_row["organization"] or ""),
+        "rapidtriage:caseStatus": str(case_row["status"] or ""),
+        "rapidtriage:caseRoot": str(case_row["case_root"] or ""),
+        "rapidtriage:citationPrefix": str(case_row["citation_prefix"] or ""),
+        "rapidtriage:exportProfile": CASE_UCO_EXPORT_VERSION,
+        "uco-core:object": [{"@id": str(node["@id"])} for node in nodes],
+    }
+    created = _iso_literal(case_row["created_at"])
+    if created:
+        bundle["uco-core:objectCreatedTime"] = created
+    modified = _iso_literal(case_row["updated_at"])
+    if modified:
+        bundle["uco-core:objectModifiedTime"] = modified
+    return bundle
+
+
 def build_case_uco_document(
     connection: sqlite3.Connection,
     case_id: str,
@@ -399,170 +515,20 @@ def build_case_uco_document(
         table for table in _EXPORT_TABLES if row_counts[table] > len(rows[table])
     ]
 
-    nodes: list[dict[str, object]] = []
-    node_ids: set[str] = set()
-    file_node_by_row_id: dict[int, str] = {}
-    artifact_node_by_row_id: dict[int, str] = {}
-    node_id_by_citation: dict[str, str] = {}
+    file_nodes = [_file_record_node(row) for row in rows["file_record"]]
+    artifact_nodes = [_artifact_node(row) for row in rows["artifact"]]
+    event_nodes = [_event_node(row) for row in rows["event"]]
+    hash_nodes = [_hash_record_node(row) for row in rows["hash_record"]]
     evidence_children: dict[int, list[str]] = {}
-
-    def register(node: dict[str, object]) -> str:
-        node_id = str(node["@id"])
-        nodes.append(node)
-        node_ids.add(node_id)
-        citation = str(node.get("rapidtriage:citationId") or "")
-        if citation:
-            node_id_by_citation.setdefault(citation, node_id)
-        return node_id
-
-    def track_child(evidence_source_id: object, node_id: str) -> None:
-        if evidence_source_id is None:
-            return
-        evidence_children.setdefault(int(evidence_source_id), []).append(node_id)
-
-    for file_row in rows["file_record"]:
-        node = _file_record_node(file_row)
-        node_id = register(node)
-        file_node_by_row_id[int(file_row["id"])] = node_id
-        track_child(file_row["evidence_source_id"], node_id)
-
-    relationships: list[dict[str, object]] = []
-    for artifact_row in rows["artifact"]:
-        node = _artifact_node(artifact_row)
-        node_id = register(node)
-        artifact_node_by_row_id[int(artifact_row["id"])] = node_id
-        track_child(artifact_row["evidence_source_id"], node_id)
-
-    for event_row in rows["event"]:
-        node = _event_node(event_row)
-        node_id = register(node)
-        track_child(event_row["evidence_source_id"], node_id)
-
-    for hash_row in rows["hash_record"]:
-        node = _hash_record_node(hash_row)
-        register(node)
-
-    # Evidence-source provenance records reference their child observables. The first
-    # acquisition of a source is summarized on its provenance node; every other acquisition
-    # (re-acquisition of the same source, unlinked control) gets its own node with its own
-    # citation and source hash, so none of the exported rows drops out of the graph.
-    embedded_acquisition_ids: set[int] = set()
-    acquisition_rows = rows["acquisition_metadata"]
-    evidence_rows = rows["evidence_source"]
-    evidence_ids_by_citation = {
-        str(row["citation_id"]): _node_id("provenance", str(row["citation_id"]), row["id"])
-        for row in evidence_rows
-    }
-    for evidence_row in evidence_rows:
-        citation_id = str(evidence_row["citation_id"])
-        acquisition = next(
-            (
-                row
-                for row in acquisition_rows
-                if str(row["evidence_source_citation_id"] or "") == citation_id
-            ),
-            None,
-        )
-        node = _evidence_provenance_node(
-            evidence_row,
-            child_ids=evidence_children.get(int(evidence_row["id"]), []),
-            acquisition=acquisition,
-        )
-        register(node)
-        if acquisition is not None:
-            embedded_acquisition_ids.add(int(acquisition["id"]))
-
-    for acquisition_row in acquisition_rows:
-        if int(acquisition_row["id"]) in embedded_acquisition_ids:
-            continue
-        source_citation = str(acquisition_row["evidence_source_citation_id"] or "")
-        linked_id = evidence_ids_by_citation.get(source_citation)
-        node = _acquisition_provenance_node(acquisition_row, linked_id=linked_id)
-        register(node)
-
-    # Observable relationships: artifact -> file, event -> file/artifact,
-    # hash_record -> cited target.
-    for artifact_row in rows["artifact"]:
-        file_id = artifact_row["file_record_id"]
-        if file_id is None:
-            continue
-        target = file_node_by_row_id.get(int(file_id))
-        source = artifact_node_by_row_id.get(int(artifact_row["id"]))
-        if source and target:
-            relationships.append(
-                _relationship_node(
-                    f"kb:relationship-artifact-{normalize_identifier(str(artifact_row['citation_id']), fallback=str(artifact_row['id']))}",
-                    source=source,
-                    target=target,
-                    kind="derived-from",
-                )
-            )
-    for event_row in rows["event"]:
-        source = _node_id("event", str(event_row["citation_id"]), event_row["id"])
-        if source not in node_ids:
-            continue
-        for column, lookup, kind in (
-            ("file_record_id", file_node_by_row_id, "occurred-on"),
-            ("artifact_id", artifact_node_by_row_id, "referenced-artifact"),
-        ):
-            value = event_row[column]
-            if value is None:
-                continue
-            target = lookup.get(int(value))
-            if target:
-                relationships.append(
-                    _relationship_node(
-                        f"kb:relationship-event-{normalize_identifier(str(event_row['citation_id']), fallback=str(event_row['id']))}-{kind}",
-                        source=source,
-                        target=target,
-                        kind=kind,
-                    )
-                )
-    for hash_row in rows["hash_record"]:
-        target = node_id_by_citation.get(str(hash_row["target_id"] or ""))
-        if not target:
-            continue
-        source = _node_id("hash", str(hash_row["citation_id"]), hash_row["id"])
-        if source in node_ids:
-            relationships.append(
-                _relationship_node(
-                    f"kb:relationship-hash-{normalize_identifier(str(hash_row['citation_id']), fallback=str(hash_row['id']))}",
-                    source=source,
-                    target=target,
-                    kind="hash-of",
-                )
-            )
-    for relationship in relationships:
-        nodes.append(relationship)
-        node_ids.add(str(relationship["@id"]))
-
-    case_slug = normalize_identifier(normalized_case_id, fallback="case")
-    bundle: dict[str, object] = {
-        "@id": f"kb:case-{case_slug}",
-        "@type": [
-            "uco-core:UcoObject",
-            "uco-core:Bundle",
-            "case-investigation:Investigation",
-        ],
-        "uco-core:name": str(case_row["name"] or normalized_case_id),
-        "uco-core:description": str(case_row["description"] or ""),
-        "uco-core:specVersion": "UCO-1.3.0",
-        "case-investigation:focus": "rapidtriage case database export",
-        "rapidtriage:caseId": normalized_case_id,
-        "rapidtriage:examiner": str(case_row["examiner"] or ""),
-        "rapidtriage:organization": str(case_row["organization"] or ""),
-        "rapidtriage:caseStatus": str(case_row["status"] or ""),
-        "rapidtriage:caseRoot": str(case_row["case_root"] or ""),
-        "rapidtriage:citationPrefix": str(case_row["citation_prefix"] or ""),
-        "rapidtriage:exportProfile": CASE_UCO_EXPORT_VERSION,
-        "uco-core:object": [{"@id": str(node["@id"])} for node in nodes],
-    }
-    created = _iso_literal(case_row["created_at"])
-    if created:
-        bundle["uco-core:objectCreatedTime"] = created
-    modified = _iso_literal(case_row["updated_at"])
-    if modified:
-        bundle["uco-core:objectModifiedTime"] = modified
+    for table, table_nodes in (("file_record", file_nodes), ("artifact", artifact_nodes), ("event", event_nodes)):
+        for row, node in zip(rows[table], table_nodes, strict=True):
+            if row["evidence_source_id"] is not None:
+                evidence_children.setdefault(int(row["evidence_source_id"]), []).append(str(node["@id"]))
+    provenance_nodes = _provenance_nodes(rows["evidence_source"], rows["acquisition_metadata"], evidence_children)
+    nodes = [*file_nodes, *artifact_nodes, *event_nodes, *hash_nodes, *provenance_nodes]
+    relationships = _relationship_nodes(rows, nodes)
+    nodes.extend(relationships)
+    bundle = _case_bundle_node(case_row, normalized_case_id, nodes)
 
     document = {
         "@context": dict(CASE_UCO_CONTEXT),
@@ -571,7 +537,7 @@ def build_case_uco_document(
             "case_id": normalized_case_id,
             "row_counts": row_counts,
             "node_counts": {
-                "provenance": len(evidence_rows) + len(acquisition_rows) - len(embedded_acquisition_ids),
+                "provenance": len(provenance_nodes),
                 "file": len(rows["file_record"]),
                 "artifact": len(rows["artifact"]),
                 "event": len(rows["event"]),
