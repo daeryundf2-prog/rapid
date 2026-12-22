@@ -54,7 +54,7 @@ export interface FilterBarProps {
   extra?: ReactNode;
   /** 열 구성 / 밀도, set inside the 조건 panel (U-F1). */
   display?: DisplaySettings;
-  /** Result count at the row's end (`atLeast`: rows loaded so far, the total is unknown). */
+  /** Result count at the row's end. */
   resultCount?: { count: number | null; loading: boolean; atLeast?: boolean };
   /** Overflow at the row's end (열 선택 · 열 필터). */
   trailing?: ReactNode;
