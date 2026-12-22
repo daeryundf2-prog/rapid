@@ -9,17 +9,22 @@ rows and a Korean phase message through RunProgress.task_progress.
 from __future__ import annotations
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 from rapidtriage.artifacts.windows import filesystem
+from rapidtriage.cli.runops import clip_columns
 from rapidtriage.core import docs as docs_module
 from rapidtriage.core.artifacts import run_artifact_collection
 from rapidtriage.core.case_db.database import run_import
 from rapidtriage.core.docs import run_docs_search
+from rapidtriage.core.provider_progress import CountMessage
 from rapidtriage.core.run import RunProgress
+from rapidtriage.core.run import progress as run_progress
 from rapidtriage.core.run.persist import build_run_case_db
+from rapidtriage.core.run.phase_rate import PhaseRate, rate_text
 from rapidtriage.core.run.plan import build_run_plan
 from tests.test_parser_quality_r2_perf import sample_outputs
 
@@ -50,6 +55,52 @@ class RunProgressTaskProgressTests(unittest.TestCase):
         self.assertEqual(queued["message"], "")
         self.assertEqual(finished["status"], "completed")
         self.assertEqual(finished["message"], "")  # a "... 중" phase text must not outlive the task
+
+
+class PhaseRateTests(unittest.TestCase):
+    def observe(self, reports: list[tuple[float, str, int, int | None]]) -> dict[str, object]:
+        rate = PhaseRate()
+        return [rate.observe(CountMessage(label, done, total), now) for now, label, done, total in reports][-1]
+
+    def test_the_remaining_time_follows_the_recent_speed(self) -> None:
+        # 100 per second for 100 s, then 10 per second for the last 100 s.
+        reports = [(now, "검사", now * 100 if now <= 100 else 10_000 + (now - 100) * 10, 12_000) for now in range(201)]
+        phase = self.observe(reports)
+        self.assertEqual((phase["rate_per_second"], phase["window_seconds"], phase["remaining_seconds"]), (10.0, 60.0, 100))
+        self.assertEqual(rate_text(phase), " · 초당 10개 · 이 단계 약 2분 남음")
+
+    def test_nothing_is_estimated_without_a_total_a_measurement_or_progress(self) -> None:
+        for name, reports in {
+            "no total": [(0, "검사", 0, None), (10, "검사", 100, None)],
+            "too short": [(0, "검사", 0, 1000), (4, "검사", 100, 1000)],
+            "stalled": [(float(now), "검사", 100, 1000) for now in range(90)],
+            "new phase": [(0, "목록", 0, 1000), (10, "목록", 100, 1000), (11, "검사", 5, 1000)],
+        }.items():
+            with self.subTest(name):
+                phase = self.observe(reports)
+                self.assertNotIn("remaining_seconds", phase)
+                self.assertNotIn("남음", rate_text(phase))
+
+    def test_the_task_carries_the_numbers_only_while_it_runs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp_dir, mock.patch.object(run_progress, "time", wraps=time) as clock:
+            progress = RunProgress(Path(tmp_dir), heartbeat_interval=0)
+            progress.start(stage="docs")
+            progress.set_plan(build_run_plan(mode="fraud"))
+            for done, clock.monotonic.return_value in ((0, 100.0), (50, 110.0)):
+                progress.task_progress("docs", message=CountMessage("문서 텍스트 추출 중 ·", done, 100))
+            running = dict(progress.task_record("docs") or {})
+            line = progress.running_text()
+            progress.complete_stage("docs")
+            finished = dict(progress.task_record("docs") or {})
+            progress.finish(status="completed")
+        self.assertEqual(running["message"], "문서 텍스트 추출 중 · 50/100개 · 초당 5.0개 · 이 단계 약 10초 남음")
+        self.assertEqual((running["phase"]["done"], running["phase"]["total"], running["phase"]["remaining_seconds"]), (50, 100, 10))
+        self.assertTrue(line.endswith(running["message"]), line)
+        self.assertNotIn("phase", finished)
+
+    def test_a_console_line_keeps_the_end_and_counts_hangul_as_two_columns(self) -> None:
+        self.assertEqual(clip_columns("앞부분 남은 3분", 8), "남은 3분")
+        self.assertEqual(clip_columns("abc", 3), "abc")
 
 
 class WindowsFilesystemProgressTests(unittest.TestCase):
