@@ -12,167 +12,21 @@ use std::ffi::CStr;
 
 use pyo3::buffer::PyBuffer;
 use pyo3::exceptions::PyValueError;
-use pyo3::ffi;
-use pyo3::intern;
 use pyo3::prelude::*;
 use pyo3::types::{PyBytes, PyDict, PyList, PyString, PyTuple};
+use pyo3::{ffi, intern};
 
-use crate::hive::{ErrorJournal, Geometry, Hive, Key, KeyWalk, Value, ValueData, WalkEntry};
-use crate::scan::{self, FreeCellKind};
-use crate::text;
+use crate::hive::{ErrorJournal, Geometry, Hive, Key, KeyWalk, Value};
+use crate::scan::FreeCellKind;
+use crate::{scan, text};
+use objects::{py_key, py_value, value_data_object};
+use walk::PyEntry;
 
-#[pyclass(name = "NativeRegistryKey", module = "rapid_registry_native", frozen)]
-pub struct PyKey {
-    #[pyo3(get)]
-    offset: u32,
-    name: Py<PyString>,
-    name_encoding: &'static str,
-    #[pyo3(get)]
-    flags: u16,
-    #[pyo3(get)]
-    last_written_filetime: u64,
-    #[pyo3(get)]
-    parent_offset: u32,
-    #[pyo3(get)]
-    subkey_count: u32,
-    #[pyo3(get)]
-    subkey_list_offset: u32,
-    #[pyo3(get)]
-    value_count: u32,
-    #[pyo3(get)]
-    value_list_offset: u32,
-    #[pyo3(get)]
-    allocated: bool,
-}
+mod objects;
+mod walk;
 
-#[pymethods]
-impl PyKey {
-    #[getter]
-    fn name(&self, py: Python<'_>) -> Py<PyString> {
-        self.name.clone_ref(py)
-    }
-
-    #[getter]
-    fn name_encoding<'py>(&self, py: Python<'py>) -> Bound<'py, PyString> {
-        PyString::intern_bound(py, self.name_encoding)
-    }
-
-    #[getter]
-    fn last_written_at(&self) -> String {
-        text::filetime_to_iso_ticks(self.last_written_filetime)
-    }
-
-    fn __repr__(&self, py: Python<'_>) -> String {
-        format!(
-            "NativeRegistryKey(offset={}, name={:?})",
-            self.offset,
-            self.name.bind(py).to_string()
-        )
-    }
-}
-
-#[pyclass(name = "NativeRegistryValue", module = "rapid_registry_native", frozen)]
-pub struct PyValue {
-    #[pyo3(get)]
-    offset: u32,
-    name: Py<PyString>,
-    name_encoding: &'static str,
-    #[pyo3(get)]
-    value_type: u32,
-    #[pyo3(get)]
-    data_size: u32,
-    #[pyo3(get)]
-    data_offset: u32,
-    #[pyo3(get)]
-    inline: bool,
-    #[pyo3(get)]
-    flags: u16,
-    #[pyo3(get)]
-    allocated: bool,
-}
-
-#[pymethods]
-impl PyValue {
-    #[getter]
-    fn name(&self, py: Python<'_>) -> Py<PyString> {
-        self.name.clone_ref(py)
-    }
-
-    #[getter]
-    fn name_encoding<'py>(&self, py: Python<'py>) -> Bound<'py, PyString> {
-        PyString::intern_bound(py, self.name_encoding)
-    }
-
-    fn __repr__(&self, py: Python<'_>) -> String {
-        format!(
-            "NativeRegistryValue(offset={}, name={:?})",
-            self.offset,
-            self.name.bind(py).to_string()
-        )
-    }
-}
-
-impl PyValue {
-    /// Core value for data reads (which never look at the name).
-    fn core(&self) -> Value {
-        Value {
-            offset: self.offset,
-            name: String::new(),
-            name_encoding: self.name_encoding,
-            value_type: self.value_type,
-            data_size: self.data_size,
-            data_offset: self.data_offset,
-            inline: self.inline,
-            flags: self.flags,
-            allocated: self.allocated,
-        }
-    }
-}
-
-fn py_key(py: Python<'_>, key: Key) -> PyResult<Py<PyKey>> {
-    Py::new(
-        py,
-        PyKey {
-            offset: key.offset,
-            name: PyString::new_bound(py, &key.name).unbind(),
-            name_encoding: key.name_encoding,
-            flags: key.flags,
-            last_written_filetime: key.last_written_filetime,
-            parent_offset: key.parent_offset,
-            subkey_count: key.subkey_count,
-            subkey_list_offset: key.subkey_list_offset,
-            value_count: key.value_count,
-            value_list_offset: key.value_list_offset,
-            allocated: key.allocated,
-        },
-    )
-}
-
-fn py_value(py: Python<'_>, value: Value) -> PyResult<Py<PyValue>> {
-    Py::new(
-        py,
-        PyValue {
-            offset: value.offset,
-            name: PyString::new_bound(py, &value.name).unbind(),
-            name_encoding: value.name_encoding,
-            value_type: value.value_type,
-            data_size: value.data_size,
-            data_offset: value.data_offset,
-            inline: value.inline,
-            flags: value.flags,
-            allocated: value.allocated,
-        },
-    )
-}
-
-fn value_data_object(py: Python<'_>, data: ValueData) -> PyObject {
-    match data {
-        ValueData::Text(text) => text.into_py(py),
-        ValueData::MultiText(items) => PyList::new_bound(py, items).into_any().unbind(),
-        ValueData::Integer(number) => number.into_py(py),
-        ValueData::Bytes(raw) => PyBytes::new_bound(py, &raw).into_any().unbind(),
-    }
-}
+pub use objects::{PyKey, PyValue};
+pub use walk::PyKeyWalk;
 
 /// `str(name).casefold() == wanted_folded`: ASCII names fold in Rust, others through Python's
 /// own `str.casefold` so the Unicode tables match the running interpreter exactly.
@@ -222,26 +76,6 @@ fn casefold(py: Python<'_>, name: &Bound<'_, PyString>) -> PyResult<String> {
     name.call_method0(intern!(py, "casefold"))?.extract()
 }
 
-struct PyEntry {
-    parts: Py<PyTuple>,
-    key: Py<PyKey>,
-    offset: u32,
-    subkey_count: u32,
-    subkey_list_offset: u32,
-}
-
-impl WalkEntry for PyEntry {
-    fn offset(&self) -> u32 {
-        self.offset
-    }
-    fn subkey_count(&self) -> u32 {
-        self.subkey_count
-    }
-    fn subkey_list_offset(&self) -> u32 {
-        self.subkey_list_offset
-    }
-}
-
 /// A read-only view of a mutable exporter is still mutable through its owner. Recognize
 /// only the interpreter's immutable native mmap type, independent of Python module aliases.
 fn is_readonly_mmap(data: &Bound<'_, PyAny>, buffer: &PyBuffer<u8>) -> bool {
@@ -286,7 +120,7 @@ impl PyReader {
     /// bytearray. Exact bytes and the stdlib's read-only file mapping are pinned and have
     /// no Python writer. A mapped evidence file, as with any mmap read, must remain stable
     /// throughout the scan. Never infer immutability from Py_buffer.readonly alone.
-    fn read<T>(&self, work: impl FnOnce(&Hive<'_>) -> T) -> PyResult<T> {
+    pub(super) fn read<T>(&self, work: impl FnOnce(&Hive<'_>) -> T) -> PyResult<T> {
         let data = if self.detach_in_place {
             Cow::Borrowed(self.data()?)
         } else {
@@ -297,7 +131,7 @@ impl PyReader {
     }
 
     /// Apply journaled walk errors to the hive's `errors` Counter (`errors[key] += 1`).
-    fn flush(&self, py: Python<'_>, journal: ErrorJournal) -> PyResult<()> {
+    pub(super) fn flush(&self, py: Python<'_>, journal: ErrorJournal) -> PyResult<()> {
         if journal.is_empty() {
             return Ok(());
         }
@@ -688,58 +522,6 @@ impl PyReader {
                 )
             })
         })
-    }
-}
-
-/// Iterator returned by `RegistryReader.iter_keys`: yields (components tuple, key).
-#[pyclass(module = "rapid_registry_native")]
-pub struct PyKeyWalk {
-    reader: Py<PyReader>,
-    walk: KeyWalk<PyEntry>,
-}
-
-#[pymethods]
-impl PyKeyWalk {
-    fn __iter__(slf: PyRef<'_, Self>) -> PyRef<'_, Self> {
-        slf
-    }
-
-    fn __next__(&mut self, py: Python<'_>) -> PyResult<Option<(Py<PyTuple>, Py<PyKey>)>> {
-        let reader = self.reader.bind(py).try_borrow()?;
-        let mut journal = ErrorJournal::new();
-        let mut failure: Option<PyErr> = None;
-        let walk = &mut self.walk;
-        let next = reader.read(|hive| {
-            walk.next_entry(hive, &mut journal, |parent, key| {
-                let parent_parts = parent.parts.bind(py);
-                let name = PyString::new_bound(py, &key.name);
-                let mut items: Vec<Bound<'_, PyAny>> = parent_parts.iter().collect();
-                items.push(name.into_any());
-                let parts = PyTuple::new_bound(py, items);
-                let (offset, subkey_count, subkey_list_offset) =
-                    (key.offset, key.subkey_count, key.subkey_list_offset);
-                let key = match py_key(py, key) {
-                    Ok(key) => key,
-                    Err(error) => {
-                        failure.get_or_insert(error);
-                        Py::clone_ref(&parent.key, py)
-                    }
-                };
-                PyEntry {
-                    parts: parts.unbind(),
-                    key,
-                    offset,
-                    subkey_count,
-                    subkey_list_offset,
-                }
-            })
-        })?;
-        let next = next.map(|entry| (entry.parts.clone_ref(py), entry.key.clone_ref(py)));
-        reader.flush(py, journal)?;
-        if let Some(error) = failure {
-            return Err(error);
-        }
-        Ok(next)
     }
 }
 
