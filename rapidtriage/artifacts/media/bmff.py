@@ -152,9 +152,11 @@ def parse_mvhd_payload(payload: bytes, *, box_offset: int, box_size: int) -> dic
         duration = int.from_bytes(payload[24:32], "big")
     else:
         return {"status": "unsupported-version", "version": version, "box_offset": box_offset}
-    seconds = round(duration / timescale, 6) if timescale else None
+    # WHY: ISO 14496-12, 8.2.2.3: a duration of all 1s in every byte means that it cannot be determined.
+    unknown = duration == (0xFFFFFFFFFFFFFFFF if version else 0xFFFFFFFF)
+    seconds = round(duration / timescale, 6) if timescale and not unknown else None
     return {
-        "status": "parsed" if seconds is not None else "timescale-zero",
+        "status": "parsed" if timescale else "timescale-zero",
         "box_offset": box_offset,
         "box_size": box_size,
         "version": version,

@@ -183,6 +183,18 @@ class BaseMediaBoxTests(unittest.TestCase):
         still = bmff.parse_mvhd_payload(struct.pack(">B3x4I", 0, 0, 0, 0, 5), box_offset=0, box_size=0)
         self.assertEqual((still["status"], still["creation_time"], still["estimated_duration_seconds"]), ("timescale-zero", "", None))
 
+    def test_movie_duration_of_all_ones_is_unknown(self) -> None:
+        """8.2.2.3: "If the duration of the longest track cannot be determined then duration is set to all 1s"."""
+        for payload, expected in (
+            (struct.pack(">B3x4I", 0, 0, 0, 1000, 0xFFFFFFFF), None),
+            (struct.pack(">B3xQQIQ", 1, 0, 0, 1000, 0xFFFFFFFFFFFFFFFF), None),
+            (struct.pack(">B3xQQIQ", 1, 0, 0, 1000, 0xFFFFFFFF), 4294967.295),
+        ):
+            with self.subTest(payload=payload):
+                parsed = bmff.parse_mvhd_payload(payload, box_offset=0, box_size=0)
+                self.assertEqual((parsed["status"], parsed["estimated_duration_seconds"]), ("parsed", expected))
+                self.assertEqual("duration_seconds" in av_container.media_container_timestamp_fields({"mvhd_profile": parsed}), expected is not None)
+
     def test_unset_and_future_creation_times_are_not_dates(self) -> None:
         future = dt.datetime.now(dt.timezone.utc) + dt.timedelta(days=400)
         seconds = int((future - dt.datetime(1904, 1, 1, tzinfo=dt.timezone.utc)).total_seconds())
