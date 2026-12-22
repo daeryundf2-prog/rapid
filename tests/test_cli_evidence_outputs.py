@@ -25,6 +25,10 @@ from unittest import mock
 from rapidtriage.cli import main
 from rapidtriage.core import telemetry
 from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata
+from rapidtriage.core.recovery import (
+    CANDIDATE_KIND_DELETED_ENTRY,
+    CANDIDATE_KIND_EXISTING,
+)
 from rapidtriage.core.telemetry.recorder import ACTIVE_ENV, DIR_ENV, DISABLE_ENV
 from tests.search_index_fixture import EXPECTED_DOCS, build_fixture_run
 from tests.windows_artifact_fixtures import build_minimal_mft, build_minimal_usn_journal
@@ -112,7 +116,7 @@ class NtfsMetaCommandTests(_CliCase):
 
         journal = manifest["parse"]["usn_journal"]
         self.assertEqual((journal["record_count"], journal["record_limit_reached"], journal["scanned_bytes"]), (2, False, len(self.journal)))
-        self.assertEqual(journal["candidate_kind_counts"], {"existing": 1, "deleted_entry": 1})
+        self.assertEqual(journal["candidate_kind_counts"], {CANDIDATE_KIND_EXISTING: 1, CANDIDATE_KIND_DELETED_ENTRY: 1})
         stamps = [datetime.fromisoformat(str(journal["timestamp_range"][edge]).replace("Z", "+00:00")) for edge in ("earliest", "latest")]
         self.assertEqual(stamps, [datetime(2024, 4, 1, 4, 5, 8, tzinfo=timezone.utc), datetime(2024, 4, 1, 4, 6, 7, tzinfo=timezone.utc)])
         self.assertEqual(manifest["parse"]["mft"]["native_record_count"], 1)
@@ -292,7 +296,8 @@ class ReadinessCommandTests(_CliCase):
         ):
             with self.subTest(name):
                 imported = self.import_evidence(1, 2, **diff)
-                self.assertEqual((imported["assessment"]["external_ready_dataset_count"], self.assess("--strict-external")), (1, 2))
+                gate = imported["assessment"]
+                self.assertEqual((gate["external_ready_dataset_count"], gate["ready_for_external_validated_gate"]), (1, False))
 
     def test_an_assessment_without_packs_or_with_a_cut_pack_is_not_ready(self) -> None:
         self.import_evidence(1, 2)

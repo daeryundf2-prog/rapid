@@ -34,6 +34,16 @@ except ModuleNotFoundError:  # pragma: no cover - optional dependency
     HAS_FASTAPI = False
 
 
+ROWS = [
+    {"path": f"C:\\증거\\{n}.{'exe' if n % 3 == 0 else 'txt'}", "artifact_type": "t", "details": {"browser": "chrome" if n % 2 else "edge", "event_id": n}}
+    for n in range(11)
+]
+FILES = {
+    "candidates": [{"n": 0, "categories": ["documents"]}, {"n": 1, "categories": []}, {"n": 2, "categories": ["images", "documents"]}],
+    "inventory": [{"n": 0}, {"n": 1, "categories": ["images"]}, {"n": 2, "categories": []}],
+}
+
+
 @unittest.skipUnless(HAS_FASTAPI, "fastapi is required for API tests")
 class _RecordsCase(unittest.TestCase):
     def setUp(self) -> None:
@@ -107,11 +117,6 @@ class SortOrderTests(_RecordsCase):
 
 
 class FilterPageTests(_RecordsCase):
-    ROWS = [
-        {"path": f"C:\\증거\\{n}.{'exe' if n % 3 == 0 else 'txt'}", "artifact_type": "t", "details": {"browser": "chrome" if n % 2 else "edge", "event_id": n}}
-        for n in range(11)
-    ]
-
     def test_field_filter_reads_details_before_the_top_level_and_matches_exactly(self) -> None:
         rows = [
             {"browser": "chrome", "details": {"browser": "edge"}},
@@ -126,14 +131,14 @@ class FilterPageTests(_RecordsCase):
         fields = parse_field_filters({"browser": ["chrome"], "service": []})
         self.assertEqual(field_matching_records(payload, payload_path=path, fields=fields), {1, 2, 5})
         numeric = parse_field_filters({"event_id": ["10"]})
-        payload, path = self.records("events", self.ROWS)
+        payload, path = self.records("events", ROWS)
         self.assertEqual(field_matching_records(payload, payload_path=path, fields=numeric), {10})
         for values in ({"hostname": ["x"]}, {"browser": [" "]}, {"browser": ["a\x00b"]}, {"browser": ["x"] * 33}):
             with self.subTest(values), self.assertRaises(ValueError):
                 parse_field_filters(values)
 
     def test_cached_and_streamed_pages_hold_the_same_rows(self) -> None:
-        payload, path = self.records("kind", [*self.ROWS[:4], b"{cut", *self.ROWS[4:]])
+        payload, path = self.records("kind", [*ROWS[:4], b"{cut", *ROWS[4:]])
         expected = [0, 3, 7, 10]  # .exe rows; the damaged record holds index 4
         for limit in (1, 2, 4, 9):
             for offset in range(6):
@@ -150,14 +155,14 @@ class FilterPageTests(_RecordsCase):
                     self.assertEqual(pages[0], pages[2])
 
     def test_a_rewritten_kind_is_scanned_again(self) -> None:
-        payload, path = self.records("kind", self.ROWS)
+        payload, path = self.records("kind", ROWS)
         request = {"payload_path": path, "path_contains": ".exe", "offset": 0, "limit": 50, "match_cache_key": ("k",)}
         self.assertEqual(len(filter_artifact_page(payload, **request)["artifacts"]), 4)
-        self.records("kind", [{"path": "new.exe"}, *self.ROWS[1:3]])
+        self.records("kind", [{"path": "new.exe"}, *ROWS[1:3]])
         self.assertEqual([row["path"] for row in filter_artifact_page(payload, **request)["artifacts"]], ["new.exe"])
 
     def test_all_kinds_pager_returns_every_match_once_within_its_scan_budget(self) -> None:
-        kinds = {"a": self.ROWS[:5], "b": [{"path": "none", "details": {}}], "c": self.ROWS[5:]}
+        kinds = {"a": ROWS[:5], "b": [{"path": "none", "details": {}}], "c": ROWS[5:]}
         sources = [(name, *self.records(name, rows)) for name, rows in kinds.items()]
         expected = [[name, n] for name, rows in kinds.items() for n, row in enumerate(rows) if row["path"].endswith(".exe")]
         for limit, cap in ((1, 100), (2, 3), (3, 1), (50, 4)):
@@ -179,20 +184,15 @@ class FilterPageTests(_RecordsCase):
                 self.assertEqual((seen, after, state["matched"]), (expected, None, len(expected)))
 
     def test_continuation_must_name_a_kind_and_row_of_this_request(self) -> None:
-        sources = [("a", *self.records("a", self.ROWS))]
+        sources = [("a", *self.records("a", ROWS))]
         for token in ("z:1:0", "a:x:0", "a:1", ":1:0", "a:-1:0"):
             with self.subTest(token), self.assertRaises(ValueError):
                 filter_across_kinds(sources, path_contains=None, artifact_types=None, offset=0, limit=5, after=token)
 
 
 class FileCategoryTests(_RecordsCase):
-    PAYLOAD = {
-        "candidates": [{"n": 0, "categories": ["documents"]}, {"n": 1, "categories": []}, {"n": 2, "categories": ["images", "documents"]}],
-        "inventory": [{"n": 0}, {"n": 1, "categories": ["images"]}, {"n": 2, "categories": []}],
-    }
-
     def page(self, categories: list[str], **changes: object) -> dict:
-        return filter_files_by_category(self.PAYLOAD, categories, **{"offset": 0, "limit": 0, **changes})
+        return filter_files_by_category(FILES, categories, **{"offset": 0, "limit": 0, **changes})
 
     def test_inventory_rows_without_a_category_are_other_and_candidates_are_not(self) -> None:
         self.assertEqual([row["record_index"] for row in self.page(["other"], collection="inventory")["inventory"]], [0, 2])

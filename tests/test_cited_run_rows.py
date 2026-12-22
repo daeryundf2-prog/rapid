@@ -23,7 +23,9 @@ try:
     from rapidtriage.api.app.derived_graph import read_sample_rows
     from rapidtriage.api.app.memory_sources import RunRows, check_source, memory_sources
     from rapidtriage.api.app.routes_ioc import build_ioc_router
-    from rapidtriage.api.app.routes_review_tools.row_context import files_with_same_content
+    from rapidtriage.api.app.routes_review_tools.row_context import (
+        files_with_same_content,
+    )
     from rapidtriage.core.jobs import RunJobStore
     from tests.search_index_fixture import build_fixture_run
 
