@@ -7,7 +7,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from rapidtriage.artifacts.windows.eventlog import collect_native_evtx_events
+from rapidtriage.artifacts.windows.eventlog import (
+    collect_native_evtx_events,
+    parse_native_evtx_binxml,
+)
+from rapidtriage.artifacts.windows.eventlog.indicators import (
+    native_evtx_promoted_fields,
+)
 from tests.evtx_engine_corpus import (
     BASE_TIME,
     CHUNK_SIZE,
@@ -71,6 +77,20 @@ class UnsupportedTokenProfileTests(unittest.TestCase):
         record = struct.pack("<4sIQQ", b"**\0\0", size, 9, WHEN) + payload + struct.pack("<I", size)
         (row,) = event_details(file_bytes([]) + record)
         self.assert_unsupported(row, ["UnknownToken0x0c"], "unsupported-template-token:0x0c@4")
+
+
+class EmptyEventDataTests(unittest.TestCase):
+    def test_empty_value_keeps_its_place_in_the_sequence(self) -> None:
+        """A message's %n counts the event's values, so an empty one cannot be left out of the sequence."""
+        fields = [
+            {"element_path": "Event/EventData/Data/@Name", "text": "Domain"},
+            {"element_path": "Event/EventData/Data", "text": ""},
+            {"element_path": "Event/EventData/Data/@Name", "text": "User"},
+            {"element_path": "Event/EventData/Data", "text": "kim"},
+        ]
+        promoted = native_evtx_promoted_fields({"value_fields": fields})
+        self.assertEqual([(row["name"], row["value"]) for row in promoted["event_data_sequence"]], [("Domain", ""), ("User", "kim")])
+        self.assertEqual(promoted["event_data_fields"], {"User": "kim"})
 
 
 if __name__ == "__main__":

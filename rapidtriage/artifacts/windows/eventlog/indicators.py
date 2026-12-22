@@ -99,7 +99,8 @@ def native_evtx_promoted_fields(binxml: Mapping[str, object]) -> dict[str, objec
             continue
         path = str(item.get("element_path") or "").strip()
         text = str(item.get("text") or "").strip()
-        if not path or not text:
+        # WHY: an empty EventData value keeps its place in the evidence sequence that "%n" message inserts index.
+        if not path or (not text and not path.startswith("Event/EventData/")):
             continue
 
         if path.startswith("Event/System/"):
@@ -119,7 +120,6 @@ def native_evtx_promoted_fields(binxml: Mapping[str, object]) -> dict[str, objec
             else:
                 key = native_evtx_leaf_field_name(path.removeprefix("Event/EventData/"))
             if key:
-                event_data_fields.setdefault(key, text)
                 event_data_sequence.append(
                     {
                         "index": len(event_data_sequence),
@@ -130,6 +130,9 @@ def native_evtx_promoted_fields(binxml: Mapping[str, object]) -> dict[str, objec
                         "confidence": str(item.get("confidence") or ""),
                     }
                 )
+                if not text:
+                    continue
+                event_data_fields.setdefault(key, text)
                 values = event_data_values_by_name.setdefault(key, [])
                 if text not in values:
                     values.append(text)
