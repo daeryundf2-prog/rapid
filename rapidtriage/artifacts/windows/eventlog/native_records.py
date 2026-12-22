@@ -574,7 +574,7 @@ def build_native_evtx_event_record(
     else:
         chunk_context = native_evtx_chunk_context(context.blob, offset, len(record_blob))
     grammar_profile = (
-        native_evtx_binxml_grammar_coverage_profile(binxml)
+        native_evtx_binxml_grammar_coverage_profile(binxml, fields.system_decode)
         if context.full_detail or decoded is None
         else {"profile_version": NATIVE_EVTX_GRAMMAR_PROFILE_VERSION, "status": "decoded-grammar-not-profiled-in-triage"}
     )

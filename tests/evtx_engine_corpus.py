@@ -983,8 +983,8 @@ def build_edge_corpus() -> dict[str, bytes]:
     corpus["descriptor-index-error.evtx"] = file_bytes([descriptor_index_error_chunk(when)])
     corpus["header-only.evtx"] = file_bytes([])
 
-    # 6. Records only the token scan reads: one template offset in several chunks, a slot whose
-    #    chunk signature is lost, and a definition token the definition walk does not support.
+    # WHY: records only the token scan reads: one template offset in several chunks, a slot whose
+    # chunk signature is lost, and a definition token the definition walk does not support.
     undecodable = [undecodable_chunk(7000 + index, when, channel) for index, channel in enumerate(("Alpha", "Bravo", "Delta"))]
     undecodable[1] = bytes(8) + undecodable[1][8:]
     corpus["undecodable-records.evtx"] = file_bytes([*undecodable, undecodable_chunk(7003, when, "Gamma", CharRef(0x41))])
