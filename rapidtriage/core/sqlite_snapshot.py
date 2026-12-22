@@ -12,6 +12,7 @@ from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
+from . import collection_index
 from .audit import compute_sha256
 
 
@@ -115,6 +116,16 @@ def _remove_working_copy(holder: tempfile.TemporaryDirectory) -> None:
                           RuntimeWarning, stacklevel=3)
 
 
+def _scratch(path: Path) -> Path | None:
+    """Where the private copy goes; ``None`` (platform default) only for a caller that declared no evidence root."""
+    scratch = collection_index.snapshot_scratch_directory(path)
+    if scratch is None and collection_index.evidence_root_declared():
+        raise SqliteSnapshotError(
+            "증거 폴더 밖에 SQLite 임시 사본을 둘 곳이 없습니다. TEMP를 증거 폴더 밖으로 지정하고 다시 실행하십시오"
+        )
+    return scratch
+
+
 @contextmanager
 def open_sqlite_snapshot(
     path: Path, *, provenance: dict[str, object] | None = None
@@ -123,7 +134,7 @@ def open_sqlite_snapshot(
         ("database", ""), ("wal", "-wal"), ("shm", "-shm"), ("journal", "-journal")
     )}
     try:
-        holder = tempfile.TemporaryDirectory(prefix="rapidtriage-sqlite-")
+        holder = tempfile.TemporaryDirectory(prefix="rapidtriage-sqlite-", dir=_scratch(path))
         try:
             directory = holder.name
             before = {kind: _fingerprint(source) for kind, source in paths.items()}

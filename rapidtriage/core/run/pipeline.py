@@ -10,7 +10,7 @@ from pathlib import Path
 
 from ...artifacts import clear_collect_cache
 from ...artifacts.media import MEDIA_HASH_PROFILES
-from .. import telemetry
+from .. import collection_index, telemetry
 from ..approved_inputs import FileIdentity
 from ..files import (
     DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
@@ -360,24 +360,30 @@ def _evidence_scope(
     use_index = not live_output and collection_index_enabled()
     cache_enabled = False
     try:
-        if not use_index:
-            # WHY: without an index the scope still names the evidence root, so private snapshot
-            # copies never land in a TEMP folder inside it (live triage of C:\Users).
-            enable_evidence_path_cache(scratch_root=input_root.root_path, scratch_parent=output_dir.parent)
-        else:
-            enable_evidence_path_cache(
-                input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
-                # Fingerprint, media and duplicate digests belong to their tasks,
-                # where progress and cooperative cancellation are available.
-                prefetch_hashes=False,
-                files_enabled=progress.task_should_run("files"),
-                scratch_parent=output_dir.parent,
-                signature_scan=progress.task_should_run("windows-filesystem"),
-            )
-        cache_enabled = True
-        yield live_output
+        with collection_index.private_scratch(input_root.root_path, output_dir.parent, output_dir) as private:
+            try:
+                if not use_index:
+                    # WHY: without an index the scope still names the evidence root, so private snapshot
+                    # copies never land in a TEMP folder inside it (live triage of C:\Users).
+                    enable_evidence_path_cache(
+                        scratch_root=input_root.root_path, scratch_parent=output_dir.parent, private_scratch=private
+                    )
+                else:
+                    enable_evidence_path_cache(
+                        input_root.root_path, scan_root=resolve_scan_root(input_root.root_path, profile),
+                        # Fingerprint, media and duplicate digests belong to their tasks,
+                        # where progress and cooperative cancellation are available.
+                        prefetch_hashes=False,
+                        files_enabled=progress.task_should_run("files"),
+                        scratch_parent=output_dir.parent,
+                        private_scratch=private,
+                        signature_scan=progress.task_should_run("windows-filesystem"),
+                    )
+                cache_enabled = True
+                yield live_output
+            finally:
+                if cache_enabled:
+                    disable_evidence_path_cache(input_root.root_path if use_index else None)
     finally:
         unregister_tool_output_dir(own_inner_dir)
         unregister_run_output_dir(output_dir)
-        if cache_enabled:
-            disable_evidence_path_cache(input_root.root_path if use_index else None)

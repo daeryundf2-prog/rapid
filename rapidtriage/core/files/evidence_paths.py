@@ -252,6 +252,7 @@ def enable_evidence_path_cache(
     files_enabled: bool = True,
     scratch_parent: Path | None = None,
     scratch_root: Path | None = None,
+    private_scratch: Path | None = None,
     categories: Sequence[str] = (),
     path_contains: Sequence[str] = (),
     signature_scan: bool = True,
@@ -261,12 +262,14 @@ def enable_evidence_path_cache(
 
     ``scratch_root`` is the evidence root private copies must stay outside of when the run
     builds no index (``root`` is used when given); ``scratch_parent`` is the run's own scratch.
+    ``private_scratch`` is the folder in the run's output for a run with no directory outside its evidence.
     """
     root = root.absolute() if root is not None and root.is_dir() else None
     scope = CollectionScope(root, legacy=not collection_index_enabled())
     scope.build_options = {
         "scan_root": scan_root, "known_good_limit": known_good_limit, "media_hashes": media_hashes,
         "files_enabled": files_enabled, "scratch_parent": scratch_parent, "scratch_root": scratch_root,
+        "private_scratch": private_scratch,
         "categories": tuple(categories), "path_contains": tuple(path_contains),
         "signature_scan": signature_scan, "prefetch_hashes": prefetch_hashes,
     }
@@ -276,7 +279,7 @@ def enable_evidence_path_cache(
     index = None
     try:
         index = collection_index.CollectionIndex(root)
-        scratch = collection_index.scratch_directory(root, scratch_parent)
+        scratch = collection_index.scratch_directory(root, scratch_parent) or private_scratch
         path_filters = normalize_text_filters(path_contains)
         selected = set(categories)
         selected_extensions = {ext for cat in selected for ext in CATEGORY_RULES[cat]["extensions"]}

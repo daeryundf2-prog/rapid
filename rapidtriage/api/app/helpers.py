@@ -23,6 +23,7 @@ from ...core.case import (
     load_case_payload,
 )
 from ...core.case_catalog import default_case_catalog_path
+from ...core.collection_index import scratch_outside
 from ...core.compare import stable_payload_sha256  # noqa: F401 - re-exported
 from ...core.disk_image import is_raw_image_path, missing_raw_image_tools
 from ...core.e01 import (
@@ -184,6 +185,18 @@ def run_output_dir_or_none(job: RunJob) -> Path | None:
         return confined_run_output_dir(job)
     except (PermissionError, RuntimeError):
         return None
+
+
+@contextmanager
+def viewer_scratch(store: RunJobStore, run_id: str) -> Iterator[None]:
+    """Keep the private SQLite copies of one viewer request off the run's evidence root."""
+    job = get_job(store, run_id)
+    root = job.summary.get("root") if job.summary is not None else None
+    if not isinstance(root, str) or not root:
+        yield
+        return
+    with scratch_outside(Path(root), run_output_dir_or_none(job)):
+        yield
 
 
 LAZY_TREE_STATS_FILE_NAME = "rapidtriage-lazy-tree-stats.json"

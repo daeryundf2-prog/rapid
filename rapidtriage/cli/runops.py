@@ -18,6 +18,7 @@ from ..core.artifacts import (
     run_artifact_collection,
 )
 from ..core.audit import audit_path_for, write_audit_record
+from ..core.collection_index import scratch_outside
 from ..core.docs import write_result
 from ..core.doctor import format_doctor_text, run_doctor
 from ..core.enterprise import build_enterprise_policy
@@ -788,13 +789,14 @@ def handle_artifacts(args: argparse.Namespace, parser: argparse.ArgumentParser, 
         )
         collector_options = _artifact_collector_options(args, parser, root, output)
         try:
-            payload = run_artifact_collection(
-                root,
-                kind=args.kind,
-                input_kind=args.input_kind,
-                rule_set=rule_set,
-                collector_options=collector_options,
-            )
+            with scratch_outside(input_root.root_path, output.parent):
+                payload = run_artifact_collection(
+                    root,
+                    kind=args.kind,
+                    input_kind=args.input_kind,
+                    rule_set=rule_set,
+                    collector_options=collector_options,
+                )
         except ArtifactCollectionError as exc:
             parser.error(str(exc))
         write_result(payload, output)
