@@ -90,8 +90,7 @@ class EseRecordData:
         # Separated long-value references whose pages could not be read, by
         # column identifier: the key is never reported as the column value.
         self.unresolved_long_value_keys: dict[int, list[str]] = {}
-        # Compressed bytes that could not be decompressed, by column
-        # identifier: never reported as the column value either.
+        # WHY: compressed bytes that could not be decompressed, by column identifier, are not the evidence value either.
         self.undecompressed_values: dict[int, bytes] = {}
         if not self.header_ok:
             return

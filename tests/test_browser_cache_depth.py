@@ -554,7 +554,8 @@ class R2FixRegressionTests(unittest.TestCase):
         self.assertIsNone(result["value"], "10 of 1000 declared bytes are not the value")
 
     def test_m1_xpress_output_cap_is_enforced(self) -> None:
-        stored = b"\x18\x00\x10" + bytes.fromhex("ffffff7f 5a 0700 0f ff fc0f")  # "Z", then a 4,095-byte match at offset 1
+        # WHY: [MS-XCA] LZ77 format: literal "Z", then a match of 4,095 bytes at offset 1.
+        stored = b"\x18\x00\x10" + bytes.fromhex("ffffff7f 5a 0700 0f ff fc0f")
         self.assertIsNone(ese_native.decompress_ese_value(stored, max_output=16))
         self.assertEqual(ese_native.decompress_ese_value(stored, max_output=4096), b"Z" * 4096)
 
