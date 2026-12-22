@@ -791,6 +791,15 @@ class SeveralVolumesTests(unittest.TestCase):
                 self.assertEqual(row["usn_bounded_mft_path"]["path_candidate"], path)
                 self.assertEqual(flagged_paths(rows, "ntfs.usn_basic_info_change"), flagged)
 
+    def test_burst_is_counted_in_one_journal(self) -> None:
+        """$UsnJrnl belongs to one volume; the evidence of a run can hold several."""
+        journal = b"".join(synth.usn_v2(f"{index}.txt", 0x8000_0200, synth.reference(40 + index, 1), ROOT, 8, synth.ticks(1)) for index in range(3))
+        for files, flagged in (({"C/$J": journal, "D/$J": journal}, 0), ({"C/$J": journal * 2}, 6)):
+            with self.subTest(files=list(files)):
+                rows = collected(files)
+                refs, _expected, _summary = run_case({"rows": rows, "params": {"min_count": 6}}, "ntfs.mass_change")
+                self.assertEqual(len(refs), flagged)
+
 
 class KnownPathTests(unittest.TestCase):
     """libfsntfs, "The file name attribute": a $FILE_NAME holds the name and the reference of the parent directory."""
@@ -871,6 +880,7 @@ class ContentSignatureTests(unittest.TestCase):
             resumed.write_bytes(b"RSTR" + bytes(4092))
             found = [classify_file_categories(path, root=Path(tmp))[0] for path in (journal, resumed)]
         self.assertEqual(found, [["other"], ["memory-dumps"]])
+
 
 if __name__ == "__main__":
     unittest.main()
