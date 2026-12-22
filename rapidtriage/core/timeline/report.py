@@ -8,17 +8,17 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..filetime import LOCAL_TIMEZONE_LABELS
+from ..report_grade import as_mapping
 from .times import _is_wall_clock
 from .timezones import time_basis_header
 
 
 def build_timeline_report(payload: Mapping[str, object]) -> str:
     inputs = payload.get("inputs", {})
-    summary = payload.get("summary", {})
+    summary = as_mapping(payload.get("summary", {}))
     events = payload.get("events", [])
-    summary = summary if isinstance(summary, Mapping) else {}
-    timezone = summary.get("timezone") if isinstance(summary.get("timezone"), Mapping) else {}
-    evidence_tz = timezone.get("evidence_timezone") if isinstance(timezone, Mapping) else None
+    timezone = as_mapping(summary.get("timezone"))
+    evidence_tz = timezone.get("evidence_timezone")
 
     lines = [
         "# rapidtriage timeline report",
@@ -32,7 +32,7 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
                 f"- 시간대 미확정 현지 시각 범위: `{timezone.get('local_wall_clock_earliest')}` ~ "
                 f"`{timezone.get('local_wall_clock_latest')}` (벽시계 원문, 위 UTC 범위와 비교·정렬하지 않음)"
             ]
-            if isinstance(timezone, Mapping) and timezone.get("local_wall_clock_earliest")
+            if timezone.get("local_wall_clock_earliest")
             else []
         ),
         "",
@@ -55,42 +55,36 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
         f"- 중복 제거: {summary.get('duplicate_events_removed', 0)}건, 라벨 변형 병합: {summary.get('label_variants_merged', 0)}건, "
         f"키 단위 병합: {summary.get('key_level_events_collapsed', 0)}건, 탐지-이벤트 병합: {summary.get('eventlog_detections_merged', 0)}건",
         f"- PE 링크/컴파일 시각(빌드 스탬프)은 이벤트 아님: {sum((summary.get('build_stamp_fields_not_emitted') or {}).values())}개 필드",
-        "",
-        "## Inputs",
-        "",
     ]
-    unmapped = summary.get("unmapped_artifact_type_counts")
-    unmapped = unmapped if isinstance(unmapped, Mapping) else {}
-    excluded_types = summary.get("excluded_artifact_type_counts")
-    excluded_types = excluded_types if isinstance(excluded_types, Mapping) else {}
+    unmapped = as_mapping(summary.get("unmapped_artifact_type_counts"))
+    excluded_types = as_mapping(summary.get("excluded_artifact_type_counts"))
     event_rows = [event for event in events if isinstance(event, Mapping)] if isinstance(events, list) else []
-    insert_at = lines.index("## Inputs") - 1
-    lines[insert_at:insert_at] = [
+    lines += [
         f"- 타임라인 미반영 아티팩트 행: 매핑 없음 {sum(int(value or 0) for value in unmapped.values())}건"
         f" (시각 필드는 있으나 이벤트 규칙 없음), 설계상 제외 {sum(int(value or 0) for value in excluded_types.values())}건"
         " (요약·재기록 행 등). 유형별 내역은 아래에 있습니다.",
         f"- 시간대 미확정 이벤트: {sum(1 for event in event_rows if event.get('timezone') in LOCAL_TIMEZONE_LABELS)}건"
         " (오프셋 없는 현지 벽시계 시각을 원문 그대로 저장, KST/UTC 오프셋을 붙이지 않음)",
+        "",
+        *activity_count_lines(event_rows),
+        "",
     ]
-    insert_at = lines.index("## Inputs")
-    lines[insert_at:insert_at] = [*activity_count_lines(event_rows), ""]
     if unmapped:
-        insert_at = lines.index("## Inputs")
-        lines[insert_at:insert_at] = [
+        lines += [
             "### 타임라인 매핑이 없는 아티팩트 유형 (시각 필드 있음, 이벤트 미생성)",
             "",
             *[f"- `{name}`: {count}" for name, count in sorted(unmapped.items())],
             "",
         ]
     if excluded_types:
-        insert_at = lines.index("## Inputs")
-        lines[insert_at:insert_at] = [
+        lines += [
             "### 타임라인에서 설계상 제외한 아티팩트 유형",
             "",
             *[f"- `{name}`: {count}" for name, count in sorted(excluded_types.items())],
             "",
         ]
 
+    lines += ["## Inputs", ""]
     if isinstance(inputs, dict):
         for key in ("files", "docs", "artifacts"):
             rows = inputs.get(key, [])
@@ -115,21 +109,25 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
         for event in events:
             if not isinstance(event, dict):
                 continue
-            caveat = timeline_report_caveat(event)
-            suffix = f" — {caveat}" if caveat else ""
-            kind = event.get("timestamp_kind")
-            labels = event.get("labels")
-            if isinstance(labels, list) and len(labels) > 1:
-                kind = "/".join(str(label) for label in labels)
-            kind_text = f" [{kind}]" if kind else ""
-            lines.append(
-                f"- `{event.get('timestamp')}`{kind_text} `{event.get('source')}` `{event.get('event_type')}` "
-                f"`{event.get('path')}` — {event.get('summary')}{suffix}"
-            )
+            lines.append(_event_line(event))
     else:
         lines.append("- none")
 
     return "\n".join(lines) + "\n"
+
+
+def _event_line(event: Mapping[str, object]) -> str:
+    caveat = timeline_report_caveat(event)
+    suffix = f" — {caveat}" if caveat else ""
+    kind = event.get("timestamp_kind")
+    labels = event.get("labels")
+    if isinstance(labels, list) and len(labels) > 1:
+        kind = "/".join(str(label) for label in labels)
+    kind_text = f" [{kind}]" if kind else ""
+    return (
+        f"- `{event.get('timestamp')}`{kind_text} `{event.get('source')}` `{event.get('event_type')}` "
+        f"`{event.get('path')}` — {event.get('summary')}{suffix}"
+    )
 
 
 def activity_count_lines(events: Sequence[Mapping[str, object]]) -> list[str]:
@@ -171,7 +169,7 @@ def activity_count_lines(events: Sequence[Mapping[str, object]]) -> list[str]:
 
 
 def _valid_range_max_text(summary: Mapping[str, object]) -> str:
-    valid = summary.get("valid_range") if isinstance(summary.get("valid_range"), Mapping) else {}
+    valid = as_mapping(summary.get("valid_range"))
     basis = str(valid.get("max_basis") or "now + 1 day")
     return f"{valid.get('max') or '?'} ({basis})"
 
