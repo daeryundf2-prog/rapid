@@ -38,11 +38,10 @@ R5_MODULES = (
     "rapidtriage/artifacts/windows/phone_link.py",
     *(
         path.relative_to(ROOT).as_posix()
-        for package in ("system_extras", "registry_depth")
-        for path in sorted((ROOT / "rapidtriage/artifacts/windows" / package).glob("*.py"))
+        for package in ("windows/system_extras", "windows/registry_depth", "email_clients")
+        for path in sorted((ROOT / "rapidtriage/artifacts" / package).glob("*.py"))
     ),
     "rapidtriage/artifacts/windows/media_players.py",
-    "rapidtriage/artifacts/email_clients.py",
 )
 # Row types of those modules (the canonical timeline label strips a type noun: "transfer-completed"
 # of a p2p-transfer row reads "completed").

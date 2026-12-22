@@ -3,11 +3,11 @@
     1,
     "Archive DOS timestamps have no zone field."
   ],
-  "DTZ001|rapidtriage/artifacts/generic.py|zip_datetime_to_iso|1e7515f35ccb954de896": [
+  "DTZ001|rapidtriage/artifacts/generic/archive.py|zip_datetime_to_iso|1e7515f35ccb954de896": [
     1,
     "Archive DOS timestamps have no zone field."
   ],
-  "DTZ001|rapidtriage/artifacts/media.py|exif_datetime_iso|4299c15cc3ba9eefffef": [
+  "DTZ001|rapidtriage/artifacts/media/exif_profile.py|exif_datetime_iso|4299c15cc3ba9eefffef": [
     1,
     "EXIF DateTime represents camera wall time; assigning the workstation zone invents evidence."
   ],
@@ -31,15 +31,15 @@
     1,
     "Checks SYSTEMTIME calendar validity before emitting the original components."
   ],
-  "DTZ007|rapidtriage/artifacts/email_pst.py|parse_ics_time|07bcf19a8c55d3694069": [
+  "DTZ007|rapidtriage/artifacts/email_pst/calendar.py|parse_ics_time|07bcf19a8c55d3694069": [
     1,
     "RFC 5545 permits date-only and floating values; explicit TZID is applied after parsing."
   ],
-  "DTZ007|rapidtriage/artifacts/email_pst.py|parse_ics_time|75f6fcef3a796279f5ae": [
+  "DTZ007|rapidtriage/artifacts/email_pst/calendar.py|parse_ics_time|75f6fcef3a796279f5ae": [
     1,
     "RFC 5545 permits date-only and floating values; explicit TZID is applied after parsing."
   ],
-  "DTZ007|rapidtriage/artifacts/email_pst.py|parse_tool_time|201f4271d687182dca37": [
+  "DTZ007|rapidtriage/artifacts/email_pst/values.py|parse_tool_time|201f4271d687182dca37": [
     1,
     "The imported tool text carries its UTC marker outside the parsed calendar fields."
   ],
@@ -75,39 +75,39 @@
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
   ],
-  "split-open|rapidtriage/artifacts/generic.py|collect_document_metadata_risk|18001c59c433ba37c3fe": [
+  "split-open|rapidtriage/artifacts/generic/documents.py|collect_document_metadata_risk|18001c59c433ba37c3fe": [
     1,
     "The owner-lock prefix probe may decline a file before the general document inventory hashes it."
   ],
-  "split-open|rapidtriage/artifacts/generic.py|collect_document_metadata_risk|61c4e3fbddc7bd3993d4": [
+  "split-open|rapidtriage/artifacts/generic/documents.py|collect_document_metadata_risk|61c4e3fbddc7bd3993d4": [
     1,
     "Document container dispatch reads the signature before the inventory hashes the source separately."
   ],
-  "split-open|rapidtriage/artifacts/generic.py|collect_local_llm_inventory|a8781011af2b25ca7573": [
-    1,
-    "Model format detection reads the magic bytes separately from the size-limited whole-file digest."
-  ],
-  "split-open|rapidtriage/artifacts/generic.py|collect_sticky_notes_sqlite|7b7e53d95b0a10245c73": [
-    1,
-    "The recovery scan reads a capped prefix separately from the database digest recorded for its candidates."
-  ],
-  "split-open|rapidtriage/artifacts/generic.py|document_lock_owner_record|1bb188319361c623432f": [
+  "split-open|rapidtriage/artifacts/generic/documents.py|document_lock_owner_record|1bb188319361c623432f": [
     1,
     "Bounded header inventory records a whole-file digest; a streaming snapshot must retain the prefix limit."
   ],
-  "split-open|rapidtriage/artifacts/media.py|find_transcript_sidecars|6adfd71c4fa4923fddb3": [
+  "split-open|rapidtriage/artifacts/generic/local_llm.py|collect_local_llm_inventory|a8781011af2b25ca7573": [
+    1,
+    "Model format detection reads the magic bytes separately from the size-limited whole-file digest."
+  ],
+  "split-open|rapidtriage/artifacts/generic/sticky_notes.py|collect_sticky_notes_sqlite|7b7e53d95b0a10245c73": [
+    1,
+    "The recovery scan reads a capped prefix separately from the database digest recorded for its candidates."
+  ],
+  "split-open|rapidtriage/artifacts/media/av_sidecars.py|find_transcript_sidecars|6adfd71c4fa4923fddb3": [
     1,
     "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
   ],
-  "split-open|rapidtriage/artifacts/media.py|load_ocr_sidecar|6adfd71c4fa4923fddb3": [
+  "split-open|rapidtriage/artifacts/media/text_sidecars.py|load_ocr_sidecar|6adfd71c4fa4923fddb3": [
     1,
     "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
   ],
-  "split-open|rapidtriage/artifacts/media.py|load_translation_sidecar|6adfd71c4fa4923fddb3": [
+  "split-open|rapidtriage/artifacts/media/text_sidecars.py|load_translation_sidecar|6adfd71c4fa4923fddb3": [
     1,
     "Legacy text sidecar decoding has its own error and newline semantics; migrate with parity cases."
   ],
-  "split-open|rapidtriage/artifacts/memory.py|collect_memory_dump_indicators|bc68a28754cf9d352881": [
+  "split-open|rapidtriage/artifacts/memory/dump_record.py|collect_memory_dump_indicators|bc68a28754cf9d352881": [
     1,
     "Path-based parser and digest helper have separate reader contracts; migrate this caller with a format-specific parity case."
   ],
