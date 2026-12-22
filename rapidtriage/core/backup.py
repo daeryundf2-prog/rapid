@@ -4,6 +4,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -11,10 +12,13 @@ import uuid
 from collections.abc import Mapping
 from pathlib import Path
 
-from .case_db import SCHEMA_VERSION
+from .case_db import SCHEMA_VERSION, CaseDatabase
+from .case_db.audit_trail import record_audit_heads
 from .forensic_accuracy import build_accuracy_gate
 from .hash_cache import compute_hashes_fresh
 from .trusted_diff import canonical_mismatches, trusted_diff_result
+
+LOGGER = logging.getLogger(__name__)
 
 
 class BackupError(ValueError):
@@ -56,6 +60,7 @@ def build_case_backup(
     destination = destination_dir / source.name
     if destination == source:
         raise BackupError(f"backup output directory holds the case database itself: {destination_dir}")
+    audit_heads = _record_backup_audit_heads(source)
     _snapshot_database(source, destination)
     copied = [
         {
@@ -99,6 +104,8 @@ def build_case_backup(
         ),
         "copied_count": len(copied),
         "files": copied,
+        # WHY: a digest kept outside the evidence database it covers still shows a change after someone rewrote that database.
+        "audit_heads": audit_heads,
         "restore_guidance": "Run rapidtriage case-restore BACKUP_MANIFEST --output restored-case.db, then verify hashes.",
     }
     _attach_report_grade_evidence(
@@ -111,8 +118,19 @@ def build_case_backup(
         restored=False,
         hash_verified=False,
     )
-    (destination_dir / BACKUP_MANIFEST_NAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    (destination_dir / BACKUP_MANIFEST_NAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return manifest
+
+
+def _record_backup_audit_heads(source: Path) -> list[dict[str, object]]:
+    """The audit chain heads of ``source``, stored in it as well, so the backup holds them too."""
+    try:
+        with CaseDatabase(source).connect(preserve_journal_mode=True) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            return record_audit_heads(connection, reason="case-backup")
+    except sqlite3.Error as exc:
+        LOGGER.warning("audit chain heads were not recorded for the backup of %s: %s", source, exc)
+        return []
 
 
 def _snapshot_database(source: Path, destination: Path) -> None:
@@ -143,13 +161,20 @@ def _remove_sqlite_sidecars(database: Path) -> None:
         database.with_name(database.name + suffix).unlink(missing_ok=True)
 
 
+def _recorded_sha256(entry: Mapping[str, object]) -> str:
+    hashes = entry.get("hashes")
+    return str(hashes.get("sha256") or "") if isinstance(hashes, Mapping) else ""
+
+
 def restore_case_backup(
     *,
     manifest_path: Path,
     output_path: Path,
     overwrite: bool = False,
+    force: bool = False,
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
+    """Restore a backup whose bytes match its manifest; ``force`` restores one that does not (``hash_verified`` false)."""
     manifest_file = manifest_path.expanduser().resolve()
     try:
         manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
@@ -173,16 +198,32 @@ def restore_case_backup(
     backup_wal = Path(str(wal_file.get("backup_path") or "")).expanduser().resolve() if wal_file is not None else None
     if backup_wal is not None and not backup_wal.is_file():
         raise BackupError(f"backup WAL file not found, its last commits would be lost: {backup_wal}")
-    _remove_sqlite_sidecars(destination)
-    shutil.copy2(source, destination)
-    hashes = compute_hashes_fresh(destination)
+    expected = {label: _recorded_sha256(entry) for label, entry in (("", database_file), ("-wal", wal_file)) if entry is not None}
+    originals = {"": source, "-wal": backup_wal}
+    staged = {suffix: destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.tmp") for suffix in expected}
+    try:
+        restored_hashes = {}
+        for suffix, temporary in staged.items():
+            shutil.copy2(originals[suffix], temporary)
+            restored_hashes[suffix] = compute_hashes_fresh(temporary)
+        mismatched = [suffix for suffix in expected if restored_hashes[suffix].get("sha256") != expected[suffix]]
+        if mismatched and not force:
+            details = "; ".join(
+                f"{originals[suffix]}: manifest {expected[suffix] or 'has no SHA-256'}, file {restored_hashes[suffix]['sha256']}"
+                for suffix in mismatched
+            )
+            raise BackupError(
+                f"백업 파일의 SHA-256이 매니페스트와 달라 복원하지 않았습니다({details}). 그래도 복원하려면 --force를 쓰십시오."
+            )
+        _remove_sqlite_sidecars(destination)
+        for suffix, temporary in staged.items():
+            os.replace(temporary, destination.with_name(destination.name + suffix))
+    finally:
+        for temporary in staged.values():
+            temporary.unlink(missing_ok=True)
+    hash_verified = not mismatched
+    hashes = restored_hashes[""]
     source_hashes = dict(database_file.get("hashes", {}))
-    hash_verified = hashes.get("sha256") == source_hashes.get("sha256")
-    if wal_file is not None and backup_wal is not None:
-        restored_wal = destination.with_name(destination.name + "-wal")
-        shutil.copy2(backup_wal, restored_wal)
-        wal_hashes = wal_file.get("hashes") if isinstance(wal_file.get("hashes"), Mapping) else {}
-        hash_verified = hash_verified and compute_hashes_fresh(restored_wal)["sha256"] == wal_hashes.get("sha256")
     if trusted_diff is None:
         trusted_diff = missing_backup_restore_trusted_diff()
     blockers = []
@@ -657,7 +698,7 @@ def build_backup_restore_report_grade_validation_plan(
 
 
 def stable_backup_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def build_backup_restore_continuity_manifest(

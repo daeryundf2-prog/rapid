@@ -480,12 +480,12 @@ def write_extraction_inode_map(
 ) -> dict[str, int]:
     counts: dict[str, int] = {}
     path = stage / EXTRACTION_INODE_MAP_NAME
-    with open(extended_length_path(path), "w", encoding="utf-8") as handle:
+    with open(extended_length_path(path), "w", encoding="utf-8", errors="backslashreplace") as handle:
         for rel, (entry, method) in matches.items():
             counts[method] = counts.get(method, 0) + 1
             handle.write(
                 json.dumps(
-                    {"relative_path": _json_text(rel), "inode": entry.inode, "size": entry.size, "match": method},
+                    {"relative_path": rel, "inode": entry.inode, "size": entry.size, "match": method},
                     ensure_ascii=False,
                 )
                 + "\n"
@@ -494,7 +494,7 @@ def write_extraction_inode_map(
             counts["unmatched"] = counts.get("unmatched", 0) + 1
             handle.write(
                 json.dumps(
-                    {"relative_path": _json_text(item.relative_path), "inode": None, "size": item.size, "match": "unmatched"},
+                    {"relative_path": item.relative_path, "inode": None, "size": item.size, "match": "unmatched"},
                     ensure_ascii=False,
                 )
                 + "\n"

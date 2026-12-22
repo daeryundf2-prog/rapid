@@ -8,6 +8,7 @@ import stat as stat_module
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..evidence_text import flagged
 from ..extraction_failures import (
     ADS_SOURCE_ID,
     FLS_LISTING_NAME,
@@ -94,7 +95,7 @@ def file_inventory_record(candidate: FileCandidate, *, reason: str) -> dict[str,
     mft_ref = candidate.recovery.get("mft_ref") if isinstance(candidate.recovery, Mapping) else None
     if mft_ref is not None:
         record["mft_ref"] = mft_ref
-    return record
+    return flagged(record, candidate.path)
 
 
 _SIDECAR_LIMITATIONS = {

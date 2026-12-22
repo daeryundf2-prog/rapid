@@ -106,7 +106,7 @@ class KeywordPackError(ValueError):
 
 
 def stable_keyword_pack_sha256(payload: object) -> str:
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def resolve_keyword_packs(

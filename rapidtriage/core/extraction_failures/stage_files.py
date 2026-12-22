@@ -93,7 +93,7 @@ def _write_json(path: Path, payload: object) -> None:
 
 
 def _json_text(value: str) -> str:
-    """Make a surrogateescape string JSON/UTF-8 safe (lone surrogates -> U+FFFD)."""
+    """Make a surrogateescape string JSON/UTF-8 safe (lone surrogates -> ``?``)."""
     return value.encode("utf-8", errors="replace").decode("utf-8")
 
 

@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import sqlite3
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response
 
 from ....core.case_db import memory_refs_for_target, review_mark_history_entries
 from ....core.case_db.helpers import normalize_path_for_db
 from ....core.case_db.run_locator import RunLocatorIndex, canonical_run_case
+from ....core.evidence_text import stored_path
 from ....core.jobs import RunJobStore
+from ..evidence_response import EvidencePath
 from ..finished_runs import get_finished_job
 from ..helpers import get_output_path, run_output_dir_or_none
 from ..tree import read_output_key
@@ -30,7 +33,7 @@ def review_history(
     """Mark history of the row named by its run-output locator or its case-DB target."""
     job = get_finished_job(store, run_id)
     database_path, case_id = canonical_run_case(job.summary, run_id)
-    payload: dict[str, object] = {"command": "case-db.review-history", "run_id": run_id, "case_id": case_id, "entries": []}
+    payload: dict[str, object] = {"command": "case-db.review-history", "run_id": run_id, "case_id": case_id, "entries": [], "entry_count": 0}
     if not database_path.is_file():
         return payload
     try:
@@ -56,6 +59,10 @@ def review_history(
         for entry in entries:
             entry["memory_refs"] = refs.get(int(entry["version"]), [])  # type: ignore[call-overload]
         payload["entries"] = entries
+        payload["entry_count"] = connection.execute(
+            "SELECT COUNT(*) FROM review_mark_history WHERE case_id = ? AND target_type = ? AND target_id = ?",
+            (case_id, target_type, target_id),
+        ).fetchone()[0]
     except sqlite3.Error as exc:
         raise HTTPException(status_code=500, detail="케이스 DB에서 검토 이력을 읽을 수 없습니다.") from exc
     finally:
@@ -125,13 +132,13 @@ def files_with_same_content(store: RunJobStore, run_id: str, path: str) -> dict[
                 if row is not None:
                     column, value = ("hash_sha256", row[1]) if row[1] else ("hash_md5", row[2])
                     others = connection.execute(
-                        f"SELECT DISTINCT path FROM file_record WHERE case_id = ? AND lower({column}) = lower(?) "
+                        f"SELECT DISTINCT path, normalized_path FROM file_record WHERE case_id = ? AND lower({column}) = lower(?) "
                         "AND normalized_path != ? ORDER BY path",
                         (case_id, value, normalized),
                     ).fetchall()
                     payload.update(
                         count=len(others),
-                        paths=[str(item[0]) for item in others[:RELATED_MEDIA_PATH_LIMIT]],
+                        paths=[stored_path(str(item[0]), str(item[1])) for item in others[:RELATED_MEDIA_PATH_LIMIT]],
                         source="case-db",
                         hash_algorithm=column.removeprefix("hash_"),
                         hash=str(value).lower(),
@@ -199,6 +206,6 @@ def register_row_context_routes(router: APIRouter, store: RunJobStore) -> None:
         return read_export_context(store, run_id)
 
     @router.get("/api/runs/{run_id}/related-media")
-    def related_media(run_id: str, path: str = Query(..., min_length=1)) -> dict[str, object]:
+    def related_media(run_id: str, path: Annotated[EvidencePath, Query(min_length=1)]) -> dict[str, object]:
         """Other files with the same content hash as ``path`` ("관련 미디어 n")."""
         return files_with_same_content(store, run_id, path)

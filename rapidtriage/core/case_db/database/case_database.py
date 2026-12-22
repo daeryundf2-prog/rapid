@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
+from ...evidence_text import EvidenceConnection, json_text
 from ...submission import REPORT_MAX_ITEMS
 from ..audit_events import insert_audit_event
+from ..audit_trail import record_audit_heads
 from ..base import (
     CaseDatabaseError,
     CaseRecord,
@@ -123,7 +124,9 @@ class CaseDatabase(RunImports):
             yield self._import_connection
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.path, timeout=CASE_DB_BUSY_TIMEOUT_SECONDS)
+        connection = sqlite3.connect(
+            self.path, timeout=CASE_DB_BUSY_TIMEOUT_SECONDS, factory=EvidenceConnection
+        )
         connection.row_factory = sqlite3.Row
         # SQL functions of the compressed artifact layout (view/triggers).
         register_case_db_functions(connection)
@@ -201,13 +204,12 @@ class CaseDatabase(RunImports):
                 target_type="case",
                 target_id=normalized_case_id,
                 timestamp=now_iso(),
-                params_json=json.dumps(
+                params_json=json_text(
                     {
                         "before_status": payload["before"]["status"],
                         "after_status": payload["after"]["status"],
                         "actions": payload["actions"],
                     },
-                    ensure_ascii=False,
                     sort_keys=True,
                 ),
                 result="ok" if payload["after"]["status"] == "healthy" else "partial",
@@ -563,8 +565,8 @@ class CaseDatabase(RunImports):
                         citation_id,
                         normalized_case_id,
                         normalized_name,
-                        json.dumps(normalized_keywords, ensure_ascii=False),
-                        json.dumps(filters, ensure_ascii=False, sort_keys=True),
+                        json_text(normalized_keywords),
+                        json_text(filters, sort_keys=True),
                         created_by,
                         timestamp,
                         timestamp,
@@ -583,8 +585,8 @@ class CaseDatabase(RunImports):
                     WHERE id = ?
                     """,
                     (
-                        json.dumps(normalized_keywords, ensure_ascii=False),
-                        json.dumps(filters, ensure_ascii=False, sort_keys=True),
+                        json_text(normalized_keywords),
+                        json_text(filters, sort_keys=True),
                         timestamp,
                         timestamp,
                         row["id"],
@@ -601,7 +603,7 @@ class CaseDatabase(RunImports):
                 target_type="saved_search",
                 target_id=citation_id,
                 actor=created_by or "local-user",
-                params_json=json.dumps({"name": normalized_name, "filters": filters}, ensure_ascii=False, sort_keys=True),
+                params_json=json_text({"name": normalized_name, "filters": filters}, sort_keys=True),
             )
         return self.get_saved_search(normalized_case_id, name=normalized_name)
 
@@ -845,14 +847,13 @@ class CaseDatabase(RunImports):
                 target_type="acquisition_metadata",
                 target_id=citation_id,
                 timestamp=timestamp,
-                params_json=json.dumps(
+                params_json=json_text(
                     {
                         "evidence_source_citation_id": normalized_evidence_citation,
                         "source_identifier": source_identifier.strip(),
                         "write_blocker_recorded": bool(write_blocker.strip()),
                         "whole_source_sha256_recorded": bool(whole_source_sha256.strip()),
                     },
-                    ensure_ascii=False,
                     sort_keys=True,
                 ),
             )
@@ -902,12 +903,16 @@ class CaseDatabase(RunImports):
                 item_limit=bounded_limit,
                 include_case_memory=include_case_memory,
             )
-        return build_report_export(
+        export = build_report_export(
             normalized_case_id,
             sources,
             database=str(self.path),
             options={"include_all": include_all, "max_items": bounded_limit},
         )
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            record_audit_heads(connection, reason="report-export", case_id=normalized_case_id)
+        return export
 
 
 def open_case_database(path: Path) -> CaseDatabase:

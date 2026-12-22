@@ -158,7 +158,7 @@ class WindowsEventLogProvider:
             # Why a requested engine fell back: the console's, never a row's (the audit keeps why).
             warn_fallback_notice(engine.notice_ko)
         triage_projector = native_triage_projector(engine.native_module) if triage else None
-        with tempfile.TemporaryFile("w+", encoding="utf-8") as detection_spool:
+        with tempfile.TemporaryFile("w+", encoding="utf-8", errors="backslashreplace") as detection_spool:
 
             def emit(record: ArtifactRecord) -> ArtifactRecord:
                 if record.artifact_type in {"eventlog-event", "eventlog-detection"}:

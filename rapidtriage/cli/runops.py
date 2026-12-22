@@ -700,7 +700,7 @@ def handle_run_plan(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             except (OSError, ValueError):
                 parser.error(f"run plan not found in {output_dir}")
         if args.json:
-            print(json.dumps({**plan, "run_status": (progress or {}).get("status")}, ensure_ascii=False, indent=2))
+            print_json({**plan, "run_status": (progress or {}).get("status")})
             return 0
         status = (progress or {}).get("status")
         print(f"처리 작업 상태: {status}" + (" · 응답 없음(심장박동 90초 넘게 없음)" if (progress or {}).get("stale") else ""))
@@ -749,7 +749,7 @@ def handle_run_control(args: argparse.Namespace, parser: argparse.ArgumentParser
         except ControlFileError as exc:
             print(str(exc), file=sys.stderr)
             return 1
-        print(json.dumps({"request": request, "accepted": accepted, "rejected": rejected}, ensure_ascii=False, indent=2))
+        print_json({"request": request, "accepted": accepted, "rejected": rejected})
         return 0
 
 

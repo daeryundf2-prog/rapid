@@ -46,7 +46,7 @@ def build_court_exhibit_index(
             "hash_status": str(item.get("hash_status") or ""),
         }
         exhibit_row["exhibit_row_hash"] = hashlib.sha256(
-            json.dumps(exhibit_row, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            json.dumps(exhibit_row, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")
         ).hexdigest()
         exhibit_items.append(exhibit_row)
     output_hashes = []
@@ -133,7 +133,7 @@ def build_court_exhibit_package_manifest(
     blockers: Sequence[str],
 ) -> dict[str, object]:
     selected_manifest_hash = hashlib.sha256(
-        json.dumps(selected, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        json.dumps(selected, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")
     ).hexdigest()
     output_hash_manifest = [
         {
@@ -166,7 +166,7 @@ def build_court_exhibit_package_manifest(
         "commercial_claim_allowed": False,
     }
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 

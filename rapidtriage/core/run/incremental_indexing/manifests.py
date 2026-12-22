@@ -45,10 +45,10 @@ def build_incremental_indexing_manifest(fingerprint_payload: Mapping[str, object
         "file_record_count": len(files),
         "file_record_head_hash": incremental_file_records_head_hash(files),
         "content_hash_policy_hash": hashlib.sha256(
-            json.dumps(dict(policy), sort_keys=True).encode("utf-8")
+            json.dumps(dict(policy), sort_keys=True).encode("utf-8", "backslashreplace")
         ).hexdigest(),
         "reuse_plan_hash": hashlib.sha256(
-            json.dumps(dict(reuse_plan), sort_keys=True).encode("utf-8")
+            json.dumps(dict(reuse_plan), sort_keys=True).encode("utf-8", "backslashreplace")
         ).hexdigest()
         if reuse_plan
         else "",
@@ -67,7 +67,7 @@ def build_incremental_indexing_manifest(fingerprint_payload: Mapping[str, object
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -103,7 +103,7 @@ def build_incremental_reuse_decision_manifest(
                     {
                         **row_core,
                         "row_hash": hashlib.sha256(
-                            json.dumps(row_core, sort_keys=True).encode("utf-8")
+                            json.dumps(row_core, sort_keys=True).encode("utf-8", "backslashreplace")
                         ).hexdigest(),
                     }
                 )
@@ -117,7 +117,7 @@ def build_incremental_reuse_decision_manifest(
         rows.append(
             {
                 **row_core,
-                "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8")).hexdigest(),
+                "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
             }
         )
     row_hashes = [str(row["row_hash"]) for row in rows]
@@ -157,7 +157,7 @@ def build_incremental_reuse_decision_manifest(
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -176,7 +176,7 @@ def build_incremental_indexing_validation_plan(
     )
 
     def slot_hash(slot_core: Mapping[str, object]) -> str:
-        return hashlib.sha256(json.dumps(dict(slot_core), sort_keys=True).encode("utf-8")).hexdigest()
+        return hashlib.sha256(json.dumps(dict(slot_core), sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
     ready_slots: list[dict[str, object]] = []
     for slot_id, evidence_ref, evidence_hash, report_use in (
@@ -214,7 +214,7 @@ def build_incremental_indexing_validation_plan(
             "incremental-safety-rebuild-policy",
             "incremental_reuse_decision_manifest.decision_policy",
             hashlib.sha256(
-                json.dumps(dict(decision_manifest.get("decision_policy") or {}), sort_keys=True).encode("utf-8")
+                json.dumps(dict(decision_manifest.get("decision_policy") or {}), sort_keys=True).encode("utf-8", "backslashreplace")
             ).hexdigest(),
             "Confirms changed inputs force rebuild instead of stale-output reuse.",
         ),
@@ -298,7 +298,7 @@ def build_incremental_indexing_validation_plan(
     }
     return {
         **plan_core,
-        "validation_plan_hash": hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "validation_plan_hash": hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -306,7 +306,7 @@ def incremental_file_records_head_hash(records: Sequence[object]) -> str:
     row_hashes: list[str] = []
     for record in records:
         if isinstance(record, Mapping):
-            row_hashes.append(hashlib.sha256(json.dumps(dict(record), sort_keys=True).encode("utf-8")).hexdigest())
+            row_hashes.append(hashlib.sha256(json.dumps(dict(record), sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest())
     return hashlib.sha256("\n".join(row_hashes).encode("ascii")).hexdigest()
 
 

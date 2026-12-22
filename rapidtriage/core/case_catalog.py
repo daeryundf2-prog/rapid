@@ -39,7 +39,7 @@ class CaseCatalog:
             "cases": payload.get("cases", []),
         }
         temporary_path = self.path.with_name(f"{self.path.name}.tmp")
-        temporary_path.write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        temporary_path.write_text(json.dumps(output, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
         temporary_path.replace(self.path)
 
     def list_cases(self) -> list[dict[str, object]]:

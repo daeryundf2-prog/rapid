@@ -38,7 +38,7 @@ def case_search_cursor_scope(
         "review_status": review_status or "",
         "verification_status": verification_status or "",
     }
-    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps(payload, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def encode_case_search_cursor(*, offset: int, scope: str) -> str:
@@ -47,7 +47,7 @@ def encode_case_search_cursor(*, offset: int, scope: str) -> str:
         "offset": max(0, int(offset)),
         "scope": scope,
     }
-    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    raw = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")
     return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
 
 

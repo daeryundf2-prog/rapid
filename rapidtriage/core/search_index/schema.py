@@ -26,6 +26,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from ..evidence_text import EvidenceConnection, json_text
+
 INDEX_FILE_NAME = "rapidtriage-search.db"
 BUILDING_SUFFIX = ".building"
 INDEX_VERSION = "search-index-v2"
@@ -181,7 +183,7 @@ def create_indexes(connection: sqlite3.Connection) -> None:
 def open_read_only(path: Path) -> sqlite3.Connection:
     """Read-only connection (``mode=ro``); ``uri=True`` so hash sets can be ATTACHed read-only too."""
     connection = sqlite3.connect(
-        f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, check_same_thread=False, timeout=READ_BUSY_MS / 1000
+        f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, check_same_thread=False, timeout=READ_BUSY_MS / 1000, factory=EvidenceConnection
     )
     connection.row_factory = sqlite3.Row
     try:
@@ -195,7 +197,7 @@ def open_read_only(path: Path) -> sqlite3.Connection:
 
 def open_writable(path: Path, *, bulk: bool) -> sqlite3.Connection:
     """``bulk``: a fresh ``.building`` file; otherwise an in-place update that waits for readers."""
-    connection = sqlite3.connect(str(path), check_same_thread=False, timeout=WRITE_BUSY_MS / 1000)
+    connection = sqlite3.connect(str(path), check_same_thread=False, timeout=WRITE_BUSY_MS / 1000, factory=EvidenceConnection)
     connection.row_factory = sqlite3.Row
     if bulk:
         # A fresh .building file: a crash leaves a file the next build deletes.
@@ -224,6 +226,5 @@ def write_meta(connection: sqlite3.Connection, values: dict[str, object]) -> Non
 
 
 def _json(value: object) -> str:
-    import json
 
-    return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return json_text(value, sort_keys=True)

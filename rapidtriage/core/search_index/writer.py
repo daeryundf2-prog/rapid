@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import os
 import sqlite3
 from collections import Counter
@@ -12,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ..artifact_profiles import read_artifact_output_head, resolve_records_path
+from ..evidence_text import INVALID_UNICODE_FIELD, is_invalid_unicode, json_text
 from ..json_stream import JsonStreamError
 from .build_inputs import (
     CANCEL_EVERY_ROWS,
@@ -25,6 +25,7 @@ from .row_values import (
     ARTIFACT_TEXT_MAX_CHARS,
     FIELDS_MAX_CHARS,
     LIST_MAX_ITEMS,
+    ORIGINAL_PATH_FIELD,
     BuildContext,
     Doc,
     ts_family,
@@ -90,7 +91,10 @@ class IndexWriter:
         hashes = {alg: value for alg, value in doc.hashes}
         times = sorted(set(doc.times), key=lambda item: (item[0], item[1])) or [(None, "", ())]
         primary = self.next_id
-        fields_json = json.dumps(doc.fields, ensure_ascii=False, default=str)[:FIELDS_MAX_CHARS] if doc.fields else "{}"
+        fields = doc.fields
+        if is_invalid_unicode(display_path):
+            fields = {INVALID_UNICODE_FIELD: True, ORIGINAL_PATH_FIELD: display_path, **fields}
+        fields_json = json_text(fields, default=str)[:FIELDS_MAX_CHARS] if fields else "{}"
         for position, (millis, label, labels) in enumerate(times):
             doc_id = self.next_id
             self.next_id += 1
@@ -137,7 +141,7 @@ class IndexWriter:
         self.fields.extend((primary, name, value, value_int) for name, value, value_int in doc.search_fields)
         self.hashes.extend((alg, value, primary) for alg, value in doc.hashes)
         self.doc_count += 1
-        self.text_bytes += len(text.encode("utf-8"))
+        self.text_bytes += len(text.encode("utf-8", "surrogatepass"))
         self.by_domain[doc.domain] += 1
         if len(self.docs) >= BATCH_ROWS:
             self.flush()

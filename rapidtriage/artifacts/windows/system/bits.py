@@ -214,7 +214,7 @@ def bits_qmgr_row_candidate(table_name: str, selected: list[str], row: sqlite3.R
             {"table": table_name, "rowid": rowid, "values": row_values},
             ensure_ascii=False,
             sort_keys=True,
-        ).encode("utf-8")
+        ).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {
         "table": table_name,

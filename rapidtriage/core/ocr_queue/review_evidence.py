@@ -547,7 +547,7 @@ def ocr_queue_item_core_accuracy_gates(*, item_context: Mapping[str, object]) ->
 
 
 def stable_payload_sha256(value: object) -> str:
-    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8", "backslashreplace")
     return hashlib.sha256(encoded).hexdigest()
 
 

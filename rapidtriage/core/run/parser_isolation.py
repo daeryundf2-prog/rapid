@@ -107,7 +107,7 @@ def isolated_parser_error_record(
                 "input_kind": input_root.kind,
             },
             sort_keys=True,
-        ).encode("utf-8")
+        ).encode("utf-8", "backslashreplace")
     ).hexdigest()
     reason = classify_collector_error(exc)
     record: dict[str, object] = {
@@ -172,7 +172,7 @@ def parser_crash_isolation_manifest(
         "commercial_gap_ids": ["#28", PARSER_CRASH_ISOLATION_GAP_ID],
         "commercial_claim_allowed": False,
     }
-    manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
+    manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
 
@@ -229,7 +229,7 @@ def build_parser_crash_isolation_ledger(
                 "scheduler_manifest_hash": scheduler_manifest.get("manifest_hash"),
             },
             sort_keys=True,
-        ).encode("utf-8")
+        ).encode("utf-8", "backslashreplace")
     ).hexdigest()
     validation_plan = parser_crash_report_grade_validation_plan(
         error_count=len(errors),
@@ -275,7 +275,7 @@ def build_parser_crash_isolation_ledger(
         ],
     }
     ledger_core["ledger_head_hash"] = ledger_head_hash
-    ledger_core["manifest_hash"] = hashlib.sha256(json.dumps(ledger_core, sort_keys=True).encode("utf-8")).hexdigest()
+    ledger_core["manifest_hash"] = hashlib.sha256(json.dumps(ledger_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return ledger_core
 
 
@@ -302,7 +302,7 @@ def parser_crash_continuation_manifest(
         rows.append(
             {
                 **row_core,
-                "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8")).hexdigest(),
+                "row_hash": hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
             }
         )
     row_head_hash = hashlib.sha256("\n".join(str(row["row_hash"]) for row in rows).encode("ascii")).hexdigest()
@@ -336,7 +336,7 @@ def parser_crash_continuation_manifest(
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 
@@ -365,7 +365,7 @@ def parser_crash_report_grade_validation_plan(
         if isinstance(status, Mapping)
     ]
     parser_status_head_hash = hashlib.sha256(
-        json.dumps(parser_rows, sort_keys=True).encode("utf-8")
+        json.dumps(parser_rows, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     crash_manifest_hash = str((crash_manifest or {}).get("manifest_hash") or "")
     continuation_hash = str((continuation_manifest or {}).get("manifest_hash") or "")
@@ -375,7 +375,7 @@ def parser_crash_report_grade_validation_plan(
         "later parser outputs require warning review",
         "trusted crash-corpus diff is required before commercial claim",
     ]
-    review_policy_hash = hashlib.sha256(json.dumps(review_policy, sort_keys=True).encode("utf-8")).hexdigest()
+    review_policy_hash = hashlib.sha256(json.dumps(review_policy, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     ready_slots: list[dict[str, object]] = [
         {
             "slot_id": "parser-error-hash-inventory",
@@ -484,7 +484,7 @@ def parser_crash_report_grade_validation_plan(
         "ready_for_court_report": False,
         "report_use_warning": "Use as parser-failure isolation evidence only; do not claim sandboxed crash containment until blocker slots are satisfied.",
     }
-    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_hash = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {**plan_core, "validation_plan_hash": validation_plan_hash}
 
 

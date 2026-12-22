@@ -11,6 +11,7 @@ from pathlib import Path, PurePosixPath
 
 from .approved_inputs import open_approved
 from .archive_entry import is_unsafe_entry_name
+from .evidence_text import json_text, plain_text
 from .extract import DEFAULT_EXTRACT_MANIFEST_NAME
 
 _MANIFEST_LIMIT = 64 * 1024 * 1024
@@ -56,16 +57,20 @@ def _read_manifest(folder: Path, max_bytes: int) -> tuple[bytes, dict[str, tuple
     return raw, members
 
 
-def _write_verified_member(bundle: zipfile.ZipFile, folder: Path, name: str, size: int, expected: str) -> None:
+def _write_verified_member(
+    bundle: zipfile.ZipFile, folder: Path, name: str, size: int, expected: str, member_name: str
+) -> None:
     digest = hashlib.sha256()
     count = 0
     path = folder / name
     try:
         with open_approved(path) as source:
             # WHY: preserve the exported file's ZIP metadata as ZipFile.write did.
-            info = zipfile.ZipInfo.from_file(path, name)
+            info = zipfile.ZipInfo.from_file(path, member_name)
             info.compress_type = zipfile.ZIP_DEFLATED
             info.file_size = size
+            if member_name != name:
+                info.comment = json_text(name).encode("utf-8")
             with bundle.open(info, "w") as member:
                 while chunk := source.read(min(_BUFFER, size - count + 1)):
                     count += len(chunk)
@@ -94,7 +99,7 @@ def _archive_digest(path: Path, maximum: int) -> str:
 def verified_extract_zip(folder: Path, *, max_bytes: int) -> Path:
     """Reuse only a matching verified generation; leave legacy ZIPs untouched."""
     raw, members = _read_manifest(folder, max_bytes)
-    generation = hashlib.sha256(folder.name.encode("utf-8") + bytes(1) + raw).hexdigest()
+    generation = hashlib.sha256(folder.name.encode("utf-8", "surrogatepass") + bytes(1) + raw).hexdigest()
     prefix = f".extract-verified-v1-{generation}-"
     # WHY: permit ZIP headers and compression overhead beyond the original byte limit.
     maximum = max_bytes + _MANIFEST_LIMIT
@@ -113,7 +118,10 @@ def verified_extract_zip(folder: Path, *, max_bytes: int) -> Path:
     try:
         with zipfile.ZipFile(temporary, "w", zipfile.ZIP_DEFLATED) as bundle:
             for name, (size, digest) in sorted(members.items()):
-                _write_verified_member(bundle, folder, name, size, digest)
+                member_name = plain_text(name)
+                while member_name != name and member_name in members:
+                    member_name += "_"
+                _write_verified_member(bundle, folder, name, size, digest, member_name)
             bundle.writestr(DEFAULT_EXTRACT_MANIFEST_NAME, raw)
         archive = folder.parent / f"{prefix}{_archive_digest(temporary, maximum)}.zip"
         temporary.replace(archive)

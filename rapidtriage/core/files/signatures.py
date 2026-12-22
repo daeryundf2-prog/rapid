@@ -330,7 +330,7 @@ def apply_file_signature_profile(
         ],
         "commercial_claim_allowed": False,
     }
-    profile_hash = hashlib.sha256(json.dumps(profile_core, sort_keys=True).encode("utf-8")).hexdigest()
+    profile_hash = hashlib.sha256(json.dumps(profile_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         "profile": {**profile_core, "profile_hash": profile_hash},
         "mismatch_candidates": mismatch_candidates[:200],

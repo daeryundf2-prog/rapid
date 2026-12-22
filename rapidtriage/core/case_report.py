@@ -11,6 +11,7 @@ from pathlib import Path
 from xml.sax.saxutils import escape as xml_escape
 
 from .audit import compute_sha256
+from .evidence_text import plain_text
 from .korean_report import TEMPLATE_ID as KOREAN_EXPERT_TEMPLATE_ID
 from .korean_report import build_korean_expert_report
 from .report_markdown import (
@@ -449,11 +450,12 @@ def write_case_report_exports(markdown: str, markdown_path: Path, *, generated_b
     manifest = build_case_report_export_manifest(paths)
     if generated_by:
         manifest["generated_by"] = generated_by
-    paths["manifest"].write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    paths["manifest"].write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return {key: str(path) for key, path in paths.items()}
 
 
 def write_case_report_variant(markdown: str, path: Path, variant: str) -> None:
+    markdown = plain_text(markdown)
     if variant == "md":
         path.write_text(markdown, encoding="utf-8")
     elif variant == "html":

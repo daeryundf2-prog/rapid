@@ -444,14 +444,14 @@ def case_db_large_sqlite_fts_report_grade_validation_plan(
     index_count: int,
 ) -> dict[str, object]:
     query_plan_hash = str(query_plan_profile.get("plan_hash") or "")
-    fts_table_head_hash = hashlib.sha256("\n".join(sorted(str(table) for table in fts_tables)).encode("utf-8")).hexdigest()
+    fts_table_head_hash = hashlib.sha256("\n".join(sorted(str(table) for table in fts_tables)).encode("utf-8", "surrogatepass")).hexdigest()
     case_db_profile = {
         "fts_tables": sorted(str(table) for table in fts_tables),
         "index_count": index_count,
         "journal_mode": "WAL-when-supported",
         "optimize_on_close": True,
     }
-    case_db_profile_hash = hashlib.sha256(json.dumps(case_db_profile, sort_keys=True).encode("utf-8")).hexdigest()
+    case_db_profile_hash = hashlib.sha256(json.dumps(case_db_profile, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     ready_slots: list[dict[str, object]] = [
         {
             "slot_id": "case-db-query-plan-profile",
@@ -548,7 +548,7 @@ def case_db_large_sqlite_fts_report_grade_validation_plan(
         "ready_for_court_report": False,
         "report_use_warning": "Use as Case DB SQLite/FTS readiness evidence only until trusted query-plan and large-row regression evidence are attached.",
     }
-    validation_plan_sha256 = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_sha256 = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         **plan_core,
         "validation_plan_sha256": validation_plan_sha256,
@@ -609,7 +609,7 @@ def case_db_query_plan_profile(connection: sqlite3.Connection, *, fts_tables: Se
         except sqlite3.DatabaseError as exc:
             details = [f"query-plan-error:{exc}"]
         plans.append({"name": name, "details": details, "bounded_limit": 10})
-    plan_hash = hashlib.sha256(json.dumps(plans, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
+    plan_hash = hashlib.sha256(json.dumps(plans, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         "profile_version": "case-db-query-plan-profile-v1",
         "plan_count": len(plans),

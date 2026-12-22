@@ -50,7 +50,7 @@ def _config_fingerprint(
         },
         sort_keys=True,
     )
-    return hashlib.sha256(material.encode("utf-8")).hexdigest()
+    return hashlib.sha256(material.encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError) -> None:
@@ -60,7 +60,7 @@ def _audit_resume_refusal(output_dir: Path, root: Path, error: CarvingError) -> 
         "root": str(root),
         "reason": str(error),
     }
-    with (output_dir / CARVE_RESUME_AUDIT).open("a", encoding="utf-8") as audit:
+    with (output_dir / CARVE_RESUME_AUDIT).open("a", encoding="utf-8", errors="backslashreplace") as audit:
         audit.write(json.dumps(event) + "\n")
 
 
@@ -261,7 +261,7 @@ def _append_progress(
     scanned: int, failure: dict | None,
 ) -> None:
     record = {"source": key, "entries": entries, "scanned": scanned, "failure": failure}
-    data = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8")
+    data = (json.dumps(record, ensure_ascii=False) + "\n").encode("utf-8", "backslashreplace")
     with journal.open("wb" if first else "ab") as handle:
         if first:
             data = (generation + "\n").encode("ascii") + data
@@ -347,4 +347,4 @@ def _write_checkpoint(
         "scanned_bytes": scanned_bytes,
     }
     with _atomic_output(checkpoint_path) as tmp:
-        tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
+        tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8", errors="backslashreplace")

@@ -257,7 +257,7 @@ def build_known_good_index_payload(paths: Sequence[str | Path]) -> dict[str, obj
             "Large public NSRL releases should be benchmarked on release hardware before claiming commercial-scale performance.",
         ],
     }
-    return {**core, "manifest_hash": hashlib.sha256(json.dumps(core, sort_keys=True).encode("utf-8")).hexdigest()}
+    return {**core, "manifest_hash": hashlib.sha256(json.dumps(core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()}
 
 
 def parse_known_good_hash_feed(path: Path) -> dict[str, object]:
@@ -741,7 +741,7 @@ def apply_known_good_hash_profile(
         },
         "commercial_claim_allowed": False,
     }
-    profile_hash = hashlib.sha256(json.dumps(profile_core, sort_keys=True).encode("utf-8")).hexdigest()
+    profile_hash = hashlib.sha256(json.dumps(profile_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
     return {
         "visible_candidates": visible_candidates,
         "candidate_payloads": candidate_payloads,

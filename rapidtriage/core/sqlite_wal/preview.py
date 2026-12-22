@@ -9,6 +9,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 from ..docs import write_result
+from ..evidence_text import PLAIN_ERRORS
 from .constants import SQLITE_WAL_PREVIEW_VERSION, SqliteWalPreviewError
 from .files import (
     file_row,
@@ -127,7 +128,7 @@ def build_sqlite_wal_preview(
         json_path = output_dir / "sqlite-wal-preview.json"
         markdown_path = output_dir / "sqlite-wal-preview.md"
         write_result(payload, json_path)
-        markdown_path.write_text(render_sqlite_wal_preview_markdown(payload), encoding="utf-8")
+        markdown_path.write_text(render_sqlite_wal_preview_markdown(payload), encoding="utf-8", errors=PLAIN_ERRORS)
         payload["outputs"] = {"json": str(json_path), "markdown": str(markdown_path)}
     return payload
 

@@ -66,7 +66,7 @@ class _NodeView(Mapping):
             self._in_use.extend(b"\x00" * grow)
         if self._sequence[number] == _MISSING:
             self._count += 1
-        encoded = name.encode("utf-8")[:65535]
+        encoded = name.encode("utf-8", "surrogatepass")[:65535]
         self._sequence[number] = max(0, int(sequence))
         self._parent[number] = int(parent) if isinstance(parent, int) and parent >= 0 else _MISSING
         self._parent_sequence[number] = (
@@ -95,7 +95,7 @@ class _NodeView(Mapping):
         return {
             "record_number": key,
             "sequence_number": self._sequence[key],
-            "name": bytes(self._names[start : start + self._name_length[key]]).decode("utf-8", "replace"),
+            "name": bytes(self._names[start : start + self._name_length[key]]).decode("utf-8", "surrogatepass"),
             "parent_record_number": "" if parent == _MISSING else parent,
             "parent_sequence_number": "" if parent_sequence == _MISSING else parent_sequence,
             "namespace": self._namespaces[code - 1] if code else "",
@@ -226,7 +226,7 @@ def _stage_mft_records(
     )
 
     record_count = unreadable = 0
-    with mft_path.open("rb") as handle, staging.open("w", encoding="utf-8") as out:
+    with mft_path.open("rb") as handle, staging.open("w", encoding="utf-8", errors="backslashreplace") as out:
         base = 0
         while True:
             ctx.check_cancel()

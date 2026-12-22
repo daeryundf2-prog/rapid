@@ -191,17 +191,17 @@ def cloud_credential_authority_manifest(
         "scope_count": int(provider_scope_profile.get("scope_count") or 0),
         "scope_hashes": list(provider_scope_profile.get("scope_hashes") or []),
         "legal_authority_record_present": bool(legal_authority),
-        "legal_authority_record_sha256": hashlib.sha256(legal_authority.encode("utf-8")).hexdigest()
+        "legal_authority_record_sha256": hashlib.sha256(legal_authority.encode("utf-8", "surrogatepass")).hexdigest()
         if legal_authority
         else "",
         "oauth_consent_record_present": bool(oauth_consent_record),
-        "oauth_consent_record_sha256": hashlib.sha256(oauth_consent_record.encode("utf-8")).hexdigest()
+        "oauth_consent_record_sha256": hashlib.sha256(oauth_consent_record.encode("utf-8", "surrogatepass")).hexdigest()
         if oauth_consent_record
         else "",
         "vault_record_present": bool(vault_record),
-        "vault_record_sha256": hashlib.sha256(vault_record.encode("utf-8")).hexdigest() if vault_record else "",
+        "vault_record_sha256": hashlib.sha256(vault_record.encode("utf-8", "surrogatepass")).hexdigest() if vault_record else "",
         "token_rotation_audit_record_present": bool(rotation_record),
-        "token_rotation_audit_record_sha256": hashlib.sha256(rotation_record.encode("utf-8")).hexdigest()
+        "token_rotation_audit_record_sha256": hashlib.sha256(rotation_record.encode("utf-8", "surrogatepass")).hexdigest()
         if rotation_record
         else "",
         "request_sensitive_header_names": sensitive_headers,

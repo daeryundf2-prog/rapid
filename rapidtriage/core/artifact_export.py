@@ -24,6 +24,7 @@ from openpyxl.cell import WriteOnlyCell
 from openpyxl.cell.cell import ERROR_CODES, ILLEGAL_CHARACTERS_RE
 
 from .. import __version__
+from .evidence_text import INVALID_UNICODE_FIELD, PLAIN_ERRORS, plain_text
 from .hash_cache import compute_hashes_fresh
 
 if TYPE_CHECKING:
@@ -61,7 +62,7 @@ CUT_TEXT_COVER_KEY = "긴 글자 잘림"
 # WHY: the .xlsx format holds 32,767 UTF-16 units per cell (openpyxl cuts there without a word), so longer evidence text is cut with a visible mark.
 EXCEL_CELL_TEXT_MAX = 32_767
 # WHY: the format (ECMA-376 ST_Xstring) reads "_x0041_" in a cell as "A" and XML turns CR into LF, so evidence text
-# with either is escaped as _xHHHH_; a lone surrogate has no escape and is shown as the JSON outputs show it.
+# with either is escaped as _xHHHH_; a lone surrogate has no escape and is shown as in every plain text (evidence_text).
 _XSTRING_ESCAPES = re.compile("[\r\ud800-\udfff\ufffe\uffff]|_(?=x[0-9A-Fa-f]{4}_)")
 
 # WHY: mirrors frontend/src/features/filters/typeLabels.ts's artifact type overrides so a sheet name matches the console's own label for the same artifact type.
@@ -123,7 +124,7 @@ def _is_exact_xlsx_number(value: float) -> bool:
 def _xstring_escape(match: re.Match[str]) -> str:
     char = match[0]
     if "\ud800" <= char <= "\udfff":
-        return f"\\u{ord(char):04x}"
+        return plain_text(char)
     return f"_x{ord(char):04X}_"
 
 
@@ -202,7 +203,7 @@ def build_cover_fields(
 ) -> dict[str, object]:
     """The 표지 sheet's labeled fields (document number, scope, time basis, tool version...)."""
     document_number = hashlib.sha256(
-        f"{case_id or run_id}|{run_id}|{generated_at}".encode()
+        f"{case_id or run_id}|{run_id}|{generated_at}".encode("utf-8", "surrogatepass")
     ).hexdigest()[:12].upper()
     return {
         "문서번호": document_number,
@@ -283,7 +284,10 @@ def build_artifact_export_workbook(
             sheet.append([_safe_cell_value(sheet, header, altered, cut) for header in headers])
             written = 0
             for row in row_iter:
-                sheet.append([_safe_cell_value(sheet, row.get(field), altered, cut) for field in fields])
+                cells = [_safe_cell_value(sheet, row.get(field), altered, cut) for field in fields]
+                if row.get(INVALID_UNICODE_FIELD) and INVALID_UNICODE_FIELD not in fields:
+                    cells.append(INVALID_UNICODE_FIELD)
+                sheet.append(cells)
                 written += 1
                 total_rows += 1
                 if progress is not None and total_rows % 5000 == 0:
@@ -352,7 +356,7 @@ def infer_header_pairs(sample_row: Mapping[str, object]) -> list[tuple[str, str]
 
 def write_artifact_export_manifest(manifest_path: Path, produced_files: Sequence[Path]) -> None:
     """Write the "생성된 전자정보.csv" manifest: name, size, MD5, SHA-1, SHA-256 of each produced file."""
-    with manifest_path.open("w", encoding="utf-8-sig", newline="") as handle:
+    with manifest_path.open("w", encoding="utf-8-sig", errors=PLAIN_ERRORS, newline="") as handle:
         writer = csv.writer(handle)
         writer.writerow(["파일명", "크기(byte)", "MD5", "SHA-1", "SHA-256"])
         for path in produced_files:

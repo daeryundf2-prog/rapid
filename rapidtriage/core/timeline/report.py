@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ..evidence_text import JSON_ERRORS
 from ..filetime import LOCAL_TIMEZONE_LABELS
 from ..report_grade import as_mapping
 from .times import _is_wall_clock
@@ -185,7 +186,7 @@ def write_timeline_result(payload: Mapping[str, object], output: Path) -> None:
     events = payload.get("events") if isinstance(payload.get("events"), list) else []
     head_text = json.dumps(head, ensure_ascii=False, indent=2, default=str)
     encode_event = json.JSONEncoder(ensure_ascii=False, separators=(",", ":"), default=str).encode
-    with output.open("w", encoding="utf-8", newline="\n", buffering=4 * 1024 * 1024) as handle:
+    with output.open("w", encoding="utf-8", errors=JSON_ERRORS, newline="\n", buffering=4 * 1024 * 1024) as handle:
         handle.write(head_text[:-1].rstrip())
         handle.write(',\n  "events": [')
         for index, event in enumerate(events):

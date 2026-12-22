@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import json
 import sqlite3
 from collections.abc import Iterable, Mapping
 from dataclasses import asdict
 
+from ...evidence_text import json_text
 from ..audit_events import insert_audit_event
 from ..base import (
     CaseDatabaseError,
@@ -225,7 +225,7 @@ def _write_review_mark(
         target_type=target_type,
         target_id=target_id,
         timestamp=timestamp,
-        params_json=json.dumps(
+        params_json=json_text(
             {
                 "status": effective["status"],
                 "verification_status": effective["verification_status"],
@@ -237,7 +237,6 @@ def _write_review_mark(
                 "source_citation_package_hash": package_hash,
                 "source_citation_package_attached": bool(effective["source_citation_package"]),
             },
-            ensure_ascii=False,
             sort_keys=True,
         ),
     )
@@ -300,14 +299,14 @@ def _store_review_mark(
     fields = (
         effective["status"],
         effective["verification_status"],
-        json.dumps(effective["tags"], ensure_ascii=False),
+        json_text(effective["tags"]),
         effective["note"],
         1 if effective["include_in_report"] else 0,
         effective["reviewer"],
         effective["assignee"],
         effective["priority"],
         effective["due_at"],
-        json.dumps(effective["source_citation_package"], ensure_ascii=False, sort_keys=True),
+        json_text(effective["source_citation_package"], sort_keys=True),
     )
     if existing is None:
         citation_id = next_citation_id_for_connection(connection, case_id, "review")

@@ -7,7 +7,6 @@ import mimetypes
 import re
 from collections.abc import Iterator
 from pathlib import Path
-from urllib.parse import quote
 
 from fastapi import HTTPException
 from fastapi.responses import StreamingResponse
@@ -19,6 +18,8 @@ from ...core.archive_entry import (
     open_source,
     resolve_archive_entry,
 )
+from ...core.evidence_text import plain_text
+from ...core.evidence_text import quote_path as quote
 from ...core.jobs import RunJobStore
 from .helpers import parse_source_preview_archive_request, resolve_allowed_source_file
 
@@ -96,7 +97,7 @@ def archive_entry_response(entry: ArchiveEntry, range_header: str | None) -> Str
     headers = {
         "Accept-Ranges": "bytes",
         "Content-Length": str(length),
-        "Content-Disposition": f"attachment; filename*=utf-8''{quote(entry.name)}",
+        "Content-Disposition": f"attachment; filename*=utf-8''{quote(plain_text(entry.name))}",
     }
     if byte_range:
         headers["Content-Range"] = f"bytes {start}-{end}/{entry.size}"

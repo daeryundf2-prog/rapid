@@ -419,7 +419,7 @@ def extract_ntfs_metadata(
         "complete" if len(required) == 2 and not required & set(incomplete) else ("partial" if required else "blocked")
     )
     manifest_path = out_dir / "rapidtriage-ntfs-meta.json"
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8", errors="backslashreplace")
     manifest["manifest_path"] = str(manifest_path)
     return manifest
 
@@ -483,6 +483,6 @@ def extract_ntfs_boot_native(
         ],
     }
     manifest_path = out_dir / "rapidtriage-ntfs-meta.json"
-    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+    manifest_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8", errors="backslashreplace")
     manifest["manifest_path"] = str(manifest_path)
     return manifest

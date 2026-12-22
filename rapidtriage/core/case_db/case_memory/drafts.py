@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
-import json
 import unicodedata
 from dataclasses import dataclass, field
 
+from ...evidence_text import json_text
 from ..base import CaseDatabaseError
 
 MEMORY_KINDS = ("fact", "decision", "open_item", "hypothesis")
@@ -161,4 +161,4 @@ def author_kind_of(author: str) -> str:
 
 
 def _json(value: object) -> str:
-    return json.dumps(value, ensure_ascii=False, sort_keys=True)
+    return json_text(value, sort_keys=True)

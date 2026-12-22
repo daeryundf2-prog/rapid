@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import io
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
@@ -42,6 +43,7 @@ from ...core.support_bundle import (
 from ...core.visible_capabilities import build_visible_capability_response
 from .analyses import browse_server_roots
 from .case_workspace import CaseWorkspace, checked_local_path
+from .evidence_response import EvidencePath
 from .helpers import get_job
 from .models import (
     CollectPlanRequest,
@@ -205,7 +207,7 @@ def _register_evidence_routes(router: APIRouter, store: RunJobStore | None) -> N
 
     @router.get("/api/browse")
     def browse_filesystem(
-        path: str | None = Query(default=None, max_length=4096),
+        path: Annotated[EvidencePath | None, Query(max_length=4096)] = None,
         show_hidden: bool = Query(False),
         scope: str | None = Query(
             default=None,

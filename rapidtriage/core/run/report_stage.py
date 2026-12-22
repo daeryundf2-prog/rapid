@@ -11,6 +11,7 @@ from .. import collection_index
 from ..artifacts import media_hash_audit_files
 from ..audit import describe_file, write_audit_record
 from ..docs import write_result
+from ..evidence_text import PLAIN_ERRORS
 from ..files import MOBILE_INNER_DIR_NAME, MOBILE_INNER_INDEX_NAME
 from ..incremental import EVIDENCE_DELTA_MANIFEST_NAME, build_evidence_delta_manifest
 from ..input_root import InputRoot
@@ -192,6 +193,7 @@ def run_report_stage(
             indicators_payload=results.indicators,
         ),
         encoding="utf-8",
+        errors=PLAIN_ERRORS,
     )
     write_result(summary_payload, paths.summary)
     _write_run_audit(

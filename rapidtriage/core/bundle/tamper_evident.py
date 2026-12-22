@@ -39,7 +39,7 @@ def build_tamper_evident_audit_bundle(
             "previous_entry_hash": previous_hash,
         }
         entry_hash = hashlib.sha256(
-            json.dumps(entry, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+            json.dumps(entry, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")
         ).hexdigest()
         entry["entry_hash"] = entry_hash
         previous_hash = entry_hash

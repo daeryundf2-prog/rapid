@@ -9,7 +9,7 @@ from pathlib import Path
 
 
 def stable_json_hash(payload: Mapping[str, object]) -> str:
-    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    encoded = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8", "backslashreplace")
     return hashlib.sha256(encoded).hexdigest()
 
 

@@ -93,7 +93,7 @@ def build_fuzzy_text_duplicate_groups(
                 "candidate": candidate,
                 "normalized": normalized,
                 "tokens": tokens,
-                "normalized_sha256": hashlib.sha256(normalized.encode("utf-8")).hexdigest(),
+                "normalized_sha256": hashlib.sha256(normalized.encode("utf-8", "surrogatepass")).hexdigest(),
             }
         )
     comparison = near_duplicate_text_pairs(
@@ -114,7 +114,7 @@ def build_fuzzy_text_duplicate_groups(
             "normalized_sha256_values": [item["normalized_sha256"] for item in members],
             "min_similarity": min_similarity,
         }
-        group_fingerprint = hashlib.sha256(json.dumps(group_core, sort_keys=True).encode("utf-8")).hexdigest()
+        group_fingerprint = hashlib.sha256(json.dumps(group_core, sort_keys=True).encode("utf-8", "backslashreplace")).hexdigest()
         representative = members[0]["candidate"]
         groups.append(
             {

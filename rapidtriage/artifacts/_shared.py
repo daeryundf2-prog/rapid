@@ -406,7 +406,7 @@ def trusted_field_reader(row: Mapping[str, object]) -> Callable[..., str]:
 def stable_json_sha256(value: object) -> str:
     """SHA-256 of compact, key-sorted JSON; text with a lone surrogate raises ``UnicodeEncodeError``."""
     encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, default=str, separators=(",", ":"))
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+    return hashlib.sha256(encoded.encode("utf-8", "backslashreplace")).hexdigest()
 
 
 def stable_json_sha256_lossy(value: object) -> str:
@@ -434,7 +434,7 @@ def bounded_review_value(value: object) -> object:
         return value
     return {
         "truncated_json_preview": text[:2000],
-        "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "sha256": hashlib.sha256(text.encode("utf-8", "backslashreplace")).hexdigest(),
     }
 
 

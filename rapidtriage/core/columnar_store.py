@@ -18,6 +18,7 @@ from .artifact_store import (
     sha256_file,
     validate_artifact_record,
 )
+from .evidence_text import json_text, plain_text
 
 
 class ColumnarStoreUnavailable(RuntimeError):
@@ -209,7 +210,7 @@ def run_columnar_benchmark(
             "parquet": str(parquet_path) if parquet_path.exists() else "",
         },
     }
-    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    json_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     markdown_path.write_text(render_columnar_benchmark_markdown(payload), encoding="utf-8")
     return payload
 
@@ -261,7 +262,7 @@ def convert_jsonl_to_parquet(
             ],
         },
     }
-    manifest_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    manifest_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return payload
 
 
@@ -505,24 +506,24 @@ def write_parquet_artifacts(
 def normalize_artifact_record_for_columnar(record: Mapping[str, object], *, fallback_id: str) -> dict[str, object]:
     source = record.get("source") if isinstance(record.get("source"), Mapping) else {}
     return {
-        "schema": str(record.get("schema") or ARTIFACT_RECORD_SCHEMA),
-        "artifact_id": str(record.get("artifact_id") or fallback_id),
-        "artifact_family": str(record.get("artifact_family") or ""),
-        "artifact_type": str(record.get("artifact_type") or ""),
-        "parser": str(record.get("parser") or ""),
-        "parser_version": str(record.get("parser_version") or ""),
-        "case_id": str(source.get("case_id") or ""),
-        "source_id": str(source.get("source_id") or ""),
-        "source_path": str(source.get("source_path") or ""),
+        "schema": plain_text(str(record.get("schema") or ARTIFACT_RECORD_SCHEMA)),
+        "artifact_id": plain_text(str(record.get("artifact_id") or fallback_id)),
+        "artifact_family": plain_text(str(record.get("artifact_family") or "")),
+        "artifact_type": plain_text(str(record.get("artifact_type") or "")),
+        "parser": plain_text(str(record.get("parser") or "")),
+        "parser_version": plain_text(str(record.get("parser_version") or "")),
+        "case_id": plain_text(str(source.get("case_id") or "")),
+        "source_id": plain_text(str(source.get("source_id") or "")),
+        "source_path": plain_text(str(source.get("source_path") or "")),
         "offset": optional_int(source.get("offset")),
         "length": optional_int(source.get("length")),
         "confidence": float(record.get("confidence") or 0),
         "validation_required": bool(record.get("validation_required")),
         "commercial_grade_ready": bool(record.get("commercial_grade_ready")),
-        "commercial_grade_blockers_json": json.dumps(record.get("commercial_grade_blockers") or []),
-        "legal_limitations_json": json.dumps(record.get("legal_limitations") or []),
-        "fields_json": json.dumps(record.get("fields") or {}, ensure_ascii=False, sort_keys=True),
-        "source_hashes_json": json.dumps(source.get("hashes") or {}, ensure_ascii=False, sort_keys=True),
+        "commercial_grade_blockers_json": json_text(record.get("commercial_grade_blockers") or []),
+        "legal_limitations_json": json_text(record.get("legal_limitations") or []),
+        "fields_json": json_text(record.get("fields") or {}, sort_keys=True),
+        "source_hashes_json": json_text(source.get("hashes") or {}, sort_keys=True),
     }
 
 

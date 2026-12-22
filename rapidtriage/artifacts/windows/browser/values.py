@@ -104,7 +104,7 @@ def safe_browser_file_hashes(path: Path) -> dict[str, str]:
         "sha1": "",
         "sha256": "",
         "hash_status": "deferred-large-browser-file" if size > MAX_BROWSER_DEEP_FILE_HASH_BYTES else "unavailable",
-        "path_sha256": hashlib.sha256(str(path.resolve()).encode("utf-8")).hexdigest(),
+        "path_sha256": hashlib.sha256(str(path.resolve()).encode("utf-8", "surrogatepass")).hexdigest(),
     }
 
 

@@ -23,6 +23,8 @@ from __future__ import annotations
 import re
 import string
 
+from .evidence_text import INVALID_UNICODE_FIELD, is_invalid_unicode, plain_text
+
 ASCII_PUNCTUATION = frozenset(string.punctuation)
 # Code spans are one line; control characters are shown as Unicode control
 # pictures (U+2400 block) instead of breaking the line or vanishing.
@@ -44,9 +46,11 @@ def markdown_code(value: object) -> str:
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     fence = "`" * (longest + 1)
     pad = ""
+    mark = f" ({INVALID_UNICODE_FIELD})" if is_invalid_unicode(text) else ""
+    text = plain_text(text)
     if text.startswith("`") or text.endswith("`") or (text.startswith(" ") and text.endswith(" ") and text.strip(" ")):
         pad = " "
-    return f"{fence}{pad}{text}{pad}{fence}"
+    return f"{fence}{pad}{text}{pad}{fence}{mark}"
 
 
 def markdown_text(value: object) -> str:

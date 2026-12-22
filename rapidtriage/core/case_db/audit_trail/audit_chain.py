@@ -7,14 +7,19 @@ import json
 import sqlite3
 from collections.abc import Mapping, Sequence
 
+from ...evidence_text import json_text
 from ...trusted_diff import missing_trusted_diff
+from ..audit_events import insert_audit_event
+from ..base import now_iso
+from ..citations import next_citation_id_for_connection
 from ..constants import (
+    AUDIT_HEAD_ACTION,
     FUNCTIONAL_DEFENSIBILITY_BATCH_ID,
     IMMUTABLE_AUDIT_GAP_ID,
     IMMUTABLE_AUDIT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     IMMUTABLE_AUDIT_TRUSTED_DIFF_BLOCKER_88,
 )
-from ..helpers import parse_json_object, stable_payload_sha256
+from ..helpers import optional_int, parse_json_object, stable_payload_sha256
 from ..trusted_diffs import immutable_audit_core_accuracy_gates
 from ..validation_plans import blocked_slot, external_slot, ready_slot
 
@@ -37,7 +42,7 @@ def build_audit_hash_chain_manifest(events: Sequence[Mapping[str, object]], *, h
         "external_notarization_required": True,
     }
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 
@@ -274,15 +279,16 @@ def build_immutable_audit_report_grade_validation_plan(
     return {**plan_core, "validation_plan_sha256": stable_payload_sha256(plan_core)}
 
 
-def build_audit_integrity_chain(
-    connection: sqlite3.Connection,
-    case_id: str,
-    *,
-    trusted_diff: Mapping[str, object] | None = None,
-) -> dict[str, object]:
+AUDIT_HEAD_MISMATCH_BLOCKER = "audit-recorded-head-mismatch"
+# WHY: a head is comparable only with a digest of the same event encoding; change this with the fields of an event.
+AUDIT_CHAIN_VERSION = "audit-hash-chain-v1"
+
+
+def _audit_rows(connection: sqlite3.Connection, case_id: str) -> tuple[list[sqlite3.Row], list[sqlite3.Row]]:
+    """The case's audit events in chain order, and apart from them the heads recorded so far."""
     rows = connection.execute(
         """
-        SELECT citation_id, actor, action, target_type, target_id, timestamp,
+        SELECT id, citation_id, actor, action, target_type, target_id, timestamp,
                tool_name, tool_version, params_json, result, error
         FROM audit_event
         WHERE case_id = ?
@@ -290,6 +296,13 @@ def build_audit_integrity_chain(
         """,
         (case_id,),
     ).fetchall()
+    return (
+        [row for row in rows if row["action"] != AUDIT_HEAD_ACTION],
+        [row for row in rows if row["action"] == AUDIT_HEAD_ACTION],
+    )
+
+
+def _chained_events(rows: Sequence[sqlite3.Row]) -> list[dict[str, object]]:
     events = []
     previous_hash = ""
     for row in rows:
@@ -314,6 +327,84 @@ def build_audit_integrity_chain(
         event["event_hash"] = event_hash
         previous_hash = event_hash
         events.append(event)
+    return events
+
+
+def _check_recorded_heads(
+    rows: Sequence[sqlite3.Row], events: Sequence[Mapping[str, object]], heads: Sequence[sqlite3.Row]
+) -> list[dict[str, object]]:
+    """Each recorded head against the chain of the events that were there when it was recorded."""
+    ids = [int(row["id"]) for row in rows]
+    in_order = ids == sorted(ids)
+    checked = []
+    for row in heads:
+        recorded = parse_json_object(row["params_json"])
+        last_id = optional_int(recorded.get("last_event_id")) or 0
+        count = sum(1 for number in ids if number <= last_id)
+        covered = events[:count] if in_order else _chained_events([item for item in rows if int(item["id"]) <= last_id])
+        head_hash = str(covered[-1]["event_hash"]) if covered else ""
+        checked.append(
+            {
+                "citation_id": str(row["citation_id"]),
+                "recorded_at": str(row["timestamp"]),
+                "reason": str(recorded.get("reason") or ""),
+                "recorded_event_count": recorded.get("event_count"),
+                "recorded_head_hash": recorded.get("head_hash"),
+                "event_count": count,
+                "head_hash": head_hash,
+                "matches": recorded.get("head_hash") == head_hash and recorded.get("event_count") == count
+                if recorded.get("chain_version") == AUDIT_CHAIN_VERSION
+                else None,
+            }
+        )
+    return checked
+
+
+def record_audit_heads(connection: sqlite3.Connection, *, reason: str, case_id: str | None = None) -> list[dict[str, object]]:
+    """Store the head of each case's audit chain as an audit event of its own; returns the heads.
+
+    An unchanged chain keeps the head already recorded.
+    """
+    case_ids = [case_id] if case_id else [str(row[0]) for row in connection.execute("SELECT case_id FROM case_record ORDER BY case_id")]
+    recorded = []
+    for current in case_ids:
+        rows, heads = _audit_rows(connection, current)
+        if not rows:
+            continue
+        head = {
+            "chain_version": AUDIT_CHAIN_VERSION,
+            "event_count": len(rows),
+            "head_hash": _chained_events(rows)[-1]["event_hash"],
+            "last_event_id": max(int(row["id"]) for row in rows),
+        }
+        recorded.append({"case_id": current, **head})
+        if any(head.items() <= parse_json_object(row["params_json"]).items() for row in heads):
+            continue
+        insert_audit_event(
+            connection,
+            citation_id=next_citation_id_for_connection(connection, current, "audit"),
+            case_id=current,
+            actor="rapidtriage",
+            action=AUDIT_HEAD_ACTION,
+            target_type="audit-chain",
+            target_id=current,
+            timestamp=now_iso(),
+            params_json=json_text({**head, "reason": reason}, sort_keys=True),
+        )
+    return recorded
+
+
+def build_audit_integrity_chain(
+    connection: sqlite3.Connection,
+    case_id: str,
+    *,
+    trusted_diff: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    rows, heads = _audit_rows(connection, case_id)
+    events = _chained_events(rows)
+    previous_hash = str(events[-1]["event_hash"]) if events else ""
+    recorded_heads = _check_recorded_heads(rows, events, heads)
+    mismatched = [head for head in recorded_heads if head["matches"] is False]
     audit_chain_manifest = build_audit_hash_chain_manifest(events, head_hash=previous_hash)
     audit_replay_manifest = build_audit_replay_manifest(events, expected_head_hash=previous_hash)
     audit_report_grade_validation_plan = build_immutable_audit_report_grade_validation_plan(
@@ -326,6 +417,8 @@ def build_audit_integrity_chain(
     blockers = []
     if not trusted_diff or trusted_diff.get("status") != "pass":
         blockers.append(IMMUTABLE_AUDIT_TRUSTED_DIFF_BLOCKER_88)
+    if mismatched:
+        blockers.append(AUDIT_HEAD_MISMATCH_BLOCKER)
     blockers = sorted({*blockers, *audit_report_grade_validation_plan["blockers"]})
     return {
         "status": "tamper-evident-export-chain",
@@ -341,11 +434,14 @@ def build_audit_integrity_chain(
         "summary": {
             "event_count": len(events),
             "head_hash": previous_hash,
+            "recorded_head_count": len(recorded_heads),
+            "recorded_head_mismatch_count": len(mismatched),
             "audit_chain_manifest_hash": audit_chain_manifest["manifest_hash"],
             "audit_replay_manifest_hash": audit_replay_manifest["manifest_hash"],
             "commercial_gap_ids": [IMMUTABLE_AUDIT_GAP_ID],
         },
         "events": events,
+        "recorded_heads": recorded_heads,
         "audit_hash_chain_manifest": audit_chain_manifest,
         "audit_replay_manifest": audit_replay_manifest,
         "audit_replay_manifest_hash": audit_replay_manifest["manifest_hash"],
@@ -368,7 +464,12 @@ def build_audit_integrity_chain(
         ),
         "blockers": blockers,
         "limitations": [
-            "This hash chain is generated at export time from Case DB audit rows; external notarization/signing is still required for full immutability.",
+            "This hash chain is computed from the audit rows at export time, so on its own it always agrees with them.",
+            "A mismatch in recorded_heads proves that an audit event recorded before that head was changed, added or removed "
+            "after it. It does not show who did it, when, or what the event said before. Events after the last head are not covered.",
+            "Matching heads do not prove that nothing changed: someone who can write to the database file can rewrite the events "
+            "and the recorded heads together. Only a head kept elsewhere (an earlier export, a backup manifest, a printed report) "
+            "shows that; external notarization/signing is still required for full immutability.",
         ],
     }
 

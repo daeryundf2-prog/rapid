@@ -369,7 +369,7 @@ def parse_bool(value: str | None, name: str) -> bool:
 
 
 def encode_cursor(name: str) -> str:
-    return base64.urlsafe_b64encode(name.encode("utf-8")).decode("ascii").rstrip("=")
+    return base64.urlsafe_b64encode(name.encode("utf-8", "surrogatepass")).decode("ascii").rstrip("=")
 
 
 def decode_cursor(value: str | None) -> str | None:
@@ -379,7 +379,7 @@ def decode_cursor(value: str | None) -> str | None:
     if len(text) > FS_PATH_MAX_CHARS * 2:
         raise HTTPException(status_code=422, detail="after(이어보기 커서)가 올바르지 않습니다")
     try:
-        name = base64.b64decode(text + "=" * (-len(text) % 4), altchars=b"-_", validate=True).decode("utf-8")
+        name = base64.b64decode(text + "=" * (-len(text) % 4), altchars=b"-_", validate=True).decode("utf-8", "surrogatepass")
     except (binascii.Error, UnicodeDecodeError, ValueError):
         name = ""
     if not name:

@@ -104,7 +104,7 @@ def build_parser_confidence_calibration_manifest(
     manifest_core["calibration_field_presence"] = field_presence
     manifest_core["calibration_field_presence_hash"] = stable_payload_sha256(field_presence)
     manifest_hash = hashlib.sha256(
-        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        json.dumps(manifest_core, ensure_ascii=False, sort_keys=True).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return {**manifest_core, "manifest_hash": manifest_hash}
 

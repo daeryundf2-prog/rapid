@@ -64,7 +64,7 @@ def test_floats_a_numeric_cell_cannot_hold_are_written_as_text(tmp_path: Path) -
 def test_text_xml_cannot_hold_keeps_the_workbook_readable(tmp_path: Path) -> None:
     cells, _, _ = _export(tmp_path, ["bad\ud800name", "\uffff\ufffe", "정상"])
 
-    assert cells == [("inlineStr", "bad\\ud800name"), ("inlineStr", "\uffff\ufffe"), ("inlineStr", "정상")]
+    assert cells == [("inlineStr", "bad%ud800name"), ("inlineStr", "\uffff\ufffe"), ("inlineStr", "정상")]
 
 
 def test_escape_like_text_and_carriage_returns_read_back_verbatim(tmp_path: Path) -> None:

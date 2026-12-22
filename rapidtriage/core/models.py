@@ -3,6 +3,8 @@ from __future__ import annotations
 import copy
 from dataclasses import asdict, dataclass, field, is_dataclass
 
+from .evidence_text import flagged
+
 
 def _clone_value(value: object) -> object:
     """Deep copy with ``dataclasses.asdict`` results for JSON-like data.
@@ -34,13 +36,14 @@ class ArtifactRecord:
     details: dict[str, object]
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        payload = {
             "provider": self.provider,
             "artifact_type": self.artifact_type,
             "path": self.path,
             "supported": self.supported,
             "details": _clone_value(self.details),
         }
+        return flagged(payload, self.path)
 
 
 @dataclass
@@ -61,7 +64,7 @@ class DocumentCandidate:
     modified_at_origin: str = ""
 
     def to_dict(self) -> dict[str, object]:
-        return {
+        payload = {
             "path": self.path,
             "kind": self.kind,
             "size": self.size,
@@ -75,6 +78,7 @@ class DocumentCandidate:
             "matched_keywords": self.matched_keywords.copy(),
             "modified_at_origin": self.modified_at_origin,
         }
+        return flagged(payload, self.path)
 
 
 @dataclass
@@ -108,7 +112,7 @@ class FileCandidate:
     is_deleted: bool | None = None
 
     def to_dict(self) -> dict[str, object]:
-        return asdict(self)
+        return flagged(asdict(self), self.path)
 
 
 @dataclass
@@ -127,4 +131,4 @@ class DocumentMatch:
         payload = asdict(self)
         if not self.noise_hint:
             payload.pop("noise_hint")
-        return payload
+        return flagged(payload, self.path)

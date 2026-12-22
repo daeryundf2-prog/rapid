@@ -9,20 +9,21 @@ from pathlib import Path
 from ..core.audit import audit_path_for, write_audit_record
 from ..core.docs import write_result
 from ..core.evidence import identify_evidence
+from ..core.evidence_text import PLAIN_ERRORS
 from ..core.indicators import IndicatorSummaryError, build_indicator_summary
 from ..core.input_root import resolve_input_root
 from ..core.keyword_packs import (
-        KeywordPackError,
-        keyword_pack_selection_profile,
-        resolve_keyword_packs,
+    KeywordPackError,
+    keyword_pack_selection_profile,
+    resolve_keyword_packs,
 )
 from ..core.ocr_queue import OcrQueueError, build_ocr_queue
 from ..core.search import SearchError, run_unified_search
 from ..core.source_reader import (
-        SourceReadError,
-        render_source_read_text,
-        run_source_read,
-        run_source_search,
+    SourceReadError,
+    render_source_read_text,
+    run_source_read,
+    run_source_search,
 )
 from ..core.timeline import TimelineError, build_timeline_report, run_timeline
 from ..core.timeline_export import TimelineExportError, build_unified_timeline_export
@@ -54,7 +55,7 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
             parser.error(str(exc))
         write_result(payload, output)
         report_output.parent.mkdir(parents=True, exist_ok=True)
-        report_output.write_text(build_timeline_report(payload), encoding="utf-8")
+        report_output.write_text(build_timeline_report(payload), encoding="utf-8", errors=PLAIN_ERRORS)
         audit_output = audit_path_for(output)
         write_audit_record(
             audit_output,

@@ -18,11 +18,13 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Mapping
+from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query
 
 from ...core.jobs import RunJobStore
 from .analyses import ANALYSIS_RUNNER, RunScope, run_scope
+from .evidence_response import EvidencePath
 from .files_ntfs import latest_parsed_ntfs_analysis
 from .fs_tree import (
     FS_INDEX_CACHE,
@@ -297,7 +299,7 @@ def _register_folder_routes(router: APIRouter, store: RunJobStore) -> None:
     @router.get("/api/runs/{run_id}/fs-tree")
     def get_fs_tree(
         run_id: str,
-        path: str | None = Query(default=None),
+        path: Annotated[EvidencePath | None, Query()] = None,
         scope: str | None = Query(default=None),
         limit: str | None = Query(default=None),
         after: str | None = Query(default=None),

@@ -19,6 +19,7 @@ from pathlib import Path
 from .case_db.base import normalize_identifier
 from .case_db.schema import assert_supported_existing_schema_version, list_tables
 from .docs import write_result
+from .evidence_text import path_key, stored_path
 
 __all__ = [
     "CROSS_CASE_DEFAULT_REPORT_NAME",
@@ -75,8 +76,7 @@ def _occurrence(scope: Mapping[str, str], citation_id: str, **extra: object) -> 
 
 
 def _normalized_path(raw_path: object, normalized: object) -> str:
-    text = str(normalized or "").strip() or str(raw_path or "").strip()
-    return text.replace("\\", "/").lower()
+    return str(normalized or "").strip() or path_key(str(raw_path or "").strip())
 
 
 def _index_case(
@@ -105,7 +105,7 @@ def _index_case(
     ).fetchall()
     for row in file_rows:
         citation_id = str(row["citation_id"])
-        path = str(row["path"] or "")
+        path = stored_path(str(row["path"] or ""), str(row["normalized_path"] or ""))
         for algorithm, column in _HASH_COLUMNS:
             value = str(row[column] or "").strip().lower()
             if not value:
@@ -265,7 +265,7 @@ def correlate_case_databases(
                 "correlated_scope_pairs": report["correlated_scope_pairs"],
             },
             sort_keys=True,
-        ).encode("utf-8")
+        ).encode("utf-8", "backslashreplace")
     ).hexdigest()
     return report
 

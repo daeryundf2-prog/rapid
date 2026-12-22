@@ -10,6 +10,7 @@ from typing import Any
 
 from ..compare import stable_payload_sha256
 from ..docs import extract_text
+from ..evidence_text import path_key
 from ..submission import compute_hashes
 from ..textnorm import (
     json_search_text,
@@ -72,7 +73,7 @@ def path_size(path: str) -> int | None:
 
 
 def normalize_path_for_db(path: str) -> str:
-    return path.replace("\\", "/").lower()
+    return path_key(path)
 
 
 def optional_int(value: Any) -> int | None:

@@ -130,7 +130,7 @@ def build_flags_index(key: tuple[object, ...], path: Path) -> FlagsIndex:
                 continue
             data = kinds.setdefault(kind, KindFlags())
             best = min(GRADE_RANK[str(flag["grade"])] for flag in flags)
-            data.rows[index] = json.dumps(flags, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            data.rows[index] = json.dumps(flags, ensure_ascii=False, separators=(",", ":")).encode("utf-8", "backslashreplace")
             data.best[index] = best
             grade_lists.setdefault(kind, {}).setdefault(GRADES[best], []).append(index)
             for flag in flags:

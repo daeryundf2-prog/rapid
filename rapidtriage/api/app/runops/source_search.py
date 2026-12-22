@@ -69,7 +69,7 @@ def _search_sqlite(
             source_path=source_path, keywords=keywords, state=diagnostics["sqlite_resume_state"]
         )
         diagnostics["sqlite_resume_token"] = token
-        diagnostics["sqlite_resume_token_hash"] = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        diagnostics["sqlite_resume_token_hash"] = hashlib.sha256(token.encode("utf-8", "surrogatepass")).hexdigest()
     return matches, truncated or len(matches) >= limit, diagnostics
 
 
@@ -101,7 +101,7 @@ def _search_byte_window(
             source_path=source_path, keywords=keywords, state=diagnostics["file_resume_state"]
         )
         diagnostics["file_resume_token"] = token
-        diagnostics["file_resume_token_hash"] = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        diagnostics["file_resume_token_hash"] = hashlib.sha256(token.encode("utf-8", "surrogatepass")).hexdigest()
     return matches, truncated, diagnostics
 
 
@@ -424,7 +424,7 @@ def enrich_source_search_matches(source_path: Path, matches: Sequence[dict[str, 
     for index, match in enumerate(matches):
         locator = source_search_locator(match)
         citation = source_search_citation(source_path, match, locator)
-        match_id = hashlib.sha256(f"{source_path}|{index}|{citation}|{match.get('snippet', '')}".encode()).hexdigest()[:16]
+        match_id = hashlib.sha256(f"{source_path}|{index}|{citation}|{match.get('snippet', '')}".encode("utf-8", "surrogatepass")).hexdigest()[:16]
         citation_profile = source_search_citation_profile(source_path, match, locator, citation)
         item = dict(match)
         item.update(

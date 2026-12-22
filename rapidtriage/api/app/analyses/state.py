@@ -55,7 +55,7 @@ def atomic_write_json(path: Path, payload: Mapping[str, object], *, attempts: in
     """Write ``payload`` as JSON via temp file + ``os.replace`` (retried on Windows sharing errors)."""
     tmp_path = path.with_name(f"{path.name}.{threading.get_ident()}.tmp")
     try:
-        tmp_path.write_text(_state_text(payload), encoding="utf-8")
+        tmp_path.write_text(_state_text(payload), encoding="utf-8", errors="backslashreplace")
         for attempt in range(attempts):
             try:
                 os.replace(tmp_path, path)
