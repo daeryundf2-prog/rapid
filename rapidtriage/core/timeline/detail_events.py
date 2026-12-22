@@ -61,7 +61,7 @@ def canonical_label(label: str, artifact_type: str = "") -> str:
     nouns = {part for part in artifact_type.split("-") if len(part) > 2}
     head, _, rest = text.partition("-")
     # "file-date" (p2p-shared-file) keeps its head: a bare "date" names no event.
-    if rest and head in nouns and not rest.isdigit() and rest != "date":
+    if rest and head in nouns and not rest.isdigit() and rest != "date" and text != "quarantine-added":
         text = rest
     return text or "observed"
 
@@ -291,7 +291,8 @@ def _resolve_field(
             items = node.get(part[:-2]) if isinstance(node, Mapping) else None
             if isinstance(items, list):
                 for position, item in enumerate(items):
-                    if isinstance(item, Mapping):
+                    # WHY: a Safari download is a copy of a macos-quarantine-event row; its evidence is not History.db.
+                    if isinstance(item, Mapping) and item.get("download_evidence") != "macos-quarantine":
                         item_identity = _record_identity(item) or f"[{position}]"
                         yield from walk(item, index + 1, item, f"{identity}/{part[:-2]}:{item_identity}")
             return

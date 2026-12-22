@@ -355,10 +355,12 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "browser-ai-usage": (F("ai_usage[].last_visited_at", "ai-usage-visited"),),
     "browser-download": _BROWSER_FIELDS,
     "browser-cookie": (F("created_at", "cookie-created"), F("last_accessed_at", "cookie-accessed")),
-    "browser-login": (F("created_at", "login-created"), F("last_used_at", "login-used")),
+    "browser-login": (F("date_created", "login-created"), F("date_last_used", "last-used")),
     "browser-bookmark": (F("created_at", "bookmark-added"),),
     "browser-extension": (F("install_time", "installed"),),
-    "macos-quarantine-event": (F("started_at", "download-started"), F("ended_at", "download-ended")),
+    # macOS browsers have no per-visit rows: the profile summary row is the only one with these times.
+    "macos-browser-history-downloads": _BROWSER_FIELDS,
+    "macos-quarantine-event": (F("timestamp", "quarantine-added"),),
     # --- apps / media ----------------------------------------------------
     "cloud-export-archive": (
         F("cloud_archive_manifest.entry_manifest[].modified_at", "archive-entry-modified", timezone="local-unknown"),
