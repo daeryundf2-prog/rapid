@@ -34,6 +34,7 @@ from ..e01.checkpoint import load_e01_stage_checkpoint, write_e01_stage_checkpoi
 from ..e01.contract import CommandRunner, ToolResolver
 from ..e01.workflow_records import sector_offset_arguments
 from ..e01_native import partition_gap_facts
+from ..e01_native.vss_volume import image_volume, write_vss_volume_copy
 from ..failures import missing_tools_error
 from ..process_bounds import run_bounded_command
 from ..vsc import build_vsc_image_workflow_handoff
@@ -396,6 +397,8 @@ def extract_raw_image_to_directory(
             mmls_detail = _command_failure_detail(mmls_result)
             detail = f"{detail}; mmls failed before whole-image fallback: {mmls_detail}".strip("; ")
         raise DiskImageExtractionError(f"tsk_recover failed for raw/split image: {detail}")
+    volume_offset = (start_sector or 0) * mmls_sector_size_bytes(mmls_result.stdout or "")
+    write_vss_volume_copy(extract_dir, lambda: image_volume(image_paths[0], volume_offset))
     recovered_manifest = build_recovered_root_manifest(extract_dir)
     selected_partition_table = mark_selected_partition(partition_table, start_sector)
 
