@@ -10,7 +10,7 @@ import os
 import platform
 import subprocess
 from pathlib import Path
-from typing import Dict, Iterable, List, Optional, Tuple
+from typing import Dict, Iterable, List
 
 RENAME_HELPER_IMPORT_ERROR = ""
 
@@ -72,6 +72,76 @@ def tool_version(cmd: List[str]) -> str:
         return ""
 
 
+def video_events(
+    p: Path, profile, args: argparse.Namespace, errors: List[Dict[str, str]],
+) -> List[Dict[str, object]]:
+    """Timeline rows of one video; unreadable steps are appended to ``errors``."""
+    size = None
+    try:
+        size = p.stat().st_size
+    except OSError as exc:
+        errors.append({"path": str(p), "stage": "stat", "error": f"{type(exc).__name__}: {exc}"})
+
+    # Filesystem times
+    btime, mtime = get_file_times(p)
+    # Metadata/overlay decisions
+    decided, method = best_guess_time(
+        p, profile, use_metadata_first=True, prefer_start_from_filetime=args.prefer_start, allow_ocr=not args.no_ocr,
+    ) if profile else (None, "none")
+    overlay = None
+    if not args.no_ocr and profile:
+        # Derive overlay start by forcing OCR path only
+        ocr_decided, mth = best_guess_time(p, profile, use_metadata_first=False, prefer_start_from_filetime=False)
+        if mth == "ocr":
+            overlay = ocr_decided
+    # Hash
+    hval = None
+    if args.hash:
+        try:
+            hval = compute_hash(p, args.hash)
+        except OSError as exc:
+            errors.append({"path": str(p), "stage": "hash", "error": f"{type(exc).__name__}: {exc}"})
+
+    events = [
+        (btime, "file_birth", "filesystem"),
+        (mtime, "file_mtime", "filesystem"),
+        (decided if method == "metadata" else None, "container_creation", "metadata"),
+        (overlay, "overlay_start", "ocr"),
+        (decided if method not in ("metadata", "none") else None, f"decided_{method}", method),
+    ]
+    return [
+        {
+            "time": ts.isoformat(),
+            "event": etype,
+            "source": source,
+            "path": str(p),
+            "size": size,
+            "hash_algo": args.hash or "",
+            "hash": hval or "",
+        }
+        for ts, etype, source in events
+        if ts is not None
+    ]
+
+
+def write_bodyfile(bf_path: Path, rows: List[Dict[str, object]], errors: List[Dict[str, str]]) -> None:
+    """Sleuth Kit bodyfile (MACB) of the file-time rows; unknown fields are left as 0/-."""
+    with open(bf_path, "w", newline="") as bf:
+        for r in rows:
+            if r["event"] not in ("file_mtime", "file_birth"):
+                continue
+            # bodyfile fields: md5|name|inode|mode_as_string|UID|GID|size|atime|mtime|ctime|crtime
+            # We only set: md5, name, size, and the matching time; rest 0
+            md5 = r["hash"] if r["hash_algo"] == "md5" else "-"
+            try:
+                ts = int(dt.datetime.fromisoformat(r["time"]).timestamp())
+            except (TypeError, ValueError) as exc:
+                errors.append({"path": str(r.get("path") or ""), "stage": "bodyfile-time", "error": f"{type(exc).__name__}: {exc}"})
+                ts = 0
+            mtime, crtime = (ts, 0) if r["event"] == "file_mtime" else (0, ts)
+            bf.write(f"{md5}|{r['path']}|0|---------|0|0|{r.get('size') or 0}|0|{mtime}|0|{crtime}\n")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="Generate forensic timeline/report for dashcam videos")
     ap.add_argument("--dir", required=True, help="Target directory or file")
@@ -104,56 +174,7 @@ def main(argv=None) -> int:
         if args.limit and total >= args.limit:
             break
         total += 1
-        size = None
-        try:
-            stat = p.stat()
-            size = stat.st_size
-        except OSError as exc:
-            errors.append({"path": str(p), "stage": "stat", "error": f"{type(exc).__name__}: {exc}"})
-
-        # Filesystem times
-        btime, mtime = get_file_times(p)
-        # Metadata/overlay decisions
-        decided, method = best_guess_time(
-            p, profile, use_metadata_first=True, prefer_start_from_filetime=args.prefer_start, allow_ocr=not args.no_ocr,
-        ) if profile else (None, "none")
-        overlay = None
-        if not getattr(args, 'no_ocr', False) and profile:
-            # Derive overlay start by forcing OCR path only
-            ocr_decided, mth = best_guess_time(p, profile, use_metadata_first=False, prefer_start_from_filetime=False)
-            if mth == "ocr":
-                overlay = ocr_decided
-        meta_time = None
-        if method == "metadata":
-            meta_time = decided
-        # Hash
-        hval = None
-        if args.hash:
-            try:
-                hval = compute_hash(p, args.hash)
-            except OSError as exc:
-                errors.append({"path": str(p), "stage": "hash", "error": f"{type(exc).__name__}: {exc}"})
-                hval = None
-
-        # Emit events
-        def add_event(ts: Optional[dt.datetime], etype: str, source: str):
-            if ts is None:
-                return
-            rows.append({
-                "time": ts.isoformat(),
-                "event": etype,
-                "source": source,
-                "path": str(p),
-                "size": size,
-                "hash_algo": args.hash or "",
-                "hash": hval or "",
-            })
-        add_event(btime, "file_birth", "filesystem")
-        add_event(mtime, "file_mtime", "filesystem")
-        add_event(meta_time, "container_creation", "metadata")
-        add_event(overlay, "overlay_start", "ocr")
-        if decided and method not in ("metadata", "none"):
-            add_event(decided, f"decided_{method}", method)
+        rows.extend(video_events(p, profile, args, errors))
 
     # Sort by time
     rows.sort(key=lambda r: r.get("time", ""))
@@ -164,30 +185,8 @@ def main(argv=None) -> int:
         wr.writeheader()
         wr.writerows(rows)
 
-    # Bodyfile (MACB). Provide minimal records; unknown fields left as 0/-
     if bf_path:
-        with open(bf_path, "w", newline="") as bf:
-            for r in rows:
-                if r["event"] in ("file_mtime","file_birth"):
-                    # bodyfile fields: md5|name|inode|mode_as_string|UID|GID|size|atime|mtime|ctime|crtime
-                    # We only set: md5, name, size, and the matching time; rest 0
-                    md5 = r["hash"] if r["hash_algo"] == "md5" else "-"
-                    name = r["path"]
-                    size = r.get("size") or 0
-                    t = r["time"]
-                    # Map event to appropriate column
-                    atime=mtime=ctime=crtime=0
-                    try:
-                        ts = int(dt.datetime.fromisoformat(t).timestamp())
-                    except (TypeError, ValueError) as exc:
-                        errors.append({"path": str(r.get("path") or ""), "stage": "bodyfile-time", "error": f"{type(exc).__name__}: {exc}"})
-                        ts = 0
-                    if r["event"] == "file_mtime":
-                        mtime = ts
-                    elif r["event"] == "file_birth":
-                        crtime = ts
-                    line = f"{md5}|{name}|0|---------|0|0|{size}|{atime}|{mtime}|{ctime}|{crtime}\n"
-                    bf.write(line)
+        write_bodyfile(bf_path, rows, errors)
 
     # JSON summary
     env = {
