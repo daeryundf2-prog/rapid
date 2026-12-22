@@ -12,6 +12,15 @@ from .hive import NativeRegistryHive
 REGISTRY_HIVE_NAMES = {"NTUSER.DAT", "USRCLASS.DAT", "SYSTEM", "SOFTWARE", "SAM", "SECURITY", "DEFAULT", "COMPONENTS"}
 
 
+def earlier_installation_folder(path: Path, root: Path) -> Path | None:
+    """The ``Windows.old`` folder that ``path`` lies in, ``None`` for a file of the running Windows."""
+    depth = len(root.parts)
+    for index, part in enumerate(path.parts[depth:-1], start=depth + 1):
+        if part.casefold().startswith("windows.old"):
+            return Path(*path.parts[:index])
+    return None
+
+
 def is_earlier_windows_path(path: Path, root: Path) -> bool:
     """A file of an earlier installation (``Windows.old``) or an older copy (``config\\RegBack``, ``repair``)."""
     parts = path.parts[len(root.parts) : -1]

@@ -788,7 +788,7 @@ class ProfileSidTests(unittest.TestCase):
                 lines += [f"[HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-21-1-2-3-{rid}]"]
                 lines += [f'"ProfileImagePath"="C:\\Users\\{folder}"']
             (root / "software-profilelist.reg").write_text("\n".join(lines), encoding="utf-8")
-            found = {name: [item["sid"] for item in profile_sid_candidates(root, name)] for name in ("kim", "kim lee")}
+            found = {name: [item["sid"] for item in profile_sid_candidates(root, name, root / "Users" / name)] for name in ("kim", "kim lee")}
         self.assertEqual(found, {"kim": ["S-1-5-21-1-2-3-1004"], "kim lee": ["S-1-5-21-1-2-3-1002"]})
         self.assertTrue(all(re.fullmatch(r"S-1-5-21-1-2-3-\d+", sid) for sids in found.values() for sid in sids))
 
@@ -818,7 +818,7 @@ class ProfileHiveTests(CollectorTestCase):
         path = self.root / "Windows" / "System32" / "config" / "SOFTWARE"
         path.parent.mkdir(parents=True)
         path.write_bytes(text.encode("utf-16-le"))
-        self.assertEqual({item["sid"] for item in profile_sid_candidates(self.root, "kim")}, {"S-1-5-21-1-2-3-1002"})
+        self.assertEqual({item["sid"] for item in profile_sid_candidates(self.root, "kim", self.root / "Users")}, {"S-1-5-21-1-2-3-1002"})
 
 
 class RunningWindowsTests(CollectorTestCase):
@@ -861,6 +861,8 @@ class RunningWindowsTests(CollectorTestCase):
             write_hive(self.root, f"{folder}/System32/config/SOFTWARE", HiveWriter().build(root))
         found = windows_user_profile_attribution(self.root / "Users" / "kim" / "a.db", root=self.root)
         self.assertEqual(found["sid"], "S-1-5-21-2-2-3-1001")
+        old = windows_user_profile_attribution(self.root / "Windows.old" / "Users" / "kim" / "a.db", root=self.root)
+        self.assertEqual([item["sid"] for item in old["sid_candidates"]], ["S-1-5-21-1-2-3-1001"])
 
 
 class EarlierInstallationSidTests(CollectorTestCase):
