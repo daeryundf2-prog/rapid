@@ -12,6 +12,7 @@ from ..._shared import file_hashes, normalize_key, parse_hex_bytes
 from ..._walk import iter_evidence_paths
 from ..common import build_forensic_review
 from ..os_account import decode_reg_export
+from ..registry.values import filetime_to_iso_ticks
 from ..row_values import first_value
 from .amcache_evidence import (
     amcache_entry_evidence,
@@ -121,6 +122,13 @@ def reg_export_records(path: Path, source_hashes: Mapping[str, str], text: str) 
 def build_execution_registry_key_records(
     path: Path, source_hashes: Mapping[str, str], key: str, values: Mapping[str, str]
 ) -> Iterable[ArtifactRecord]:
+    programs = [name for name in values if name.lower() not in BAM_METADATA_NAMES] if execution_key_type(key)[0] == "bam-entry" else []
+    if programs:
+        metadata = {name: value for name, value in values.items() if name.lower() in BAM_METADATA_NAMES}
+        for index, name in enumerate(programs):
+            row_values = {name: values[name], **metadata}
+            yield build_execution_registry_record(path, source_hashes, key, row_values, program=name, index=index)
+        return
     record = build_execution_registry_record(path, source_hashes, key, values)
     if record is not None:
         yield record
@@ -137,6 +145,8 @@ def build_execution_registry_key_records(
             source_key=key,
         )
 
+
+BAM_METADATA_NAMES = frozenset({"@", "version", "sequencenumber"})
 
 # WHY: .reg evidence rows share one schema: all three families in this order, blank where the key is another's.
 REG_EXPORT_FAMILY_FIELDS = (
@@ -275,8 +285,9 @@ def bam_dam_reg_export_fields(
 
 
 def build_execution_registry_record(
-    path: Path, source_hashes: Mapping[str, str], key: str, values: Mapping[str, str]
+    path: Path, source_hashes: Mapping[str, str], key: str, values: Mapping[str, str], *, program: str = "", index: int = 0
 ) -> ArtifactRecord | None:
+    """Row of an exported key, or of the BAM/DAM value named ``program`` in it."""
     artifact_type, evidence_strength = execution_key_type(key)
     if not artifact_type:
         return None
@@ -287,9 +298,13 @@ def build_execution_registry_record(
     )
     source_path = str(path.resolve())
     execution_fields = extract_execution_fields(artifact_type, key, decoded_values)
-    executable_path = extract_executable_path(key, decoded_values) or str(execution_fields.get("executable_path") or "")
+    executable_path = program or extract_executable_path(key, decoded_values) or str(execution_fields.get("executable_path") or "")
     device_path = execution_device_path(executable_path)
-    timestamp, timestamp_source = extract_execution_timestamp(artifact_type, decoded_values)
+    if program:
+        timestamp = bam_value_timestamp(values[program])
+        timestamp_source = "bam_value_filetime" if timestamp else ""
+    else:
+        timestamp, timestamp_source = extract_execution_timestamp(decoded_values)
     user_sid = user_sid_from_key(key)
     identity = {name: execution_fields.get(name, "") for name in ("program_name", "publisher", "sha1")}
     metadata = execution_artifact_metadata(artifact_type)
@@ -308,7 +323,7 @@ def build_execution_registry_record(
         "source_hashes": source_hashes,
         "source_format": "reg",
         "source_key": key,
-        "source_index": 0,
+        "source_index": index,
         "executable_path": executable_path,
         "timestamp": timestamp,
         "timestamp_source": timestamp_source,
@@ -363,7 +378,7 @@ def build_execution_registry_record(
                     "source_path": source_path,
                     "source_hashes": source_hashes,
                     "source_key": key,
-                    "source_index": 0,
+                    "source_index": index,
                     "source_format": "reg",
                     "executable_path": executable_path,
                     "device_path": device_path,
@@ -382,7 +397,7 @@ def build_execution_registry_record(
                     "source_path": source_path,
                     "source_hashes": source_hashes,
                     "source_key": key,
-                    "source_index": 0,
+                    "source_index": index,
                     "source_format": "reg",
                     **manifest_hashes,
                     "execution_validation_matrix": validation_matrix,
@@ -521,7 +536,9 @@ def parse_reg_value(line: str) -> tuple[str, str]:
         parsed_time = parse_timestamp_value(value)
         value = parsed_time or value
     elif value.lower().startswith("hex:"):
-        value = parse_hex_bytes(value.split(":", 1)[1]).hex()
+        octets = value.split(":", 1)[1]
+        # WHY: Damaged octets are evidence: they stay as written instead of becoming an empty value.
+        value = parse_hex_bytes(octets).hex() or (value if octets.strip() else "")
     elif value.lower().startswith("dword:"):
         try:
             value = str(int(value.split(":", 1)[1], 16))
@@ -543,13 +560,16 @@ def extract_executable_path(key: str, values: Mapping[str, str]) -> str:
     return tail if looks_like_executable_path(tail) else ""
 
 
-def extract_execution_timestamp(artifact_type: str, values: Mapping[str, str]) -> tuple[str, str]:
+def bam_value_timestamp(value: str) -> str:
+    """Last-run time of a BAM/DAM value: the FILETIME in the first 8 of its REG_BINARY octets, as in a SYSTEM hive."""
+    if re.fullmatch(r"(?:[0-9a-f]{2}){8,}", value):
+        return filetime_to_iso_ticks(int.from_bytes(bytes.fromhex(value[:16]), "little"))
+    return parse_timestamp_value(value)
+
+
+def extract_execution_timestamp(values: Mapping[str, str]) -> tuple[str, str]:
     for name, value in values.items():
         lowered_name = name.lower()
-        if artifact_type == "bam-entry" and looks_like_executable_path(name):
-            parsed = parse_timestamp_value(value)
-            if parsed:
-                return parsed, "bam_value_filetime"
         if "time" not in lowered_name and "last" not in lowered_name and "date" not in lowered_name:
             continue
         parsed = parse_timestamp_value(value)

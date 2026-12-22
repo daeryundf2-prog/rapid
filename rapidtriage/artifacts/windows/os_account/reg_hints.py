@@ -31,6 +31,7 @@ from .values import (
     registry_value_type_label,
     split_name_list,
     split_sid_list,
+    undecoded_value_reason,
     user_account_control_flags,
 )
 
@@ -53,10 +54,12 @@ def parse_registry_hints(text: str) -> dict[str, object]:
         "privilege_assignments": {},
         "group_memberships": {},
         "account_lifecycle_hints": {},
+        "undecoded_values": [],
     }
     current_key = ""
     # reg.exe continues binary values after a comma and backslash.
     text = re.sub(r",\\\r?\n[ \t]*(?=[a-fA-F0-9]{2}(?:,|[ \t]*\r?$))", ",", text, flags=re.MULTILINE)
+    ansi = text.startswith("REGEDIT4")
     for raw_line in text.splitlines():
         line = raw_line.strip()
         if not line:
@@ -77,9 +80,11 @@ def parse_registry_hints(text: str) -> dict[str, object]:
                 account_hint_for_key(hints, current_key)["user_name"] = account_name
             register_structural_key_hint(hints, current_key)
             continue
-        name, value = parse_reg_value(line, current_key)
+        name, value = parse_reg_value(line, current_key, ansi=ansi)
         if not name:
             continue
+        if reason := undecoded_value_reason(line.split("=", 1)[1].strip()):
+            hints["undecoded_values"].append({"key": current_key, "value_name": name, "reason": reason})
         lowered_key = current_key.lower()
         lowered_name = name.lower()
         if lowered_name == "v" and re.fullmatch(SAM_DOMAINS + r"\\Account", current_key, re.IGNORECASE):
@@ -330,7 +335,7 @@ def add_account_lifecycle_value(hints: dict[str, object], key: str, name: str, v
             hint["uac_flags"] = user_account_control_flags(number)
 
 
-def parse_reg_value(line: str, key: str = "") -> tuple[str, str]:
+def parse_reg_value(line: str, key: str = "", *, ansi: bool = False) -> tuple[str, str]:
     if "=" not in line:
         return "", ""
     raw_name, raw_value = line.split("=", 1)
@@ -344,7 +349,8 @@ def parse_reg_value(line: str, key: str = "") -> tuple[str, str]:
     if value.startswith('"') and value.endswith('"'):
         value = value[1:-1]
     elif value.lower().startswith("hex(2):"):
-        value = decode_reg_expand_sz(value[7:])
+        # WHY: Format rule: a REGEDIT4 export writes REG_EXPAND_SZ in the ANSI code page, a version 5.00 export in UTF-16LE.
+        value = decode_reg_expand_sz(value[7:], "cp949" if ansi else "utf-16le")
     elif value.lower().startswith("dword:"):
         parsed = parse_int(value)
         value = str(parsed) if parsed is not None else value

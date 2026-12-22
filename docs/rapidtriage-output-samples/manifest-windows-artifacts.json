@@ -6549,6 +6549,70 @@
       "artifacts": [
         {
           "provider": "windows-os-account",
+          "artifact_type": "windows-mounted-device",
+          "path": "<ROOT>/Windows/System32/config/software.reg",
+          "supported": true,
+          "details": {
+            "parser": "windows-mounted-device-reg-export",
+            "parser_version": "windows-os-account-v11",
+            "coverage_status": "mapped-reg-export",
+            "reportability": "review",
+            "source_path": "<ROOT>/Windows/System32/config/software.reg",
+            "source_format": "reg",
+            "source_hashes": {
+              "sha256": "bdd4195a9ef353c5742507127c1d80ed88b28e24a7038f5797582bb5258ba764"
+            },
+            "source_index": 0,
+            "key": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Enum\\USBSTOR\\Disk&Ven_Test&Prod_USB&Rev_1.00\\1234567890",
+            "device_id": "USBSTOR\\Disk&Ven_Test&Prod_USB&Rev_1.00\\1234567890",
+            "volume_guid": "",
+            "drive_letter": "",
+            "friendly_name": "Test USB Device",
+            "parser_confidence": 0.78,
+            "evidence_strength": "mounted-device-registry-key",
+            "validation_required": false,
+            "risk_flags": [
+              "mounted-device-history"
+            ],
+            "risk_score": 20,
+            "raw_preview": "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Enum\\USBSTOR\\Disk&Ven_Test&Prod_USB&Rev_1.00\\1234567890"
+          }
+        },
+        {
+          "provider": "windows-os-account",
+          "artifact_type": "windows-os-account-summary",
+          "path": "<ROOT>/Windows/System32/config/software.reg",
+          "supported": true,
+          "details": {
+            "parser": "windows-os-account-reg-export",
+            "parser_version": "windows-os-account-v11",
+            "coverage_status": "mapped",
+            "reportability": "triage",
+            "source_path": "<ROOT>/Windows/System32/config/software.reg",
+            "source_format": "reg",
+            "source_hashes": {
+              "sha256": "bdd4195a9ef353c5742507127c1d80ed88b28e24a7038f5797582bb5258ba764"
+            },
+            "computer_names": [],
+            "time_zones": [],
+            "profile_sids": [],
+            "unresolved_profile_keys": [],
+            "admin_group_hints": [],
+            "last_boot_times": [],
+            "shutdown_times": [],
+            "current_control_sets": [],
+            "service_count": 0,
+            "mounted_device_count": 1,
+            "lsa_secret_count": 0,
+            "privilege_assignment_count": 0,
+            "group_membership_hint_count": 0,
+            "group_membership_hints": [],
+            "account_lifecycle_hints": [],
+            "raw_preview": "Windows Registry Editor Version 5.00\n\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows\\CurrentVersion\\Run]\n\"SecurityUpdater\"=\"C:\\\\Users\\\\alice\\\\AppData\\\\Roaming\\\\security-updater.exe\"\n\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Enum\\USBSTOR\\Disk&Ven_Test&Prod_USB&Rev_1.00\\1234567890]\n\"FriendlyName\"=\"Test USB Device\"\n"
+          }
+        },
+        {
+          "provider": "windows-os-account",
           "artifact_type": "windows-user-profile",
           "path": "<ROOT>/Users/alice",
           "supported": true,

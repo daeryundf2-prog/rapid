@@ -13,9 +13,16 @@ from typing import BinaryIO
 
 from ....core import collection_index
 from ....core.models import ArtifactRecord
+from ....core.ntfs_indx import ARTIFACT_TYPE_ALLOCATED, ARTIFACT_TYPE_SLACK
 from ..._shared import CSV_EXTRA_FIELDS_KEY
 from ..row_values import first_value, normalized_fields
 from .constants import NTFS_FILESYSTEM_CAPABILITIES, PARSER_VERSION, PROVIDER_NAME
+from .mftecmd_exports import (
+    is_other_mftecmd_output,
+    mftecmd_family,
+    mftecmd_reason_fields,
+    mftecmd_time_fields,
+)
 from .review import (
     mft_full_parser_profile,
     ntfs_analyst_review_profile,
@@ -32,7 +39,12 @@ from .source_files import (
     _ImportSnapshot,
     file_hashes,
 )
-from .values import truthy
+from .values import (
+    exported_deleted_hint,
+    exported_file_path,
+    exported_time,
+    whole_number,
+)
 
 SUPPORTED_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
 MFT_HINTS = ("mft", "mftexcmd", "$mft")
@@ -53,7 +65,16 @@ def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
         text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeError):
         return
-    yield from _json_rows(path, text)
+    yield from _json_rows(_json_layout(path, text), text)
+
+
+def _json_layout(path: Path, text: str) -> Path:
+    """``path``, named as JSON Lines when a ``.json`` file holds one object per line, as MFTECmd ``--json`` writes it."""
+    try:
+        first = json.loads(text.lstrip().split("\n", 1)[0])
+    except json.JSONDecodeError:
+        return path
+    return path.with_suffix(".jsonl") if isinstance(first, Mapping) and "rows" not in first else path
 
 
 def _json_rows(path: Path, text: str) -> Iterable[Mapping[str, object]]:
@@ -87,7 +108,8 @@ def _import_rows(path: Path, stream: BinaryIO) -> Generator[Mapping[str, object]
         if csv_input:
             yield from csv.DictReader(text, restkey=CSV_EXTRA_FIELDS_KEY)
         else:
-            yield from _json_rows(path, text.read())
+            content = text.read()
+            yield from _json_rows(_json_layout(path, content), content)
     finally:
         # WHY: The caller owns the snapshot bytes and can read them again after decoding.
         text.detach()
@@ -117,6 +139,8 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
                     for index, row in enumerate(rows):
                         if index < next_index:
                             continue
+                        if is_other_mftecmd_output(normalized_fields(row)):
+                            return
                         if not hashes and index > start:
                             hashes = file_hashes(snapshot)
                         if not _import_paths_match(path, source_path, version):
@@ -188,15 +212,20 @@ def build_filesystem_record(
 ) -> ArtifactRecord:
     resolved = str(source_path if source_path is not None else path.resolve())
     lowered = normalized_fields(row)
+    # WHY: Every MFTECmd output name holds "mft", so the export format is known from its columns, not from the file name.
+    family = mftecmd_family(lowered, family)
+    if family == "indx":
+        return build_index_export_record(path, resolved, row, lowered, index, source_hashes)
     artifact_type = "mft-record" if family == "mft" else "usn-record"
-    file_path = str(first_value(lowered, "fullpath", "path", "filename", "name") or "")
+    file_path = exported_file_path(lowered)
     record_number = str(first_value(lowered, "entrynumber", "recordnumber", "filerecordnumber", "frn") or "")
     parent_reference = str(first_value(lowered, "parententrynumber", "parentfrn", "parentfilereference") or "")
-    deleted = truthy(first_value(lowered, "deleted", "isinuse", "inuse", "flags"))
-    timestamp = str(
+    deleted = exported_deleted_hint(family, lowered)
+    timestamp = exported_time(
         first_value(
             lowered,
             "timestamp",
+            "updatetimestamp",
             "standardinformationmodified",
             "created0x10",
             "created",
@@ -204,8 +233,7 @@ def build_filesystem_record(
             "eventtime",
             "timestampdate",
         )
-        or ""
-    ).replace("Z", "+00:00")
+    )
     details = {
         "parser": "windows-filesystem-import",
         "parser_version": PARSER_VERSION,
@@ -220,8 +248,9 @@ def build_filesystem_record(
         "parent_reference": parent_reference,
         "file_path": file_path,
         "timestamp": timestamp,
-        "deleted_hint": deleted if family == "mft" else False,
-        "reason": str(first_value(lowered, "reason", "reasonflags", "usnreason") or ""),
+        "deleted_hint": deleted,
+        **(mftecmd_time_fields(lowered) if family == "mft" else mftecmd_reason_fields(lowered)),
+        "reason": str(first_value(lowered, "reason", "reasonflags", "usnreason", "updatereasons") or ""),
         "raw": dict(row),
         "raw_preview": json.dumps(row, ensure_ascii=False, sort_keys=True)[:2000],
     }
@@ -258,6 +287,71 @@ def build_filesystem_record(
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=artifact_type,
+        path=resolved,
+        supported=True,
+        details=details,
+    )
+
+
+def build_index_export_record(
+    path: Path,
+    resolved: str,
+    row: Mapping[str, object],
+    fields: Mapping[str, object],
+    index: int,
+    source_hashes: Mapping[str, str] | None,
+) -> ArtifactRecord:
+    """One row of an MFTECmd ``$I30`` export; ``fields`` is ``row`` keyed by normalized name."""
+    slack = str(first_value(fields, "fromslack")).strip().lower() == "true"
+    name, directory = str(first_value(fields, "filename")), str(first_value(fields, "parentpath"))
+    times = {
+        key: exported_time(first_value(fields, column))
+        for key, column in (
+            ("fn_created_at", "createdon"),
+            ("fn_modified_at", "contentmodifiedon"),
+            ("fn_mft_modified_at", "recordmodifiedon"),
+            ("fn_accessed_at", "lastaccessedon"),
+        )
+    }
+    timestamp = times["fn_modified_at"] or times["fn_created_at"]
+    attributes = [flag for flag in str(first_value(fields, "flags")).split("|") if flag]
+    details = {
+        "parser": "windows-filesystem-import",
+        "parser_version": PARSER_VERSION,
+        "coverage_status": "mapped",
+        "reportability": "triage",
+        "source_path": resolved,
+        "source_format": path.suffix.lower().lstrip("."),
+        "source_hashes": dict(source_hashes) if source_hashes is not None else file_hashes(path),
+        "source_index": index,
+        "artifact_family": "indx",
+        "index_directory": directory,
+        "file_name": name,
+        "file_path": exported_file_path(fields),
+        "record_number": str(first_value(fields, "selfmftentry")),
+        "sequence_number": whole_number(first_value(fields, "selfmftsequence")),
+        "parent_reference_decoded": {
+            "record_number": whole_number(first_value(fields, "parentmftentry")),
+            "sequence_number": whole_number(first_value(fields, "parentmftsequence")),
+        },
+        "timestamp": timestamp,
+        "timestamp_source": "$FILE_NAME(INDX)" if timestamp else "not_available_indx_entry",
+        **times,
+        "allocated_size": whole_number(first_value(fields, "physicalsize")),
+        "file_size": whole_number(first_value(fields, "logicalsize")),
+        "file_attribute_names": attributes,
+        "in_use": None if slack else True,
+        # WHY: A slack entry can be an old copy of a name still in the index; the export format does not say which.
+        "deleted_hint": None if slack else False,
+        "entry_region": "slack" if slack else "allocated",
+        "entry_offset": whole_number(first_value(fields, "offset")),
+        "validation_required": True,
+        "raw": dict(row),
+        "raw_preview": json.dumps(row, ensure_ascii=False, sort_keys=True)[:2000],
+    }
+    return ArtifactRecord(
+        provider=PROVIDER_NAME,
+        artifact_type=ARTIFACT_TYPE_SLACK if slack else ARTIFACT_TYPE_ALLOCATED,
         path=resolved,
         supported=True,
         details=details,

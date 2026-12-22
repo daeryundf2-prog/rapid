@@ -2,17 +2,26 @@
 
 .reg syntax: Microsoft Learn, "Distributing Registry Changes" (hex(2) = REG_EXPAND_SZ as UTF-16LE octets,
 hex(b) = REG_QWORD, dword in hexadecimal). FILETIME: [MS-DTYP] §2.3.3.
+CIM datetime: Microsoft Learn, "CIM_DATETIME" (yyyymmddHHMMSS.mmmmmmsUUU, UUU = minutes that the originating time zone
+deviates from UTC, "***" = not specified).
 """
 
 from __future__ import annotations
 
 import struct
+import tempfile
 import unittest
+from pathlib import Path
 
+from rapidtriage.artifacts._shared import parse_hex_bytes
 from rapidtriage.artifacts.windows.filesystem.ads import parse_ads_export_name
+from rapidtriage.artifacts.windows.os_account.provider import (
+    collect_registry_export_hints,
+)
 from rapidtriage.artifacts.windows.os_account.reg_hints import parse_registry_hints
 from rapidtriage.artifacts.windows.os_account.values import (
     decode_reg_expand_sz,
+    decode_reg_export,
     decode_sid_list,
     parse_reg_binary,
     parse_timestamp_value,
@@ -51,6 +60,99 @@ class TimestampTests(unittest.TestCase):
         for value in ("", '""', "hex(b):" + octets(b"\x00" * 8), "hex(b):00,01", "dword:00000001", "0", "never", "20241301000000.000000+000"):
             with self.subTest(value=value):
                 self.assertEqual(parse_timestamp_value(value), "")
+
+    def test_cim_offset_is_subtracted_in_minutes(self) -> None:
+        cases = {
+            "20240101090000.000000+540": "2024-01-01T00:00:00+00:00",
+            "20231231190000.000000-300": "2024-01-01T00:00:00+00:00",
+            "20240101053000.000000+330": "2024-01-01T00:00:00+00:00",
+            "20240101090000.000000+***": "",
+            "20240101090000.000000": "",
+            "00010101000000.000000+060": "",
+        }
+        for value, expected in cases.items():
+            with self.subTest(value=value):
+                self.assertEqual(parse_timestamp_value(value), expected)
+
+    def test_shutdown_time_is_a_binary_filetime(self) -> None:
+        """SYSTEM\\...\\Control\\Windows\\ShutdownTime: REG_BINARY, one 8-byte FILETIME."""
+        ticks = struct.pack("<Q", UNIX_EPOCH_FILETIME + 1_704_067_200 * 10_000_000)
+        key = "[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Windows]\r\n"
+        for literal, expected in (
+            ("hex:" + octets(ticks), {"2024-01-01T00:00:00+00:00"}),
+            ("hex(3):" + octets(ticks), {"2024-01-01T00:00:00+00:00"}),
+            ("hex:" + octets(ticks[:7]), set()),
+            ("hex:" + octets(ticks + ticks), set()),
+        ):
+            with self.subTest(literal=literal):
+                self.assertEqual(parse_registry_hints(f'{key}"ShutdownTime"={literal}\r\n')["shutdown_times"], expected)
+
+
+class ExportEncodingTests(unittest.TestCase):
+    """regedit writes UTF-16LE with a BOM (version 5.00) or ANSI text (REGEDIT4)."""
+
+    def test_text_without_a_bom_is_not_read_as_utf16(self) -> None:
+        text = "REGEDIT4\r\n\r\n[HKEY_LOCAL_MACHINE\\X]\r\n"
+        self.assertEqual(len(text) % 2, 0)
+        self.assertEqual(decode_reg_export(text.encode()), text)
+        korean = text.replace("X", "한글")
+        for encoding in ("cp949", "utf-8", "utf-8-sig", "utf-16"):
+            with self.subTest(encoding=encoding):
+                self.assertEqual(decode_reg_export(korean.encode(encoding)), korean)
+        self.assertEqual(decode_reg_export(text.encode("utf-16-le")), text)
+
+    def test_expand_string_octets_of_an_ansi_export(self) -> None:
+        path = "%SystemRoot%\\한글.exe"
+        for header, encoding in (("REGEDIT4", "cp949"), ("Windows Registry Editor Version 5.00", "utf-16-le")):
+            export = (
+                f"{header}\r\n\r\n[HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Synthetic]\r\n"
+                f'"ImagePath"=hex(2):{octets((path + chr(0)).encode(encoding))}\r\n'
+            )
+            with self.subTest(header=header):
+                (service,) = parse_registry_hints(export)["services"].values()
+                self.assertEqual(service["image_path"], path)
+
+
+class DamagedValueTests(unittest.TestCase):
+    """An octet is two hexadecimal digits; "1ff" or "zz" is not one."""
+
+    def test_octets_that_are_not_bytes(self) -> None:
+        for text in ("43,1ff,00", "43,zz,00", "43,-1,00"):
+            with self.subTest(text=text):
+                self.assertEqual(parse_hex_bytes(text), b"")
+                self.assertEqual(parse_reg_binary("hex:" + text), b"")
+                self.assertEqual(decode_reg_expand_sz(text), text)
+
+    def test_one_damaged_value_is_reported_and_the_others_are_decoded(self) -> None:
+        windows = "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\Windows"
+        service = "HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Synthetic"
+        user = "HKEY_LOCAL_MACHINE\\SAM\\SAM\\Domains\\Account\\Users\\000003E9"
+        export = (
+            "Windows Registry Editor Version 5.00\r\n\r\n"
+            f'[{windows}]\r\n"ShutdownTime"=hex:00,1ff,00,00,00,00,00,00\r\n"LastBootUpTime"="20240101090000.000000+***"\r\n\r\n'
+            f'[{service}]\r\n"ImagePath"=hex(2):43,1ff,00\r\n"DisplayName"="hex: 1ff"\r\n\r\n'
+            f'[{user}]\r\n"F"=hex:02,00,zz\r\n"V"=hex:00,00,\\\r\n  1ff,00\r\n"UserName"="probe"\r\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "damaged.reg").write_text(export, encoding="utf-16", newline="")
+            records = list(collect_registry_export_hints(Path(tmp)))
+        summary = next(row.details for row in records if row.artifact_type == "windows-os-account-summary")
+        self.assertEqual((summary["shutdown_times"], summary["last_boot_times"]), ([], []))
+        self.assertEqual(
+            [(row["key"], row["value_name"], row["reason"]) for row in summary["undecoded_values"]],
+            [
+                (windows, "ShutdownTime", "damaged-hex-octets"),
+                (windows, "LastBootUpTime", "cim-datetime-without-valid-utc-offset"),
+                (service, "ImagePath", "damaged-hex-octets"),
+                (user, "F", "damaged-hex-octets"),
+                (user, "V", "hex-octets-cut-off"),
+            ],
+        )
+        account = next(row.details for row in records if row.artifact_type == "windows-account-lifecycle")
+        self.assertEqual(account["user_name"], "probe")
+
+    def test_undamaged_export_has_no_report(self) -> None:
+        self.assertEqual(parse_registry_hints('[HKEY_LOCAL_MACHINE\\X]\r\n"a"=hex:\r\n"b"=hex(7):00,00\r\n"c"=hex:01,\\\r\n  02\r\n')["undecoded_values"], [])
 
 
 class ExpandStringTests(unittest.TestCase):

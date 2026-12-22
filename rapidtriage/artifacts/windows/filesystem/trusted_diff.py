@@ -13,6 +13,7 @@ from ..row_values import (
     normalized_fields,
     normalized_int_text,
 )
+from .values import exported_file_path
 
 MFT_TRUSTED_TOOLS = {"mftecmd", "tsk", "sleuthkit", "fls", "istat", "velociraptor"}
 USN_TRUSTED_TOOLS = {"mftecmd", "usnjrnl2csv", "usnparser", "velociraptor", "tsk", "sleuthkit"}
@@ -100,10 +101,12 @@ def index_mft_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, 
         )
         path = normalized_diff_value(
             first_present(
-                first_value(fields, "file_path", "full_path", "path", "filename", "name", "fullpath"),
+                first_value(fields, "file_path") or exported_file_path(fields),
                 first_value(path_evidence, "primary_path", "file_path", "path"),
             )
         )
+        # WHY: Export format: "." is the volume root in the paths of MFTECmd, which other parsers leave empty.
+        path = path[1:] if path.startswith("./") else path
         attribute_types = normalized_diff_list(
             first_present(
                 first_value(fields, "attribute_types", "attributes", "attribute_type_names", "attribute_list"),
@@ -184,12 +187,12 @@ def normalized_deleted_state(fields: Mapping[str, object]) -> str:
     in_use_value = first_value(fields, "in_use", "inuse", "isinuse", "allocated", "isallocated")
     if in_use_value in (None, ""):
         return ""
-    state = normalize_bool_text(in_use_value)
-    if state == "true":
+    answer = str(in_use_value).strip().lower()
+    if answer in {"true", "yes", "y", "1"}:
         return "false"
-    if state == "false":
+    if answer in {"false", "no", "n", "0"}:
         return "true"
-    return state
+    return normalize_bool_text(in_use_value)
 
 
 def normalize_bool_text(value: object) -> str:

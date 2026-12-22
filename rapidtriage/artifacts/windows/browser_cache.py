@@ -30,6 +30,7 @@ corrupt entry is isolated (an error item, the directory keeps decoding).
 
 from __future__ import annotations
 
+import codecs
 import datetime as dt
 import hashlib
 import re
@@ -233,13 +234,19 @@ def parse_raw_headers(raw: str) -> dict[str, object]:
 def content_disposition_filename(value: str) -> str:
     if not value:
         return ""
-    match = re.search(r"filename\*\s*=\s*[^']*'[^']*'([^;]+)", value, flags=re.IGNORECASE)
+    undecoded = ""
+    match = re.search(r"filename\*\s*=\s*([^']*)'[^']*'([^;]+)", value, flags=re.IGNORECASE)
     if match:
-        return unquote(match.group(1).strip().strip('"'))[:260]
+        undecoded = match.group(2).strip().strip('"')
+        try:
+            return unquote(undecoded, encoding=match.group(1).strip().strip('"') or "utf-8")[:260]
+        except (LookupError, ValueError):
+            # WHY: An unknown encoding cannot be decoded: use the plain parameter, else keep the text as sent.
+            pass
     match = re.search(r'filename\s*=\s*"([^"]+)"|filename\s*=\s*([^;]+)', value, flags=re.IGNORECASE)
     if match:
         return (match.group(1) or match.group(2) or "").strip()[:260]
-    return ""
+    return undecoded[:260]
 
 
 def header_fields(parsed: Mapping[str, object]) -> dict[str, object]:
@@ -302,8 +309,25 @@ def body_signature(head: bytes) -> str:
         return "xml"
     if stripped.startswith((b"{", b"[")):
         return "json-like"
-    printable = sum(1 for byte in head if byte in (9, 10, 13) or 32 <= byte < 127 or byte >= 0xC0)
+    try:
+        # WHY: Bytes 0x80-0xBF continue a UTF-8 character (RFC 3629 3); a character cut by the end of ``head`` is not an error.
+        codecs.getincrementaldecoder("utf-8")().decode(head)
+        first_text_byte = 0x80
+    except UnicodeDecodeError:
+        first_text_byte = 0x80 if is_cp949_korean(head) else 0xC0
+    printable = sum(1 for byte in head if byte in (9, 10, 13) or 32 <= byte < 127 or byte >= first_text_byte)
     return "text" if printable / len(head) > 0.9 else "binary"
+
+
+def is_cp949_korean(head: bytes) -> bool:
+    """Whether ``head`` is valid CP949/EUC-KR whose characters beyond ASCII are mostly Hangul syllables."""
+    try:
+        text = codecs.getincrementaldecoder("cp949")().decode(head)
+    except UnicodeDecodeError:
+        return False
+    hangul = [char for char in text if "\uac00" <= char <= "\ud7a3"]
+    # WHY: One repeated byte pair is a fill pattern, not evidence of Korean text.
+    return len(set(hangul)) > 1 and 2 * len(hangul) >= sum(1 for char in text if char > "\x7f")
 
 
 def body_profile_from_reader(chunks: Iterator[bytes], size: int) -> dict[str, object]:

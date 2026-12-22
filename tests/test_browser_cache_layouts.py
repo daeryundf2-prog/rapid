@@ -88,12 +88,16 @@ class HeaderTests(unittest.TestCase):
         self.assertIsNone(parse_raw_headers("HTTP/1.1")["http_status"])
 
     def test_content_disposition_names(self) -> None:
-        """RFC 6266 §4.3 and §5: the extended parameter wins over the plain one; %-escapes are UTF-8."""
+        """RFC 6266 §4.3 and §5: the extended parameter wins over the plain one; RFC 5987 §3.2: it names its character set."""
         cases = {
             "Attachment; filename=example.html": "example.html",
             'INLINE; FILENAME= "an example.html"': "an example.html",
             "attachment; filename*= UTF-8''%e2%82%ac%20rates": "\u20ac rates",
             "attachment; filename=\"EURO rates\"; filename*=utf-8''%e2%82%ac%20rates": "\u20ac rates",
+            "attachment; filename*=iso-8859-1'en'%A3%20rates": "\u00a3 rates",
+            "attachment; filename*=EUC-KR''%B0%E8%BE%E0.pdf": "계약.pdf",
+            "attachment; filename=plain.txt; filename*=x-unknown''%A3.txt": "plain.txt",
+            "attachment; filename*=x-unknown''%A3.txt": "%A3.txt",
             "inline": "",
             "": "",
         }
@@ -131,6 +135,23 @@ class HeaderTests(unittest.TestCase):
         for label, head in cases.items():
             with self.subTest(label=label):
                 self.assertEqual(body_signature(head), label)
+
+    def test_utf8_text_is_text_wherever_the_head_is_cut(self) -> None:
+        """RFC 3629 §3: every byte after the first of a multi-byte character is 0x80-0xBF."""
+        text = ("한글 텍스트 본문\r\n" * 20).encode()
+        for size in (256, 255, 254, 25):
+            with self.subTest(size=size):
+                self.assertEqual(body_signature(text[:size]), "text")
+        for size in (256, 255, 24):
+            with self.subTest(encoding="cp949", size=size):
+                self.assertEqual(body_signature(("한글 텍스트 본문\r\n" * 20).encode("cp949")[:size]), "text")
+        self.assertEqual(body_signature("똠방각하".encode("cp949")), "text")
+        for fill in (b"\xb0", b"\xa1", b"\x8f\x90"):
+            with self.subTest(fill=fill):
+                self.assertEqual(body_signature(fill * 128), "binary")
+        self.assertEqual(body_signature("한글".encode("cp949") + bytes(range(20))), "binary")
+        self.assertEqual(body_signature(b"\x80\x81\x82\x83" * 64), "binary")
+        self.assertEqual(body_signature("한글".encode() + bytes(20)), "binary")
 
 
 def field(number: int, wire: int, payload: bytes) -> bytes:

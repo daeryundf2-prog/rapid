@@ -6,6 +6,9 @@ import datetime as dt
 import re
 from collections.abc import Iterable, Mapping
 
+from ..._shared import normalize_key
+from ..row_values import first_value
+
 WINDOWS_PATH_RE = re.compile(r"(?i)(?:[a-z]:\\|\\\\|\\device\\)[^\x00\r\n\t\"'<>|]{4,260}")
 
 
@@ -21,6 +24,53 @@ def truthy(value: object) -> bool:
     if text in {"false", "no", "0", "inuse", "in use"}:
         return False
     return "deleted" in text and "not deleted" not in text
+
+
+def exported_deleted_hint(family: str, fields: Mapping[str, object]) -> bool:
+    """Whether a parser's exported $MFT row (``fields`` by normalized name) is a deleted file, or its USN row a deletion."""
+    if family != "mft":
+        reason = first_value(fields, "reason", "reasonflags", "usnreason", "updatereasons")
+        number = whole_number(reason)
+        # WHY: Record format: USN_REASON_FILE_DELETE is 0x00000200 (USN_RECORD_V2.Reason).
+        return bool(number & 0x200) if number is not None else "filedelete" in normalize_key(reason)
+    deleted = first_value(fields, "deleted", "isdeleted")
+    if deleted != "":
+        return truthy(deleted)
+    in_use = first_value(fields, "isinuse", "inuse")
+    if in_use != "":
+        # WHY: Export format: True/False answers "in use?", the opposite of deleted; a word such as "Deleted" is the state.
+        answer = str(in_use).strip().lower()
+        return answer in {"false", "no", "0"} or (answer not in {"true", "yes", "1"} and truthy(in_use))
+    flags = first_value(fields, "flags")
+    number = whole_number(flags)
+    if number is None:
+        return truthy(flags)
+    # WHY: Record format: bit 0 of FILE_RECORD_SEGMENT_HEADER.Flags is "in use" and no bit above 0x8 is defined, so a
+    # larger number is another kind of flags and says nothing about deletion.
+    return number <= 0xF and not number & 0x1
+
+
+def exported_file_path(fields: Mapping[str, object]) -> str:
+    """Path of an exported row; MFTECmd splits it into ``ParentPath`` and the name (its own FullPath joins them with a backslash)."""
+    path = first_value(fields, "fullpath", "path")
+    name = first_value(fields, "filename", "name")
+    parent = first_value(fields, "parentpath")
+    return str(path or (f"{parent}\\{name}" if parent and name else name))
+
+
+def exported_time(value: object) -> str:
+    """Time text of an exported row; the MFTECmd CSV format (7 fraction digits, no zone) is UTC."""
+    text = str(value).replace("Z", "+00:00")
+    # WHY: MFTECmd holds UTC FILETIMEs and its CSV format "yyyy-MM-dd HH:mm:ss.fffffff" leaves the zone out.
+    if re.fullmatch(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d{7}", text):
+        return text.replace(" ", "T") + "+00:00"
+    return text
+
+
+def whole_number(value: object) -> int | None:
+    """``value`` as a decimal or ``0x`` integer, ``None`` for any other text."""
+    text = str(value).strip()
+    return int(text, 0 if text[:2] in ("0x", "0X") else 10) if re.fullmatch(r"[0-9]{1,20}|0[xX][0-9a-fA-F]{1,16}", text) else None
 
 
 def split_mft_reference(value: int) -> dict[str, int]:

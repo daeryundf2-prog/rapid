@@ -34,6 +34,7 @@ RECORD_IDENTITY_FIELDS: tuple[str, ...] = (
     "url",
     "rowid",
     "entry_name",
+    "mft_record_reference",
 )
 LABEL_ALIAS_PREFIXES: tuple[str, ...] = ("lnk-",)
 

@@ -177,6 +177,15 @@ def ntfs_path_value(row: Mapping[str, object], aliases: Iterable[str]) -> str:
     return normalize_ntfs_path(str(raw))
 
 
+def mft_path_value(row: Mapping[str, object], aliases: Iterable[str]) -> str:
+    """Path of an MFT row; MFTECmd writes the name and its ``ParentPath`` (``.`` is the volume root) in two columns."""
+    path = ntfs_path_value(row, aliases)
+    parent = ntfs_path_value(row, ("ParentPath",))
+    if parent and path and path == ntfs_path_value(row, ("FileName",)):
+        path = f"{parent}/{path}"
+    return path[1:] if path.startswith("./") else path
+
+
 def normalize_ntfs_path(value: str) -> str:
     text = str(value or "").strip().replace("\\", "/")
     if not text:
@@ -205,6 +214,16 @@ def normalize_ntfs_deleted(value: object) -> str:
     if text in {"0", "false", "no", "n", "active", "allocated", "inuse", "in use"}:
         return "false"
     return text
+
+
+def normalize_ntfs_deleted_from_in_use(value: object) -> str:
+    """Deleted state of an "in use"/"allocated" column: yes/no is inverted, a word that names the state is kept."""
+    answer = normalize_field_value(value)
+    if answer in {"1", "true", "yes", "y"}:
+        return "false"
+    if answer in {"0", "false", "no", "n"}:
+        return "true"
+    return normalize_ntfs_deleted(value)
 
 
 def normalize_ntfs_list(value: object) -> str:

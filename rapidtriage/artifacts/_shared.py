@@ -319,6 +319,7 @@ def counter_items(counter: Counter[str], limit: int = 25) -> list[dict[str, obje
 
 
 def parse_hex_bytes(value: str) -> bytes:
+    """Octets of a ``.reg`` hex literal, ``b""`` when one of them is not a byte."""
     items = []
     for item in value.replace("\\", "").replace("\n", "").split(","):
         item = item.strip()
@@ -328,7 +329,7 @@ def parse_hex_bytes(value: str) -> bytes:
             items.append(int(item, 16))
         except ValueError:
             return b""
-    return bytes(items)
+    return bytes(items) if all(0 <= item <= 0xFF for item in items) else b""
 
 
 def mapping_field(row: Mapping[str, object], key: str) -> Mapping[str, object]:
