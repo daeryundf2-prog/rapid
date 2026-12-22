@@ -194,6 +194,22 @@ class ClientFileTests(_Temp):
         (cut,) = [r for r in self.collect() if r.details["client"] == "bittorrent"]
         self.assertEqual((cut.artifact_type, cut.details["reason_code"]), ("p2p-parse-error", "resume-dat-unreadable"))
 
+    def test_resume_of_a_v2_torrent_is_identified_by_its_v2_hash(self) -> None:
+        """libtorrent 2 write_resume_data.cpp writes ``info-hash`` (v1, 20 bytes) and ``info-hash2`` (v2, 32 bytes) for
+        every torrent; the version a torrent does not have is all zero (info_hash_t::has_v1 / has_v2)."""
+        v1, v2 = b"\x11" * 20, b"\x22" * 32
+        for name, first, second, expected in (
+            ("v2", bytes(20), v2, (v2.hex(), v2.hex())),
+            ("hybrid", v1, v2, (v1.hex(), v2.hex())),
+            ("v1", v1, bytes(32), (v1.hex(), None)),
+            ("none", bytes(20), bytes(32), ("", None)),
+            ("short", bytes(20), v2[:-1], ("", None)),
+        ):
+            with self.subTest(name=name):
+                data = b"d9:info-hash20:%s10:info-hash2%d:%s4:name%d:%se" % (first, len(second), second, len(name), name.encode())
+                (row,) = p2p.resume_rows(self.write(f"Users/lee/AppData/Local/qBittorrent/BT_backup/{name}.fastresume", data))
+                self.assertEqual((row.details["name"], row.details["info_hash"], row.details.get("info_hash_v2")), (name, *expected))
+
     def test_frostwire_resume_takes_the_name_from_the_embedded_torrent(self) -> None:
         self.write("Users/lee/.frostwire5/libtorrent/a.resume", b"d9:info-hash20:%s4:infod4:name6:in.isoee" % (b"\x01" * 20))
         self.write("Users/lee/.frostwire5/libtorrent/list.resume", b"le")
