@@ -25,19 +25,7 @@ NEVER_IMPORT_CLI = frozenset({"artifacts", "core", "api"})
 #: 이 레이어들은 ``api`` 를 몰라야 한다. HTTP 는 바깥 껍질이다.
 NEVER_IMPORT_API = frozenset({"artifacts", "core"})
 
-#: 아직 남은 역방향 하나. 늘지 못하게 여기 고정한다.
-#:
-#: ``core/browser_stress.py`` 는 콘솔 부하 시험 계획을 만들면서 웹 콘솔의
-#: 셀렉터와 대용량 결과 증거(``api/app/viewer_core.py``)를 읽는다. 그 둘은
-#: 콘솔 계약이라 api 에 있는 것이 자연스럽고, core 로 옮기면 viewer_core 의
-#: 의존까지 따라온다. 함수 안에서 늦게 import 해 순환은 피해 두었다.
-#:
-#: 새 줄을 여기 더하기 전에, 그 지식이 정말 그 레이어의 것인지 먼저 본다.
-KNOWN_BACKWARD_IMPORTS = frozenset(
-    {
-        "rapidtriage/core/browser_stress.py -> rapidtriage.api.app",
-    }
-)
+KNOWN_BACKWARD_IMPORTS: frozenset[str] = frozenset()
 
 
 def layer_of(path: Path) -> str:

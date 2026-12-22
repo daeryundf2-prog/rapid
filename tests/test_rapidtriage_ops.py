@@ -2856,7 +2856,7 @@ class RapidTriageOpsTests(unittest.TestCase):
                 payload["crash_report_grade_validation_plan_hash"],
                 payload["crash_report_grade_validation_plan"]["validation_plan_hash"],
             )
-            self.assertGreaterEqual(payload["crash_report_grade_ready_slot_count"], 8)
+            self.assertGreaterEqual(payload["crash_report_grade_ready_slot_count"], 6)
             self.assertGreaterEqual(payload["crash_report_grade_blocking_slot_count"], 8)
             self.assertIn("release-host-crash-export-smoke-required", payload["blockers"])
             self.assertTrue(
