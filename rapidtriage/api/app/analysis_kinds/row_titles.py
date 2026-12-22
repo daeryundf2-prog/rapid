@@ -5,10 +5,12 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 
+from ....core.ntfs_timestamps import ROW_SOURCE, SYSTEM_ROW_SOURCE
 from .registry import KIND_RUNNERS
 
 # --- row labels (review board) -------------------------------------------------------
 
+MISMATCH_TITLES = {ROW_SOURCE: "타임스탬프 불일치", SYSTEM_ROW_SOURCE: "타임스탬프 불일치(운영체제·프로그램 폴더)"}
 VSC_STATUS_LABELS = {"deleted": "삭제", "modified": "수정", "added": "추가"}
 
 
@@ -40,9 +42,9 @@ def analysis_row_title(kind: str, row: Mapping[str, object], record_index: int) 
     elif kind == "vsc-extract":
         title = str(details.get("path") or _base_name(details.get("destination")) or "")
     elif kind == "ntfs-meta":
-        if details.get("source") == "timestamp-mismatch":
+        if details.get("source") in MISMATCH_TITLES:
             name = str(details.get("path") or details.get("name") or "") or f"MFT 엔트리 #{details.get('entry_number')}"
-            title = f"타임스탬프 불일치 · {name} ({details.get('reason') or ''})".replace(" ()", "")
+            title = f"{MISMATCH_TITLES[str(details['source'])]} · {name} ({details.get('reason') or ''})".replace(" ()", "")
         elif details.get("source") == "logfile-transaction":
             target = details.get("file_name") or (
                 f"MFT 엔트리 #{details['target_mft_entry']}" if details.get("target_mft_entry") is not None else ""

@@ -68,6 +68,7 @@ export const ANALYSIS_SOURCE_LABELS: Readonly<Record<string, string>> = {
   mft: "MFT",
   usn: "USN 저널",
   "timestamp-mismatch": "타임스탬프 불일치",
+  "timestamp-mismatch-system": "타임스탬프 불일치(운영체제·프로그램 폴더)",
   "logfile-transaction": "$LogFile 트랜잭션",
   "volume-information": "NTFS 볼륨 정보",
 };

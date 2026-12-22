@@ -7,6 +7,7 @@ from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 
+from ....core.ntfs_timestamps import MISMATCH_SOURCES
 from ..analyses import AnalysisContext, AnalysisFailure
 from .ntfs_inputs import (
     MFT_RECORD_SIZE,
@@ -73,6 +74,7 @@ def _ntfs_source_counts(summary: Mapping[str, object]) -> Counter[str]:
         ("mft", "mft_record_count"),
         ("usn", "usn_record_count"),
         ("timestamp-mismatch", "timestamp_mismatch_count"),
+        ("timestamp-mismatch-system", "timestamp_mismatch_system_count"),
         ("logfile-transaction", "logfile_transaction_count"),
         ("volume-information", "volume_information_count"),
     ):
@@ -89,6 +91,9 @@ def _ntfs_source_in_use_counts(summary: Mapping[str, object]) -> dict[str, int]:
         ("timestamp-mismatch:in-use", "timestamp_mismatch_in_use_count"),
         ("timestamp-mismatch:deleted", "timestamp_mismatch_deleted_count"),
         ("timestamp-mismatch:unknown", "timestamp_mismatch_in_use_unknown_count"),
+        ("timestamp-mismatch-system:in-use", "timestamp_mismatch_system_in_use_count"),
+        ("timestamp-mismatch-system:deleted", "timestamp_mismatch_system_deleted_count"),
+        ("timestamp-mismatch-system:unknown", "timestamp_mismatch_system_in_use_unknown_count"),
     ):
         value = summary.get(summary_key)
         if isinstance(value, int) and not isinstance(value, bool) and (value or not key.endswith(":unknown")):
@@ -97,7 +102,7 @@ def _ntfs_source_in_use_counts(summary: Mapping[str, object]) -> dict[str, int]:
 
 
 # ``details.source`` values of ntfs-meta rows and the summary key of their row ranges.
-ROW_SOURCE_NAMES = ("mft", "usn", "timestamp-mismatch", "logfile-transaction", "volume-information")
+ROW_SOURCE_NAMES = ("mft", "usn", *MISMATCH_SOURCES, "logfile-transaction", "volume-information")
 SOURCE_ROW_RANGES_KEY = "source_row_ranges"
 
 
@@ -336,7 +341,7 @@ def run_ntfs_meta(ctx: AnalysisContext) -> None:
     if mft_path:
         mft_start = here()
         if _parse_mft_stage(ctx, options, image, mft_path, nodes):
-            mark(("mft", "timestamp-mismatch"), mft_start)
+            mark(("mft", *MISMATCH_SOURCES), mft_start)
     if "timestamp_mismatch_status" not in ctx.summary:
         ctx.summary["timestamp_mismatch_status"] = "no-mft" if ctx.summary["parse_status"] == "parsed" else "too-large"
     journal_path = _output_path(outputs, "usn_journal")
