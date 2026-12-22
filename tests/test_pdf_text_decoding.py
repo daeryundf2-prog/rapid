@@ -17,6 +17,7 @@ from rapidtriage.core.doc_text.pdf_syntax import (
 )
 from rapidtriage.core.docs import extract_document_text, extract_text
 from rapidtriage.core.docs.formats import TextExtractionTooLarge
+from rapidtriage.core.rules import _extract_pdf_literal_strings
 from tests.test_pdf_cid_fonts import build_pdf, extract
 
 WIN_FONT = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
@@ -467,6 +468,18 @@ class FallbackTests(unittest.TestCase):
             }
         )
         self.assertEqual(self.scan(data), "inside (1) kerned pair second plain stream")
+
+    def test_escapes_and_nesting_follow_the_string_syntax(self) -> None:
+        """7.3.4.2 Table 3: a backslash escapes the character after it, once and from the left; pairs balance."""
+        for literal, expected in (
+            (rb"(C:\\new\\table\\)", "C:\\new\\table\\"),
+            (rb"(\101\102\q)", "ABq"),
+            (rb"(a \(b (c (d)) e)", "a (b (c (d)) e"),
+        ):
+            with self.subTest(literal=literal):
+                self.assertEqual(self.scan(b"%PDF-1.0\n1 0 obj " + literal + b" (next) endobj"), expected + " next")
+        self.assertEqual(_extract_pdf_literal_strings(b"(open (one) x (two)"), ["open (one", "two"])
+        self.assertEqual(_extract_pdf_literal_strings(b"(" * 200_000 + b"x) (y)")[-1], "y")
 
     def test_file_without_streams_is_scanned_whole(self) -> None:
         self.assertEqual(self.scan(b"%PDF-1.0\n1 0 obj (hand written) endobj"), "hand written")
