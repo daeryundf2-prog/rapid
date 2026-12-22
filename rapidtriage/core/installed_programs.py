@@ -20,6 +20,9 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 
+from .triage_rules.base import extension, split_windows_path
+from .triage_rules.execution import unpacked_by_a_program
+
 # WHY: same remote-control product keys matched against file paths in
 # rapidtriage/artifacts/windows/system.py (REMOTE_CONTROL_PRODUCTS), reused instead of a new list.
 REMOTE_ACCESS_NAME_TERMS: tuple[str, ...] = (
@@ -147,6 +150,16 @@ def _execution_run_count_and_last_run(row: Mapping[str, object]) -> tuple[int, s
     return int(row.get("run_counter") or row.get("run_count") or 0), _norm(row.get(time_field))
 
 
+def _is_program_trace(row: Mapping[str, object]) -> bool:
+    """WHY: ShimCache artifacts list every file Windows looked at: its own components, icon and shell DLLs and what
+    setup programs unpacked. Only an executable elsewhere is evidence of a program."""
+    if _norm(row.get("artifact_type")) != "shimcache-schema-entry":
+        return True
+    path = _norm(row.get("executable_path"))
+    in_windows = split_windows_path(path)[1].startswith("windows\\")
+    return extension(path) == "exe" and not in_windows and not unpacked_by_a_program(path)
+
+
 @dataclass
 class InstalledProgramRow:
     name: str
@@ -259,7 +272,7 @@ def build_installed_program_rows(
     # (removed, or never registered -- e.g. a portable executable); still surfaced per the 흔적만 status spec.
     unmatched_by_name: dict[str, list[int]] = {}
     for index, row in enumerate(execution_rows):
-        if index in matched:
+        if index in matched or not _is_program_trace(row):
             continue
         name, _path = _execution_executable_name_and_path(row)
         if not name:
