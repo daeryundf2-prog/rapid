@@ -53,6 +53,7 @@ from tests.evtx_engine_corpus import (
     file_bytes,
     iter_mixed_chunks,
     mutate_chunks,
+    plain_fragment_chunk,
     real64,
     wstr,
 )
@@ -87,6 +88,7 @@ def fixture_corpus() -> dict[str, bytes]:
             "fixture-chunk-template.evtx": build_chunk_template_evtx(11, WHEN, "cmd.exe /c whoami"),
             "fixture-corrupt-candidate.evtx": build_corrupt_evtx_record_candidate(12, WHEN, ["Security", "1102"]),
             "fixture-carving-empty-chunks.evtx": carving_evtx(2),
+            "fixture-plain-fragments.evtx": file_bytes([plain_fragment_chunk(133485408000000000)]),
         }
     )
     return corpus

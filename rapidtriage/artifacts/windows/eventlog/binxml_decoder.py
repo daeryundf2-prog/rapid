@@ -354,7 +354,9 @@ class EvtxChunkDecoder:
         return _evtx_hex_upper(data)
 
     # -- token parser -----------------------------------------------------
-    def _parse(self, pos: int, end: int, *, depth: int, stop_after_instance: bool) -> tuple[list[object], int]:
+    def _parse(
+        self, pos: int, end: int, *, depth: int, stop_after_instance: bool, in_template: bool = False
+    ) -> tuple[list[object], int]:
         chunk = self.chunk
         end = min(end, len(chunk))
         root = _EvtxTemplateElement("")
@@ -373,8 +375,10 @@ class EvtxChunkDecoder:
                 pos += 4
                 continue
             if kind == 0x01:
-                name_offset = self._u32(pos + 7)
-                after = pos + 11
+                # WHY: MS-EVEN6 2.2.12 format: the dependency id is optional outside a template definition.
+                # When it is there it says "no dependency"; else these bytes are the low half of the length.
+                after = pos + (11 if in_template or self._u16(pos + 1) == 0xFFFF else 9)
+                name_offset = self._u32(after - 4)
                 name, name_length = self._name(name_offset)
                 if name_offset == after:
                     # Inline NameStringNode precedes the attribute-list size.
@@ -490,7 +494,7 @@ class EvtxChunkDecoder:
         if data_length <= 0 or body + data_length > len(self.chunk):
             raise EvtxDecodeError(f"template out of bounds @{template_offset}")
         before = self._lone_surrogates
-        nodes, _ = self._parse(body, body + data_length, depth=depth, stop_after_instance=False)
+        nodes, _ = self._parse(body, body + data_length, depth=depth, stop_after_instance=False, in_template=True)
         result = (nodes, data_length)
         self._templates[template_offset] = result
         if self._lone_surrogates != before:

@@ -262,6 +262,57 @@ def encode_element(node: El, base: int, names: ChunkNames) -> bytes:
     return bytes(out)
 
 
+def binxml_name_hash(name: str) -> int:
+    """MS-EVEN6 2.2.12 NameHash: low 16 bits of ``hash * 65599 + unit`` over the UTF-16 units."""
+    value = 0
+    for (unit,) in struct.iter_unpack("<H", utf16(name)):
+        value = (value * 65599 + unit) & 0xFFFF
+    return value
+
+
+def encode_plain_element(node: El, base: int) -> bytes:
+    """An on-disk element outside a template definition: no dependency id, real lengths and name hashes."""
+
+    def name(text: str, position: int) -> bytes:
+        head = struct.pack("<IIHH", position + 4, 0, binxml_name_hash(text), units(text))
+        return head + utf16(text) + b"\x00\x00"
+
+    token = b"\x41" if node.attrs else b"\x01"
+    body = bytearray(name(node.name, base + 5))
+    if node.attrs:
+        attributes = bytearray()
+        start = base + 5 + len(body) + 4
+        for index, (attr_name, parts) in enumerate(node.attrs):
+            attributes.append(0x46 if index + 1 < len(node.attrs) else 0x06)
+            attributes += name(attr_name, start + len(attributes))
+            for part in parts:
+                attributes += encode_content(part, start + len(attributes), ChunkNames(False))
+        body += struct.pack("<I", len(attributes)) + attributes
+    body += b"\x02" if node.children else b"\x03"
+    for child in node.children:
+        position = base + 5 + len(body)
+        body += encode_plain_element(child, position) if isinstance(child, El) else encode_content(child, position, ChunkNames(False))
+    if node.children:
+        body += b"\x04"
+    return token + struct.pack("<I", len(body)) + bytes(body)
+
+
+def plain_fragment(tree: El, *, header: bool = True) -> Value:
+    """0x21 BinXml value holding the element itself, not a template instance."""
+    head = b"\x0f\x01\x01\x00" if header else b""
+    return 0x21, lambda offset: head + encode_plain_element(tree, offset + len(head)) + b"\x00"
+
+
+def plain_fragment_chunk(when: int) -> bytes:
+    """Records whose UserData is a BinXml value without a template: with and without its fragment header."""
+    chunk = Chunk()
+    tree = el("Detail", attrs=[("Kind", Text("on-disk"))], children=[el("User", children=[Text("홍길동")]), el("Code", children=[Inline(0x08, b"\x05\0\0\0")])])
+    for record_id, header in ((1, True), (2, False)):
+        section = el("UserData", children=[Sub(SYSTEM_VALUE_COUNT, 0x21)])
+        add_event(chunk, Event(record_id, when, section=section, section_values=[plain_fragment(tree, header=header)]))
+    return chunk.finish()
+
+
 Value = tuple[int, "bytes | Callable[[int], bytes]"]
 
 

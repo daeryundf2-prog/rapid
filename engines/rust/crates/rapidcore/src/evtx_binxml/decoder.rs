@@ -192,7 +192,7 @@ impl ChunkDecoder {
         if depth >= MAX_DEPTH {
             return decode_err("nested BinXml too deep".to_string());
         }
-        let nested = match self.parse(offset, end, depth + 1, true) {
+        let nested = match self.parse(offset, end, depth + 1, true, false) {
             Ok((nodes, _)) => self.instantiate(&nodes, &[], depth + 1),
             Err(error) => Err(error),
         };
@@ -217,6 +217,7 @@ impl ChunkDecoder {
         end: i64,
         depth: u32,
         stop_after_instance: bool,
+        in_template: bool,
     ) -> Res<(Vec<TemplateNode>, i64)> {
         let end = end.min(self.len());
         let mut stack = vec![TemplateElement::new(Arc::from(""))];
@@ -234,7 +235,11 @@ impl ChunkDecoder {
                 }
                 0x0F => pos += 4,
                 0x01 => {
-                    let (name, mut after) = self.name_reference(pos + 7)?;
+                    // WHY: MS-EVEN6 2.2.12 format: the dependency id is optional outside a template definition.
+                    // When it is there it says "no dependency"; else these bytes are the low half of the length.
+                    let has_dependency_id = in_template || self.u16_at(pos + 1)? == 0xFFFF;
+                    let (name, mut after) =
+                        self.name_reference(pos + if has_dependency_id { 7 } else { 5 })?;
                     if token & 0x40 != 0 {
                         after += 4;
                     }
@@ -344,7 +349,7 @@ impl ChunkDecoder {
         if data_length <= 0 || body + data_length > self.len() {
             return decode_err(format!("template out of bounds @{template_offset}"));
         }
-        let (nodes, _) = self.parse(body, body + data_length, depth, false)?;
+        let (nodes, _) = self.parse(body, body + data_length, depth, false, true)?;
         let nodes = Arc::new(nodes);
         self.templates
             .insert(template_offset, (Arc::clone(&nodes), data_length));
@@ -438,7 +443,7 @@ impl ChunkDecoder {
         self.nesting = 0;
         let body_start = record_offset + RECORD_HEADER_SIZE;
         let body_end = record_offset + record_size - 4;
-        let (nodes, _) = self.parse(body_start, body_end, 0, true)?;
+        let (nodes, _) = self.parse(body_start, body_end, 0, true, false)?;
         let mut template_offsets = Vec::new();
         let mut substitution_count = 0u64;
         for node in &nodes {

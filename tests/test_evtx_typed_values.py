@@ -10,7 +10,11 @@ import datetime as dt
 import struct
 import unittest
 
-from rapidtriage.artifacts.windows.eventlog import EvtxChunkDecoder, EvtxDecodeError
+from rapidtriage.artifacts.windows.eventlog import (
+    EvtxChunkDecoder,
+    EvtxDecodeError,
+    render_evtx_element_xml,
+)
 from rapidtriage.artifacts.windows.eventlog.binxml_system import (
     decode_evtx_system_section,
 )
@@ -161,6 +165,15 @@ class TokenTests(unittest.TestCase):
         self.assertTrue(evtx.add_event(chunk, event))
         decoded = decode(chunk.finish())
         self.assertEqual((decoded["event_data"], decoded["event_data_source"]), ({"User": "홍길동", "Code": "5"}, "UserData"))
+
+    def test_nested_value_that_is_an_element_has_no_dependency_id(self) -> None:
+        """MS-EVEN6 4.7: "no Dependency ID because this is not a template definition"; libevtx says the same of 0x21."""
+        chunk = evtx.plain_fragment_chunk(WHEN)
+        for record, offset in (("with fragment header", FIRST_RECORD), ("element only", FIRST_RECORD + record_size(chunk))):
+            with self.subTest(record=record):
+                decoded = decode(chunk, offset)
+                self.assertEqual((decoded["event_data"], decoded["event_data_source"]), ({"User": "홍길동", "Code": "5"}, "UserData"))
+                self.assertIn('<Detail Kind="on-disk"><User>', render_evtx_element_xml(decoded["root"]))
 
 
 class SystemSectionFallbackTests(unittest.TestCase):
