@@ -288,49 +288,53 @@ class EvidencePathCacheTests(unittest.TestCase):
 
 
 class ConcurrentWalkPublicationTests(unittest.TestCase):
-    """D30 #10: concurrent walks of one root publish one snapshot; a slower, older walk never replaces it."""
+    """D30 #10: collectors that ask for one root at once share one walk; an older walk never replaces a newer one."""
 
     def setUp(self) -> None:
         enable_evidence_path_cache()
         self.addCleanup(disable_evidence_path_cache)
 
-    def test_a_slower_earlier_file_walk_does_not_shrink_the_published_list(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp_dir:
-            root = Path(tmp_dir)
-            (root / "first").touch()
-            ready, release = threading.Event(), threading.Event()
-            walk = files_module.iter_evidence_files
-            earlier: list[list[str]] = []
+    def test_a_request_during_a_walk_waits_for_its_list(self) -> None:
+        for name, walked, listing in (
+            ("sorted files", "iter_evidence_files", sorted_evidence_files),
+            ("snapshot", "_walk_evidence_paths", iter_evidence_paths),
+        ):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp_dir:
+                root = Path(tmp_dir)
+                (root / "first").touch()
+                ready, release = threading.Event(), threading.Event()
+                walk = getattr(files_module, walked)
+                walks: list[Path] = []
+                lists: list[list[str]] = []
 
-            def paused(path):
-                rows = list(walk(path))
-                if threading.current_thread().name == "earlier-walk":
+                def paused(path, *args, walk=walk, walks=walks, ready=ready, release=release, **kwargs):
+                    walks.append(path)
+                    rows = list(walk(path, *args, **kwargs))
                     ready.set()
                     self.assertTrue(release.wait(20))
-                yield from rows
+                    yield from rows
 
-            def collect_earlier():
-                earlier.append([p.name for p in sorted_evidence_files(root)])
+                def collect(listing=listing, root=root, lists=lists):
+                    lists.append([path.name for path in listing(root)])
 
-            with mock.patch.object(files_module.evidence_paths, "iter_evidence_files", paused):
-                worker = threading.Thread(
-                    name="earlier-walk",
-                    target=copy_context().run,
-                    args=(collect_earlier,),
-                )
-                worker.start()
-                self.assertTrue(ready.wait(20))
-                (root / "second").touch()
-                self.assertEqual([p.name for p in sorted_evidence_files(root)], ["first", "second"])
-                release.set()
-                worker.join()
-            self.assertEqual(earlier, [["first", "second"]])
-            self.assertEqual([p.name for p in sorted_evidence_files(root)], ["first", "second"])
+                with mock.patch.object(files_module.evidence_paths, walked, paused):
+                    workers = [threading.Thread(target=copy_context().run, args=(collect,)) for _ in range(2)]
+                    workers[0].start()
+                    self.assertTrue(ready.wait(20))
+                    workers[1].start()
+                    workers[1].join(0.2)
+                    self.assertEqual(lists, [])
+                    release.set()
+                    for worker in workers:
+                        worker.join(20)
+                self.assertEqual((walks, lists), ([root], [["first"], ["first"]]))
 
     def test_attributes_come_from_the_published_walk_only(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
-            sample = root / "sample"
+            folder = root / "folder"
+            folder.mkdir()
+            sample = folder / "sample"
             sample.write_bytes(b"x")
             walk = files_module._walk_evidence_paths
             seen: list[tuple[int, int, int]] = []
@@ -339,12 +343,12 @@ class ConcurrentWalkPublicationTests(unittest.TestCase):
                 older = list(walk(*args, **kwargs))
                 sample.write_bytes(b"xyz")
                 with mock.patch.object(files_module.evidence_paths, "_walk_evidence_paths", walk):
-                    current = list(iter_evidence_paths(root))[0]
+                    current = list(iter_evidence_paths(root, "sample*"))[0]
                     seen.append((current.stat().st_size, current.lstat().st_size, len(current.read_bytes())))
                 yield from older
 
             with mock.patch.object(files_module.evidence_paths, "_walk_evidence_paths", interleaved):
-                later = next(iter(iter_evidence_paths(root)))
+                later = next(iter(iter_evidence_paths(folder)))
             seen.append((later.stat().st_size, later.lstat().st_size, len(later.read_bytes())))
             self.assertEqual(seen, [(3, 3, 3), (3, 3, 3)])
 
