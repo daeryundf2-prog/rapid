@@ -42,6 +42,7 @@ export const EXECUTION_CORE: FieldDef[] = [
   { key: ["publisher", "driver_company", "manufacturer"], label: "게시자" },
   { key: ["version", "driver_version", "product_version"], label: "버전" },
   { key: ["sha1", "file_id"], label: "SHA-1(파일)", format: "mono" },
+  { key: ["sha1_note"], label: "SHA-1 범위" },
   { key: ["binary_type"], label: "바이너리 유형" },
   { key: ["size_bytes", "size"], label: "파일 크기", format: "bytes" },
   { key: ["run_counter", "run_count"], label: "실행 횟수", format: "number" },
