@@ -46,7 +46,7 @@ BLOCK_HEADER = 8192
 class HeaderTests(unittest.TestCase):
     def test_webkit_time_is_microseconds_since_1601(self) -> None:
         self.assertEqual(webkit_time(13_348_540_800_000_001), "2024-01-01T00:00:00.000001+00:00")
-        for value in (None, 0, -1, 1_704_067_200_000_000, 2**63 - 1):  # WHY: the fourth is a Unix time in microseconds
+        for value in (None, 0, -1, 1_704_067_200_000_000, 2**63 - 1):  # WHY: the fourth is a Unix timestamp in microseconds
             with self.subTest(value=value):
                 self.assertIsNone(webkit_time(value))
 
@@ -298,7 +298,7 @@ class BlockfileTests(unittest.TestCase):
         body = bytes(range(256)) * 10
         body_addr = self.add(2, 1024, 3, body)
         store = self.entry(meta=meta, body=body_addr, body_size=len(body), rankings=rankings)
-        struct.pack_into("<iii", store, 12, 4, 2, 1)  # WHY: reuse 4, refetch 2, state 1 (evicted)
+        struct.pack_into("<iii", store, 12, 4, 2, 1)  # WHY: disk cache format: reuse 4, refetch 2, state 1 (evicted)
         (entry,), result = self.decode(0, self.add(1, 256, 2, bytes(store), skip=1))
         self.assertEqual(result.error_count, 0, result.error_samples)
         names = ("url", "http_status", "body_sha256", "entry_state", "reuse_count", "refetch_count", "created_at", "last_used_at", "last_modified_at")

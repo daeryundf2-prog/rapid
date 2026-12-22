@@ -87,7 +87,7 @@ class EntryLayoutTests(unittest.TestCase):
         body = struct.pack("<II", 1001, 0x80000000) + struct.pack("<Q", 4242) + struct.pack("<II", 1002, 0x80000000) + struct.pack("<II", 1003, 0x80000000) + struct.pack("<I", 0)
         (row,) = decode("start", entry(2, 1, 0x213, 0x100, 1, body))
         self.assertEqual((row["activity_id"], row["current_activity_id"], row["other_activity_id"], row["message"]), (1001, 1002, 1003, "start"))
-        # A user action (type 3) has no activity id of its own.
+        # WHY: tracev3 format: a user action (type 3) has no activity id of its own.
         (row,) = decode("tap", entry(2, 3, 0x3, 0x100, 1, struct.pack("<III", 1002, 0, 0)))
         self.assertEqual((row.get("activity_id"), row["current_activity_id"], row["message"]), (None, 1002, "tap"))
 
@@ -147,7 +147,7 @@ class SidecarTests(unittest.TestCase):
         base = 1_700_000_000_000_000_000
         index.add_timesync(make_timesync(BOOT, 125, 3, base, [(24, base + 5_000)]))
         before = index.wall_time(BOOT, 48)
-        self.assertEqual(before, "2023-11-14T22:13:20.000006000Z")  # 24 ticks later at 125/3 ns each
+        self.assertEqual(before, "2023-11-14T22:13:20.000006000Z")  # WHY: timestamp 24 ticks later at 125/3 ns each
         for other in (make_timesync(BOOT, 1, 1, base, []), make_timesync(BOOT, 125, 3, base + 1, []), make_timesync(BOOT, 125, 3, base, [(24, base + 9)])):
             with self.subTest(other=other[:32]), self.assertRaises(unified_sidecars.SidecarError):
                 index.add_timesync(other)

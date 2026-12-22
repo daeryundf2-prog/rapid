@@ -220,7 +220,7 @@ class PropertyStoreTests(unittest.TestCase):
 
     def test_value_size_past_the_storage_stops_that_storage_only(self) -> None:
         second = 24 + len(wide_property(10, "first"))
-        # WHY: The first size only reaches into the next storage, the second one past the whole item.
+        # WHY: The first byte size only reaches into the next storage, the second one past the whole item.
         for size in (len(wide_property(4, "second")) + 12, 0x7FFFFFFF):
             damaged = bytearray(property_storage(FMTID_ITEM, wide_property(10, "first"), wide_property(4, "second")))
             struct.pack_into("<I", damaged, second, size)
@@ -307,14 +307,14 @@ class BagMruTests(unittest.TestCase):
         self.assertEqual(fields("\\0#0", "shell_path", "mru_position", "volume", "node_slot"), ("E:\\", 1, "E:\\", 31))
         self.assertEqual(fields("\\2\\0#0", "shell_path", "network_location", "volume"), ("\\\\FILESRV\\share\\TEAM", "\\\\FILESRV\\share", ""))
         self.assertEqual(fields("\\0\\0#0", "shell_path", "mru_position", "slot_reconciliation"), ("E:\\ALPHA", 2, "value-and-child-key"))
-        # WHY: Slot 10 lost its child key: still a row, cited at the parent key and without a time of its own.
+        # WHY: Slot 10 lost its child key: still evidence, cited at the parent key and without a time of its own.
         self.assertEqual(
             fields("\\0#10", "shell_path", "mru_position", "slot_reconciliation", "timestamp"), ("E:\\KAPPA", 0, "value-without-child-key", "")
         )
         self.assertEqual(fields("\\0\\3#3", "mru_position", "slot_reconciliation"), (None, "child-key-without-value"))
         self.assertEqual(len(rows), 6)
         counts = next(row for row in records if "bagmru_slot_reconciliation" in row)["bagmru_slot_reconciliation"]
-        self.assertEqual(counts["mru_slot_without_value_or_key_count"], 1)  # WHY: slot 7 of the drive
+        self.assertEqual(counts["mru_slot_without_value_or_key_count"], 1)  # WHY: the evidence lacks slot 7 of the drive
 
 
 if __name__ == "__main__":

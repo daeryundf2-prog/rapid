@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
 import textwrap
+from contextlib import nullcontext
 from pathlib import Path
 
+from .. import __version__
+from ..core.app_log import configured_log_file, uvicorn_log_config
 from ..core.case_access_policy import CASE_ACCESS_ENV, load_case_access_policy
 from ..core.case_catalog import default_case_catalog_path
 from ..core.local_paths import (
@@ -20,6 +24,12 @@ from ..core.local_paths import (
 )
 from ..core.user_tokens import TOKENS_FILE_ENV, configured_tokens_file, load_user_tokens
 from .helpers import add_web_arguments, resolved_path
+from .instance import (
+    ServerAlreadyRunning,
+    browser_host,
+    claimed_address,
+    when_server_answers,
+)
 
 try:
     import resource
@@ -29,6 +39,7 @@ except ImportError:  # Windows: no RLIMIT_NOFILE
 #: Soft open-file limit asked for at start (audit GAP-10): macOS terminals often start at 256,
 #: and about 245 idle connections then stalled the server for every client.
 OPEN_FILES_TARGET = 8192
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 LIMIT_CONCURRENCY_ENV = "RAPIDTRIAGE_LIMIT_CONCURRENCY"
 #: Concurrent connections + requests before uvicorn answers 503; at most half the open-file limit.
 DEFAULT_LIMIT_CONCURRENCY = 1000
@@ -180,8 +191,7 @@ def _announce_session_token(host: str, port: int) -> str:
     os.environ["RAPIDTRIAGE_AUTH_TOKEN"] = auth_token
     print("RapidTriage API token required for /api routes.", flush=True)
     print(flush=True)
-    url_host = f"[{host}]" if ":" in host else host
-    print(f"    Open this URL in your browser:  http://{url_host}:{port}/#token={auth_token}", flush=True)
+    print(f"    Open this URL in your browser:  http://{browser_host(host)}:{port}/#token={auth_token}", flush=True)
     print(flush=True)
     print(f"(or paste this token into the console token field / localStorage rapidtriage.authToken: {auth_token})", flush=True)
     return auth_token
@@ -211,7 +221,6 @@ def run_web_server(
     crash_log_dir: str | None = None,
     remote: bool = False,
 ) -> int:
-    loopback_hosts = {"127.0.0.1", "localhost", "::1"}
     if remote and allow_remote_without_auth:
         raise RuntimeError("--remote and --allow-remote-without-auth are mutually exclusive: --remote keeps API auth on.")
     disable_auth = _env_flag("RAPIDTRIAGE_DISABLE_AUTH")
@@ -239,19 +248,19 @@ def run_web_server(
                 "--remote requires an API token: pass --token (or --auth-token), "
                 f"set RAPIDTRIAGE_TOKEN / RAPIDTRIAGE_AUTH_TOKEN, or give per-user tokens in {TOKENS_FILE_ENV}."
             )
-    elif host not in loopback_hosts and not auth_token and tokens_path is None and not allow_remote_without_auth:
+    elif host not in LOOPBACK_HOSTS and not auth_token and tokens_path is None and not allow_remote_without_auth:
         raise RuntimeError(
             "Refusing to bind RapidTriage to a non-localhost interface without --auth-token. "
             "Use --auth-token, --remote with a token, or --allow-remote-without-auth if you understand the risk."
         )
-    if remote or host not in loopback_hosts:
+    if remote or host not in LOOPBACK_HOSTS:
         require_server_roots("--remote" if remote else f"binding to non-loopback host {host}")
     policy_value = os.environ.get(CASE_ACCESS_ENV)
-    if tokens_path is not None and (remote or host not in loopback_hosts) and not policy_value:
+    if tokens_path is not None and (remote or host not in LOOPBACK_HOSTS) and not policy_value:
         raise RuntimeError(f"remote per-user operation requires {CASE_ACCESS_ENV}: assign workspace case grants.")
     if policy_value:
         _use_case_access_policy(policy_value, tokens_path)
-    if remote and host not in loopback_hosts:
+    if remote and host not in LOOPBACK_HOSTS:
         print(
             "WARNING: RapidTriage remote mode is localhost-tool-grade: API token auth and "
             f"Host/Origin gates stay on for {host}:{port}, but traffic is plaintext HTTP. "
@@ -263,17 +272,49 @@ def run_web_server(
         import uvicorn
     except ImportError as exc:
         raise RuntimeError("rapidtriage web requires the 'web' extra: pip install 'rapidtriage[web]'") from exc
+    try:
+        with claimed_address(host, port):
+            _serve(
+                uvicorn,
+                host,
+                port,
+                reload=reload,
+                auth_token=auth_token,
+                disable_auth=disable_auth,
+                allow_remote_without_auth=allow_remote_without_auth,
+                per_user_tokens=tokens_path is not None,
+                crash_log_dir=crash_log_dir,
+            )
+    except ServerAlreadyRunning as exc:
+        print(str(exc), file=sys.stderr, flush=True)
+        return 1
+    return 0
+
+
+def _serve(
+    uvicorn,
+    host: str,
+    port: int,
+    *,
+    reload: bool,
+    auth_token: str | None,
+    disable_auth: bool,
+    allow_remote_without_auth: bool,
+    per_user_tokens: bool,
+    crash_log_dir: str | None,
+) -> None:
+    """Set up the session of a server that owns ``host``:``port`` and run it until it is stopped."""
     if disable_auth:
         os.environ.pop("RAPIDTRIAGE_AUTH_TOKEN", None)
         print("RapidTriage API authentication DISABLED for this local session.", flush=True)
-    elif not auth_token and tokens_path is None and not allow_remote_without_auth:
+    elif not auth_token and not per_user_tokens and not allow_remote_without_auth:
         auth_token = _announce_session_token(host, port)
     if allow_remote_without_auth:
         # uvicorn re-imports `rapidtriage.api.app:app` (module-scope
         # `app = create_app()`), so auth cannot be passed as an explicit flag;
         # the environment variable is the only channel that reaches it.
         os.environ["RAPIDTRIAGE_DISABLE_AUTH"] = "1"
-        if host not in loopback_hosts:
+        if host not in LOOPBACK_HOSTS:
             print(
                 "WARNING: RapidTriage API authentication is DISABLED while binding to "
                 f"non-loopback host {host}:{port}. Any client that can reach this port "
@@ -287,29 +328,37 @@ def run_web_server(
     if crash_log_dir:
         os.environ["RAPIDTRIAGE_CRASH_LOG_DIR"] = str(resolved_path(crash_log_dir))
     no_browser = _env_flag("RAPIDTRIAGE_NO_BROWSER")
-    if host in loopback_hosts and not reload and not no_browser:
+    browser = nullcontext()
+    if host in LOOPBACK_HOSTS and not reload and not no_browser:
         # First-run friction: open the console automatically. The #token=
         # fragment is never sent over the wire; the page reads it once,
         # stores it, and strips it from the address bar.
-        import threading
         import webbrowser
 
         fragment = f"/#token={auth_token}" if auth_token else ""
-        threading.Timer(1.2, lambda: webbrowser.open(f"http://{host}:{port}{fragment}")).start()
+        browser = when_server_answers(host, port, lambda: webbrowser.open(f"http://{browser_host(host)}:{port}{fragment}"))
     limits = raise_open_file_limit()
     limit_concurrency = server_limit_concurrency(limits[1] if limits else None)
     if limits is not None:
         _print_open_file_limit(*limits, limit_concurrency)
-    uvicorn.run(
-        "rapidtriage.api.app:app",
-        host=host,
-        port=port,
-        reload=reload,
-        limit_concurrency=limit_concurrency,
-        timeout_keep_alive=KEEP_ALIVE_SECONDS,
-        timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
-    )
-    return 0
+    options: dict[str, object] = {}
+    log_file = configured_log_file()
+    if log_file is not None:
+        from uvicorn.config import LOGGING_CONFIG
+
+        options["log_config"] = uvicorn_log_config(LOGGING_CONFIG, log_file)
+        logging.getLogger(__name__).info("web server starting: version %s, port %s", __version__, port)
+    with browser:
+        uvicorn.run(
+            "rapidtriage.api.app:app",
+            host=host,
+            port=port,
+            reload=reload,
+            limit_concurrency=limit_concurrency,
+            timeout_keep_alive=KEEP_ALIVE_SECONDS,
+            timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
+            **options,
+        )
 
 
 def web_main(argv=None) -> int:

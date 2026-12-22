@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import io
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
+from fastapi.responses import Response
 
 from ...core.browse import BrowseError, browse_directory, foreign_path_message
 from ...core.collect_plan import (
@@ -21,18 +24,25 @@ from ...core.crash import (
     list_crash_reports,
     read_crash_report,
 )
-from ...core.doctor import run_doctor
+from ...core.doctor import WARN, DoctorCheck, run_doctor
 from ...core.enterprise import build_enterprise_policy
 from ...core.evidence import identify_evidence, supported_evidence_formats
-from ...core.jobs import RunJobStore
+from ...core.jobs import RunJobStore, job_progress_view
 from ...core.keyword_packs import (
     keyword_pack_library_assessment,
     list_keyword_packs,
 )
 from ...core.question_packs import QuestionPackError, question_pack_catalog
+from ...core.support_bundle import (
+    PrivateValues,
+    RunDiagnostics,
+    case_private_names,
+    write_support_bundle,
+)
 from ...core.visible_capabilities import build_visible_capability_response
 from .analyses import browse_server_roots
-from .case_workspace import checked_local_path
+from .case_workspace import CaseWorkspace, checked_local_path
+from .helpers import get_job
 from .models import (
     CollectPlanRequest,
     EvidenceIdentifyRequest,
@@ -88,7 +98,38 @@ def commercial_readiness_payload(
     )
 
 
-def _register_status_routes(router: APIRouter) -> None:
+def _run_list_checks(store: RunJobStore | None) -> list[DoctorCheck]:
+    """A doctor warning per problem found in the saved run list."""
+    return [
+        DoctorCheck(name="run-list", category="storage", status=WARN, summary=notice, details={})
+        for notice in (store.state_notices if store is not None else ())
+    ]
+
+
+def _register_support_bundle(router: APIRouter, store: RunJobStore, workspace: CaseWorkspace) -> None:
+    @router.get("/api/support-bundle", response_class=Response)
+    def support_bundle(
+        run_id: str | None = Query(default=None, max_length=128, description="상태와 건수를 함께 넣을 처리 작업"),
+    ) -> Response:
+        """진단용 ZIP: 버전, 로그 끝부분, 오류 보고서, 처리 작업의 계획·상태·건수 (경로·이름·토큰은 지움)."""
+        run = None
+        if run_id is not None:
+            job = get_job(store, run_id)
+            run = RunDiagnostics(job=job.to_dict(), progress=job_progress_view(job), summary=job.summary)
+        private = PrivateValues(names=case_private_names(workspace.path()))
+        for saved in store.list():
+            private.add_run(saved.request.root, saved.request.output_dir, saved.owner)
+        output = io.BytesIO()
+        write_support_bundle(output, private=private, run=run)
+        name = f"rapidtriage-support-{dt.datetime.now(dt.timezone.utc).astimezone().strftime('%Y%m%d-%H%M%S')}.zip"
+        return Response(
+            output.getvalue(),
+            media_type="application/zip",
+            headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
+        )
+
+
+def _register_status_routes(router: APIRouter, store: RunJobStore | None) -> None:
     """Health, workbench contracts, readiness, doctor and crash reports."""
 
     @router.get("/api/health")
@@ -125,7 +166,7 @@ def _register_status_routes(router: APIRouter) -> None:
 
     @router.get("/api/doctor")
     def doctor() -> dict[str, object]:
-        return run_doctor(include_port_check=False)
+        return run_doctor(include_port_check=False, extra_checks=_run_list_checks(store))
 
 
     @router.get("/api/crash-reports")
@@ -248,9 +289,11 @@ def _register_catalog_routes(router: APIRouter) -> None:
         return build_visible_capability_response()
 
 
-def build_meta_router(store: RunJobStore | None = None) -> APIRouter:
+def build_meta_router(store: RunJobStore | None = None, case_workspace: CaseWorkspace | None = None) -> APIRouter:
     router = APIRouter()
-    _register_status_routes(router)
+    _register_status_routes(router, store)
+    if store is not None and case_workspace is not None:
+        _register_support_bundle(router, store, case_workspace)
     _register_evidence_routes(router, store)
     _register_catalog_routes(router)
     return router

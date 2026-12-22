@@ -69,6 +69,7 @@ def run_doctor(
     tool_resolver: ToolResolver = shutil.which,
     include_port_check: bool = True,
     write_probe: bool = True,
+    extra_checks: Sequence[DoctorCheck] = (),
 ) -> dict[str, object]:
     static_root = static_dir or Path(__file__).resolve().parent.parent / "web" / "static"
     data_dir = app_data_dir or default_app_data_dir()
@@ -84,6 +85,7 @@ def run_doctor(
         check_e01_tools(tool_resolver),
         check_email_tools(tool_resolver),
         check_native_engines(),
+        *extra_checks,
     ]
     source = input_path if input_path is not None else Path(".")
     windows_command = warn_wsl_drive_paths(source, output_dir)
@@ -292,24 +294,26 @@ def check_tesseract(tool_resolver: ToolResolver) -> DoctorCheck:
 
 
 def check_e01_tools(tool_resolver: ToolResolver) -> DoctorCheck:
+    """External E01 tools, or the in-process decoder (pyewf and an NTFS engine) ``run IMAGE.E01`` uses
+    without them. The decoder counts only when it passes its smoke check, not when it merely imports."""
     from . import e01_native
+    from .e01_extract_engine import E01_EXTRACT_BUILD_HINT
 
     tools = ("ewfmount", "mmls", "tsk_recover")
     resolved = {tool: tool_resolver(tool) for tool in tools}
     missing = [tool for tool, path in resolved.items() if path is None]
-    # `run IMAGE.E01` falls back to the in-process pyewf + dissect.ntfs decoder (native-e01 extra)
-    # when the external tools are absent; the check must say so instead of "incomplete", but only
-    # when the extra passes its smoke check (importable alone is not enough).
     native = e01_native.native_e01_status()
     details = {
         "tools": resolved,
         "missing": missing,
         "native_decoder": native["available"],
+        "native_engine": native["engine"],
         "native_versions": native["versions"],
         "native_problems": native["problems"],
     }
     if missing and native["available"]:
-        versions = ", ".join(f"{name} {version or 'unknown'}" for name, version in native["versions"].items())
+        ntfs_package = "rapid-extract" if native["engine"] == "rust" else "dissect.ntfs"
+        versions = ", ".join(f"{name} {native['versions'][name] or 'unknown'}" for name in ("pyewf", ntfs_package))
         return DoctorCheck(
             name="tools:e01",
             category="evidence-image",
@@ -322,7 +326,13 @@ def check_e01_tools(tool_resolver: ToolResolver) -> DoctorCheck:
         )
     if missing:
         summary = "E01 direct extraction tools are incomplete."
-        if native["problems"] and (e01_native.pyewf is not None or e01_native.NTFS is not None):
+        remediation = (
+            "Install or repair the native-e01 extra (pip install -e .[native-e01])"
+            if native["engine"] is not None
+            else "Install the native-e01 extra (pip install -e .[native-e01]) and a Rapid build that carries the Rust "
+            f"engine (`{E01_EXTRACT_BUILD_HINT}`)"
+        )
+        if native["problems"] and e01_native.pyewf is not None:
             summary += " The native-e01 extra is installed but unusable: " + "; ".join(native["problems"]) + "."
         return DoctorCheck(
             name="tools:e01",
@@ -330,7 +340,7 @@ def check_e01_tools(tool_resolver: ToolResolver) -> DoctorCheck:
             status=WARN,
             summary=summary,
             details=details,
-            remediation="Install or repair the native-e01 extra (pip install -e .[native-e01]), a Sleuth Kit build with EWF support (native Windows builds can read E01 directly) or libewf for ewfmount; alternatively use WSL2 or scan a mounted/extracted folder.",
+            remediation=f"{remediation}, a Sleuth Kit build with EWF support (native Windows builds can read E01 directly) or libewf for ewfmount; alternatively use WSL2 or scan a mounted/extracted folder.",
         )
     return DoctorCheck(
         name="tools:e01",
@@ -367,6 +377,7 @@ def check_email_tools(tool_resolver: ToolResolver) -> DoctorCheck:
 
 def check_native_engines() -> DoctorCheck:
     """Which engine (Rust build or Python) each native-accelerated parser runs in a run, and why."""
+    from .e01_native import ntfs_engine_choice
     from .native_engines import BUILD_HINT, PYTHON, RUST, engine_statuses
 
     engines = engine_statuses(diagnostics=True)
@@ -375,14 +386,24 @@ def check_native_engines() -> DoctorCheck:
     # Python by explicit request (RAPIDTRIAGE_*_ENGINE=python) is a choice, not a problem; so is a
     # usable build whose run collector keeps Python by design (its note says where Rust runs).
     fallbacks = [engine for engine in engines if engine["fallback_reason"] and engine["requested"] != PYTHON]
+    # WHY: Rapid ships no Python engine that extracts NTFS files; without dissect.ntfs nothing takes over from Rust.
+    e01_engine, e01_problem = ntfs_engine_choice()
+    if e01_engine is None:
+        fallbacks = [engine for engine in fallbacks if engine["engine"] != "e01-extract"]
     used = ", ".join(f"{engine['label']} {engine['version'] or 'ABI ' + str(engine['abi_version'])}" for engine in rust)
     summary = f"PyO3 Rust 엔진 {len(rust)}/{len(extensions)} 사용 중" + (f": {used}" if used else "")
     summary += "".join(f". {engine['label']}: {engine['note']}" for engine in engines if engine["note"])
     details: dict[str, object] = {"engines": engines}
-    if not fallbacks:
+    if not fallbacks and e01_engine is not None:
         return DoctorCheck(name="native-engines", category="performance", status=OK, summary=summary, details=details)
-    fallback_labels = ", ".join(str(engine["label"]) for engine in fallbacks)
     hints = []
+    if fallbacks:
+        summary += ". Python으로 처리: " + ", ".join(str(engine["label"]) for engine in fallbacks)
+    if e01_engine is None:
+        summary += f". E01 추출: 쓸 수 있는 엔진 없음({e01_problem})"
+        hints.append(
+            f"E01을 외부 도구 없이 추출하려면 Rust 엔진이 든 wheel을 설치하거나 `{BUILD_HINT} --crate rapid-extract`로 빌드하십시오."
+        )
     if any(engine["engine"] != "indicators" for engine in fallbacks):
         hints.append(
             f"Rust 툴체인이 있으면 `{BUILD_HINT}`로 빌드하고, 없으면 CI가 만든 플랫폼 wheel로 설치하십시오"
@@ -394,7 +415,7 @@ def check_native_engines() -> DoctorCheck:
         name="native-engines",
         category="performance",
         status=WARN,
-        summary=f"{summary}. Python으로 처리: {fallback_labels}",
+        summary=summary,
         details=details,
         remediation=" ".join(hints),
     )
