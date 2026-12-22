@@ -12,13 +12,21 @@ from .hive import NativeRegistryHive
 REGISTRY_HIVE_NAMES = {"NTUSER.DAT", "USRCLASS.DAT", "SYSTEM", "SOFTWARE", "SAM", "SECURITY", "DEFAULT", "COMPONENTS"}
 
 
+def is_earlier_windows_path(path: Path, root: Path) -> bool:
+    """A file of an earlier installation (``Windows.old``) or an older copy (``config\\RegBack``, ``repair``)."""
+    parts = path.parts[len(root.parts) : -1]
+    return any(part.startswith("windows.old") or part in {"regback", "repair", "$windows.~bt"} for part in map(str.casefold, parts))
+
+
 def candidate_registry_hive_paths(root: Path, *, names: set[str] | None = None) -> Iterable[Path]:
+    """Registry hives in path order, the running Windows before backups and earlier installations.
+
+    Readers of the rows take the first computer name, time zone and shutdown time as those of the computer.
+    """
     wanted = names if names is not None else REGISTRY_NATIVE_HIVE_NAMES
     seen: set[Path] = set()
-    for path in sorted_evidence_files(root):
-        name = path.name.upper()
-        if name not in wanted:
-            continue
+    hives = [path for path in sorted_evidence_files(root) if path.name.upper() in wanted]
+    for path in sorted(hives, key=lambda item: is_earlier_windows_path(item, root)):
         resolved = path.resolve()
         if resolved in seen:
             continue

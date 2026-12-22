@@ -51,25 +51,19 @@ def windows_user_profile_attribution(path: Path, *, root: Path | None = None) ->
 
 
 def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: int = 80, max_bytes: int = 2 * 1024 * 1024) -> list[dict[str, object]]:
+    from ..registry import is_earlier_windows_path
+
     if root is None or not profile_name:
         return []
     # WHY: evidence attribution: the folder name must end here: "kim" is neither the profile "kim2" nor "kim lee".
     profile_token = rf"\\{{1,2}}users\\{{1,2}}{re.escape(profile_name.lower())}" + r'(?=["\\\x00]|\s*$)'
+    sources = [path for path in sorted_evidence_files(root) if may_hold_profile_list(path)]
     sid_candidates: list[dict[str, object]] = []
     scanned = 0
-    for candidate in sorted_evidence_files(root):
+    for candidate in sorted(sources, key=lambda item: is_earlier_windows_path(item, root)):
         if scanned >= max_files:
             break
         lowered_name = candidate.name.lower()
-        lowered_path = str(candidate).lower()
-        if not (
-            (
-                lowered_name.endswith((".reg", ".txt", ".log"))
-                or lowered_name in {"software", "software.dat"}
-            )
-            and any(token in lowered_path for token in ("software", "profilelist", "registry", "system32/config"))
-        ):
-            continue
         profiles = software_hive_profiles(candidate) if lowered_name in {"software", "software.dat"} else ()
         if profiles:
             scanned += 1
@@ -96,6 +90,14 @@ def profile_sid_candidates(root: Path | None, profile_name: str, *, max_files: i
         if sid and sid not in deduped:
             deduped[sid] = item
     return list(deduped.values())[:10]
+
+
+def may_hold_profile_list(path: Path) -> bool:
+    lowered_name = path.name.lower()
+    lowered_path = str(path).lower()
+    return (lowered_name.endswith((".reg", ".txt", ".log")) or lowered_name in {"software", "software.dat"}) and any(
+        token in lowered_path for token in ("software", "profilelist", "registry", "system32/config")
+    )
 
 
 def software_hive_profiles(path: Path) -> tuple[tuple[str, dict[str, object]], ...]:

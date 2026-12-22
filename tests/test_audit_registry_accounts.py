@@ -86,9 +86,7 @@ class TimeZoneTransitionTests(unittest.TestCase):
         self.assertEqual(fields["standard_start"], {**rule, "month": 11, "day": 1})
 
     def test_weekday_is_the_last_field(self) -> None:
-        from rapidtriage.artifacts.windows.registry.timezone import (
-            timezone_transition_rule,
-        )
+        from rapidtriage.artifacts.windows.registry.timezone import timezone_transition_rule
 
         rule = timezone_transition_rule(struct.pack("<8H", 0, 4, 1, 23, 59, 59, 999, 4))
         assert rule is not None
@@ -819,6 +817,48 @@ class ProfileHiveTests(CollectorTestCase):
         path.parent.mkdir(parents=True)
         path.write_bytes(text.encode("utf-16-le"))
         self.assertEqual({item["sid"] for item in profile_sid_candidates(self.root, "kim")}, {"S-1-5-21-1-2-3-1002"})
+
+
+class RunningWindowsTests(CollectorTestCase):
+    @staticmethod
+    def system(name: str, day: int) -> bytes:
+        root = Key("ROOT")
+        root.path("Select").value("Current", REG_DWORD, dword(1))
+        control = root.path("ControlSet001\\Control")
+        control.path("ComputerName\\ComputerName").value("ComputerName", REG_SZ, sz(name))
+        control.path("TimeZoneInformation").value("TimeZoneKeyName", REG_SZ, sz(f"{name} Standard Time"))
+        ticks = UNIX_EPOCH_FILETIME + (day - 1) * 864_000_000_000
+        control.path("Windows").value("ShutdownTime", REG_BINARY, struct.pack("<Q", ticks))
+        return HiveWriter().build(root)
+
+    def test_case_facts_come_from_the_installed_windows(self) -> None:
+        """``Windows.old`` holds the previous installation and ``config\\RegBack`` older copies of the hives (Microsoft
+        Learn, "The system registry is no longer backed up to the RegBack folder"); both sort before ``config\\SYSTEM``."""
+        from rapidtriage.artifacts.windows.registry import WindowsRegistryProvider
+
+        for folder, name, day in (("Windows", "NOW", 20), ("Windows/System32/config/RegBack", "BACKUP", 2), ("Windows.old/Windows", "OLD", 1)):
+            relative = folder if "RegBack" in folder else f"{folder}/System32/config"
+            write_hive(self.root, f"{relative}/SYSTEM", self.system(name, day))
+        records = list(WindowsRegistryProvider().collect(self.root))
+        summary = next(record.details for record in records if record.artifact_type == "registry-summary")
+        self.assertEqual((summary["computer_name"], summary["last_shutdown_at"]), ("NOW", "1970-01-20T00:00:00+00:00"))
+        self.assertEqual(summary["timezone"]["time_zone_key_name"], "NOW Standard Time")
+        zones = [record.details["time_zone_key_name"] for record in records if record.artifact_type == "windows-timezone"]
+        self.assertEqual(zones[0], "NOW Standard Time")
+        self.assertEqual(len(zones), 3)
+
+    def test_sid_of_a_profile_comes_from_the_installed_windows(self) -> None:
+        from rapidtriage.artifacts.windows.system.profile_attribution import (
+            windows_user_profile_attribution,
+        )
+
+        for folder, machine in (("Windows", 2), ("Windows.old/Windows", 1)):
+            root = Key("ROOT")
+            profile = root.path(f"Microsoft\\Windows NT\\CurrentVersion\\ProfileList\\S-1-5-21-{machine}-2-3-1001")
+            profile.value("ProfileImagePath", 2, sz("C:\\Users\\kim"))
+            write_hive(self.root, f"{folder}/System32/config/SOFTWARE", HiveWriter().build(root))
+        found = windows_user_profile_attribution(self.root / "Users" / "kim" / "a.db", root=self.root)
+        self.assertEqual(found["sid"], "S-1-5-21-2-2-3-1001")
 
 
 class NetworkKeyClassificationTests(unittest.TestCase):
