@@ -48,6 +48,12 @@ def mft_volume_record_size(blob: bytes) -> int | None:
     return max(votes, key=lambda size: (votes[size], size))
 
 
+def unreadable_mft_slots(blob: bytes, record_size: int) -> int:
+    """Records of ``blob`` that are in use for something but have no ``FILE`` signature (``BAAD``, damage)."""
+    signatures = (blob[offset : offset + 4] for offset in range(0, len(blob) - record_size + 1, record_size))
+    return sum(signature not in (b"FILE", b"\x00\x00\x00\x00") for signature in signatures)
+
+
 def _owns_its_slot(record: Mapping[str, object]) -> bool:
     size = int(record["record_size_used_for_slot"])
     return (

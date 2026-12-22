@@ -681,5 +681,18 @@ class StreamNameTests(unittest.TestCase):
         )
 
 
+class UnreadableRecordTests(unittest.TestCase):
+    def test_records_without_a_file_signature_are_counted(self) -> None:
+        """libfsntfs, "The MFT entry header": NTFS marks an entry that check disk found damaged with the signature "BAAD"."""
+        blob = bytearray(synth.build_mft([synth.MftSpec(number, names=[(f"{number}.txt", synth.WIN32, USERS)]) for number in (0, 1, 2, 3, 6)]))
+        blob[1024:1028], blob[2048:2052] = b"BAAD", b"\x13\x37\x13\x37"
+        summary, _rows = run_ntfs_meta(bytes(blob), b"", "python")
+        self.assertEqual((summary["mft_record_count"], summary.get("mft_unreadable_record_count")), (3, 2))
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "$MFT").write_bytes(blob)
+            details = next(iter(filesystem.collect_native_ntfs_artifacts(Path(tmp)))).details
+        self.assertEqual((details["native_record_count"], details["unreadable_record_count"]), (3, 2))
+
+
 if __name__ == "__main__":
     unittest.main()

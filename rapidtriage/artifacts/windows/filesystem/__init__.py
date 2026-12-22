@@ -44,7 +44,7 @@ from .mft_paths import (
     resolve_mft_bounded_path,
     same_mft_generation,
 )
-from .mft_records import parse_mft_record_headers
+from .mft_records import parse_mft_record_headers, unreadable_mft_slots
 from .mft_rows import build_mft_inventory_record, build_native_mft_record
 from .mft_timestamps import mft_timestamp_stomping_analysis
 from .provider import WindowsFilesystemProvider, collect_native_ntfs_artifacts
@@ -167,6 +167,7 @@ __all__ = [
     "split_mft_reference",
     "subprocess",
     "tempfile",
+    "unreadable_mft_slots",
     "usn_bounded_mft_path_correlation",
     "usn_bounded_mft_replay_preview",
     "usn_bounded_state_replay_preview",

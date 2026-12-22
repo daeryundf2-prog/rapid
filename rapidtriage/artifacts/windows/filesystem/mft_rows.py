@@ -30,7 +30,11 @@ from .mft_paths import (
     mft_path_reconstruction_profile,
     mft_preferred_file_name_entry,
 )
-from .mft_records import parse_mft_record_headers
+from .mft_records import (
+    mft_volume_record_size,
+    parse_mft_record_headers,
+    unreadable_mft_slots,
+)
 from .mft_timestamps import mft_timestamp_stomping_analysis
 from .review import (
     mft_full_parser_profile,
@@ -108,6 +112,7 @@ def build_mft_inventory_record(
             "scan_bytes": len(blob),
             "scan_truncated": scan_truncated,
             "native_record_count": len(mft_records),
+            "unreadable_record_count": unreadable_mft_slots(blob, mft_volume_record_size(blob) or 1024),
             "record_limit": MFT_RECORD_SCAN_LIMIT,
             "record_limit_reached": record_limit_reached,
             "recovery_candidate_inventory": {

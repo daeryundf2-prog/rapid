@@ -227,14 +227,17 @@ def _mft_row_details(
 
 def _stage_mft_records(
     ctx: AnalysisContext, engine, mft_path: Path, nodes: _NodeView, extensions: _ExtensionRecords, record_size: int, staging: Path
-) -> int:
-    """Write the row details of every record to ``staging`` and its name and parent to ``nodes``; the record count."""
+) -> tuple[int, int]:
+    """Write the row details of every record to ``staging`` and its name and parent to ``nodes``.
+
+    Returns the count of the records and of the slots that hold something without a ``FILE`` signature."""
     from ....artifacts.windows.filesystem import (
         mft_preferred_file_name_entry,
         split_mft_reference,
+        unreadable_mft_slots,
     )
 
-    record_count = 0
+    record_count = unreadable = 0
     with mft_path.open("rb") as handle, staging.open("w", encoding="utf-8") as out:
         base = 0
         while True:
@@ -263,10 +266,11 @@ def _stage_mft_records(
                 details = _mft_row_details(record, file_name, parent, number=number, record_offset=base + offset)
                 out.write(json.dumps(details, ensure_ascii=False) + "\n")
                 record_count += 1
+            unreadable += unreadable_mft_slots(blob, record_size)
             chunk_records = len(blob) // record_size
             base += len(blob)
             ctx.advance(chunk_records, message=f"MFT 파싱 · 레코드 {record_count:,}개")
-    return record_count
+    return record_count, unreadable
 
 
 class _MismatchRows:
@@ -350,7 +354,7 @@ def parse_mft_file(
 
     staging = ctx.directory / "mft-records.staging.jsonl"
     extensions = _ExtensionRecords()
-    record_count = _stage_mft_records(ctx, engine, mft_path, nodes, extensions, record_size, staging)
+    record_count, unreadable = _stage_mft_records(ctx, engine, mft_path, nodes, extensions, record_size, staging)
     ctx.set_message("MFT 경로 재구성 중")
     extension_names = extensions.name_base_nodes(nodes)
     status_counts: Counter[str] = Counter()
@@ -393,6 +397,7 @@ def parse_mft_file(
         "mft_record_count": record_count,
         "mft_in_use_count": in_use,
         "mft_deleted_count": record_count - in_use,
+        "mft_unreadable_record_count": unreadable,
         "path_status_counts": dict(status_counts),
         **engine.provenance("mft"),
         **(mismatches.summary() if mismatches is not None else {}),
