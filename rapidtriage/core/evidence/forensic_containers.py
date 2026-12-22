@@ -8,11 +8,8 @@ from pathlib import Path
 from ..audit import compute_sha256
 from ..e01 import (
     describe_source_integrity,
-    image_commercial_uplift_evidence,
-    image_core_accuracy_gates,
     image_report_grade_assessment,
     image_reportability_decision,
-    image_workflow_analyst_review_profile,
     stable_manifest_sha256,
 )
 from ..e01.workflow_records import (
@@ -21,7 +18,11 @@ from ..e01.workflow_records import (
     trusted_workflow_diff_command,
     validation_command,
 )
-from .result import EvidenceAdapterResult, evidence_forensic_review
+from .result import (
+    EvidenceAdapterResult,
+    evidence_forensic_review,
+    image_review_records,
+)
 
 FORENSIC_CONTAINER_REPORT_GRADE_VALIDATION_PLAN_VERSION = "forensic-container-report-grade-validation-plan-v1"
 
@@ -512,6 +513,13 @@ def build_verified_export_manifest_profile(
     return profile
 
 
+_NATIVE_PARSER_BLOCKERS = (
+    "proprietary-container-direct-parser-not-implemented",
+    "embedded-metadata-compression-deleted-entry-validation-required",
+    "vendor-export-log-required",
+)
+
+
 class ForensicContainerAdapter:
     name = "forensic-container"
     supported_suffixes = (".ad1", ".l01", ".lx01", ".aff", ".aff4", ".aff4-l")
@@ -519,51 +527,46 @@ class ForensicContainerAdapter:
     def identify(self, source: Path) -> EvidenceAdapterResult:
         supported = source.suffix.lower() in self.supported_suffixes
         suffix = source.suffix.lower().lstrip(".")
-        report_grade = image_report_grade_assessment(
-            "#25",
-            [
-                "proprietary-container-direct-parser-not-implemented",
-                "embedded-metadata-compression-deleted-entry-validation-required",
-                "vendor-export-log-required",
-            ],
-        )
+        detected_format = suffix or "forensic-container"
+        report_grade = image_report_grade_assessment("#25", _NATIVE_PARSER_BLOCKERS)
         source_integrity = describe_source_integrity(source) if source.is_file() else None
-        container_export_profile = build_forensic_container_export_profile(source) if source.is_file() and supported else None
-        verified_export_manifest_profile = (
-            build_verified_export_manifest_profile(
+        container_export_profile = None
+        verified_export_manifest_profile = None
+        forensic_container_workflow_manifest = None
+        forensic_container_validation_plan = None
+        if source.is_file() and supported:
+            container_export_profile = build_forensic_container_export_profile(source)
+            verified_export_manifest_profile = build_verified_export_manifest_profile(
                 source,
                 discover_forensic_container_export_manifest(source),
                 source_integrity=source_integrity,
             )
-            if source.is_file() and supported
-            else None
-        )
-        forensic_container_workflow_manifest = (
-            build_forensic_container_workflow_manifest(
+            forensic_container_workflow_manifest = build_forensic_container_workflow_manifest(
                 source=source,
-                detected_format=suffix or "forensic-container",
+                detected_format=detected_format,
                 source_integrity=source_integrity,
                 container_export_profile=container_export_profile,
                 verified_export_manifest_profile=verified_export_manifest_profile,
             )
-            if source.is_file() and supported
-            else None
-        )
-        forensic_container_validation_plan = (
-            build_forensic_container_report_grade_validation_plan(
+            forensic_container_validation_plan = build_forensic_container_report_grade_validation_plan(
                 source,
-                detected_format=suffix or "forensic-container",
+                detected_format=detected_format,
                 source_integrity=source_integrity,
                 container_export_profile=container_export_profile,
                 verified_export_manifest_profile=verified_export_manifest_profile,
             )
-            if source.is_file() and supported
-            else None
-        )
+        warnings = [f"Direct {suffix.upper()} container parsing is not implemented yet."]
+        native_capabilities = {
+            "container_format_detection": True,
+            "source_integrity_preflight": bool(source.is_file()),
+            "vendor_export_guidance": True,
+            "direct_ad1_l01_lx01_aff_aff4_parser": False,
+            "deleted_entry_recovery": False,
+        }
         return EvidenceAdapterResult(
             adapter=self.name,
             source_path=str(source),
-            detected_format=suffix or "forensic-container",
+            detected_format=detected_format,
             supported=supported,
             can_mount=False,
             can_extract=False,
@@ -580,7 +583,7 @@ class ForensicContainerAdapter:
                 "Export a filesystem folder, selected logical files, or parser CSV/JSON outputs.",
                 "Run RapidTriage against the exported folder and preserve the vendor export log.",
             ],
-            warnings=[f"Direct {suffix.upper()} container parsing is not implemented yet."],
+            warnings=warnings,
             external_validation_required=True,
             source_integrity=source_integrity,
             commercial_grade_ready=False,
@@ -596,13 +599,7 @@ class ForensicContainerAdapter:
                     "Treat vendor export output as derived evidence and retain original container hashes/logs.",
                 ],
             ),
-            native_capabilities={
-                "container_format_detection": True,
-                "source_integrity_preflight": bool(source.is_file()),
-                "vendor_export_guidance": True,
-                "direct_ad1_l01_lx01_aff_aff4_parser": False,
-                "deleted_entry_recovery": False,
-            },
+            native_capabilities=native_capabilities,
             limitations=[
                 f"{suffix.upper()} is adapter-detected only; direct proprietary container parsing is not implemented.",
                 "RapidTriage cannot independently validate embedded metadata, compression, deleted entries, or encryption for this format.",
@@ -612,80 +609,22 @@ class ForensicContainerAdapter:
                 "Hash the original container and exported payload, preserve vendor logs, then scan the exported folder.",
             ],
             safety_notes=["Treat vendor export output as derived evidence and retain the original container unchanged."],
-            core_accuracy_gates=image_core_accuracy_gates(
-                25,
-                {
-                    "source_path": str(source),
-                    "source_integrity": source_integrity,
-                    "detected_format": suffix or "forensic-container",
-                    "scan_strategy": "vendor-export-first",
-                    "native_vs_export_workflow": container_export_profile or {},
-                    "verified_export_manifest_profile": verified_export_manifest_profile or {},
-                    "fallback_guidance": [
-                        f"Export or mount the {suffix.upper()} with the acquisition/vendor tool in a read-only workflow.",
-                        "Hash the original container and exported payload, preserve vendor logs, then scan the exported folder.",
-                    ],
-                    "native_capabilities": {
-                        "deleted_entry_recovery": False,
-                    },
-                    "warnings": [f"Direct {suffix.upper()} container parsing is not implemented yet."],
-                    "limitations": [
-                        "proprietary-container-direct-parser-not-implemented",
-                        "embedded-metadata-compression-deleted-entry-validation-required",
-                    ],
-                },
-            ),
-            commercial_uplift_evidence=image_commercial_uplift_evidence(
-                25,
-                {
-                    "source_path": str(source),
-                    "source_integrity": source_integrity,
-                    "tool_preflight": [],
-                    "partition_table": [],
-                    "command_history": [],
-                    "warnings": [f"Direct {suffix.upper()} container parsing is not implemented yet."],
-                    "limitations": [
-                        "proprietary-container-direct-parser-not-implemented",
-                        "embedded-metadata-compression-deleted-entry-validation-required",
-                        "vendor-export-log-required",
-                    ],
-                    "image_report_grade_assessment": report_grade,
-                    "detected_format": suffix or "forensic-container",
-                    "export_manifest_sha256": (verified_export_manifest_profile or {}).get("manifest_sha256", ""),
-                    "report_grade_validation_plan_sha256": (forensic_container_validation_plan or {}).get(
-                        "manifest_sha256", ""
-                    ),
-                    "native_vs_export_workflow": container_export_profile or {},
-                    "verified_export_manifest_profile": verified_export_manifest_profile or {},
-                },
-            ),
             container_export_profile=container_export_profile,
             verified_export_manifest_profile=verified_export_manifest_profile,
             forensic_container_workflow_manifest=forensic_container_workflow_manifest,
             forensic_container_validation_plan=forensic_container_validation_plan,
-            image_analyst_review_profile=image_workflow_analyst_review_profile(
+            **image_review_records(
                 25,
                 {
                     "source_path": str(source),
-                    "detected_format": suffix or "forensic-container",
+                    "detected_format": detected_format,
                     "support_level": "detected-only",
                     "scan_strategy": "vendor-export-first",
                     "source_integrity": source_integrity,
+                    "warnings": warnings,
                     "workflow_manifest": forensic_container_workflow_manifest or {},
-                    "native_vs_export_workflow": container_export_profile or {},
-                    "verified_export_manifest_profile": verified_export_manifest_profile or {},
-                    "native_capabilities": {
-                        "container_format_detection": True,
-                        "source_integrity_preflight": bool(source.is_file()),
-                        "vendor_export_guidance": True,
-                        "direct_ad1_l01_lx01_aff_aff4_parser": False,
-                        "deleted_entry_recovery": False,
-                    },
-                    "limitations": [
-                        "proprietary-container-direct-parser-not-implemented",
-                        "embedded-metadata-compression-deleted-entry-validation-required",
-                        "vendor-export-log-required",
-                    ],
+                    "native_capabilities": native_capabilities,
+                    "limitations": _NATIVE_PARSER_BLOCKERS,
                     "image_report_grade_assessment": report_grade,
                     "export_manifest_sha256": (verified_export_manifest_profile or {}).get("manifest_sha256", ""),
                 },

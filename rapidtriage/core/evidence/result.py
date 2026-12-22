@@ -6,6 +6,12 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Protocol
 
+from ..e01 import (
+    image_commercial_uplift_evidence,
+    image_core_accuracy_gates,
+    image_workflow_analyst_review_profile,
+)
+
 
 class EvidenceAdapter(Protocol):
     name: str
@@ -83,4 +89,13 @@ def evidence_forensic_review(
         "primary_evidence": [item for item in primary_evidence if item],
         "blockers": list(blockers) if isinstance(blockers, list) else [],
         "caveats": caveats,
+    }
+
+
+def image_review_records(number: int, details: dict[str, object]) -> dict[str, object]:
+    """The ``EvidenceAdapterResult`` fields every image adapter derives from the same ``details``."""
+    return {
+        "core_accuracy_gates": image_core_accuracy_gates(number, details),
+        "commercial_uplift_evidence": image_commercial_uplift_evidence(number, details),
+        "image_analyst_review_profile": image_workflow_analyst_review_profile(number, details),
     }

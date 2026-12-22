@@ -27,6 +27,12 @@ from ..e01 import (
 )
 from .result import EvidenceAdapterResult, evidence_forensic_review
 
+_RAW_BLOCKERS = (
+    "native-partition-filesystem-parser-not-implemented",
+    "split-image-gap-and-damaged-set-known-answer-validation-required",
+    "encrypted-volume-unlock-workflow-not-implemented",
+)
+
 
 class RawImageAdapter:
     name = "raw-image"
@@ -38,16 +44,10 @@ class RawImageAdapter:
         ready = supported and not missing
         split_parts = discover_raw_parts_for_guidance(source) if supported and source.is_file() else []
         split_set_profile = build_split_set_profile(split_parts, selected_path=source) if split_parts else None
-        report_grade = image_report_grade_assessment(
-            "#23",
-            [
-                "native-partition-filesystem-parser-not-implemented",
-                "split-image-gap-and-damaged-set-known-answer-validation-required",
-                "encrypted-volume-unlock-workflow-not-implemented",
-            ],
-        )
+        report_grade = image_report_grade_assessment("#23", _RAW_BLOCKERS)
+        part_integrity = [describe_source_integrity(path) for path in split_parts]
         source_integrity = {
-            "parts": [describe_source_integrity(path) for path in split_parts],
+            "parts": part_integrity,
             "split_part_count": len(split_parts),
         } if split_parts else (describe_source_integrity(source) if source.is_file() else None)
         tool_preflight = collect_tool_preflight(RAW_IMAGE_REQUIRED_TOOLS) if supported else None
@@ -58,6 +58,33 @@ class RawImageAdapter:
             split_set_profile=split_set_profile,
             tool_preflight=tool_preflight or [],
         ) if supported and source.is_file() else None
+        support_level = "direct-extract" if ready else "tooling-required"
+        scan_strategy = "auto-extract-then-scan" if ready else "mount-or-recover-first"
+        warnings = [] if ready else ["Direct raw/split extraction is disabled until Sleuth Kit tools are present."]
+        native_capabilities = {
+            "split_segment_discovery": True,
+            "auto_extract_then_scan": ready,
+            "native_partition_filesystem_parser": False,
+            "encrypted_volume_unlock_workflow": False,
+        }
+        details = {
+            "source_path": str(source),
+            "detected_format": "raw",
+            "support_level": support_level,
+            "scan_strategy": scan_strategy,
+            "source_integrity": source_integrity,
+            "tool_preflight": tool_preflight or [],
+            "missing_tools": missing,
+            "split_part_count": len(split_parts),
+            "split_part_warnings": list((split_set_profile or {}).get("warnings") or []),
+            "split_set_profile": split_set_profile or {},
+            "warnings": warnings,
+            "native_capabilities": native_capabilities,
+            "limitations": _RAW_BLOCKERS,
+            "image_report_grade_assessment": report_grade,
+        }
+        # WHY: gates and uplift evidence count each split part; the review card reads the set's own hash record.
+        part_details = {**details, "source_integrity": part_integrity or source_integrity}
         return EvidenceAdapterResult(
             adapter=self.name,
             source_path=str(source),
@@ -72,8 +99,8 @@ class RawImageAdapter:
                 if ready
                 else "Raw/split image detected, but Sleuth Kit tools are missing. Mount/recover it first, then scan the folder."
             ),
-            support_level="direct-extract" if ready else "tooling-required",
-            scan_strategy="auto-extract-then-scan" if ready else "mount-or-recover-first",
+            support_level=support_level,
+            scan_strategy=scan_strategy,
             next_actions=(
                 ["Run rapidtriage run IMAGE.001 --mode hacking --output-dir OUTPUT."]
                 if ready
@@ -82,7 +109,7 @@ class RawImageAdapter:
                     "Scan the mounted/exported folder with rapidtriage run.",
                 ]
             ),
-            warnings=[] if ready else ["Direct raw/split extraction is disabled until Sleuth Kit tools are present."],
+            warnings=warnings,
             external_validation_required=True,
             source_integrity=source_integrity,
             tool_preflight=tool_preflight,
@@ -103,12 +130,7 @@ class RawImageAdapter:
                     "Split set gaps and encrypted volumes require case-specific validation.",
                 ],
             ),
-            native_capabilities={
-                "split_segment_discovery": True,
-                "auto_extract_then_scan": ready,
-                "native_partition_filesystem_parser": False,
-                "encrypted_volume_unlock_workflow": False,
-            },
+            native_capabilities=native_capabilities,
             limitations=[
                 "Partition/filesystem recovery is delegated to Sleuth Kit and must be validated for the evidence filesystem.",
                 "Split sequence discovery is filename-based and should be cross-checked against acquisition notes.",
@@ -118,73 +140,11 @@ class RawImageAdapter:
                 "Preserve partition offsets, tool versions, and full acquisition hashes in the case record.",
             ],
             safety_notes=["Direct recovery reads source segments and writes recovered files under the output directory only."],
-            core_accuracy_gates=image_core_accuracy_gates(
-                23,
-                {
-                    "source_path": str(source),
-                    "source_integrity": (source_integrity or {}).get("parts", []) if isinstance(source_integrity, dict) and "parts" in source_integrity else source_integrity,
-                    "tool_preflight": tool_preflight or [],
-                    "partition_table": [],
-                    "split_part_warnings": list((split_set_profile or {}).get("warnings") or []),
-                    "split_set_profile": split_set_profile or {},
-                    "command_history": [],
-                    "warnings": [] if ready else ["Direct raw/split extraction is disabled until Sleuth Kit tools are present."],
-                    "native_capabilities": {"encrypted_volume_unlock_workflow": False},
-                    "limitations": [
-                        "native-partition-filesystem-parser-not-implemented",
-                        "encrypted-volume-unlock-workflow-not-implemented",
-                    ],
-                },
-            ),
-            commercial_uplift_evidence=image_commercial_uplift_evidence(
-                23,
-                {
-                    "source_path": str(source),
-                    "source_integrity": (source_integrity or {}).get("parts", [])
-                    if isinstance(source_integrity, dict) and "parts" in source_integrity
-                    else source_integrity,
-                    "tool_preflight": tool_preflight or [],
-                    "partition_table": [],
-                    "command_history": [],
-                    "split_part_count": len(split_parts) if split_parts else 0,
-                    "split_set_profile": split_set_profile or {},
-                    "warnings": [] if ready else ["Direct raw/split extraction is disabled until Sleuth Kit tools are present."],
-                    "limitations": [
-                        "native-partition-filesystem-parser-not-implemented",
-                        "split-image-gap-and-damaged-set-known-answer-validation-required",
-                        "encrypted-volume-unlock-workflow-not-implemented",
-                    ],
-                    "image_report_grade_assessment": report_grade,
-                    "detected_format": "raw",
-                },
-            ),
+            core_accuracy_gates=image_core_accuracy_gates(23, part_details),
+            commercial_uplift_evidence=image_commercial_uplift_evidence(23, part_details),
             split_set_profile=split_set_profile,
             raw_split_validation_plan=raw_validation_plan,
-            image_analyst_review_profile=image_workflow_analyst_review_profile(
-                23,
-                {
-                    "source_path": str(source),
-                    "detected_format": "raw",
-                    "support_level": "direct-extract" if ready else "tooling-required",
-                    "scan_strategy": "auto-extract-then-scan" if ready else "mount-or-recover-first",
-                    "source_integrity": source_integrity,
-                    "tool_preflight": tool_preflight or [],
-                    "missing_tools": missing,
-                    "split_set_profile": split_set_profile or {},
-                    "native_capabilities": {
-                        "split_segment_discovery": True,
-                        "auto_extract_then_scan": ready,
-                        "native_partition_filesystem_parser": False,
-                        "encrypted_volume_unlock_workflow": False,
-                    },
-                    "limitations": [
-                        "native-partition-filesystem-parser-not-implemented",
-                        "split-image-gap-and-damaged-set-known-answer-validation-required",
-                        "encrypted-volume-unlock-workflow-not-implemented",
-                    ],
-                    "image_report_grade_assessment": report_grade,
-                },
-            ),
+            image_analyst_review_profile=image_workflow_analyst_review_profile(23, details),
         )
 
 
