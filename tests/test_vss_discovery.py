@@ -169,7 +169,8 @@ class CatalogParsingTests(unittest.TestCase):
 
     def test_non_catalog_input_yields_nothing(self) -> None:
         self.assertEqual(parse_vss_catalog(b"").status, "empty-file")
-        self.assertEqual(parse_vss_catalog(b"\x00" * BLOCK_BYTES).status, "not-a-vss-catalog")
+        self.assertEqual(parse_vss_catalog(b"\x01" * BLOCK_BYTES).status, "not-a-vss-catalog")
+        self.assertEqual(parse_vss_catalog(b"\x00" * BLOCK_BYTES).status, "content-all-zero")
         self.assertEqual(parse_vss_catalog(b"\x00" * BLOCK_BYTES).shadow_copies, [])
 
     def test_second_block_corruption_keeps_the_first_block_and_says_why(self) -> None:
@@ -385,7 +386,7 @@ class CollectorTests(unittest.TestCase):
             svi = root / "System Volume Information"
             svi.mkdir(parents=True)
             (svi / fx.CATALOG_FILE_NAME).write_bytes(fx.catalog_file([(fx.STORE_A, fx.CREATED_A)]))
-            (svi / fx.store_file_name(fx.STORE_A)).write_bytes(bytes(BLOCK_BYTES * 2))
+            (svi / fx.store_file_name(fx.STORE_A)).write_bytes(b"\x01" * BLOCK_BYTES * 2)
             rows = rows_of(root)
         copy = by_type(rows, SHADOW_COPY_TYPE)[0].details
         self.assertTrue(copy["store_file_present"])

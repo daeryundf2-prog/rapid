@@ -6,6 +6,8 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..e01_native import media
+from ..e01_native.vss_volume import blkcat_volume, image_volume, write_vss_volume_copy
 from ..ewf_chunks import acquisition_error_facts
 from ..extraction_failures import (
     StreamRunner,
@@ -259,6 +261,13 @@ def extract_e01_external(
             checkpoint_path=checkpoint_path,
             command_history=command_history,
         )
+        sector_size = table_sector_size(partition_table)
+        if media.pyewf is None and media.is_ewf_file(raw_image) and tool_resolver("blkcat") is not None:
+            blkcat = ["blkcat", *sector_offset_arguments(start_sector, sector_size), str(raw_image)]
+            effective_runner, _workers = _resolve_stream_runner(runner, stream_runner)
+            write_vss_volume_copy(extract_dir, lambda: blkcat_volume(blkcat, effective_runner))
+        else:
+            write_vss_volume_copy(extract_dir, lambda: image_volume(raw_image, start_sector * sector_size))
         warnings: list[str] = []
         if direct_ewf_read:
             warnings.append(

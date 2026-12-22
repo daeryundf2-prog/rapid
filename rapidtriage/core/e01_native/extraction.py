@@ -47,6 +47,7 @@ from .ntfs_walk import (
 )
 from .output_names import _OutputNames
 from .partitions import native_partition_table, select_native_partition
+from .vss_volume import write_vss_volume_copy
 
 NATIVE_MOUNT_STRATEGY = "python-native-ewf"
 
@@ -284,6 +285,8 @@ def extract_e01_native(
             # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
             if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
                 system_artifacts["mft"] = str(mft_path)
+        if system_dir is not None:
+            write_vss_volume_copy(extract_dir, lambda: contextlib.nullcontext(reader))
         damage_fields = {}
         if hasattr(handle, "damage"):
             damage_fields["container_damage"] = container_damage_report(

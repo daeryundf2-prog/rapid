@@ -351,7 +351,9 @@ def _native_coverage_warnings(stats: Mapping[str, object]) -> list[str]:
     if stats.get("uninitialized_tail_files"):
         warnings.append(
             f"{stats.get('uninitialized_tail_files'):,} recovered files are longer than their valid data length: "
-            "nothing was ever written behind it, so the copies hold zeros there, as Windows shows them. Clusters "
+            "nothing was written behind it through the file system, so the copies hold zeros there, as Windows shows "
+            "them. The shadow copy catalog and stores, which Windows writes below the file system, are read from the "
+            "volume instead. Clusters "
             "allocated behind that point can still hold data of earlier files. It is not in the copies or in the "
             "unallocated area; native_uninitialized_tails lists the MFT record and both lengths of each file (the first "
             "1,000), and icat -s reads those bytes from the image."
