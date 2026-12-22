@@ -24,8 +24,8 @@ class AdsExecutableCollectorTests(unittest.TestCase):
             root.mkdir()
             (stage / E01_STAGE_STATUS_NAME).write_text("{}", encoding="utf-8")
             streams = {
-                "data": b"MZsynthetic",
-                "Zone.Identifier.backup": b"MZsynthetic",
+                "data": b"MZ\x90\x00synthetic",
+                "Zone.Identifier.backup": b"MZ\x90\x00synthetic",
                 "stub.exe": b"plain text",
                 "config": b"%PDF-1.0",
             }
@@ -43,7 +43,7 @@ class AdsExecutableCollectorTests(unittest.TestCase):
             (stage / ADS_MAP_NAME).write_text(json.dumps({"streams": entries}), encoding="utf-8")
             records = list(collect_recovered_ads_artifacts(root))
             # An exported Zone.Identifier is also an ADS candidate, even with an MZ header.
-            (root / "note.txt.Zone.Identifier").write_bytes(b"MZsynthetic")
+            (root / "note.txt.Zone.Identifier").write_bytes(b"MZ\x90\x00synthetic")
             records.extend(collect_ads_stream_artifacts(root))
             self.assertCountEqual(
                 [record.details["stream_name"] for record in records], [*streams, "Zone.Identifier"]

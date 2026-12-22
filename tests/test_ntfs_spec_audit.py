@@ -842,5 +842,25 @@ class FileSizeTests(unittest.TestCase):
         self.assertEqual([found[number]["file_size"] for number in ("5", "40", "41", "42")], [None, 123_457, 15, None])
         self.assertEqual(found["41"]["file_attribute_names"], ["ARCHIVE"])
 
+
+class ContentSignatureTests(unittest.TestCase):
+    """PE format, "MS-DOS Stub" (64-byte MZ header); ISO 32000-1, 7.5.2 (the first line of a PDF is the header %PDF-1.n)."""
+
+    def test_text_is_not_a_program_or_a_pdf(self) -> None:
+        cases = {
+            "MZ generation": ("MZ세대 소비 동향 보고서\r\n1. 개요\r\n".encode() * 4, "text"),
+            "MZ in the Korean code page": ("MZ세대 회의록\r\n".encode("cp949"), "text"),
+            "script that names the header": (b'if (head.startsWith("%PDF-1.4")) return "pdf";\n', "text"),
+            "DOS header": (b"MZ\x90\x00\x03\x00\x00\x00\x04\x00" + bytes(54), "windows-pe"),
+            "PDF behind a mail header": (b"Content-Type: application/pdf\r\n\r\n%PDF-1.7\r\n%\xe2\xe3\xcf\xd3\r\n", "pdf"),
+        }
+        for name, (content, kind) in cases.items():
+            with self.subTest(name):
+                self.assertEqual(filesystem.sniff_content_kind(content)["kind"], kind)
+
+    def test_text_stream_is_not_an_executable_stream(self) -> None:
+        stream = filesystem.ads.ads_risk_flags("note", "MZ세대 메모".encode(), filesystem.ads.detect_file_signature("MZ세대 메모".encode()), {}, True)
+        self.assertEqual(stream, ["alternate-data-stream-candidate"])
+
 if __name__ == "__main__":
     unittest.main()
