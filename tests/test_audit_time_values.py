@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import ClassVar
 
 from rapidtriage.artifacts.cloud.activity import normalize_google_location
+from rapidtriage.artifacts.email.message_parts import email_date_to_utc
+from rapidtriage.artifacts.generic.pdf import pdf_date_to_iso, pdf_document_profile
 from rapidtriage.artifacts.generic.sticky_notes import collect_sticky_notes_sqlite
 from rapidtriage.artifacts.generic.values import normalize_sqlite_time
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
@@ -39,7 +41,9 @@ from rapidtriage.core.case_db.time_analysis import (
 )
 from rapidtriage.core.search_index.writer import _timeline_offset
 from rapidtriage.core.source_reader.previews import build_archived_source_preview
+from rapidtriage.core.timeline.builder import TimelineBuilder
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
+from rapidtriage.core.timeline.stats import TimelineStats
 from rapidtriage.core.timeline_export import normalize_event
 
 # 2023-11-14T22:13:20Z: Unix 1700000000 s, 978307200 s before it is the Mac epoch 2001, 11644473600 s the 1601 epoch.
@@ -218,6 +222,40 @@ class EpochUnitTests(TempCase):
                 ("artifact-sticky-note-last-updated", "2023-11-14T22:13:21.123456+00:00", "last-updated"),
             ],
         )
+
+    def test_impossible_pdf_offset_costs_neither_the_date_nor_the_metadata(self) -> None:
+        """ISO 32000-1 7.9.4: the offset hours are 00-23 and the minutes 00-59."""
+        self.assertEqual(pdf_date_to_iso("D:20231114221320+99'99'"), "2023-11-14T22:13:20")
+        self.assertEqual(pdf_date_to_iso("D:20231114221320-05'30'"), "2023-11-14T22:13:20-05:30")
+        path = self.root / "a.pdf"
+        path.write_bytes(b"%PDF-1.4\n1 0 obj\n<< /Author (Kim) /CreationDate (D:20231114221320+99'99') >>\nendobj\ntrailer\n<< /Info 1 0 R >>\n%%EOF\n")
+        profile = pdf_document_profile(path)
+        self.assertEqual((profile["normalized_metadata"]["author"], profile["normalized_metadata"]["created_at"]), ("Kim", "2023-11-14T22:13:20"))
+
+    def test_mail_sent_in_a_leap_second_is_dated(self) -> None:
+        """RFC 5322 3.3: the second may be 60; UTC had 2016-12-31T23:59:60. RFC 5545 3.3.12 reads it as 59."""
+        self.assertEqual(email_date_to_utc("Sat, 31 Dec 2016 23:59:60 +0000"), "2016-12-31T23:59:59+00:00")
+        self.assertEqual(email_date_to_utc("Sun, 01 Jan 2017 08:59:60 +0900"), "2016-12-31T23:59:59+00:00")
+
+
+class MergedEventTests(unittest.TestCase):
+    def test_a_cut_citation_list_says_so(self) -> None:
+        """Rows of one URL and instant are one event; the event says how many other rows it stands for."""
+        builder = TimelineBuilder(TimelineStats())
+        for index in range(8):
+            builder.add(
+                {
+                    "timestamp": "2024-05-06T07:08:10+00:00",
+                    "timestamp_kind": "visited",
+                    "timezone": "UTC",
+                    "event_type": "artifact-browser-visit-visited",
+                    "record_key": "History|url=https://a.example/|",
+                    "details": {"source_record": {"output": "artifacts_browser", "row_index": index, "input_file": "a.json"}},
+                }
+            )
+        (event,) = builder.events()
+        details = event["details"]
+        self.assertEqual((len(details["also_in"]), details["also_in_count"], details["also_in_truncated"]), (5, 7, True))
 
 
 class ZipEntryTimeTests(TempCase):
