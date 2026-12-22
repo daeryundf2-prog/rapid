@@ -63,6 +63,19 @@ class InstalledProgramRowsTest(unittest.TestCase):
         [row] = build_installed_program_rows(registry_rows, [*presence, run])
         self.assertEqual((row.last_run, row.linked_trace_count), ("2024-06-01T00:00:00+00:00", 3))
 
+    def test_shimcache_lists_programs_and_not_the_parts_of_windows(self) -> None:
+        """NIST CFReDS "Data Leakage Case": ShimCache of a normal Windows 7 holds system files, shell DLLs and setup parts."""
+        paths = (
+            r"C:\Windows\System32\svchost.exe",
+            r"C:\Windows\SysWOW64\shdocvw.dll",
+            r"C:\Program Files\Microsoft Office\Office15\msoshext.dll",
+            r"C:\Users\INFORM~1\AppData\Local\Temp\GUMA150.tmp\GoogleUpdateSetup.exe",
+            r"C:\Program Files\CCleaner\CCleaner64.exe",
+            r"C:\Users\informant\Downloads\icloudsetup.exe",
+        )
+        rows = build_installed_program_rows([], [{"artifact_type": "shimcache-schema-entry", "executable_path": path} for path in paths])
+        self.assertEqual([(row.name, row.status) for row in rows], [("ccleaner64", STATUS_TRACE_ONLY), ("icloudsetup", STATUS_TRACE_ONLY)])
+
     def test_removed_program_status_from_explicit_uninstall_evidence(self) -> None:
         registry_rows = [
             {
