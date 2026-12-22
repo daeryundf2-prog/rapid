@@ -77,10 +77,13 @@ const BRIEFING_ICON: Record<BriefingSeverity, IconName> = {
 // WHY: counts evidence rows the run already flagged (dashboard.py build_run_briefing), no new parsing.
 export function Briefing({
   lines,
+  processLines,
   ready,
   onOpen,
 }: {
   lines: BriefingLine[];
+  /** WHY: processing lines are no evidence findings; their count is said, not hidden. */
+  processLines: number;
   // WHY: ready = the run finished and the briefing evidence query settled (empty is genuine).
   ready: boolean;
   onOpen: (route: BriefingRoute) => void;
@@ -114,7 +117,10 @@ export function Briefing({
           ))}
         </ul>
       ) : (
-        <p className="dash-note">눈에 띄는 항목이 없습니다</p>
+        <p className="dash-note">
+          증거에 관한 브리핑 문장이 없습니다.
+          {processLines ? ` 처리 상태에 관한 ${formatCount(processLines)}건은 처리 화면에서 봅니다.` : ""}
+        </p>
       )}
     </section>
   );
