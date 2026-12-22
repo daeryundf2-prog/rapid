@@ -167,25 +167,14 @@ def expand_index_query_terms(
     return expansions, truncated
 
 
-def search_docs_index_payload(
-    index_payload: Mapping[str, object],
-    keywords: Sequence[str],
-    *,
-    limit: int = 500,
-) -> dict[str, object]:
-    query_terms = normalize_index_query_terms(keywords)
-    effective_limit = max(1, min(int(limit or 500), 5000))
-    documents = {
-        int(document["id"]): document
-        for document in index_payload.get("documents", [])
-        if isinstance(document, dict) and "id" in document
-    }
-    terms = index_payload.get("terms") if isinstance(index_payload.get("terms"), dict) else {}
+def _count_query_terms(
+    query_terms: Sequence[str],
+    expansions: Mapping[str, Sequence[str]],
+    terms: Mapping[str, object],
+    documents: Mapping[int, object],
+) -> dict[int, dict[str, int]]:
+    """Occurrences per document of every query term, summed over the indexed tokens it expands to."""
     counts_by_doc: dict[int, dict[str, int]] = {}
-    # Parser-quality r2: the index stores whole tokens only ("근로계약서를"),
-    # so a query term is also matched inside longer indexed tokens
-    # (substring over the vocabulary; Korean particles/compounds).
-    expansions, expansion_truncated = expand_index_query_terms(query_terms, terms)
     for term in query_terms:
         for indexed_term in expansions.get(term, [term]):
             rows = terms.get(indexed_term)
@@ -200,6 +189,28 @@ def search_docs_index_payload(
                 count = max(0, int(posting.get("count") or 0))
                 counts = counts_by_doc.setdefault(document_id, {})
                 counts[term] = counts.get(term, 0) + count
+    return counts_by_doc
+
+
+def search_docs_index_payload(
+    index_payload: Mapping[str, object],
+    keywords: Sequence[str],
+    *,
+    limit: int = 500,
+) -> dict[str, object]:
+    query_terms = normalize_index_query_terms(keywords)
+    effective_limit = max(1, min(int(limit or 500), 5000))
+    documents = {
+        int(document["id"]): document
+        for document in index_payload.get("documents", [])
+        if isinstance(document, dict) and "id" in document
+    }
+    terms = index_payload.get("terms") if isinstance(index_payload.get("terms"), dict) else {}
+    # Parser-quality r2: the index stores whole tokens only ("근로계약서를"),
+    # so a query term is also matched inside longer indexed tokens
+    # (substring over the vocabulary; Korean particles/compounds).
+    expansions, expansion_truncated = expand_index_query_terms(query_terms, terms)
+    counts_by_doc = _count_query_terms(query_terms, expansions, terms, documents)
 
     # WHY: each result's SHA-256 includes matched terms in query order. Keep that insertion
     # order while accumulating counts, then materialize only the requested rows.

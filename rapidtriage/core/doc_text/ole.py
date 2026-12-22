@@ -19,7 +19,6 @@ class OleError(ValueError):
 
 
 _FREESECT = 0xFFFFFFFF
-_ENDOFCHAIN = 0xFFFFFFFE
 _MAX_SECT = 0xFFFFFFFA
 
 

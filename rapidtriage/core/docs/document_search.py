@@ -115,6 +115,34 @@ def keyword_noise_hint(haystack: str, keywords: Sequence[str]) -> str:
     return ""
 
 
+def _extract_candidate_text(candidate: DocumentCandidate) -> tuple[DocumentText, str, dict[str, object] | None]:
+    """``(text and status, exception text, skipped-document record)``; the last two are empty for a readable document."""
+    try:
+        path = Path(candidate.path)
+        if candidate.text_status == "error":
+            raise collection_index.ChangedDuringCollectionError(path)
+        return extract_document_text(path, candidate.kind), "", None
+    except TextExtractionTooLarge as exc:
+        return (
+            DocumentText("", status="too-large", reason=f"{exc}"),
+            f"{type(exc).__name__}: {exc}",
+            document_extraction_error(candidate, "input-too-large", exc, recoverable=True),
+        )
+    except (
+        OSError, ValueError, ET.ParseError, struct.error, IndexError, KeyError,
+        # WHY: an unreadable ZIP member can raise its codec's error directly. Unsupported
+        # compression and encrypted members raise RuntimeError or a subclass instead.
+        zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError,
+    ) as exc:
+        reason = ("changed-during-collection" if isinstance(exc, collection_index.ChangedDuringCollectionError)
+                  else "text-extraction-failed")
+        return (
+            DocumentText("", status="error", reason=f"{type(exc).__name__}: {exc}"),
+            f"{type(exc).__name__}: {exc}",
+            document_extraction_error(candidate, reason, exc, recoverable=True),
+        )
+
+
 def run_docs_search(
     root: InputRoot | Path,
     keywords: Sequence[str],
@@ -146,29 +174,9 @@ def run_docs_search(
     for done, candidate in enumerate(candidates):
         if on_progress is not None:
             on_progress(done, f"문서 텍스트 추출 중 · {done:,}/{len(candidates):,}개")
-        extraction_error = ""
-        try:
-            path = Path(candidate.path)
-            if candidate.text_status == "error":
-                raise collection_index.ChangedDuringCollectionError(path)
-            result = extract_document_text(path, candidate.kind)
-        except TextExtractionTooLarge as exc:
-            result = DocumentText("", status="too-large", reason=f"{exc}")
-            extraction_error = f"{type(exc).__name__}: {exc}"
-            extraction_errors.append(
-                document_extraction_error(candidate, "input-too-large", exc, recoverable=True)
-            )
-        except (
-            OSError, ValueError, ET.ParseError, struct.error, IndexError, KeyError,
-            # WHY: an unreadable ZIP member can raise its codec's error directly. Unsupported
-            # compression and encrypted members raise RuntimeError or a subclass instead.
-            zipfile.BadZipFile, EOFError, zlib.error, lzma.LZMAError, RuntimeError,
-        ) as exc:
-            result = DocumentText("", status="error", reason=f"{type(exc).__name__}: {exc}")
-            extraction_error = f"{type(exc).__name__}: {exc}"
-            reason = ("changed-during-collection" if isinstance(exc, collection_index.ChangedDuringCollectionError)
-                      else "text-extraction-failed")
-            extraction_errors.append(document_extraction_error(candidate, reason, exc, recoverable=True))
+        result, extraction_error, error_record = _extract_candidate_text(candidate)
+        if error_record is not None:
+            extraction_errors.append(error_record)
         text = result.text
         candidate.text_status = result.status
         candidate.extraction_method = result.method
