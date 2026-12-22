@@ -9,6 +9,7 @@ from collections.abc import Iterable
 from contextlib import closing
 from pathlib import Path
 
+from rapidtriage.artifacts.cloud.activity import normalize_google_location
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
 from rapidtriage.artifacts.windows.browser.ai_export_rows import ai_export_timestamp
 from rapidtriage.artifacts.windows.browser.chromium_profile import (
@@ -136,6 +137,19 @@ class EpochUnitTests(TempCase):
             with self.subTest(value=value):
                 self.assertEqual(ai_export_timestamp(value), "2023-11-14T22:13:20.123000+00:00")
         self.assertEqual(ai_export_timestamp({"create_time": UNIX_S}), "2023-11-14T22:13:20+00:00")
+
+    def test_cloud_export_times_keep_their_unit_and_fraction(self) -> None:
+        """Google Takeout ``timestampMs`` is ms, other exports write s or us; an eight- or 14-digit calendar date is none."""
+        for raw, expected in (
+            (str(UNIX_S), "2023-11-14T22:13:20+00:00"),
+            (f"{UNIX_S}123", "2023-11-14T22:13:20.123000+00:00"),
+            (f"{UNIX_S}123456", "2023-11-14T22:13:20.123456+00:00"),
+            ("20231114221320", "2023-11-14T22:13:20"),
+            ("20231114", "2023-11-14T00:00:00"),
+            ("2023-11-14T22:13:20Z", "2023-11-14T22:13:20+00:00"),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_google_location({"timestampMs": raw, "latitudeE7": 1, "longitudeE7": 1})["timestamp"], expected)
 
 
 if __name__ == "__main__":
