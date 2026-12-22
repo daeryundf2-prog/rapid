@@ -27,7 +27,7 @@ from rapidtriage.artifacts.windows.os_account.values import (
     parse_timestamp_value,
 )
 
-UNIX_EPOCH_FILETIME = 116_444_736_000_000_000  # WHY: [MS-DTYP] / Win32 documentation constant for 1970-01-01
+UNIX_EPOCH_FILETIME = 116_444_736_000_000_000  # WHY: [MS-DTYP] FILETIME timestamp of 1970-01-01
 
 
 def octets(raw: bytes, width: int = 0) -> str:

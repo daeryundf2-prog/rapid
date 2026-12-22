@@ -4,7 +4,8 @@
 the same stats:
 
 - ``python``: ``_recover_priority_paths`` / ``_walk_ntfs_dir`` /
-  ``_sweep_deleted_mft_records`` over dissect.ntfs (the reference);
+  ``_sweep_deleted_mft_records`` over dissect.ntfs, an optional AGPL-3.0 package (the
+  ``native-e01-reference`` extra) kept as reference and fallback;
 - ``rust``: the ``rapid_extract_native`` PyO3 extension built from
   ``engines/rust/crates/rapid-extract`` (``python scripts/build-native-accel.py --crate rapid-extract``). Python
   still opens the image (pyewf or a raw file) and selects the partition; the extension reads the
@@ -24,7 +25,9 @@ the Python engine runs instead and the fallback is recorded (``extract_engine`` 
 Korean notice in the warnings).
 The Rust engine never skips files for the output drive's free-space reserve
 (``RAPIDTRIAGE_NATIVE_MIN_FREE_GB``): when the reserve would be reached it stops, and the Python
-engine, whose ``ExtractSpaceGuard`` decides what is written, redoes the image.
+engine, whose ``ExtractSpaceGuard`` decides what is written, redoes the image. Without
+dissect.ntfs a failure is raised as :class:`E01ExtractEngineError` instead, and a reached reserve
+leaves the forensic sources that are recovered first (``e01_native.extraction``).
 """
 
 from __future__ import annotations
@@ -68,6 +71,7 @@ E01_EXTRACT_NATIVE_VERSION = "0.1.0"
 E01_EXTRACT_METADATA_PREFIX = "native_e01_extract_engine"
 # ``engine`` of the recovered-root manifest when the Python engine (pyewf + dissect.ntfs) recovered the files.
 E01_PYTHON_EXTRACT_ENGINE_LABEL = "pyewf+dissect.ntfs"
+E01_RUST_EXTRACT_ENGINE_LABEL = "pyewf+rapid-extract(rust)"
 E01_EXTRACT_BUILD_HINT = "python scripts/build-native-accel.py --crate rapid-extract"
 # Error prefix of the extension when the free-space reserve would be reached (extract.rs).
 E01_EXTRACT_SPACE_RESERVE_ERROR = "free-space-reserve"
@@ -104,6 +108,18 @@ SELECTIVE_EXTRACT_SKIP_EXTENSIONS: frozenset[str] = frozenset(
 SELECTIVE_EXTRACT_NEVER_SKIP_NAMES: frozenset[str] = frozenset({"pagefile.sys", "hiberfil.sys", "swapfile.sys"})
 
 _extension: tuple[ModuleType | None, str] | None = None
+
+
+class E01ExtractEngineError(RuntimeError):
+    """The Rust engine failed on an image no other engine can redo; ``str(exc)`` is the Korean reason."""
+
+    def __init__(self, message: str, *, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
+
+    @property
+    def space_reserve_reached(self) -> bool:
+        return self.reason.startswith(E01_EXTRACT_SPACE_RESERVE_ERROR)
 
 
 def load_extract_extension() -> tuple[ModuleType | None, str]:
@@ -285,10 +301,12 @@ def run_rust_extraction(
     min_free_bytes: int = 0,
     free_space_probe: Callable[[], int] | None = None,
     skip_extensions: frozenset[str] = frozenset(),
+    reference_engine: bool = True,
 ) -> bool:
     """Run the Rust walk into ``stats`` and ``collisions`` (``output_name_collisions``); False
     (``status`` switched to the Python fallback, any files it wrote removed, ``stats`` and
-    ``collisions`` untouched) when the extension fails on this image."""
+    ``collisions`` untouched) when the extension fails on this image. Without a
+    ``reference_engine`` to redo the image that failure is an ``E01ExtractEngineError``."""
     module, _problem = load_extract_extension()
     if module is None:
         return False
@@ -327,7 +345,17 @@ def run_rust_extraction(
         if not is_engine_failure(exc):
             raise  # KeyboardInterrupt / SystemExit are not engine failures
         _discard_new_entries(extract_dir, before)
-        if str(exc).startswith(E01_EXTRACT_SPACE_RESERVE_ERROR):
+        space_reached = str(exc).startswith(E01_EXTRACT_SPACE_RESERVE_ERROR)
+        if not reference_engine:
+            raise E01ExtractEngineError(
+                f"출력 드라이브 여유 공간이 예약치에 가까워 E01 추출을 멈췄습니다({exc}). "
+                "공간을 비우거나 다른 출력 드라이브를 고른 뒤 다시 실행하십시오."
+                if space_reached
+                else f"Rust E01 추출 엔진이 이 이미지에서 실패했고 대신 처리할 엔진이 없습니다({exc}). "
+                "이미지를 신뢰할 수 있는 도구로 마운트하거나 내보내 그 폴더를 처리하거나, Sleuth Kit을 설치해 다시 실행하십시오.",
+                reason=str(exc),
+            ) from exc
+        if space_reached:
             reason = str(exc)
             notice = (
                 "출력 드라이브 여유 공간이 예약치에 가까워 Rust E01 추출 엔진 대신 Python 엔진으로 처리했습니다"

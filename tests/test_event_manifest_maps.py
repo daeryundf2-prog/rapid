@@ -71,7 +71,7 @@ class ManifestMapTests(unittest.TestCase):
 
     def test_one_bit_and_bits_without_a_name(self) -> None:
         self.assertIn("[WriteData]", str(self.render("0x2", "1")["message"]))
-        # WHY: 0x4 has no map entry: the raw value stays instead of a wrong or empty name.
+        # WHY: 0x4 has no map entry: the raw evidence value stays instead of a wrong or empty name.
         self.assertIn("[0x4]", str(self.render("0x4", "1")["message"]))
         partly = self.render("0x12", "1")
         self.assertIn("[WriteData, Delete]", str(partly["message"]))

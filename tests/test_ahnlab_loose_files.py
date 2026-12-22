@@ -55,7 +55,7 @@ class LooseFileTests(_Temp):
 
     def test_per_user_folder_names_its_user_and_look_alikes_are_ignored(self) -> None:
         self.write("Users/kim/AppData/Roaming/AhnLab/V3Lite/history.txt", LINE)
-        self.write("Users/lee/Roaming/AhnLab/V3Lite/history.txt", LINE)  # not below AppData
+        self.write("Users/lee/Roaming/AhnLab/V3Lite/history.txt", LINE)
         self.write("Users/lee/Desktop/AhnLab/V3Lite/history.txt", LINE)
         rows = self.collect()
         self.assertEqual({(r["user"], r["install_scope"]) for r in rows_of(rows, av.PRESENCE_TYPE)}, {("kim", "user-roaming-appdata")})
