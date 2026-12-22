@@ -491,7 +491,7 @@ class NtfsEngineSwitchTests(unittest.TestCase):
         with self.rust_with(module):
             run_ntfs_meta(self.mft_blob, self.journal, "rust")
         reads = set(_ReadTracker.reads)
-        self.assertGreaterEqual(reads, {"records", "file_name_entries", "standard_information", "data_attributes", "file_reference_number_decoded"})
+        self.assertGreaterEqual(reads, {"records", "file_name_entries", "standard_information", "attributes", "file_reference_number_decoded"})
         self.assertEqual(reads & UNREADABLE_KEYS, set())
 
     def test_only_audited_consumers_use_the_engine_bridge(self) -> None:

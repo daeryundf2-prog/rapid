@@ -14,6 +14,7 @@ from pathlib import Path
 from rapidtriage.artifacts.windows import filesystem
 from rapidtriage.core import ntfs_unalloc, ntfs_volume
 from tests import ntfs_synthetic as synth
+from tests.test_rapid_ntfs_parity import run_ntfs_meta
 
 USERS = synth.reference(64, 2)
 
@@ -246,6 +247,35 @@ class UsnReferenceTests(unittest.TestCase):
         self.assertEqual((usn["record_number"], usn["sequence_number"]), (mft["record_number"], mft["sequence_number"]))
         self.assertEqual((usn["source_viewer_locator"]["frn"], mft["source_viewer_locator"]["frn"]), (str(reference), str(reference)))
         self.assertIn(f"FRN {reference} ", usn["source_viewer_locator"]["source_citation"])
+
+
+class NtfsMetaRowTests(unittest.TestCase):
+    """Rows of the ntfs-meta analysis (``MFT.bin`` / ``UsnJrnl_J.bin``)."""
+
+    def rows(self, specs: list[synth.MftSpec], journal: bytes = b"") -> list[dict[str, object]]:
+        _summary, rows = run_ntfs_meta(synth.build_mft(specs), journal, "python")
+        return [row["details"] for row in rows if row["details"]["source"] in {"mft", "usn"}]
+
+    def test_size_is_the_size_of_the_unnamed_data_stream(self) -> None:
+        """[CARRIER05] p. 363 in libfsntfs: the sizes in $FILE_NAME "do not always contain accurate values"."""
+        zone = synth._resident(0x80, b"[ZoneTransfer]\r\nZoneId=3\r\n", attribute_id=6, name="Zone.Identifier")
+        later_extent = bytearray(synth._nonresident(0x80, synth.RUNLIST_MIXED, attribute_id=6, real_size=0))
+        struct.pack_into("<Q", later_extent, 16, 512)
+        written = synth.MftSpec(40, names=[("a.txt", synth.WIN32, USERS)], resident_data=b"x" * 77)
+        stale = bytearray(synth.mft_record(written))
+        name_size = stale.index("a.txt".encode("utf-16le")) - 66 + 48
+        self.assertEqual(struct.unpack_from("<Q", stale, name_size)[0], 77)
+        struct.pack_into("<Q", stale, name_size, 0)  # what NTFS leaves there after the first write
+        cases = {
+            "resident": (bytes(stale), 77),
+            "nonresident": (synth.mft_record(synth.MftSpec(40, nonresident_runlist=synth.RUNLIST_MIXED)), 123_457),
+            "stream only": (synth.mft_record(synth.MftSpec(40, names=[("d", synth.WIN32, USERS)], directory=True, extra_attribute=zone)), None),
+            "later extent": (synth.mft_record(synth.MftSpec(40, extra_attribute=bytes(later_extent))), None),
+        }
+        for label, (record, size) in cases.items():
+            with self.subTest(label):
+                _summary, (row, *_rest) = run_ntfs_meta(bytes(40 * 1024) + record, b"", "python")
+                self.assertEqual(row["details"]["size"], size)
 
 
 if __name__ == "__main__":

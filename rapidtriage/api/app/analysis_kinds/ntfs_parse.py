@@ -104,14 +104,18 @@ class _NodeView(Mapping):
         return self._count
 
 
-def _mft_data_size(record: Mapping[str, object], file_name: Mapping[str, object]) -> int | None:
-    for item in record.get("data_attributes") or []:
-        if isinstance(item, Mapping):
-            for key in ("real_size", "size", "value_length"):
-                if isinstance(item.get(key), int):
-                    return int(item[key])
-    value = file_name.get("real_size")
-    return int(value) if isinstance(value, int) else None
+def _mft_data_size(record: Mapping[str, object]) -> int | None:
+    """Size of the unnamed ``$DATA`` stream; ``None`` when this record does not hold its first extent."""
+    for item in record.get("attributes") or []:
+        if item.get("attribute_type_name") != "$DATA" or item.get("name"):
+            continue
+        extent = item.get("nonresident_metadata")
+        if extent is None:
+            return int(item["resident_metadata"]["value_length"])
+        # WHY: Record format: the sizes of an extent whose first VCN is not zero are not valid.
+        if extent["lowest_vcn"] == 0:
+            return int(extent["real_size"])
+    return None
 
 
 def _mft_row_details(
@@ -131,7 +135,7 @@ def _mft_row_details(
         # name null; the console titles them by entry_number + in_use.
         "name": name or None,
         "parent_entry_number": parent.get("record_number"),
-        "size": _mft_data_size(record, file_name),
+        "size": _mft_data_size(record),
         "created_at": si_times.get("created_at") or fn_times.get("created_at"),
         "modified_at": si_times.get("modified_at") or fn_times.get("modified_at"),
         "mft_modified_at": si_times.get("mft_modified_at") or fn_times.get("mft_modified_at"),
