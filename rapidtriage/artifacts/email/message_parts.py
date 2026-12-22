@@ -11,7 +11,12 @@ from email import policy
 from email.message import EmailMessage
 from email.utils import getaddresses, parseaddr
 
-from ...core.mail_decoding import MAIL_POLICY, parse_mail_date, part_content
+from ...core.mail_decoding import (
+    MAIL_POLICY,
+    parse_mail_date,
+    part_content,
+    raw_mail_date,
+)
 from .._shared import sha256_text
 from .constants import (
     EMAIL_ATTACHMENT_PREVIEW_BYTES,
@@ -291,7 +296,7 @@ def email_thread_profile(message: EmailMessage) -> dict[str, object]:
         "participant_count": len(participants),
         "participants": participants[:50],
         "date_raw": header_value(message, "Date"),
-        "date_utc": email_date_to_utc(header_value(message, "Date")),
+        "date_utc": email_date_to_utc(raw_mail_date(message)),
         "thread_graph_validation_status": "known-answer-required",
     }
 

@@ -30,9 +30,10 @@ from rapidtriage.artifacts.email.message_parts import (
 )
 from rapidtriage.artifacts.email.sources import collect_emlx, split_emlx
 from rapidtriage.artifacts.email.trusted_diff import build_email_trusted_diff
-from rapidtriage.artifacts.email_pst import normalize_readpst_tree
+from rapidtriage.artifacts.email_pst import normalize_readpst_tree, pffexport_message
 from rapidtriage.core.docs import extract_text
 from rapidtriage.core.mail_decoding import MAIL_POLICY
+from tests.email_pst_fixtures import write_item
 
 
 def parse(raw: bytes) -> EmailMessage:
@@ -214,6 +215,20 @@ class DateTests(unittest.TestCase):
         ):
             with self.subTest(value=value):
                 self.assertEqual(email_date_to_utc(value), expected)
+
+    def test_minus_zero_offset_is_utc_and_an_unknown_zone_is_not(self) -> None:
+        """RFC 5322 3.3: "-0000" also indicates Universal Time. A zone that is missing or not known (4.3) leaves
+        the wall clock without an offset; the header class prints both as "-0000"."""
+        for zone, suffix in (("-0000", "Z"), ("-0000 (UTC)", "Z"), ("+0000", "Z"), ("", ""), ("KST", "")):
+            raw = f"From a\nSubject: x\nDate: Mon, 04 Mar 2024 01:02:03 {zone}\n\nb\n".encode()
+            with self.subTest(zone=zone), tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "a.mbox"
+                path.write_bytes(raw)
+                row = next(iter(sources.collect_mbox(path))).details
+                self.assertEqual(row["email_thread_profile"]["date_utc"], "2024-03-04T01:02:03" + suffix.replace("Z", "+00:00"))
+                self.assertEqual(normalize_readpst_tree(Path(tmp), base={"source_path": "m.pst"})[0][0].details["date"], "2024-03-04T01:02:03" + suffix)
+                item = write_item(Path(tmp) / "Message00001", {"InternetHeaders.txt": raw.split(b"\n", 1)[1]})
+                self.assertEqual(pffexport_message(item, folder="", deleted="")["date"], "2024-03-04T01:02:03" + suffix)
 
 
 class MailboxTests(unittest.TestCase):

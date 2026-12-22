@@ -10,7 +10,7 @@ from collections.abc import Mapping
 from email.message import EmailMessage
 from pathlib import Path
 
-from ...core.mail_decoding import parse_mail_date, part_content
+from ...core.mail_decoding import parse_mail_date, part_content, raw_mail_date
 from ...core.models import ArtifactRecord
 from ...core.triage_rules.email import folder_is_deleted
 from .calendar import parse_ics_events, parse_vcards
@@ -66,7 +66,7 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str) -> dict[st
     except (LookupError, ValueError, AttributeError):
         body = ""
     attachments = mime_attachments(message)
-    date_text = str(header_text(message, "Date") or "")
+    date_text = raw_mail_date(message)
     status = str(header_text(message, "Status") or "") + str(header_text(message, "X-Status") or "")
     parsed = parse_mail_date(date_text) if date_text else None
     sender = str(header_text(message, "From") or "")

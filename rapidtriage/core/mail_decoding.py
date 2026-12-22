@@ -77,9 +77,20 @@ def part_content(part: EmailMessage) -> object:
     return part.get_content()
 
 
+def raw_mail_date(message: EmailMessage) -> str:
+    """The stored text of the Date header. ``str(message["Date"])`` rewrites a missing or unknown zone as ``-0000``."""
+    return next((" ".join(str(value).split()) for name, value in message.raw_items() if name.lower() == "date"), "")
+
+
 def parse_mail_date(value: str) -> dt.datetime | None:
-    """RFC 5322 date-time; ``None`` for text that is no date or a date ``datetime`` cannot hold."""
+    """RFC 5322 date-time; ``None`` for text that is no date or a date ``datetime`` cannot hold.
+
+    ``-0000`` is Universal Time (RFC 5322 3.3); a date whose zone is missing or unknown stays naive.
+    """
     try:
-        return parsedate_to_datetime(value)
+        moment = parsedate_to_datetime(value)
     except (TypeError, ValueError, IndexError, OverflowError):
         return None
+    if moment.tzinfo is None and re.search(r"\s-0000\s*(?:\(|$)", value):
+        return moment.replace(tzinfo=dt.timezone.utc)
+    return moment
