@@ -69,6 +69,7 @@ def build_case_backup(
     blockers = []
     if trusted_diff.get("status") != "pass":
         blockers.append(BACKUP_RESTORE_TRUSTED_DIFF_BLOCKER_111)
+    schema = inspect_case_database_schema(source)
     manifest = {
         "command": "case-backup",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -76,20 +77,20 @@ def build_case_backup(
         "functional_priority_profile": backup_restore_functional_profile(
             command="case-backup",
             copied=copied,
-            schema=inspect_case_database_schema(source),
+            schema=schema,
             restored=False,
             hash_verified=False,
             trusted_diff=trusted_diff,
         ),
         "database": str(source),
         "output_dir": str(destination_dir),
-        "schema": inspect_case_database_schema(source),
+        "schema": schema,
         "migration_readiness": build_migration_readiness(source),
         "trusted_backup_restore_diff": trusted_diff,
         "blockers": blockers,
         "core_accuracy_gates": backup_restore_core_accuracy_gates(
             copied=copied,
-            schema=inspect_case_database_schema(source),
+            schema=schema,
             restored=False,
             hash_verified=False,
             trusted_diff=trusted_diff,
@@ -98,50 +99,15 @@ def build_case_backup(
         "files": copied,
         "restore_guidance": "Run rapidtriage case-restore BACKUP_MANIFEST --output restored-case.db, then verify hashes.",
     }
-    backup_evidence_manifest = build_backup_restore_evidence_manifest(
+    _attach_report_grade_evidence(
         manifest,
-        trusted_diff=trusted_diff,
-        restored=False,
-        hash_verified=False,
-    )
-    continuity_manifest = build_backup_restore_continuity_manifest(
-        command="case-backup",
         source_database=str(source),
         backup_manifest_path=str((destination_dir / BACKUP_MANIFEST_NAME).resolve()),
         files=copied,
-        schema=manifest["schema"],
-        migration_readiness=manifest["migration_readiness"],
         restored_database="",
-        hash_verified=False,
-    )
-    manifest["backup_restore_evidence_manifest"] = backup_evidence_manifest
-    manifest["backup_restore_evidence_manifest_hash"] = backup_evidence_manifest["manifest_hash"]
-    manifest["backup_restore_evidence_matrix_hash"] = backup_evidence_manifest["rehearsal_evidence_matrix_hash"]
-    manifest["backup_restore_continuity_manifest"] = continuity_manifest
-    manifest["backup_restore_continuity_manifest_hash"] = continuity_manifest["manifest_hash"]
-    manifest["rehearsal_evidence_slots"] = backup_evidence_manifest["rehearsal_evidence_slots"]
-    report_grade_plan = build_backup_restore_report_grade_validation_plan(
-        payload=manifest,
-        evidence_manifest=backup_evidence_manifest,
-        continuity_manifest=continuity_manifest,
         trusted_diff=trusted_diff,
         restored=False,
         hash_verified=False,
-    )
-    manifest["backup_restore_report_grade_validation_plan"] = report_grade_plan
-    manifest["backup_restore_report_grade_validation_plan_hash"] = report_grade_plan["validation_plan_hash"]
-    manifest["backup_restore_report_grade_ready_slot_count"] = report_grade_plan["ready_slot_count"]
-    manifest["backup_restore_report_grade_blocking_slot_count"] = report_grade_plan["blocking_slot_count"]
-    manifest["blockers"] = sorted({*manifest["blockers"], *report_grade_plan["blockers"]})
-    manifest["core_accuracy_gates"] = backup_restore_core_accuracy_gates(
-        copied=copied,
-        schema=inspect_case_database_schema(source),
-        restored=False,
-        hash_verified=False,
-        trusted_diff=trusted_diff,
-        evidence_manifest=backup_evidence_manifest,
-        continuity_manifest=continuity_manifest,
-        report_grade_validation_plan=report_grade_plan,
     )
     (destination_dir / BACKUP_MANIFEST_NAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     return manifest
@@ -180,6 +146,8 @@ def restore_case_backup(
     blockers = []
     if trusted_diff.get("status") != "pass":
         blockers.append(BACKUP_RESTORE_TRUSTED_DIFF_BLOCKER_111)
+    schema = inspect_case_database_schema(destination)
+    hash_verified = hashes.get("sha256") == source_hashes.get("sha256")
     payload = {
         "command": "case-restore",
         "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
@@ -187,74 +155,98 @@ def restore_case_backup(
         "functional_priority_profile": backup_restore_functional_profile(
             command="case-restore",
             copied=[database_file],
-            schema=inspect_case_database_schema(destination),
+            schema=schema,
             restored=True,
-            hash_verified=hashes.get("sha256") == source_hashes.get("sha256"),
+            hash_verified=hash_verified,
             trusted_diff=trusted_diff,
         ),
         "manifest": str(manifest_file),
         "restored_database": str(destination),
         "hashes": hashes,
         "source_hashes": source_hashes,
-        "hash_verified": hashes.get("sha256") == source_hashes.get("sha256"),
-        "schema": inspect_case_database_schema(destination),
+        "hash_verified": hash_verified,
+        "schema": schema,
         "migration_readiness": manifest.get("migration_readiness", {}),
         "trusted_backup_restore_diff": trusted_diff,
         "blockers": blockers,
         "core_accuracy_gates": backup_restore_core_accuracy_gates(
             copied=[database_file],
-            schema=inspect_case_database_schema(destination),
+            schema=schema,
             restored=True,
-            hash_verified=hashes.get("sha256") == source_hashes.get("sha256"),
+            hash_verified=hash_verified,
             trusted_diff=trusted_diff,
         ),
     }
-    backup_evidence_manifest = build_backup_restore_evidence_manifest(
+    _attach_report_grade_evidence(
         payload,
-        trusted_diff=trusted_diff,
-        restored=True,
-        hash_verified=bool(payload["hash_verified"]),
-    )
-    continuity_manifest = build_backup_restore_continuity_manifest(
-        command="case-restore",
         source_database=str(source),
         backup_manifest_path=str(manifest_file),
         files=[database_file],
-        schema=payload["schema"],
-        migration_readiness=payload["migration_readiness"],
         restored_database=str(destination),
-        hash_verified=bool(payload["hash_verified"]),
-    )
-    payload["backup_restore_evidence_manifest"] = backup_evidence_manifest
-    payload["backup_restore_evidence_manifest_hash"] = backup_evidence_manifest["manifest_hash"]
-    payload["backup_restore_evidence_matrix_hash"] = backup_evidence_manifest["rehearsal_evidence_matrix_hash"]
-    payload["backup_restore_continuity_manifest"] = continuity_manifest
-    payload["backup_restore_continuity_manifest_hash"] = continuity_manifest["manifest_hash"]
-    payload["rehearsal_evidence_slots"] = backup_evidence_manifest["rehearsal_evidence_slots"]
-    report_grade_plan = build_backup_restore_report_grade_validation_plan(
-        payload=payload,
-        evidence_manifest=backup_evidence_manifest,
-        continuity_manifest=continuity_manifest,
         trusted_diff=trusted_diff,
         restored=True,
-        hash_verified=bool(payload["hash_verified"]),
-    )
-    payload["backup_restore_report_grade_validation_plan"] = report_grade_plan
-    payload["backup_restore_report_grade_validation_plan_hash"] = report_grade_plan["validation_plan_hash"]
-    payload["backup_restore_report_grade_ready_slot_count"] = report_grade_plan["ready_slot_count"]
-    payload["backup_restore_report_grade_blocking_slot_count"] = report_grade_plan["blocking_slot_count"]
-    payload["blockers"] = sorted({*payload["blockers"], *report_grade_plan["blockers"]})
-    payload["core_accuracy_gates"] = backup_restore_core_accuracy_gates(
-        copied=[database_file],
-        schema=inspect_case_database_schema(destination),
-        restored=True,
-        hash_verified=hashes.get("sha256") == source_hashes.get("sha256"),
-        trusted_diff=trusted_diff,
-        evidence_manifest=backup_evidence_manifest,
-        continuity_manifest=continuity_manifest,
-        report_grade_validation_plan=report_grade_plan,
+        hash_verified=hash_verified,
     )
     return payload
+
+
+def _attach_report_grade_evidence(
+    payload: dict[str, object],
+    *,
+    source_database: str,
+    backup_manifest_path: str,
+    files: list[dict[str, object]],
+    restored_database: str,
+    trusted_diff: Mapping[str, object],
+    restored: bool,
+    hash_verified: bool,
+) -> None:
+    """Add the evidence and continuity manifests, the report-grade plan and the resulting gates."""
+    evidence_manifest = build_backup_restore_evidence_manifest(
+        payload,
+        trusted_diff=trusted_diff,
+        restored=restored,
+        hash_verified=hash_verified,
+    )
+    continuity_manifest = build_backup_restore_continuity_manifest(
+        command=payload["command"],
+        source_database=source_database,
+        backup_manifest_path=backup_manifest_path,
+        files=files,
+        schema=payload["schema"],
+        migration_readiness=payload["migration_readiness"],
+        restored_database=restored_database,
+        hash_verified=hash_verified,
+    )
+    payload["backup_restore_evidence_manifest"] = evidence_manifest
+    payload["backup_restore_evidence_manifest_hash"] = evidence_manifest["manifest_hash"]
+    payload["backup_restore_evidence_matrix_hash"] = evidence_manifest["rehearsal_evidence_matrix_hash"]
+    payload["backup_restore_continuity_manifest"] = continuity_manifest
+    payload["backup_restore_continuity_manifest_hash"] = continuity_manifest["manifest_hash"]
+    payload["rehearsal_evidence_slots"] = evidence_manifest["rehearsal_evidence_slots"]
+    plan = build_backup_restore_report_grade_validation_plan(
+        payload=payload,
+        evidence_manifest=evidence_manifest,
+        continuity_manifest=continuity_manifest,
+        trusted_diff=trusted_diff,
+        restored=restored,
+        hash_verified=hash_verified,
+    )
+    payload["backup_restore_report_grade_validation_plan"] = plan
+    payload["backup_restore_report_grade_validation_plan_hash"] = plan["validation_plan_hash"]
+    payload["backup_restore_report_grade_ready_slot_count"] = plan["ready_slot_count"]
+    payload["backup_restore_report_grade_blocking_slot_count"] = plan["blocking_slot_count"]
+    payload["blockers"] = sorted({*payload["blockers"], *plan["blockers"]})
+    payload["core_accuracy_gates"] = backup_restore_core_accuracy_gates(
+        copied=files,
+        schema=payload["schema"],
+        restored=restored,
+        hash_verified=hash_verified,
+        trusted_diff=trusted_diff,
+        evidence_manifest=evidence_manifest,
+        continuity_manifest=continuity_manifest,
+        report_grade_validation_plan=plan,
+    )
 
 
 def inspect_case_database_schema(path: Path) -> dict[str, object]:

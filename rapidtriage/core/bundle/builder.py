@@ -1,0 +1,288 @@
+"""Writes the submission bundle folder and its archive."""
+
+from __future__ import annotations
+
+import datetime as dt
+import zipfile
+from collections.abc import Mapping, Sequence
+from functools import partial
+from pathlib import Path
+
+from ..audit import keep_previous_version
+from ..case import load_case_payload
+from ..case_report import build_case_report_markdown, write_case_report_exports
+from ..docs import write_result
+from ..submission import (
+    REPORT_MAX_ITEMS,
+    build_submission_manifest,
+    compute_hashes,
+    missing_submission_message,
+)
+from .constants import BundleError
+from .court_exhibit import build_court_exhibit_index
+from .readiness import build_submission_readiness_matrix
+from .reviewer_html import render_reviewer_html
+from .tamper_evident import build_tamper_evident_audit_bundle
+
+
+def _member_manifest(
+    manifest: Mapping[str, object],
+    submission_readiness: Mapping[str, object],
+    *,
+    attribution: Mapping[str, str],
+    output_dir: Path,
+    zip_path: Path,
+    bundle_manifest_path: Path,
+    court_exhibit_path: Path,
+    outputs: Mapping[str, str],
+) -> dict[str, object]:
+    """The manifest stored inside the archive, which cannot carry the archive's own hash."""
+    summary = manifest.get("summary") if isinstance(manifest.get("summary"), Mapping) else {}
+    return {
+        "command": "bundle-member-manifest",
+        "manifest_role": "in-archive-member",
+        "manifest_scope": "pre-archive-member-list",
+        "archive_hash_policy": "detached-external-manifest-only",
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        **attribution,
+        "case_id": manifest.get("case_id", ""),
+        "output_dir": str(output_dir),
+        "archive": str(zip_path),
+        "archive_hashes": {},
+        "archive_hashes_status": "omitted-from-zip-to-avoid-self-referential-hash",
+        "external_authoritative_manifest": str(bundle_manifest_path),
+        "summary": {
+            "hashed_item_count": summary.get("hashed_item_count", 0),
+            "skipped_count": summary.get("skipped_count", 0),
+        },
+        "outputs": outputs,
+        "submission_readiness_matrix_hash": submission_readiness["matrix_hash"],
+        "submission_readiness_state": {
+            "profile_version": submission_readiness["profile_version"],
+            "ready_for_court_report": submission_readiness["ready_for_court_report"],
+            "external_evidence_required": submission_readiness["external_evidence_required"],
+            "blockers": submission_readiness["blockers"],
+            "archive_hash_scope": "detached-external-manifest-only",
+        },
+        "custody_note": "Reviewer bundle contains review metadata, selected evidence hashes, and report drafts; it does not include the original evidence image.",
+        "court_exhibit_package": {
+            "index": str(court_exhibit_path),
+            "status": "review-package-ready",
+            "note": "Use the exhibit index with the archive SHA256; original evidence images remain outside this bundle.",
+        },
+    }
+
+
+def build_submission_bundle(
+    *,
+    case_json: Path,
+    output_dir: Path,
+    allowed_roots: Sequence[Path],
+    include_all: bool = False,
+    max_items: int = REPORT_MAX_ITEMS,
+    title: str | None = None,
+    case_payload: Mapping[str, object] | None = None,
+    generated_by: str | None = None,
+    history_dir: Path | None = None,
+) -> dict[str, object]:
+    """Reviewer bundle of the case's report candidates.
+
+    ``case_payload`` is the review payload to submit when it is not only the
+    case JSON (a run's bookmarks plus its case-DB review marks); ``case_json``
+    is read otherwise and recorded either way. A report candidate the
+    manifest cannot carry stops the bundle (:class:`BundleError`).
+
+    ``generated_by`` (the web server's actor) is recorded in the bundle audit and
+    manifests. With ``history_dir`` an existing bundle folder and archive move into
+    ``history_dir/<UTC time>/`` first (the result's ``previous_version``) instead of
+    being overwritten."""
+    case_json = case_json.expanduser().resolve()
+    output_dir = output_dir.expanduser().resolve()
+    if case_payload is None:
+        case_payload = load_case_payload(case_json)
+    manifest = build_submission_manifest(
+        case_payload,
+        allowed_roots=allowed_roots,
+        include_all=include_all,
+        max_items=max_items,
+    )
+    missing = missing_submission_message(manifest)
+    if missing:
+        raise BundleError(missing)
+    zip_path = output_dir.with_suffix(".zip")
+    previous_version = keep_previous_version([output_dir, zip_path], history_dir, move=True) if history_dir else None
+    attribution = {"generated_by": generated_by} if generated_by else {}
+    output_dir.mkdir(parents=True, exist_ok=True)
+    manifest_path = output_dir / "rapidtriage-submission-manifest.json"
+    selected_path = output_dir / "rapidtriage-selected-evidence.json"
+    report_path = output_dir / "rapidtriage-case-report.md"
+    reviewer_path = output_dir / "rapidtriage-reviewer.html"
+    audit_path = output_dir / "rapidtriage-bundle-audit.json"
+    bundle_manifest_path = output_dir / "rapidtriage-bundle-manifest.json"
+    court_exhibit_path = output_dir / "rapidtriage-court-exhibit-index.json"
+    tamper_audit_path = output_dir / "rapidtriage-tamper-evident-audit-bundle.json"
+    submission_readiness_path = output_dir / "rapidtriage-submission-readiness.json"
+
+    write_result(manifest, manifest_path)
+    selected = build_selected_evidence_list(manifest)
+    write_result(selected, selected_path)
+    report_markdown = build_case_report_markdown(
+        run_summary={},
+        case_payload=case_payload,
+        submission_manifest=manifest,
+        metadata={"title": title or case_payload.get("title") or "RapidTriage submission bundle"},
+    )
+    report_exports = write_case_report_exports(report_markdown, report_path, generated_by=generated_by)
+    reviewer_path.write_text(render_reviewer_html(manifest, selected, report_markdown), encoding="utf-8")
+    audit = {
+        "command": "bundle",
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        **attribution,
+        "case_json": str(case_json),
+        "output_dir": str(output_dir),
+        "allowed_roots": [str(root.expanduser().resolve()) for root in allowed_roots],
+        "integrity_note": "The bundle archive hash is stored in rapidtriage-bundle-manifest.json after ZIP creation.",
+        "outputs": {
+            "manifest": str(manifest_path),
+            "selected_evidence": str(selected_path),
+            "report": report_exports["md"],
+            "report_html": report_exports["html"],
+            "report_docx": report_exports["docx"],
+            "report_pdf": report_exports["pdf"],
+            "report_export_manifest": report_exports["manifest"],
+            "reviewer": str(reviewer_path),
+            "court_exhibit_index": str(court_exhibit_path),
+            "tamper_evident_audit_bundle": str(tamper_audit_path),
+            "submission_readiness": str(submission_readiness_path),
+            "bundle_manifest": str(bundle_manifest_path),
+        },
+    }
+    write_result(audit, audit_path)
+    review_outputs = [
+        ("submission_manifest", manifest_path),
+        ("selected_evidence", selected_path),
+        ("report_markdown", Path(report_exports["md"])),
+        ("report_html", Path(report_exports["html"])),
+        ("report_docx", Path(report_exports["docx"])),
+        ("report_pdf", Path(report_exports["pdf"])),
+        ("report_export_manifest", Path(report_exports["manifest"])),
+        ("reviewer_html", reviewer_path),
+    ]
+    court_exhibit_index = build_court_exhibit_index(
+        manifest=manifest,
+        selected=selected,
+        output_paths=[
+            *review_outputs,
+            ("bundle_audit", audit_path),
+        ],
+    )
+    write_result(court_exhibit_index, court_exhibit_path)
+    tamper_audit_bundle = build_tamper_evident_audit_bundle(
+        output_paths=[
+            *review_outputs,
+            ("court_exhibit_index", court_exhibit_path),
+            ("bundle_audit", audit_path),
+        ],
+    )
+    write_result(tamper_audit_bundle, tamper_audit_path)
+    build_readiness = partial(
+        build_submission_readiness_matrix,
+        manifest=manifest,
+        selected=selected,
+        report_exports=report_exports,
+        court_exhibit_index=court_exhibit_index,
+        tamper_audit_bundle=tamper_audit_bundle,
+        archive_path=zip_path,
+        bundle_manifest_path=bundle_manifest_path,
+    )
+    submission_readiness = build_readiness(archive_hashes={})
+    write_result(submission_readiness, submission_readiness_path)
+    preliminary_manifest = _member_manifest(
+        manifest,
+        submission_readiness,
+        attribution=attribution,
+        output_dir=output_dir,
+        zip_path=zip_path,
+        bundle_manifest_path=bundle_manifest_path,
+        court_exhibit_path=court_exhibit_path,
+        outputs=audit["outputs"] | {"audit": str(audit_path), "archive": str(zip_path)},
+    )
+    write_result(preliminary_manifest, bundle_manifest_path)
+    with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for path in (
+            *(path for _, path in review_outputs),
+            court_exhibit_path,
+            tamper_audit_path,
+            submission_readiness_path,
+            audit_path,
+            bundle_manifest_path,
+        ):
+            archive.write(path, path.name)
+    integrity = compute_hashes(zip_path)
+    submission_readiness = build_readiness(archive_hashes=integrity)
+    write_result(submission_readiness, submission_readiness_path)
+    bundle_manifest = {
+        **preliminary_manifest,
+        "command": "bundle",
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "case_id": manifest.get("case_id", ""),
+        "output_dir": str(output_dir),
+        "archive": str(zip_path),
+        "archive_hashes": integrity,
+        "outputs": {
+            "manifest": str(manifest_path),
+            "selected_evidence": str(selected_path),
+            "report": report_exports["md"],
+            "report_html": report_exports["html"],
+            "report_docx": report_exports["docx"],
+            "report_pdf": report_exports["pdf"],
+            "report_export_manifest": report_exports["manifest"],
+            "reviewer": str(reviewer_path),
+            "court_exhibit_index": str(court_exhibit_path),
+            "tamper_evident_audit_bundle": str(tamper_audit_path),
+            "submission_readiness": str(submission_readiness_path),
+            "audit": str(audit_path),
+            "bundle_manifest": str(bundle_manifest_path),
+            "archive": str(zip_path),
+        },
+        "submission_readiness_matrix_hash": submission_readiness["matrix_hash"],
+        "submission_readiness_matrix": submission_readiness,
+        "detached_signature_slots": submission_readiness["detached_signature_slots"],
+        "source_hash_completeness": submission_readiness["source_hash_completeness"],
+        "report_reproducibility_profile": submission_readiness["report_reproducibility_profile"],
+        "citation_external_verification": submission_readiness["citation_external_verification"],
+    }
+    write_result(bundle_manifest, bundle_manifest_path)
+    if history_dir is not None:
+        return {**bundle_manifest, "previous_version": str(previous_version) if previous_version else None}
+    return bundle_manifest
+
+
+def build_selected_evidence_list(manifest: Mapping[str, object]) -> dict[str, object]:
+    items = manifest.get("items") if isinstance(manifest.get("items"), list) else []
+    selected = []
+    for item in items:
+        if not isinstance(item, Mapping):
+            continue
+        evidence = item.get("evidence") if isinstance(item.get("evidence"), Mapping) else {}
+        review = item.get("review") if isinstance(item.get("review"), Mapping) else {}
+        selected.append(
+            {
+                "bookmark_id": item.get("bookmark_id", ""),
+                "summary": item.get("summary", ""),
+                "path": evidence.get("path", ""),
+                "size": evidence.get("size", 0),
+                "hashes": evidence.get("hashes", {}),
+                "review": review,
+                "tags": item.get("tags", []),
+                "note": item.get("note", ""),
+                "reference": item.get("reference", {}),
+                "modified_at": evidence.get("modified_at", ""),
+                "hash_status": "hashed" if evidence.get("hashes") else "missing",
+            }
+        )
+    return {
+        "command": "selected-evidence",
+        "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "items": selected,
+    }
