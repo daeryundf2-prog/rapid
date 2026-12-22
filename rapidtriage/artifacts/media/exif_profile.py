@@ -248,8 +248,9 @@ def gps_altitude_to_meters(value: object, ref: object) -> float | None:
     altitude = rational_to_float(value)
     if altitude is None:
         return None
-    ref_value = rational_to_float(ref)
-    if ref_value == 1:
+    # WHY: GPSAltitudeRef is one BYTE, which Pillow returns as bytes. In the Exif 3.0 specification 1 and 3 are below the reference surface.
+    ref_value = ref[0] if isinstance(ref, (bytes, bytearray)) and ref else rational_to_float(ref)
+    if ref_value in {1, 3}:
         altitude *= -1
     return round(altitude, 3)
 

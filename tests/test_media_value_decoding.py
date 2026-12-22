@@ -122,6 +122,13 @@ class ExifMeaningTests(unittest.TestCase):
         self.assertEqual(exif_profile.gps_altitude_to_meters((255, 10), 1), -25.5)
         self.assertEqual(exif_profile.gps_altitude_to_meters((255, 10), 0), 25.5)
 
+    def test_altitude_reference_is_a_byte(self) -> None:
+        """GPSAltitudeRef (tag 5) is one BYTE; Pillow returns it as ``bytes``. Exif 3.0 (CIPA DC-008-2023): 0 and 2
+        are at or above, 1 and 3 below the reference surface."""
+        for ref, expected in ((b"\x00", 25.0), (b"\x01", -25.0), (b"\x02", 25.0), (b"\x03", -25.0), (3, -25.0), (b"", 25.0), (None, 25.0)):
+            with self.subTest(ref=ref):
+                self.assertEqual(exif_profile.gps_altitude_to_meters(25.0, ref), expected)
+
     def test_half_a_position_is_not_a_map_marker(self) -> None:
         data = build_tiff("<", [], None, [(1, 2, "N"), (2, 5, [(37, 1), (0, 1), (0, 1)])])
         profile = exif_profile.build_native_exif_profile({"exif": tiff.parse_tiff_exif(data, 0, len(data))}, label="x")
