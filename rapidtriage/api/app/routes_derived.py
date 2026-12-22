@@ -34,28 +34,73 @@ from .helpers import get_named_output, get_output_path
 from .jsonl_records import iter_records_at
 
 
+def _source(store: RunJobStore, run_id: str) -> tuple[dict[str, object], str]:
+    scope = run_scope(store, run_id, require_ready=False)
+    sources = derived_sources(scope.output_dir)
+    if not sources:
+        raise HTTPException(status_code=409, detail=NO_SOURCE_REASON)
+    return sources[0], str(Path(scope.output_dir).resolve())
+
+
+def _index(source: dict[str, object], run_key: str, table: str) -> TableIndex:
+    path = Path(str(source["directory"])) / f"{table}.jsonl"
+    try:
+        size = path.stat().st_size
+    except OSError as exc:
+        raise HTTPException(status_code=409, detail="통합 보기 표 파일을 읽을 수 없습니다. 통합 보기 분석을 다시 실행하세요") from exc
+    if size > TABLE_MAX_BYTES:
+        raise HTTPException(status_code=409, detail=f"통합 보기 표 파일({size // (1024 * 1024):,} MB)이 읽기 한도를 넘습니다")
+    try:
+        return TABLE_INDEX_CACHE.get(run_key, str(source["analysis_id"]), table, path)
+    except OSError as exc:
+        raise HTTPException(status_code=409, detail="통합 보기 표 파일을 읽을 수 없습니다") from exc
+
+
+def value_graph(store: RunJobStore, run_id: str, table: str, value: str, max_nodes: int) -> dict[str, object]:
+    """The value, its sample rows and the other values on those rows."""
+    require_table(table)
+    text = value.strip()
+    if not text or len(text) > MAX_VALUE_CHARS:
+        raise HTTPException(status_code=422, detail=f"value(정규화 값)는 1~{MAX_VALUE_CHARS}자여야 합니다")
+    if not GRAPH_MIN_NODES <= max_nodes <= GRAPH_MAX_NODES:
+        raise HTTPException(
+            status_code=422, detail=f"max_nodes는 {GRAPH_MIN_NODES}~{GRAPH_MAX_NODES} 사이여야 합니다"
+        )
+    source, run_key = _source(store, run_id)
+    index = _index(source, run_key, table)
+    summary = source["summary"] if isinstance(source["summary"], dict) else {}
+    analysis_kinds = summary.get("analysis_kinds") if isinstance(summary.get("analysis_kinds"), dict) else {}
+    position = index.position.get(text)
+    if position is None:
+        raise HTTPException(status_code=404, detail="이 통합 보기 표에 없는 값입니다 (정규화 값으로 요청하세요)")
+    center = index.rows_at([position])[0]
+    samples = [sample for sample in center.get("samples") or [] if isinstance(sample, dict)]
+    output_dir = Path(run_key)
+
+    def read_artifacts(kind: str, indices):
+        name = f"artifacts_{kind}"
+        return iter_records_at(store.read_output(run_id, name), get_output_path(store, run_id, name), indices)
+
+    rows = read_sample_rows(
+        samples,
+        read_artifacts=read_artifacts,
+        files_payload=lambda: get_named_output(store, run_id, "files"),
+        output_dir=output_dir,
+    )
+    indexes = {}
+    for other in TABLES:
+        try:
+            indexes[other] = index if other == table else _index(source, run_key, other)
+        except HTTPException:
+            indexes[other] = None  # missing / oversized table: its values show without a count
+    graph = build_graph(
+        table=table, center=center, rows=rows, indexes=indexes, analysis_kinds=analysis_kinds, max_nodes=max_nodes
+    )
+    return {"run_id": run_id, "table": table, "label": TABLE_LABELS[table], "source": source_info(source), **graph}
+
+
 def build_derived_router(store: RunJobStore) -> APIRouter:
     router = APIRouter()
-
-    def _source(run_id: str) -> tuple[dict[str, object], str]:
-        scope = run_scope(store, run_id, require_ready=False)
-        sources = derived_sources(scope.output_dir)
-        if not sources:
-            raise HTTPException(status_code=409, detail=NO_SOURCE_REASON)
-        return sources[0], str(Path(scope.output_dir).resolve())
-
-    def _index(source: dict[str, object], run_key: str, table: str) -> TableIndex:
-        path = Path(str(source["directory"])) / f"{table}.jsonl"
-        try:
-            size = path.stat().st_size
-        except OSError as exc:
-            raise HTTPException(status_code=409, detail="통합 보기 표 파일을 읽을 수 없습니다. 통합 보기 분석을 다시 실행하세요") from exc
-        if size > TABLE_MAX_BYTES:
-            raise HTTPException(status_code=409, detail=f"통합 보기 표 파일({size // (1024 * 1024):,} MB)이 읽기 한도를 넘습니다")
-        try:
-            return TABLE_INDEX_CACHE.get(run_key, str(source["analysis_id"]), table, path)
-        except OSError as exc:
-            raise HTTPException(status_code=409, detail="통합 보기 표 파일을 읽을 수 없습니다") from exc
 
     @router.get("/api/runs/{run_id}/derived")
     def get_derived(run_id: str) -> dict[str, object]:
@@ -99,7 +144,7 @@ def build_derived_router(store: RunJobStore) -> APIRouter:
         Credentials rows carry the masked value, its length and SHA-256 only."""
         require_table(table)
         query = parse_query(q, kind, sort, limit, after)
-        source, run_key = _source(run_id)
+        source, run_key = _source(store, run_id)
         index = _index(source, run_key, table)
         rows, matched, next_cursor = page_rows(index, query, analysis_id=str(source["analysis_id"]))
         return {
@@ -127,7 +172,7 @@ def build_derived_router(store: RunJobStore) -> APIRouter:
         text = value.strip()
         if not text or len(text) > MAX_VALUE_CHARS:
             raise HTTPException(status_code=422, detail=f"value(정규화 값)는 1~{MAX_VALUE_CHARS}자여야 합니다")
-        source, run_key = _source(run_id)
+        source, run_key = _source(store, run_id)
         index = _index(source, run_key, table)
         summary = source["summary"] if isinstance(source["summary"], dict) else {}
         analysis_kinds = summary.get("analysis_kinds") if isinstance(summary.get("analysis_kinds"), dict) else {}
@@ -156,44 +201,6 @@ def build_derived_router(store: RunJobStore) -> APIRouter:
         ``scope`` | ``analysis_id``), a value node ``table``, ``normalized``, ``count`` and
         ``in_table``. ``value`` missing / too long or ``max_nodes`` out of range is a Korean 422; an
         unknown value is a 404."""
-        require_table(table)
-        text = value.strip()
-        if not text or len(text) > MAX_VALUE_CHARS:
-            raise HTTPException(status_code=422, detail=f"value(정규화 값)는 1~{MAX_VALUE_CHARS}자여야 합니다")
-        if not GRAPH_MIN_NODES <= max_nodes <= GRAPH_MAX_NODES:
-            raise HTTPException(
-                status_code=422, detail=f"max_nodes는 {GRAPH_MIN_NODES}~{GRAPH_MAX_NODES} 사이여야 합니다"
-            )
-        source, run_key = _source(run_id)
-        index = _index(source, run_key, table)
-        summary = source["summary"] if isinstance(source["summary"], dict) else {}
-        analysis_kinds = summary.get("analysis_kinds") if isinstance(summary.get("analysis_kinds"), dict) else {}
-        position = index.position.get(text)
-        if position is None:
-            raise HTTPException(status_code=404, detail="이 통합 보기 표에 없는 값입니다 (정규화 값으로 요청하세요)")
-        center = index.rows_at([position])[0]
-        samples = [sample for sample in center.get("samples") or [] if isinstance(sample, dict)]
-        output_dir = Path(run_key)
-
-        def read_artifacts(kind: str, indices):
-            name = f"artifacts_{kind}"
-            return iter_records_at(store.read_output(run_id, name), get_output_path(store, run_id, name), indices)
-
-        rows = read_sample_rows(
-            samples,
-            read_artifacts=read_artifacts,
-            files_payload=lambda: get_named_output(store, run_id, "files"),
-            output_dir=output_dir,
-        )
-        indexes = {}
-        for other in TABLES:
-            try:
-                indexes[other] = index if other == table else _index(source, run_key, other)
-            except HTTPException:
-                indexes[other] = None  # missing / oversized table: its values show without a count
-        graph = build_graph(
-            table=table, center=center, rows=rows, indexes=indexes, analysis_kinds=analysis_kinds, max_nodes=max_nodes
-        )
-        return {"run_id": run_id, "table": table, "label": TABLE_LABELS[table], "source": source_info(source), **graph}
+        return value_graph(store, run_id, table, value, max_nodes)
 
     return router

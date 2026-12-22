@@ -503,7 +503,7 @@ class ReviewToolsApiTests(unittest.TestCase):
         missing_table_db = Path(self.temp.name) / "missing-history-table.db"
         missing_table_db.touch()
         with patch(
-            "rapidtriage.api.app.routes_review_tools.canonical_run_case",
+            "rapidtriage.api.app.routes_review_tools.row_context.canonical_run_case",
             return_value=(missing_table_db, self.handle["case_id"]),
         ):
             failed = self.client.get(url, params=params)

@@ -158,7 +158,7 @@ def clear_caches() -> None:
     fs_tree.clear_fs_index_cache()
     artifact_filter._KIND_MATCHES.clear()
     tree._KEY_CACHE.clear()
-    routes_runs._TIMELINE_HISTOGRAM_CACHE.clear()
+    routes_runs.timeline._TIMELINE_HISTOGRAM_CACHE.clear()
     invalidate_output_json_cache()
 
 
@@ -321,7 +321,7 @@ class RowIndexDifferentialTests(unittest.TestCase):
             for ceiling in (3, 50):
                 with self.subTest(ceiling=ceiling):
                     with (
-                        mock.patch.object(routes_runs, "PREFETCH_ROWS_MAX", ceiling),
+                        mock.patch.object(routes_runs.files, "PREFETCH_ROWS_MAX", ceiling),
                         mock.patch.object(json_rows, "json", wraps=json) as decoder,
                         mock.patch.object(run.store, "read_output", wraps=run.store.read_output) as full,
                     ):
@@ -343,7 +343,7 @@ class RowIndexDifferentialTests(unittest.TestCase):
         run = self.make_run(encode({"events": []}), encode(files, crlf=True, final_break=False), "restrictions")
         queries = [f"path_prefix=test&limit=3&offset={offset}{extra}" for offset in (0, 3, 5, 70, 71, 150)
                    for extra in ("", "&category=documents", "&category=images&view=list")]
-        with mock.patch.object(routes_runs, "PREFETCH_ROWS_MAX", 5):
+        with mock.patch.object(routes_runs.files, "PREFETCH_ROWS_MAX", 5):
             self.assert_same_pages(run, "files", queries)
         with indexed(True):
             status, page = run.get("files", "path_prefix=test&limit=3&offset=3&category=documents")
@@ -626,7 +626,12 @@ class RevisionTests(unittest.TestCase):
         def stale_index(path: Path) -> JsonRowIndex:
             return stale["timeline" if "timeline" in Path(path).name else "files"]  # type: ignore[return-value]
 
-        with indexed(True), mock.patch.object(routes_runs, "large_output_index", stale_index):
+        with (
+            indexed(True),
+            mock.patch.object(routes_runs.files, "large_output_index", stale_index),
+            mock.patch.object(routes_runs.indexed_page, "large_output_index", stale_index),
+            mock.patch.object(routes_runs.timeline, "large_output_index", stale_index),
+        ):
             for (endpoint, query), expected in fresh.items():
                 self.assertEqual(self.run.get(endpoint, query), expected, (endpoint, query))
 
@@ -648,8 +653,8 @@ class RevisionTests(unittest.TestCase):
         self.assertEqual(tree.read_output_key(path, "summary")["candidate_count"], 9)
 
     def test_timeline_histogram_is_built_once_per_revision_and_query(self) -> None:
-        build_histogram = routes_runs.build_timeline_histogram
-        with mock.patch.object(routes_runs, "build_timeline_histogram", wraps=build_histogram) as build:
+        build_histogram = routes_runs.timeline.build_timeline_histogram
+        with mock.patch.object(routes_runs.timeline, "build_timeline_histogram", wraps=build_histogram) as build:
             first = self.run.get("timeline-histogram")
             self.assertEqual(first[0], 200)
             self.assertEqual(self.run.get("timeline-histogram"), first)

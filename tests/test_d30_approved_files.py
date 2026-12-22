@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from rapidtriage.api.app.models import RunCreateRequest
-from rapidtriage.api.app.routes_runs import check_retry_paths, run_request_from_body
+from rapidtriage.api.app.run_inputs import check_retry_paths, run_request_from_body
 from rapidtriage.core.jobs import RunJob, RunJobStore, RunRequest, execute_run_request
 
 

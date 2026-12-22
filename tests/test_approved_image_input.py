@@ -75,7 +75,7 @@ class ApprovedImageTests(unittest.TestCase):
 
     def test_approved_segment_spelling_opens_once_on_case_insensitive_storage(self):
         from rapidtriage.api.app.models import RunCreateRequest
-        from rapidtriage.api.app.routes_runs import run_request_from_body
+        from rapidtriage.api.app.run_inputs import run_request_from_body
         from rapidtriage.core.run.approved_image import approved_image
 
         with tempfile.TemporaryDirectory() as tmp:

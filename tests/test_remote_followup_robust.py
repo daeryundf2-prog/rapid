@@ -259,7 +259,7 @@ class RunWaitShutdownTests(_Sandbox):
             return lambda: restored.append(True)
 
         app = create_app(self.store, auth_token=TOKEN)
-        with mock.patch("rapidtriage.api.app.factory.chain_stop_signals", side_effect=chain):
+        with mock.patch("rapidtriage.api.app.factory.application.chain_stop_signals", side_effect=chain):
             with TestClient(app, headers={"X-RapidTriage-Token": TOKEN}) as client:
                 self.assertEqual(len(hooks), 1)
                 self.assertFalse(app.state.run_waits.released)
