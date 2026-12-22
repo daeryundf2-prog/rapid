@@ -1,0 +1,213 @@
+"""Run review payload, submission manifest, case report and their audit records."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+from fastapi import HTTPException
+
+from ....core.audit import audit_path_for, write_audit_record
+from ....core.case import CaseBookmarkError, build_empty_case_payload, load_case_payload
+from ....core.case_db.case_memory import case_memory_markdown, case_memory_report
+from ....core.case_db.run_locator import canonical_run_case
+from ....core.case_report import build_case_report_markdown, case_report_export_paths
+from ....core.jobs import RunJobStore
+from ....core.review_submission import review_mark_bookmarks, with_review_marks
+from ....core.submission import build_submission_manifest, missing_submission_message
+from ..dashboard import apply_case_notes_to_report_metadata
+from ..helpers import (
+    allowed_source_roots,
+    default_case_path,
+    default_submission_manifest_path,
+    get_job,
+    model_to_dict,
+    run_not_finished_message,
+    run_output_dir_or_none,
+    served_run_output_dir,
+)
+from ..memory_sources import RunRows, check_source
+from ..models import CaseReportCreateRequest
+from ..previews import write_json_file
+
+
+def load_case_payload_or_empty(case_path: Path) -> dict[str, object]:
+    """Return the stored case payload, or an empty review payload when no
+    bookmarks exist yet — a run-summary report/manifest is still valid."""
+    if not case_path.is_file():
+        return build_empty_case_payload(case_path, case_id=None, title=None)
+    try:
+        return load_case_payload(case_path)
+    except CaseBookmarkError as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+
+
+def load_run_review_payload(store: RunJobStore, run_id: str) -> dict[str, object]:
+    """The run's review decisions as one case payload: the case-JSON bookmarks
+    plus every active review mark of the run's canonical case DB (the V2
+    review board) — the payload every submission output reads, so the review
+    counts, the manifest, the report and the bundle name the same items."""
+    job = get_job(store, run_id)
+    if job.summary is None:
+        raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+    case_payload = load_case_payload_or_empty(default_case_path(store, run_id))
+    database, case_id = canonical_run_case(job.summary, run_id)
+    outputs = job.summary.get("outputs")
+    marks = review_mark_bookmarks(
+        database,
+        case_id,
+        outputs if isinstance(outputs, Mapping) else {},
+        output_dir=served_run_output_dir(job),
+    )
+    return with_review_marks(case_payload, marks) if marks else case_payload
+
+
+def build_run_submission_manifest(
+    store: RunJobStore,
+    run_id: str,
+    *,
+    include_all: bool,
+    max_items: int,
+    case_payload: Mapping[str, object] | None = None,
+) -> dict[str, object]:
+    job = get_job(store, run_id)
+    if job.summary is None:
+        raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+    try:
+        return build_submission_manifest(
+            case_payload if case_payload is not None else load_run_review_payload(store, run_id),
+            allowed_roots=allowed_source_roots(job.summary, job=job),
+            include_all=include_all,
+            max_items=max_items,
+        )
+    except OSError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+
+
+@dataclass(frozen=True, slots=True)
+class CaseReportDraft:
+    """Case report markdown and how many marked review items it carries."""
+
+    markdown: str
+    tagged_rows: int
+
+
+def build_run_case_report(
+    store: RunJobStore,
+    run_id: str,
+    request: CaseReportCreateRequest,
+) -> CaseReportDraft:
+    """Case report markdown of the run's review payload.
+
+    Refuses (409, Korean list of the items and reasons) while any report
+    candidate cannot be carried: a report never leaves a marked item out."""
+    job = get_job(store, run_id)
+    if job.summary is None:
+        raise HTTPException(status_code=409, detail=run_not_finished_message(job))
+    case_path = default_case_path(store, run_id)
+    case_payload = load_run_review_payload(store, run_id)
+    manifest = build_run_submission_manifest(
+        store,
+        run_id,
+        include_all=request.include_all,
+        max_items=request.max_items,
+        case_payload=case_payload,
+    )
+    manifest_path = default_submission_manifest_path(store, run_id)
+    write_json_file(manifest_path, manifest)
+    write_submission_audit(
+        store,
+        run_id,
+        manifest_path,
+        include_all=request.include_all,
+        max_items=request.max_items,
+    )
+    missing = missing_submission_message(manifest)
+    if missing:
+        raise HTTPException(status_code=409, detail=missing)
+    # 접수 dashboard case notes fill an empty 분석자 / 범위 (explicit request fields win).
+    metadata = apply_case_notes_to_report_metadata(dict(model_to_dict(request)), case_path.parent)
+    markdown = build_case_report_markdown(
+        run_summary=job.summary,
+        case_payload=case_payload,
+        submission_manifest=manifest,
+        metadata=metadata,
+    )
+    if request.include_case_memory:
+        markdown = markdown.rstrip("\n") + "\n\n" + run_case_memory_appendix(store, run_id, job.summary) + "\n"
+    bookmarks = case_payload.get("bookmarks")
+    return CaseReportDraft(markdown, len(bookmarks) if isinstance(bookmarks, list) else 0)
+
+
+def run_case_memory_appendix(store: RunJobStore, run_id: str, summary: Mapping[str, object]) -> str:
+    """The report's "분석 메모(참고)" appendix: who noted what when, facts apart from interpretation.
+
+    Every cited row is read again from the run output (digest and current verdict); a changed
+    row or verdict is listed as a warning. Read-only: no case DB yet means no notes."""
+    database_path, case_id = canonical_run_case(summary, run_id)
+    report: dict[str, object] = {"entries": [], "closed_counts": {}, "warnings": [], "rows_rechecked": True}
+    if database_path.is_file():
+        rows = RunRows(store, run_id, run_output_dir_or_none(get_job(store, run_id)))
+        connection = sqlite3.connect(f"{database_path.as_uri()}?mode=ro", uri=True)
+        try:
+            report = case_memory_report(connection, case_id, check_row=lambda source: check_source(rows, source))
+        except sqlite3.Error as exc:
+            raise HTTPException(status_code=400, detail=f"케이스 DB를 읽을 수 없습니다: {exc}") from exc
+        finally:
+            connection.close()
+    return case_memory_markdown(report)
+
+
+def run_review_input_files(store: RunJobStore, run_id: str) -> list[tuple[str, Path]]:
+    """The review stores a submission reads: the case JSON and the run's case DB."""
+    job = get_job(store, run_id)
+    inputs = [("case-json", default_case_path(store, run_id))]
+    if job.summary is not None:
+        inputs.append(("case-db", canonical_run_case(job.summary, run_id)[0]))
+    return inputs
+
+
+def write_submission_audit(
+    store: RunJobStore,
+    run_id: str,
+    manifest_path: Path,
+    *,
+    include_all: bool,
+    max_items: int,
+) -> None:
+    write_audit_record(
+        audit_path_for(manifest_path),
+        command="submission-manifest",
+        options={"include_all": include_all, "max_items": max_items},
+        input_files=run_review_input_files(store, run_id),
+        output_files=[("submission-manifest", manifest_path)],
+    )
+
+
+def write_case_report_audit(
+    store: RunJobStore,
+    run_id: str,
+    report_path: Path,
+    request: CaseReportCreateRequest,
+    *,
+    generated_by: str,
+) -> None:
+    """Audit record of the case report; ``generated_by`` is the server's actor (the request's
+    ``investigator`` stays a display value beside it)."""
+    manifest_path = default_submission_manifest_path(store, run_id)
+    exports = case_report_export_paths(report_path)
+    write_audit_record(
+        audit_path_for(report_path),
+        command="case-report",
+        options={**model_to_dict(request), "generated_by": generated_by},
+        input_files=[*run_review_input_files(store, run_id), ("submission-manifest", manifest_path)],
+        output_files=[
+            ("case-report", exports["md"]),
+            ("case-report-html", exports["html"]),
+            ("case-report-docx", exports["docx"]),
+            ("case-report-pdf", exports["pdf"]),
+            ("case-report-export-manifest", exports["manifest"]),
+        ],
+    )
