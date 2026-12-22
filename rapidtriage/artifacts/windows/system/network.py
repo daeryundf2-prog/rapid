@@ -303,6 +303,7 @@ def wifi_profile_review_profile(path: Path, profile: Mapping[str, object]) -> di
             interface_guid = part
             break
     key_present = bool(profile.get("key_material_present"))
+    one_x_enabled = str(profile.get("use_one_x") or "").lower() in {"true", "1"}
     return {
         "profile_version": "wifi-profile-review-profile-v1",
         "interface_guid": interface_guid,
@@ -310,7 +311,7 @@ def wifi_profile_review_profile(path: Path, profile: Mapping[str, object]) -> di
         "credential_material_present": key_present,
         "credential_material_redacted": key_present,
         "credential_material_length": int(profile.get("key_material_length") or 0),
-        "enterprise_authentication_candidate": bool(profile.get("use_one_x")) or "802.1x" in auth or "eap" in auth,
+        "enterprise_authentication_candidate": one_x_enabled or "802.1x" in auth or "eap" in auth,
         "hidden_network": bool(profile.get("hidden_network")),
         "auto_connect": str(profile.get("connection_mode") or "").lower() == "auto",
         "mac_randomization_enabled": str(mapping_field(profile, "mac_randomization").get("enabled")).lower() == "true",

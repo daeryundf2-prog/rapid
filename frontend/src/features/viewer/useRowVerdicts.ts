@@ -45,12 +45,17 @@ export function useRowVerdicts(target: ViewerTarget | null, row: GridRow | null,
       };
     });
 
-  const markCleared = (rowKey: string) =>
-    setApplied((prev) => ({
-      key: rowKey,
-      actions: appliedTo(prev, rowKey).actions.filter((a) => !EXCLUSIVE.includes(a)),
-      cleared: EXCLUSIVE,
-    }));
+  const clearActions = (rowKey: string, clears: string[]) =>
+    setApplied((prev) => {
+      const base = appliedTo(prev, rowKey);
+      return {
+        key: rowKey,
+        actions: base.actions.filter((a) => !clears.includes(a)),
+        cleared: [...base.cleared.filter((a) => !clears.includes(a)), ...clears],
+      };
+    });
+
+  const markCleared = (rowKey: string) => clearActions(rowKey, EXCLUSIVE);
 
   /** A pressed review toggle un-presses: status back to `unreviewed` / out of the report. */
   const unmark = async (action: string) => {
@@ -60,15 +65,7 @@ export function useRowVerdicts(target: ViewerTarget | null, row: GridRow | null,
       const result = await applyReviewAction(target.runId, [row ?? targetAsGridRow(target)], undo, {
         surface: "viewer",
       });
-      setApplied((prev) => {
-        const base = appliedTo(prev, key);
-        const clears = undo === "clear-review" ? EXCLUSIVE : [action];
-        return {
-          key,
-          actions: base.actions.filter((a) => !clears.includes(a)),
-          cleared: [...base.cleared.filter((a) => !clears.includes(a)), ...clears],
-        };
-      });
+      clearActions(key, undo === "clear-review" ? EXCLUSIVE : [action]);
       announce(`표시 해제됨: ${MARK_LABELS[undo]}${storeNotice(result)}`);
     } catch (error) {
       announce(`표시 해제 실패: ${error instanceof Error ? error.message : String(error)}`);

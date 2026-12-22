@@ -196,7 +196,7 @@ def browser_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[st
     )
     citation_manifest = mapping_field(details, "browser_history_download_citation_manifest")
     storage_citation_manifest = mapping_field(details, "browser_storage_citation_manifest")
-    storage_review_profile = mapping_field(details, "browser_storage_review_profile")
+    storage_review_profile = mapping_field(details, "storage_review_profile")
 
     def context_count(key: str) -> int:
         return int(storage_review_profile.get(key) or storage_citation_manifest.get(key) or 0)
@@ -363,7 +363,7 @@ def browser_storage_inventory_functional_profile(
     inventory_count = int(details.get("storage_inventory_count") or 0)
     sensitive_count = int(details.get("sensitive_inventory_count") or 0)
     citation_manifest = mapping_field(details, "browser_storage_citation_manifest")
-    review_profile = mapping_field(details, "browser_storage_review_profile")
+    review_profile = mapping_field(details, "storage_review_profile")
     context_profile_count = int(review_profile.get("source_context_profile_count") or 0)
     extension_manifest_count = int(review_profile.get("extension_manifest_candidate_count") or 0)
     cache_signature_count = int(review_profile.get("cache_signature_candidate_count") or 0)

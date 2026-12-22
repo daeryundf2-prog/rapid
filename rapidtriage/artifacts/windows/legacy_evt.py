@@ -8,6 +8,7 @@ import struct
 from collections.abc import Iterator
 
 from ...core.filetime import plausibility
+from .._shared import find_bytes
 
 HEADER_SIZE = 48
 RECORD_HEADER_SIZE = 56
@@ -61,7 +62,7 @@ def _bounds(blob: mmap.mmap | bytes) -> tuple[int, int, int, int]:
         raise EvtFormatError("dirty-header-scan-limit")
     found = None
     offset = HEADER_SIZE
-    while (offset := blob.find(EOF_MAGIC, offset)) >= 0:
+    while (offset := find_bytes(blob, EOF_MAGIC, offset)) >= 0:
         candidate = eof_at(offset)
         if candidate is not None:
             if found is not None:

@@ -143,6 +143,8 @@ _EVIDENCE_SELECT = """
     FROM evidence_source e
 """
 
+CASES_DB_ENV = "RAPIDTRIAGE_CASES_DB"
+CASES_DB_NAME = "rapidtriage-cases.db"
 CASE_FIELDS = ("case_number", "name", "case_type", "examiner", "requester", "organization", "description", "status")
 
 
