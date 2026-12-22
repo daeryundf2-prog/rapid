@@ -88,14 +88,13 @@ def build_timeline_report(payload: Mapping[str, object]) -> str:
     lines += ["## 입력 자료", ""]
     if isinstance(inputs, dict):
         for key, title in (("files", "파일 목록"), ("docs", "문서 검색 결과"), ("artifacts", "아티팩트")):
-            rows = inputs.get(key, [])
-            lines.append(f"### {title}")
-            if isinstance(rows, list) and rows:
-                for row in rows:
-                    lines.append(f"- `{row}`")
+            rows = [str(row) for row in inputs.get(key) or []]
+            folders = sorted({str(Path(row).parent) for row in rows})
+            if len(rows) > 1 and len(folders) == 1:
+                lines.append(f"- {title}: `{folders[0]}` 폴더의 파일 {len(rows)}개")
             else:
-                lines.append("- 없음")
-            lines.append("")
+                lines += [f"- {title}: `{row}`" for row in rows] or [f"- {title}: 없음"]
+        lines.append("")
 
     lines.extend(["## 이벤트 종류별 수", ""])
     event_type_counts = summary.get("event_type_counts", {})
@@ -210,9 +209,6 @@ def timeline_report_caveat(event: Mapping[str, object]) -> str:
         bits.append(f"시간대 표기 `{timezone_label}`")
     if details.get("validation_required") is True:
         bits.append("보고 전에 원본이나 다른 도구와 대조해야 함")
-    reportability = details.get("reportability")
-    if isinstance(reportability, str) and reportability:
-        bits.append(f"상태 코드 `{reportability}`")
     limits = row_limits(details.get("blockers"))
     if limits:
         more = f" 외 {len(limits) - 3}건" if len(limits) > 3 else ""

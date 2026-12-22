@@ -8,6 +8,7 @@ from pathlib import Path
 
 from ..collector_errors import REASON_LABELS_KO, reason_next_actions
 from ..extract import extract_manifest_disabled
+from ..report_text import NO_ROWS_NOTICE
 
 __all__ = [
     "annotate_step",
@@ -57,7 +58,7 @@ def build_step_rows(
                 "provider_count": provider_count,
             },
             warning_level="notice" if provider_count == 0 else "none",
-            warning_messages=["No manifest providers were collected."] if provider_count == 0 else [],
+            warning_messages=["실행한 수집기가 없습니다."] if provider_count == 0 else [],
         ),
         annotate_step(
             {
@@ -109,7 +110,7 @@ def build_step_rows(
             },
             warning_level="notice" if timeline_count == 0 else "none",
             warning_messages=[
-                "No timeline events were produced. Confirm the source has supported timestamps/artifacts."
+                "타임라인 이벤트가 없습니다. 시각이 있는 기록이 증거에 있는지 확인하세요."
             ]
             if timeline_count == 0
             else [],
@@ -124,7 +125,7 @@ def build_step_rows(
             },
             warning_level="notice" if indicator_count == 0 else "none",
             warning_messages=[
-                "No URL, domain, IP, or hash indicators were summarized from the run outputs."
+                "URL, 도메인, IP, 해시 지표가 없습니다."
             ]
             if indicator_count == 0
             else [],
@@ -162,7 +163,7 @@ def _artifact_step(kind: str, payload: Mapping[str, object], *, output: Path) ->
         level = "failed"
         # One message, as before: the reason breakdown and the next action ride
         # along so they do not inflate ``summary.counts.validation_issues``.
-        parts = [f"{kind} parser reported {parser_error_count} isolated error(s)."]
+        parts = [f"{kind}: 파서 오류 {parser_error_count}건(나머지 처리는 계속함)."]
         if error_reasons:
             breakdown = ", ".join(
                 f"{REASON_LABELS_KO.get(str(reason), str(reason))} {count}건"
@@ -177,7 +178,7 @@ def _artifact_step(kind: str, payload: Mapping[str, object], *, output: Path) ->
         messages = [f"{kind} 수집 건너뜀: {reasons}"]
     elif artifact_count == 0:
         level = "notice"
-        messages = [f"No {kind} artifact rows were collected."]
+        messages = [f"{kind}: {NO_ROWS_NOTICE}"]
     else:
         level = "none"
         messages = []
@@ -382,7 +383,7 @@ def apply_silent_failure_verdicts(rows: list[dict[str, object]], report: Mapping
         row = by_name.get(step_name)
         if row is None:
             continue
-        message = f"무응답 실패 점검 {check_id} [{check.get('level')}]: {check.get('message')} ({check.get('detail')})"
+        message = f"누락 위험 점검: {check.get('message')} ({check.get('detail')})"
         messages = row.setdefault("warning_messages", [])
         if isinstance(messages, list) and message not in messages:
             messages.append(message)
@@ -404,7 +405,7 @@ def build_silent_failure_step(report: Mapping[str, object]) -> dict[str, object]
     messages = []
     if level != "none":
         messages.append(
-            f"Silent-failure detector found {risk_count} risk check(s) across {check_count} checks."
+            f"누락 위험 점검 {check_count}건 중 확인이 필요한 항목이 {risk_count}건 있습니다."
         )
     return annotate_step(
         {
@@ -506,9 +507,9 @@ def docs_warning_messages(payload: Mapping[str, object]) -> list[str]:
     candidate_count = int(summary.get("candidate_count", 0)) if isinstance(summary, Mapping) else 0
     match_count = int(summary.get("match_count", 0)) if isinstance(summary, Mapping) else 0
     if candidate_count == 0:
-        return ["No supported document candidates were found."]
+        return ["본문을 읽을 수 있는 문서가 없습니다."]
     if match_count == 0:
-        return ["Documents were scanned, but no configured keywords matched."]
+        return ["문서에서 설정한 키워드가 나오지 않았습니다."]
     return []
 
 
@@ -522,7 +523,7 @@ def docs_index_warning_messages(payload: Mapping[str, object]) -> list[str]:
     index = payload.get("index", {})
     document_count = int(index.get("document_count", 0)) if isinstance(index, Mapping) else 0
     if document_count == 0:
-        return ["No documents were added to the keyword index."]
+        return ["키워드 색인에 넣은 문서가 없습니다."]
     return []
 
 
@@ -542,9 +543,9 @@ def files_warning_messages(payload: Mapping[str, object]) -> list[str]:
     scanned_count = int(summary.get("scanned_file_count", 0)) if isinstance(summary, Mapping) else 0
     candidate_count = int(summary.get("candidate_count", 0)) if isinstance(summary, Mapping) else 0
     if scanned_count == 0:
-        return ["No files were scanned. Check the evidence root or mounted-image path."]
+        return ["스캔한 파일이 없습니다. 증거 경로나 마운트 위치를 확인하세요."]
     if candidate_count == 0:
-        return ["Files were scanned, but no profile-matched candidates were found."]
+        return ["스캔한 파일 중 이 분석 모드에 맞는 후보가 없습니다."]
     return []
 
 
@@ -583,23 +584,23 @@ def extract_warning_messages(
 ) -> list[str]:
     messages: list[str] = []
     if selected_count == 0:
-        messages.append("No items matched the extraction filters.")
+        messages.append("추출 조건에 맞는 항목이 없습니다.")
     if skipped_count and not extracted_count:
-        messages.append("Selected items were not extracted; review skip reasons before reporting.")
+        messages.append("선택한 항목을 하나도 추출하지 못했습니다. 보고하기 전에 건너뛴 사유를 확인하세요.")
     elif skipped_count:
-        messages.append("Some selected items were skipped during extraction.")
+        messages.append("선택한 항목 일부를 추출하지 않았습니다.")
     if "read-only" in skip_reason_counts:
-        messages.append("Extraction skipped by read-only profile.")
+        messages.append("읽기 전용이라 추출하지 않았습니다.")
     if "dry-run" in skip_reason_counts:
-        messages.append("Extraction skipped because dry run was enabled.")
+        messages.append("시험 실행이라 추출하지 않았습니다.")
     if "max-file-count" in skip_reason_counts:
-        messages.append("Extraction capped by max file count.")
+        messages.append("추출 파일 수 상한에 걸려 일부만 추출했습니다.")
     if "max-extract-size" in skip_reason_counts:
-        messages.append("Extraction capped by max extract size.")
+        messages.append("추출 크기 상한에 걸려 일부만 추출했습니다.")
     if "missing" in skip_reason_counts:
-        messages.append("Some selected source paths were missing.")
+        messages.append("선택한 원본 경로 일부를 찾을 수 없습니다.")
     if "destination-exists" in skip_reason_counts:
-        messages.append("Existing destination files were preserved; enable overwrite only when intended.")
+        messages.append("이미 있는 파일은 덮어쓰지 않았습니다.")
     return messages
 
 

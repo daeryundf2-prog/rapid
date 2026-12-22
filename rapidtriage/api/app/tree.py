@@ -24,7 +24,6 @@ from fastapi import HTTPException
 
 from ...core.ai_agent_kinds import AI_AGENT_LABELS
 from ...core.artifact_domains import (
-    ARTIFACT_DOMAIN_TABLE,
     DOMAIN_LABELS,
     artifact_type_domain,
 )
@@ -69,16 +68,6 @@ _KEY_LOCK = threading.Lock()
 
 # Rows that are pivots/strings, not evidence records (W2 ``*-string-candidate``).
 NON_EVIDENCE_TYPE_SUFFIXES: tuple[str, ...] = ("-string-candidate",)
-# Kept for callers that enumerate groups (derived from the table).
-ARTIFACT_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = tuple(
-    (
-        domain,
-        DOMAIN_LABELS[domain],
-        tuple(kind for row_domain, kind, types in ARTIFACT_DOMAIN_TABLE if row_domain == domain and types is None),
-    )
-    for domain in DOMAIN_LABELS
-)
-
 
 # Plan P1 §3.3 "분석 작업" nodes: (node key, Korean label, analysis kinds).
 # ``web-logs`` runs no analysis: it links to the windows-system kind filtered

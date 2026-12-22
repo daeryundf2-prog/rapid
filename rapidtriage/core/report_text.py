@@ -1,7 +1,8 @@
-"""Korean wording of the codes and messages the reports print.
+"""Korean wording of the codes the reports print, with the console's words where the console names the same thing.
 
-The JSON and CSV outputs keep the codes and the original messages. A code or message without an
-entry here is printed as it is, never dropped.
+The JSON and CSV outputs keep the codes. A code or message without an entry here is printed as it is,
+never dropped. Runs made before the step messages became Korean recorded them in English;
+``message_text`` prints those with today's sentences.
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from .task_labels import TASK_LABELS
 STEP_LABELS = {
     **TASK_LABELS,
     "docs-index": "문서 색인",
-    "silent-failure-detector": "산출물 누락 점검",
+    "silent-failure-detector": "누락 위험 점검",
 }
 STATUS_LABELS = {
     "completed": "완료",
@@ -30,36 +31,17 @@ STATUS_LABELS = {
     "skipped": "건너뜀",
     "cancelled": "취소",
     "warning": "경고 있음",
-    "notice": "참고 사항 있음",
-    "blocked": "실패로 막힘",
-    "pending": "아직 없음",
-    "ready": "확인 가능",
+    "notice": "알림 있음",
     "unknown": "알 수 없음",
 }
 LEVEL_LABELS = {
     "none": "없음",
-    "notice": "참고",
+    "notice": "알림",
     "warning": "경고",
     "failed": "실패",
     "error": "실패",
-    "critical": "필수",
-    "high": "중요",
 }
-MODE_LABELS = {"seizure": "압수물 선별", "fraud": "사기·재산범죄", "hacking": "침해사고", "recovery": "삭제·복구"}
-MODE_DESCRIPTIONS = {
-    "Seizure triage focused on user folders, recent modifications, and high-value documents, archives, and databases.": (
-        "사용자 폴더, 최근 수정 파일, 문서·압축·데이터베이스를 먼저 봅니다."
-    ),
-    "Document-forward fraud triage focused on payment, account, and invoice evidence.": (
-        "결제·계좌·송장 관련 문서를 먼저 봅니다."
-    ),
-    "Intrusion triage focused on suspicious binaries, credential theft, persistence, and attacker tooling.": (
-        "의심 실행 파일, 자격 증명 탈취, 지속성, 공격 도구의 흔적을 먼저 봅니다."
-    ),
-    "Recovery triage focused on deleted, recycled, or restorable file candidates without doing carving.": (
-        "삭제·휴지통·복원 가능 파일 후보를 먼저 봅니다. 카빙은 하지 않습니다."
-    ),
-}
+MODE_LABELS = {"seizure": "전체 처리", "fraud": "문서·부정 조사", "hacking": "침해사고", "recovery": "복구"}
 PROFILE_LABELS = {
     "Dry run - no extraction": "시험 실행(추출 없음)",
     "Fast first pass - read-only": "빠른 1차 처리(읽기 전용)",
@@ -152,40 +134,17 @@ OUTPUT_LABELS = {
     "carve": "카빙 결과",
     "mobile_inner_copies": "모바일 내부 DB 사본 목록",
 }
-STAGE_LABELS = {
-    "ingest": "1. 증거 준비",
-    "extract": "2. 추출",
-    "parse": "3. 해석",
-    "index": "4. 색인",
-    "review": "5. 검토",
-    "report": "6. 보고",
-}
-CHECKLIST_LABELS = {
-    "ingest:source-provenance": "원본 경로와 분석 대상 폴더, 읽기 전용 여부를 확인",
-    "ingest:image-handoff": "이미지 입력이면 파티션 선택과 추출 기록을 확인",
-    "extract:extract-manifest": "추출 목록에서 추출·건너뜀·상한 적용 행을 확인",
-    "parse:artifact-rows": "검색·검토 전에 아티팩트 산출물과 파서 경고를 확인",
-    "parse:file-doc-rows": "수집기 목록과 문서·파일 후보 행이 있는지 확인",
-    "index:search-index": "문서 색인·타임라인·지표·전문 검색 설정이 만들어졌는지 확인",
-    "review:review-safety": "산출물 누락, 파서 오류, 메모리 상한, 미리보기 제한 기록을 확인",
-    "review:warning-review": "흔적이 없다고 판단하기 전에 경고를 모두 확인",
-    "report:report-export": "내보내기 전에 보고서의 증거와 인용을 원본과 대조",
-}
-CHECKLIST_ACTIONS = {
-    "warning": "이 단계의 결과를 쓰기 전에 경고와 관련 산출물을 확인해야 함",
-    "blocked": "실패한 단계를 해결하거나 다시 실행해야 함",
-    "pending": "필요한 산출물이 아직 없음",
-}
+NO_ROWS_NOTICE = "수집된 행 없음"
 
 _MISSING_YIELD = {
-    "Windows event logs": "Windows 이벤트 로그",
-    "Prefetch files": "Prefetch",
-    "NTFS filesystem artifacts": "NTFS 파일시스템 기록",
-    "Execution/registry source files": "실행 흔적·레지스트리",
-    "Account/OS hive sources": "계정·OS 하이브",
-    "Windows Search/SRUM database files": "Windows Search·SRUM 데이터베이스",
-    "Browser profile stores": "브라우저 프로필 저장소",
-    "Recent-file sources": "최근 파일 기록",
+    "Windows event logs": "이벤트 로그 파일이",
+    "Prefetch files": "Prefetch 파일이",
+    "NTFS filesystem artifacts": "NTFS 파일시스템 기록이",
+    "Execution/registry source files": "실행 흔적이 남는 레지스트리 파일이",
+    "Account/OS hive sources": "계정 정보가 있는 레지스트리 하이브가",
+    "Windows Search/SRUM database files": "Windows 검색 색인이나 SRUM DB가",
+    "Browser profile stores": "브라우저 저장소가",
+    "Recent-file sources": "최근 파일 흔적이",
 }
 _COUNT_LABELS = {
     "target_count": "대상 파일",
@@ -250,84 +209,84 @@ _Render = str | Callable[[re.Match[str]], str]
 _MESSAGES: tuple[tuple[re.Pattern[str], _Render], ...] = tuple(
     (re.compile(pattern), render)
     for pattern, render in (
-        (r"No [\w-]+ artifact rows were collected\.", "수집된 행 없음"),
+        (r"[\w-]+ 수집 건너뜀: ", "수집 건너뜀: "),
+        (r"import-failed: ", "확장 모듈을 불러오지 못했습니다: "),
+        (
+            r"extraction-disabled-by-default; rerun with --extract to copy and hash candidates",
+            "추출은 기본으로 꺼져 있습니다. 후보를 복사하고 해시하려면 --extract로 다시 실행하세요.",
+        ),
+        (
+            r"(?:무응답 실패 점검 [\w-]+ \[\w+\]|누락 위험 점검): (.*) \(([^()]*)\)",
+            lambda m: f"누락 위험 점검: {message_text(m[1])} ({detail_text(m[2])})",
+        ),
+        (r"No [\w-]+ artifact rows were collected\.", NO_ROWS_NOTICE),
         (
             r"[\w-]+ parser reported (\d+) isolated error\(s\)\.",
-            lambda m: f"파서 오류 {m[1]}건을 격리하고 나머지를 처리함.",
+            lambda m: f"파서 오류 {m[1]}건(나머지 처리는 계속함).",
         ),
         (
             r"[\w-]+ parser reported isolated errors; review parser_errors before reporting\.",
-            "파서 오류가 있음. 보고 전에 오류 목록(parser_errors)을 확인해야 함",
+            "파서 오류가 있습니다. 보고하기 전에 오류 내용을 확인하세요.",
         ),
         (
             r"([\w/ -]+?) were present but no [\w -]+ artifacts were emitted\.",
-            lambda m: f"{_MISSING_YIELD.get(m[1], m[1])}: 파일은 있는데 산출된 아티팩트가 없음",
-        ),
-        (
-            r"무응답 실패 점검 ([\w-]+) \[(\w+)\]: (.*) \(([^()]*)\)",
-            lambda m: f"산출물 누락 점검({label(LEVEL_LABELS, m[2])}, {m[1]}): {message_text(m[3])} ({detail_text(m[4])})",
+            lambda m: f"{_MISSING_YIELD.get(m[1], m[1])} 있는데 읽은 기록이 없습니다.",
         ),
         (
             r"Silent-failure detector found (\d+) risk check\(s\) across (\d+) checks\.",
-            lambda m: f"산출물 누락 점검 {m[2]}개 중 {m[1]}개에서 누락 위험을 찾음",
+            lambda m: f"누락 위험 점검 {m[2]}건 중 확인이 필요한 항목이 {m[1]}건 있습니다.",
         ),
-        (r"[\w-]+ 수집 건너뜀: ", "수집 건너뜀: "),
-        (r"import-failed: ", "확장 모듈을 불러오지 못함: "),
-        (r"No manifest providers were collected\.", "수집기 목록이 비어 있음"),
+        (r"No manifest providers were collected\.", "실행한 수집기가 없습니다."),
         (
             r"No timeline events were produced\. Confirm the source has supported timestamps/artifacts\.",
-            "타임라인 이벤트가 없음. 원본에 지원하는 시각·아티팩트가 있는지 확인해야 함",
+            "타임라인 이벤트가 없습니다. 시각이 있는 기록이 증거에 있는지 확인하세요.",
         ),
         (
             r"No URL, domain, IP, or hash indicators were summarized from the run outputs\.",
-            "산출물에서 URL·도메인·IP·해시 지표를 찾지 못함",
+            "URL, 도메인, IP, 해시 지표가 없습니다.",
         ),
-        (r"No supported document candidates were found\.", "지원하는 문서 후보가 없음"),
-        (r"Documents were scanned, but no configured keywords matched\.", "문서를 검색했으나 설정한 키워드와 일치하는 문서가 없음"),
-        (r"No documents were added to the keyword index\.", "키워드 색인에 추가된 문서가 없음"),
+        (r"No supported document candidates were found\.", "본문을 읽을 수 있는 문서가 없습니다."),
+        (r"Documents were scanned, but no configured keywords matched\.", "문서에서 설정한 키워드가 나오지 않았습니다."),
+        (r"No documents were added to the keyword index\.", "키워드 색인에 넣은 문서가 없습니다."),
         (
             r"No files were scanned\. Check the evidence root or mounted-image path\.",
-            "스캔한 파일이 없음. 증거 폴더나 이미지 연결 경로를 확인해야 함",
+            "스캔한 파일이 없습니다. 증거 경로나 마운트 위치를 확인하세요.",
         ),
         (
             r"Files were scanned, but no profile-matched candidates were found\.",
-            "파일을 스캔했으나 분석 모드에 맞는 후보가 없음",
+            "스캔한 파일 중 이 분석 모드에 맞는 후보가 없습니다.",
         ),
-        (r"No items matched the extraction filters\.", "추출 조건에 맞는 항목이 없음"),
+        (r"No items matched the extraction filters\.", "추출 조건에 맞는 항목이 없습니다."),
         (
-            r"Selected items were not extracted; review skip reasons before reporting\.",
-            "선택한 항목을 하나도 추출하지 못함. 보고 전에 건너뛴 사유를 확인해야 함",
+            r"(?:Selected items were not extracted|[\w-]+ selected evidence but extracted nothing);"
+            r" review skip reasons before reporting\.",
+            "선택한 항목을 하나도 추출하지 못했습니다. 보고하기 전에 건너뛴 사유를 확인하세요.",
         ),
-        (r"Some selected items were skipped during extraction\.", "선택한 항목 일부를 추출하지 않고 건너뜀"),
-        (r"Extraction skipped by read-only profile\.", "읽기 전용 실행이라 추출하지 않음"),
-        (r"Extraction skipped because dry run was enabled\.", "시험 실행이라 추출하지 않음"),
-        (r"Extraction capped by max file count\.", "추출 파일 수 상한에 걸려 일부만 추출함"),
-        (r"Extraction capped by max extract size\.", "추출 크기 상한에 걸려 일부만 추출함"),
-        (r"Some selected source paths were missing\.", "선택한 원본 경로 일부가 없음"),
+        (r"Some selected items were skipped during extraction\.", "선택한 항목 일부를 추출하지 않았습니다."),
+        (r"Extraction skipped by read-only profile\.", "읽기 전용이라 추출하지 않았습니다."),
+        (r"Extraction skipped because dry run was enabled\.", "시험 실행이라 추출하지 않았습니다."),
+        (r"Extraction capped by max file count\.", "추출 파일 수 상한에 걸려 일부만 추출했습니다."),
+        (r"Extraction capped by max extract size\.", "추출 크기 상한에 걸려 일부만 추출했습니다."),
+        (r"Some selected source paths were missing\.", "선택한 원본 경로 일부를 찾을 수 없습니다."),
         (
             r"Existing destination files were preserved; enable overwrite only when intended\.",
-            "이미 있는 대상 파일은 덮어쓰지 않고 그대로 둠",
-        ),
-        (
-            r"extraction-disabled-by-default; rerun with --extract to copy and hash candidates",
-            "추출은 기본으로 꺼져 있음. 후보를 복사하고 해시하려면 --extract 옵션으로 다시 실행해야 함",
+            "이미 있는 파일은 덮어쓰지 않았습니다.",
         ),
         (
             r"No files were scanned; the evidence root, mount, or input adapter may be wrong\.",
-            "스캔한 파일이 없음. 증거 폴더, 이미지 연결 또는 입력 방식이 잘못됐을 수 있음",
+            "스캔한 파일이 없습니다. 증거 경로나 마운트가 잘못됐을 수 있습니다.",
         ),
         (
             r"No supported documents were indexed; confirm document extensions and extraction dependencies\.",
-            "색인된 문서가 없음. 문서 확장자와 추출에 필요한 구성 요소를 확인해야 함",
+            "색인한 문서가 없습니다. 문서 형식과 필요한 도구를 확인하세요.",
         ),
-        (r"Documents were indexed but configured keywords produced no hits\.", "문서를 색인했으나 설정한 키워드와 일치하는 문서가 없음"),
+        (
+            r"Documents were indexed but configured keywords produced no hits\.",
+            "문서를 색인했지만 설정한 키워드가 나오지 않았습니다.",
+        ),
         (
             r"Candidate evidence exists but no timeline events were produced\.",
-            "증거 후보가 있는데 타임라인 이벤트가 만들어지지 않음",
-        ),
-        (
-            r"[\w-]+ selected evidence but extracted nothing; review skip reasons before reporting\.",
-            "선택한 증거가 있는데 하나도 추출하지 못함. 보고 전에 건너뛴 사유를 확인해야 함",
+            "후보 파일이나 문서가 있는데 타임라인 이벤트가 없습니다.",
         ),
     )
 )
@@ -342,10 +301,13 @@ _RECOVERED_EVENT = re.compile(r"EventLog recovery candidate \((.*?), not a live 
 
 
 def message_text(message: object, *, step: object = "") -> str:
-    """One recorded message in Korean; the untranslated rest of it is kept as it is.
+    """One recorded message in Korean; the rest of it, evidence values included, is kept as it is.
 
     ``step`` is the step the message is printed under: its collector code is not repeated."""
     text = str(message or "").removeprefix(f"{str(step).removeprefix('artifacts-')}: ")
+    code, separator, rest = text.partition(": ")
+    if separator and code in STEP_LABELS:
+        return f"{STEP_LABELS[code]}: {message_text(rest)}"
     for pattern, render in _MESSAGES:
         match = pattern.match(text)
         if match:

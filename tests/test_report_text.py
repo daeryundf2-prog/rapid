@@ -1,4 +1,4 @@
-"""Messages the run records in English are printed in Korean by the reports."""
+"""Codes and recorded messages are printed in Korean by the reports, for new and for older runs."""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ import re
 import unittest
 
 from rapidtriage.core.report_text import (
-    MODE_DESCRIPTIONS,
     MODE_LABELS,
     STEP_LABELS,
     detail_text,
@@ -66,7 +65,20 @@ class ReportTextTests(unittest.TestCase):
                 self.assertRegex(shown, "[가-힣]")
                 self.assertNotRegex(shown, r"\b[A-Za-z]+ [a-z]+ [a-z]+\b")
         self.assertEqual({profile.mode for profile in RUN_PROFILES.values()}, set(MODE_LABELS))
-        self.assertEqual({profile.description for profile in RUN_PROFILES.values()}, set(MODE_DESCRIPTIONS))
+
+    def test_an_older_runs_english_messages_read_like_a_new_run(self) -> None:
+        older = "무응답 실패 점검 eventlog-yield [warning]: {} (target_count=14, artifact_count=0)".format(
+            "Windows event logs were present but no eventlog artifacts were emitted."
+        )
+        newer = f"누락 위험 점검: {ARTIFACT_TARGET_RULES[0].description} (target_count=14, artifact_count=0)"
+        self.assertEqual(message_text(older), message_text(newer))
+        self.assertIn("(대상 파일 14, 산출된 아티팩트 0)", message_text(newer))
+        self.assertEqual(message_text("No email artifact rows were collected.", step="artifacts-email"), "수집된 행 없음")
+        self.assertEqual(
+            message_text("email parser reported 2 isolated error(s). 사유: 파일 손상 2건"),
+            "파서 오류 2건(나머지 처리는 계속함). 사유: 파일 손상 2건",
+        )
+        self.assertEqual(message_text("No files were scanned. Check the evidence root or mounted-image path."), files_warning_messages({})[0])
 
     def test_unknown_and_evidence_text_is_kept(self) -> None:
         self.assertEqual(message_text("vendor said: No files"), "vendor said: No files")

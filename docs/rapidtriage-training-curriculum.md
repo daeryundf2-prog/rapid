@@ -22,8 +22,7 @@
 1. Build release artifacts with `scripts/build-release.py`.
 2. Verify `SHA256SUMS`.
 3. Generate a validation package with known-answer and independent-report placeholders.
-4. Run `rapidtriage enterprise-policy --json`.
-5. Run `scripts/check-dependencies.py`.
+4. Run `scripts/check-dependencies.py`.
 
 ## Validation Exercise
 

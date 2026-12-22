@@ -49,7 +49,7 @@ def build_summary(smoke_dir: Path, *, platform_label: str = "", allow_missing_we
         check_validation(smoke_dir),
         check_evidence(smoke_dir),
         check_web(smoke_dir, allow_missing=allow_missing_web),
-        check_workbench_contract(smoke_dir),
+        check_web_api(smoke_dir, allow_missing=allow_missing_web),
     ]
     return {
         "command": "smoke-summary",
@@ -111,15 +111,13 @@ def check_web(smoke_dir: Path, *, allow_missing: bool = False) -> dict[str, Any]
     return check("web", available, f"web-index.html {'present' if available else 'missing'}")
 
 
-def check_workbench_contract(smoke_dir: Path) -> dict[str, Any]:
-    payload = read_json(smoke_dir / "workbench-smoke-contract.json")
-    profile = payload.get("profile_version") if isinstance(payload, dict) else None
-    platforms = payload.get("platform_evidence") if isinstance(payload, dict) else None
-    return check(
-        "workbench-smoke-contract",
-        profile == "single-case-workbench-smoke-v1" and isinstance(platforms, list) and len(platforms) >= 2,
-        f"contract profile: {profile or 'missing'}",
-    )
+def check_web_api(smoke_dir: Path, *, allow_missing: bool = False) -> dict[str, Any]:
+    path = smoke_dir / "web-api.json"
+    if not path.is_file() and allow_missing:
+        return {"name": "web-api", "status": "skip", "detail": "web-api.json skipped by smoke-test option"}
+    payload = read_json(path)
+    status = payload.get("status") if isinstance(payload, dict) else None
+    return check("web-api", status in {"ok", "warn"}, f"authenticated API request: {status or 'missing'}")
 
 
 def check(name: str, passed: bool, detail: str) -> dict[str, str]:

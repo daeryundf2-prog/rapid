@@ -8,7 +8,7 @@
 
 # AXIOM Examine 기능 동등성 매트릭스 — RapidTriage (2026-10-17)
 
-범위: 읽기 전용 조사. 근거는 RapidTriage 소스(`rapidtriage/artifacts/**`, `core/artifact_taxonomy.py`, `core/artifact_domains.py`, `core/triage_rules/catalog/*.yaml`, `frontend/src/features/**`)와 계획 문서(`docs/plans/maestro-gap-review-2026-10-12.md`, `axiom-adoption-2026-10-17.md`, `docs/research/axiom-case-model-2026-10-17.md`). 고객 사건 데이터는 포함하지 않는다(아티팩트 이름·건수만 사용, 건수는 AXIOM 한 사건에서 관찰한 것으로 순위 산정 참고용).
+범위: 읽기 전용 조사. 근거는 RapidTriage 소스(`rapidtriage/artifacts/**`, `core/artifact_taxonomy.py`, `core/artifact_domains.py`, `core/triage_rules/catalog/*.yaml`, `frontend/src/features/**`)와 계획 문서(maestro-gap-review-2026-10-12(삭제된 계획, git 이력), `axiom-adoption-2026-10-17.md`, `docs/research/axiom-case-model-2026-10-17.md`). 고객 사건 데이터는 포함하지 않는다(아티팩트 이름·건수만 사용, 건수는 AXIOM 한 사건에서 관찰한 것으로 순위 산정 참고용).
 
 **플랫폼 범위**: 제공된 검색 항목 목록에는 `Computer` 199개만 있다. Mobile/Cloud 플랫폼 항목은 목록에 없어 이 매트릭스에서 판정하지 않았다(RapidTriage 모바일·클라우드는 내보내기 정규화 중심이라 별도 조사 필요).
 
@@ -223,7 +223,7 @@
 
 ## Table B — AXIOM UI/워크플로 기능 → RapidTriage 상태
 
-상태 표기는 Table A와 같다. "계획" 열은 진행 중 라운드(E1/E2/E3 = `docs/plans/axiom-adoption-2026-10-17.md`; 브랜치 `feat/axiom-e1-case`·`feat/axiom-e2-derived`·`feat/axiom-e3-review`가 존재, 병합 전)와 `maestro-gap-review-2026-10-12.md` 단계(P1~P5)를 가리킨다. P1(분석 워크벤치)·P4 일부(트리 도메인)·검색 S1·파서 품질 r1/r2는 main에 병합됨(프로젝트 메모 기준). 해당 판정은 코드 존재 확인이며 실행 QA 결과가 아니다.
+상태 표기는 Table A와 같다. "계획" 열은 진행 중 라운드(E1/E2/E3 = `docs/plans/axiom-adoption-2026-10-17.md`; 브랜치 `feat/axiom-e1-case`·`feat/axiom-e2-derived`·`feat/axiom-e3-review`가 존재, 병합 전)와 maestro-gap-review-2026-10-12(삭제된 계획, git 이력) 단계(P1~P5)를 가리킨다. P1(분석 워크벤치)·P4 일부(트리 도메인)·검색 S1·파서 품질 r1/r2는 main에 병합됨(프로젝트 메모 기준). 해당 판정은 코드 존재 확인이며 실행 QA 결과가 아니다.
 
 ### B1. 탐색기(Explorer)
 

@@ -252,12 +252,13 @@ class ArtifactIdTests(unittest.TestCase):
 class WarningLevelTests(unittest.TestCase):
     def test_step_rows_print_their_own_level_and_notices_are_not_issues(self) -> None:
         steps = [
-            {"name": "artifacts-email", "warning_level": "notice", "warning_messages": ["No email artifact rows were collected."]},
+            {"name": "artifacts-email", "warning_level": "notice", "warning_messages": ["email: 수집된 행 없음", "email: 메일 폴더 없음"]},
             {"name": "docs", "warning_level": "warning", "warning_messages": ["문서 8건: 크기 상한 초과로 본문 미추출 (too-large)"]},
         ]
         rows = build_processing_decision_rows(steps, {})
-        self.assertIn("이메일(PST·ICS 포함) (`artifacts-email`) [참고] 수집된 행 없음", rows)
-        self.assertIn("문서 검색·색인 (`docs`) [경고] 문서 8건: 크기 상한 초과로 본문 미추출 (too-large)", rows)
+        self.assertIn("이메일(PST·ICS 포함) [알림]: 메일 폴더 없음", rows)
+        self.assertFalse(any("수집된 행 없음" in row for row in rows))
+        self.assertIn("문서 검색·색인 [경고]: 문서 8건: 크기 상한 초과로 본문 미추출 (too-large)", rows)
         warnings = [{"step": "a", "level": "notice"}, {"step": "b", "level": "warning"}, {"step": "c", "level": "notice"}]
         self.assertEqual(count_warning_levels(warnings), (1, 2))
         counts = derive_counts({"processing": {"warning_count": 3, "warnings": warnings}, "steps": [{"parser_error_count": 1}]})

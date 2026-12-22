@@ -5,7 +5,7 @@ Rapid is local-first by default. Deploy it as a workstation tool unless a separa
 ## Deployment Checklist
 
 - Install from a verified wheel, sdist, or portable ZIP only after checking the release `SHA256SUMS`.
-- Verify `release-manifest.json`, `admin-guide-coverage-manifest.json`, and `update-manifest.json`.
+- Verify `release-manifest.json`.
 - On Windows, run `scripts\windows\smoke-test-rapidtriage.ps1`; on macOS/Linux, run `sh scripts/smoke-test-rapidtriage.sh` before handing the build to analysts.
 - Keep case output, logs, crash exports, and report bundles outside evidence roots.
 - Use `rapidtriage web --auth-token ...` for any non-localhost bind and record who received the token.
@@ -14,16 +14,11 @@ Rapid is local-first by default. Deploy it as a workstation tool unless a separa
 - Back up Case DB files with `rapidtriage case-backup CASE.db --output-dir BACKUP`.
 - Restore with `rapidtriage case-restore BACKUP/rapidtriage-case-backup-manifest.json --output CASE-restored.db`.
 - Run `scripts/check-dependencies.py` and keep the dependency inventory/SBOM with the release evidence.
-- Run `python scripts/crash-export-smoke.py --output-dir logs/crash-export-smoke --json` and keep `crash-export-smoke.json` plus the generated ZIP bundle with release evidence.
-- Run `python scripts/crash-redaction-review.py logs/crash-export-smoke/crash-export-smoke.json --json` and keep `crash-redaction-review.json` with the same release evidence folder.
-- Run `python scripts/parser-sandbox-smoke.py --output logs/parser-sandbox-smoke.json --json` and keep the subprocess isolation smoke result with security evidence.
-- Run `python scripts/security-hardening-review.py --output logs/security-hardening-review.json --json` to capture the release host's local hardening baseline, document hashes, auth/no-upload boundaries, and preserved AppSec/sandbox blockers.
-- Pass those JSON files and `scripts/check-dependencies.py --output logs/dependency-monitoring.json` output to `scripts/verify-release-evidence.py` with `--crash-smoke-json`, `--crash-redaction-review-json`, `--parser-sandbox-smoke-json`, `--dependency-monitoring-json`, and `--security-hardening-review-json` so release evidence fails if the ZIP hash, redaction review, parser-isolation smoke result, dependency CI/SBOM contract, release-blocking dependency policy, or hardening self-review is missing.
 
 ## Install And Update Runbook
 
 1. Create a clean workstation folder such as `C:\RapidTriage` or `/opt/rapidtriage`.
-2. Copy the release package, `SHA256SUMS`, `release-manifest.json`, and update manifest into the folder.
+2. Copy the release package, `SHA256SUMS` and `release-manifest.json` into the folder.
 3. Verify checksums before execution with `python scripts/build-release.py --output-dir release --verify` or a platform hash tool.
 4. Start through the platform launcher instead of ad-hoc Python commands when analysts are using the workstation.
 5. For updates, preserve `cases/`, `logs/`, local crash exports, backup manifests, and reviewer bundles before replacing application files.

@@ -9,7 +9,6 @@ from ..run.plan import REASON_INTERRUPTED
 # ``cancelled`` is the only spelling written; ``canceled`` from older state
 # files is normalized on load (plan P2 §3.3). ``interrupted`` = the server
 # restarted while the run was queued/running.
-RUN_STATUSES = ("queued", "running", "completed", "failed", "cancelled", "interrupted")
 RETRYABLE_RUN_STATUSES = frozenset({"failed", "cancelled", "interrupted"})
 ACTIVE_JOB_STATUSES = frozenset({"queued", "running"})
 INTERRUPTED_MESSAGE = REASON_INTERRUPTED

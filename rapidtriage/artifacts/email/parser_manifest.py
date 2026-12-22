@@ -386,11 +386,6 @@ def build_email_report_grade_validation_plan(
                 "purpose": "Diff Rapid email rows against trusted mailbox/native export rows.",
             },
             {
-                "id": "mailbox-known-answer-run",
-                "command": "rapidtriage commercial-readiness --validation-package <mailbox-known-answer.json> --json",
-                "purpose": "Prove deleted items, threading, timezone, attachment, and MAPI semantics on known-answer corpora.",
-            },
-            {
                 "id": "privilege-scope-review",
                 "command": "case review mark --artifact <row> --status scoped-reviewed",
                 "purpose": "Attach authorization, privilege/scope decision, and redaction note before report export.",

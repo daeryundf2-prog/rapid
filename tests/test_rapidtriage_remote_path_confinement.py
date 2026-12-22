@@ -304,14 +304,12 @@ class RemotePathConfinementTests(unittest.TestCase):
             response = self.client.post("/api/runs/import", json={"output_dir": str(self.home / "run-out")})
         self.assertEqual(response.status_code, 422, response.text)
 
-    def test_identify_collect_plan_and_readiness_paths_outside_roots_are_422(self) -> None:
+    def test_identify_and_collect_plan_paths_outside_roots_are_422(self) -> None:
         with self._roots():
             identify = self.client.post("/api/evidence/identify", json={"path": str(self.secret)})
             plan = self.client.post("/api/collect/plan", json={"root": str(self.home)})
-            package = self.client.get("/api/commercial-readiness", params={"validation_package": str(self.home / "p.json")})
-            mac = self.client.get("/api/commercial-readiness", params={"mac_first_evidence": str(self.home)})
             inside = self.client.post("/api/evidence/identify", json={"path": str(self.case_dir)})
-        for response in (identify, plan, package, mac):
+        for response in (identify, plan):
             self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(inside.status_code, 200, inside.text)
 

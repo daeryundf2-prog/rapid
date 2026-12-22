@@ -69,7 +69,6 @@ if TYPE_CHECKING:
 
 COLLECTIONS = ("artifacts", "files", "timeline")
 WEEKDAYS: tuple[str, ...] = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
-WEEKDAY_LABELS: dict[str, str] = {"mon": "월", "tue": "화", "wed": "수", "thu": "목", "fri": "금", "sat": "토", "sun": "일"}
 DEFAULT_OFFHOURS: tuple[int, int] = (18, 9)
 DEFAULT_WEEKEND: frozenset[int] = frozenset({5, 6})
 MAX_PARAM_CHARS = 200

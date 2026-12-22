@@ -307,7 +307,7 @@ def _technical_appendix_lines(run_summary: Mapping[str, object]) -> list[str]:
         "",
     ]
     if warnings:
-        lines.extend(["### 9.1 처리 경고", "", *processing_warning_lines(warnings, processing.get("warning_count")), ""])
+        lines.extend(["### 9.1 처리 경고", "", *processing_warning_lines(warnings), ""])
     return lines
 
 
