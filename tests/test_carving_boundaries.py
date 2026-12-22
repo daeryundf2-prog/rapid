@@ -64,3 +64,32 @@ class GifTests(unittest.TestCase):
 
     def test_text_that_names_the_format_is_rejected(self) -> None:
         self.assertEqual(carve(b"GIF89a or image/png; other text" + SLACK, "gif"), [(0, 0, "false-positive-rejected")])
+
+
+@unittest.skipIf(Image is None, "Pillow is not installed")
+class JpegTests(unittest.TestCase):
+    """ITU-T T.81 B.1.1: segments carry their length, and only a marker outside them ends the image."""
+
+    def with_thumbnail(self, **options: object) -> tuple[bytes, bytes]:
+        thumbnail = io.BytesIO()
+        noise_image(size=(16, 16)).save(thumbnail, "JPEG")
+        out = io.BytesIO()
+        noise_image().save(out, "JPEG", exif=b"Exif\0\0" + b"II*\0\x08\0\0\0" + bytes(6) + thumbnail.getvalue(), **options)
+        return out.getvalue(), thumbnail.getvalue()
+
+    def test_the_end_of_the_exif_thumbnail_is_not_the_end_of_the_photo(self) -> None:
+        for options in ({}, {"progressive": True}, {"restart_marker_blocks": 2}):
+            with self.subTest(options):
+                data, thumbnail = self.with_thumbnail(**options)
+                inner = data.index(thumbnail)
+                self.assertLess(inner + len(thumbnail), len(data))
+                self.assertEqual(
+                    carve(data + SLACK, "jpeg"),
+                    [(0, len(data), "footer-validated"), (inner, inner + len(thumbnail), "footer-validated")],
+                )
+
+    def test_cut_and_damaged_photos_do_not_claim_a_footer(self) -> None:
+        data, _thumbnail = self.with_thumbnail()
+        self.assertEqual(carve(data[:-2], "jpeg")[0], (0, len(data) - 2, "bounded-no-footer"))
+        table = data.index(b"\xff\xdb", 600)
+        self.assertEqual(carve(data[:table] + b"\0\0" + data[table + 2 :] + SLACK, "jpeg")[0], (0, len(data), "bounded-no-footer"))

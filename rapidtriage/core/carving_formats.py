@@ -4,6 +4,8 @@ Each format has a *validator* (header probe -> rejection reason or ``None``)
 and, where the format states its own length, a *walker* (the bounded carve
 window -> ``(length, status, boundary method)`` or a rejection reason):
 
+* jpeg -- marker segments by their length fields up to SOS, then a scan up to the
+  EOI marker, so the EOI of a thumbnail inside an APPn segment is not the end;
 * gif -- blocks of the data stream (colour tables, extensions, images as
   sub-blocks) up to the trailer byte;
 * wav -- RIFF/WAVE + a plausible ``fmt `` chunk; RIFF size field;
@@ -78,6 +80,41 @@ def _length_boundary(declared: int, window: bytes, method: str) -> Boundary:
     if declared <= len(window):
         return declared, STATUS_LENGTH_FIELD, method
     return len(window), STATUS_LENGTH_FIELD_TRUNCATED, method
+
+
+# --- jpeg -----------------------------------------------------------------------------
+
+# In entropy-coded data 0xFF is followed by 0x00, a restart marker or a fill 0xFF (ITU-T T.81 B.1.1).
+_JPEG_MARKER = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]", re.DOTALL)
+JPEG_EOI = b"\xff\xd9"
+
+
+def walk_jpeg(window: bytes) -> Boundary:
+    """End of the EOI marker of the outer image (ITU-T T.81 B.1.1.4: APPn segments are skipped by length)."""
+    position = 2
+    while True:
+        while window[position : position + 2] == b"\xff\xff":  # fill bytes before a marker
+            position += 1
+        if position + 2 > len(window) or window[position] != 0xFF:
+            break
+        marker = window[position + 1]
+        if marker == 0xD9:
+            return position + 2, STATUS_FOOTER_VALIDATED, "marker-walk"
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:  # no length field
+            position += 2
+            continue
+        length = int.from_bytes(window[position + 2 : position + 4], "big")
+        if length < 2 or position + 2 + length > len(window):
+            break
+        position += 2 + length
+        if marker == 0xDA:
+            following = _JPEG_MARKER.search(window, position)
+            if following is None:
+                return len(window), STATUS_BOUNDED_NO_FOOTER, "marker-walk"
+            position = following.start()
+    # The segment chain is damaged: the next EOI bytes are only a guess.
+    end = window.find(JPEG_EOI, position)
+    return (end + 2 if end >= 0 else len(window)), STATUS_BOUNDED_NO_FOOTER, "signature-footer"
 
 
 # --- gif ------------------------------------------------------------------------------

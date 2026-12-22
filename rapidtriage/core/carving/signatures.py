@@ -171,7 +171,7 @@ MIB = formats.MIB
 ZIP_CONTAINER_PROBE_BYTES = 256 * 1024
 
 SIGNATURES: tuple[CarvingSignature, ...] = (
-    CarvingSignature("jpeg", ".jpg", b"\xff\xd8\xff", b"\xff\xd9", validator=_validate_jpeg),
+    CarvingSignature("jpeg", ".jpg", b"\xff\xd8\xff", None, validator=_validate_jpeg, walker=formats.walk_jpeg),
     CarvingSignature("png", ".png", b"\x89PNG\r\n\x1a\n", b"IEND\xaeB`\x82", validator=_validate_png),
     CarvingSignature("pdf", ".pdf", b"%PDF-", b"%%EOF", validator=_validate_pdf),
     CarvingSignature(
