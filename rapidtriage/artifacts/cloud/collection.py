@@ -48,6 +48,14 @@ from .scope import (
 )
 from .values import load_csv_rows, load_csv_rows_bytes, load_json, load_json_bytes
 
+ROW_NORMALIZERS = {
+    "cloud-mail": normalize_cloud_mail,
+    "cloud-file": normalize_cloud_file,
+    "cloud-message": normalize_cloud_message,
+    "cloud-audit": normalize_cloud_audit,
+    "cloud-iaas-audit": normalize_cloud_iaas_audit,
+}
+
 
 def collect_cloud_archive(
     path: Path,
@@ -116,26 +124,15 @@ def collect_cloud_archive_embedded_rows(
                 entry_hint = scope.hint_for(info.filename)
                 if product == "gmail" and suffix == ".mbox" and scope.family == "google":
                     parsed_entries += 1
-                    for message_index, row in enumerate(extract_mbox_message_rows(data)):
-                        row = {
-                            **row,
-                            **cloud_archive_row_context(
-                                info,
-                                archive_index=archive_index,
-                                row_index=message_index,
-                                source_format="zip-mbox-entry",
-                                row_index_key="archive_message_index",
-                            ),
-                        }
-                        details = normalize_cloud_mail(row, source_path=entry_hint)
-                        details["service"] = scoped_cloud_service(str(details.get("service") or ""), scope, row)
-                        yield build_record(
-                            path,
-                            artifact_type="cloud-mail",
-                            source_index=(archive_index * CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT) + message_index + 1,
-                            source_hashes=source_hashes,
-                            details=details,
-                        )
+                    yield from collect_mbox_rows(
+                        path,
+                        data,
+                        info,
+                        archive_index=archive_index,
+                        source_hashes=source_hashes,
+                        source_path=entry_hint,
+                        scope=scope,
+                    )
                     continue
                 if suffix == ".csv":
                     rows = load_csv_rows_bytes(data, limit=CLOUD_ARCHIVE_CSV_ROW_LIMIT)
@@ -179,6 +176,36 @@ def collect_cloud_archive_embedded_rows(
                 )
     except (OSError, RuntimeError, zipfile.BadZipFile, zipfile.LargeZipFile):
         return
+
+
+def collect_mbox_rows(
+    path: Path,
+    data: bytes,
+    info: zipfile.ZipInfo,
+    *,
+    archive_index: int,
+    source_hashes: Mapping[str, str],
+    source_path: str,
+    scope: CloudExportScope,
+) -> Iterable[ArtifactRecord]:
+    for message_index, message in enumerate(extract_mbox_message_rows(data)):
+        row = {
+            **message,
+            **cloud_archive_row_context(
+                info,
+                archive_index=archive_index,
+                row_index=message_index,
+                source_format="zip-mbox-entry",
+                row_index_key="archive_message_index",
+            ),
+        }
+        yield build_record(
+            path,
+            artifact_type="cloud-mail",
+            source_index=(archive_index * CLOUD_ARCHIVE_MBOX_MESSAGE_LIMIT) + message_index + 1,
+            source_hashes=source_hashes,
+            details=normalize_scoped_row("cloud-mail", row, source_path=source_path, scope=scope),
+        )
 
 
 def with_cloud_archive_context(
@@ -239,6 +266,19 @@ def with_cloud_row_context(
     return detail_payload
 
 
+def normalize_scoped_row(
+    artifact_type: str,
+    row: Mapping[str, object],
+    *,
+    source_path: str,
+    scope: CloudExportScope | None,
+) -> dict[str, object]:
+    """Details of one export row, its service kept inside the detected provider family."""
+    details = ROW_NORMALIZERS[artifact_type](row, source_path=source_path)
+    details["service"] = scoped_cloud_service(str(details.get("service") or ""), scope, row)
+    return details
+
+
 def collect_cloud_tabular_rows(
     path: Path,
     rows: Sequence[Mapping[str, object]],
@@ -252,23 +292,14 @@ def collect_cloud_tabular_rows(
     if not rows:
         return
     detected = detect_row_export_type(source_path.lower(), rows[0], family=scope.family if scope else "")
-    normalizers = {
-        "cloud-mail": ("cloud-mail", normalize_cloud_mail),
-        "cloud-file": ("cloud-file", normalize_cloud_file),
-        "cloud-message": ("cloud-message", normalize_cloud_message),
-        "cloud-audit": ("cloud-audit", normalize_cloud_audit),
-        "cloud-iaas-audit": ("cloud-iaas-audit", normalize_cloud_iaas_audit),
-    }
-    if detected not in normalizers:
+    if detected not in ROW_NORMALIZERS:
         return
-    artifact_type, normalizer = normalizers[detected]
     for index, row in enumerate(rows):
-        details = normalizer(row, source_path=source_path)
-        details["service"] = scoped_cloud_service(str(details.get("service") or ""), scope, row)
+        details = normalize_scoped_row(detected, row, source_path=source_path, scope=scope)
         details = with_cloud_row_context(details, row_context=row_context, row_index=index)
         yield build_record(
             path,
-            artifact_type=artifact_type,
+            artifact_type=detected,
             source_index=source_index_base + index,
             source_hashes=source_hashes,
             details=details,
@@ -286,61 +317,28 @@ def collect_cloud_json_payload(
     scope: CloudExportScope | None = None,
 ) -> Iterable[ArtifactRecord]:
     detected = detect_export_type(source_path, payload, family=scope.family if scope else "")
+    row_limit = CLOUD_ARCHIVE_JSON_ROW_LIMIT if archive_context else None
+    normalized: Iterable[dict[str, object]]
     if detected == "google-location":
-        rows = extract_google_location_rows(payload)[:CLOUD_ARCHIVE_JSON_ROW_LIMIT if archive_context else None]
-        for index, row in enumerate(rows):
-            details = normalize_google_location(row)
-            if archive_context:
-                details = with_cloud_archive_context(details, archive_context=archive_context, row_index=index)
-            yield build_record(
-                path,
-                artifact_type="cloud-location",
-                source_index=source_index_base + index,
-                source_hashes=source_hashes,
-                details=details,
-            )
-        return
-    if detected == "google-activity":
-        rows = extract_list_or_single_rows(payload)[:CLOUD_ARCHIVE_JSON_ROW_LIMIT if archive_context else None]
-        for index, row in enumerate(rows):
-            details = normalize_activity(row)
-            if archive_context:
-                details = with_cloud_archive_context(details, archive_context=archive_context, row_index=index)
-            yield build_record(
-                path,
-                artifact_type="cloud-activity",
-                source_index=source_index_base + index,
-                source_hashes=source_hashes,
-                details=details,
-            )
-        return
-    if detected == "cloud-account":
-        details = normalize_account(payload if isinstance(payload, Mapping) else {}, source_path=source_path)
-        details["service"] = scoped_cloud_service(str(details.get("service") or ""), scope)
-        if archive_context:
-            details = with_cloud_archive_context(details, archive_context=archive_context, row_index=0)
-        yield build_record(
-            path,
-            artifact_type="cloud-account",
-            source_index=source_index_base,
-            source_hashes=source_hashes,
-            details=details,
+        artifact_type = "cloud-location"
+        normalized = map(normalize_google_location, extract_google_location_rows(payload)[:row_limit])
+    elif detected == "google-activity":
+        artifact_type = "cloud-activity"
+        normalized = map(normalize_activity, extract_list_or_single_rows(payload)[:row_limit])
+    elif detected == "cloud-account":
+        artifact_type = "cloud-account"
+        account = normalize_account(payload if isinstance(payload, Mapping) else {}, source_path=source_path)
+        account["service"] = scoped_cloud_service(str(account.get("service") or ""), scope)
+        normalized = [account]
+    elif detected in ROW_NORMALIZERS:
+        artifact_type = detected
+        normalized = (
+            normalize_scoped_row(detected, row, source_path=source_path, scope=scope)
+            for row in extract_list_or_single_rows(payload)[:row_limit]
         )
+    else:
         return
-    normalizers = {
-        "cloud-mail": ("cloud-mail", normalize_cloud_mail),
-        "cloud-file": ("cloud-file", normalize_cloud_file),
-        "cloud-message": ("cloud-message", normalize_cloud_message),
-        "cloud-audit": ("cloud-audit", normalize_cloud_audit),
-        "cloud-iaas-audit": ("cloud-iaas-audit", normalize_cloud_iaas_audit),
-    }
-    if detected not in normalizers:
-        return
-    artifact_type, normalizer = normalizers[detected]
-    rows = extract_list_or_single_rows(payload)[:CLOUD_ARCHIVE_JSON_ROW_LIMIT if archive_context else None]
-    for index, row in enumerate(rows):
-        details = normalizer(row, source_path=source_path)
-        details["service"] = scoped_cloud_service(str(details.get("service") or ""), scope, row)
+    for index, details in enumerate(normalized):
         if archive_context:
             details = with_cloud_archive_context(details, archive_context=archive_context, row_index=index)
         yield build_record(
@@ -350,7 +348,6 @@ def collect_cloud_json_payload(
             source_hashes=source_hashes,
             details=details,
         )
-    return
 
 
 def collect_cloud_json(

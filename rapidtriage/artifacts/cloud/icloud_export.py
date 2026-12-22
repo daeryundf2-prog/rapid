@@ -289,8 +289,7 @@ def _icloud_export_external_slots(
             evidence={
                 "provider_scope_verified": bool(validation_checks.get("provider_scope_verified")),
                 "apple_export_path_hint": bool(
-                    isinstance(review_profile.get("source_path_hints"), Mapping)
-                    and review_profile.get("source_path_hints", {}).get("apple_export_path")
+                    mapping_field(review_profile, "source_path_hints").get("apple_export_path")
                 ),
             },
             required_before_report=["attach Apple privacy/iCloud export scope, account owner, and export timestamp"],
