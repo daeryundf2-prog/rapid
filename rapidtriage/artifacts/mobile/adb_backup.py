@@ -24,7 +24,7 @@ R6 S2 (inner databases handed to the app parsers): with ``inner_root`` set (the 
 ``mobile-inner/`` folder, never the evidence tree), each SQLite member (``SQLite format 3``
 header) of an ``apps/<package>/{db,f,r,sp}/`` domain is streamed to
 ``<inner_root>/<sha256(backup path)[:16]>/<sha256(package)[:16]>/<safe name>`` together with its
-``-wal`` / ``-shm`` / ``-journal`` companions. File names come only from the member's basename
+``-wal`` / ``-shm`` / ``-journal`` companions; so are its ``nb`` and device-protected ``d_*`` domains. File names come only from the member's basename
 through :func:`safe_component`; only regular members are written (links / devices skipped) and
 an existing file is never overwritten (a re-run into the same folder gets a ``-<n>`` folder and
 the index is merged, so every copy on disk stays listed). Caps: ``MAX_SQLITE_BYTES`` per
@@ -69,7 +69,7 @@ MAX_INNER_EXTRACT_BYTES = 1024 * 1024 * 1024
 # R6 S2 review: total inner copies across all ``.ab`` files of one collection (run / CLI call).
 MAX_RUN_INNER_EXTRACT_BYTES = 4 * 1024 * 1024 * 1024
 MAX_SAFE_NAME = 120
-INNER_DOMAINS = frozenset({"db", "f", "r", "sp"})
+INNER_DOMAINS = frozenset({"db", "f", "r", "sp", "nb", "d_db", "d_f", "d_r", "d_sp", "d_nb"})
 COMPANION_SUFFIXES = ("-wal", "-shm", "-journal")
 SQLITE_MAGIC = b"SQLite format 3\x00"
 INNER_INDEX_NAME = MOBILE_INNER_INDEX_NAME
@@ -95,6 +95,13 @@ DOMAIN_LABELS = {
     "ef": "외부 저장소(앱)",
     "k": "키-값 백업",
     "obb": "확장 파일(OBB)",
+    "nb": "앱 파일(no_backup)",
+    "d_r": "앱 루트(기기 보호 저장소)",
+    "d_f": "앱 파일(기기 보호 저장소)",
+    "d_nb": "앱 파일(no_backup, 기기 보호 저장소)",
+    "d_db": "데이터베이스(기기 보호 저장소)",
+    "d_sp": "설정(기기 보호 저장소)",
+    "d_c": "캐시(기기 보호 저장소)",
 }
 ENCRYPTED_REASON = "암호화된 adb 백업(AES-256): 백업 비밀번호 없이는 해제할 수 없어 존재·헤더만 기록함(비밀번호 대입은 하지 않음)"
 
