@@ -41,7 +41,6 @@ class RapidTriageDoctorTests(unittest.TestCase):
 
         self.assertIn("doctor", commands)
         self.assertIn("rapidtriage doctor --json", commands["doctor"].format_help())
-        self.assertIn("rapidtriage doctor --json", parser.format_help())
 
     def test_run_doctor_reports_optional_tool_warnings_without_failing(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

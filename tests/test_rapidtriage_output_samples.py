@@ -587,19 +587,6 @@ class RapidTriageOutputSamplesTests(unittest.TestCase):
     def setUp(self) -> None:
         reset_hash_cache()
 
-    def test_root_help_includes_current_examples(self) -> None:
-        help_text = build_parser().format_help()
-
-        self.assertIn("Examples:", help_text)
-        self.assertIn("rapidtriage manifest . --output rapidtriage-manifest.json", help_text)
-        self.assertIn("rapidtriage docs . -k incident -k registry --output rapidtriage-docs.json", help_text)
-        self.assertIn(
-            "rapidtriage files . --category executables --ext exe --modified-after 2025-01-01 --output recent-executables.json",
-            help_text,
-        )
-        self.assertIn("rapidtriage extract rapidtriage-docs.json ./docs-out --kind pdf", help_text)
-        self.assertIn("rapidtriage artifacts . --kind browser --output rapidtriage-artifacts-browser.json", help_text)
-
     def test_subcommand_help_includes_files_and_extract_examples(self) -> None:
         parser = build_parser()
         commands = parser._subparsers._group_actions[0].choices

@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import textwrap
 
 from ...artifacts.windows.registry_engine import REGISTRY_ENGINE_ENV, REGISTRY_ENGINES
 from .analyze import (
@@ -27,6 +26,7 @@ from .collect import (
     register_recovery_commands,
     register_vsc_commands,
 )
+from .command_help import CommandHelpParser
 from .evidence import register_evidence_image_commands
 from .kakao import (
     register_kakaotalk_macos_collect_command,
@@ -53,64 +53,18 @@ from .validation import (
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        prog="rapidtriage",
-        description="Lightweight forensic triage CLI with OS-independent core and pluggable artifact providers",
-        formatter_class=argparse.RawDescriptionHelpFormatter,
-        epilog=textwrap.dedent(
-            """\
-            Examples:
-              rapidtriage manifest . --output rapidtriage-manifest.json
-              rapidtriage docs . -k incident -k registry --output rapidtriage-docs.json
-              rapidtriage docs . -k incident --index-output rapidtriage-docs-index.json
-              rapidtriage docs-index-search rapidtriage-docs-index.json -k incident
-              rapidtriage files . --output rapidtriage-files.json
-              rapidtriage collect-plan /Volumes/case-mount --profile intrusion --output rapidtriage-collect-plan.json
-              rapidtriage collect-export /Volumes/case-mount ./collect-export --profile intrusion --copy
-              rapidtriage compare ./before.txt ./after.txt --output compare.json
-              rapidtriage vsc-compare ./current ./vss/snapshot-1 --output vsc-delta.json
-              rapidtriage carve /cases/image-mount --output-dir ./carve-review --extract
-              rapidtriage files . --category executables --ext exe --modified-after 2025-01-01 --output recent-executables.json
-              rapidtriage extract rapidtriage-files.json ./extract-out --category documents --ext txt
-              rapidtriage extract rapidtriage-docs.json ./docs-out --kind pdf
-              rapidtriage extract rapidtriage-files.json ./extract-out --dry-run --max-file-count 100
-              rapidtriage artifacts . --kind browser --output rapidtriage-artifacts-browser.json
-              rapidtriage cloud-collect ./cloud-api-manifest.json --output-dir ./cloud-api-raw
-              rapidtriage timeline . --output rapidtriage-timeline.json --report rapidtriage-timeline-report.md
-              rapidtriage case ./incident-case.json --source rapidtriage-timeline.json --pointer /events/0 --tag suspicious
-              rapidtriage manifest /Volumes/case-mount --input-kind mounted-image
-              rapidtriage run . --mode fraud --output-dir ./rapidtriage-run --read-only
-              rapidtriage run ./case.E01 --mode fraud --output-dir ./rapidtriage-run-e01
-              rapidtriage search ./rapidtriage-run-fraud -k invoice -k password
-              rapidtriage indicators ./rapidtriage-run-fraud --output rapidtriage-indicators.json
-              rapidtriage sample --run --overwrite
-              rapidtriage case-db ./rapidtriage-case.db --create-case CASE-001 --name "Case 001"
-              rapidtriage case-search ./rapidtriage-case.db --case-id CASE-001 -k password
-              rapidtriage case-review ./rapidtriage-case.db --case-id CASE-001 --target-type indexed_document --target-id 1 --status relevant --verification-status source_opened
-              rapidtriage case-db-report ./rapidtriage-case.db --case-id CASE-001 --output report-candidates.json
-              rapidtriage evidence ./case.E01
-              rapidtriage benchmark --output-dir ./rapidtriage-benchmark --file-count 1000
-              rapidtriage validation --output-dir ./rapidtriage-validation --overwrite
-              rapidtriage cross-tool-validate --rapid-output rapidtriage-artifacts-eventlog.json --reference-output evtxecmd=EvtxECmd.csv
-              rapidtriage case-catalog --add-run ./rapidtriage-run --case-id CASE-001 --list
-              rapidtriage timeline-export ./rapidtriage-run --source artifacts --output timeline-export.json
-              rapidtriage bundle ./rapidtriage-case.json --allowed-root /cases/mount --output-dir ./submission-bundle
-              rapidtriage doctor --json
-              rapidtriage web --host 127.0.0.1 --port 8765
-            """
-        ),
-    )
+    parser = CommandHelpParser(prog="rapidtriage")
     parser.add_argument(
         "--registry-engine",
         choices=REGISTRY_ENGINES,
         default=None,
         help=(
-            f"Registry hive reader: auto (default: rust when rapid_registry_native loads, else python with a "
-            f"warning), python, or rust (overrides {REGISTRY_ENGINE_ENV}). "
-            "A requested but unavailable Rust build falls back to Python with a notice on each registry-hive row"
+            f"레지스트리를 읽을 엔진(기본 auto: rust를 쓰고, 없으면 경고 후 python). {REGISTRY_ENGINE_ENV}보다 우선하며, "
+            "고른 rust를 쓸 수 없으면 python으로 읽고 그 사실을 각 행에 남깁니다"
         ),
     )
-    sub = parser.add_subparsers(dest="command", required=True)
+    sub = parser.add_subparsers(dest="command", metavar="<명령>", required=True, parser_class=argparse.ArgumentParser)
+    parser.command_actions = sub
     register_document_commands(sub)
     register_artifact_commands(sub)
     register_kakaotalk_message_commands(sub)
