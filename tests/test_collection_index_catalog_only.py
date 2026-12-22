@@ -55,8 +55,8 @@ class CatalogOnlyTests(unittest.TestCase):
         self.fs.mkdir(parents=True)
         self.movie = b"\x00\x00\x00\x18ftyp" + bytes(range(256)) * 40
 
-    def build(self, *rows: dict[str, object], image: FakeImage | None = None) -> collect.CollectionIndex:
-        text = "".join(json.dumps(row) + "\n" for row in rows)
+    def build(self, *rows: dict[str, object] | str, image: FakeImage | None = None) -> collect.CollectionIndex:
+        text = "".join((row if isinstance(row, str) else json.dumps(row)) + "\n" for row in rows)
         (self.stage / E01_CATALOG_FILE_NAME).write_text(text, encoding="utf-8")
         if image is not None:
             collect.register_e01_image_source(self.stage, segments=[Path("case.E01")], partition_offset=1048576, partition_size=999)
@@ -96,6 +96,14 @@ class CatalogOnlyTests(unittest.TestCase):
         self.assertEqual(datetime.fromtimestamp(info.st_atime, timezone.utc), datetime(2024, 1, 17, 21, 21, 1, tzinfo=timezone.utc))
         self.assertTrue(index.entry_for(str(self.fs / "Users" / "kim")).is_dir())
         self.assertFalse((self.fs / "Users" / "kim").exists())
+
+    def test_a_damaged_line_costs_only_its_own_file(self) -> None:
+        with self.assertLogs(collect.index.LOGGER, "WARNING") as logs:
+            index = self.build(catalog_row("one", b"1"), '{"path": "cut', "[1]", catalog_row("two", b"2"))
+        self.assertEqual({relative for relative, _size in index.catalog_only.values()}, {"one", "two"})
+        self.assertEqual([record.args[1] for record in logs.records], [2, 3])
+        record = index.content[str(self.fs / "two")]
+        self.assertEqual(index.prefix(record, 9), b"2")
 
     def test_hashes_head_and_bytes_are_those_of_the_named_file(self) -> None:
         other = b"other file content"

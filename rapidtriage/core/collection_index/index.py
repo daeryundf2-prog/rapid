@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import json
+import logging
 import os
 import stat
 import sys
@@ -42,6 +43,8 @@ from .listing import (
     _list_dir,
     _synthetic_stat_result,
 )
+
+LOGGER = logging.getLogger(__name__)
 
 BATCH_SIZE = 256
 MEMORY_HEAD_LIMIT = 8 * 1024 * 1024
@@ -257,20 +260,25 @@ class CollectionIndex:
             try:
                 with open(catalog_path, "rb") as handle:
                     offset = 0
-                    for line in handle:
+                    for number, line in enumerate(handle, start=1):
                         start, offset = offset, offset + len(line)
                         line = line.strip()
                         if not line:
                             continue
-                        row = json.loads(line)
+                        try:
+                            row = json.loads(line)
+                        except ValueError:
+                            row = None
+                        if not isinstance(row, dict):
+                            # WHY: a malformed catalog JSONL row must fall back to reading, never break the build.
+                            LOGGER.warning("%s: line %d is no catalog row and was skipped", catalog_path, number)
+                            continue
                         relative = row.get("path")
                         if relative:
                             row[_CATALOG_LINE] = CatalogHead(catalog_path, start)
                             rows[os.path.join(directory, *relative.split("/"))] = row
             except OSError:
                 continue  # WHY: no catalog JSONL exists for this extraction root; its files keep the read path.
-            except ValueError:
-                continue  # WHY: a malformed catalog JSONL row must fall back to reading, never break the build.
         return rows
 
     def _catalog_content(self, catalog_rows: dict[str, dict], path: Path, info: os.stat_result,
