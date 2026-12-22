@@ -51,26 +51,36 @@ pub fn mft_volume_record_size(blob: &[u8]) -> Option<usize> {
         .map(|index| PLAUSIBLE_RECORD_SIZES[index])
 }
 
-fn parse_record(blob: &[u8], offset: usize, volume_record_size: Option<usize>) -> Value {
-    let flags = u16_at(blob, offset + 0x16);
-    let allocated_size = u32_at(blob, offset + 0x1C);
-    let own_geometry_ok =
-        (48..=4096).contains(&allocated_size) && offset + allocated_size as usize <= blob.len();
-    let mut geometry_issues: Vec<String> = Vec::new();
+/// The slot a `FILE` hit occupies and what disagrees with it.
+struct SlotGeometry {
+    record_size: usize,
+    record_number_source: &'static str,
+    issues: Vec<String>,
+}
+
+fn slot_geometry(
+    blob: &[u8],
+    offset: usize,
+    allocated_size: u64,
+    volume_record_size: Option<usize>,
+) -> SlotGeometry {
+    let mut issues: Vec<String> = Vec::new();
     let record_size;
     let record_number_source;
     if let Some(volume_size) = volume_record_size {
         record_size = volume_size;
         record_number_source = "record-offset-divided-by-volume-record-size";
         if allocated_size != volume_size as u64 {
-            geometry_issues.push(format!(
+            issues.push(format!(
                 "allocated-size-{allocated_size}-disagrees-with-volume-record-size-{volume_size}"
             ));
         }
         if !offset.is_multiple_of(volume_size) {
-            geometry_issues.push("record-offset-not-slot-aligned".to_string());
+            issues.push("record-offset-not-slot-aligned".to_string());
         }
     } else {
+        let size_in_range = (48..=4096).contains(&allocated_size);
+        let own_geometry_ok = size_in_range && offset + allocated_size as usize <= blob.len();
         let plausible_size = PLAUSIBLE_RECORD_SIZES.contains(&(allocated_size as usize));
         record_size = if own_geometry_ok || plausible_size {
             allocated_size as usize
@@ -78,16 +88,31 @@ fn parse_record(blob: &[u8], offset: usize, volume_record_size: Option<usize>) -
             1024
         };
         record_number_source = "record-offset-divided-by-record-size";
-        if !(48..=4096).contains(&allocated_size) {
-            geometry_issues.push(format!("allocated-size-invalid-{allocated_size}"));
+        if !size_in_range {
+            issues.push(format!("allocated-size-invalid-{allocated_size}"));
         }
     }
     if offset + record_size > blob.len() {
-        geometry_issues.push(format!(
+        issues.push(format!(
             "record-truncated-{}-of-{record_size}-bytes",
             blob.len() - offset
         ));
     }
+    SlotGeometry {
+        record_size,
+        record_number_source,
+        issues,
+    }
+}
+
+fn parse_record(blob: &[u8], offset: usize, volume_record_size: Option<usize>) -> Value {
+    let flags = u16_at(blob, offset + 0x16);
+    let allocated_size = u32_at(blob, offset + 0x1C);
+    let SlotGeometry {
+        record_size,
+        record_number_source,
+        issues: geometry_issues,
+    } = slot_geometry(blob, offset, allocated_size, volume_record_size);
     let record = &blob[offset..blob.len().min(offset + record_size)];
     let first_attribute_offset = u16_at(blob, offset + 0x14);
     let used_size = u32_at(blob, offset + 0x18);
@@ -111,11 +136,8 @@ fn parse_record(blob: &[u8], offset: usize, volume_record_size: Option<usize>) -
         "valid-with-warnings"
     };
     let record_number = (offset / record_size) as u64;
-    let header_record_number = if u16_at(blob, offset + 0x04) >= 0x30 {
-        Some(u32_at(blob, offset + 0x2C))
-    } else {
-        None
-    };
+    let header_record_number =
+        (u16_at(blob, offset + 0x04) >= 0x30).then(|| u32_at(blob, offset + 0x2C));
     let header_agrees = header_record_number == Some(record_number);
     let record_number_trusted = match volume_record_size {
         Some(size) => {
@@ -124,13 +146,14 @@ fn parse_record(blob: &[u8], offset: usize, volume_record_size: Option<usize>) -
         }
         None => geometry_issues.is_empty() && header_agrees,
     };
-    let data_facts: Vec<DataFacts> = attributes
-        .data_attributes
-        .iter()
-        .map(|(_, facts)| *facts)
-        .collect();
+    let any_data = |wanted: fn(&DataFacts) -> bool| {
+        attributes
+            .data_attributes
+            .iter()
+            .any(|(_, facts)| wanted(facts))
+    };
     let validation_checks = dict! {
-        "magic_valid" => record.len() >= 4 && &record[..4] == b"FILE",
+        "magic_valid" => record.starts_with(b"FILE"),
         "sequence_fixup_valid" => sequence.status == "valid",
         "usa_fixup_applied" => usa_applied,
         "has_standard_information_attribute" => attributes.standard_information.is_some(),
@@ -138,9 +161,9 @@ fn parse_record(blob: &[u8], offset: usize, volume_record_size: Option<usize>) -
         "has_data_attribute" => !attributes.data_attributes.is_empty(),
         "has_attribute_list_attribute" => !attributes.attribute_list_entries.is_empty()
             || attributes.attribute_types.iter().any(|name| name == "$ATTRIBUTE_LIST"),
-        "has_nonresident_data_attribute" => data_facts.iter().any(|facts| facts.nonresident),
-        "has_nonresident_runlist_preview" => data_facts.iter().any(|facts| facts.has_runlist_preview),
-        "has_decoded_nonresident_runlist" => data_facts.iter().any(|facts| facts.decoded_preview),
+        "has_nonresident_data_attribute" => any_data(|facts| facts.nonresident),
+        "has_nonresident_runlist_preview" => any_data(|facts| facts.has_runlist_preview),
+        "has_decoded_nonresident_runlist" => any_data(|facts| facts.decoded_preview),
         "attribute_end_marker_seen" => attributes.end_marker_seen,
         "timestamp_fields_present" => timestamps.timestamp_count != 0,
     };

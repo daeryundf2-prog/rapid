@@ -272,9 +272,6 @@ fn parse_usn_record_at(blob: &[u8], offset: usize) -> Option<Parsed> {
         None => (utf16_ignore(name_blob), "invalid-utf16"),
     };
     let mut warnings: Vec<&str> = Vec::new();
-    if !(2..=3).contains(&major) {
-        warnings.push("unsupported-usn-record-version");
-    }
     if !length.is_multiple_of(8) {
         warnings.push("record-length-not-8-byte-aligned");
     }
@@ -357,7 +354,7 @@ fn parse_usn_record_at(blob: &[u8], offset: usize) -> Option<Parsed> {
             "filename_bounds_valid" => name_offset >= layout.minimum_length && name_offset + name_length <= length,
             "filename_utf16_valid" => decode_status == "valid",
             "filetime_plausible" => !timestamp.is_empty(),
-            "version_supported" => (2..=3).contains(&major),
+            "version_supported" => true,
             "known_reason_bits_only" => unknown_reason == 0,
             "large_record" => length >= LARGE_RECORD_THRESHOLD,
         },
@@ -422,21 +419,14 @@ pub fn parse_usn_record_scan(
     timestamps.sort_unstable();
     let resumable = partial || offset + 60 <= blob.len();
     let next_available = !records.is_empty() && resumable;
-    let first_offset = records.first().map(|record| {
+    let offset_of = |record: Option<&Parsed>| {
         record
-            .value
-            .get("record_offset")
-            .cloned()
+            .and_then(|record| record.value.get("record_offset").cloned())
             .unwrap_or(Value::None)
-    });
-    let last_offset = records.last().map(|record| {
-        record
-            .value
-            .get("record_offset")
-            .cloned()
-            .unwrap_or(Value::None)
-    });
-    let first_offset_number = first_offset.as_ref().and_then(Value::as_int);
+    };
+    let first_offset = offset_of(records.first());
+    let last_offset = offset_of(records.last());
+    let first_offset_number = first_offset.as_int();
     let large = records
         .iter()
         .filter(|record| record.record_length >= LARGE_RECORD_THRESHOLD)
@@ -464,8 +454,8 @@ pub fn parse_usn_record_scan(
         "scan_window_bytes" => stop.saturating_sub(start),
         "max_scan_bytes" => max_scan_bytes,
         "last_scanned_offset" => offset,
-        "first_record_offset" => first_offset.unwrap_or(Value::None),
-        "last_record_offset" => last_offset.unwrap_or(Value::None),
+        "first_record_offset" => first_offset,
+        "last_record_offset" => last_offset,
         "next_cursor_offset" => next_cursor.clone(),
         "resume_start_offset" => next_cursor,
         "next_cursor_available" => next_available,

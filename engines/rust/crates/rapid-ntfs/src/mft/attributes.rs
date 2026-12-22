@@ -67,15 +67,7 @@ fn parse_standard_information(value: &[u8]) -> (Value, [String; 4]) {
         .collect();
     let mut items = vec![("timestamps", text), ("timestamps_filetime", raw)];
     if !out_of_range.is_empty() {
-        items.push((
-            "timestamps_out_of_range",
-            Value::from(
-                out_of_range
-                    .iter()
-                    .map(|n| n.to_string())
-                    .collect::<Vec<_>>(),
-            ),
-        ));
+        items.push(("timestamps_out_of_range", Value::from(out_of_range)));
     }
     items.push(("file_attributes", Value::from(file_attributes)));
     items.push((
@@ -177,6 +169,9 @@ fn parse_attribute_list_attribute(value: &[u8]) -> Value {
     }
 }
 
+/// The `Value::Dict` entries of one attribute, in output order.
+type Items = Vec<(&'static str, Value)>;
+
 enum Decoded {
     None,
     StandardInformation(Value, [String; 4]),
@@ -208,7 +203,7 @@ fn parse_mft_attribute(
         String::new()
     };
     let type_name = attribute_type_name(attribute_type);
-    let mut items: Vec<(&'static str, Value)> = vec![
+    let mut items: Items = vec![
         ("record_relative_offset", record_relative_offset.into()),
         ("attribute_type", attribute_type.into()),
         ("attribute_type_name", type_name.as_str().into()),
@@ -218,68 +213,77 @@ fn parse_mft_attribute(
         ("flags", u16_at(attribute, 12).into()),
         ("attribute_id", u16_at(attribute, 14).into()),
     ];
-    if nonresident {
-        let runlist_offset = u16_at(attribute, 32);
-        let runlist_blob: &[u8] = if runlist_offset < attribute.len() {
-            &attribute[runlist_offset
-                ..attribute
-                    .len()
-                    .min(runlist_offset + RUNLIST_PREVIEW_BYTE_LIMIT)]
-        } else {
-            &[]
-        };
-        let runlist = decode_mft_runlist(runlist_blob);
-        let run_values = Value::List(runlist.runs.clone());
-        let runlist_decode = dict! {
-            "status" => runlist.status,
-            "runs" => run_values.clone(),
-            "run_count" => runlist.runs.len(),
-            "warnings" => runlist.warnings.clone(),
-            "terminator_offset" => runlist.terminator_offset,
-            "consumed_bytes" => runlist.consumed_bytes,
-            "preview_bytes" => runlist.preview_bytes,
-        };
-        items.push((
-            "nonresident_metadata",
-            dict! {
-                "lowest_vcn" => u64_at(attribute, 16),
-                "highest_vcn" => u64_at(attribute, 24),
-                "runlist_offset" => runlist_offset,
-                "compression_unit" => u16_at(attribute, 34),
-                "allocated_size" => u64_at(attribute, 40),
-                "real_size" => u64_at(attribute, 48),
-                "initialized_size" => u64_at(attribute, 56),
-                "data_runs_preview" => hex(&runlist_blob[..runlist_blob.len().min(32)]),
-                "runlist_decode_status" => runlist.status,
-                "runlist_decode" => runlist_decode,
-            },
-        ));
-        let mut decoded = Decoded::None;
-        if attribute_type == 0x80 {
-            let data = dict! {
-                "resident" => false,
-                "allocated_size" => u64_at(attribute, 40),
-                "real_size" => u64_at(attribute, 48),
-                "initialized_size" => u64_at(attribute, 56),
-                "runlist_offset" => runlist_offset,
-                "runlist_preview" => run_values,
-                "runlist_decode_status" => runlist.status,
-                "runlist_warning_count" => runlist.warnings.len(),
-                "runlist_consumed_bytes" => runlist.consumed_bytes,
-                "runlist_preview_bytes" => runlist.preview_bytes,
-                "runlist_terminator_offset" => runlist.terminator_offset,
-            };
-            items.push(("data", data.clone()));
-            let facts = DataFacts {
-                nonresident: true,
-                has_runlist_preview: !runlist.runs.is_empty(),
-                decoded_preview: runlist.status.starts_with("decoded-preview"),
-            };
-            decoded = Decoded::Data(data, facts);
-        }
-        return (Value::Dict(items), type_name, decoded);
-    }
+    let decoded = if nonresident {
+        parse_nonresident_attribute(attribute, attribute_type, &mut items)
+    } else {
+        parse_resident_attribute(attribute, attribute_type, &mut items)
+    };
+    (Value::Dict(items), type_name, decoded)
+}
 
+fn parse_nonresident_attribute(
+    attribute: &[u8],
+    attribute_type: u64,
+    items: &mut Items,
+) -> Decoded {
+    let runlist_offset = u16_at(attribute, 32);
+    let runlist_blob = attribute.get(runlist_offset..).unwrap_or_default();
+    let runlist_blob = &runlist_blob[..runlist_blob.len().min(RUNLIST_PREVIEW_BYTE_LIMIT)];
+    let runlist = decode_mft_runlist(runlist_blob);
+    let run_count = runlist.runs.len();
+    let warning_count = runlist.warnings.len();
+    let run_values = Value::List(runlist.runs);
+    let preview = (attribute_type == 0x80).then(|| run_values.clone());
+    let runlist_decode = dict! {
+        "status" => runlist.status,
+        "runs" => run_values,
+        "run_count" => run_count,
+        "warnings" => runlist.warnings,
+        "terminator_offset" => runlist.terminator_offset,
+        "consumed_bytes" => runlist.consumed_bytes,
+        "preview_bytes" => runlist.preview_bytes,
+    };
+    items.push((
+        "nonresident_metadata",
+        dict! {
+            "lowest_vcn" => u64_at(attribute, 16),
+            "highest_vcn" => u64_at(attribute, 24),
+            "runlist_offset" => runlist_offset,
+            "compression_unit" => u16_at(attribute, 34),
+            "allocated_size" => u64_at(attribute, 40),
+            "real_size" => u64_at(attribute, 48),
+            "initialized_size" => u64_at(attribute, 56),
+            "data_runs_preview" => hex(&runlist_blob[..runlist_blob.len().min(32)]),
+            "runlist_decode_status" => runlist.status,
+            "runlist_decode" => runlist_decode,
+        },
+    ));
+    let Some(preview) = preview else {
+        return Decoded::None;
+    };
+    let data = dict! {
+        "resident" => false,
+        "allocated_size" => u64_at(attribute, 40),
+        "real_size" => u64_at(attribute, 48),
+        "initialized_size" => u64_at(attribute, 56),
+        "runlist_offset" => runlist_offset,
+        "runlist_preview" => preview,
+        "runlist_decode_status" => runlist.status,
+        "runlist_warning_count" => warning_count,
+        "runlist_consumed_bytes" => runlist.consumed_bytes,
+        "runlist_preview_bytes" => runlist.preview_bytes,
+        "runlist_terminator_offset" => runlist.terminator_offset,
+    };
+    items.push(("data", data.clone()));
+    let facts = DataFacts {
+        nonresident: true,
+        has_runlist_preview: run_count != 0,
+        decoded_preview: runlist.status.starts_with("decoded-preview"),
+    };
+    Decoded::Data(data, facts)
+}
+
+fn parse_resident_attribute(attribute: &[u8], attribute_type: u64, items: &mut Items) -> Decoded {
     let value_length = u32_at(attribute, 16) as usize;
     let value_offset = u16_at(attribute, 20);
     let value: &[u8] = if value_offset + value_length <= attribute.len() {
@@ -295,7 +299,7 @@ fn parse_mft_attribute(
             "indexed_flag" => int_from(attribute, 22, 1),
         },
     ));
-    let decoded = match attribute_type {
+    match attribute_type {
         0x10 => {
             let (parsed, texts) = parse_standard_information(value);
             items.push(("standard_information", parsed.clone()));
@@ -325,8 +329,7 @@ fn parse_mft_attribute(
             Decoded::Data(data, DataFacts::default())
         }
         _ => Decoded::None,
-    };
-    (Value::Dict(items), type_name, decoded)
+    }
 }
 
 #[derive(Default)]

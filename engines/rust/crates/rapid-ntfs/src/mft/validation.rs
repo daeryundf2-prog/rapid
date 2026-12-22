@@ -72,7 +72,7 @@ pub(super) fn mft_validation_warnings(
     timestamps: &TimestampValidation,
 ) -> Vec<String> {
     let mut warnings = Vec::new();
-    if record.len() < 4 || &record[..4] != b"FILE" {
+    if !record.starts_with(b"FILE") {
         warnings.push("invalid-file-record-magic".to_string());
     }
     if first_attribute_offset < 0x30 || first_attribute_offset >= record.len() {
