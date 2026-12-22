@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import os
+from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -85,9 +86,7 @@ def build_run_input_fingerprint(
     latest_mtime = 0.0
     truncated = False
     file_records: list[dict[str, object]] = []
-    content_hashed_count = 0
-    content_skipped_count = 0
-    content_error_count = 0
+    hash_counts: Counter[str] = Counter()
     iterator, listing = fingerprint_metadata(root, live_listing, max_files)
     try:
         # WHY: The evidence walk uses directory entries to identify files;
@@ -101,25 +100,10 @@ def build_run_input_fingerprint(
                 # max_files files is a complete scan.
                 truncated = True
                 break
-            link_target = ""
-            if isinstance(entry, Path):
-                path = entry
-                try:
-                    if root_is_dir:
-                        # One lstat for a regular file (as one stat before); an in-root file link
-                        # WHY: (kept by both listings) also records its target as evidence metadata, so adding,
-                        # removing or retargeting an alias changes the fingerprint.
-                        stat = path.lstat()
-                        if info_is_link(stat):
-                            stat = path.stat()
-                            link_target = os.path.relpath(os.path.realpath(path), real_root).replace("\\", "/")
-                    else:
-                        stat = path.stat()
-                except OSError:
-                    continue
-                size_bytes, mtime_ns, mtime = stat.st_size, int(stat.st_mtime_ns), stat.st_mtime
-            else:
-                path, size_bytes, mtime_ns, mtime = entry
+            listed = _listed_file(entry, real_root)
+            if listed is None:
+                continue
+            path, size_bytes, mtime_ns, mtime, link_target = listed
             relative = path.relative_to(root).as_posix() if root_is_dir else path.name
             normalized_relative = relative.replace("\\", "/")
             content_sha256, hash_status = hash_incremental_file_content(
@@ -130,12 +114,7 @@ def build_run_input_fingerprint(
             reason = collection_index.collection_error_for(path)
             if reason:
                 content_sha256, hash_status = None, "error"
-            if hash_status == "hashed":
-                content_hashed_count += 1
-            elif hash_status == "error":
-                content_error_count += 1
-            else:
-                content_skipped_count += 1
+            hash_counts[hash_status if hash_status in ("hashed", "error") else "skipped"] += 1
             hasher.update(normalized_relative.lower().encode("utf-8", errors="replace"))
             hasher.update(str(size_bytes).encode("ascii"))
             hasher.update(str(mtime_ns).encode("ascii"))
@@ -174,9 +153,9 @@ def build_run_input_fingerprint(
             "max_files": max_files,
             "truncated": truncated,
             "content_hash_max_bytes": effective_max_content_hash_bytes,
-            "content_hashed_file_count": content_hashed_count,
-            "content_hash_skipped_file_count": content_skipped_count,
-            "content_hash_error_count": content_error_count,
+            "content_hashed_file_count": hash_counts["hashed"],
+            "content_hash_skipped_file_count": hash_counts["skipped"],
+            "content_hash_error_count": hash_counts["error"],
             "commercial_gap_ids": [INCREMENTAL_INDEXING_GAP_ID],
             "commercial_grade_ready": False,
         },
@@ -185,9 +164,9 @@ def build_run_input_fingerprint(
             "hash_contents": not live_listing,
             "max_content_hash_bytes": effective_max_content_hash_bytes,
             "hash_algorithm": "sha256",
-            "hashed_files": content_hashed_count,
-            "skipped_files": content_skipped_count,
-            "error_files": content_error_count,
+            "hashed_files": hash_counts["hashed"],
+            "skipped_files": hash_counts["skipped"],
+            "error_files": hash_counts["error"],
             "large_file_behavior": "metadata-fingerprint-only-when-size-exceeds-policy-limit",
             "commercial_claim_allowed": False,
         },
@@ -197,8 +176,8 @@ def build_run_input_fingerprint(
             scanned_files=scanned_files,
             max_files=max_files,
             truncated=truncated,
-            content_hashed_files=content_hashed_count,
-            content_skipped_files=content_skipped_count,
+            content_hashed_files=hash_counts["hashed"],
+            content_skipped_files=hash_counts["skipped"],
         ),
         "core_accuracy_gates": incremental_indexing_core_accuracy_gates(
             scanned_files=scanned_files,
@@ -206,7 +185,7 @@ def build_run_input_fingerprint(
             truncated=truncated,
             fingerprint=fingerprint_value,
             reuse_disabled=False,
-            content_hashed_files=content_hashed_count,
+            content_hashed_files=hash_counts["hashed"],
         ),
         "commercial_uplift_evidence": performance_commercial_uplift_evidence(
             item_number=68,
@@ -233,6 +212,30 @@ def build_run_input_fingerprint(
     }
     refresh_incremental_fingerprint_manifest(payload, reuse_disabled=False)
     return payload
+
+
+def _listed_file(entry: object, real_root: str) -> tuple[Path, int, int, float, str] | None:
+    """``(path, size, mtime_ns, mtime, link target)`` of a listed entry, ``None`` when it cannot be read.
+
+    ``real_root`` is the resolved fingerprint root, empty when the root is a single file."""
+    if not isinstance(entry, Path):
+        path, size_bytes, mtime_ns, mtime = entry
+        return path, size_bytes, mtime_ns, mtime, ""
+    link_target = ""
+    try:
+        if real_root:
+            # One lstat for a regular file (as one stat before); an in-root file link
+            # WHY: (kept by both listings) also records its target as evidence metadata, so adding,
+            # removing or retargeting an alias changes the fingerprint.
+            stat = entry.lstat()
+            if info_is_link(stat):
+                stat = entry.stat()
+                link_target = os.path.relpath(os.path.realpath(entry), real_root).replace("\\", "/")
+        else:
+            stat = entry.stat()
+    except OSError:
+        return None
+    return entry, stat.st_size, int(stat.st_mtime_ns), stat.st_mtime, link_target
 
 
 def refresh_incremental_fingerprint_manifest(payload: dict[str, object], *, reuse_disabled: bool) -> None:

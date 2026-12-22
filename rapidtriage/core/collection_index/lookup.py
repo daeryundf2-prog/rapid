@@ -162,12 +162,6 @@ def remove(root: Path) -> CollectionIndex | None:
     return index
 
 
-def clear():
-    for index in _standalone.get({}).values():
-        index.close()
-    _standalone.set({})
-
-
 def _active_indexes():
     scope = current_scope()
     if scope is not None:

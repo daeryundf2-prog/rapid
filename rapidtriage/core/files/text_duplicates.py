@@ -6,7 +6,7 @@ import difflib
 import hashlib
 import json
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from functools import cache, lru_cache
 from pathlib import Path
 from typing import NamedTuple
@@ -104,26 +104,8 @@ def build_fuzzy_text_duplicate_groups(
         ratio_work_budget=ratio_work_budget,
         stats=stats,
     )
-    adjacency: dict[int, set[int]] = {index: set() for index in range(len(text_items))}
-    for left_index, right_index in comparison.pairs:
-        adjacency[left_index].add(right_index)
-        adjacency[right_index].add(left_index)
     groups: list[dict[str, object]] = []
-    visited: set[int] = set()
-    for start in range(len(text_items)):
-        if start in visited or not adjacency[start]:
-            continue
-        stack = [start]
-        component: set[int] = set()
-        while stack:
-            index = stack.pop()
-            if index in component:
-                continue
-            component.add(index)
-            stack.extend(adjacency[index] - component)
-        visited.update(component)
-        if len(component) < 2:
-            continue
+    for component in _linked_components(len(text_items), comparison.pairs):
         members = sorted((text_items[index] for index in component), key=lambda item: item["candidate"].path.lower())
         paths = [_duplicate_report_path(item["candidate"], report_root) for item in members[:20]]
         group_core = {
@@ -194,6 +176,28 @@ def build_fuzzy_text_duplicate_groups(
             }
         )
     return groups
+
+
+def _linked_components(count: int, pairs: Sequence[tuple[int, int]]) -> Iterator[set[int]]:
+    """The connected sets of two or more of ``count`` items, by their lowest member."""
+    adjacency: dict[int, set[int]] = {}
+    for left_index, right_index in pairs:
+        adjacency.setdefault(left_index, set()).add(right_index)
+        adjacency.setdefault(right_index, set()).add(left_index)
+    visited: set[int] = set()
+    for start in range(count):
+        if start in visited or start not in adjacency:
+            continue
+        stack = [start]
+        component: set[int] = set()
+        while stack:
+            index = stack.pop()
+            if index in component:
+                continue
+            component.add(index)
+            stack.extend(adjacency[index] - component)
+        visited.update(component)
+        yield component
 
 
 class NearDuplicatePairs(NamedTuple):

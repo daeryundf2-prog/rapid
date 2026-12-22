@@ -477,6 +477,35 @@ def record_tsk_recover_stderr(stage: Path, extract_dir: Path, stderr: str) -> li
     with open(extended_length_path(stage / TSK_RECOVER_STDERR_LOG_NAME), "w", encoding="utf-8", errors="surrogateescape") as handle:
         handle.write(stderr)
     failures = parse_tsk_recover_stderr(stderr, extract_root=extract_dir)
+    _write_failures(stage, failures)
+    return failures
+
+
+def _resolve_failure_inodes(failures: Sequence[dict[str, object]], entries: Sequence[FlsEntry]) -> None:
+    """Add the listing's inode (or the candidates) to every creation failure that names none."""
+    # Resolve inodes for creation failures by logged-prefix match against the listing.
+    content_rows = sorted(
+        ((normalize_relative_key(entry.name_hint), entry) for entry in entries if classify_listing_entry(entry) == "content"),
+        key=lambda item: item[0],
+    )
+    content_keys = [key for key, _entry in content_rows]
+    for row in failures:
+        if row.get("reason") != "create-failed" or not row.get("relative_path") or row.get("inode") is not None:
+            continue
+        prefix = normalize_relative_key(str(row["relative_path"]))
+        hits = []
+        index = bisect.bisect_left(content_keys, prefix)
+        while index < len(content_rows) and content_keys[index].startswith(prefix):
+            hits.append(content_rows[index][1])
+            index += 1
+        if len(hits) == 1:
+            row["inode"] = hits[0].inode
+            row["listing_size"] = hits[0].size
+        elif hits:
+            row["candidate_inodes"] = [entry.inode for entry in hits[:16]]
+
+
+def _write_failures(stage: Path, failures: Sequence[Mapping[str, object]]) -> None:
     _write_json(
         stage / EXTRACTION_FAILURES_NAME,
         {
@@ -486,7 +515,6 @@ def record_tsk_recover_stderr(stage: Path, extract_dir: Path, stderr: str) -> li
             "failures": failures,
         },
     )
-    return failures
 
 
 def run_extraction_gap_recovery(
@@ -539,35 +567,8 @@ def run_extraction_gap_recovery(
     match_counts = write_extraction_inode_map(stage, matches, unmatched)
     extracted_inodes = {entry.inode for entry, _method in matches.values()}
 
-    # Resolve inodes for creation failures by logged-prefix match against the listing.
-    content_rows = sorted(
-        ((normalize_relative_key(entry.name_hint), entry) for entry in entries if classify_listing_entry(entry) == "content"),
-        key=lambda item: item[0],
-    )
-    content_keys = [key for key, _entry in content_rows]
-    for row in failures:
-        if row.get("reason") != "create-failed" or not row.get("relative_path") or row.get("inode") is not None:
-            continue
-        prefix = normalize_relative_key(str(row["relative_path"]))
-        hits = []
-        index = bisect.bisect_left(content_keys, prefix)
-        while index < len(content_rows) and content_keys[index].startswith(prefix):
-            hits.append(content_rows[index][1])
-            index += 1
-        if len(hits) == 1:
-            row["inode"] = hits[0].inode
-            row["listing_size"] = hits[0].size
-        elif hits:
-            row["candidate_inodes"] = [entry.inode for entry in hits[:16]]
-    _write_json(
-        stage / EXTRACTION_FAILURES_NAME,
-        {
-            "profile_version": GAP_RECOVERY_PROFILE_VERSION,
-            "failure_count": len(failures),
-            "reason_counts": _count_by(failures, "reason"),
-            "failures": failures,
-        },
-    )
+    _resolve_failure_inodes(failures, entries)
+    _write_failures(stage, failures)
 
     targets = select_long_path_targets(entries, extract_dir=extract_dir, failures=failures, extracted_inodes=extracted_inodes)
     long_payload = recover_long_path_files(

@@ -172,21 +172,17 @@ class CollectionIndex:
         auto_hashing = prefetch_hashes and os.environ.get(ENGINE_ENV, "").strip().lower() == "auto"
         native_scan = module if not auto_hashing else None
         pool = nullcontext() if native_scan else ThreadPoolExecutor(max_workers=workers)
-        sizes: Counter[int] = Counter()
-        junctions: dict[str, str] = {}
-        link_files: dict[str, os.stat_result] = {}
-        link_names: dict[tuple[int, int] | str, list[str]] = {}
-
-        def identity(path: str, info: os.stat_result):
-            return (info.st_dev, info.st_ino) if info.st_ino else self.key(os.path.realpath(path))
-
-        scan_root_key = os.path.normcase(os.fspath(scan_root))
-
-        def in_scan_root(path: Path | str) -> bool:
-            # WHY: Path.is_relative_to per file was a third of a whole-volume NTFS index build; this
-            # string form folds case and separators the same way on Windows and is exact elsewhere.
-            return _below(os.path.normcase(os.fspath(path)), scan_root_key)
-
+        selection = _FileSelection(
+            self,
+            prune,
+            scan_root=scan_root,
+            known_good_limit=known_good_limit,
+            media_extensions=media,
+            files_enabled=files_enabled,
+            hash_candidate=hash_candidate,
+            signature_candidate=signature_candidate,
+            prefetch_hashes=prefetch_hashes,
+        )
         with pool as executor:
             pending = deque([self.root])
             while pending:
@@ -199,122 +195,8 @@ class CollectionIndex:
                     else executor.map(_list_dir, batch)
                 )
                 for directory, (names, directory_error) in zip(batch, results):
-                    entries = _DirectoryEntries(str(directory))
-                    dirents = _inventory_dirents(directory, names)
-                    self.directories[str(directory)] = entries, directory_error
-                    for name, info, error in names:
-                        path = directory / name
-                        visible = not prune(path)
-                        if info is None:
-                            entry = Entry(str(path), None, error, visible, dirents.get(name))
-                            entries.add(name, entry)
-                            try:
-                                if visible and entry.dirent is not None and entry.is_dir():
-                                    pending.append(path)
-                            except OSError:
-                                pass
-                            continue
-                        if visible and info_is_link(info):
-                            # Preserve internal file links for providers; external targets and
-                            # directory loops are never opened by the scanner.
-                            self.link_paths.add(str(path))
-                            target = os.path.realpath(path)
-                            visible = _below(target, self.real_root)
-                            if visible:
-                                try:
-                                    followed = os.stat(path)
-                                except OSError:
-                                    pass  # dangling links remain visible in the snapshot
-                                else:
-                                    if stat.S_ISREG(followed.st_mode):
-                                        self.alias_targets[str(path)] = self.key(target)
-                                        link_files[str(path)] = followed
-                                        link_names.setdefault(identity(str(path), followed), []).append(self.key(target))
-                                    elif stat.S_ISDIR(followed.st_mode):
-                                        tag = getattr(info, "st_reparse_tag", 0)
-                                        if tag == 0xA0000003:
-                                            junctions[str(path)] = self.key(target)
-                                        elif _data_reparse_directory(info):
-                                            # A data-carrying reparse directory can have ordinary
-                                            # children. Redirected targets still use cycle-safe replay.
-                                            physical = os.path.join(self.real_root, path.relative_to(self.root))
-                                            if target == physical:
-                                                pending.append(path)
-                                                self.has_junctions = True
-                                            else:
-                                                junctions[str(path)] = self.key(target)
-                        entries.add(name, Entry(str(path), info, None, visible, dirents.get(name)))
-                        if visible and not info_is_link(info):
-                            if stat.S_ISDIR(info.st_mode):
-                                pending.append(path)
-                            elif (
-                                prefetch_hashes and files_enabled
-                                and stat.S_ISREG(info.st_mode)
-                                and in_scan_root(path)
-                            ):
-                                if hash_candidate is None or hash_candidate(path):
-                                    sizes[info.st_size] += 1
-
-            if junctions:
-                self.has_junctions = True
-                for alias, original in self._junction_entries(junctions):
-                    info = link_files.get(original.path, original.info)
-                    if info is None or not original.visible or not stat.S_ISREG(info.st_mode):
-                        continue
-                    link_names.setdefault(identity(original.path, info), []).append(original.path)
-                    if prefetch_hashes and files_enabled and original.path not in link_files and in_scan_root(alias):
-                        if hash_candidate is None or hash_candidate(Path(alias)):
-                            sizes[info.st_size] += 1
-                    # Prefer the physical path for the one-open job for this file.
-                    link_files[alias] = info
-                    self.alias_targets[alias] = self.alias_targets.get(original.path, original.path)
-
-            def jobs():
-                number = 0
-                # Finalize linked targets after their aliases have contributed any hash requests.
-                deferred = {}
-                for entry, glob_match in self._ordered_entries():
-                    if not entry.visible:
-                        continue
-                    info = link_files.get(entry.path, entry.info)
-                    if info is None:
-                        continue
-                    if info_is_link(info) or not stat.S_ISREG(info.st_mode):
-                        continue
-                    if glob_match:
-                        number += 1
-                    path = Path(entry.path)
-                    size = info.st_size
-                    in_scope = files_enabled and in_scan_root(path)
-                    full = prefetch_hashes and (
-                        glob_match and number <= FINGERPRINT_FILE_LIMIT
-                        and size <= FINGERPRINT_HASH_LIMIT
-                        or path.suffix.lower() in media
-                        or in_scope
-                        and (
-                            size <= known_good_limit
-                            or 0 < size <= DUPLICATE_HASH_LIMIT
-                            and sizes[size] > 1
-                        )
-                        and (hash_candidate is None or hash_candidate(path))
-                    )
-                    if not full and not in_scope and signature_candidate is not None and not signature_candidate(path):
-                        if not link_names or identity(entry.path, info) not in link_names:
-                            continue
-                    if link_names:
-                        key = identity(entry.path, info)
-                        if key in link_names:
-                            if key in deferred:
-                                first, requested, _ = deferred[key]
-                                full |= requested
-                                # Prefer the target's name if it was enumerated.
-                                if entry.path in link_files:
-                                    path = first
-                            deferred[key] = path, full, info
-                            link_names[key].append(entry.path)
-                            continue
-                    yield path, full, info
-                yield from deferred.values()
+                    pending.extend(selection.add_directory(directory, names, directory_error))
+            selection.add_junction_files()
 
             catalog_rows = self._catalog_rows_for_run()
             if catalog_rows and e01_selective_enabled():
@@ -322,7 +204,7 @@ class CollectionIndex:
                 # other catalog row without a file is one the extraction could not write either
                 # (an NTFS long path, for example), and must stay absent as it is without a catalog.
                 self._register_catalog_only_files(catalog_rows, scratch_dir)
-            stream = jobs()
+            stream = selection.jobs()
             while batch := list(islice(stream, BATCH_SIZE)):
                 # WHY: a file a catalog JSONL row covers (same size, no error) skips the open/read
                 # pass below: its hashes and head come from that row's bytes instead
@@ -334,7 +216,7 @@ class CollectionIndex:
                     if record is None:
                         pending.append((path, full, info))
                         continue
-                    self._publish_content(path, info, record, link_names, identity)
+                    selection.publish(path, info, record)
                 if not pending:
                     continue
                 requests = [
@@ -353,7 +235,7 @@ class CollectionIndex:
                     record = Content(location, len(head), hashes, head_error, hash_error, info)
                     if head_error == CHANGED_DURING_COLLECTION:
                         self.changed_paths.add(str(path))
-                    self._publish_content(path, info, record, link_names, identity)
+                    selection.publish(path, info, record)
 
     def _catalog_rows_for_run(self) -> dict[str, dict]:
         """``{absolute file path: catalog row}`` from every ``catalog.jsonl`` written next to an
@@ -419,13 +301,6 @@ class CollectionIndex:
             # head left unstored makes its reader open the file (on an on-demand tree, hydrate it).
             location = row.get(_CATALOG_LINE)
         return Content(location, len(head), hashes, None, None, info)
-
-    def _publish_content(self, path: Path, info: os.stat_result, record: Content,
-                          link_names: dict[tuple[int, int] | str, list[str]], identity: Callable) -> None:
-        self.content[str(path)] = record
-        if link_names:
-            for alias in link_names.get(identity(str(path), info), ()):
-                self.content[alias] = record
 
     def _register_catalog_only_files(self, catalog_rows: dict[str, dict], scratch_dir: Path | None) -> None:
         """Give every catalog row with no real file under this index (selective extraction never
@@ -590,3 +465,188 @@ class CollectionIndex:
                 self.scratch.seek(record.head)
                 return self.scratch.read(min(record.length, length))
         return None
+
+
+class _FileSelection:
+    """The listing of one index build, and which of its files the read pass opens and hashes."""
+
+    def __init__(
+        self,
+        index: CollectionIndex,
+        prune: Callable[[Path], bool],
+        *,
+        scan_root: Path,
+        known_good_limit: int,
+        media_extensions: set[str] | frozenset[str],
+        files_enabled: bool,
+        hash_candidate: Callable[[Path], bool] | None,
+        signature_candidate: Callable[[Path], bool] | None,
+        prefetch_hashes: bool,
+    ) -> None:
+        self.index = index
+        self.prune = prune
+        self.scan_root_key = os.path.normcase(os.fspath(scan_root))
+        self.known_good_limit = known_good_limit
+        self.media_extensions = media_extensions
+        self.files_enabled = files_enabled
+        self.hash_candidate = hash_candidate
+        self.signature_candidate = signature_candidate
+        self.prefetch_hashes = prefetch_hashes
+        self.sizes: Counter[int] = Counter()
+        self.junctions: dict[str, str] = {}
+        self.link_files: dict[str, os.stat_result] = {}
+        self.link_names: dict[tuple[int, int] | str, list[str]] = {}
+
+    def add_directory(self, directory: Path, names, directory_error: int | None) -> list[Path]:
+        """Index one listed directory and return the directories below it still to list."""
+        index = self.index
+        entries = _DirectoryEntries(str(directory))
+        dirents = _inventory_dirents(directory, names)
+        index.directories[str(directory)] = entries, directory_error
+        subdirectories: list[Path] = []
+        for name, info, error in names:
+            path = directory / name
+            visible = not self.prune(path)
+            if info is None:
+                entry = Entry(str(path), None, error, visible, dirents.get(name))
+                entries.add(name, entry)
+                try:
+                    if visible and entry.dirent is not None and entry.is_dir():
+                        subdirectories.append(path)
+                except OSError:
+                    pass
+                continue
+            is_link = info_is_link(info)
+            if visible and is_link:
+                visible = self._admit_link(path, info, subdirectories)
+            entries.add(name, Entry(str(path), info, None, visible, dirents.get(name)))
+            if visible and not is_link:
+                if stat.S_ISDIR(info.st_mode):
+                    subdirectories.append(path)
+                elif (
+                    self.prefetch_hashes and self.files_enabled
+                    and stat.S_ISREG(info.st_mode)
+                    and self._in_scan_root(path)
+                    and self._may_hash(path)
+                ):
+                    self.sizes[info.st_size] += 1
+        return subdirectories
+
+    def _admit_link(self, path: Path, info: os.stat_result, subdirectories: list[Path]) -> bool:
+        """Record where a link leads; whether its target lies inside the evidence root."""
+        # Preserve internal file links for providers; external targets and
+        # directory loops are never opened by the scanner.
+        index = self.index
+        index.link_paths.add(str(path))
+        target = os.path.realpath(path)
+        if not _below(target, index.real_root):
+            return False
+        try:
+            followed = os.stat(path)
+        except OSError:
+            return True  # dangling links remain visible in the snapshot
+        if stat.S_ISREG(followed.st_mode):
+            index.alias_targets[str(path)] = index.key(target)
+            self.link_files[str(path)] = followed
+            self.link_names.setdefault(self._identity(str(path), followed), []).append(index.key(target))
+        elif stat.S_ISDIR(followed.st_mode):
+            tag = getattr(info, "st_reparse_tag", 0)
+            if tag == 0xA0000003:
+                self.junctions[str(path)] = index.key(target)
+            elif _data_reparse_directory(info):
+                # A data-carrying reparse directory can have ordinary
+                # children. Redirected targets still use cycle-safe replay.
+                physical = os.path.join(index.real_root, path.relative_to(index.root))
+                if target == physical:
+                    subdirectories.append(path)
+                    index.has_junctions = True
+                else:
+                    self.junctions[str(path)] = index.key(target)
+        return True
+
+    def add_junction_files(self) -> None:
+        """Give every file reached through a junction its own name for the same content."""
+        if not self.junctions:
+            return
+        index, link_files = self.index, self.link_files
+        index.has_junctions = True
+        for alias, original in index._junction_entries(self.junctions):
+            info = link_files.get(original.path, original.info)
+            if info is None or not original.visible or not stat.S_ISREG(info.st_mode):
+                continue
+            self.link_names.setdefault(self._identity(original.path, info), []).append(original.path)
+            if (
+                self.prefetch_hashes and self.files_enabled and original.path not in link_files
+                and self._in_scan_root(alias) and self._may_hash(Path(alias))
+            ):
+                self.sizes[info.st_size] += 1
+            # Prefer the physical path for the one-open job for this file.
+            link_files[alias] = info
+            index.alias_targets[alias] = index.alias_targets.get(original.path, original.path)
+
+    def jobs(self) -> Iterator[tuple[Path, bool, os.stat_result]]:
+        """``(path, hash the whole file, stat)`` of every file to open, each physical file once."""
+        link_files, link_names = self.link_files, self.link_names
+        number = 0
+        # Finalize linked targets after their aliases have contributed any hash requests.
+        deferred = {}
+        for entry, glob_match in self.index._ordered_entries():
+            if not entry.visible:
+                continue
+            info = link_files.get(entry.path, entry.info)
+            if info is None:
+                continue
+            if info_is_link(info) or not stat.S_ISREG(info.st_mode):
+                continue
+            if glob_match:
+                number += 1
+            path = Path(entry.path)
+            in_scope = self.files_enabled and self._in_scan_root(path)
+            full = self.prefetch_hashes and self._hashes_whole_file(
+                path, info.st_size, fingerprinted=glob_match and number <= FINGERPRINT_FILE_LIMIT, in_scope=in_scope
+            )
+            if not full and not in_scope and self.signature_candidate is not None and not self.signature_candidate(path):
+                if not link_names or self._identity(entry.path, info) not in link_names:
+                    continue
+            if link_names:
+                key = self._identity(entry.path, info)
+                if key in link_names:
+                    if key in deferred:
+                        first, requested, _ = deferred[key]
+                        full |= requested
+                        # Prefer the target's name if it was enumerated.
+                        if entry.path in link_files:
+                            path = first
+                    deferred[key] = path, full, info
+                    link_names[key].append(entry.path)
+                    continue
+            yield path, full, info
+        yield from deferred.values()
+
+    def _hashes_whole_file(self, path: Path, size: int, *, fingerprinted: bool, in_scope: bool) -> bool:
+        if fingerprinted and size <= FINGERPRINT_HASH_LIMIT or path.suffix.lower() in self.media_extensions:
+            return True
+        return (
+            in_scope
+            and (size <= self.known_good_limit or 0 < size <= DUPLICATE_HASH_LIMIT and self.sizes[size] > 1)
+            and self._may_hash(path)
+        )
+
+    def publish(self, path: Path, info: os.stat_result, record: Content) -> None:
+        """Store the content of ``path`` under every name the listing found for that file."""
+        content = self.index.content
+        content[str(path)] = record
+        if self.link_names:
+            for alias in self.link_names.get(self._identity(str(path), info), ()):
+                content[alias] = record
+
+    def _may_hash(self, path: Path) -> bool:
+        return self.hash_candidate is None or self.hash_candidate(path)
+
+    def _identity(self, path: str, info: os.stat_result) -> tuple[int, int] | str:
+        return (info.st_dev, info.st_ino) if info.st_ino else self.index.key(os.path.realpath(path))
+
+    def _in_scan_root(self, path: Path | str) -> bool:
+        # WHY: Path.is_relative_to per file was a third of a whole-volume NTFS index build; this
+        # string form folds case and separators the same way on Windows and is exact elsewhere.
+        return _below(os.path.normcase(os.fspath(path)), self.scan_root_key)
