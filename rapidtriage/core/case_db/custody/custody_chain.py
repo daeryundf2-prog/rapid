@@ -17,7 +17,7 @@ from ..constants import (
 from ..helpers import optional_int, stable_payload_sha256
 from ..trusted_diffs import (
     custody_workflow_core_accuracy_gates,
-    missing_integrity_trusted_diff,
+    missing_trusted_diff,
 )
 from ..validation_plans import blocked_slot, external_slot, ready_slot
 
@@ -127,7 +127,7 @@ def build_custody_workflow(
         "custody_report_grade_validation_plan_hash": custody_report_grade_validation_plan["validation_plan_sha256"],
         "report_grade_ready_slot_count": custody_report_grade_validation_plan["ready_slot_count"],
         "report_grade_blocking_slot_count": custody_report_grade_validation_plan["blocking_slot_count"],
-        "trusted_custody_diff": dict(trusted_diff) if trusted_diff else missing_integrity_trusted_diff(
+        "trusted_custody_diff": dict(trusted_diff) if trusted_diff else missing_trusted_diff(
             CHAIN_OF_CUSTODY_GAP_ID,
             CUSTODY_TRUSTED_DIFF_BLOCKER_86,
             trusted_tool="custody-event-manifest",

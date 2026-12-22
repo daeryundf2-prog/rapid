@@ -13,7 +13,7 @@ from ..constants import (
 )
 from ..helpers import stable_payload_sha256
 from ..trusted_diffs import (
-    missing_integrity_trusted_diff,
+    missing_trusted_diff,
     report_reproducibility_core_accuracy_gates,
 )
 from ..validation_plans import blocked_slot, external_slot, ready_slot
@@ -120,7 +120,7 @@ def build_report_reproducibility_manifest(
         ],
         "report_grade_ready_slot_count": reproducibility_report_grade_validation_plan["ready_slot_count"],
         "report_grade_blocking_slot_count": reproducibility_report_grade_validation_plan["blocking_slot_count"],
-        "trusted_reproducibility_diff": dict(trusted_diff) if trusted_diff else missing_integrity_trusted_diff(
+        "trusted_reproducibility_diff": dict(trusted_diff) if trusted_diff else missing_trusted_diff(
             REPORT_REPRODUCIBILITY_GAP_ID,
             REPORT_REPRODUCIBILITY_TRUSTED_DIFF_BLOCKER_89,
             trusted_tool="report-replay-manifest",

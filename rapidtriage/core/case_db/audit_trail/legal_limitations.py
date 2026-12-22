@@ -15,7 +15,7 @@ from ..constants import (
 from ..helpers import stable_payload_sha256
 from ..trusted_diffs import (
     legal_limitation_core_accuracy_gates,
-    missing_report_quality_trusted_diff,
+    missing_trusted_diff,
 )
 from ..validation_plans import blocked_slot, external_slot, ready_slot
 
@@ -325,7 +325,7 @@ def build_legal_limitations_assessment(
         "legal_limitation_report_grade_blocking_slot_count": legal_limitation_report_grade_validation_plan[
             "blocking_slot_count"
         ],
-        "trusted_legal_limitation_diff": dict(trusted_diff) if trusted_diff else missing_report_quality_trusted_diff(
+        "trusted_legal_limitation_diff": dict(trusted_diff) if trusted_diff else missing_trusted_diff(
             LEGAL_LIMITATION_GAP_ID,
             LEGAL_LIMITATION_TRUSTED_DIFF_BLOCKER_93,
             trusted_tool="legal-limitation-wording-review",

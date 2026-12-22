@@ -14,7 +14,7 @@ from ..constants import (
     VALIDATION_WARNING_TRUSTED_DIFF_BLOCKER_92,
     VALIDATION_WARNING_UX_GAP_ID,
 )
-from .comparison import normalize_integrity_value, report_quality_trusted_diff_result
+from .comparison import exact_mismatches, normalized_mismatches, trusted_diff_result
 
 
 def build_parser_confidence_trusted_diff(
@@ -33,14 +33,9 @@ def build_parser_confidence_trusted_diff(
         "parser_confidence_manifest_hash",
         "calibration_field_presence_hash",
     ]
-    mismatches = [
-        {"field": field, "rapid": rapid_assessment.get(field), "trusted": trusted_assessment.get(field)}
-        for field in compared_fields
-        if rapid_assessment.get(field) != trusted_assessment.get(field)
-    ]
-    status = "pass" if not mismatches and trusted_tool in REPORT_QUALITY_TRUSTED_TOOLS else "fail"
-    return report_quality_trusted_diff_result(
-        status=status,
+    mismatches = exact_mismatches(rapid_assessment, trusted_assessment, compared_fields)
+    return trusted_diff_result(
+        trusted_tools=REPORT_QUALITY_TRUSTED_TOOLS,
         gap_id=PARSER_CONFIDENCE_GAP_ID,
         blocker=PARSER_CONFIDENCE_TRUSTED_DIFF_BLOCKER_91,
         trusted_tool=trusted_tool,
@@ -64,14 +59,9 @@ def build_validation_warning_trusted_diff(
         "validation_warning_manifest_hash",
         "warning_action_matrix_hash",
     ]
-    mismatches = [
-        {"field": field, "rapid": normalize_integrity_value(rapid_assessment.get(field)), "trusted": normalize_integrity_value(trusted_assessment.get(field))}
-        for field in compared_fields
-        if normalize_integrity_value(rapid_assessment.get(field)) != normalize_integrity_value(trusted_assessment.get(field))
-    ]
-    status = "pass" if not mismatches and trusted_tool in REPORT_QUALITY_TRUSTED_TOOLS else "fail"
-    return report_quality_trusted_diff_result(
-        status=status,
+    mismatches = normalized_mismatches(rapid_assessment, trusted_assessment, compared_fields)
+    return trusted_diff_result(
+        trusted_tools=REPORT_QUALITY_TRUSTED_TOOLS,
         gap_id=VALIDATION_WARNING_UX_GAP_ID,
         blocker=VALIDATION_WARNING_TRUSTED_DIFF_BLOCKER_92,
         trusted_tool=trusted_tool,
@@ -94,14 +84,9 @@ def build_legal_limitation_trusted_diff(
         "legal_limitation_manifest_hash",
         "limitation_wording_matrix_hash",
     ]
-    mismatches = [
-        {"field": field, "rapid": rapid_assessment.get(field), "trusted": trusted_assessment.get(field)}
-        for field in compared_fields
-        if rapid_assessment.get(field) != trusted_assessment.get(field)
-    ]
-    status = "pass" if not mismatches and trusted_tool in REPORT_QUALITY_TRUSTED_TOOLS else "fail"
-    return report_quality_trusted_diff_result(
-        status=status,
+    mismatches = exact_mismatches(rapid_assessment, trusted_assessment, compared_fields)
+    return trusted_diff_result(
+        trusted_tools=REPORT_QUALITY_TRUSTED_TOOLS,
         gap_id=LEGAL_LIMITATION_GAP_ID,
         blocker=LEGAL_LIMITATION_TRUSTED_DIFF_BLOCKER_93,
         trusted_tool=trusted_tool,

@@ -17,7 +17,7 @@ from ..constants import (
     REPORT_REPRODUCIBILITY_TRUSTED_DIFF_BLOCKER_89,
 )
 from ..helpers import nested_mapping_str, optional_float, stable_payload_sha256
-from .comparison import compare_integrity_manifests, integrity_trusted_diff_result
+from .comparison import normalized_mismatches, trusted_diff_result
 
 
 def build_forensic_integrity_matrix(
@@ -312,18 +312,14 @@ def build_custody_workflow_trusted_diff(
     *,
     trusted_tool: str = "custody-event-manifest",
 ) -> dict[str, object]:
-    mismatches = compare_integrity_manifests(
-        custody_manifest(rapid_workflow),
-        custody_manifest(trusted_workflow),
-        fields=("evidence_sources", "custody_events", "manifest_hash", "custody_completeness_matrix_hash"),
-    )
-    status = "pass" if not mismatches and trusted_tool in FORENSIC_INTEGRITY_TRUSTED_TOOLS else "fail"
-    return integrity_trusted_diff_result(
-        status=status,
+    compared_fields = ["evidence_sources", "custody_events", "manifest_hash", "custody_completeness_matrix_hash"]
+    mismatches = normalized_mismatches(custody_manifest(rapid_workflow), custody_manifest(trusted_workflow), compared_fields)
+    return trusted_diff_result(
+        trusted_tools=FORENSIC_INTEGRITY_TRUSTED_TOOLS,
         gap_id=CHAIN_OF_CUSTODY_GAP_ID,
         blocker=CUSTODY_TRUSTED_DIFF_BLOCKER_86,
         trusted_tool=trusted_tool,
-        compared_fields=["evidence_sources", "custody_events", "manifest_hash", "custody_completeness_matrix_hash"],
+        compared_fields=compared_fields,
         mismatches=mismatches,
     )
 
@@ -334,18 +330,14 @@ def build_acquisition_hash_trusted_diff(
     *,
     trusted_tool: str = "acquisition-hash-manifest",
 ) -> dict[str, object]:
-    mismatches = compare_integrity_manifests(
-        acquisition_hash_manifest(rapid_workflow),
-        acquisition_hash_manifest(trusted_workflow),
-        fields=("hashes", "manifest_hash", "hash_inventory_matrix_hash"),
-    )
-    status = "pass" if not mismatches and trusted_tool in FORENSIC_INTEGRITY_TRUSTED_TOOLS else "fail"
-    return integrity_trusted_diff_result(
-        status=status,
+    compared_fields = ["hashes", "manifest_hash", "hash_inventory_matrix_hash"]
+    mismatches = normalized_mismatches(acquisition_hash_manifest(rapid_workflow), acquisition_hash_manifest(trusted_workflow), compared_fields)
+    return trusted_diff_result(
+        trusted_tools=FORENSIC_INTEGRITY_TRUSTED_TOOLS,
         gap_id=ACQUISITION_HASH_GAP_ID,
         blocker=ACQUISITION_HASH_TRUSTED_DIFF_BLOCKER_87,
         trusted_tool=trusted_tool,
-        compared_fields=["hashes", "manifest_hash", "hash_inventory_matrix_hash"],
+        compared_fields=compared_fields,
         mismatches=mismatches,
     )
 
@@ -356,25 +348,21 @@ def build_immutable_audit_trusted_diff(
     *,
     trusted_tool: str = "audit-hash-chain-manifest",
 ) -> dict[str, object]:
-    mismatches = compare_integrity_manifests(
-        audit_integrity_manifest(rapid_workflow),
-        audit_integrity_manifest(trusted_workflow),
-        fields=("head_hash", "events", "manifest_hash", "actor_action_matrix_hash", "audit_replay_manifest_hash", "replay_matrix_hash"),
-    )
-    status = "pass" if not mismatches and trusted_tool in FORENSIC_INTEGRITY_TRUSTED_TOOLS else "fail"
-    return integrity_trusted_diff_result(
-        status=status,
+    compared_fields = [
+        "head_hash",
+        "events",
+        "manifest_hash",
+        "actor_action_matrix_hash",
+        "audit_replay_manifest_hash",
+        "replay_matrix_hash",
+    ]
+    mismatches = normalized_mismatches(audit_integrity_manifest(rapid_workflow), audit_integrity_manifest(trusted_workflow), compared_fields)
+    return trusted_diff_result(
+        trusted_tools=FORENSIC_INTEGRITY_TRUSTED_TOOLS,
         gap_id=IMMUTABLE_AUDIT_GAP_ID,
         blocker=IMMUTABLE_AUDIT_TRUSTED_DIFF_BLOCKER_88,
         trusted_tool=trusted_tool,
-        compared_fields=[
-            "head_hash",
-            "events",
-            "manifest_hash",
-            "actor_action_matrix_hash",
-            "audit_replay_manifest_hash",
-            "replay_matrix_hash",
-        ],
+        compared_fields=compared_fields,
         mismatches=mismatches,
     )
 
@@ -385,36 +373,23 @@ def build_report_reproducibility_trusted_diff(
     *,
     trusted_tool: str = "report-replay-manifest",
 ) -> dict[str, object]:
-    mismatches = compare_integrity_manifests(
-        reproducibility_manifest(rapid_manifest),
-        reproducibility_manifest(trusted_manifest),
-        fields=(
-            "stable_payload_sha256",
-            "stable_item_count",
-            "citation_count",
-            "manifest_hash",
-            "item_row_hashes",
-            "citation_row_hashes",
-            "row_hash_set_hash",
-            "replay_contract_hash",
-        ),
-    )
-    status = "pass" if not mismatches and trusted_tool in FORENSIC_INTEGRITY_TRUSTED_TOOLS else "fail"
-    return integrity_trusted_diff_result(
-        status=status,
+    compared_fields = [
+        "stable_payload_sha256",
+        "stable_item_count",
+        "citation_count",
+        "manifest_hash",
+        "item_row_hashes",
+        "citation_row_hashes",
+        "row_hash_set_hash",
+        "replay_contract_hash",
+    ]
+    mismatches = normalized_mismatches(reproducibility_manifest(rapid_manifest), reproducibility_manifest(trusted_manifest), compared_fields)
+    return trusted_diff_result(
+        trusted_tools=FORENSIC_INTEGRITY_TRUSTED_TOOLS,
         gap_id=REPORT_REPRODUCIBILITY_GAP_ID,
         blocker=REPORT_REPRODUCIBILITY_TRUSTED_DIFF_BLOCKER_89,
         trusted_tool=trusted_tool,
-        compared_fields=[
-            "stable_payload_sha256",
-            "stable_item_count",
-            "citation_count",
-            "manifest_hash",
-            "item_row_hashes",
-            "citation_row_hashes",
-            "row_hash_set_hash",
-            "replay_contract_hash",
-        ],
+        compared_fields=compared_fields,
         mismatches=mismatches,
     )
 

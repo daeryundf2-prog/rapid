@@ -17,8 +17,7 @@ from .acquisition_quality import (
     timezone_validation_core_accuracy_gates,
 )
 from .comparison import (
-    missing_integrity_trusted_diff,
-    missing_report_quality_trusted_diff,
+    missing_trusted_diff,
 )
 from .integrity import (
     acquisition_hash_core_accuracy_gates,
@@ -70,9 +69,8 @@ __all__ = [
     "missing_acquisition_metadata_trusted_diff",
     "missing_clock_skew_trusted_diff",
     "missing_contamination_warning_trusted_diff",
-    "missing_integrity_trusted_diff",
-    "missing_report_quality_trusted_diff",
     "missing_timezone_validation_trusted_diff",
+    "missing_trusted_diff",
     "parser_confidence_core_accuracy_gates",
     "report_item_provenance_core_accuracy_gates",
     "report_reproducibility_core_accuracy_gates",

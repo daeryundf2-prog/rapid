@@ -16,7 +16,7 @@ from ..constants import (
 )
 from ..helpers import stable_payload_sha256
 from ..trusted_diffs import (
-    missing_report_quality_trusted_diff,
+    missing_trusted_diff,
     parser_confidence_core_accuracy_gates,
     validation_warning_ux_core_accuracy_gates,
 )
@@ -382,14 +382,14 @@ def build_report_item_validation_assessment(
         ],
         "trusted_parser_confidence_diff": dict(parser_confidence_trusted_diff)
         if parser_confidence_trusted_diff
-        else missing_report_quality_trusted_diff(
+        else missing_trusted_diff(
             PARSER_CONFIDENCE_GAP_ID,
             PARSER_CONFIDENCE_TRUSTED_DIFF_BLOCKER_91,
             trusted_tool="parser-confidence-calibration",
         ),
         "trusted_validation_warning_diff": dict(validation_warning_trusted_diff)
         if validation_warning_trusted_diff
-        else missing_report_quality_trusted_diff(
+        else missing_trusted_diff(
             VALIDATION_WARNING_UX_GAP_ID,
             VALIDATION_WARNING_TRUSTED_DIFF_BLOCKER_92,
             trusted_tool="validation-warning-checklist",

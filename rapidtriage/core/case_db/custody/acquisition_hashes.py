@@ -16,7 +16,7 @@ from ..constants import (
 from ..helpers import optional_int, stable_payload_sha256
 from ..trusted_diffs import (
     acquisition_hash_core_accuracy_gates,
-    missing_integrity_trusted_diff,
+    missing_trusted_diff,
 )
 from ..validation_plans import blocked_slot, external_slot, ready_slot
 
@@ -436,7 +436,7 @@ def build_acquisition_hash_workflow(
             trusted_diff=trusted_diff,
             report_grade_validation_plan=acquisition_report_grade_validation_plan,
         ),
-        "trusted_acquisition_hash_diff": dict(trusted_diff) if trusted_diff else missing_integrity_trusted_diff(
+        "trusted_acquisition_hash_diff": dict(trusted_diff) if trusted_diff else missing_trusted_diff(
             ACQUISITION_HASH_GAP_ID,
             ACQUISITION_HASH_TRUSTED_DIFF_BLOCKER_87,
             trusted_tool="acquisition-hash-manifest",

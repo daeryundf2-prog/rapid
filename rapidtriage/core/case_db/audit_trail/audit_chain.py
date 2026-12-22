@@ -16,7 +16,7 @@ from ..constants import (
 from ..helpers import parse_json_object, stable_payload_sha256
 from ..trusted_diffs import (
     immutable_audit_core_accuracy_gates,
-    missing_integrity_trusted_diff,
+    missing_trusted_diff,
 )
 from ..validation_plans import blocked_slot, external_slot, ready_slot
 
@@ -352,7 +352,7 @@ def build_audit_integrity_chain(
         "immutable_audit_report_grade_validation_plan_hash": audit_report_grade_validation_plan["validation_plan_sha256"],
         "report_grade_ready_slot_count": audit_report_grade_validation_plan["ready_slot_count"],
         "report_grade_blocking_slot_count": audit_report_grade_validation_plan["blocking_slot_count"],
-        "trusted_audit_integrity_diff": dict(trusted_diff) if trusted_diff else missing_integrity_trusted_diff(
+        "trusted_audit_integrity_diff": dict(trusted_diff) if trusted_diff else missing_trusted_diff(
             IMMUTABLE_AUDIT_GAP_ID,
             IMMUTABLE_AUDIT_TRUSTED_DIFF_BLOCKER_88,
             trusted_tool="audit-hash-chain-manifest",

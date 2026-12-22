@@ -16,9 +16,9 @@ from ..constants import (
 from ..helpers import stable_payload_sha256
 from ..validation_plans import blocked_slot, external_slot, ready_slot
 from .comparison import (
-    integrity_trusted_diff_result,
-    missing_integrity_trusted_diff,
+    missing_trusted_diff,
     normalize_integrity_value,
+    trusted_diff_result,
 )
 
 
@@ -332,7 +332,7 @@ def build_report_item_provenance(
         ],
         "report_grade_ready_slot_count": source_provenance_report_grade_validation_plan["ready_slot_count"],
         "report_grade_blocking_slot_count": source_provenance_report_grade_validation_plan["blocking_slot_count"],
-        "trusted_provenance_diff": dict(trusted_diff) if trusted_diff else missing_integrity_trusted_diff(
+        "trusted_provenance_diff": dict(trusted_diff) if trusted_diff else missing_trusted_diff(
             SOURCE_PROVENANCE_GAP_ID,
             SOURCE_PROVENANCE_TRUSTED_DIFF_BLOCKER_90,
             trusted_tool="report-provenance-manifest",
@@ -435,9 +435,8 @@ def build_report_provenance_trusted_diff(
             "manifest_hash",
         ),
     )
-    status = "pass" if not mismatches and trusted_tool in FORENSIC_INTEGRITY_TRUSTED_TOOLS else "fail"
-    return integrity_trusted_diff_result(
-        status=status,
+    return trusted_diff_result(
+        trusted_tools=FORENSIC_INTEGRITY_TRUSTED_TOOLS,
         gap_id=SOURCE_PROVENANCE_GAP_ID,
         blocker=SOURCE_PROVENANCE_TRUSTED_DIFF_BLOCKER_90,
         trusted_tool=trusted_tool,
