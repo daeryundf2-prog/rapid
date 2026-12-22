@@ -104,7 +104,7 @@ def _records(data: bytes) -> tuple[list[tuple[int, int, int, str | None, bytes]]
             damaged = True
             position = (position // SECTOR + 1) * SECTOR
             continue
-        extent = struct.unpack_from("<I", record, 2)[0]
+        extent = struct.unpack_from("<I", record, 2)[0] + record[1]  # the data follows the extended attribute record
         size = struct.unpack_from("<I", record, 10)[0]
         flags = record[25]
         name_length = record[32]
@@ -164,7 +164,7 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
         descriptor = joliet if joliet is not None else primary
         is_joliet = joliet is not None
         root = descriptor[156:190]
-        root_extent = struct.unpack_from("<I", root, 2)[0]
+        root_extent = struct.unpack_from("<I", root, 2)[0] + root[1]
         root_size = struct.unpack_from("<I", root, 10)[0]
         queue: deque[tuple[int, int, str, int]] = deque([(root_extent, root_size, "", 0)])
         seen: set[int] = set()

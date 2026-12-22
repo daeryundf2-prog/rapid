@@ -303,6 +303,17 @@ class IsoTests(unittest.TestCase):
         self.assertEqual([(entry["name"], entry["uncompressed_size"]) for entry in cut["entries"]], [("DISK.VHD", section), ("Z.TXT", 3)])
 
 
+    def test_extended_attribute_record_comes_before_the_data(self) -> None:
+        """ECMA-119 9.1.2: the extent of a record starts with its Extended Attribute Record of that many blocks."""
+        folder = bytearray(dir_record(b"DOCS", 24, 2048, directory=True))
+        folder[1] = 1
+        image = bytearray(self.iso_with_root(bytes(folder)).read_bytes())
+        image[24 * 2048 : 25 * 2048] = b"\x01" * 2048
+        image[25 * 2048 : 26 * 2048] = dir_record(b"D.TXT;1", 8, 3, directory=False).ljust(2048, b"\x00")
+        path = self.base / "xar.iso"
+        path.write_bytes(bytes(image))
+        self.assertEqual([(e["name"], e["extent_lba"]) for e in list_iso(path)["entries"]], [("DOCS", 25), ("DOCS/D.TXT", 8)])
+
     def test_unread_directories_make_the_listing_partial(self) -> None:
         """An image cut before a directory, or a damaged record, hides files; the listing must say so."""
         kept = dir_record(b"A.TXT;1", 5, 3, directory=False)
