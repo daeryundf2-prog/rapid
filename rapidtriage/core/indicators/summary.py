@@ -60,7 +60,7 @@ INDICATOR_LABEL_NO_RULES = "지표 후보"
 INDICATOR_LABEL_WITH_RULES = "지표"
 INDICATOR_FIELD_POLICY_NOTE = (
     "증거 유래 필드(경로·URL·호스트·IP·명령줄·레지스트리 값·증거 내부 해시)만 스캔합니다. "
-    "도구 출처 필드(manifest/validation plan/row hash/source_hashes/artifact id)와 타임라인 사본은 제외합니다."
+    "도구 출처 필드(출력 파일의 머리글, manifest/validation plan/row hash/source_hashes/artifact id)와 타임라인 사본은 제외합니다."
 )
 YARA_STATUS = {
     "engine_available": False,

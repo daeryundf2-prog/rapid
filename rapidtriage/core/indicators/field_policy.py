@@ -5,6 +5,14 @@ from __future__ import annotations
 import re
 
 # --- evidence field policy (parser-quality r1, finding C5) ------------------
+# WHY: the head of an output (cache keys, producer builds, options, counts) is the tool's own; only these members of the
+# payload format hold evidence rows, or the values that all rows of a type or source file share.
+EVIDENCE_PAYLOAD_MEMBERS: frozenset[str] = frozenset(
+    {"artifacts", "artifact_type_profiles", "candidates", "results", "inventory", "extraction_errors", "providers"}
+)
+# WHY: an artifact manifest nests one payload per provider in ``providers``; each has a head of its own schema.
+_PAYLOAD_HEAD_RE = re.compile(r"(?:/providers/\d+)?")
+_SOURCE_PATH_MAP_RE = re.compile(_PAYLOAD_HEAD_RE.pattern + r"/artifact_type_profiles/[^/]+/contexts")
 # Indicators are extracted only from evidence-derived values. Subtrees that
 # hold tool provenance (manifests, validation plans, accuracy gates, hash
 # blocks the tool computed, review profiles that copy primary fields) are
@@ -128,6 +136,16 @@ def is_provenance_subtree(key: str) -> bool:
         or key.endswith(PROVENANCE_SUBTREE_SUFFIXES)
         or key.startswith(PROVENANCE_SUBTREE_PREFIX)
     )
+
+
+def is_payload_head(pointer: str) -> bool:
+    """True for the object whose members outside :data:`EVIDENCE_PAYLOAD_MEMBERS` describe the tool, not the evidence."""
+    return _PAYLOAD_HEAD_RE.fullmatch(pointer) is not None
+
+
+def is_source_path_map(pointer: str) -> bool:
+    """True for a type profile's ``contexts``: its keys are evidence file paths, not field names."""
+    return _SOURCE_PATH_MAP_RE.fullmatch(pointer) is not None
 
 
 def is_provenance_leaf(key: str) -> bool:

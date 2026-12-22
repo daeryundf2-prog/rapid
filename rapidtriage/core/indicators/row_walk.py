@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
-from .field_policy import is_provenance_leaf, is_provenance_subtree
+from .field_policy import (
+    EVIDENCE_PAYLOAD_MEMBERS,
+    is_payload_head,
+    is_provenance_leaf,
+    is_provenance_subtree,
+    is_source_path_map,
+)
 
 MAX_SCALAR_LENGTH = 4096
 
@@ -12,11 +18,14 @@ MAX_SCALAR_LENGTH = 4096
 def iter_scalar_contexts(value: object, pointer: str = "") -> Iterable[tuple[str, str, dict[str, str]]]:
     if isinstance(value, Mapping):
         context = context_from_mapping(value)
+        head = is_payload_head(pointer)
         for key, item in value.items():
             key_text = str(key)
+            if head and key_text not in EVIDENCE_PAYLOAD_MEMBERS:
+                continue
             child_pointer = f"{pointer}/{escape_pointer(key_text)}"
             if isinstance(item, (Mapping, list)):
-                if is_provenance_subtree(key_text):
+                if is_provenance_subtree(key_text) and not is_source_path_map(pointer):
                     continue
                 yield from iter_scalar_contexts(item, child_pointer)
                 continue

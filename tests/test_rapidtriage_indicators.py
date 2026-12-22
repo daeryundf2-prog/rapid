@@ -18,6 +18,7 @@ from rapidtriage.core.indicators import (
     ioc_ti_core_accuracy_gates,
     tokens,
 )
+from rapidtriage.core.indicators.field_policy import EVIDENCE_PAYLOAD_MEMBERS
 from rapidtriage.core.rules import annotate_artifacts_payload, parse_rule_set, values
 from rapidtriage.core.triage_rules import messenger
 from tests.test_rapidtriage_rule_engine import sha256_hex
@@ -413,6 +414,35 @@ def add_indicator_fixture_content(root: Path) -> Path:
     return payload_installer
 
 
+# Top-level members of the three scanned output schemas that the tool writes about its own work.
+TOOL_PAYLOAD_MEMBERS = {
+    "artifacts": {
+        "artifact_record_contract", "artifacts_preview", "collector_options", "command", "decoder_history", "generated_at",
+        "incremental_delta", "kind", "media_scan_builds", "parser_errors", "provider", "record_count", "records_file",
+        "records_format", "records_path", "reused_decoder_history", "root", "rule_set", "stage_reuse", "summary",
+    },
+    "files": {
+        "command", "core_accuracy_gates", "duplicate_content_manifest", "duplicate_detection_assessment",
+        "file_exclusions", "file_signature_profile", "filters", "generated_at", "hash_cache_assessment",
+        "hash_cache_manifest", "known_good_suppression_profile", "plan_reason", "plan_status", "root", "rule_set",
+        "scan_scope_root", "stage_reuse", "summary", "time_provenance",
+    },
+    "docs": {
+        "command", "generated_at", "index", "manifest", "plan_reason", "plan_status", "root", "rule_set",
+        "scan_scope_root", "stage_reuse", "summary",
+    },
+}
+# Members that repeat rows or rule values already read elsewhere, or files hidden by the known-good feed.
+REPEATED_PAYLOAD_MEMBERS = {
+    "artifacts": {"ioc_hits", "matched_rules"},
+    "files": {
+        "duplicate_content_groups", "fuzzy_text_duplicate_groups", "ioc_hits", "known_good_suppressed_candidates",
+        "matched_rules", "signature_mismatch_candidates",
+    },
+    "docs": {"ioc_hits", "matched_rules"},
+}
+
+
 class IndicatorPayloadHeadTests(unittest.TestCase):
     """``docs/rapidtriage-output-schemas.md``, *indicators.json*: only evidence-derived fields are scanned."""
 
@@ -440,6 +470,68 @@ class IndicatorPayloadHeadTests(unittest.TestCase):
                     for row in result["indicators"]
                 }
         return found
+
+    def test_the_digests_of_the_run_itself_are_no_indicators_and_evidence_hashes_stay(self) -> None:
+        """Two builds with different options over one evidence row give one list, also when a digest equals an evidence hash."""
+        amcache, message = "0123456789abcdef0123456789abcdef01234567", "89abcdef" * 8
+        row = {
+            "artifact_type": "amcache-entry",
+            "path": "/ev/Amcache.hve",
+            "details": {"sha1": amcache, "values": {"SHA1": amcache}, "message": f"drop sha256={message} from https://evil.example/a"},
+        }
+        shared = {"details": {"sha256": "13579bdf" * 8}}
+        expected = {
+            ("sha1", amcache): ["/artifacts/0/details/sha1", "/artifacts/0/details/values/SHA1"],
+            ("sha256", message): ["/artifacts/0/details/message"],
+            ("sha256", "13579bdf" * 8): ["/artifact_type_profiles/amcache-entry/details/sha256"],
+            ("url", "https://evil.example/a"): ["/artifacts/0/details/message"],
+            ("domain", "evil.example"): ["/artifacts/0/details/message"],
+        }
+        for build in ("fedcba98" * 8, "76543210" * 8, message):
+            payload = {
+                "command": "artifacts",
+                "stage_reuse": {"options": build, "evidence_identity": build},
+                "media_scan_builds": {"artifact-0123456789abcdef01234567": build},
+                "decoder_history": [{"executed": "rust", "build": build}],
+                "collector_options": {"feed": "https://feed.example/list"},
+                "artifact_type_profiles": {"amcache-entry": shared},
+                "artifacts": [row],
+            }
+            for mode, found in self.collect("artifacts_windows-execution", payload).items():
+                with self.subTest(build=build[:8], mode=mode):
+                    self.assertEqual(found, expected)
+
+    def test_every_member_of_the_output_schemas_is_evidence_or_tool(self) -> None:
+        """A new top-level member must be put in one of the lists, so that it can neither leak nor be lost unseen."""
+        planted = {"/ev/a": {"details": {"sha256": "89abcdef" * 8, "note": "https://evil.example/a"}, "options": "89abcdef" * 8}}
+        schemas = Path(__file__).resolve().parents[1] / "rapidtriage" / "schemas"
+        for name, tool in TOOL_PAYLOAD_MEMBERS.items():
+            members = set(json.loads((schemas / f"{name}.schema.json").read_text(encoding="utf-8"))["properties"])
+            repeated = REPEATED_PAYLOAD_MEMBERS[name]
+            with self.subTest(schema=name):
+                self.assertEqual(members - tool - repeated, members & EVIDENCE_PAYLOAD_MEMBERS)
+                self.assertFalse((tool | repeated) - members)
+            for member in sorted(members - {"records_file", "records_path"}):
+                value = [planted["/ev/a"]] if member in {"artifacts", "ioc_hits"} else planted
+                for mode, found in self.collect("artifacts_x" if name == "artifacts" else name, {member: value}).items():
+                    with self.subTest(schema=name, member=member, mode=mode):
+                        self.assertEqual(bool(found), member in EVIDENCE_PAYLOAD_MEMBERS)
+
+    def test_shared_values_of_a_source_file_named_like_a_tool_field_are_read(self) -> None:
+        """The keys of ``contexts`` are evidence paths: ``/ev/site_manifest`` is a file, not a manifest of the tool."""
+        contexts = {f"/ev/{name}": {"details": {"url": f"https://{index}.example/a"}} for index, name in enumerate(("site_manifest", "old_profile", "log"))}
+        payload = {"artifacts": [], "artifact_type_profiles": {"browser-history": {"contexts": contexts}}}
+        for mode, found in self.collect("artifacts_browser", payload).items():
+            with self.subTest(mode=mode):
+                self.assertEqual({value for kind, value in found if kind == "url"}, {f"https://{index}.example/a" for index in range(3)})
+
+    def test_the_rows_of_a_manifest_are_read_without_the_head_of_each_provider(self) -> None:
+        """``rapidtriage/schemas/manifest.schema.json``: ``providers`` holds one payload with its own rows per provider."""
+        provider = {"provider": {"note": "https://tool.example/a"}, "stage_reuse": {"options": "89abcdef" * 8},
+                    "artifacts": [{"details": {"url": "https://evil.example/a"}}]}
+        for mode, found in self.collect("artifacts_manifest", {"platform": "https://tool.example/b", "providers": [provider]}).items():
+            with self.subTest(mode=mode):
+                self.assertEqual({value for _, value in found}, {"https://evil.example/a", "evil.example"})
 
     def test_a_rule_value_is_no_indicator_in_the_streamed_reader_either(self) -> None:
         """``ioc_hits`` hold values of the analyst's rules; they are scanner hits, in memory as in a stream."""

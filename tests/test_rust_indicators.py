@@ -100,7 +100,7 @@ class RustIndicatorDifferentialTests(unittest.TestCase):
         rules = RuleSet("fixture", "json", (Rule("fixture-domain", "", domains=("pivot.example",)),))
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "docs.json"
-            path.write_text('{"url": "https://pivot.example/Item"}', encoding="utf-8")
+            path.write_text('{"results": [{"url": "https://pivot.example/Item"}]}', encoding="utf-8")
             feed = Path(directory) / "feed.json"
             feed.write_text('[{"type": "domain", "value": "pivot.example", "severity": "high"}]', encoding="utf-8")
             result, _ = self.compare({"docs": path}, rule_set=rules, ti_feeds=[feed])
@@ -206,7 +206,7 @@ class RustIndicatorFallbackTests(unittest.TestCase):
     def test_truncated_worker_reply_never_commits_its_valid_prefix(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "docs.json"
-            path.write_text('{"url": "https://prefix.example/"}', encoding="utf-8")
+            path.write_text('{"results": [{"url": "https://prefix.example/"}]}', encoding="utf-8")
             outputs = {"docs": path}
             reference = summary(outputs, False)
             partial = b"RIND1\n" + struct.pack("<IIII", 0, 0, 0, len("https://prefix.example/"))
@@ -226,7 +226,7 @@ class RustIndicatorFallbackTests(unittest.TestCase):
     def test_default_path_never_invokes_worker(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "docs.json"
-            path.write_text('{"body": "https://default.example/"}', encoding="utf-8")
+            path.write_text('{"results": [{"body": "https://default.example/"}]}', encoding="utf-8")
             with mock.patch.dict(os.environ):
                 os.environ.pop(_SWITCH, None)
                 with mock.patch.object(indicator_kernel, "scan_batch") as scan:
