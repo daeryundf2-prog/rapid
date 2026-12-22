@@ -1,0 +1,58 @@
+import type { GridRow } from "../../../contracts/collection";
+import { parseInstant } from "../../../utils/time";
+import { rowMatchesFlagFilter } from "../../flags/flags";
+import { rowMatchesConditions, rowWallClock, timeWindow } from "../rowConditions";
+import { type FilterState, hasActiveFilters, normalizeExt } from "./state";
+
+// --- client predicate --------------------------------------------------------
+
+export function rowExtension(row: GridRow): string {
+  const field = row.fields.extension;
+  if (typeof field === "string" && field) return normalizeExt(field);
+  const name = row.sourcePath ?? row.title;
+  const match = /\.([A-Za-z0-9]{1,8})$/.exec(name);
+  return match?.[1] ? match[1].toLowerCase() : "";
+}
+
+function rowKind(row: GridRow): string {
+  const kind = row.fields.kind;
+  return typeof kind === "string" ? kind : "";
+}
+
+/**
+ * True when the row passes every active filter. Pass `clientOnlyFilters(…)` for a listing whose
+ * API applied some of them (the row conditions are evaluated in `tz`, the display timezone).
+ */
+export function rowMatchesFilters(row: GridRow, filters: FilterState, tz = "utc"): boolean {
+  // `[from, until)`: in order, `to` covering the whole minute / second / day it names (server rule).
+  const { from, until } = timeWindow(filters.from, filters.to);
+  if (from !== null || until !== null) {
+    // WHY: a wall clock of undetermined zone is no UTC instant; the server time condition (row_conditions) drops it too, so its written timestamp never meets an instant bound.
+    const at = rowWallClock(row) ? null : (parseInstant(row.timestamp)?.getTime() ?? null);
+    if (at === null) return false;
+    if (from !== null && at < from) return false;
+    if (until !== null && at >= until) return false;
+  }
+  if (filters.statuses.length) {
+    const ok = filters.statuses.some((s) =>
+      s === "include-in-report" ? row.fields.includeInReport === true : row.reviewStatus === s,
+    );
+    if (!ok) return false;
+  }
+  if (filters.types.length) {
+    const type = (row.artifactType ?? "").toLowerCase();
+    const kind = rowKind(row).toLowerCase();
+    if (!filters.types.some((t) => t.toLowerCase() === type || t.toLowerCase() === kind)) return false;
+  }
+  if (filters.tags.length && !filters.tags.some((t) => row.tags.includes(t))) return false;
+  if (filters.notes && !(typeof row.fields.note === "string" && row.fields.note.trim() !== "")) return false;
+  if (filters.ext.length && !filters.ext.includes(rowExtension(row))) return false;
+  if (filters.path && !(row.sourcePath ?? "").toLowerCase().includes(filters.path.toLowerCase()))
+    return false;
+  if (!rowMatchesFlagFilter(row, filters.flags ?? [], filters.flagGrade)) return false;
+  return rowMatchesConditions(row, filters, tz);
+}
+
+export function applyClientFilters(rows: GridRow[], filters: FilterState, tz = "utc"): GridRow[] {
+  return hasActiveFilters(filters) ? rows.filter((row) => rowMatchesFilters(row, filters, tz)) : rows;
+}

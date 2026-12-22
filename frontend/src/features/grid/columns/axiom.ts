@@ -20,10 +20,6 @@ export function setAxiomMode(active: boolean): void {
   axiomActive = active;
 }
 
-export function isAxiomMode(): boolean {
-  return axiomActive;
-}
-
 const SUBTITLE_MAX = 140;
 
 /** Second line of the AXIOM row: type plus the most telling detail. */

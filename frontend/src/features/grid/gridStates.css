@@ -1,0 +1,172 @@
+/* DataGrid: empty and error states, footer, row menu and extract result. */
+
+/* Empty state (U-V6): icon + one sentence + the next action, centred under the header. */
+.grid-empty {
+  position: absolute;
+  inset: var(--grid-head-height) 0 auto;
+  max-height: calc(100% - var(--grid-head-height));
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-6) var(--space-4);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.grid-empty-icon {
+  display: inline-grid;
+  place-content: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text-muted);
+}
+
+.grid-empty-text {
+  margin: 0;
+  max-width: 44ch;
+}
+
+.grid-empty-filters {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-2);
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.grid-empty-filters li,
+.grid-empty-filters .grid-btn {
+  max-width: 100%;
+}
+
+.grid-empty-filters .grid-btn {
+  height: auto;
+  min-height: var(--control-h);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.grid-error {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  color: var(--danger);
+  border-bottom: 1px solid var(--line);
+}
+
+.grid-review-error {
+  border-bottom: 1px solid var(--line);
+}
+
+.grid-review-error .view-state {
+  display: flex;
+  flex-direction: row;
+  justify-content: space-between;
+  align-items: center;
+  margin: 0;
+  max-width: none;
+  min-height: 0;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: 0;
+  text-align: left;
+  gap: var(--space-3);
+}
+
+.grid-review-error .view-state-title {
+  margin: 0;
+  font-size: var(--fs-table-aux);
+}
+
+.grid-review-error .view-link {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Footer ---------------------------------------------------------------- */
+
+.grid-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-1) var(--space-3);
+  background: var(--bg-panel);
+  border-top: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
+
+/* 진단 (F15): server page and timing behind one native disclosure, inline when open. */
+.grid-diag {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.grid-diag > summary {
+  cursor: pointer;
+  color: var(--text-muted);
+  border-radius: var(--radius);
+  padding: 0 var(--space-1);
+}
+
+.grid-diag > summary:hover {
+  color: var(--text);
+}
+
+.grid-diag > summary:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.grid-note {
+  color: var(--text-muted);
+}
+
+.grid-warn {
+  color: var(--warn);
+}
+
+/* Row menu + toasts ------------------------------------------------------ */
+
+.grid-menu {
+  position: fixed;
+  z-index: 40;
+  display: grid;
+  min-width: 220px;
+  padding: var(--space-1);
+  background: var(--surface-3);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+  animation: rt-pop-in var(--motion) var(--ease);
+}
+
+/* Row menu items share the menu-item anatomy (popover.css, review #13). */
+.grid-menu-item {
+  min-height: var(--control-h);
+  padding: 0 var(--space-2);
+}
+
+.grid-menu-item:hover:not([aria-disabled="true"]) {
+  background: var(--bg-raised);
+}
+
+.grid-extract {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-raised);
+  border-top: 1px solid var(--line);
+}

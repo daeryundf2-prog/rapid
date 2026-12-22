@@ -1,0 +1,53 @@
+// Collection fetchers for the single DataGrid (console-redesign S3).
+//
+// Each fetcher returns a RawPage: raw API rows plus the paging/backend facts the
+// grid footer shows. Mapping raw rows to GridRow lives in
+// features/grid/columns/<collection>.ts so the API layer stays shape-agnostic.
+
+import type { ServerSortState } from "../../contracts/collection";
+
+export type RawRow = Record<string, unknown>;
+
+export interface TimelineHistogramRow {
+  time: number | "out_of_range" | "unconfirmed" | "unparsed";
+  partial: boolean;
+}
+
+export interface RawPage {
+  histogramRows?: TimelineHistogramRow[];
+  rows: RawRow[];
+  /** null when the backend cannot tell (never for the paged JSON outputs). */
+  total: number | null;
+  reviewMarksTruncated?: boolean;
+  indexBuild?: string;
+  indexRequestedAt?: number;
+  confirmedTotal?: number | null;
+  offset: number;
+  backend: string;
+  truncated: boolean;
+  elapsedMs: number;
+  /** More rows exist after this page (needed when `total` is null). */
+  hasMore?: boolean;
+  /** Rows scanned by a server-side filter. */
+  scanned?: number;
+  /** Artifact kinds the page was drawn from when a category restricted them (category nodes). */
+  kinds?: string[];
+  /** Server sort state of a sorted artifacts page (building pages have no rows yet). */
+  sort?: ServerSortState;
+  /** Page-level facts beyond paging (files: `ntfs_join`, plan analysis-workbench-p1 §3.3). */
+  meta?: Record<string, unknown>;
+}
+
+export const enc = encodeURIComponent;
+
+export function now(): number {
+  return typeof performance !== "undefined" ? performance.now() : Date.now();
+}
+
+export function asRows(value: unknown): RawRow[] {
+  return Array.isArray(value) ? (value as RawRow[]) : [];
+}
+
+export function asNumber(value: unknown): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}

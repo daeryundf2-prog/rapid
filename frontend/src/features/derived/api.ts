@@ -6,7 +6,7 @@
  *   POST /api/runs/{run}/analyses {kind: "derived"}  → build the tables again
  */
 
-import { api } from "../../api/client";
+import { ApiError, api } from "../../api/client";
 
 const enc = encodeURIComponent;
 
@@ -171,4 +171,9 @@ export function startDerivedAnalysis(runId: string): Promise<{ analysis_id: stri
     method: "POST",
     body: JSON.stringify({ kind: "derived", options: {} }),
   });
+}
+
+export function errorText(error: unknown): string {
+  if (error instanceof ApiError) return error.message;
+  return error instanceof Error ? error.message : "통합 보기를 불러오지 못했습니다";
 }

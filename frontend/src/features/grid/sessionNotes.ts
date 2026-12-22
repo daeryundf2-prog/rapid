@@ -19,12 +19,6 @@ export function getSessionNote(key: string): string | undefined {
   return notes.get(key);
 }
 
-export function clearSessionNotes(): void {
-  notes.clear();
-  version++;
-  for (const listener of listeners) listener();
-}
-
 export function useSessionNote(key: string): string | undefined {
   useSyncExternalStore(
     (listener) => {

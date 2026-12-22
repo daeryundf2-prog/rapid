@@ -10,8 +10,6 @@ import type { DerivedSample, DerivedSource, DerivedTableId } from "./api";
 
 const enc = encodeURIComponent;
 
-export const GRAPH_MAX_NODES = 200;
-
 interface GraphNodeBase {
   id: string;
   label: string;

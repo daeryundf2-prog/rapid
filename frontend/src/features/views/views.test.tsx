@@ -28,18 +28,18 @@ import { ChatView } from "./ChatView";
 import { groupConversations, highlightParts, highlightTerms, isMessageRow } from "./chat";
 import { HistogramView } from "./HistogramView";
 import { barsFromRows, barsFromTree, rangeOf, rebucket, type TimelineHistogramPayload } from "./histogram";
+import { ThumbnailView } from "./ThumbnailView";
 import {
   loadPosterBlob,
   loadThumbBlob,
   POSTER_CONCURRENCY,
-  THUMB_AUTOLOAD_ROWS,
   THUMB_CONCURRENCY,
   THUMB_SIZE,
-  ThumbnailView,
   useThumbsOff,
-} from "./ThumbnailView";
+} from "./thumbnailBlobs";
 import { createLimiter, gridMove, isImageRow, isTileRow, isVideoRow, sortThumbs } from "./thumbnails";
 import { useToolbarLead } from "./toolbarSlot";
+import { THUMB_AUTOLOAD_ROWS } from "./useThumbScan";
 
 let restoreLayout: () => void = () => {};
 

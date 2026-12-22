@@ -5,7 +5,8 @@ import { resetArtifactCountsCache } from "../../api/collections";
 import { EMPTY_CATALOG_FOR_TESTS, setCatalog } from "../flags/catalog";
 import { useGridLocalStore } from "./adapter";
 import { fieldColumnsStorageKey } from "./columns/fieldColumns";
-import { DataGrid, SORT_COLUMN_REASON, SORT_KIND_REASON } from "./DataGrid";
+import { DataGrid } from "./DataGrid";
+import { SORT_COLUMN_REASON, SORT_KIND_REASON } from "./headerSort";
 import {
   installFetch,
   jsonResponse,

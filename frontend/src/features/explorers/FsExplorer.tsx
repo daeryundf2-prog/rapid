@@ -26,7 +26,8 @@ import type { FsSpecial } from "../../router";
 import { useRoute } from "../../state/hooks";
 import { formatBytes } from "../grid/columns/common";
 import { errorText } from "../viewer/useAsync";
-import { type ExplorerChildPage, ExplorerTree, type ExplorerTreeItem } from "./ExplorerTree";
+import { ExplorerTree } from "./ExplorerTree";
+import type { ExplorerChildPage, ExplorerTreeItem } from "./explorerTreeRows";
 import "./explorers.css";
 
 export const FS_TREE_PAGE = 200;

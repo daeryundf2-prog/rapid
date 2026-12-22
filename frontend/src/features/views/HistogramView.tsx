@@ -39,6 +39,7 @@ import {
   rebucket,
 } from "./histogram";
 import {
+  familyFallback,
   fetchTimelineHistogram as fetchScopedTimelineHistogram,
   histogramCounts,
   histogramQuery,
@@ -110,12 +111,7 @@ function TimelineHistogram({ runId }: { runId: string }) {
   const data = histogram.data;
   const hasFilter = Boolean(filters.from || filters.to);
   const period = timeWindow(filters.from, filters.to);
-  const allFamilies = Boolean(
-    conditions?.family &&
-      data &&
-      (data.legacyScope || (!data.supports_histogram_rows && data.matched_events === undefined)),
-  );
-  const legacyScope = data?.legacyScope ?? (allFamilies ? (hasFilter ? "range" : "whole") : undefined);
+  const { allFamilies, legacyScope } = familyFallback(conditions, data, hasFilter);
   const countBasis = allFamilies ? "행 필터 미적용" : basis;
   // biome-ignore lint/correctness/useExhaustiveDependencies: reset when the bars change
   useEffect(() => {

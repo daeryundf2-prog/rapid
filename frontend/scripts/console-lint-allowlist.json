@@ -7,7 +7,7 @@
   "shared-live-region|src/features/analysis/AnalysisDialog.tsx|AnalysisDialog|ed03dc85c41b23b8": "The existing locator validation alert identifies the invalid analysis target.",
   "shared-live-region|src/features/derived/DerivedGraph.tsx|DerivedGraph|221404658b2b2747": "The relation query can fail before its graph and navigation controls mount.",
   "shared-live-region|src/features/derived/DerivedPane.tsx|DerivedTablePane|8bae21cf3a0ec57e": "Paged query failure currently surfaces beside previously loaded derived rows.",
-  "shared-live-region|src/features/derived/DerivedPane.tsx|OriginalRows|115c63b5b4ff515d": "Original-row retrieval failures must stay distinguishable from an empty match.",
+  "shared-live-region|src/features/derived/OriginalRows.tsx|OriginalRows|115c63b5b4ff515d": "Original-row retrieval failures must stay distinguishable from an empty match.",
   "shared-live-region|src/features/explorers/FsExplorer.tsx|FsExplorerPane|524be8af17e6514f": "A failed file-tree read currently announces its error in the explorer pane.",
   "shared-live-region|src/features/explorers/RegistryExplorer.tsx|KeyDetails|5f0bcd6c99ba6ca9": "Registry value retrieval failure is reported within the selected key.",
   "shared-live-region|src/features/explorers/RegistryExplorer.tsx|RegistryExplorer|7b7519809cdc7786": "Hive-tree load failure occurs before a key can be selected.",
