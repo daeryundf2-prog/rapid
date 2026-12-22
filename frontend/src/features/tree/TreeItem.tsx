@@ -26,7 +26,6 @@ function topFlag(counts: TreeModelNode["flagCounts"]): { grade: "A" | "B" | "C";
   return null;
 }
 
-/** One row of the 탐색 tree; the keyboard is handled by the tree root. */
 export function TreeItem({
   entry,
   itemRef,
@@ -46,9 +45,7 @@ export function TreeItem({
   hasChildren: boolean;
   isOpen: boolean;
   isSelected: boolean;
-  /** Why the node is normally hidden (U-F7), while 결과 없는 계열 표시 shows it. */
   emptyReason: string | undefined;
-  /** Counts stay hidden until the first load settles (review #11): no "—" flicker. */
   showCount: boolean;
   onFocus: () => void;
   onActivate: () => void;
@@ -126,6 +123,7 @@ export function TreeItem({
           aria-hidden="true"
         />
       ) : null}
+      {/* Counts stay hidden until the first load settles (review #11): no "—" flicker. */}
       {node.checkedEmpty && showCount ? (
         <span className="badge muted is-checked-empty" aria-hidden="true">
           {CHECKED_EMPTY_LABEL}

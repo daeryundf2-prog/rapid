@@ -1,5 +1,3 @@
-/** Focus and pane moves the shell commands share: landmark ids, viewer / stage-panel folding, and focus into the grid. */
-
 import { announce, isTextEntry } from "../a11y";
 import { useViewPrefs } from "../features/review/viewPrefs";
 import { STAGE_HEADING_ID } from "../features/stages/stages";

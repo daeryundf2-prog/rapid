@@ -1,5 +1,3 @@
-/** The forensic domain nodes of the tree: the `DOMAINS` table with counts, notes and routes. */
-
 import { filesInventoryCategory } from "../../../api/collections";
 import type { RunTree } from "../../../api/runs";
 import type { ColumnFilter } from "../../../contracts/collection";

@@ -1,5 +1,3 @@
-/** The stage's left panel: docked and foldable to a strip, or a drawer on narrow windows. */
-
 import { type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import { Panel, type PanelImperativeHandle } from "react-resizable-panels";
 import { useEscape } from "../a11y";

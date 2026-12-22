@@ -1,7 +1,5 @@
 /**
- * 보고 stage (console-ia §3).
- *
- * 보고 (design review F16): the page is a checklist first (what is in the report, what is 관련 있음
+ * WHY: 보고 (design review F16): the page is a checklist first (what is in the report, what is 관련 있음
  * but left out, unverified evidence, unnamed decisions), then the items the report will carry,
  * then ONE primary export with the other formats under it (each says who it is for; a disabled
  * one says why in text). The run's output files fold into a closed section.

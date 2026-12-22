@@ -1,5 +1,3 @@
-/** Counts and empty reasons of the analysis nodes and their sub-views, from the analysis jobs. */
-
 import type { AnalysisState, AnalysisStatus } from "../../../api/analyses";
 import type { RunTree } from "../../../api/runs";
 import { CARVE_KINDS } from "../../analysis/analysisForm";

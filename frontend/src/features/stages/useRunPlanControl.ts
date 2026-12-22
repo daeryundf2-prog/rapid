@@ -55,7 +55,6 @@ function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** Sends one skip / cancel / finish request at a time and says how it went; `busy` while it runs. */
 export function useRunPlanControl(runId: string) {
   const queryClient = useQueryClient();
   const [busy, setBusy] = useState(false);

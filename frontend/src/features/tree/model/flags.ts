@@ -1,5 +1,3 @@
-/** 특이사항 section of the tree: the run's flag summary, its grade and rule nodes, and why it is missing or partial. */
-
 import type { RunTree } from "../../../api/runs";
 import { GRADES, type Grade, ruleById } from "../../flags/catalog";
 import { targetKey } from "../domains";

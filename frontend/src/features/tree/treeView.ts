@@ -2,13 +2,11 @@ import { targetKey } from "./domains";
 import { type FlatNode, flattenVisible } from "./model";
 import type { TreeModelNode } from "./model/types";
 
-/** What a tree search shows: the matches with their ancestors, and which of those hold a match below. */
 export interface TreeSearchView {
   keep: ReadonlySet<string>;
   open: ReadonlySet<string>;
 }
 
-/** Match `needle` (lower-cased) against ALL nodes, collapsed domains included; null without a search. */
 export function searchTree(model: readonly TreeModelNode[], needle: string): TreeSearchView | null {
   if (!needle) return null;
   const keep = new Set<string>();
@@ -41,11 +39,9 @@ export function pathTo(nodes: readonly TreeModelNode[], id: string, trail: strin
   return null;
 }
 
-/**
- * One selected node: the first (DFS order) whose key is the route's — the 전체 보기 views come
- * before the domain nodes that repeat them (전체 파일, IOC). Hidden (empty) nodes count too: a
- * deep link to one reveals it.
- */
+// One selected node: the first (DFS order) whose key is the route's — the 전체 보기 views come
+// before the domain nodes that repeat them (전체 파일, IOC). Hidden (empty) nodes count too: a
+// deep link to one reveals it.
 export function selectedNode(nodes: readonly TreeModelNode[], routeKey: string): TreeModelNode | null {
   for (const node of nodes) {
     if (!node.noSelect && !node.activate && (node.selectKey ?? targetKey({ ...node.route })) === routeKey) {
@@ -57,7 +53,6 @@ export function selectedNode(nodes: readonly TreeModelNode[], routeKey: string):
   return null;
 }
 
-/** Rows on screen: the expanded tree, or during a search only the kept nodes (renumbered per parent). */
 export function visibleNodes(
   model: TreeModelNode[],
   expanded: ReadonlySet<string>,

@@ -3,7 +3,7 @@ import { DisabledReason } from "../../a11y";
 import type { PlanGroup, PlanTask } from "../../api/runPlan";
 import { StatusBadge } from "../../components/Badge";
 import { Icon } from "../../icons";
-import { formatElapsed } from "../../shell/StatusBar";
+import { formatElapsed } from "../../shell/runProgressText";
 import { useTimezone } from "../../state/hooks";
 import { formatTimestamp } from "../../utils/time";
 import { formatCount } from "../grid/gridUtils";
@@ -19,7 +19,6 @@ import {
 } from "./runPlanModel";
 import type { SendPlanControl } from "./useRunPlanControl";
 
-/** Roving-focus attributes the table gives every row. */
 export interface PlanRowProps {
   ref: Ref<HTMLTableRowElement>;
   "data-row-key": string;
@@ -126,7 +125,6 @@ export function PlanTaskRow({
   send,
 }: PlanRowState & {
   task: PlanTask;
-  /** Current time: a running task shows a ticking elapsed clock. */
   now: number;
 }) {
   const { timezone } = useTimezone();

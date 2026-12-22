@@ -1,5 +1,3 @@
-/** Reads of the run's server tree (`GET /api/runs/{id}/tree`): kind nodes merged across domains, node lookup, labels. */
-
 import type { RunTree, TreeNode } from "../../../api/runs";
 import { GRADES, type Grade } from "../../flags/catalog";
 import type { TreeModelInput } from "./types";

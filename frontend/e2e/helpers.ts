@@ -3,11 +3,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type APIRequestContext, expect, type Page } from "@playwright/test";
 
-/** Token of the server e2e/start-server.mjs starts. */
 export const TOKEN = "e2e-token";
 export const HEADERS = { "X-RapidTriage-Token": TOKEN };
 
-/** Run the bundled sample case into a new scratch folder (`prefix` names it). */
 export async function runSampleCase(
   request: APIRequestContext,
   prefix: string,
@@ -24,7 +22,6 @@ export async function runSampleCase(
   return { runId, outputDir };
 }
 
-/** Sign in through the `#token=` launch fragment, then go to a route. */
 export async function openRoute(page: Page, hash: string) {
   await page.goto(`/v2/#token=${TOKEN}`);
   await expect(page).not.toHaveURL(/token=/);
@@ -33,13 +30,11 @@ export async function openRoute(page: Page, hash: string) {
   }, hash);
 }
 
-/** Sign in through session storage and load a route as the first page. */
 export async function loadRoute(page: Page, hash: string) {
   await page.addInitScript((token) => sessionStorage.setItem("rapidtriage.authToken", token), TOKEN);
   await page.goto(`/v2/${hash}`);
 }
 
-/** `openRoute`, then wait for the list pane. */
 export async function openList(page: Page, hash: string) {
   await openRoute(page, hash);
   await expect(page.getByTestId("grid-region")).toBeVisible();

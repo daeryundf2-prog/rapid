@@ -16,7 +16,6 @@ function eventTimeText(row: GridRow, tz: string): string {
 /** Preview rows shown at once; the export carries every included item. */
 const PREVIEW_LIMIT = 200;
 
-/** The items the report will carry, first PREVIEW_LIMIT of them. */
 export function ReportPreview({
   rows,
   capNotice,

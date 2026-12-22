@@ -1,5 +1,3 @@
-/** 처리 계획 step table of a run without a plan, and the 공개 사항 digest of one with a plan. */
-
 import { useQuery } from "@tanstack/react-query";
 import { getRunSummary } from "../../api/runs";
 import { chipToneOf, ToneChip } from "../../components/ToneChip";

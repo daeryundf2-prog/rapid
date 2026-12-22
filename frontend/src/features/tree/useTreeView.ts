@@ -8,7 +8,6 @@ import { pathTo, searchTree, selectedNode, visibleNodes } from "./treeView";
 
 const DEFAULT_EXPANDED = ["evidence", "search"];
 
-/** View state of the 탐색 tree over its full model: search, selected node, empty families, open nodes. */
 export function useTreeView(runId: string, fullModel: TreeModelNode[]) {
   // U-F7: empty families are hidden unless "결과 없는 계열 표시" (T) is on; the T command needs a
   // mounted tree.

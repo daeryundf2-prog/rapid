@@ -4,7 +4,6 @@ import { formatCount } from "../grid/gridUtils";
 import { applyReviewAction } from "../grid/reviewActions";
 import { reportChecklist, useReviewBoardRows } from "../review/boardModel";
 
-/** 보고 전 점검 of a run: its board rows checked, the reload, and 관련 있음 → 보고서 포함 in one press. */
 export function useReportChecklist(runId: string | null) {
   const board = useReviewBoardRows(runId);
   const [including, setIncluding] = useState(false);

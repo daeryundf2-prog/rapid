@@ -1,5 +1,3 @@
-/** The viewer slot and the rails that stand in for it while it is collapsed or in its own window. */
-
 import { expandViewerPane, focusViewer, VIEWER_EXPAND_ID } from "../commands/paneFocus";
 import { focusPopout, returnViewerFromPopout } from "../features/viewer/popout/host";
 import { Icon } from "../icons";

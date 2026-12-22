@@ -1,8 +1,3 @@
-/**
- * State and requests of the 케이스 만들기 dialog (./CaseWizard): the form values, why each step may
- * not move on yet, the evidence pre-check and the create → add evidence → start runs sequence.
- */
-
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import {

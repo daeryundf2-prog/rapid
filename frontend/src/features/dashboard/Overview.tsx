@@ -188,7 +188,6 @@ const MARK_ROWS: ReadonlyArray<{ status: ReviewStatus; label: string }> = [
   { status: "excluded", label: "제외" },
 ];
 
-/** First answer per question, the busiest hour or day, and the verdict counts. */
 function FigureList({
   headingId,
   cards,

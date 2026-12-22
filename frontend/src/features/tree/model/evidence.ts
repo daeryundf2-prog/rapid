@@ -1,5 +1,3 @@
-/** 증거 소스 node: the image or folder and its partitions. */
-
 import type { EvidencePartition, EvidenceSource } from "../../../api/dashboard";
 import type { CanonicalCounts } from "../../../api/runs";
 import type { TreeModelNode } from "./types";

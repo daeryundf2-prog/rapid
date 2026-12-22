@@ -9,7 +9,6 @@ const CASE_FIELDS: Array<{ key: keyof CaseInfoForm; label: string; max: number; 
   { key: "organization", label: "소속", max: 200 },
 ];
 
-/** 1단계 · 사건 정보. */
 export function WizardInfoStep({
   baseId,
   titleId,

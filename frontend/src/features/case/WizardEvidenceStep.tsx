@@ -3,7 +3,6 @@ import { ReasonButton } from "./ReasonButton";
 import type { CaseWizardState } from "./useCaseWizard";
 import { newEvidenceDraft, validateEvidenceDraft } from "./wizardModel";
 
-/** 2단계 · 증거 추가: one fieldset per evidence item, with its pre-check result. */
 export function WizardEvidenceStep({
   baseId,
   titleId,

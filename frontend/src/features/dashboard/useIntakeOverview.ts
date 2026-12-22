@@ -12,7 +12,6 @@ import { categoryBars, keywordRows, reviewSummary } from "./model";
 import { questionCards, todoItems } from "./overviewModel";
 import { useDashboardData } from "./useDashboardData";
 
-/** Everything the 접수 dashboard reads for a run, and what it derives from it (to-dos, cards, seal). */
 export function useIntakeOverview(runId: string) {
   const data = useDashboardData(runId);
   const { detail, completed, summary, tree, review, saved, dashboard } = data;

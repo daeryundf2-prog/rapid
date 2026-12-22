@@ -1,5 +1,3 @@
-/** Top-level question nodes (실행, USB·장치, 로그인·계정 …) that open an evidence list of the domains. */
-
 import type { IconName } from "../../../icons";
 import { NON_EVIDENCE_NOTE } from "../domains/targets";
 import { NO_DATA_REASON } from "./domainCounts";

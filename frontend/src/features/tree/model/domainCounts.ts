@@ -1,5 +1,3 @@
-/** Count, marker and empty reason of one domain node, from the server tree, the summary counts and the analysis jobs. */
-
 import type { RunTree, TreeNode } from "../../../api/runs";
 import { RECORD_FIELD_KEYS, recordFieldsKey } from "../../../contracts/collection";
 import type { IconName } from "../../../icons";
@@ -84,7 +82,6 @@ export function emptyNodeReason(state: DomainCount): string | undefined {
   return undefined;
 }
 
-/** Count, state marker and empty reason of an analysis node (or sub-view) from its jobs. */
 function analysisNodeCount(
   analysis: AnalysisNodeId,
   target: DomainTarget,
@@ -147,7 +144,6 @@ function analysisNodeCount(
   };
 }
 
-/** Count of an artifact node: the kind's rows, narrowed by channel group, record fields, count field or types. */
 function artifactNodeCount(target: DomainTarget, tree: RunTree | undefined): DomainCount {
   if (!tree) return { count: undefined };
   if (!target.kind) return { count: UNKNOWN_COUNT };

@@ -1,5 +1,3 @@
-/** Left panel of the 처리 stage: one card per analysis, then the recent runs. */
-
 import { useState } from "react";
 import { DisabledReason } from "../../a11y";
 import { type AnalysisState, isAnalysisActive } from "../../api/analyses";
@@ -9,7 +7,7 @@ import { StatusBadge, statusLabel } from "../../components/Badge";
 import { chipToneOf, ToneChip } from "../../components/ToneChip";
 import { Icon } from "../../icons";
 import { serializeRoute } from "../../router";
-import { formatElapsed } from "../../shell/StatusBar";
+import { formatElapsed } from "../../shell/runProgressText";
 import { useRoute, useRuns, useTimezone } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
 import { formatTimestamp } from "../../utils/time";

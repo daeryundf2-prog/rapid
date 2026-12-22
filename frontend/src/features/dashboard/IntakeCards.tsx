@@ -23,7 +23,6 @@ import type { IntakeOverview } from "./useIntakeOverview";
 
 const WAIT_FOR_RUN = "처리 작업이 완료되면 표시됩니다.";
 
-/** The detail cards under the overview, in balanced columns; hidden cards are left out. */
 export function IntakeCards({
   runId,
   run,

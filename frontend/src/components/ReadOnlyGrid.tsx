@@ -6,7 +6,6 @@ import { observeScrollRect } from "../features/derived/virtualRect";
 
 const ROW_HEIGHT = 28;
 
-/** Virtualised read-only table of the 사용자 행위 and 설치 프로그램 panes (derived.css classes). */
 export function ReadOnlyGrid<Row, Column extends { id: string; header: string; mono?: boolean }>({
   "aria-label": label,
   testId,
@@ -26,7 +25,6 @@ export function ReadOnlyGrid<Row, Column extends { id: string; header: string; m
   cellText: (column: Column, row: Row) => string;
   cellTitle?: (column: Column, row: Row) => string;
   busy: boolean;
-  /** Loading / empty line under the rows. */
   children?: ReactNode;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);

@@ -1,5 +1,3 @@
-/** Body layouts of the console frame: two columns, wide, narrow (drawers) and the classic split. */
-
 import { useEffect, useRef, useState } from "react";
 import {
   Group,

@@ -81,7 +81,6 @@ function FamilyPreview({ runId, row, keys }: { runId: string; row: FamilyRow; ke
   );
 }
 
-/** One family of the overview: its bars on the shared date axis, verdicts, pivots and preview. */
 function FamilyItem({
   runId,
   row,
@@ -99,10 +98,8 @@ function FamilyItem({
 }: {
   runId: string;
   row: FamilyRow;
-  /** The axis slot of the row's tallest bar. */
   peak: ActivityBar | undefined;
   unitWord: string;
-  /** Artifact-family keys behind the row (several for the folded one). */
   keys: readonly string[];
   previewId: string;
   isOpen: boolean;

@@ -1,5 +1,3 @@
-/** Width breakpoints of the console frame and the hook that follows one. */
-
 import { useEffect, useState } from "react";
 
 /** Below this width the viewer becomes an overlay drawer (plan §4.1). */

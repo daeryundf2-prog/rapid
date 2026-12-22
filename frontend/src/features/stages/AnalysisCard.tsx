@@ -1,5 +1,3 @@
-/** One 추가 분석 card of the 처리 page: state, result links, run / cancel and history. */
-
 import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { announce } from "../../a11y";

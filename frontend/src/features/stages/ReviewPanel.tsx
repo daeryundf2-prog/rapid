@@ -1,5 +1,5 @@
 /**
- * 검토 stage (console-ia §3): the left panel filters the review board by 판정 (only the ones
+ * WHY: 검토 (console-ia §3): the left panel filters the review board by 판정 (only the ones
  * present), by 판정자 (the people who decided, and 이름 없음), by 특이사항 grade (each explained in
  * one line) and by tags / bookmarks. The centre stays the review grid.
  */

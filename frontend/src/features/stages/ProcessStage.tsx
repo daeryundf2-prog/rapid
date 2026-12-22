@@ -1,6 +1,6 @@
 /**
- * 처리 stage (console-ia §3): the left panel is ./ProcessPanel;
- * the centre = the routed run's summary, the processing plan placeholder (existing step list;
+ * 처리 stage (console-ia §3): left panel = runs (status · elapsed · errors) + "추가 분석";
+ * centre = the routed run's summary, the processing plan placeholder (existing step list;
  * the group/task table is P2) and one card per analysis (options dialog · run · progress ·
  * history · cancel · "결과 보기 →").
  */
@@ -14,7 +14,7 @@ import { RUNS_QUERY_KEY } from "../../api/runsProgress";
 import { RUN_MODE_LABEL, runDisplayName } from "../../app/collections";
 import { CommandButton } from "../../commands/CommandButton";
 import { StatusBadge } from "../../components/Badge";
-import { progressText as runProgressText, staleText } from "../../shell/StatusBar";
+import { progressText as runProgressText, staleText } from "../../shell/runProgressText";
 import { useRoute, useRuns, useTimezone } from "../../state/hooks";
 import { isRunActive } from "../../state/slices/runs";
 import { formatTimestamp } from "../../utils/time";

@@ -1,7 +1,7 @@
 import type { PlanGroup, PlanTask, RunPlan } from "../../api/runPlan";
 import { FINISHED_TASK_REASON, NOT_RUNNING_REASON } from "../../commands/builtin";
 import { statusLabel } from "../../components/Badge";
-import { formatElapsed } from "../../shell/StatusBar";
+import { formatElapsed } from "../../shell/runProgressText";
 import { formatCount } from "../grid/gridUtils";
 
 /** A required group / task (준비 · 지문 · 보고서): never skipped or cancelled alone. */
@@ -12,7 +12,6 @@ export function doneCount(counts: PlanGroup["counts"]): number {
   return counts.completed + counts.partial;
 }
 
-/** "완료 a/36 · 실패 b · 부분 c · 건너뜀 d · 취소 e · 경과 …". */
 export function planSummaryText(plan: RunPlan, opts: { elapsed?: string } = {}): string {
   const tasks = plan.counts.tasks;
   const nonzero = (label: string, count: number) => (count ? [`${label} ${formatCount(count)}`] : []);

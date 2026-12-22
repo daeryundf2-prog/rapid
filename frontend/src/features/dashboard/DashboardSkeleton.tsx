@@ -1,11 +1,9 @@
 import { WaitPanel } from "../../components/WaitPanel";
 import { CARD_IDS, CARD_META } from "./cardCatalog";
 
-/**
- * The final card shells in their final order, skeleton lines inside (review #11): nothing jumps
- * when the data arrives.
- */
 export function DashboardSkeleton({ hidden }: { hidden: readonly string[] }) {
+  // The final card shells in their final order, skeleton lines inside (review #11): nothing
+  // jumps when the data arrives.
   const shells = CARD_IDS.filter((id) => !hidden.includes(id));
   return (
     <div className="dash" data-testid="intake-pane" aria-busy="true">

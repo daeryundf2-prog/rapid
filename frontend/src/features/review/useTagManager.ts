@@ -41,7 +41,6 @@ export function draftReason(draft: Draft, tags: readonly CaseTag[]): string | un
   return undefined;
 }
 
-/** State and requests of the 태그 관리 dialog: the edit form's draft, the delete confirmation and focus. */
 export function useTagManager(runId: string) {
   const state = useCaseTags(runId);
   const tags = sortTags(state.tags);
