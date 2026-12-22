@@ -1,6 +1,7 @@
 import type { GridRow } from "../../contracts/collection";
 import type { ViewerMode } from "../../contracts/viewer";
 import { TargetHistory } from "./history";
+import type { WholeFileFind } from "./wholeFileFind";
 
 /**
  * Viewer state that outlives the viewer component (review B2-3): switching between the
@@ -16,10 +17,11 @@ export interface ViewerSession {
   userMode: { key: string; mode: ViewerMode } | null;
   /** The URL `mode=` was already applied once (first target only). */
   restoredMode: boolean;
+  find: WholeFileFind | null;
 }
 
 function fresh(): ViewerSession {
-  return { history: new TargetHistory(), rows: new Map(), userMode: null, restoredMode: false };
+  return { history: new TargetHistory(), rows: new Map(), userMode: null, restoredMode: false, find: null };
 }
 
 let session = fresh();

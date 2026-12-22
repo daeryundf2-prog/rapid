@@ -3,10 +3,13 @@ import { announce } from "../../../a11y/announcer";
 import { fetchSourceText, type SourcePreview, type SourceText } from "../../../api/viewer";
 import { bytesLabel } from "../fieldFormat";
 import { isTextPrefixPreview } from "../modes";
+import { viewerSession } from "../session";
 import { errorText, useAsync } from "../useAsync";
 import { ViewerSkeleton } from "../ViewerSkeleton";
+import { findKey } from "../wholeFileFind";
 import { countHits, findPattern, highlightFound, keywordPattern } from "./Highlight";
 import { RedactionNote } from "./RedactionNote";
+import { WholeFileFindPanel, type WholeFileSource } from "./WholeFileFindPanel";
 
 /** What the text views read past the preview: the server's source-text cap (SOURCE_TEXT_MAX_BYTES). */
 export const FULL_TEXT_MAX_BYTES = 2 * 1024 * 1024;
@@ -16,6 +19,8 @@ interface TextLinesProps {
   text: string;
   terms: string[];
   label: string;
+  partial?: boolean;
+  wholeFile?: WholeFileSource;
 }
 
 function lineOfFindMatch(before: readonly number[], place: number): number {
@@ -30,11 +35,14 @@ function lineOfFindMatch(before: readonly number[], place: number): number {
 }
 
 /** Line-numbered text with windowed rendering ("더 보기" adds LINE_WINDOW lines). */
-export function TextLines({ text, terms, label }: TextLinesProps) {
+export function TextLines({ text, terms, label, partial = false, wholeFile }: TextLinesProps) {
   const lines = useMemo(() => text.split(/\r?\n/), [text]);
   const pattern = useMemo(() => keywordPattern(terms), [terms]);
   const [shown, setShown] = useState(LINE_WINDOW);
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(() => {
+    const last = viewerSession().find;
+    return partial && wholeFile && last?.key === findKey(wholeFile) ? last.keyword : "";
+  });
   const [current, setCurrent] = useState(0);
   const linesRef = useRef<HTMLPreElement | null>(null);
   const find = useMemo(() => findPattern(query), [query]);
@@ -90,8 +98,10 @@ export function TextLines({ text, terms, label }: TextLinesProps) {
         <span className="viewer-find-count" data-testid="text-find-count">
           {query
             ? found.total
-              ? `${(current + 1).toLocaleString("ko-KR")} / ${found.total.toLocaleString("ko-KR")}`
-              : "일치 없음"
+              ? `${(current + 1).toLocaleString("ko-KR")} / ${found.total.toLocaleString("ko-KR")}${partial ? " (표시한 부분)" : ""}`
+              : partial
+                ? "표시한 부분에는 없음"
+                : "일치 없음"
             : ""}
         </span>
         <button
@@ -113,6 +123,9 @@ export function TextLines({ text, terms, label }: TextLinesProps) {
           다음
         </button>
       </search>
+      {partial && wholeFile ? (
+        <WholeFileFindPanel key={findKey(wholeFile)} source={wholeFile} query={query} />
+      ) : null}
       {pattern ? (
         <p className="viewer-note">
           검색어 강조 {hits.toLocaleString("ko-KR")}건 ({terms.join(", ")})
@@ -146,9 +159,10 @@ interface SourceViewProps {
   runId: string;
   preview: SourcePreview;
   terms: string[];
+  onOpenHex: (offset: number, length?: number) => void;
 }
 
-export function SourceView({ runId, preview, terms }: SourceViewProps) {
+export function SourceView({ runId, preview, terms, onOpenHex }: SourceViewProps) {
   const [full, setFull] = useState<SourceText | null>(null);
   const [loadState, setLoadState] = useState<{ busy: boolean; error: string | null }>({
     busy: false,
@@ -165,6 +179,7 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
   const redacted = (full ?? head ?? preview).redacted === true;
   const plist = preview.viewer_metadata?.strategy === "bounded-plist-parse";
   const jsonl = [".jsonl", ".ndjson"].includes(preview.extension.toLowerCase());
+  const partial = full ? !full.complete : head ? !head.complete : preview.truncated === true;
   const lineInfo = jsonl ? preview.json?.line_info : undefined;
 
   const loadMore = async () => {
@@ -226,7 +241,8 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
       ) : null}
       {head && !head.complete ? (
         <p className="viewer-note" data-testid="source-prefix-note">
-          {bytesLabel(preview.size)} 파일의 처음 2 MB만 읽어 표시합니다. 전체 내용은 원본 열기로 확인하세요.
+          {bytesLabel(preview.size)} 파일의 처음 2 MB만 읽어 표시합니다. 그 뒤의 내용은 '파일 전체에서 찾기'로
+          찾거나 원본 열기로 확인하세요.
         </p>
       ) : null}
       {redacted ? <RedactionNote /> : null}
@@ -235,7 +251,13 @@ export function SourceView({ runId, preview, terms }: SourceViewProps) {
       ) : prefix.status === "error" ? (
         <p className="viewer-error">텍스트를 불러오지 못했습니다: {prefix.error}</p>
       ) : text ? (
-        <TextLines text={text} terms={terms} label={`${preview.name} 원본 텍스트`} />
+        <TextLines
+          text={text}
+          terms={terms}
+          label={`${preview.name} 원본 텍스트`}
+          partial={partial}
+          wholeFile={plist ? undefined : { runId, path: preview.path, scope: "파일 전체", onOpenHex }}
+        />
       ) : (
         <p className="viewer-empty">표시할 텍스트가 없습니다.</p>
       )}

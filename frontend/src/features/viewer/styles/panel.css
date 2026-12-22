@@ -158,6 +158,49 @@
   font-variant-numeric: tabular-nums;
 }
 
+.viewer-find-all {
+  display: grid;
+  gap: var(--space-1);
+  margin-block-end: var(--space-2);
+}
+
+.viewer-find-all-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-2);
+}
+
+.viewer-find-all-bar progress {
+  inline-size: 96px;
+}
+
+.viewer-find-hits {
+  max-block-size: 40vh;
+  margin: 0;
+  padding: 0;
+  overflow: auto;
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius);
+  list-style: none;
+}
+
+.viewer-find-hits > li {
+  display: grid;
+  grid-template-columns: minmax(8.5rem, max-content) minmax(0, 1fr);
+  gap: var(--space-2);
+  align-items: baseline;
+  padding: var(--space-1) var(--space-2);
+}
+
+.viewer-find-hits > li + li {
+  border-block-start: 1px solid var(--line-subtle);
+}
+
+.viewer-find-hits span {
+  overflow-wrap: anywhere;
+}
+
 .viewer-find {
   background: var(--hit-bg);
   color: var(--text);

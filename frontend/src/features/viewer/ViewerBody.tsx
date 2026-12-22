@@ -121,7 +121,15 @@ export function ViewerBody(props: ViewerBodyProps) {
   }
   switch (mode) {
     case "source":
-      return <SourceView key={preview.path} runId={target.runId} preview={preview} terms={props.terms} />;
+      return (
+        <SourceView
+          key={preview.path}
+          runId={target.runId}
+          preview={preview}
+          terms={props.terms}
+          onOpenHex={props.onOpenHex}
+        />
+      );
     case "document":
       return (
         <DocumentView

@@ -207,7 +207,7 @@ describe("SourceView — a text file the server previewed as bytes (over its siz
         redacted: false,
       }),
     });
-    render(<SourceView runId="run-1" preview={oversized} terms={[]} />);
+    render(<SourceView runId="run-1" preview={oversized} terms={[]} onOpenHex={() => undefined} />);
     expect((await screen.findByTestId("source-prefix-note")).textContent).toContain("2 MB");
     expect(document.querySelectorAll(".viewer-line")).toHaveLength(LINE_WINDOW);
     expect(calls[0]?.url.pathname).toBe("/api/runs/run-1/source-text");
@@ -218,7 +218,7 @@ describe("SourceView — a text file the server previewed as bytes (over its siz
 
   it("shows the read error instead of an empty view", async () => {
     installFetch({ "source-text": () => jsonResponse({ detail: "원본 파일이 없습니다" }, 404) });
-    render(<SourceView runId="run-1" preview={oversized} terms={[]} />);
+    render(<SourceView runId="run-1" preview={oversized} terms={[]} onOpenHex={() => undefined} />);
     await waitFor(() =>
       expect(document.querySelector(".viewer-error")?.textContent).toContain("원본 파일이 없습니다"),
     );
@@ -250,6 +250,7 @@ describe("SourceView — secrets in the text views", () => {
           size: 30_000_000,
         })}
         terms={[]}
+        onOpenHex={() => undefined}
       />,
     );
     expect((await screen.findByTestId("source-redacted-note")).textContent).toContain("원본 열기");
@@ -271,6 +272,7 @@ describe("SourceView — secrets in the text views", () => {
           truncated: true,
         })}
         terms={[]}
+        onOpenHex={() => undefined}
       />,
     );
     expect(screen.queryByTestId("source-redacted-note")).toBeNull();
@@ -291,6 +293,7 @@ describe("server-masked previews say so in every text view", () => {
           runId="run-1"
           preview={preview({ name: `a${extension}`, extension, preview_type: "text", ...masked })}
           terms={[]}
+          onOpenHex={() => undefined}
         />,
       );
       expect(screen.getByTestId("source-redacted-note")).toBeTruthy();
@@ -430,6 +433,7 @@ describe("server-masked previews say so in every text view", () => {
         runId="run-1"
         preview={preview({ name: "a.log", extension: ".log", preview_type: "text", text: "평문" })}
         terms={[]}
+        onOpenHex={() => undefined}
       />,
     );
     expect(screen.queryByTestId("source-redacted-note")).toBeNull();
