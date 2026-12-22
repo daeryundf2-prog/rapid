@@ -46,10 +46,11 @@ TRACE_SOURCES = {
 SUPERFETCH_PATH = "superfetch-path-candidate"
 RUNNABLE_EXTENSIONS = frozenset({"exe", "com", "scr", "bat", "cmd", "ps1", "msi"})
 TRACES = select(types=TRACE_SOURCES, kinds={"windows-prefetch", "windows-execution", "windows-registry"})
-# WHY: Amcache and ShimCache artifacts record files Windows has seen; the other sources record runs.
+# WHY: Amcache and ShimCache artifacts record files Windows has seen, a SuperFetch path is a string of an undocumented
+# format without a time or a count; the other sources record runs.
 PRESENCE_SOURCES = frozenset({"amcache", "shimcache"})
 RUN_TRACES = select(types=[name for name, source in TRACE_SOURCES.items() if source not in PRESENCE_SOURCES], kinds=TRACES.kinds)
-PRESENCE_TRACES = select(types=[name for name, source in TRACE_SOURCES.items() if source in PRESENCE_SOURCES], kinds=TRACES.kinds)
+PRESENCE_TRACES = select(types=[name for name, source in TRACE_SOURCES.items() if source in PRESENCE_SOURCES] + [SUPERFETCH_PATH], kinds=TRACES.kinds)
 SUSPICIOUS_EXEC_MARKERS = (
     "\\temp\\",
     "\\tmp\\",
@@ -128,17 +129,13 @@ def suspicious_location(rule: Rule, path: str, ctx: FlagContext) -> str:
 class SuspiciousPath(Rule):
     """Executed from Temp/Downloads/AppData/Public/Recycle Bin or a removable drive."""
 
-    selector = select(types={*(RUN_TRACES.types or ()), SUPERFETCH_PATH}, kinds=TRACES.kinds)
+    selector = RUN_TRACES
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         path = trace_path(row)
-        if row.type == SUPERFETCH_PATH and extension(path) not in RUNNABLE_EXTENSIONS:
-            return None
         reason = suspicious_location(self, path, ctx)
         if not reason:
             return None
-        if row.type == SUPERFETCH_PATH:
-            return RuleResult(evidence(source="superfetch", path=path, reason=reason), note="SuperFetch 문자열 후보: 실행 시각과 횟수가 없음")
         return RuleResult(evidence(source=source_label(row), path=path, reason=reason, last_run_at=row.text("last_run_at", "timestamp")))
 
 
@@ -155,7 +152,7 @@ def unpacked_by_a_program(path: str) -> bool:
 
 
 class PresenceRule(Rule):
-    """Reports a file of Amcache/ShimCache once, whatever number of control sets and hive backups list it."""
+    """Reports a file once per source, whatever number of control sets, hive backups or Ag*.db files list it."""
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
@@ -163,6 +160,8 @@ class PresenceRule(Rule):
 
     def keep(self, row: RowView, path: str, facts: dict[str, object]) -> None:
         hive = row.path().replace("/", "\\").casefold()
+        if row.type == SUPERFETCH_PATH:
+            hive = hive.rpartition("\\")[0]
         current = hive.replace("\\regback\\", "\\")
         key = (source_label(row), current, path.casefold())
         known = self.found.get(key)
@@ -179,16 +178,21 @@ class PresenceSuspiciousPath(PresenceRule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         path = trace_path(row)
+        if row.type == SUPERFETCH_PATH and extension(path) not in RUNNABLE_EXTENSIONS:
+            return None
         reason = suspicious_location(self, path, ctx)
         if reason and not unpacked_by_a_program(path):
             # WHY: the timestamp is the key's last write or the file's modification, and neither proves a run.
             times = {"timestamp": row.text("timestamp"), "timestamp_label": row.text("timestamp_label")}
-            self.keep(row, path, evidence(source=source_label(row), path=path, reason=reason, **times))
+            source = "superfetch" if row.type == SUPERFETCH_PATH else source_label(row)
+            self.keep(row, path, evidence(source=source, path=path, reason=reason, **times))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         for ref, facts, _backup in self.found.values():
-            yield ref, RuleResult(facts, note="Amcache·ShimCache는 존재 흔적: 실행 증거가 아님")
+            superfetch = facts["source"] == "superfetch"
+            note = "SuperFetch 문자열 후보: 실행 시각과 횟수가 없음" if superfetch else "Amcache·ShimCache는 존재 흔적: 실행 증거가 아님"
+            yield ref, RuleResult(facts, note=note)
 
 
 @register("execution.runcount_spike")
