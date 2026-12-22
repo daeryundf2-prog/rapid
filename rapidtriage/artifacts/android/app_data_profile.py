@@ -10,7 +10,21 @@ from .._shared import LINE_APP_NAME_RE, read_prefix, sqlite_table_names
 from .constants import MAX_ANDROID_SQLITE_COLUMNS, MAX_ANDROID_SQLITE_TABLES
 
 
+def android_user_storage(path: Path) -> tuple[str, str, str]:
+    """``(package, user number, "user" | "user_de")`` of a file below ``data/user/<n>/<package>`` or ``data/user_de/<n>/<package>``."""
+    parts = path.parts
+    for index in range(len(parts) - 4):
+        storage = parts[index + 1].lower()
+        if parts[index].lower() == "data" and storage in ("user", "user_de") and parts[index + 2].isdigit():
+            if looks_like_android_package(parts[index + 3]):
+                return parts[index + 3], parts[index + 2], storage
+    return "", "", ""
+
+
 def package_from_android_data_path(path: Path) -> str:
+    package = android_user_storage(path)[0]
+    if package:
+        return package
     parts = path.parts
     lowered = [part.lower() for part in parts]
     for marker in (("android", "data"), ("android", "media"), ("data", "data")):
@@ -89,12 +103,16 @@ def build_android_source_layout_profile(path: Path, package: str) -> dict[str, o
                 break
         if layout != "unknown-export-layout":
             break
+    user_package, user_number, storage = android_user_storage(path)
+    if user_package and layout == "unknown-export-layout":
+        layout = "device-protected-app-data" if storage == "user_de" else "private-app-data"
     if "backup" in lowered or "apps" in lowered:
         layout = f"{layout}+backup-export-hint" if layout != "unknown-export-layout" else "backup-export-hint"
     return {
         "profile_version": "android-source-layout-v1",
         "layout": layout,
         "package": package,
+        "android_user_number": user_number,
         "package_path_attribution_status": "path-derived-review-required",
         "relative_path_hint": "/".join(path.parts[-8:]),
         "requires_acquisition_manifest": True,

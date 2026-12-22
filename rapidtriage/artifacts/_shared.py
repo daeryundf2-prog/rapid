@@ -380,6 +380,12 @@ def optional_text(value: object) -> str:
     return str(value)
 
 
+def plist_date_text(value: dt.datetime) -> str:
+    """A property-list date as ISO text."""
+    # WHY: a property list stores UTC, but plistlib returns a naive date that evidence readers would take for local time.
+    return value.replace(tzinfo=dt.timezone.utc).isoformat()
+
+
 def normalize_key(value: object) -> str:
     """Lower-case letters and digits of a field name; any script's letters are kept."""
     return "".join(ch for ch in str(value).lower() if ch.isalnum())

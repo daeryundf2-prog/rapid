@@ -11,7 +11,7 @@ Signatures (structure/magic based, never absolute-path substrings):
   ``Manifest.mbdb`` together with ``Info.plist`` or ``Status.plist`` in the
   same directory.
 * Android data tree: path segments ``data/data/<package>`` or
-  ``data/user/<n>/<package>``.
+  ``data/user/<n>/<package>`` or ``data/user_de/<n>/<package>`` (device-protected storage).
 * Android adb backup: ``.ab`` file starting with ``ANDROID BACKUP`` (R5 L3: its tar members
   are unpacked in memory by ``adb_backup.collect_adb_backup``; R6 S2: with a run output, its
   SQLite members are copied to ``<output>/mobile-inner/`` and handed to the app parsers with
@@ -133,7 +133,7 @@ def _android_data_root(relative_parts: Sequence[str], walk_root: Path) -> Path |
         if lowered[index + 1] == "data" and _PACKAGE_RE.match(relative_parts[index + 2]):
             return walk_root.joinpath(*relative_parts[:index]) if index else walk_root
         if (
-            lowered[index + 1] == "user"
+            lowered[index + 1] in ("user", "user_de")
             and index + 3 < len(lowered)
             and lowered[index + 2].isdigit()
             and _PACKAGE_RE.match(relative_parts[index + 3])

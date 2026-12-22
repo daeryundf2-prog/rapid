@@ -14,7 +14,12 @@ from xml.parsers.expat import ExpatError
 
 from ...core.mail_decoding import MAIL_POLICY
 from ...core.models import ArtifactRecord
-from .._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal, read_prefix
+from .._shared import (
+    SNAPSHOT_MEMORY_LIMIT,
+    hashed_source_or_refusal,
+    plist_date_text,
+    read_prefix,
+)
 from ..email_pst import collect_ics_file, collect_outlook_container
 from .constants import (
     CACHE_LIKE_DIRS,
@@ -279,7 +284,7 @@ def json_safe_plist(value: object) -> object:
         return {"bytes_hex": value[:EMAIL_ATTACHMENT_PREVIEW_BYTES].hex(), "length": len(value)}
     if isinstance(value, (str, int, float, bool)):
         return value
-    return value.isoformat() if isinstance(value, datetime) else str(value)
+    return plist_date_text(value) if isinstance(value, datetime) else str(value)
 
 
 def is_maildir_message(path: Path) -> bool:
