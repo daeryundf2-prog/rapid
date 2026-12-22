@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import Mapping, Sequence
 
@@ -90,7 +91,7 @@ def build_case_db_report_generation_package(
         "profile_version": "case-db-report-generation-hash-bundle-v1",
         "item_number": 22,
         "case_id": case_id,
-        "markdown_sha256": stable_payload_sha256({"markdown_document": markdown_document}),
+        "markdown_sha256": hashlib.sha256(markdown_document.encode("utf-8", "surrogatepass")).hexdigest(),
         "item_row_hashes": item_row_hashes,
         "citation_row_hashes": citation_row_hashes,
     }
