@@ -6,6 +6,7 @@ import hashlib
 from collections.abc import Mapping, Sequence
 
 from ..._shared import mapping_field
+from .constants import MFT_RECORD_SCAN_LIMIT
 from .mft_attributes import parse_mft_attributes
 from .mft_timestamps import mft_timestamp_validation
 from .values import (
@@ -60,7 +61,7 @@ def parse_mft_record_headers(blob: bytes) -> list[dict[str, object]]:
     records: list[dict[str, object]] = []
     volume_record_size = mft_volume_record_size(blob)
     offset = 0
-    while len(records) < 5000:
+    while len(records) < MFT_RECORD_SCAN_LIMIT:
         offset = blob.find(b"FILE", offset)
         if offset < 0:
             break

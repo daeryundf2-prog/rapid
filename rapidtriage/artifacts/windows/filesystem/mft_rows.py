@@ -17,6 +17,7 @@ from ....core.recovery import (
 from ..._shared import mapping_field
 from ..common import build_forensic_review
 from .constants import (
+    MFT_RECORD_SCAN_LIMIT,
     MFT_REPORT_GRADE_BLOCKERS,
     NATIVE_SCAN_LIMIT,
     NTFS_FILESYSTEM_CAPABILITIES,
@@ -66,8 +67,15 @@ def build_mft_inventory_record(
     timestamp_statuses = [mapping_field(record, "timestamp_validation").get("status") for record in mft_records]
     record_validation_counts = count_values(record_statuses)
     attribute_type_counts = count_many(record.get("attribute_types") for record in mft_records)
+    scan_truncated = stat_result.st_size > len(blob)
+    record_limit_reached = (
+        len(mft_records) >= MFT_RECORD_SCAN_LIMIT
+        and blob.find(b"FILE", int(mft_records[-1]["record_offset"]) + int(mft_records[-1]["record_size_used_for_slot"])) >= 0
+    )
     validation_checks = {
         "has_native_records": bool(mft_records),
+        "record_limit_not_reached": not record_limit_reached,
+        "whole_file_scanned": not scan_truncated,
         "has_valid_record_headers": "valid" in record_statuses,
         "has_sequence_validation": any(sequence_statuses),
         "has_timestamp_validation": any(timestamp_statuses),
@@ -98,7 +106,10 @@ def build_mft_inventory_record(
             "size": stat_result.st_size,
             "modified_at": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "scan_bytes": len(blob),
+            "scan_truncated": scan_truncated,
             "native_record_count": len(mft_records),
+            "record_limit": MFT_RECORD_SCAN_LIMIT,
+            "record_limit_reached": record_limit_reached,
             "recovery_candidate_inventory": {
                 "schema": "candidate-kind-v1",
                 "scope": "bounded-header-scan",

@@ -28,6 +28,7 @@ def ntfs_validation_matrix(checks: Mapping[str, object]) -> list[dict[str, objec
         "full_nonresident_runlist_decode_available": ("Full nonresident runlist decode", "critical"),
         "full_volume_path_reconstruction_available": ("Full volume path reconstruction", "critical"),
         "record_limit_not_reached": ("Record limit not reached", "medium"),
+        "whole_file_scanned": ("Whole file scanned", "medium"),
         "cursor_progress_validated": ("Cursor progress validated", "high"),
         "has_timestamp_range": ("Timestamp range", "medium"),
         "full_usn_replay_available": ("Full USN replay", "critical"),

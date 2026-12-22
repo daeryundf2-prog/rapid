@@ -626,5 +626,26 @@ class AlternateStreamTests(unittest.TestCase):
         self.assertEqual([row.details["zone_id"] for row in rows], ["3"])
 
 
+class InventoryLimitTests(unittest.TestCase):
+    def inventory(self, name: str, blob: bytes) -> dict[str, object]:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, name).write_bytes(blob)
+            return next(iter(filesystem.collect_native_ntfs_artifacts(Path(tmp)))).details
+
+    def test_mft_inventory_says_that_records_are_left_out(self) -> None:
+        details = self.inventory("$MFT", synth.bench_mft(5_200))
+        self.assertEqual((details["native_record_count"], details["record_limit"], details["record_limit_reached"]), (5_000, 5_000, True))
+        self.assertIn("validation-check-failed:record-limit-not-reached", details["commercial_grade_blockers"])
+        whole = self.inventory("$MFT", synth.bench_mft(3))
+        self.assertEqual((whole["record_limit_reached"], whole["scan_truncated"]), (False, False))
+
+    def test_journal_behind_a_long_hole_is_not_exhausted(self) -> None:
+        """winioctl.h FSCTL_CREATE_USN_JOURNAL: the start of $J is freed, so an export begins with a hole of zeros."""
+        details = self.inventory("$J", bytes(17 * 1024 * 1024) + synth.usn_v2("a.txt", 0x100, 1, 2, 3, synth.ticks(1)))
+        self.assertEqual((details["native_record_count"], details["scan_metadata"]["scan_truncated"], details["next_cursor_available"]), (0, True, True))
+        self.assertEqual(details["cursor_window_profile"]["window_boundary_reason"], "more-bytes-after-window")
+        self.assertFalse(details["validation_checks"]["full_journal_pagination_validated"])
+
+
 if __name__ == "__main__":
     unittest.main()

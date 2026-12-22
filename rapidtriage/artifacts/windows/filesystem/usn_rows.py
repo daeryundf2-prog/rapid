@@ -37,7 +37,11 @@ from .usn_paths import (
     usn_record_number_from_record,
     usn_sequence_number_from_record,
 )
-from .usn_records import parse_usn_record_scan, usn_cursor_pagination_profile
+from .usn_records import (
+    parse_usn_record_scan,
+    usn_cursor_pagination_profile,
+    usn_scan_cursor_window_profile,
+)
 from .usn_replay import usn_replay_inventory_profile, usn_replay_transition_profile
 from .values import count_many, count_values, extract_utf16_strings
 
@@ -52,6 +56,10 @@ def build_usn_journal_inventory_record(
     stat_result = path.stat()
     blob = read_prefix(path, NATIVE_SCAN_LIMIT)
     scan = parse_usn_record_scan(blob)
+    scan["scan_truncated"] = stat_result.st_size > len(blob)
+    if scan["scan_truncated"] and not scan["next_cursor_available"]:
+        scan.update(next_cursor_offset=scan["last_scanned_offset"], resume_start_offset=scan["last_scanned_offset"], next_cursor_available=True)
+        scan["cursor_window_profile"] = usn_scan_cursor_window_profile(scan)
     records = list(scan["records"])
     scan_metadata = {key: value for key, value in scan.items() if key != "records"}
     replay_inventory = usn_replay_inventory_profile(records, scan_metadata, mft_path_cache or {})
