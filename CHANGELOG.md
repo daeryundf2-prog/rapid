@@ -57,6 +57,11 @@
   gives the reason). The case report and the case-DB report export add an opt-in
   "분석 메모(참고)" appendix that keeps facts apart from analyst interpretation. Local only:
   no LLM summaries or embeddings. See `docs/ai-action-api.md` (#211).
+- The app keeps a log file (`RapidTriage/logs/rapidtriage.log` in the app data folder, at most five
+  files of 2 MB) with the traceback of a failed run. A failure names its cause and next step in
+  Korean (`failure` on the run, in API 500 answers and on the command line).
+  `rapidtriage support-bundle` and `GET /api/support-bundle` write one scrubbed ZIP for support,
+  with no evidence content or evidence file names.
 - Prefetch uses the staged rapid-memscan XPRESS Huffman decoder for bounded MAM streams. The Python decoder remains available through `RAPIDTRIAGE_MEMSCAN_ENGINE=python`. The run audit's `memscan` entry reports `segment_scan` and `prefetch_xpress` separately; a residue pass the Rust engine fails partway is recorded only as its Python redo, with the failure as fallback reason, as its rows say.
 - The streaming Prefetch, registry, recent-files and shellbags collectors can use rapidcore for JSONL encoding and profile folding. Select the Python writer with `RAPIDTRIAGE_ROW_ENGINE=python`. A kernel that fails at run time hands the rest of the collection to the Python writer; the artifact summary (`row_kernel_fallback_reason`) and the run audit's `row-pipeline` entry (`executed`, fallback counts) record it. A value a kernel declines (outside the exact JSON shapes it reproduces) is written by the Python reference within the Rust writer and is not counted as a fallback.
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
@@ -378,6 +383,8 @@
   `/api/crash-reports/{crash_id}`).
 - `qc-runs/` (May 2026 macOS QC records) and `SPEED-REPORT2.md` are removed; they held
   local machine paths. `PROJECT_STATUS.md` now describes the current state only.
+- Starting Rapid twice on one port ends the second start with a message before it opens the run
+  list. The browser opens once the server answers.
 - Image arrays read pixels through Pillow's `get_flattened_data` when it exists
   (`getdata` is deprecated for removal in Pillow 14).
 - Several Python parsers avoid repeated work; output is byte-identical (old-vs-new
@@ -720,6 +727,10 @@
 - `dashcam-rename --roi` applies to one call only instead of adding the region to the vendor profile
   for later calls in the same process.
 
+- An exported crash report no longer carries paths, names, e-mail addresses and tokens from the
+  exception text. A CLI command no longer marks the active runs of a running server as
+  interrupted. A damaged run list is kept aside instead of overwritten, and a run whose state
+  cannot be saved no longer stays "running".
 - Run search `re:` terms no longer match at the guard's internal slice boundaries
   (`rapidtriage/core/search_index/regex_guard.py`). Each 384-character window is now
   searched in place on the whole row (`pos`/`endpos`), so `^`, `\b` and lookbehinds see the
