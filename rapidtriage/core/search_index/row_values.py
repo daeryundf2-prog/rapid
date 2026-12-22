@@ -44,7 +44,7 @@ NOISE_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 KEEP_KEYS = frozenset({"event_id", "record_id", "logon_type", "volume_label", "volume_serial_number", "serial_number"})
-ISO_LIKE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}")
+ISO_LIKE_RE = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}([.,]\d+)?)?\s*(Z|UTC|[+-]\d{2}:?\d{2})?", re.IGNORECASE)
 LONG_HEX_RE = re.compile(r"^(0x)?[0-9a-fA-F]{24,}$")
 EMPTY_VALUES = frozenset({"", "-", "0", "none", "null", "n/a", "{00000000-0000-0000-0000-000000000000}"})
 
@@ -173,7 +173,7 @@ def _usable_text(value: str) -> str | None:
     text = value.strip()
     if not text or text.lower() in EMPTY_VALUES:
         return None
-    if (len(text) <= 5 and text.isdigit()) or ISO_LIKE_RE.match(text) or LONG_HEX_RE.match(text):
+    if (len(text) <= 5 and text.isdigit()) or ISO_LIKE_RE.fullmatch(text) or LONG_HEX_RE.match(text):
         return None
     return text
 

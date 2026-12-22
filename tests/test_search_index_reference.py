@@ -40,6 +40,15 @@ class IndexedTextTests(IndexedRowsCase):
                 self.assertEqual(self.found(keyword), [0])
                 self.assertEqual(self.found(keyword, aggregates=False), [0])
 
+    def test_a_value_that_starts_with_a_time_is_searchable(self) -> None:
+        self.build([
+            {"details": {"message": "2024-05-01 10:22 회의록공유 바랍니다"}},
+            {"details": {"message": "2024-05-01T10:22:33.1234567+09:00", "line": "2024-05-01 10:22:33 ERROR 접속실패"}},
+        ])
+        self.assertEqual(self.found("회의록공유"), [0])
+        self.assertEqual(self.found("접속실패"), [1])
+        self.assertEqual(self.found("33.1234567"), [])
+
 
 if __name__ == "__main__":
     unittest.main()
