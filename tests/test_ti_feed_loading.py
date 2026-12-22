@@ -49,6 +49,38 @@ class FeedFormatTests(TiFeedCase):
         self.assertEqual((row["severity"], row["classification"], row["note"], row["feed_name"]), ("high", "c2", "seen, twice", "list.csv"))
         self.assertEqual(source["indicator_count"], 2)
 
+    def test_byte_order_mark_is_not_part_of_the_first_value(self) -> None:
+        """Unicode 23.8: U+FEFF at the start of a file is a signature, not text (Excel writes it in "CSV UTF-8")."""
+        for name, text in (("a.csv", "value,type\nevil.example,domain\n"), ("a.txt", "evil.example\n"), ("a.json", '[{"value": "evil.example"}]')):
+            with self.subTest(name=name):
+                self.assertEqual(list(load_ti_feeds([self.feed(name, "\ufeff" + text)])[0]), [("domain", "evil.example")])
+
+    def test_type_names_of_other_feed_formats(self) -> None:
+        """STIX 2.1 chapter 6 (observables) and 10.7 (hashing-algorithm-ov); MISP attribute types, composites included."""
+        for stated, value, expected in (
+            ("ipv4-addr", "203.0.113.5", [("ip", "203.0.113.5")]),
+            ("ip-dst", "203.0.113.5", [("ip", "203.0.113.5")]),
+            ("domain-name", "Evil.example", [("domain", "evil.example")]),
+            ("SHA-256", SHA256, [("sha256", SHA256)]),
+            ("SHA-1", SHA1.upper(), [("sha1", SHA1)]),
+            ("MD5", MD5, [("md5", MD5)]),
+            ("c2", "203.0.113.5", [("ip", "203.0.113.5")]),
+            ("", SHA1, [("sha1", SHA1)]),
+            ("ip-dst|port", "203.0.113.5|443", [("ip", "203.0.113.5")]),
+            ("domain|ip", "evil.example|203.0.113.5", [("domain", "evil.example"), ("ip", "203.0.113.5")]),
+            ("filename|sha256", f"a.com|{SHA256}", [("sha256", SHA256)]),
+        ):
+            with self.subTest(stated=stated):
+                feeds, (source,) = load_ti_feeds([self.feed("a.csv", f"type,value\n{stated},{value}\n")])
+                self.assertEqual(list(feeds), expected)
+                self.assertEqual(source["indicator_count"], len(expected))
+
+    def test_json_list_of_plain_values(self) -> None:
+        values = ["evil.example", "203.0.113.5", "https://evil.example/a", SHA256]
+        for payload in (values, {"indicators": values}):
+            with self.subTest(payload=type(payload).__name__):
+                self.assertEqual([kind for kind, _value in load_ti_feeds([self.feed("a.json", json.dumps(payload))])[0]], ["domain", "ip", "url", "sha256"])
+
     def test_json_shapes(self) -> None:
         rows = [{"value": "evil.example", "severity": "low"}, "damaged", {"value": "203.0.113.9"}]
         expected = {("domain", "evil.example"), ("ip", "203.0.113.9")}
