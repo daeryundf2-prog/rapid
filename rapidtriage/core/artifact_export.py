@@ -113,7 +113,7 @@ def unique_sheet_title(label: str, used: set[str]) -> str:
         counter += 1
 
 
-def _is_exact_xlsx_number(value: int | float) -> bool:
+def _is_exact_xlsx_number(value: float) -> bool:
     """Whether a numeric cell keeps ``value``: openpyxl writes 16 significant digits and Excel shows 15."""
     if isinstance(value, float):
         return math.isfinite(value) and float(f"{value:.16g}") == value
@@ -210,7 +210,10 @@ def build_cover_fields(
         "내보낸 시각": generated_at,
         "내보낸 사람": generated_by or "미기재",
         "범위": f"전체 아티팩트 ({total_rows}건)",
-        "시간 기준": f"{time_zone_label} (각 시트에 UTC 열 포함)",
+        "시간 기준": (
+            f"{time_zone_label}. 시각은 각 행에 기록된 표기 그대로이며, "
+            "시간대가 확정되지 않은 현지 시각은 환산하지 않았습니다."
+        ),
         "도구 버전": f"rapidtriage {__version__}",
         "증거명": evidence_name or "미기재",
         "무결성 상태": evidence_integrity_state or "미확인",

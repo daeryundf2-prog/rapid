@@ -7,7 +7,10 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
-from rapidtriage.core.artifact_export import ArtifactTypeSource, build_artifact_export_workbook
+from rapidtriage.core.artifact_export import (
+    ArtifactTypeSource,
+    build_artifact_export_workbook,
+)
 
 _NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 
@@ -93,3 +96,13 @@ def test_cover_says_when_no_text_was_cut(tmp_path: Path) -> None:
 
     assert stats["cut_text_cells"] == 0
     assert cover["긴 글자 잘림"] == "없음"
+
+
+def test_cover_does_not_promise_a_utc_column_the_sheets_lack() -> None:
+    cover = build_cover_fields(
+        run_id="r", case_id="c", generated_at="t", generated_by=None, total_rows=1,
+        time_zone_label="UTC", evidence_name="e", evidence_integrity_state="s",
+    )
+
+    assert cover["시간 기준"].startswith("UTC. ")
+    assert "UTC 열" not in cover["시간 기준"]
