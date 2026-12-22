@@ -132,5 +132,6 @@ def _unique_strings(values: list[str]) -> list[str]:
 def _strip_markup(text: str) -> str:
     text = re.sub(r"<script\b.*?</script>", " ", text, flags=re.IGNORECASE | re.DOTALL)
     text = re.sub(r"<style\b.*?</style>", " ", text, flags=re.IGNORECASE | re.DOTALL)
-    text = re.sub(r"<[^>]+>", " ", text)
+    # WHY: the HTML specification (13.2.5.6, tag open state) starts a tag only at a letter, "/", "!" or "?"; any other "<" is text.
+    text = re.sub(r"<(?=[A-Za-z/!?])[^>]+>", " ", text)
     return re.sub(r"\s+", " ", text).strip()

@@ -46,9 +46,11 @@ def pffexport_message(item_dir: Path, *, folder: str, deleted: str) -> dict[str,
     header_from = header_text(headers, "From")
     sender = header_from or (f"{sender_name} <{best_address}>" if sender_name and best_address else best_address or sender_name)
     body = ""
+    html = False
     for name in ("Message.txt", "Message.html", "Message.rtf"):
         if (item_dir / name).is_file():
             body = read_text_bounded(item_dir / name)
+            html = name == "Message.html"
             break
     attachments_dir = item_dir / "Attachments"
     attachments = (
@@ -84,7 +86,7 @@ def pffexport_message(item_dir: Path, *, folder: str, deleted: str) -> dict[str,
         **attachment_counts(attachments),
         "attachments": attachments,
         "deleted_state": deleted,
-        **body_fields(body),
+        **body_fields(body, html=html),
     }
 
 

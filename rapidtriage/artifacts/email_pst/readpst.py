@@ -60,9 +60,11 @@ def mime_attachments(message: EmailMessage) -> list[dict[str, object]]:
 
 
 def mbox_message(message: EmailMessage, *, folder: str, deleted: str) -> dict[str, object]:
+    html = False
     try:
         body_part = message.get_body(preferencelist=("plain", "html"))
         body = body_part.get_content() if body_part is not None else ""
+        html = body_part is not None and body_part.get_content_type() == "text/html"
     except (LookupError, ValueError, AttributeError):
         body = ""
     attachments = mime_attachments(message)
@@ -95,7 +97,7 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str) -> dict[st
         **attachment_counts(attachments),
         "attachments": attachments,
         "deleted_state": deleted,
-        **body_fields(str(body)),
+        **body_fields(str(body), html=html),
     }
 
 

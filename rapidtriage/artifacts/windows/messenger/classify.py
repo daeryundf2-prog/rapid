@@ -8,6 +8,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 
+from ..._markup import strip_certain_tags
 from ..._shared import sha256_text
 from .carving import _maybe_json
 from .vocabulary import (
@@ -39,7 +40,6 @@ from .vocabulary import (
 MAX_CLASSIFY_DEPTH = 8  # nested ``properties`` objects followed by classify_object
 _SECRET_MARKERS = ("token", "password", "passwd", "secret", "cookie", "authorization", "credential", "session_key", "private_key")
 _EMAIL_RE = re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}")
-_TAG_RE = re.compile(r"<[^>]{0,2000}>")
 _WS_RE = re.compile(r"\s+")
 _WHATSAPP_MSG_ID = re.compile(r"^(true|false)_([^_\s]+@[a-z.]+)_")
 
@@ -114,14 +114,12 @@ def _scalar_text(value: object, *, limit: int = 512) -> str:
 
 
 def clean_message_text(value: object, limit: int) -> tuple[str, str, bool]:
-    """``(plain text, format, truncated)``: HTML (Teams ``RichText/Html``, Skype ``body_xml``) reduced to text."""
-    text = str(value)
-    text_format = "text"
-    if "<" in text and ">" in text and _TAG_RE.search(text):
-        text_format = "html"
-        text = _TAG_RE.sub(" ", text)
+    """``(plain text, format, truncated)``: HTML (Teams ``RichText/Html``, Skype ``body_xml``) reduced to text.
+
+    Slack's ``<https://host|label>`` and ``<@U123>`` and other angle brackets that are no tag stay verbatim."""
+    text, marked_up = strip_certain_tags(str(value))
     text = _WS_RE.sub(" ", html.unescape(text)).strip()
-    return text[:limit], text_format, len(text) > limit
+    return text[:limit], "html" if marked_up else "text", len(text) > limit
 
 
 def _bool_flag(value: object) -> bool | None:

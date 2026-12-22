@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ....core.sqlite_snapshot import sqlite_snapshot_reference
+from ..._markup import strip_certain_tags
 from ..._shared import mapping_field, read_prefix
 from ..common import open_sqlite_snapshot
 
@@ -301,9 +302,9 @@ def decode_activity_notification_text_hint(value: object) -> dict[str, object]:
     stripped = text.strip()
     if not stripped:
         return {"status": "empty", "format": value_format, "preview": "", "text_sha256": ""}
-    if "<" in stripped and ">" in stripped:
+    stripped, marked_up = strip_certain_tags(stripped)
+    if marked_up:
         value_format = "xml-or-html-text"
-        stripped = re.sub(r"<[^>]+>", " ", stripped)
     stripped = re.sub(r"\s+", " ", stripped).strip()
     return {
         "status": "decoded" if stripped else "empty-after-tag-strip",
