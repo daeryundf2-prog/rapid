@@ -122,7 +122,7 @@ fn system_fields(system: &Element) -> SystemFields {
 /// `(name, value, path)` of every leaf below `section`, before names are made unique.
 fn section_values(section_name: &str, section: &Element) -> Vec<(String, ValueRef, String)> {
     let with_path = |(name, found): (String, ValueRef)| {
-        let path = format!("Event/{section_name}/{name}");
+        let path = ["Event/", section_name, "/", &name].concat();
         (name, found, path)
     };
     let mut leaves = Vec::new();
