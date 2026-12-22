@@ -403,5 +403,17 @@ class UsnPathClaimTests(unittest.TestCase):
                 self.assertEqual((found["path_candidate"], found["complete_within_bounded_mft_cache"]), (f"\\reports\\{name}", False))
 
 
+class DamagedJournalTests(unittest.TestCase):
+    def test_damaged_record_of_a_system_file_hides_no_other_record(self) -> None:
+        """winioctl.h: USN_RECORD_V2 has SecurityId at 48 and FileAttributes at 52, where a v4 record has its length and version."""
+        damaged = bytearray(synth.usn_v2("pagefile.sys", 0x2, synth.reference(40, 7), USERS, 0, synth.ticks(0), attributes=0x4))
+        struct.pack_into("<I", damaged, 48, 5_000)
+        struct.pack_into("<H", damaged, 58, 0)  # the damage: no name offset
+        intact = [synth.usn_v2(f"{index:03d}.docx", 0x8000_0200, synth.reference(100 + index, 1), USERS, 88 * (index + 1), synth.ticks(index)) for index in range(80)]
+        scan = filesystem.parse_usn_record_scan(bytes(damaged) + b"".join(intact))
+        self.assertEqual([record["file_name"] for record in scan["records"]], [f"{index:03d}.docx" for index in range(80)])
+        self.assertEqual(scan["skipped_bytes_during_scan"], len(damaged))
+
+
 if __name__ == "__main__":
     unittest.main()

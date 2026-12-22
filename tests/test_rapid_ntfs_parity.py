@@ -241,7 +241,7 @@ class RapidNtfsParityTests(unittest.TestCase):
 
     def test_adversarial_usn_records(self) -> None:
         records = 0
-        for seed in range(1500):
+        for seed in range(2500):
             blob, window = synth.adversarial_usn(seed)
             with self.subTest(seed=seed, window=window):
                 records += len(self.assert_usn_parity(blob, **window)["records"])

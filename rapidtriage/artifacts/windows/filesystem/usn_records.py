@@ -47,6 +47,7 @@ USN_SOURCE_INFO_FLAGS = {
     0x00000004: "REPLICATION_MANAGEMENT",
     0x00000008: "CLIENT_REPLICATION_MANAGEMENT",
 }
+USN_LAYOUT_WARNINGS = frozenset({"record-length-not-8-byte-aligned", "v4-extent-size-too-small", "v4-extents-overrun-record"})
 USN_V2_LAYOUT = {
     "minimum_length": 60,
     "file_reference_offset": 8,
@@ -164,8 +165,14 @@ def parse_usn_record_scan(
     offset = scan_start_offset
     skipped_bytes = 0
     partial_record_at_scan_end = False
+    in_step = True
     while offset + 60 <= scan_stop_offset:
         record = parse_usn_record_at(blob, offset)
+        if record is not None and not in_step and not _stands_alone(blob, record):
+            # WHY: inside a damaged record a security ID and the attribute SYSTEM read as the length and version of a
+            # v4 record, whose length would hide the intact records behind it.
+            record = None
+        in_step = record is not None
         if record is None:
             skipped_bytes += 1
             # A 4+ byte zero run cannot contain the start of a record
@@ -223,6 +230,18 @@ def parse_usn_record_scan(
     }
     scan_metadata["cursor_window_profile"] = usn_scan_cursor_window_profile(scan_metadata)
     return scan_metadata
+
+
+def _stands_alone(blob: bytes, record: Mapping[str, object]) -> bool:
+    """Whether a record found while searching, not at the end of another one, is a record and not part of one."""
+    if not record["validation_warnings"]:
+        return True
+    if USN_LAYOUT_WARNINGS.intersection(record["validation_warnings"]):
+        return False
+    offset = int(record["next_record_cursor"])
+    length = int_from(blob, offset, 4)
+    # Page padding, the header of another record or the end of the data follows a record.
+    return not length or (60 <= length <= 65536 and (offset + 6 > len(blob) or int_from(blob, offset + 4, 2) in {2, 3, 4}))
 
 
 def parse_usn_record_at(blob: bytes, offset: int) -> dict[str, object] | None:
