@@ -37,6 +37,7 @@ from .constants import (
     EVTX_CHUNK_SIZE,
     EVTX_FILE_HEADER_SIZE,
     EVTX_FILE_SIGNATURE,
+    EVTX_NATIVE_PARSER,
     EVTX_RECORD_HEADER_SIZE,
     EVTX_RECORD_STATE_INACTIVE,
     EVTX_RECORD_STATE_LIVE,
@@ -71,6 +72,7 @@ from .evtx_regions import (
     native_evtx_chunk_context,
     native_evtx_chunk_context_from_header,
     native_evtx_chunk_header,
+    native_evtx_chunk_integrity,
     native_evtx_file_header,
     native_evtx_live_record_ids,
     native_evtx_sequence,
@@ -228,20 +230,17 @@ def _native_chunk_rows(
         context.bump("short_active_chunk_count")
     chunk_header = native_evtx_chunk_header(chunk, chunk_offset)
     if context.structure_rows:
-        chunk_row = native_evtx_chunk_record(
+        yield native_evtx_chunk_record(
             context.path,
-            chunk_index,
             context.source_hashes,
-            context.blob,
-            {
-                "chunk_offset": chunk_offset,
-                "chunk_blob": chunk,
-                "declared_chunk_count": context.declared_chunks,
-                "chunk_index": chunk_index,
-            },
+            context.file_header,
+            chunk_header,
+            chunk_index=chunk_index,
+            chunk_size=len(chunk),
+            declared_chunk_count=context.declared_chunks,
+            integrity=native_evtx_chunk_integrity(chunk, chunk_header),
+            active=active,
         )
-        chunk_row.details["evtx_chunk_active"] = active
-        yield chunk_row
     decoder = (
         NativeEvtxChunkDecoder(native_decoder, chunk, render_xml=context.full_detail)
         if native_decoder is not None
@@ -618,7 +617,7 @@ def build_native_evtx_event_record(
     }
     data.update(fields.promoted["flat_fields"])
     details = normalize_event_details(
-        parser="windows-eventlog-evtx-native",
+        parser=EVTX_NATIVE_PARSER,
         source_format="evtx",
         source_path=path,
         source_index=source_index,

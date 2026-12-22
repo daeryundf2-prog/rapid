@@ -11,6 +11,7 @@ from ..._shared import counter_items
 from .constants import (
     EVENTLOG_TRIAGE_PAYLOAD_MAX_CHARS,
     EVENTLOG_TRIAGE_TEXT_MAX_CHARS,
+    EVTX_NATIVE_PARSER,
     EVTX_SEQUENCED_RECORD_STATES,
     NATIVE_EVTX_CAPABILITIES,
     NATIVE_EVTX_REPORT_GRADE_BLOCKERS,
@@ -61,11 +62,11 @@ class EventlogSummaryAccumulator:
         if value:
             self.counters[counter][group][value] += 1
 
-    def _merged(self, counter: str) -> Counter[str]:
+    def _items(self, counter: str) -> list[dict[str, object]]:
         merged: Counter[str] = Counter()
         for group in self.GROUPS:
             merged.update(self.counters[counter][group])
-        return merged
+        return counter_items(merged)
 
     def _timestamp(self, details: Mapping[str, object], timestamp: str) -> None:
         """Track first/last by integer UTC instant; the row's own timestamp text is reported."""
@@ -107,30 +108,7 @@ class EventlogSummaryAccumulator:
         if artifact_type == "eventlog-file":
             self.counts["inventory"] += 1
             if isinstance(record.details, Mapping):
-                truncated_rows = int(record.details.get("text_truncated_rows") or 0)
-                self.counts["text_truncated_rows"] += truncated_rows
-                self.counts["payload_truncated_rows"] += int(record.details.get("payload_truncated_rows") or 0)
-                self.counts["stale_below_first_record_count"] += int(record.details.get("stale_below_first_record_count") or 0)
-                if truncated_rows:
-                    self.truncated_files[str(record.details.get("source_path") or record.path)] = truncated_rows
-                for item in record.details.get("text_truncated_field_counts") or []:
-                    if isinstance(item, Mapping):
-                        self.truncated_fields[str(item.get("value") or "")] += int(item.get("count") or 0)
-                if record.details.get("parser_error") is True:
-                    self.export_read_errors.append(
-                        {
-                            key: record.details.get(key)
-                            for key in (
-                                "source_path",
-                                "export_read_status",
-                                "error_type",
-                                "error",
-                                "export_row_count",
-                                "export_failed_row_count",
-                                "export_missing_row_count",
-                            )
-                        }
-                    )
+                self._add_file(record)
             return
         if not isinstance(record.details, Mapping):
             return
@@ -147,6 +125,33 @@ class EventlogSummaryAccumulator:
             self.counts["chunk"] += 1
             self._add_chunk(record)
 
+    def _add_file(self, record: ArtifactRecord) -> None:
+        details = record.details
+        truncated_rows = int(details.get("text_truncated_rows") or 0)
+        self.counts["text_truncated_rows"] += truncated_rows
+        self.counts["payload_truncated_rows"] += int(details.get("payload_truncated_rows") or 0)
+        self.counts["stale_below_first_record_count"] += int(details.get("stale_below_first_record_count") or 0)
+        if truncated_rows:
+            self.truncated_files[str(details.get("source_path") or record.path)] = truncated_rows
+        for item in details.get("text_truncated_field_counts") or []:
+            if isinstance(item, Mapping):
+                self.truncated_fields[str(item.get("value") or "")] += int(item.get("count") or 0)
+        if details.get("parser_error") is True:
+            self.export_read_errors.append(
+                {
+                    key: details.get(key)
+                    for key in (
+                        "source_path",
+                        "export_read_status",
+                        "error_type",
+                        "error",
+                        "export_row_count",
+                        "export_failed_row_count",
+                        "export_missing_row_count",
+                    )
+                }
+            )
+
     def _add_event(self, record: ArtifactRecord) -> None:
         details = record.details
         event_id = str(details.get("event_id") or "")
@@ -161,9 +166,10 @@ class EventlogSummaryAccumulator:
         timestamp = str(details.get("timestamp") or details.get("event_created_at") or "")
         record_id = int_text(details.get("record_id"))
 
+        active = is_active_event_record(details)
         # Breakdowns count live (allocated) records only; slack/inactive-chunk
         # recoveries are counted apart so they never read as normal events.
-        if is_active_event_record(details):
+        if active:
             self._inc("event_id_counts", "event", event_id)
             self._inc("category_counts", "event", category)
             self._inc("family_counts", "event", family)
@@ -177,44 +183,13 @@ class EventlogSummaryAccumulator:
         if category == "logon-success":
             # Active logons and recovered (slack/inactive) logon candidates are
             # counted apart so a recovered 4624 never adds to the active total.
-            state = "active" if is_active_event_record(details) else "recovery_candidate"
+            state = "active" if active else "recovery_candidate"
             self.counts[f"logon_success_{state}"] += 1
             self._inc(f"logon_success_{state}_type_counts", "event", str(details.get("logon_type") or "unknown"))
         self._inc("parser_status_counts", "event", str(details.get("coverage_status") or ""))
         self._inc("reportability_counts", "event", str(details.get("reportability") or ""))
-        if details.get("parser") == "windows-eventlog-evtx-native":
-            integrity = mapping_field(details, "evtx_record_integrity")
-            sequence = mapping_field(details, "evtx_record_sequence")
-            native_indicators = mapping_field(details, "native_indicators")
-            # Triage-projected events carry the same labels as short codes.
-            self._inc(
-                "native_integrity_counts", "event",
-                str(
-                    details.get("evtx_integrity_status")
-                    or ("trailing-size-valid" if integrity.get("trailing_size_valid") else "trailing-size-unverified")
-                ),
-            )
-            self._inc(
-                "native_sequence_counts", "event",
-                str(details.get("evtx_sequence_status") or sequence.get("status") or "unknown"),
-            )
-            self._inc(
-                "native_channel_hint_counts", "event",
-                str(details.get("evtx_channel_hint_source") or native_indicators.get("channel_hint_source") or "unknown"),
-            )
-            self._inc("native_binxml_status_counts", "event", str(details.get("evtx_binxml_status") or "unknown"))
-            self._inc("native_recovery_status_counts", "event", str(details.get("evtx_recovery_status") or "unknown"))
-            self._inc("native_allocation_status_counts", "event", str(details.get("evtx_allocation_status") or "unknown"))
-            chunk_context = mapping_field(details, "evtx_chunk_context")
-            report_grade = mapping_field(details, "evtx_report_grade_assessment")
-            self._inc(
-                "native_boundary_status_counts", "event",
-                str(details.get("evtx_chunk_boundary_status") or chunk_context.get("chunk_boundary_status") or "unknown"),
-            )
-            self._inc(
-                "native_report_grade_status_counts", "event",
-                str(details.get("evtx_report_grade_status") or report_grade.get("status") or "unknown"),
-            )
+        if details.get("parser") == EVTX_NATIVE_PARSER:
+            self._add_native_status(details)
         for flag in details.get("risk_flags") or []:
             text = str(flag)
             if text.startswith("suspicious-term:"):
@@ -227,7 +202,7 @@ class EventlogSummaryAccumulator:
         if timestamp_status != "ok":
             self.counts["timestamp_out_of_range"] += 1
             self._inc("timestamp_status_counts", "event", timestamp_status)
-        if not is_active_event_record(details):
+        if not active:
             self._recovery_candidate(details, source_path, timestamp)
         elif timestamp and timestamp_status == "ok":
             self._timestamp(details, timestamp)
@@ -256,6 +231,40 @@ class EventlogSummaryAccumulator:
                     "evtx_record_state": record_state,
                 }
             )
+
+    def _add_native_status(self, details: Mapping[str, object]) -> None:
+        integrity = mapping_field(details, "evtx_record_integrity")
+        sequence = mapping_field(details, "evtx_record_sequence")
+        native_indicators = mapping_field(details, "native_indicators")
+        # Triage-projected events carry the same labels as short codes.
+        self._inc(
+            "native_integrity_counts", "event",
+            str(
+                details.get("evtx_integrity_status")
+                or ("trailing-size-valid" if integrity.get("trailing_size_valid") else "trailing-size-unverified")
+            ),
+        )
+        self._inc(
+            "native_sequence_counts", "event",
+            str(details.get("evtx_sequence_status") or sequence.get("status") or "unknown"),
+        )
+        self._inc(
+            "native_channel_hint_counts", "event",
+            str(details.get("evtx_channel_hint_source") or native_indicators.get("channel_hint_source") or "unknown"),
+        )
+        self._inc("native_binxml_status_counts", "event", str(details.get("evtx_binxml_status") or "unknown"))
+        self._inc("native_recovery_status_counts", "event", str(details.get("evtx_recovery_status") or "unknown"))
+        self._inc("native_allocation_status_counts", "event", str(details.get("evtx_allocation_status") or "unknown"))
+        chunk_context = mapping_field(details, "evtx_chunk_context")
+        report_grade = mapping_field(details, "evtx_report_grade_assessment")
+        self._inc(
+            "native_boundary_status_counts", "event",
+            str(details.get("evtx_chunk_boundary_status") or chunk_context.get("chunk_boundary_status") or "unknown"),
+        )
+        self._inc(
+            "native_report_grade_status_counts", "event",
+            str(details.get("evtx_report_grade_status") or report_grade.get("status") or "unknown"),
+        )
 
     def _add_detection(self, record: ArtifactRecord) -> None:
         details = record.details
@@ -353,40 +362,38 @@ class EventlogSummaryAccumulator:
             "native_chunk_count": self.counts["chunk"],
             "record_candidate_count": self.counts["candidate"],
             "source_files": sorted(self.source_paths),
-            "detection_rule_counts": counter_items(self._merged("detection_rule_counts")),
-            "recovery_candidate_detection_rule_counts": counter_items(self._merged("recovery_candidate_detection_rule_counts")),
+            "detection_rule_counts": self._items("detection_rule_counts"),
+            "recovery_candidate_detection_rule_counts": self._items("recovery_candidate_detection_rule_counts"),
             "logon_success_counts": {
                 "active_count": self.counts["logon_success_active"],
                 "recovery_candidate_count": self.counts["logon_success_recovery_candidate"],
-                "active_logon_type_counts": counter_items(self._merged("logon_success_active_type_counts")),
-                "recovery_candidate_logon_type_counts": counter_items(
-                    self._merged("logon_success_recovery_candidate_type_counts")
-                ),
+                "active_logon_type_counts": self._items("logon_success_active_type_counts"),
+                "recovery_candidate_logon_type_counts": self._items("logon_success_recovery_candidate_type_counts"),
             },
-            "event_id_counts": counter_items(self._merged("event_id_counts")),
+            "event_id_counts": self._items("event_id_counts"),
             "event_breakdown_scope": "live-records-only",
-            "recovery_candidate_event_id_counts": counter_items(self._merged("recovery_candidate_event_id_counts")),
-            "event_category_counts": counter_items(self._merged("category_counts")),
-            "event_family_counts": counter_items(self._merged("family_counts")),
-            "channel_counts": counter_items(self._merged("channel_counts")),
-            "channel_family_counts": counter_items(self._merged("channel_family_counts")),
-            "user_counts": counter_items(self._merged("user_counts")),
-            "source_ip_counts": counter_items(self._merged("source_ip_counts")),
-            "process_counts": counter_items(self._merged("process_counts")),
-            "parser_status_counts": counter_items(self._merged("parser_status_counts")),
-            "reportability_counts": counter_items(self._merged("reportability_counts")),
-            "risk_term_counts": counter_items(self._merged("risk_term_counts")),
-            "native_integrity_counts": counter_items(self._merged("native_integrity_counts")),
-            "native_sequence_counts": counter_items(self._merged("native_sequence_counts")),
-            "native_channel_hint_counts": counter_items(self._merged("native_channel_hint_counts")),
-            "native_binxml_status_counts": counter_items(self._merged("native_binxml_status_counts")),
-            "native_recovery_status_counts": counter_items(self._merged("native_recovery_status_counts")),
-            "native_allocation_status_counts": counter_items(self._merged("native_allocation_status_counts")),
-            "native_boundary_status_counts": counter_items(self._merged("native_boundary_status_counts")),
-            "native_report_grade_status_counts": counter_items(self._merged("native_report_grade_status_counts")),
-            "native_chunk_integrity_counts": counter_items(self._merged("native_chunk_integrity_counts")),
-            "native_record_state_counts": counter_items(self._merged("native_record_state_counts")),
-            "timestamp_status_counts": counter_items(self._merged("timestamp_status_counts")),
+            "recovery_candidate_event_id_counts": self._items("recovery_candidate_event_id_counts"),
+            "event_category_counts": self._items("category_counts"),
+            "event_family_counts": self._items("family_counts"),
+            "channel_counts": self._items("channel_counts"),
+            "channel_family_counts": self._items("channel_family_counts"),
+            "user_counts": self._items("user_counts"),
+            "source_ip_counts": self._items("source_ip_counts"),
+            "process_counts": self._items("process_counts"),
+            "parser_status_counts": self._items("parser_status_counts"),
+            "reportability_counts": self._items("reportability_counts"),
+            "risk_term_counts": self._items("risk_term_counts"),
+            "native_integrity_counts": self._items("native_integrity_counts"),
+            "native_sequence_counts": self._items("native_sequence_counts"),
+            "native_channel_hint_counts": self._items("native_channel_hint_counts"),
+            "native_binxml_status_counts": self._items("native_binxml_status_counts"),
+            "native_recovery_status_counts": self._items("native_recovery_status_counts"),
+            "native_allocation_status_counts": self._items("native_allocation_status_counts"),
+            "native_boundary_status_counts": self._items("native_boundary_status_counts"),
+            "native_report_grade_status_counts": self._items("native_report_grade_status_counts"),
+            "native_chunk_integrity_counts": self._items("native_chunk_integrity_counts"),
+            "native_record_state_counts": self._items("native_record_state_counts"),
+            "timestamp_status_counts": self._items("timestamp_status_counts"),
             "timestamp_out_of_range_count": self.counts["timestamp_out_of_range"],
             "slack_duplicate_row_count": self.counts["slack_duplicate"],
             "text_truncated_rows": self.counts["text_truncated_rows"],
@@ -405,7 +412,7 @@ class EventlogSummaryAccumulator:
             "export_read_errors": self.export_read_errors[:200],
             "native_capabilities": NATIVE_EVTX_CAPABILITIES,
             "native_report_grade_blockers": NATIVE_EVTX_REPORT_GRADE_BLOCKERS,
-            "detection_level_counts": counter_items(self._merged("detection_level_counts")),
+            "detection_level_counts": self._items("detection_level_counts"),
             "first_event_at": self.first_event[1] if self.first_event else "",
             "last_event_at": self.last_event[1] if self.last_event else "",
             "first_event_at_100ns": filetime_to_iso_100ns(self.first_event[0]) if self.first_event else "",

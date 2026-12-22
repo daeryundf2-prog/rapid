@@ -7,6 +7,7 @@ import re
 from collections.abc import Mapping, Sequence
 
 from ....core.eventlog_channels import SCM_PROVIDERS
+from .constants import EVTX_NATIVE_PARSER
 from .provider_identity import (
     PROVIDER_DEFENDER,
     PROVIDER_EVENTLOG,
@@ -520,7 +521,7 @@ def event_tags(event_id: str, category: str, family: str, channel_family_value: 
 
 
 def parser_confidence_score(parser: str, source_format: str) -> float:
-    if parser == "windows-eventlog-evtx-native":
+    if parser == EVTX_NATIVE_PARSER:
         return 0.62
     if parser == "windows-eventlog-xml":
         return 0.9

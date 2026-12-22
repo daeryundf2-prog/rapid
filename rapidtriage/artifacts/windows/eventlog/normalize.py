@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from ....core.filetime import event_timestamp_utc_ticks
-from .constants import PARSER_VERSION
+from .constants import EVTX_NATIVE_PARSER, PARSER_VERSION
 from .messages import render_event_message
 from .provider_identity import (
     PROVIDER_EVENTLOG,
@@ -128,77 +128,29 @@ def normalize_event_details(
     identity = resolve_event_identity(
         provider_name, channel, normalized_event_id, pick_data_text, provider_guid=provider_guid
     )
-    target_user_name = identity["target_user_name"]
-    subject_user_name = identity["subject_user_name"]
-    target_domain_name = pick_data_text("TargetDomainName", "AccountDomain")
-    logon_type = pick_data_text("LogonType")
-    source_ip = identity["source_ip"] or pick_data_text("IpAddress", "SourceAddress", "SourceIp", "SourceNetworkAddress")
-    source_port = pick_data_text("IpPort", "SourcePort")
-    service_name = pick_data_text("ServiceName")
-    service_file_name = pick_data_text("ServiceFileName", "ImagePath")
-    service_account_name = identity["service_account_name"]
-    new_process_name = pick_data_text("NewProcessName", "ProcessName", "Image")
-    parent_process_name = pick_data_text("ParentProcessName", "CreatorProcessName")
-    parent_command_line = pick_data_text("ParentCommandLine", "ParentProcessCommandLine")
-    script_block_text = pick_data_text("ScriptBlockText")
-    destination_ip = pick_data_text("DestinationIp", "DestAddress", "DestinationAddress")
-    destination_hostname = pick_data_text("DestinationHostname", "DestinationHostName", "DestHost")
-    destination_port = pick_data_text("DestinationPort", "DestPort")
-    query_name = pick_data_text("QueryName", "Query", "DnsQuery")
-    target_object = pick_data_text("TargetObject", "ObjectName", "ObjectValueName")
-    image_loaded = pick_data_text("ImageLoaded", "LoadedImage")
-    task_name = pick_data_text("TaskName", "TaskContent")
-    workstation_name = pick_data_text("WorkstationName", "Workstation")
-    logon_process_name = pick_data_text("LogonProcessName")
-    authentication_package_name = pick_data_text("AuthenticationPackageName")
-    status_code = pick_data_text("Status", "SubStatus", "ErrorCode")
-    failure_reason = pick_data_text("FailureReason")
-    share_name = pick_data_text("ShareName")
-    relative_target_name = pick_data_text("RelativeTargetName", "FileName")
-    device_instance_id = pick_data_text("DeviceInstanceId", "DeviceInstanceID", "DeviceId", "DeviceID")
-    ssid = pick_data_text("SSID", "Ssid", "ProfileName", "ConnectionName")
-    interface_guid = pick_data_text("InterfaceGuid", "InterfaceGUID", "InterfaceGuidString")
-    document_name = pick_data_text("DocumentName", "Param1")
-    printer_name = pick_data_text("PrinterName", "Param2")
-    job_id = pick_data_text("JobId", "JobID", "TransferId", "TransferID", "DisplayName")
-    url = pick_data_text("URL", "Url", "RemoteName", "OwnerUrl")
-    remote_name = pick_data_text("RemoteName", "RemoteFileName", "RemoteUrl", "URL", "Url")
-    local_file = pick_data_text("LocalFile", "LocalName", "FileName", "Path")
-    if not user_sid:
-        user_sid = pick_data_text("TargetUserSid", "SubjectUserSid", "UserSid")
-    user_name_source = "caller"
-    if not user_name:
-        user_name = identity["user_name"]
-        user_name_source = identity["user_name_source"]
-    if not process_name:
-        process_name = new_process_name
-    if not command_line:
-        command_line = pick_data_text("CommandLine", "ProcessCommandLine") or script_block_text
+    pivots = _event_pivot_fields(
+        pick_data_text,
+        identity,
+        user_sid=user_sid,
+        user_name=user_name,
+        process_id=process_id,
+        thread_id=thread_id,
+        process_name=process_name,
+        command_line=command_line,
+    )
     category, description = event_category_for(normalized_event_id, channel, provider_name, data, provider_guid=provider_guid)
     channel_family_value = channel_family(channel)
-    logon_id = identity["logon_id"]
     event_family = inferred_event_family(category, channel_family_value)
-    detected_terms = suspicious_terms(data, command_line)
+    detected_terms = suspicious_terms(data, pivots["command_line"])
+    has_rule = bool(rule_title or rule_id)
     risk_flags = []
     if category in HIGH_RISK_EVENT_CATEGORIES:
         risk_flags.append(f"high-value-event-id:{normalized_event_id}")
-    if detected_terms:
-        risk_flags.extend(f"suspicious-term:{term}" for term in detected_terms)
-    if rule_title or rule_id:
+    risk_flags.extend(f"suspicious-term:{term}" for term in detected_terms)
+    if has_rule:
         risk_flags.append("detection-rule-hit")
-    is_native_evtx = parser == "windows-eventlog-evtx-native"
-    reportability = "triage" if is_native_evtx else ("reportable" if source_format != "evtx" else "inventory-only")
-    parser_confidence = parser_confidence_score(parser, source_format)
+    is_native_evtx = parser == EVTX_NATIVE_PARSER
     normalized_timestamp = normalize_timestamp(event_created_at)
-    # Integer UTC instant (FILETIME ticks) for ordering; native EVTX rows set it from the record FILETIME.
-    timestamp_fields: dict[str, object] = {}
-    if not is_native_evtx and str(event_created_at or "").strip():
-        ticks, basis = event_timestamp_utc_ticks(event_created_at)
-        timestamp_fields["timestamp_original"] = str(event_created_at).strip()
-        timestamp_fields["timestamp_utc_basis"] = basis
-        if ticks is not None:
-            timestamp_fields["timestamp_utc_ticks"] = ticks
-            timestamp_fields["timestamp_100ns"] = filetime_to_iso_100ns(ticks)
     message_rendering = render_event_message(
         provider_name=provider_name,
         provider_guid=provider_guid,
@@ -221,52 +173,6 @@ def normalize_event_details(
         data=data,
         is_native_evtx=is_native_evtx,
     )
-    normalized_field_values = {
-        "computer": computer,
-        "event_created_at": normalized_timestamp,
-        "user_sid": user_sid,
-        "user_name": user_name,
-        "subject_user_name": subject_user_name,
-        "target_user_name": target_user_name,
-        "target_domain_name": target_domain_name,
-        "logon_type": logon_type,
-        "source_ip": source_ip,
-        "source_port": source_port,
-        "destination_ip": destination_ip,
-        "destination_hostname": destination_hostname,
-        "destination_port": destination_port,
-        "service_name": service_name,
-        "service_file_name": service_file_name,
-        "process_id": process_id,
-        "thread_id": thread_id,
-        "process_name": process_name,
-        "new_process_name": new_process_name,
-        "parent_process_name": parent_process_name,
-        "parent_command_line": parent_command_line,
-        "command_line": command_line,
-        "script_block_text": script_block_text,
-        "query_name": query_name,
-        "target_object": target_object,
-        "image_loaded": image_loaded,
-        "task_name": task_name,
-        "workstation_name": workstation_name,
-        "logon_process_name": logon_process_name,
-        "authentication_package_name": authentication_package_name,
-        "status_code": status_code,
-        "failure_reason": failure_reason,
-        "share_name": share_name,
-        "relative_target_name": relative_target_name,
-        "device_instance_id": device_instance_id,
-        "device_id": device_instance_id,
-        "ssid": ssid,
-        "interface_guid": interface_guid,
-        "document_name": document_name,
-        "printer_name": printer_name,
-        "job_id": job_id,
-        "url": url,
-        "remote_name": remote_name,
-        "local_file": local_file,
-    }
     semantics_profile = event_semantics_profile(
         event_id=normalized_event_id,
         provider_name=provider_name,
@@ -275,7 +181,7 @@ def normalize_event_details(
         event_family=event_family,
         channel_family_value=channel_family_value,
         data=data,
-        normalized_fields=normalized_field_values,
+        normalized_fields={"computer": computer, "event_created_at": normalized_timestamp, **pivots},
         detected_terms=detected_terms,
         risk_flags=risk_flags,
         is_native_evtx=is_native_evtx,
@@ -283,9 +189,9 @@ def normalize_event_details(
     return {
         "parser": parser,
         "parser_version": PARSER_VERSION,
-        "coverage_status": "native-binary-partial" if is_native_evtx else ("detected-by-rule" if rule_title or rule_id else "mapped"),
-        "reportability": reportability,
-        "parser_confidence": parser_confidence,
+        "coverage_status": "native-binary-partial" if is_native_evtx else ("detected-by-rule" if has_rule else "mapped"),
+        "reportability": "triage" if is_native_evtx else ("reportable" if source_format != "evtx" else "inventory-only"),
+        "parser_confidence": parser_confidence_score(parser, source_format),
         "evidence_strength": "partial-event-record" if is_native_evtx else "event-log-record",
         "source_path": resolved_path_text(source_path),
         "source_format": source_format,
@@ -310,57 +216,13 @@ def normalize_event_details(
         "channel_family": channel_family_value,
         "level": level,
         "computer": computer,
-        "user_sid": user_sid,
-        "user_name": user_name,
-        "user_name_source": user_name_source,
-        "subject_user_name": subject_user_name,
-        "target_user_name": target_user_name,
-        "target_domain_name": target_domain_name,
-        "logon_type": logon_type,
-        "logon_id": logon_id,
-        "source_ip": source_ip,
-        "source_port": source_port,
-        "destination_ip": destination_ip,
-        "destination_hostname": destination_hostname,
-        "destination_port": destination_port,
-        "service_name": service_name,
-        "service_file_name": service_file_name,
-        "service_account_name": service_account_name,
-        "process_id": process_id,
-        "thread_id": thread_id,
-        "process_name": process_name,
-        "new_process_name": new_process_name,
-        "parent_process_name": parent_process_name,
-        "parent_command_line": parent_command_line,
-        "command_line": command_line,
-        "script_block_text": script_block_text,
-        "query_name": query_name,
-        "target_object": target_object,
-        "image_loaded": image_loaded,
-        "task_name": task_name,
-        "workstation_name": workstation_name,
-        "logon_process_name": logon_process_name,
-        "authentication_package_name": authentication_package_name,
-        "status_code": status_code,
-        "failure_reason": failure_reason,
-        "share_name": share_name,
-        "relative_target_name": relative_target_name,
-        "device_instance_id": device_instance_id,
-        "device_id": device_instance_id,
-        "ssid": ssid,
-        "interface_guid": interface_guid,
-        "document_name": document_name,
-        "printer_name": printer_name,
-        "job_id": job_id,
-        "url": url,
-        "remote_name": remote_name,
-        "local_file": local_file,
+        **pivots,
         "task": task,
         "opcode": opcode,
         "keywords": keywords,
         "event_created_at": normalized_timestamp,
         "timestamp": normalized_timestamp,
-        **timestamp_fields,
+        **({} if is_native_evtx else _export_timestamp_fields(event_created_at)),
         "rule": {
             "title": rule_title,
             "id": rule_id,
@@ -368,11 +230,88 @@ def normalize_event_details(
             "mitre_tags": mitre_tags or [],
         },
         "risk_flags": risk_flags,
-        "risk_score": event_risk_score(category, detected_terms, bool(rule_title or rule_id)),
+        "risk_score": event_risk_score(category, detected_terms, has_rule),
         "triage_recommendation": triage_recommendation(category, detected_terms),
         "data": dict(data),
         "raw_preview": raw_preview,
     }
+
+
+def _event_pivot_fields(
+    pick: Callable[..., str],
+    identity: Mapping[str, str],
+    *,
+    user_sid: str,
+    user_name: str,
+    process_id: str,
+    thread_id: str,
+    process_name: str,
+    command_line: str,
+) -> dict[str, str]:
+    """Search and correlation pivots in row order; values the caller read itself win over the event data."""
+    new_process_name = pick("NewProcessName", "ProcessName", "Image")
+    script_block_text = pick("ScriptBlockText")
+    device_instance_id = pick("DeviceInstanceId", "DeviceInstanceID", "DeviceId", "DeviceID")
+    return {
+        "user_sid": user_sid or pick("TargetUserSid", "SubjectUserSid", "UserSid"),
+        "user_name": user_name or identity["user_name"],
+        "user_name_source": "caller" if user_name else identity["user_name_source"],
+        "subject_user_name": identity["subject_user_name"],
+        "target_user_name": identity["target_user_name"],
+        "target_domain_name": pick("TargetDomainName", "AccountDomain"),
+        "logon_type": pick("LogonType"),
+        "logon_id": identity["logon_id"],
+        "source_ip": identity["source_ip"] or pick("IpAddress", "SourceAddress", "SourceIp", "SourceNetworkAddress"),
+        "source_port": pick("IpPort", "SourcePort"),
+        "destination_ip": pick("DestinationIp", "DestAddress", "DestinationAddress"),
+        "destination_hostname": pick("DestinationHostname", "DestinationHostName", "DestHost"),
+        "destination_port": pick("DestinationPort", "DestPort"),
+        "service_name": pick("ServiceName"),
+        "service_file_name": pick("ServiceFileName", "ImagePath"),
+        "service_account_name": identity["service_account_name"],
+        "process_id": process_id,
+        "thread_id": thread_id,
+        "process_name": process_name or new_process_name,
+        "new_process_name": new_process_name,
+        "parent_process_name": pick("ParentProcessName", "CreatorProcessName"),
+        "parent_command_line": pick("ParentCommandLine", "ParentProcessCommandLine"),
+        "command_line": command_line or pick("CommandLine", "ProcessCommandLine") or script_block_text,
+        "script_block_text": script_block_text,
+        "query_name": pick("QueryName", "Query", "DnsQuery"),
+        "target_object": pick("TargetObject", "ObjectName", "ObjectValueName"),
+        "image_loaded": pick("ImageLoaded", "LoadedImage"),
+        "task_name": pick("TaskName", "TaskContent"),
+        "workstation_name": pick("WorkstationName", "Workstation"),
+        "logon_process_name": pick("LogonProcessName"),
+        "authentication_package_name": pick("AuthenticationPackageName"),
+        "status_code": pick("Status", "SubStatus", "ErrorCode"),
+        "failure_reason": pick("FailureReason"),
+        "share_name": pick("ShareName"),
+        "relative_target_name": pick("RelativeTargetName", "FileName"),
+        "device_instance_id": device_instance_id,
+        "device_id": device_instance_id,
+        "ssid": pick("SSID", "Ssid", "ProfileName", "ConnectionName"),
+        "interface_guid": pick("InterfaceGuid", "InterfaceGUID", "InterfaceGuidString"),
+        "document_name": pick("DocumentName", "Param1"),
+        "printer_name": pick("PrinterName", "Param2"),
+        "job_id": pick("JobId", "JobID", "TransferId", "TransferID", "DisplayName"),
+        "url": pick("URL", "Url", "RemoteName", "OwnerUrl"),
+        "remote_name": pick("RemoteName", "RemoteFileName", "RemoteUrl", "URL", "Url"),
+        "local_file": pick("LocalFile", "LocalName", "FileName", "Path"),
+    }
+
+
+def _export_timestamp_fields(event_created_at: str) -> dict[str, object]:
+    """Integer UTC instant (FILETIME ticks) for ordering; native EVTX rows set it from the record FILETIME."""
+    original = str(event_created_at or "").strip()
+    if not original:
+        return {}
+    ticks, basis = event_timestamp_utc_ticks(event_created_at)
+    fields: dict[str, object] = {"timestamp_original": original, "timestamp_utc_basis": basis}
+    if ticks is not None:
+        fields["timestamp_utc_ticks"] = ticks
+        fields["timestamp_100ns"] = filetime_to_iso_100ns(ticks)
+    return fields
 
 
 # Identity fields come from decoded/imported event fields only, chosen by

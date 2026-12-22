@@ -41,7 +41,7 @@ def read_evtx_chunk_name_or_inline(chunk_data: bytes, name_offset: int) -> tuple
 
 def walk_evtx_template_definition(
     chunk_data: bytes, tree_offset: int, tree_length: int
-) -> tuple[dict[int, str], list[str]]:
+) -> tuple[dict[int, str], dict[str, str], list[str]]:
     """Map substitution indexes to BinXML element/attribute paths.
 
     Walks the template definition tree that follows a TemplateNode header.

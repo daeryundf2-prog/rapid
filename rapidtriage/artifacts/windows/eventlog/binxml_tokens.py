@@ -33,9 +33,9 @@ from .values import filetime_to_iso
 
 @dataclass(slots=True)
 class _BinxmlScan:
-    """What one pass over a BinXML token stream collected."""
+    """What one pass over a BinXML token stream collected; ``stack`` holds the (name, path) of open elements."""
 
-    stack: list[tuple[str, str]] = field(default_factory=list)  # (name, path) of the open elements
+    stack: list[tuple[str, str]] = field(default_factory=list)
     elements: list[Mapping[str, object]] = field(default_factory=list)
     value_fields: list[Mapping[str, object]] = field(default_factory=list)
     template_values: list[Mapping[str, object]] = field(default_factory=list)
@@ -319,7 +319,7 @@ def parse_binxml_misc_token(blob: bytes, offset: int, *, current_path: str) -> d
     token_name = binxml_token_name(token)
     warnings: list[str] = []
     field_path = current_path or "BinXmlFragment"
-    field: dict[str, object] = {
+    value_field: dict[str, object] = {
         "element": field_path.rsplit("/", 1)[-1],
         "element_path": field_path,
         "offset": offset,
@@ -332,7 +332,7 @@ def parse_binxml_misc_token(blob: bytes, offset: int, *, current_path: str) -> d
         text, next_offset = read_binxml_counted_utf16(blob, offset + 1)
         if next_offset <= offset + 1:
             warnings.append(f"truncated-cdata:{offset}")
-        field.update(
+        value_field.update(
             {
                 "text": text,
                 "value_type": "CDataSection",
@@ -353,7 +353,7 @@ def parse_binxml_misc_token(blob: bytes, offset: int, *, current_path: str) -> d
             else:
                 text = chr(code_point)
             next_offset = offset + 3
-        field.update(
+        value_field.update(
             {
                 "text": text,
                 "value_type": "CharacterReference",
@@ -365,7 +365,7 @@ def parse_binxml_misc_token(blob: bytes, offset: int, *, current_path: str) -> d
         text, next_offset = read_binxml_name(blob, offset + 1)
         if not text:
             warnings.append(f"truncated-entity-reference:{offset}")
-        field.update(
+        value_field.update(
             {
                 "text": text,
                 "value_type": "EntityReference",
@@ -377,7 +377,7 @@ def parse_binxml_misc_token(blob: bytes, offset: int, *, current_path: str) -> d
         text, next_offset = read_binxml_name(blob, offset + 1)
         if not text:
             warnings.append(f"truncated-pi-target:{offset}")
-        field.update(
+        value_field.update(
             {
                 "text": text,
                 "value_type": "ProcessingInstructionTarget",
@@ -389,7 +389,7 @@ def parse_binxml_misc_token(blob: bytes, offset: int, *, current_path: str) -> d
         text, next_offset = read_binxml_counted_utf16(blob, offset + 1)
         if next_offset <= offset + 1:
             warnings.append(f"truncated-pi-data:{offset}")
-        field.update(
+        value_field.update(
             {
                 "text": text,
                 "value_type": "ProcessingInstructionData",
@@ -399,7 +399,7 @@ def parse_binxml_misc_token(blob: bytes, offset: int, *, current_path: str) -> d
         rendered = f" {html.escape(text)}?>" if text else "?>"
     else:
         warnings.append(f"unsupported-misc-token:0x{token:02x}@{offset}")
-        field.update(
+        value_field.update(
             {
                 "text": "",
                 "value_type": token_name,
@@ -407,11 +407,11 @@ def parse_binxml_misc_token(blob: bytes, offset: int, *, current_path: str) -> d
             }
         )
 
-    field["token_name"] = token_name
+    value_field["token_name"] = token_name
     return {
         "next_offset": next_offset,
         "rendered": rendered,
-        "value_fields": [field] if field.get("text") or field.get("confidence") else [],
+        "value_fields": [value_field],
         "warnings": warnings,
     }
 

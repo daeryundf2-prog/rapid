@@ -6,7 +6,7 @@ import hashlib
 import html
 import re
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 
 from .constants import (
     EVTX_TRUSTED_DIFF_COMPARE_FIELDS,
@@ -63,12 +63,8 @@ def build_evtx_trusted_tool_record_diff(
     """
 
     tool_name = str(trusted_tool or "").strip()
-    rapid_rows = [
-        normalized for record in rapid_records for key, normalized in [_normalize_evtx_diff_record(record)] if key
-    ]
-    trusted_rows = [
-        normalized for record in trusted_records for key, normalized in [_normalize_evtx_diff_record(record)] if key
-    ]
+    rapid_rows = [row for key, row in map(_normalize_evtx_diff_record, rapid_records) if key]
+    trusted_rows = [row for key, row in map(_normalize_evtx_diff_record, trusted_records) if key]
     rapid_unkeyed = len(rapid_records) - len(rapid_rows)
     trusted_unkeyed = len(trusted_records) - len(trusted_rows)
     key_fields = [
@@ -105,14 +101,11 @@ def build_evtx_trusted_tool_record_diff(
         missing_in_trusted.extend(_evtx_diff_identity(row, key_fields) for row in unmatched_rapid[paired:])
         extra_in_trusted.extend(_evtx_diff_identity(row, key_fields) for row in unmatched_trusted[paired:])
 
-    status = "pass"
-    if not tool_name or not rapid_rows or not trusted_rows:
-        status = "not-enough-evidence"
-    elif missing_in_trusted or extra_in_trusted or mismatches or rapid_unkeyed or trusted_unkeyed:
-        status = "diffs-present"
-
-    normalized_tool = re.sub(r"[^a-z0-9]+", "", tool_name.lower())
-    trusted_tool_recognized = any(hint in normalized_tool for hint in TRUSTED_EVTX_TOOL_HINTS)
+    status = _diff_status(
+        bool(tool_name and rapid_rows and trusted_rows),
+        bool(missing_in_trusted or extra_in_trusted or mismatches or rapid_unkeyed or trusted_unkeyed),
+    )
+    trusted_tool_recognized = _is_trusted_evtx_tool(tool_name)
     return {
         "profile_version": "evtx-trusted-tool-record-diff-v2",
         "trusted_tool": tool_name,
@@ -204,18 +197,8 @@ def build_evtx_message_rendering_diff(
     """Compare rendered EVTX messages against Event Viewer or trusted parser exports."""
 
     tool_name = str(trusted_tool or "").strip()
-    rapid_by_key = {
-        key: normalized
-        for record in rapid_records
-        for key, normalized in [_normalize_evtx_message_record(record)]
-        if key
-    }
-    trusted_by_key = {
-        key: normalized
-        for record in trusted_records
-        for key, normalized in [_normalize_evtx_message_record(record)]
-        if key
-    }
+    rapid_by_key = _keyed_rows(rapid_records, _normalize_evtx_message_record)
+    trusted_by_key = _keyed_rows(trusted_records, _normalize_evtx_message_record)
 
     missing_in_trusted = sorted(key for key in rapid_by_key if key not in trusted_by_key)
     extra_in_trusted = sorted(key for key in trusted_by_key if key not in rapid_by_key)
@@ -237,14 +220,11 @@ def build_evtx_message_rendering_diff(
             }
         )
 
-    status = "pass"
-    if not tool_name or not rapid_by_key or not trusted_by_key:
-        status = "not-enough-evidence"
-    elif missing_in_trusted or extra_in_trusted or mismatches:
-        status = "diffs-present"
-
-    normalized_tool = re.sub(r"[^a-z0-9]+", "", tool_name.lower())
-    trusted_tool_recognized = any(hint in normalized_tool for hint in TRUSTED_EVTX_TOOL_HINTS)
+    status = _diff_status(
+        bool(tool_name and rapid_by_key and trusted_by_key),
+        bool(missing_in_trusted or extra_in_trusted or mismatches),
+    )
+    trusted_tool_recognized = _is_trusted_evtx_tool(tool_name)
     return {
         "profile_version": "evtx-rendered-message-diff-v1",
         "trusted_tool": tool_name,
@@ -272,6 +252,16 @@ def build_evtx_message_rendering_diff(
     }
 
 
+_RECOVERY_DIFF_FIELDS = (
+    "record_sha256",
+    "declared_size",
+    "allocation_status",
+    "recovery_status",
+    "candidate_reason",
+    "chunk_boundary_status",
+)
+
+
 def build_evtx_recovery_corpus_diff(
     rapid_candidates: Sequence[Mapping[str, object]],
     oracle_candidates: Sequence[Mapping[str, object]],
@@ -281,18 +271,8 @@ def build_evtx_recovery_corpus_diff(
     """Compare recovered/corrupt EVTX candidates with hand-labeled or second-parser offsets."""
 
     oracle_name = str(oracle or "").strip()
-    rapid_by_key = {
-        key: normalized
-        for candidate in rapid_candidates
-        for key, normalized in [_normalize_evtx_recovery_candidate(candidate)]
-        if key
-    }
-    oracle_by_key = {
-        key: normalized
-        for candidate in oracle_candidates
-        for key, normalized in [_normalize_evtx_recovery_candidate(candidate)]
-        if key
-    }
+    rapid_by_key = _keyed_rows(rapid_candidates, _normalize_evtx_recovery_candidate)
+    oracle_by_key = _keyed_rows(oracle_candidates, _normalize_evtx_recovery_candidate)
 
     missing_in_oracle = sorted(key for key in rapid_by_key if key not in oracle_by_key)
     extra_in_oracle = sorted(key for key in oracle_by_key if key not in rapid_by_key)
@@ -301,45 +281,26 @@ def build_evtx_recovery_corpus_diff(
     for key in sorted(set(rapid_by_key) & set(oracle_by_key)):
         rapid = rapid_by_key[key]
         oracle_row = oracle_by_key[key]
-        field_diffs = []
-        for field in (
-            "record_sha256",
-            "declared_size",
-            "allocation_status",
-            "recovery_status",
-            "candidate_reason",
-            "chunk_boundary_status",
-        ):
-            left = rapid.get(field, "")
-            right = oracle_row.get(field, "")
-            if left or right:
-                if left != right:
-                    field_diffs.append({"field": field, "rapid": left, "oracle": right})
+        field_diffs = [
+            {"field": field, "rapid": rapid[field], "oracle": oracle_row[field]}
+            for field in _RECOVERY_DIFF_FIELDS
+            if rapid[field] != oracle_row[field]
+        ]
         if field_diffs:
             mismatches.append({"candidate_key": key, "field_diffs": field_diffs})
         else:
             matched_count += 1
 
-    status = "pass"
-    if not oracle_name or not rapid_by_key or not oracle_by_key:
-        status = "not-enough-evidence"
-    elif missing_in_oracle or extra_in_oracle or mismatches:
-        status = "diffs-present"
-
+    status = _diff_status(
+        bool(oracle_name and rapid_by_key and oracle_by_key),
+        bool(missing_in_oracle or extra_in_oracle or mismatches),
+    )
     recognized_oracle = bool(re.search(r"(hand|labeled|oracle|evtxecmd|hayabusa|chainsaw|velociraptor)", oracle_name, re.IGNORECASE))
     return {
         "profile_version": "evtx-recovery-corpus-diff-v1",
         "oracle": oracle_name,
         "oracle_recognized": recognized_oracle,
-        "compare_fields": [
-            "record_offset",
-            "record_sha256",
-            "declared_size",
-            "allocation_status",
-            "recovery_status",
-            "candidate_reason",
-            "chunk_boundary_status",
-        ],
+        "compare_fields": ["record_offset", *_RECOVERY_DIFF_FIELDS],
         "rapid_candidate_count": len(rapid_by_key),
         "oracle_candidate_count": len(oracle_by_key),
         "matched_count": matched_count,
@@ -361,6 +322,25 @@ def build_evtx_recovery_corpus_diff(
             "blockers": [] if status == "pass" and recognized_oracle else ["deleted-corrupt-recovery-corpus-diff-required"],
         },
     }
+
+
+def _diff_status(has_evidence: bool, has_differences: bool) -> str:
+    if not has_evidence:
+        return "not-enough-evidence"
+    return "diffs-present" if has_differences else "pass"
+
+
+def _is_trusted_evtx_tool(tool_name: str) -> bool:
+    normalized = re.sub(r"[^a-z0-9]+", "", tool_name.lower())
+    return any(hint in normalized for hint in TRUSTED_EVTX_TOOL_HINTS)
+
+
+def _keyed_rows(
+    records: Sequence[Mapping[str, object]],
+    normalize: Callable[[Mapping[str, object]], tuple[str, dict[str, str]]],
+) -> dict[str, dict[str, str]]:
+    """Normalized rows by key; a later row of one key wins and rows without a key are left out."""
+    return {key: row for key, row in map(normalize, records) if key}
 
 
 def _normalize_evtx_diff_record(record: Mapping[str, object]) -> tuple[str, dict[str, str]]:
@@ -434,28 +414,14 @@ def _normalize_evtx_recovery_candidate(candidate: Mapping[str, object]) -> tuple
     manifest = mapping_field(candidate, "evtx_recovery_report_citation_manifest")
     manifest_identity = mapping_field(manifest, "row_identity")
     manifest_refs = list_field(manifest, "citation_refs")
-    manifest_record_ref = next(
-        (
-            item
-            for item in manifest_refs
-            if isinstance(item, Mapping) and item.get("ref_id") == "evtx-recovery-record-offset"
-        ),
-        {},
-    )
-    manifest_chunk_ref = next(
-        (
-            item
-            for item in manifest_refs
-            if isinstance(item, Mapping) and item.get("ref_id") == "evtx-recovery-chunk-boundary"
-        ),
-        {},
-    )
+    manifest_record_ref = _citation_ref(manifest_refs, "evtx-recovery-record-offset")
+    manifest_chunk_ref = _citation_ref(manifest_refs, "evtx-recovery-chunk-boundary")
     offset = _first_present_string(candidate, ("evtx_record_offset", "record_offset", "offset", "byte_offset"))
     if not offset:
         offset = _first_value_string(
             evidence.get("record_offset"),
             manifest_identity.get("record_offset"),
-            manifest_record_ref.get("record_offset") if isinstance(manifest_record_ref, Mapping) else "",
+            manifest_record_ref.get("record_offset"),
         )
     if not offset:
         return "", {}
@@ -465,14 +431,14 @@ def _normalize_evtx_recovery_candidate(candidate: Mapping[str, object]) -> tuple
         "record_sha256": _first_value_string(
             _first_present_string(candidate, ("evtx_record_sha256", "record_sha256", "sha256")),
             manifest_identity.get("record_sha256"),
-            manifest_record_ref.get("record_sha256") if isinstance(manifest_record_ref, Mapping) else "",
+            manifest_record_ref.get("record_sha256"),
         ),
         "declared_size": _normalize_numeric_string(
             _first_value_string(
                 _first_present_string(candidate, ("evtx_declared_size", "declared_size", "record_size")),
                 evidence.get("declared_size"),
                 integrity.get("declared_size"),
-                manifest_record_ref.get("declared_size") if isinstance(manifest_record_ref, Mapping) else "",
+                manifest_record_ref.get("declared_size"),
             )
         ),
         "allocation_status": _first_value_string(
@@ -497,9 +463,13 @@ def _normalize_evtx_recovery_candidate(candidate: Mapping[str, object]) -> tuple
             _first_present_string(candidate, ("chunk_boundary_status", "evtx_chunk_boundary_status")),
             evidence.get("chunk_boundary_status"),
             chunk.get("chunk_boundary_status"),
-            manifest_chunk_ref.get("chunk_boundary_status") if isinstance(manifest_chunk_ref, Mapping) else "",
+            manifest_chunk_ref.get("chunk_boundary_status"),
         ),
     }
+
+
+def _citation_ref(refs: Sequence[object], ref_id: str) -> Mapping[str, object]:
+    return next((item for item in refs if isinstance(item, Mapping) and item.get("ref_id") == ref_id), {})
 
 
 def _evtx_row_payload(record: Mapping[str, object]) -> Mapping[str, object]:

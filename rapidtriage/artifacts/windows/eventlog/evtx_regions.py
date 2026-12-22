@@ -47,30 +47,21 @@ def iter_evtx_record_candidates(
         declared_size = read_u32(blob, offset + 4)
         available_size = len(blob) - offset
         if declared_size < EVTX_RECORD_HEADER_SIZE:
-            record_blob = blob[offset : min(len(blob), offset + max(available_size, EVTX_RECORD_HEADER_SIZE))]
+            reason, preview_size = "declared-size-too-small", 4096
+        elif declared_size > MAX_NATIVE_EVTX_RECORD_SIZE:
+            reason, preview_size = "declared-size-too-large", 4096
+        elif offset + declared_size > len(blob):
+            reason, preview_size = "record-extends-past-eof", min(declared_size, 4096)
+        else:
             yield NativeEvtxRecordCandidate(
-                offset, declared_size, record_blob[:4096], False, "declared-size-too-small", available_size
+                offset, declared_size, blob[offset : offset + declared_size], True, "record-size-plausible", available_size
             )
-            offset += len(EVTX_RECORD_MAGIC)
-            continue
-        if declared_size > MAX_NATIVE_EVTX_RECORD_SIZE:
-            record_blob = blob[offset : min(len(blob), offset + 4096)]
-            yield NativeEvtxRecordCandidate(
-                offset, declared_size, record_blob, False, "declared-size-too-large", available_size
-            )
-            offset += len(EVTX_RECORD_MAGIC)
-            continue
-        if offset + declared_size > len(blob):
-            record_blob = blob[offset : min(len(blob), offset + min(declared_size, 4096))]
-            yield NativeEvtxRecordCandidate(
-                offset, declared_size, record_blob, False, "record-extends-past-eof", available_size
-            )
-            offset += len(EVTX_RECORD_MAGIC)
+            offset += declared_size
             continue
         yield NativeEvtxRecordCandidate(
-            offset, declared_size, blob[offset : offset + declared_size], True, "record-size-plausible", available_size
+            offset, declared_size, blob[offset : offset + preview_size], False, reason, available_size
         )
-        offset += declared_size
+        offset += len(EVTX_RECORD_MAGIC)
 
 
 @contextmanager
@@ -319,19 +310,17 @@ def iter_evtx_chunk_record_slots(chunk: bytes, *, active: bool) -> Iterable[Evtx
             return
         size = read_u32(chunk, hit + 4)
         if size < EVTX_RECORD_HEADER_SIZE + 4:
-            yield EvtxRecordSlot(hit, size, False, "declared-size-too-small", EVTX_RECORD_STATE_SLACK)
-            cursor = hit + 4
+            reason = "declared-size-too-small"
+        elif hit + size > limit:
+            reason = "record-extends-past-chunk"
+        elif read_u32(chunk, hit + size - 4) != size:
+            reason = "trailing-size-mismatch"
+        else:
+            yield EvtxRecordSlot(hit, size, True, "record-size-plausible", EVTX_RECORD_STATE_SLACK)
+            cursor = hit + size
             continue
-        if hit + size > limit:
-            yield EvtxRecordSlot(hit, size, False, "record-extends-past-chunk", EVTX_RECORD_STATE_SLACK)
-            cursor = hit + 4
-            continue
-        if read_u32(chunk, hit + size - 4) != size:
-            yield EvtxRecordSlot(hit, size, False, "trailing-size-mismatch", EVTX_RECORD_STATE_SLACK)
-            cursor = hit + 4
-            continue
-        yield EvtxRecordSlot(hit, size, True, "record-size-plausible", EVTX_RECORD_STATE_SLACK)
-        cursor = hit + size
+        yield EvtxRecordSlot(hit, size, False, reason, EVTX_RECORD_STATE_SLACK)
+        cursor = hit + 4
 
 
 def iter_native_evtx_regions(blob: bytes | mmap.mmap) -> Iterable[tuple[str, int, int]]:

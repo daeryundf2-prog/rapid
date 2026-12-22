@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 
 from ..._shared import sha256_text
 from .constants import PARSER_VERSION
@@ -68,16 +68,8 @@ def native_evtx_report_citation_manifest(details: Mapping[str, object]) -> dict[
                 },
             }
         )
-    failed_checks = [
-        str(item.get("id"))
-        for item in validation_matrix
-        if isinstance(item, Mapping) and item.get("id") and not item.get("passed")
-    ]
-    passed_checks = [
-        str(item.get("id"))
-        for item in validation_matrix
-        if isinstance(item, Mapping) and item.get("id") and item.get("passed")
-    ]
+    failed_checks = _matrix_ids(validation_matrix, passed=False)
+    passed_checks = _matrix_ids(validation_matrix, passed=True)
     manifest: dict[str, object] = {
         "manifest_version": "evtx-record-report-citation-manifest-v1",
         "artifact_type": "eventlog-event",
@@ -114,9 +106,7 @@ def native_evtx_report_citation_manifest(details: Mapping[str, object]) -> dict[
             "blockers": list(report_grade.get("blockers") or []),
         },
     }
-    manifest["manifest_sha256"] = stable_eventlog_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_eventlog_json_sha256(manifest)
     return manifest
 
 
@@ -128,16 +118,8 @@ def native_evtx_recovery_report_citation_manifest(details: Mapping[str, object])
     integrity = mapping_field(details, "evtx_record_integrity")
     chunk_context = mapping_field(details, "evtx_chunk_context")
     validation_matrix = list_field(details, "evtx_validation_matrix")
-    passed_checks = [
-        str(item.get("id"))
-        for item in validation_matrix
-        if isinstance(item, Mapping) and item.get("id") and item.get("passed")
-    ]
-    failed_checks = [
-        str(item.get("id"))
-        for item in validation_matrix
-        if isinstance(item, Mapping) and item.get("id") and not item.get("passed")
-    ]
+    passed_checks = _matrix_ids(validation_matrix, passed=True)
+    failed_checks = _matrix_ids(validation_matrix, passed=False)
     artifact_type = (
         "eventlog-record-candidate"
         if str(details.get("parser") or "") == "windows-eventlog-evtx-native-candidate"
@@ -227,10 +209,16 @@ def native_evtx_recovery_report_citation_manifest(details: Mapping[str, object])
             ),
         },
     }
-    manifest["manifest_sha256"] = stable_eventlog_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
+    manifest["manifest_sha256"] = stable_eventlog_json_sha256(manifest)
     return manifest
+
+
+def _matrix_ids(validation_matrix: Sequence[object], *, passed: bool) -> list[str]:
+    return [
+        str(item.get("id"))
+        for item in validation_matrix
+        if isinstance(item, Mapping) and item.get("id") and bool(item.get("passed")) is passed
+    ]
 
 
 def native_evtx_should_emit_recovery_manifest(details: Mapping[str, object]) -> bool:

@@ -22,10 +22,7 @@ from .evtx_profiles import (
 from .evtx_regions import (
     NativeEvtxRecordCandidate,
     native_evtx_chunk_context,
-    native_evtx_chunk_header,
-    native_evtx_chunk_integrity,
     native_evtx_chunk_risk_flags,
-    native_evtx_file_header,
 )
 from .indicators import native_evtx_indicators
 from .recovery import (
@@ -114,15 +111,17 @@ def native_evtx_record_candidate_record(
 
 def native_evtx_chunk_record(
     path: Path,
-    source_index: int,
     source_hashes: Mapping[str, str],
-    blob: bytes,
-    chunk: Mapping[str, object],
+    file_header: Mapping[str, object],
+    chunk_header: Mapping[str, object],
+    *,
+    chunk_index: int,
+    chunk_size: int,
+    declared_chunk_count: int,
+    integrity: Mapping[str, object],
+    active: bool,
 ) -> ArtifactRecord:
-    chunk_offset = int(chunk.get("chunk_offset") or 0)
-    chunk_blob = chunk.get("chunk_blob") if isinstance(chunk.get("chunk_blob"), bytes) else b""
-    header = native_evtx_chunk_header(chunk_blob, chunk_offset)
-    integrity = native_evtx_chunk_integrity(chunk_blob, header)
+    chunk_offset = chunk_header["chunk_offset"]
     details = {
         "parser": "windows-eventlog-evtx-native-chunk",
         "parser_version": PARSER_VERSION,
@@ -131,20 +130,21 @@ def native_evtx_chunk_record(
         "evidence_strength": "evtx-chunk-header",
         "source_path": str(path.resolve()),
         "source_format": "evtx",
-        "source_index": source_index,
+        "source_index": chunk_index,
         "source_hashes": dict(source_hashes),
-        "evtx_file_header": native_evtx_file_header(blob),
-        "evtx_chunk_header": header,
+        "evtx_file_header": dict(file_header),
+        "evtx_chunk_header": dict(chunk_header),
         "evtx_chunk_integrity": integrity,
         "chunk_offset": chunk_offset,
-        "chunk_size_observed": len(chunk_blob),
-        "declared_chunk_count": chunk.get("declared_chunk_count", 0),
-        "chunk_index": chunk.get("chunk_index", source_index),
+        "chunk_size_observed": chunk_size,
+        "declared_chunk_count": declared_chunk_count,
+        "chunk_index": chunk_index,
         "parser_confidence": 0.78 if integrity.get("signature_valid") else 0.25,
         "validation_required": not integrity.get("structure_plausible", False),
         "validation_guidance": "Chunk rows validate EVTX chunk structure and slack bounds; use a second EVTX parser for report-grade message rendering.",
         "risk_flags": native_evtx_chunk_risk_flags(integrity),
         "risk_score": 35 if not integrity.get("structure_plausible", False) else 0,
-        "raw_preview": f"chunk@0x{chunk_offset:x} records={header.get('first_event_record_identifier')}-{header.get('last_event_record_identifier')}",
+        "raw_preview": f"chunk@0x{chunk_offset:x} records={chunk_header.get('first_event_record_identifier')}-{chunk_header.get('last_event_record_identifier')}",
+        "evtx_chunk_active": active,
     }
     return event_record(path, "eventlog-chunk", details)

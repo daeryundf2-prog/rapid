@@ -335,87 +335,103 @@ def native_evtx_commercial_readiness_profile(details: Mapping[str, object]) -> d
 
 def native_evtx_core_accuracy_gates(details: Mapping[str, object]) -> list[dict[str, object]]:
     checks = mapping_field(details, "evtx_validation_checks")
-    recovery = mapping_field(details, "evtx_recovery_context")
-    message = mapping_field(details, "message_rendering")
-    message_diff = mapping_field(details, "evtx_message_rendering_diff")
-    matrix = list_field(details, "evtx_validation_matrix")
-    recovery_diff = mapping_field(details, "evtx_recovery_corpus_diff")
-    matrix_ids = {
-        str(item.get("id"))
-        for item in matrix
-        if isinstance(item, Mapping) and item.get("passed")
-    }
     binxml_status = str(
         details.get("evtx_binxml_status") or details.get("binxml_status") or checks.get("binxml_status") or ""
     )
-    event_data_sequence = list_field(details, "binxml_event_data_sequence")
-    event_data_values_by_name = mapping_field(details, "binxml_event_data_values_by_name")
-    trusted_diff = mapping_field(details, "evtx_trusted_tool_record_diff")
-    grammar_profile = mapping_field(details, "evtx_binxml_grammar_coverage_profile")
-    source_refs = [
+    source_refs = _record_source_refs(details)
+    return [
+        build_accuracy_gate(1, satisfied_checks=_field_decode_checks(details, checks, binxml_status), evidence_refs=source_refs),
+        build_accuracy_gate(2, satisfied_checks=_message_rendering_checks(details, binxml_status), evidence_refs=source_refs),
+        build_accuracy_gate(3, satisfied_checks=_recovery_checks(details, checks), evidence_refs=source_refs),
+    ]
+
+
+def _record_source_refs(details: Mapping[str, object]) -> list[str]:
+    return [
         f"source_path:{details.get('source_path', '')}",
         f"record_id:{details.get('record_id', '')}",
         f"record_offset:{details.get('evtx_record_offset', '')}",
         f"record_sha256:{details.get('evtx_record_sha256', '')}",
     ]
 
-    item1_checks: list[str] = []
+
+def _field_decode_checks(details: Mapping[str, object], checks: Mapping[str, object], binxml_status: str) -> list[str]:
+    grammar_profile = mapping_field(details, "evtx_binxml_grammar_coverage_profile")
+    satisfied: list[str] = []
     if details.get("record_id") and details.get("evtx_record_offset", "") != "":
-        item1_checks.append("record-id and file-offset stability")
+        satisfied.append("record-id and file-offset stability")
     if details.get("event_id") or details.get("provider_name") or details.get("channel") or details.get("computer"):
-        item1_checks.append("timestamp/EventID/provider/channel/computer equality")
-    if event_data_sequence or event_data_values_by_name:
-        item1_checks.append("duplicate EventData order preservation")
+        satisfied.append("timestamp/EventID/provider/channel/computer equality")
+    if list_field(details, "binxml_event_data_sequence") or mapping_field(details, "binxml_event_data_values_by_name"):
+        satisfied.append("duplicate EventData order preservation")
     if checks.get("decoded_value_type_counts"):
-        item1_checks.append("BinXML scalar type decoding diff")
+        satisfied.append("BinXML scalar type decoding diff")
     if grammar_profile:
-        item1_checks.append("BinXML grammar coverage profile")
+        satisfied.append("BinXML grammar coverage profile")
         if not grammar_profile.get("unsupported_token_count"):
-            item1_checks.append("known BinXML token coverage")
+            satisfied.append("known BinXML token coverage")
         else:
-            item1_checks.append("unsupported grammar warning coverage")
-    if trusted_diff.get("status") == "pass":
-        item1_checks.append("trusted-tool record-level diff pass")
+            satisfied.append("unsupported grammar warning coverage")
+    if mapping_field(details, "evtx_trusted_tool_record_diff").get("status") == "pass":
+        satisfied.append("trusted-tool record-level diff pass")
     if (
         binxml_status
         and binxml_status not in EVTX_FIELD_DECODED_STATUSES
-        and "unsupported grammar warning coverage" not in item1_checks
+        and "unsupported grammar warning coverage" not in satisfied
     ):
-        item1_checks.append("unsupported grammar warning coverage")
+        satisfied.append("unsupported grammar warning coverage")
+    return satisfied
 
-    item2_checks: list[str] = []
+
+def _message_rendering_checks(details: Mapping[str, object], binxml_status: str) -> list[str]:
+    message = mapping_field(details, "message_rendering")
+    satisfied: list[str] = []
     if details.get("event_message") or message.get("event_message") or message.get("normalized_template_preview"):
-        item2_checks.append("message text normalization")
+        satisfied.append("message text normalization")
     if details.get("parameter_candidates") or message.get("parameter_candidates"):
-        item2_checks.append("inserted parameter mapping")
+        satisfied.append("inserted parameter mapping")
     if message or details.get("message_catalog"):
-        item2_checks.append("provider/template/source provenance")
-    if message_diff.get("status") == "pass":
-        item2_checks.append("trusted rendered-message diff pass")
+        satisfied.append("provider/template/source provenance")
+    if mapping_field(details, "evtx_message_rendering_diff").get("status") == "pass":
+        satisfied.append("trusted rendered-message diff pass")
     if binxml_status not in EVTX_FIELD_DECODED_STATUSES:
-        item2_checks.append("unresolved template warning")
+        satisfied.append("unresolved template warning")
     if message.get("limitations") or details.get("evtx_validation_guidance"):
-        item2_checks.append("fallback-message limitation disclosure")
+        satisfied.append("fallback-message limitation disclosure")
+    return satisfied
 
-    item3_checks: list[str] = []
-    if "chunk-context" in matrix_ids:
-        item3_checks.append("chunk-boundary containment")
+
+def _recovery_checks(details: Mapping[str, object], checks: Mapping[str, object]) -> list[str]:
+    recovery = mapping_field(details, "evtx_recovery_context")
+    satisfied: list[str] = []
+    if any(
+        isinstance(item, Mapping) and item.get("passed") and str(item.get("id")) == "chunk-context"
+        for item in list_field(details, "evtx_validation_matrix")
+    ):
+        satisfied.append("chunk-boundary containment")
     if checks.get("declared_size_valid"):
-        item3_checks.append("record-size plausibility")
+        satisfied.append("record-size plausibility")
     if details.get("evtx_record_integrity"):
-        item3_checks.append("checksum/integrity status")
+        satisfied.append("checksum/integrity status")
     if recovery.get("caution_labels") or details.get("evtx_recovery_evidence"):
-        item3_checks.append("candidate reason and confidence")
-    if recovery_diff.get("status") == "pass":
-        item3_checks.append("trusted recovery offset diff pass")
+        satisfied.append("candidate reason and confidence")
+    if mapping_field(details, "evtx_recovery_corpus_diff").get("status") == "pass":
+        satisfied.append("trusted recovery offset diff pass")
     if details.get("validation_required") or recovery.get("validation_required"):
-        item3_checks.append("non-reportable default for unvalidated recovery")
+        satisfied.append("non-reportable default for unvalidated recovery")
+    return satisfied
 
-    return [
-        build_accuracy_gate(1, satisfied_checks=item1_checks, evidence_refs=source_refs),
-        build_accuracy_gate(2, satisfied_checks=item2_checks, evidence_refs=source_refs),
-        build_accuracy_gate(3, satisfied_checks=item3_checks, evidence_refs=source_refs),
-    ]
+
+def _diff_outcome(diff: Mapping[str, object], reference_key: str, side: str) -> dict[str, object]:
+    return {
+        "status": str(diff.get("status") or "not-attached"),
+        reference_key: str(diff.get(reference_key) or ""),
+        "matched_count": int(diff.get("matched_count") or 0),
+        "mismatch_count": int(diff.get("mismatch_count") or 0),
+        f"missing_in_{side}_count": int(diff.get(f"missing_in_{side}_count") or 0),
+        f"extra_in_{side}_count": int(diff.get(f"extra_in_{side}_count") or 0),
+        "commercial_grade_evidence": bool(diff.get("commercial_grade_evidence")),
+    }
 
 
 def native_evtx_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[str, object]:
@@ -432,9 +448,6 @@ def native_evtx_commercial_uplift_evidence(details: Mapping[str, object]) -> dic
         for item in matrix
         if isinstance(item, Mapping) and not item.get("passed")
     ]
-    trusted_diff = mapping_field(details, "evtx_trusted_tool_record_diff")
-    message_diff = mapping_field(details, "evtx_message_rendering_diff")
-    recovery_diff = mapping_field(details, "evtx_recovery_corpus_diff")
     return {
         "batch_id": "commercial-uplift-001-005",
         "item_numbers": [1, 2, 3],
@@ -443,42 +456,17 @@ def native_evtx_commercial_uplift_evidence(details: Mapping[str, object]) -> dic
             "Expose EVTX record/message/recovery validation evidence directly on each native row so "
             "analysts can separate reviewable triage output from report-grade testimony."
         ),
-        "source_refs": [
-            f"source_path:{details.get('source_path', '')}",
-            f"record_id:{details.get('record_id', '')}",
-            f"record_offset:{details.get('evtx_record_offset', '')}",
-            f"record_sha256:{details.get('evtx_record_sha256', '')}",
-        ],
+        "source_refs": _record_source_refs(details),
         "passed_validation_matrix_ids": passed_matrix,
         "failed_validation_matrix_ids": failed_matrix,
         "binxml_status": str(details.get("evtx_binxml_status") or checks.get("binxml_status") or ""),
-        "trusted_tool_record_diff": {
-            "status": str(trusted_diff.get("status") or "not-attached"),
-            "trusted_tool": str(trusted_diff.get("trusted_tool") or ""),
-            "matched_count": int(trusted_diff.get("matched_count") or 0),
-            "mismatch_count": int(trusted_diff.get("mismatch_count") or 0),
-            "missing_in_trusted_count": int(trusted_diff.get("missing_in_trusted_count") or 0),
-            "extra_in_trusted_count": int(trusted_diff.get("extra_in_trusted_count") or 0),
-            "commercial_grade_evidence": bool(trusted_diff.get("commercial_grade_evidence")),
-        },
-        "message_rendering_diff": {
-            "status": str(message_diff.get("status") or "not-attached"),
-            "trusted_tool": str(message_diff.get("trusted_tool") or ""),
-            "matched_count": int(message_diff.get("matched_count") or 0),
-            "mismatch_count": int(message_diff.get("mismatch_count") or 0),
-            "missing_in_trusted_count": int(message_diff.get("missing_in_trusted_count") or 0),
-            "extra_in_trusted_count": int(message_diff.get("extra_in_trusted_count") or 0),
-            "commercial_grade_evidence": bool(message_diff.get("commercial_grade_evidence")),
-        },
-        "recovery_corpus_diff": {
-            "status": str(recovery_diff.get("status") or "not-attached"),
-            "oracle": str(recovery_diff.get("oracle") or ""),
-            "matched_count": int(recovery_diff.get("matched_count") or 0),
-            "mismatch_count": int(recovery_diff.get("mismatch_count") or 0),
-            "missing_in_oracle_count": int(recovery_diff.get("missing_in_oracle_count") or 0),
-            "extra_in_oracle_count": int(recovery_diff.get("extra_in_oracle_count") or 0),
-            "commercial_grade_evidence": bool(recovery_diff.get("commercial_grade_evidence")),
-        },
+        "trusted_tool_record_diff": _diff_outcome(
+            mapping_field(details, "evtx_trusted_tool_record_diff"), "trusted_tool", "trusted"
+        ),
+        "message_rendering_diff": _diff_outcome(
+            mapping_field(details, "evtx_message_rendering_diff"), "trusted_tool", "trusted"
+        ),
+        "recovery_corpus_diff": _diff_outcome(mapping_field(details, "evtx_recovery_corpus_diff"), "oracle", "oracle"),
         "report_grade_status": str(report_grade.get("status") or ""),
         "commercial_blockers": list(report_grade.get("blockers") or []),
         "commercial_blocker_analysis": evtx_commercial_blocker_analysis(
