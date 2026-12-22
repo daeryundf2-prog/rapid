@@ -12,6 +12,7 @@ import tempfile
 import unicodedata
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.run.persist import CASE_DB_FILE_NAME
@@ -125,6 +126,7 @@ class CaseSearchReferenceTests(unittest.TestCase):
         self.import_texts(texts)
         with self.database.connect() as connection:
             first = {name: connection.execute(f"SELECT MIN(id) FROM {table}").fetchone()[0] for name, table in (("artifacts", "artifact"), ("files", "file_record"), ("timeline", "event"))}
+        missing = []
         for _ in range(40):
             keywords = [keyword for keyword in (generated_keyword(source, texts), generated_keyword(source, texts)) if keyword]
             result = self.search(*keywords, limit=1000)
@@ -132,8 +134,9 @@ class CaseSearchReferenceTests(unittest.TestCase):
                 found = {int(match["target_id"]) - base: {reference(word) for word in match["matched_keywords"]} for match in result["matches"] if match["source"] == name}
                 for index, text in enumerate(texts):
                     expected = {reference(keyword) for keyword in keywords if reference(keyword) in reference(text)}
-                    with self.subTest(source=name, keywords=keywords, text=text):
-                        self.assertEqual(expected - found.get(index, set()), set())
+                    if expected - found.get(index, set()):
+                        missing.append((name, keywords, text))
+        self.assertEqual(missing, [])
 
     def test_a_hit_on_the_exact_word_does_not_hide_the_word_inside_others(self) -> None:
         self.import_texts(["급여 대장", "2024급여대장을 보냄", "무관"])
@@ -164,6 +167,13 @@ class CaseSearchReferenceTests(unittest.TestCase):
         for keyword, count in (("ИП", 2), ("ип", 2), ("ab", 1), ("계약", 1)):
             with self.subTest(keyword=keyword):
                 self.assertEqual(self.search(keyword)["summary"]["source_counts"], {"documents": count})
+
+    def test_a_source_filter_is_applied_before_the_window_is_cut(self) -> None:
+        self.import_texts(["evil evil evil"] * 20, indicators=["https://long.example/" + "a/" * 40 + "evil"])
+        with mock.patch("rapidtriage.core.case_db.database.case_database.CASE_SEARCH_STABLE_WINDOW", 5):
+            result = self.search("evil", sources=["indicators"], limit=3)
+            self.assertEqual([match["source"] for match in result["matches"]], ["indicators"])
+            self.assertEqual(self.search("evil", sources=["artifacts"], limit=3)["summary"]["source_counts"], {"artifacts": 3})
 
     def test_a_keyword_the_index_cannot_look_up_is_disclosed_as_a_bounded_scan(self) -> None:
         self.import_texts(["★ 중요", "무관"])

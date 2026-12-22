@@ -18,6 +18,9 @@ from ..helpers import (
 )
 from ..schema import artifact_data_select_sql, artifact_row_data_json
 
+# The two sources artifact rows are shown as (``artifact_match_source``).
+ARTIFACT_SOURCES = frozenset({"artifacts", "indicators"})
+
 
 def fts_has_rows(connection: sqlite3.Connection, table: str, case_id: str) -> bool:
     """True when ``<table>_fts`` indexes any row of the case."""
@@ -224,15 +227,17 @@ def search_artifacts(
     keywords: list[str],
     limit: int,
     scan_candidate_limit: int,
+    sources: frozenset[str] = ARTIFACT_SOURCES,
 ) -> list[dict[str, object]]:
+    """Artifact and/or indicator rows (``sources``)."""
     return _search_records(
         connection,
         "artifact",
         case_id,
         keywords,
         limit,
-        lambda query: search_artifacts_fts(connection, case_id, keywords, limit, query),
-        lambda wanted: search_artifacts_scan(connection, case_id, keywords, limit, scan_candidate_limit, wanted),
+        lambda query: search_artifacts_fts(connection, case_id, keywords, limit, query, sources),
+        lambda wanted: search_artifacts_scan(connection, case_id, keywords, limit, scan_candidate_limit, wanted, sources),
     )
 
 
@@ -243,6 +248,7 @@ def search_artifacts_scan(
     limit: int,
     scan_candidate_limit: int,
     wanted: list[str],
+    sources: frozenset[str],
 ) -> list[dict[str, object]]:
     """The first ``scan_candidate_limit`` rows that hold one of ``wanted``."""
     rows = connection.execute(
@@ -257,6 +263,8 @@ def search_artifacts_scan(
     ).fetchall()
     matches = []
     for row in rows:
+        if artifact_match_source(str(row["artifact_type"])) not in sources:
+            continue
         data_json = artifact_row_data_json(row)
         haystack = " ".join(str(value or "") for value in (row["artifact_type"], row["title"], row["summary"], json_search_text(data_json)))
         if not matched_keywords(haystack, wanted):
@@ -274,6 +282,7 @@ def search_artifacts_fts(
     keywords: list[str],
     limit: int,
     query: str,
+    sources: frozenset[str],
 ) -> list[dict[str, object]]:
     try:
         rows = connection.execute(
@@ -298,6 +307,8 @@ def search_artifacts_fts(
         return []
     matches: list[dict[str, object]] = []
     for row in rows:
+        if artifact_match_source(str(row["artifact_type"])) not in sources:
+            continue
         data_json = artifact_row_data_json(row)
         hits = matched_keywords(f"{row['title']} {row['summary']} {json_search_text(data_json)}", keywords)
         if not hits:
