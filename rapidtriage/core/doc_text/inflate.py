@@ -2,9 +2,15 @@
 
 from __future__ import annotations
 
+import lzma
+import struct
+import zipfile
 import zlib
 
 MAX_DECOMPRESSED_STREAM_BYTES = 64 * 1024 * 1024
+# WHY: reading one ZIP member raises its codec's own error for damaged data, RuntimeError for an encrypted member or an
+# unsupported compression method, and struct.error for a cut local header; only a bad CRC is BadZipFile.
+ZIP_MEMBER_ERRORS = (KeyError, OSError, EOFError, RuntimeError, ValueError, struct.error, zipfile.BadZipFile, zlib.error, lzma.LZMAError)
 
 
 class TextTooLarge(ValueError):

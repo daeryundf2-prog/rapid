@@ -23,6 +23,7 @@ from rapidtriage.core.doc_text.msoffice import (
     extract_xls_text,
 )
 from rapidtriage.core.doc_text.ole import OLE_SIGNATURE, OleError, OleFile
+from tests.test_document_property_decoding import damage_member
 from tests.test_parser_quality_apps_docsmem import build_cfb
 from tests.test_parser_quality_core import biff, build_ole, hwp_record
 
@@ -101,12 +102,14 @@ class HwpTests(unittest.TestCase):
 SECTION = '<hs:sec xmlns:hs="http://www.hancom.co.kr/hwpml/2011/section" xmlns:hp="http://www.hancom.co.kr/hwpml/2011/paragraph">%s</hs:sec>'
 
 
-def hwpx(members: dict[str, str]) -> DocumentText:
+def hwpx(members: dict[str, str], *, damaged: Sequence[str] = ()) -> DocumentText:
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "a.hwpx"
         with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as archive:
             for name, data in members.items():
                 archive.writestr(name, data)
+        for name in damaged:
+            damage_member(path, name)
         return extract_hwpx_text(path)
 
 
@@ -118,6 +121,17 @@ class HwpxTests(unittest.TestCase):
         found = hwpx({"Contents/section10.xml": body("열"), "Contents/section2.xml": body("계", "약서"), "Contents/section3.xml": body("x")[:-9], "Preview/PrvText.txt": "미리보기"})
         self.assertEqual((found.status, found.text), ("ok", "계약서\n열"))
         self.assertEqual([warning.split(":")[0] for warning in found.warnings], ["Contents/section3.xml"])
+
+    def test_damaged_deflate_member_keeps_the_other_sections(self) -> None:
+        """RFC 1951 3.2.3: a deflate block of type 11 is an error. The row says how many sections were not read."""
+        body = SECTION % "<hp:p><hp:run><hp:t>%s</hp:t></hp:run></hp:p>"
+        members = {"Contents/section0.xml": body % ("가나다" * 50), "Contents/section1.xml": body % "둘째", "META-INF/manifest.xml": "<a>" + "b" * 99 + "</a>"}
+        found = hwpx(members, damaged=["Contents/section0.xml", "META-INF/manifest.xml"])
+        self.assertEqual((found.status, found.text), ("ok", "둘째"))
+        self.assertIn("1개(전체 2개)", found.reason)
+        self.assertEqual([warning.split(":")[0] for warning in found.warnings], ["META-INF/manifest.xml", "Contents/section0.xml"])
+        with self.assertRaises(zlib.error):
+            hwpx({"Contents/section0.xml": members["Contents/section0.xml"]}, damaged=["Contents/section0.xml"])
 
     def test_encrypted_package_and_preview_only_package(self) -> None:
         """An encrypted OWPML package names encryption-data in META-INF/manifest.xml (as OpenDocument does)."""

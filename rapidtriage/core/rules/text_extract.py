@@ -8,6 +8,7 @@ import zlib
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
+from ..doc_text.inflate import ZIP_MEMBER_ERRORS
 from ..safe_xml import UnsafeXmlError, safe_xml_fromstring
 
 TEXT_EXTS = {".txt", ".md", ".log", ".json", ".csv", ".tsv", ".xml"}
@@ -32,7 +33,7 @@ def _extract_docx_text(path: Path) -> str:
         with zipfile.ZipFile(path) as archive:
             with archive.open("word/document.xml") as handle:
                 xml_data = handle.read()
-    except (FileNotFoundError, PermissionError, OSError, zipfile.BadZipFile, KeyError):
+    except ZIP_MEMBER_ERRORS:
         return ""
     try:
         root = safe_xml_fromstring(xml_data)

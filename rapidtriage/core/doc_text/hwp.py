@@ -8,13 +8,14 @@ import zipfile
 import zlib
 from collections.abc import Iterator
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from .. import collection_index
 from ..safe_xml import safe_xml_fromstring
 from .decoding import DocumentText, finalize
-from .inflate import _inflate
+from .inflate import ZIP_MEMBER_ERRORS, _inflate
 from .ole import OleError, open_ole
 
 # --- HWP 5.0 ------------------------------------------------------------------
@@ -137,8 +138,15 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
         except zipfile.BadZipFile as exc:
             return DocumentText("", status="error", method="hwpx-zip", reason=f"ZIP 아님: {exc}")
         names = archive.namelist()
+        warnings: list[str] = []
         if "META-INF/manifest.xml" in names:
-            manifest = archive.read("META-INF/manifest.xml")
+            try:
+                manifest = archive.read("META-INF/manifest.xml")
+            except collection_index.ChangedDuringCollectionError:
+                raise
+            except ZIP_MEMBER_ERRORS as exc:
+                manifest = b""
+                warnings.append(f"META-INF/manifest.xml: {type(exc).__name__}")
             if b"encryption-data" in manifest or b"encrypt" in manifest.lower():
                 return finalize("", method="hwpx-zip", encrypted=True, empty_reason="암호화된 HWPX(manifest encryption-data)")
         sections = sorted(
@@ -146,14 +154,22 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
             key=lambda name: int(re.sub(r"\D", "", name) or 0),
         )
         texts: list[str] = []
-        warnings: list[str] = []
+        damaged: list[Exception] = []
         for name in sections:
             info = archive.getinfo(name)
             if info.file_size > max_member_bytes:
                 warnings.append(f"{name}: too large")
                 continue
             try:
-                root = safe_xml_fromstring(archive.read(name))
+                xml_data = archive.read(name)
+            except collection_index.ChangedDuringCollectionError:
+                raise
+            except ZIP_MEMBER_ERRORS as exc:
+                warnings.append(f"{name}: {type(exc).__name__}")
+                damaged.append(exc)
+                continue
+            try:
+                root = safe_xml_fromstring(xml_data)
             except (ET.ParseError, ValueError) as exc:
                 warnings.append(f"{name}: {type(exc).__name__}")
                 continue
@@ -167,4 +183,9 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
         if not sections and "Preview/PrvText.txt" in names:
             texts.append(archive.read("Preview/PrvText.txt").decode("utf-8", errors="ignore"))
             warnings.append("본문 대신 Preview/PrvText.txt 사용")
-    return finalize("\n".join(texts), method="hwpx-section-xml", warnings=warnings)
+    if damaged and not texts:
+        raise damaged[0]
+    result = finalize("\n".join(texts), method="hwpx-section-xml", warnings=warnings)
+    if damaged and result.status == "ok":
+        return replace(result, reason=f"손상되어 읽지 못한 구역 {len(damaged)}개(전체 {len(sections)}개): 그 본문은 검색되지 않음")
+    return result
