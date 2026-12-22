@@ -10,6 +10,7 @@ from pathlib import Path
 from ...evidence_text import EvidenceConnection, json_text
 from ...submission import REPORT_MAX_ITEMS
 from ..audit_events import insert_audit_event
+from ..audit_trail import record_audit_heads
 from ..base import (
     CaseDatabaseError,
     CaseRecord,
@@ -902,12 +903,16 @@ class CaseDatabase(RunImports):
                 item_limit=bounded_limit,
                 include_case_memory=include_case_memory,
             )
-        return build_report_export(
+        export = build_report_export(
             normalized_case_id,
             sources,
             database=str(self.path),
             options={"include_all": include_all, "max_items": bounded_limit},
         )
+        with self.connect() as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            record_audit_heads(connection, reason="report-export", case_id=normalized_case_id)
+        return export
 
 
 def open_case_database(path: Path) -> CaseDatabase:

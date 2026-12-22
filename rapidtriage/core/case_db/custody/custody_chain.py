@@ -9,6 +9,7 @@ from collections.abc import Mapping, Sequence
 
 from ...trusted_diff import missing_trusted_diff
 from ..constants import (
+    AUDIT_HEAD_ACTION,
     CHAIN_OF_CUSTODY_GAP_ID,
     CUSTODY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
     CUSTODY_TRUSTED_DIFF_BLOCKER_86,
@@ -40,10 +41,11 @@ def build_custody_workflow(
         """
         SELECT citation_id, actor, action, target_type, target_id, timestamp, result
         FROM audit_event
-        WHERE case_id = ?
+        WHERE case_id = ? AND action != ?
         ORDER BY timestamp ASC, id ASC
         """,
-        (case_id,),
+        # WHY: a recorded head is no evidence handling; audit_integrity.recorded_heads lists it.
+        (case_id, AUDIT_HEAD_ACTION),
     ).fetchall()
     evidence_sources = [
         {

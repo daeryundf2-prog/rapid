@@ -4,6 +4,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -11,10 +12,13 @@ import uuid
 from collections.abc import Mapping
 from pathlib import Path
 
-from .case_db import SCHEMA_VERSION
+from .case_db import SCHEMA_VERSION, CaseDatabase
+from .case_db.audit_trail import record_audit_heads
 from .forensic_accuracy import build_accuracy_gate
 from .hash_cache import compute_hashes_fresh
 from .trusted_diff import canonical_mismatches, trusted_diff_result
+
+LOGGER = logging.getLogger(__name__)
 
 
 class BackupError(ValueError):
@@ -56,6 +60,7 @@ def build_case_backup(
     destination = destination_dir / source.name
     if destination == source:
         raise BackupError(f"backup output directory holds the case database itself: {destination_dir}")
+    audit_heads = _record_backup_audit_heads(source)
     _snapshot_database(source, destination)
     copied = [
         {
@@ -99,6 +104,8 @@ def build_case_backup(
         ),
         "copied_count": len(copied),
         "files": copied,
+        # WHY: a digest kept outside the evidence database it covers still shows a change after someone rewrote that database.
+        "audit_heads": audit_heads,
         "restore_guidance": "Run rapidtriage case-restore BACKUP_MANIFEST --output restored-case.db, then verify hashes.",
     }
     _attach_report_grade_evidence(
@@ -113,6 +120,17 @@ def build_case_backup(
     )
     (destination_dir / BACKUP_MANIFEST_NAME).write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", errors="backslashreplace")
     return manifest
+
+
+def _record_backup_audit_heads(source: Path) -> list[dict[str, object]]:
+    """The audit chain heads of ``source``, stored in it as well, so the backup holds them too."""
+    try:
+        with CaseDatabase(source).connect(preserve_journal_mode=True) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            return record_audit_heads(connection, reason="case-backup")
+    except sqlite3.Error as exc:
+        LOGGER.warning("audit chain heads were not recorded for the backup of %s: %s", source, exc)
+        return []
 
 
 def _snapshot_database(source: Path, destination: Path) -> None:

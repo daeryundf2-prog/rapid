@@ -19,7 +19,7 @@ from rapidtriage.core.case_db import open_case_database
 def _notes(path: Path) -> list[str]:
     with contextlib.closing(sqlite3.connect(path)) as connection:
         assert connection.execute("PRAGMA integrity_check").fetchone() == ("ok",)
-        return [row[0] for row in connection.execute("SELECT action FROM audit_event ORDER BY id")]
+        return [row[0] for row in connection.execute("SELECT action FROM audit_event WHERE action != 'audit.head-recorded' ORDER BY id")]
 
 
 @contextlib.contextmanager
