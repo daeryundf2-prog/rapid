@@ -711,6 +711,8 @@
   reads one byte past the searched range (CPython gh-105235), which killed the process on an
   undamaged EVTX whose last 64 KiB chunk was preallocated and empty, on records whose declared
   size runs past the file, and on some `.evt`, PDF, JPEG and HEIC files.
+- One damaged NTFS record that asks for an absurdly large read no longer stops the extraction of a
+  whole E01 image. The record is skipped, counted (`refused_reads`) and named in the run's warnings.
 - EVTX records decoded without the Rust engine's object model no longer take a template from the
   previous chunk. Records of different chunks whose templates sit at the same offset showed the
   first chunk's channel and other template fields.

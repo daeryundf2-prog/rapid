@@ -67,6 +67,7 @@ def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, 
         # tests/test_e01_extract_rust_parity.py compares identical stats shapes.
         "skipped_files": 0,
         "skipped_bytes": 0,
+        "refused_reads": 0,
         "file_limit": native_extract_file_limit(mft_records),
         "file_limit_from_env": int(native_extract_file_limit_override() is not None),
         "mft_record_count": mft_records,

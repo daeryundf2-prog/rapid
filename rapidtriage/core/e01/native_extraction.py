@@ -324,6 +324,11 @@ def _native_coverage_warnings(stats: Mapping[str, object]) -> list[str]:
             f"free-space reserve ({stats.get('disk_space_skips'):,} entries not recovered). Free space "
             f"or choose another output drive, or lower {NATIVE_MIN_FREE_GB_ENV}, and re-run."
         )
+    if stats.get("refused_reads"):
+        warnings.append(
+            f"손상된 NTFS 메타데이터가 비정상적으로 큰 읽기를 {stats.get('refused_reads'):,}번 요구해 그 항목을 읽지 않았습니다. "
+            "나머지 파일은 계속 추출했습니다. 빠진 파일이 있을 수 있으니 이미지를 다른 도구로도 확인하십시오."
+        )
     if stats.get("name_collision_renames"):
         warnings.append(
             f"{stats.get('name_collision_renames'):,} recovered files or folders would have reached a "

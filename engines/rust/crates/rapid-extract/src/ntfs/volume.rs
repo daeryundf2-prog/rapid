@@ -47,6 +47,7 @@ pub struct Volume<M: Media> {
     blocks: HashMap<u64, Arc<Vec<u8>>>,
     order: Vec<u64>,
     refused: Option<String>,
+    refused_count: u64,
 }
 
 impl<M: Media> Volume<M> {
@@ -58,12 +59,17 @@ impl<M: Media> Volume<M> {
             blocks: HashMap::new(),
             order: Vec::new(),
             refused: None,
+            refused_count: 0,
         }
     }
 
     /// The first read refused on this volume (see [`MAX_READ`]).
     pub fn refused(&self) -> Option<&str> {
         self.refused.as_deref()
+    }
+
+    pub fn refused_count(&self) -> u64 {
+        self.refused_count
     }
 
     pub fn size(&self) -> u64 {
@@ -133,6 +139,7 @@ impl<M: Media> VolRead for Volume<M> {
         }
     }
     fn refuse(&mut self, message: String) -> String {
+        self.refused_count += 1;
         self.refused.get_or_insert_with(|| message.clone());
         message
     }

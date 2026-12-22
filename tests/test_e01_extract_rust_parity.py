@@ -290,6 +290,17 @@ class RustEngineParityTests(EngineParityBase):
                                 str(Path(out) / f"tree{threads}"), 200_000, True, [], None,
                                 segments=[str(image)], media_size=handle.get_media_size(), threads=threads,
                             )
+                        kept = module.extract_tree(
+                            handle, int(partitions[0]["byte_offset"]), int(partitions[0]["size_bytes"]),
+                            str(Path(out) / f"kept{threads}"), 200_000, True, [], None,
+                            segments=[str(image)], media_size=handle.get_media_size(), threads=threads,
+                            count_refused_reads=True,
+                        )["stats"]
+                        self.assertGreater(kept["refused_reads"], 0)
+                        self.assertGreater(kept["files"], 5)
+                        files = tree_manifest(Path(out) / f"kept{threads}")["files"]
+                        self.assertIn("Windows/System32/config/SYSTEM", files)
+                        self.assertNotIn("Edge/victim.bin", files)
                 finally:
                     handle.close()
 
