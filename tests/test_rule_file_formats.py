@@ -43,10 +43,17 @@ class YaraTextRuleTests(RuleFileCase):
                 any of them
             }
             private rule Second { strings: $s = "second text" condition: $s }
+            rule Third {
+              strings:
+                $q = "odd \\" // quote"
+                $o = "open { only"
+              condition:
+                any of them
+            }
         """).rules
-        self.assertEqual({rule.id for rule in rules}, {"Active", "Second"})
+        self.assertEqual({rule.id for rule in rules}, {"Active", "Second", "Third"})
         self.assertEqual({rule.urls for rule in rules if rule.urls}, {("http://bad.example/a//b",)})
-        self.assertEqual({rule.keywords for rule in rules if rule.keywords}, {("if (x) { /* not a comment */ }",), ("second text",)})
+        self.assertEqual({rule.keywords for rule in rules if rule.keywords}, {("if (x) { /* not a comment */ }",), ("second text",), ('odd " // quote',), ("open { only",)})
         self.assertEqual(rules[0].description, 'drops // a "file"')
 
     def test_string_escapes(self) -> None:
@@ -118,6 +125,11 @@ rules:
     def test_dedent_ends_nested_blocks(self) -> None:
         text = "a:\n  - x: 1\n    y:\n      - 2\n      - 3\n    z: 4\n  - 5\nb:\n  c:\n    d: 6\ne: 7"
         self.assertEqual(parse_simple_yaml(text), {"a": [{"x": 1, "y": [2, 3], "z": 4}, 5], "b": {"c": {"d": 6}}, "e": 7})
+
+    def test_first_key_of_a_list_item_may_hold_a_block(self) -> None:
+        self.assertEqual(parse_simple_yaml("- date:\n    after: 1\n    before: 2\n  id: a"), [{"date": {"after": 1, "before": 2}, "id": "a"}])
+        with self.assertRaises(RuleConfigError):
+            parse_simple_yaml("id: a\n  keyword: x\n")
 
     def test_broken_structure_is_an_error_not_a_shorter_rule_set(self) -> None:
         for text in ("rules:\n  - id: a\n     keyword: x\n", "rules:\n  - id: a\n    keyword x\n", "rules:\n  - id: a\n   - id: b\n",

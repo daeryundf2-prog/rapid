@@ -88,6 +88,8 @@ class WindowsArtifactComparisonTests(DatasetCase):
         nameless = {key: value for key, value in reference.items() if key != "TaskName"}
         self.assertEqual(self.compare([rapid], [nameless])["system_artifact_field_comparison"]["common_record_count"], 1)
         self.assert_not_joined("system_artifact_field_comparison", rapid, {**nameless, "UserId": "corp\\lee"})
+        self.assert_not_joined("system_artifact_field_comparison", {"artifact_type": "scheduled-task", "details": {"command": "C:\\Tools\\up.exe"}},
+                               {"Type": "Scheduled Task", "Command": "C:\\Tools\\up.exe"})
 
     def test_defender_detection(self) -> None:
         rapid = {"artifact_type": "defender-detection", "details": {
@@ -95,6 +97,8 @@ class WindowsArtifactComparisonTests(DatasetCase):
         reference = {"Family": "Defender", "ThreatName": "trojan:win32/test", "RemediationAction": "quarantine", "SourceFile": "C:/Users/kim/a.exe"}
         self.assert_compared("system_artifact_field_comparison", rapid, reference, "RemediationAction", "remediation")
         self.assert_not_joined("system_artifact_field_comparison", rapid, {**reference, "ThreatName": "Other", "SourceFile": "C:/b.exe"})
+        moved = self.compare([rapid], [{**reference, "SourceFile": "C:/quarantine/a.exe"}])
+        self.assertEqual({item[0] for item in self.mismatches(moved, "system_artifact_field_comparison")}, {"source_path"})
 
     def test_firewall_connection(self) -> None:
         rapid = {"artifact_type": "firewall-connection", "details": {

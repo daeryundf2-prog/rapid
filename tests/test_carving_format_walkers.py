@@ -309,6 +309,16 @@ class ZipWalkTests(unittest.TestCase):
         second = data.index(b"PK\x03\x04", start + len(inner))
         self.assertEqual(formats.walk_zip(data[second:]), "no-structure:zip-member-inside-archive")
 
+    def test_end_record_whose_directory_does_not_end_at_it_is_ignored(self) -> None:
+        """4.3.16: directory offset plus directory size must reach the end record itself."""
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_STORED) as archive:
+            archive.writestr("note.bin", b"\x00" * 22)
+        data = bytearray(buffer.getvalue())
+        directory = data.index(b"PK\x01\x02")
+        struct.pack_into("<4s4xHHIIH", data, 30 + len("note.bin"), b"PK\x05\x06", 1, 1, 46, directory, 0)
+        self.assertEqual(formats.walk_zip(bytes(data) + b"\xe5" * 40)[0], len(data))
+
     def test_damaged_office_container_names_what_is_missing(self) -> None:
         def container(*names: str) -> bytes:
             buffer = io.BytesIO()

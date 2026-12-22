@@ -201,6 +201,16 @@ class FreeblockTests(DatabaseCase):
         self.assertEqual(profile["total_freeblock_bytes"], offsets[4] - offsets[5] + offsets[1] - offsets[2])
         self.assertEqual(profile["anomalies"], [])
 
+    def test_freeblock_header_is_not_read_as_a_row(self) -> None:
+        page = bytearray(PAGE)
+        page[0] = 0x0D
+        struct.pack_into(">HHHB", page, 1, 100, 0, 900, 0)
+        struct.pack_into(">HH", page, 100, 0x02C0, 0x0208)
+        struct.pack_into(">HH", page, 0x02C0, 0, 4)
+        profile = sqlite_page_profile(page_number=2, page=bytes(page), page_size=PAGE)
+        self.assertEqual(profile["freeblock_profile"]["total_freeblock_bytes"], 524)
+        self.assertEqual(profile["deleted_record_candidate_profile"]["candidates"], [])
+
     def test_damaged_chains_stop_with_a_reason(self) -> None:
         def anomalies(first: int, *blocks: tuple[int, int, int]) -> tuple[list[str], int]:
             page = bytearray(PAGE)

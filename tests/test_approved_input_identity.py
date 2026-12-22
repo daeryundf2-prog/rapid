@@ -52,6 +52,14 @@ class ApprovedInputTests(unittest.TestCase):
         with open_approved(self.path) as stream:
             self.assertEqual(stream.read(), b"approved")
 
+    @unittest.skipIf(os.name == "nt", "Windows does not replace an open file")
+    def test_name_pointed_at_another_file_during_the_read(self) -> None:
+        other = self.root / "other"
+        other.write_bytes(b"replaced")
+        with self.assertRaises(OSError), open_approved(self.path) as stream:
+            self.assertEqual(stream.read(), b"approved")
+            os.replace(other, self.path)
+
     def test_paths_that_do_not_name_one_file(self) -> None:
         sub = self.root / "sub"
         sub.mkdir()
