@@ -20,6 +20,7 @@ from ._walk import iter_evidence_paths
 from .review import build_forensic_review
 from .windows.browser import collect_ai_service_export_artifacts
 
+PROVIDER_NAME = "cloud-export-artifacts"
 PARSER_VERSION = "cloud-export-v3"
 FUNCTIONAL_EXPANSION_BATCH_ID = "commercial-uplift-051-055"
 CLOUD_JSON_SUFFIXES = {".json"}
@@ -305,7 +306,7 @@ class CloudExportScope:
 
 class CloudExportProvider:
     collector_kind = "cloud-export"
-    name = "cloud-export-artifacts"
+    name = PROVIDER_NAME
     description = "Cloud account export normalization for Google Takeout-style activity/location and account JSON"
     target_platform = "cloud"
 
@@ -1255,7 +1256,7 @@ def build_record(
         validation_checks = {}
     report_grade = cloud_report_grade_assessment(gap_ids, family, service)
     return ArtifactRecord(
-        provider=CloudExportProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type=artifact_type,
         path=resolved_source_path,
         supported=True,
