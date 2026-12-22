@@ -655,20 +655,40 @@ def markdown_to_pdf_lines(markdown: str) -> list[tuple[str, int]]:
             prefix = "> "
             line = line[2:].strip()
         cleaned = prefix + strip_markdown_inline(line)
-        for wrapped in wrap_pdf_text(cleaned, max_chars=92 if size <= 10 else 72):
+        for wrapped in wrap_pdf_text(cleaned, size=size):
             lines.append((wrapped, size))
     return lines
 
 
-def wrap_pdf_text(text: str, *, max_chars: int) -> list[str]:
-    if len(text) <= max_chars:
-        return [text]
-    chunks = []
-    remaining = text
-    while remaining:
-        chunks.append(remaining[:max_chars])
-        remaining = remaining[max_chars:]
-    return chunks
+# WHY: the PDF format advances a CID font by its declared widths, 1000 without one (ISO 32000-1, 9.7.4.3): a line of
+# evidence text is measured with the same widths the font object declares, so no character falls off the page.
+PDF_TEXT_WIDTH = 612 - 2 * 72
+
+
+def _pdf_char_width(char: str) -> int:
+    """Advance of ``char`` in 1/1000 of the font size; wide enough for a proportional Latin glyph."""
+    if not " " <= char <= "~" or char in "MW@%&mw":
+        return 1000
+    return 750 if char.isupper() else 600
+
+
+def pdf_font_widths() -> str:
+    """The font's ``/W`` array: Adobe-Korea1 CIDs 1-95 are U+0020-U+007E, 8094-8190 their half-width forms."""
+    return f"[1 [{' '.join(str(_pdf_char_width(chr(code))) for code in range(0x20, 0x7F))}] 8094 8190 600]"
+
+
+def wrap_pdf_text(text: str, *, size: int) -> list[str]:
+    """``text`` cut into lines that fit the page width at ``size`` points."""
+    limit = PDF_TEXT_WIDTH * 1000 // size
+    lines: list[str] = []
+    start = used = 0
+    for index, char in enumerate(text):
+        width = _pdf_char_width(char)
+        if used + width > limit:
+            lines.append(text[start:index])
+            start, used = index, 0
+        used += width
+    return [*lines, text[start:]]
 
 
 def paginate_pdf_lines(lines: list[tuple[str, int]]) -> list[list[tuple[str, int, float]]]:
@@ -692,8 +712,8 @@ def build_pdf_document(pages: list[list[tuple[str, int, float]]]) -> bytes:
     objects: list[bytes] = [
         b"",
         b"",
-        b"<< /Type /Font /Subtype /Type0 /BaseFont /HYGoThic-Medium /Encoding /UniKS-UCS2-H /DescendantFonts [4 0 R] >>",
-        b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HYGoThic-Medium /CIDSystemInfo << /Registry (Adobe) /Ordering (Korea1) /Supplement 2 >> /FontDescriptor 5 0 R >>",
+        b"<< /Type /Font /Subtype /Type0 /BaseFont /HYGoThic-Medium /Encoding /UniKS-UTF16-H /DescendantFonts [4 0 R] >>",
+        b"<< /Type /Font /Subtype /CIDFontType0 /BaseFont /HYGoThic-Medium /CIDSystemInfo << /Registry (Adobe) /Ordering (Korea1) /Supplement 2 >> /DW 1000 /W " + pdf_font_widths().encode("ascii") + b" /FontDescriptor 5 0 R >>",
         b"<< /Type /FontDescriptor /FontName /HYGoThic-Medium /Flags 4 /FontBBox [-1000 -1000 1000 1000] /ItalicAngle 0 /Ascent 880 /Descent -120 /CapHeight 700 /StemV 80 >>",
     ]
     page_ids: list[int] = []
