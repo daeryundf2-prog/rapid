@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import re
+import struct
 from collections.abc import Mapping, Sequence
 
 from ....core.report_grade import as_mapping
 from .indicators import executable_hint, suspicious_value_flags
-from .values import clean_reg_value, extract_utf16le_strings
+from .values import clean_reg_value, decode_registry_sz, extract_utf16le_strings
 
 USER_ACTIVITY_KEY_PATTERNS: tuple[tuple[str, str, str], ...] = (
     ("userassist", "execution", "UserAssist execution/activity"),
@@ -29,6 +30,7 @@ USER_ACTIVITY_KEY_PATTERNS: tuple[tuple[str, str, str], ...] = (
     ("mountpoints2", "mounted-device", "MountPoints2 device history"),
     ("\\network\\", "network-share", "Mapped network share"),
 )
+MRU_LIST_NAMES = frozenset({"mrulist", "mrulistex"})
 ROT13_TRANS = str.maketrans(
     "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz",
     "NOPQRSTUVWXYZABCDEFGHIJKLMnopqrstuvwxyzabcdefghijklm",
@@ -47,14 +49,17 @@ def classify_user_activity_key(value: str) -> dict[str, str] | None:
 def decode_user_activity_values(key: str, values: Mapping[str, str]) -> dict[str, object]:
     decoded: dict[str, object] = {}
     lowered_key = key.lower()
+    positions = export_mru_positions(lowered_key, values)
     for name, raw_value in sorted(values.items()):
+        if name.casefold() in MRU_LIST_NAMES:
+            continue
         cleaned = clean_reg_value(raw_value)
         payload_bytes = reg_export_hex_to_bytes(cleaned)
         payload_strings = extract_utf16le_strings(payload_bytes)[:8] if payload_bytes else []
         item: dict[str, object] = {
             "raw": cleaned,
             "value_name": name,
-            "mru_position": mru_position_from_value_name(name),
+            "mru_position": positions.get(name.casefold()),
         }
         if payload_bytes:
             item["binary_payload"] = {
@@ -71,14 +76,14 @@ def decode_user_activity_values(key: str, values: Mapping[str, str]) -> dict[str
             item["typed_value"] = cleaned
             item["activity_value"] = cleaned
         elif "runmru" in lowered_key:
-            item["command"] = cleaned
-            item["activity_value"] = cleaned
+            item["command"] = cleaned.removesuffix("\\1")
+            item["activity_value"] = item["command"]
         elif "run" in lowered_key:
             item["command"] = cleaned
             item["executable_hint"] = executable_hint(cleaned)
             item["activity_value"] = cleaned
         elif "recentdocs" in lowered_key:
-            item["recent_document_hint"] = payload_strings[0] if payload_strings else cleaned
+            item["recent_document_hint"] = decode_registry_sz(payload_bytes) or cleaned
             item["activity_value"] = item["recent_document_hint"]
         elif "opensavepidlmru" in lowered_key or "lastvisitedpidlmru" in lowered_key:
             item["file_dialog_hint"] = payload_strings[0] if payload_strings else cleaned
@@ -277,12 +282,27 @@ def reg_export_hex_to_bytes(value: str) -> bytes:
         return b""
 
 
-def mru_position_from_value_name(value_name: str) -> int | None:
-    try:
-        return int(value_name)
-    except ValueError:
-        match = re.search(r"(\d+)$", value_name)
-        return int(match.group(1)) if match else None
+def export_mru_positions(lowered_key: str, values: Mapping[str, str]) -> dict[str, int]:
+    """Position (0 = most recent) by case-folded value name of an exported MRU key.
+
+    ``MRUListEx`` lists numbered values as DWORDs and ``MRUList`` lettered ones, most recent first; TypedURLs
+    and TypedPaths number their values from ``url1``. Elsewhere a number in a name is a slot, not an order.
+    """
+    if "typedurls" in lowered_key or "typedpaths" in lowered_key:
+        matches = (re.fullmatch(r"url(\d+)", name.casefold()) for name in values)
+        return {match[0]: int(match[1]) - 1 for match in matches if match and int(match[1])}
+    lists = {name.casefold(): value for name, value in values.items() if name.casefold() in MRU_LIST_NAMES}
+    positions: dict[str, int] = {}
+    if "mrulistex" in lists:
+        raw = reg_export_hex_to_bytes(lists["mrulistex"])
+        for (item,) in struct.iter_unpack("<I", raw[: len(raw) - len(raw) % 4]):
+            if item == 0xFFFFFFFF:
+                break
+            positions.setdefault(str(item), len(positions))
+    elif "mrulist" in lists:
+        for letter in clean_reg_value(lists["mrulist"]).casefold():
+            positions.setdefault(letter, len(positions))
+    return positions
 
 
 def user_activity_target_coverage(

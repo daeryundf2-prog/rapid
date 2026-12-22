@@ -268,5 +268,41 @@ class ExportStringTests(CollectorTestCase):
         self.assertEqual(rows[run]["decoded_values"]["Agent"]["executable_hint"], "C:\\Program Files\\Agent\\agent.exe")
 
 
+class ExportMruTests(CollectorTestCase):
+    EXPLORER = "HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer"
+
+    def positions(self, key: str, body: str) -> dict[str, tuple[object, object]]:
+        activity = self.export_rows(f"[{key}]\r\n{body}")[key]
+        return {row["value_name"]: (row["mru_position"], row["display_value"]) for row in activity["normalized_activity_rows"]}
+
+    def test_order_comes_from_the_mru_list(self) -> None:
+        """MRUListEx holds the value names as DWORDs, most recent first, ended by 0xFFFFFFFF (libfwsi/winreg-kb
+        "MRU keys"); the number of a value is only the slot it was stored in. Position 0 is the most recent, as in
+        the rows of a native hive."""
+        order = struct.pack("<4I", 7, 2, 0, 0xFFFFFFFF)
+        names = {"0": "old.txt", "2": "mid.txt", "7": "new.txt", "9": "a.c"}
+        body = "".join(f'"{slot}"=hex:{octets(sz(name))}\r\n' for slot, name in names.items())
+        self.assertEqual(
+            self.positions(f"{self.EXPLORER}\\RecentDocs", f'{body}"MRUListEx"=hex:{octets(order)}\r\n'),
+            {"0": (2, "old.txt"), "2": (1, "mid.txt"), "7": (0, "new.txt"), "9": (None, "a.c")},
+        )
+
+    def test_run_dialog_letters(self) -> None:
+        """RunMRU: MRUList names the values by letter, most recent first; each command ends in "\\1"."""
+        self.assertEqual(
+            self.positions(
+                f"{self.EXPLORER}\\RunMRU", '"a"="cmd\\\\1"\r\n"b"="\\\\\\\\nas\\\\share\\\\1"\r\n"MRUList"="ba"\r\n'
+            ),
+            {"a": (1, "cmd"), "b": (0, "\\\\nas\\share")},
+        )
+
+    def test_typed_urls_are_numbered_from_the_most_recent(self) -> None:
+        key = "HKEY_CURRENT_USER\\Software\\Microsoft\\Internet Explorer\\TypedURLs"
+        self.assertEqual(
+            self.positions(key, '"url1"="https://a.example/"\r\n"url2"="https://b.example/"\r\n'),
+            {"url1": (0, "https://a.example/"), "url2": (1, "https://b.example/")},
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
