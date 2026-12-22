@@ -370,6 +370,7 @@ def decode_entry_table_cache(
         profile["flag_words"] = "insertion-and-shim-flags"
         for entry, (low, _high) in zip(entries, words, strict=True):
             entry["exec_flag"] = bool(low & 0x2)
+            entry["exec_flag_source"] = "insertion-flag-0x2"
     else:
         profile["flag_words"] = "undetermined"
     profile["entry_count"] = len(entries)
@@ -411,6 +412,24 @@ def decode_winxp_cache(
         entry["cache_entry_updated_at"] = filetime_to_iso_ticks(read_u64(data, at + WINXP_PATH_BYTES + 16))
     profile["entry_count"] = len(entries)
     return entries, profile
+
+
+WIN10_EXECUTED_TAG = 0x100
+
+
+def win10_data_tags(data: bytes, size: int) -> set[int] | None:
+    """Tags of a Windows 10/11 entry's data (4 byte aligned records of tag, size, value); None when a record does not fit."""
+    if size > len(data):
+        return None
+    tags: set[int] = set()
+    position = 0
+    while position < size:
+        value_end = position + 8 + read_u32(data, position + 4)
+        if position + 8 > size or value_end > size:
+            return None
+        tags.add(read_u32(data, position))
+        position = value_end + 3 & ~3
+    return tags
 
 
 def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], dict[str, object]]:
@@ -481,10 +500,19 @@ def decode_shimcache_value_data(data: bytes) -> tuple[list[dict[str, object]], d
             if cursor + 16 <= len(body):
                 # WHY: entry format: insertion flags, shim flags (4 bytes each), then the last modified FILETIME.
                 entry["exec_flag"] = bool(read_u32(body, cursor) & 0x2)
+                entry["exec_flag_source"] = "insertion-flag-0x2"
                 entry["last_mod_date"] = filetime_to_iso_ticks(int.from_bytes(body[cursor + 8 : cursor + 16], "little"))
         else:
-            if cursor + 8 <= len(body):
-                entry["last_mod_date"] = filetime_to_iso_ticks(int.from_bytes(body[cursor : cursor + 8], "little"))
+            if cursor + 12 <= len(body):
+                entry["last_mod_date"] = filetime_to_iso_ticks(read_u64(body, cursor))
+                tags = win10_data_tags(body[cursor + 12 :], read_u32(body, cursor + 8))
+                if tags is not None:
+                    entry["exec_flag"] = WIN10_EXECUTED_TAG in tags
+                    entry["exec_flag_source"] = "entry-data-tag-0x100"
+            fields = path.split("\t")
+            if len(fields) == 7:
+                # WHY: record format: a packaged app has tab separated package fields where other entries have the path.
+                entry["packaged_app"] = f"{fields[4]}_{fields[5]}"
         entries.append(entry)
         order += 1
         position = entry_start + entry_len
@@ -519,7 +547,7 @@ def build_shimcache_schema_entry_record(
     index: int,
 ) -> ArtifactRecord:
     stored_path = str(row.get("executable_path") or "")
-    executable_path = win32_path(stored_path)
+    executable_path = "" if row.get("packaged_app") else win32_path(stored_path)
     timestamp = str(row.get("last_mod_date") or "")
     validation_checks = {
         "has_executable_path": bool(executable_path),
@@ -571,7 +599,9 @@ def build_shimcache_schema_entry_record(
             "timestamp_source": "native-shimcache-entry-filetime" if timestamp else "not_present_in_entry",
             "timestamp_label": "file_last_modified" if timestamp else "",
             "timestamp_semantics": "ShimCache 항목의 파일 최종 수정 시각(실행 시각 아님)",
+            "packaged_app": row.get("packaged_app", ""),
             "exec_flag": row.get("exec_flag", ""),
+            "exec_flag_source": row.get("exec_flag_source", ""),
             "size_bytes": row.get("size_bytes", ""),
             "cache_entry_updated_at": row.get("cache_entry_updated_at", ""),
             "entry_decode_status": row.get("entry_decode_status", ""),
@@ -636,7 +666,9 @@ def decode_shimcache_schema_native(hive: object) -> tuple[list[dict[str, object]
                     "entry_offset": entry.get("entry_offset", 0),
                     "executable_path": entry.get("path", ""),
                     "last_mod_date": entry.get("last_mod_date", ""),
+                    "packaged_app": entry.get("packaged_app", ""),
                     "exec_flag": entry.get("exec_flag", ""),
+                    "exec_flag_source": entry.get("exec_flag_source", ""),
                     "size_bytes": entry.get("size_bytes", ""),
                     "cache_entry_updated_at": entry.get("cache_entry_updated_at", ""),
                     "entry_decode_status": entry.get("entry_decode_status", "decoded"),

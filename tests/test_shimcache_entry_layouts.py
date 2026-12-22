@@ -73,6 +73,22 @@ class Windows10EntryTests(unittest.TestCase):
                 )
 
 
+    def test_executed_flag_is_data_tag_0x100(self) -> None:
+        """AppCompatCacheParser 2026.10 ``Windows10.cs`` DataTags: aligned (tag, size, value) records, 0x100 anywhere means executed."""
+        machine, executed, other = (struct.pack("<II", tag, size) + value for tag, size, value in (
+            (0x800, 2, b"\x64\x86\0\0"), (0x100, 4, b"\1\0\0\0"), (0x20, 4, b"\1\0\0\0")))
+        for data, expected in (
+            (machine + executed + other, True),
+            (machine + other, False),
+            (b"", False),
+            (machine + struct.pack("<II", 0x20, 400), None),
+        ):
+            with self.subTest(data=data.hex()):
+                [row], _profile = decode_shimcache_value_data(WIN10_HEADERS["win10"] + win10_entry("C:\\a.exe", data=data))
+                self.assertEqual(row.get("exec_flag"), expected)
+                self.assertEqual(row.get("exec_flag_source"), None if expected is None else "entry-data-tag-0x100")
+
+
 class DamagedEntryTests(unittest.TestCase):
     """AppCompatCacheParser reports a path size past the entry and an entry past the value; neither is a path."""
 
@@ -97,6 +113,13 @@ class DamagedEntryTests(unittest.TestCase):
                 (2, "C:\\c.exe", MODIFIED_TEXT, "decoded"),
             ],
         )
+
+    def test_packaged_app_fields_are_not_a_path(self) -> None:
+        """First packaged entry of ``Win10.bin`` (AppCompatCacheParser): package fields, no file time."""
+        stored = "0000000b\t0006000200000000\t000a000000000000\t8664\twindows.immersivecontrolpanel\tcw5n1h2txyewy\tneutral"
+        [row] = self.rows(WIN10_HEADERS["win10"] + win10_entry(stored, modified=0))
+        self.assertEqual((row["executable_path"], row["raw_preview"]), ("", stored))
+        self.assertEqual(row["packaged_app"], "windows.immersivecontrolpanel_cw5n1h2txyewy")
 
     def test_a_cache_cut_at_a_damaged_entry_says_where(self) -> None:
         first = win10_entry("C:\\a.exe")
