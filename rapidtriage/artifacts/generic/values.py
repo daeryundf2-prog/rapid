@@ -66,9 +66,10 @@ def sqlite_table_columns(connection: sqlite3.Connection, table_name: str) -> lis
 
 
 def sqlite_rows_query(table_name: str, columns: Iterable[str]) -> str:
-    """Query for ``rowid`` and the named columns, each once, with the row limit as its parameter."""
+    """Query for the row id (as ``__rapid_rowid__``) and the named columns, each once, with the row limit as its
+    parameter. An unaliased ``rowid`` comes back under the name of the table's INTEGER PRIMARY KEY column."""
     selected = ", ".join(quote_sqlite_identifier(column) for column in dict.fromkeys(columns) if column)
-    return f"SELECT rowid, {selected} FROM {quote_sqlite_identifier(table_name)} LIMIT ?"
+    return f'SELECT rowid AS "__rapid_rowid__", {selected} FROM {quote_sqlite_identifier(table_name)} LIMIT ?'
 
 
 def safe_source_hashes(path: Path) -> dict[str, str]:

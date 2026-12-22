@@ -65,7 +65,7 @@ def _sticky_note_record(
             "source_hashes": source_hashes,
             "source_table": table_name,
             "source_index": source_index,
-            "rowid": row["rowid"],
+            "rowid": row["__rapid_rowid__"],
             "created_at": normalize_sqlite_time(row[columns["created"]]) if columns["created"] else "",
             "updated_at": normalize_sqlite_time(row[columns["updated"]]) if columns["updated"] else "",
             "is_deleted": is_deleted,
@@ -186,7 +186,7 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                 "color": first_matching_column(columns, ("color", "theme")),
                 "account": first_matching_column(columns, ("account", "user", "userid", "email")),
             }
-            sql = f'SELECT rowid, * FROM "{table_name}" LIMIT ?'
+            sql = f'SELECT rowid AS "__rapid_rowid__", * FROM "{table_name}" LIMIT ?'
             try:
                 rows = connection.execute(sql, (STICKY_NOTE_ROW_LIMIT - emitted,)).fetchall()
             except sqlite3.Error:

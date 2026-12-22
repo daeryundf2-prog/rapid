@@ -172,7 +172,7 @@ def bits_qmgr_sqlite_profile(path: Path) -> dict[str, object]:
                 selected_clause = ", ".join(f'"{column}"' for column in selected)
                 try:
                     rows = connection.execute(
-                        f'SELECT rowid, {selected_clause} FROM "{table_name}" LIMIT ?',
+                        f'SELECT rowid AS "__rapid_rowid__", {selected_clause} FROM "{table_name}" LIMIT ?',
                         (BITS_QMGR_SQLITE_ROW_LIMIT - len(candidates),),
                     ).fetchall()
                 except sqlite3.Error:
@@ -204,20 +204,21 @@ def bits_qmgr_sqlite_profile(path: Path) -> dict[str, object]:
 
 
 def bits_qmgr_row_candidate(table_name: str, selected: list[str], row: sqlite3.Row) -> dict[str, object]:
+    rowid = row["__rapid_rowid__"]
     row_values = {column: stringify_sqlite_value(row[column]) for column in selected}
     row_text = " ".join(value for value in row_values.values() if value)
     url_columns = bits_column_values(row_values, ("url", "uri", "remote"))
     path_columns = bits_column_values(row_values, ("local", "path", "file"))
     row_hash = hashlib.sha256(
         json.dumps(
-            {"table": table_name, "rowid": row["rowid"], "values": row_values},
+            {"table": table_name, "rowid": rowid, "values": row_values},
             ensure_ascii=False,
             sort_keys=True,
         ).encode("utf-8")
     ).hexdigest()
     return {
         "table": table_name,
-        "rowid": int(row["rowid"]),
+        "rowid": int(rowid),
         "columns": selected,
         "values": row_values,
         "url_candidates": unique_preserve_order([*url_columns, *regex_candidates([row_text], URL_RE)])[:10],
@@ -226,11 +227,11 @@ def bits_qmgr_row_candidate(table_name: str, selected: list[str], row: sqlite3.R
         "state_candidates": bits_column_values(row_values, ("state", "status", "priority", "type")),
         "job_id_candidates": bits_column_values(row_values, ("job", "id", "name", "display")),
         "row_hash": row_hash,
-        "citation_text": f"SQLite table {table_name} rowid {row['rowid']}",
+        "citation_text": f"SQLite table {table_name} rowid {rowid}",
         "source_locator": {
             "locator_type": "sqlite-table-row",
             "table": table_name,
-            "rowid": int(row["rowid"]),
+            "rowid": int(rowid),
             "columns": selected,
         },
     }

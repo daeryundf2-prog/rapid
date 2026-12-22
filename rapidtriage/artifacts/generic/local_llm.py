@@ -211,7 +211,7 @@ def collect_local_llm_sqlite_prompt_candidates(
                         "product_hint": product,
                         "source_table": table_name,
                         "source_index": emitted - 1,
-                        "rowid": row["rowid"],
+                        "rowid": row["__rapid_rowid__"],
                         "source_kind": "sqlite-row",
                         "role_hint": role_hint,
                         "direction": direction,
