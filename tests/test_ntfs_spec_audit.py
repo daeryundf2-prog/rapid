@@ -608,5 +608,13 @@ class AlternateStreamTests(unittest.TestCase):
         self.assertEqual((details["source_size"], details["source_hashes"]), (len(content), {"sha256": hashlib.sha256(content).hexdigest()}))
 
 
+    def test_download_address_is_not_cut(self) -> None:
+        """[MS-FSCC] 5.6.1: Zone.Identifier is a text of key=value lines; it sets no length for the values."""
+        url = "https://bucket.s3.amazonaws.com/report.docx?X-Amz-Security-Token=" + "A" * 3_000 + "&X-Amz-Signature=" + "b" * 64
+        referrer = "https://drive.example/share?id=" + "c" * 2_000
+        details = self.live_row(f"[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl={referrer}\r\nHostUrl={url}\r\n".encode(), "Zone.Identifier")
+        self.assertEqual((details["zone_id"], details["referrer_url"], details["host_url"]), ("3", referrer, url))
+
+
 if __name__ == "__main__":
     unittest.main()
