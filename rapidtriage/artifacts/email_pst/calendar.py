@@ -123,11 +123,11 @@ def parse_ics_time(value: str, params: Mapping[str, str]) -> tuple[str, bool, st
             return dt.datetime.strptime(text[:8], "%Y%m%d").date().isoformat(), True, "", "all-day"
         except ValueError:
             return "", True, "", ""
-    match = re.fullmatch(r"(\d{8})T(\d{6})(Z?)", text)
+    match = re.fullmatch(r"(\d{8})T(\d{6})(Z?)", re.sub(r"60(Z?)$", r"59\1", text))
     if not match:
         return "", False, "", ""
     try:
-        moment = dt.datetime.strptime(match.group(1) + re.sub(r"60$", "59", match.group(2)), "%Y%m%d%H%M%S")
+        moment = dt.datetime.strptime(match.group(1) + match.group(2), "%Y%m%d%H%M%S")
     except ValueError:
         return "", False, "", ""
     if match.group(3):
