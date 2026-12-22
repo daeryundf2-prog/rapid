@@ -35,7 +35,6 @@ from .kakao import (
 )
 from .readiness import (
     register_commercial_readiness_command,
-    register_confidence_commands,
 )
 from .run import register_run_command, register_run_control_commands
 from .scan import (
@@ -50,6 +49,7 @@ from .system import (
     register_web_command,
 )
 from .validation import (
+    register_reproducibility_command,
     register_trusted_diff_commands,
     register_validation_package_commands,
 )
@@ -143,7 +143,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_validation_package_commands(sub)
     register_commercial_readiness_command(sub)
     register_trusted_diff_commands(sub)
-    register_confidence_commands(sub)
+    register_reproducibility_command(sub)
     register_case_catalog_command(sub)
     register_case_report_commands(sub)
     register_plugin_commands(sub)

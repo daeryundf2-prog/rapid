@@ -86,36 +86,3 @@ def register_commercial_readiness_command(sub: argparse._SubParsersAction) -> No
     )
     commercial_readiness.add_argument("--strict", action="store_true", help="Exit non-zero when commercial gaps remain")
     commercial_readiness.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-
-def register_confidence_commands(sub: argparse._SubParsersAction) -> None:
-    """confidence-dashboard, parser-explainability and reproducibility-kit."""
-    confidence_dashboard = sub.add_parser(
-        "confidence-dashboard",
-        help="Summarize report-grade, validation-required, triage, and unsupported result counts",
-        description="Build an evidence confidence dashboard from a completed run",
-    )
-    confidence_dashboard.add_argument("run_output", help="Completed run output directory or rapidtriage-run-summary.json")
-    confidence_dashboard.add_argument("--output", help="Optional JSON output path")
-    confidence_dashboard.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-    parser_explainability = sub.add_parser(
-        "parser-explainability",
-        help="Export parser/source/provenance explanations for run records",
-        description="Build a parser explainability report for source path, parser version, hashes, offsets, and validation state",
-    )
-    parser_explainability.add_argument("run_output", help="Completed run output directory or rapidtriage-run-summary.json")
-    parser_explainability.add_argument("--output", help="Optional JSON output path")
-    parser_explainability.add_argument("--markdown-output", help="Optional Markdown output path")
-    parser_explainability.add_argument("--limit", type=int, default=500, help="Maximum records to include")
-    parser_explainability.add_argument("--json", action="store_true", help="Print machine-readable JSON")
-
-    reproducibility = sub.add_parser(
-        "reproducibility-kit",
-        help="Compare two completed runs for same-input/same-output reproducibility",
-        description="Build a reproducibility kit with canonical output hashes and per-output diffs",
-    )
-    reproducibility.add_argument("--baseline-run", required=True, help="Baseline run directory or summary JSON")
-    reproducibility.add_argument("--candidate-run", required=True, help="Candidate run directory or summary JSON")
-    reproducibility.add_argument("--output-dir", required=True, help="Directory for reproducibility JSON/Markdown outputs")
-    reproducibility.add_argument("--json", action="store_true", help="Print machine-readable JSON")

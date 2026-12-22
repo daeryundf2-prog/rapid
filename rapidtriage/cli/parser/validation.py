@@ -222,3 +222,16 @@ def register_trusted_diff_commands(sub: argparse._SubParsersAction) -> None:
         help="Replace an existing attached validation diff with the same NAME",
     )
     run_attach_validation_diff.add_argument("--json", action="store_true", help="Print machine-readable JSON")
+
+
+def register_reproducibility_command(sub: argparse._SubParsersAction) -> None:
+    """reproducibility-kit."""
+    reproducibility = sub.add_parser(
+        "reproducibility-kit",
+        help="Compare two completed runs for same-input/same-output reproducibility",
+        description="Build a reproducibility kit with canonical output hashes and per-output diffs",
+    )
+    reproducibility.add_argument("--baseline-run", required=True, help="Baseline run directory or summary JSON")
+    reproducibility.add_argument("--candidate-run", required=True, help="Candidate run directory or summary JSON")
+    reproducibility.add_argument("--output-dir", required=True, help="Directory for reproducibility JSON/Markdown outputs")
+    reproducibility.add_argument("--json", action="store_true", help="Print machine-readable JSON")

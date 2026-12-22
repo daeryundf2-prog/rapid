@@ -141,8 +141,6 @@ class RapidTriageOpsTests(unittest.TestCase):
         self.assertIn("--reference-output", commands["cross-tool-validate"].format_help())
         self.assertIn("image-workflow-validate", commands)
         self.assertIn("--item-number", commands["image-workflow-validate"].format_help())
-        self.assertIn("confidence-dashboard", commands)
-        self.assertIn("parser-explainability", commands)
         self.assertIn("reproducibility-kit", commands)
         self.assertIn("enterprise-policy", commands)
         self.assertIn("case-backup", commands)
@@ -4674,14 +4672,11 @@ class RapidTriageOpsTests(unittest.TestCase):
             self.assertTrue(payload["commercial_grade_evidence"])
             self.assertTrue(output.is_file())
 
-    def test_confidence_explainability_and_reproducibility_commands(self) -> None:
+    def test_reproducibility_kit_compares_run_outputs(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
             artifacts = root / "artifacts.json"
             summary = root / "rapidtriage-run-summary.json"
-            dashboard = root / "confidence.json"
-            explain_json = root / "explain.json"
-            explain_md = root / "explain.md"
             repro_dir = root / "repro"
             artifacts.write_text(
                 json.dumps(
@@ -4735,20 +4730,7 @@ class RapidTriageOpsTests(unittest.TestCase):
                 encoding="utf-8",
             )
 
-            stdout = io.StringIO()
-            with contextlib.redirect_stdout(stdout):
-                dashboard_exit = main(["confidence-dashboard", str(summary), "--output", str(dashboard), "--json"])
             with contextlib.redirect_stdout(io.StringIO()):
-                explain_exit = main(
-                    [
-                        "parser-explainability",
-                        str(summary),
-                        "--output",
-                        str(explain_json),
-                        "--markdown-output",
-                        str(explain_md),
-                    ]
-                )
                 repro_exit = main(
                     [
                         "reproducibility-kit",
@@ -4761,16 +4743,7 @@ class RapidTriageOpsTests(unittest.TestCase):
                     ]
                 )
 
-            self.assertEqual(dashboard_exit, 0)
-            self.assertEqual(explain_exit, 0)
             self.assertEqual(repro_exit, 0)
-            payload = json.loads(stdout.getvalue())
-            self.assertEqual(payload["summary"]["confidence_counts"]["report-grade"], 1)
-            self.assertEqual(payload["summary"]["confidence_counts"]["needs-validation"], 1)
-            self.assertTrue(dashboard.is_file())
-            explain = json.loads(explain_json.read_text(encoding="utf-8"))
-            self.assertEqual(explain["summary"]["entry_count"], 2)
-            self.assertTrue(explain_md.is_file())
             repro = json.loads((repro_dir / "rapidtriage-reproducibility-kit.json").read_text(encoding="utf-8"))
             self.assertEqual(repro["status"], "reproducible")
             self.assertEqual(repro["summary"]["diff_count"], 0)

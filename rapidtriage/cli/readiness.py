@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 
 from ..core.commercial_readiness import (
         CommercialReadinessError,
@@ -13,12 +12,6 @@ from ..core.commercial_readiness import (
         parse_item_range,
         write_known_answer_manifest_template,
         write_known_answer_template_batches,
-)
-from ..core.confidence import (
-        ConfidenceDashboardError,
-        build_confidence_dashboard,
-        build_parser_explainability,
-        build_reproducibility_kit,
 )
 from .helpers import (
     compact_commercial_readiness_payload,
@@ -175,83 +168,9 @@ def handle_commercial_readiness(args: argparse.Namespace, parser: argparse.Argum
 
 
 
-def handle_confidence_dashboard(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        try:
-            payload = build_confidence_dashboard(
-                resolved_path(args.run_output),
-                output=optional_path(args.output),
-            )
-        except (ConfidenceDashboardError, OSError, json.JSONDecodeError) as exc:
-            parser.error(str(exc))
-        if args.json:
-            print_json(payload)
-        else:
-            counts = payload["summary"]["confidence_counts"]
-            print("RapidTriage evidence confidence dashboard")
-            print(f"Status: {payload['status']}")
-            print(
-                "Counts: "
-                f"report-grade={counts['report-grade']} "
-                f"needs-validation={counts['needs-validation']} "
-                f"triage={counts['triage']} unsupported={counts['unsupported']}"
-            )
-            if payload.get("output"):
-                print(f"Saved dashboard: {payload['output']}")
-        return 0
-
-
-
-def handle_parser_explainability(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        try:
-            payload = build_parser_explainability(
-                resolved_path(args.run_output),
-                output=optional_path(args.output),
-                markdown_output=optional_path(args.markdown_output),
-                limit=args.limit,
-            )
-        except (ConfidenceDashboardError, OSError, json.JSONDecodeError) as exc:
-            parser.error(str(exc))
-        if args.json:
-            print_json(payload)
-        else:
-            print("RapidTriage parser explainability")
-            print(f"Entries: {payload['summary']['entry_count']}")
-            print(f"Incomplete: {payload['summary']['incomplete_count']}")
-            if payload.get("output"):
-                print(f"Saved JSON: {payload['output']}")
-            if payload.get("markdown_output"):
-                print(f"Saved Markdown: {payload['markdown_output']}")
-        return 0
-
-
-
-def handle_reproducibility_kit(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        try:
-            payload = build_reproducibility_kit(
-                baseline_run=resolved_path(args.baseline_run),
-                candidate_run=resolved_path(args.candidate_run),
-                output_dir=resolved_path(args.output_dir),
-            )
-        except (ConfidenceDashboardError, OSError, json.JSONDecodeError) as exc:
-            parser.error(str(exc))
-        if args.json:
-            print_json(payload)
-        else:
-            print("RapidTriage reproducibility kit")
-            print(f"Status: {payload['status']}")
-            print(f"Diff count: {payload['summary']['diff_count']}")
-            print(f"Saved JSON: {payload['outputs']['json']}")
-            print(f"Saved Markdown: {payload['outputs']['markdown']}")
-        return 0
-
-
-
 __all__ = ["HANDLERS"]
 
 
 HANDLERS = {
     "commercial-readiness": handle_commercial_readiness,
-    "confidence-dashboard": handle_confidence_dashboard,
-    "parser-explainability": handle_parser_explainability,
-    "reproducibility-kit": handle_reproducibility_kit,
 }

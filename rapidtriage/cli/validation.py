@@ -13,6 +13,7 @@ from ..core.cross_tool import (
 )
 from ..core.e01 import build_image_workflow_trusted_diff
 from ..core.known_answer_qc import run_known_answer_qc
+from ..core.reproducibility import ReproducibilityError, build_reproducibility_kit
 from ..core.run_validation import (
         RunValidationAttachmentError,
         attach_validation_diff_outputs,
@@ -260,6 +261,27 @@ def handle_run_attach_validation_diff(args: argparse.Namespace, parser: argparse
 
 
 
+def handle_reproducibility_kit(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
+        try:
+            payload = build_reproducibility_kit(
+                baseline_run=resolved_path(args.baseline_run),
+                candidate_run=resolved_path(args.candidate_run),
+                output_dir=resolved_path(args.output_dir),
+            )
+        except (ReproducibilityError, OSError, json.JSONDecodeError) as exc:
+            parser.error(str(exc))
+        if args.json:
+            print_json(payload)
+        else:
+            print("RapidTriage reproducibility kit")
+            print(f"Status: {payload['status']}")
+            print(f"Diff count: {payload['summary']['diff_count']}")
+            print(f"Saved JSON: {payload['outputs']['json']}")
+            print(f"Saved Markdown: {payload['outputs']['markdown']}")
+        return 0
+
+
+
 __all__ = ["HANDLERS"]
 
 
@@ -272,4 +294,5 @@ HANDLERS = {
     "image-workflow-validate": handle_image_workflow_validate,
     "usn-state-replay-template": handle_usn_state_replay_template,
     "run-attach-validation-diff": handle_run_attach_validation_diff,
+    "reproducibility-kit": handle_reproducibility_kit,
 }
