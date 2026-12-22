@@ -192,13 +192,14 @@ class NativeImageError(RuntimeError):
 
 
 EWF_SIGNATURE = b"EVF\x09\x0d\x0a\xff\x00"
+EWF2_SIGNATURE = b"EVF2\r\n\x81\x00"
 GPT_SIGNATURE = b"EFI PART"
 
 
 def is_ewf_file(path: Path) -> bool:
     try:
         with Path(path).open("rb") as handle:
-            return handle.read(8) == EWF_SIGNATURE
+            return handle.read(8) in (EWF_SIGNATURE, EWF2_SIGNATURE)
     except OSError:
         return False
 

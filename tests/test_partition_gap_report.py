@@ -231,6 +231,18 @@ class ReportedRangeTests(unittest.TestCase):
             [(4096, 200, 4196)],
         )
 
+    def test_ex01_container_is_never_read_as_a_raw_disk(self) -> None:
+        """EWF version 2 (libyal, EWF2 format specification 3.1): an Ex01 file starts with 45 56 46 32 0D 0A 81 00."""
+        image = self.root / "disk.Ex01"
+        data = _mbr_image(300, part_start=100, part_count=50)
+        data[:8] = b"EVF2\r\n\x81\x00"
+        data[10 * SECTOR] = 0xFF
+        image.write_bytes(data)
+        self.assertTrue(e01_native.media.is_ewf_file(image))
+        facts = self.facts(image, [{"start_sector": 100, "sector_count": 50, "sector_size_bytes": SECTOR}])
+        self.assertEqual((facts["gaps"], facts["lines"]), ([], []))
+        self.assertTrue(facts["error"])
+
 
 if __name__ == "__main__":
     unittest.main()
