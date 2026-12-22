@@ -57,6 +57,15 @@ class CrashReportFileTests(unittest.TestCase):
         limited = crash.list_crash_reports(output_dir=self.root, limit=2)
         self.assertEqual([report["api_path"] for report in limited["reports"]], ["/api/3", "/api/2"])
 
+    def test_a_damaged_report_does_not_hide_the_others(self) -> None:
+        written = crash.write_crash_report(ValueError("x"), output_dir=self.root)
+        for data in (b'{"a": "\xff"}', b"[1]", b'{"cut'):
+            (self.root / "crash-20240101T000000Z-00000000.json").write_bytes(data)
+            with self.subTest(data=data):
+                self.assertEqual([report["crash_id"] for report in crash.list_crash_reports(output_dir=self.root)["reports"]], [written["crash_id"]])
+                with self.assertRaises(FileNotFoundError):
+                    crash.read_crash_report("crash-20240101T000000Z-00000000", output_dir=self.root)
+
     def test_only_a_report_id_opens_a_file(self) -> None:
         self.old(1)
         (self.root / "crash-20200102T000000Z-00000002.json").write_text("{cut", encoding="utf-8")
