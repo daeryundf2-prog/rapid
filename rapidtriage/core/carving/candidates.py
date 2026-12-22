@@ -273,6 +273,48 @@ def carve_buffer(
     return sorted(entries, key=lambda item: (str(item["source_path"]), int(item["offset"])))
 
 
+_RECOVERY_BY_STATUS: dict[str, tuple[str, str, str, str]] = {
+    STATUS_FOOTER_VALIDATED: (
+        CANDIDATE_KIND_CARVED,
+        VALIDATION_VALIDATED,
+        "signature-footer",
+        "Validated at signature level only; internal structure and "
+        "content integrity are not verified.",
+    ),
+    STATUS_LENGTH_FIELD: (
+        CANDIDATE_KIND_CARVED,
+        VALIDATION_VALIDATED,
+        "length-field",
+        "Boundary derived from the format's declared length field; "
+        "internal page structure is not verified.",
+    ),
+    STATUS_TEXT_BOUNDARY: (
+        CANDIDATE_KIND_CARVED,
+        VALIDATION_PARTIAL,
+        "text-boundary",
+        "Header block validated; the end is the first NUL byte or the next "
+        "message separator, so the body may be cut short or include trailing text.",
+    ),
+    **dict.fromkeys(
+        (STATUS_BOUNDED_NO_FOOTER, STATUS_LENGTH_FIELD_TRUNCATED),
+        (
+            CANDIDATE_KIND_PARTIAL_CORRUPT,
+            VALIDATION_PARTIAL,
+            "signature-footer",
+            "Declared length or footer extends beyond the bounded scan "
+            "window; the candidate may be truncated or a false positive.",
+        ),
+    ),
+}
+_UNVERIFIED_RECOVERY = (
+    CANDIDATE_KIND_CARVED,
+    VALIDATION_UNVERIFIED,
+    "header-only-bounded",
+    "No footer or length field bounds this format; the candidate "
+    "is bounded only by max_carve_bytes and needs manual validation.",
+)
+
+
 def carved_recovery_record(
     status: str,
     *,
@@ -283,90 +325,21 @@ def carved_recovery_record(
     rejection: str | None = None,
 ) -> dict[str, object]:
     if status == STATUS_REJECTED:
-        return build_recovery_record(
-            CANDIDATE_KIND_CARVED,
-            confidence=CONFIDENCE_LOW,
-            validation_status=VALIDATION_REJECTED,
-            deletion_state="unallocated-candidate",
-            source_path=str(source_path),
-            source_offset=offset,
-            boundary_method="signature-header",
-            signature_type=signature.kind,
-            limitation=f"Header signature matched but structural validation rejected the candidate: {rejection}.",
-        )
-    if status == STATUS_FOOTER_VALIDATED:
-        return build_recovery_record(
-            CANDIDATE_KIND_CARVED,
-            confidence=CONFIDENCE_HIGH,
-            validation_status=VALIDATION_VALIDATED,
-            deletion_state="unallocated-candidate",
-            source_path=str(source_path),
-            source_offset=offset,
-            boundary_method=boundary_method or "signature-footer",
-            signature_type=signature.kind,
-            limitation=(
-                "Validated at signature level only; internal structure and "
-                "content integrity are not verified."
-            ),
-        )
-    if status == STATUS_LENGTH_FIELD:
-        return build_recovery_record(
-            CANDIDATE_KIND_CARVED,
-            confidence=CONFIDENCE_HIGH,
-            validation_status=VALIDATION_VALIDATED,
-            deletion_state="unallocated-candidate",
-            source_path=str(source_path),
-            source_offset=offset,
-            boundary_method=boundary_method or "length-field",
-            signature_type=signature.kind,
-            limitation=(
-                "Boundary derived from the format's declared length field; "
-                "internal page structure is not verified."
-            ),
-        )
-    if status == STATUS_TEXT_BOUNDARY:
-        return build_recovery_record(
-            CANDIDATE_KIND_CARVED,
-            confidence=CONFIDENCE_MEDIUM,
-            validation_status=VALIDATION_PARTIAL,
-            deletion_state="unallocated-candidate",
-            source_path=str(source_path),
-            source_offset=offset,
-            boundary_method=boundary_method or "text-boundary",
-            signature_type=signature.kind,
-            limitation=(
-                "Header block validated; the end is the first NUL byte or the next "
-                "message separator, so the body may be cut short or include trailing text."
-            ),
-        )
-    if status in (STATUS_BOUNDED_NO_FOOTER, STATUS_LENGTH_FIELD_TRUNCATED):
-        return build_recovery_record(
-            CANDIDATE_KIND_PARTIAL_CORRUPT,
-            confidence=CONFIDENCE_MEDIUM if status == STATUS_LENGTH_FIELD_TRUNCATED else CONFIDENCE_LOW,
-            validation_status=VALIDATION_PARTIAL,
-            deletion_state="unallocated-candidate",
-            source_path=str(source_path),
-            source_offset=offset,
-            boundary_method=boundary_method or "signature-footer",
-            signature_type=signature.kind,
-            limitation=(
-                "Declared length or footer extends beyond the bounded scan "
-                "window; the candidate may be truncated or a false positive."
-            ),
-        )
+        kind, validation, boundary = CANDIDATE_KIND_CARVED, VALIDATION_REJECTED, "signature-header"
+        limitation = f"Header signature matched but structural validation rejected the candidate: {rejection}."
+    else:
+        kind, validation, default_boundary, limitation = _RECOVERY_BY_STATUS.get(status, _UNVERIFIED_RECOVERY)
+        boundary = boundary_method or default_boundary
     return build_recovery_record(
-        CANDIDATE_KIND_CARVED,
-        confidence=CONFIDENCE_LOW,
-        validation_status=VALIDATION_UNVERIFIED,
+        kind,
+        confidence=_status_confidence(status),
+        validation_status=validation,
         deletion_state="unallocated-candidate",
         source_path=str(source_path),
         source_offset=offset,
-        boundary_method=boundary_method or "header-only-bounded",
+        boundary_method=boundary,
         signature_type=signature.kind,
-        limitation=(
-            "No footer or length field bounds this format; the candidate "
-            "is bounded only by max_carve_bytes and needs manual validation."
-        ),
+        limitation=limitation,
     )
 
 

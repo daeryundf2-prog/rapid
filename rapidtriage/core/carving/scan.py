@@ -18,6 +18,19 @@ SCAN_OVERLAP_BYTES = 4096
 MAX_UNCOUNTED_REJECTIONS_PER_KIND = 2_000
 
 
+def _read_probe(handle, buffer: bytes, base: int, offset: int, size: int, read_limit: int) -> bytes:
+    """``size`` header bytes at file ``offset``; ``buffer`` holds the bytes from ``base`` on."""
+    local = offset - base
+    if local >= 0 and local + size <= len(buffer):
+        return buffer[local : local + size]
+    handle_position = handle.tell()
+    try:
+        handle.seek(offset)
+        return handle.read(min(size, max(0, read_limit - offset)))
+    finally:
+        handle.seek(handle_position)
+
+
 def _scan_source(
     path: Path,
     *,
@@ -111,16 +124,7 @@ def _scan_source(
                 key = (offset, signature.probe_bytes)
                 probe = probes.get(key)
                 if probe is None:
-                    local = offset - base
-                    if local >= 0 and local + signature.probe_bytes <= len(buffer):
-                        probe = buffer[local : local + signature.probe_bytes]
-                    else:
-                        handle_position = handle.tell()
-                        try:
-                            handle.seek(offset)
-                            probe = handle.read(min(signature.probe_bytes, max(0, read_limit - offset)))
-                        finally:
-                            handle.seek(handle_position)
+                    probe = _read_probe(handle, buffer, base, offset, signature.probe_bytes, read_limit)
                     probes = {key: probe}
                 # Building a candidate seeks to its offset and reads its window;
                 # the scan resumes from the chunk position afterwards (without
