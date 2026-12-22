@@ -158,6 +158,66 @@ class WindowsArtifactComparisonTests(DatasetCase):
         self.assertEqual({item[0] for item in self.mismatches(shifted, "record_field_comparison")}, {"event_created_at"})
 
 
+class RecordJoinTests(DatasetCase):
+    """A record is compared with the same record of the other tool, whatever number or key it shares with its neighbours.
+
+    EventRecordID is the number a record got in the log of its channel (Windows event schema, SystemPropertiesType), an ESE
+    row id counts within one table, and a registry key holds any number of values (Windows "Structure of the Registry"),
+    so none of them names a row alone.
+    """
+
+    def compare_rows(self, rapid: list[dict[str, object]], reference: list[dict[str, object]], section: str) -> dict[str, object]:
+        result = compare_datasets(self.load("rapid.json", json.dumps(rapid)), self.load("reference.json", json.dumps(reference)), min_overlap=0.8)
+        self.assertEqual(result["input_quality"]["blockers"], [])
+        return result[section]
+
+    @staticmethod
+    def event(channel: str, number: int, user: str, **extra: object) -> dict[str, object]:
+        return {"channel": channel, "event_record_id": number, "event_id": 4624, "provider_name": "P",
+                "event_created_at": f"2024-01-0{number}T00:00:00Z", "event_data": {"User": user}, **extra}
+
+    def test_a_changed_value_is_found_behind_a_row_with_the_same_number_or_key(self) -> None:
+        def ese(table: str, sent: int) -> dict[str, object]:
+            return {"ese_family": "srum", "table_name": table, "row_id": 1, "bytes_sent": sent}
+
+        def value(name: str, data: str) -> dict[str, object]:
+            return {"KeyPath": "HKLM\\Software\\Run", "ValueName": name, "ValueData": data}
+
+        for section, first, original, changed, field in (
+            ("ese_field_comparison", ese("app", 20), ese("net", 10), ese("net", 777), "bytes_sent"),
+            ("record_field_comparison", self.event("Application", 5, "x"), self.event("Security", 5, "kim"), self.event("Security", 5, "lee"), "event_data:user"),
+            ("registry_field_comparison", value("a", "1"), value("b", "2"), value("b", "EVIL"), "value_data"),
+        ):
+            for order in (1, -1):
+                with self.subTest(section=section, order=order):
+                    self.assertEqual(self.compare_rows([first, original], [first, original][::order], section)["mismatch_count"], 0)
+                    different = self.compare_rows([first, original], [first, changed][::order], section)
+                    self.assertEqual([item["field"] for item in different["mismatch_samples"]], [field])
+
+    def test_row_order_and_a_missing_row_are_no_mismatch(self) -> None:
+        rows = [self.event("Security", number, f"u{number}") for number in range(1, 6)]
+        for reference in (rows[::-1], rows[:0:-1], [self.event("Security", 9, "extra"), *rows[1:]]):
+            with self.subTest(reference=len(reference)):
+                compared = self.compare_rows(rows, reference, "record_field_comparison")
+                self.assertEqual((compared["mismatch_count"], compared["mismatch_samples"]), (0, []))
+                self.assertEqual(compared["common_record_count"], sum(row in rows for row in reference))
+
+    def test_rows_that_only_share_a_key_are_still_compared(self) -> None:
+        def run(time: str) -> dict[str, object]:
+            return {"artifact_family": "shimcache", "executable_path": "C:\\x.exe", "timestamp": time, "source_path": f"row {time}"}
+
+        section = "execution_artifact_field_comparison"
+        same = self.compare([run("t1"), run("t2")], [run("t2"), run("t1")])[section]
+        self.assertEqual((same["common_record_count"], same["mismatch_count"]), (2, 0))
+        different = self.compare([run("t1"), run("t2")], [run("t2"), run("t9")])[section]
+        self.assertEqual([(m["rapid_value"], m["reference_value"]) for m in different["mismatch_samples"]], [("t1", "t9")])
+        # WHY: two tools that number the same event records differently share no number, and that evidence must not pass as compared.
+        renumbered = compare_datasets(
+            self.load("rapid.json", json.dumps([{"event_record_id": n, "event_id": 1, "provider_name": "P"} for n in (1, 2)])),
+            self.load("reference.json", json.dumps([{"event_record_id": n, "event_id": 1, "provider_name": "P"} for n in (11, 12)])), min_overlap=0.0)
+        self.assertEqual({item[0] for item in self.mismatches(renumbered, "record_field_comparison")}, {"event_record_id"})
+
+
 class RowReadingTests(DatasetCase):
     def test_same_rows_from_every_format(self) -> None:
         rows = [{"path": "C:/\ud55c\uae00.txt", "record_id": "1"}, {"path": "C:/b,\"q\".txt", "record_id": "2"}]

@@ -2,9 +2,21 @@
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable, Mapping, Sequence
 
 from .limits import MAX_FIELD_MISMATCH_SAMPLES
+
+
+class FieldIndex(dict[str, dict[str, str]]):
+    """Key variant to the fields of the first row that has it; ``rows`` keeps every row of a key.
+
+    ``rows`` holds ``(position of the key among the row's variants, fields)``; one fields object is one row.
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows: dict[str, list[tuple[int, dict[str, str]]]] = {}
 
 
 def build_field_index(
@@ -14,9 +26,9 @@ def build_field_index(
     key_variants: Callable[[Mapping[str, object]], list[str]],
     normalized_fields: Callable[[Mapping[str, object]], dict[str, str]],
     signal: Callable[[Mapping[str, object]], bool] | None = None,
-) -> dict[str, dict[str, str]]:
+) -> FieldIndex:
     """Map every key variant of the first ``limit`` rows to that row's normalized fields; the first row wins."""
-    index: dict[str, dict[str, str]] = {}
+    index = FieldIndex()
     for row in rows[:limit]:
         if signal is not None and not signal(row):
             continue
@@ -25,8 +37,9 @@ def build_field_index(
             continue
         fields = normalized_fields(row)
         if fields:
-            for key in keys:
+            for position, key in enumerate(keys):
                 index.setdefault(key, fields)
+                index.rows.setdefault(key, []).append((position, fields))
     return index
 
 
@@ -34,53 +47,98 @@ def field_indexes(
     rapid_dataset: Mapping[str, object],
     reference_dataset: Mapping[str, object],
     index_key: str,
-) -> tuple[Mapping[str, object], Mapping[str, object]]:
+) -> tuple[FieldIndex, FieldIndex]:
     rapid_index = rapid_dataset.get(index_key)
     reference_index = reference_dataset.get(index_key)
     return (
-        rapid_index if isinstance(rapid_index, Mapping) else {},
-        reference_index if isinstance(reference_index, Mapping) else {},
+        rapid_index if isinstance(rapid_index, FieldIndex) else FieldIndex(),
+        reference_index if isinstance(reference_index, FieldIndex) else FieldIndex(),
     )
 
 
-def fields_at(index: Mapping[str, object], key: str) -> Mapping[str, object]:
-    fields = index.get(key)
-    return fields if isinstance(fields, Mapping) else {}
+RecordPair = tuple[str, Mapping[str, str], Mapping[str, str]]
 
 
-def common_record_keys(
-    rapid_index: Mapping[str, object],
-    reference_index: Mapping[str, object],
+def common_record_pairs(
+    rapid_index: FieldIndex,
+    reference_index: FieldIndex,
     identity_fields: Sequence[str],
-) -> tuple[list[str], list[str]]:
-    """Return all shared key variants and the first variant of each distinct record."""
-    common_key_variants = sorted(set(rapid_index) & set(reference_index))
-    common_keys: list[str] = []
-    seen_identity: set[str] = set()
-    for key in common_key_variants:
-        rapid_fields = fields_at(rapid_index, key)
-        reference_fields = fields_at(reference_index, key)
-        identity = str(
-            next(
-                (
-                    value
-                    for field in identity_fields
-                    if (value := rapid_fields.get(field) or reference_fields.get(field))
-                ),
-                key,
-            )
-        )
-        if identity in seen_identity:
-            continue
-        seen_identity.add(identity)
-        common_keys.append(key)
-    return common_key_variants, common_keys
+) -> tuple[list[str], list[RecordPair]]:
+    """Return all shared key variants and one ``(key, rapid fields, reference fields)`` per shared record.
+
+    A key that names one row on each side joins these two rows. A key that several rows share (a record number used by
+    two channels, a registry key with many values) joins only rows that are still alone: rows that agree first, then
+    rows with the same ``identity_fields``, then rows of which one side has no identity, in row order.
+    """
+    shared = sorted(set(rapid_index.rows) & set(reference_index.rows))
+    pairs: list[RecordPair] = []
+    joined: set[tuple[int, int]] = set()
+    used: set[int] = set()
+
+    def join(key: str, rapid_fields: Mapping[str, str], reference_fields: Mapping[str, str]) -> None:
+        pair = (id(rapid_fields), id(reference_fields))
+        if pair not in joined:
+            joined.add(pair)
+            used.update(pair)
+            pairs.append((key, rapid_fields, reference_fields))
+
+    ambiguous: list[str] = []
+    for key in sorted(shared, key=lambda item: (rapid_index.rows[item][0][0], item)):
+        rapid_rows, reference_rows = rapid_index.rows[key], reference_index.rows[key]
+        if len(rapid_rows) == 1 and len(reference_rows) == 1:
+            join(key, rapid_rows[0][1], reference_rows[0][1])
+        else:
+            ambiguous.append(key)
+    for key in ambiguous:
+        rapid_left = [fields for _, fields in rapid_index.rows[key] if id(fields) not in used]
+        reference_left = [fields for _, fields in reference_index.rows[key] if id(fields) not in used]
+        for rapid_fields, reference_fields in _join_rows_of_one_key(rapid_left, reference_left, identity_fields):
+            join(key, rapid_fields, reference_fields)
+    if shared and not pairs:
+        # WHY: rows that share a key must never leave the evidence comparison without any field compared.
+        join(shared[0], rapid_index[shared[0]], reference_index[shared[0]])
+    pairs.sort(key=lambda pair: pair[0])
+    return shared, pairs
+
+
+def _join_rows_of_one_key(
+    rapid_rows: list[dict[str, str]],
+    reference_rows: list[dict[str, str]],
+    identity_fields: Sequence[str],
+) -> list[tuple[dict[str, str], dict[str, str]]]:
+    if not rapid_rows or not reference_rows:
+        return []
+    both = sorted(set().union(*rapid_rows) & set().union(*reference_rows))
+    identity = [field for field in identity_fields if field in both]
+    found: list[tuple[dict[str, str], dict[str, str]]] = []
+    for names in (both, identity):
+        waiting: dict[tuple[str, ...], deque[dict[str, str]]] = {}
+        for fields in reference_rows:
+            waiting.setdefault(tuple(fields.get(name, "") for name in names), deque()).append(fields)
+        rapid_left = []
+        for fields in rapid_rows:
+            values = tuple(fields.get(name, "") for name in names)
+            if waiting.get(values) and (names is both or any(values)):
+                found.append((fields, waiting[values].popleft()))
+            else:
+                rapid_left.append(fields)
+        taken = {id(fields) for _, fields in found}
+        rapid_rows, reference_rows = rapid_left, [fields for fields in reference_rows if id(fields) not in taken]
+
+    named: deque[dict[str, str]] = deque()
+    nameless: deque[dict[str, str]] = deque()
+    for fields in reference_rows:
+        (named if any(fields.get(name) for name in identity) else nameless).append(fields)
+    for fields in rapid_rows:
+        if nameless:
+            found.append((fields, nameless.popleft()))
+        elif named and not any(fields.get(name) for name in identity):
+            found.append((fields, named.popleft()))
+    return found
 
 
 def diff_common_fields(
-    rapid_index: Mapping[str, object],
-    reference_index: Mapping[str, object],
-    common_keys: Sequence[str],
+    pairs: Sequence[RecordPair],
     *,
     key_name: str,
     row_limit: int,
@@ -91,9 +149,7 @@ def diff_common_fields(
     missing_common_field_count = 0
     mismatch_samples: list[dict[str, object]] = []
     compared_fields: set[str] = set()
-    for key in common_keys[:row_limit]:
-        rapid_fields = fields_at(rapid_index, key)
-        reference_fields = fields_at(reference_index, key)
+    for key, rapid_fields, reference_fields in pairs[:row_limit]:
         field_names = set(rapid_fields) | set(reference_fields)
         compared_fields |= field_names
         for field_name in sorted(field_names):
@@ -127,7 +183,7 @@ def diff_common_fields(
         "field_match_ratio": round(match_count / compared_field_count, 4) if compared_field_count else 0.0,
         "compared_canonical_fields": sorted(compared_fields)[:500],
         "mismatch_samples": mismatch_samples,
-        "truncated": len(common_keys) > row_limit,
+        "truncated": len(pairs) > row_limit,
     }
 
 
@@ -141,16 +197,19 @@ def compare_ntfs_field_indexes(
     row_limit: int,
 ) -> dict[str, object]:
     rapid_index, reference_index = field_indexes(rapid_dataset, reference_dataset, index_key)
-    common_key_variants, common_keys = common_record_keys(
+    common_key_variants, pairs = common_record_pairs(
         rapid_index,
         reference_index,
-        ("record_number", "usn", "record_cursor", "row_id", "source_offset"),
+        (
+            "record_number", "usn", "record_cursor", "row_id", "source_offset", "source_record_id", "message_id",
+            "file_id", "group_name", "privilege_name",
+        ),
     )
     return {
         "mode": mode,
         "rapid_indexed_count": len(rapid_index),
         "reference_indexed_count": len(reference_index),
-        "common_record_count": len(common_keys),
+        "common_record_count": len(pairs),
         "common_key_variant_count": len(common_key_variants),
-        **diff_common_fields(rapid_index, reference_index, common_keys, key_name=key_name, row_limit=row_limit),
+        **diff_common_fields(pairs, key_name=key_name, row_limit=row_limit),
     }

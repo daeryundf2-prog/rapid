@@ -13,7 +13,7 @@ from .field_aliases import (
 )
 from .field_diff import (
     build_field_index,
-    common_record_keys,
+    common_record_pairs,
     diff_common_fields,
     field_indexes,
 )
@@ -126,17 +126,15 @@ def compare_record_fields(
     reference_dataset: Mapping[str, object],
 ) -> dict[str, object]:
     rapid_index, reference_index = field_indexes(rapid_dataset, reference_dataset, "record_field_index")
-    common_key_variants, common_keys = common_record_keys(rapid_index, reference_index, ("event_record_id",))
+    common_key_variants, pairs = common_record_pairs(rapid_index, reference_index, ("event_record_id",))
     return {
         "mode": "evtx-record-field-diff",
         "rapid_indexed_record_count": len(rapid_index),
         "reference_indexed_record_count": len(reference_index),
-        "common_record_count": len(common_keys),
+        "common_record_count": len(pairs),
         "common_record_key_variant_count": len(common_key_variants),
         **diff_common_fields(
-            rapid_index,
-            reference_index,
-            common_keys,
+            pairs,
             key_name="record_key",
             row_limit=MAX_RECORD_FIELD_DIFF_ROWS,
         ),
