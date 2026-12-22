@@ -1,0 +1,118 @@
+"""Third-party remote-control product and session hints."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+
+from .strings import IP_RE
+from .values import unique_preserve_order
+
+REMOTE_CONTROL_SCAN_LIMIT = 2 * 1024 * 1024
+REMOTE_CONTROL_TIMESTAMP_RE = re.compile(
+    r"(?P<timestamp>\d{4}[/-]\d{2}[/-]\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?)"
+)
+REMOTE_CONTROL_ID_RE = re.compile(
+    r"(?i)(?:remote\s*id|client\s*id|peer\s*id|desk\s*id|alias|id)\s*[:=#-]?\s*([A-Z0-9][A-Z0-9 _.-]{4,40})"
+)
+
+
+REMOTE_CONTROL_PRODUCTS = {
+    "anydesk": ("anydesk", "ad_svc.trace"),
+    "teamviewer": ("teamviewer", "connections_incoming", "tvnetwork"),
+    "rustdesk": ("rustdesk", "rustdesk.toml", "config/rustdesk"),
+    "chrome-remote-desktop": ("chrome remote desktop", "chromoting", "remoting_host"),
+    # R5 L2: LogMeIn (Pro/Central, Rescue, Hamachi) -- %ProgramData%\LogMeIn\*.log, LMIGuardian, Program Files\LogMeIn.
+    "logmein": ("logmein", "lmiguardian", "lmi_rescue", "lmirescue"),
+}
+
+
+def remote_control_session_profile(
+    product: str,
+    strings: Sequence[str],
+    urls: Sequence[str],
+    ips: Sequence[str],
+) -> dict[str, object]:
+    session_candidates: list[dict[str, object]] = []
+    remote_ids: list[str] = []
+    transfer_indicators: list[dict[str, object]] = []
+    timestamp_candidates: list[str] = []
+    product_terms = tuple(term.lower() for term in REMOTE_CONTROL_PRODUCTS.get(product, (product,)))
+    transfer_terms = ("file transfer", "download", "upload", "transferred", "sent file", "received file", "clipboard")
+    for value in strings[:300]:
+        lowered = value.lower()
+        timestamps = [match.group("timestamp") for match in REMOTE_CONTROL_TIMESTAMP_RE.finditer(value)]
+        for timestamp in timestamps:
+            if timestamp not in timestamp_candidates:
+                timestamp_candidates.append(timestamp)
+        for match in REMOTE_CONTROL_ID_RE.finditer(value):
+            candidate = " ".join(match.group(1).split()).strip(" .:-")
+            candidate = re.split(r"(?i)\s+(?:from|to|via|https?|session|connected|file|transfer)\b", candidate, maxsplit=1)[0]
+            if candidate and candidate.lower() not in {"session", "client", "remote", "peer"} and candidate not in remote_ids:
+                remote_ids.append(candidate)
+        line_ips = sorted(set(IP_RE.findall(value)))
+        line_urls = [url for url in urls if url in value][:5]
+        line_has_product = product in lowered or any(term and term in lowered for term in product_terms)
+        line_has_session = any(term in lowered for term in ("session", "connect", "connected", "incoming", "outgoing", "accept", "relay", "remote"))
+        line_has_transfer = any(term in lowered for term in transfer_terms)
+        if line_has_transfer:
+            transfer_indicators.append(
+                {
+                    "timestamp": timestamps[0] if timestamps else "",
+                    "text_preview": value[:240],
+                    "ip_candidates": line_ips[:5],
+                    "url_candidates": line_urls,
+                }
+            )
+        if line_has_product or line_has_session or timestamps or line_ips:
+            session_candidates.append(
+                {
+                    "timestamp": timestamps[0] if timestamps else "",
+                    "text_preview": value[:240],
+                    "ip_candidates": line_ips[:5],
+                    "url_candidates": line_urls,
+                    "has_transfer_terms": line_has_transfer,
+                    "confidence": "medium" if timestamps or line_ips else "low",
+                }
+            )
+        if len(session_candidates) >= 40:
+            break
+    return {
+        "profile_version": "third-party-remote-control-session-profile-v1",
+        "product": product,
+        "session_candidate_count": len(session_candidates),
+        "session_candidates": session_candidates,
+        "remote_id_candidates": remote_ids[:20],
+        "timestamp_candidates": timestamp_candidates[:40],
+        "ip_candidates": list(ips)[:50],
+        "url_candidates": list(urls)[:50],
+        "file_transfer_indicators": transfer_indicators[:20],
+        "values_are_candidates": True,
+        "validation_required": True,
+        "validation_guidance": (
+            "Session rows are string/log pivots. Validate product-specific log format, peer identity, transfer state, "
+            "and account attribution before reporting remote-control activity."
+        ),
+    }
+
+
+def remote_control_risk_flags(product: str, profile: Mapping[str, object]) -> list[str]:
+    flags = [f"remote-control:{product}"]
+    if profile.get("session_candidates"):
+        flags.append("remote-control-session-candidate")
+    if profile.get("remote_id_candidates"):
+        flags.append("remote-peer-id-candidate")
+    if profile.get("file_transfer_indicators"):
+        flags.append("remote-control-file-transfer-candidate")
+    if profile.get("ip_candidates"):
+        flags.append("remote-control-ip-candidate")
+    return unique_preserve_order(flags)
+
+
+def remote_control_product_for_path(path: Path) -> str:
+    lower = str(path).lower().replace("\\", "/")
+    for product, terms in REMOTE_CONTROL_PRODUCTS.items():
+        if any(term in lower for term in terms):
+            return product
+    return ""
