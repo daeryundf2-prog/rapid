@@ -317,6 +317,18 @@ class ReadinessCommandTests(_CliCase):
         pack.unlink()
         self.assertEqual(self.assess("--strict-external"), 2)
 
+    def test_a_pack_without_datasets_is_not_ready(self) -> None:
+        """User guide: batches are assessed "without silently skipping" one, alone or next to a ready batch."""
+        name = "rapidtriage-forensic-validation-pack.json"
+        self.write_json(f"empty/batch-001/{name}", {"datasets": []})
+        for flag in ("--strict-external", "--strict-commercial"):
+            with self.subTest(flag, batches="only an empty one"):
+                self.assertEqual(self.run_cli("forensic-validation-batches-assess", "--root-dir", self.dir / "empty", flag)[0], 2)
+        self.import_evidence(1, 2)
+        self.assertEqual(self.assess("--strict-external"), 0)
+        self.write_json(f"batches/batch-999/{name}", {"datasets": []})
+        self.assertEqual(self.assess("--strict-external"), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

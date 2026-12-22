@@ -61,6 +61,7 @@ def assess_forensic_validation_batches(root_dir: Path, *, output: Path | None = 
     ready_dataset_count = sum(int(item.get("ready_dataset_count") or 0) for item in assessments)
     external_ready_dataset_count = sum(int(item.get("external_ready_dataset_count") or 0) for item in assessments)
     commercial_ready_dataset_count = sum(int(item.get("commercial_ready_dataset_count") or 0) for item in assessments)
+    ready_for_commercial_grade = bool(assessments) and all(item["ready_for_commercial_grade"] for item in assessments)
     assessment_core: dict[str, object] = {
         "command": "forensic-validation-batches-assess",
         "profile_version": "forensic-validation-batches-assessment-v1",
@@ -70,9 +71,10 @@ def assess_forensic_validation_batches(root_dir: Path, *, output: Path | None = 
         "ready_dataset_count": ready_dataset_count,
         "external_ready_dataset_count": external_ready_dataset_count,
         "commercial_ready_dataset_count": commercial_ready_dataset_count,
-        "ready_for_validated_gate": bool(assessments) and ready_dataset_count == dataset_count,
-        "ready_for_external_validated_gate": bool(assessments) and external_ready_dataset_count == dataset_count,
-        "ready_for_commercial_grade": bool(assessments) and commercial_ready_dataset_count == dataset_count,
+        "ready_for_validated_gate": bool(assessments) and all(item["ready_for_validated_gate"] for item in assessments),
+        "ready_for_external_validated_gate": bool(assessments)
+        and all(item["ready_for_external_validated_gate"] for item in assessments),
+        "ready_for_commercial_grade": ready_for_commercial_grade,
         "batch_assessments": [
             {
                 "pack_path": item.get("pack_path"),
@@ -94,7 +96,7 @@ def assess_forensic_validation_batches(root_dir: Path, *, output: Path | None = 
                 if str(blocker)
             }
         ),
-        "commercial_claim_allowed": bool(assessments) and commercial_ready_dataset_count == dataset_count,
+        "commercial_claim_allowed": ready_for_commercial_grade,
     }
     assessment = {**assessment_core, "assessment_hash": stable_plan_hash(assessment_core)}
     if output is not None:
