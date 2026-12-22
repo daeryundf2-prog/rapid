@@ -9,6 +9,7 @@ from typing import Any
 from ..e01_extract_engine import (
     E01_CATALOG_FILE_NAME,
     SELECTIVE_EXTRACT_SKIP_EXTENSIONS,
+    E01ExtractEngineError,
     e01_extract_engine_status,
     e01_selective_enabled,
     run_e01_catalog,
@@ -25,14 +26,19 @@ from .limits import (
     native_extract_file_limit_override,
     native_min_free_bytes,
 )
-from .media import NTFS, EwfSectorReader, open_ewf_segments
+from .media import (
+    NTFS,
+    EwfSectorReader,
+    open_ewf_segments,
+    reference_engine_problem,
+    require_ntfs_engine,
+)
+from .ntfs_volume_facts import NtfsVolumeFacts
 from .ntfs_walk import (
     PRIORITY_RECOVERY_PATHS,
     ExtractProgress,
-    _dump_ntfs_system_record,
-    _mft_record_count,
+    _notify_progress,
     _recover_priority_paths,
-    _restore_record_times,
     _sweep_deleted_mft_records,
     _walk_ntfs_dir,
 )
@@ -135,6 +141,51 @@ def _extract_with_python_walk(
     return names.report
 
 
+def _run_rust_engine(
+    status: dict[str, Any],
+    stats: dict[str, int],
+    *,
+    on_progress: ExtractProgress | None,
+    **options: Any,
+) -> bool:
+    """The Rust walk; False when the dissect.ntfs reference engine must redo the image.
+
+    Without that engine a failure raises, except when the output drive reached its free-space
+    reserve: the forensic sources recovered first (``PRIORITY_RECOVERY_PATHS``) are then written
+    alone and every other file is counted in ``disk_space_skips``."""
+    if not reference_engine_problem():
+        return run_rust_extraction(status, stats=stats, on_progress=on_progress, **options)
+    try:
+        return run_rust_extraction(status, stats=stats, on_progress=on_progress, reference_engine=False, **options)
+    except E01ExtractEngineError as exc:
+        if not exc.space_reserve_reached:
+            raise
+        reason = exc.reason
+    file_limit, stats["file_limit"] = stats["file_limit"], 0
+    run_rust_extraction(status, stats=stats, on_progress=None, reference_engine=False, **options)
+    stats.update(file_limit=file_limit, truncated=0, disk_space_skips=stats["truncated"])
+    status["fallback_reason"] = reason
+    status["notice_ko"] = (
+        f"출력 드라이브 여유 공간이 예약치에 가까워 레지스트리, 이벤트 로그, Prefetch 등 우선 자료만 추출했습니다({reason}). "
+        f"나머지 {stats['disk_space_skips']:,}개 항목은 추출하지 않았습니다. 공간을 비우거나 다른 출력 드라이브를 골라 다시 실행하십시오."
+    )
+    _notify_progress(on_progress, stats)
+    return True
+
+
+def _dump_mft(volume: NtfsVolumeFacts, mft_path: Path, stats: dict[str, int], *, already_written: bool) -> bool:
+    """Write the ``$MFT`` stream with its record's times to ``mft_path``; an incomplete one counts as an error."""
+    try:
+        if not already_written and not volume.dump_mft(mft_path):
+            stats["errors"] += 1
+    except Exception:
+        stats["errors"] += 1
+        return False
+    if not volume.restore_mft_times(mft_path):
+        stats["time_restore_skips"] += 1
+    return True
+
+
 def extract_e01_native(
     source_path: Path,
     segments: list[Path],
@@ -150,6 +201,7 @@ def extract_e01_native(
     Returns a result payload with partition table, selection, and extraction
     statistics; the caller is responsible for checkpoint provenance.
     """
+    require_ntfs_engine()
     handle = open_ewf_segments(segments)
     try:
         partitions, sector_size = native_partition_table(handle)
@@ -170,9 +222,9 @@ def extract_e01_native(
                 f"reports filesystem signature '{readable}' ({selected.get('description') or 'untyped'}). "
                 "Mount or export the image with a trusted tool, then select the resulting folder."
             )
-        fs = NTFS(reader)
+        volume = NtfsVolumeFacts(reader)
         guard = ExtractSpaceGuard(extract_dir, native_min_free_bytes())
-        stats = _new_extract_stats(_mft_record_count(fs), guard)
+        stats = _new_extract_stats(volume.mft_record_count, guard)
         extract_engine = e01_extract_engine_status()
         collisions: list[dict[str, object]] = []
         lazy, lazy_reason = lazy_materialization_choice(extract_dir)
@@ -191,14 +243,14 @@ def extract_e01_native(
             lazy = "catalog" in materialization
         if not lazy and not (
             extract_engine["active"] == "rust"
-            and run_rust_extraction(
+            and _run_rust_engine(
                 extract_engine,
+                stats,
                 handle=handle,
                 segments=segments,
                 byte_offset=byte_offset,
                 size=partition_size,
                 extract_dir=extract_dir,
-                stats=stats,
                 collisions=collisions,
                 include_deleted=include_deleted,
                 priority_paths=PRIORITY_RECOVERY_PATHS,
@@ -213,26 +265,22 @@ def extract_e01_native(
             )
         ):
             collisions = _extract_with_python_walk(
-                fs, extract_dir, stats, include_deleted=include_deleted, on_progress=on_progress, guard=guard
+                NTFS(reader), extract_dir, stats, include_deleted=include_deleted, on_progress=on_progress, guard=guard
             )
         system_artifacts: dict[str, str] = {}
         if system_dir is not None:
             # Dump $MFT (record 0) outside the recovered tree so reference-diff
             # tooling can compare the native view with ils/fls -rp output.
-            try:
-                mft_rec = fs.mft.get(0)
-                mft_path = system_dir / "MFT.bin"
-                if materialization.get("mft_bytes") is not None:
-                    # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
-                    _restore_record_times(mft_rec, mft_path, stats)
-                else:
-                    _dump_ntfs_system_record(mft_rec, mft_path, stats)
+            mft_path = system_dir / "MFT.bin"
+            # WHY: the on-demand plan already wrote the $MFT stream through the Rust EWF reader.
+            if _dump_mft(volume, mft_path, stats, already_written=materialization.get("mft_bytes") is not None):
                 system_artifacts["mft"] = str(mft_path)
-            except Exception:
-                stats["errors"] += 1
+        if lazy:
+            # WHY: the on-demand tree lists and reads the evidence with the Rust engine, whatever was requested.
+            extract_engine = {**extract_engine, "active": "rust"}
         # Recorded when the Rust engine ran or a requested/attempted one could not (auto without a
         # build runs Python as requested and leaves the result unchanged).
-        engine_ran_or_fell_back = not lazy and (extract_engine["active"] == "rust" or bool(extract_engine.get("notice_ko")))
+        engine_ran_or_fell_back = extract_engine["active"] == "rust" or bool(extract_engine.get("notice_ko"))
         engine_fields = {"extract_engine": extract_engine} if engine_ran_or_fell_back else {}
         return {
             **engine_fields,
@@ -247,8 +295,8 @@ def extract_e01_native(
             "output_name_collisions": collisions,
             "system_artifacts": system_artifacts,
             "materialization": materialization,
-            "volume_name": getattr(fs, "volume_name", "") or "",
-            "serial": getattr(fs, "serial", None),
+            "volume_name": volume.volume_name,
+            "serial": volume.serial,
         }
     finally:
         with contextlib.suppress(Exception):

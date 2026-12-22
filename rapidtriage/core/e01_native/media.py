@@ -10,6 +10,16 @@ import os
 from pathlib import Path
 from typing import Any
 
+from ..e01_extract_engine import (
+    E01_EXTRACT_BUILD_HINT,
+    E01_EXTRACT_ENGINE_ENV,
+    E01_EXTRACT_NATIVE_MODULE,
+    E01_PYTHON_EXTRACT_ENGINE_LABEL,
+    E01_RUST_EXTRACT_ENGINE_LABEL,
+    load_extract_extension,
+)
+from ..native_engines import AUTO, PYTHON, RUST, module_version, requested_engine
+
 try:  # optional native decoders
     import pyewf  # type: ignore[import-not-found]
 except ImportError:  # pragma: no cover - environment dependent
@@ -20,9 +30,10 @@ try:
 except ImportError:  # pragma: no cover - environment dependent
     NTFS = None
 
-
-# pyproject `native-e01` extra: dissect.ntfs>=3.10.
 NATIVE_NTFS_MIN_VERSION = (3, 10)
+REFERENCE_ENGINE_INSTALL_KO = (
+    '참조 엔진(dissect.ntfs, AGPL-3.0)을 쓰려면 `pip install "rapidtriage[native-e01-reference]"`로 따로 설치하십시오.'
+)
 
 
 def _version_tuple(text: str | None) -> tuple[int, ...] | None:
@@ -43,15 +54,63 @@ def _distribution_version(name: str) -> str | None:
         return None
 
 
-def native_e01_status() -> dict[str, Any]:
-    """Import + smoke check of the native-e01 extra, with the versions in use.
+def reference_engine_problem() -> str:
+    """Why the optional dissect.ntfs (AGPL-3.0) reference engine cannot walk NTFS; empty when it can."""
+    if NTFS is None:
+        return "dissect.ntfs is not importable"
+    version = _distribution_version("dissect.ntfs")
+    parsed = _version_tuple(version)
+    if parsed is not None and parsed < NATIVE_NTFS_MIN_VERSION:
+        minimum = ".".join(map(str, NATIVE_NTFS_MIN_VERSION))
+        return f"dissect.ntfs {version} is older than the required {minimum}"
+    return ""
 
-    ``problems`` is empty only when both modules import, a pyewf handle can be
-    constructed (exercises the libewf binding) and dissect.ntfs is not older
-    than the declared minimum; doctor, the evidence adapter and ``run`` gate on it.
+
+def ntfs_engine_choice() -> tuple[str | None, str]:
+    """``(engine, problem)``: ``rust`` or ``python`` (dissect.ntfs), whichever this environment and
+    ``RAPIDTRIAGE_E01_EXTRACT_ENGINE`` select to walk NTFS, or None and why neither can."""
+    requested = requested_engine(os.environ.get(E01_EXTRACT_ENGINE_ENV))
+    module, rust_problem = load_extract_extension()
+    if module is not None and requested in (AUTO, RUST):
+        return RUST, ""
+    reference_problem = reference_engine_problem()
+    if not reference_problem:
+        return PYTHON, ""
+    if requested in (AUTO, RUST):
+        return None, f"no NTFS engine: {E01_EXTRACT_NATIVE_MODULE} is unavailable ({rust_problem}) and {reference_problem}"
+    return None, f"{E01_EXTRACT_ENGINE_ENV}={requested} selects the reference engine, but {reference_problem}"
+
+
+def ntfs_engine_label(engine: str | None) -> str:
+    return E01_RUST_EXTRACT_ENGINE_LABEL if engine == RUST else E01_PYTHON_EXTRACT_ENGINE_LABEL
+
+
+def require_ntfs_engine() -> None:
+    """Raise ``NativeImageError`` (Korean: cause and what to install) when no engine can walk NTFS."""
+    engine, problem = ntfs_engine_choice()
+    if engine is None:
+        raise NativeImageError(
+            f"NTFS를 읽을 엔진이 없어 E01에서 파일을 추출할 수 없습니다(원인: {problem}). "
+            f"{E01_EXTRACT_ENGINE_ENV}를 설정했다면 해제하고, Rust 엔진이 든 Rapid wheel을 설치하거나 "
+            f"`{E01_EXTRACT_BUILD_HINT}`로 빌드하십시오. {REFERENCE_ENGINE_INSTALL_KO}"
+        )
+
+
+def native_e01_status() -> dict[str, Any]:
+    """Import + smoke check of in-process E01 decoding, with the installed versions.
+
+    ``engine`` is the NTFS engine a run uses (``rust``, or ``python`` for dissect.ntfs).
+    ``problems`` is empty only when pyewf imports and constructs a handle (exercises the
+    libewf binding) and one NTFS engine is usable; doctor, the evidence adapter and ``run``
+    gate on it.
     """
     problems: list[str] = []
-    versions: dict[str, str | None] = {"pyewf": None, "dissect.ntfs": None}
+    extension, _problem = load_extract_extension()
+    versions: dict[str, str | None] = {
+        "pyewf": None,
+        "rapid-extract": module_version(extension) if extension is not None else None,
+        "dissect.ntfs": _distribution_version("dissect.ntfs") if NTFS is not None else None,
+    }
     if pyewf is None:
         problems.append("pyewf is not importable")
     else:
@@ -60,15 +119,10 @@ def native_e01_status() -> dict[str, Any]:
             pyewf.handle()
         except Exception as exc:
             problems.append(f"pyewf is importable but unusable ({type(exc).__name__}: {exc})")
-    if NTFS is None:
-        problems.append("dissect.ntfs is not importable")
-    else:
-        versions["dissect.ntfs"] = _distribution_version("dissect.ntfs")
-        parsed = _version_tuple(versions["dissect.ntfs"])
-        if parsed is not None and parsed < NATIVE_NTFS_MIN_VERSION:
-            minimum = ".".join(map(str, NATIVE_NTFS_MIN_VERSION))
-            problems.append(f"dissect.ntfs {versions['dissect.ntfs']} is older than the required {minimum}")
-    return {"available": not problems, "versions": versions, "problems": problems}
+    engine, engine_problem = ntfs_engine_choice()
+    if engine_problem:
+        problems.append(engine_problem)
+    return {"available": not problems, "engine": engine, "versions": versions, "problems": problems}
 
 
 def native_e01_available() -> bool:
@@ -79,7 +133,7 @@ class EwfSectorReader(io.RawIOBase):
     """Seekable read-only file-like view over a pyewf handle.
 
     ``base`` is the byte offset where the exposed region starts (used to
-    present a partition as a zero-based stream for dissect.ntfs).
+    present a partition as a zero-based stream).
     """
 
     def __init__(self, handle: Any, base: int = 0, size: int | None = None):

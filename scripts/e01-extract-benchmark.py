@@ -6,7 +6,7 @@ file data compressible like real documents) in a temporary directory, optionally
 multi-segment E01 with ``ewfacquire`` (``--e01``), and runs ``extract_e01_native`` ``--repeat``
 times per configuration:
 
-- ``python``: dissect.ntfs walk, pyewf reads (the default engine);
+- ``python``: dissect.ntfs walk, pyewf reads (the optional reference engine, ``native-e01-reference``);
 - ``rust-walk``: Rust walk and copy, every media read through the pyewf handle, one thread;
 - ``rust-reader``: plus the Rust EWF reader (or raw-file reads), one thread;
 - ``rust-parallel``: plus parallel chunk decoding and file copies (``--threads``).
@@ -97,7 +97,7 @@ def main() -> int:
     args = parser.parse_args()
 
     if e01_native.NTFS is None:
-        print("dissect.ntfs is not installed", file=sys.stderr)
+        print('dissect.ntfs is not installed; run pip install "rapidtriage[native-e01-reference]"', file=sys.stderr)
         return 2
     module, problem = e01_extract_engine.load_extract_extension()
     if module is None:

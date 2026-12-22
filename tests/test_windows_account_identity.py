@@ -3,8 +3,38 @@ import unittest
 from datetime import datetime, timezone
 from pathlib import Path
 
-from rapidtriage.artifacts.windows.os_account import WindowsOsAccountProvider
-from tests.windows_artifact_fixtures import sam_f_reg_hex, sam_v_reg_hex
+from rapidtriage.artifacts.windows.os_account import (
+    WindowsOsAccountProvider,
+    native_sam,
+)
+from tests.windows_artifact_fixtures import (
+    reg_hex_from_bytes,
+    sam_f_reg_hex,
+    sam_v_reg_hex,
+)
+
+# WHY: descriptor offsets follow USER_ACCOUNT_V in impacket secretsdump.py and user_V in chntpw sam.h.
+SAM_V_ACCOUNT = (
+    (0x0C, "user_name", "alice"),
+    (0x18, "full_name", "Alice Example"),
+    (0x24, "comment", "account comment"),
+    (0x30, "user_comment", "user comment"),
+    (0x48, "home_directory", r"\\srv\home\alice"),
+    (0x54, "home_drive", "H:"),
+    (0x60, "logon_script", "logon.cmd"),
+    (0x6C, "profile_path", r"\\srv\profiles\alice"),
+    (0x78, "workstations", "WS01,WS02"),
+)
+
+
+def sam_v_bytes():
+    header, data = bytearray(0xCC), b""
+    for descriptor, _field, text in SAM_V_ACCOUNT:
+        encoded = text.encode("utf-16-le")
+        header[descriptor : descriptor + 4] = len(data).to_bytes(4, "little")
+        header[descriptor + 4 : descriptor + 8] = len(encoded).to_bytes(4, "little")
+        data += encoded + b"\x00" * (-len(encoded) % 4)
+    return bytes(header) + data
 
 
 def collect_export(text):
@@ -15,6 +45,21 @@ def collect_export(text):
 
 
 class WindowsAccountIdentityTests(unittest.TestCase):
+    def test_exported_and_native_sam_v_values_name_the_same_strings(self):
+        raw = sam_v_bytes()
+        records = collect_export(
+            "[HKEY_LOCAL_MACHINE\\SAM\\SAM\\Domains\\Account\\Users\\000003E9]\n"
+            f'"V"=hex:{reg_hex_from_bytes(raw)}\n'
+        )
+        account = next(row.details for row in records if row.artifact_type == "windows-account-lifecycle")
+        expected = {field: text for _descriptor, field, text in SAM_V_ACCOUNT}
+        self.assertEqual(account["sam_binary_fields"]["V"]["layout_string_fields"], expected)
+        self.assertEqual(account["profile_path"], r"\\srv\profiles\alice")
+
+        native = native_sam.decode_native_sam_v(raw)
+        expected["home_directory_drive"] = expected.pop("home_drive")
+        self.assertEqual({field: native[field] for field in expected}, expected)
+
     def test_reg_exe_names_default_joins_numbered_sam_user(self):
         stamp = datetime(2024, 1, 1, tzinfo=timezone.utc)
         f_bytes = sam_f_reg_hex(last_logon=stamp, password_last_set=stamp, rid=1001, uac=0x0200)

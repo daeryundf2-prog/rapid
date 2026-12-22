@@ -123,14 +123,16 @@ class ImageAndScanContract(unittest.TestCase):
             manifest = checkpoint["recovered_root_manifest"]
             return engines, rows, manifest, stage in opts["reused_outputs"]
 
-        fs = SimpleNamespace(mft=SimpleNamespace(get=Mock(side_effect=KeyError("no system records"))))
+        volume = SimpleNamespace(
+            mft_record_count=0, volume_name="", serial=None, dump_mft=Mock(side_effect=KeyError("no system records")),
+        )
         with (
             patch.dict(os.environ, env), patch.dict(run.RUN_PROFILES, {"seizure": profile}),
             patch("rapidtriage.core.docs.manifest.all_providers", return_value=[provider]),
             patch.object(artifacts.collection, "get_artifact_collector", {provider.name: provider}.__getitem__),
             patch.object(e01.extraction, "native_e01_available", return_value=True),
             patch.object(e01_native.extraction, "open_ewf_segments", lambda parts: e01_native.RawMediaHandle(parts[0])),
-            patch.object(e01_native.extraction, "NTFS", return_value=fs),
+            patch.object(e01_native.extraction, "NtfsVolumeFacts", return_value=volume),
             patch.object(run.input_preparation, "extract_e01_to_directory", partial(e01.extract_e01_to_directory, tool_resolver=lambda _: None)),
         ):
             with stage_builds(base, "first") as (extract, factory, scan, cls.first_hashes):

@@ -35,7 +35,10 @@ from rapidtriage.artifacts.windows.recent_files import (
     join_lnk_base_suffix,
     parse_lnk_link_info,
 )
-from rapidtriage.artifacts.windows.system import web_request_basename_sources
+from rapidtriage.artifacts.windows.system import (
+    WindowsSystemArtifactsProvider,
+    web_request_basename_sources,
+)
 from rapidtriage.cli import main
 from tests.windows_artifact_fixtures import (
     _minimal_ese_database_with_catalog,
@@ -522,6 +525,30 @@ class RapidTriageWindowsArtifactsTests(unittest.TestCase):
             self.assertIn("wifi-mac-randomization-enabled", wifi_artifact["details"]["risk_flags"])
             self.assertIn("hidden-wifi-profile", wifi_artifact["details"]["risk_flags"])
             self.assertIn("wifi-credential-material-present-redacted", wifi_artifact["details"]["risk_flags"])
+
+    def test_wifi_profile_is_enterprise_only_when_one_x_is_on(self) -> None:
+        cases = {
+            "<useOneX>true</useOneX>": ("true", True),
+            "<useOneX>1</useOneX>": ("1", True),
+            "<useOneX>false</useOneX>": ("false", False),
+            "<useOneX>0</useOneX>": ("0", False),
+            "": ("", False),
+        }
+        for element, (source_value, enterprise) in cases.items():
+            with self.subTest(element=element), tempfile.TemporaryDirectory() as tmp_dir:
+                root = Path(tmp_dir)
+                (root / "wlan-office.xml").write_text(
+                    '<WLANProfile xmlns="http://www.microsoft.com/networking/WLAN/profile/v1"><name>Office</name>'
+                    "<MSM><security><authEncryption><authentication>WPA2</authentication><encryption>AES</encryption>"
+                    f"{element}</authEncryption></security></MSM></WLANProfile>",
+                    encoding="utf-8",
+                )
+                records = WindowsSystemArtifactsProvider().collect(root)
+                details = next(row.details for row in records if row.artifact_type == "wifi-profile")
+                self.assertEqual(details["use_one_x"], source_value)
+                self.assertIs(details["wifi_profile_review_profile"]["enterprise_authentication_candidate"], enterprise)
+                self.assertEqual("wifi-enterprise-profile" in details["risk_flags"], enterprise)
+                self.assertEqual("wifi-personal-or-shared-profile" in details["risk_flags"], not enterprise)
 
     def test_windows_system_collector_inventories_thumbnail_activities_uwp_and_webshell_artifacts(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:
