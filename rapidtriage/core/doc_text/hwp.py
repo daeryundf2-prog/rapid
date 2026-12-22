@@ -48,7 +48,8 @@ def iter_hwp_records(data: bytes) -> Iterator[tuple[int, int, bytes]]:
 def hwp_para_text(payload: bytes) -> str:
     """Decode HWPTAG_PARA_TEXT (UTF-16LE) dropping inline/extended controls.
 
-    Char controls (1 WCHAR): 0, 10 (line break), 13 (paragraph end), 24-31.
+    Char controls (1 WCHAR): 0, 10 (line break), 13 (paragraph end), 24 (hyphen), 25-29 (reserved),
+    30 (nonbreaking blank), 31 (fixed-width blank).
     Inline/extended controls (codes 1-9, 11, 12, 14-23) occupy 8 WCHARs.
     """
     out: list[str] = []
@@ -68,6 +69,8 @@ def hwp_para_text(payload: bytes) -> str:
         if code in _HWP_CHAR_CONTROLS:
             if code in (10, 13):
                 out.append("\n")
+            elif code == 24:
+                out.append("-")
             elif code in (30, 31):
                 out.append(" ")
             index += 1

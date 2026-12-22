@@ -77,6 +77,10 @@ class HwpTests(unittest.TestCase):
         payload = utf16("가") + control(9) + utf16("나") + control(11) + utf16("다") + b"\x0a\x00" + utf16("라") + b"\x1e\x00" + utf16("마") + b"\x1f\x00" + utf16("바\U0001f600") + b"\x0d\x00"
         self.assertEqual(hwp_para_text(payload), "가\t나다\n라 마 바\U0001f600\n")
 
+    def test_hyphen_is_a_character(self) -> None:
+        """HWP 5.0 document format 1.3, table 6: 24 is the hyphen, 25 to 29 are reserved one-WCHAR codes."""
+        self.assertEqual(hwp_para_text(utf16("02") + b"\x18\x00" + utf16("555") + b"\x19\x00\x1d\x00" + utf16("0")), "02-5550")
+
     def test_sections_in_number_order_with_a_damaged_one(self) -> None:
         sections = {f"Section{number}": raw_deflate(paragraph(f"구역{number}")) for number in (0, 10, 2)}
         sections["Section1"] = b"\xff\xff\xff\xff"
