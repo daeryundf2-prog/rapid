@@ -721,9 +721,9 @@ class ReplayHandOffTests(unittest.TestCase):
             write_selection(base / "selected")
             original = base / "run"
             with unittest.mock.patch.object(
-                eventlog, "EVENTLOG_TRIAGE_IDENTITY_KEYS",
+                eventlog.triage_projection, "EVENTLOG_TRIAGE_IDENTITY_KEYS",
                 tuple(key for key in eventlog.EVENTLOG_TRIAGE_IDENTITY_KEYS if key != "timestamp_source"),
-            ), unittest.mock.patch.object(eventlog, "build_builtin_detection_record", detection_before):
+            ), unittest.mock.patch.object(eventlog.detections, "build_builtin_detection_record", detection_before):
                 self.assertEqual(run_cli(str(base / "selected"), "--output-dir", str(original), *RUN_ARGS), 0)
             client = api_test_client(RunJobStore(), case_db_roots=[temp])
             with client:
@@ -823,11 +823,11 @@ class ReplayHandOffTests(unittest.TestCase):
             write_event()
             original = base / "original"
             with (
-                unittest.mock.patch.object(eventlog, "normalize_event_details", normalize_legacy_event),
-                unittest.mock.patch.object(eventlog, "event_record", record_with_legacy_provenance),
-                unittest.mock.patch.object(eventlog, "build_builtin_detection_record", detection_before),
+                unittest.mock.patch.object(eventlog.native_records, "normalize_event_details", normalize_legacy_event),
+                unittest.mock.patch.object(eventlog.native_records, "event_record", record_with_legacy_provenance),
+                unittest.mock.patch.object(eventlog.detections, "build_builtin_detection_record", detection_before),
                 unittest.mock.patch.object(
-                    eventlog, "EVENTLOG_TRIAGE_IDENTITY_KEYS",
+                    eventlog.triage_projection, "EVENTLOG_TRIAGE_IDENTITY_KEYS",
                     tuple(
                         key for key in eventlog.EVENTLOG_TRIAGE_IDENTITY_KEYS
                         if header_only or key not in {"timestamp_source", "evtx_legacy_display_timestamp"}

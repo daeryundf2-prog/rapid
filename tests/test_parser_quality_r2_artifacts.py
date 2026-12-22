@@ -12,6 +12,7 @@ import math
 import sqlite3
 import tempfile
 import unittest
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -269,7 +270,7 @@ class EventlogTriageTests(unittest.TestCase):
         self.assertTrue(slim["command_line_truncated"])
 
     def test_truncation_counts_reach_the_file_row_and_summary(self) -> None:
-        counter: eventlog.Counter[str] = eventlog.Counter()
+        counter: Counter[str] = Counter()
         eventlog.count_triage_truncation(counter, {"event_message_truncated": True})
         eventlog.count_triage_truncation(
             counter, {"event_data_truncated": True, "event_data_truncated_fields": ["ScriptBlockText"]}
