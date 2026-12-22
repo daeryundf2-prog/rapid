@@ -115,6 +115,24 @@ test("each reviewed occurrence needs its current code, a reason and a base entry
   );
 });
 
+test("a reviewed occurrence moved to another file is not a new exception, but a second copy is", () => {
+  const code = 'function Pane(){return <div role="status">one</div>}';
+  const at = (path, text = code) => lintConsole(path, text)[0];
+  const allow = (...hits) => Object.fromEntries(hits.map((hit) => [hit.id, "Reviewed."]));
+  const [old, split, copy] = [at("src/View.tsx"), at("src/view/Pane.tsx"), at("src/view/Copy.tsx")];
+  assert.deepEqual(checkAllowlist([split], allow(split), allow(old)), []);
+  assert.deepEqual(checkAllowlist([split, copy], allow(split, copy), allow(old)), [
+    `New exception: ${copy.id}`,
+  ]);
+  assert.deepEqual(checkAllowlist([old, split], allow(old, split), allow(old)), [
+    `New exception: ${split.id}`,
+  ]);
+  for (const text of [code.replace("one", "two"), code.replace("Pane", "Panel")]) {
+    const changed = at("src/view/Pane.tsx", text);
+    assert.deepEqual(checkAllowlist([changed], allow(changed), allow(old)), [`New exception: ${changed.id}`]);
+  }
+});
+
 test("live-region props must reach a rendered element", () => {
   const job = 'export const job = { role: "status" };';
   assert.deepEqual(rules(job, "src/job.ts"), []);
