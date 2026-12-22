@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import unittest
 
+from rapidtriage.core.analysis.clusters import build_result_clusters
 from rapidtriage.core.analysis.correlated_timeline import build_correlated_timeline
 
 
@@ -16,6 +17,14 @@ class SearchAnalysisTests(unittest.TestCase):
         self.assertEqual((summary["earliest_event_at"], summary["latest_event_at"]), ("2024-05-01T10:00:00+00:00", "2024-05-10T10:00:00+00:00"))
         self.assertEqual((summary["event_count"], summary["original_event_count"], summary["truncated"]), (3, 10, True))
         self.assertEqual((summary["date_bucket_count"], len(timeline["date_buckets"])), (10, 10))
+
+    def test_cluster_names_the_sources_of_all_its_matches(self) -> None:
+        """match_count speaks of the whole cluster, so its sources, keywords and most frequent paths must as well."""
+        matches = [{"source": "docs", "path": f"a{index}", "matched_keywords": ["key"]} for index in range(8)]
+        matches += [{"source": "timeline", "path": "b", "matched_keywords": ["key", "later"]}] * 3
+        cluster = next(item for item in build_result_clusters(matches, max_clusters=10)["clusters"] if item["value"] == "key")
+        self.assertEqual((cluster["match_count"], cluster["sources"], cluster["keywords"]), (11, ["docs", "timeline"], ["key", "later"]))
+        self.assertEqual(cluster["top_paths"][0], "b")
 
 
 if __name__ == "__main__":
