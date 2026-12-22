@@ -3250,6 +3250,18 @@
       "api": [],
       "context": "features/viewer/ViewerToolbar.tsx#ViewerToolbar"
     },
+    "WholeFileFindPanel.button.첫 위치를 헥스로 열기": {
+      "label": "첫 위치를 헥스로 열기",
+      "kind": "action",
+      "selector": {
+        "role": "button",
+        "name": "첫 위치를 헥스로 열기"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/WholeFileFindPanel.tsx#WholeFileFindPanel"
+    },
     "WidePanes.separator.뷰어 너비 조절": {
       "label": "뷰어 너비 조절",
       "kind": "action",
@@ -7456,6 +7468,83 @@
       },
       "shortcut": "/",
       "api": ["GET /api/runs/{runId}/files"]
+    },
+    "find-all-cancel": {
+      "label": "찾기 취소",
+      "kind": "action",
+      "selector": {
+        "testId": "find-all-cancel"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/WholeFileFindPanel.tsx#WholeFileFindPanel"
+    },
+    "find-all-encoding": {
+      "label": "find-all-encoding",
+      "kind": "panel",
+      "selector": {
+        "testId": "find-all-encoding"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/WholeFileFindPanel.tsx#WholeFileFindPanel"
+    },
+    "find-all-hits": {
+      "label": "‘{keyword}’ 일치 목록",
+      "kind": "panel",
+      "selector": {
+        "testId": "find-all-hits"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/WholeFileFindPanel.tsx#WholeFileFindPanel"
+    },
+    "find-all-resume": {
+      "label": "계속 찾기",
+      "kind": "action",
+      "selector": {
+        "testId": "find-all-resume"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/WholeFileFindPanel.tsx#WholeFileFindPanel"
+    },
+    "find-all-start": {
+      "label": "find-all-start",
+      "kind": "action",
+      "selector": {
+        "testId": "find-all-start"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/WholeFileFindPanel.tsx#WholeFileFindPanel"
+    },
+    "find-all-status": {
+      "label": "find-all-status",
+      "kind": "panel",
+      "selector": {
+        "testId": "find-all-status"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/WholeFileFindPanel.tsx#WholeFileFindPanel"
+    },
+    "find-all-undecodable": {
+      "label": "find-all-undecodable",
+      "kind": "panel",
+      "selector": {
+        "testId": "find-all-undecodable"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/WholeFileFindPanel.tsx#WholeFileFindPanel"
     },
     "first-artifacts": {
       "label": "first-artifacts",
@@ -13042,6 +13131,28 @@
       "shortcut": null,
       "api": ["GET /api/runs/{runId}/source-sqlite-wal-preview"],
       "context": "features/viewer/views/SqliteView.tsx#WalBanner"
+    },
+    "whole-file-find-panel.button.on-open-hex": {
+      "label": "onOpenHex",
+      "kind": "action",
+      "selector": {
+        "testId": "whole-file-find-panel.button.on-open-hex"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/WholeFileFindPanel.tsx#WholeFileFindPanel"
+    },
+    "whole-file-find-panel.region.viewer-find-all": {
+      "label": "{scope}에서 찾기",
+      "kind": "panel",
+      "selector": {
+        "testId": "whole-file-find-panel.region.viewer-find-all"
+      },
+      "route": "/v2/#/case/{runId}/explore/artifacts?row={row}",
+      "shortcut": null,
+      "api": [],
+      "context": "features/viewer/views/WholeFileFindPanel.tsx#WholeFileFindPanel"
     },
     "wizard-add-evidence": {
       "label": "증거 추가",
