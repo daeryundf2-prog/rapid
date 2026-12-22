@@ -149,6 +149,9 @@ class ResumeReviewLinkTests(unittest.TestCase):
         Path(self.outputs["timeline"]).write_text(json.dumps({"events": self.events}), encoding="utf-8")
         rebuilt = self.database.rebuild_search_indexes(self.case_id)
         self.assertEqual(rebuilt["status"], "partial")
+        search = self.database.search_case(case_id=self.case_id, keywords=["공유제목단어"])
+        self.assertIn("--rebuild-search-indexes", search["warnings"][0])
+        self.assertFalse(search["reportability_decision"]["ready_for_absence_claim"])
         self.assertIn("timeline", rebuilt["actions"][-1]["error"])
         with self.database.connect() as connection:
             self.assertEqual(run_search_rows.import_revision(connection, 1), 1)
@@ -187,6 +190,8 @@ class ResumeReviewLinkTests(unittest.TestCase):
             self.assertEqual([new[key] for key in kept], [old[key] for key in kept])
             self.assertEqual(new["review_history"][:-1], old["review_history"])
 
+        found = self.database.search_case(case_id=self.case_id, keywords=["로그온 day 2"])["matches"]
+        self.assertEqual([(match["target_id"], match["review"]["status"]) for match in found], [(targets[1][1], "relevant")])
         self.assertEqual(self.found("user2"), 1)
         self.persist()
         self.assertEqual([self.row_of(target) for target in targets], [self.files[1], self.events[2], self.visits[1]])

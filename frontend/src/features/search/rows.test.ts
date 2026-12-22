@@ -180,6 +180,13 @@ describe("fetchSearchPage on the scan", () => {
   });
 });
 
+it("keeps the server's notes on a scan answer for the status line", async () => {
+  const warnings = ["이전 버전이 만든 케이스 DB 색인이라 다음 값은 검색되지 않습니다"];
+  installFetch({ "/search": () => jsonResponse({ backend: "fts", matches: [hit(1)], warnings }) });
+  await fetchSearchPage("r1", { search: { ...SPEC, mode: "fuzzy" }, offset: 0, limit: PAGE });
+  expect(useSearchActivity.getState().arrived).toEqual({ backend: "scan", warnings });
+});
+
 it("treats a fallback response at the requested row limit as partial without source counters", async () => {
   installFetch({
     "/search": (url) =>

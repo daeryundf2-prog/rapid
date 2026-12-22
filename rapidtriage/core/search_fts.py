@@ -37,6 +37,8 @@ from pathlib import Path
 from .case_db.run_attribution import attributed_evidence_source_id
 from .case_db.run_search_rows import (
     IMPORT_REVISION,
+    ROW_FIELDS_MISSED,
+    SHARED_VALUES_MISSED,
     EventRows,
     event_row_index,
     file_row_index,
@@ -604,7 +606,7 @@ def case_index_warnings(db_path: Path, summary: Mapping[str, object]) -> list[st
     try:
         with contextlib.closing(sqlite3.connect(f"file:{db_path.as_posix()}?mode=ro", uri=True)) as connection:
             source_id = attributed_evidence_source_id(connection, summary)
-            warning = outdated_import_warning(connection, [source_id], db_path) if source_id is not None else ""
+            warning = outdated_import_warning(connection, [source_id], db_path, ROW_FIELDS_MISSED, SHARED_VALUES_MISSED) if source_id is not None else ""
     except sqlite3.Error:
         return []
     return [warning] if warning else []

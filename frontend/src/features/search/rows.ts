@@ -104,8 +104,14 @@ async function indexPage(
   };
 }
 
+interface ScanResult {
+  readonly page: RawPage;
+  /** Server notes: an index built by an older version, a time or result limit that cut the answer. */
+  readonly warnings: readonly string[];
+}
+
 /** The last scan response: one scan answers every grid page of its search. */
-let lastScan: { readonly url: string; readonly response: Promise<RawPage> } | null = null;
+let lastScan: { readonly url: string; readonly response: Promise<ScanResult> } | null = null;
 
 function scanUrl(runId: string, spec: SearchSpec, extensions: readonly string[]): string {
   const params = new URLSearchParams();
@@ -118,19 +124,22 @@ function scanUrl(runId: string, spec: SearchSpec, extensions: readonly string[])
   return `/api/runs/${enc(runId)}/search?${params}`;
 }
 
-async function scanAll(url: string, signal: AbortSignal | undefined): Promise<RawPage> {
+async function scanAll(url: string, signal: AbortSignal | undefined): Promise<ScanResult> {
   const payload = await api<Record<string, unknown>>(url, { signal });
   const rows = Array.isArray(payload.matches) ? payload.matches.filter(isRecord) : [];
   const incompleteSource =
     isRecord(payload.scanned) &&
     Object.values(payload.scanned).some((source) => isRecord(source) && source.complete === false);
   return {
-    rows,
-    total: rows.length,
-    offset: 0,
-    backend: typeof payload.backend === "string" ? payload.backend : "scan",
-    truncated: payload.truncated === true || incompleteSource || rows.length >= SCAN_LIMIT,
-    elapsedMs: typeof payload.elapsed_ms === "number" ? payload.elapsed_ms : 0,
+    page: {
+      rows,
+      total: rows.length,
+      offset: 0,
+      backend: typeof payload.backend === "string" ? payload.backend : "scan",
+      truncated: payload.truncated === true || incompleteSource || rows.length >= SCAN_LIMIT,
+      elapsedMs: typeof payload.elapsed_ms === "number" ? payload.elapsed_ms : 0,
+    },
+    warnings: Array.isArray(payload.warnings) ? payload.warnings.map(String) : [],
   };
 }
 
@@ -139,12 +148,13 @@ async function scanPage(
   spec: SearchSpec,
   query: SearchPageQuery,
   signal: AbortSignal | undefined,
-): Promise<RawPage> {
+): Promise<ScanResult> {
   const url = scanUrl(runId, spec, query.extension ?? []);
   // The first page asks the server; the later ones cut the same response.
   if (query.offset === 0 || lastScan?.url !== url) lastScan = { url, response: scanAll(url, signal) };
-  const all = await lastScan.response;
-  return { ...all, rows: all.rows.slice(query.offset, query.offset + query.limit), offset: query.offset };
+  const { page, warnings } = await lastScan.response;
+  const rows = page.rows.slice(query.offset, query.offset + query.limit);
+  return { page: { ...page, rows, offset: query.offset }, warnings };
 }
 
 function isMissingIndex(error: unknown): boolean {
@@ -176,8 +186,8 @@ export async function fetchSearchPage(
       }
     }
     activity?.begin("scan", plan.kind === "scan" ? plan.reason : null);
-    const page = await scanPage(runId, spec, query, signal);
-    activity?.arrive("scan", []);
+    const { page, warnings } = await scanPage(runId, spec, query, signal);
+    activity?.arrive("scan", warnings);
     return page;
   } catch (error) {
     activity?.settle();

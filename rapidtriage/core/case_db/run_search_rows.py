@@ -16,7 +16,7 @@ import itertools
 import json
 import sqlite3
 import zlib
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from pathlib import Path
 
 from ..textnorm import json_search_text, normalize_nfc
@@ -238,14 +238,22 @@ def upgrade_case_imports(connection: sqlite3.Connection, case_id: str) -> list[d
     return actions
 
 
-def outdated_import_warning(connection: sqlite3.Connection, evidence_source_ids: list[int], db_path: Path) -> str:
-    """What an import by an older version does not find, and the command that fixes it (empty: up to date)."""
-    old = [source_id for source_id in evidence_source_ids if import_revision(connection, source_id) < IMPORT_REVISION]
+SHARED_VALUES_MISSED = "한 유형의 모든 행에 같은 값"
+ROW_FIELDS_MISSED = "파일의 시각·크기·분류·시그니처, 타임라인의 상세 필드"
+
+
+def outdated_imports(connection: sqlite3.Connection, evidence_source_ids: Iterable[int]) -> list[int]:
+    return [source_id for source_id in evidence_source_ids if import_revision(connection, source_id) < IMPORT_REVISION]
+
+
+def outdated_import_warning(connection: sqlite3.Connection, evidence_source_ids: Iterable[int], db_path: Path, *missed: str) -> str:
+    """That an import by an older version does not find ``missed``, and the command that fixes it (empty: up to date)."""
+    old = outdated_imports(connection, evidence_source_ids)
     if not old:
         return ""
     row = connection.execute("SELECT case_id FROM evidence_source WHERE id = ?", (old[0],)).fetchone()
     return (
-        "이전 버전이 만든 케이스 DB 색인입니다. 파일의 시각·크기·분류·시그니처, 타임라인의 상세 필드, 한 유형의 모든 행에 같은 값은 검색되지 않습니다. "
+        f"이전 버전이 만든 케이스 DB 색인이라 다음 값은 검색되지 않습니다: {', '.join(missed)}. "
         f'`rapidtriage case-db "{db_path}" --case-id {row[0] if row is not None else ""} --rebuild-search-indexes`를 실행하면 검색됩니다. '
         "판정과 메모는 그대로 남습니다(다시 가져오기는 판정을 새 행에 연결하지 않으므로 쓰지 마세요)"
     )

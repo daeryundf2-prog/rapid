@@ -45,7 +45,12 @@ from ..review_conflict import (
     EXPECTED_VERSION_KEY,
 )
 from ..review_verdict import CarriedReviewOrigin
-from ..run_search_rows import upgrade_case_imports
+from ..run_search_rows import (
+    SHARED_VALUES_MISSED,
+    outdated_import_warning,
+    run_imports,
+    upgrade_case_imports,
+)
 from ..schema import (
     apply_schema,
     assert_supported_existing_schema_version,
@@ -415,6 +420,7 @@ class CaseDatabase(RunImports):
                 query_limit=query_limit,
                 scan_candidate_limit=scan_candidate_limit,
             )
+            outdated = outdated_import_warning(connection, run_imports(connection, normalized_case_id), self.path, SHARED_VALUES_MISSED)
             total_returnable_count = len(matches)
             has_more = False
             next_cursor = ""
@@ -507,6 +513,7 @@ class CaseDatabase(RunImports):
             "documents": {
                 "errors": document_errors,
             },
+            "warnings": [outdated] if outdated else [],
             "large_case_search_plan": large_case_search_plan,
             "review_workflow_summary": review_workflow_summary,
             "case_search_result_window_manifest": result_window_manifest,

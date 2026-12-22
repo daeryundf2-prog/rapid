@@ -15,6 +15,7 @@ from ..constants import (
 from ..fts import case_db_search_index_health
 from ..helpers import stable_payload_sha256
 from ..review import build_review_queue_source_viewer_locator
+from ..run_search_rows import outdated_imports, run_imports
 from .cursors import case_search_source_requested
 from .records import fts_has_rows, keywords_outside_index
 
@@ -107,6 +108,11 @@ def build_case_search_execution_plan(
                 entry["notes"].append(
                     "bounded scan reached candidate cap; use FTS-backed sources or narrower filters for complete large-case search"
                 )
+        if requested and source == "artifacts" and outdated_imports(connection, run_imports(connection, case_id)):
+            entry["partial_coverage_warning"] = True
+            entry["notes"].append(
+                "imported by an older version: values that every row of a type shares are not indexed; run case-db --rebuild-search-indexes before absence claims"
+            )
         if requested and health_status not in ("healthy", "unknown"):
             entry["partial_coverage_warning"] = True
             entry["notes"].append(
