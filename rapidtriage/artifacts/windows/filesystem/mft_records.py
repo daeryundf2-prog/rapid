@@ -75,7 +75,7 @@ def parse_mft_record_headers(blob: bytes) -> list[dict[str, object]]:
             record = _parse_mft_record(blob, offset, volume_record_size)
             records.append(record)
             if _owns_its_slot(record):
-                # WHY: "FILE" inside an intact record is file content (a resident text) or slack, not a second record.
+                # WHY: Record format: "FILE" inside an intact record is content (a resident text) or slack, not a record.
                 offset += int(record["record_size_used_for_slot"])
                 continue
         offset += 4

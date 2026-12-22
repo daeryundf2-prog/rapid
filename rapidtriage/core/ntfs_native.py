@@ -49,8 +49,8 @@ ENGINES = (AUTO_ENGINE, PYTHON_ENGINE, RUST_ENGINE)
 # (tests/test_rapid_ntfs_parity.py). A build reporting another version is stale
 # and is not used; bump both together whenever either parser changes. This is
 # the crate's contract number: the extension's surface changed in 0.1.1
-# (byte_entropy / looks_like_text) and its records in 0.1.2 (stream names, 128-bit
-# file IDs, flag names, intact slots), so an older build must not be loaded.
+# (byte_entropy / looks_like_text), so a 0.1.0 build must not be loaded.
+# WHY: Record schema: 0.1.2 has stream names, 128-bit file IDs, more flag names and one record per intact slot.
 RAPID_NTFS_VERSION = "0.1.2"
 
 # Field groups of the Python records that the Rust records leave out.

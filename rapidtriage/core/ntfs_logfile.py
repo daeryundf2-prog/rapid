@@ -103,11 +103,11 @@ OPERATION_NAMES: dict[int, tuple[str, str]] = {
 NAME_BEARING_OPS = frozenset({0x02, 0x05, 0x0C, 0x0D, 0x0E, 0x0F, 0x13, 0x14})
 # Operations whose target is an MFT file record (target_mft_entry is meaningful).
 MFT_TARGET_OPS = frozenset({0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x09, 0x0B, 0x0C, 0x0D, 0x11, 0x13, 0x21})
-# First page of the log proper (Linux ntfs3 log_init_pg_hdr): the restart pages and two tail copies come before it in
-# LFS 1.x, the restart pages and 32 buffer pages in LFS 2.x.
+# WHY: Log format: the restart pages and two tail copies (LFS 1.x) or 32 buffer pages (LFS 2.x) come before the first
+# page of the log proper (Linux ntfs3 log_init_pg_hdr).
 LFS1_FIRST_PAGE = 4
 LFS2_FIRST_PAGE = 0x22
-# Pages that may be tail copies / buffer pages when no restart page tells the LFS version.
+# WHY: Log format: pages that can be tail copies or buffer pages when no restart page tells the LFS version.
 TAIL_COPY_PAGES = 34
 
 # Window a carved $FILE_NAME FILETIME must fall in to be a name record rather than
@@ -497,7 +497,7 @@ def _next_header(
     header = _read_header(fixed, position, page_end, scan)
     if header is not None and _at_own_offset(header, position, scan.page_size):
         return header, position, page_end
-    # WHY: A page starts with the rest of a record of the page before it; when that page is damaged or from another
+    # WHY: Log format: a page starts with the rest of a record of the page before it; when that page is damaged or from another
     # round of the log, the length of the rest is unknown and the first own record has to be found by its LSN.
     is_copy = page_offset < _first_log_page(scan)
     for start in range(position + 8, page_end - LFS_RECORD_HEADER_SIZE + 1, 8):
@@ -594,7 +594,7 @@ def iter_logfile_rows(
         page_size = scan.page_size
         offset = 2 * system_page_size  # 0 without a valid restart page: every page is examined
         pages = 0
-        # Where the rest of the last record of the page before ends: ``(page offset, position in it)``.
+        # WHY: Log format: a record goes on on the next page; ``(page offset, offset in it)`` where the last one ends.
         rest_end = (-1, 0)
 
         def finish(header: _Header, *, complete: bool) -> dict[str, object]:
@@ -649,7 +649,7 @@ def iter_logfile_rows(
             page_end = next_record if data_offset < next_record <= page_size else page_size
             position = data_offset
             if rest_end[0] > page_offset:
-                continue  # the record before covers this whole page too
+                continue
             if rest_end[0] == page_offset:
                 position = rest_end[1]
                 page_end = max(page_end, position)

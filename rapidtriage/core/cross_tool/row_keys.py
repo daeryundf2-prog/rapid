@@ -117,7 +117,7 @@ def composite_candidate_keys(row: Mapping[str, object]) -> list[str]:
         composites.extend(cloud_api_key_variants(row))
 
     usn = ntfs_int_value(row, USN_FIELD_ALIASES["usn"])
-    # WHY: a change record names the $MFT record of its file; it is not that record.
+    # WHY: Record format: a USN record names the $MFT record of its file; it is not that record.
     mft_record_number = "" if usn else ntfs_int_value(row, MFT_FIELD_ALIASES["record_number"])
     mft_path = mft_path_value(row, MFT_FIELD_ALIASES["file_path"])
     mft_offset = ntfs_int_value(row, MFT_FIELD_ALIASES["record_offset"])

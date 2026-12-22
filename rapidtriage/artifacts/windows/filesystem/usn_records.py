@@ -169,7 +169,7 @@ def parse_usn_record_scan(
     while offset + 60 <= scan_stop_offset:
         record = parse_usn_record_at(blob, offset)
         if record is not None and not in_step and not _stands_alone(blob, record):
-            # WHY: inside a damaged record a security ID and the attribute SYSTEM read as the length and version of a
+            # WHY: Record format: inside a damaged record a security ID and the attribute SYSTEM read as the length and version of a
             # v4 record, whose length would hide the intact records behind it.
             record = None
         in_step = record is not None
@@ -233,14 +233,13 @@ def parse_usn_record_scan(
 
 
 def _stands_alone(blob: bytes, record: Mapping[str, object]) -> bool:
-    """Whether a record found while searching, not at the end of another one, is a record and not part of one."""
+    """Whether a record found while searching is a whole record: page padding, another record or the end follows it."""
     if not record["validation_warnings"]:
         return True
     if USN_LAYOUT_WARNINGS.intersection(record["validation_warnings"]):
         return False
     offset = int(record["next_record_cursor"])
     length = int_from(blob, offset, 4)
-    # Page padding, the header of another record or the end of the data follows a record.
     return not length or (60 <= length <= 65536 and (offset + 6 > len(blob) or int_from(blob, offset + 4, 2) in {2, 3, 4}))
 
 

@@ -107,7 +107,7 @@ class AttributeListTests(unittest.TestCase):
 
     def test_entry_whose_attribute_is_missing_is_not_resolved(self) -> None:
         """The attribute identifier tells the listed $DATA extent from another $DATA of the extension record."""
-        extension = synth.MftSpec(6, nonresident_runlist=synth.RUNLIST_MIXED)  # its $DATA has identifier 4
+        extension = synth.MftSpec(6, nonresident_runlist=synth.RUNLIST_MIXED)
         for attribute_type, identifier, status in ((0x80, 4, "all-resolved-bounded-scan"), (0x80, 9, "partial-bounded-resolution"), (0x30, 4, "partial-bounded-resolution")):
             with self.subTest(attribute_type=attribute_type, identifier=identifier):
                 listed = [(0x10, synth.reference(5, 1), 0), (attribute_type, synth.reference(6, 1), identifier)]
@@ -188,7 +188,7 @@ class FlagNameTests(unittest.TestCase):
     """[MS-FSCC] 2.6 File Attributes, winnt.h FILE_ATTRIBUTE_*, winioctl.h USN_REASON_*."""
 
     def test_documented_file_attributes_are_not_unknown(self) -> None:
-        attributes = 0x0010_2220 | 0x0040_0000  # a cloud file that is not on the disk
+        attributes = 0x0010_2220 | 0x0040_0000
         scan = filesystem.parse_usn_record_scan(synth.usn_v2("a.mp4", 0x8000, synth.reference(40, 1), USERS, 0, synth.ticks(1), attributes=attributes))
         (record,) = scan["records"]
         self.assertEqual(record["file_attribute_names"], ["ARCHIVE", "SPARSE_FILE", "NOT_CONTENT_INDEXED", "UNPINNED", "RECALL_ON_DATA_ACCESS"])
@@ -270,7 +270,7 @@ class NtfsMetaRowTests(unittest.TestCase):
         stale = bytearray(synth.mft_record(written))
         name_size = stale.index("a.txt".encode("utf-16le")) - 66 + 48
         self.assertEqual(struct.unpack_from("<Q", stale, name_size)[0], 77)
-        struct.pack_into("<Q", stale, name_size, 0)  # what NTFS leaves there after the first write
+        struct.pack_into("<Q", stale, name_size, 0)
         cases = {
             "resident": (bytes(stale), 77),
             "nonresident": (synth.mft_record(synth.MftSpec(40, nonresident_runlist=synth.RUNLIST_MIXED)), 123_457),
@@ -413,7 +413,7 @@ class DamagedJournalTests(unittest.TestCase):
         """winioctl.h: USN_RECORD_V2 has SecurityId at 48 and FileAttributes at 52, where a v4 record has its length and version."""
         damaged = bytearray(synth.usn_v2("pagefile.sys", 0x2, synth.reference(40, 7), USERS, 0, synth.ticks(0), attributes=0x4))
         struct.pack_into("<I", damaged, 48, 5_000)
-        struct.pack_into("<H", damaged, 58, 0)  # the damage: no name offset
+        struct.pack_into("<H", damaged, 58, 0)
         intact = [synth.usn_v2(f"{index:03d}.docx", 0x8000_0200, synth.reference(100 + index, 1), USERS, 88 * (index + 1), synth.ticks(index)) for index in range(80)]
         scan = filesystem.parse_usn_record_scan(bytes(damaged) + b"".join(intact))
         self.assertEqual([record["file_name"] for record in scan["records"]], [f"{index:03d}.docx" for index in range(80)])
@@ -519,7 +519,7 @@ class LogFilePageTests(unittest.TestCase):
             lsn = log.lsn_for(page * log.PAGE + at, sequence)
             image = b"FILE" + bytes(60) + log.file_name_value(name, parent=5, created="2024-05-01T10:00:00Z")
             if name == last:
-                image = image.rjust(log.PAGE - at + 60, b"\x11")  # the name is on the next page
+                image = image.rjust(log.PAGE - at + 60, b"\x11")
             blob += log.log_record(lsn=lsn, redo_op=0x02, undo_op=0, redo=image)
         room = log.PAGE - log.DATA_OFFSET
         return log.page_with(blob[:room], log.PAGE if last else log.DATA_OFFSET + len(blob), last_lsn=lsn), blob[room:]

@@ -25,7 +25,7 @@ USN_WINDOW_OVERLAP = 65536
 USN_RECORD_LIMIT_PER_WINDOW = 10_000_000
 # R3 §3.3: at most this many ``ntfs-timestamp-mismatch`` rows (summary says when capped).
 TIMESTAMP_MISMATCH_MAX_ROWS = 2_000_000
-# ``path_status`` of a record that only holds more attributes of ``base_entry_number``; ``path`` is that file's.
+# WHY: Row schema: ``path_status`` of a record that only holds more attributes of ``base_entry_number``; ``path`` is that file's.
 EXTENSION_RECORD_STATUS = "extension-record-of-base-entry"
 
 _MISSING = -1
@@ -405,7 +405,10 @@ def parse_mft_file(
 
 
 def parse_usn_file(ctx: AnalysisContext, journal_path: Path, nodes: _NodeView) -> dict[str, object]:
-    from ....artifacts.windows.filesystem import resolve_mft_bounded_path, same_mft_generation
+    from ....artifacts.windows.filesystem import (
+        resolve_mft_bounded_path,
+        same_mft_generation,
+    )
     from ....core.ntfs_native import resolve_ntfs_engine
 
     # Reads no Python-only field (tests/test_rapid_ntfs_parity.py audits every key read).

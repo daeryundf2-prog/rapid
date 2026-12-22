@@ -206,7 +206,7 @@ def ntfs_logfile_operation_hints(
                     )
                 ]
                 context_preview = ntfs_logfile_context_preview(context_blob)
-                # WHY: a word in the name of the file ("deleted items", "Removed.docx") is no log operation.
+                # WHY: Log format: an operation is a code; a word in a file name ("deleted items", "Removed.docx") is none.
                 operation_candidate, keyword_hits = ntfs_logfile_classify_operation_context(
                     context_preview.replace(candidate_path, " ")
                 )

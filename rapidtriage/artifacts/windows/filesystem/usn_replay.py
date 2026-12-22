@@ -171,7 +171,7 @@ def usn_bounded_state_replay_preview(
     records: Sequence[Mapping[str, object]],
     mft_path_cache: Mapping[int, Mapping[str, object]] | None = None,
 ) -> dict[str, object]:
-    # WHY: The $MFT holds the names after the last change, so its paths say nothing about an earlier record; only what
+    # WHY: NTFS: the $MFT holds the names after the last change, so its paths say nothing about an earlier record; only what
     # the journal said before a record is its previous state. A reused record number is another file.
     state: dict[tuple[int, int | None], str] = {}
     pending_renames: dict[tuple[int, int | None], dict[str, object]] = {}
