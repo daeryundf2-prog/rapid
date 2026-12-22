@@ -74,6 +74,7 @@ class WindowsRecentFilesProvider:
             effective_type = f"{artifact_type}-invalid-content"
             metadata.update(lnk_invalid_content_details(candidate))
         user_name = user_root.name if user_root is not None else ""
+        source_path = str(candidate.resolve())
         details: dict[str, object] = {
             "parser": "windows-recent-files",
             "parser_version": PARSER_VERSION,
@@ -94,7 +95,7 @@ class WindowsRecentFilesProvider:
         yield ArtifactRecord(
             provider=self.name,
             artifact_type=effective_type,
-            path=str(candidate.resolve()),
+            path=source_path,
             supported=self.supported(),
             details=details,
         )
@@ -102,7 +103,7 @@ class WindowsRecentFilesProvider:
             yield ArtifactRecord(
                 provider=self.name,
                 artifact_type="jumplist-entry",
-                path=str(candidate.resolve()),
+                path=source_path,
                 supported=self.supported(),
                 details={
                     "parser": "windows-recent-files",
@@ -112,7 +113,7 @@ class WindowsRecentFilesProvider:
                     "location": location,
                     "jumplist_kind": "automatic" if artifact_type == "jumplist-automatic" else "custom",
                     "application_id_hash": candidate.stem.split(".", 1)[0],
-                    "source_path": str(candidate.resolve()),
+                    "source_path": source_path,
                     "source_hashes": metadata.get("source_hashes", {}),
                     "source_index": index,
                     "coverage_status": "decoded-destlist-entry" if entry.get("destlist_entry_present") else "embedded-lnk-stream",

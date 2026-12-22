@@ -14,7 +14,10 @@ from .constants import (
     QC_PREP_LNK_GOAL,
     QC_PREP_LNK_ITEM,
 )
-from .values import recent_stable_sha256
+from .values import (
+    mapping_field,
+    recent_stable_sha256,
+)
 
 
 def lnk_core_accuracy_gates(details: dict[str, object]) -> list[dict[str, object]]:
@@ -22,11 +25,7 @@ def lnk_core_accuracy_gates(details: dict[str, object]) -> list[dict[str, object
     link_info = details.get("link_info") if isinstance(details.get("link_info"), dict) else {}
     tracker_data = details.get("tracker_data") if isinstance(details.get("tracker_data"), dict) else {}
     hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), dict) else {}
-    trusted_diff = (
-        details.get("lnk_trusted_diff")
-        if isinstance(details.get("lnk_trusted_diff"), Mapping)
-        else {}
-    )
+    trusted_diff = mapping_field(details, "lnk_trusted_diff")
     evidence_refs = [f"source_path:{details.get('source_path', '')}"]
     if hashes.get("sha256"):
         evidence_refs.append(f"source_sha256:{hashes['sha256']}")
@@ -52,17 +51,11 @@ def lnk_core_accuracy_gates(details: dict[str, object]) -> list[dict[str, object
 
 
 def lnk_target_context_citation_profile(details: Mapping[str, object]) -> dict[str, object]:
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    link_info = details.get("link_info") if isinstance(details.get("link_info"), Mapping) else {}
-    tracker = details.get("tracker_data") if isinstance(details.get("tracker_data"), Mapping) else {}
-    validation_checks = (
-        details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    )
-    report_grade = (
-        details.get("recent_report_grade_assessment")
-        if isinstance(details.get("recent_report_grade_assessment"), Mapping)
-        else {}
-    )
+    hashes = mapping_field(details, "source_hashes")
+    link_info = mapping_field(details, "link_info")
+    tracker = mapping_field(details, "tracker_data")
+    validation_checks = mapping_field(details, "validation_checks")
+    report_grade = mapping_field(details, "recent_report_grade_assessment")
     extra_blocks = [item for item in details.get("extra_data_blocks") or [] if isinstance(item, Mapping)]
     property_blocks = [item for item in details.get("property_store_blocks") or [] if isinstance(item, Mapping)]
     target_context = {
@@ -206,24 +199,14 @@ def lnk_target_context_citation_profile(details: Mapping[str, object]) -> dict[s
 
 
 def lnk_metadata_depth_manifest(details: Mapping[str, object]) -> dict[str, object]:
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    report_grade = (
-        details.get("recent_report_grade_assessment")
-        if isinstance(details.get("recent_report_grade_assessment"), Mapping)
-        else {}
-    )
+    hashes = mapping_field(details, "source_hashes")
+    report_grade = mapping_field(details, "recent_report_grade_assessment")
     reportability = lnk_reportability_decision(report_grade, details)
-    link_info = details.get("link_info") if isinstance(details.get("link_info"), Mapping) else {}
-    shell_items = details.get("shell_item_metadata") if isinstance(details.get("shell_item_metadata"), Mapping) else {}
-    tracker = details.get("tracker_data") if isinstance(details.get("tracker_data"), Mapping) else {}
-    validation_checks = (
-        details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    )
-    target_context_profile = (
-        details.get("lnk_target_context_citation_profile")
-        if isinstance(details.get("lnk_target_context_citation_profile"), Mapping)
-        else {}
-    )
+    link_info = mapping_field(details, "link_info")
+    shell_items = mapping_field(details, "shell_item_metadata")
+    tracker = mapping_field(details, "tracker_data")
+    validation_checks = mapping_field(details, "validation_checks")
+    target_context_profile = mapping_field(details, "lnk_target_context_citation_profile")
     extra_blocks = [item for item in details.get("extra_data_blocks") or [] if isinstance(item, Mapping)]
     property_blocks = [item for item in details.get("property_store_blocks") or [] if isinstance(item, Mapping)]
     manifest_payload = {
@@ -373,18 +356,10 @@ def lnk_metadata_depth_manifest(details: Mapping[str, object]) -> dict[str, obje
 
 
 def lnk_analyst_review_profile(details: Mapping[str, object]) -> dict[str, object]:
-    report_grade = (
-        details.get("recent_report_grade_assessment")
-        if isinstance(details.get("recent_report_grade_assessment"), Mapping)
-        else {}
-    )
-    checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-    tracker = details.get("tracker_data") if isinstance(details.get("tracker_data"), Mapping) else {}
-    target_context_profile = (
-        details.get("lnk_target_context_citation_profile")
-        if isinstance(details.get("lnk_target_context_citation_profile"), Mapping)
-        else {}
-    )
+    report_grade = mapping_field(details, "recent_report_grade_assessment")
+    checks = mapping_field(details, "validation_checks")
+    tracker = mapping_field(details, "tracker_data")
+    target_context_profile = mapping_field(details, "lnk_target_context_citation_profile")
     source_values = {
         "target_path": str(details.get("target_path") or ""),
         "working_dir": str(details.get("working_dir") or ""),
@@ -436,22 +411,14 @@ def lnk_analyst_review_profile(details: Mapping[str, object]) -> dict[str, objec
 
 def lnk_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[str, object]:
     matrix = details.get("recent_validation_matrix") if isinstance(details.get("recent_validation_matrix"), list) else []
-    report_grade = (
-        details.get("recent_report_grade_assessment")
-        if isinstance(details.get("recent_report_grade_assessment"), Mapping)
-        else {}
-    )
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
+    report_grade = mapping_field(details, "recent_report_grade_assessment")
+    hashes = mapping_field(details, "source_hashes")
     trusted_diff = (
         details.get("lnk_trusted_diff")
         if isinstance(details.get("lnk_trusted_diff"), Mapping)
         else {"status": "not-attached"}
     )
-    target_context_profile = (
-        details.get("lnk_target_context_citation_profile")
-        if isinstance(details.get("lnk_target_context_citation_profile"), Mapping)
-        else {}
-    )
+    target_context_profile = mapping_field(details, "lnk_target_context_citation_profile")
     reportability_decision = lnk_reportability_decision(report_grade, details)
     return {
         "batch_id": "commercial-uplift-016-020",

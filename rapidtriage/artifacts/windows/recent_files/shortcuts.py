@@ -89,7 +89,8 @@ def lnk_invalid_content_details(path: Path) -> dict[str, object]:
 def recent_file_metadata(
     path: Path, artifact_type: str, appid_index: Mapping[str, str] | None = None
 ) -> dict[str, object]:
-    base = {"source_hashes": file_hashes(path)}
     if artifact_type in {"recent-shortcut", "shell-shortcut"}:
-        return {**base, **parse_lnk_metadata(path, artifact_type)}
-    return {**base, **jump_list_metadata(path, artifact_type, appid_index)}
+        metadata = parse_lnk_metadata(path, artifact_type)
+    else:
+        metadata = jump_list_metadata(path, artifact_type, appid_index)
+    return {"source_hashes": metadata.get("source_hashes") or file_hashes(path), **metadata}

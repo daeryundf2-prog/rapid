@@ -13,7 +13,10 @@ from .constants import (
     PARSER_VERSION,
     QC_PREP_JUMPLIST_ITEM,
 )
-from .values import recent_stable_sha256
+from .values import (
+    mapping_field,
+    recent_stable_sha256,
+)
 
 
 def jumplist_evidence(
@@ -71,21 +74,13 @@ def jumplist_evidence(
 
 
 def jumplist_destlist_depth_manifest(details: Mapping[str, object]) -> dict[str, object]:
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
-    report_grade = (
-        details.get("recent_report_grade_assessment")
-        if isinstance(details.get("recent_report_grade_assessment"), Mapping)
-        else {}
-    )
-    evidence = details.get("jumplist_evidence") if isinstance(details.get("jumplist_evidence"), Mapping) else {}
-    container = evidence.get("container") if isinstance(evidence.get("container"), Mapping) else {}
-    destlist = evidence.get("destlist") if isinstance(evidence.get("destlist"), Mapping) else {}
+    hashes = mapping_field(details, "source_hashes")
+    report_grade = mapping_field(details, "recent_report_grade_assessment")
+    evidence = mapping_field(details, "jumplist_evidence")
+    container = mapping_field(evidence, "container")
+    destlist = mapping_field(evidence, "destlist")
     destinations = [item for item in details.get("destinations") or [] if isinstance(item, Mapping)]
-    destlist_checks = (
-        details.get("destlist_validation_checks")
-        if isinstance(details.get("destlist_validation_checks"), Mapping)
-        else {}
-    )
+    destlist_checks = mapping_field(details, "destlist_validation_checks")
     reportability = jumplist_reportability_decision(report_grade, details)
     source = {
         "source_path": str(details.get("source_path") or ""),
@@ -230,12 +225,8 @@ def jumplist_destlist_depth_manifest(details: Mapping[str, object]) -> dict[str,
 
 
 def jumplist_analyst_review_profile(details: Mapping[str, object]) -> dict[str, object]:
-    report_grade = (
-        details.get("recent_report_grade_assessment")
-        if isinstance(details.get("recent_report_grade_assessment"), Mapping)
-        else {}
-    )
-    validation_checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
+    report_grade = mapping_field(details, "recent_report_grade_assessment")
+    validation_checks = mapping_field(details, "validation_checks")
     destinations = [item for item in details.get("destinations") or [] if isinstance(item, Mapping)]
     source_values = {
         "application_id_hash": str(details.get("application_id_hash") or ""),
@@ -283,11 +274,7 @@ def jumplist_core_accuracy_gates(details: dict[str, object]) -> list[dict[str, o
         details.get("destlist_metadata") if isinstance(details.get("destlist_metadata"), dict) else {}
     )
     destinations = [item for item in details.get("destinations") or [] if isinstance(item, dict)]
-    trusted_diff = (
-        details.get("jumplist_trusted_diff")
-        if isinstance(details.get("jumplist_trusted_diff"), Mapping)
-        else {}
-    )
+    trusted_diff = mapping_field(details, "jumplist_trusted_diff")
     evidence_refs = [
         f"source_path:{details.get('source_path', '')}",
         f"app_id_hash:{details.get('application_id_hash', '')}",
@@ -335,12 +322,8 @@ def jumplist_validation_checks(
 
 def jumplist_commercial_uplift_evidence(details: Mapping[str, object]) -> dict[str, object]:
     matrix = details.get("recent_validation_matrix") if isinstance(details.get("recent_validation_matrix"), list) else []
-    report_grade = (
-        details.get("recent_report_grade_assessment")
-        if isinstance(details.get("recent_report_grade_assessment"), Mapping)
-        else {}
-    )
-    hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
+    report_grade = mapping_field(details, "recent_report_grade_assessment")
+    hashes = mapping_field(details, "source_hashes")
     trusted_diff = (
         details.get("jumplist_trusted_diff")
         if isinstance(details.get("jumplist_trusted_diff"), Mapping)

@@ -8,7 +8,7 @@ import os
 import re
 import struct
 import uuid
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 
 from ....core.filetime import filetime_to_iso_7
@@ -60,6 +60,12 @@ def uuid_v1_time(raw: bytes) -> str:
     # 1582-10-15 -> 1601-01-01 is 18 years + leap days = 5748192000000000 ticks.
     filetime = value.time - 5_748_192_000_000_000
     return windows_filetime_to_iso(filetime) if filetime > 0 else ""
+
+
+def mapping_field(row: Mapping[str, object], key: str) -> Mapping[str, object]:
+    """``row[key]`` when it holds a mapping, else an empty dict."""
+    value = row.get(key)
+    return value if isinstance(value, Mapping) else {}
 
 
 def recent_stable_sha256(value: object) -> str:

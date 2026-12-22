@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from ..._shared import file_hashes
@@ -56,37 +57,52 @@ def parse_lnk_metadata(path: Path, artifact_type: str = "recent-shortcut") -> di
     source_hashes = file_hashes(path)
     source_path = str(path.resolve())
     metadata = parse_lnk_metadata_from_bytes(data)
-    metadata.update(
-        {
-            "source_path": source_path,
-            "source_hashes": source_hashes,
-            "artifact_type": artifact_type,
-        }
-    )
+    metadata["source_path"] = source_path
+    metadata["source_hashes"] = source_hashes
+    metadata["artifact_type"] = artifact_type
     if metadata.get("lnk_parse_status") == "parsed":
         citation_profile = lnk_target_context_citation_profile(metadata)
         metadata["lnk_target_context_citation_profile"] = citation_profile
         metadata["lnk_target_context_citation_profile_hash"] = citation_profile["profile_sha256"]
-    metadata["core_accuracy_gates"] = lnk_core_accuracy_gates(
-        {
-            **metadata,
-            "source_path": source_path,
-            "source_hashes": source_hashes,
-        }
-    )
+    metadata["core_accuracy_gates"] = lnk_core_accuracy_gates(metadata)
     if metadata.get("lnk_parse_status") == "parsed":
         metadata["commercial_uplift_evidence"] = lnk_commercial_uplift_evidence(
-            {
-                **metadata,
-                "source_path": source_path,
-                "source_hashes": source_hashes,
-                "artifact_type": "recent-shortcut",
-            }
+            {**metadata, "artifact_type": "recent-shortcut"}
         )
         metadata["lnk_analyst_review_profile"] = lnk_analyst_review_profile(metadata)
         metadata["lnk_metadata_depth_manifest"] = lnk_metadata_depth_manifest(metadata)
         metadata["lnk_metadata_depth_manifest_hash"] = metadata["lnk_metadata_depth_manifest"]["manifest_sha256"]
     return metadata
+
+
+def resolve_lnk_target_path(
+    link_info: Mapping[str, object],
+    string_data: Mapping[str, str],
+    id_list_path: str,
+    environment_target: str,
+    link_flag_names: Sequence[str],
+    embedded_paths: Sequence[str],
+) -> tuple[str, str]:
+    """The link's target path and the structure it was read from (``""`` when none names one)."""
+    target_path = first_non_empty(link_info.get("full_path"), string_data.get("relative_path"), id_list_path)
+    # WHY: The MS-SHLLINK specification (§§2.1.1, 2.5.4) identifies the stored target.
+    # A path scan can pick the working directory, and expanding variables would use the analyst's host.
+    if (
+        environment_target
+        and "HasExpString" in link_flag_names
+        and "DisableLinkPathTracking" not in link_flag_names
+        and (not target_path or "PreferEnvironmentPath" in link_flag_names)
+    ):
+        return environment_target, "extra-data:environment-variable"
+    if link_info.get("full_path"):
+        return target_path, f"link-info:{link_info.get('full_path_source', '')}"
+    if string_data.get("relative_path"):
+        return target_path, "string-data:relative-path"
+    if id_list_path:
+        return target_path, "link-target-id-list"
+    if embedded_paths:
+        return embedded_paths[0], "embedded-path-string-scan"
+    return target_path, ""
 
 
 def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
@@ -113,39 +129,23 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         if isinstance(block.get("property_store_data"), dict)
     ]
     id_list_path = lnk_id_list_path(data, link_flags)
-    target_path = first_non_empty(link_info.get("full_path"), string_data.get("relative_path"), id_list_path)
     environment_target = next(
         (str(block["environment_target"]) for block in extra_data_blocks if block.get("environment_target")), ""
     )
-    # WHY: The MS-SHLLINK specification (§§2.1.1, 2.5.4) identifies the stored target.
-    # A path scan can pick the working directory, and expanding variables would use the analyst's host.
-    if (
-        environment_target
-        and "HasExpString" in link_flag_names
-        and "DisableLinkPathTracking" not in link_flag_names
-        and (not target_path or "PreferEnvironmentPath" in link_flag_names)
-    ):
-        target_path = environment_target
-        target_path_source = "extra-data:environment-variable"
-    elif link_info.get("full_path"):
-        target_path_source = f"link-info:{link_info.get('full_path_source', '')}"
-    elif string_data.get("relative_path"):
-        target_path_source = "string-data:relative-path"
-    elif id_list_path:
-        target_path_source = "link-target-id-list"
-    elif embedded_paths:
-        target_path = embedded_paths[0]
-        target_path_source = "embedded-path-string-scan"
-    else:
-        target_path_source = ""
+    target_path, target_path_source = resolve_lnk_target_path(
+        link_info, string_data, id_list_path, environment_target, link_flag_names, embedded_paths
+    )
     paths = sorted({item for item in [target_path, *embedded_paths] if item})
+    created_filetime = read_u64(data, 0x1C)
+    accessed_filetime = read_u64(data, 0x24)
+    modified_filetime = read_u64(data, 0x2C)
+    created_at = windows_filetime_to_iso(created_filetime)
+    accessed_at = windows_filetime_to_iso(accessed_filetime)
+    modified_at = windows_filetime_to_iso(modified_filetime)
     validation_checks = {
         "has_valid_header": True,
         "has_target_path": bool(target_path),
-        "has_timestamps": any(
-            windows_filetime_to_iso(read_u64(data, offset))
-            for offset in (0x1C, 0x24, 0x2C)
-        ),
+        "has_timestamps": bool(created_at or accessed_at or modified_at),
         "has_link_info": bool(link_info),
         "has_shell_item_idlist": bool(shell_item_metadata.get("items")),
         "has_tracker_data": bool(tracker_data),
@@ -153,8 +153,9 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         "extra_data_block_count": len(extra_data_blocks),
         "full_property_store_decode_available": False,
     }
+    validation_matrix = recent_validation_matrix(validation_checks)
     report_grade = recent_report_grade_assessment(
-        recent_validation_matrix(validation_checks),
+        validation_matrix,
         validation_required=True,
         gap_ids=["#17"],
         blockers=[
@@ -169,13 +170,13 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         "link_flag_names": link_flag_names,
         "file_attributes": file_attributes,
         "file_attribute_names": flag_names(file_attributes, LNK_FILE_ATTRIBUTE_NAMES),
-        "target_created_at": windows_filetime_to_iso(read_u64(data, 0x1C)),
-        "target_accessed_at": windows_filetime_to_iso(read_u64(data, 0x24)),
-        "target_modified_at": windows_filetime_to_iso(read_u64(data, 0x2C)),
+        "target_created_at": created_at,
+        "target_accessed_at": accessed_at,
+        "target_modified_at": modified_at,
         # Every FILETIME tick (the ISO text above stops at microseconds).
-        **filetime_100ns_fields("target_created_at", read_u64(data, 0x1C)),
-        **filetime_100ns_fields("target_accessed_at", read_u64(data, 0x24)),
-        **filetime_100ns_fields("target_modified_at", read_u64(data, 0x2C)),
+        **filetime_100ns_fields("target_created_at", created_filetime),
+        **filetime_100ns_fields("target_accessed_at", accessed_filetime),
+        **filetime_100ns_fields("target_modified_at", modified_filetime),
         "target_file_size": read_u32(data, 0x34),
         "show_command": read_u32(data, 0x3C),
         "hot_key": read_u16(data, 0x40),
@@ -219,15 +220,15 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
                 "link_info": link_info,
                 "tracker_data": tracker_data,
                 "property_store_blocks": property_store_blocks,
-                "target_created_at": windows_filetime_to_iso(read_u64(data, 0x1C)),
-                "target_accessed_at": windows_filetime_to_iso(read_u64(data, 0x24)),
-                "target_modified_at": windows_filetime_to_iso(read_u64(data, 0x2C)),
+                "target_created_at": created_at,
+                "target_accessed_at": accessed_at,
+                "target_modified_at": modified_at,
                 "link_flag_names": link_flag_names,
                 "source_path": "",
                 "source_hashes": {},
             }
         ),
-        "recent_validation_matrix": recent_validation_matrix(validation_checks),
+        "recent_validation_matrix": validation_matrix,
         "recent_report_grade_assessment": report_grade,
         "recent_native_capabilities": JUMPLIST_CAPABILITIES,
         "forensic_review": build_forensic_review(

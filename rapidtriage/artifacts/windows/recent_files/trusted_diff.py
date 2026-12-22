@@ -6,6 +6,7 @@ import re
 from collections.abc import Mapping, Sequence
 
 from .constants import JUMPLIST_TRUSTED_TOOLS, LNK_TRUSTED_TOOLS
+from .values import mapping_field
 
 
 def build_jumplist_trusted_diff(
@@ -14,10 +15,15 @@ def build_jumplist_trusted_diff(
     *,
     trusted_tool: str,
 ) -> dict[str, object]:
-    return build_jumplist_diff_payload(
+    return build_trusted_diff_payload(
         index_jumplist_rows(rapid_rows),
         index_jumplist_rows(trusted_rows),
         trusted_tool=trusted_tool,
+        recognized_tools=JUMPLIST_TRUSTED_TOOLS,
+        mode="jumplist-destlist-trusted-diff-v1",
+        key_label="destlist_key",
+        failed_decision="do-not-use-destlist-output-as-final",
+        blocker="jumplist-destlist-trusted-diff-required",
     )
 
 
@@ -27,15 +33,24 @@ def build_lnk_trusted_diff(
     *,
     trusted_tool: str,
 ) -> dict[str, object]:
-    return build_lnk_diff_payload(index_lnk_rows(rapid_rows), index_lnk_rows(trusted_rows), trusted_tool=trusted_tool)
+    return build_trusted_diff_payload(
+        index_lnk_rows(rapid_rows),
+        index_lnk_rows(trusted_rows),
+        trusted_tool=trusted_tool,
+        recognized_tools=LNK_TRUSTED_TOOLS,
+        mode="lnk-trusted-parser-diff-v1",
+        key_label="lnk_key",
+        failed_decision="do-not-use-lnk-output-as-final",
+        blocker="lnk-trusted-parser-diff-required",
+    )
 
 
 def index_lnk_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
     indexed: dict[str, dict[str, str]] = {}
     for row in rows:
-        payload = lnk_diff_row_payload(row)
-        link_info = payload.get("link_info") if isinstance(payload.get("link_info"), Mapping) else {}
-        tracker = payload.get("tracker_data") if isinstance(payload.get("tracker_data"), Mapping) else {}
+        payload = diff_row_payload(row)
+        link_info = mapping_field(payload, "link_info")
+        tracker = mapping_field(payload, "tracker_data")
         property_store_blocks = payload.get("property_store_blocks")
         first_property_store = (
             property_store_blocks[0]
@@ -102,7 +117,7 @@ def index_lnk_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, 
     return indexed
 
 
-def lnk_diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
+def diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
     details = row.get("details")
     if not isinstance(details, Mapping):
         return row
@@ -114,14 +129,19 @@ def lnk_diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
     return payload
 
 
-def build_lnk_diff_payload(
+def build_trusted_diff_payload(
     rapid_index: Mapping[str, Mapping[str, str]],
     trusted_index: Mapping[str, Mapping[str, str]],
     *,
     trusted_tool: str,
+    recognized_tools: set[str],
+    mode: str,
+    key_label: str,
+    failed_decision: str,
+    blocker: str,
 ) -> dict[str, object]:
     recognized = trusted_tool.strip().lower().replace(" ", "") in {
-        item.replace(" ", "").lower() for item in LNK_TRUSTED_TOOLS
+        item.replace(" ", "").lower() for item in recognized_tools
     }
     common = sorted(set(rapid_index) & set(trusted_index))
     missing = sorted(set(rapid_index) - set(trusted_index))
@@ -131,11 +151,11 @@ def build_lnk_diff_payload(
         for field, rapid_value in rapid_index[key].items():
             trusted_value = trusted_index[key].get(field, "")
             if rapid_value and trusted_value and rapid_value != trusted_value:
-                mismatches.append({"lnk_key": key, "field": field, "rapid_value": rapid_value, "trusted_value": trusted_value})
+                mismatches.append({key_label: key, "field": field, "rapid_value": rapid_value, "trusted_value": trusted_value})
                 break
     status = "pass" if recognized and common and not missing and not extra and not mismatches else "diffs-present"
     return {
-        "mode": "lnk-trusted-parser-diff-v1",
+        "mode": mode,
         "status": status,
         "trusted_tool": trusted_tool,
         "trusted_tool_recognized": recognized,
@@ -150,8 +170,8 @@ def build_lnk_diff_payload(
         "extra_in_trusted_sample": extra[:25],
         "commercial_grade_evidence": status == "pass",
         "reportability_decision": {
-            "decision": "trusted-diff-passed" if status == "pass" else "do-not-use-lnk-output-as-final",
-            "blockers": [] if status == "pass" else ["lnk-trusted-parser-diff-required"],
+            "decision": "trusted-diff-passed" if status == "pass" else failed_decision,
+            "blockers": [] if status == "pass" else [blocker],
         },
     }
 
@@ -212,7 +232,7 @@ def index_jumplist_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[
 
 
 def jumplist_diff_candidate_rows(row: Mapping[str, object]) -> list[Mapping[str, object]]:
-    payload = jumplist_diff_row_payload(row)
+    payload = diff_row_payload(row)
     candidates: list[Mapping[str, object]] = []
     destinations = payload.get("destinations")
     if isinstance(destinations, Sequence) and not isinstance(destinations, (str, bytes, bytearray)):
@@ -226,18 +246,6 @@ def jumplist_diff_candidate_rows(row: Mapping[str, object]) -> list[Mapping[str,
             if isinstance(entry, Mapping):
                 candidates.append(merge_jumplist_candidate(payload, entry))
     return candidates or [payload]
-
-
-def jumplist_diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
-    details = row.get("details")
-    if not isinstance(details, Mapping):
-        return row
-    payload = dict(details)
-    for key, value in row.items():
-        if key == "details":
-            continue
-        payload.setdefault(key, value)
-    return payload
 
 
 def merge_jumplist_candidate(parent: Mapping[str, object], child: Mapping[str, object]) -> Mapping[str, object]:
@@ -258,55 +266,6 @@ def jumplist_diff_key(*, app_id: str, entry_id: str, target_path: str, stream_pa
     if app_id and entry_offset and target_path:
         return f"{app_id}|{entry_offset}|{target_path}"
     return "|".join(item for item in (app_id, entry_id, stream_path, target_path, entry_offset) if item)
-
-
-def build_jumplist_diff_payload(
-    rapid_index: Mapping[str, Mapping[str, str]],
-    trusted_index: Mapping[str, Mapping[str, str]],
-    *,
-    trusted_tool: str,
-) -> dict[str, object]:
-    recognized = trusted_tool.strip().lower().replace(" ", "") in {
-        item.replace(" ", "").lower() for item in JUMPLIST_TRUSTED_TOOLS
-    }
-    common = sorted(set(rapid_index) & set(trusted_index))
-    missing = sorted(set(rapid_index) - set(trusted_index))
-    extra = sorted(set(trusted_index) - set(rapid_index))
-    mismatches: list[dict[str, object]] = []
-    for key in common:
-        for field, rapid_value in rapid_index[key].items():
-            trusted_value = trusted_index[key].get(field, "")
-            if rapid_value and trusted_value and rapid_value != trusted_value:
-                mismatches.append(
-                    {
-                        "destlist_key": key,
-                        "field": field,
-                        "rapid_value": rapid_value,
-                        "trusted_value": trusted_value,
-                    }
-                )
-                break
-    status = "pass" if recognized and common and not missing and not extra and not mismatches else "diffs-present"
-    return {
-        "mode": "jumplist-destlist-trusted-diff-v1",
-        "status": status,
-        "trusted_tool": trusted_tool,
-        "trusted_tool_recognized": recognized,
-        "rapid_indexed_count": len(rapid_index),
-        "trusted_indexed_count": len(trusted_index),
-        "matched_count": len(common) - len(mismatches),
-        "mismatch_count": len(mismatches),
-        "missing_in_trusted_count": len(missing),
-        "extra_in_trusted_count": len(extra),
-        "mismatches": mismatches[:25],
-        "missing_in_trusted_sample": missing[:25],
-        "extra_in_trusted_sample": extra[:25],
-        "commercial_grade_evidence": status == "pass",
-        "reportability_decision": {
-            "decision": "trusted-diff-passed" if status == "pass" else "do-not-use-destlist-output-as-final",
-            "blockers": [] if status == "pass" else ["jumplist-destlist-trusted-diff-required"],
-        },
-    }
 
 
 def first_alias(row: Mapping[str, object], *aliases: str) -> object:

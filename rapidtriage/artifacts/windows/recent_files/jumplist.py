@@ -65,7 +65,8 @@ def jump_list_metadata(
         data = path.read_bytes()
     except OSError:
         return {"jump_list_parse_status": "read-error"}
-    ole_streams = parse_ole_compound_streams(data) if data.startswith(CFB_SIGNATURE) else []
+    is_ole = data.startswith(CFB_SIGNATURE)
+    ole_streams = parse_ole_compound_streams(data) if is_ole else []
     destinations = extract_jumplist_destinations(data, ole_streams)
     destlist_metadata = parse_destlist_metadata(ole_streams)
     destlist_entries_all = list(destlist_metadata.pop("destlist_entries_all", None) or [])
@@ -97,18 +98,22 @@ def jump_list_metadata(
     ]
     stream_summaries_truncated = len(ole_streams) > MAX_OLE_STREAMS
     validation_checks = jumplist_validation_checks(data, ole_streams, destinations, destlist_metadata)
+    validation_matrix = recent_validation_matrix(validation_checks)
     report_grade = recent_report_grade_assessment(
-        recent_validation_matrix(validation_checks),
+        validation_matrix,
         validation_required=True,
         gap_ids=["#14"],
         blockers=jumplist_commercial_blockers(destlist_metadata),
     )
     evidence = jumplist_evidence(path, artifact_type, data, stream_summaries, destinations, destlist_metadata)
+    source_path = str(path.resolve())
+    source_hashes = file_hashes(path)
+    application_id_hash = path.stem.split(".", 1)[0]
     core_accuracy_gates = jumplist_core_accuracy_gates(
         {
-            "source_path": str(path.resolve()),
-            "source_hashes": file_hashes(path),
-            "application_id_hash": path.stem.split(".", 1)[0],
+            "source_path": source_path,
+            "source_hashes": source_hashes,
+            "application_id_hash": application_id_hash,
             "ole_streams": stream_summaries,
             "destinations": destinations,
             "destlist_metadata": destlist_metadata,
@@ -122,16 +127,16 @@ def jump_list_metadata(
         "parser_confidence": jumplist_parser_confidence(destinations, destlist_metadata),
         "evidence_strength": "jumplist-destination-candidate" if destinations else "jumplist-container-presence",
         "commercial_grade_ready": False,
-        "source_path": str(path.resolve()),
-        "source_hashes": file_hashes(path),
+        "source_path": source_path,
+        "source_hashes": source_hashes,
         "artifact_type": artifact_type,
-        "container_hint": "ole-compound-file" if data.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") else "custom-binary",
+        "container_hint": "ole-compound-file" if is_ole else "custom-binary",
         "jumplist_kind": "automatic" if artifact_type == "jumplist-automatic" else "custom",
-        "application_id_hash": path.stem.split(".", 1)[0],
+        "application_id_hash": application_id_hash,
         # 증거에서 본 실행 파일 경로를 CRC-64 로 해싱해 맞춘 결과. 못 맞추면 빈 값이고
         # application_name_status 가 그 사실을 적는다 — 이름을 지어내지 않는다.
-        **appid_resolution_fields(path.stem.split(".", 1)[0], appid_index),
-        "ole_parse_status": "parsed" if ole_streams else "not-ole" if not data.startswith(CFB_SIGNATURE) else "no-streams",
+        **appid_resolution_fields(application_id_hash, appid_index),
+        "ole_parse_status": "parsed" if ole_streams else "not-ole" if not is_ole else "no-streams",
         "ole_stream_count": len(ole_streams),
         "ole_streams": stream_summaries,
         "ole_streams_truncated": stream_summaries_truncated,
@@ -144,16 +149,16 @@ def jump_list_metadata(
         "jumplist_evidence": evidence,
         "validation_checks": validation_checks,
         "core_accuracy_gates": core_accuracy_gates,
-        "recent_validation_matrix": recent_validation_matrix(validation_checks),
+        "recent_validation_matrix": validation_matrix,
         "recent_report_grade_assessment": report_grade,
         "recent_native_capabilities": JUMPLIST_CAPABILITIES,
         "commercial_uplift_evidence": jumplist_commercial_uplift_evidence(
             {
-                "source_path": str(path.resolve()),
-                "source_hashes": file_hashes(path),
+                "source_path": source_path,
+                "source_hashes": source_hashes,
                 "artifact_type": artifact_type,
-                "application_id_hash": path.stem.split(".", 1)[0],
-                "recent_validation_matrix": recent_validation_matrix(validation_checks),
+                "application_id_hash": application_id_hash,
+                "recent_validation_matrix": validation_matrix,
                 "recent_report_grade_assessment": report_grade,
                 "destination_count": len(destinations),
                 "ole_stream_count": len(ole_streams),
@@ -164,7 +169,7 @@ def jump_list_metadata(
             gap_id="#14",
             artifact_goal="JumpList DestList and embedded LNK destination evidence",
             primary_evidence=[
-                f"app_id_hash={path.stem.split('.', 1)[0]}",
+                f"app_id_hash={application_id_hash}",
                 f"destinations={len(destinations)}",
                 f"streams={len(ole_streams)}",
                 f"destlist={destlist_metadata.get('destlist_parse_status', '')}",

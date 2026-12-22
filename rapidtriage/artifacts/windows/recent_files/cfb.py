@@ -11,8 +11,6 @@ from .values import decode_text, read_u16, read_u32, read_u64, sha256_bytes
 CFB_SIGNATURE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"
 CFB_FREESECT = 0xFFFFFFFF
 CFB_ENDOFCHAIN = 0xFFFFFFFE
-CFB_FATSECT = 0xFFFFFFFD
-CFB_DIFSECT = 0xFFFFFFFC
 
 
 def parse_ole_compound_streams(data: bytes) -> list[dict[str, object]]:
@@ -156,14 +154,17 @@ def read_cfb_mini_chain(
     if start_sector in (CFB_FREESECT, CFB_ENDOFCHAIN) or start_sector >= len(mini_fat):
         return b""
     chunks: list[bytes] = []
+    collected = 0
     seen: set[int] = set()
     sector_id = start_sector
     while sector_id not in (CFB_FREESECT, CFB_ENDOFCHAIN) and sector_id < len(mini_fat) and sector_id not in seen:
         seen.add(sector_id)
         start = sector_id * mini_sector_size
-        chunks.append(mini_stream[start : start + mini_sector_size])
+        chunk = mini_stream[start : start + mini_sector_size]
+        chunks.append(chunk)
+        collected += len(chunk)
         sector_id = mini_fat[sector_id]
-        if sum(len(chunk) for chunk in chunks) >= size:
+        if collected >= size:
             break
     return b"".join(chunks)[:size]
 

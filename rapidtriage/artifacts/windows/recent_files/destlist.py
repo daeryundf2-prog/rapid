@@ -77,7 +77,10 @@ def parse_destlist_entries_strict(
         entry_number = read_u32(data, offset + 0x58)
         stream_name = f"{entry_number:x}"
         hostname, hostname_encoding = decode_destlist_hostname(data[offset + 0x48 : offset + 0x58])
+        raw_file_droid = data[offset + 0x18 : offset + 0x28]
+        file_droid_node, file_droid_node_kind = uuid_v1_node(raw_file_droid)
         last_modified_filetime = read_u64(data, offset + 0x64)
+        last_modified_at = windows_filetime_to_iso(last_modified_filetime)
         pin_status = struct.unpack_from("<i", data, offset + 0x6C)[0]
         entry_bytes = data[offset:entry_end]
         linked = stream_name in lnk_stream_names
@@ -92,20 +95,20 @@ def parse_destlist_entries_strict(
             "destlist_version": version,
             "checksum_hex": f"{read_u64(data, offset):016x}",
             "volume_droid": format_guid_le(data[offset + 0x08 : offset + 0x18]),
-            "file_droid": format_guid_le(data[offset + 0x18 : offset + 0x28]),
+            "file_droid": format_guid_le(raw_file_droid),
             "birth_volume_droid": format_guid_le(data[offset + 0x28 : offset + 0x38]),
             "birth_file_droid": format_guid_le(data[offset + 0x38 : offset + 0x48]),
-            "file_droid_mac_address": uuid_v1_mac(data[offset + 0x18 : offset + 0x28]),
-            "file_droid_node": uuid_v1_node(data[offset + 0x18 : offset + 0x28])[0],
-            "file_droid_node_kind": uuid_v1_node(data[offset + 0x18 : offset + 0x28])[1],
-            "file_droid_timestamp": uuid_v1_time(data[offset + 0x18 : offset + 0x28]),
+            "file_droid_mac_address": uuid_v1_mac(raw_file_droid),
+            "file_droid_node": file_droid_node,
+            "file_droid_node_kind": file_droid_node_kind,
+            "file_droid_timestamp": uuid_v1_time(raw_file_droid),
             "hostname": hostname,
             "hostname_encoding": hostname_encoding,
             "hostname_raw_hex": data[offset + 0x48 : offset + 0x58].split(b"\x00", 1)[0].hex(),
             "entry_number": entry_number,
             "lnk_stream_name": stream_name,
             "lnk_stream_present": linked,
-            "last_modified_at": windows_filetime_to_iso(last_modified_filetime),
+            "last_modified_at": last_modified_at,
             "last_modified_filetime": last_modified_filetime,
             "last_modified_at_100ns": filetime_to_iso_7(last_modified_filetime) or "",
             "pin_status": pin_status,
@@ -121,7 +124,7 @@ def parse_destlist_entries_strict(
             "pin_status_candidate_offset": 0x6C,
             "hostname_candidates": [{"offset": 0x48, "hostname_candidate": hostname}] if hostname else [],
             "filetime_candidates": (
-                [{"offset": 0x64, "timestamp_candidate": windows_filetime_to_iso(last_modified_filetime)}]
+                [{"offset": 0x64, "timestamp_candidate": last_modified_at}]
                 if last_modified_filetime
                 else []
             ),
@@ -149,19 +152,9 @@ def parse_destlist_metadata(ole_streams: Sequence[dict[str, object]]) -> dict[st
         for stream in ole_streams
         if str(stream.get("name") or "").lower() == "destlist" or str(stream.get("path") or "").lower().endswith("/destlist")
     ]
-    if not ole_streams:
-        return {
-            "destlist_parse_status": "not-ole",
-            "destlist_stream_count": 0,
-            "destlist_streams": [],
-            "destlist_header_candidates": [],
-            "destlist_entry_candidate_count": 0,
-            "destlist_entry_candidates": [],
-            "destlist_validation_checks": {"has_destlist_stream": False, "report_grade": False},
-        }
     if not destlist_streams:
         return {
-            "destlist_parse_status": "not-present",
+            "destlist_parse_status": "not-present" if ole_streams else "not-ole",
             "destlist_stream_count": 0,
             "destlist_streams": [],
             "destlist_header_candidates": [],
@@ -313,13 +306,8 @@ def parse_destlist_entry_candidates(
     return candidates
 
 
-def best_destlist_entry_candidate(
-    data: bytes,
-    offset: int,
-    index: int,
-    source: dict[str, object],
-    lnk_stream_names: set[str],
-) -> dict[str, object] | None:
+def destlist_layout_candidates(data: bytes, offset: int, lnk_stream_names: set[str]) -> list[dict[str, object]]:
+    """Every known fixed-size entry layout that fits the bytes at ``offset``, scored."""
     layout_candidates: list[dict[str, object]] = []
     for layout_name, fixed_size in DESTLIST_ENTRY_LAYOUTS:
         if offset + fixed_size > len(data):
@@ -350,6 +338,17 @@ def best_destlist_entry_candidate(
                 "matched_lnk_stream_candidate_count": len(matched_streams_for_layout),
             }
         )
+    return layout_candidates
+
+
+def best_destlist_entry_candidate(
+    data: bytes,
+    offset: int,
+    index: int,
+    source: dict[str, object],
+    lnk_stream_names: set[str],
+) -> dict[str, object] | None:
+    layout_candidates = destlist_layout_candidates(data, offset, lnk_stream_names)
     if not layout_candidates:
         return None
     selected_layout = sorted(
