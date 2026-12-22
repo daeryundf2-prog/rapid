@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CaseTag } from "../../api/reviewTools";
-import { CLASSIC_COLLAPSE_REASON, collapseViewerPane, collapseViewerReason } from "../../commands/builtin";
+import { CLASSIC_COLLAPSE_REASON, collapseViewerPane, collapseViewerReason } from "../../commands/paneFocus";
 import { NO_RUN_REASON } from "../../commands/reasons";
 import { getCommand, registerCommands, resetCommandRegistry, runCommand } from "../../commands/registry";
 import { reviewCommands, tagKeyLabel } from "../../commands/review";
@@ -20,7 +20,7 @@ import { makeRef, makeRow } from "../grid/columns/common";
 import type { GridCommandHost } from "../grid/gridCommands";
 import { resetCaseDbHandles } from "../grid/reviewActions";
 import type { ColumnSpec } from "../grid/types";
-import { showCaseTagNodes } from "../stages/ReviewReportStage";
+import { showCaseTagNodes } from "../stages/ReviewPanel";
 import { propagationItems } from "../viewer/menuItems";
 import { ImageView } from "../viewer/views/ImageView";
 import { CompareBars, compareBarTarget, deltaText } from "./BaselineHistogram";
@@ -46,9 +46,10 @@ import {
 } from "./gridTools";
 import { visibleTagNodes } from "./ReviewTagNodes";
 import { registerRowSource, resetRowSources } from "./rowSource";
-import { draftReason, SYSTEM_TAG_REASON, TagManagerDialog } from "./TagManagerDialog";
+import { TagManagerDialog } from "./TagManagerDialog";
 import { resetTagKeyFlights, unboundKeyReason } from "./tagKeys";
 import { loadCaseTags, resetCaseTagStore, sortTags } from "./tagStore";
+import { draftReason, SYSTEM_TAG_REASON } from "./useTagManager";
 import {
   CLASSIC_LAYOUT_KEY,
   CLASSIC_SPLIT_KEY,

@@ -5,7 +5,8 @@
  */
 
 import { announce } from "../../a11y";
-import { focusMain, NO_RUN_REASON } from "../../commands/builtin";
+import { NO_RUN_REASON } from "../../commands/builtin";
+import { focusMain } from "../../commands/paneFocus";
 import { registerCommands } from "../../commands/registry";
 import type { CollectionId } from "../../contracts/collection";
 import type { Command } from "../../contracts/command";

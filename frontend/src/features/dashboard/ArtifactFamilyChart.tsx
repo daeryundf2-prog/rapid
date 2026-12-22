@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { useArtifactRunRevision, useRoute } from "../../state/hooks";
+import { formatCount } from "../grid/gridUtils";
 import { artifactFamilyRowsRoute } from "../views/artifactFamilyRows";
 import { CardError, CardLoading } from "./Card";
 import "./artifactFamilyChart.css";
@@ -19,7 +20,6 @@ interface FamilyCounts {
 }
 
 const INDIVIDUAL_BARS = 5;
-const n = (value: number) => value.toLocaleString("ko-KR");
 
 export function ArtifactFamilyChart({ runId }: { runId: string }) {
   const { navigate } = useRoute();
@@ -61,14 +61,14 @@ export function ArtifactFamilyChart({ runId }: { runId: string }) {
 
   return (
     <div className="family-chart">
-      <p className="family-chart-scope">전체 처리 작업 기준 · 아티팩트 {n(total)}행</p>
+      <p className="family-chart-scope">전체 처리 작업 기준 · 아티팩트 {formatCount(total)}행</p>
       {total === 0 ? (
         <p className="dash-note">집계할 아티팩트 행이 없습니다.</p>
       ) : (
         <>
           <div className="family-chart-axis">
             <span>공통 눈금 · 0행</span>
-            <span>{n(max)}행</span>
+            <span>{formatCount(max)}행</span>
           </div>
           <ul className="dash-days" aria-label="계열별 아티팩트 행 수">
             {bars.map(({ label, ids, count }) => (
@@ -77,11 +77,11 @@ export function ArtifactFamilyChart({ runId }: { runId: string }) {
                   data-testid="artifact-family-chart.button.open-rows"
                   type="button"
                   className="family-chart-bar"
-                  aria-label={`${label} ${n(count)}행 열기`}
+                  aria-label={`${label} ${formatCount(count)}행 열기`}
                   onClick={() => openRows(ids)}
                 >
                   <span>{label}</span>
-                  <span>{n(count)}행</span>
+                  <span>{formatCount(count)}행</span>
                   <span className="dash-day-track" aria-hidden="true">
                     <span className="dash-day-fill" style={{ width: `${(count / max) * 100}%` }} />
                   </span>
@@ -91,8 +91,8 @@ export function ArtifactFamilyChart({ runId }: { runId: string }) {
           </ul>
           {remaining.length > 0 && (
             <p className="dash-note">
-              기타는 행 수 상위 {INDIVIDUAL_BARS}개 다음의 {n(remaining.length)}개 계열을 합친 값입니다.
-              동률이면 계열 ID 순으로 표시합니다.
+              기타는 행 수 상위 {INDIVIDUAL_BARS}개 다음의 {formatCount(remaining.length)}개 계열을 합친
+              값입니다. 동률이면 계열 ID 순으로 표시합니다.
             </p>
           )}
           <details>
@@ -122,7 +122,7 @@ export function ArtifactFamilyChart({ runId }: { runId: string }) {
                         {label}
                       </button>
                     </th>
-                    <td className="num">{n(count)}</td>
+                    <td className="num">{formatCount(count)}</td>
                     {remaining.length > 0 && <td>{index >= INDIVIDUAL_BARS ? "기타" : label}</td>}
                   </tr>
                 ))}
@@ -130,7 +130,7 @@ export function ArtifactFamilyChart({ runId }: { runId: string }) {
               <tfoot>
                 <tr>
                   <th scope="row">합계</th>
-                  <td className="num">{n(total)}</td>
+                  <td className="num">{formatCount(total)}</td>
                   {remaining.length > 0 && <td />}
                 </tr>
               </tfoot>
@@ -142,7 +142,7 @@ export function ArtifactFamilyChart({ runId }: { runId: string }) {
               <ul>
                 {unknownTypes.map(({ artifact_type, count }) => (
                   <li key={JSON.stringify(artifact_type)}>
-                    {artifact_type || "유형 없음"} · {n(count)}행
+                    {artifact_type || "유형 없음"} · {formatCount(count)}행
                   </li>
                 ))}
               </ul>

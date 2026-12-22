@@ -1,44 +1,23 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { expect, type Page, test } from "@playwright/test";
+import { openList, runSampleCase } from "./helpers";
 
 // Verdict key flow on a filtered list (review #106 P1-2): a verdict that takes its row out of the
 // list must move the cursor to the row that was next, never one past it. Own run: the marks below
 // must not meet the rows other specs mark.
-const TOKEN = "e2e-token";
-const HEADERS = { "X-RapidTriage-Token": TOKEN };
 
 let runId = "";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
 test.beforeAll(async ({ request }) => {
-  const outputDir = mkdtempSync(join(tmpdir(), "rt-v2-e2e-verdict-flow-"));
-  const response = await request.post("/api/sample-case/run", {
-    headers: HEADERS,
-    data: { output_dir: outputDir, overwrite: true, read_only: true },
-  });
-  expect(response.status()).toBe(201);
-  const body = (await response.json()) as { run?: { run_id?: string } };
-  runId = body.run?.run_id ?? "";
-  expect(runId).not.toBe("");
+  ({ runId } = await runSampleCase(request, "rt-v2-e2e-verdict-flow-"));
 });
-
-async function open(page: Page, hash: string) {
-  await page.goto(`/v2/#token=${TOKEN}`);
-  await expect(page).not.toHaveURL(/token=/);
-  await page.evaluate((next) => {
-    window.location.hash = next;
-  }, hash);
-  await expect(page.getByTestId("grid-region")).toBeVisible();
-}
 
 const dataRows = (page: Page) =>
   page.locator('[role="grid"] [role="row"][aria-rowindex]:not([aria-rowindex="1"])');
 
 test("Q-V1: R on a 재검토-filtered list judges the rows in order, none skipped", async ({ page }) => {
-  await open(page, `#/case/${runId}/explore/files`);
+  await openList(page, `#/case/${runId}/explore/files`);
   const first = dataRows(page).first();
   await expect(first).toBeVisible();
   // Four rows → 재검토 (I on a 4-row selection).

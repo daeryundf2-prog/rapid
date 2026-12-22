@@ -6,7 +6,8 @@ import { getRunSummary, getRunTree, type RunTreeLive } from "../../api/runs";
 import { useAnalyses } from "../analysis/store";
 import { useSearchState } from "../case/searchState";
 import { navigate, useRunLive } from "./adapter";
-import { buildTreeModel, type TreeModelNode } from "./model";
+import { buildTreeModel } from "./model";
+import type { TreeModelNode } from "./model/types";
 
 /** Queries of a run refetched once when it stops running (they poll only while it is active). */
 export const RUN_FINISH_QUERY_KEYS = ["run-tree", "run-summary", "run-dashboard", "review-counts"] as const;

@@ -10,7 +10,7 @@ import {
   removeChip,
 } from "../filters/filterModel";
 import { catalogColumn, familyLayout, flagsColumn, tsKindLabel } from "../grid/columns/families";
-import { flagsSectionNode, treeFlagsSection } from "../tree/model";
+import { flagsSectionNode, treeFlagsSection } from "../tree/model/flags";
 import { buildCitation } from "../viewer/citation";
 import {
   type FamilyCatalog,

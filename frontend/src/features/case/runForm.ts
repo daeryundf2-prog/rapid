@@ -1,3 +1,4 @@
+import type { CaseRunBody } from "../../api/cases";
 import type { RunCreateBody } from "../../api/runs";
 
 export interface RunForm {
@@ -118,4 +119,15 @@ function buildBaseRunBody(form: RunForm): RunCreateBody {
     hide_known_good: form.hideKnownGood,
     wait: false,
   };
+}
+
+/** Body of `POST /api/cases/{id}/runs` for one evidence item (root = the evidence path, server side). */
+export function caseRunBody(form: RunForm, evidenceCitationId: string): CaseRunBody {
+  const { root: _root, ...rest } = buildRunBody({ ...form, root: "-" });
+  return { ...rest, evidence_citation_id: evidenceCitationId };
+}
+
+/** Run-form errors that matter for a case run (the evidence supplies the path). */
+export function caseRunFormReason(form: RunForm): string | undefined {
+  return firstRunFormError(validateRunForm({ ...form, root: "-" }));
 }

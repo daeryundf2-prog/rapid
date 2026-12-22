@@ -113,7 +113,7 @@
 }
 
 /* Counts: one plain style (review #7) — no padding, tabular figures, 0 dimmer than the rest.
-   `.badge.muted` keeps its fill (shell.css); restated here so it holds in either load order. */
+   `.badge.muted` keeps its fill (panes.css); restated here so it holds in either load order. */
 .case-tree-item .badge {
   height: auto;
   padding: 0;

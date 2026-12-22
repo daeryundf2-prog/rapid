@@ -6,9 +6,7 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { type APIRequestContext, expect, type Page, test } from "@playwright/test";
-
-const TOKEN = "e2e-token";
-const HEADERS = { "X-RapidTriage-Token": TOKEN };
+import { HEADERS, TOKEN } from "./helpers";
 
 let runId = "";
 let caseId = "";

@@ -1,5 +1,5 @@
 /* Control system (visual-polish plan U-V2 / U-V3 / U-V7 / U-V8).
-   Loaded after tokens.css and app/shell.css (src/main.tsx). Two layers:
+   Loaded after tokens.css and the app/*.css shell sheets (src/main.tsx). Two layers:
    1. Element defaults wrapped in :where() — zero specificity, so any feature
       class (.grid-select, .filter-field input, …) still wins without !important.
    2. Shared classes: .button (+ .primary / .secondary / .ghost / .danger / .roomy),

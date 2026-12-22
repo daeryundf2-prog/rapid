@@ -9,7 +9,7 @@
  * guarded by an equality check, so the two subscriptions cannot loop.
  */
 
-import { expandViewerPane, focusViewer, MAIN_ID } from "../commands/builtin";
+import { expandViewerPane, focusViewer, MAIN_ID } from "../commands/paneFocus";
 import type { CollectionQuery, CollectionRef } from "../contracts/collection";
 import { encodeRowRef, type RowRef } from "../contracts/rowRef";
 import type { ViewerTarget } from "../contracts/viewer";

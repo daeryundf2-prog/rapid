@@ -350,17 +350,6 @@ export async function getRunIssues(runId: string): Promise<PaginatedRows> {
   return { key: "issues", rows: payload.issues ?? [], total: payload.count ?? 0 };
 }
 
-export interface ArtifactFamilies {
-  [kind: string]: { artifacts?: ItemRow[]; total?: number };
-}
-
-export async function getRunArtifacts(runId: string, limit = 1000): Promise<ArtifactFamilies> {
-  const payload = await api<{ artifacts: ArtifactFamilies }>(
-    `/api/runs/${encodeURIComponent(runId)}/artifacts?limit=${limit}`,
-  );
-  return payload.artifacts ?? {};
-}
-
 /** Body of `POST /api/runs` — mirrors `RunCreateRequest` in rapidtriage/api/app/models.py. */
 export interface RunCreateBody {
   root: string;

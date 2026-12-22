@@ -8,14 +8,16 @@ import {
   type FilterState,
   partitionFilters,
 } from "../filters/filterModel";
+import { DOMAINS, targetKey } from "./domains";
 import {
-  DOMAINS,
   EVENTLOG_CHANNEL_NODES,
   EVENTLOG_CHANNELS_GROUP,
   EVENTLOG_PARTITION_GROUPS,
-  targetKey,
-} from "./domains";
-import { buildTreeModel, findTreeNode, NO_CHANNEL_COUNTS_REASON, type TreeModelNode } from "./model";
+} from "./domains/eventlog";
+import { buildTreeModel } from "./model";
+import { NO_CHANNEL_COUNTS_REASON } from "./model/domainCounts";
+import { findTreeNode } from "./model/questions";
+import type { TreeModelNode } from "./model/types";
 
 const BASE_FILTERS: FilterState = { statuses: [], types: [], tags: [], ext: [], path: "", columns: [] };
 

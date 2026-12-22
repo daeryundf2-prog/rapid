@@ -9,16 +9,6 @@ export { type RetryOptions, type RetryResult, retryRun } from "./runControl";
 
 export type TaskStatus = "queued" | "running" | "completed" | "partial" | "failed" | "skipped" | "cancelled";
 
-export const TASK_STATUSES: readonly TaskStatus[] = [
-  "queued",
-  "running",
-  "completed",
-  "partial",
-  "failed",
-  "skipped",
-  "cancelled",
-];
-
 /** Terminal task / group states (nothing left to run). */
 export const FINISHED_TASK_STATUSES: ReadonlySet<string> = new Set([
   "completed",

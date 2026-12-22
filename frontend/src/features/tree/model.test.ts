@@ -4,15 +4,10 @@ import type { EvidenceSource } from "../../api/dashboard";
 import type { RunSummary, RunTree } from "../../api/runs";
 import { formatRoute, parseRoute, sameRoute } from "./adapter";
 import { DOMAINS } from "./domains";
-import {
-  artifactKindNodes,
-  buildTreeModel,
-  findTreeNode,
-  flattenVisible,
-  NO_DATA_REASON,
-  reviewCount,
-  TREE_QUESTIONS,
-} from "./model";
+import { buildTreeModel, flattenVisible, reviewCount } from "./model";
+import { NO_DATA_REASON } from "./model/domainCounts";
+import { findTreeNode, TREE_QUESTIONS } from "./model/questions";
+import { artifactKindNodes } from "./model/serverTree";
 
 const summary = (over: Record<string, number> = {}): RunSummary => ({
   summary: {

@@ -179,18 +179,6 @@ export interface CollectionQuery {
   };
 }
 
-export interface CollectionPage<Row = GridRow> {
-  rows: Row[];
-  /** Total rows in the collection after server filters; null when unknown (scan backend). */
-  total: number | null;
-  offset: number;
-  limit: number;
-  /** "index" | "fts" | "scan" | "file" — surfaced in the grid footer. */
-  backend: string;
-  truncated: boolean;
-  elapsedMs: number;
-}
-
 /**
  * Normalised row every collection must produce. Columns may add any extra
  * fields under `fields`, but these keys are what the viewer, the review

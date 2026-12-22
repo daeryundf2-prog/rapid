@@ -23,8 +23,10 @@ import { useAnalysisStore } from "../analysis/store";
 import { useCaseLinks } from "../case/caseLink";
 import { useExportHistory } from "../case/exports";
 import { installFetch, jsonResponse } from "../grid/testSupport";
-import { ProcessPage, ProcessPanel } from "./ProcessStage";
-import { ReportPage, ReviewPanel } from "./ReviewReportStage";
+import { ProcessPanel } from "./ProcessPanel";
+import { ProcessPage } from "./ProcessStage";
+import { ReviewPanel } from "./ReviewPanel";
+import { ReportPage } from "./ReviewReportStage";
 import { StageRail } from "./StageRail";
 import { registerStageCommands, resetStageMemory } from "./stages";
 

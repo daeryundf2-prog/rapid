@@ -1,4 +1,4 @@
-import type { CollectionId, ReviewStatus } from "../contracts/collection";
+import type { CollectionId } from "../contracts/collection";
 import type { IconName } from "../icons";
 
 /** Tree / palette order and Korean labels of the top-level collection nodes (plan §4.2). */
@@ -36,14 +36,6 @@ export const COLLECTION_LABEL: Record<CollectionId, string> = {
   analysis: "추가 분석",
   "user-activity": "사용자 행위",
   "installed-programs": "설치 프로그램",
-};
-
-/** Review status names (glossary: "선별" is only the name of this set). */
-export const REVIEW_STATUS_LABEL: Record<ReviewStatus, string> = {
-  relevant: "관련 있음",
-  "needs-review": "재검토",
-  excluded: "제외",
-  "include-in-report": "보고서 포함",
 };
 
 export const RUN_MODE_LABEL: Record<string, string> = {

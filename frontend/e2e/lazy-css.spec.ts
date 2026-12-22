@@ -1,14 +1,10 @@
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, test } from "@playwright/test";
+import { loadRoute, runSampleCase } from "./helpers";
 
 // Lazily loaded chunks add their CSS after the entry stylesheet, so a rule must not depend on
 // stylesheet order. These computed styles are the ones of the single-stylesheet console (main
 // before code-splitting, light theme, 1440×900); each element sits where a lazy chunk's rule
 // meets an entry rule of equal specificity.
-const TOKEN = "e2e-token";
-const HEADERS = { "X-RapidTriage-Token": TOKEN };
 const PROPS = [
   "font-family",
   "font-size",
@@ -26,21 +22,8 @@ let runId = "";
 test.use({ viewport: { width: 1440, height: 900 }, reducedMotion: "reduce" });
 
 test.beforeAll(async ({ request }) => {
-  const outputDir = mkdtempSync(join(tmpdir(), "rt-v2-e2e-lazy-css-"));
-  const response = await request.post("/api/sample-case/run", {
-    headers: HEADERS,
-    data: { output_dir: outputDir, overwrite: true, read_only: true },
-  });
-  expect(response.status()).toBe(201);
-  const body = (await response.json()) as { run?: { run_id?: string } };
-  runId = body.run?.run_id ?? "";
-  expect(runId).not.toBe("");
+  ({ runId } = await runSampleCase(request, "rt-v2-e2e-lazy-css-"));
 });
-
-async function open(page: Page, hash: string) {
-  await page.addInitScript((token) => sessionStorage.setItem("rapidtriage.authToken", token), TOKEN);
-  await page.goto(`/v2/${hash}`);
-}
 
 async function styleOf(locator: Locator, props: readonly string[]): Promise<Record<string, string>> {
   // Cold chunks under a loaded multi-worker run can take longer than the default 5 s.
@@ -56,7 +39,7 @@ const pick = (style: Record<string, string>, names: readonly string[]) =>
 
 test("meta view: path buttons and hashes stay monospace at the surrounding size", async ({ page }) => {
   const row = encodeURIComponent("files||/candidates/2||");
-  await open(page, `#/case/${runId}/explore/files?row=${row}&mode=meta`);
+  await loadRoute(page, `#/case/${runId}/explore/files?row=${row}&mode=meta`);
   const panel = page.locator("#viewer-panel-meta");
   const pathButton = panel.locator("button.viewer-button.mono").first();
   const button = await styleOf(pathButton, PROPS);
@@ -72,7 +55,7 @@ test("meta view: path buttons and hashes stay monospace at the surrounding size"
 });
 
 test("timeline strip: ‹ › stay borderless 32px icon buttons", async ({ page }) => {
-  await open(page, `#/case/${runId}/explore/timeline`);
+  await loadRoute(page, `#/case/${runId}/explore/timeline`);
   const buttons = page.locator(".tl-strip-actions > button.grid-btn.icon-btn");
   await expect(buttons).toHaveCount(2);
   for (const button of await buttons.all()) {
@@ -89,7 +72,7 @@ test("timeline strip: ‹ › stay borderless 32px icon buttons", async ({ page 
 
 test("timeline strip at phone width: the fold button is a borderless icon button", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await open(page, `#/case/${runId}/explore/timeline`);
+  await loadRoute(page, `#/case/${runId}/explore/timeline`);
   const fold = page.locator("button.tl-strip-fold");
   expect(pick(await styleOf(fold, PROPS), ["background-color", "border-top-color", "padding-left"])).toEqual({
     "background-color": "rgba(0, 0, 0, 0)",
@@ -99,14 +82,14 @@ test("timeline strip at phone width: the fold button is a borderless icon button
 });
 
 test("evidence tree: muted count badges keep their fill; the tree region is positioned", async ({ page }) => {
-  await open(page, `#/case/${runId}/explore/files`);
+  await loadRoute(page, `#/case/${runId}/explore/files`);
   const badge = page.locator(".case-tree-item .badge.muted").first();
   expect(pick(await styleOf(badge, PROPS), ["background-color", "padding-left"])).toEqual({
     "background-color": "rgb(234, 238, 243)",
     "padding-left": "0px",
   });
   // On a stage without the tree chunk, too (the wait pill anchors to it).
-  await open(page, `#/case/${runId}/process`);
+  await loadRoute(page, `#/case/${runId}/process`);
   await expect(page.getByTestId("tree-region")).toHaveCSS("position", "relative");
 });
 
@@ -116,7 +99,7 @@ test("a lazy stylesheet that failed once is fetched again by 다시 시도", asy
     requests += 1;
     return requests === 1 ? route.abort() : route.continue();
   });
-  await open(page, `#/case/${runId}/explore/files`);
+  await loadRoute(page, `#/case/${runId}/explore/files`);
   await page.locator('[role="grid"] [data-row-key="files:/candidates/1"]').click();
   const alert = page.getByRole("alert").filter({ hasText: "화면을 불러오지 못했습니다" });
   await expect(alert).toBeVisible();

@@ -41,16 +41,14 @@ const FsExplorerLayout = lazyFeature(() =>
   import("../features/explorers/FsExplorer").then((m) => m.FsExplorerLayout),
 );
 const ProcessPage = lazyFeature(() => import("../features/stages/ProcessStage").then((m) => m.ProcessPage));
-const ProcessPanel = lazyFeature(() => import("../features/stages/ProcessStage").then((m) => m.ProcessPanel));
+const ProcessPanel = lazyFeature(() => import("../features/stages/ProcessPanel").then((m) => m.ProcessPanel));
 const ReportPage = lazyFeature(() =>
   import("../features/stages/ReviewReportStage").then((m) => m.ReportPage),
 );
 const ReportPanel = lazyFeature(() =>
   import("../features/stages/ReviewReportStage").then((m) => m.ReportPanel),
 );
-const ReviewPanel = lazyFeature(() =>
-  import("../features/stages/ReviewReportStage").then((m) => m.ReviewPanel),
-);
+const ReviewPanel = lazyFeature(() => import("../features/stages/ReviewPanel").then((m) => m.ReviewPanel));
 const IntakePane = lazyFeature(() => import("./IntakePane").then((m) => m.IntakePane));
 
 /** S4 tree for the routed case; an explicit empty state otherwise. */

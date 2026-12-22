@@ -41,7 +41,7 @@ describe("stepLabels (shared by 처리 plan table and 접수 processing card)", 
 
 describe("stepCountText (review nit)", () => {
   it("reads string counts as numbers", async () => {
-    const { stepCountText } = await import("./ProcessStage");
+    const { stepCountText } = await import("./StepList");
     expect(stepCountText({ candidate_count: "4770" })).toBe("후보 4,770");
     expect(stepCountText({ artifact_count: 12 })).toBe("아티팩트 12");
     expect(stepCountText({ candidate_count: "n/a" })).toBe("");

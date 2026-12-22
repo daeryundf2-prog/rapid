@@ -1,41 +1,22 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { expect, type Locator, type Page, test } from "@playwright/test";
+import { expect, type Locator, test } from "@playwright/test";
+import { HEADERS, openList, runSampleCase, TOKEN } from "./helpers";
 
 // viewer-families (docs/plans/viewer-families-2026-10-15.md §4): 조건 줄 + panel keyboard (Q-F1/Q-F2),
 // the viewer window (Q-F3/Q-F4), catalogue family columns (Q-F5), 특이사항 filter (Q-F9) and the
 // hidden empty families (Q-F12), against the sample case of the e2e server.
-const TOKEN = "e2e-token";
-const HEADERS = { "X-RapidTriage-Token": TOKEN };
 
 let runId = "";
 
 test.use({ viewport: { width: 1440, height: 900 } });
 
 test.beforeAll(async ({ request }) => {
-  const outputDir = mkdtempSync(join(tmpdir(), "rt-v2-e2e-families-"));
-  const response = await request.post("/api/sample-case/run", {
-    headers: HEADERS,
-    data: { output_dir: outputDir, overwrite: true, read_only: true },
-  });
-  expect(response.status()).toBe(201);
-  const body = (await response.json()) as { run?: { run_id?: string } };
-  runId = body.run?.run_id ?? "";
-  expect(runId).not.toBe("");
+  ({ runId } = await runSampleCase(request, "rt-v2-e2e-families-"));
 });
 
-async function open(page: Page, hash: string) {
-  await page.goto(`/v2/#token=${TOKEN}`);
-  await expect(page).not.toHaveURL(/token=/);
-  await page.evaluate((next) => {
-    window.location.hash = next;
-  }, hash);
-  await expect(page.getByTestId("grid-region")).toBeVisible();
-}
-
 test("Q-F1: one 조건 line ≤32px; F opens the panel, Esc closes it and focus returns", async ({ page }) => {
-  await open(page, `#/case/${runId}/explore/files`);
+  await openList(page, `#/case/${runId}/explore/files`);
   const line = page.locator(".filter-row").first();
   await expect(line).toBeVisible();
   const box = await line.boundingBox();
@@ -57,7 +38,7 @@ test("Q-F1: one 조건 line ≤32px; F opens the panel, Esc closes it and focus 
 });
 
 test("enter a case-local time by keyboard and reopen its UTC filter", async ({ page }) => {
-  await open(page, `#/case/${runId}/explore/files?tz=Asia%2FSeoul`);
+  await openList(page, `#/case/${runId}/explore/files?tz=Asia%2FSeoul`);
   const trigger = page.getByTestId("filter-popover-button");
   await trigger.click();
   const start = page.getByRole("textbox", { name: "시작 시각" });
@@ -72,7 +53,7 @@ test("enter a case-local time by keyboard and reopen its UTC filter", async ({ p
 test("Q-F2: conditions survive a reload as chips (URL unchanged); chip × refetches at once", async ({
   page,
 }) => {
-  await open(page, `#/case/${runId}/explore/artifacts?types=browser-history&path=Chrome`);
+  await openList(page, `#/case/${runId}/explore/artifacts?types=browser-history&path=Chrome`);
   const chips = page.getByRole("list", { name: "적용된 조건" });
   await expect(chips.getByRole("listitem")).toHaveCount(2);
   const before = page.url();
@@ -92,7 +73,7 @@ test("Q-F3/Q-F4: Ctrl+Shift+V opens the viewer window; it follows J/K; closing i
   page,
   context,
 }) => {
-  await open(page, `#/case/${runId}/explore/files`);
+  await openList(page, `#/case/${runId}/explore/files`);
   const first = page.locator('[role="grid"] [role="row"][aria-rowindex="2"]').first();
   await first.click();
   await expect(page.getByRole("region", { name: "원본 뷰어" })).toBeVisible();
@@ -161,7 +142,7 @@ test("Enter while the viewer is in its window leaves the grid focused when that 
   page,
   context,
 }) => {
-  await open(page, `#/case/${runId}/explore/files`);
+  await openList(page, `#/case/${runId}/explore/files`);
   const row = (index: number) => page.locator(`[role="grid"] [data-row-key="files:/candidates/${index}"]`);
   await row(1).click();
   await expect(page.getByRole("region", { name: "원본 뷰어" })).toBeVisible();
@@ -199,7 +180,7 @@ test("Q-F5: a catalogue family lays out its core columns in catalogue order", as
   };
   const browser = catalog.families.filter((family) => family.kinds?.includes("browser"));
   test.skip(browser.length !== 1, "catalogue does not claim the browser kind exactly once");
-  await open(page, `#/case/${runId}/explore/artifacts/browser`);
+  await openList(page, `#/case/${runId}/explore/artifacts/browser`);
   await expect(page.locator('[role="grid"] [role="row"][aria-rowindex="2"]').first()).toBeVisible();
   const headers = await page.getByRole("columnheader").allInnerTexts();
   const labels = (browser[0]?.core_columns ?? []).map((column) => column.label);
@@ -220,7 +201,7 @@ test("Q-F9: flag_grade=B goes to the server; the grid total equals the tree's B 
   test.skip(!flags, "server has no 특이사항 summary in /tree");
   const expected = (flags?.by_grade?.A ?? 0) + (flags?.by_grade?.B ?? 0);
   const sent = page.waitForRequest((req) => /\/artifacts\?.*flag_grade=B/.test(req.url()));
-  await open(page, `#/case/${runId}/explore/artifacts?flag_grade=B`);
+  await openList(page, `#/case/${runId}/explore/artifacts?flag_grade=B`);
   await sent;
   await expect(page.getByTestId("grid-footer-total")).toHaveText(`총 ${expected.toLocaleString("ko-KR")}건`);
   // Every loaded row carries an A or B flag.
@@ -249,7 +230,7 @@ test("Q-F9: flag_grade=B goes to the server; the grid total equals the tree's B 
 test("Q-F12: empty families are hidden; the toggle's n matches; the choice survives a reload", async ({
   page,
 }) => {
-  await open(page, `#/case/${runId}/explore/files`);
+  await openList(page, `#/case/${runId}/explore/files`);
   const tree = page.getByRole("tree", { name: "케이스 탐색 트리" });
   await expect(tree).toBeVisible();
   const toggle = page.getByTestId("tree-empty-toggle");
@@ -278,7 +259,7 @@ test("Q-F12: empty families are hidden; the toggle's n matches; the choice survi
 test("Q-F13: every artifact = summary columns with label-above-value cells; one family = catalogue columns", async ({
   page,
 }) => {
-  await open(page, `#/case/${runId}/explore/artifacts`);
+  await openList(page, `#/case/${runId}/explore/artifacts`);
   await expect(page.locator('[role="grid"] [role="row"][aria-rowindex="2"]').first()).toBeVisible();
   await expect(page.getByRole("columnheader", { name: /주요 세부 정보/ })).toBeVisible();
   await expect(page.getByRole("columnheader", { name: /날짜 및 시각/ })).toBeVisible();
@@ -312,7 +293,7 @@ function rowVerdict(row: Locator): Promise<string | null> {
 test("Q-F14/Q-F15: R/X/B marks show one verdict glyph each, never a row tint; the meta tail lists seven facts", async ({
   page,
 }) => {
-  await open(page, `#/case/${runId}/explore/files`);
+  await openList(page, `#/case/${runId}/explore/files`);
   const row = page.locator('[role="grid"] [role="row"][aria-rowindex="2"]').first();
   // The pane background a row keeps whatever its verdict (F2: no review tint): the first opaque
   // background behind the grid (light-surfaced modes paint the working pane white, review #23).
@@ -453,7 +434,7 @@ test("the view shortcut opens cards while their chunk is loading", async ({ page
     await route.continue();
   });
   try {
-    await open(page, `#/case/${runId}/explore/files`);
+    await openList(page, `#/case/${runId}/explore/files`);
     await expect(page.getByRole("button", { name: "행(카드) 보기" })).toBeVisible();
     const request = page.waitForRequest(cardModule);
     await page.keyboard.press("Alt+Shift+5");

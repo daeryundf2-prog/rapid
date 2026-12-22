@@ -1,0 +1,375 @@
+/* ? help: 판정 후 이동 setting (F17), one row of radios above the key table. */
+.help-advance {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.help-advance legend {
+  float: left;
+  margin-right: var(--space-2);
+  padding: 0;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.help-advance label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  cursor: pointer;
+}
+
+/* --- overlays: palette, help, drawer --------------------------------------- */
+
+.overlay-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 800;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12vh;
+  background: color-mix(in srgb, var(--scrim) 40%, transparent);
+}
+
+.palette,
+.help-dialog {
+  width: min(640px, calc(100vw - var(--space-6)));
+  max-height: 70vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface-3);
+  border: 1px solid var(--line-subtle);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+  overflow: hidden;
+}
+
+.palette-input {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line-subtle);
+  color: var(--text-muted);
+}
+
+.palette-input input {
+  flex: 1;
+  height: 32px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-panel-title);
+}
+
+.palette-input input:focus-visible {
+  outline: none;
+}
+
+.palette-input:focus-within {
+  box-shadow: inset 0 -2px 0 var(--focus);
+}
+
+.palette-list {
+  flex: 1;
+  overflow: auto;
+  padding: var(--space-1) 0;
+}
+
+.palette-group {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  font-size: var(--fs-aux);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.palette-option {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--row-h);
+  padding: 0 var(--space-3);
+  cursor: pointer;
+}
+
+.palette-option.active {
+  background: var(--bg-selected);
+}
+
+/* Labels are 400; only the characters the query matched are 600 (review #12). */
+.palette-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 400;
+}
+
+.palette-hit {
+  font-weight: 600;
+}
+
+/* Every option keeps the 16px icon slot, with or without a glyph. */
+.palette-option > .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--text-muted);
+}
+
+.palette-option.disabled .palette-label {
+  color: var(--text-muted);
+}
+
+.palette-reason {
+  font-size: var(--fs-aux);
+  color: var(--text-muted);
+}
+
+.palette-empty {
+  padding: var(--space-4) var(--space-3);
+  color: var(--text-muted);
+}
+
+.palette-footer,
+.help-foot {
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--line-subtle);
+  font-size: var(--fs-aux);
+  color: var(--text-muted);
+  margin: 0;
+}
+
+.dialog-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.dialog-head h2 {
+  margin: 0;
+  font-size: var(--fs-screen-title);
+}
+
+.help-dialog > p {
+  padding: var(--space-3);
+  margin: 0;
+}
+
+.help-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--fs-table-aux);
+  overflow: auto;
+}
+
+.help-table th,
+.help-table td {
+  height: var(--row-h);
+  padding: 0 var(--space-3);
+  text-align: left;
+  border-bottom: 1px solid var(--line-subtle);
+}
+
+.help-table th {
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+/* 화면 설정 (colour mode): one radio row per mode, name over a one-line hint. */
+.settings-modes {
+  margin: 0;
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border: none;
+  overflow: auto;
+}
+
+.settings-modes legend {
+  padding: var(--space-2) 0;
+  font-size: var(--fs-panel-title);
+  font-weight: 600;
+}
+
+.settings-mode {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+
+.settings-mode:hover {
+  background: var(--bg-hover);
+}
+
+.settings-mode:has(input:checked) {
+  background: var(--bg-selected);
+}
+
+.settings-mode input {
+  margin: var(--space-1) 0 0;
+  accent-color: var(--accent);
+}
+
+.settings-mode-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.settings-mode-label {
+  font-size: var(--fs-body);
+  color: var(--text);
+}
+
+.settings-mode-hint {
+  font-size: var(--fs-aux);
+  color: var(--text-muted);
+}
+
+.drawer-scrim {
+  position: absolute;
+  inset: 0;
+  z-index: 600;
+  border: none;
+  background: color-mix(in srgb, var(--scrim) 35%, transparent);
+  cursor: pointer;
+}
+
+/* Drawer layout (< 1200px): the list above, the 뷰어 열기 bar under it (in the flow, so it never
+   covers the rows' text — before-03-390 had it floating over the summary column). */
+.narrow-panes {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.narrow-panes-main {
+  flex: 1;
+  min-height: 0;
+}
+
+.drawer-handle {
+  flex: none;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  border-top: 1px solid var(--line-subtle);
+  background: var(--bg-panel);
+}
+
+/* Why 뷰어 열기 is disabled: the row the viewer follows has not been chosen yet. */
+.drawer-handle-hint {
+  color: var(--text-muted);
+  font-size: var(--fs-table-aux);
+}
+
+.viewer-drawer {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 700;
+  width: min(560px, 92%);
+  min-width: min(420px, 100%);
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--line);
+  box-shadow: -8px 0 24px color-mix(in srgb, var(--scrim) 35%, transparent);
+  transform: translateX(0);
+  transition: transform var(--motion) ease-out;
+}
+
+.viewer-drawer[hidden] {
+  display: none;
+}
+
+/* Narrow layout (< 900px): the stage's left panel over the page, beside the stage rail. It
+   mirrors the viewer drawer and is as wide as the docked tree can be dragged (320px). */
+.tree-drawer {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 700;
+  width: min(320px, 92%);
+  background: var(--bg-panel);
+  border-right: 1px solid var(--line);
+  box-shadow: 8px 0 24px color-mix(in srgb, var(--scrim) 35%, transparent);
+  animation: tree-drawer-in var(--motion) var(--ease);
+}
+
+.tree-drawer[hidden] {
+  display: none;
+}
+
+/* Rows fit the pane and the drawer: left to its content the tree's grid grows to its longest row
+   (a long label beside a 처리 중 marker), the pane scrolls sideways and the counts fall off the
+   right edge. */
+.case-tree,
+.case-tree ul {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@keyframes tree-drawer-in {
+  from {
+    opacity: 0;
+    transform: translateX(calc(-1 * var(--space-3)));
+  }
+}
+
+.drawer-head {
+  display: flex;
+  justify-content: flex-end;
+  padding: var(--space-1);
+  border-bottom: 1px solid var(--line-subtle);
+  flex: none;
+}
+
+/* Phones (F23, review X8): the detail is its own full-width screen, 목록으로 leads its head,
+   and the stage rail steps aside while it is open (Esc / 목록으로 bring both back). */
+@media (max-width: 599.98px) {
+  .viewer-drawer {
+    width: 100%;
+    min-width: 0;
+    border-left: 0;
+    box-shadow: none;
+  }
+
+  .drawer-head {
+    justify-content: flex-start;
+  }
+
+  .shell:has(.viewer-drawer.open) .stage-rail {
+    display: none;
+  }
+}
+
+.drawer-back {
+  gap: var(--space-1);
+}
+
+/* The drawers slide / fade in; without motion they simply appear. */
+@media (prefers-reduced-motion: reduce) {
+  .viewer-drawer {
+    transition: none;
+  }
+
+  .tree-drawer {
+    animation: none;
+  }
+}

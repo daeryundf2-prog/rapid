@@ -1,28 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { RunTree, TreeNode } from "../../api/runs";
 import { artifactTypeLabel } from "../filters/typeLabels";
-import {
-  CLOUD_SYNC_CROSS_NOTE,
-  DOMAINS,
-  type DomainNodeDef,
-  flattenDomainNodes,
-  NON_EVIDENCE_NOTE,
-  targetKey,
-} from "./domains";
-import {
-  artifactKindNodes,
-  buildTreeModel,
-  docsCount,
-  domainBadgeCount,
-  domainNodeCount,
-  domainTotal,
-  findTreeNode,
-  mergedKindNode,
-  NO_DATA_REASON,
-  NO_INVENTORY_REASON,
-  type TreeModelNode,
-  zeroReason,
-} from "./model";
+import { DOMAINS, flattenDomainNodes, targetKey } from "./domains";
+import { CLOUD_SYNC_CROSS_NOTE, type DomainNodeDef, NON_EVIDENCE_NOTE } from "./domains/targets";
+import { buildTreeModel } from "./model";
+import { domainNodeCount, NO_DATA_REASON, NO_INVENTORY_REASON, zeroReason } from "./model/domainCounts";
+import { domainBadgeCount, domainTotal } from "./model/domainNodes";
+import { findTreeNode } from "./model/questions";
+import { artifactKindNodes, docsCount, mergedKindNode } from "./model/serverTree";
+import type { TreeModelNode } from "./model/types";
 
 // Evidence types of the parser-quality r1 + r2 data model, per emitting kind (rapid-parsers branch:
 // artifacts/windows/*.py, browser.py, generic.py, media.py, memory.py; api/app/tree.py).
