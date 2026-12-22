@@ -12,6 +12,7 @@ from ..common import isoformat_from_timestamp
 from .apps import AppSpec
 
 GZIP_MAGIC = b"\x1f\x8b\x08"
+SQLITE_HEADER = b"SQLite format 3\x00"
 _APP_VERSION_RE = re.compile(r"^app-(\d+(?:\.\d+){1,3})$", re.IGNORECASE)
 
 

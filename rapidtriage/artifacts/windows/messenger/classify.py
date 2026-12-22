@@ -187,6 +187,31 @@ def _file_fields(lower: Mapping[str, object]) -> dict[str, object] | None:
     }
 
 
+def _listed_files(lower: Mapping[str, object]) -> list[dict[str, object]]:
+    files: list[dict[str, object]] = []
+    for key in FILE_LIST_KEYS:
+        value = lower.get(key)
+        if isinstance(value, str) and value[:1] in ("[", "{"):
+            value = _maybe_json(value)
+        items = value if isinstance(value, list) else [value] if isinstance(value, dict) else []
+        for item in items[:200]:
+            if isinstance(item, Mapping):
+                found = _file_fields(_lower_map(item))
+                if found:
+                    files.append(found)
+    return files
+
+
+def _first_time(lower: Mapping[str, object]) -> tuple[str, str, str]:
+    """``(field, ISO time, raw text)`` of the first time field that holds a usable instant."""
+    for key in TIME_KEYS:
+        if key in lower and lower[key] not in (None, ""):
+            iso, raw_time = parse_chat_time(lower[key])
+            if iso:
+                return key, iso, raw_time
+    return "", "", ""
+
+
 def _direction(lower: Mapping[str, object], owner: str = "") -> str:
     key, value = _first(lower, OUTGOING_FLAG_KEYS)
     if key:
@@ -222,14 +247,7 @@ def classify_object(record: Mapping[object, object], *, max_text_chars: int, own
         # A message deleted in the app keeps its row with an emptied body (Skype ``body_xml = ''``).
         text_key = next((key for key in TEXT_KEYS if isinstance(lower.get(key), str)), "")
         text_value = "" if text_key else None
-    time_key = ""
-    iso = raw_time = ""
-    for key in TIME_KEYS:
-        if key in lower and lower[key] not in (None, ""):
-            candidate_iso, candidate_raw = parse_chat_time(lower[key])
-            if candidate_iso:
-                time_key, iso, raw_time = key, candidate_iso, candidate_raw
-                break
+    time_key, iso, raw_time = _first_time(lower)
     sender_key, sender_value = _first(lower, SENDER_KEYS)
     sender = _scalar_text(sender_value)
     conversation = _scalar_text(_first(lower, CONVERSATION_KEYS)[1])
@@ -237,17 +255,7 @@ def classify_object(record: Mapping[object, object], *, max_text_chars: int, own
         whatsapp_id = _WHATSAPP_MSG_ID.match(str(lower.get("id") or ""))
         if whatsapp_id:
             conversation = whatsapp_id.group(2)  # WhatsApp Web ids: ``<fromMe>_<chat jid>_<id>``
-    files: list[dict[str, object]] = []
-    for key in FILE_LIST_KEYS:
-        value = lower.get(key)
-        if isinstance(value, str) and value[:1] in ("[", "{"):
-            value = _maybe_json(value)
-        items = value if isinstance(value, list) else [value] if isinstance(value, dict) else []
-        for item in items[:200]:
-            if isinstance(item, Mapping):
-                found = _file_fields(_lower_map(item))
-                if found:
-                    files.append(found)
+    files = _listed_files(lower)
     properties = lower.get("properties")
     if isinstance(properties, str) and properties[:1] == "{":
         properties = _maybe_json(properties)
