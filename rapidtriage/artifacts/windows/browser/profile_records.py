@@ -35,12 +35,8 @@ from .review import (
     browser_validation_matrix,
 )
 from .secret_review import (
-    browser_secret_authority_manifest,
-    browser_secret_authority_profile,
     browser_secret_commercial_uplift_evidence,
-    browser_secret_handling_assessment,
-    browser_secret_handling_validation_checks,
-    browser_secret_report_grade_validation_plan,
+    browser_secret_evidence,
 )
 from .storage_inventory import (
     browser_storage_manifests,
@@ -250,6 +246,31 @@ def build_browser_history_record(
     )
     validation_matrix = browser_validation_matrix(validation_checks)
     report_grade = browser_report_grade_assessment(validation_checks)
+    review_context = {
+        "source_path": str(source_path.resolve()),
+        "source_hashes": source_hashes,
+        "source_profile": source_profile,
+        "artifact_type": artifact_type,
+        "browser": browser,
+        "profile": profile,
+        "history_count": len(history_rows),
+        "download_count": len(download_rows),
+        "download_rows": download_rows,
+        "downloads": download_rows,
+        "top_domains": top_domains,
+        "storage_inventory": storage_inventory,
+        "storage_inventory_count": len(storage_inventory),
+        "sensitive_inventory_count": sensitive_count,
+        "storage_review_profile": storage_review_profile,
+        "browser_storage_citation_manifest": storage_citation_manifest,
+        "unified_timeline": unified_timeline,
+        "unified_timeline_count": len(unified_timeline),
+        "timeline_integrity_profile": timeline_integrity_profile,
+        "browser_history_download_citation_manifest": citation_manifest,
+        "validation_checks": validation_checks,
+        "browser_validation_matrix": validation_matrix,
+        "browser_report_grade_assessment": report_grade,
+    }
     details = {
         "parser": parser,
         "parser_version": parser_version,
@@ -289,51 +310,11 @@ def build_browser_history_record(
         "browser_timeline_depth_manifest_hash": timeline_depth_manifest["manifest_sha256"],
         "browser_timeline_integrity_profile": timeline_integrity_profile,
         "browser_validation_checks": validation_checks,
-        "core_accuracy_gates": browser_core_accuracy_gates(
-            {
-                "source_path": str(source_path.resolve()),
-                "source_hashes": source_hashes,
-                "source_profile": source_profile,
-                "history_rows": history_rows,
-                "download_rows": download_rows,
-                "storage_inventory": storage_inventory,
-                "storage_review_profile": storage_review_profile,
-                "browser_storage_citation_manifest": storage_citation_manifest,
-                "unified_timeline": unified_timeline,
-                "timeline_integrity_profile": timeline_integrity_profile,
-                "browser_history_download_citation_manifest": citation_manifest,
-                "browser": browser,
-                "profile": profile,
-                "validation_checks": validation_checks,
-            }
-        ),
+        "core_accuracy_gates": browser_core_accuracy_gates(review_context),
         "browser_validation_matrix": validation_matrix,
         "browser_report_grade_assessment": report_grade,
         "browser_native_capabilities": dict(BROWSER_NATIVE_CAPABILITIES),
-        "commercial_uplift_evidence": browser_commercial_uplift_evidence(
-            {
-                "source_path": str(source_path.resolve()),
-                "source_hashes": source_hashes,
-                "artifact_type": artifact_type,
-                "browser": browser,
-                "profile": profile,
-                "browser_validation_matrix": validation_matrix,
-                "browser_report_grade_assessment": report_grade,
-                "history_count": len(history_rows),
-                "download_count": len(download_rows),
-                "downloads": download_rows,
-                "top_domains": top_domains,
-                "storage_inventory_count": len(storage_inventory),
-                "sensitive_inventory_count": sensitive_count,
-                "browser_storage_citation_manifest": storage_citation_manifest,
-                "browser_storage_citation_manifest_hash": storage_citation_manifest["manifest_sha256"],
-                "unified_timeline_count": len(unified_timeline),
-                "browser_history_download_citation_manifest": citation_manifest,
-                "browser_history_download_citation_manifest_hash": citation_manifest["manifest_sha256"],
-                "timeline_integrity_profile": timeline_integrity_profile,
-                "storage_review_profile": storage_review_profile,
-            }
-        ),
+        "commercial_uplift_evidence": browser_commercial_uplift_evidence(review_context),
         "forensic_review": build_forensic_review(
             gap_id="#20",
             artifact_goal="Unified browser history/download timeline with cache/session/extension/sync inventory context",
@@ -632,32 +613,14 @@ def build_browser_storage_inventory_record(
 ) -> ArtifactRecord:
     storage_review_profile, storage_citation_manifest, storage_depth_manifest = storage_manifests
     sensitive_count = sum(1 for row in storage_inventory if row.get("sensitive"))
-    secret_validation_checks = browser_secret_handling_validation_checks(sensitive_count)
-    secret_assessment = browser_secret_handling_assessment(secret_validation_checks)
-    secret_authority_profile = browser_secret_authority_profile(
-        browser=browser,
-        profile=profile,
-        storage_inventory=storage_inventory,
-        checks=secret_validation_checks,
-    )
-    secret_authority_manifest = browser_secret_authority_manifest(
+    secret_evidence = browser_secret_evidence(
         browser=browser,
         profile=profile,
         user=user,
         profile_dir=profile_dir,
         storage_inventory=storage_inventory,
-        checks=secret_validation_checks,
     )
-    secret_report_grade_validation_plan = browser_secret_report_grade_validation_plan(
-        browser=browser,
-        profile=profile,
-        user=user,
-        profile_dir=profile_dir,
-        storage_inventory=storage_inventory,
-        checks=secret_validation_checks,
-        authority_profile=secret_authority_profile,
-        authority_manifest=secret_authority_manifest,
-    )
+    secret_assessment = secret_evidence["browser_secret_handling_assessment"]
     validation_context = {
         "storage_inventory_present": bool(storage_inventory),
         "sensitive_storage_inventory_present": sensitive_count > 0,
@@ -672,6 +635,29 @@ def build_browser_storage_inventory_record(
     validation_matrix = browser_validation_matrix(validation_context)
     report_grade = browser_report_grade_assessment(validation_context)
     storage_type_counts = count_field(storage_inventory, "storage_type")
+    review_context = {
+        "source_path": str(profile_dir.resolve()),
+        "source_profile": {
+            "user": user,
+            "browser": browser,
+            "profile": profile,
+            "profile_dir": str(profile_dir.resolve()),
+        },
+        "artifact_type": artifact_type,
+        "browser": browser,
+        "profile": profile,
+        "inventory_count": len(storage_inventory),
+        "storage_inventory": storage_inventory,
+        "storage_inventory_count": len(storage_inventory),
+        "sensitive_inventory_count": sensitive_count,
+        "storage_review_profile": storage_review_profile,
+        "browser_storage_citation_manifest": storage_citation_manifest,
+        "validation_checks": validation_context,
+        "browser_validation_matrix": validation_matrix,
+        "browser_report_grade_assessment": report_grade,
+        "secret_validation_checks": secret_evidence["secret_handling_validation_checks"],
+        **secret_evidence,
+    }
     return ArtifactRecord(
         provider=provider,
         artifact_type=artifact_type,
@@ -703,50 +689,9 @@ def build_browser_storage_inventory_record(
                 "sample_file_hashes_present": any(row.get("sample_files") for row in storage_inventory),
                 "requires_scope_review": sensitive_count > 0,
             },
-            "core_accuracy_gates": browser_core_accuracy_gates(
-                {
-                    "source_path": str(profile_dir.resolve()),
-                    "source_profile": {
-                        "user": user,
-                        "browser": browser,
-                        "profile": profile,
-                        "profile_dir": str(profile_dir.resolve()),
-                    },
-                    "storage_inventory": storage_inventory,
-                    "storage_review_profile": storage_review_profile,
-                    "browser_storage_citation_manifest": storage_citation_manifest,
-                    "browser": browser,
-                    "profile": profile,
-                    "validation_checks": validation_context,
-                    "secret_validation_checks": secret_validation_checks,
-                    "browser_secret_authority_profile": secret_authority_profile,
-                    "browser_secret_authority_manifest": secret_authority_manifest,
-                    "browser_secret_report_grade_validation_plan": secret_report_grade_validation_plan,
-                }
-            ),
-            "secret_handling_validation_checks": secret_validation_checks,
-            "browser_secret_authority_profile": secret_authority_profile,
-            "browser_secret_authority_manifest": secret_authority_manifest,
-            "browser_secret_report_grade_validation_plan": secret_report_grade_validation_plan,
-            "browser_secret_report_grade_validation_plan_hash": secret_report_grade_validation_plan[
-                "validation_plan_sha256"
-            ],
-            "browser_secret_handling_assessment": secret_assessment,
-            "secret_handling_commercial_uplift_evidence": browser_secret_commercial_uplift_evidence(
-                {
-                    "source_path": str(profile_dir.resolve()),
-                    "browser": browser,
-                    "profile": profile,
-                    "inventory_count": len(storage_inventory),
-                    "sensitive_inventory_count": sensitive_count,
-                    "storage_inventory": storage_inventory,
-                    "secret_handling_validation_checks": secret_validation_checks,
-                    "browser_secret_authority_profile": secret_authority_profile,
-                    "browser_secret_authority_manifest": secret_authority_manifest,
-                    "browser_secret_report_grade_validation_plan": secret_report_grade_validation_plan,
-                    "browser_secret_handling_assessment": secret_assessment,
-                }
-            ),
+            "core_accuracy_gates": browser_core_accuracy_gates(review_context),
+            **secret_evidence,
+            "secret_handling_commercial_uplift_evidence": browser_secret_commercial_uplift_evidence(review_context),
             "secret_handling_forensic_review": build_forensic_review(
                 gap_id="#42",
                 artifact_goal="Browser password/cookie/session artifact handling with strict legal warning and no secret reveal",
@@ -767,21 +712,7 @@ def build_browser_storage_inventory_record(
             "browser_validation_matrix": validation_matrix,
             "browser_report_grade_assessment": report_grade,
             "browser_native_capabilities": dict(BROWSER_NATIVE_CAPABILITIES),
-            "commercial_uplift_evidence": browser_commercial_uplift_evidence(
-                {
-                    "source_path": str(profile_dir.resolve()),
-                    "artifact_type": artifact_type,
-                    "browser": browser,
-                    "profile": profile,
-                    "browser_validation_matrix": validation_matrix,
-                    "browser_report_grade_assessment": report_grade,
-                    "storage_inventory_count": len(storage_inventory),
-                    "sensitive_inventory_count": sensitive_count,
-                    "storage_review_profile": storage_review_profile,
-                    "browser_storage_citation_manifest": storage_citation_manifest,
-                    "browser_storage_citation_manifest_hash": storage_citation_manifest["manifest_sha256"],
-                }
-            ),
+            "commercial_uplift_evidence": browser_commercial_uplift_evidence(review_context),
             "forensic_review": build_forensic_review(
                 gap_id="#19",
                 artifact_goal="Browser cache/session/extension/sync/cookie/credential inventory and legal-scope review",

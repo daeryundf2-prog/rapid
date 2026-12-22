@@ -18,6 +18,7 @@ from ..browser_analytics import (
 from .row_records import BrowserRowContext, browser_row_record
 from .values import (
     browser_int,
+    column_or_null,
     sqlite_table_columns,
     sqlite_table_exists,
     unix_micros_to_iso,
@@ -43,7 +44,7 @@ def chromium_cookie_reader(context: BrowserRowContext):
             "is_httponly", "last_access_utc", "has_expires", "is_persistent", "priority", "samesite",
             "source_scheme", "source_port", "last_update_utc", "source_type",
         )
-        select = ", ".join(name if name in columns else f"NULL AS {name}" for name in wanted)
+        select = ", ".join(column_or_null(columns, name) for name in wanted)
         presence = []
         for name in ("value", "encrypted_value"):
             presence.append(f"length({name}) AS {name}_length" if name in columns else f"0 AS {name}_length")
@@ -212,7 +213,7 @@ def firefox_cookie_reader(context: BrowserRowContext):
             "host", "name", "path", "expiry", "lastAccessed", "creationTime", "isSecure", "isHttpOnly",
             "sameSite", "originAttributes",
         )
-        select = ", ".join(name if name in columns else f"NULL AS {name}" for name in wanted)
+        select = ", ".join(column_or_null(columns, name) for name in wanted)
         value_length = "length(value) AS value_length" if "value" in columns else "0 AS value_length"
         order = "creationTime, rowid" if "creationTime" in columns else "rowid"
         records: list[ArtifactRecord] = []

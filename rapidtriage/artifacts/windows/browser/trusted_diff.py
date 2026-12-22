@@ -12,7 +12,7 @@ from .constants import (
     BROWSER_SECRET_TRUSTED_TOOLS,
     BROWSER_TRUSTED_TOOLS,
 )
-from .values import normalize_key
+from .values import mapping_field, normalize_key
 
 
 def build_browser_secret_trusted_diff(
@@ -103,7 +103,7 @@ def build_ai_transcript_trusted_diff(
 def index_browser_storage_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
     indexed: dict[str, dict[str, str]] = {}
     for row in rows:
-        for payload in browser_storage_diff_payloads(row):
+        for payload in nested_diff_payloads(row, "storage_inventory", {"browser": "", "profile": ""}):
             browser = normalized_diff_value(first_alias(payload, "browser"))
             profile = normalized_diff_value(first_alias(payload, "profile"))
             storage_type = normalized_diff_value(first_alias(payload, "storage_type", "type", "store_type"))
@@ -134,21 +134,28 @@ def index_browser_storage_rows(rows: Sequence[Mapping[str, object]]) -> dict[str
     return indexed
 
 
-def browser_storage_diff_payloads(row: Mapping[str, object]) -> list[Mapping[str, object]]:
+def is_row_sequence(value: object) -> bool:
+    return isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray))
+
+
+def nested_diff_payloads(
+    row: Mapping[str, object], field: str, inherited: Mapping[str, object], *, sensitive_only: bool = False
+) -> list[Mapping[str, object]]:
+    """The rows nested under ``field``, or the row itself when it nests none.
+
+    A nested row takes each ``inherited`` key it lacks from its parent, else the given default.
+    """
     payload = browser_diff_row_payload(row)
-    nested = payload.get("storage_inventory")
-    if isinstance(nested, Sequence) and not isinstance(nested, (str, bytes, bytearray)):
-        expanded: list[Mapping[str, object]] = []
-        for item in nested:
-            if not isinstance(item, Mapping):
-                continue
-            child = dict(item)
-            child.setdefault("browser", payload.get("browser", ""))
-            child.setdefault("profile", payload.get("profile", ""))
-            expanded.append(child)
-        if expanded:
-            return expanded
-    return [payload]
+    nested = payload.get(field)
+    expanded: list[Mapping[str, object]] = []
+    for item in nested if is_row_sequence(nested) else ():
+        if not isinstance(item, Mapping) or (sensitive_only and item.get("sensitive") is False):
+            continue
+        child = dict(item)
+        for key, default in inherited.items():
+            child.setdefault(key, payload.get(key, default))
+        expanded.append(child)
+    return expanded or [payload]
 
 
 def browser_diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
@@ -214,9 +221,16 @@ def normalize_browser_list_item(value: object) -> str:
 
 
 def index_browser_secret_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
+    inherited = {
+        "browser": "",
+        "profile": "",
+        "raw_secret_values_extracted": False,
+        "legal_authority_id": "",
+        "audit_event_id": "",
+    }
     indexed: dict[str, dict[str, str]] = {}
     for row in rows:
-        for payload in browser_secret_diff_payloads(row):
+        for payload in nested_diff_payloads(row, "storage_inventory", inherited, sensitive_only=True):
             browser = normalized_diff_value(first_alias(payload, "browser"))
             profile = normalized_diff_value(first_alias(payload, "profile"))
             storage_type = normalized_diff_value(first_alias(payload, "storage_type", "type"))
@@ -238,28 +252,6 @@ def index_browser_secret_rows(rows: Sequence[Mapping[str, object]]) -> dict[str,
                 "audit_event_id": audit_event_id,
             }
     return indexed
-
-
-def browser_secret_diff_payloads(row: Mapping[str, object]) -> list[Mapping[str, object]]:
-    payload = browser_diff_row_payload(row)
-    nested = payload.get("storage_inventory")
-    if isinstance(nested, Sequence) and not isinstance(nested, (str, bytes, bytearray)):
-        expanded: list[Mapping[str, object]] = []
-        for item in nested:
-            if not isinstance(item, Mapping):
-                continue
-            if item.get("sensitive") is False:
-                continue
-            child = dict(item)
-            child.setdefault("browser", payload.get("browser", ""))
-            child.setdefault("profile", payload.get("profile", ""))
-            child.setdefault("raw_secret_values_extracted", payload.get("raw_secret_values_extracted", False))
-            child.setdefault("legal_authority_id", payload.get("legal_authority_id", ""))
-            child.setdefault("audit_event_id", payload.get("audit_event_id", ""))
-            expanded.append(child)
-        if expanded:
-            return expanded
-    return [payload]
 
 
 def index_ai_transcript_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, dict[str, str]]:
@@ -301,26 +293,14 @@ def index_ai_transcript_rows(rows: Sequence[Mapping[str, object]]) -> dict[str, 
 
 def ai_transcript_diff_payloads(row: Mapping[str, object]) -> list[Mapping[str, object]]:
     payload = browser_diff_row_payload(row)
-    direct_pairs = payload.get("transcript_pairs")
-    if isinstance(direct_pairs, Sequence) and not isinstance(direct_pairs, (str, bytes, bytearray)):
-        expanded = expand_ai_transcript_pair_rows(payload, direct_pairs)
-        if expanded:
+    for pairs in (payload.get("transcript_pairs"), mapping_field(payload, "transcript").get("pairs")):
+        if is_row_sequence(pairs) and (expanded := expand_ai_transcript_pair_rows(payload, pairs)):
             return expanded
-    transcript = payload.get("transcript")
-    if isinstance(transcript, Mapping):
-        transcript_pairs = transcript.get("pairs")
-        if isinstance(transcript_pairs, Sequence) and not isinstance(transcript_pairs, (str, bytes, bytearray)):
-            expanded = expand_ai_transcript_pair_rows(payload, transcript_pairs)
-            if expanded:
-                return expanded
     conversation_rows = payload.get("conversation_rows") or payload.get("conversation_candidates")
-    if isinstance(conversation_rows, Sequence) and not isinstance(conversation_rows, (str, bytes, bytearray)):
-        candidate_rows = [item for item in conversation_rows if isinstance(item, Mapping)]
-        if candidate_rows:
-            summary = build_ai_transcript_summary(candidate_rows)
-            expanded = expand_ai_transcript_pair_rows(payload, summary.get("pairs") or [])
-            if expanded:
-                return expanded
+    if is_row_sequence(conversation_rows):
+        summary = build_ai_transcript_summary([item for item in conversation_rows if isinstance(item, Mapping)])
+        if expanded := expand_ai_transcript_pair_rows(payload, summary["pairs"]):
+            return expanded
     return [payload]
 
 
@@ -356,7 +336,7 @@ def group_browser_timeline_rows(rows: Sequence[Mapping[str, object]]) -> dict[st
     """
     grouped: dict[str, list[dict[str, str]]] = {}
     for row in rows:
-        for payload in browser_timeline_diff_payloads(row):
+        for payload in nested_diff_payloads(row, "unified_timeline", {"browser": "", "profile": "", "user": ""}):
             user = normalized_diff_value(first_alias(payload, "user", "user_name", "username", "profile_user"))
             browser = normalized_diff_value(first_alias(payload, "browser"))
             profile = normalized_diff_value(first_alias(payload, "profile"))
@@ -465,24 +445,6 @@ def reconcile_browser_acquisition_identity(
         "unresolved_count": unresolved,
         "status": "acquisition-identity-unresolved" if unresolved else "acquisition-identity-compared",
     }
-
-
-def browser_timeline_diff_payloads(row: Mapping[str, object]) -> list[Mapping[str, object]]:
-    payload = browser_diff_row_payload(row)
-    nested = payload.get("unified_timeline")
-    if isinstance(nested, Sequence) and not isinstance(nested, (str, bytes, bytearray)):
-        expanded: list[Mapping[str, object]] = []
-        for item in nested:
-            if not isinstance(item, Mapping):
-                continue
-            child = dict(item)
-            child.setdefault("browser", payload.get("browser", ""))
-            child.setdefault("profile", payload.get("profile", ""))
-            child.setdefault("user", payload.get("user", ""))
-            expanded.append(child)
-        if expanded:
-            return expanded
-    return [payload]
 
 
 def build_browser_diff_payload(

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +14,8 @@ from .ai_storage import role_to_direction, useful_conversation_text
 from .constants import MAX_AI_CONVERSATION_ROWS
 from .urls import detect_ai_service
 from .values import normalize_key, stable_browser_sha256
+
+CONVERSATION_CHILD_KEYS = ("mapping", "messages", "chat_messages", "turns", "items", "conversations", "conversation")
 
 
 def parse_ai_export_payloads(text: str, *, suffix: str) -> list[Any]:
@@ -52,151 +54,96 @@ def extract_ai_export_rows(
         "timestamp": None,
         "export_schema_profile": infer_ai_export_schema_profile(payload, service_hint=service_hint),
     }
+    try:
+        source_relative_path = str(source.resolve().relative_to(root.resolve()))
+    except ValueError:
+        source_relative_path = source.name
+    source_fields = {
+        "source_path": str(source.resolve()),
+        "source_relative_path": source_relative_path,
+        "source_text": source_text,
+        "source_sha256": source_sha256,
+        "source_size": source_size,
+        "source_modified_at": source_modified_at,
+    }
     rows: list[dict[str, object]] = []
-    walk_ai_export_payload(
-        payload,
-        source=source,
-        root=root,
-        source_text=source_text,
-        source_sha256=source_sha256,
-        source_size=source_size,
-        source_modified_at=source_modified_at,
-        context=context,
-        rows=rows,
-        depth=0,
-        json_pointer="",
-    )
+    walk_ai_export_payload(payload, source_fields=source_fields, context=context, rows=rows, depth=0, json_pointer="")
     return rows
 
 
 def walk_ai_export_payload(
     value: Any,
     *,
-    source: Path,
-    root: Path,
-    source_text: str,
-    source_sha256: str,
-    source_size: int,
-    source_modified_at: str | None,
+    source_fields: Mapping[str, Any],
     context: Mapping[str, object],
     rows: list[dict[str, object]],
     depth: int,
     json_pointer: str,
 ) -> None:
+    """Append the conversation rows of ``value`` and its children, depth first, up to the row cap."""
     if len(rows) >= MAX_AI_CONVERSATION_ROWS or depth > 14:
         return
     if isinstance(value, list):
-        for index, item in enumerate(value):
-            if len(rows) >= MAX_AI_CONVERSATION_ROWS:
-                break
-            walk_ai_export_payload(
-                item,
-                source=source,
-                root=root,
-                source_text=source_text,
-                source_sha256=source_sha256,
-                source_size=source_size,
-                source_modified_at=source_modified_at,
-                context=context,
-                rows=rows,
-                depth=depth + 1,
-                json_pointer=join_json_pointer(json_pointer, str(index)),
-            )
-        return
-    if not isinstance(value, Mapping):
-        return
-
-    next_context = ai_export_context_for(value, context)
-    pair_rows = ai_export_prompt_answer_rows(
-        value,
-        source=source,
-        root=root,
-        source_text=source_text,
-        source_sha256=source_sha256,
-        source_size=source_size,
-        source_modified_at=source_modified_at,
-        context=next_context,
-        source_json_pointer=json_pointer,
-    )
-    rows.extend(pair_rows[: max(0, MAX_AI_CONVERSATION_ROWS - len(rows))])
-    if len(rows) >= MAX_AI_CONVERSATION_ROWS:
-        return
-
-    message = value.get("message")
-    if isinstance(message, Mapping):
-        maybe_row = ai_export_message_row(
-            message,
-            source=source,
-            root=root,
-            source_text=source_text,
-            source_sha256=source_sha256,
-            source_size=source_size,
-            source_modified_at=source_modified_at,
-            context=ai_export_context_for(message, next_context),
-            source_json_pointer=join_json_pointer(json_pointer, "message"),
+        children: Iterator[tuple[str, Any]] = (
+            (join_json_pointer(json_pointer, str(index)), item) for index, item in enumerate(value)
         )
-        if maybe_row:
-            rows.append(maybe_row)
-
-    maybe_row = ai_export_message_row(
-        value,
-        source=source,
-        root=root,
-        source_text=source_text,
-        source_sha256=source_sha256,
-        source_size=source_size,
-        source_modified_at=source_modified_at,
-        context=next_context,
-        source_json_pointer=json_pointer,
-    )
-    if maybe_row and len(rows) < MAX_AI_CONVERSATION_ROWS:
-        rows.append(maybe_row)
-
-    selected_child_keys = ("mapping", "messages", "chat_messages", "turns", "items", "conversations", "conversation")
-    for key in selected_child_keys:
-        child = value.get(key)
-        if isinstance(child, Mapping):
-            iterable: Iterable[tuple[str, Any]] = ((str(child_key), child_value) for child_key, child_value in child.items())
-        elif isinstance(child, list):
-            iterable = ((str(child_index), child_value) for child_index, child_value in enumerate(child))
-        else:
-            continue
-        for child_token, item in iterable:
-            if len(rows) >= MAX_AI_CONVERSATION_ROWS:
-                return
-            child_pointer = join_json_pointer(json_pointer, key)
-            child_pointer = join_json_pointer(child_pointer, child_token)
-            walk_ai_export_payload(
-                item,
-                source=source,
-                root=root,
-                source_text=source_text,
-                source_sha256=source_sha256,
-                source_size=source_size,
-                source_modified_at=source_modified_at,
-                context=next_context,
-                rows=rows,
-                depth=depth + 1,
-                json_pointer=child_pointer,
-            )
-    for key, child in value.items():
-        if key in selected_child_keys or not isinstance(child, (Mapping, list)):
-            continue
+    elif isinstance(value, Mapping):
+        context = ai_export_context_for(value, context)
+        node_rows = ai_export_node_rows(value, source_fields=source_fields, context=context, json_pointer=json_pointer)
+        rows.extend(node_rows[: MAX_AI_CONVERSATION_ROWS - len(rows)])
+        children = ai_export_children(value, json_pointer)
+    else:
+        return
+    for child_pointer, child in children:
         if len(rows) >= MAX_AI_CONVERSATION_ROWS:
             return
         walk_ai_export_payload(
             child,
-            source=source,
-            root=root,
-            source_text=source_text,
-            source_sha256=source_sha256,
-            source_size=source_size,
-            source_modified_at=source_modified_at,
-            context=next_context,
+            source_fields=source_fields,
+            context=context,
             rows=rows,
             depth=depth + 1,
-            json_pointer=join_json_pointer(json_pointer, key),
+            json_pointer=child_pointer,
         )
+
+
+def ai_export_node_rows(
+    value: Mapping[str, object],
+    *,
+    source_fields: Mapping[str, Any],
+    context: Mapping[str, object],
+    json_pointer: str,
+) -> list[dict[str, object]]:
+    """Rows of one JSON object: its prompt/answer pair, its ``message`` child, then itself as a message."""
+    rows = ai_export_prompt_answer_rows(
+        value, source_fields=source_fields, context=context, source_json_pointer=json_pointer
+    )
+    message = value.get("message")
+    messages = [(value, context, json_pointer)]
+    if isinstance(message, Mapping):
+        messages.insert(0, (message, ai_export_context_for(message, context), join_json_pointer(json_pointer, "message")))
+    for node, node_context, pointer in messages:
+        row = ai_export_message_row(node, source_fields=source_fields, context=node_context, source_json_pointer=pointer)
+        if row:
+            rows.append(row)
+    return rows
+
+
+def ai_export_children(value: Mapping[str, object], json_pointer: str) -> Iterator[tuple[str, Any]]:
+    """``(json pointer, child)`` pairs: the members of conversation containers first, then other nested values."""
+    for key in CONVERSATION_CHILD_KEYS:
+        child = value.get(key)
+        if isinstance(child, Mapping):
+            members = child.items()
+        elif isinstance(child, list):
+            members = enumerate(child)
+        else:
+            continue
+        for token, item in members:
+            yield join_json_pointer(join_json_pointer(json_pointer, key), str(token)), item
+    for key, child in value.items():
+        if key not in CONVERSATION_CHILD_KEYS and isinstance(child, (Mapping, list)):
+            yield join_json_pointer(json_pointer, key), child
 
 
 def ai_export_context_for(value: Mapping[str, object], context: Mapping[str, object]) -> dict[str, object]:
@@ -233,31 +180,24 @@ def join_json_pointer(base: str, token: str) -> str:
 def infer_ai_export_schema_profile(payload: Any, *, service_hint: str = "") -> dict[str, object]:
     service = service_hint or infer_ai_service_from_payload(payload) or "AI service"
     shape = "unknown-json"
-    recognized = False
     if isinstance(payload, list):
         shape = "top-level-list"
-        recognized = True
     elif isinstance(payload, Mapping):
-        keys = {str(key) for key in payload.keys()}
-        lowered_keys = {key.lower() for key in keys}
+        lowered_keys = {str(key).lower() for key in payload}
         if "mapping" in lowered_keys:
             shape = "chatgpt-mapping-tree"
-            service = service or "ChatGPT"
-            recognized = True
         elif {"chat_messages", "messages", "turns", "items"} & lowered_keys:
             shape = "message-list-conversation"
-            recognized = True
         elif {"conversations", "conversation", "threads"} & lowered_keys:
             shape = "conversation-container"
-            recognized = True
         elif {"prompt", "question", "query", "input"} & lowered_keys and {"answer", "response", "completion", "output"} & lowered_keys:
             shape = "prompt-answer-row"
-            recognized = True
+    recognized = shape != "unknown-json"
     schema_id = f"{normalize_key(service) or 'ai'}:{shape}"
     return {
         "profile_version": "ai-service-export-schema-profile-v1",
         "schema_id": schema_id,
-        "service": service or "AI service",
+        "service": service,
         "shape": shape,
         "recognized_shape": recognized,
         "schema_version_known": False,
@@ -269,12 +209,7 @@ def infer_ai_export_schema_profile(payload: Any, *, service_hint: str = "") -> d
 def ai_export_prompt_answer_rows(
     value: Mapping[str, object],
     *,
-    source: Path,
-    root: Path,
-    source_text: str,
-    source_sha256: str,
-    source_size: int,
-    source_modified_at: str | None,
+    source_fields: Mapping[str, Any],
     context: Mapping[str, object],
     source_json_pointer: str,
 ) -> list[dict[str, object]]:
@@ -289,12 +224,7 @@ def ai_export_prompt_answer_rows(
             continue
         rows.append(
             build_ai_export_row(
-                source=source,
-                root=root,
-                source_text=source_text,
-                source_sha256=source_sha256,
-                source_size=source_size,
-                source_modified_at=source_modified_at,
+                **source_fields,
                 context=context,
                 role=role,
                 direction=direction,
@@ -309,12 +239,7 @@ def ai_export_prompt_answer_rows(
 def ai_export_message_row(
     value: Mapping[str, object],
     *,
-    source: Path,
-    root: Path,
-    source_text: str,
-    source_sha256: str,
-    source_size: int,
-    source_modified_at: str | None,
+    source_fields: Mapping[str, Any],
     context: Mapping[str, object],
     source_json_pointer: str,
 ) -> dict[str, object] | None:
@@ -325,12 +250,7 @@ def ai_export_message_row(
     if not useful_conversation_text(text):
         return None
     return build_ai_export_row(
-        source=source,
-        root=root,
-        source_text=source_text,
-        source_sha256=source_sha256,
-        source_size=source_size,
-        source_modified_at=source_modified_at,
+        **source_fields,
         context=context,
         role=role,
         direction=role_to_direction(role),
@@ -342,8 +262,8 @@ def ai_export_message_row(
 
 def build_ai_export_row(
     *,
-    source: Path,
-    root: Path,
+    source_path: str,
+    source_relative_path: str,
     source_text: str,
     source_sha256: str,
     source_size: int,
@@ -355,26 +275,25 @@ def build_ai_export_row(
     confidence: float,
     source_json_pointer: str,
 ) -> dict[str, object]:
-    try:
-        source_relative_path = str(source.resolve().relative_to(root.resolve()))
-    except ValueError:
-        source_relative_path = source.name
-    offset = source_text.find(text[:120]) if text else -1
+    found = source_text.find(text[:120]) if text else -1
+    offset = found if found >= 0 else None
+    service = str(context.get("service_hint") or "AI service")
+    conversation_id = str(context.get("conversation_id") or "")
     export_schema_profile = context.get("export_schema_profile")
     if not isinstance(export_schema_profile, Mapping):
         export_schema_profile = infer_ai_export_schema_profile({}, service_hint=str(context.get("service_hint") or ""))
     text_sha256 = hashlib.sha256(text.encode("utf-8")).hexdigest() if text else ""
     row_citation_material = {
-        "ai_service": str(context.get("service_hint") or "AI service"),
+        "ai_service": service,
         "direction": direction,
         "source_sha256": source_sha256,
         "source_json_pointer": source_json_pointer,
-        "source_offset": offset if offset >= 0 else None,
+        "source_offset": offset,
         "text_sha256": text_sha256,
-        "conversation_id": str(context.get("conversation_id") or ""),
+        "conversation_id": conversation_id,
     }
     return {
-        "ai_service": str(context.get("service_hint") or "AI service"),
+        "ai_service": service,
         "direction": direction,
         "role": role,
         "text": text[:1500],
@@ -385,16 +304,14 @@ def build_ai_export_row(
         "source_relative_path": source_relative_path,
         "source_size": source_size,
         "source_modified_at": source_modified_at,
-        "source_offset": offset if offset >= 0 else None,
+        "source_offset": offset,
         "source_json_pointer": source_json_pointer,
-        "source_locator_type": "json-pointer+text-offset" if source_json_pointer and offset >= 0 else "json-pointer" if source_json_pointer else "text-offset",
+        "source_locator_type": "json-pointer+text-offset" if source_json_pointer and offset is not None else "json-pointer" if source_json_pointer else "text-offset",
         "service_detection_source": "service-export-json",
-        "source_path": str(source.resolve()),
+        "source_path": source_path,
         "source_sha256": source_sha256,
-        "conversation_id": str(context.get("conversation_id") or ""),
-        "conversation_id_hash": hashlib.sha256(str(context.get("conversation_id") or "").encode("utf-8")).hexdigest()
-        if context.get("conversation_id")
-        else "",
+        "conversation_id": conversation_id,
+        "conversation_id_hash": hashlib.sha256(conversation_id.encode("utf-8")).hexdigest() if conversation_id else "",
         "conversation_title": str(context.get("conversation_title") or ""),
         "timestamp": context.get("timestamp"),
         "export_schema": "service-export-json",

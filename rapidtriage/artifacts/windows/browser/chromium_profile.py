@@ -160,6 +160,30 @@ def snss_parse_navigation(payload: bytes) -> dict[str, object] | None:
     return {"tab_id": tab_id, "navigation_index": index, "url": url, "title": title, "timestamp": timestamp}
 
 
+def snss_navigations(data: bytes) -> tuple[dict[tuple[int, int, str], dict[str, object]], int]:
+    """Last navigation per (tab, index, URL) of an SNSS file, and the number of commands read."""
+    navigations: dict[tuple[int, int, str], dict[str, object]] = {}
+    offset = 8
+    command_count = 0
+    while offset + 2 <= len(data):
+        size = int.from_bytes(data[offset : offset + 2], "little")
+        if size == 0 or offset + 2 + size > len(data):
+            break
+        command_id = data[offset + 2]
+        payload = data[offset + 3 : offset + 2 + size]
+        offset += 2 + size
+        command_count += 1
+        if command_id not in (1, 6):
+            continue
+        navigation = snss_parse_navigation(payload)
+        if navigation is None:
+            continue
+        navigation["command_id"] = command_id
+        key = (int(navigation["tab_id"]), int(navigation["navigation_index"]), str(navigation["url"]))
+        navigations[key] = navigation
+    return navigations, command_count
+
+
 def chromium_session_rows(context: BrowserRowContext, profile_dir: Path, errors: list[ArtifactRecord]) -> list[ArtifactRecord]:
     candidates: list[Path] = []
     sessions_dir = profile_dir / "Sessions"
@@ -184,26 +208,8 @@ def chromium_session_rows(context: BrowserRowContext, profile_dir: Path, errors:
         name = path.name
         kind = name.split("_", 1)[0] if "_" in name else name
         file_created = webkit_micros_to_iso(name.rsplit("_", 1)[1]) if "_" in name else None
-        seen: dict[tuple[int, int, str], dict[str, object]] = {}
-        offset = 8
-        command_count = 0
-        while offset + 2 <= len(data):
-            size = int.from_bytes(data[offset : offset + 2], "little")
-            if size == 0 or offset + 2 + size > len(data):
-                break
-            command_id = data[offset + 2]
-            payload = data[offset + 3 : offset + 2 + size]
-            offset += 2 + size
-            command_count += 1
-            if command_id not in (1, 6):
-                continue
-            navigation = snss_parse_navigation(payload)
-            if navigation is None:
-                continue
-            navigation["command_id"] = command_id
-            key = (int(navigation["tab_id"]), int(navigation["navigation_index"]), str(navigation["url"]))
-            seen[key] = navigation
-        for (tab_id, index, url), navigation in seen.items():
+        navigations, command_count = snss_navigations(data)
+        for (tab_id, index, url), navigation in navigations.items():
             records.append(
                 browser_row_record(
                     context,
@@ -251,7 +257,10 @@ def resolve_extension_message(value: object, extension_dir: Path, default_locale
     return text
 
 
-def chromium_extension_rows(context: BrowserRowContext, profile_dir: Path, errors: list[ArtifactRecord]) -> list[ArtifactRecord]:
+def chromium_extension_settings(
+    context: BrowserRowContext, profile_dir: Path, errors: list[ArtifactRecord]
+) -> tuple[dict[str, Mapping[str, object]], dict[str, str]]:
+    """``extensions.settings`` entries by extension id, and the preferences file each came from."""
     settings: dict[str, Mapping[str, object]] = {}
     settings_source: dict[str, str] = {}
     for name in ("Secure Preferences", "Preferences"):
@@ -273,6 +282,13 @@ def chromium_extension_rows(context: BrowserRowContext, profile_dir: Path, error
                 if known is None or (not isinstance(known.get("manifest"), Mapping) and isinstance(entry.get("manifest"), Mapping)):
                     settings[str(extension_id)] = entry
                     settings_source[str(extension_id)] = str(path.resolve())
+    return settings, settings_source
+
+
+def installed_extension_manifests(
+    context: BrowserRowContext, profile_dir: Path, errors: list[ArtifactRecord]
+) -> dict[str, tuple[Path, Mapping[str, object]]]:
+    """``manifest.json`` path and content by extension id, from the Extensions folder."""
     manifests: dict[str, tuple[Path, Mapping[str, object]]] = {}
     extensions_dir = profile_dir / "Extensions"
     if extensions_dir.is_dir():
@@ -284,6 +300,12 @@ def chromium_extension_rows(context: BrowserRowContext, profile_dir: Path, error
                 continue
             if isinstance(manifest, Mapping):
                 manifests[manifest_path.parent.parent.name] = (manifest_path, manifest)
+    return manifests
+
+
+def chromium_extension_rows(context: BrowserRowContext, profile_dir: Path, errors: list[ArtifactRecord]) -> list[ArtifactRecord]:
+    settings, settings_source = chromium_extension_settings(context, profile_dir, errors)
+    manifests = installed_extension_manifests(context, profile_dir, errors)
     records: list[ArtifactRecord] = []
     for extension_id in sorted(set(settings) | set(manifests)):
         entry = settings.get(extension_id, {})
@@ -291,14 +313,13 @@ def chromium_extension_rows(context: BrowserRowContext, profile_dir: Path, error
         if not manifest and isinstance(entry.get("manifest"), Mapping):
             manifest = entry["manifest"]  # type: ignore[assignment]
         extension_dir = manifest_path.parent if manifest_path else profile_dir
-        default_locale = str(manifest.get("default_locale") or "") if isinstance(manifest, Mapping) else ""
+        default_locale = str(manifest.get("default_locale") or "")
         permissions: list[str] = []
         for key in ("permissions", "optional_permissions", "host_permissions"):
-            value = manifest.get(key) if isinstance(manifest, Mapping) else None
+            value = manifest.get(key)
             if isinstance(value, list):
                 permissions.extend(str(item) for item in value if isinstance(item, str))
-        active = entry.get("active_permissions")
-        active_api = [str(item) for item in active.get("api", [])] if isinstance(active, Mapping) and isinstance(active.get("api"), list) else []
+        active_api = mapping_field(entry, "active_permissions").get("api")
         install_raw = entry.get("first_install_time") or entry.get("install_time")
         location = browser_int(entry.get("location"))
         source = manifest_path.resolve() if manifest_path else Path(settings_source.get(extension_id) or profile_dir)
@@ -313,12 +334,12 @@ def chromium_extension_rows(context: BrowserRowContext, profile_dir: Path, error
                 source_row_id=extension_id,
                 fields={
                     "extension_id": extension_id,
-                    "name": resolve_extension_message(manifest.get("name") if isinstance(manifest, Mapping) else "", extension_dir, default_locale),
-                    "version": str(manifest.get("version") or "") if isinstance(manifest, Mapping) else "",
-                    "description": resolve_extension_message(manifest.get("description") if isinstance(manifest, Mapping) else "", extension_dir, default_locale)[:300],
-                    "manifest_version": browser_int(manifest.get("manifest_version")) if isinstance(manifest, Mapping) else None,
+                    "name": resolve_extension_message(manifest.get("name"), extension_dir, default_locale),
+                    "version": str(manifest.get("version") or ""),
+                    "description": resolve_extension_message(manifest.get("description"), extension_dir, default_locale)[:300],
+                    "manifest_version": browser_int(manifest.get("manifest_version")),
                     "permissions": sorted(set(permissions)),
-                    "active_api_permissions": sorted(set(active_api)),
+                    "active_api_permissions": sorted({str(item) for item in active_api}) if isinstance(active_api, list) else [],
                     "install_time": webkit_micros_to_iso(install_raw),
                     "last_update_time": webkit_micros_to_iso(entry.get("last_update_time")),
                     "from_webstore": bool(entry.get("from_webstore")) if "from_webstore" in entry else None,
@@ -463,19 +484,18 @@ def collect_chromium_profile_rows(
     cookies = first_existing([profile_dir / "Network" / "Cookies", profile_dir / "Cookies"])
     if cookies is not None:
         records.extend(browser_sqlite_rows(context, cookies, errors, chromium_cookie_reader(context)))
-    for name in ("Login Data", "Login Data For Account"):
+    for name, reader in (
+        ("Login Data", chromium_login_reader),
+        ("Login Data For Account", chromium_login_reader),
+        ("Web Data", chromium_web_data_reader),
+        ("Account Web Data", chromium_web_data_reader),
+        ("Shortcuts", chromium_shortcut_reader),
+        ("Top Sites", chromium_top_sites_reader),
+        # 방문 기록을 지워도 Favicons 는 따로 남는다: "어느 사이트에 갔나" 의 마지막 흔적이다.
+        ("Favicons", chromium_favicon_reader),
+    ):
         if (profile_dir / name).is_file():
-            records.extend(browser_sqlite_rows(context, profile_dir / name, errors, chromium_login_reader(context)))
-    for name in ("Web Data", "Account Web Data"):
-        if (profile_dir / name).is_file():
-            records.extend(browser_sqlite_rows(context, profile_dir / name, errors, chromium_web_data_reader(context)))
-    if (profile_dir / "Shortcuts").is_file():
-        records.extend(browser_sqlite_rows(context, profile_dir / "Shortcuts", errors, chromium_shortcut_reader(context)))
-    if (profile_dir / "Top Sites").is_file():
-        records.extend(browser_sqlite_rows(context, profile_dir / "Top Sites", errors, chromium_top_sites_reader(context)))
-    # 방문 기록을 지워도 Favicons 는 따로 남는다: "어느 사이트에 갔나" 의 마지막 흔적이다.
-    if (profile_dir / "Favicons").is_file():
-        records.extend(browser_sqlite_rows(context, profile_dir / "Favicons", errors, chromium_favicon_reader(context)))
+            records.extend(browser_sqlite_rows(context, profile_dir / name, errors, reader(context)))
     if (profile_dir / "Bookmarks").is_file():
         records.extend(chromium_bookmark_rows(context, profile_dir / "Bookmarks", errors))
     records.extend(chromium_session_rows(context, profile_dir, errors))

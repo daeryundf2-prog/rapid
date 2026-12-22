@@ -19,6 +19,50 @@ from .constants import (
 from .values import count_field, mapping_field, stable_browser_sha256
 
 
+def browser_secret_evidence(
+    *,
+    browser: str,
+    profile: str,
+    user: str,
+    profile_dir: Path,
+    storage_inventory: Sequence[Mapping[str, object]],
+) -> dict[str, dict[str, object] | str]:
+    """The secret-store checks, authority documents and assessment, keyed as the inventory row stores them."""
+    checks = browser_secret_handling_validation_checks(sum(1 for row in storage_inventory if row.get("sensitive")))
+    authority_profile = browser_secret_authority_profile(
+        browser=browser,
+        profile=profile,
+        storage_inventory=storage_inventory,
+        checks=checks,
+    )
+    authority_manifest = browser_secret_authority_manifest(
+        browser=browser,
+        profile=profile,
+        user=user,
+        profile_dir=profile_dir,
+        storage_inventory=storage_inventory,
+        checks=checks,
+    )
+    validation_plan = browser_secret_report_grade_validation_plan(
+        browser=browser,
+        profile=profile,
+        user=user,
+        profile_dir=profile_dir,
+        storage_inventory=storage_inventory,
+        checks=checks,
+        authority_profile=authority_profile,
+        authority_manifest=authority_manifest,
+    )
+    return {
+        "secret_handling_validation_checks": checks,
+        "browser_secret_authority_profile": authority_profile,
+        "browser_secret_authority_manifest": authority_manifest,
+        "browser_secret_report_grade_validation_plan": validation_plan,
+        "browser_secret_report_grade_validation_plan_hash": validation_plan["validation_plan_sha256"],
+        "browser_secret_handling_assessment": browser_secret_handling_assessment(checks),
+    }
+
+
 def browser_secret_handling_validation_checks(sensitive_count: int) -> dict[str, object]:
     return {
         "raw_secret_values_extracted": False,

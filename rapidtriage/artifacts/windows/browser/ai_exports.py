@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import zipfile
 from collections.abc import Iterable, Mapping
 from pathlib import Path
-from typing import Any
 
 from ....core.models import ArtifactRecord
 from ..._shared import hashed_source_or_refusal
@@ -15,10 +15,9 @@ from ..common import isoformat_from_timestamp
 from .ai_export_rows import extract_ai_export_rows, parse_ai_export_payloads
 from .ai_storage import decode_storage_blob, deduplicate_conversation_rows
 from .ai_transcript import (
-    build_ai_transcript_candidate_manifest,
+    ai_transcript_evidence,
     build_ai_transcript_schema_validation_manifest,
-    build_ai_transcript_summary,
-    summarize_ai_conversation_sources,
+    count_direction,
 )
 from .ai_transcript_review import (
     ai_transcript_analyst_review_profile,
@@ -59,7 +58,7 @@ def collect_ai_service_export_artifacts(
             break
         if path.suffix.lower() not in AI_EXPORT_SUFFIXES:
             continue
-        if not is_ai_export_candidate_path(path):
+        if not is_ai_export_candidate_name(path):
             continue
         scanned += 1
         if path.suffix.lower() == ".zip":
@@ -78,11 +77,6 @@ def collect_ai_service_export_artifacts(
         )
         if record:
             yield record
-
-
-def is_ai_export_candidate_path(path: Path) -> bool:
-    lowered = str(path).lower()
-    return any(term in lowered for term in AI_EXPORT_PATH_TERMS)
 
 
 def collect_ai_service_export_archive_artifacts(
@@ -266,15 +260,9 @@ def with_ai_export_archive_context(
 
 def zip_info_modified_at(info: zipfile.ZipInfo) -> str | None:
     try:
-        return dt_from_zip_tuple(info.date_time).isoformat()
+        return dt.datetime(*info.date_time, tzinfo=dt.timezone.utc).isoformat()
     except (ValueError, OverflowError):
         return None
-
-
-def dt_from_zip_tuple(value: tuple[int, int, int, int, int, int]) -> Any:
-    import datetime as _dt
-
-    return _dt.datetime(*value, tzinfo=_dt.timezone.utc)
 
 
 def build_ai_service_export_record(
@@ -292,22 +280,18 @@ def build_ai_service_export_record(
 ) -> ArtifactRecord:
     profile = windows_browser_user_profile(source, root=root)
     service = str(conversation_rows[0].get("ai_service") or infer_ai_service_from_path(source) or "AI service")
-    transcript = build_ai_transcript_summary(conversation_rows)
-    source_summary = summarize_ai_conversation_sources(conversation_rows)
-    candidate_manifest = build_ai_transcript_candidate_manifest(
-        browser="service-export",
-        profile=service,
-        user=str(profile.get("profile_name") or ""),
-        profile_dir=source.parent,
-        conversation_rows=conversation_rows,
-        transcript=transcript,
-        source_summary=source_summary,
-    )
+    location = {
+        "browser": "service-export",
+        "profile": service,
+        "user": str(profile.get("profile_name") or ""),
+        "profile_dir": source.parent,
+    }
+    evidence = ai_transcript_evidence(**location, conversation_rows=conversation_rows)
+    transcript = evidence["transcript"]
+    source_summary = evidence["source_summary"]
+    candidate_manifest = evidence["candidate_manifest"]
     schema_manifest = build_ai_transcript_schema_validation_manifest(
-        browser="service-export",
-        profile=service,
-        user=str(profile.get("profile_name") or ""),
-        profile_dir=source.parent,
+        **location,
         conversation_rows=conversation_rows,
         transcript=transcript,
         source_summary=source_summary,
@@ -338,6 +322,17 @@ def build_ai_service_export_record(
         "trusted_export_diff_attached": False,
         "schema_validation_manifest_present": True,
     }
+    review_context = {
+        "source_path": str(source.resolve()),
+        "browser": "service-export",
+        "profile": service,
+        "conversation_rows": conversation_rows,
+        "transcript": transcript,
+        "source_summary": source_summary,
+        "ai_transcript_candidate_manifest": candidate_manifest,
+        "ai_transcript_schema_validation_manifest": schema_manifest,
+        "transcript_validation_checks": validation_checks,
+    }
     details: dict[str, object] = {
         "parser": "ai-service-export-parser",
         "parser_version": parser_version,
@@ -351,12 +346,12 @@ def build_ai_service_export_record(
         "modified_at": modified_at,
         "timestamp": modified_at,
         "timestamp_source": "export_file_modified_at",
-        "user": str(profile.get("profile_name") or ""),
+        "user": location["user"],
         "browser": "service-export",
         "profile": service,
         "ai_conversation_candidate_count": len(conversation_rows),
-        "question_count": sum(1 for row in conversation_rows if row.get("direction") == "question"),
-        "answer_count": sum(1 for row in conversation_rows if row.get("direction") == "answer"),
+        "question_count": count_direction(conversation_rows, "question"),
+        "answer_count": count_direction(conversation_rows, "answer"),
         "ai_service_counts": count_field(conversation_rows, "ai_service"),
         "transcript_pair_count": transcript["pair_count"],
         "complete_pair_count": transcript["complete_pair_count"],
@@ -373,42 +368,9 @@ def build_ai_service_export_record(
         "ai_service_export_parser_manifest": export_manifest,
         "ai_service_export_parser_manifest_hash": export_manifest["manifest_sha256"],
         "transcript_validation_checks": validation_checks,
-        "ai_transcript_analyst_review_profile": ai_transcript_analyst_review_profile(
-            {
-                "source_path": str(source.resolve()),
-                "browser": "service-export",
-                "profile": service,
-                "conversation_rows": conversation_rows,
-                "transcript": transcript,
-                "source_summary": source_summary,
-                "ai_transcript_candidate_manifest": candidate_manifest,
-                "ai_transcript_schema_validation_manifest": schema_manifest,
-            }
-        ),
-        "commercial_uplift_evidence": ai_transcript_commercial_uplift_evidence(
-            {
-                "source_path": str(source.resolve()),
-                "browser": "service-export",
-                "profile": service,
-                "conversation_rows": conversation_rows,
-                "transcript": transcript,
-                "source_summary": source_summary,
-                "ai_transcript_candidate_manifest": candidate_manifest,
-                "ai_transcript_schema_validation_manifest": schema_manifest,
-                "transcript_validation_checks": validation_checks,
-            }
-        ),
-        "core_accuracy_gates": ai_transcript_core_accuracy_gates(
-            {
-                "source_path": str(source.resolve()),
-                "browser": "service-export",
-                "profile": service,
-                "conversation_rows": conversation_rows,
-                "transcript": transcript,
-                "source_summary": source_summary,
-                "ai_transcript_candidate_manifest": candidate_manifest,
-            }
-        ),
+        "ai_transcript_analyst_review_profile": ai_transcript_analyst_review_profile(review_context),
+        "commercial_uplift_evidence": ai_transcript_commercial_uplift_evidence(review_context),
+        "core_accuracy_gates": ai_transcript_core_accuracy_gates(review_context),
         "conversation_candidates": conversation_rows,
         "transcript_pairs": transcript["pairs"],
         "privacy_legal_warning": BROWSER_PRIVACY_WARNING,

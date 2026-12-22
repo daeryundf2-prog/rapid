@@ -29,6 +29,47 @@ from .values import (
     unix_millis_to_iso,
 )
 
+FIREFOX_VISIT_TYPES = {
+    1: "LINK",
+    2: "TYPED",
+    3: "BOOKMARK",
+    4: "EMBED",
+    5: "REDIRECT_PERMANENT",
+    6: "REDIRECT_TEMPORARY",
+    7: "DOWNLOAD",
+    8: "FRAMED_LINK",
+    9: "RELOAD",
+}
+# nsIDownloadManager / DownloadHistory.sys.mjs download states; the
+# ``downloads/metaData`` annotation reuses the same numbering
+# (METADATA_STATE_FINISHED = 1 ... METADATA_STATE_BLOCKED_CONTENT_ANALYSIS = 9).
+FIREFOX_DOWNLOAD_STATES = {
+    0: "DOWNLOADING",
+    1: "FINISHED",
+    2: "FAILED",
+    3: "CANCELED",
+    4: "PAUSED",
+    5: "QUEUED",
+    6: "BLOCKED_PARENTAL",
+    7: "SCANNING",
+    8: "DIRTY",
+    9: "BLOCKED_CONTENT_ANALYSIS",
+}
+FIREFOX_DOWNLOAD_DESTINATION_ANNO = "downloads/destinationFileURI"
+FIREFOX_DOWNLOAD_METADATA_ANNO = "downloads/metaData"
+# Bookmarks.sys.mjs: the roots carry a fixed GUID and an empty title in the
+# database; the UI localises the label, so name them from the GUID.
+FIREFOX_BOOKMARK_ROOT_NAMES = {
+    "root________": "",
+    "menu________": "bookmarks-menu",
+    "toolbar_____": "bookmarks-toolbar",
+    "unfiled_____": "other-bookmarks",
+    "mobile______": "mobile-bookmarks",
+    "tags________": "tags",
+}
+FIREFOX_BOOKMARK_TYPES = {1: "bookmark", 2: "folder", 3: "separator"}
+FIREFOX_BOOKMARK_MAX_DEPTH = 64
+
 
 def extract_firefox_history(
     places_db: Path, *, errors: list[dict[str, object]] | None = None
@@ -84,48 +125,6 @@ def extract_firefox_history(
                 }
             )
         return []
-
-
-FIREFOX_VISIT_TYPES = {
-    1: "LINK",
-    2: "TYPED",
-    3: "BOOKMARK",
-    4: "EMBED",
-    5: "REDIRECT_PERMANENT",
-    6: "REDIRECT_TEMPORARY",
-    7: "DOWNLOAD",
-    8: "FRAMED_LINK",
-    9: "RELOAD",
-}
-# nsIDownloadManager / DownloadHistory.sys.mjs download states; the
-# ``downloads/metaData`` annotation reuses the same numbering
-# (METADATA_STATE_FINISHED = 1 ... METADATA_STATE_BLOCKED_CONTENT_ANALYSIS = 9).
-FIREFOX_DOWNLOAD_STATES = {
-    0: "DOWNLOADING",
-    1: "FINISHED",
-    2: "FAILED",
-    3: "CANCELED",
-    4: "PAUSED",
-    5: "QUEUED",
-    6: "BLOCKED_PARENTAL",
-    7: "SCANNING",
-    8: "DIRTY",
-    9: "BLOCKED_CONTENT_ANALYSIS",
-}
-FIREFOX_DOWNLOAD_DESTINATION_ANNO = "downloads/destinationFileURI"
-FIREFOX_DOWNLOAD_METADATA_ANNO = "downloads/metaData"
-# Bookmarks.sys.mjs: the roots carry a fixed GUID and an empty title in the
-# database; the UI localises the label, so name them from the GUID.
-FIREFOX_BOOKMARK_ROOT_NAMES = {
-    "root________": "",
-    "menu________": "bookmarks-menu",
-    "toolbar_____": "bookmarks-toolbar",
-    "unfiled_____": "other-bookmarks",
-    "mobile______": "mobile-bookmarks",
-    "tags________": "tags",
-}
-FIREFOX_BOOKMARK_TYPES = {1: "bookmark", 2: "folder", 3: "separator"}
-FIREFOX_BOOKMARK_MAX_DEPTH = 64
 
 
 def firefox_places_reader(context: BrowserRowContext):
@@ -538,13 +537,12 @@ def collect_firefox_profile_rows(*, provider: str, user: str, profile: str, plac
     records: list[ArtifactRecord] = []
     if places_path.is_file():
         records.extend(browser_sqlite_rows(context, places_path, errors, firefox_places_reader(context)))
-    cookies = places_path.with_name("cookies.sqlite")
-    if cookies.is_file():
-        records.extend(browser_sqlite_rows(context, cookies, errors, firefox_cookie_reader(context)))
-    form_history = places_path.with_name("formhistory.sqlite")
-    if form_history.is_file():
-        records.extend(browser_sqlite_rows(context, form_history, errors, firefox_formhistory_reader(context)))
-    legacy_downloads = places_path.with_name("downloads.sqlite")
-    if legacy_downloads.is_file():
-        records.extend(browser_sqlite_rows(context, legacy_downloads, errors, firefox_legacy_download_reader(context)))
+    for name, reader in (
+        ("cookies.sqlite", firefox_cookie_reader),
+        ("formhistory.sqlite", firefox_formhistory_reader),
+        ("downloads.sqlite", firefox_legacy_download_reader),
+    ):
+        path = places_path.with_name(name)
+        if path.is_file():
+            records.extend(browser_sqlite_rows(context, path, errors, reader(context)))
     return [*records, *errors]

@@ -12,6 +12,32 @@ from pathlib import Path
 from .constants import MAX_BROWSER_DEEP_FILE_HASH_BYTES
 
 SQLITE_HEADER = b"SQLite format 3\x00"
+CHROMIUM_TRANSITION_CORE = {
+    0: "LINK",
+    1: "TYPED",
+    2: "AUTO_BOOKMARK",
+    3: "AUTO_SUBFRAME",
+    4: "MANUAL_SUBFRAME",
+    5: "GENERATED",
+    6: "AUTO_TOPLEVEL",
+    7: "FORM_SUBMIT",
+    8: "RELOAD",
+    9: "KEYWORD",
+    10: "KEYWORD_GENERATED",
+}
+CHROMIUM_TRANSITION_QUALIFIERS = (
+    (0x00800000, "BLOCKED"),
+    (0x01000000, "FORWARD_BACK"),
+    (0x02000000, "FROM_ADDRESS_BAR"),
+    (0x04000000, "HOME_PAGE"),
+    (0x08000000, "FROM_API"),
+    (0x10000000, "CHAIN_START"),
+    (0x20000000, "CHAIN_END"),
+    (0x40000000, "CLIENT_REDIRECT"),
+    (0x80000000, "SERVER_REDIRECT"),
+)
+WEBKIT_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
+UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
 
 
 def evidence_user_name(path: Path, root: Path) -> str:
@@ -146,34 +172,6 @@ def column_or_null(columns: set[str], name: str) -> str:
     return f"NULL AS {name}"
 
 
-CHROMIUM_TRANSITION_CORE = {
-    0: "LINK",
-    1: "TYPED",
-    2: "AUTO_BOOKMARK",
-    3: "AUTO_SUBFRAME",
-    4: "MANUAL_SUBFRAME",
-    5: "GENERATED",
-    6: "AUTO_TOPLEVEL",
-    7: "FORM_SUBMIT",
-    8: "RELOAD",
-    9: "KEYWORD",
-    10: "KEYWORD_GENERATED",
-}
-CHROMIUM_TRANSITION_QUALIFIERS = (
-    (0x00800000, "BLOCKED"),
-    (0x01000000, "FORWARD_BACK"),
-    (0x02000000, "FROM_ADDRESS_BAR"),
-    (0x04000000, "HOME_PAGE"),
-    (0x08000000, "FROM_API"),
-    (0x10000000, "CHAIN_START"),
-    (0x20000000, "CHAIN_END"),
-    (0x40000000, "CLIENT_REDIRECT"),
-    (0x80000000, "SERVER_REDIRECT"),
-)
-WEBKIT_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
-UNIX_EPOCH = dt.datetime(1970, 1, 1, tzinfo=dt.timezone.utc)
-
-
 def browser_int(value: object) -> int | None:
     if value is None or value == "":
         return None
@@ -187,49 +185,36 @@ def browser_int(value: object) -> int | None:
         return None
 
 
+def epoch_offset_to_iso(epoch: dt.datetime, value: object, unit: dt.timedelta) -> str | None:
+    """``epoch`` plus a positive whole number of ``unit``, integer math only; None when absent or out of range."""
+    number = browser_int(value)
+    if number is None or number <= 0:
+        return None
+    try:
+        return (epoch + number * unit).isoformat()
+    except OverflowError:
+        return None
+
+
 def webkit_micros_to_iso(value: object) -> str | None:
     """WebKit/Chromium microseconds since 1601-01-01 UTC, integer math only."""
 
-    number = browser_int(value)
-    if number is None or number <= 0:
-        return None
-    try:
-        return (WEBKIT_EPOCH + dt.timedelta(microseconds=number)).isoformat()
-    except OverflowError:
-        return None
+    return epoch_offset_to_iso(WEBKIT_EPOCH, value, dt.timedelta(microseconds=1))
 
 
 def unix_micros_to_iso(value: object) -> str | None:
-    number = browser_int(value)
-    if number is None or number <= 0:
-        return None
-    try:
-        return (UNIX_EPOCH + dt.timedelta(microseconds=number)).isoformat()
-    except OverflowError:
-        return None
+    return epoch_offset_to_iso(UNIX_EPOCH, value, dt.timedelta(microseconds=1))
 
 
 def unix_seconds_to_iso(value: object) -> str | None:
-    number = browser_int(value)
-    if number is None or number <= 0:
-        return None
-    try:
-        return (UNIX_EPOCH + dt.timedelta(seconds=number)).isoformat()
-    except OverflowError:
-        return None
+    return epoch_offset_to_iso(UNIX_EPOCH, value, dt.timedelta(seconds=1))
 
 
 def unix_millis_to_iso(value: object) -> str | None:
     """Milliseconds since 1970-01-01 UTC (JavaScript ``Date.now()``), as used by
     the Firefox ``downloads/metaData`` annotation ``endTime``."""
 
-    number = browser_int(value)
-    if number is None or number <= 0:
-        return None
-    try:
-        return (UNIX_EPOCH + dt.timedelta(milliseconds=number)).isoformat()
-    except OverflowError:
-        return None
+    return epoch_offset_to_iso(UNIX_EPOCH, value, dt.timedelta(milliseconds=1))
 
 
 def chromium_transition_profile(value: object) -> dict[str, object]:
@@ -246,7 +231,7 @@ def chromium_transition_profile(value: object) -> dict[str, object]:
 
 def select_columns(connection: sqlite3.Connection, table: str, wanted: Sequence[str]) -> str:
     present = sqlite_table_columns(connection, table)
-    return ", ".join(name if name in present else f"NULL AS {name}" for name in wanted)
+    return ", ".join(column_or_null(present, name) for name in wanted)
 
 
 def first_existing(paths: Sequence[Path]) -> Path | None:

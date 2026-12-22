@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 
 from ....core.models import ArtifactRecord
@@ -19,6 +19,30 @@ from .values import (
     sqlite_table_exists,
     webkit_micros_to_iso,
 )
+
+CHROMIUM_DOWNLOAD_STATES = {0: "IN_PROGRESS", 1: "COMPLETE", 2: "CANCELLED", 3: "INTERRUPTED_LEGACY", 4: "INTERRUPTED"}
+CHROMIUM_DOWNLOAD_DANGER = {
+    0: "NOT_DANGEROUS",
+    1: "DANGEROUS_FILE",
+    2: "DANGEROUS_URL",
+    3: "DANGEROUS_CONTENT",
+    4: "MAYBE_DANGEROUS_CONTENT",
+    5: "UNCOMMON_CONTENT",
+    6: "USER_VALIDATED",
+    7: "DANGEROUS_HOST",
+    8: "POTENTIALLY_UNWANTED",
+    9: "ALLOWLISTED_BY_POLICY",
+    10: "ASYNC_SCANNING",
+    11: "BLOCKED_PASSWORD_PROTECTED",
+    12: "BLOCKED_TOO_LARGE",
+    13: "SENSITIVE_CONTENT_WARNING",
+    14: "SENSITIVE_CONTENT_BLOCK",
+    15: "DEEP_SCANNED_SAFE",
+    16: "DEEP_SCANNED_OPENED_DANGEROUS",
+    17: "PROMPT_FOR_SCANNING",
+    18: "BLOCKED_UNSUPPORTED_FILETYPE",
+    19: "DANGEROUS_ACCOUNT_COMPROMISE",
+}
 
 
 def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> Iterable[ArtifactRecord]:
@@ -151,25 +175,13 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
     if "id" not in columns:
         return []
 
-    chain_urls: dict[int, str] = {}
-    if sqlite_table_exists(connection, "downloads_url_chains"):
-        for row in connection.execute(
-            """
-            SELECT id, url
-            FROM downloads_url_chains
-            WHERE url IS NOT NULL AND url != ''
-            ORDER BY id ASC, chain_index ASC
-            """
-        ):
-            chain_urls.setdefault(int(row["id"]), str(row["url"]))
-
-    chain_all: dict[int, list[str]] = {}
+    url_chains: dict[int, list[str]] = {}
     if sqlite_table_exists(connection, "downloads_url_chains"):
         for row in connection.execute(
             "SELECT id, url FROM downloads_url_chains WHERE url IS NOT NULL AND url != '' ORDER BY id ASC, chain_index ASC"
         ):
-            chain_all.setdefault(int(row["id"]), []).append(str(row["url"]))
-    select_columns = [
+            url_chains.setdefault(int(row["id"]), []).append(str(row["url"]))
+    selected = [
         "id",
         *(
             column_or_null(columns, name)
@@ -182,37 +194,38 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
         ),
     ]
     order_column = "start_time" if "start_time" in columns else "id"
-    query = f"SELECT {', '.join(select_columns)} FROM downloads ORDER BY {order_column} DESC, id ASC"
+    query = f"SELECT {', '.join(selected)} FROM downloads ORDER BY {order_column} DESC, id ASC"
 
     rows: list[dict[str, object]] = []
     for row in connection.execute(query):
         download_id = int(row["id"])
         target_path = row["target_path"] or row["current_path"] or ""
+        url_chain = url_chains.get(download_id, [])
+        state = int(row["state"] or 0)
+        danger_type = browser_int(row["danger_type"])
         rows.append(
             {
                 "source_table": "downloads",
                 "source_row_id": download_id,
-                "source_url": chain_urls.get(download_id) or row["tab_url"] or "",
+                "source_url": url_chain[0] if url_chain else row["tab_url"] or "",
                 "target_path": str(target_path),
                 "tab_url": row["tab_url"] or "",
                 "total_bytes": int(row["total_bytes"] or 0),
-                "state": int(row["state"] or 0),
+                "state": state,
                 "started_at": isoformat_from_webkit_micros(row["start_time"]),
                 "ended_at": isoformat_from_webkit_micros(row["end_time"]),
                 "current_path": str(row["current_path"] or ""),
                 "received_bytes": int(row["received_bytes"] or 0),
-                "state_name": CHROMIUM_DOWNLOAD_STATES.get(int(row["state"] or 0), ""),
-                "danger_type": browser_int(row["danger_type"]),
+                "state_name": CHROMIUM_DOWNLOAD_STATES.get(state, ""),
+                "danger_type": danger_type,
                 "danger_type_name": (
-                    CHROMIUM_DOWNLOAD_DANGER.get(browser_int(row["danger_type"]) or 0, "")
-                    if row["danger_type"] is not None
-                    else ""
+                    CHROMIUM_DOWNLOAD_DANGER.get(danger_type or 0, "") if row["danger_type"] is not None else ""
                 ),
                 "interrupt_reason": browser_int(row["interrupt_reason"]),
                 "referrer": str(row["referrer"] or ""),
                 "tab_referrer_url": str(row["tab_referrer_url"] or ""),
                 "site_url": str(row["site_url"] or ""),
-                "url_chain": chain_all.get(download_id, []),
+                "url_chain": url_chain,
                 "mime_type": str(row["mime_type"] or ""),
                 "original_mime_type": str(row["original_mime_type"] or ""),
                 "opened": bool(row["opened"]) if row["opened"] is not None else None,
@@ -227,136 +240,14 @@ def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str,
     return rows
 
 
-CHROMIUM_DOWNLOAD_STATES = {0: "IN_PROGRESS", 1: "COMPLETE", 2: "CANCELLED", 3: "INTERRUPTED_LEGACY", 4: "INTERRUPTED"}
-CHROMIUM_DOWNLOAD_DANGER = {
-    0: "NOT_DANGEROUS",
-    1: "DANGEROUS_FILE",
-    2: "DANGEROUS_URL",
-    3: "DANGEROUS_CONTENT",
-    4: "MAYBE_DANGEROUS_CONTENT",
-    5: "UNCOMMON_CONTENT",
-    6: "USER_VALIDATED",
-    7: "DANGEROUS_HOST",
-    8: "POTENTIALLY_UNWANTED",
-    9: "ALLOWLISTED_BY_POLICY",
-    10: "ASYNC_SCANNING",
-    11: "BLOCKED_PASSWORD_PROTECTED",
-    12: "BLOCKED_TOO_LARGE",
-    13: "SENSITIVE_CONTENT_WARNING",
-    14: "SENSITIVE_CONTENT_BLOCK",
-    15: "DEEP_SCANNED_SAFE",
-    16: "DEEP_SCANNED_OPENED_DANGEROUS",
-    17: "PROMPT_FOR_SCANNING",
-    18: "BLOCKED_UNSUPPORTED_FILETYPE",
-    19: "DANGEROUS_ACCOUNT_COMPROMISE",
-}
-
-
 def chromium_history_row_reader(context: BrowserRowContext):
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
-        records: list[ArtifactRecord] = []
         if not sqlite_table_exists(connection, "urls"):
-            return records
+            return []
         urls: dict[int, tuple[str, str, str]] = {}
-        url_select = select_columns(connection, "urls", ("id", "url", "title", "visit_count", "typed_count", "last_visit_time", "hidden"))
-        for row in connection.execute(f"SELECT {url_select} FROM urls ORDER BY id"):
-            url_id = int(row["id"])
-            url = str(row["url"] or "")
-            title = str(row["title"] or "")
-            domain = normalize_host(safe_parse_url(url).netloc)
-            urls[url_id] = (url, title, domain)
-            records.append(
-                browser_row_record(
-                    context,
-                    "browser-history",
-                    source,
-                    timestamp=webkit_micros_to_iso(row["last_visit_time"]),
-                    timestamp_kind="last-visited",
-                    source_table="urls",
-                    source_row_id=url_id,
-                    fields={
-                        "row_kind": "url",
-                        "url": url,
-                        "title": title,
-                        "domain": domain,
-                        "visit_count": browser_int(row["visit_count"]) or 0,
-                        "typed_count": browser_int(row["typed_count"]) or 0,
-                        "hidden": bool(row["hidden"]),
-                        "last_visit_time_raw": browser_int(row["last_visit_time"]),
-                    },
-                )
-            )
-        if sqlite_table_exists(connection, "visits"):
-            visit_select = select_columns(
-                connection,
-                "visits",
-                ("id", "url", "visit_time", "from_visit", "transition", "segment_id", "visit_duration", "opener_visit", "external_referrer_url", "app_id"),
-            )
-            visit_rows = list(connection.execute(f"SELECT {visit_select} FROM visits ORDER BY visit_time, id"))
-            visit_url = {int(row["id"]): browser_int(row["url"]) for row in visit_rows}
-            for row in visit_rows:
-                url_id = browser_int(row["url"])
-                url, title, domain = urls.get(url_id or -1, ("", "", ""))
-                from_visit = browser_int(row["from_visit"]) or 0
-                from_url_id = visit_url.get(from_visit)
-                duration = browser_int(row["visit_duration"]) or 0
-                records.append(
-                    browser_row_record(
-                        context,
-                        "browser-visit",
-                        source,
-                        timestamp=webkit_micros_to_iso(row["visit_time"]),
-                        timestamp_kind="visited",
-                        source_table="visits",
-                        source_row_id=int(row["id"]),
-                        fields={
-                            "url": url,
-                            "title": title,
-                            "url_id": url_id,
-                            "domain": domain,
-                            "visit_time_raw": browser_int(row["visit_time"]),
-                            "from_visit": from_visit,
-                            "from_url": urls.get(from_url_id or -1, ("", "", ""))[0] if from_visit else "",
-                            "opener_visit": browser_int(row["opener_visit"]) or 0,
-                            **chromium_transition_profile(row["transition"]),
-                            "visit_duration_micros": duration,
-                            "visit_duration_seconds": duration // 1_000_000,
-                            "segment_id": browser_int(row["segment_id"]),
-                            "external_referrer_url": str(row["external_referrer_url"] or ""),
-                            "app_id": str(row["app_id"] or ""),
-                            "url_resolved": url_id in urls,
-                        },
-                    )
-                )
-        if sqlite_table_exists(connection, "keyword_search_terms"):
-            term_select = select_columns(connection, "keyword_search_terms", ("keyword_id", "url_id", "term", "normalized_term"))
-            last_visit = {
-                int(row["id"]): browser_int(row["last_visit_time"])
-                for row in connection.execute("SELECT id, last_visit_time FROM urls")
-            }
-            for index, row in enumerate(connection.execute(f"SELECT rowid AS source_rowid, {term_select} FROM keyword_search_terms ORDER BY rowid")):
-                url_id = browser_int(row["url_id"])
-                url, title, domain = urls.get(url_id or -1, ("", "", ""))
-                records.append(
-                    browser_row_record(
-                        context,
-                        "browser-search",
-                        source,
-                        timestamp=webkit_micros_to_iso(last_visit.get(url_id or -1)),
-                        timestamp_kind="search-url-last-visited",
-                        source_table="keyword_search_terms",
-                        source_row_id=browser_int(row["source_rowid"]) if row["source_rowid"] is not None else index,
-                        fields={
-                            "term": str(row["term"] or ""),
-                            "normalized_term": str(row["normalized_term"] or ""),
-                            "keyword_id": browser_int(row["keyword_id"]),
-                            "url_id": url_id,
-                            "url": url,
-                            "title": title,
-                            "search_engine_host": domain,
-                        },
-                    )
-                )
+        records = chromium_url_rows(context, connection, source, urls)
+        records.extend(chromium_visit_rows(context, connection, source, urls))
+        records.extend(chromium_search_rows(context, connection, source, urls))
         if sqlite_table_exists(connection, "downloads"):
             for download in extract_chromium_downloads(connection):
                 records.append(
@@ -374,6 +265,129 @@ def chromium_history_row_reader(context: BrowserRowContext):
         return records
 
     return reader
+
+
+def chromium_url_rows(
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, urls: dict[int, tuple[str, str, str]]
+) -> list[ArtifactRecord]:
+    """``urls`` rows; fills ``urls`` with the (url, title, domain) of each id for the tables that refer to it."""
+    records: list[ArtifactRecord] = []
+    url_select = select_columns(connection, "urls", ("id", "url", "title", "visit_count", "typed_count", "last_visit_time", "hidden"))
+    for row in connection.execute(f"SELECT {url_select} FROM urls ORDER BY id"):
+        url_id = int(row["id"])
+        url = str(row["url"] or "")
+        title = str(row["title"] or "")
+        domain = normalize_host(safe_parse_url(url).netloc)
+        urls[url_id] = (url, title, domain)
+        records.append(
+            browser_row_record(
+                context,
+                "browser-history",
+                source,
+                timestamp=webkit_micros_to_iso(row["last_visit_time"]),
+                timestamp_kind="last-visited",
+                source_table="urls",
+                source_row_id=url_id,
+                fields={
+                    "row_kind": "url",
+                    "url": url,
+                    "title": title,
+                    "domain": domain,
+                    "visit_count": browser_int(row["visit_count"]) or 0,
+                    "typed_count": browser_int(row["typed_count"]) or 0,
+                    "hidden": bool(row["hidden"]),
+                    "last_visit_time_raw": browser_int(row["last_visit_time"]),
+                },
+            )
+        )
+    return records
+
+
+def chromium_visit_rows(
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, urls: Mapping[int, tuple[str, str, str]]
+) -> list[ArtifactRecord]:
+    if not sqlite_table_exists(connection, "visits"):
+        return []
+    visit_select = select_columns(
+        connection,
+        "visits",
+        ("id", "url", "visit_time", "from_visit", "transition", "segment_id", "visit_duration", "opener_visit", "external_referrer_url", "app_id"),
+    )
+    visit_rows = list(connection.execute(f"SELECT {visit_select} FROM visits ORDER BY visit_time, id"))
+    visit_url = {int(row["id"]): browser_int(row["url"]) for row in visit_rows}
+    records: list[ArtifactRecord] = []
+    for row in visit_rows:
+        url_id = browser_int(row["url"])
+        url, title, domain = urls.get(url_id or -1, ("", "", ""))
+        from_visit = browser_int(row["from_visit"]) or 0
+        from_url_id = visit_url.get(from_visit)
+        duration = browser_int(row["visit_duration"]) or 0
+        records.append(
+            browser_row_record(
+                context,
+                "browser-visit",
+                source,
+                timestamp=webkit_micros_to_iso(row["visit_time"]),
+                timestamp_kind="visited",
+                source_table="visits",
+                source_row_id=int(row["id"]),
+                fields={
+                    "url": url,
+                    "title": title,
+                    "url_id": url_id,
+                    "domain": domain,
+                    "visit_time_raw": browser_int(row["visit_time"]),
+                    "from_visit": from_visit,
+                    "from_url": urls.get(from_url_id or -1, ("", "", ""))[0] if from_visit else "",
+                    "opener_visit": browser_int(row["opener_visit"]) or 0,
+                    **chromium_transition_profile(row["transition"]),
+                    "visit_duration_micros": duration,
+                    "visit_duration_seconds": duration // 1_000_000,
+                    "segment_id": browser_int(row["segment_id"]),
+                    "external_referrer_url": str(row["external_referrer_url"] or ""),
+                    "app_id": str(row["app_id"] or ""),
+                    "url_resolved": url_id in urls,
+                },
+            )
+        )
+    return records
+
+
+def chromium_search_rows(
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, urls: Mapping[int, tuple[str, str, str]]
+) -> list[ArtifactRecord]:
+    if not sqlite_table_exists(connection, "keyword_search_terms"):
+        return []
+    term_select = select_columns(connection, "keyword_search_terms", ("keyword_id", "url_id", "term", "normalized_term"))
+    last_visit = {
+        int(row["id"]): browser_int(row["last_visit_time"])
+        for row in connection.execute("SELECT id, last_visit_time FROM urls")
+    }
+    records: list[ArtifactRecord] = []
+    for index, row in enumerate(connection.execute(f"SELECT rowid AS source_rowid, {term_select} FROM keyword_search_terms ORDER BY rowid")):
+        url_id = browser_int(row["url_id"])
+        url, title, domain = urls.get(url_id or -1, ("", "", ""))
+        records.append(
+            browser_row_record(
+                context,
+                "browser-search",
+                source,
+                timestamp=webkit_micros_to_iso(last_visit.get(url_id or -1)),
+                timestamp_kind="search-url-last-visited",
+                source_table="keyword_search_terms",
+                source_row_id=browser_int(row["source_rowid"]) if row["source_rowid"] is not None else index,
+                fields={
+                    "term": str(row["term"] or ""),
+                    "normalized_term": str(row["normalized_term"] or ""),
+                    "keyword_id": browser_int(row["keyword_id"]),
+                    "url_id": url_id,
+                    "url": url,
+                    "title": title,
+                    "search_engine_host": domain,
+                },
+            )
+        )
+    return records
 
 
 def chromium_shortcut_reader(context: BrowserRowContext):
@@ -454,46 +468,17 @@ def chromium_favicon_reader(context: BrowserRowContext):
     def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
         if not sqlite_table_exists(connection, "icon_mapping"):
             return []
-        icon_url: dict[int, str] = {}
-        icon_type: dict[int, int | None] = {}
-        if sqlite_table_exists(connection, "favicons"):
-            favicon_select = select_columns(connection, "favicons", ("url", "icon_type"))
-            for row in connection.execute(f"SELECT id, {favicon_select} FROM favicons"):
-                icon_id = browser_int(row["id"])
-                if icon_id is None:
-                    continue
-                icon_url[icon_id] = str(row["url"] or "")
-                icon_type[icon_id] = browser_int(row["icon_type"])
-        # 한 아이콘에 크기별 비트맵이 여럿 달린다: 가장 최근 것과 개수만 남긴다.
-        bitmap_latest: dict[int, dict[str, object]] = {}
-        bitmap_count: dict[int, int] = {}
-        if sqlite_table_exists(connection, "favicon_bitmaps"):
-            bitmap_select = select_columns(
-                connection,
-                "favicon_bitmaps",
-                ("icon_id", "last_updated", "last_requested", "width", "height"),
-            )
-            for row in connection.execute(f"SELECT {bitmap_select} FROM favicon_bitmaps"):
-                icon_id = browser_int(row["icon_id"])
-                if icon_id is None:
-                    continue
-                bitmap_count[icon_id] = bitmap_count.get(icon_id, 0) + 1
-                updated = webkit_micros_to_iso(row["last_updated"])
-                current = bitmap_latest.get(icon_id)
-                if current is None or (updated or "") > str(current.get("last_updated") or ""):
-                    bitmap_latest[icon_id] = {
-                        "last_updated": updated,
-                        "last_requested": webkit_micros_to_iso(row["last_requested"]),
-                        "width": browser_int(row["width"]),
-                        "height": browser_int(row["height"]),
-                    }
+        icons = favicon_icons(connection)
+        bitmap_latest, bitmap_count = favicon_bitmaps(connection)
         records: list[ArtifactRecord] = []
         mapping_select = select_columns(connection, "icon_mapping", ("page_url", "icon_id"))
         for row in connection.execute(
             f"SELECT rowid AS source_rowid, {mapping_select} FROM icon_mapping ORDER BY rowid"
         ):
             icon_id = browser_int(row["icon_id"])
-            bitmap = bitmap_latest.get(icon_id if icon_id is not None else -1, {})
+            icon_key = icon_id if icon_id is not None else -1
+            icon_url, icon_type = icons.get(icon_key, ("", None))
+            bitmap = bitmap_latest.get(icon_key, {})
             last_updated = bitmap.get("last_updated")
             records.append(
                 browser_row_record(
@@ -506,14 +491,14 @@ def chromium_favicon_reader(context: BrowserRowContext):
                     source_row_id=browser_int(row["source_rowid"]),
                     fields={
                         "page_url": str(row["page_url"] or ""),
-                        "icon_url": icon_url.get(icon_id if icon_id is not None else -1, ""),
+                        "icon_url": icon_url,
                         "icon_id": icon_id,
-                        "icon_type": icon_type.get(icon_id if icon_id is not None else -1),
+                        "icon_type": icon_type,
                         "favicon_last_updated": last_updated,
                         "favicon_last_requested": bitmap.get("last_requested"),
                         "icon_width": bitmap.get("width"),
                         "icon_height": bitmap.get("height"),
-                        "icon_bitmap_count": bitmap_count.get(icon_id if icon_id is not None else -1, 0),
+                        "icon_bitmap_count": bitmap_count.get(icon_key, 0),
                         "parse_note": (
                             "방문 기록을 지워도 Favicons 는 남는 경우가 많다. 시각은 아이콘을 "
                             "받아온 때이지 페이지를 본 때가 아니다."
@@ -524,3 +509,43 @@ def chromium_favicon_reader(context: BrowserRowContext):
         return records
 
     return reader
+
+
+def favicon_icons(connection: sqlite3.Connection) -> dict[int, tuple[str, int | None]]:
+    """Icon URL and type by ``favicons`` id."""
+    icons: dict[int, tuple[str, int | None]] = {}
+    if sqlite_table_exists(connection, "favicons"):
+        favicon_select = select_columns(connection, "favicons", ("url", "icon_type"))
+        for row in connection.execute(f"SELECT id, {favicon_select} FROM favicons"):
+            icon_id = browser_int(row["id"])
+            if icon_id is not None:
+                icons[icon_id] = (str(row["url"] or ""), browser_int(row["icon_type"]))
+    return icons
+
+
+def favicon_bitmaps(connection: sqlite3.Connection) -> tuple[dict[int, dict[str, object]], dict[int, int]]:
+    """Most recently updated bitmap and bitmap count by icon id."""
+    # 한 아이콘에 크기별 비트맵이 여럿 달린다: 가장 최근 것과 개수만 남긴다.
+    bitmap_latest: dict[int, dict[str, object]] = {}
+    bitmap_count: dict[int, int] = {}
+    if sqlite_table_exists(connection, "favicon_bitmaps"):
+        bitmap_select = select_columns(
+            connection,
+            "favicon_bitmaps",
+            ("icon_id", "last_updated", "last_requested", "width", "height"),
+        )
+        for row in connection.execute(f"SELECT {bitmap_select} FROM favicon_bitmaps"):
+            icon_id = browser_int(row["icon_id"])
+            if icon_id is None:
+                continue
+            bitmap_count[icon_id] = bitmap_count.get(icon_id, 0) + 1
+            updated = webkit_micros_to_iso(row["last_updated"])
+            current = bitmap_latest.get(icon_id)
+            if current is None or (updated or "") > str(current.get("last_updated") or ""):
+                bitmap_latest[icon_id] = {
+                    "last_updated": updated,
+                    "last_requested": webkit_micros_to_iso(row["last_requested"]),
+                    "width": browser_int(row["width"]),
+                    "height": browser_int(row["height"]),
+                }
+    return bitmap_latest, bitmap_count

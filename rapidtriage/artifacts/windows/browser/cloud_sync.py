@@ -25,6 +25,7 @@ from .constants import (
     PROVIDER_NAME,
 )
 from .values import (
+    SQLITE_HEADER,
     browser_unique_preserve_order,
     safe_browser_file_hashes,
     sqlite_table_columns,
@@ -126,8 +127,6 @@ def collect_desktop_cloud_sync_row_candidates(
                     values = {column: normalize_sync_value(row[column]) for column in selected_columns}
                     if not any(values.values()):
                         continue
-                    emitted += 1
-                    row_profile = desktop_cloud_sync_row_profile(values, semantic_hints)
                     yield ArtifactRecord(
                         provider=PROVIDER_NAME,
                         artifact_type="desktop-cloud-sync-row-candidate",
@@ -142,53 +141,59 @@ def collect_desktop_cloud_sync_row_candidates(
                             "sync_provider": sync_provider,
                             "sync_db_name": path.name,
                             "source_table": table_name,
-                            "source_index": emitted - 1,
+                            "source_index": emitted,
                             # The SELECT always projects rowid first, so read it
                             # positionally: when a table declares "x INTEGER
                             # PRIMARY KEY", SQLite renames the projected rowid
                             # column to the alias (cursor keys lose "rowid")
                             # and a row["rowid"] lookup raises IndexError.
                             "rowid": row[0],
-                            "semantic_hints": semantic_hints,
-                            "local_path_candidate": first_sync_value(
-                                values, ("local_path", "path", "file_path", "filepath", "filename", "name")
-                            ),
-                            "remote_id_candidate": first_sync_value(
-                                values, ("resource_id", "remote_id", "item_id", "file_id", "id", "drive_id")
-                            ),
-                            "sync_status_candidate": first_sync_value(
-                                values, ("sync_status", "status", "state", "syncstate", "operation")
-                            ),
-                            "owner_or_account_candidate": first_sync_value(
-                                values, ("owner_email", "email", "user_email", "account", "owner", "user")
-                            ),
-                            "deleted_state_candidate": first_sync_value(
-                                values, ("deleted", "is_deleted", "trashed", "removed", "delete_state")
-                            ),
-                            "timestamp_candidates": sync_timestamp_candidates(values),
-                            "raw_value_preview": values,
-                            "cloud_sync_row_review_profile": row_profile,
-                            "coverage_status": "desktop-cloud-sync-row-candidate",
-                            "reportability": "triage",
-                            "parser_confidence": "medium",
-                            "validation_required": True,
-                            "validation_guidance": (
-                                "This row is a bounded sync DB candidate. Confirm provider version, account scope, "
-                                "operation semantics, and source file/MFT/USN/browser corroboration before reporting."
-                            ),
-                            "commercial_grade_ready": False,
-                            "commercial_grade_blockers": [
-                                "provider-specific-sync-db-row-semantics-required",
-                                "upload-delete-share-timestamp-validation-required",
-                                "trusted-provider-export-diff-required",
-                            ],
-                            "risk_flags": cloud_sync_row_risk_flags(values, semantic_hints),
+                            **desktop_cloud_sync_row_details(values, semantic_hints),
                         },
                     )
+                    emitted += 1
                     if emitted >= DESKTOP_CLOUD_SYNC_ROW_LIMIT:
                         break
     except (sqlite3.Error, OSError):
         return
+
+
+def desktop_cloud_sync_row_details(values: Mapping[str, str], semantic_hints: list[str]) -> dict[str, object]:
+    """Candidate readings of one sync DB row and the review limits that go with them."""
+    return {
+        "semantic_hints": semantic_hints,
+        "local_path_candidate": first_sync_value(
+            values, ("local_path", "path", "file_path", "filepath", "filename", "name")
+        ),
+        "remote_id_candidate": first_sync_value(
+            values, ("resource_id", "remote_id", "item_id", "file_id", "id", "drive_id")
+        ),
+        "sync_status_candidate": first_sync_value(values, ("sync_status", "status", "state", "syncstate", "operation")),
+        "owner_or_account_candidate": first_sync_value(
+            values, ("owner_email", "email", "user_email", "account", "owner", "user")
+        ),
+        "deleted_state_candidate": first_sync_value(
+            values, ("deleted", "is_deleted", "trashed", "removed", "delete_state")
+        ),
+        "timestamp_candidates": sync_timestamp_candidates(values),
+        "raw_value_preview": values,
+        "cloud_sync_row_review_profile": desktop_cloud_sync_row_profile(values, semantic_hints),
+        "coverage_status": "desktop-cloud-sync-row-candidate",
+        "reportability": "triage",
+        "parser_confidence": "medium",
+        "validation_required": True,
+        "validation_guidance": (
+            "This row is a bounded sync DB candidate. Confirm provider version, account scope, "
+            "operation semantics, and source file/MFT/USN/browser corroboration before reporting."
+        ),
+        "commercial_grade_ready": False,
+        "commercial_grade_blockers": [
+            "provider-specific-sync-db-row-semantics-required",
+            "upload-delete-share-timestamp-validation-required",
+            "trusted-provider-export-diff-required",
+        ],
+        "risk_flags": cloud_sync_row_risk_flags(values, semantic_hints),
+    }
 
 
 def is_cloud_sync_db_candidate(path: Path) -> bool:
@@ -232,7 +237,7 @@ def sqlite_sync_schema_inventory(path: Path, *, max_tables: int = 30, max_column
     }
     try:
         with path.open("rb") as handle:
-            if handle.read(16) != b"SQLite format 3\x00":
+            if handle.read(len(SQLITE_HEADER)) != SQLITE_HEADER:
                 return inventory
     except OSError:
         inventory["open_status"] = "read-failed"

@@ -46,6 +46,7 @@ def extract_ai_conversation_candidates(profile_dir: Path) -> list[dict[str, obje
         if not fragments:
             continue
         source_hash = hashlib.sha256(data).hexdigest()
+        area = storage_area(profile_dir, source)
         for fragment in fragments:
             if len(rows) >= MAX_AI_CONVERSATION_ROWS:
                 break
@@ -56,8 +57,8 @@ def extract_ai_conversation_candidates(profile_dir: Path) -> list[dict[str, obje
                     "role": fragment["role"],
                     "text": fragment["text"],
                     "confidence": fragment["confidence"],
-                    "storage_area": storage_area(profile_dir, source),
-                    "source_storage_kind": classify_storage_kind(storage_area(profile_dir, source)),
+                    "storage_area": area,
+                    "source_storage_kind": classify_storage_kind(area),
                     "source_relative_path": relative_profile_path(profile_dir, source),
                     "source_size": int(stat.st_size) if stat else None,
                     "source_modified_at": isoformat_from_timestamp(stat.st_mtime) if stat else None,
