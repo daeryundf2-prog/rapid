@@ -61,12 +61,8 @@ def decode_pca_text(data: bytes) -> str:
         return data.decode("cp949", errors="replace")
 
 
-def parse_pca_file(path: Path) -> tuple[list[dict[str, object]], int, bool]:
-    """``(entries, malformed line count, truncated)`` of one PCA text file."""
-    return _parse_pca_bytes(path.name, path.read_bytes())
-
-
 def _parse_pca_bytes(filename: str, data: bytes) -> tuple[list[dict[str, object]], int, bool]:
+    """``(entries, malformed line count, truncated)`` of one PCA text file."""
     lines = decode_pca_text(data).splitlines()
     truncated = len(lines) > MAX_PCA_LINES
     entries: list[dict[str, object]] = []

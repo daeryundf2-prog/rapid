@@ -47,7 +47,6 @@ CACHE_SIGNATURE = b"CMMM"
 FILE_HEADER_SIZE = 24
 # Entry header size per format version (see module docstring).
 ENTRY_HEADER_SIZES = {20: 56, 21: 48, 30: 56, 31: 56, 32: 56}
-SUPPORTED_FORMAT_VERSIONS = tuple(sorted(ENTRY_HEADER_SIZES))
 FORMAT_VERSION_LABELS = {
     20: "Windows Vista",
     21: "Windows 7",
@@ -184,21 +183,14 @@ def parse_thumbcache_file(
 
 
 def parse_thumbcache_header(blob: bytes) -> dict[str, object]:
+    unreadable = ""
     if len(blob) < FILE_HEADER_SIZE:
+        unreadable = "too-small-for-header"
+    elif blob[:4] != CACHE_SIGNATURE:
+        unreadable = "signature-mismatch"
+    if unreadable:
         return {
-            "header_status": "too-small-for-header",
-            "format_version": 0,
-            "format_version_label": "",
-            "cache_type": None,
-            "cache_type_name": "",
-            "first_entry_offset": 0,
-            "first_available_entry_offset": 0,
-            "reported_entry_count": 0,
-            "entry_scan_offset": 0,
-        }
-    if blob[:4] != CACHE_SIGNATURE:
-        return {
-            "header_status": "signature-mismatch",
+            "header_status": unreadable,
             "format_version": 0,
             "format_version_label": "",
             "cache_type": None,
@@ -350,49 +342,61 @@ def parse_thumbcache_entry(
         entry["decode_status"] = "data-format-unrecognized"
         entry["decode_reason"] = "데이터 시작 바이트가 알려진 이미지 시그니처(PNG·JPEG·BMP)와 맞지 않습니다."
         return entry
-    if data_size > THUMBCACHE_MAX_PREVIEW_DATA_BYTES:
-        entry["decode_status"] = "data-exceeds-preview-limit"
-        entry["decode_reason"] = f"데이터가 미리보기 상한({THUMBCACHE_MAX_PREVIEW_DATA_BYTES}바이트)을 넘습니다."
-        return entry
+    entry.update(decode_entry_image(data, data_format))
+    return entry
+
+
+def decode_entry_image(data: bytes, data_format: str) -> dict[str, object]:
+    """Decode status and in-memory preview fields of one entry's image data."""
+    if len(data) > THUMBCACHE_MAX_PREVIEW_DATA_BYTES:
+        return {
+            "decode_status": "data-exceeds-preview-limit",
+            "decode_reason": f"데이터가 미리보기 상한({THUMBCACHE_MAX_PREVIEW_DATA_BYTES}바이트)을 넘습니다.",
+        }
     if data_format not in DECODABLE_IMAGE_FORMATS:
-        entry["decode_status"] = "decoder-unsupported-format"
-        entry["decode_reason"] = f"{data_format} 데이터는 번들 디코더가 픽셀로 복원하지 못하는 형식입니다."
-        return entry
+        return {
+            "decode_status": "decoder-unsupported-format",
+            "decode_reason": f"{data_format} 데이터는 번들 디코더가 픽셀로 복원하지 못하는 형식입니다.",
+        }
     size = header_pixel_size(data)
     if size is None:
         if pillow_image() is None:
-            entry["decode_status"] = "decoder-unavailable"
-            entry["decode_reason"] = "이미지 헤더 크기를 확인하는 Pillow 모듈을 사용할 수 없습니다."
-            return entry
-        entry["decode_status"] = "image-decode-failed"
-        entry["decode_reason"] = "디코더가 이미지 헤더에서 크기를 확인하지 못했습니다."
-        return entry
+            return {
+                "decode_status": "decoder-unavailable",
+                "decode_reason": "이미지 헤더 크기를 확인하는 Pillow 모듈을 사용할 수 없습니다.",
+            }
+        return {
+            "decode_status": "image-decode-failed",
+            "decode_reason": "디코더가 이미지 헤더에서 크기를 확인하지 못했습니다.",
+        }
     limit_reason = pixel_limit_reason(size)
     if limit_reason:
-        entry["decode_status"] = "decoder-pixel-limit"
-        entry["decode_reason"] = limit_reason
-        entry["width"], entry["height"] = size
-        return entry
+        width, height = size
+        return {
+            "decode_status": "decoder-pixel-limit",
+            "decode_reason": limit_reason,
+            "width": width,
+            "height": height,
+        }
     image, decoder, decode_error = decode_image_bytes(data, data_format)
     if image is None:
-        entry["decode_status"] = "image-decode-failed"
-        entry["decode_reason"] = (
-            f"{data_format.upper()} 시그니처는 맞지만 디코더가 픽셀을 복원하지 못했습니다(손상·절단 가능성)."
-        )
-        if decode_error:
-            entry["decode_error"] = decode_error
-        return entry
-    height, width = image.shape[:2]
-    entry.update(
-        {
-            "decode_status": "decoded",
-            "decoder": decoder,
-            "width": int(width),
-            "height": int(height),
-            "thumbnail_preview": safe_thumbnail_preview(image),
+        failure: dict[str, object] = {
+            "decode_status": "image-decode-failed",
+            "decode_reason": (
+                f"{data_format.upper()} 시그니처는 맞지만 디코더가 픽셀을 복원하지 못했습니다(손상·절단 가능성)."
+            ),
         }
-    )
-    return entry
+        if decode_error:
+            failure["decode_error"] = decode_error
+        return failure
+    height, width = image.shape[:2]
+    return {
+        "decode_status": "decoded",
+        "decoder": decoder,
+        "width": int(width),
+        "height": int(height),
+        "thumbnail_preview": safe_thumbnail_preview(image),
+    }
 
 
 def thumbcache_data_format(data: bytes) -> str:
