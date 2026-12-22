@@ -580,30 +580,21 @@ class CaseIntake:
         the match compares.
         """
         digests = digests or {}
+        # WHY: hash_checked_at is the time of the last finished hash, so the digests beside it are the ones that hash
+        # gave; an earlier digest stays in its own audit event. A hash that starts or is cut off changes neither.
+        finished = status in ("matched", "computed", "mismatched", "failed")
         with self.connect() as connection:
             row = connection.execute(
                 "SELECT case_id FROM evidence_source WHERE citation_id = ?", (citation_id,)
             ).fetchone()
             if row is None:
                 return
+            columns = {"hash_status": status, "hash_message": message, "hash_algorithm": algorithm, "hash_reference": reference}
+            if finished:
+                columns.update({f"hash_{name}": digests.get(name) for name in ("md5", "sha1", "sha256")})
             connection.execute(
-                """
-                UPDATE evidence_source
-                SET hash_status = ?, hash_message = ?, hash_algorithm = ?, hash_reference = ?,
-                    hash_md5 = COALESCE(?, hash_md5), hash_sha1 = COALESCE(?, hash_sha1),
-                    hash_sha256 = COALESCE(?, hash_sha256)
-                WHERE citation_id = ?
-                """,
-                (
-                    status,
-                    message,
-                    algorithm,
-                    reference,
-                    digests.get("md5"),
-                    digests.get("sha1"),
-                    digests.get("sha256"),
-                    citation_id,
-                ),
+                f"UPDATE evidence_source SET {', '.join(f'{name} = ?' for name in columns)} WHERE citation_id = ?",
+                (*columns.values(), citation_id),
             )
             if status not in ("hashing",):
                 params: dict[str, object] = {"status": status, "message": message, **dict(digests)}

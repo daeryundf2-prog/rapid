@@ -1,0 +1,42 @@
+"""Case intake answers: the digests beside a check time come from that check, and cut history lists say so."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from rapidtriage.core.case_db import CaseDatabase
+from rapidtriage.core.case_db.intake import CaseIntake
+
+
+@pytest.fixture
+def intake(tmp_path: Path) -> CaseIntake:
+    database = CaseDatabase(tmp_path / "cases.db")
+    database.initialize()
+    opened = CaseIntake(database.connect)
+    opened.create_case(case_id="C-1", fields={"case_number": "2026-1"}, case_root="", actor="kim")
+    return opened
+
+
+def _add_evidence(intake: CaseIntake, path: Path) -> str:
+    row = intake.add_evidence(
+        "C-1", evidence_number="E-1", display_name="disk", source_type="e01", path=str(path), size_bytes=1,
+        hash_verify=True, hash_expected="", hash_status="hashing", hash_message="", actor="kim",
+    )
+    return str(row["citation_id"])
+
+
+@pytest.mark.parametrize("status", ["failed", "computed"])
+def test_a_check_that_gave_no_digest_does_not_show_an_earlier_one(intake: CaseIntake, tmp_path: Path, status: str) -> None:
+    citation = _add_evidence(intake, tmp_path)
+    intake.set_evidence_hash(citation, status="computed", digests={"sha256": "a" * 64})
+    assert intake.get_evidence("C-1", citation)["hashes"] == {"sha256": "a" * 64}
+
+    intake.restart_hash("C-1", citation, actor="kim")
+    assert intake.get_evidence("C-1", citation)["hashes"] == {"sha256": "a" * 64}
+    intake.set_evidence_hash(citation, status=status, message="the media could not be decoded")
+
+    row = intake.get_evidence("C-1", citation)
+    assert (row["hash_status"], row["hashes"]) == (status, {})
+
