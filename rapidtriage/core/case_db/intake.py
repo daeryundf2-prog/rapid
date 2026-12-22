@@ -161,11 +161,13 @@ def _ensure_column(connection: sqlite3.Connection, table: str, column: str, defi
 
 
 def apply_intake_schema(connection: sqlite3.Connection) -> None:
-    """Add the intake columns and tables (idempotent; existing DBs migrate in place)."""
+    """Add the intake columns and tables (idempotent; existing DBs migrate in place).
+
+    One ``execute()`` per blank-line-separated statement: ``executescript()`` would commit the
+    migration's transaction.
+    """
     for table, column, definition in (*CASE_INTAKE_COLUMNS, *EVIDENCE_INTAKE_COLUMNS):
         _ensure_column(connection, table, column, definition)
-    # One execute() per statement (blank-line separated), not executescript(): executescript
-    # commits first, and apply_schema's fast path counts DDL replays (hardening follow-ups).
     for statement in INTAKE_SCHEMA_SQL.strip().split("\n\n"):
         connection.execute(statement)
     for name, statement in INTAKE_UNIQUE_INDEXES:
@@ -176,7 +178,7 @@ def apply_intake_schema(connection: sqlite3.Connection) -> None:
 
 
 def intake_schema_present(connection: sqlite3.Connection) -> bool:
-    """True when every intake column and table already exists (cheap check for apply_schema)."""
+    """True when every intake column, table, trigger and unique index already exists."""
     for table in ("case_record", "evidence_source"):
         columns = {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table})")}
         wanted = {c for t, c, _ in (*CASE_INTAKE_COLUMNS, *EVIDENCE_INTAKE_COLUMNS) if t == table}
@@ -199,11 +201,11 @@ def intake_schema_present(connection: sqlite3.Connection) -> bool:
 
 
 def ensure_intake_schema(connection: sqlite3.Connection) -> bool:
-    """Migrate an existing (current-version) case DB to the intake layout; True when it wrote.
+    """Complete the intake layout of a current case DB; True when it wrote.
 
-    ``apply_schema`` adds the intake layout only when it replays DDL anyway (fresh or migrating
-    DBs); its current-schema fast path stays write-free so read-only run DBs keep opening. The
-    workspace case DB calls this once when it is opened.
+    ``apply_schema`` creates the layout, except the unique indexes a DB with duplicate legacy
+    rows cannot hold yet. The workspace case DB calls this once when it is opened, so they
+    appear after the duplicates are gone.
     """
     if intake_schema_present(connection):
         return False

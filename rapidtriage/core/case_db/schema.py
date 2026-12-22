@@ -2,13 +2,18 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
+import logging
 import sqlite3
 import zlib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import closing
+from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
+from ..sqlite_files import copy_database, sqlite_file_uri
 from ..textnorm import normalize_nfc
 from .base import (
     CaseDatabaseError,
@@ -19,63 +24,39 @@ from .constants import (
     SCHEMA_SQL_COMPRESSED_ARTIFACTS,
     SCHEMA_VERSION,
 )
-from .intake import apply_intake_schema
+from .intake import (
+    CASE_NUMBER_NOCASE_INDEX,
+    CITATION_PREFIX_INDEX,
+    apply_intake_schema,
+)
 
+LOGGER = logging.getLogger(__name__)
 REVIEW_MARK_MIGRATION_COLUMNS = ("assignee", "priority", "due_at", "source_citation_package_json")
 
 # Schema extensions kept in their own modules (e.g. review_schema.py, AXIOM E3):
-# each runs at the end of every apply_schema call and must be cheap when applied.
+# WHY: each one also completes an older schema (``_complete_schema``), so it must be idempotent.
 _SCHEMA_EXTENSIONS: list[Callable[[sqlite3.Connection], None]] = []
 
 
 def register_schema_extension(apply: Callable[[sqlite3.Connection], None]) -> None:
-    """Run ``apply(connection)`` after the base schema on every ``apply_schema`` call."""
+    """Make ``apply(connection)`` part of the schema: it runs after the base schema, in registration order."""
     if apply not in _SCHEMA_EXTENSIONS:
         _SCHEMA_EXTENSIONS.append(apply)
 
 
-def _apply_schema_extensions(connection: sqlite3.Connection) -> None:
-    for apply in _SCHEMA_EXTENSIONS:
-        apply(connection)
+def _statements(script: str) -> Iterator[str]:
+    """The statements of ``script`` one by one (``executescript`` would commit the open transaction)."""
+    pending: list[str] = []
+    for line in script.splitlines(keepends=True):
+        pending.append(line)
+        if ";" in line and sqlite3.complete_statement("".join(pending)):
+            yield "".join(pending)
+            pending.clear()
 
 
-def _apply_schema_extensions_if_writable(connection: sqlite3.Connection) -> None:
-    """Apply extensions on an already-current DB without failing on read-only files."""
-    try:
-        _apply_schema_extensions(connection)
-    except sqlite3.OperationalError as exc:
-        if "readonly" in str(exc).lower() or "read-only" in str(exc).lower():
-            return
-        raise
-
-
-def apply_schema(connection: sqlite3.Connection, *, compressed_artifacts: bool = False) -> None:
-    """Create or migrate the case DB schema.
-
-    ``compressed_artifacts`` only matters for a DB without tables yet (the
-    run persist step's fresh, disposable DB): it is then created with the
-    compressed artifact layout (``SCHEMA_SQL_COMPRESSED_ARTIFACTS``). An
-    existing DB keeps the artifact layout it was created with.
-    """
-    current_version = get_schema_version(connection)
-    if current_version not in (0, SCHEMA_VERSION):
-        raise CaseDatabaseError(f"unsupported case DB schema version: {current_version}")
-    if current_version == SCHEMA_VERSION:
-        review_mark_columns = {
-            str(row["name"]) for row in connection.execute("PRAGMA table_info(review_mark)")
-        }
-        artifact_columns = {str(row["name"]) for row in connection.execute("PRAGMA table_info(artifact)")}
-        if set(REVIEW_MARK_MIGRATION_COLUMNS) <= review_mark_columns and set(ARTIFACT_DATA_COLUMNS) <= artifact_columns:
-            # Current schema: no core writes (read-only/ACL-locked run DBs keep opening). The case
-            # intake columns/tables are migrated by the workspace DB (ensure_intake_schema).
-            # Registered extensions (review tags/baselines) are idempotent and are applied only
-            # when the DB is writable; a read-only DB is left as is.
-            _apply_schema_extensions_if_writable(connection)
-            return
-    fresh = current_version == 0 and not connection.execute(
-        "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'artifact'"
-    ).fetchone()
-    connection.executescript(SCHEMA_SQL_COMPRESSED_ARTIFACTS if compressed_artifacts and fresh else SCHEMA_SQL)
+def _create_schema(connection: sqlite3.Connection, *, base_sql: str = SCHEMA_SQL) -> None:
+    for statement in _statements(base_sql):
+        connection.execute(statement)
     ensure_column(connection, "artifact", "data_blob", "BLOB")
     ensure_column(connection, "artifact", "data_codec", "TEXT NOT NULL DEFAULT ''")
     ensure_document_trigram_index(connection)
@@ -84,15 +65,195 @@ def apply_schema(connection: sqlite3.Connection, *, compressed_artifacts: bool =
     ensure_column(connection, "review_mark", "due_at", "TEXT NOT NULL DEFAULT ''")
     ensure_column(connection, "review_mark", "source_citation_package_json", "TEXT NOT NULL DEFAULT '{}'")
     apply_intake_schema(connection)
-    connection.execute(
-        """
-        INSERT INTO schema_info (key, value)
-        VALUES ('schema_version', ?)
-        ON CONFLICT(key) DO UPDATE SET value = excluded.value
-        """,
-        (str(SCHEMA_VERSION),),
+    for apply in _SCHEMA_EXTENSIONS:
+        apply(connection)
+
+
+def _complete_schema(connection: sqlite3.Connection) -> None:
+    """Add whatever a DB lacks of the current shape: version 1 named every shape from the first case DB on."""
+    _create_schema(
+        connection, base_sql=SCHEMA_SQL_COMPRESSED_ARTIFACTS if artifact_fts_is_external(connection) else SCHEMA_SQL
     )
-    _apply_schema_extensions(connection)
+
+
+def _is_incomplete(connection: sqlite3.Connection) -> bool:
+    return not schema_is_complete(connection)
+
+
+@dataclass(frozen=True)
+class Migration:
+    """One step to ``version``; runs inside the migration transaction and must not commit.
+
+    ``needed`` tells whether the step would change this DB at all: a DB it leaves alone only
+    gets the new version number, without a backup copy of the whole file.
+    """
+
+    version: int
+    apply: Callable[[sqlite3.Connection], None]
+    needed: Callable[[sqlite3.Connection], bool]
+
+
+MIGRATIONS: tuple[Migration, ...] = (Migration(2, _complete_schema, _is_incomplete),)
+"""Every step in version order; the last one's version is ``SCHEMA_VERSION``. A change of the
+stored shape adds a step here and raises ``SCHEMA_VERSION``."""
+
+_OPTIONAL_OBJECTS = frozenset({CASE_NUMBER_NOCASE_INDEX, CITATION_PREFIX_INDEX, "artifact_fts_ai"})
+"""Objects a complete case DB may lack: the unique indexes stay off while legacy duplicate rows
+remain, and the bulk import drops and re-creates the insert trigger."""
+
+
+def _schema_shape(connection: sqlite3.Connection) -> frozenset[tuple[str, str, str]]:
+    """``(table, column)`` pairs plus the names of the triggers and (unique) indexes."""
+    shape = {
+        (str(kind), str(name), "unique" if str(sql or "").upper().startswith("CREATE UNIQUE") else "")
+        for kind, name, sql in connection.execute("SELECT type, name, sql FROM sqlite_master WHERE type IN ('index', 'trigger')")
+        if name not in _OPTIONAL_OBJECTS and not str(name).startswith("sqlite_")
+    }
+    shape.update(
+        ("column", str(table), str(column))
+        for table, column in connection.execute(
+            "SELECT m.name, c.name FROM sqlite_master AS m JOIN pragma_table_info(m.name) AS c "
+            "WHERE m.type = 'table' AND m.name NOT LIKE '%!_fts%' ESCAPE '!' "
+            "AND m.name NOT LIKE '%!_trigram%' ESCAPE '!'"
+        )
+    )
+    return frozenset(shape)
+
+
+@lru_cache(maxsize=2)
+def _required_shape(extensions: tuple[Callable[[sqlite3.Connection], None], ...]) -> frozenset[tuple[str, str, str]]:
+    with closing(sqlite3.connect(":memory:")) as reference:
+        reference.row_factory = sqlite3.Row
+        register_case_db_functions(reference)
+        _create_schema(reference)
+        return _schema_shape(reference)
+
+
+def schema_is_complete(connection: sqlite3.Connection) -> bool:
+    """Whether the DB holds every column, index and trigger this program's schema has."""
+    return _required_shape(tuple(_SCHEMA_EXTENSIONS)) <= _schema_shape(connection)
+
+
+class CaseDatabaseVersionError(CaseDatabaseError):
+    """The case DB was written by a newer Rapid; nothing in the file was changed."""
+
+
+def _refuse_newer_version(version: int) -> None:
+    if version > SCHEMA_VERSION:
+        raise CaseDatabaseVersionError(
+            f"더 새로운 버전의 Rapid로 만든 케이스 DB라 열 수 없습니다(DB 스키마 버전: {version}, "
+            f"이 프로그램이 지원하는 버전: {SCHEMA_VERSION}). DB 파일은 바꾸지 않았습니다. "
+            "Rapid를 최신 버전으로 업데이트한 뒤 다시 여세요."
+        )
+
+
+def _is_read_only(exc: sqlite3.OperationalError) -> bool:
+    return "readonly" in str(exc).lower() or "read-only" in str(exc).lower()
+
+
+def _readable_without_migration(connection: sqlite3.Connection) -> bool:
+    review_mark = {str(row[1]) for row in connection.execute("PRAGMA table_info(review_mark)")}
+    artifact = {str(row[1]) for row in connection.execute("PRAGMA table_info(artifact)")}
+    return set(REVIEW_MARK_MIGRATION_COLUMNS) <= review_mark and set(ARTIFACT_DATA_COLUMNS) <= artifact
+
+
+def apply_schema(connection: sqlite3.Connection, *, compressed_artifacts: bool = False) -> None:
+    """Create the case DB schema, or migrate an older one, in one transaction.
+
+    A DB of the current version and shape is not written. Before an existing DB changes
+    shape, its last committed state is copied to ``<name>.schema-v<version>-<time>.bak``
+    beside it; when any step fails the transaction is rolled back and the DB stays as it
+    was. A read-only file whose older shape every reader handles is used as it is.
+
+    ``compressed_artifacts`` only matters for a DB without tables yet (the
+    run persist step's fresh, disposable DB): it is then created with the
+    compressed artifact layout (``SCHEMA_SQL_COMPRESSED_ARTIFACTS``). An
+    existing DB keeps the artifact layout it was created with.
+    """
+    version = get_schema_version(connection)
+    _refuse_newer_version(version)
+    if version == SCHEMA_VERSION and schema_is_complete(connection):
+        return
+    try:
+        _migrate(connection, compressed_artifacts=compressed_artifacts)
+    except sqlite3.OperationalError as exc:
+        if not _is_read_only(exc):
+            raise
+        if not _readable_without_migration(connection):
+            raise CaseDatabaseError(
+                "이전 버전의 케이스 DB인데 파일이 읽기 전용이라 업그레이드할 수 없습니다. "
+                "DB를 쓸 수 있는 폴더로 복사한 뒤 복사본을 여세요."
+            ) from exc
+
+
+def _migrate(connection: sqlite3.Connection, *, compressed_artifacts: bool) -> None:
+    own_transaction = not connection.in_transaction
+    connection.execute("BEGIN IMMEDIATE" if own_transaction else "SAVEPOINT case_db_migration")
+    backup: Path | None = None
+    try:
+        # WHY: another process may have migrated the evidence DB while this one waited for the write lock.
+        version = get_schema_version(connection)
+        _refuse_newer_version(version)
+        fresh = version == 0 and not connection.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'artifact'"
+        ).fetchone()
+        if fresh:
+            _create_schema(connection, base_sql=SCHEMA_SQL_COMPRESSED_ARTIFACTS if compressed_artifacts else SCHEMA_SQL)
+        else:
+            steps = [step.apply for step in MIGRATIONS if step.version > version and step.needed(connection)]
+            if version == SCHEMA_VERSION and _is_incomplete(connection):
+                steps = [_complete_schema]
+            if steps:
+                backup = _backup_before_migration(connection, version)
+            for apply in steps:
+                apply(connection)
+            if steps and _is_incomplete(connection):
+                raise CaseDatabaseError(
+                    "케이스 DB를 업그레이드한 결과가 현재 형식과 맞지 않아 되돌렸습니다. DB는 그대로입니다. "
+                    "DB 파일을 보관하고 진단 정보와 함께 문의하세요."
+                )
+        connection.execute(
+            """
+            INSERT INTO schema_info (key, value)
+            VALUES ('schema_version', ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (str(SCHEMA_VERSION),),
+        )
+        connection.execute("COMMIT" if own_transaction else "RELEASE case_db_migration")
+    except BaseException:
+        if own_transaction:
+            connection.rollback()
+        else:
+            connection.execute("ROLLBACK TO case_db_migration")
+            connection.execute("RELEASE case_db_migration")
+        if backup is not None:
+            backup.unlink(missing_ok=True)
+        raise
+    if backup is not None:
+        LOGGER.warning("케이스 DB를 스키마 버전 %s에서 %s(으)로 업그레이드했습니다. 이전 상태 백업: %s", version, SCHEMA_VERSION, backup)
+
+
+def _backup_before_migration(connection: sqlite3.Connection, version: int) -> Path | None:
+    """Copy the last committed state of the DB beside it; ``None`` for an in-memory DB.
+
+    The caller holds the write lock, so no other writer can commit between this copy and
+    the migration.
+    """
+    location = next((str(row[2] or "") for row in connection.execute("PRAGMA database_list") if row[1] == "main"), "")
+    if not location:
+        return None
+    path = Path(location)
+    stamp = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    backup = path.with_name(f"{path.name}.schema-v{version}-{stamp}.bak")
+    try:
+        copy_database(path, backup)
+    except (OSError, sqlite3.Error) as exc:
+        raise CaseDatabaseError(
+            f"케이스 DB를 업그레이드하기 전에 백업을 만들지 못해 중단했습니다. DB는 그대로입니다: {path} (원인: {exc}). "
+            "이 폴더의 여유 공간과 쓰기 권한을 확인한 뒤 다시 여세요."
+        ) from exc
+    return backup
 
 
 DOCUMENT_TRIGRAM_TABLE = "indexed_document_trigram"
@@ -203,13 +364,18 @@ def ensure_document_trigram_index(connection: sqlite3.Connection) -> bool:
     """
     if not sqlite_supports_trigram():
         return False
+    if document_trigram_available(connection):
+        return True
     try:
         connection.execute(
-            f"CREATE VIRTUAL TABLE IF NOT EXISTS {DOCUMENT_TRIGRAM_TABLE} USING fts5("
+            f"CREATE VIRTUAL TABLE {DOCUMENT_TRIGRAM_TABLE} USING fts5("
             "title, body, content='indexed_document', content_rowid='id', tokenize='trigram')"
         )
     except sqlite3.OperationalError:
         return False
+    # WHY: the document search asks only this index once it exists; the evidence rows an older DB
+    # already holds would never be found by it.
+    connection.execute(f"INSERT INTO {DOCUMENT_TRIGRAM_TABLE}({DOCUMENT_TRIGRAM_TABLE}) VALUES ('rebuild')")
     return True
 
 
@@ -229,36 +395,41 @@ def insert_document_trigram_row(connection: sqlite3.Connection, rowid: int, titl
 
 
 def assert_supported_existing_schema_version(path: Path) -> None:
+    """Refuse a file that is no case DB, or one a newer Rapid wrote, without writing to it."""
     if not path.exists():
         return
     try:
-        uri = f"file:{path}?mode=ro"
         # sqlite3.Connection's context manager commits instead of closing;
         # use closing() so the read-only handle does not keep case.db locked
         # (which breaks temp-dir cleanup on Windows).
-        with closing(sqlite3.connect(uri, uri=True)) as connection:
-            connection.row_factory = sqlite3.Row
-            table_count_row = connection.execute(
-                "SELECT count(*) AS count FROM sqlite_master WHERE type = 'table'"
-            ).fetchone()
-            table_count = int(table_count_row["count"]) if table_count_row is not None else 0
-            if not table_count:
+        with closing(sqlite3.connect(sqlite_file_uri(path), uri=True)) as connection:
+            if not connection.execute("SELECT count(*) FROM sqlite_master WHERE type = 'table'").fetchone()[0]:
                 return
             has_schema_info = connection.execute(
                 "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'schema_info'"
             ).fetchone()
             if has_schema_info is None:
                 raise CaseDatabaseError("unsupported case DB schema version: unversioned database")
-            version = connection.execute("SELECT value FROM schema_info WHERE key = 'schema_version'").fetchone()
-            current_version = int(version["value"]) if version is not None else 0
+            version = get_schema_version(connection)
     except sqlite3.DatabaseError as exc:
         raise CaseDatabaseError(f"unsupported case DB file: {exc}") from exc
-    if current_version not in (0, SCHEMA_VERSION):
-        raise CaseDatabaseError(f"unsupported case DB schema version: {current_version}")
+    _refuse_newer_version(version)
+
+
+def refuse_newer_case_database(path: Path) -> None:
+    """Refuse a DB from a newer Rapid before a writable connection could checkpoint or convert it."""
+    if not path.is_file():
+        return
+    try:
+        with closing(sqlite3.connect(sqlite_file_uri(path), uri=True)) as connection:
+            version = get_schema_version(connection)
+    except sqlite3.DatabaseError:
+        return
+    _refuse_newer_version(version)
 
 
 def ensure_column(connection: sqlite3.Connection, table_name: str, column_name: str, definition: str) -> None:
-    columns = {str(row["name"]) for row in connection.execute(f"PRAGMA table_info({table_name})")}
+    columns = {str(row[1]) for row in connection.execute(f"PRAGMA table_info({table_name})")}
     if column_name not in columns:
         connection.execute(f"ALTER TABLE {table_name} ADD COLUMN {column_name} {definition}")
 
@@ -270,7 +441,7 @@ def get_schema_version(connection: sqlite3.Connection) -> int:
     if row is None:
         return 0
     version = connection.execute("SELECT value FROM schema_info WHERE key = 'schema_version'").fetchone()
-    return int(version["value"]) if version is not None else 0
+    return int(version[0]) if version is not None else 0
 
 
 def list_tables(connection: sqlite3.Connection) -> list[str]:

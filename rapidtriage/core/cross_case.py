@@ -19,6 +19,7 @@ from pathlib import Path
 from .case_db.base import normalize_identifier
 from .case_db.schema import assert_supported_existing_schema_version, list_tables
 from .docs import write_result
+from .sqlite_files import sqlite_file_uri
 
 __all__ = [
     "CROSS_CASE_DEFAULT_REPORT_NAME",
@@ -54,8 +55,7 @@ def _open_readonly(path: Path) -> sqlite3.Connection:
     except Exception as exc:
         raise CrossCaseError(f"unsupported case DB: {resolved}: {exc}") from exc
     try:
-        uri = f"file:{resolved}?mode=ro"
-        connection = sqlite3.connect(uri, uri=True)
+        connection = sqlite3.connect(sqlite_file_uri(resolved), uri=True)
         connection.row_factory = sqlite3.Row
     except sqlite3.DatabaseError as exc:
         raise CrossCaseError(f"cannot open case DB {resolved}: {exc}") from exc

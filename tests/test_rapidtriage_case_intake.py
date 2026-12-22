@@ -25,7 +25,7 @@ except ModuleNotFoundError as exc:  # pragma: no cover - optional dependency
         raise
 
 from rapidtriage.core.case_db import CaseDatabase
-from rapidtriage.core.case_db.constants import SCHEMA_SQL
+from rapidtriage.core.case_db.constants import SCHEMA_SQL, SCHEMA_VERSION
 from rapidtriage.core.case_db.intake import (
     CaseConflictError,
     case_integrity_conflict,
@@ -1154,10 +1154,12 @@ class CaseIntakeMigrationTests(unittest.TestCase):
                 self.assertFalse(intake_schema_present(connection))
             database = CaseDatabase(path)
             database.initialize()
-            # A current run DB opened by viewers/search is not written to (read-only folders keep working).
             with closing(sqlite3.connect(path)) as connection:
+                self.assertTrue(intake_schema_present(connection))
+            (backup,) = Path(temp).glob("old.db.schema-v1-*.bak")
+            with closing(sqlite3.connect(backup)) as connection:
                 self.assertFalse(intake_schema_present(connection))
-            # The workspace case DB migrates in place when it is opened.
+                self.assertEqual(connection.execute("SELECT name FROM case_record").fetchall(), [("Legacy case",)])
             if HAS_FASTAPI:
                 app = create_app(RunJobStore(), auth_token=TOKEN, cases_db_path=path)
                 client = TestClient(app, headers={"X-RapidTriage-Token": TOKEN})
@@ -1178,9 +1180,10 @@ class CaseIntakeMigrationTests(unittest.TestCase):
                 self.assertEqual(evidence["evidence_number"], "")
                 self.assertEqual(evidence["hash_verify"], 0)
             self.assertEqual(database.get_case("legacy").name, "Legacy case")
-            self.assertEqual(database.schema_version(), 1)
+            self.assertEqual(database.schema_version(), SCHEMA_VERSION)
             # A second open is a no-op (idempotent migration).
             CaseDatabase(path).initialize()
+            self.assertEqual(list(Path(temp).glob("old.db.schema-*.bak")), [backup])
 
 
 if __name__ == "__main__":
