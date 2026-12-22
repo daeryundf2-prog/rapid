@@ -475,5 +475,29 @@ class DeletedValueDataTests(CollectorTestCase):
         self.assertEqual((row["decoded_data_preview"], row["value_data_state"]), ("C:\\Old\\gone.exe", "free-cell"))
 
 
+class UsbSerialAttributionTests(CollectorTestCase):
+    def test_two_devices_reporting_one_serial_keep_their_own_mounts(self) -> None:
+        """A serial is unique only within one device ID (Microsoft Learn, "Instance IDs"); MountedDevices and the
+        device interface names carry ``USBSTOR#<device ID>#<instance ID>#``."""
+        devices = {"Disk&Ven_Alpha&Prod_One&Rev_1": "E:", "Disk&Ven_Beta&Prod_Two&Rev_2": "F:"}
+        root = Key("ROOT")
+        root.path("Select").value("Current", REG_DWORD, dword(1))
+        guid = "{53f56307-b6bf-11d0-94f2-00a0c91efb8b}"
+        interfaces = root.path(f"ControlSet001\\Control\\DeviceClasses\\{guid}")
+        for index, (device, letter) in enumerate(devices.items(), start=1):
+            root.path(f"ControlSet001\\Enum\\USBSTOR\\{device}\\1234567890&0")
+            path = f"USBSTOR#{device}#1234567890&0#{guid}"
+            root.path("MountedDevices").value(f"\\DosDevices\\{letter}", REG_BINARY, f"_??_{path}".encode("utf-16-le"))
+            interfaces.key(f"##?#{path}", stamp=UNIX_EPOCH_FILETIME + index * 864_000_000_000)
+        rows = self.hive_rows("Windows/System32/config/SYSTEM", HiveWriter().build(root))["windows-usb-device"]
+        self.assertEqual(
+            {row["device_class_id"]: (row["drive_letters"], row["device_interface_last_written_at"]) for row in rows},
+            {
+                "Disk&Ven_Alpha&Prod_One&Rev_1": (["E:"], ["1970-01-02T00:00:00+00:00"]),
+                "Disk&Ven_Beta&Prod_Two&Rev_2": (["F:"], ["1970-01-03T00:00:00+00:00"]),
+            },
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
