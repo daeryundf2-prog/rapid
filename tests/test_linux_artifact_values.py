@@ -53,6 +53,11 @@ class AuthLogTests(LinuxTests):
             event = self.event(f"sshd-session[7]: Failed password for invalid user {name} from 198.51.100.9 port 4022 ssh2")
             self.assertEqual((event["event_type"], event["user"]), ("ssh-failed", name))
 
+    def test_two_spaces_after_the_program(self) -> None:
+        """Lines of syslog_ssh.log in the test data of plaso; RFC 3164 5.3 leaves the text after the tag free."""
+        event = self.event("sshd[3]:  Accepted publickey for fred from 192.0.2.60 port 20042 ssh2")
+        self.assertEqual((event["event_type"], event["user"], event["src_ip"]), ("ssh-accepted", "fred", "192.0.2.60"))
+
     def test_repeated_message(self) -> None:
         event = self.event("sshd[7]: message repeated 5 times: [ Failed password for root from 198.51.100.9 port 4022 ssh2]")
         self.assertEqual((event["user"], event["src_port"], event["repeat_count"]), ("root", "4022", 5))
