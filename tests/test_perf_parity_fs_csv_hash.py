@@ -315,7 +315,7 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
             path = root / "MFT.json"
             data = [{"FullPath": "a", "padding": "x" * fs.IMPORT_MEMORY_LIMIT}, {"FullPath": "b"}, {"FullPath": "c"}]
             path.write_text(json.dumps(data), encoding="utf-8")
-            with mock.patch.object(fs.collection_index, "scratch_directory", return_value=None):
+            with mock.patch.object(fs.collection_index.lookup, "scratch_directory", return_value=None):
                 payload = artifacts.run_artifact_collection(root, kind="windows-filesystem", use_cache=False)
             self.assertEqual(payload["summary"]["collection_status"], "unreadable-partial")
             self.assertEqual([e["path"] for e in payload["parser_errors"]], [str(path.resolve())])
@@ -327,7 +327,7 @@ class FilesystemCsvHashParityTest(unittest.TestCase):
             root = Path(tmp)
             path = root / "MFT.csv"
             header = b"EntryNumber,FullPath\n"
-            with mock.patch.object(fs.collection_index, "scratch_directory", return_value=None), mock.patch.object(
+            with mock.patch.object(fs.collection_index.lookup, "scratch_directory", return_value=None), mock.patch.object(
                 fs.tempfile, "TemporaryFile", side_effect=AssertionError("unexpected disk spill"),
             ):
                 path.write_bytes(header + b"1,small\n")
