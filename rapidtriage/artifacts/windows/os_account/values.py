@@ -8,6 +8,9 @@ import re
 
 from ..._shared import parse_hex_bytes
 from ..registry import filetime_to_iso_ticks
+from ..registry_depth import decode_export_bytes
+
+CIM_DATETIME = re.compile(r"[0-9]{14}\.[0-9*]{6}(?:([+-])([0-9]{3}|\*{3}))?")
 
 
 def rid_decimal(rid_hex: str) -> int:
@@ -82,16 +85,20 @@ def parse_reg_binary(value: str) -> bytes:
     text = value.strip()
     if ":" in text:
         text = text.split(":", 1)[1]
-    items: list[int] = []
-    for item in text.replace("\\", "").replace("\n", "").split(","):
-        item = item.strip()
-        if not item:
-            continue
-        try:
-            items.append(int(item, 16))
-        except ValueError:
-            continue
-    return bytes(items)
+    return parse_hex_bytes(text)
+
+
+def undecoded_value_reason(value: str) -> str:
+    """Why a value literal of a ``.reg`` export has no decoded form, ``""`` when it has one."""
+    if value.lower().startswith("hex"):
+        octets = value.partition(":")[2].strip()
+        if octets.endswith("\\"):
+            return "hex-octets-cut-off"
+        if octets.replace(",", "").strip() and not parse_hex_bytes(octets):
+            return "damaged-hex-octets"
+        return ""
+    text = value.strip('"')
+    return "cim-datetime-without-valid-utc-offset" if CIM_DATETIME.fullmatch(text) and not parse_timestamp_value(text) else ""
 
 
 def extract_utf16le_strings(raw: bytes, *, min_chars: int, limit: int) -> list[str]:
@@ -118,12 +125,7 @@ def extract_utf16le_strings(raw: bytes, *, min_chars: int, limit: int) -> list[s
 
 
 def decode_reg_export(raw: bytes) -> str:
-    for encoding in ("utf-16", "utf-8-sig", "utf-8", "latin-1"):
-        try:
-            return raw.decode(encoding)
-        except UnicodeError:
-            continue
-    return raw.decode("latin-1", errors="ignore")
+    return decode_export_bytes(raw)
 
 
 def parse_timestamp_value(value: str) -> str:
@@ -136,13 +138,23 @@ def parse_timestamp_value(value: str) -> str:
     if wmi_match:
         try:
             parsed = dt.datetime.strptime(wmi_match.group(1), "%Y%m%d%H%M%S")
-        except ValueError:
+            # WHY: CIM_DATETIME ends in the minutes that local time is ahead of UTC; without them (or with "***") the
+            # moment is unknown.
+            zone = CIM_DATETIME.fullmatch(text)
+            if zone is None or zone[2] in (None, "***"):
+                return ""
+            parsed -= dt.timedelta(minutes=int(zone[1] + zone[2]))
+        except (ValueError, OverflowError):
             return ""
         return parsed.replace(tzinfo=dt.timezone.utc).isoformat()
     if text.lower().startswith("hex(b):"):
         raw = parse_hex_bytes(text[7:])
         if len(raw) >= 8:
             return filetime_to_iso_ticks(int.from_bytes(raw[:8], "little", signed=False))
+    if text.lower().startswith(("hex:", "hex(3):")):
+        # WHY: ShutdownTime is a REG_BINARY holding one 8-byte FILETIME ([MS-DTYP] 2.3.3); other lengths are other data.
+        raw = parse_reg_binary(text)
+        return filetime_to_iso_ticks(int.from_bytes(raw, "little")) if len(raw) == 8 else ""
     number = parse_int(text)
     if number is None:
         return ""
@@ -171,20 +183,9 @@ def parse_int(value: str) -> int | None:
         return None
 
 
-def decode_reg_expand_sz(value: str) -> str:
-    hex_bytes = []
-    for item in value.replace("\\", "").replace("\n", "").split(","):
-        item = item.strip()
-        if not item:
-            continue
-        try:
-            hex_bytes.append(int(item, 16))
-        except ValueError:
-            return value
-    try:
-        return bytes(hex_bytes).decode("utf-16le", errors="ignore").rstrip("\x00")
-    except UnicodeError:
-        return value
+def decode_reg_expand_sz(value: str, encoding: str = "utf-16le") -> str:
+    raw = parse_hex_bytes(value)
+    return raw.decode(encoding, errors="ignore").rstrip("\x00") if raw else value
 
 
 def decode_sid(raw: bytes) -> str:

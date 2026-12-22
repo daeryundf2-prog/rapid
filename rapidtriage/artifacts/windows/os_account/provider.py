@@ -116,6 +116,7 @@ def collect_registry_export_hints(root: Path) -> Iterable[ArtifactRecord]:
                 hints["account_lifecycle_hints"].values(),
                 key=lambda item: (str(item.get("user_name") or ""), str(item.get("rid") or "")),
             ),
+            **({"undecoded_values": hints["undecoded_values"]} if hints["undecoded_values"] else {}),
             "raw_preview": text[:2000],
         }
         yield ArtifactRecord(
