@@ -24,6 +24,7 @@ from .output_cache import (
 )
 from .output_dirs import (
     confined_run_output_dir,
+    default_output_parent,
     default_run_output_dir,
     fresh_retry_output_dir,
     is_relative_to,
@@ -66,6 +67,7 @@ __all__ = [
     "cancellation_retry_assessment",
     "confined_run_output_dir",
     "default_job_store",
+    "default_output_parent",
     "default_run_output_dir",
     "default_state_path",
     "execute_run_request",

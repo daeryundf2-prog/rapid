@@ -609,7 +609,7 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
         output_dir = (
             resolved_path(args.output_dir)
             if args.output_dir
-            else default_run_output_dir(root, args.mode, read_only=args.read_only)
+            else default_run_output_dir(root, args.mode)
         )
         skip_groups = list(getattr(args, "skip_group", None) or [])
         skip_tasks = list(getattr(args, "skip_task", None) or [])
@@ -647,6 +647,7 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                 input_kind=args.input_kind,
                 dry_run=args.dry_run,
                 read_only=args.read_only,
+                allow_output_in_evidence=args.allow_output_in_evidence,
                 max_extract_size_bytes=args.max_extract_size_bytes,
                 max_file_count=args.max_file_count,
                 memory_cap_bytes=args.memory_cap_bytes,

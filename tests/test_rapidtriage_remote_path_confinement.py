@@ -298,7 +298,7 @@ class RemotePathConfinementTests(unittest.TestCase):
 
     def test_import_outside_roots_is_422(self) -> None:
         with self._no_roots():
-            legacy = self._run(self.home, self.home / "run-out")
+            legacy = self._run(self.home, self.home / "run-out", read_only=False, allow_output_in_evidence=True)
             self.assertEqual(legacy.status_code, 202, legacy.text)
         with self._roots():
             response = self.client.post("/api/runs/import", json={"output_dir": str(self.home / "run-out")})

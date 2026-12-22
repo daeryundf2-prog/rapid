@@ -41,7 +41,7 @@ class NestedOutputTests(unittest.TestCase):
             return result
 
         with patch.object(run.input_proof, "build_run_input_fingerprint", side_effect=observe) as observed:
-            run.run_triage_mode(self.root, mode="fraud", output_dir=output, overwrite=True)
+            run.run_triage_mode(self.root, mode="fraud", output_dir=output, overwrite=True, allow_output_in_evidence=True)
         observed.assert_called_once()
         inventory = json.loads((output / "rapidtriage-files.json").read_bytes())
         self.assertIn(str(late), [row["path"] for row in inventory["inventory"] + inventory["candidates"]])
@@ -64,7 +64,7 @@ class NestedOutputTests(unittest.TestCase):
             return {}
 
         with patch.object(run.pipeline, "_run_triage_stages", side_effect=observe) as stages:
-            run.run_triage_mode(self.root, mode="fraud", output_dir=output, overwrite=True)
+            run.run_triage_mode(self.root, mode="fraud", output_dir=output, overwrite=True, allow_output_in_evidence=True)
         stages.assert_called_once()
 
     def test_output_equal_to_evidence_root(self):
@@ -83,10 +83,10 @@ class NestedOutputTests(unittest.TestCase):
         unchanged.write_bytes(b"%PDF-1.4 synthetic unchanged")
         changed.write_bytes(b"%PDF-1.4 before")
         output = self.root / "rapidtriage-run-case"
-        run.run_triage_mode(self.root, mode="seizure", output_dir=output, read_only=False, overwrite=True)
+        run.run_triage_mode(self.root, mode="seizure", output_dir=output, read_only=False, overwrite=True, allow_output_in_evidence=True)
         changed.write_bytes(b"%PDF-1.4 synthetic replacement bytes")
         added.write_bytes(b"%PDF-1.4 synthetic addition")
-        run.run_triage_mode(self.root, mode="seizure", output_dir=output, read_only=False, resume=True)
+        run.run_triage_mode(self.root, mode="seizure", output_dir=output, read_only=False, resume=True, allow_output_in_evidence=True)
 
         inventory = json.loads((output / "rapidtriage-files.json").read_bytes())
         sizes = {row["path"]: row["size"] for row in inventory["candidates"]}
