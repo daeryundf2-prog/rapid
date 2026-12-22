@@ -110,9 +110,10 @@ def parse_mail_date(value: str) -> dt.datetime | None:
     """RFC 5322 date-time; ``None`` for text that is no date or a date ``datetime`` cannot hold.
 
     ``-0000`` is Universal Time (RFC 5322 3.3); a date whose zone is missing or unknown stays naive.
+    A leap second (``10:00:60``) reads as second 59, as in a calendar file.
     """
     try:
-        moment = parsedate_to_datetime(value)
+        moment = parsedate_to_datetime(re.sub(r"(\s\d{1,2}:\d{2}:)60(?!\d)", r"\g<1>59", value, count=1))
     except (TypeError, ValueError, IndexError, OverflowError):
         return None
     if moment.tzinfo is None and re.search(r"\s-0000\s*(?:\(|$)", value):

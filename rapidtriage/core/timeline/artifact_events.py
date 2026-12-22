@@ -8,7 +8,11 @@ from pathlib import Path
 from ..artifact_profiles import iter_payload_records
 from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks
 from .context import MAX_CONTEXT_VALUE_LENGTH, _short, compact_event_context
-from .detail_events import _record_identity, iter_artifact_detail_events
+from .detail_events import (
+    ROW_RECORD_TYPES,
+    _record_identity,
+    iter_artifact_detail_events,
+)
 from .field_map import (
     EVENTLOG_TYPES,
     TIMELINE_AGGREGATE_TYPES,
@@ -88,7 +92,8 @@ def extract_artifact_events(
                 )
                 continue
             context = compact_event_context(detail_event["context"], event_path=artifact_path)
-            identity = detail_event.get("identity") or _record_identity(details) or f"row={row_index}"
+            record_identity = "" if artifact_type in ROW_RECORD_TYPES else _record_identity(details)
+            identity = detail_event.get("identity") or record_identity or f"row={row_index}"
             element_identity = str(detail_event.get("element_identity") or "")
             event_details: dict[str, object] = {
                 "kind": kind,

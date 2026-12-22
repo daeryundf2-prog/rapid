@@ -85,7 +85,8 @@ def find_zip_entry(
 
 
 def zip_info_modified_at(info: zipfile.ZipInfo) -> str:
+    """The writer's local wall clock without an offset: a ZIP DOS time names no zone (APPNOTE 4.4.6)."""
     try:
-        return dt.datetime(*info.date_time, tzinfo=dt.timezone.utc).isoformat()
+        return dt.datetime(*info.date_time).isoformat()
     except (TypeError, ValueError):
         return ""

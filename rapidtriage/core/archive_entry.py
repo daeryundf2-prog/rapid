@@ -309,6 +309,7 @@ def list_archive_entries(
                 "size": info.file_size,
                 "compressed_size": info.compress_size,
                 "modified_at": zip_info_modified_at(info),
+                "modified_at_timezone": "local-unknown",
                 "encrypted": bool(info.flag_bits & 0x1),
                 "nested_archive": own == "archive",
                 "openable": reason is None,

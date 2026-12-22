@@ -96,6 +96,7 @@ def build_archived_source_preview(
         "archive_entry_compressed_size": info.compress_size,
         "archive_entry_crc32": f"{info.CRC:08x}",
         "archive_entry_modified_at": zip_info_modified_at(info),
+        "archive_entry_modified_at_timezone": "local-unknown",
         "entry_hashes": entry_hashes,
         "source_path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{info.filename}",
         "large_data_controls": {

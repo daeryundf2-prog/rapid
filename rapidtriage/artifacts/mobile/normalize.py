@@ -116,6 +116,7 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
     else:
         service = detect_chat_service(row, path) or optional_text(first_value(row, ("platform", "app", "appname", "application", "source")))
     message_id = optional_text(first_value(row, MESSAGE_ID_KEYS))
+    edited = first_value(row, ("edited", "editedat", "lastedited", "updated"))
     app_version = optional_text(first_value(row, ("appversion", "version", "clientversion", "kakaotalkversion")))
     media_reference = optional_text(first_value(row, MEDIA_REFERENCE_KEYS))
     reaction = optional_text(first_value(row, REACTION_KEYS))
@@ -160,7 +161,8 @@ def normalize_message(row: Mapping[str, object], path: Path) -> dict[str, object
         "media_reference_sha256": sha256_text(media_reference) if media_reference else "",
         "reaction": reaction,
         "reply_to_message_id": optional_text(first_value(row, ("replyto", "replytomessageid", "quotedmessageid", "parentmessageid"))),
-        "edited_at": normalize_timestamp(first_value(row, ("edited", "editedat", "lastedited", "updated"))),
+        # WHY: an export may write a yes/no flag in this column; 1 is no timestamp one second after the epoch.
+        "edited_at": "" if optional_text(edited).strip() in ("0", "1") else normalize_timestamp(edited),
         "deleted_state": deleted_state,
         "risk_flags": message_risk_flags(text, service),
         "validation_checks": {

@@ -36,6 +36,9 @@ RECORD_IDENTITY_FIELDS: tuple[str, ...] = (
     "entry_name",
     "mft_record_reference",
 )
+# WHY: these rows are the source records themselves, while their path or row number repeats within one timestamp:
+# one SRUM interval holds a row per user and interface, and a row number is unique only within its SQLite table.
+ROW_RECORD_TYPES = frozenset({"srum-network-usage", "srum-app-resource-usage", "notification-row-candidate"})
 LABEL_ALIAS_PREFIXES: tuple[str, ...] = ("lnk-",)
 
 
@@ -61,7 +64,7 @@ def canonical_label(label: str, artifact_type: str = "") -> str:
     nouns = {part for part in artifact_type.split("-") if len(part) > 2}
     head, _, rest = text.partition("-")
     # "file-date" (p2p-shared-file) keeps its head: a bare "date" names no event.
-    if rest and head in nouns and not rest.isdigit() and rest != "date":
+    if rest and head in nouns and not rest.isdigit() and rest != "date" and text != "quarantine-added":
         text = rest
     return text or "observed"
 
@@ -291,7 +294,8 @@ def _resolve_field(
             items = node.get(part[:-2]) if isinstance(node, Mapping) else None
             if isinstance(items, list):
                 for position, item in enumerate(items):
-                    if isinstance(item, Mapping):
+                    # WHY: a Safari download is a copy of a macos-quarantine-event row; its evidence is not History.db.
+                    if isinstance(item, Mapping) and item.get("download_evidence") != "macos-quarantine":
                         item_identity = _record_identity(item) or f"[{position}]"
                         yield from walk(item, index + 1, item, f"{identity}/{part[:-2]}:{item_identity}")
             return
@@ -378,6 +382,9 @@ def eventlog_detail_event(artifact_type: str, details: Mapping[str, object]) -> 
         context["recovery_candidate"] = True
         if details.get("evtx_record_offset") not in (None, ""):
             context["record_offset"] = details.get("evtx_record_offset")
+    if details.get("timestamp_utc_basis") == "iso-no-offset-assumed-utc":
+        # WHY: the event is labelled UTC although its export format wrote no zone; the timeline says that this is assumed.
+        context["timestamp_utc_basis"] = "iso-no-offset-assumed-utc"
     if artifact_type != "eventlog-event":
         event_type = "eventlog-detection"
     elif recovery_candidate:

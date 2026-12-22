@@ -37,6 +37,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ...core.filetime import filetime_to_iso
 from ...core.models import ArtifactRecord
 from .common import iter_windows_user_homes, open_sqlite_snapshot
 
@@ -108,7 +109,8 @@ def decode_phone_time(value: object) -> tuple[str, str]:
     else:
         text = str(value).strip()
         if re.fullmatch(r"-?\d{9,19}(?:\.\d+)?", text):
-            number = float(text)
+            value = float(text) if "." in text else int(text)
+            number = float(value)
         else:
             candidate = text.replace("Z", "+00:00").replace(" ", "T", 1)
             candidate = re.sub(r"(\.\d{6})\d+", r"\1", candidate)
@@ -128,6 +130,9 @@ def decode_phone_time(value: object) -> tuple[str, str]:
         ("unix-s", number if number <= 1e11 else None),
     ):
         if seconds is not None and SECONDS_2000 <= seconds <= SECONDS_2100:
+            if encoding == "windows-filetime":
+                # WHY: float keeps 15 of the 18 FILETIME digits and moves the timestamp by microseconds.
+                return filetime_to_iso(int(value)) or "", encoding  # type: ignore[call-overload]
             return dt.datetime.fromtimestamp(seconds, dt.timezone.utc).isoformat(), encoding
     return "", ""
 

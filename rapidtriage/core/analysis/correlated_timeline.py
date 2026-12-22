@@ -58,10 +58,12 @@ def build_correlated_timeline(
                     "summary": str(match.get("preview") or "")[:240],
                 }
             )
-    events.sort(key=lambda item: (timestamp_to_epoch(str(item["timestamp"])), str(item["source"]), str(item["path"])))
+    # WHY: a wall-clock timestamp without a zone is no UTC instant, so it is ordered after them, as in the timeline output.
+    events.sort(key=lambda item: (*timestamp_order(str(item["timestamp"])), str(item["source"]), str(item["path"])))
     original_event_count = len(events)
     truncated = len(events) > max_events
     events = events[:max_events]
+    instants = [event["timestamp"] for event in events if timestamp_timezone_label(str(event["timestamp"])) != "missing"]
     buckets = Counter(str(event["timestamp"])[:10] for event in events if str(event.get("timestamp")))
     correlation_profile = build_timeline_correlation_profile(
         events=events,
@@ -79,8 +81,8 @@ def build_correlated_timeline(
         "summary": {
             "event_count": len(events),
             "date_bucket_count": len(buckets),
-            "earliest_event_at": events[0]["timestamp"] if events else None,
-            "latest_event_at": events[-1]["timestamp"] if events else None,
+            "earliest_event_at": instants[0] if instants else None,
+            "latest_event_at": instants[-1] if instants else None,
             "truncated": truncated,
             "event_page_count": int(correlation_profile.get("event_page_count") or 0),
             "missing_timezone_count": int(correlation_profile.get("missing_timezone_count") or 0),
@@ -384,7 +386,8 @@ def iter_timestamps(value: object, *, prefix: str = "") -> Iterable[tuple[str, s
             key_text = str(key)
             next_prefix = f"{prefix}.{key_text}" if prefix else key_text
             if key_text in TIMESTAMP_KEYS and isinstance(item, str):
-                timestamp = normalize_timestamp(item)
+                declared = value.get("timestamp_timezone") or value.get("timezone")
+                timestamp = normalize_timestamp(item, utc=isinstance(declared, str) and declared.upper().startswith("UTC"))
                 if timestamp:
                     yield next_prefix, timestamp
             if isinstance(item, (Mapping, list)):
@@ -394,7 +397,8 @@ def iter_timestamps(value: object, *, prefix: str = "") -> Iterable[tuple[str, s
             yield from iter_timestamps(item, prefix=f"{prefix}[{index}]")
 
 
-def normalize_timestamp(value: str) -> str:
+def normalize_timestamp(value: str, *, utc: bool = False) -> str:
+    """UTC ISO text; a wall clock without an offset stays without one unless its row declares ``utc``."""
     text = value.strip()
     if not text:
         return ""
@@ -403,6 +407,8 @@ def normalize_timestamp(value: str) -> str:
     except ValueError:
         return ""
     if parsed.tzinfo is None:
+        if not utc:
+            return parsed.isoformat()
         parsed = parsed.replace(tzinfo=dt.timezone.utc)
     try:
         return parsed.astimezone(dt.timezone.utc).isoformat()
@@ -410,8 +416,7 @@ def normalize_timestamp(value: str) -> str:
         return ""
 
 
-def timestamp_to_epoch(value: str) -> float:
-    try:
-        return dt.datetime.fromisoformat(value).timestamp()
-    except ValueError:
-        return float("-inf")
+def timestamp_order(value: str) -> tuple[bool, dt.datetime]:
+    """UTC instants by time, then wall clocks by their own digits."""
+    parsed = dt.datetime.fromisoformat(value)
+    return parsed.tzinfo is None, parsed.replace(tzinfo=None)

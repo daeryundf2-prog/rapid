@@ -6,6 +6,7 @@ import datetime as dt
 import sqlite3
 from collections.abc import Mapping, Sequence
 
+from ..filetime import LOCAL_TIMEZONE_LABELS, event_timestamp_utc_ticks
 from .constants import (
     CLOCK_SKEW_ANALYSIS_GAP_ID,
     CLOCK_SKEW_REPORT_GRADE_BLOCKERS,
@@ -341,16 +342,19 @@ def build_timezone_validation(
         else:
             timezone_counts[timezone] = timezone_counts.get(timezone, 0) + 1
         normalized = parse_event_timestamp(timestamp)
+        wall_clock = is_wall_clock(timestamp, timezone)
         if len(samples) < 20:
             samples.append(
                 attach_timezone_sample_row_hash(
                     {
                         "timestamp": timestamp,
                         "timezone": timezone,
-                        "normalized_utc": normalized.isoformat() if normalized else "",
+                        "normalized_utc": normalized.isoformat() if normalized and not wall_clock else "",
                         "timestamp_parse_status": "parsed" if normalized else "unparsed",
                         "parser_assumption": (
-                            "source-timezone-preserved"
+                            "wall-clock-zone-undetermined-not-converted"
+                            if wall_clock
+                            else "source-timezone-preserved"
                             if timezone
                             else "assume-utc-because-source-timezone-missing"
                         ),
@@ -662,7 +666,7 @@ def build_clock_skew_analysis(
 ) -> dict[str, object]:
     rows = connection.execute(
         """
-        SELECT timestamp, source, event_type, description
+        SELECT timestamp, timezone, source, event_type, description
         FROM event
         WHERE case_id = ?
         ORDER BY timestamp ASC, id ASC
@@ -670,13 +674,16 @@ def build_clock_skew_analysis(
         (case_id,),
     ).fetchall()
     warnings = []
-    parsed_times: list[dt.datetime] = []
+    parsed_count = 0
+    instants: list[dt.datetime] = []
     now = dt.datetime.now(dt.timezone.utc)
     for row in rows:
         parsed = parse_event_timestamp(str(row["timestamp"] or ""))
         if parsed is None:
             continue
-        parsed_times.append(parsed)
+        parsed_count += 1
+        if not is_wall_clock(str(row["timestamp"]), str(row["timezone"] or "")):
+            instants.append(parsed)
         if parsed.year < 1980:
             warnings.append(
                 attach_clock_skew_warning_row_hash(
@@ -694,18 +701,18 @@ def build_clock_skew_analysis(
     blockers = []
     if trusted_diff.get("status") != "pass":
         blockers.append(CLOCK_SKEW_TRUSTED_DIFF_BLOCKER_98)
-    earliest = min((value.isoformat() for value in parsed_times), default="")
-    latest = max((value.isoformat() for value in parsed_times), default="")
+    earliest = min((value.isoformat() for value in instants), default="")
+    latest = max((value.isoformat() for value in instants), default="")
     warnings_for_report = warnings[:100]
     clock_manifest = build_clock_skew_baseline_manifest(
-        parsed_timestamp_count=len(parsed_times),
+        parsed_timestamp_count=parsed_count,
         warnings=warnings_for_report,
         earliest=earliest,
         latest=latest,
         trusted_diff=trusted_diff,
     )
     report_grade_validation_plan = build_clock_skew_report_grade_validation_plan(
-        parsed_timestamp_count=len(parsed_times),
+        parsed_timestamp_count=parsed_count,
         warnings=warnings_for_report,
         earliest=earliest,
         latest=latest,
@@ -726,7 +733,7 @@ def build_clock_skew_analysis(
         ),
         "summary": {
             "event_count": len(rows),
-            "parsed_timestamp_count": len(parsed_times),
+            "parsed_timestamp_count": parsed_count,
             "warning_count": len(warnings),
             "earliest_timestamp": earliest,
             "latest_timestamp": latest,
@@ -758,7 +765,7 @@ def build_clock_skew_analysis(
             "clock_skew_report_grade_ready_slot_count": report_grade_validation_plan["ready_slot_count"],
             "clock_skew_report_grade_blocking_slot_count": report_grade_validation_plan["blocking_slot_count"],
             "core_accuracy_gates": clock_skew_core_accuracy_gates(
-                parsed_timestamp_count=len(parsed_times),
+                parsed_timestamp_count=parsed_count,
                 warnings=warnings_for_report,
                 earliest=earliest,
                 latest=latest,
@@ -771,6 +778,11 @@ def build_clock_skew_analysis(
         },
         "guidance": "Clock skew detection is heuristic; compare against acquisition notes, system timezone, and trusted external timestamps.",
     }
+
+
+def is_wall_clock(timestamp: str, timezone: str) -> bool:
+    """A time without an offset whose zone the evidence does not establish: it has no UTC instant."""
+    return timezone in LOCAL_TIMEZONE_LABELS and event_timestamp_utc_ticks(timestamp)[1] != "iso-offset"
 
 
 def parse_event_timestamp(value: str) -> dt.datetime | None:

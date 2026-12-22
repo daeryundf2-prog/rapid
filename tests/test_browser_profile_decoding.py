@@ -478,7 +478,7 @@ class FirefoxPlacesTests(unittest.TestCase):
         first, second = rows
         self.assertEqual((first["target_path"], first["file_name"]), ("C:\\Users\\sample\\Downloads\\보고.zip", "보고.zip"))
         self.assertEqual((first["started_at"], first["ended_at"], first["state_name"]), (INSTANT, None, ""))
-        self.assertEqual((second["started_at"], second["ended_at"]), ("2023-11-14T22:13:29+00:00", "2023-11-14T22:13:20.250000+00:00"))
+        self.assertEqual((second["started_at"], second["ended_at"]), (INSTANT, "2023-11-14T22:13:20.250000+00:00"))
         self.assertEqual((second["state_name"], second["total_bytes"], second["deleted"], second["target_path"]), ("CANCELED", 2048, True, ""))
 
 

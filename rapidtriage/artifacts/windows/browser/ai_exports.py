@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import hashlib
 import zipfile
 from collections.abc import Iterable, Mapping
@@ -11,6 +10,7 @@ from pathlib import Path
 from ....core.models import ArtifactRecord
 from ..._shared import hashed_source_or_refusal, stable_json_sha256
 from ..._walk import sorted_evidence_files
+from ...cloud.values import zip_datetime_iso
 from ..common import isoformat_from_timestamp
 from .ai_export_rows import extract_ai_export_rows, parse_ai_export_payloads
 from .ai_storage import decode_storage_blob, deduplicate_conversation_rows
@@ -102,6 +102,7 @@ def collect_ai_service_export_archive_artifacts(
                     data = archive.read(info)
                 except (RuntimeError, OSError, zipfile.BadZipFile):
                     continue
+                entry_modified_at = zip_datetime_iso(info)
                 record = build_ai_service_export_artifact_from_bytes(
                     archive_path,
                     data,
@@ -110,13 +111,14 @@ def collect_ai_service_export_archive_artifacts(
                     parser_version=parser_version,
                     source_suffix=Path(info.filename).suffix.lower(),
                     source_size=int(info.file_size),
-                    modified_at=zip_info_modified_at(info) or isoformat_from_timestamp(archive_stat.st_mtime),
+                    modified_at=entry_modified_at or isoformat_from_timestamp(archive_stat.st_mtime),
                     archive_context={
                         "archive_entry_name": info.filename,
                         "archive_entry_index": archive_index,
                         "archive_entry_crc32": f"{info.CRC:08x}",
                         "archive_entry_size": int(info.file_size),
-                        "archive_entry_modified_at": zip_info_modified_at(info),
+                        "archive_entry_modified_at": entry_modified_at,
+                        "archive_entry_modified_at_timezone": "local-unknown" if entry_modified_at else "",
                     },
                 )
                 if record:
@@ -253,13 +255,6 @@ def with_ai_export_archive_context(
     return payload
 
 
-def zip_info_modified_at(info: zipfile.ZipInfo) -> str | None:
-    try:
-        return dt.datetime(*info.date_time, tzinfo=dt.timezone.utc).isoformat()
-    except (ValueError, OverflowError):
-        return None
-
-
 def build_ai_service_export_record(
     *,
     provider: str,
@@ -341,6 +336,7 @@ def build_ai_service_export_record(
         "modified_at": modified_at,
         "timestamp": modified_at,
         "timestamp_source": "export_file_modified_at",
+        "timestamp_timezone": str((archive_context or {}).get("archive_entry_modified_at_timezone") or "UTC"),
         "user": location["user"],
         "browser": "service-export",
         "profile": service,
@@ -389,6 +385,7 @@ def build_ai_service_export_record(
         details["archive_entry_crc32"] = str(archive_context.get("archive_entry_crc32") or "")
         details["archive_entry_size"] = int(archive_context.get("archive_entry_size") or 0)
         details["archive_entry_modified_at"] = str(archive_context.get("archive_entry_modified_at") or "")
+        details["archive_entry_modified_at_timezone"] = str(archive_context.get("archive_entry_modified_at_timezone") or "")
         details["coverage_status"] = "service-export-zip-json-candidate"
         details["validation_guidance"] = (
             "Service export rows were parsed from a ZIP entry and preserve both archive-level and entry-level "
