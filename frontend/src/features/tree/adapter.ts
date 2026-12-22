@@ -15,7 +15,7 @@
 import { useMemo } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useRunsPoll } from "../../api/runsProgress";
-import { focusGridWhenReady } from "../../commands/builtin";
+import { focusGridWhenReady } from "../../commands/paneFocus";
 import { getCommands, registerCommand as registerShellCommand, useCommands } from "../../commands/registry";
 import type { CollectionId, ReviewStatus } from "../../contracts/collection";
 import type { Command } from "../../contracts/command";

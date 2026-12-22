@@ -16,11 +16,10 @@ import {
   zoneName,
 } from "../../utils/time";
 import { associationSentence, canRehash, type Seal, unhashableSentence } from "../case/integrity";
+import { formatCount } from "../grid/gridUtils";
 import { findTreeNode } from "../tree/model/questions";
 import type { TreeModelNode } from "../tree/model/types";
 import type { TimelineHistogramPayload } from "../views/histogram";
-
-const n = (value: number) => value.toLocaleString("ko-KR");
 
 /** WHY: A second-precision upper bound includes every fractional timestamp before a whole-second span end. */
 export function inclusiveTo(endMs: number): string {
@@ -102,8 +101,8 @@ export function todoItems(input: TodoInput): TodoItem[] {
     const mismatch = seal.items.filter((item) => item.hash_status === "mismatched").length;
     const failed = seal.counts.broken - mismatch;
     const parts = [
-      mismatch ? `기대값 불일치 ${n(mismatch)}건` : "",
-      failed ? `계산 실패 ${n(failed)}건` : "",
+      mismatch ? `기대값 불일치 ${formatCount(mismatch)}건` : "",
+      failed ? `계산 실패 ${formatCount(failed)}건` : "",
     ];
     items.push({
       id: "hash",
@@ -115,7 +114,7 @@ export function todoItems(input: TodoInput): TodoItem[] {
     const files = seal.counts.unverified - seal.unhashable.length;
     const text = [
       associationSentence(seal),
-      files ? `증거 ${n(files)}건의 해시를 검증하지 않았습니다` : "",
+      files ? `증거 ${formatCount(files)}건의 해시를 검증하지 않았습니다` : "",
       unhashableSentence(seal),
     ];
     items.push({
@@ -129,7 +128,7 @@ export function todoItems(input: TodoInput): TodoItem[] {
   if (errors > 0) {
     items.push({
       id: "problems",
-      text: `처리 오류 ${n(errors)}건이 있습니다`,
+      text: `처리 오류 ${formatCount(errors)}건이 있습니다`,
       action: "처리 화면에서 보기",
       severity: "warn",
     });
@@ -142,8 +141,8 @@ export function todoItems(input: TodoInput): TodoItem[] {
     items.push({
       id: "indicators",
       text: truncated
-        ? `판정하지 않은 지표 후보 최대 ${n(indicators)}건 (판정 목록이 잘려 정확히 세지 못함)`
-        : `판정하지 않은 지표 후보 ${n(indicators)}건`,
+        ? `판정하지 않은 지표 후보 최대 ${formatCount(indicators)}건 (판정 목록이 잘려 정확히 세지 못함)`
+        : `판정하지 않은 지표 후보 ${formatCount(indicators)}건`,
       action: "지표 후보 열기",
       severity: "info",
     });
@@ -153,8 +152,8 @@ export function todoItems(input: TodoInput): TodoItem[] {
     items.push({
       id: "report-gap",
       text: truncated
-        ? `관련 있음 ${n(gap)}건 이상이 보고서에 포함되지 않았습니다 (판정 목록이 잘림)`
-        : `관련 있음 ${n(gap)}건이 보고서에 포함되지 않았습니다`,
+        ? `관련 있음 ${formatCount(gap)}건 이상이 보고서에 포함되지 않았습니다 (판정 목록이 잘림)`
+        : `관련 있음 ${formatCount(gap)}건이 보고서에 포함되지 않았습니다`,
       action: "검토 보드에서 보기",
       severity: "info",
     });

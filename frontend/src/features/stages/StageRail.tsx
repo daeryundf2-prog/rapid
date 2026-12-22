@@ -1,5 +1,5 @@
 import { DisabledReason } from "../../a11y/primitives";
-import { TREE_DRAWER_ID, TREE_TOGGLE_ID } from "../../commands/builtin";
+import { TREE_DRAWER_ID, TREE_TOGGLE_ID } from "../../commands/paneFocus";
 import { useCommandState } from "../../commands/registry";
 import { KEY_MAP } from "../../contracts/command";
 import { Icon } from "../../icons";

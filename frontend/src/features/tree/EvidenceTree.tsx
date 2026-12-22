@@ -1,6 +1,6 @@
 import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { announce } from "../../a11y";
-import { focusGridWhenReady } from "../../commands/builtin";
+import { focusGridWhenReady } from "../../commands/paneFocus";
 import { WaitPanel } from "../../components/WaitPanel";
 import { Icon } from "../../icons";
 import { useAppStore } from "../../state/store";

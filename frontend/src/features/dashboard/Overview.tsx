@@ -18,6 +18,7 @@ import { zoneShort } from "../../utils/time";
 import { useRehash } from "../case/IntegritySeal";
 import type { Seal } from "../case/integrity";
 import { ReasonButton } from "../case/ReasonButton";
+import { formatCount } from "../grid/gridUtils";
 import { UNKNOWN_COUNT } from "../tree/model/analysisCounts";
 import type { TreeModelNode } from "../tree/model/types";
 import {
@@ -30,8 +31,6 @@ import {
 } from "./overviewModel";
 import { useActivity } from "./useActivity";
 import type { RunDetail } from "./useDashboardData";
-
-const n = (value: number) => value.toLocaleString("ko-KR");
 
 // --- 상태 (F9) -------------------------------------------------------------------
 
@@ -53,7 +52,7 @@ export function DashStatus({ run, caseDetail }: { run: RunDetail; caseDetail: Ca
       {errors > 0 ? (
         <div>
           <dt>처리 오류</dt>
-          <dd className="num">{n(errors)}</dd>
+          <dd className="num">{formatCount(errors)}</dd>
         </div>
       ) : null}
       {caseDetail ? (
@@ -282,7 +281,7 @@ export function OverviewFigures({
               value: activity.busiestHour
                 ? `${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)}`
                 : busiest.label,
-              pop: `${busiest.label} · ${n(activity.busiestHour?.count ?? busiest.count)}건 (전체 ${n(activity.total)}건의 ${activity.total ? Math.round(((activity.busiestHour?.count ?? busiest.count) / activity.total) * 100) : 0}%)`,
+              pop: `${busiest.label} · ${formatCount(activity.busiestHour?.count ?? busiest.count)}건 (전체 ${formatCount(activity.total)}건의 ${activity.total ? Math.round(((activity.busiestHour?.count ?? busiest.count) / activity.total) * 100) : 0}%)`,
             };
     body = (
       <>
@@ -294,7 +293,7 @@ export function OverviewFigures({
                 : card.count === UNKNOWN_COUNT
                   ? "건수 미상"
                   : typeof card.count === "number"
-                    ? n(card.count)
+                    ? formatCount(card.count)
                     : card.count;
             const reason = card.node.disabledReason;
             // WHY: a disabled card tells assistive tech why through its visible line (no evidence of that kind in this run).
@@ -341,7 +340,7 @@ export function OverviewFigures({
           </li>
           {verdicts > 0 ? (
             <li className="dash-figure is-marks">
-              <span className="dash-figure-value">{n(verdicts)}</span>
+              <span className="dash-figure-value">{formatCount(verdicts)}</span>
               <span className="dash-figure-label">판정</span>
               <span className="dash-figure-pop">이 처리 작업에서 판정한 항목</span>
               <ul className="dash-figure-breakdown" aria-label="판정 내역">
@@ -352,9 +351,10 @@ export function OverviewFigures({
                       type="button"
                       className="dash-link"
                       onClick={() => onOpenReview(row.status)}
-                      aria-label={`${row.label} ${n(review?.by_status?.[row.status] ?? 0)}건 검토 보드에서 열기`}
+                      aria-label={`${row.label} ${formatCount(review?.by_status?.[row.status] ?? 0)}건 검토 보드에서 열기`}
                     >
-                      {row.label} <span className="num">{n(review?.by_status?.[row.status] ?? 0)}</span>
+                      {row.label}{" "}
+                      <span className="num">{formatCount(review?.by_status?.[row.status] ?? 0)}</span>
                     </button>
                   </li>
                 ))}
@@ -364,9 +364,9 @@ export function OverviewFigures({
                     type="button"
                     className="dash-link"
                     onClick={() => onOpenReview("include-in-report")}
-                    aria-label={`보고서 포함 ${n(review?.report_candidates ?? 0)}건 검토 보드에서 열기`}
+                    aria-label={`보고서 포함 ${formatCount(review?.report_candidates ?? 0)}건 검토 보드에서 열기`}
                   >
-                    보고서 포함 <span className="num">{n(review?.report_candidates ?? 0)}</span>
+                    보고서 포함 <span className="num">{formatCount(review?.report_candidates ?? 0)}</span>
                   </button>
                 </li>
               </ul>
@@ -428,10 +428,10 @@ export function ActivityByDate({
       <>
         <div className="dash-activity-lead">
           <p>
-            가장 붐빈 {unitWord}은 <strong>{busiest.label}</strong>로 {n(busiest.count)}건입니다 (전체{" "}
-            {n(activity.total)}건의 {share}%).
+            가장 붐빈 {unitWord}은 <strong>{busiest.label}</strong>로 {formatCount(busiest.count)}건입니다
+            (전체 {formatCount(activity.total)}건의 {share}%).
             {activity.busiestHour
-              ? ` 그날 가장 많은 시간은 ${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)} (${n(activity.busiestHour.count)}건)입니다.`
+              ? ` 그날 가장 많은 시간은 ${clock(activity.busiestHour.startMs)}~${clock(activity.busiestHour.endMs - 60_000)} (${formatCount(activity.busiestHour.count)}건)입니다.`
               : ""}
           </p>
           {activity.unit === "range" ? (
@@ -460,7 +460,7 @@ export function ActivityByDate({
                 className="dash-day"
                 data-busiest={bar === busiest ? "true" : undefined}
                 onClick={() => openRange(bar.startMs, bar.endMs)}
-                aria-label={`${bar.label} ${n(bar.count)}건, 타임라인 열기`}
+                aria-label={`${bar.label} ${formatCount(bar.count)}건, 타임라인 열기`}
               >
                 <span className="dash-day-label">{bar.label}</span>
                 <span className="dash-day-track" aria-hidden="true">
@@ -469,7 +469,7 @@ export function ActivityByDate({
                     style={{ inlineSize: `${bar.count ? Math.max(2, bar.ratio * 100) : 0}%` }}
                   />
                 </span>
-                <span className="dash-day-count">{n(bar.count)}</span>
+                <span className="dash-day-count">{formatCount(bar.count)}</span>
               </button>
             </li>
           ))}
@@ -477,8 +477,8 @@ export function ActivityByDate({
         {list.emptyTotal ? (
           <p className="dash-note" data-testid="activity-fold">
             {unfolded
-              ? `0건 구간 ${n(list.emptyTotal)}개를 포함해 날짜순으로 보는 중입니다. `
-              : `0건 구간 ${n(list.foldedEmpty)}개 접힘. `}
+              ? `0건 구간 ${formatCount(list.emptyTotal)}개를 포함해 날짜순으로 보는 중입니다. `
+              : `0건 구간 ${formatCount(list.foldedEmpty)}개 접힘. `}
             <button
               data-testid="activity-by-date.button.fold"
               type="button"
@@ -501,7 +501,7 @@ export function ActivityByDate({
       {body}
       {undetermined ? (
         <p className="dash-note">
-          시간대가 정해지지 않은 현지 시각 {n(undetermined)}건은 날짜별 활동에서 제외됩니다.
+          시간대가 정해지지 않은 현지 시각 {formatCount(undetermined)}건은 날짜별 활동에서 제외됩니다.
         </p>
       ) : null}
     </section>

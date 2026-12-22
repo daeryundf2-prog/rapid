@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetAppStore, useAppStore } from "../state/store";
-import { focusGridWhenReady, MAIN_ID } from "./builtin";
+import { focusGridWhenReady, MAIN_ID } from "./paneFocus";
 
 function ensureMain(): HTMLElement {
   let main = document.getElementById(MAIN_ID);

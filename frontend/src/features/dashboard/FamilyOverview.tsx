@@ -11,6 +11,7 @@ import type { RunTree } from "../../api/runs";
 import { VERDICT_META, VerdictShape } from "../../components/VerdictGlyph";
 import { useRoute, useTimezone } from "../../state/hooks";
 import { formatTimeRange, formatTimestamp, zoneShort } from "../../utils/time";
+import { formatCount } from "../grid/gridUtils";
 import { fetchTimelineHistogram } from "../views/HistogramView";
 import { FAMILY_VERDICTS, type FamilyRow, familyOverview, fitBars, OTHER_FAMILY } from "./familyModel";
 import { inclusiveTo } from "./overviewModel";
@@ -19,7 +20,6 @@ const BAR_PITCH = 3;
 /** WHY: The timeline artifact-family filter accepts at most `row_conditions.MAX_FAMILIES` keys. */
 const MAX_FAMILIES = 512;
 
-const n = (value: number) => value.toLocaleString("ko-KR");
 const PREVIEW_ROWS = 3;
 
 interface TimelineEvent {
@@ -187,18 +187,18 @@ export function FamilyOverview({
             const linkOff = !keys
               ? "접힌 계열 목록이 없어 열 수 없습니다"
               : keys > MAX_FAMILIES
-                ? `접힌 계열이 ${n(keys)}개라 한 번에 열 수 없습니다`
+                ? `접힌 계열이 ${formatCount(keys)}개라 한 번에 열 수 없습니다`
                 : null;
             return (
               <li key={row.key} className="dash-family" data-testid="dash-family">
                 <div className="dash-family-head">
                   <span className="dash-family-name">{row.label}</span>
-                  <span className="dash-family-count">{n(row.count)}건</span>
+                  <span className="dash-family-count">{formatCount(row.count)}건</span>
                   <span
                     className="dash-family-bars"
                     ref={index === 0 ? measure : undefined}
                     role="img"
-                    aria-label={`${unitWord}별 이벤트, 가장 많은 ${unitWord} ${peak?.label ?? ""} ${n(row.bars[row.peak] ?? 0)}건`}
+                    aria-label={`${unitWord}별 이벤트, 가장 많은 ${unitWord} ${peak?.label ?? ""} ${formatCount(row.bars[row.peak] ?? 0)}건`}
                   >
                     {row.bars.map((value, index) => (
                       <span
@@ -224,7 +224,7 @@ export function FamilyOverview({
                         >
                           <VerdictShape status={verdict} />
                           <span className="visually-hidden">{VERDICT_META[verdict].label}</span>
-                          {n(row.verdicts[verdict])}
+                          {formatCount(row.verdicts[verdict])}
                           {review.truncated ? "+" : ""}
                         </span>
                       ))
@@ -274,7 +274,7 @@ export function FamilyOverview({
                     }}
                   >
                     가장 붐빈 시각 {formatTimeRange(row.busiest.startMs, row.busiest.endMs - 1, timezone)} ·{" "}
-                    {n(row.busiest.count)}건 {isOpen ? "▾" : "▸"}
+                    {formatCount(row.busiest.count)}건 {isOpen ? "▾" : "▸"}
                   </button>
                 ) : null}
                 {isOpen && row.busiest ? (
@@ -300,16 +300,17 @@ export function FamilyOverview({
       {body}
       {undetermined ? (
         <p className="dash-note">
-          시간대가 정해지지 않은 현지 시각 {n(undetermined)}건은 계열 막대와 시간 범위에서 제외됩니다.
+          시간대가 정해지지 않은 현지 시각 {formatCount(undetermined)}건은 계열 막대와 시간 범위에서
+          제외됩니다.
         </p>
       ) : null}
       {/* WHY: The evidence tree still has families to report when the histogram has no timed events. */}
       {completed && (empty.length || untimed.length) ? (
         <details className="dash-family-empty">
           <summary>
-            {empty.length ? `결과 없는 계열 ${n(empty.length)}개` : ""}
+            {empty.length ? `결과 없는 계열 ${formatCount(empty.length)}개` : ""}
             {empty.length && untimed.length ? " · " : ""}
-            {untimed.length ? `시각 이벤트 없는 계열 ${n(untimed.length)}개` : ""}
+            {untimed.length ? `시각 이벤트 없는 계열 ${formatCount(untimed.length)}개` : ""}
           </summary>
           {empty.length ? <p>결과 없음: {empty.join(", ")}</p> : null}
           {untimed.length ? <p>시각 이벤트 없음: {untimed.join(", ")}</p> : null}

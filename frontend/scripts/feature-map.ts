@@ -85,8 +85,9 @@ function locationFor(file: string, component: string): string {
   if (file.includes("/viewer/")) return `${route("artifacts")}?row={row}`;
   if (file.includes("/dashboard/") || file.includes("IntakePane")) return route("intake");
   if (file.includes("/analysis/")) return route("analysis", { kind: "ocr-batch" });
-  if (/ProcessStage|RunPlanTable/.test(file)) return route("process");
-  if (file.includes("ReviewReportStage")) return route(component.startsWith("Report") ? "outputs" : "review");
+  if (/ProcessStage|ProcessPanel|StepList|AnalysisCard|RunPlanTable/.test(file)) return route("process");
+  if (file.includes("ReviewReportStage")) return route("outputs");
+  if (file.includes("ReviewPanel")) return route("review");
   if (file.includes("ReportDialog")) return route("outputs");
   if (file.includes("RegistryExplorer")) return route("registry");
   if (file.includes("FsExplorer")) return route("files", { dir: "" });

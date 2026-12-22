@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useId, useMemo, useRef, useState } from "react";
 import { announce, useEscape, useFocusTrap } from "../a11y";
-import { focusGridWhenReady } from "../commands/builtin";
 import { fuzzyMatchIndexes } from "../commands/fuzzy";
+import { focusGridWhenReady } from "../commands/paneFocus";
 import { disabledReasonOf, useCommandContext, useCommands } from "../commands/registry";
 import { Icon, isIconName } from "../icons";
 import { keyLabel } from "../shortcuts";

@@ -6,6 +6,7 @@ import { runDisplayName } from "../app/collections";
 import { CommandButton } from "../commands/CommandButton";
 import { StatusBadge, statusLabel } from "../components/Badge";
 import { MenuButton } from "../components/MenuButton";
+import { formatCount } from "../features/grid/gridUtils";
 import "../components/status.css";
 import { Icon } from "../icons";
 import { serializeRoute } from "../router";
@@ -33,8 +34,6 @@ export function formatElapsed(ms: number): string {
 /** Heartbeat age after which a running run reads "응답 없음" (the server's `stale` threshold). */
 export const STALE_HEARTBEAT_MS = 90_000;
 
-const n = (value: number) => value.toLocaleString("ko-KR");
-
 /**
  * Run-plan progress (R4 V1): "그룹 7/23 · 태스크 19/36 · 실행 중: 이벤트 로그(12,340행) · 건너뜀 3".
  * `groups` / `tasks` of `plan_counts` are totals; the rest are task counts. The finished-group
@@ -47,8 +46,8 @@ export function planProgressText(progress: RunWithProgress["progress"]): string 
   if (typeof counts.groups === "number") {
     parts.push(
       typeof counts.groups_done === "number"
-        ? `그룹 ${n(counts.groups_done)}/${n(counts.groups)}`
-        : `그룹 ${n(counts.groups)}`,
+        ? `그룹 ${formatCount(counts.groups_done)}/${formatCount(counts.groups)}`
+        : `그룹 ${formatCount(counts.groups)}`,
     );
   }
   const finished =
@@ -57,14 +56,16 @@ export function planProgressText(progress: RunWithProgress["progress"]): string 
     (counts.failed ?? 0) +
     (counts.skipped ?? 0) +
     (counts.cancelled ?? 0);
-  parts.push(`태스크 ${n(finished)}/${n(counts.tasks)}`);
+  parts.push(`태스크 ${formatCount(finished)}/${formatCount(counts.tasks)}`);
   const current = (progress?.current ?? []).slice(0, 3);
   if (current.length) {
     parts.push(
       `실행 중: ${current
         .map((task) => {
           const label = task.label || task.task;
-          return typeof task.rows_so_far === "number" ? `${label}(${n(task.rows_so_far)}행)` : label;
+          return typeof task.rows_so_far === "number"
+            ? `${label}(${formatCount(task.rows_so_far)}행)`
+            : label;
         })
         .join(", ")}`,
     );
@@ -73,9 +74,9 @@ export function planProgressText(progress: RunWithProgress["progress"]): string 
       `실행 중: ${progress.running.slice(0, 3).join(", ")}${progress.running.length > 3 ? " 외" : ""}`,
     );
   }
-  if (counts.skipped) parts.push(`건너뜀 ${n(counts.skipped)}`);
-  if (counts.cancelled) parts.push(`취소 ${n(counts.cancelled)}`);
-  if (counts.failed) parts.push(`실패 ${n(counts.failed)}`);
+  if (counts.skipped) parts.push(`건너뜀 ${formatCount(counts.skipped)}`);
+  if (counts.cancelled) parts.push(`취소 ${formatCount(counts.cancelled)}`);
+  if (counts.failed) parts.push(`실패 ${formatCount(counts.failed)}`);
   return parts.join(" · ");
 }
 
@@ -91,7 +92,7 @@ export function staleText(run: RunWithProgress, now: number): string {
   if (!stale) return "";
   if (!Number.isFinite(age)) return "응답 없음";
   const minutes = Math.max(1, Math.floor(age / 60_000));
-  return `응답 없음 · 마지막 신호 ${n(minutes)}분 전`;
+  return `응답 없음 · 마지막 신호 ${formatCount(minutes)}분 전`;
 }
 
 /** Plain-language progress line for a run (also the live-region sentence). */

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { focusGridWhenReady } from "../../commands/builtin";
+import { focusGridWhenReady } from "../../commands/paneFocus";
 import type { Command } from "../../contracts/command";
 import { useAppStore } from "../../state/store";
 import { navigate, registerCommand } from "./adapter";

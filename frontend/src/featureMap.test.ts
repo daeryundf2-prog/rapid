@@ -156,7 +156,7 @@ it("discovers the column resize handle and all five operable panel separators", 
   });
   const separators = Object.values(features).filter(
     ({ context, selector }) =>
-      context?.startsWith("shell/Layout.tsx#") && "role" in selector && selector.role === "separator",
+      context?.startsWith("shell/panes.tsx#") && "role" in selector && selector.role === "separator",
   );
   expect(separators).toHaveLength(5);
   for (const feature of separators)
