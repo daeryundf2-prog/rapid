@@ -277,7 +277,7 @@ _KNOWN_CATEGORY_EXTENSIONS = frozenset(
 )
 
 
-FileClassification = tuple[list[str], dict[str, list[str]], str | None]  # categories, reasons, magic id
+FileClassification = tuple[list[str], dict[str, list[str]], str | None]
 
 
 def classify_file_categories(

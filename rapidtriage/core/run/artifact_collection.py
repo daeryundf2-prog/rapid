@@ -58,7 +58,7 @@ from .stage_reuse import (
     output_decoder_history,
 )
 
-CollectionOutcome = tuple[dict[str, object], str, str, int]  # payload, started_at, completed_at, duration_ms
+CollectionOutcome = tuple[dict[str, object], str, str, int]
 
 
 class _QueuedKind(NamedTuple):
@@ -425,6 +425,7 @@ class _ArtifactStage:
 
 
 def _failed_collection(kind: str, input_root: InputRoot, exc: Exception) -> CollectionOutcome:
+    """``(payload, started_at, completed_at, duration_ms)`` of a provider that raised."""
     failed_at = dt.datetime.now(dt.timezone.utc).isoformat()
     return isolated_parser_error_payload(kind, input_root=input_root, exc=exc), failed_at, failed_at, 0
 
