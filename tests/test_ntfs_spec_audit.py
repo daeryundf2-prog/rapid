@@ -566,5 +566,20 @@ class LogFilePageTests(unittest.TestCase):
         self.assertEqual((rows, scan.corrupt_pages), ([("two.txt", None), ("three.txt", None)], 1))
 
 
+class LogFileInventoryTests(unittest.TestCase):
+    def inventory(self, blob: bytes) -> dict[str, object]:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "$LogFile").write_bytes(blob)
+            return next(iter(filesystem.logfile.collect_ntfs_logfile_artifacts(Path(tmp)))).details
+
+    def test_scan_of_a_part_is_not_completed_and_counts_every_page(self) -> None:
+        """A $LogFile is 64 MiB on most volumes; the inventory reads the first 8 MiB."""
+        details = self.inventory(log.rstr_page(1) * 2 + (b"RCRD" + bytes(4092)) * 2_100)
+        self.assertEqual((details["scan_bytes"], details["scan_truncated"]), (8 * 1024 * 1024, True))
+        self.assertFalse(details["validation_checks"]["bounded_scan_completed"])
+        self.assertEqual(details["signature_counts"], [{"value": "log_record_page", "count": 2_046}, {"value": "restart_page", "count": 2}])
+        self.assertTrue(self.inventory(log.logfile())["validation_checks"]["bounded_scan_completed"])
+
+
 if __name__ == "__main__":
     unittest.main()

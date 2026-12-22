@@ -56,7 +56,7 @@ def build_ntfs_logfile_inventory_record(path: Path) -> ArtifactRecord:
         "source_file_readable": bool(blob),
         "has_logfile_name": is_native_logfile_path(path),
         "has_ntfs_log_signatures": has_log_signatures,
-        "bounded_scan_completed": len(blob) <= NTFS_LOGFILE_SCAN_LIMIT,
+        "bounded_scan_completed": stat_result.st_size <= len(blob),
         "transaction_page_profile_available": bool(page_profile["page_candidates"]),
         "path_operation_hints_available": bool(operation_hints),
         "timeline_join_hints_available": bool(path_candidates or operation_hints),
@@ -81,6 +81,7 @@ def build_ntfs_logfile_inventory_record(path: Path) -> ArtifactRecord:
             "timestamp": dt.datetime.fromtimestamp(stat_result.st_mtime, dt.timezone.utc).isoformat(),
             "timestamp_source": "ntfs_logfile_modified_at",
             "scan_bytes": len(blob),
+            "scan_truncated": stat_result.st_size > len(blob),
             "signature_counts": signature_scan["signature_counts"],
             "signature_offsets": signature_scan["signature_offsets"],
             "ntfs_logfile_page_profile": page_profile,
@@ -137,7 +138,7 @@ def ntfs_logfile_signature_scan(blob: bytes) -> dict[str, object]:
         if offsets:
             signature_offsets[label] = offsets
     return {
-        "signature_counts": [{"value": key, "count": len(value)} for key, value in sorted(signature_offsets.items())],
+        "signature_counts": [{"value": key, "count": blob.count(NTFS_LOGFILE_SIGNATURES[key])} for key in sorted(signature_offsets)],
         "signature_offsets": signature_offsets,
     }
 
