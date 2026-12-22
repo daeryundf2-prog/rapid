@@ -314,7 +314,8 @@ def _assumed_utc_candidates(timestamp: str, zone: dt.tzinfo) -> list[int] | None
     Each candidate round-trips: converted back into ``zone`` it is the same wall
     clock. One candidate on an ordinary day, none in a daylight-saving gap (the
     wall clock never existed) and two in a repeated hour, earlier first.
-    ``None`` when the timestamp is not a wall clock.
+    ``None`` when the timestamp is not a wall clock, or when its UTC instant is
+    outside years 1-9999.
     """
     wall = event_timestamp_utc_ticks(timestamp)
     if wall[0] is None or wall[1] != "iso-no-offset-assumed-utc":
@@ -326,8 +327,11 @@ def _assumed_utc_candidates(timestamp: str, zone: dt.tzinfo) -> list[int] | None
         offset = local.replace(tzinfo=zone, fold=fold).utcoffset()
         if offset is None:
             continue
-        instant = local - offset
-        back = instant.replace(tzinfo=dt.timezone.utc).astimezone(zone).replace(tzinfo=None)
+        try:
+            instant = local - offset
+            back = instant.replace(tzinfo=dt.timezone.utc).astimezone(zone).replace(tzinfo=None)
+        except OverflowError:
+            return None
         if back == local:
             candidates.add(wall[0] - int(offset.total_seconds()) * FILETIME_TICKS_PER_SECOND)
     return sorted(candidates)

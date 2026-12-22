@@ -8,9 +8,9 @@ import os
 import re
 from collections.abc import Mapping
 from email.message import EmailMessage
-from email.utils import parsedate_to_datetime
 from pathlib import Path
 
+from ...core.mail_decoding import parse_mail_date, part_text, unknown_charset
 from ...core.models import ArtifactRecord
 from ...core.triage_rules.email import folder_is_deleted
 from .calendar import parse_ics_events, parse_vcards
@@ -60,20 +60,19 @@ def mime_attachments(message: EmailMessage) -> list[dict[str, object]]:
 
 
 def mbox_message(message: EmailMessage, *, folder: str, deleted: str) -> dict[str, object]:
-    html = False
+    body, charset, html = "", "", False
     try:
         body_part = message.get_body(preferencelist=("plain", "html"))
-        body = body_part.get_content() if body_part is not None else ""
-        html = body_part is not None and body_part.get_content_type() == "text/html"
+        if body_part is not None:
+            charset = unknown_charset(body_part)
+            body = part_text(body_part)
+            html = body_part.get_content_type() == "text/html"
     except (LookupError, ValueError, AttributeError):
         body = ""
     attachments = mime_attachments(message)
-    date_text = str(header_text(message, "Date") or "")
+    date_text = header_text(message, "Date")
     status = str(header_text(message, "Status") or "") + str(header_text(message, "X-Status") or "")
-    try:
-        parsed = parsedate_to_datetime(date_text) if date_text else None
-    except (TypeError, ValueError, IndexError):
-        parsed = None
+    parsed = parse_mail_date(date_text) if date_text else None
     sender = str(header_text(message, "From") or "")
     return {
         "from": sender,
@@ -98,6 +97,7 @@ def mbox_message(message: EmailMessage, *, folder: str, deleted: str) -> dict[st
         "attachments": attachments,
         "deleted_state": deleted,
         **body_fields(str(body), html=html),
+        **({"body_unknown_charsets": [charset]} if charset else {}),
     }
 
 

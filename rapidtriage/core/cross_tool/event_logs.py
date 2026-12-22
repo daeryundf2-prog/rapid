@@ -90,7 +90,10 @@ def evtx_timestamp_identity(value: object) -> str:
     if parsed.tzinfo is None:
         # EvtxECmd writes FILETIME-derived UTC without a timezone suffix.
         parsed = parsed.replace(tzinfo=dt.timezone.utc)
-    return parsed.astimezone(dt.timezone.utc).strftime("%Y%m%dT%H%M%S.%f")
+    try:
+        return parsed.astimezone(dt.timezone.utc).strftime("%Y%m%dT%H%M%S.%f")
+    except OverflowError:
+        return normalize_key(text)
 
 
 def evtx_event_data_fields(row: Mapping[str, object]) -> dict[str, str]:

@@ -93,6 +93,7 @@ def contact_record(card: Mapping[str, object], *, base: Mapping[str, object], fo
             "phones": phones[:10],
             "organization": str(card.get("organization") or ""),
             "title": str(card.get("title") or ""),
+            **({"name_prefix": str(card["name_prefix"])} if card.get("name_prefix") else {}),
             "folder": folder,
             "export_item": item,
         },
@@ -120,6 +121,7 @@ def attachment_record(attachment: Mapping[str, object], message: Mapping[str, ob
             "folder": message.get("folder", ""),
             "deleted_state": message.get("deleted_state", ""),
             "export_item": message.get("export_item", ""),
+            **{key: value for key, value in attachment.items() if key.startswith("enclosed_")},
         },
     )
 
@@ -194,7 +196,8 @@ def recipient_blocks(text: str) -> list[dict[str, str]]:
 
 
 def recipient_lists(text: str) -> dict[str, list[str]]:
-    lists: dict[str, list[str]] = {"to": [], "cc": [], "bcc": []}
+    """People of ``Recipients.txt`` by kind; ``originator`` is the sender, whom Outlook may also list there."""
+    lists: dict[str, list[str]] = {"to": [], "cc": [], "bcc": [], "originator": []}
     for block in recipient_blocks(text):
         candidates = [block.get(label, "") for label in ("smtp address", "email address", "recipient email address", "recipient smtp address")]
         address = next((value for value in candidates if "@" in value), "") or next((value for value in candidates if value), "")
@@ -203,7 +206,7 @@ def recipient_lists(text: str) -> dict[str, list[str]]:
         if not entry:
             continue
         kind = first_value(block, "recipient type", "type").lower()
-        key = "cc" if kind in ("cc", "2") else "bcc" if kind in ("bcc", "3") else "to"
+        key = "cc" if kind in ("cc", "2") else "bcc" if kind in ("bcc", "3") else "originator" if kind in ("originator", "0") else "to"
         lists[key].append(entry)
     return lists
 

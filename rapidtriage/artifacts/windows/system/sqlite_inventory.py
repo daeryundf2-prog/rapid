@@ -350,7 +350,10 @@ def normalize_sqlite_time_value(value: object) -> dict[str, object]:
         # No offset in the source: the source timezone is unknown, so the value
         # is kept as written (never shifted by the analysis host's timezone).
         return {"iso8601": moment.isoformat(), "parse_status": "iso8601-naive", "timezone": "unknown"}
-    return {"iso8601": moment.astimezone(dt.timezone.utc).isoformat(), "parse_status": "iso8601", "timezone": "utc"}
+    try:
+        return {"iso8601": moment.astimezone(dt.timezone.utc).isoformat(), "parse_status": "iso8601", "timezone": "utc"}
+    except OverflowError:
+        return {"iso8601": None, "parse_status": "iso8601-out-of-range"}
 
 
 def parse_numeric_timestamp(text: str) -> dict[str, object] | None:

@@ -7,7 +7,7 @@ import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 
-from ..docs import SUPPORTED_DOC_EXTS, extract_text
+from ..docs import SUPPORTED_DOC_EXTS, document_text_notice, extract_text
 from ..source_paths import is_relative_to
 from .citation import build_source_locator
 from .constants import (
@@ -26,7 +26,9 @@ def build_source_read_preview(source_path: Path, *, max_chars: int, hex_bytes: i
     if suffix in SUPPORTED_DOC_EXTS:
         try:
             text = extract_text(source_path, suffix.lstrip("."))
-            return text_preview_payload(text, max_chars=max_chars, strategy="document-text-extract")
+            payload = text_preview_payload(text, max_chars=max_chars, strategy="document-text-extract")
+            notice = document_text_notice(source_path, suffix.lstrip("."))
+            return {**payload, "truncated": True, "message": notice} if notice else payload
         except Exception as exc:
             return {
                 "preview_type": "error",

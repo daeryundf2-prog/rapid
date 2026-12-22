@@ -35,6 +35,7 @@ from .mail_text import (
     _extract_eml_text,
     _extract_mbox_text,
     _strip_markup,
+    mbox_text_notice,
 )
 from .office_text import _extract_office_open_xml_text, _extract_open_document_text
 from .pdf_rtf_text import _extract_pdf_text, _extract_rtf_text
@@ -84,6 +85,13 @@ def _extract_document_text(path: Path, kind: str, *, max_input_bytes: int) -> Do
         effective = HANCOM_OOXML_KINDS.get(kind, kind)
         text = extract_text(path, effective, max_input_bytes=max_input_bytes)
         return finalize_document_text(text, method=f"{effective}-xml")
+    if kind == "mbox":
+        text, unread = _extract_mbox_text(path)
+        result = finalize_document_text(text, method="mbox-text")
+        notice = mbox_text_notice(unread)
+        if not notice:
+            return result
+        return replace(result, reason=f"{result.reason}; {notice}" if result.reason else notice, warnings=[*result.warnings, notice])
     text = extract_text(path, kind, max_input_bytes=max_input_bytes)
     return finalize_document_text(text, method=f"{kind}-text")
 
@@ -162,7 +170,7 @@ def _extract_text(
     if kind == "eml":
         return _extract_eml_text(path), False
     if kind == "mbox":
-        return _extract_mbox_text(path), False
+        return _extract_mbox_text(path)[0], False
     if kind in {"msg", "ost", "pst"}:
         return _extract_bounded_container_text(path), False
     if kind in HTML_EXTS:

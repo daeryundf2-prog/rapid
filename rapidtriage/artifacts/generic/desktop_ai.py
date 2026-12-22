@@ -155,7 +155,7 @@ def collect_desktop_ai_conversation_candidates(
                         "product_hint": product,
                         "source_table": table_name,
                         "source_index": emitted - 1,
-                        "rowid": row["rowid"],
+                        "rowid": row["__rapid_rowid__"],
                         "role_hint": role_hint,
                         "direction": direction,
                         "conversation_id_hint": conversation_hint,

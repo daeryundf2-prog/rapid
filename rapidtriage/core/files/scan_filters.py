@@ -57,7 +57,10 @@ def parse_modified_bound(value: str | None) -> dt.datetime | None:
     except ValueError as exc:
         raise FileScanError(f"invalid ISO timestamp: {value}") from exc
     if parsed.tzinfo is not None:
-        return parsed.astimezone().replace(tzinfo=None)
+        try:
+            return parsed.astimezone().replace(tzinfo=None)
+        except (OverflowError, OSError) as exc:
+            raise FileScanError(f"ISO timestamp out of range: {value}") from exc
     return parsed
 
 

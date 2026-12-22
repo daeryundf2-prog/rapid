@@ -73,7 +73,10 @@ def epoch_to_iso(value: object) -> str | None:
                 return None
             if moment.tzinfo is None:
                 moment = moment.replace(tzinfo=dt.timezone.utc)
-            return moment.astimezone(dt.timezone.utc).isoformat()
+            try:
+                return moment.astimezone(dt.timezone.utc).isoformat()
+            except OverflowError:
+                return None
     if not isinstance(value, (int, float)):
         return None
     earliest, latest = PLAUSIBLE_UNIX_SECONDS

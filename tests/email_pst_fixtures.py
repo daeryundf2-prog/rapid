@@ -146,7 +146,7 @@ def write_pffexport_tree(export_dir: Path, stem: str = "mailbox") -> Path:
         {
             "Contact.txt": (
                 "File under:\t\tLee, Bob\nGiven name:\t\tBob\nSurname:\t\tLee\nEmail address 1:\tbob@example.com\n"
-                "Business phone number:\t+82-2-555-0100\nMobile phone number:\t010-5555-0101\nCompany name:\t\tExample Corp\nTitle:\t\t\t과장\n"
+                "Business phone number:\t+82-2-555-0100\nMobile phone number:\t010-5555-0101\nCompany name:\t\tExample Corp\nJob title:\t\t과장\n"
             )
         },
     )

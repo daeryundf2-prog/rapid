@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from .constants import (
     DST_TZ_RULES,
     EXPORT_ITEM_LIMIT,
+    FIXED_TZ_FIRST_YEAR,
     FIXED_TZ_OFFSETS,
     ICS_EVENT_LIMIT,
     WINDOWS_TZ_NAMES,
@@ -60,6 +61,18 @@ def unescape_text(value: str) -> str:
     return re.sub(r"\\([\\;,nN])", lambda match: "\n" if match.group(1) in "nN" else match.group(1), value)
 
 
+def text_components(value: str) -> list[str]:
+    """Unescaped fields of a compound value (N, ORG); ``\\;`` is text, not a separator (RFC 6350 3.4)."""
+    parts: list[str] = []
+    start = 0
+    for match in re.finditer(r"\\.|;", value):
+        if match.group() == ";":
+            parts.append(unescape_text(value[start : match.start()]))
+            start = match.end()
+    parts.append(unescape_text(value[start:]))
+    return parts
+
+
 def _nth_sunday(year: int, month: int, nth: int) -> dt.date:
     first = dt.date(year, month, 1)
     return first + dt.timedelta(days=(6 - first.weekday()) % 7 + 7 * (nth - 1))
@@ -76,6 +89,8 @@ def fallback_utc_offset(zone: str, wall: dt.datetime) -> dt.timedelta | None:
     Ambiguous / skipped hours resolve like ``zoneinfo`` with ``fold=0``.
     """
     if zone in FIXED_TZ_OFFSETS:
+        if wall.year < FIXED_TZ_FIRST_YEAR.get(zone, 0):
+            return None
         return dt.timedelta(minutes=FIXED_TZ_OFFSETS[zone])
     rule = DST_TZ_RULES.get(zone)
     if rule is None:
@@ -100,6 +115,7 @@ def parse_ics_time(value: str, params: Mapping[str, str]) -> tuple[str, bool, st
 
     UTC ``Z`` -> ISO Z; TZID -> UTC via zoneinfo, else via the built-in offset table; a TZID that
     cannot be converted keeps the local wall time (no ``Z``) with status ``unconverted``.
+    A leap second (``235960``) reads as second 59 (RFC 5545 3.3.12).
     """
     text = value.strip()
     if params.get("VALUE", "").upper() == "DATE" or re.fullmatch(r"\d{8}", text):
@@ -107,7 +123,7 @@ def parse_ics_time(value: str, params: Mapping[str, str]) -> tuple[str, bool, st
             return dt.datetime.strptime(text[:8], "%Y%m%d").date().isoformat(), True, "", "all-day"
         except ValueError:
             return "", True, "", ""
-    match = re.fullmatch(r"(\d{8})T(\d{6})(Z?)", text)
+    match = re.fullmatch(r"(\d{8})T(\d{6})(Z?)", re.sub(r"60(Z?)$", r"59\1", text))
     if not match:
         return "", False, "", ""
     try:
@@ -123,12 +139,15 @@ def parse_ics_time(value: str, params: Mapping[str, str]) -> tuple[str, bool, st
     try:
         from zoneinfo import ZoneInfo
 
-        return iso(moment.replace(tzinfo=ZoneInfo(zone))), False, tzid, "converted"
+        converted = iso(moment.replace(tzinfo=ZoneInfo(zone)))
+        if converted:
+            return converted, False, tzid, "converted"
     except (ImportError, ValueError, KeyError, OSError):
         pass
     offset = fallback_utc_offset(zone, moment)
-    if offset is not None:
-        return iso(moment.replace(tzinfo=dt.timezone(offset))), False, tzid, "converted-offset-table"
+    converted = iso(moment.replace(tzinfo=dt.timezone(offset))) if offset is not None else ""
+    if converted:
+        return converted, False, tzid, "converted-offset-table"
     return moment.isoformat(), False, f"{tzid} (변환 안 함)", "unconverted"
 
 
@@ -222,14 +241,14 @@ def parse_vcards(text: str, *, limit: int = EXPORT_ITEM_LIMIT) -> list[dict[str,
             if name == "FN":
                 current["display_name"] = unescape_text(value)
             elif name == "N" and not current.get("display_name"):
-                parts = [unescape_text(part) for part in value.split(";")]
+                parts = text_components(value)
                 current["display_name"] = " ".join(part for part in (parts[1:2] + parts[:1]) if part)
             elif name == "EMAIL":
                 current["emails"].append(value.strip())  # type: ignore[union-attr]
             elif name == "TEL":
                 current["phones"].append(re.sub(r"^tel:", "", value.strip(), flags=re.IGNORECASE))  # type: ignore[union-attr]
             elif name == "ORG":
-                current["organization"] = unescape_text(value).replace(";", " ").strip()
+                current["organization"] = " ".join(text_components(value)).strip()
             elif name == "TITLE":
                 current["title"] = unescape_text(value)
     return cards

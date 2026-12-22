@@ -7,9 +7,10 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Iterator, Mapping
-from email.utils import getaddresses, parseaddr, parsedate_to_datetime
+from email.utils import getaddresses, parseaddr
 from typing import NamedTuple
 
+from ..mail_decoding import parse_mail_date
 from .base import (
     FlagContext,
     RowRef,
@@ -127,10 +128,7 @@ def received_times(row: RowView) -> list[dt.datetime]:
     for line in re.split(r"\n(?=\S)|\r?\n(?=from\s)", header(row, "Received")):
         if ";" not in line:
             continue
-        try:
-            moment = parsedate_to_datetime(line.rsplit(";", 1)[1].strip())
-        except (TypeError, ValueError, IndexError):
-            continue
+        moment = parse_mail_date(line.rsplit(";", 1)[1].strip())
         if moment is not None:
             times.append(moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc))
     return times
@@ -140,12 +138,9 @@ def header_date(row: RowView) -> dt.datetime | None:
     text = header(row, "Date")
     if not text:
         return None
-    try:
-        moment = parsedate_to_datetime(text)
-    except (TypeError, ValueError, IndexError):
-        return parse_time(text)  # ISO-8601 (normalised PST rows)
+    moment = parse_mail_date(text)
     if moment is None:
-        return None
+        return parse_time(text)  # ISO-8601 (normalised PST rows)
     return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
 
 
@@ -571,7 +566,11 @@ class ExternalBulkAttachments(Rule):
                 continue
             external = sorted({target for target in fact.targets if org_domain(target.rsplit("@", 1)[-1]) != owner_org})
             if external:
-                days[(fact.mailbox, (fact.moment + offset).date())].append((fact.ref, fact.count, external))
+                try:
+                    day = (fact.moment + offset).date()
+                except OverflowError:
+                    day = fact.moment.date()
+                days[(fact.mailbox, day)].append((fact.ref, fact.count, external))
         threshold = int(self.param("min_attachments", 10))
         for (_mailbox, day), items in days.items():
             total = sum(count for _ref, count, _external in items)

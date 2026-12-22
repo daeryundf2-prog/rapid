@@ -230,11 +230,15 @@ def normalize_web_log_time(row: Mapping[str, str]) -> dict[str, object]:
                     "parse_status": "json-iso8601-zone-undetermined",
                 }
             return {"raw": time_value, "iso8601": moment.astimezone(dt.timezone.utc).isoformat(), "parse_status": "json-iso8601"}
+        except OverflowError:
+            return {"raw": time_value, "iso8601": None, "parse_status": "json-iso8601-out-of-range"}
         except ValueError:
             pass
         try:
             moment = dt.datetime.strptime(time_value, "%d/%b/%Y:%H:%M:%S %z")
             return {"raw": time_value, "iso8601": moment.astimezone(dt.timezone.utc).isoformat(), "parse_status": "apache-nginx-offset"}
+        except OverflowError:
+            return {"raw": time_value, "iso8601": None, "parse_status": "apache-nginx-out-of-range"}
         except ValueError:
             return {"raw": time_value, "iso8601": None, "parse_status": "apache-nginx-unrecognized"}
     return {"raw": "", "iso8601": None, "parse_status": "missing"}

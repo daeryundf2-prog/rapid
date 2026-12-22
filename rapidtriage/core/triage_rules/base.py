@@ -329,7 +329,10 @@ def parse_time(value: object) -> dt.datetime | None:
         moment = moment.replace(tzinfo=dt.timezone.utc)
     if moment.year < 1971:
         return None  # 1601/1970 placeholders are "no time"
-    return moment.astimezone(dt.timezone.utc)
+    try:
+        return moment.astimezone(dt.timezone.utc)
+    except OverflowError:
+        return None
 
 
 def parse_local_time(value: object) -> dt.datetime | None:
