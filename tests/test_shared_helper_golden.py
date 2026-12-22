@@ -168,7 +168,7 @@ class HashedSnapshotTests(unittest.TestCase):
                 def small_snapshot(source: Path, **options: object):
                     return _shared.hashed_snapshot(source, **{"memory_limit": 1024, **options})
 
-                with mock.patch.object(android, "hashed_snapshot", small_snapshot):
+                with mock.patch.object(android.records, "hashed_snapshot", small_snapshot):
                     record = android.build_apk_record(path)
             self.assertEqual(record.details["hashes"]["sha256"], hashlib.sha256(data).hexdigest())
 
