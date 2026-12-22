@@ -1,4 +1,4 @@
-/** WHY: covers the model's seven artifact-activity grid columns (시각·사용자·행위·대상·앱·직접·근거). */
+/** WHY: covers the artifact-activity grid columns (시각·사용자·행위·대상·앱·직접·근거·참고 시각). */
 import { describe, expect, it } from "vitest";
 import {
   directInferredChipText,
@@ -32,7 +32,7 @@ const INFERRED_SID_ROW: UserActivityRow = {
 };
 
 describe("사용자 행위 column set", () => {
-  it("declares the model's seven columns in order", () => {
+  it("declares the columns in order", () => {
     expect(USER_ACTIVITY_COLUMNS.map((col) => col.id)).toEqual([
       "time",
       "user",
@@ -41,6 +41,7 @@ describe("사용자 행위 column set", () => {
       "app",
       "direct",
       "basis",
+      "other_time",
     ]);
     expect(USER_ACTIVITY_COLUMNS.map((col) => col.header)).toEqual([
       "시각",
@@ -50,6 +51,7 @@ describe("사용자 행위 column set", () => {
       "앱",
       "직접/추정",
       "근거",
+      "참고 시각",
     ]);
   });
 
@@ -62,6 +64,7 @@ describe("사용자 행위 column set", () => {
     const column = USER_ACTIVITY_COLUMNS.find((col) => col.id === "direct")!;
     expect(column.text(DIRECT_ROW, "UTC")).toBe("직접");
     expect(column.text(INFERRED_SID_ROW, "UTC")).toBe("추정");
+    expect(column.text({ ...INFERRED_SID_ROW, user: "", user_sid: null }, "UTC")).toBe("미상");
   });
 
   it("근거 column shows the attribution basis text", () => {
@@ -76,6 +79,20 @@ describe("사용자 행위 column set", () => {
     expect(column.text({ ...DIRECT_ROW, time: "" }, "UTC")).toBe("");
   });
 
+  it("참고 시각 column names whose time it shows and stays apart from 시각", () => {
+    const row = {
+      ...DIRECT_ROW,
+      time: "",
+      other_time: "2020-01-01T00:00:00Z",
+      other_time_label: "대상 파일 수정 시각",
+    };
+    const other = USER_ACTIVITY_COLUMNS.find((col) => col.id === "other_time")!;
+    const time = USER_ACTIVITY_COLUMNS.find((col) => col.id === "time")!;
+    expect(other.text(row, "UTC")).toMatch(/^대상 파일 수정 시각 2020-01-01 00:00:00/);
+    expect(time.text(row, "UTC")).toBe("");
+    expect(other.text(DIRECT_ROW, "UTC")).toBe("");
+  });
+
   it("사용자 cell tooltip shows the raw SID when the row's name did not resolve", () => {
     expect(userCellTooltip(INFERRED_SID_ROW)).toContain("S-1-5-21-9-9-9-9999");
     expect(userCellTooltip(DIRECT_ROW)).toBe("alice");
@@ -86,5 +103,6 @@ describe("직접/추정 chip text", () => {
   it("formats as '직접 n / 추정 n'", () => {
     expect(directInferredChipText(3, 1)).toBe("직접 3 / 추정 1");
     expect(directInferredChipText(0, 0)).toBe("직접 0 / 추정 0");
+    expect(directInferredChipText(3, 1, 2)).toBe("직접 3 / 추정 1 / 미상 2");
   });
 });

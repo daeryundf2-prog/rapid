@@ -39,6 +39,7 @@ export function UserActivityPane() {
   });
 
   const rowList = rows.data?.rows ?? [];
+  const total = rows.data?.total ?? 0;
 
   if (!runId) return null;
 
@@ -71,7 +72,7 @@ export function UserActivityPane() {
               {item.label}
               <span className="derived-tab-count">{item.count.toLocaleString("ko-KR")}</span>
               {" · "}
-              {directInferredChipText(item.direct_count, item.inferred_count)}
+              {directInferredChipText(item.direct_count, item.inferred_count, item.unknown_count)}
             </button>
           ))}
         </nav>
@@ -80,6 +81,12 @@ export function UserActivityPane() {
         <div className="derived-error-banner" data-testid="user-activity-error">
           <ErrorState message={errorMessages.join(" · ")} onRetry={retryErrors} />
         </div>
+      ) : null}
+      {total > rowList.length ? (
+        <p className="derived-hint" data-testid="user-activity-cut">
+          전체 {total.toLocaleString("ko-KR")}행 중 처음 {rowList.length.toLocaleString("ko-KR")}행만
+          표시합니다.
+        </p>
       ) : null}
       <ReadOnlyGrid
         aria-label="사용자 행위 표"
