@@ -12,6 +12,12 @@ from rapidtriage.artifacts.email.sources import emlx_trailer_metadata
 from rapidtriage.artifacts.mobile.collector.ios_sources import (
     collect_ios_plist_metadata,
 )
+from rapidtriage.artifacts.mobile.correlation.actors import (
+    build_unified_contact_call_sms_view,
+)
+from rapidtriage.artifacts.mobile.correlation.media_timeline import (
+    build_mobile_timeline_correlation_profile,
+)
 from rapidtriage.artifacts.mobile.detect import detect_artifact_type
 from rapidtriage.artifacts.mobile.helpers import normalize_keys
 from rapidtriage.artifacts.mobile.normalize import normalize_mobile_row
@@ -90,6 +96,26 @@ class MobileRowAttributionTests(unittest.TestCase):
                 path.write_bytes(data)
                 self.assertEqual(collect_ios_plist_metadata(path).details["timestamp"], "2024-01-01T12:00:00+00:00")
                 self.assertEqual(emlx_trailer_metadata(data)["trailer_metadata"]["Last Backup Date"], "2024-01-01T12:00:00+00:00")
+
+    def test_actors_and_timeline_follow_the_clock_and_not_the_spelling(self) -> None:
+        """RFC 3339 section 5.1: times sort as text only when they share one offset. A name is no phone number and a JID
+        (XMPP address, RFC 7622) no mail address."""
+        def message(number: int, timestamp: str, sender: str) -> dict[str, object]:
+            return {"artifact_type": "mobile-message", "message_id": str(number), "timestamp": timestamp, "sender": sender, "participants": [sender]}
+
+        early, late = "2024-01-01T09:00:00+09:00", "2024-01-01T01:00:00+00:00"
+        calls = [{"artifact_type": "mobile-call", "timestamp": "1/10/2023 3:04:05 PM(UTC+0)", "phone_number": "+8210"},
+                 {"artifact_type": "mobile-call", "timestamp": late, "phone_number": "", "contact_name": "Lee"}]
+        messages = [message(2, late, "+8210"), message(1, early, "+8210"), message(3, late, "Kim"),
+                    message(4, late, "8210@s.whatsapp.net"), message(5, late, "kim@example.com")]
+        actors = {row["actor"]: row for row in build_unified_contact_call_sms_view(messages, [], calls)}
+        self.assertEqual((actors["+8210"]["first_seen_at"], actors["+8210"]["last_seen_at"]), (early, late))
+        found = {name: (row["phones"], row["emails"]) for name, row in actors.items()}
+        self.assertEqual(found, {"+8210": (["+8210"], []), "Kim": ([], []), "Lee": ([], []), "8210@s.whatsapp.net": ([], []),
+                                 "kim@example.com": ([], ["kim@example.com"])})
+        profile = build_mobile_timeline_correlation_profile(
+            message_rows=messages[:2], media_rows=[], contact_rows=[], call_rows=calls[:1], message_media_links=[])
+        self.assertEqual([event["message_id"] for event in profile["events"]], ["1", "2", ""])
 
 
 if __name__ == "__main__":

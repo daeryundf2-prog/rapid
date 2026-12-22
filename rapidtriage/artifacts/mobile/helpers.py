@@ -326,6 +326,30 @@ def first_value(row: Mapping[str, object], keys: Iterable[str]) -> object:
     return ""
 
 
+_PHONE_NUMBER_RE = re.compile(r"\+?[\d\s().-]{3,24}")
+
+
+def is_phone_number(value: str) -> bool:
+    return bool(_PHONE_NUMBER_RE.fullmatch(value)) and sum(character.isdigit() for character in value) >= 3
+
+
+def is_email_address(value: str) -> bool:
+    """An address of a person's mail account; a WhatsApp JID has the same shape but is no mail address."""
+    return bool(re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", value)) and not is_whatsapp_jid(value)
+
+
+def timestamp_order(value: str) -> float | None:
+    """Sort key of an ISO time (one without a zone counts as UTC); ``None`` for text that is no ISO time.
+
+    WHY: rows of the evidence carry different offsets and unparsed vendor text, whose spelling does not sort by time.
+    """
+    try:
+        moment = dt.datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return (moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)).timestamp()
+
+
 def first_truthy(*values: object) -> object:
     for value in values:
         if value:
