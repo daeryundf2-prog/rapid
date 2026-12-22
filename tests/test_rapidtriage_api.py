@@ -3337,7 +3337,7 @@ class RapidTriageApiTests(unittest.TestCase):
             paged_artifacts_response = client.get(f"/api/runs/{run_id}/artifacts", params={"offset": 0, "limit": 1})
 
             self.assertEqual(report_response.status_code, 200)
-            self.assertIn("rapidtriage run report", report_response.text)
+            self.assertIn("# Rapid 처리 결과 요약", report_response.text)
             self.assertEqual(artifacts_response.status_code, 200)
             self.assertIn("artifacts", artifacts_response.json())
             self.assertEqual(paged_artifacts_response.status_code, 200)
@@ -3837,7 +3837,7 @@ class RapidTriageApiTests(unittest.TestCase):
 
             report_download = restored_client.get(f"/api/runs/{run_id}/outputs/report/file")
             self.assertEqual(report_download.status_code, 200)
-            self.assertIn("rapidtriage run report", report_download.text)
+            self.assertIn("# Rapid 처리 결과 요약", report_download.text)
 
             delete_response = restored_client.delete(f"/api/runs/{run_id}")
             self.assertEqual(delete_response.status_code, 204)
