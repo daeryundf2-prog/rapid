@@ -48,6 +48,17 @@ def discover_e01_segments(source_path: Path) -> list[Path]:
     return sorted(candidates or [source_path], key=lambda path: candidates.get(path, 0))
 
 
+def _expects_next_segment(path: Path) -> bool:
+    """Whether an EWF version 1 segment ends with the section descriptor (76 bytes) of a ``next`` section."""
+    try:
+        with path.open("rb") as handle:
+            end = handle.seek(0, 2)
+            handle.seek(max(end - 76, 0))
+            return handle.read(5) == b"next\0"
+    except OSError:
+        return False
+
+
 def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
     segments = discover_e01_segments(source_path)
     numbers = [number for path in segments if (number := ewf_segment_number(path)) is not None]
@@ -59,6 +70,8 @@ def build_e01_segment_set_profile(source_path: Path) -> dict[str, object]:
             warnings.append(f"EWF split sequence appears to have missing segment numbers: {missing}")
         if min(numbers) != 1:
             warnings.append(f"EWF split sequence starts at {min(numbers)}; select the first segment or confirm earlier segments are absent.")
+    if _expects_next_segment(segments[-1]):
+        warnings.append(f"EWF split sequence has a missing segment after {segments[-1].name}: its last section is 'next', not 'done'.")
     if source_path.resolve() != segments[0].resolve():
         warnings.append(f"Selected segment is not the first discovered EWF segment: first={segments[0].name}")
     return {
