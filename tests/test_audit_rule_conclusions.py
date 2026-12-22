@@ -38,6 +38,7 @@ from rapidtriage.core.triage_rules.engine import (
     TriageInputs,
     run_triage_flags,
 )
+from rapidtriage.core.triage_rules.stage import limit_messages
 
 SECURITY = ("Security", "Microsoft-Windows-Security-Auditing")
 BASE = dt.datetime(2024, 5, 1, 10, 0, tzinfo=dt.timezone.utc)
@@ -516,6 +517,28 @@ class FileRuleTests(unittest.TestCase):
             archive.writestr("word/document.xml", f'<w:document xmlns:w="{w}"><w:body>{body}</w:body></w:document>')
         self.assertEqual(self.matched("a.docx", buffer.getvalue(), {"keyword": "password"}), ["r"])
         self.assertEqual(self.matched("a.docx", buffer.getvalue(), {"keyword": "wordend"}), [])
+
+class SimilarImageTests(unittest.TestCase):
+    @staticmethod
+    def image(folder: str, name: str, phash: int) -> dict[str, object]:
+        return {
+            "artifact_type": "media-image", "path": f"C:\\{folder}\\{name}.jpg",
+            "details": {"perceptual_hash": f"{phash:016x}", "width": 1000, "height": 800},
+        }
+
+    def test_many_copies_of_one_picture_are_still_reported(self) -> None:
+        """600 copies of one picture in two folders: more equal hashes than one comparison group (500) takes."""
+        rows = [self.image("a" if index % 2 else "b", f"p{index}", 0x0123456789ABCDEF) for index in range(600)]
+        flags, summary = run_rows({"media-image": rows})
+        self.assertEqual(len(flags.get("media.phash_dup_cross_folder", [])), 600)
+        self.assertEqual(summary["rule_limits"], {})
+
+    def test_images_left_out_of_the_comparison_are_counted(self) -> None:
+        """Different pictures sharing a hash band beyond the group size are not compared in that band: the summary says so."""
+        rows = [self.image("a", f"p{index}", (index + 1) * 0x9E3779B97F4A7C15 % (1 << 57) << 7) for index in range(600)]
+        _flags, summary = run_rows({"media-image": rows})
+        self.assertEqual(summary["rule_limits"]["media.phash_dup_cross_folder"], {"rows_not_fully_compared": 600, "max_bucket": 500})
+        self.assertEqual(limit_messages(summary), ["비교 대상이 많아 일부만 비교한 규칙: media.phash_dup_cross_folder 600행"])
 
 
 if __name__ == "__main__":

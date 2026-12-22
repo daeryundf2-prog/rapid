@@ -61,6 +61,7 @@ SUMMARY_STATE_KEYS = (
     "rows_scanned",
     "skipped_sources",
     "suppressed",
+    "rule_limits",
     "rule_errors",
     "elapsed_s",
     "limitation",
@@ -90,6 +91,20 @@ def _remove_older_generations(root: Path, *, keep: str) -> None:
     for child in children:
         if child.name != keep and (child.name == RUN_STAGE_ANALYSIS_PREFIX or child.name.startswith(f"{RUN_STAGE_ANALYSIS_PREFIX}-")):
             shutil.rmtree(child, ignore_errors=True)
+
+
+def limit_messages(summary: Mapping[str, object]) -> list[str]:
+    """What the rules left out: flags over the cap and rows a rule did not compare."""
+    messages: list[str] = []
+    suppressed = summary.get("suppressed")
+    if isinstance(suppressed, Mapping) and suppressed:
+        listed = ", ".join(f"{rule_id} {count}건" for rule_id, count in sorted(suppressed.items()))
+        messages.append(f"특이사항 상한을 넘어 표시하지 않음: {listed}")
+    limits = summary.get("rule_limits")
+    if isinstance(limits, Mapping) and limits:
+        listed = ", ".join(f"{rule_id} {entry['rows_not_fully_compared']}행" for rule_id, entry in sorted(limits.items()))
+        messages.append(f"비교 대상이 많아 일부만 비교한 규칙: {listed}")
+    return messages
 
 
 def run_triage_stage(
@@ -160,6 +175,7 @@ def run_triage_stage(
     }
     errors = summary.get("rule_errors") if isinstance(summary.get("rule_errors"), Mapping) else {}
     messages = [f"특이사항 규칙 오류 {len(errors)}종(요약의 rule_errors 참조)"] if errors else []
+    messages.extend(limit_messages(summary))
     coverage = summary.get("coverage") if isinstance(summary.get("coverage"), Mapping) else {}
     if summary.get("status") == "partial":
         incomplete = ", ".join(str(kind) for kind in coverage.get("incomplete") or [])

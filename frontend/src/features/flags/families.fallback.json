@@ -1,5 +1,5 @@
 {
- "version": "ed7227434c3f9c68",
+ "version": "9d84b8a2262bd980",
  "families": [
   {
    "id": "sam-account",
@@ -20332,7 +20332,7 @@
     "https://exiftool.org/forum/index.php?msg=85494",
     "https://exiftool.org/TagNames/Composite.html"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "max_distance": 8,
