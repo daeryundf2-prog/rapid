@@ -13,7 +13,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
-from .report_markdown import markdown_code, markdown_text
+from .. import __version__
+from .report_markdown import CONTROL_PICTURES, markdown_code, markdown_text
+from .source_handling import NOT_RECORDED, source_handling_lines
 
 TEMPLATE_ID = "korean-expert"
 
@@ -21,6 +23,16 @@ TEMPLATE_ID = "korean-expert"
 def _text(value: object, default: str = "미기재") -> str:
     text = str(value or "").strip()
     return text or default
+
+
+def _cell(value: object) -> str:
+    """Text of one table cell: a ``|`` or a line break of the value must not end the cell."""
+    return markdown_text(str(value).translate(CONTROL_PICTURES)).replace("|", "\\|")
+
+
+def _code_cell(value: object) -> str:
+    """Code span of a cell; a value with ``|`` is written as escaped text, which every reader of the markdown decodes alike."""
+    return _cell(value) if "|" in str(value) else markdown_code(value)
 
 
 def _manifest_name_and_sha256(item: Mapping[str, object]) -> tuple[str, str]:
@@ -94,7 +106,7 @@ def build_korean_expert_report(
         metadata.get("scope"),
         "감정 대상 디지털 증거에서 지정 아티팩트를 추출·분석하고 관련 행위 흔적을 감정함.",
     )
-    conclusion = _text(metadata.get("conclusion"), "감정 결과는 제5장 및 부록과 같음.")
+    conclusion = _text(metadata.get("conclusion"), "감정 결과는 제4장 및 부록과 같음.")
 
     manifest_items = submission_manifest.get("items") if isinstance(submission_manifest.get("items"), list) else []
     manifest_summary = submission_manifest.get("summary") if isinstance(submission_manifest.get("summary"), Mapping) else {}
@@ -125,30 +137,32 @@ def build_korean_expert_report(
         f"- 분석 대상 루트: {markdown_code(_text(run_summary.get('root'), '미기재'))}",
         f"- 분석 모드: {markdown_code(_text(run_summary.get('mode'), '미기재'))}",
         f"- 산출물 디렉터리: {markdown_code(_text(run_summary.get('output_dir'), '미기재'))}",
-        f"- 인계 증거 항목 수: {manifest_summary.get('hashed_item_count', 0)}",
-        f"- 인계 인수 시각(매니페스트 생성): {markdown_text(generated_at)}",
+        *source_handling_lines(run_summary, case_payload),
+        "- 인계·인수 시각과 인수자: 기록 없음. 별도의 인계·인수 문서로 확인한다.",
+        f"- 해시를 계산한 제출 항목 수: {manifest_summary.get('hashed_item_count', 0)}",
+        f"- 제출 항목 해시 목록을 만든 시각: {markdown_text(generated_at)}",
         "",
-        "| 순번 | 증거물 | SHA-256 |",
+        "| 순번 | 제출 항목 | SHA-256 |",
         "|---|---|---|",
     ]
     for index, item in enumerate(manifest_items[:50], start=1):
         if not isinstance(item, Mapping):
             continue
         name, sha = _manifest_name_and_sha256(item)
-        lines.append(f"| {index} | {markdown_code(name)} | {markdown_code(sha)} |")
+        lines.append(f"| {index} | {_code_cell(name)} | {_code_cell(sha)} |")
     if not manifest_items:
-        lines.append("| - | 인계 해시 목록 없음 | - |")
+        lines.append("| - | 제출 항목 해시 없음 | - |")
     if len(manifest_items) > 50:
         lines += ["", f"> 표에는 앞의 50건만 적었다. 전체 {len(manifest_items)}건은 부록의 해시 목록에 있다."]
 
     lines += [
         "",
-        "> 인계·인수 기록은 위 해시와 매니페스트 생성 시각으로 동일성을 확인한다. "
-        "원본 매체는 읽기 전용으로 처리하였으며, 분석은 추출 사본에 대해 수행하였다.",
+        "> 표의 해시는 제출 항목으로 지정한 파일을 읽어 계산한 값이다. 원본의 해시는 위의 원본 해시 항목에 적힌 것만 기록되어 있다.",
         "",
         "## 3. 감정 방법 및 사용 도구",
         "",
-        "- 분석 도구: Rapid (로컬 우선 triage/아티팩트 분석 플랫폼)",
+        f"- 보고서를 만든 도구: Rapid (rapidtriage {__version__})",
+        f"- 처리 작업을 실행한 도구 버전: {markdown_text(run_summary.get('tool_version') or NOT_RECORDED)}",
         "- 처리 절차:",
     ]
     if steps:
@@ -162,8 +176,7 @@ def build_korean_expert_report(
     lines += [
         "- 검증 상태: " + (", ".join(flags) if flags else "검증 플래그 미기록"),
         "",
-        "> 도구 검증은 알려진-답 픽스처와 신뢰 도구 대조 기록에 근거한다. "
-        "실증거 검증 기록이 없는 파서 결과는 제5장에서 별도 표기한다.",
+        "> 검증 상태는 처리 작업의 요약에 기록된 값이다. 기록이 없으면 검증했다는 뜻이 아니다. 파서 결과의 제한은 제6장에 적는다.",
         "",
         "## 4. 감정 결과",
         "",
@@ -177,8 +190,8 @@ def build_korean_expert_report(
         lines += ["| 항목 | 출처 | 상태 | 태그 | 비고 |", "|---|---|---|---|---|"]
         for row in bookmark_rows:
             lines.append(
-                f"| {markdown_text(row['summary'])} | {markdown_code(row['source'])} | {markdown_text(row['status'])} "
-                f"| {markdown_text(row['tags'] or '-')} | {markdown_text(row['note'] or '-')} |"
+                f"| {_cell(row['summary'])} | {_code_cell(row['source'])} | {_cell(row['status'])} "
+                f"| {_cell(row['tags'] or '-')} | {_cell(row['note'] or '-')} |"
             )
     else:
         lines.append("- 보고서 포함으로 지정된 심사 항목 없음.")
@@ -189,15 +202,17 @@ def build_korean_expert_report(
         "",
         "| 요건 | 관련 근거 | 본 감정의 대응 |",
         "|---|---|---|",
-        "| 증거 동일성 | 형사소송법상 증거의 동일성·무결성 확보 필요 | 인계 해시(SHA-256)를 제2장에 기재하고 매니페스트에 보존 |",
-        "| 적법 절차 | 압수·수색 영장 및 절차 적법성 | 본 도구는 수집 이후 분석 단계만 수행 — 수집 적법성은 별도 확인 필요 |",
-        "| 개인정보 | 개인정보 보호법·정보통신망법상 최소 처리 | 로컬 처리 원칙, 외부 전송 없음; 보고 포함 항목은 심사 지정분만 |",
-        "| 재현 가능성 | 감정 결과의 검증 가능성 | 처리 절차·도구·버전·해시를 제3장과 부록에 기재 |",
+        "| 증거 동일성 | 형사소송법상 증거의 동일성·무결성 확보 필요 | "
+        + ("제출 항목의 SHA-256을 제2장과 부록에 기재" if manifest_items else "해시를 계산한 제출 항목 없음")
+        + ". 원본의 해시와 쓰기 방지는 제2장에 기록된 범위까지만 확인됨 |",
+        "| 적법 절차 | 압수·수색 영장 및 절차 적법성 | 이 보고서는 수집의 적법성을 판단하지 않음. 별도 확인 필요 |",
+        "| 개인정보 | 개인정보 보호법·정보통신망법상 최소 처리 | 제4장에는 보고서 포함으로 지정한 항목만 기재. 처리 중 외부 전송 여부는 처리 작업에 기록되지 않음 |",
+        "| 재현 가능성 | 감정 결과의 검증 가능성 | 처리 절차와 도구 버전을 제3장에, 해시를 부록에 기재 |",
         "",
         "## 6. 제한사항",
         "",
-        "- 일부 파서 결과는 검증 대조 기록이 없어 `validation_required`로 표기된다.",
-        "- 복호화되지 않은 메신저 후보는 증언 가치 없는 인벤토리로 취급하였다.",
+        "- `validation_required`로 표기된 파서 결과는 검증 대조 기록이 없는 결과다.",
+        "- 복호화되지 않은 메신저 데이터베이스는 파일이 있다는 사실만 보여 주며, 대화 내용은 확인되지 않은 것이다.",
         "- 상용 도구(EnCase/AXIOM 등)와의 교차 검증 기록이 없는 항목은 보고 전 추가 대조가 필요하다.",
         "",
         "## 7. 결론",
