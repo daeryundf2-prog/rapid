@@ -1,12 +1,11 @@
 from __future__ import annotations
 
-import datetime as dt
 import json
 import zipfile
 from collections.abc import Mapping
 from pathlib import Path
 
-from .case_db import normalize_identifier
+from .case_db.base import normalize_identifier, now_iso
 from .search import load_run_summary
 
 CATALOG_VERSION = 1
@@ -14,10 +13,6 @@ CATALOG_VERSION = 1
 
 class CaseCatalogError(ValueError):
     """Raised when a case catalog operation is invalid."""
-
-
-def now_iso() -> str:
-    return dt.datetime.now(dt.timezone.utc).isoformat()
 
 
 class CaseCatalog:
