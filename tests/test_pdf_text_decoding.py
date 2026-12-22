@@ -1,0 +1,320 @@
+"""PDF strings, object streams, page resources, text positions and RC4 security (ISO 32000-1)."""
+
+from __future__ import annotations
+
+import hashlib
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+from rapidtriage.core.doc_text.pdf_document import _rc4
+from rapidtriage.core.doc_text.pdf_syntax import (
+    _pdf_dict_value,
+    _pdf_string_at,
+    _pdf_string_bytes,
+)
+from rapidtriage.core.docs import extract_document_text, extract_text
+from rapidtriage.core.docs.formats import TextExtractionTooLarge
+from tests.test_pdf_cid_fonts import build_pdf, extract
+
+WIN_FONT = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+MAC_FONT = b"<< /Type /Font /Subtype /TrueType /BaseFont /Arial /Encoding /MacRomanEncoding >>"
+
+
+def stream(data: bytes, dictionary: bytes = b"") -> bytes:
+    packed = zlib.compress(data)
+    return b"<< " + dictionary + b" /Length %d /Filter /FlateDecode >>\nstream\n" % len(packed) + packed + b"\nendstream"
+
+
+def pdf(objects: dict[int, bytes], *, trailer: bytes = b"<< /Root 1 0 R >>", generation: int = 0) -> bytes:
+    out = b"%PDF-1.5\n"
+    for number, body in objects.items():
+        out += b"%d %d obj\n" % (number, generation) + body + b"\nendobj\n"
+    return out + b"trailer\n" + trailer + b"\n%%EOF\n"
+
+
+def object_stream(members: dict[int, bytes]) -> bytes:
+    """7.5.7: ``N`` pairs "number offset" up to ``First``; offsets count from ``First``."""
+    header, body = b"", b""
+    for number, data in members.items():
+        header += b"%d %d " % (number, len(body))
+        body += data + b"\n"
+    return stream(header + body, b"/Type /ObjStm /N %d /First %d" % (len(members), len(header)))
+
+
+def one_page(content: bytes) -> str:
+    return extract(build_pdf(content, {5: WIN_FONT})).text
+
+
+class StringTests(unittest.TestCase):
+    def test_literal_string_escapes(self) -> None:
+        """7.3.4.2 Table 3 and its examples: octal takes at most three digits, an unknown escape keeps its character."""
+        for token, expected in (
+            (rb"(\n\r\t\b\f\(\)\\)", b"\n\r\t\b\f()\\"),
+            (rb"(\0053)", b"\x053"),
+            (rb"(\053\53)", b"++"),
+            (rb"(a\5b)", b"a\x05b"),
+            (rb"(\q\\n)", rb"q\n"),
+            (b"(These two strings \\\nare the same.)", b"These two strings are the same."),
+            (rb"(\377\376)", b"\xff\xfe"),
+        ):
+            with self.subTest(token=token):
+                self.assertEqual(_pdf_string_bytes(token), expected)
+
+    def test_hexadecimal_strings(self) -> None:
+        """7.3.4.3: white space is ignored and an odd last digit is followed by an assumed 0 (<901FA> is 90 1F A0)."""
+        self.assertEqual(_pdf_string_bytes(b"<901FA>"), bytes.fromhex("901fa0"))
+        self.assertEqual(_pdf_string_bytes(b"<4E 6F\r\n76>"), b"Nov")
+
+    def test_dictionary_strings_and_values(self) -> None:
+        dictionary = rb"<< /Oxy (no) /O (a\)(b)\\) /U <41 42> /D << /N 7 /In << /X (>) >> >> /R 12 0 R /A [1 0 R 2 0 R] /Name /Va-lue/Next 5 >>"
+        self.assertEqual(_pdf_string_at(dictionary, b"O"), rb"a)(b)" + b"\\")
+        self.assertEqual(_pdf_string_at(dictionary, b"U"), b"AB")
+        self.assertIsNone(_pdf_string_at(dictionary, b"D"))
+        self.assertIsNone(_pdf_string_at(b"/O (never closed", b"O"))
+        self.assertEqual(_pdf_dict_value(dictionary, b"R"), b"12 0 R")
+        self.assertEqual(_pdf_dict_value(dictionary, b"A"), b"[1 0 R 2 0 R]")
+        self.assertEqual(_pdf_dict_value(dictionary, b"Name"), b"/Va-lue")
+        self.assertEqual(_pdf_dict_value(dictionary, b"Next"), b"5")
+        self.assertEqual(_pdf_dict_value(b"/D << /A << /B 1 >> /C 2 >> /E 3", b"D"), b"<< /A << /B 1 >> /C 2 >>")
+
+
+class ContentTests(unittest.TestCase):
+    def test_line_and_string_operators(self) -> None:
+        """9.4.2 / 9.4.3: Td and T* change the line; ' and " move to the next line and show their (last) string.
+        7.2.3: a comment is white space, also between an operand and its operator."""
+        content = (
+            b"BT /F1 10 Tf 12 TL 72 720 Td (Name) Tj 100 0 Td (Kim) % (comment) Tj\n Tj "
+            b"0 -12 Td (second \\(2\\)) Tj T* (third) Tj (fourth) ' 1 .5 (fifth) \" ET"
+        )
+        self.assertEqual(one_page(content), "Name Kim\nsecond (2)\nthird\nfourth\nfifth")
+
+    def test_kerned_array_joins_letters_and_keeps_word_gaps(self) -> None:
+        """9.4.3 TJ: a negative number (thousandths) moves right; a kern joins, a word space separates; a positive one moves left."""
+        self.assertEqual(one_page(b"BT /F1 10 Tf 72 720 Td [(W) 80 (ord) -278 <6F6E65> -20 (s)] TJ ET"), "Word ones")
+
+    def test_text_matrix_places_single_letters(self) -> None:
+        """9.4.2 Tm: e and f are the position, a the scale of a 1-unit font; four letters, a gap and a new line."""
+        content = b"BT /F1 1 Tf " + b" ".join(b"12 0 0 12 %d %d Tm (%s) Tj" % item for item in ((72, 720, b"A"), (78, 720, b"B"), (200, 720, b"C"), (72, 700, b"D"))) + b" ET"
+        self.assertEqual(one_page(content), "AB C\nD")
+
+    def test_simple_font_encodings(self) -> None:
+        """Annex D.2: code 0x8E is Z caron in WinAnsiEncoding and e acute in MacRomanEncoding; 0x80 is the Euro sign / A dieresis."""
+        content = b"BT /F1 10 Tf 72 720 Td (\\216\\200) Tj ET"
+        self.assertEqual(extract(build_pdf(content, {5: WIN_FONT})).text, "\u017d\u20ac")
+        self.assertEqual(extract(build_pdf(content, {5: MAC_FONT})).text, "\u00e9\u00c4")
+
+
+class DocumentStructureTests(unittest.TestCase):
+    def test_pages_and_fonts_inside_an_object_stream(self) -> None:
+        """7.5.7: every object but the content streams lies in one compressed object stream."""
+        members = {
+            1: b"<< /Type /Catalog /Pages 2 0 R >>",
+            2: b"<< /Type /Pages /Kids [3 0 R 9 0 R] /Count 2 >>",
+            3: b"<< /Type /Page /Parent 2 0 R /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            9: b"<< /Type /Page /Parent 2 0 R /Contents 8 0 R /Resources << /Font << /F1 6 0 R >> >> >>",
+            5: WIN_FONT,
+            6: MAC_FONT,
+        }
+        show = b"BT /F1 10 Tf 72 720 Td (%s \\216) Tj ET"
+        found = extract(pdf({4: stream(show % b"first"), 8: stream(show % b"second"), 7: object_stream(members)}))
+        self.assertEqual((found.status, found.text), ("ok", "first \u017d\nsecond \u00e9"))
+
+    def test_resources_are_inherited_from_the_nearest_parent(self) -> None:
+        """7.7.3.4: a page without /Resources uses those of its ancestor, not of another branch with the same font name."""
+        content = stream(b"BT /F1 10 Tf 72 720 Td (\\216) Tj ET")
+        for parent, expected in ((10, "\u017d"), (11, "\u00e9")):
+            with self.subTest(parent=parent):
+                objects = {
+                    2: b"<< /Type /Pages /Kids [10 0 R 11 0 R] >>",
+                    10: b"<< /Type /Pages /Parent 2 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+                    11: b"<< /Type /Pages /Parent 2 0 R /Resources 12 0 R >>",
+                    12: b"<< /Font << /F1 6 0 R >> >>",
+                    3: b"<< /Type /Page /Parent %d 0 R /Contents 4 0 R >>" % parent,
+                    4: content,
+                    5: WIN_FONT,
+                    6: MAC_FONT,
+                }
+                self.assertEqual(extract(pdf(objects)).text, expected)
+
+    def test_text_of_nested_form_xobjects_uses_their_own_fonts(self) -> None:
+        """8.10.1: a form XObject has its own resource dictionary; F1 means another font inside it."""
+        page = b"<< /Type /Page /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> /XObject << /Fm0 7 0 R /Im0 9 0 R >> >> >>"
+        form = b"/Type /XObject /Subtype /Form /BBox [0 0 9 9] /Resources << /Font << /F1 6 0 R >> %s >>"
+        found = extract(
+            pdf(
+                {
+                    3: page,
+                    4: stream(b"BT /F1 10 Tf 72 720 Td (page \\216 ) Tj ET /Fm0 Do"),
+                    5: WIN_FONT,
+                    6: MAC_FONT,
+                    7: stream(b"BT /F1 10 Tf (form \\216 ) Tj ET /Fm1 Do", form % b"/XObject << /Fm1 8 0 R >>"),
+                    8: stream(b"BT /F1 10 Tf (inner) Tj ET", form % b""),
+                    9: stream(b"BT (image bytes) Tj ET", b"/Type /XObject /Subtype /Image /Width 1 /Height 1"),
+                }
+            )
+        )
+        self.assertEqual(found.text.split(), ["page", "\u017d", "form", "\u00e9", "inner"])
+
+    def test_file_that_lost_its_page_objects_still_gives_its_content_streams(self) -> None:
+        objects = {
+            4: stream(b"BT /F1 10 Tf 72 720 Td (survivor) Tj ET"),
+            6: stream(b"BT (metadata) Tj ET", b"/Type /Metadata /Subtype /XML"),
+            7: stream(b"BT (picture) Tj ET", b"/Type /XObject /Subtype /Image"),
+        }
+        self.assertEqual(extract(pdf(objects)).text, "survivor")
+
+    def test_damaged_flate_streams(self) -> None:
+        """A stream cut short keeps the text before the cut; a corrupted one is disclosed and the other page is kept.
+        Row 0 shows the MD5 of the byte 00."""
+        text = "\n".join(f"0 -12 Td (row {index} {hashlib.md5(bytes([index])).hexdigest()}) Tj" for index in range(200))
+        packed = zlib.compress(f"BT /F1 10 Tf 72 720 Td {text} ET".encode())
+        pages = {
+            3: b"<< /Type /Page /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            6: b"<< /Type /Page /Contents 7 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            5: WIN_FONT,
+            7: stream(b"BT /F1 10 Tf 72 720 Td (other page) Tj ET"),
+        }
+        cut = extract(pdf({**pages, 4: b"<< /Filter /FlateDecode >>\nstream\n" + packed[: len(packed) // 2] + b"\nendstream"}))
+        self.assertIn("row 0 93b885adfe0da089cdf634904fd59f71", cut.text)
+        self.assertNotIn("row 199", cut.text)
+        self.assertIn("other page", cut.text)
+        broken = extract(pdf({**pages, 4: b"<< /Filter /FlateDecode >>\nstream\n\x00\x01" + packed + b"\nendstream"}))
+        self.assertEqual(broken.text, "other page")
+        self.assertTrue(broken.warnings)
+
+
+PADDING = bytes.fromhex("28bf4e5e4e758a4164004e56fffa01082e2e00b6d0683e802f0ca9fe6453697a")
+
+
+def rc4(key: bytes, data: bytes) -> bytes:
+    """Written for this test from the RC4 description (key schedule, then output bytes)."""
+    box = list(range(256))
+    swap = 0
+    for index, value in enumerate((key * 256)[:256]):
+        swap = (swap + box[index] + value) % 256
+        box[index], box[swap] = box[swap], box[index]
+    out, left, right = [], 0, 0
+    for byte in data:
+        left = (left + 1) % 256
+        right = (right + box[left]) % 256
+        box[left], box[right] = box[right], box[left]
+        out.append(byte ^ box[(box[left] + box[right]) % 256])
+    return bytes(out)
+
+
+def literal(data: bytes) -> bytes:
+    return b"(" + b"".join(b"\\%03o" % byte for byte in data) + b")"
+
+
+class SecurityTests(unittest.TestCase):
+    OWNER = bytes(range(200, 232))
+    FILE_ID = b"id with (paren)\\"
+
+    def encrypted(self, revision: int, *, extra: bytes, length: int, generation: int = 0, password: bytes = b"", crypt: bool = True) -> bytes:
+        """7.6.3 algorithms 2, 4 and 5 for the user password ``password``; stream keys by algorithm 1."""
+        permissions = -44
+        padded = (password + PADDING)[:32]
+        seed = padded + self.OWNER + (permissions & 0xFFFFFFFF).to_bytes(4, "little") + self.FILE_ID
+        if b"/EncryptMetadata false" in extra:
+            seed += b"\xff" * 4
+        key = hashlib.md5(seed).digest()
+        for _ in range(50 if revision >= 3 else 0):
+            key = hashlib.md5(key[:length]).digest()
+        key = key[:length]
+        if revision == 2:
+            user = rc4(key, PADDING)
+        else:
+            user = hashlib.md5(PADDING + self.FILE_ID).digest()
+            for index in range(20):
+                user = rc4(bytes(byte ^ index for byte in key), user)
+            user += bytes(16)
+        content = zlib.compress(b"BT /F1 10 Tf 72 720 Td (secret of revision %d) Tj ET" % revision)
+        if crypt:
+            object_key = hashlib.md5(key + (4).to_bytes(3, "little") + generation.to_bytes(2, "little")).digest()[: min(length + 5, 16)]
+            content = rc4(object_key, content)
+        objects = {
+            3: b"<< /Type /Page /Contents 4 %d R /Resources << /Font << /F1 5 %d R >> >> >>" % (generation, generation),
+            4: b"<< /Filter /FlateDecode /Length %d >>\nstream\n" % len(content) + content + b"\nendstream",
+            5: WIN_FONT,
+            6: b"<< /Filter /Standard /R %d /P %d /O " % (revision, permissions) + literal(self.OWNER) + b" /U " + literal(user) + b" " + extra + b" >>",
+        }
+        trailer = b"<< /Encrypt 6 %d R /ID [" % generation + literal(self.FILE_ID) + b" " + literal(self.FILE_ID) + b"] >>"
+        return pdf(objects, trailer=trailer, generation=generation)
+
+    def test_rc4_published_vectors(self) -> None:
+        """RFC 6229 section 2 (key 0102030405, offset 0) and the "Key"/"Plaintext" vector of the original posting."""
+        self.assertEqual(_rc4(bytes.fromhex("0102030405"), bytes(16)).hex(), "b2396305f03dc027ccc3524a0a1118a8")
+        self.assertEqual(_rc4(b"Key", b"Plaintext").hex(), "bbf316e8d940af0ad3")
+
+    def test_revisions_that_open_with_the_empty_user_password(self) -> None:
+        """7.6.3.3 algorithm 2 step i: a revision 2 key always has 5 bytes, whatever /Length says."""
+        identity = b"/V 4 /CF << /StdCF << /CFM /V2 /Length 16 >> >> /StmF /Identity /StrF /Identity"
+        filters = b"/V 4 /CF << /StdCF << /AuthEvent /DocOpen /CFM /V2 /Length 16 >> >> /StmF /StdCF /StrF /StdCF /EncryptMetadata false"
+        for revision, options in (
+            (2, {"extra": b"/V 1", "length": 5}),
+            (2, {"extra": b"/V 1", "length": 5, "generation": 3}),
+            (2, {"extra": b"/V 1 /Length 128", "length": 5}),
+            (3, {"extra": b"/V 2 /Length 64", "length": 8}),
+            (4, {"extra": filters, "length": 16}),
+            (4, {"extra": identity, "length": 16, "crypt": False}),
+        ):
+            with self.subTest(revision=revision, options=options):
+                found = extract(self.encrypted(revision, **options))
+                self.assertEqual((found.status, found.text), ("ok", f"secret of revision {revision}"))
+
+    def test_files_that_cannot_be_opened_are_encrypted_not_empty(self) -> None:
+        for name, data in (
+            ("user password", self.encrypted(2, extra=b"/V 1", length=5, password=b"1234")),
+            ("AES-256", self.encrypted(3, extra=b"/V 5", length=16)),
+            ("other handler", self.encrypted(2, extra=b"/V 1", length=5).replace(b"/Filter /Standard", b"/Filter /Example.Handler")),
+            ("missing U", self.encrypted(2, extra=b"/V 1", length=5).replace(b" /U (", b" /X (")),
+            ("missing dictionary", self.encrypted(2, extra=b"/V 1", length=5).replace(b"\n6 0 obj", b"\n7 0 obj")),
+        ):
+            with self.subTest(name=name):
+                found = extract(data)
+                self.assertEqual((found.status, found.text, found.encrypted), ("encrypted", "", True))
+
+
+class FallbackTests(unittest.TestCase):
+    """The string scan behind files the PDF reader refuses (bytes before the ``%PDF`` header)."""
+
+    def scan(self, data: bytes, **limits: int) -> str:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.pdf"
+            path.write_bytes(b"HTTP/1.1 200 OK\r\n\r\n" + data)
+            return extract_text(path, "pdf", **limits)
+
+    def test_only_strings_inside_text_objects_are_text(self) -> None:
+        data = pdf(
+            {
+                4: stream(b"(outside) BT /F1 10 Tf (inside \\(1\\)) Tj [(kerned) -20 (pair)] TJ ET (after) q Q BT (second) Tj ET"),
+                5: b"<< /Length 20 >>\nstream\r\nBT (plain stream) Tj ET\r\nendstream",
+                6: stream(b"(font program) \x00\xff"),
+                7: b"<< /Title (not page text) >>",
+            }
+        )
+        self.assertEqual(self.scan(data), "inside (1) kerned pair second plain stream")
+
+    def test_file_without_streams_is_scanned_whole(self) -> None:
+        self.assertEqual(self.scan(b"%PDF-1.0\n1 0 obj (hand written) endobj"), "hand written")
+
+    def test_inflation_limit(self) -> None:
+        content = b"BT (" + b"a" * 5000 + b") Tj ET"
+        self.assertEqual(len(self.scan(pdf({4: stream(content)}), max_pdf_stream_decompressed_bytes=len(content))), 5000)
+        with self.assertRaises(TextExtractionTooLarge):
+            self.scan(pdf({4: stream(content)}), max_pdf_stream_decompressed_bytes=len(content) - 1)
+
+    def test_page_stream_over_the_limit_is_refused_not_cut(self) -> None:
+        content = b"BT /F1 10 Tf (" + b"a" * 5000 + b") Tj ET"
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "a.pdf"
+            path.write_bytes(build_pdf(content, {5: WIN_FONT}))
+            self.assertEqual(len(extract_document_text(path, "pdf").text), 5000)
+            with self.assertRaises(ValueError):
+                extract_text(path, "pdf", max_pdf_stream_decompressed_bytes=1000)
+
+
+if __name__ == "__main__":
+    unittest.main()
