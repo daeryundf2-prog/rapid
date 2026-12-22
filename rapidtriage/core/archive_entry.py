@@ -25,7 +25,7 @@ from .source_reader import (
     find_zip_entry,
     zip_info_modified_at,
 )
-from .zip_names import zip_entry_name
+from .zip_names import ZIP_DIRECTORY_ERRORS, zip_entry_name
 
 # Largest member served as bytes (the console renders PDFs up to the same size inline).
 ARCHIVE_ENTRY_MAX_BYTES = 256 * 1024 * 1024
@@ -173,7 +173,7 @@ def _open_zip(archive_path: Path) -> Iterator[zipfile.ZipFile]:
             with zipfile.ZipFile(source, "r") as archive:
                 source.remaining = None
                 yield archive
-    except zipfile.BadZipFile as exc:
+    except ZIP_DIRECTORY_ERRORS as exc:
         raise ArchiveEntryError(INVALID_ARCHIVE_MESSAGE, status=422) from exc
 
 

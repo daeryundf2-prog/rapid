@@ -14,6 +14,7 @@ from xml.etree import ElementTree as ET
 
 from .. import collection_index
 from ..safe_xml import safe_xml_fromstring
+from ..zip_names import ZIP_DIRECTORY_ERRORS
 from .decoding import DocumentText, finalize
 from .inflate import ZIP_MEMBER_ERRORS, _inflate
 from .ole import OleError, open_ole
@@ -181,7 +182,7 @@ def extract_hwpx_text(path: Path, *, max_member_bytes: int = 64 * 1024 * 1024) -
         stream = handles.enter_context(collection_index.open_content(path))
         try:
             archive = handles.enter_context(zipfile.ZipFile(stream))
-        except zipfile.BadZipFile as exc:
+        except ZIP_DIRECTORY_ERRORS as exc:
             return DocumentText("", status="error", method="hwpx-zip", reason=f"ZIP 아님: {exc}")
         names = archive.namelist()
         warnings: list[str] = []

@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ..docs import SUPPORTED_DOC_EXTS, document_text_notice, extract_text
 from ..source_paths import is_relative_to
+from ..zip_names import ZIP_DIRECTORY_ERRORS
 from .citation import build_source_locator
 from .constants import (
     ARCHIVED_SOURCE_SEPARATOR,
@@ -69,7 +70,7 @@ def build_archived_source_preview(
             # Past the cap only the head is read: enough for the hex preview, never the whole member.
             with archive.open(info) as handle:
                 blob = handle.read(info.file_size if whole else hex_bytes)
-    except zipfile.BadZipFile as exc:
+    except ZIP_DIRECTORY_ERRORS as exc:
         raise SourceReadError(f"invalid zip archive: {archive_path}") from exc
     except KeyError as exc:
         raise SourceReadError(f"archive entry not found: {entry_name}") from exc

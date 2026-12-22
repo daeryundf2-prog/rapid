@@ -12,7 +12,7 @@ from pathlib import Path
 from zipfile import ZipInfo
 
 from ...core.models import ArtifactRecord
-from ...core.zip_names import zip_entry_name
+from ...core.zip_names import ZIP_DIRECTORY_ERRORS, zip_entry_name
 from .._shared import HashedSnapshot, hashed_snapshot, read_prefix
 from .._walk import sorted_evidence_files
 from .constants import (
@@ -99,12 +99,13 @@ def archive_inventory_profile(path: Path, snapshot: HashedSnapshot | None = None
             zipfile.ZipFile(source) as archive,
         ):
             entries = archive.infolist()
-    except (OSError, zipfile.BadZipFile):
+    except (OSError, *ZIP_DIRECTORY_ERRORS) as exc:
         return {
             "profile_version": "archive-inventory-profile-v1",
             "analysis_status": "zip-open-failed",
             "entry_count": 0,
             "sample_entries": [],
+            "open_error": f"{type(exc).__name__}: {exc}"[:300],
             "validation_guidance": "ZIP metadata could not be opened. Validate with a dedicated archive parser.",
         }
     sample_entries: list[dict[str, object]] = []

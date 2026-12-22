@@ -6,6 +6,7 @@ import zipfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
+from ...core.zip_names import ZIP_DIRECTORY_ERRORS
 from .._shared import stable_text_or_json_sha256
 from .constants import (
     CLOUD_ARCHIVE_ENTRY_LIMIT,
@@ -86,7 +87,7 @@ def normalize_cloud_archive(
                         "csv_candidate": suffix == ".csv",
                     }
                 )
-    except (OSError, zipfile.BadZipFile, zipfile.LargeZipFile) as exc:
+    except (OSError, *ZIP_DIRECTORY_ERRORS) as exc:
         archive_error = str(exc)
 
     service = scope.service
