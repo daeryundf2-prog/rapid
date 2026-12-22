@@ -35,6 +35,7 @@ from .email_clients import (
 from .email_pst import collect_ics_file, collect_outlook_container
 from .review import build_forensic_review
 
+PROVIDER_NAME = "email-artifacts"
 PARSER_VERSION = "email-artifacts-v2"
 FUNCTIONAL_SOURCE_BATCH_ID = "commercial-uplift-046-050"
 EMAIL_SUFFIXES = {".eml", ".emlx", ".mbox", ".msg", ".pst", ".ost"}
@@ -207,7 +208,7 @@ EMAIL_REQUIRED_TOOLS_BY_FORMAT = {
 
 class EmailArtifactsProvider:
     collector_kind = "email"
-    name = "email-artifacts"
+    name = PROVIDER_NAME
     description = "Email EML/MBOX parsing and PST/OST/MSG bounded mailbox inventory"
     target_platform = "any"
 
@@ -301,7 +302,7 @@ def collect_email_path(path: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_eml(path: Path) -> Iterable[ArtifactRecord]:
-    source = hashed_source_or_refusal(EmailArtifactsProvider.name, path)
+    source = hashed_source_or_refusal(PROVIDER_NAME, path)
     if isinstance(source, ArtifactRecord):
         yield source
         return
@@ -311,7 +312,7 @@ def collect_eml(path: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
-    source = hashed_source_or_refusal(EmailArtifactsProvider.name, path)
+    source = hashed_source_or_refusal(PROVIDER_NAME, path)
     if isinstance(source, ArtifactRecord):
         yield source
         return
@@ -330,7 +331,7 @@ def collect_emlx(path: Path) -> Iterable[ArtifactRecord]:
 
 
 def collect_maildir_message(path: Path) -> Iterable[ArtifactRecord]:
-    source = hashed_source_or_refusal(EmailArtifactsProvider.name, path)
+    source = hashed_source_or_refusal(PROVIDER_NAME, path)
     if isinstance(source, ArtifactRecord):
         yield source
         return
@@ -358,7 +359,7 @@ def iter_mbox_chunks(handle: BinaryIO) -> Iterator[tuple[int, bytes]]:
 
 
 def collect_mbox(path: Path) -> Iterable[ArtifactRecord]:
-    source = hashed_source_or_refusal(EmailArtifactsProvider.name, path, memory_limit=SNAPSHOT_MEMORY_LIMIT)
+    source = hashed_source_or_refusal(PROVIDER_NAME, path, memory_limit=SNAPSHOT_MEMORY_LIMIT)
     if isinstance(source, ArtifactRecord):
         yield source
         return
@@ -407,7 +408,7 @@ def collect_mail_container(
     """``blob`` is the container prefix read together with ``source_hashes``; without them the read
     happens here and an unreadable or changed file yields its refusal row instead."""
     if source_hashes is None or blob is None:
-        source = hashed_source_or_refusal(EmailArtifactsProvider.name, path, retain=CONTAINER_SCAN_LIMIT)
+        source = hashed_source_or_refusal(PROVIDER_NAME, path, retain=CONTAINER_SCAN_LIMIT)
         if isinstance(source, ArtifactRecord):
             return source
         blob, source_hashes = source.read(), source.hashes
@@ -662,7 +663,7 @@ def build_message_record(
         **(extra_details or {}),
     }
     return ArtifactRecord(
-        provider=EmailArtifactsProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="email-message",
         path=str(path.resolve()),
         supported=True,
@@ -808,7 +809,7 @@ def build_mailbox_record(
     if extra_details:
         details.update(extra_details)
     return ArtifactRecord(
-        provider=EmailArtifactsProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="email-mailbox",
         path=str(path.resolve()),
         supported=True,

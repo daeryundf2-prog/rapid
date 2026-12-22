@@ -21,6 +21,7 @@ from ..core.submission import compute_hashes
 from ._shared import HashedSnapshot, hashed_snapshot, read_prefix, sha256_text
 from ._walk import sorted_evidence_files
 
+PROVIDER_NAME = "generic-documents"
 PARSER_VERSION = "generic-documents-v5"
 STICKY_NOTE_ROW_LIMIT = 5000
 STICKY_NOTE_RECOVERY_SCAN_BYTES = 8 * 1024 * 1024
@@ -165,7 +166,7 @@ ARCHIVE_NESTED_SUFFIXES = {".zip", ".rar", ".7z", ".tar", ".gz", ".tgz", ".bz2",
 
 class GenericDocumentArtifactProvider:
     collector_kind = "generic-documents"
-    name = "generic-documents"
+    name = PROVIDER_NAME
     description = "Cross-platform document candidates discovered from the filesystem"
     target_platform = "any"
 
@@ -188,7 +189,7 @@ def collect_archive_inventory(root: Path) -> Iterable[ArtifactRecord]:
         profile, source_hashes = archive_profile_and_hashes(path, int(stat_result.get("size", 0) or 0))
         risk_flags = archive_risk_flags(profile)
         yield ArtifactRecord(
-            provider=GenericDocumentArtifactProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="archive-file-inventory",
             path=str(path.resolve()),
             supported=True,
@@ -581,7 +582,7 @@ def collect_document_metadata_risk(root: Path) -> Iterable[ArtifactRecord]:
         if profile.get("analysis_status") in {"not-a-zip-document", "unrecognized-document-container"}:
             continue
         yield ArtifactRecord(
-            provider=GenericDocumentArtifactProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="document-metadata-risk",
             path=str(path.resolve()),
             supported=True,
@@ -1785,7 +1786,7 @@ def document_lock_owner_record(path: Path) -> ArtifactRecord | None:
     stat_result = safe_stat(path)
     target_name = path.name[2:]
     return ArtifactRecord(
-        provider=GenericDocumentArtifactProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="document-lock-owner",
         path=str(path.resolve()),
         supported=True,
@@ -1930,7 +1931,7 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
     except sqlite3.Error as exc:
         snapshot_stack.close()
         yield ArtifactRecord(
-            provider=GenericDocumentArtifactProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="sticky-note-db-unreadable",
             path=str(path.resolve()),
             supported=False,
@@ -1978,7 +1979,7 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                 is_deleted = boolish(row[deleted_column]) if deleted_column else False
                 account_hint = optional_text(row[account_column]) if account_column else ""
                 yield ArtifactRecord(
-                    provider=GenericDocumentArtifactProvider.name,
+                    provider=PROVIDER_NAME,
                     artifact_type="sticky-note",
                     path=str(path.resolve()),
                     supported=True,
@@ -2015,7 +2016,7 @@ def collect_sticky_notes_sqlite(path: Path) -> Iterable[ArtifactRecord]:
                 )
         for candidate_index, candidate in enumerate(sticky_note_recovery_candidates(path, live_note_hashes)):
             yield ArtifactRecord(
-                provider=GenericDocumentArtifactProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="sticky-note-recovery-candidate",
                 path=str(path.resolve()),
                 supported=True,
@@ -2268,7 +2269,7 @@ def collect_local_llm_inventory(root: Path) -> Iterable[ArtifactRecord]:
         stat_result = safe_stat(path)
         source_hashes = safe_source_hashes(path)
         yield ArtifactRecord(
-            provider=GenericDocumentArtifactProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="local-llm-artifact",
             path=str(path.resolve()),
             supported=True,
@@ -2323,7 +2324,7 @@ def collect_local_llm_prompt_candidates(
         emitted += 1
         direction = local_llm_prompt_direction(fragment)
         yield ArtifactRecord(
-            provider=GenericDocumentArtifactProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="local-llm-prompt-candidate",
             path=str(path.resolve()),
             supported=True,
@@ -2425,7 +2426,7 @@ def collect_local_llm_sqlite_prompt_candidates(
                 direction = local_llm_prompt_direction(role_hint or content_column)
                 emitted += 1
                 yield ArtifactRecord(
-                    provider=GenericDocumentArtifactProvider.name,
+                    provider=PROVIDER_NAME,
                     artifact_type="local-llm-prompt-candidate",
                     path=str(path.resolve()),
                     supported=True,
@@ -2475,7 +2476,7 @@ def collect_desktop_ai_app_inventory(root: Path) -> Iterable[ArtifactRecord]:
         sqlite_profile = desktop_ai_sqlite_profile(path)
         message_tables = sqlite_profile.get("message_table_candidates", []) if isinstance(sqlite_profile, Mapping) else []
         yield ArtifactRecord(
-            provider=GenericDocumentArtifactProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="desktop-ai-app-artifact",
             path=str(path.resolve()),
             supported=True,
@@ -2577,7 +2578,7 @@ def collect_desktop_ai_conversation_candidates(
                 direction = desktop_ai_message_direction(role_hint, content_column)
                 emitted += 1
                 yield ArtifactRecord(
-                    provider=GenericDocumentArtifactProvider.name,
+                    provider=PROVIDER_NAME,
                     artifact_type="desktop-ai-conversation-candidate",
                     path=str(path.resolve()),
                     supported=True,

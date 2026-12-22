@@ -166,6 +166,7 @@ def opencv_decode_refusal(path: Path) -> str:
     return pixel_limit_reason(size)
 
 
+PROVIDER_NAME = "media-image-artifacts"
 PARSER_VERSION = "media-image-v6"  # v6: derived color_signature (rgb-mean-2x2)
 # WHY: media checkpoints must refresh WebP evidence decoded without Pillow.
 DERIVED_SEMANTICS_VERSION = "media-derived-v3"
@@ -498,7 +499,7 @@ def iter_media_hashes(
 
 class MediaImageProvider:
     collector_kind = "media-image"
-    name = "media-image-artifacts"
+    name = PROVIDER_NAME
     description = "Image inventory with dimensions, hashes, perceptual hash, OCR queue hints, and similarity buckets"
     target_platform = "any"
 
@@ -613,7 +614,7 @@ def build_media_av_record(
     }
     details.update(media_container_timestamp_fields(container_profile))
     return ArtifactRecord(
-        provider=MediaImageProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type=f"media-{media_kind}",
         path=str(resolved),
         supported=True,
@@ -2866,7 +2867,7 @@ def build_image_record(
     details["commercial_uplift_evidence"] = media_image_commercial_uplift_evidence(details=details, source_path=resolved)
     return mediascan_engine.ScannedImageRecord(
         scan_build=scan_provenance,
-        provider=MediaImageProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type=artifact_type,
         path=str(resolved),
         supported=True,

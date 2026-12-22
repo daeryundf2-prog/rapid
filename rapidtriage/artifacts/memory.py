@@ -19,6 +19,7 @@ from ..core.submission import compute_hashes
 from ._shared import SNAPSHOT_MEMORY_LIMIT, hashed_source_or_refusal
 from ._walk import iter_evidence_paths
 
+PROVIDER_NAME = "memory-volatility-artifacts"
 PARSER_VERSION = "memory-volatility-v4"
 MEMORY_OUTPUT_SUFFIXES = {".json", ".jsonl", ".ndjson"}
 MEMORY_DUMP_SUFFIXES = {".dmp", ".hpak", ".mem", ".raw", ".vmem", ".vmsn", ".vmss"}
@@ -145,7 +146,7 @@ LOCAL_NETWORKS = tuple(
 
 class MemoryVolatilityProvider:
     collector_kind = "memory-volatility"
-    name = "memory-volatility-artifacts"
+    name = PROVIDER_NAME
     description = "Volatility/Volatility3 output normalization plus bounded direct memory dump indicator scanning"
     target_platform = "memory"
 
@@ -171,7 +172,7 @@ class MemoryVolatilityProvider:
 
 
 def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRecord]:
-    source = hashed_source_or_refusal(MemoryVolatilityProvider.name, path, memory_limit=SNAPSHOT_MEMORY_LIMIT)
+    source = hashed_source_or_refusal(PROVIDER_NAME, path, memory_limit=SNAPSHOT_MEMORY_LIMIT)
     if isinstance(source, ArtifactRecord):
         yield source
         return
@@ -183,7 +184,7 @@ def collect_volatility_output(path: Path, *, plugin: str) -> Iterable[ArtifactRe
     for index, row in enumerate(rows):
         normalized = normalize_row(row, plugin=plugin)
         yield ArtifactRecord(
-            provider=MemoryVolatilityProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type=artifact_type_for_plugin(plugin),
             path=str(path.resolve()),
             supported=True,
@@ -216,7 +217,7 @@ def collect_memory_dump_indicators(path: Path) -> ArtifactRecord:
     if minidump and minidump.get("status") == "parsed":
         flags.append("minidump-header-parsed")
     return ArtifactRecord(
-        provider=MemoryVolatilityProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type=memory_artifact_type(memory_file_kind),
         path=str(path.resolve()),
         supported=True,
