@@ -13,8 +13,8 @@ import { PIVOT_LABELS, PIVOT_ORDER, PIVOT_SHORTCUTS, type PivotId, recordPivots 
 import { cachedSourceRow } from "../../viewer/sourceRecord";
 import { registerCommand, registerLocalCommand } from "../adapter";
 import { baseName, isRecord } from "../columns/common";
-import { type BatchAction, EXTRACT_LIMIT, MARK_LABELS } from "../reviewActions";
-import { type GridCommandHost, NO_PATH, NO_ROW, NO_SELECTION } from "./host";
+import { type BatchAction, MARK_LABELS } from "../reviewActions";
+import { extractDisabledReason, type GridCommandHost, NO_PATH, NO_ROW, NO_SELECTION } from "./host";
 import { buildRowOcrCommand, OCR_SELECTED_COMMAND, ocrCommand } from "./ocr";
 import {
   buildRowExtractCommand,
@@ -47,6 +47,76 @@ export function otherCasesOf(row: GridRow, runId: string | null): string[] {
 
 export function batchCommandId(action: BatchAction): string {
   return `grid.batch.${action}`;
+}
+
+/** Verdicts the batch bar shows: the same commands as R / I / X / B (one scope, one write path). */
+const VERDICT_ACTIONS: ReadonlySet<BatchAction> = new Set(ROW_MARK_ACTIONS);
+
+/** A batch-bar command over the ticked rows. */
+function batchCommand(action: BatchAction, host: () => GridCommandHost): Command {
+  const verdict = VERDICT_ACTIONS.has(action);
+  return {
+    id: batchCommandId(action),
+    label: MARK_LABELS[action],
+    group: action === "extract" ? "export" : "review",
+    icon: action === "extract" ? "download" : action,
+    disabledReason: (ctx) => {
+      const h = host();
+      const rows = h.getSelectedRows();
+      if (rows.length === 0) return NO_SELECTION;
+      if (!h.runId) return "열린 케이스가 없습니다.";
+      if (verdict) {
+        if (rows.length < SELECTION_SCOPE_MIN) return BATCH_NEEDS_TWO;
+        return verdictDisabledReason(action as MarkAction, gridScopeContext(h, ctx));
+      }
+      return action === "extract" ? extractDisabledReason(h, rows) : undefined;
+    },
+    run: async (ctx) => {
+      const h = host();
+      if (action === "tag") {
+        h.openTagPrompt();
+        return;
+      }
+      if (verdict) {
+        await runGridVerdict(h, action, ctx);
+        return;
+      }
+      await runBatch(h, action);
+    },
+  };
+}
+
+function pivotCommand(id: PivotId, host: () => GridCommandHost): Command {
+  const pivotOf = () => {
+    const row = host().getFocusedRow();
+    if (!row) return undefined;
+    const runId = host().runId ?? "";
+    // A timeline event's decoded source record (once the viewer loaded it) fills 같은 대상.
+    return recordPivots(row, runId, useAppStore.getState().route.tz, cachedSourceRow(row, runId)).find(
+      (p) => p.id === id,
+    );
+  };
+  return {
+    id: pivotCommandId(id),
+    label: PIVOT_LABELS[id],
+    group: "grid",
+    // ±5분 · 같은 대상 · 같은 원본 have keys (F19); the viewer's pivot strip shows them.
+    ...(PIVOT_SHORTCUTS[id] ? { shortcut: PIVOT_SHORTCUTS[id] } : {}),
+    icon:
+      id === "timeline-window"
+        ? "clock"
+        : id === "matched-event" || id === "source-artifact"
+          ? "external"
+          : "filter",
+    disabledReason: () => {
+      if (!host().getFocusedRow()) return NO_ROW;
+      return pivotOf()?.reason;
+    },
+    run: () => {
+      const route = pivotOf()?.route;
+      if (route) useAppStore.getState().navigate(route);
+    },
+  };
 }
 
 export function buildGridCommands(hostRef: { current: GridCommandHost }): Command[] {
@@ -165,79 +235,9 @@ export function buildGridCommands(hostRef: { current: GridCommandHost }): Comman
   };
   commands.push(ocrCommand(OCR_SELECTED_COMMAND, host, ocrRows, NO_SELECTION));
 
-  /** Verdicts the batch bar shows: the same commands as R / I / X / B (one scope, one write path). */
-  const VERDICT_ACTIONS: ReadonlySet<BatchAction> = new Set(ROW_MARK_ACTIONS);
-  for (const action of BATCH_ACTIONS) {
-    const verdict = VERDICT_ACTIONS.has(action);
-    commands.push({
-      id: batchCommandId(action),
-      label: MARK_LABELS[action],
-      group: action === "extract" ? "export" : "review",
-      icon: action === "extract" ? "download" : action,
-      disabledReason: (ctx) => {
-        const h = host();
-        const rows = h.getSelectedRows();
-        if (rows.length === 0) return NO_SELECTION;
-        if (!h.runId) return "열린 케이스가 없습니다.";
-        if (verdict) {
-          if (rows.length < SELECTION_SCOPE_MIN) return BATCH_NEEDS_TWO;
-          return verdictDisabledReason(action as MarkAction, gridScopeContext(h, ctx));
-        }
-        if (action === "extract") {
-          if (h.exportIssue) return h.exportIssue;
-          const paths = new Set(rows.map((r) => r.sourcePath).filter(Boolean));
-          if (paths.size === 0) return NO_PATH;
-          if (paths.size > EXTRACT_LIMIT) return `한 번에 ${EXTRACT_LIMIT}건까지 추출할 수 있습니다.`;
-        }
-        return undefined;
-      },
-      run: async (ctx) => {
-        const h = host();
-        if (action === "tag") {
-          h.openTagPrompt();
-          return;
-        }
-        if (verdict) {
-          await runGridVerdict(h, action, ctx);
-          return;
-        }
-        await runBatch(h, action);
-      },
-    });
-  }
+  for (const action of BATCH_ACTIONS) commands.push(batchCommand(action, host));
   // Pivots (viewer redesign §5): same list as the viewer "⋯" menu, on the focused row.
-  for (const id of PIVOT_ORDER) {
-    const pivotOf = () => {
-      const row = focused();
-      if (!row) return undefined;
-      const runId = host().runId ?? "";
-      // A timeline event's decoded source record (once the viewer loaded it) fills 같은 대상.
-      return recordPivots(row, runId, useAppStore.getState().route.tz, cachedSourceRow(row, runId)).find(
-        (p) => p.id === id,
-      );
-    };
-    commands.push({
-      id: pivotCommandId(id),
-      label: PIVOT_LABELS[id],
-      group: "grid",
-      // ±5분 · 같은 대상 · 같은 원본 have keys (F19); the viewer's pivot strip shows them.
-      ...(PIVOT_SHORTCUTS[id] ? { shortcut: PIVOT_SHORTCUTS[id] } : {}),
-      icon:
-        id === "timeline-window"
-          ? "clock"
-          : id === "matched-event" || id === "source-artifact"
-            ? "external"
-            : "filter",
-      disabledReason: () => {
-        if (!focused()) return NO_ROW;
-        return pivotOf()?.reason;
-      },
-      run: () => {
-        const route = pivotOf()?.route;
-        if (route) useAppStore.getState().navigate(route);
-      },
-    });
-  }
+  for (const id of PIVOT_ORDER) commands.push(pivotCommand(id, host));
   return commands;
 }
 

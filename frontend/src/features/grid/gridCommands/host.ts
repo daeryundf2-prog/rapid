@@ -2,6 +2,7 @@ import type { RunExtractResult } from "../../../api/extract";
 import type { CollectionRef, GridRow } from "../../../contracts/collection";
 import type { ViewerMode } from "../../../contracts/viewer";
 import type { RowFocusRequest, RowFocusResult } from "../../review/rowSource";
+import { EXTRACT_LIMIT } from "../reviewActions";
 import type { ColumnSpec } from "../types";
 
 /** Everything the grid commands need from the live grid; read through a ref so commands stay stable. */
@@ -39,3 +40,20 @@ export const NO_ROW = "행을 먼저 선택하세요.";
 export const NO_SELECTION = "선택된 행이 없습니다.";
 
 export const NO_PATH = "원본 경로가 없는 행입니다.";
+
+/** Rows a row-menu entry acts on: the right-clicked row, or every ticked row when it is one of them. */
+export function rowMenuTargets(host: GridCommandHost): GridRow[] {
+  const row = host.getFocusedRow();
+  if (!row) return [];
+  const ticked = host.getSelectedRows();
+  return ticked.some((r) => r.rowKey === row.rowKey) ? ticked : [row];
+}
+
+/** Why the rows' source files cannot be extracted (undefined = they can). */
+export function extractDisabledReason(host: GridCommandHost, rows: readonly GridRow[]): string | undefined {
+  if (host.exportIssue) return host.exportIssue;
+  const paths = new Set(rows.map((r) => r.sourcePath).filter(Boolean));
+  if (paths.size === 0) return NO_PATH;
+  if (paths.size > EXTRACT_LIMIT) return `한 번에 ${EXTRACT_LIMIT}건까지 추출할 수 있습니다.`;
+  return undefined;
+}

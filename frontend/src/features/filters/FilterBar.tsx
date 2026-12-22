@@ -69,26 +69,8 @@ interface RowChip {
   remove: () => void;
 }
 
-export function FilterBar(props: FilterBarProps) {
-  const { query, onQuery, variant = "explore", display } = props;
-  const filters = useFilterStore((s) => s.filters);
-  const report = useFilterStore((s) => s.report);
-  const tagOptions = useFilterStore((s) => s.tagOptions);
-  const patch = useFilterStore((s) => s.patchFilters);
-  const setFilters = useFilterStore((s) => s.setFilters);
-  const clear = useFilterStore((s) => s.clearFilters);
-  const popoverOpen = useConditionPanel((s) => s.open);
-  const setPopoverOpen = useConditionPanel((s) => s.setOpen);
-  const { timezone } = useTimezone();
-
-  const [text, setText] = useState(query);
-  const lastCommitted = useRef(query);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  const popoverId = useId();
-  const tagListId = useId();
-  const statusId = useId();
-  const kindId = useId();
-
+/** Mount count of the panel command, the remembered time range and the focus hand-back on close. */
+function usePanelLifecycle(popoverOpen: boolean, triggerRef: RefObject<HTMLButtonElement | null>): void {
   // The command (key F) needs a mounted 조건 줄; the panel starts closed on every grid.
   useEffect(() => {
     useConditionPanel.setState((s) => ({ mounted: s.mounted + 1, open: false }));
@@ -106,8 +88,13 @@ export function FilterBar(props: FilterBarProps) {
       if (!active || active === document.body || !active.isConnected) triggerRef.current?.focus();
     }
     wasOpen.current = popoverOpen;
-  }, [popoverOpen]);
+  }, [popoverOpen, triggerRef]);
+}
 
+/** The search box text, committed to `onQuery` on a debounce; follows external query changes. */
+function useCommittedText(query: string, onQuery: (q: string) => void) {
+  const [text, setText] = useState(query);
+  const lastCommitted = useRef(query);
   useEffect(() => {
     if (query !== lastCommitted.current) {
       lastCommitted.current = query;
@@ -122,20 +109,10 @@ export function FilterBar(props: FilterBarProps) {
     }, SEARCH_DEBOUNCE_MS);
     return () => clearTimeout(timer);
   }, [text, onQuery]);
+  return { text, setText, lastCommitted };
+}
 
-  // 보고: the type filter is the output kind (종류).
-  const chipLabel = (chip: FilterChip) =>
-    variant === "report" && chip.key === "type" ? `종류 ${chip.value ?? ""}` : chip.label;
-  const chips: RowChip[] = activeChips(filters, (s) => REVIEW_LABELS[s], {
-    channelGroupLabels: props.channelGroupLabels,
-    timezone,
-    typeLabel: artifactTypeLabel,
-  }).map((chip) => ({
-    id: `${chip.key}:${chip.value ?? ""}`,
-    label: chipLabel(chip),
-    remove: () => setFilters(removeChip(filters, chip)),
-  }));
-  // 표시 settings (열 구성 · 밀도) are not conditions: their own chips, outside the count / label.
+function displaySettingChips(display: DisplaySettings | undefined): RowChip[] {
   const displayChips: RowChip[] = [];
   if (display && display.preset !== DEFAULT_PRESET) {
     displayChips.push({
@@ -151,6 +128,44 @@ export function FilterBar(props: FilterBarProps) {
       remove: () => display.onDensity("default"),
     });
   }
+  return displayChips;
+}
+
+export function FilterBar(props: FilterBarProps) {
+  const { query, onQuery, variant = "explore", display } = props;
+  const filters = useFilterStore((s) => s.filters);
+  const report = useFilterStore((s) => s.report);
+  const tagOptions = useFilterStore((s) => s.tagOptions);
+  const patch = useFilterStore((s) => s.patchFilters);
+  const setFilters = useFilterStore((s) => s.setFilters);
+  const clear = useFilterStore((s) => s.clearFilters);
+  const popoverOpen = useConditionPanel((s) => s.open);
+  const setPopoverOpen = useConditionPanel((s) => s.setOpen);
+  const { timezone } = useTimezone();
+
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const popoverId = useId();
+  const tagListId = useId();
+  const statusId = useId();
+  const kindId = useId();
+
+  usePanelLifecycle(popoverOpen, triggerRef);
+  const { text, setText, lastCommitted } = useCommittedText(query, onQuery);
+
+  // 보고: the type filter is the output kind (종류).
+  const chipLabel = (chip: FilterChip) =>
+    variant === "report" && chip.key === "type" ? `종류 ${chip.value ?? ""}` : chip.label;
+  const chips: RowChip[] = activeChips(filters, (s) => REVIEW_LABELS[s], {
+    channelGroupLabels: props.channelGroupLabels,
+    timezone,
+    typeLabel: artifactTypeLabel,
+  }).map((chip) => ({
+    id: `${chip.key}:${chip.value ?? ""}`,
+    label: chipLabel(chip),
+    remove: () => setFilters(removeChip(filters, chip)),
+  }));
+  // 표시 settings (열 구성 · 밀도) are not conditions: their own chips, outside the count / label.
+  const displayChips = displaySettingChips(display);
   const filtersActive = hasActiveFilters(filters);
   const anyActive = filtersActive || query.trim() !== "";
   const count = chips.length;

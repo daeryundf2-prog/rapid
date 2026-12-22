@@ -128,82 +128,17 @@ export function typeMatches(text: string, knownTypes: readonly string[]): string
   return hits.length ? [...hits].sort() : [value];
 }
 
-/** Decide which active filters go to the API for this collection and which stay on the client. */
-export function partitionFilters(
+/** Column header filters: folded into `server` where the API has the exact filter, else left to the client. */
+function placeColumnFilters(
   ref: CollectionRef,
   filters: FilterState,
-  knownTypes: readonly string[] = [],
-  tz = "utc",
-): FilterPlan {
-  const server: FilterPlan["server"] = {};
-  const serverLabels: string[] = [];
-  const clientLabels: string[] = [];
+  knownTypes: readonly string[],
+  server: FilterPlan["server"],
+): Pick<FilterPlan, "clientColumns" | "serverColumns"> & { typeColumn: "exact" | "contains" | null } {
   const clientColumns: ColumnFilter[] = [];
   const serverColumns: ColumnFilter[] = [];
   const pathOnServer = ref.id === "artifacts" || ref.id === "analysis";
   let typeColumn: "exact" | "contains" | null = null;
-
-  const conditionLabels: string[] = [];
-  if (filters.from || filters.to) conditionLabels.push("시간 범위");
-  if (hasClock(filters)) conditionLabels.push(filters.offhours ? "업무 외 시간" : "요일·시간대");
-  if (filters.partial) conditionLabels.push("부분 결과");
-  if (filters.content?.length) conditionLabels.push("콘텐츠 유형");
-  const geoOnServer = ref.id === "artifacts";
-  const familyOnServer = ref.id === "timeline";
-  if (CONDITION_SERVER_COLLECTIONS.has(ref.id)) {
-    const params = serverConditionParams(filters, tz, {
-      time: true,
-      geo: geoOnServer,
-      timeline: familyOnServer,
-    });
-    if (Object.keys(params).length) server.conditions = params;
-    serverLabels.push(...conditionLabels);
-    if (parseGeo(filters.geo)) (geoOnServer ? serverLabels : clientLabels).push("위치");
-    // WHY: Only the timeline evidence endpoint applies the `family` predicate.
-    if (filters.family?.length && familyOnServer) serverLabels.push("계열");
-  } else {
-    clientLabels.push(...conditionLabels);
-    if (parseGeo(filters.geo)) clientLabels.push("위치");
-  }
-  if (filters.statuses.length) clientLabels.push("상태");
-  if (filters.tags.length) clientLabels.push("태그");
-  if (filters.notes) clientLabels.push("메모 있음");
-  if (filters.flags?.length || filters.flagGrade) {
-    if (FLAG_SERVER_COLLECTIONS.has(ref.id)) {
-      if (filters.flags?.length) server.flags = [...filters.flags];
-      if (filters.flagGrade) server.flagGrade = filters.flagGrade;
-      serverLabels.push("특이사항");
-    } else clientLabels.push("특이사항");
-  }
-
-  if (hasRecordFields(filters.fields)) {
-    const names = RECORD_FIELD_KEYS.filter((key) => filters.fields?.[key]?.length).map(
-      (key) => RECORD_FIELD_LABELS[key],
-    );
-    if (ref.id === "artifacts") {
-      server.fields = filters.fields;
-      serverLabels.push(...names);
-    } else clientLabels.push(...names);
-  }
-  if (filters.types.length) {
-    if (TYPE_SERVER_COLLECTIONS.has(ref.id)) {
-      server.artifactTypes = [...filters.types];
-      serverLabels.push("유형");
-    } else clientLabels.push("유형");
-  }
-  if (filters.ext.length) {
-    if (ref.id === "search" || (ref.id === "files" && filters.types.length === 0)) {
-      server.extension = [...filters.ext];
-      serverLabels.push("확장자");
-    } else clientLabels.push("확장자");
-  }
-  if (filters.path) {
-    if (pathOnServer) {
-      server.path = filters.path;
-      serverLabels.push("경로");
-    } else clientLabels.push("경로");
-  }
-
   for (const filter of filters.columns ?? []) {
     const contains = filter.op === ":";
     if (contains && filter.col === "path" && pathOnServer && !server.path) {
@@ -273,6 +208,83 @@ export function partitionFilters(
       serverColumns.push(filter);
     } else clientColumns.push(filter);
   }
+  return { clientColumns, serverColumns, typeColumn };
+}
+
+/** Decide which active filters go to the API for this collection and which stay on the client. */
+export function partitionFilters(
+  ref: CollectionRef,
+  filters: FilterState,
+  knownTypes: readonly string[] = [],
+  tz = "utc",
+): FilterPlan {
+  const server: FilterPlan["server"] = {};
+  const serverLabels: string[] = [];
+  const clientLabels: string[] = [];
+  const pathOnServer = ref.id === "artifacts" || ref.id === "analysis";
+
+  const conditionLabels: string[] = [];
+  if (filters.from || filters.to) conditionLabels.push("시간 범위");
+  if (hasClock(filters)) conditionLabels.push(filters.offhours ? "업무 외 시간" : "요일·시간대");
+  if (filters.partial) conditionLabels.push("부분 결과");
+  if (filters.content?.length) conditionLabels.push("콘텐츠 유형");
+  const geoOnServer = ref.id === "artifacts";
+  const familyOnServer = ref.id === "timeline";
+  if (CONDITION_SERVER_COLLECTIONS.has(ref.id)) {
+    const params = serverConditionParams(filters, tz, {
+      time: true,
+      geo: geoOnServer,
+      timeline: familyOnServer,
+    });
+    if (Object.keys(params).length) server.conditions = params;
+    serverLabels.push(...conditionLabels);
+    if (parseGeo(filters.geo)) (geoOnServer ? serverLabels : clientLabels).push("위치");
+    // WHY: Only the timeline evidence endpoint applies the `family` predicate.
+    if (filters.family?.length && familyOnServer) serverLabels.push("계열");
+  } else {
+    clientLabels.push(...conditionLabels);
+    if (parseGeo(filters.geo)) clientLabels.push("위치");
+  }
+  if (filters.statuses.length) clientLabels.push("상태");
+  if (filters.tags.length) clientLabels.push("태그");
+  if (filters.notes) clientLabels.push("메모 있음");
+  if (filters.flags?.length || filters.flagGrade) {
+    if (FLAG_SERVER_COLLECTIONS.has(ref.id)) {
+      if (filters.flags?.length) server.flags = [...filters.flags];
+      if (filters.flagGrade) server.flagGrade = filters.flagGrade;
+      serverLabels.push("특이사항");
+    } else clientLabels.push("특이사항");
+  }
+
+  if (hasRecordFields(filters.fields)) {
+    const names = RECORD_FIELD_KEYS.filter((key) => filters.fields?.[key]?.length).map(
+      (key) => RECORD_FIELD_LABELS[key],
+    );
+    if (ref.id === "artifacts") {
+      server.fields = filters.fields;
+      serverLabels.push(...names);
+    } else clientLabels.push(...names);
+  }
+  if (filters.types.length) {
+    if (TYPE_SERVER_COLLECTIONS.has(ref.id)) {
+      server.artifactTypes = [...filters.types];
+      serverLabels.push("유형");
+    } else clientLabels.push("유형");
+  }
+  if (filters.ext.length) {
+    if (ref.id === "search" || (ref.id === "files" && filters.types.length === 0)) {
+      server.extension = [...filters.ext];
+      serverLabels.push("확장자");
+    } else clientLabels.push("확장자");
+  }
+  if (filters.path) {
+    if (pathOnServer) {
+      server.path = filters.path;
+      serverLabels.push("경로");
+    } else clientLabels.push("경로");
+  }
+
+  const { clientColumns, serverColumns, typeColumn } = placeColumnFilters(ref, filters, knownTypes, server);
   if (typeColumn === "exact") serverLabels.push("유형(정확히)");
   else if (typeColumn === "contains")
     serverLabels.push(`유형(포함: ${(server.artifactTypes ?? []).length}개 유형)`);

@@ -2,7 +2,7 @@ import type { GridRow } from "../../../contracts/collection";
 import type { Command } from "../../../contracts/command";
 import { runDisabledReason } from "../../analysis/commands";
 import { useAnalysisStore } from "../../analysis/store";
-import { type GridCommandHost, NO_ROW } from "./host";
+import { type GridCommandHost, NO_ROW, rowMenuTargets } from "./host";
 
 /** "선택 행 OCR 실행" (plan analysis-workbench-p1 §3.2 ocr-batch `target.locators`). */
 export const OCR_SELECTED_COMMAND = "grid.ocrSelected";
@@ -89,16 +89,5 @@ export function ocrCommand(
  */
 export function buildRowOcrCommand(hostRef: { current: GridCommandHost }): Command {
   const host = () => hostRef.current;
-  return ocrCommand(
-    ROW_OCR_COMMAND,
-    host,
-    () => {
-      const h = host();
-      const row = h.getFocusedRow();
-      if (!row) return [];
-      const ticked = h.getSelectedRows();
-      return ticked.some((r) => r.rowKey === row.rowKey) ? ticked : [row];
-    },
-    NO_ROW,
-  );
+  return ocrCommand(ROW_OCR_COMMAND, host, () => rowMenuTargets(host()), NO_ROW);
 }
