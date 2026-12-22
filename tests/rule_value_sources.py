@@ -331,7 +331,7 @@ def collector_values() -> Domains:
         ("crypto-wallet-presence", "parse_status"): wallet_status,
         ("ssh-key-file", "parse_status"): ssh_status,
         "parse_status": wallet_status | ssh_status,
-        "contact_role": literal_field_values(messenger.WindowsMessengerProvider._sqlite_store, "contact_role"),
+        "contact_role": literal_field_values(messenger.sqlite_stores._generic_tables, "contact_role"),
         "client": clients,
         "state": literal_field_values(p2p._transfer_fields, "state") | literal_field_values(p2p.part_met_rows, "state"),
         "item_kind": _startup_kinds(),
