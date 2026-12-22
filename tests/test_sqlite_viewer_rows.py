@@ -17,13 +17,6 @@ from pathlib import Path
 try:
     from fastapi import HTTPException
 
-    from rapidtriage.api.app.sqlite import (
-        build_sqlite_preview,
-        build_sqlite_table_page,
-        search_sqlite_file,
-        sqlite_wal_sidecar_info,
-    )
-
     from rapidtriage.api.app.runops import (
         build_source_search,
         encode_source_search_resume_token,
@@ -32,11 +25,16 @@ try:
         search_plain_text_file,
         search_text_content,
     )
+    from rapidtriage.api.app.sqlite import (
+        build_sqlite_preview,
+        build_sqlite_table_page,
+        search_sqlite_file,
+        sqlite_wal_sidecar_info,
+    )
     from rapidtriage.core.source_reader.search import (
         search_preview_text,
         search_sqlite_source,
     )
-
     from rapidtriage.core.sqlite_wal.wal_frames import parse_sqlite_wal_file
 
     HAS_FASTAPI = True

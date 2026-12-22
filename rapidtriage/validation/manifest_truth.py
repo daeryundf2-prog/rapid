@@ -7,7 +7,6 @@ from rapidtriage.validation.json_fields import int_or_none, string_or_none
 from rapidtriage.validation.known_answer_types import JsonObject
 from rapidtriage.validation.observed_results import ObservedItem
 
-
 # WHY: two tools that agree on a result the truth manifest rules out are both wrong (trusted-tool-diff-protocol.md,
 # "Diff Categories"); an "error" result never shows that evidence was listed or correctly left unrecovered.
 STATUSES_MEETING_TRUTH: Final = {

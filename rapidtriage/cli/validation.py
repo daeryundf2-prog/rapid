@@ -35,7 +35,6 @@ from .helpers import (
     resolved_path,
 )
 
-
 IMAGE_WORKFLOW_MAX_ROWS = 50_000
 
 
