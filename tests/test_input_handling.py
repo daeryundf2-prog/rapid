@@ -27,13 +27,17 @@ import dashcam_tools
 from rapidtriage.artifacts import ai_agent_cataly
 from rapidtriage.artifacts.android.apk_archive import parse_apk_zip
 from rapidtriage.artifacts.email.sources import emlx_trailer_metadata
+from rapidtriage.artifacts.email_clients.readers import _walk
 from rapidtriage.artifacts.generic.zip_document import zip_document_profile
 from rapidtriage.artifacts.macos import list_strings, parse_launch_agent_plist
 from rapidtriage.artifacts.mobile.ios.backup import sanitize_ios_plist
+from rapidtriage.artifacts.windows.messenger.files import _walk_files
 from rapidtriage.core import e01_lazy
+from rapidtriage.core.app_data_coverage import scan_unclaimed_app_data
 from rapidtriage.core.artifacts import run_artifact_collection
 from rapidtriage.core.doc_text.hwp import extract_hwpx_text
 from rapidtriage.core.doc_text.inflate import TextTooLarge
+from rapidtriage.core.files import guarded_evidence_root
 from rapidtriage.core.rules.text_extract import extract_text_for_rule_matching
 from rapidtriage.core.sqlite_snapshot import open_sqlite_snapshot
 
@@ -161,6 +165,24 @@ class LinkTests(unittest.TestCase):
                     users = {row["details"]["user"] for row in rows if "history" in row["artifact_type"]}
                     self.assertEqual(users, {"kim", "alias"})
 
+    def test_folder_walks(self) -> None:
+        import _winapi
+
+        with tempfile.TemporaryDirectory() as name:
+            outside, root = Path(name) / "outside", Path(name) / "root"
+            local = root / "Users/kim/AppData/Local"
+            for folder in (outside / "Other", local / "Vendor", root / "moved"):
+                folder.mkdir(parents=True)
+                (folder / "store.db").write_bytes(b"x")
+            _winapi.CreateJunction(str(outside), str(local / "Application Data"))
+            _winapi.CreateJunction(str(root / "moved"), str(local / "Vendor/inside"))
+            for walk in (_walk, _walk_files):
+                with self.subTest(walk=walk.__name__):
+                    found = {path.relative_to(root).as_posix() for path in walk(guarded_evidence_root(root) / "Users", 100)}
+                    self.assertIn("Users/kim/AppData/Local/Vendor/store.db", found)
+                    self.assertFalse([path for path in found if "Application Data" in path])
+            self.assertEqual(scan_unclaimed_app_data(root), {"Vendor": 1})
+
 
 UNC_FORMS = (r"\\rt-host\share\Users\kim\a.txt", "//rt-host/share/a.txt", r"\\?\UNC\rt-host\share\a.txt", r"\\.\pipe\rt-host")
 
@@ -223,6 +245,18 @@ class PathTextTests(unittest.TestCase):
         database = CaseDatabase(self.root / "case.sqlite")
         for text in UNC_FORMS:
             self.assertIsNone(database._file_id_for(text))
+        self.assertEqual(self.opened, [])
+
+    def test_file_extraction(self) -> None:
+        from fastapi import HTTPException
+
+        from rapidtriage.api.app.models import RunExtractRequest
+        from rapidtriage.api.app.routes_runs.extract import _extract_items
+
+        for text in UNC_FORMS:
+            with self.subTest(text), self.assertRaises(HTTPException) as refused:
+                _extract_items(RunExtractRequest(rows=[{"path": text}]), [self.root])
+            self.assertEqual(refused.exception.status_code, 403)
         self.assertEqual(self.opened, [])
 
     def test_extension_locale(self) -> None:
