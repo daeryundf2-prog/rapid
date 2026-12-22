@@ -217,7 +217,7 @@ class RunProgress:
             for task_id in STAGE_TASKS.get(stage, ()):
                 self._task_finished_locked(
                     task_id, artifact_count=artifact_count if isinstance(artifact_count, int) else None,
-                    status=status if status in {"partial", "failed"} else "completed",
+                    status=status if status in {"partial", "failed", "cancelled"} else "completed",
                     output=output if isinstance(output, Mapping) else None,
                     reason=str(entry["reason"]) if entry.get("reason") else None,
                 )

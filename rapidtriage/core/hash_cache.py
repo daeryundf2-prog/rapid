@@ -10,6 +10,7 @@ from pathlib import Path
 
 from . import collection_index
 from .forensic_accuracy import build_accuracy_gate
+from .provider_progress import raise_if_stage_cancelled
 
 HASH_ALGORITHMS = ("md5", "sha1", "sha256")
 HASH_CACHE_GAP_ID = "#76"
@@ -79,6 +80,7 @@ def hash_stream(handle, chunk_size: int = 8 * 1024 * 1024, algorithms: tuple[str
     """Hash bytes from the current position to EOF without a metadata cache lookup."""
     hashers = {name: hashlib.new(name, usedforsecurity=name == "sha256") for name in algorithms}
     for chunk in iter(lambda: handle.read(chunk_size), b""):
+        raise_if_stage_cancelled()
         for hasher in hashers.values():
             hasher.update(chunk)
     return {name: hasher.hexdigest() for name, hasher in hashers.items()}
@@ -246,6 +248,7 @@ def read_head_and_hashes(
             hasher.update(head)
         try:
             for chunk in iter(lambda: stream.read(chunk_size), b""):
+                raise_if_stage_cancelled()
                 for hasher in hashers.values():
                     hasher.update(chunk)
         except OSError:

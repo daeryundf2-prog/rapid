@@ -63,6 +63,7 @@ class RunRequest:
     hide_known_good: bool = False
     known_good_max_hash_bytes: int = DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
     case_db: bool = True
+    docs_index: bool = False
     skip_groups: tuple[str, ...] = ()
     skip_tasks: tuple[str, ...] = ()
     approved_root: str | None = None
@@ -92,6 +93,7 @@ class RunRequest:
             "hide_known_good": self.hide_known_good,
             "known_good_max_hash_bytes": self.known_good_max_hash_bytes,
             "case_db": self.case_db,
+            "docs_index": self.docs_index,
             "media_hash_profile": self.media_hash_profile,
             "skip_groups": list(self.skip_groups),
             "skip_tasks": list(self.skip_tasks),
@@ -131,6 +133,7 @@ class RunRequest:
                 DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES,
             ),
             case_db=bool(payload.get("case_db", True)),
+            docs_index=bool(payload.get("docs_index", False)),
             media_hash_profile=None if media_profile is None else str(media_profile),
             skip_groups=string_tuple(payload.get("skip_groups", [])),
             skip_tasks=string_tuple(payload.get("skip_tasks", [])),

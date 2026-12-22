@@ -92,7 +92,7 @@ def search_indexing_stage(output_status: Mapping[str, object], analysis_outputs:
     return {
         "id": "unified-search-indexing",
         "label": "Unified search and indexing",
-        "status": "complete" if {"docs", "docs_index", "files"}.issubset(output_status) else ("ready-after-analysis" if analysis_outputs else "blocked"),
+        "status": "complete" if {"docs", "files"}.issubset(output_status) else ("ready-after-analysis" if analysis_outputs else "blocked"),
         "evidence": {
             "docs_output": "docs" in output_status,
             "docs_index_output": "docs_index" in output_status,

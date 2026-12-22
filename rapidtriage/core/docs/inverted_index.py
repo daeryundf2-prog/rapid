@@ -13,12 +13,17 @@ from pathlib import Path
 
 from ..input_root import InputRoot, resolve_input_root
 from ..models import DocumentCandidate
+from ..provider_progress import raise_if_stage_cancelled
 from ..textnorm import normalize_nfc, normalize_search_text
 
 DOCS_INDEX_TOKEN_PATTERN = re.compile(r"[\w@./:-]{2,}", flags=re.UNICODE)
 # v2: index terms are NFC + casefold (v1 used str.lower(), so NFD text indexed
 # as decomposed jamo). v1 indexes still load; queries are normalized either way.
 DOCS_INDEX_VERSION = 2
+DOCS_INDEX_HOW_TO_CREATE = (
+    "실행은 문서 색인 파일을 기본으로 만들지 않습니다. 필요하면 `rapidtriage run <증거> --mode <모드> --docs-index`로 "
+    "처리하거나, `rapidtriage docs <증거 폴더> -k <키워드> --index-output <색인 파일>`로 색인만 따로 만드세요."
+)
 
 
 def build_docs_index(
@@ -32,6 +37,7 @@ def build_docs_index(
     total_occurrences = 0
     indexed_document_count = 0
     for document_id, candidate in enumerate(candidates):
+        raise_if_stage_cancelled()
         text = text_by_path.get(candidate.path, "")
         if text:
             indexed_document_count += 1
@@ -118,6 +124,8 @@ def load_docs_index(path: Path) -> dict[str, object]:
 
 def query_docs_index(index_path: Path, keywords: Sequence[str], *, limit: int = 500) -> dict[str, object]:
     resolved = index_path.expanduser().resolve()
+    if not resolved.is_file():
+        raise FileNotFoundError(f"문서 색인 파일이 없습니다: {resolved}. {DOCS_INDEX_HOW_TO_CREATE}")
     payload = load_docs_index(resolved)
     index_sha256 = hashlib.sha256(resolved.read_bytes()).hexdigest()
     result = search_docs_index_payload(payload, keywords, limit=limit)

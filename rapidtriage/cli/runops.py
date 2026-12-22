@@ -227,6 +227,7 @@ def _apply_recorded_options(args: argparse.Namespace, parser: argparse.ArgumentP
     for name in ("dry_run", "read_only", "extract", "overwrite", "hide_known_good", "columnar_store", "carve"):
         setattr(args, name, bool(options.get(name)))
     args.case_db = bool(options.get("case_db", True))
+    args.docs_index = bool(options.get("docs_index", True))  # WHY: receipts without the option come from runs that always wrote it.
     # WHY: Older audit receipts omit the profile but used the full digest set.
     args.media_hash_profile = options.get("media_hash_profile", "full")
     if args.media_hash_profile not in MEDIA_HASH_PROFILES:
@@ -662,6 +663,7 @@ def handle_run(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_s
                 columnar_store=args.columnar_store,
                 media_hash_profile=args.media_hash_profile,
                 carve=getattr(args, "carve", False),
+                docs_index=getattr(args, "docs_index", False),
                 collector_options=collector_options,
                 case_db=getattr(args, "case_db", True),
                 skip_groups=skip_groups,

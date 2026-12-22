@@ -11,6 +11,11 @@ from pathlib import Path
 
 from ... import collection_index
 from ...link_safe_walk import info_is_link
+from ...provider_progress import (
+    StageCancelled,
+    raise_if_stage_cancelled,
+    stage_tick,
+)
 from ..constants import (
     DEFAULT_INCREMENTAL_HASH_MAX_BYTES,
     INCREMENTAL_INDEXING_GAP_ID,
@@ -74,7 +79,8 @@ def build_run_input_fingerprint(
     digest together with ``evidence_identity``. A later ``--resume`` reuses
     outputs only when this fingerprint proves the same evidence bytes
     (``fingerprint_reuse_blockers``): files above the hash cap, unreadable
-    files and a truncated scan leave the source identity unproven.
+    files and a truncated scan leave the source identity unproven. A cancelled
+    stage ends as such a truncated scan of the files hashed so far.
     """
     effective_max_content_hash_bytes = 0 if live_listing else max_content_hash_bytes
     hasher = hashlib.sha256()
@@ -87,14 +93,20 @@ def build_run_input_fingerprint(
     truncated = False
     file_records: list[dict[str, object]] = []
     hash_counts: Counter[str] = Counter()
-    iterator, listing = fingerprint_metadata(root, live_listing, max_files)
+    listing: dict[str, str | int] = {
+        "backend": "walk", "reason": "cancelled before the listing finished", "requested": "live" if live_listing else "walk",
+    }
     try:
+        iterator, listing = fingerprint_metadata(root, live_listing, max_files)
         # WHY: The evidence walk uses directory entries to identify files;
         # iter_evidence_paths plus is_file() adds a stat per path that can cost
         # minutes on mounted volumes before collection starts.
         root_is_dir = root.is_dir()
         real_root = os.path.realpath(root) if root_is_dir else ""
         for entry in iterator:
+            if stage_tick("입력 지문 계산 중", scanned_files):
+                truncated = True
+                break
             if max_files and scanned_files >= max_files:
                 # Truncated only when a file exists beyond the limit: exactly
                 # max_files files is a complete scan.
@@ -137,7 +149,7 @@ def build_run_input_fingerprint(
             scanned_files += 1
             total_size += size_bytes
             latest_mtime = max(latest_mtime, mtime)
-    except OSError:
+    except (OSError, StageCancelled):
         truncated = True
     fingerprint_value = hasher.hexdigest()
     payload: dict[str, object] = {
@@ -297,6 +309,7 @@ def hash_incremental_file_content(
                 return cached["sha256"], "hashed"
         with collection_index.open_content(path) as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                raise_if_stage_cancelled()
                 digest.update(chunk)
     except OSError:
         return None, "error"

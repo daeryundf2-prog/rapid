@@ -27,6 +27,7 @@ from ..hash_cache import (
 )
 from ..input_root import InputRoot, resolve_input_root
 from ..models import FileCandidate
+from ..provider_progress import stage_tick
 from ..recovery import count_candidate_kinds
 from ..rules import RuleSet, annotate_files_payload
 from .candidates import (
@@ -536,6 +537,8 @@ class _CandidateWalk:
             try:
                 with collection_index.scandir(current) as entries:
                     for entry in entries:
+                        if stage_tick("파일 목록 만드는 중", self.scanned_files):
+                            return
                         try:
                             if entry.is_dir(follow_symlinks=False):
                                 if is_tool_output_dir(Path(entry.path)):
@@ -564,6 +567,8 @@ class _CandidateWalk:
         root, categories = self.root, self.categories
         on_disk_inodes = {self.inode_index[key] for key in self.on_disk_keys or () if key in self.inode_index}
         for sidecar in iter_extraction_sidecar_files(root):
+            if stage_tick("파일 목록 만드는 중", self.scanned_files):
+                return
             if sidecar.source_id == ZERO_BYTE_SOURCE_ID:
                 # Prefer inode identity; fall back to case-insensitive relative path
                 # because listing names are code-page decoded and may be lossy.

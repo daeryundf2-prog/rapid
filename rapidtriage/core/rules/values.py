@@ -9,6 +9,7 @@ from collections.abc import Iterable, Sequence
 from pathlib import Path
 from urllib.parse import urlparse
 
+from ..provider_progress import raise_if_stage_cancelled
 from ..textnorm import normalize_search_term
 from .model import Rule, RuleConfigError
 
@@ -97,6 +98,7 @@ def compute_sha256(path: str) -> str | None:
         digest = hashlib.sha256()
         with Path(path).open("rb") as handle:
             for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                raise_if_stage_cancelled()
                 digest.update(chunk)
         return digest.hexdigest()
     except (FileNotFoundError, PermissionError, OSError):

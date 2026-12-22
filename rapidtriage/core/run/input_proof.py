@@ -70,14 +70,19 @@ def prove_run_input(
         input_kind=input_root.kind,
         scan_root=scan_root,
     )
-    current = build_run_input_fingerprint(
-        input_root.root_path, evidence_identity=evidence_identity, live_listing=options.live_fingerprint_listing
+    current = state.run_cancellable(
+        "fingerprint",
+        lambda: build_run_input_fingerprint(
+            input_root.root_path, evidence_identity=evidence_identity, live_listing=options.live_fingerprint_listing
+        ),
+        _fingerprinted_files,
     )
+    cancelled = bool(current.get("plan_status"))
     replay_comparison = None
     if replay_of:
         replay_comparison = compare_replay_input_fingerprint(replay_of, current)
         replay_of = {**replay_of, "input_comparison": replay_comparison}
-    state.finish("fingerprint")
+    state.finish_cancellable("fingerprint", current, _fingerprinted_files(current))
     previous = (
         load_reusable_json(
             state.paths.fingerprint,
@@ -109,14 +114,19 @@ def prove_run_input(
             current,
             reuse_disabled=bool(resume_disabled_reason),
         )
-    write_result(current, state.paths.fingerprint)
+    if cancelled and options.resume and previous is not None:
+        # WHY: the previous run's complete fingerprint is what proves its finished provider outputs belong
+        # to this evidence; a cancelled scan proves nothing and would force the next resume to collect again.
+        current["plan_reason"] = f"{current['plan_reason']} · 이전 실행의 입력 지문 파일을 그대로 두었습니다"
+    else:
+        write_result(current, state.paths.fingerprint)
 
     # R-7c: when --resume is requested but the input fingerprint changed,
     # compute a per-file delta so unchanged evidence paths can keep their
     # prior files/artifact stage rows instead of being recollected.
     delta: dict[str, object] | None = None
     delta_context: EvidenceDeltaContext | None = None
-    if options.resume and not options.live_fingerprint_listing and changed and previous:
+    if options.resume and not options.live_fingerprint_listing and changed and previous and not cancelled:
         delta, delta_context = _plan_evidence_delta(
             previous,
             current,
@@ -136,6 +146,10 @@ def prove_run_input(
         delta=delta,
         delta_context=delta_context,
     )
+
+
+def _fingerprinted_files(fingerprint: Mapping[str, object]) -> int:
+    return len(fingerprint["files"])
 
 
 def _resume_decision(

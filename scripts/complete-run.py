@@ -325,7 +325,7 @@ def main() -> int:
         ("disk-image", disk_image_metadata_path),
         ("manifest", manifest_path),
         ("docs", docs_path),
-        ("docs-index", docs_index_path),
+        *([("docs-index", docs_index_path)] if docs_index_path.is_file() else []),
         ("files", files_path),
         ("parser-scheduler", scheduler_path),
         ("parser-crash-isolation", parser_crash_ledger_path),
@@ -376,10 +376,11 @@ def main() -> int:
     )
 
     artifact_outputs = {f"artifacts_{kind}": path for kind, path in artifact_paths.items()}
+    docs_index_output = {"docs_index": docs_index_path} if docs_index_path.is_file() else {}
     provisional_outputs = {
         "manifest": manifest_path,
         "docs": docs_path,
-        "docs_index": docs_index_path,
+        **docs_index_output,
         "files": files_path,
         "docs_extract_manifest": docs_extract_manifest,
         "files_extract_manifest": files_extract_manifest,
@@ -429,7 +430,7 @@ def main() -> int:
         "sqlite_fts_optimization": sqlite_fts_optimization_path,
         "manifest": manifest_path,
         "docs": docs_path,
-        "docs_index": docs_index_path,
+        **docs_index_output,
         "files": files_path,
         "docs_extract_manifest": docs_extract_manifest,
         "files_extract_manifest": files_extract_manifest,

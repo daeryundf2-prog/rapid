@@ -26,6 +26,8 @@ class RunCreateRequest(BaseModel):
     overwrite: bool = False
     resume: bool = False
     extract: bool = False
+    #: Also write the ``docs-index-search`` keyword index (built in memory; the console searches the case DB).
+    docs_index: bool = False
     known_good_hash_feeds: list[str] = Field(default_factory=list)
     media_hash_profile: Literal["evidence", "full"] | None = None
     hide_known_good: bool = False

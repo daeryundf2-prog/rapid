@@ -105,6 +105,7 @@ def _imported_run_request(summary: Mapping[str, object]) -> RunRequest:
         dry_run=bool(safety_options.get("dry_run", False)),
         read_only=bool(safety_options.get("read_only", False)),
         memory_residue=bool(safety_options.get("memory_residue", True)),
+        docs_index=bool(safety_options.get("docs_index", False)),
         media_hash_profile=str(safety_options.get("media_hash_profile", "full")),
         skip_groups=string_tuple(safety_options.get("skip_groups", [])),
         skip_tasks=string_tuple(safety_options.get("skip_tasks", [])),

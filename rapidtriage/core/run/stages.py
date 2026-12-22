@@ -36,6 +36,7 @@ from .parser_isolation import build_parser_crash_isolation_ledger
 from .persist import DocumentTextSpool, build_run_case_db, skipped_case_db_record
 from .plan import REASON_OPTION_OFF
 from .planned_out import (
+    cancelled_stage_names,
     mark_inputs_partial,
     partial_provider_kinds,
     planned_out_artifact_payload,
@@ -131,7 +132,7 @@ def _run_triage_stages(
     stage_outputs = {
         "manifest": paths.manifest,
         "docs": paths.docs,
-        "docs_index": paths.docs_index,
+        **({"docs_index": paths.docs_index} if docs_payload.get("index") else {}),
         "files": paths.files,
         "docs_extract_manifest": paths.docs_extract_manifest,
         "files_extract_manifest": paths.files_extract_manifest,
@@ -351,19 +352,23 @@ def _run_docs_stage(
     def report_docs(documents: int, message: str) -> None:
         progress.task_progress("docs", rows=documents, message=message)
 
+    index_output = paths.docs_index if options.docs_index else None
+
     def search(**sink: Callable[..., None]) -> dict[str, object]:
         return run_docs_search(
             scan_input_root,
             options.profile.keywords,
             limit=options.scan_limit,
             rule_set=options.rule_set,
-            index_output=paths.docs_index,
+            index_output=index_output,
             manifest=manifest_payload,
             on_progress=report_docs,
             **sink,
         )
 
     def produce() -> dict[str, object]:
+        # WHY: an index left by an earlier run in this folder would pass as evidence of the documents read now.
+        paths.docs_index.unlink(missing_ok=True)
         if not options.case_db:
             return search()
         with DocumentTextSpool(paths.docs_text_spool) as spool:
@@ -371,10 +376,11 @@ def _run_docs_stage(
 
     planned = state.planned_out("docs")
     if planned is not None:
+        paths.docs_index.unlink(missing_ok=True)
         payload = planned_out_docs_payload(
             scan_input_root,
             options.profile.keywords,
-            index_output=paths.docs_index,
+            index_output=index_output,
             manifest=manifest_payload,
             status=planned[0],
             reason=planned[1],
@@ -383,19 +389,41 @@ def _run_docs_stage(
     else:
         payload, reused = load_or_build_json(
             paths.docs,
-            resume=reuse.resume and paths.docs_index.is_file(),
+            resume=reuse.resume and (index_output is None or index_output.is_file()),
             expected_command="docs",
             required_keys=("summary", "results"),
             reuse_binding=reuse.bindings["docs"],
-            producer=produce,
+            producer=lambda: state.run_cancellable("docs", produce, _read_document_count),
         )
+        planned = _plan_status(payload)
     if reused:
-        state.reused_outputs.update({"docs", "docs-index"})
+        if not paths.docs_index.is_file():
+            payload.pop("index", None)
+        state.reused_outputs.update({"docs", "docs-index"} if payload.get("index") else {"docs"})
     state.checkpoint("docs", paths.docs, reused=reused, planned=planned)
     payload["manifest"] = manifest_summary
     payload["scan_scope_root"] = str(scan_input_root.root_path)
-    state.finish("docs")
+    state.finish_cancellable("docs", payload, _read_document_count(payload))
     return payload
+
+
+def _plan_status(payload: Mapping[str, object]) -> tuple[str, str] | None:
+    """``(status, reason)`` of a stage output the run plan emptied or cut short."""
+    status = payload.get("plan_status")
+    return (str(status), str(payload.get("plan_reason") or "")) if status else None
+
+
+def _read_document_count(payload: Mapping[str, object]) -> int:
+    summary = payload["summary"]
+    return int(summary["candidate_count"]) - int(summary.get("unread_document_count") or 0)
+
+
+def _listed_file_count(payload: Mapping[str, object]) -> int:
+    return len(payload["candidates"]) + len(payload.get("inventory") or ())
+
+
+def _event_count(payload: Mapping[str, object]) -> int:
+    return len(payload["events"])
 
 
 def _run_files_stage(
@@ -425,19 +453,24 @@ def _run_files_stage(
             expected_command="files",
             required_keys=("summary", "candidates"),
             reuse_binding=binding,
-            producer=lambda: run_files_scan(
-                scan_input_root,
-                categories=profile.file_scan_categories,
-                path_contains=profile.file_scan_path_contains or None,
-                limit=options.scan_limit,
-                rule_set=options.rule_set,
-                known_good_hash_feeds=options.known_good_hash_feeds,
-                known_good_feed_records=options.known_good_feed_records,
-                hide_known_good=options.hide_known_good,
-                known_good_max_hash_bytes=options.known_good_max_hash_bytes,
-                inventory_all_files=profile.inventory_all_files,
+            producer=lambda: state.run_cancellable(
+                "files",
+                lambda: run_files_scan(
+                    scan_input_root,
+                    categories=profile.file_scan_categories,
+                    path_contains=profile.file_scan_path_contains or None,
+                    limit=options.scan_limit,
+                    rule_set=options.rule_set,
+                    known_good_hash_feeds=options.known_good_hash_feeds,
+                    known_good_feed_records=options.known_good_feed_records,
+                    hide_known_good=options.hide_known_good,
+                    known_good_max_hash_bytes=options.known_good_max_hash_bytes,
+                    inventory_all_files=profile.inventory_all_files,
+                ),
+                _listed_file_count,
             ),
         )
+    planned = _plan_status(payload)
     if reused:
         qualify_legacy_delta_report(payload, binding["input_fingerprint"])
         state.reused_outputs.add("files")
@@ -450,7 +483,7 @@ def _run_files_stage(
         planned=planned,
     )
     payload["scan_scope_root"] = str(scan_input_root.root_path)
-    state.finish("files")
+    state.finish_cancellable("files", payload, _listed_file_count(payload))
     return payload, profile_reused
 
 
@@ -470,13 +503,17 @@ def _merge_files_delta(
     if previous is None:
         return None, False
     rescanned = (
-        run_files_scan(
-            derive_child_input_root(input_root, context.scope_root),
-            duplicate_report_root=context.source_root,
-            categories=options.profile.file_scan_categories,
-            path_contains=options.profile.file_scan_path_contains or None,
-            limit=options.scan_limit,
-            rule_set=options.rule_set,
+        state.run_cancellable(
+            "files",
+            lambda: run_files_scan(
+                derive_child_input_root(input_root, context.scope_root),
+                duplicate_report_root=context.source_root,
+                categories=options.profile.file_scan_categories,
+                path_contains=options.profile.file_scan_path_contains or None,
+                limit=options.scan_limit,
+                rule_set=options.rule_set,
+            ),
+            _listed_file_count,
         )
         if context.scope_file_count
         else None
@@ -605,14 +642,17 @@ def _run_timeline_stage(
     input_fingerprint: Mapping[str, object],
     run_started_at: dt.datetime,
 ) -> tuple[dict[str, object], list[str]]:
-    """The timeline payload, and the provider kinds whose rows were incomplete when it was built."""
+    """The timeline payload, and the providers and stages whose rows are incomplete for the later stages."""
     paths = state.paths
     state.progress.begin_stage("timeline")
     reference_time, reference_basis = timeline_reference_time(input_fingerprint, run_started_at, files_payload)
 
     planned = state.planned_out("timeline")
-    # Stage outputs built from incomplete provider inputs say so (P2 U-P2-6).
-    partial_kinds = partial_provider_kinds(state.progress.plan_snapshot())
+    # WHY: this output is evidence built from the provider rows and the docs/files rows; it names every incomplete one.
+    partial_kinds = [
+        *partial_provider_kinds(state.progress.plan_snapshot()),
+        *cancelled_stage_names({"docs": docs_payload, "files": files_payload}),
+    ]
     if planned is not None:
         payload, reused = planned_out_timeline_payload(input_root, status=planned[0], reason=planned[1]), False
     else:
@@ -622,32 +662,38 @@ def _run_timeline_stage(
             expected_command="timeline",
             required_keys=("summary", "events"),
             reuse_binding=reuse.bindings["timeline"],
-            producer=lambda: run_timeline(
-                root=input_root.root_path,
-                input_kind=input_root.kind,
-                files_inputs=[paths.files],
-                docs_inputs=[paths.docs],
-                artifacts_inputs=list(artifacts.outputs.values()),
-                rule_set=options.rule_set,
-                reference_time=reference_time,
-                reference_basis=reference_basis,
-                input_payloads={
-                    str(paths.files.expanduser().resolve()): files_payload,
-                    str(paths.docs.expanduser().resolve()): docs_payload,
-                    **{
-                        str(path.expanduser().resolve()): artifacts.payloads[kind]
-                        for kind, path in artifacts.outputs.items()
+            producer=lambda: state.run_cancellable(
+                "timeline",
+                lambda: run_timeline(
+                    root=input_root.root_path,
+                    input_kind=input_root.kind,
+                    files_inputs=[paths.files],
+                    docs_inputs=[paths.docs],
+                    artifacts_inputs=list(artifacts.outputs.values()),
+                    rule_set=options.rule_set,
+                    reference_time=reference_time,
+                    reference_basis=reference_basis,
+                    input_payloads={
+                        str(paths.files.expanduser().resolve()): files_payload,
+                        str(paths.docs.expanduser().resolve()): docs_payload,
+                        **{
+                            str(path.expanduser().resolve()): artifacts.payloads[kind]
+                            for kind, path in artifacts.outputs.items()
+                        },
                     },
-                },
+                ),
+                _event_count,
             ),
         )
         if reused:
             state.reused_outputs.add("timeline")
         mark_inputs_partial(payload, partial_kinds)
+        planned = _plan_status(payload)
+    partial_kinds = [*partial_kinds, *cancelled_stage_names({"timeline": payload})]
     state.checkpoint("timeline", paths.timeline, reused=reused, planned=planned)
     write_timeline_result(payload, paths.timeline)
     paths.timeline_report.write_text(build_timeline_report(payload), encoding="utf-8")
-    state.finish("timeline")
+    state.finish_cancellable("timeline", payload, _event_count(payload))
     return payload, partial_kinds
 
 

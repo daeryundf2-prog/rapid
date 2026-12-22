@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 from .. import collection_index, hash_cache
 from ..models import FileCandidate
+from ..provider_progress import StageCancelled, stage_tick
 from .categories import (
     _KNOWN_CATEGORY_EXTENSIONS,
     CATEGORY_MAGIC_HEADER_BYTES,
@@ -235,8 +236,16 @@ def apply_file_signature_profile(
             return signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
         return signature_scan_from_head(name, extension, header)
 
+    population = len(candidate_payloads) + len(inventory)
+
     def check(path_text: str, name: str, extension: str) -> dict[str, object]:
-        outcome = scan(path_text, name, extension)
+        if stage_tick("파일 서명 검사 중", counts["visited"], population):
+            return cancelled_signature(extension)
+        counts["visited"] += 1
+        try:
+            outcome = scan(path_text, name, extension)
+        except StageCancelled:
+            return cancelled_signature(extension)
         if outcome.skipped:
             skip_counts[outcome.skipped] += 1
         if outcome.empty:
@@ -250,6 +259,11 @@ def apply_file_signature_profile(
         if outcome.unrecognized:
             counts["unrecognized"] += 1
         return outcome.signature
+
+    def cancelled_signature(extension: str) -> dict[str, object]:
+        skip_counts["stage-cancelled"] += 1
+        return {**signature_scan_from_head("", "", b"").signature, "status": "not-checked-cancelled",
+                "expected": sorted(rules["expected"].get(extension, set()))}
 
     def record_mismatch(path_text: str, name: str, extension: str, size: object, modified_at: object, signature: Mapping[str, object]) -> None:
         mismatch_candidates.append(

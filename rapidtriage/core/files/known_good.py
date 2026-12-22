@@ -16,6 +16,7 @@ from typing import BinaryIO
 from ..approved_inputs import approve_path, approved_parent_fd, open_in_directory
 from ..hash_cache import compute_hashes_cached
 from ..models import FileCandidate
+from ..provider_progress import StageCancelled, stage_tick
 from .scan_filters import FileScanError
 
 DENISTING_GAP_ID = "visible-denisting"
@@ -606,16 +607,20 @@ def apply_known_good_hash_profile(
     skipped_large_count = 0
     hashed_candidate_count = 0
 
-    for candidate in candidates:
+    for checked, candidate in enumerate(candidates):
         candidate_payload = candidate.to_dict()
         known_good_match: dict[str, object] | None = None
         if configured:
-            if int(candidate.size) > max_hash_bytes:
+            if stage_tick("알려진 정상 파일 해시 비교 중", checked, len(candidates)):
+                candidate_payload["known_good_status"] = "not-checked-cancelled"
+            elif int(candidate.size) > max_hash_bytes:
                 skipped_large_count += 1
                 candidate_payload["known_good_status"] = "not-checked-size-limit"
             else:
                 try:
                     hashes = compute_hashes_cached(Path(candidate.path))
+                except StageCancelled:
+                    candidate_payload["known_good_status"] = "not-checked-cancelled"
                 except OSError as exc:
                     candidate_payload["known_good_status"] = "hash-error"
                     candidate_payload["known_good_error"] = exc.__class__.__name__

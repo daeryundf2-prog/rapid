@@ -114,6 +114,12 @@ def register_run_command(sub: argparse._SubParsersAction) -> None:
         help="Run an opt-in bounded signature-carving stage over the scan root and attach its summary to the run output",
     )
     run.add_argument(
+        "--docs-index",
+        action="store_true",
+        help="Also write rapidtriage-docs-index.json, the keyword index read only by docs-index-search "
+        "(off by default: it is built in memory and can reach several GB; the case DB already serves unified search)",
+    )
+    run.add_argument(
         "--columnar-store",
         action="store_true",
         help="Write an opt-in columnar sidecar: stage ArtifactRecordV1 rows as JSONL and convert to Parquet for large-case query (requires pyarrow from the columnar extra; skipped when unavailable)",

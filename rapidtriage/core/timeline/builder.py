@@ -4,9 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
+from ..provider_progress import stage_tick
 from .field_map import EVENTLOG_TYPES
 from .stats import TimelineStats
 from .times import _instant_key, _time_basis
+
+
+STAGE_CHECK_EVENTS = 1_000
+"""Events or rows handled between two cancel checks of the timeline stage."""
 
 
 class TimelineBuilder:
@@ -33,8 +38,11 @@ class TimelineBuilder:
         self._index: dict[tuple[str, str, str], int] = {}
 
     def extend(self, events: Iterable[dict[str, object]]) -> None:
-        for event in events:
+        """Add ``events``; a cancelled run stage stops after the current batch and keeps what was added."""
+        for index, event in enumerate(events, start=1):
             self.add(event)
+            if index % STAGE_CHECK_EVENTS == 0 and stage_tick("타임라인 이벤트 정리 중", len(self._events)):
+                return
 
     def add(self, event: dict[str, object]) -> None:
         record_key = event.pop("record_key", None)
