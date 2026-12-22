@@ -304,6 +304,24 @@ class CrossDeviceRouteTests(_RunCase):
         self.assertEqual({d["run_id"]: Path(d["device_root"]).name for d in package["devices"]},
                          dict(zip(self.ids, ("run-evidence", "laptop-evidence", "usb-evidence"))))
 
+    def test_a_run_whose_indicators_cannot_be_read_is_named_and_the_others_are_compared(self) -> None:
+        shared = {item["value"] for item in self.compare()["shared_iocs"]}
+        usb = self.base / "usb" / "rapidtriage-indicators.json"
+        for name, content, status in (
+            ("no indicators", b'{"indicators": []}', "read"),
+            ("cut file", b'{"indicators": [', "unreadable"),
+            ("not UTF-8", b'{"indicators": ["\xff"]}', "unreadable"),
+            ("no list", b'{"indicators": null}', "unreadable"),
+            ("other JSON", b"[]", "unreadable"),
+            ("no file", None, "missing"),
+        ):
+            with self.subTest(name):
+                usb.unlink() if content is None else usb.write_bytes(content)
+                package = self.compare()
+                self.assertEqual({item["value"] for item in package["shared_iocs"]}, shared)
+                devices = {device["run_id"]: (device["indicators_status"], device["indicator_count"]) for device in package["devices"]}
+                self.assertEqual(devices, dict(zip(self.ids, (("read", 2), ("read", 2), (status, 0)))))
+
     def test_only_the_requested_runs_are_compared(self) -> None:
         package = self.compare(run_ids=f" {self.ids[0]} ,{self.ids[2]}")
         self.assertEqual({device["run_id"] for device in package["devices"]}, {self.ids[0], self.ids[2]})
