@@ -97,6 +97,9 @@ def _dump_ntfs_record(rec: Any, entry: _OutputEntry, stats: dict[str, int], guar
     _restore_record_times(rec, entry.path, stats)
     stats["files"] += 1
     stats["bytes"] += size - max(remaining, 0)
+    if remaining > 0:
+        # WHY: a run past the end of the partition gives no bytes, so the copy lacks the end of the evidence file.
+        stats["short_files"] = stats.get("short_files", 0) + 1
 
 
 ExtractProgress = Callable[[Mapping[str, int]], None]

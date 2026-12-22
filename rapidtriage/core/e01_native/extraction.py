@@ -56,6 +56,7 @@ def _new_extract_stats(mft_records: int, guard: ExtractSpaceGuard) -> dict[str, 
         "name_collisions_unresolved": 0,
         "disk_space_skips": 0,
         "time_restore_skips": 0,
+        "short_files": 0,
         # WHY: the Python engine has no skip-extension path (RAPIDTRIAGE_E01_SELECTIVE only
         # saves NTFS tree space through the Rust engine); both report these keys so
         # tests/test_e01_extract_rust_parity.py compares identical stats shapes.

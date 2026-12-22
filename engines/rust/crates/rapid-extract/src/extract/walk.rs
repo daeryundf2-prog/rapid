@@ -163,6 +163,7 @@ impl<'a, M: Media> Walker<'a, M> {
             Some(JobOutcome::Copied(bytes, restored)) => {
                 self.stats.files += 1;
                 self.stats.bytes += bytes;
+                self.stats.short_files += i128::from(bytes < job.size);
                 self.stats.time_restore_skips += i128::from(!restored);
             }
             Some(JobOutcome::ReadFailed) => self.stats.errors += 1,
@@ -256,6 +257,7 @@ impl<'a, M: Media> Walker<'a, M> {
                 self.stats.time_restore_skips += i128::from(!restored);
                 self.stats.files += 1;
                 self.stats.bytes += copied;
+                self.stats.short_files += i128::from(copied < size);
             }
             Err(_) => {
                 self.stats.errors += 1;

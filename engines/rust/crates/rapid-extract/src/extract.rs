@@ -38,6 +38,8 @@ pub struct Stats {
     pub name_collision_renames: i128,
     pub name_collisions_unresolved: i128,
     pub time_restore_skips: i128,
+    /// Files written with fewer bytes than their `$DATA` size (runs past the volume end).
+    pub short_files: i128,
     pub file_limit: i128,
     /// Files `Options::skip_extensions` kept out of the output tree (never written, never
     /// counted as an error): selective extraction's catalog-only files.
@@ -46,7 +48,7 @@ pub struct Stats {
 }
 
 impl Stats {
-    pub fn pairs(&self) -> [(&'static str, i128); 14] {
+    pub fn pairs(&self) -> [(&'static str, i128); 15] {
         [
             ("files", self.files),
             ("bytes", self.bytes),
@@ -62,6 +64,7 @@ impl Stats {
                 self.name_collisions_unresolved,
             ),
             ("time_restore_skips", self.time_restore_skips),
+            ("short_files", self.short_files),
             ("file_limit", self.file_limit),
             ("skipped_files", self.skipped_files),
             ("skipped_bytes", self.skipped_bytes),
@@ -213,11 +216,14 @@ pub fn extract<'a, M: Media>(
         match executed {
             Err(collision) => rerun_reason = Some(collision),
             Ok(outcomes) => {
-                if let Some((bytes, time_restore_skips)) = copied_totals(&outcomes) {
+                if let Some((bytes, time_restore_skips, short_files)) =
+                    copied_totals(&jobs, &outcomes)
+                {
                     planner.stats.bytes = bytes;
                     // Every planned file was written: the skips are the copies that kept their
                     // extraction time (the plan only counted records without times).
                     planner.stats.time_restore_skips = time_restore_skips;
+                    planner.stats.short_files = short_files;
                     let (stats, collisions) = finish(planner)?;
                     return Ok(Outcome {
                         stats,
@@ -280,16 +286,22 @@ pub fn extract<'a, M: Media>(
     })
 }
 
-/// Bytes written and files left without the record's times; `None` when a copy failed.
-fn copied_totals(outcomes: &[JobOutcome]) -> Option<(i128, i128)> {
-    outcomes
-        .iter()
-        .try_fold((0, 0), |(bytes, skips), outcome| match *outcome {
-            JobOutcome::Copied(copied, restored) => {
-                Some((bytes + copied, skips + i128::from(!restored)))
-            }
-            JobOutcome::ReadFailed => None,
-        })
+/// Bytes written, files left without the record's times and files shorter than their record says;
+/// `None` when a copy failed.
+fn copied_totals(jobs: &[Job], outcomes: &[JobOutcome]) -> Option<(i128, i128, i128)> {
+    jobs.iter()
+        .zip(outcomes)
+        .try_fold(
+            (0, 0, 0),
+            |(bytes, skips, short), (job, outcome)| match *outcome {
+                JobOutcome::Copied(copied, restored) => Some((
+                    bytes + copied,
+                    skips + i128::from(!restored),
+                    short + i128::from(copied < job.size),
+                )),
+                JobOutcome::ReadFailed => None,
+            },
+        )
 }
 
 /// Reports the last progress of a completed walk and takes its results.

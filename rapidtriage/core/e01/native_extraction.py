@@ -316,6 +316,12 @@ def _native_coverage_warnings(stats: Mapping[str, object]) -> list[str]:
             "free output name was left for them or their folder; they are listed as unresolved in "
             "native_output_name_collisions and counted as errors."
         )
+    if stats.get("short_files"):
+        warnings.append(
+            f"{stats.get('short_files'):,} recovered files are shorter than the size their MFT record states: "
+            "their data runs reach past the end of the partition or image (cut acquisition or damage). The missing "
+            "end is not in the copies, so their hashes are not those of the original files."
+        )
     if stats.get("time_restore_skips"):
         warnings.append(
             f"{stats.get('time_restore_skips'):,} recovered files keep their extraction time as file "
