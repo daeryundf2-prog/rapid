@@ -36,7 +36,7 @@ def build_rearchitecture_status(*, repo_root: Path | None = None) -> dict[str, o
         ),
         file_check(
             "rapid-worker-crate",
-            root / "engines" / "rust" / "crates" / "rapid-worker" / "src" / "main.rs",
+            root / "engines" / "rust" / "crates" / "rapid-worker" / "src",
             "Rust worker crate exists",
         ),
         file_check(
@@ -79,19 +79,19 @@ def build_rearchitecture_status(*, repo_root: Path | None = None) -> dict[str, o
         ),
         content_check(
             "rust-evtx-inventory-worker",
-            root / "engines" / "rust" / "crates" / "rapid-worker" / "src" / "main.rs",
+            root / "engines" / "rust" / "crates" / "rapid-worker" / "src",
             "Rust worker can emit EVTX inventory records",
             required_markers=("evtx-inventory", "emit_evtx_inventory", "read_evtx_header"),
         ),
         content_check(
             "rust-evtx-binxml-fields",
-            root / "engines" / "rust" / "crates" / "rapid-worker" / "src" / "main.rs",
+            root / "engines" / "rust" / "crates" / "rapid-worker" / "src",
             "Rust EVTX worker promotes common BinXML fields and built-in validation-required messages",
             required_markers=("extract_binxml_fields", "render_builtin_event_message", "provider_message_resource_resolved"),
         ),
         content_check(
             "rust-evtx-chunk-streaming",
-            root / "engines" / "rust" / "crates" / "rapid-worker" / "src" / "main.rs",
+            root / "engines" / "rust" / "crates" / "rapid-worker" / "src",
             "Rust EVTX worker uses chunk-bounded parsing for large log files",
             required_markers=("parse_evtx_file_streaming", "CHUNK_SIZE", "SeekFrom::Start"),
         ),
@@ -348,7 +348,8 @@ def module_source(path: Path) -> Path:
 
 def read_module_text(path: Path) -> str:
     if path.is_dir():
-        return "\n".join(file.read_text(encoding="utf-8") for file in sorted(path.rglob("*.py")))
+        files = sorted(file for file in path.rglob("*") if file.suffix in {".py", ".rs"})
+        return "\n".join(file.read_text(encoding="utf-8") for file in files)
     return path.read_text(encoding="utf-8")
 
 
