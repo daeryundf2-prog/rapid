@@ -230,9 +230,11 @@ def _signature_domains() -> dict[str, set[str]]:
 
 def _cloud_keywords(key: str) -> set[str]:
     # CloudSyncCollector.record is shared by the parsed and carved row builders.
+    builders = (cloud_sync.collector, cloud_sync.onedrive, cloud_sync.dropbox, cloud_sync.google_drive)
     return _strings(
         arm
-        for node in _nodes(cloud_sync.CloudSyncCollector)
+        for builder in builders
+        for node in _nodes(builder)
         if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Attribute)
         and node.func.attr in {"record", "account_row"}

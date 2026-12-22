@@ -394,9 +394,9 @@ class CloudSyncInventoryAndCapTests(unittest.TestCase):
             root = Path(tmp)
             build_onedrive(root, uploads=5)
             build_dropbox(root, uploads=5)
-            with mock.patch.object(cloud_sync.collector, "MAX_FILE_ROWS_PER_SOURCE", 1), mock.patch.object(
-                cloud_sync.collector, "MAX_LOG_EVENTS_PER_FILE", 2
-            ), mock.patch.object(cloud_sync.collector, "MAX_EVENT_ROWS_PER_SOURCE", 3):
+            with mock.patch.object(cloud_sync.onedrive, "MAX_FILE_ROWS_PER_SOURCE", 1), mock.patch.object(
+                cloud_sync.onedrive, "MAX_LOG_EVENTS_PER_FILE", 2
+            ), mock.patch.object(cloud_sync.dropbox, "MAX_EVENT_ROWS_PER_SOURCE", 3):
                 rows, _provider = collect(root)
             self.assertEqual(len(of(rows, "cloud-sync-file", "onedrive")), 1)
             self.assertEqual(len(of(rows, "cloud-sync-event", "dropbox")), 3)
@@ -407,7 +407,7 @@ class CloudSyncInventoryAndCapTests(unittest.TestCase):
                 rows, provider = collect(root)
             self.assertEqual(len([row for row in rows if row.artifact_type != "cloud-sync-inventory"]), 4)
             self.assertTrue(any("행 상한" in note for note in provider.collection_notes))
-            with mock.patch.object(cloud_sync.collector, "MAX_LOG_FILE_BYTES", 64), mock.patch.object(cloud_sync.collector, "MAX_SQLITE_BYTES", 64):
+            with mock.patch.object(cloud_sync.onedrive, "MAX_LOG_FILE_BYTES", 64), mock.patch.object(cloud_sync.onedrive, "MAX_SQLITE_BYTES", 64):
                 rows, _provider = collect(root)
             errors = of(rows, "cloud-sync-inventory", "onedrive")[0].details["source_errors"]
             self.assertTrue(all("상한" in item["error"] for item in errors))
@@ -518,7 +518,7 @@ class CloudSyncReviewRegressionTests(unittest.TestCase):
             self.assertNotIn("size", files["bad.bin"])
             self.assertEqual(len(of(rows, "cloud-sync-event", "onedrive")), 6)  # the logs still parse
             # Any exception inside one database is recorded on the inventory row; logs still parse.
-            with mock.patch.object(cloud_sync.CloudSyncCollector, "onedrive_sync_db", side_effect=RuntimeError("poisoned")):
+            with mock.patch.object(cloud_sync.onedrive, "onedrive_sync_db", side_effect=RuntimeError("poisoned")):
                 rows, _provider = collect(root)
         inventory = of(rows, "cloud-sync-inventory", "onedrive")[0].details
         self.assertEqual(inventory["inventory_status"], "partial-errors")
@@ -714,7 +714,7 @@ class CloudSyncReviewRegressionTests(unittest.TestCase):
             root = Path(tmp)
             build_onedrive(root)
             budget = 400
-            with mock.patch.object(cloud_sync.collector, "MAX_LOG_TOTAL_BYTES", budget):
+            with mock.patch.object(cloud_sync.onedrive, "MAX_LOG_TOTAL_BYTES", budget):
                 collector = cloud_sync.CloudSyncCollector(root)
                 list(collector.run())
         self.assertLessEqual(collector.log_bytes, budget)
