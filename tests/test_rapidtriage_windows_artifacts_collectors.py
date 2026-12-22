@@ -2055,6 +2055,17 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertTrue(diff["commercial_grade_evidence"])
         self.assertEqual(diff["matched_count"], 1)
 
+    def test_jumplist_trusted_diff_joins_on_the_entry_number_not_the_position(self) -> None:
+        """The DestList entry number names the LNK stream in hex (dtformats, Jump lists format); the position is not in a JLECmd row."""
+        rapid_rows = [{"details": {
+            "application_id_hash": "5f7b5f1e01b83767",
+            "destinations": [{"stream_name": "1a", "target_path": "C:/a.txt"}],
+            "destlist_metadata": {"destlist_entry_candidates": [{"index": 0, "entry_number": 26, "path_candidate": "C:/a.txt"}]},
+        }}]
+        trusted_rows = [{"AppId": "5f7b5f1e01b83767", "EntryNumber": "26", "Path": "C:/a.txt"}]
+        diff = build_jumplist_trusted_diff(rapid_rows, trusted_rows, trusted_tool="JLECmd")
+        self.assertEqual((diff["missing_in_trusted_count"], diff["extra_in_trusted_count"]), (0, 0), diff)
+
     def test_jumplist_trusted_diff_reports_destlist_offset_mismatch(self) -> None:
         rapid_rows = [
             {

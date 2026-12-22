@@ -340,6 +340,20 @@ class NestedRowTests(DatasetCase):
         self.assertEqual({(row["app_id"], row["source_path"], row.get("parent_artifact_type", "jumplist")) for row in rows},
                          {("5f7b", "C:/r/5f7b.automaticDestinations-ms", "jumplist")})
 
+    def test_jump_list_entry_number_is_the_one_of_the_destlist_entry(self) -> None:
+        """Entry number and position differ: the number also names the LNK stream, in hex (dtformats, Jump lists format, DestList entry)."""
+        item = {"details": {
+            "destlist_metadata": {"destlist_entry_candidates": [
+                {"index": 0, "entry_number": 7, "entry_id_candidate": 7, "entry_offset": 32}, {"index": 1, "entry_id_candidate": 3, "entry_offset": 200},
+                {"index": 0, "entry_offset": 400},
+            ]},
+            "destinations": [
+                {"stream_name": "1a", "destlist_entry_index_candidate": 2, "destlist_entry_offset_candidate": 600},
+                {"stream_name": "container-scan", "destlist_entry_index_candidate": 0},
+            ],
+        }}
+        self.assertEqual([row["entry_id"] for row in self.rows(item, "jumplist-destlist-entry")], [7, 3, 0, 0x1A, 0])
+
     def test_browser_rows_take_browser_and_profile_from_their_container(self) -> None:
         item = {"details": {"browser": "Edge", "profile": "Work",
                             "storage_inventory": [{"storage_type": "cookies", "relative_path": "Network/Cookies"}],
