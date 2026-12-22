@@ -14,6 +14,8 @@ from .assessment import (
     build_viewer_trusted_diff_result,
     source_viewer_component_assessment,
     structured_viewer_metadata,
+    validation_slot,
+    validation_slot_totals,
     viewer_workflow_commercial_uplift_evidence,
     viewer_workflow_reportability_decision,
 )
@@ -146,6 +148,8 @@ __all__ = [
     "summarize_run_validation_diff_output",
     "ui_virtualization_core_accuracy_gates",
     "ui_virtualization_metadata",
+    "validation_slot",
+    "validation_slot_totals",
     "viewer_workflow_commercial_uplift_evidence",
     "viewer_workflow_reportability_decision",
 ]

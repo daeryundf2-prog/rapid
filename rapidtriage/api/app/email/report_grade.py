@@ -18,7 +18,11 @@ from ..helpers import (
     _email_thread_diff_values,
     stable_payload_sha256,
 )
-from ..viewer_core import build_viewer_trusted_diff_result
+from ..viewer_core import (
+    build_viewer_trusted_diff_result,
+    validation_slot,
+    validation_slot_totals,
+)
 
 
 def build_email_viewer_report_grade_validation_plan(
@@ -41,25 +45,6 @@ def build_email_viewer_report_grade_validation_plan(
     trusted_diff = trusted_diff if isinstance(trusted_diff, Mapping) else {}
     threads = conversation.get("threads") if isinstance(conversation.get("threads"), list) else []
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     message_count = len(messages)
     thread_count = len(threads)
     attachment_count = int(attachment_profile.get("attachment_count") or 0)
@@ -68,21 +53,21 @@ def build_email_viewer_report_grade_validation_plan(
     conversation_manifest_hash = str(conversation_manifest.get("manifest_hash") or "")
     attachment_manifest_hash = str(attachment_manifest.get("manifest_hash") or "")
     validation_slots = [
-        slot(
+        validation_slot(
             "email-bounded-message-parse",
             ready=message_count > 0,
             evidence=f"context={context} message_count={message_count} parse_truncated={parse_truncated}",
             blocker_id="email-bounded-message-parse-required",
             operator_action="Parse bounded message/header/body metadata before conversation review.",
         ),
-        slot(
+        validation_slot(
             "email-thread-or-attachment-context",
             ready=thread_count > 0 or bool(attachment_manifest_hash),
             evidence=f"thread_count={thread_count} attachment_manifest_hash={attachment_manifest_hash}",
             blocker_id="email-thread-or-attachment-context-required",
             operator_action="Emit thread context or an attachment-specific source package.",
         ),
-        slot(
+        validation_slot(
             "email-participant-header-preservation",
             ready=bool(messages)
             and all(message.get("from") is not None and message.get("subject") is not None for message in messages),
@@ -90,14 +75,14 @@ def build_email_viewer_report_grade_validation_plan(
             blocker_id="email-participant-header-preservation-required",
             operator_action="Preserve From/Subject and core headers for each bounded message.",
         ),
-        slot(
+        validation_slot(
             "email-attachment-inventory-or-proof",
             ready=attachment_count >= 0 and (bool(attachment_profile) or bool(attachment_manifest_hash)),
             evidence=f"attachment_count={attachment_count} attachment_proof={bool(attachment_manifest_hash)}",
             blocker_id="email-attachment-inventory-or-proof-required",
             operator_action="Emit attachment inventory, hashes, or a bounded attachment proof package.",
         ),
-        slot(
+        validation_slot(
             "email-conversation-or-attachment-manifest-hashes",
             ready=(
                 bool(conversation_manifest_hash)
@@ -111,7 +96,7 @@ def build_email_viewer_report_grade_validation_plan(
             blocker_id="email-conversation-or-attachment-manifest-hashes-required",
             operator_action="Attach conversation or attachment manifest hashes and row hashes.",
         ),
-        slot(
+        validation_slot(
             "email-copy-safe-citation-or-package-endpoint",
             ready=copy_safe_citation_ready or bool(attachment_profile.get("endpoint")) or bool(attachment_manifest_hash),
             evidence=(
@@ -121,42 +106,42 @@ def build_email_viewer_report_grade_validation_plan(
             blocker_id="email-copy-safe-citation-or-package-endpoint-required",
             operator_action="Expose a bounded package endpoint or copy-safe citation before report note handoff.",
         ),
-        slot(
+        validation_slot(
             "email-native-pst-ost-msg-conversation-view",
             ready=False,
             evidence="native_pst_ost_msg_conversation_view=false",
             blocker_id="native-pst-ost-msg-conversation-view-required",
             operator_action="Add native MAPI/PST/OST/MSG folder, flag, body, and thread decoding.",
         ),
-        slot(
+        validation_slot(
             "email-deleted-mailbox-item-recovery",
             ready=False,
             evidence="deleted_mailbox_item_recovery=false",
             blocker_id="deleted-mailbox-item-recovery-required",
             operator_action="Validate deleted item/folder recovery against mailbox known-answer corpora.",
         ),
-        slot(
+        validation_slot(
             "email-native-mailbox-attachment-extraction",
             ready=False,
             evidence="native_mailbox_attachment_extraction=false",
             blocker_id="native-mailbox-attachment-extraction-required",
             operator_action="Extract native mailbox attachments with source offsets/properties and byte hashes.",
         ),
-        slot(
+        validation_slot(
             "email-message-id-graph-validation",
             ready=False,
             evidence="message_id_graph_validation=false",
             blocker_id="message-id-graph-validation-required",
             operator_action="Validate Message-ID/In-Reply-To/References graph reconstruction against known-answer threads.",
         ),
-        slot(
+        validation_slot(
             "email-trusted-thread-export",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id=EMAIL_VIEWER_TRUSTED_DIFF_BLOCKER,
             operator_action="Attach a passing trusted mail-client or vendor mailbox thread export diff.",
         ),
-        slot(
+        validation_slot(
             "email-mailbox-corpus-validation",
             ready=False,
             evidence="mailbox_corpus_validation=false",
@@ -164,12 +149,7 @@ def build_email_viewer_report_grade_validation_plan(
             operator_action="Run corrupt/large/PST/OST/MBOX/MSG fixture corpus validation with expected thread and attachment counts.",
         ),
     ]
-    blockers = sorted(
-        str(slot_row.get("blocker_id"))
-        for slot_row in validation_slots
-        if slot_row.get("status") != "complete" and slot_row.get("blocker_id")
-    )
-    ready_slot_count = sum(1 for slot_row in validation_slots if slot_row.get("status") == "complete")
+    ready_slot_count, blockers = validation_slot_totals(validation_slots)
     plan_core: dict[str, object] = {
         "profile_version": EMAIL_VIEWER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 55,

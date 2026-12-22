@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping
 
 from ....core.forensic_accuracy import build_accuracy_gate
@@ -13,6 +11,7 @@ from ..constants import (
     PAGINATION_TRUSTED_TOOLS,
     VIEWER_WORKFLOW_GAP_IDS,
 )
+from ..helpers import ascii_json_sha256
 
 
 def build_cursor_api_coverage_manifest(
@@ -60,7 +59,7 @@ def build_cursor_api_coverage_manifest(
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": ascii_json_sha256(manifest_core),
     }
 
 

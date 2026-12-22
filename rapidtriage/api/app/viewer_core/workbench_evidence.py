@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
 from collections.abc import Mapping, Sequence
 
 from ..constants import (
@@ -13,7 +11,7 @@ from ..constants import (
     WORKBENCH_SMOKE_CONTRACT_VERSION,
     WORKBENCH_SMOKE_SELECTORS,
 )
-from ..helpers import stable_payload_sha256
+from ..helpers import ascii_json_sha256, stable_payload_sha256
 from .ui_virtualization import (
     browser_e2e_performance_profile,
     build_ui_virtualization_manifest,
@@ -375,7 +373,7 @@ def build_browser_e2e_performance_contract(
             "fresh-windows-11-large-result-smoke-required",
         ],
     }
-    return {**contract_core, "contract_hash": hashlib.sha256(json.dumps(contract_core, sort_keys=True).encode("utf-8")).hexdigest()}
+    return {**contract_core, "contract_hash": ascii_json_sha256(contract_core)}
 
 
 def build_large_result_evidence_manifest(
@@ -410,4 +408,4 @@ def build_large_result_evidence_manifest(
         "commercial_gap_ids": ["#25", VIEWER_WORKFLOW_GAP_IDS["ui_virtualization"]],
         "commercial_claim_allowed": False,
     }
-    return {**manifest_core, "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()}
+    return {**manifest_core, "manifest_hash": ascii_json_sha256(manifest_core)}

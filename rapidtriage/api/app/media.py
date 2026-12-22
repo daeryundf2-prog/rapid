@@ -30,6 +30,8 @@ from .helpers import (
 )
 from .viewer_core import (
     build_viewer_trusted_diff_result,
+    validation_slot,
+    validation_slot_totals,
     viewer_workflow_commercial_uplift_evidence,
     viewer_workflow_reportability_decision,
 )
@@ -133,25 +135,6 @@ def build_media_transcript_report_grade_validation_plan(
     cue_package_profile = cue_package_profile if isinstance(cue_package_profile, Mapping) else {}
     trusted_diff = trusted_diff if isinstance(trusted_diff, Mapping) else {}
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     sidecar_count = len(sidecars)
     cue_count = sum(len(item.get("cues") or []) for item in sidecars)
     transcript_manifest_hash = str(transcript_manifest.get("manifest_hash") or "")
@@ -162,7 +145,7 @@ def build_media_transcript_report_grade_validation_plan(
     cue_row = cue_manifest.get("cue") if isinstance(cue_manifest.get("cue"), Mapping) else {}
     source_sha256 = str(source_hashes.get("sha256") or cue_row.get("source_sha256") or "")
     validation_slots = [
-        slot(
+        validation_slot(
             "media-metadata-and-source-hash",
             ready=bool(metadata) and (bool(source_sha256) or source_path.exists()),
             evidence=(
@@ -172,21 +155,21 @@ def build_media_transcript_report_grade_validation_plan(
             blocker_id="media-metadata-and-source-hash-required",
             operator_action="Capture bounded media metadata and source hashes before transcript review.",
         ),
-        slot(
+        validation_slot(
             "media-transcript-sidecar-import",
             ready=sidecar_count > 0,
             evidence=f"sidecar_count={sidecar_count}",
             blocker_id="media-transcript-sidecar-import-required",
             operator_action="Import adjacent transcript sidecars or attach a trusted transcript export.",
         ),
-        slot(
+        validation_slot(
             "media-cue-timestamp-preservation",
             ready=cue_count > 0 or bool(cue_manifest_hash),
             evidence=f"cue_count={cue_count} cue_manifest_hash={cue_manifest_hash}",
             blocker_id="media-cue-timestamp-preservation-required",
             operator_action="Preserve cue start/end timestamps and text hashes for citation.",
         ),
-        slot(
+        validation_slot(
             "media-transcript-or-cue-manifest-hashes",
             ready=(bool(transcript_manifest_hash) and (sidecar_row_hash_count > 0 or transcript_cue_hash_count > 0))
             or bool(cue_manifest_hash),
@@ -197,14 +180,14 @@ def build_media_transcript_report_grade_validation_plan(
             blocker_id="media-transcript-or-cue-manifest-hashes-required",
             operator_action="Attach transcript/cue manifests with row hashes for reproducible review.",
         ),
-        slot(
+        validation_slot(
             "media-cue-package-or-profile",
             ready=cue_profile_count > 0 or bool(cue_manifest_hash),
             evidence=f"cue_profile_count={cue_profile_count} cue_manifest_hash={cue_manifest_hash}",
             blocker_id="media-cue-package-or-profile-required",
             operator_action="Expose a bounded cue package/profile before report handoff.",
         ),
-        slot(
+        validation_slot(
             "media-copy-safe-citation-or-warning",
             ready=copy_safe_citation_ready or bool(cue_package_profile) or bool(transcript_manifest_hash),
             evidence=(
@@ -214,42 +197,42 @@ def build_media_transcript_report_grade_validation_plan(
             blocker_id="media-copy-safe-citation-or-warning-required",
             operator_action="Emit copy-safe cue citation text or a warning-backed cue profile.",
         ),
-        slot(
+        validation_slot(
             "media-safe-playback-sandbox",
             ready=False,
             evidence="safe_playback_sandbox=false",
             blocker_id="safe-playback-sandbox-required",
             operator_action="Add safe playback/waveform preview sandboxing and browser-test active media handling.",
         ),
-        slot(
+        validation_slot(
             "media-asr-execution-or-alignment",
             ready=False,
             evidence="asr_execution_or_alignment=false",
             blocker_id="asr-execution-or-alignment-required",
             operator_action="Run ASR or manual cue alignment validation with tool/version logs.",
         ),
-        slot(
+        validation_slot(
             "media-waveform-thumbnail-preview",
             ready=False,
             evidence="waveform_thumbnail_preview=false",
             blocker_id="waveform-thumbnail-preview-required",
             operator_action="Generate bounded waveform/video thumbnail previews without executing untrusted active content.",
         ),
-        slot(
+        validation_slot(
             "media-trusted-transcript-cue-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id=MEDIA_TRANSCRIPT_TRUSTED_DIFF_BLOCKER,
             operator_action="Attach a passing trusted transcript cue/alignment manifest diff.",
         ),
-        slot(
+        validation_slot(
             "media-transcript-alignment-corpus",
             ready=False,
             evidence="transcript_alignment_corpus=false",
             blocker_id="transcript-alignment-corpus-required",
             operator_action="Validate cue parsing and alignment against a known-answer transcript/media corpus.",
         ),
-        slot(
+        validation_slot(
             "media-selected-cue-report-export",
             ready=False,
             evidence="selected_cue_report_export_integration=false",
@@ -257,12 +240,7 @@ def build_media_transcript_report_grade_validation_plan(
             operator_action="Wire selected cue packages into report/exhibit exports with manifest hashes.",
         ),
     ]
-    blockers = sorted(
-        str(slot_row.get("blocker_id"))
-        for slot_row in validation_slots
-        if slot_row.get("status") != "complete" and slot_row.get("blocker_id")
-    )
-    ready_slot_count = sum(1 for slot_row in validation_slots if slot_row.get("status") == "complete")
+    ready_slot_count, blockers = validation_slot_totals(validation_slots)
     plan_core: dict[str, object] = {
         "profile_version": MEDIA_TRANSCRIPT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 57,
@@ -306,8 +284,8 @@ def build_media_transcript_report_grade_validation_plan(
     return {**plan_core, "validation_plan_sha256": stable_payload_sha256(plan_core)}
 
 
-def build_media_preview(source_path: Path, *, mime_type: str, run_id: str | None = None) -> dict[str, object]:
-    sidecars = collect_media_transcript_sidecars(source_path)
+def _media_metadata(source_path: Path) -> dict[str, object]:
+    """Duration and stream metadata; only WAV headers are read, the rest stays unknown."""
     metadata: dict[str, object] = {
         "duration_seconds": None,
         "audio_channels": None,
@@ -316,6 +294,12 @@ def build_media_preview(source_path: Path, *, mime_type: str, run_id: str | None
     }
     if source_path.suffix.lower() == ".wav":
         metadata.update(read_wav_metadata(source_path))
+    return metadata
+
+
+def build_media_preview(source_path: Path, *, mime_type: str, run_id: str | None = None) -> dict[str, object]:
+    sidecars = collect_media_transcript_sidecars(source_path)
+    metadata = _media_metadata(source_path)
     source_hashes = compute_hashes(source_path) if source_path.stat().st_size <= 128 * 1024 * 1024 else {}
     transcript_manifest = build_media_transcript_manifest(
         source_path=source_path,
@@ -582,14 +566,7 @@ def build_media_cue_package(
         cue_text=cue_text,
         source_hashes=source_hashes,
     )
-    metadata: dict[str, object] = {
-        "duration_seconds": None,
-        "audio_channels": None,
-        "sample_rate": None,
-        "frame_count": None,
-    }
-    if source_path.suffix.lower() == ".wav":
-        metadata.update(read_wav_metadata(source_path))
+    metadata = _media_metadata(source_path)
     validation_plan = build_media_transcript_report_grade_validation_plan(
         context="media-cue-package",
         source_path=source_path,

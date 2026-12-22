@@ -36,6 +36,8 @@ from .viewer_core import (
     build_viewer_trusted_diff_result,
     source_viewer_component_assessment,
     structured_viewer_metadata,
+    validation_slot,
+    validation_slot_totals,
     viewer_workflow_commercial_uplift_evidence,
     viewer_workflow_reportability_decision,
 )
@@ -520,106 +522,87 @@ def build_hex_viewer_report_grade_validation_plan(
     range_manifest = range_manifest if isinstance(range_manifest, Mapping) else {}
     trusted_diff = trusted_diff if isinstance(trusted_diff, Mapping) else {}
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     row_hash_count = int(preview_manifest.get("row_hash_count") or range_manifest.get("row_hash_count") or 0)
     manifest_hash = str(preview_manifest.get("manifest_hash") or range_manifest.get("manifest_hash") or "")
     validation_slots = [
-        slot(
+        validation_slot(
             "hex-bounded-row-window",
             ready=bool(rows),
             evidence=f"context={context} row_count={len(rows)} truncated={truncated}",
             blocker_id="hex-bounded-row-window-required",
             operator_action="Emit bounded rows before byte-level review.",
         ),
-        slot(
+        validation_slot(
             "hex-byte-and-hex-offsets",
             ready=bool(rows) and all(row.get("offset") is not None and row.get("offset_hex") for row in rows),
             evidence=f"row_count={len(rows)}",
             blocker_id="hex-byte-offsets-required",
             operator_action="Preserve byte offsets and hex offsets for each row.",
         ),
-        slot(
+        validation_slot(
             "hex-preview-or-range-hash",
             ready=bool(preview_hashes.get("sha256")),
             evidence=f"sha256={preview_hashes.get('sha256', '')}",
             blocker_id="hex-preview-or-range-hash-required",
             operator_action="Hash the preview or exported range.",
         ),
-        slot(
+        validation_slot(
             "hex-source-or-range-locator-manifest",
             ready=bool(manifest_hash) and row_hash_count > 0,
             evidence=f"manifest_hash={manifest_hash} row_hash_count={row_hash_count}",
             blocker_id="hex-source-or-range-locator-manifest-required",
             operator_action="Attach source/range locator manifest and row hashes.",
         ),
-        slot(
+        validation_slot(
             "hex-range-citation-export",
             ready=range_export_ready,
             evidence=f"range_export_ready={range_export_ready} max_export_bytes={HEX_RANGE_EXPORT_MAX_BYTES}",
             blocker_id="hex-range-citation-export-required",
             operator_action="Expose bounded range citation export for selected bytes.",
         ),
-        slot(
+        validation_slot(
             "hex-source-hash-workflow",
             ready=bool(source_hash_status),
             evidence=f"source_hash_status={source_hash_status} include_source_hashes={include_source_hashes}",
             blocker_id="hex-source-hash-workflow-required",
             operator_action="Compute or disclose an on-demand source hash workflow.",
         ),
-        slot(
+        validation_slot(
             "hex-interactive-jump-to-offset-ui",
             ready=False,
             evidence="interactive_jump_to_offset_ui=false",
             blocker_id="interactive-jump-to-offset-ui-not-implemented",
             operator_action="Add full-file jump-to-offset UI with bounded server reads.",
         ),
-        slot(
+        validation_slot(
             "hex-copy-safe-byte-selection-ui",
             ready=False,
             evidence="copy_safe_byte_selection_ui=false",
             blocker_id="copy-safe-byte-selection-ui-not-implemented",
             operator_action="Add byte selection hashing and copy-safe report snippets.",
         ),
-        slot(
+        validation_slot(
             "hex-full-file-inline-hash-for-large-source",
             ready=False,
             evidence="full_file_inline_hash_for_large_source=false",
             blocker_id="full-file-inline-hash-for-large-source-required",
             operator_action="Display full-source hashes inline without forcing large previews into memory.",
         ),
-        slot(
+        validation_slot(
             "hex-sector-partition-aware-navigation",
             ready=False,
             evidence="sector_partition_aware_navigation=false",
             blocker_id="sector-partition-aware-navigation-not-implemented",
             operator_action="Attach disk/partition/sector context for image-backed byte offsets.",
         ),
-        slot(
+        validation_slot(
             "hex-external-byte-citation-package-validation",
             ready=False,
             evidence="external_byte_citation_package_validation=false",
             blocker_id="external-byte-citation-package-validation-required",
             operator_action="Validate citation packages against an external byte-offset corpus.",
         ),
-        slot(
+        validation_slot(
             "hex-trusted-offset-manifest",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
@@ -627,12 +610,7 @@ def build_hex_viewer_report_grade_validation_plan(
             operator_action="Attach a passing trusted offset manifest diff.",
         ),
     ]
-    blockers = sorted(
-        str(slot_row.get("blocker_id"))
-        for slot_row in validation_slots
-        if slot_row.get("status") != "complete" and slot_row.get("blocker_id")
-    )
-    ready_slot_count = sum(1 for slot_row in validation_slots if slot_row.get("status") == "complete")
+    ready_slot_count, blockers = validation_slot_totals(validation_slots)
     plan_core: dict[str, object] = {
         "profile_version": HEX_VIEWER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 53,

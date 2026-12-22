@@ -18,7 +18,11 @@ from ..helpers import (
     _sqlite_viewer_diff_values,
     stable_payload_sha256,
 )
-from ..viewer_core import build_viewer_trusted_diff_result
+from ..viewer_core import (
+    build_viewer_trusted_diff_result,
+    validation_slot,
+    validation_slot_totals,
+)
 
 
 def build_sqlite_viewer_report_grade_validation_plan(
@@ -37,25 +41,6 @@ def build_sqlite_viewer_report_grade_validation_plan(
     page_manifest = page_manifest if isinstance(page_manifest, Mapping) else {}
     trusted_diff = trusted_diff if isinstance(trusted_diff, Mapping) else {}
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     table_count = len(tables)
     bounded_row_table_count = sum(1 for table in tables if table.get("rows") is not None)
     has_column_metadata = any(table.get("column_details") or table.get("indexes") or table.get("columns") for table in tables)
@@ -63,84 +48,84 @@ def build_sqlite_viewer_report_grade_validation_plan(
     row_hash_count = int(preview_manifest.get("row_hash_count") or page_manifest.get("row_hash_count") or 0)
     manifest_hash = str(preview_manifest.get("manifest_hash") or page_manifest.get("manifest_hash") or "")
     validation_slots = [
-        slot(
+        validation_slot(
             "sqlite-read-only-open",
             ready=True,
             evidence=f"context={context} sqlite_uri_mode=ro path={source_path.name}",
             blocker_id="sqlite-read-only-open-required",
             operator_action="Open SQLite evidence through read-only URI mode.",
         ),
-        slot(
+        validation_slot(
             "sqlite-table-schema-inventory",
             ready=bool(tables),
             evidence=f"table_count={table_count}",
             blocker_id="sqlite-table-schema-inventory-required",
             operator_action="Emit table/schema inventory before row review.",
         ),
-        slot(
+        validation_slot(
             "sqlite-column-index-metadata",
             ready=has_column_metadata,
             evidence=f"column_or_index_metadata={has_column_metadata}",
             blocker_id="sqlite-column-index-metadata-required",
             operator_action="Preserve column, type, primary-key, and index hints.",
         ),
-        slot(
+        validation_slot(
             "sqlite-bounded-row-preview-or-page",
             ready=bounded_row_table_count > 0,
             evidence=f"bounded_row_table_count={bounded_row_table_count}",
             blocker_id="sqlite-bounded-row-preview-or-page-required",
             operator_action="Return bounded rows with source-viewer locators.",
         ),
-        slot(
+        validation_slot(
             "sqlite-preview-or-page-manifest-hashes",
             ready=bool(manifest_hash) and row_hash_count > 0,
             evidence=f"manifest_hash={manifest_hash} table_hash_count={table_hash_count} row_hash_count={row_hash_count}",
             blocker_id="sqlite-preview-or-page-manifest-hashes-required",
             operator_action="Attach preview/page manifest hashes and row hashes.",
         ),
-        slot(
+        validation_slot(
             "sqlite-pagination-and-restricted-filter-controls",
             ready=pagination_api or restricted_where_contains,
             evidence=f"pagination_api={pagination_api} restricted_where_contains={restricted_where_contains}",
             blocker_id="sqlite-pagination-and-restricted-filter-controls-required",
             operator_action="Expose bounded pagination and schema-validated filters instead of arbitrary SQL.",
         ),
-        slot(
+        validation_slot(
             "sqlite-pagination-browser-e2e",
             ready=False,
             evidence="browser_e2e_pagination=false",
             blocker_id="sqlite-pagination-browser-e2e-required",
             operator_action="Run browser E2E proving table navigation, filter state, and row selection UX.",
         ),
-        slot(
+        validation_slot(
             "sqlite-deleted-row-and-wal-recovery",
             ready=False,
             evidence="deleted_row_wal_recovery=false",
             blocker_id="sqlite-deleted-row-and-wal-recovery-required",
             operator_action="Validate WAL/journal replay and deleted-row recovery against known-answer corpora.",
         ),
-        slot(
+        validation_slot(
             "sqlite-trusted-query-schema-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id=SQLITE_VIEWER_TRUSTED_DIFF_BLOCKER,
             operator_action="Attach a passing sqlite3/DB-browser/known-answer schema and query diff.",
         ),
-        slot(
+        validation_slot(
             "sqlite-export-selected-rows-workflow",
             ready=False,
             evidence="export_selected_rows_workflow=false",
             blocker_id="sqlite-export-selected-rows-workflow-required",
             operator_action="Add reviewed selected-row export with manifest, hashes, and report citations.",
         ),
-        slot(
+        validation_slot(
             "sqlite-fts-ranking-and-virtual-table-review",
             ready=False,
             evidence="fts_ranking_virtual_table_review=false",
             blocker_id="sqlite-fts-ranking-and-virtual-table-review-required",
             operator_action="Validate FTS ranking, virtual tables, triggers, views, and shadow-table handling.",
         ),
-        slot(
+        validation_slot(
             "sqlite-large-database-corpus",
             ready=False,
             evidence="large_database_corpus=false",
@@ -148,12 +133,7 @@ def build_sqlite_viewer_report_grade_validation_plan(
             operator_action="Run large SQLite corpus validation with latency, memory, and page-window evidence.",
         ),
     ]
-    blockers = sorted(
-        str(slot_row.get("blocker_id"))
-        for slot_row in validation_slots
-        if slot_row.get("status") != "complete" and slot_row.get("blocker_id")
-    )
-    ready_slot_count = sum(1 for slot_row in validation_slots if slot_row.get("status") == "complete")
+    ready_slot_count, blockers = validation_slot_totals(validation_slots)
     plan_core: dict[str, object] = {
         "profile_version": SQLITE_VIEWER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 54,

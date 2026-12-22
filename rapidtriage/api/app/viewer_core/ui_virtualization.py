@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 from collections.abc import Mapping
 
@@ -16,6 +15,7 @@ from ..constants import (
     VIEWER_WORKFLOW_GAP_IDS,
     VIRTUAL_TABLE_ROW_LIMIT,
 )
+from ..helpers import ascii_json_sha256
 
 
 def ui_virtualization_metadata(
@@ -99,7 +99,7 @@ def build_ui_virtualization_manifest(
         "row_limit": max(0, int(row_limit)),
         "api_pagination": bool(api_pagination),
     }
-    row_window_id = hashlib.sha256(json.dumps(row_window_core, sort_keys=True).encode("utf-8")).hexdigest()
+    row_window_id = ascii_json_sha256(row_window_core)
     manifest_core = {
         "profile": "ui-virtualization-manifest-v1",
         "profile_version": "ui-virtualization-manifest-v1",
@@ -117,7 +117,7 @@ def build_ui_virtualization_manifest(
         "commercial_gap_ids": [VIEWER_WORKFLOW_GAP_IDS["ui_virtualization"]],
         "commercial_claim_allowed": False,
     }
-    manifest_hash = hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest()
+    manifest_hash = ascii_json_sha256(manifest_core)
     return {**manifest_core, "manifest_hash": manifest_hash}
 
 
@@ -225,7 +225,7 @@ def build_ui_virtualization_report_grade_validation_plan(
         "commercial_claim_allowed": False,
         "blockers": list(UI_VIRTUALIZATION_REPORT_GRADE_BLOCKERS),
     }
-    validation_plan_sha256 = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_sha256 = ascii_json_sha256(plan_core)
     return {**plan_core, "validation_plan_sha256": validation_plan_sha256}
 
 

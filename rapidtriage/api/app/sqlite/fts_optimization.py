@@ -15,7 +15,7 @@ from ..constants import (
     SQLITE_FTS_TRUSTED_TOOLS,
     VIEWER_WORKFLOW_GAP_IDS,
 )
-from ..helpers import optional_int_for_api
+from ..helpers import ascii_json_sha256, optional_int_for_api
 
 
 def sqlite_fts_optimization_metadata(
@@ -117,7 +117,7 @@ def build_large_sqlite_fts_report_grade_validation_plan(
         "estimated_database_bytes": optional_int_for_api(database_metadata.get("estimated_database_bytes")) or 0,
         "journal_mode": str(database_metadata.get("journal_mode") or ""),
     }
-    page_profile_hash = hashlib.sha256(json.dumps(page_profile, sort_keys=True).encode("utf-8")).hexdigest()
+    page_profile_hash = ascii_json_sha256(page_profile)
     ready_slots: list[dict[str, object]] = [
         {
             "slot_id": "optimization-manifest",
@@ -229,7 +229,7 @@ def build_large_sqlite_fts_report_grade_validation_plan(
         "ready_for_court_report": False,
         "report_use_warning": "Use as bounded SQLite/FTS triage evidence only until trusted query-plan, WAL/deleted-row, and 10M-row regression evidence are attached.",
     }
-    validation_plan_sha256 = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_sha256 = ascii_json_sha256(plan_core)
     return {
         **plan_core,
         "validation_plan_sha256": validation_plan_sha256,
@@ -272,7 +272,7 @@ def sqlite_fts_optimization_manifest(
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": ascii_json_sha256(manifest_core),
     }
 
 
@@ -296,7 +296,7 @@ def sqlite_preview_query_plan_profile(previews: Sequence[Mapping[str, object]]) 
         plans.append(
             {
                 **plan,
-                "row_hash": hashlib.sha256(json.dumps(plan, sort_keys=True).encode("utf-8")).hexdigest(),
+                "row_hash": ascii_json_sha256(plan),
             }
         )
     row_hashes = [str(plan["row_hash"]) for plan in plans if plan.get("row_hash")]

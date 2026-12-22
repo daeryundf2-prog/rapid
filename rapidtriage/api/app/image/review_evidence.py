@@ -13,7 +13,11 @@ from ..constants import (
     VIEWER_WORKFLOW_GAP_IDS,
 )
 from ..helpers import stable_payload_sha256
-from ..viewer_core import viewer_workflow_commercial_uplift_evidence
+from ..viewer_core import (
+    validation_slot,
+    validation_slot_totals,
+    viewer_workflow_commercial_uplift_evidence,
+)
 
 
 def image_gallery_review_assessment(details: Mapping[str, object]) -> dict[str, object]:
@@ -57,25 +61,6 @@ def build_image_gallery_report_grade_validation_plan(
     page_controls = page_controls if isinstance(page_controls, Mapping) else {}
     trusted_diff = trusted_diff if isinstance(trusted_diff, Mapping) else {}
 
-    def slot(
-        slot_id: str,
-        *,
-        ready: bool,
-        evidence: str,
-        blocker_id: str | None = None,
-        operator_action: str = "",
-    ) -> dict[str, object]:
-        row: dict[str, object] = {
-            "slot_id": slot_id,
-            "status": "complete" if ready else "external-required",
-            "evidence": evidence,
-        }
-        if blocker_id and not ready:
-            row["blocker_id"] = blocker_id
-        if operator_action:
-            row["operator_action"] = operator_action
-        return row
-
     hashes = details.get("hashes") if isinstance(details.get("hashes"), Mapping) else {}
     source_sha256 = str(hashes.get("sha256") or "")
     page_sha_count = sum(1 for item in page_items if item.get("sha256"))
@@ -87,14 +72,14 @@ def build_image_gallery_report_grade_validation_plan(
     page_similarity_count = sum(1 for item in page_items if item.get("similarity_bucket"))
     tag_suggestions = details.get("tag_suggestions") if isinstance(details.get("tag_suggestions"), Sequence) else []
     validation_slots = [
-        slot(
+        validation_slot(
             "image-metadata-and-source-hash",
             ready=bool(source_sha256) or page_sha_count > 0 or details.get("width") is not None,
             evidence=f"source_sha256={source_sha256} page_sha_count={page_sha_count} width={details.get('width', '')}",
             blocker_id="image-metadata-and-source-hash-required",
             operator_action="Capture image dimensions and source hashes before gallery review.",
         ),
-        slot(
+        validation_slot(
             "image-thumbnail-or-preview-metadata",
             ready=bool(details.get("thumbnail_preview")) or details.get("decoded") is not None or any(item.get("thumbnail_available") for item in page_items),
             evidence=(
@@ -104,14 +89,14 @@ def build_image_gallery_report_grade_validation_plan(
             blocker_id="image-thumbnail-or-preview-metadata-required",
             operator_action="Emit thumbnail or preview metadata for each reviewable image row.",
         ),
-        slot(
+        validation_slot(
             "image-perceptual-bucket",
             ready=bool(similarity_bucket) or page_similarity_count > 0,
             evidence=f"similarity_bucket={similarity_bucket} page_similarity_count={page_similarity_count}",
             blocker_id="image-perceptual-bucket-required",
             operator_action="Compute a perceptual triage bucket before image comparison review.",
         ),
-        slot(
+        validation_slot(
             "image-source-or-page-manifest-hashes",
             ready=(bool(source_manifest_hash) and bool(source_row_hash)) or (bool(page_manifest_hash) and page_row_hash_count > 0),
             evidence=(
@@ -121,7 +106,7 @@ def build_image_gallery_report_grade_validation_plan(
             blocker_id="image-source-or-page-manifest-hashes-required",
             operator_action="Attach source/page manifests with row hashes for report reproducibility.",
         ),
-        slot(
+        validation_slot(
             "image-bounded-gallery-page-or-profile",
             ready=bool(page_manifest_hash)
             or bool(gallery_page_profile.get("supports_folder_gallery_page"))
@@ -133,7 +118,7 @@ def build_image_gallery_report_grade_validation_plan(
             blocker_id="image-bounded-gallery-page-or-profile-required",
             operator_action="Expose a bounded gallery page/profile so large folders do not overload the reviewer.",
         ),
-        slot(
+        validation_slot(
             "image-tag-report-selection-hints",
             ready=bool(tag_suggestions)
             or bool(details.get("gallery_review_mode"))
@@ -146,42 +131,42 @@ def build_image_gallery_report_grade_validation_plan(
             blocker_id="image-tag-report-selection-hints-required",
             operator_action="Emit tag/report-selection hints or keyboard-triage metadata for reviewer handoff.",
         ),
-        slot(
+        validation_slot(
             "image-dedicated-virtualized-gallery-ui",
             ready=False,
             evidence="dedicated_virtualized_gallery_ui=false",
             blocker_id="dedicated-virtualized-gallery-ui-required",
             operator_action="Build and browser-test a true virtualized grid with persisted viewport and keyboard navigation.",
         ),
-        slot(
+        validation_slot(
             "image-persistent-gallery-tags",
             ready=False,
             evidence="persistent_gallery_tags=false",
             blocker_id="persistent-gallery-tags-required",
             operator_action="Persist relevant/rejected/include tags into Case DB review history with audit evidence.",
         ),
-        slot(
+        validation_slot(
             "image-ml-visual-similarity-clustering",
             ready=False,
             evidence="ml_visual_similarity_clustering=false",
             blocker_id="ml-visual-similarity-clustering-required",
             operator_action="Validate ML/perceptual clustering against a labeled visual similarity corpus.",
         ),
-        slot(
+        validation_slot(
             "image-sensitive-deepfake-classifier-validation",
             ready=False,
             evidence="sensitive_deepfake_classifier_validation=false",
             blocker_id="sensitive-deepfake-classifier-validation-required",
             operator_action="Attach sensitive media and deepfake classifier validation with known-answer false positive/negative rates.",
         ),
-        slot(
+        validation_slot(
             "image-trusted-gallery-manifest-diff",
             ready=trusted_diff.get("status") == "pass",
             evidence=f"trusted_diff_status={trusted_diff.get('status', 'missing')}",
             blocker_id=IMAGE_GALLERY_TRUSTED_DIFF_BLOCKER,
             operator_action="Compare Rapid image gallery manifests against a trusted external manifest before court use.",
         ),
-        slot(
+        validation_slot(
             "image-selected-report-export",
             ready=False,
             evidence="selected_image_report_export=false",
@@ -189,12 +174,7 @@ def build_image_gallery_report_grade_validation_plan(
             operator_action="Export selected gallery rows into report/exhibit packages with citation manifests.",
         ),
     ]
-    blockers = sorted(
-        str(slot_row.get("blocker_id"))
-        for slot_row in validation_slots
-        if slot_row.get("status") != "complete" and slot_row.get("blocker_id")
-    )
-    ready_slot_count = sum(1 for slot_row in validation_slots if slot_row.get("status") == "complete")
+    ready_slot_count, blockers = validation_slot_totals(validation_slots)
     plan_core: dict[str, object] = {
         "profile_version": IMAGE_GALLERY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 56,

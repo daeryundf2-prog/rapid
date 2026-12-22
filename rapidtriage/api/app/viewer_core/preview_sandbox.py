@@ -16,7 +16,7 @@ from ..constants import (
     STRUCTURED_PREVIEW_MAX_BYTES,
     VIEWER_WORKFLOW_GAP_IDS,
 )
-from ..helpers import preview_sandbox_core_accuracy_gates
+from ..helpers import ascii_json_sha256, preview_sandbox_core_accuracy_gates
 from .assessment import source_viewer_component_assessment
 
 
@@ -129,12 +129,12 @@ def source_preview_sandbox_manifest(*, policy_profile: Mapping[str, object]) -> 
         "original_file_opening": str(policy.get("original_file_opening") or ""),
         "os_sandbox_enabled": bool(policy.get("os_sandbox_enabled")),
     }
-    row_hash = hashlib.sha256(json.dumps(row_core, sort_keys=True).encode("utf-8")).hexdigest()
+    row_hash = ascii_json_sha256(row_core)
     manifest_core = {
         "profile_version": "source-preview-sandbox-manifest-v1",
         "item_number": 73,
         "gap_id": VIEWER_WORKFLOW_GAP_IDS["preview_sandbox"],
-        "policy_profile_hash": hashlib.sha256(json.dumps(policy, sort_keys=True).encode("utf-8")).hexdigest(),
+        "policy_profile_hash": ascii_json_sha256(policy),
         "source_policy_row": {**row_core, "row_hash": row_hash},
         "row_head_hash": hashlib.sha256(row_hash.encode("utf-8")).hexdigest(),
         "active_content_blocking_required": bool(policy.get("dangerous_extension_detected"))
@@ -155,7 +155,7 @@ def source_preview_sandbox_manifest(*, policy_profile: Mapping[str, object]) -> 
     }
     return {
         **manifest_core,
-        "manifest_hash": hashlib.sha256(json.dumps(manifest_core, sort_keys=True).encode("utf-8")).hexdigest(),
+        "manifest_hash": ascii_json_sha256(manifest_core),
     }
 
 
@@ -171,9 +171,7 @@ def build_preview_sandbox_report_grade_validation_plan(
     policy_profile_hash = str(source_manifest.get("policy_profile_hash") or "")
     active_content_blocking_required = bool(source_manifest.get("active_content_blocking_required"))
     no_exec_contract = source_manifest.get("no_exec_no_network_contract")
-    no_exec_contract_hash = hashlib.sha256(
-        json.dumps(no_exec_contract if isinstance(no_exec_contract, Mapping) else {}, sort_keys=True).encode("utf-8")
-    ).hexdigest()
+    no_exec_contract_hash = ascii_json_sha256(no_exec_contract if isinstance(no_exec_contract, Mapping) else {})
     ready_slots: list[dict[str, object]] = [
         {
             "slot_id": "policy-profile",
@@ -292,7 +290,7 @@ def build_preview_sandbox_report_grade_validation_plan(
         "ready_for_court_report": False,
         "report_use_warning": "Use as bounded source preview evidence only until OS renderer sandbox and trusted no-exec corpus validation are attached.",
     }
-    validation_plan_sha256 = hashlib.sha256(json.dumps(plan_core, sort_keys=True).encode("utf-8")).hexdigest()
+    validation_plan_sha256 = ascii_json_sha256(plan_core)
     return {
         **plan_core,
         "validation_plan_sha256": validation_plan_sha256,

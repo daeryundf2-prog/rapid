@@ -117,17 +117,18 @@ def build_email_attachment_package(
         content_status=content_status,
         citation_id=citation_id,
     )
+    cited_messages = [
+        {
+            "index": message_index,
+            "from": str(message.get("from") or ""),
+            "subject": str(message.get("subject") or ""),
+            "attachment_count": 1,
+        }
+    ]
     validation_plan = build_email_viewer_report_grade_validation_plan(
         context="email-attachment-package",
         source_path=source_path,
-        messages=[
-            {
-                "index": message_index,
-                "from": str(message.get("from") or ""),
-                "subject": str(message.get("subject") or ""),
-                "attachment_count": 1,
-            }
-        ],
+        messages=cited_messages,
         conversation={"threads": []},
         attachment_manifest=proof_manifest,
         content_status=content_status,
@@ -135,14 +136,7 @@ def build_email_attachment_package(
     )
     core_accuracy_gates = email_viewer_core_accuracy_gates(
         source_path=source_path,
-        messages=[
-            {
-                "index": message_index,
-                "from": str(message.get("from") or ""),
-                "subject": str(message.get("subject") or ""),
-                "attachment_count": 1,
-            }
-        ],
+        messages=cited_messages,
         conversation={"threads": []},
         attachment_manifest=proof_manifest,
         validation_plan=validation_plan,
