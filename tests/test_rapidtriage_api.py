@@ -1729,7 +1729,7 @@ class RapidTriageApiTests(unittest.TestCase):
                 hashed.append(Path(path))
                 return fresh(path, *args, **kwargs)
 
-            with patch.object(viewer_core, "compute_hashes_fresh", counting):
+            with patch.object(viewer_core.run_validation, "compute_hashes_fresh", counting):
                 package = client.get(f"/api/runs/{job.run_id}/validation-package")
                 download = client.get(f"/api/runs/{job.run_id}/validation-package/file")
                 written = (run_dir / "rapidforensic-run-validation-package.json").read_bytes()
