@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -13,6 +14,7 @@ from unittest import mock
 
 import dashcam_tools
 from rapidtriage.core import e01_lazy
+from rapidtriage.core.artifacts import run_artifact_collection
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -112,6 +114,31 @@ class LookupTests(unittest.TestCase):
                 shell = str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "cmd.exe")
                 result = subprocess.run([shell, "/d", "/c", str(launcher)], cwd=self.folder, capture_output=True, text=True, timeout=120)
                 self.assertEqual(result.stdout.split(), ["started"], result.stderr[-500:])
+
+
+@unittest.skipUnless(os.name == "nt", "NTFS junctions")
+class LinkTests(unittest.TestCase):
+    """docs/rapidtriage-known-limitations.md: links that leave the run root are not followed."""
+
+    def test_collectors(self) -> None:
+        import _winapi
+
+        history = "AppData/Roaming/Microsoft/Windows/PowerShell/PSReadLine/ConsoleHost_history.txt"
+        with tempfile.TemporaryDirectory() as name:
+            outside, root = Path(name) / "outside", Path(name) / "root"
+            for home in (outside / "Users/other", root / "Users/kim"):
+                (home / history).parent.mkdir(parents=True)
+                (home / history).write_text("Get-Date\n", encoding="utf-8")
+            _winapi.CreateJunction(str(outside / "Users/other"), str(root / "Users/other"))
+            _winapi.CreateJunction(str(root / "Users/kim"), str(root / "Users/alias"))
+            records = Path(name) / "rows.jsonl"
+            for options in ({}, {"records_path": records}):
+                with self.subTest(streamed=bool(options)):
+                    payload = run_artifact_collection(root, kind="windows-execution", **options)
+                    lines = records.read_text(encoding="utf-8").splitlines() if options else []
+                    rows = [json.loads(line) for line in lines] or payload["artifacts"]
+                    users = {row["details"]["user"] for row in rows if "history" in row["artifact_type"]}
+                    self.assertEqual(users, {"kim", "alias"})
 
 
 if __name__ == "__main__":
