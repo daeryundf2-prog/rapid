@@ -2,12 +2,12 @@ from __future__ import annotations
 
 import csv
 import json
-import re
 from collections.abc import Iterable, Mapping
 from contextlib import nullcontext
 from pathlib import Path
 from typing import TextIO
 
+from .._json_prefix import CUT_MARK, json_until_break
 from .._shared import CSV_EXTRA_FIELDS_KEY
 from .detect import (
     detect_artifact_type,
@@ -41,7 +41,7 @@ def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | N
                         rows.append(row)
                 return rows
             if suffix not in {".jsonl", ".ndjson"}:
-                return list(extract_mapping_rows(json.load(handle)))
+                return list(extract_mapping_rows(json_until_break(handle.read(), errors)))
             damaged: list[int] = []
             for number, line in enumerate(handle, 1):
                 line = line.strip()
@@ -64,50 +64,14 @@ def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | N
     except csv.Error as exc:
         errors.append(f"csv: {exc}")
         return rows
-    except json.JSONDecodeError as exc:
-        if exc.doc.strip():
-            errors.append(f"json: {exc}")
-        try:
-            return list(extract_mapping_rows(_json_before(exc.doc[: exc.pos])))
-        except RecursionError:
-            return []
     except RecursionError:
         errors.append("json: nested too deeply")
         return []
 
 
-# WHY: marks every object that a cut JSON evidence file left open; no row may be made of such a half record.
-_CUT = "\0cut"
-_JSON_EVENT_RE = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*(?:"|\\?\Z)|[\[\]{},]', re.DOTALL)
-
-
-def _json_before(text: str) -> object:
-    """The value that ``text``, the readable start of a JSON document, holds up to its last whole member or element."""
-    opened: list[str] = []
-    end = 0
-    for match in _JSON_EVENT_RE.finditer(text):
-        event = match[0]
-        if event in ("[", "{"):
-            opened.append(event)
-            end = match.end()
-        elif event in ("]", "}"):
-            opened.pop()
-            end = match.end()
-        elif event == ",":
-            end = match.start()
-    if not end:
-        return None
-    closing = []
-    fresh = text[end - 1] == "{"
-    for bracket in reversed(opened):
-        closing.append("]" if bracket == "[" else ("" if fresh else ",") + json.dumps(_CUT) + ":true}")
-        fresh = False
-    return json.loads(text[:end] + "".join(closing))
-
-
 def extract_mapping_rows(value: object) -> Iterable[Mapping[str, object]]:
     if isinstance(value, Mapping):
-        if _CUT not in value and looks_like_row(value):
+        if CUT_MARK not in value and looks_like_row(value):
             yield flatten_mapping(value)
         one_chat = value.get("type") in TELEGRAM_CHAT_TYPES
         for key, child in value.items():
@@ -130,7 +94,7 @@ def _listed_rows(items: Iterable[object]) -> Iterable[Mapping[str, object]]:
     for item in items:
         if not isinstance(item, Mapping):
             continue
-        if _CUT not in item:
+        if CUT_MARK not in item:
             yield flatten_mapping(item)
         if isinstance(item.get("messages"), list):
             yield from _message_rows(item)
@@ -139,7 +103,7 @@ def _listed_rows(items: Iterable[object]) -> Iterable[Mapping[str, object]]:
 def _message_rows(chat: Mapping[str, object]) -> Iterable[Mapping[str, object]]:
     origin = {f"chat.{key}": chat[key] for key in ("id", "name", "type") if isinstance(chat.get(key), (str, int))}
     for message in chat["messages"]:  # type: ignore[attr-defined]
-        if isinstance(message, Mapping) and _CUT not in message:
+        if isinstance(message, Mapping) and CUT_MARK not in message:
             yield {**origin, **flatten_mapping(message)}
 
 
