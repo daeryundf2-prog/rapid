@@ -112,11 +112,13 @@ def handle_timeline_export(args: argparse.Namespace, parser: argparse.ArgumentPa
 def handle_search_index(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         """Build/update ``rapidtriage-search.db`` for a run (the API builds it itself after a run completes)."""
         from ..core.jobs import resolve_run_summary_path
+        from ..core.run_summary_file import localize_run_outputs
         from ..core.search_index.build import BuildHooks, build_search_index
 
         try:
             summary_path = resolve_run_summary_path(Path(args.run_output))
             summary = json.loads(summary_path.read_text(encoding="utf-8"))
+            localize_run_outputs(summary, summary_path.parent)
         except (OSError, ValueError) as exc:
             parser.error(f"run summary not readable: {exc}")
         # WHY: a copied or moved run still records the original output_dir; writing there would change another evidence run.

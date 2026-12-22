@@ -9,9 +9,9 @@ from pathlib import Path
 
 from ..approved_inputs import FileIdentity
 from ..files import DEFAULT_KNOWN_GOOD_MAX_HASH_BYTES
+from ..run_summary_file import confine_imported_output_dir
 from .cancel_retry_evidence import cancellation_retry_assessment
 from .output_dirs import (
-    confine_imported_output_dir,
     default_run_output_dir,
     imported_summary_path,
     run_output_dir,

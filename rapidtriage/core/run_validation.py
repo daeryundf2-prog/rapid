@@ -9,6 +9,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from .audit import compute_sha256
+from .run_summary_file import RunSummaryFileError, localize_run_outputs
 
 RUN_SUMMARY_NAME = "rapidtriage-run-summary.json"
 
@@ -34,6 +35,12 @@ def attach_validation_diff_outputs(
         raise RunValidationAttachmentError("run summary does not include outputs")
     # WHY: a copied or moved run still records the original output_dir; writing there would change another evidence run.
     output_dir = summary_path.parent
+    declared_output_dir = summary.get("output_dir")
+    try:
+        localize_run_outputs(summary, output_dir)
+    except RunSummaryFileError as exc:
+        raise RunValidationAttachmentError(str(exc)) from exc
+    outputs = summary["outputs"]
     attachment_dir = output_dir / "validation-diffs"
     attachment_dir.mkdir(parents=True, exist_ok=True)
 
@@ -104,6 +111,7 @@ def attach_validation_diff_outputs(
         "profile_version": "run-validation-diff-attachment-audit-v1",
         "summary_path": str(summary_path),
         "output_dir": str(output_dir),
+        **({"declared_output_dir": declared_output_dir} if summary.get("output_dir") != declared_output_dir else {}),
         "attached_count": len(rows),
         "attached_outputs": rows,
         "manifest_path": str(manifest_path),

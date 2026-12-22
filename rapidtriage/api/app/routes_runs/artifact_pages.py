@@ -20,6 +20,7 @@ from ..artifact_filter import (
 )
 from ..artifact_sort import SORT_ORDERS, paginate_sorted_artifact_output
 from ..helpers import get_output_path, run_not_finished_message
+from ..jsonl_records import jsonl_records_path
 from ..list_view import project_artifact_row, project_page
 from ..pagination import paginate_artifact_output
 from ..row_conditions import MATCH_CACHE, RowConditions, output_stamp
@@ -208,7 +209,7 @@ def _matching_records(
             "artifacts-sort",
             run_id,
             output_name,
-            output_stamp(payload_path, payload.get("records_path")),
+            output_stamp(payload_path, jsonl_records_path(payload, payload_path)),
             repr(filters.fields),
             conditions.cache_key() if conditions is not None else None,
             text_tokens,

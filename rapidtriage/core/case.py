@@ -8,7 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
-from .artifact_profiles import read_payload_record
+from .artifact_profiles import read_payload_record, resolve_records_path
 from .docs import write_result
 from .schema_validation import SchemaValidationError, load_schema, validate
 
@@ -199,6 +199,8 @@ def load_source_payload(path: Path) -> dict[str, object]:
         validate(payload, load_schema(schema_name))
     except SchemaValidationError as exc:
         raise CaseBookmarkError(schema_failure_message(command, resolved, str(exc))) from exc
+    if payload.get("records_path"):
+        payload["records_path"] = str(resolve_records_path(payload, resolved))
     return payload
 
 

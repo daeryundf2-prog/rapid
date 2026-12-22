@@ -25,11 +25,14 @@ from unittest import mock
 
 from rapidtriage.cli import build_parser, main, validation
 from rapidtriage.core import telemetry
+from rapidtriage.core.case import load_source_payload, resolve_case_source_row
 from rapidtriage.core.ntfs_metadata import extract_ntfs_metadata
 from rapidtriage.core.recovery import (
     CANDIDATE_KIND_DELETED_ENTRY,
     CANDIDATE_KIND_EXISTING,
 )
+from rapidtriage.core.run_summary_file import localize_run_outputs
+from rapidtriage.core.search_index.build import build_search_index
 from rapidtriage.core.telemetry.recorder import ACTIVE_ENV, DIR_ENV, DISABLE_ENV
 from tests.search_index_fixture import EXPECTED_DOCS, build_fixture_run
 from tests.windows_artifact_fixtures import build_minimal_mft, build_minimal_usn_journal
@@ -210,6 +213,102 @@ class SearchIndexCommandTests(_CliCase):
                 self.assertEqual([(folder / "rapidtriage-search.db").exists() for folder in (run, copy)], [False, True])
                 (copy / "rapidtriage-search.db").unlink()
 
+    def copied_run(self) -> tuple[Path, Path]:
+        """``(original, copy)``: the copy's outputs say CopyDesk where the original says AnyDesk."""
+        fixture = build_fixture_run(self.dir)
+        run, copy = fixture["run_dir"], self.dir / "copy"
+        summary = {"command": "run", **fixture["summary"]}
+        summary["outputs"] = {**summary["outputs"], "summary": str(fixture["summary_path"])}
+        fixture["summary_path"].write_text(json.dumps(summary, ensure_ascii=False), encoding="utf-8")
+        timeline = run / "rapidtriage-timeline.json"
+        timeline.write_text(timeline.read_text(encoding="utf-8").replace('"event"', '"AnyDesk start"'), encoding="utf-8")
+        shutil.copytree(run, copy)
+        for path in (*copy.rglob("*.json"), *copy.rglob("*.jsonl")):
+            if path.name != "rapidtriage-run-summary.json":
+                path.write_text(path.read_text(encoding="utf-8").replace("AnyDesk", "CopyDesk").replace("anydesk", "copydesk"), encoding="utf-8")
+        return run, copy
+
+    def test_every_command_on_a_copied_run_reads_the_copy(self) -> None:
+        run, copy = self.copied_run()
+        before = {path: path.read_bytes() for path in run.rglob("*") if path.is_file()}
+        out = self.dir / "out"
+        out.mkdir()
+        for name, args in (
+            ("search", ("search", copy, "-k", "desk", "--output", out / "search.json")),
+            ("indicators", ("indicators", copy, "--output", out / "indicators.json")),
+            ("timeline-export", ("timeline-export", copy, "--output", out / "timeline.json")),
+            ("normalize", ("normalize", copy, "--output", out / "normalize.json")),
+            ("parser-explainability", ("parser-explainability", copy, "--output", out / "explain.json")),
+            ("reproducibility-kit", ("reproducibility-kit", "--baseline-run", copy, "--candidate-run", copy, "--output-dir", out / "repro")),
+            ("case-catalog", ("case-catalog", "--catalog", out / "catalog.json", "--add-run", copy, "--case-id", "C")),
+            ("confidence-dashboard", ("confidence-dashboard", copy, "--output", out / "confidence.json")),
+        ):
+            with self.subTest(name):
+                code, _, err = self.run_cli(*args)
+                self.assertEqual(code, 0, err)
+                written = {path: path.read_text(encoding="utf-8") for path in out.rglob("*") if path.is_file()}
+                text = "".join(written.values())
+                self.assertNotIn("AnyDesk", text)
+                self.assertNotIn(json.dumps(str(run) + os.sep)[1:-1], text)
+                if name in {"search", "timeline-export", "normalize"}:
+                    self.assertIn("CopyDesk", text)
+                for path in written:
+                    path.unlink()
+
+        for name, database, args, query in (
+            ("search-index", copy / "rapidtriage-search.db", ("search-index", copy), "SELECT group_concat(text, ' ') FROM search_text"),
+            ("case-db", out / "case.db", ("case-db", out / "case.db", "--import-run", copy, "--case-id", "C"), "SELECT group_concat(path, ' ') FROM file_record"),
+        ):
+            with self.subTest(name):
+                self.assertEqual(self.run_cli(*args)[0], 0)
+                with closing(sqlite3.connect(database)) as connection:
+                    text = connection.execute(query).fetchone()[0].lower()
+                self.assertEqual(("copydesk" in text, "anydesk" in text), (True, False))
+        self.assertEqual({path: path.read_bytes() for path in run.rglob("*") if path.is_file()}, before)
+
+    def test_a_bookmark_on_a_copied_output_cites_the_copys_row(self) -> None:
+        _, copy = self.copied_run()
+        source = copy / "artifacts" / "rapidtriage-artifacts-windows-registry.json"
+        # WHY: the fixture's artifact payload lacks the collector fields its output schema requires.
+        with mock.patch("rapidtriage.core.case.validate"):
+            payload = load_source_payload(source)
+        row = resolve_case_source_row(payload, source_command="artifacts", source_pointer="/artifacts/0")
+        self.assertEqual(row["details"]["name"], "CopyDeskSvc")
+
+    def test_an_output_missing_from_the_copy_is_not_taken_from_the_original(self) -> None:
+        _, copy = self.copied_run()
+        (copy / "artifacts" / "rapidtriage-artifacts-windows-registry.jsonl").unlink()
+        (copy / "rapidtriage-files.json").unlink()
+        self.run_cli("search", copy, "-k", "desk", "--output", self.dir / "search.json")
+        self.assertNotIn("AnyDesk", (self.dir / "search.json").read_text(encoding="utf-8"))
+
+    def test_an_output_recorded_outside_a_copied_run_is_refused(self) -> None:
+        run, copy = self.copied_run()
+        summary_path = copy / "rapidtriage-run-summary.json"
+        recorded = json.loads(summary_path.read_text(encoding="utf-8"))
+        for outside in (str(self.dir / "elsewhere.json"), str(run / ".." / "elsewhere.json")):
+            summary_path.write_text(json.dumps({**recorded, "outputs": {**recorded["outputs"], "files": outside}}), encoding="utf-8")
+            for args in (("search-index", copy), ("search", copy, "-k", "x"), ("indicators", copy), ("confidence-dashboard", copy)):
+                with self.subTest(args[0], outside=outside):
+                    code, _, err = self.run_cli(*args)
+                    self.assertEqual(code, 2)
+                    self.assertIn("outside the run folder", err)
+
+    def test_an_index_never_reads_outputs_outside_its_run_folder(self) -> None:
+        """An imported copy keeps its recorded outputs, so the API's own index build meets the original's files."""
+        run, copy = self.copied_run()
+        summary = json.loads((copy / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+        with self.assertRaisesRegex(ValueError, "폴더 밖에"):
+            build_search_index(copy, {**summary, "output_dir": str(copy)})
+        self.assertEqual([list(folder.glob("rapidtriage-search*")) for folder in (run, copy)], [[], []])
+
+    def test_recorded_paths_of_the_other_system_are_localized(self) -> None:
+        for declared, recorded in (("C:\\Cases\\run", "c:\\cases\\run\\artifacts\\a.json"), ("/cases/run", "/cases/run/artifacts/a.json")):
+            with self.subTest(declared):
+                summary = {"output_dir": declared, "outputs": {"a": recorded}}
+                localize_run_outputs(summary, self.dir.resolve())
+                self.assertEqual(summary["outputs"], {"a": str(self.dir.resolve() / "artifacts" / "a.json")})
+
     def test_a_validation_diff_is_attached_to_the_named_copy(self) -> None:
         run = build_fixture_run(self.dir)["run_dir"]
         copy = self.dir / "copy"
@@ -219,6 +318,13 @@ class SearchIndexCommandTests(_CliCase):
         self.assertEqual(code, 0, err)
         attached = Path(json.loads(out)["attached_outputs"][0]["attached_path"])
         self.assertEqual((attached.parent, (run / "validation-diffs").exists()), ((copy / "validation-diffs").resolve(), False))
+        summary = json.loads((copy / "rapidtriage-run-summary.json").read_text(encoding="utf-8"))
+        self.assertEqual({Path(path).is_relative_to(copy.resolve()) for path in summary["outputs"].values()}, {True})
+        audit = json.loads((copy / "rapidtriage-run-validation-diff-attachments.audit.json").read_text(encoding="utf-8"))
+        self.assertEqual((audit["output_dir"], audit["declared_output_dir"]), (str(copy.resolve()), str(run)))
+        second = self.dir / "second"
+        shutil.copytree(copy, second)
+        self.assertEqual(self.run_cli("search-index", second)[0], 0)
 
 
 class ImageWorkflowCommandTests(_CliCase):

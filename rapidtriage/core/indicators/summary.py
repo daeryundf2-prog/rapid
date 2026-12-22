@@ -11,6 +11,7 @@ from pathlib import Path
 
 from ..indicator_kernel import WORKER_ENV, IndicatorBatch, Span
 from ..rules import RuleSet
+from ..run_summary_file import RunSummaryFileError, localize_run_outputs
 from .extraction import (
     collect_indicators_from_artifact_records,
     collect_indicators_from_stream,
@@ -301,6 +302,10 @@ def load_run_summary(run_output: Path | Mapping[str, object]) -> Mapping[str, ob
         raise IndicatorSummaryError(f"invalid run summary JSON: {path}") from exc
     if not isinstance(payload, Mapping):
         raise IndicatorSummaryError(f"run summary must be a JSON object: {path}")
+    try:
+        localize_run_outputs(payload, path.parent)
+    except RunSummaryFileError as exc:
+        raise IndicatorSummaryError(str(exc)) from exc
     return payload
 
 

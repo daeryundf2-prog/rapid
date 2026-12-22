@@ -25,7 +25,11 @@ from ..run.plan import (
     report_started,
 )
 from ..run.progress import load_run_progress_view
-from ..run_summary_file import imported_run_id, read_run_summary_bytes
+from ..run_summary_file import (
+    confine_imported_output_dir,
+    imported_run_id,
+    read_run_summary_bytes,
+)
 from .execution import (
     RunControlConflict,
     execute_run_request,
@@ -41,7 +45,6 @@ from .output_cache import (
 )
 from .output_dirs import (
     _same_dir,
-    confine_imported_output_dir,
     confined_run_output_dir,
     fresh_retry_output_dir,
     imported_summary_path,
