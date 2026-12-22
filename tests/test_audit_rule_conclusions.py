@@ -133,6 +133,11 @@ class LogonBurstTests(unittest.TestCase):
         flags, _ = run_rows({"eventlog": collect_events(events, cleared)})
         self.assertEqual({flag["evidence"]["burst_count"] for flag in flags["eventlog.failed_logon_burst"]}, {10})
 
+    def test_filtered_export_has_no_record_gap(self) -> None:
+        """wevtutil qe /q: only the matching records are exported, so their numbers say nothing about removed ones."""
+        flags, _ = run_rows({"eventlog": collect_events([logon(100, 0), logon(900, 60)])})
+        self.assertNotIn("eventlog.record_id_gap", flags)
+
     def test_policy_source_count_is_the_number_of_records(self) -> None:
         """MS event 4688: the audit policy count names records, so a detection row beside one must not add to it."""
         data = [("NewProcessName", r"C:\Windows\System32\certutil.exe"), ("CommandLine", "certutil -urlcache")]

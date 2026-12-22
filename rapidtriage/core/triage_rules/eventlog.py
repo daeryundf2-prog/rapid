@@ -243,9 +243,8 @@ class RecordIdGap(Rule):
         self.records: dict[str, list[tuple[int, RowRef]]] = defaultdict(list)
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        state = row.text("evtx_record_state")
-        if state and state != "live":
-            return None
+        if row.text("evtx_record_state") != "live":
+            return None  # recovered record, or a row of an export: a query leaves numbers out by itself
         record_id = row.number("record_id", "event_record_id")
         if record_id is None:
             return None
