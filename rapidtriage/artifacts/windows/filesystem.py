@@ -57,6 +57,7 @@ from .system_extras import collect_ntfs_volume_information
 from .vss import collect_vss_shadow_copies
 
 PARSER_VERSION = "windows-filesystem-v9"
+PROVIDER_NAME = "windows-filesystem"
 SUPPORTED_SUFFIXES = {".csv", ".json", ".jsonl", ".ndjson"}
 IMPORT_MEMORY_LIMIT = 1024 * 1024
 MFT_HINTS = ("mft", "mftexcmd", "$mft")
@@ -243,7 +244,7 @@ FILE_NAME_NAMESPACE_NAMES = {
 
 
 class WindowsFilesystemProvider:
-    name = "windows-filesystem"
+    name = PROVIDER_NAME
     collector_kind = "windows-filesystem"
     description = "Windows MFT, USN Journal and $I30 index imports plus bounded native NTFS inventory"
     target_platform = "windows"
@@ -353,7 +354,7 @@ def collect_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             ],
         }
         yield ArtifactRecord(
-            provider=WindowsFilesystemProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="ads-stream-candidate",
             path=str(path.resolve()),
             supported=True,
@@ -447,7 +448,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 ),
             }
             yield ArtifactRecord(
-                provider=WindowsFilesystemProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="zone-identifier",
                 path=stream_path,
                 supported=True,
@@ -466,7 +467,7 @@ def collect_recovered_ads_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             "risk_flags": ads_risk_flags(stream_name, blob, detected, {}, True),
         }
         yield ArtifactRecord(
-            provider=WindowsFilesystemProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="ads-stream-candidate",
             path=stream_path,
             supported=True,
@@ -591,7 +592,7 @@ def collect_native_ads_stream_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             ],
         }
         yield ArtifactRecord(
-            provider=WindowsFilesystemProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="ads-stream-candidate",
             path=str(stream_path),
             supported=True,
@@ -766,7 +767,7 @@ def collect_recycle_bin_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             payload_kind = "" if paired_payload is None else ("directory" if paired_payload.is_dir() else "file")
             stat_result = metadata_path.stat()
             yield ArtifactRecord(
-                provider=WindowsFilesystemProvider.name,
+                provider=PROVIDER_NAME,
                 artifact_type="recycle-bin-entry",
                 path=str(metadata_path.resolve()),
                 supported=True,
@@ -1033,7 +1034,7 @@ def collect_signature_mismatch_artifacts(root: Path) -> Iterable[ArtifactRecord]
         expected_sorted = sorted(expected_kinds) if expected_kinds is not None else []
         mismatch_class = signature_mismatch_class(detected_kind, expected_kinds)
         record = ArtifactRecord(
-            provider=WindowsFilesystemProvider.name,
+            provider=PROVIDER_NAME,
             artifact_type="file-signature-mismatch",
             path=str(path.resolve()),
             supported=True,
@@ -1654,7 +1655,7 @@ def build_indx_entry_record(
         ],
     )
     return ArtifactRecord(
-        provider=WindowsFilesystemProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type=ARTIFACT_TYPE_INDX_SLACK if slack else ARTIFACT_TYPE_INDX_ALLOCATED,
         path=str(path.resolve()),
         supported=True,
@@ -1736,7 +1737,7 @@ def build_indx_inventory_record(
         caveats=["Only exported $I30 streams are scanned; index buffers inside a raw image are not carved."],
     )
     return ArtifactRecord(
-        provider=WindowsFilesystemProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="indx-file",
         path=str(path.resolve()),
         supported=False,
@@ -1766,7 +1767,7 @@ def build_ntfs_logfile_inventory_record(path: Path) -> ArtifactRecord:
         "trusted_logfile_parser_diff_available": False,
     }
     return ArtifactRecord(
-        provider=WindowsFilesystemProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="ntfs-logfile-transaction-candidate",
         path=str(path.resolve()),
         supported=True,
@@ -2079,7 +2080,7 @@ def build_mft_inventory_record(
         blockers=MFT_REPORT_GRADE_BLOCKERS,
     )
     return ArtifactRecord(
-        provider=WindowsFilesystemProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="mft-file",
         path=str(path.resolve()),
         supported=False,
@@ -2200,7 +2201,7 @@ def build_usn_journal_inventory_record(
         blockers=USN_REPORT_GRADE_BLOCKERS,
     )
     return ArtifactRecord(
-        provider=WindowsFilesystemProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="usn-journal-file",
         path=str(path.resolve()),
         supported=False,
@@ -2502,7 +2503,7 @@ def build_native_mft_record(
         ],
     )
     return ArtifactRecord(
-        provider=WindowsFilesystemProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="mft-record",
         path=source_path_text,
         supported=True,
@@ -2677,7 +2678,7 @@ def build_native_usn_record(
         ],
     )
     return ArtifactRecord(
-        provider=WindowsFilesystemProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="usn-record",
         path=source_path_text,
         supported=True,
@@ -5710,7 +5711,7 @@ def _collect_import_records(path: Path, family: str, root: Path) -> Iterable[Art
         collection_index.note_changed(path)
     name = str(path.absolute())
     yield ArtifactRecord(
-        provider=WindowsFilesystemProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type="collection-error",
         path=name,
         supported=True,
@@ -5800,7 +5801,7 @@ def build_filesystem_record(
     details["commercial_uplift_evidence"] = ntfs_commercial_uplift_evidence(family, details)
     details["ntfs_analyst_review_profile"] = ntfs_analyst_review_profile(family, "trusted-export-row", details)
     return ArtifactRecord(
-        provider=WindowsFilesystemProvider.name,
+        provider=PROVIDER_NAME,
         artifact_type=artifact_type,
         path=resolved,
         supported=True,
