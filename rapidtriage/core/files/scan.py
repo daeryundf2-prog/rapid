@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import partial
 from itertools import chain
 from pathlib import Path
+from typing import NamedTuple
 
 from .. import collection_index
 from ..extraction_failures import (
@@ -178,49 +179,21 @@ def run_files_scan(
     )
     signature_profile = signature_result["profile"]
 
-    category_counts = {category: 0 for category in selected_categories}
-    for candidate in visible_candidates:
-        for category in candidate.categories:
-            category_counts[category] = category_counts.get(category, 0) + 1
-
-    # Only filesystem times describe the evidence; acquisition-copy host
-    # times are summarized separately (source_file_mtime range).
-    modified_values = [candidate.fs_modified_at for candidate in visible_candidates if candidate.fs_modified_at]
-    copy_mtime_values = [candidate.source_file_mtime for candidate in visible_candidates if candidate.source_file_mtime]
-    duplicate_stats: dict[str, object] = {}
-    fuzzy_stats: dict[str, object] = {}
-    hashes_by_path: dict[str, dict[str, str]] = {}
-    duplicate_groups = build_duplicate_content_groups(
-        visible_candidates, stats=duplicate_stats, hashes_by_path=hashes_by_path, report_root=duplicate_report_root,
-        precomputed_hashes=computed_hashes if combined_hashes else None,
-        precomputed_stats=computed_stats if combined_hashes else None,
+    duplicates = _find_duplicates(
+        visible_candidates,
+        candidate_payloads,
+        exclusions,
+        report_root=duplicate_report_root,
+        hashes=computed_hashes if combined_hashes else None,
+        hash_stats=computed_stats if combined_hashes else None,
     )
-    # Hashes computed for duplicate detection are recorded on the candidate
-    # (case DB file_record/hash_record use them; nothing is hashed twice).
-    for candidate, candidate_payload in zip(visible_candidates, candidate_payloads):
-        hashes = hashes_by_path.get(candidate.path)
-        if hashes and not candidate_payload.get("hashes"):
-            candidate_payload["hashes"] = dict(hashes)
-            candidate_payload["hash_scope"] = "file-content"
-    # WHY: On resume, a reused row whose bytes were unread or skipped at the cap could still match new text.
-    text_status: dict[str, str] = {}
-    fuzzy_text_groups = build_fuzzy_text_duplicate_groups(
-        visible_candidates, stats=fuzzy_stats, text_status=text_status, report_root=duplicate_report_root,
-    )
-    for row in candidate_payloads:
-        row["fuzzy_text_eligibility"] = text_status.get(row["path"], "ineligible")
-    fuzzy_stats["collection_limit_excluded_file_count"] = exclusions["reasons"].get("limit", 0)
-    fuzzy_stats["collection_limit_unexamined_text_file_count"] = exclusions["limit_text_file_count"]
-    if exclusions["limit_text_file_count"]:
-        fuzzy_stats["truncated"] = True
-        fuzzy_stats["truncation_reasons"].append("collection_limit")
     if collection_index.index_for(input_root.root_path) is not None:
         _mark_changed_rows(chain(candidate_payloads, inventory or ()))
     time_provenance = build_file_time_provenance(visible_candidates, time_origin=time_origin, input_kind=input_root.kind)
     duplicate_content_manifest = build_duplicate_content_manifest(
-        duplicate_groups,
-        fuzzy_text_groups=fuzzy_text_groups,
-        fuzzy_profile=fuzzy_stats,
+        duplicates.groups,
+        fuzzy_text_groups=duplicates.text_groups,
+        fuzzy_profile=duplicates.text_stats,
     )
     hash_cache_manifest = build_hash_cache_manifest()
     hash_cache_profile = hash_cache_assessment(cache_manifest=hash_cache_manifest)
@@ -240,64 +213,20 @@ def run_files_scan(
             "hide_known_good": hide_known_good,
             "known_good_max_hash_bytes": known_good_max_hash_bytes,
         },
-        "summary": {
-            "scanned_file_count": scanned_files,
-            "candidate_count": len(visible_candidates),
-            "raw_candidate_count": len(candidates),
-            "category_counts": category_counts,
-            "newest_modified_at": max(modified_values) if modified_values else None,
-            "oldest_modified_at": min(modified_values) if modified_values else None,
-            "time_origin": time_origin,
-            "source_file_mtime_range": {
-                "oldest": min(copy_mtime_values) if copy_mtime_values else None,
-                "newest": max(copy_mtime_values) if copy_mtime_values else None,
-            },
-            "excluded_file_count": int(exclusions.get("total") or 0),
-            "exclusion_reason_counts": dict(exclusions.get("reasons") or {}),
-            "excluded_category_counts": dict(exclusions.get("category_not_selected") or {}),
-            "limit_reached": bool(exclusions.get("limit_reached")),
-            "attribute_counts": dict(Counter(name for candidate in visible_candidates for name in candidate.attributes)),
-            "deleted_flag_counts": {
-                "deleted": sum(1 for candidate in visible_candidates if candidate.is_deleted is True),
-                "allocated": sum(1 for candidate in visible_candidates if candidate.is_deleted is False),
-                "unknown": sum(1 for candidate in visible_candidates if candidate.is_deleted is None),
-            },
-            "duplicate_hash_profile": duplicate_stats,
-            "duplicate_groups_truncated": bool(duplicate_stats.get("truncated")),
-            "fuzzy_text_duplicate_profile": fuzzy_stats,
-            "fuzzy_text_duplicates_truncated": bool(fuzzy_stats.get("truncated")),
-            "mismatch_candidates_truncated": bool(signature_profile.get("mismatch_candidates_truncated")),
-            "duplicate_group_count": len(duplicate_groups),
-            "duplicate_file_count": sum(int(group["file_count"]) for group in duplicate_groups),
-            "fuzzy_text_duplicate_group_count": len(fuzzy_text_groups),
-            "fuzzy_text_duplicate_file_count": sum(int(group["file_count"]) for group in fuzzy_text_groups),
-            "known_good_feed_count": len(known_good_index["feed_paths"]),
-            "known_good_hash_count": known_good_profile["known_good_hash_count"],
-            "known_good_match_count": known_good_profile["match_count"],
-            "known_good_suppressed_count": known_good_profile["suppressed_count"],
-            "known_good_hash_skipped_large_count": known_good_profile["skipped_large_count"],
-            "known_good_nsrl_rds_feed_count": known_good_profile["nsrl_rds_feed_count"],
-            "known_good_nsrl_rds_row_count": known_good_profile["nsrl_rds_row_count"],
-            "candidate_kind_counts": count_candidate_kinds(candidate_payloads),
-            "signature_checked_count": signature_profile["checked_count"],
-            "signature_mismatch_count": signature_profile["mismatch_count"],
-            "signature_unrecognized_known_extension_count": signature_profile["unrecognized_known_extension_count"],
-            "signature_population": signature_profile.get("population"),
-            "hashed_candidate_count": sum(1 for item in candidate_payloads if item.get("hashes")),
-            "inventory_count": len(inventory) if inventory is not None else None,
-            "inventory_category_counts": (
-                dict(Counter(category for record in inventory for category in record.get("categories") or [OTHER_CATEGORY]))
-                if inventory is not None
-                else None
-            ),
-            "inventory_note": INVENTORY_NOTE if inventory is not None else None,
-            "commercial_gap_ids": [
-                HASH_CACHE_GAP_ID,
-                DEDUPLICATE_CONTENT_GAP_ID,
-                DENISTING_GAP_ID,
-                SIGNATURE_MISMATCH_GAP_ID,
-            ],
-        },
+        "summary": _files_summary(
+            visible_candidates,
+            candidate_payloads,
+            scanned_file_count=scanned_files,
+            raw_candidate_count=len(candidates),
+            selected_categories=selected_categories,
+            time_origin=time_origin,
+            exclusions=exclusions,
+            inventory=inventory,
+            known_good_feed_count=len(known_good_index["feed_paths"]),
+            known_good_profile=known_good_profile,
+            signature_profile=signature_profile,
+            duplicates=duplicates,
+        ),
         "time_provenance": time_provenance,
         "file_exclusions": exclusions,
         "known_good_suppression_profile": known_good_profile,
@@ -308,20 +237,20 @@ def run_files_scan(
         "hash_cache_assessment": hash_cache_profile,
         "duplicate_content_manifest": duplicate_content_manifest,
         "duplicate_detection_assessment": duplicate_detection_assessment(
-            duplicate_groups,
+            duplicates.groups,
             duplicate_manifest=duplicate_content_manifest,
-            fuzzy_text_groups=fuzzy_text_groups,
+            fuzzy_text_groups=duplicates.text_groups,
         ),
         "core_accuracy_gates": [
             *hash_cache_profile["core_accuracy_gates"],
             *duplicate_content_core_accuracy_gates(
-                duplicate_groups,
-                fuzzy_text_groups=fuzzy_text_groups,
+                duplicates.groups,
+                fuzzy_text_groups=duplicates.text_groups,
                 duplicate_manifest=duplicate_content_manifest,
             ),
         ],
-        "duplicate_content_groups": duplicate_groups,
-        "fuzzy_text_duplicate_groups": fuzzy_text_groups,
+        "duplicate_content_groups": duplicates.groups,
+        "fuzzy_text_duplicate_groups": duplicates.text_groups,
         "candidates": candidate_payloads,
     }
     if inventory is not None:
@@ -329,6 +258,139 @@ def run_files_scan(
     if rule_set is not None:
         annotate_files_payload(payload, rule_set)
     return payload
+
+
+class _Duplicates(NamedTuple):
+    """Hash-identical and near-duplicate text groups with the coverage of each comparison."""
+
+    groups: list[dict[str, object]]
+    stats: dict[str, object]
+    text_groups: list[dict[str, object]]
+    text_stats: dict[str, object]
+
+
+def _find_duplicates(
+    visible_candidates: Sequence[FileCandidate],
+    candidate_payloads: Sequence[dict[str, object]],
+    exclusions: Mapping[str, object],
+    *,
+    report_root: Path | None,
+    hashes: dict[str, dict[str, str]] | None,
+    hash_stats: dict[str, os.stat_result] | None,
+) -> _Duplicates:
+    """Group the candidates and record their hashes and text eligibility on the payload rows."""
+    duplicate_stats: dict[str, object] = {}
+    fuzzy_stats: dict[str, object] = {}
+    hashes_by_path: dict[str, dict[str, str]] = {}
+    duplicate_groups = build_duplicate_content_groups(
+        visible_candidates, stats=duplicate_stats, hashes_by_path=hashes_by_path, report_root=report_root,
+        precomputed_hashes=hashes,
+        precomputed_stats=hash_stats,
+    )
+    # Hashes computed for duplicate detection are recorded on the candidate
+    # (case DB file_record/hash_record use them; nothing is hashed twice).
+    for candidate, candidate_payload in zip(visible_candidates, candidate_payloads):
+        file_hashes = hashes_by_path.get(candidate.path)
+        if file_hashes and not candidate_payload.get("hashes"):
+            candidate_payload["hashes"] = dict(file_hashes)
+            candidate_payload["hash_scope"] = "file-content"
+    # WHY: On resume, a reused row whose bytes were unread or skipped at the cap could still match new text.
+    text_status: dict[str, str] = {}
+    fuzzy_text_groups = build_fuzzy_text_duplicate_groups(
+        visible_candidates, stats=fuzzy_stats, text_status=text_status, report_root=report_root,
+    )
+    for row in candidate_payloads:
+        row["fuzzy_text_eligibility"] = text_status.get(row["path"], "ineligible")
+    fuzzy_stats["collection_limit_excluded_file_count"] = exclusions["reasons"].get("limit", 0)
+    fuzzy_stats["collection_limit_unexamined_text_file_count"] = exclusions["limit_text_file_count"]
+    if exclusions["limit_text_file_count"]:
+        fuzzy_stats["truncated"] = True
+        fuzzy_stats["truncation_reasons"].append("collection_limit")
+    return _Duplicates(duplicate_groups, duplicate_stats, fuzzy_text_groups, fuzzy_stats)
+
+
+def _files_summary(
+    visible_candidates: Sequence[FileCandidate],
+    candidate_payloads: Sequence[dict[str, object]],
+    *,
+    scanned_file_count: int,
+    raw_candidate_count: int,
+    selected_categories: Sequence[str],
+    time_origin: str,
+    exclusions: Mapping[str, object],
+    inventory: Sequence[Mapping[str, object]] | None,
+    known_good_feed_count: int,
+    known_good_profile: Mapping[str, object],
+    signature_profile: Mapping[str, object],
+    duplicates: _Duplicates,
+) -> dict[str, object]:
+    category_counts = {category: 0 for category in selected_categories}
+    for candidate in visible_candidates:
+        for category in candidate.categories:
+            category_counts[category] = category_counts.get(category, 0) + 1
+
+    # Only filesystem times describe the evidence; acquisition-copy host
+    # times are summarized separately (source_file_mtime range).
+    modified_values = [candidate.fs_modified_at for candidate in visible_candidates if candidate.fs_modified_at]
+    copy_mtime_values = [candidate.source_file_mtime for candidate in visible_candidates if candidate.source_file_mtime]
+    return {
+        "scanned_file_count": scanned_file_count,
+        "candidate_count": len(visible_candidates),
+        "raw_candidate_count": raw_candidate_count,
+        "category_counts": category_counts,
+        "newest_modified_at": max(modified_values) if modified_values else None,
+        "oldest_modified_at": min(modified_values) if modified_values else None,
+        "time_origin": time_origin,
+        "source_file_mtime_range": {
+            "oldest": min(copy_mtime_values) if copy_mtime_values else None,
+            "newest": max(copy_mtime_values) if copy_mtime_values else None,
+        },
+        "excluded_file_count": int(exclusions.get("total") or 0),
+        "exclusion_reason_counts": dict(exclusions.get("reasons") or {}),
+        "excluded_category_counts": dict(exclusions.get("category_not_selected") or {}),
+        "limit_reached": bool(exclusions.get("limit_reached")),
+        "attribute_counts": dict(Counter(name for candidate in visible_candidates for name in candidate.attributes)),
+        "deleted_flag_counts": {
+            "deleted": sum(1 for candidate in visible_candidates if candidate.is_deleted is True),
+            "allocated": sum(1 for candidate in visible_candidates if candidate.is_deleted is False),
+            "unknown": sum(1 for candidate in visible_candidates if candidate.is_deleted is None),
+        },
+        "duplicate_hash_profile": duplicates.stats,
+        "duplicate_groups_truncated": bool(duplicates.stats.get("truncated")),
+        "fuzzy_text_duplicate_profile": duplicates.text_stats,
+        "fuzzy_text_duplicates_truncated": bool(duplicates.text_stats.get("truncated")),
+        "mismatch_candidates_truncated": bool(signature_profile.get("mismatch_candidates_truncated")),
+        "duplicate_group_count": len(duplicates.groups),
+        "duplicate_file_count": sum(int(group["file_count"]) for group in duplicates.groups),
+        "fuzzy_text_duplicate_group_count": len(duplicates.text_groups),
+        "fuzzy_text_duplicate_file_count": sum(int(group["file_count"]) for group in duplicates.text_groups),
+        "known_good_feed_count": known_good_feed_count,
+        "known_good_hash_count": known_good_profile["known_good_hash_count"],
+        "known_good_match_count": known_good_profile["match_count"],
+        "known_good_suppressed_count": known_good_profile["suppressed_count"],
+        "known_good_hash_skipped_large_count": known_good_profile["skipped_large_count"],
+        "known_good_nsrl_rds_feed_count": known_good_profile["nsrl_rds_feed_count"],
+        "known_good_nsrl_rds_row_count": known_good_profile["nsrl_rds_row_count"],
+        "candidate_kind_counts": count_candidate_kinds(candidate_payloads),
+        "signature_checked_count": signature_profile["checked_count"],
+        "signature_mismatch_count": signature_profile["mismatch_count"],
+        "signature_unrecognized_known_extension_count": signature_profile["unrecognized_known_extension_count"],
+        "signature_population": signature_profile.get("population"),
+        "hashed_candidate_count": sum(1 for item in candidate_payloads if item.get("hashes")),
+        "inventory_count": len(inventory) if inventory is not None else None,
+        "inventory_category_counts": (
+            dict(Counter(category for record in inventory for category in record.get("categories") or [OTHER_CATEGORY]))
+            if inventory is not None
+            else None
+        ),
+        "inventory_note": INVENTORY_NOTE if inventory is not None else None,
+        "commercial_gap_ids": [
+            HASH_CACHE_GAP_ID,
+            DEDUPLICATE_CONTENT_GAP_ID,
+            DENISTING_GAP_ID,
+            SIGNATURE_MISMATCH_GAP_ID,
+        ],
+    }
 
 
 def _mark_changed_rows(rows: Iterable[dict[str, object]]) -> None:

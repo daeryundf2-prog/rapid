@@ -247,6 +247,15 @@ def _icat_command(image: Path | str, offset_sector: int, address: str) -> list[s
     return ["icat", "-o", str(offset_sector), str(image), address]
 
 
+def _recover_all(
+    recover: Callable[[FlsEntry], dict[str, object]], entries: Sequence[FlsEntry], workers: int
+) -> list[dict[str, object]]:
+    if workers > 1 and len(entries) > 1:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            return list(pool.map(recover, entries))
+    return [recover(entry) for entry in entries]
+
+
 def recover_long_path_files(
     targets: Sequence[FlsEntry],
     *,
@@ -304,11 +313,7 @@ def recover_long_path_files(
             row["status"] = "recovered"
         return row
 
-    if workers > 1 and len(selected) > 1:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            rows = list(pool.map(recover, selected))
-    else:
-        rows = [recover(entry) for entry in selected]
+    rows = _recover_all(recover, selected, workers)
     recovered = [row for row in rows if row["status"] in {"recovered", "size-mismatch"}]
     payload = {
         "profile_version": GAP_RECOVERY_PROFILE_VERSION,
@@ -422,11 +427,7 @@ def recover_ads_streams(
             row["error"] = str(result.stderr or "")[:500]
         return row
 
-    if workers > 1 and len(selected) > 1:
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            rows = list(pool.map(recover, selected))
-    else:
-        rows = [recover(entry) for entry in selected]
+    rows = _recover_all(recover, selected, workers)
     payload = {
         "profile_version": GAP_RECOVERY_PROFILE_VERSION,
         "source_id": ADS_SOURCE_ID,

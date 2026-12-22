@@ -92,7 +92,7 @@ def run_triage_mode(
     search index ``<output_dir>/rapidtriage-case.db``.
 
     Run plan (plan P2): the run is planned as groups -> tasks
-    (``core/run/plan.py``); ``skip_groups``/``skip_tasks`` are left out
+    (``core/run/plan/``); ``skip_groups``/``skip_tasks`` are left out
     before the run starts (``actor`` = ``web``/``cli`` is recorded). While
     the run goes, ``rapidtriage-run-control.json`` requests (cancel/skip a
     task or group, ``cancel_all``, ``finish``) are applied: a cancelled
