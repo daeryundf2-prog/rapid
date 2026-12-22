@@ -117,7 +117,7 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
     link_flag_names = flag_names(link_flags, LNK_FLAG_NAMES)
     file_attributes = read_u32(data, 0x18)
     shell_item_metadata = parse_lnk_shell_item_metadata(data, link_flags)
-    string_data, string_offset = parse_lnk_string_data(data, link_flags)
+    string_data, string_offset, truncated_strings = parse_lnk_string_data(data, link_flags)
     link_info = parse_lnk_link_info(data, link_flags)
     extra_data_blocks, tracker_data = parse_lnk_extra_data(data, string_offset)
     property_store_blocks = [
@@ -207,6 +207,8 @@ def parse_lnk_metadata_from_bytes(data: bytes) -> dict[str, object]:
         "tracker_data": tracker_data,
         "property_store_blocks": property_store_blocks,
         "string_data_offset": string_offset,
+        # WHY: evidence completeness: a string cut by the file end is not the stored path or argument list.
+        "string_data_truncated_fields": truncated_strings,
         "validation_checks": validation_checks,
         "core_accuracy_gates": lnk_core_accuracy_gates(
             {
@@ -389,7 +391,7 @@ def lnk_structural_length(data: bytes) -> int | None:
     the buffer or never terminates."""
     if len(data) < LNK_HEADER_SIZE:
         return None
-    _strings, offset = parse_lnk_string_data(data, read_u32(data, 0x14))
+    _strings, offset, _truncated = parse_lnk_string_data(data, read_u32(data, 0x14))
     for _ in range(MAX_LNK_EXTRA_DATA_BLOCKS + 1):
         if offset + 4 > len(data):
             return None
@@ -467,7 +469,8 @@ def shell_item_type_hint(value: int) -> str:
     return f"unknown-0x{value:02X}"
 
 
-def parse_lnk_string_data(data: bytes, link_flags: int) -> tuple[dict[str, str], int]:
+def parse_lnk_string_data(data: bytes, link_flags: int) -> tuple[dict[str, str], int, list[str]]:
+    """``(strings by field, offset after them, fields whose string runs past the data)``."""
     offset = LNK_HEADER_SIZE
     if link_flags & 0x00000001:
         id_list_size = read_u16(data, offset)
@@ -476,13 +479,16 @@ def parse_lnk_string_data(data: bytes, link_flags: int) -> tuple[dict[str, str],
         link_info_size = read_u32(data, offset)
         offset += link_info_size
     strings: dict[str, str] = {}
+    truncated: list[str] = []
     is_unicode = bool(link_flags & 0x00000080)
     for flag, name in STRING_DATA_FIELDS:
         if not (link_flags & flag):
             continue
+        if offset + 2 + read_u16(data, offset) * (2 if is_unicode else 1) > len(data):
+            truncated.append(name)
         value, offset = read_lnk_counted_string(data, offset, is_unicode)
         strings[name] = value
-    return strings, offset
+    return strings, offset, truncated
 
 
 def read_lnk_counted_string(data: bytes, offset: int, is_unicode: bool) -> tuple[str, int]:

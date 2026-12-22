@@ -54,5 +54,16 @@ class StringDataTests(unittest.TestCase):
                 self.assertEqual(details["command_line_arguments"], arguments)
 
 
+    def test_a_string_cut_by_the_file_end_is_named(self) -> None:
+        path, arguments = "..\\secret\\plan.docx", "/safe"
+        strings = b"".join(struct.pack("<H", len(text)) + text.encode("utf-16-le") for text in (path, arguments))
+        whole = link(0xA8, strings=strings)
+        self.assertEqual((whole["relative_path"], whole["string_data_truncated_fields"]), (path, []))
+        header = struct.pack("<I16sII", 0x4C, bytes.fromhex("0114020000000000c000000000000046"), 0xA8, 0).ljust(0x4C, b"\0")
+        cut = parse_lnk_metadata_from_bytes(header + strings[:22])
+        self.assertEqual((cut["relative_path"], cut["command_line_arguments"]), ("..\\secret\\", ""))
+        self.assertEqual(cut["string_data_truncated_fields"], ["relative_path", "command_line_arguments"])
+
+
 if __name__ == "__main__":
     unittest.main()
