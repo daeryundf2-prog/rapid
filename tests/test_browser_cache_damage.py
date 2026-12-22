@@ -23,6 +23,7 @@ from tests import messenger_fixtures as mfx
 
 MOMENT = dt.datetime(2023, 11, 14, 22, 13, 20, tzinfo=dt.timezone.utc)
 INSTANT = "2023-11-14T22:13:20+00:00"
+LOCAL_INSTANT, LOCAL_NEXT_SECOND = "2023-11-14T22:13:20", "2023-11-14T22:13:21"
 WEBKIT_US = 13_344_473_600_000_000
 FILETIME = WEBKIT_US * 10
 URL = "https://files.example.test/report.bin"
@@ -285,8 +286,10 @@ class WebCacheRowTests(_Temp):
         return path
 
     def test_period_history_time_kinds_and_row_cap(self) -> None:
-        """``MSHist01…`` containers are period history; without an access time the modification time is used
-        and must be labelled as one. A capped decode says it is incomplete and still counts every record."""
+        """``MSHist01…`` containers are period history; the modification time of a weekly one is the last visit in local
+        time and its access time is the creation of the period (libmsiecf, "MSIE Cache File (index.dat) format", table
+        "Type of MSIECF file"). In the CFReDS 2015 "Data Leakage Case" PC image all rows of the weekly container
+        MSHist012015031620150323 share one access time, a day after the last of these visits. A capped decode says it is incomplete and still counts every record."""
         rows = [
             {"EntryId": 1, "AccessCount": 2, "AccessedTime": FILETIME, "ModifiedTime": FILETIME + 10_000_000, "Url": ":2023111320231120: alice@https://A.example:8080/"},
             {"EntryId": 2, "ModifiedTime": FILETIME, "Url": ":2023111320231120: alice@https://b.example/"},
@@ -297,13 +300,26 @@ class WebCacheRowTests(_Temp):
         self.assertEqual(
             [(kind, stamp, basis, fields["domain"], fields["row_kind"], row_id) for kind, stamp, basis, fields, _table, row_id in decoded.rows],
             [
-                ("browser-history", INSTANT, "last-visited", "a.example", "webcache-history-period", 1),
-                ("browser-history", INSTANT, "modified", "b.example", "webcache-history-period", 2),
-                ("browser-history", None, "modified", "c.example", "webcache-history-period", 3),
+                ("browser-history", LOCAL_NEXT_SECOND, "last-visited", "a.example", "webcache-history-period", 1),
+                ("browser-history", LOCAL_INSTANT, "last-visited", "b.example", "webcache-history-period", 2),
+                ("browser-history", None, "last-visited", "c.example", "webcache-history-period", 3),
             ],
         )
+        first = decoded.rows[0][3]
+        self.assertEqual((first["history_created_at"], first["accessed_at"], first["modified_at"]), (INSTANT, None, None))
+        self.assertEqual((first["last_visited_at"], first["timestamp_timezone"]), (LOCAL_NEXT_SECOND, "local-unknown"))
         capped = webcache.decode_webcache(path, max_rows=2)
         self.assertEqual((len(capped.rows), capped.truncated, capped.containers[0]["row_count"]), (2, True, 3))
+
+    def test_daily_history_has_the_visit_in_utc_and_in_local_time(self) -> None:
+        """libmsiecf, "MSIE Cache File (index.dat) format": History (daily) holds the last visit in UTC and in the local
+        time zone. CFReDS 2015 PC image (UTC-4), MSHist012015032320150324, ":Host: www.wired.com": AccessedTime 20:45:22,
+        ModifiedTime 16:45:22."""
+        row = {"AccessCount": 1, "AccessedTime": FILETIME, "ModifiedTime": FILETIME - 4 * 3600 * 10_000_000, "Url": ":x: a@:Host: w.example"}
+        _type, stamp, kind, fields = webcache.map_container_row(Path("a"), "browser-history", "MSHist012023111420231115", row, secure_dirs="")
+        self.assertEqual((stamp, kind, fields["last_visited_at"], fields["accessed_at"]), (INSTANT, "last-visited", INSTANT, INSTANT))
+        self.assertEqual((fields["last_visited_local_at"], fields["modified_at"]), ("2023-11-14T18:13:20", None))
+        self.assertNotIn("timestamp_timezone", fields)
 
     def test_download_strings_and_session_cookie(self) -> None:
         blob = b"\x07" * 9 + cfx.utf16z("https://dl.example/setup.exe") + b"\x01\x02" + cfx.utf16z("\\\\server\\share\\setup.exe")

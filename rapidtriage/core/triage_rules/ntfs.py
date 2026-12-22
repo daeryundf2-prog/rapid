@@ -4,11 +4,17 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import defaultdict
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from pathlib import PureWindowsPath
 
 from ..content_signatures import WINDOWS_PE_KIND
-from ..ntfs_timestamps import SI_BEFORE_FN_MIN_DELTA_SECONDS
+from ..filetime import parse_iso_utc
+from ..ntfs_set_back import (
+    BATCH_FILES,
+    BATCH_SECONDS,
+    SI_BEFORE_FN_MIN_DELTA_SECONDS,
+    JournalHistory,
+)
 from ..ntfs_volume import volume_folder
 from .base import (
     FlagContext,
@@ -48,13 +54,13 @@ def _attribute_times(attribute: object) -> Mapping[str, object]:
     return times if isinstance(times, Mapping) else {}
 
 
-def mft_times(row: RowView) -> dict[str, dt.datetime | None]:
+def mft_times(row: RowView, parse: Callable[[object], dt.datetime | None] = parse_time) -> dict[str, dt.datetime | None]:
     """``si_*`` / ``fn_*`` times of an MFT row (analysis rows: flat keys; artifact rows: nested attributes)."""
     times: dict[str, dt.datetime | None] = {}
     si, fn = _attribute_times(row.get("standard_information")), _attribute_times(next(iter(as_list(row.get("file_name_entries"))), None))
     for name in TIME_NAMES:
-        times[f"si_{name}"] = parse_time(row.get(f"si_{name}")) or parse_time(si.get(name))
-        times[f"fn_{name}"] = parse_time(row.get(f"fn_{name}")) or parse_time(fn.get(name))
+        times[f"si_{name}"] = parse(row.get(f"si_{name}")) or parse(si.get(name))
+        times[f"fn_{name}"] = parse(row.get(f"fn_{name}")) or parse(fn.get(name))
     return times
 
 
@@ -76,25 +82,6 @@ def usn_reasons(row: RowView) -> str:
 
 def mft_path(row: RowView) -> str:
     return row.text("path", "file_path", "name", "file_name")
-
-
-@register("ntfs.si_before_fn")
-class SiBeforeFn(Rule):
-    """$STANDARD_INFORMATION Created earlier than $FILE_NAME Created by more than ``min_delta_seconds`` (timestomping)."""
-
-    selector = MFT_ROWS
-
-    def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
-        if row_source(row) != "mft":
-            return None
-        times = mft_times(row)
-        si, fn = times["si_created_at"], times["fn_created_at"]
-        if si is None or fn is None:
-            return None
-        delta = (fn - si).total_seconds()
-        if delta <= float(self.param("min_delta_seconds", SI_BEFORE_FN_MIN_DELTA_SECONDS)):
-            return None
-        return RuleResult(evidence(path=mft_path(row), si_created_at=si, fn_created_at=fn, delta_seconds=int(delta)))
 
 
 @register("ntfs.zero_subsecond")
@@ -134,26 +121,34 @@ class _UsnMftJoin(Rule):
         key = volume_key(row), int(number)
         self.sources[key[0], source].add(row.text("source_path"))
         if source == "mft":
-            times = mft_times(row)
             sequence = row.number("sequence_number")
             # WHY: Record format: the sequence number is incremented when a record is freed, so the file that was
             # deleted from a free record had the number before it.
             freed = row.flag("in_use") is False or row.flag("deleted_hint") is True
-            if any(times.values()):
-                self.mft[key] = (times, sequence - 1 if sequence and freed else sequence)
+            self.add_mft(row, key, sequence - 1 if sequence and freed else sequence)
         elif source == "usn":
             moment = row.time("timestamp")
-            reasons = usn_reasons(row)
-            if moment is not None and self.wants(reasons):
-                self.usn.append((row.ref, key, row.number("sequence_number"), moment, reasons, mft_path(row)))
+            if moment is not None:
+                self.add_usn(row, key, moment, usn_reasons(row))
         return None
+
+    def add_mft(self, row: RowView, key: EntryKey, sequence: float | None) -> None:
+        times = mft_times(row)
+        if any(times.values()):
+            self.mft[key] = (times, sequence)
+
+    def add_usn(self, row: RowView, key: EntryKey, moment: dt.datetime, reasons: str) -> None:
+        if self.wants(reasons):
+            self.usn.append((row.ref, key, row.number("sequence_number"), moment, reasons, mft_path(row)))
+
+    def ambiguous(self, volume: VolumeKey) -> bool:
+        # WHY: Export format: neither export names its volume, so with two of a kind in one folder the source is unknown.
+        return volume[2] and any(len(self.sources[volume, source]) > 1 for source in ("mft", "usn"))
 
     def joined(self) -> Iterator[tuple[RowRef, EntryKey, dt.datetime, str, str, dict[str, dt.datetime | None]]]:
         """USN rows with the times of their file's MFT row; a record reused by another file is left out."""
         for ref, key, sequence, moment, reasons, path in self.usn:
-            volume = key[0]
-            if volume[2] and any(len(self.sources[volume, source]) > 1 for source in ("mft", "usn")):
-                # WHY: Export format: neither export names its volume, so with two of a kind in one folder the source is unknown.
+            if self.ambiguous(key[0]):
                 continue
             times, mft_sequence = self.mft.get(key, ({}, None))
             if times and (sequence is None or mft_sequence is None or sequence == mft_sequence):
@@ -161,6 +156,54 @@ class _UsnMftJoin(Rule):
 
     def wants(self, reasons: str) -> bool:
         raise NotImplementedError
+
+
+@register("ntfs.si_before_fn")
+class SiSetBack(_UsnMftJoin):
+    """$SI times set back after the journal recorded the creation of the file (:mod:`rapidtriage.core.ntfs_set_back`)."""
+
+    def __init__(self, params=None) -> None:
+        super().__init__(params)
+        self.history: JournalHistory[tuple[EntryKey, int]] = JournalHistory()
+        self.times: dict[tuple[EntryKey, int], tuple[RowRef, str, dt.datetime, dt.datetime, dt.datetime, dt.datetime | None]] = {}
+
+    def add_mft(self, row: RowView, key: EntryKey, sequence: float | None) -> None:
+        # WHY: Timestamp format: a FILETIME just after 1601 is a value that a program wrote, so it is compared like any other.
+        times = mft_times(row, parse_iso_utc)
+        fn_created, created, modified = times["fn_created_at"], times["si_created_at"], times["si_modified_at"]
+        if sequence is not None and fn_created is not None and created is not None and modified is not None and created < fn_created:
+            self.times[key, int(sequence)] = (row.ref, mft_path(row), fn_created, created, modified, times["si_mft_modified_at"])
+
+    def add_usn(self, row: RowView, key: EntryKey, moment: dt.datetime, reasons: str) -> None:
+        sequence = row.number("sequence_number")
+        if sequence is not None:
+            self.history.add((key, int(sequence)), moment, reasons)
+
+    def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
+        found = self.history.set_back(
+            ((key, *times[2:]) for key, times in self.times.items() if not self.ambiguous(key[0][0])),
+            min_seconds=float(self.param("min_delta_seconds", SI_BEFORE_FN_MIN_DELTA_SECONDS)),
+            batch_seconds=float(self.param("batch_seconds", BATCH_SECONDS)),
+            batch_files=int(self.param("batch_files", BATCH_FILES)),
+        )
+        for key, item in found.items():
+            ref, path, fn_created, created, modified, entry_modified = self.times[key]
+            if item.no_original_time:
+                notes = ["원본 파일의 시각일 수 없는 값(1980년 이전): 삭제·시각 조작 도구"]
+            elif item.entry_modified_set_back:
+                notes = ["$SI MFT 수정 시각도 생성 전으로 되돌려짐"]
+            else:
+                notes = ["$SI 생성·수정만 되돌려짐: 동기화·설치 프로그램도 이렇게 함"]
+            if item.batch_files > 1:
+                notes.append(f"1분 안팎에 같은 변경 {item.batch_files}개 파일")
+            yield ref, RuleResult(
+                evidence(
+                    path=path, si_created_at=created, si_modified_at=modified, si_mft_modified_at=entry_modified, fn_created_at=fn_created,
+                    usn_created_at=item.created, usn_attributes_changed_at=item.changed,
+                ),
+                note=" · ".join(notes),
+                grade=item.grade,
+            )
 
 
 @register("ntfs.fn_manipulation")
