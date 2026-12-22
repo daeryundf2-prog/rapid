@@ -58,7 +58,7 @@ _BROWSER_FIELDS: tuple[TimelineField, ...] = (
 # artifact_type -> fields that are evidence timestamps. Types not listed emit
 # no events (their unmapped timestamp-like fields are counted in the summary).
 TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
-    # The sender's own Date header (or the store's submit time): without an offset it is a wall clock of unknown zone.
+    # WHY: RFC 5322 3.6.1 lets the sender write Date; one without an offset (-0000) is a wall clock of unknown zone.
     "email-message": (F("sent_at", "sent", timezone=""),),
     "cloud-mail": (F("timestamp", "sent", timezone=""),),
     "macos-knowledgec-event": (F("start_at", "started"), F("end_at", "ended")),

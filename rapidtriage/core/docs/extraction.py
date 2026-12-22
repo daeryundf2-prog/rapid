@@ -60,7 +60,6 @@ from .redaction import redact_document_text
 
 MAIL_KINDS = {"eml", "mbox"}
 MAX_ATTACHED_MAIL_DEPTH = 4
-# What a damaged or hostile document raises; one of them never ends a scan.
 DOCUMENT_READ_ERRORS = (
     OSError, ValueError, ET.ParseError, struct.error, IndexError, KeyError,
     # WHY: an unreadable ZIP member can raise its codec's error directly. Unsupported
@@ -155,16 +154,18 @@ def _extract_mail_text(path: Path, kind: str, *, max_input_bytes: int, depth: in
 def _extract_attachment(
     mail: Path, name: str, part: EmailMessage, *, max_input_bytes: int, depth: int
 ) -> tuple[DocumentText, str, int, list[dict[str, object]]]:
-    """``(text and status, kind, size, attachments of an attached mail)`` of one attachment."""
+    """``(text and status, kind, size, attachments of an attached mail)`` of one attachment.
+
+    Text parts and enclosed messages give no text here: the caller's message walk already reads them.
+    """
     content_type = part.get_content_type()
     suffix = Path(name).suffix.lower() or (mimetypes.guess_extension(content_type) or "")
     kind = suffix.lstrip(".")
     if part.is_multipart():
-        # The enclosed message's own text and attachments come from the same walk.
         return DocumentText(""), "eml", 0, []
     data = part.get_payload(decode=True) or b""
     if content_type in {"text/plain", "text/html"}:
-        return DocumentText(""), kind or "txt", len(data), []  # already part of the message text
+        return DocumentText(""), kind or "txt", len(data), []
     return _extract_file_bytes(mail, name, suffix, data, max_input_bytes=max_input_bytes, depth=depth)
 
 
