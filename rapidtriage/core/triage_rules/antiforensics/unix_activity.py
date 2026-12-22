@@ -14,7 +14,12 @@ from ..base import (
 )
 
 #: 리눅스에서 "알아서 도는 것" 들. 예약 작업과 서비스는 영속화의 두 기둥이다.
-LINUX_AUTORUN_TYPES = frozenset({"linux-cron-entry", "linux-systemd-unit"})
+LINUX_AUTORUN_TYPES = frozenset({"linux-cron-entry", "linux-systemd-service"})
+
+
+def _joined(row: RowView, *keys: str) -> str:
+    """값 하나 또는 여러 줄짜리 값(systemd 유닛의 ExecStart=, WantedBy=)을 한 줄로."""
+    return " ; ".join(str(item) for key in keys for item in as_list(row.get(key)) if str(item))
 
 
 @register("antiforensics.linux_autorun_runs_something_changeable")
@@ -43,17 +48,18 @@ class LinuxAutorunRunsSomethingChangeable(Rule):
         reasons = flags & {"user-writable-exec-path", "suspicious-command-token"}
         if not reasons:
             return None
+        command = _joined(row, "command", "exec_start_pre", "exec_start")
         return RuleResult(
             evidence(
-                command=row.text("command", "exec_start"),
+                command=command,
                 reasons=sorted(reasons),
                 also=sorted(flags - reasons),
-                schedule=row.text("schedule", "wanted_by"),
+                schedule=_joined(row, "schedule", "wanted_by"),
                 runs_as=row.text("user", "run_as"),
                 unit=row.text("unit_name", "source_path", "path"),
                 risk_score=row.text("risk_score"),
             ),
-            note=f"{'/'.join(sorted(reasons))}: {row.text('command', 'exec_start')[:60]}",
+            note=f"{'/'.join(sorted(reasons))}: {command[:60]}",
         )
 
 
