@@ -891,6 +891,9 @@ class CaseDatabase(RunImports):
         bounded_limit = max(1, min(int(max_items or REPORT_MAX_ITEMS), REPORT_MAX_ITEMS))
         with self.connect() as connection:
             apply_schema(connection)
+            connection.commit()
+            # WHY: one read transaction, so another writer cannot make the custody, audit and item sections of one evidence report describe different moments.
+            connection.execute("BEGIN")
             sources = load_report_sources(
                 connection,
                 normalized_case_id,
