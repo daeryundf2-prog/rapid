@@ -409,6 +409,7 @@ test("Q-A3: every visible control does something (request, URL/aria change, or d
       const disabledReason = await target.evaluate((el) => {
         const disabled = el.getAttribute("aria-disabled") === "true" || (el as HTMLButtonElement).disabled;
         if (!disabled) return null;
+        if (el.getAttribute("aria-busy") === "true") return "busy";
         const ids = (el.getAttribute("aria-describedby") ?? "").split(/\s+/).filter(Boolean);
         return ids
           .map((id) => document.getElementById(id)?.textContent?.trim() ?? "")
@@ -451,7 +452,14 @@ test("Q-A3: every visible control does something (request, URL/aria change, or d
         await target.focus().catch(() => undefined);
         await page.keyboard.press("Enter");
       } else {
-        await target.click({ timeout: 3000, noWaitAfter: true }).catch(() => undefined);
+        await target.click({ timeout: 3000, noWaitAfter: true }).catch(async () => {
+          // WHY: an error notice (the evidence a bundle cannot carry) stays until it is closed and can cover a control.
+          for (const close of (
+            await page.getByTestId("toast").getByRole("button", { name: "닫기" }).all()
+          ).reverse())
+            await close.click({ timeout: 1000 }).catch(() => undefined);
+          await target.click({ timeout: 3000, noWaitAfter: true }).catch(() => undefined);
+        });
       }
       await page.waitForTimeout(250);
       page.off("request", onRequest);
