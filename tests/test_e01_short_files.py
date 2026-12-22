@@ -22,11 +22,11 @@ class ShortFileTests(unittest.TestCase):
 
     def image(self, directory: str) -> tuple[Path, int]:
         volume = VolumeBuilder()
-        volume.alloc(300)  # so that both cluster numbers take two bytes in the run list
+        volume.alloc(300)
         volume.add_file(volume.root, "whole.txt", b"whole")
         volume.add_file(volume.root, "cut.bin", BODY * 8)
         data = bytearray(volume.build_volume())
-        # WHY: the last run of the file is moved to the clusters behind the volume, as after a cut acquisition.
+        # WHY: a cut acquisition: the last run of the file reaches past the end of the evidence volume.
         clusters = len(BODY) * 8 // CLUSTER
         old = encode_runs([(data.index(BODY * 2) // CLUSTER, clusters)])
         end = len(data) // CLUSTER

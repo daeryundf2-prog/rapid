@@ -43,7 +43,7 @@ class SegmentNameTests(unittest.TestCase):
                 names = [f"disk.{name}" for name in segment_names(first)[:130]]
                 for name in names:
                     (root / name).write_bytes(signature + b"\x01")
-                # WHY: a report, a program and a picture beside the image have extensions of the same shape.
+                # WHY: beside the evidence image a report, a program and a picture have extensions of the same shape.
                 for other in ("disk.TXT", "disk.EXE", "disk.JPG", "other.EAA"):
                     (root / other).write_bytes(b"not a segment")
                 found = discover_e01_segments(root / names[0])

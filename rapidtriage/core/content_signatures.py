@@ -1,7 +1,7 @@
 """Content signatures shared by Windows filesystem collectors and triage rules."""
 
 WINDOWS_PE_KIND = "windows-pe"
-# WHY: these .sys files hold memory pages or the hibernation image, never a driver, so .sys sets no expectation for them.
+# WHY: these files hold memory pages or the hibernation image, a format of their own; .sys promises a driver only elsewhere.
 WINDOWS_MEMORY_FILE_NAMES = frozenset({"pagefile.sys", "swapfile.sys", "hiberfil.sys"})
 
 ARCHIVE_MAGIC_RULES = (

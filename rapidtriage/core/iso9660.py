@@ -97,14 +97,14 @@ def _records(data: bytes) -> tuple[list[tuple[int, int, int, str | None, bytes]]
     while position < len(data):
         length = data[position]
         if length == 0:
-            position = (position // SECTOR + 1) * SECTOR  # records never cross a logical sector
+            position = (position // SECTOR + 1) * SECTOR
             continue
         record = data[position : position + length]
         if len(record) < 34 or len(record) < length or 33 + record[32] > length:
             damaged = True
             position = (position // SECTOR + 1) * SECTOR
             continue
-        extent = struct.unpack_from("<I", record, 2)[0] + record[1]  # the data follows the extended attribute record
+        extent = struct.unpack_from("<I", record, 2)[0] + record[1]
         size = struct.unpack_from("<I", record, 10)[0]
         flags = record[25]
         name_length = record[32]
@@ -200,7 +200,7 @@ def list_iso(path: Path, *, check_cancel: Callable[[], None] | None = None) -> d
                 if raw_name in (b"\x00", b"\x01"):
                     continue
                 if open_sections is not None and raw_name == open_name:
-                    # WHY: ECMA-119 9.1.6: after a record with bit 7 set, the next one is a further extent of the same file.
+                    # WHY: ECMA-119 specification 9.1.6: after a record with bit 7 set, the next one is a further extent of the same file.
                     open_sections["compressed_size"] = open_sections["uncompressed_size"] = (
                         int(open_sections["uncompressed_size"]) + child_size  # type: ignore[call-overload]
                     )

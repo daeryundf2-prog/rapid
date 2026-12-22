@@ -183,7 +183,7 @@ def extended_boot_records(reader: EwfSectorReader, sector0: bytes, sector_size: 
 
 
 def _mbr_partitions(reader: EwfSectorReader, sector0: bytes, sector_size: int) -> list[dict[str, object]]:
-    # WHY: numbered as Linux and mmls do: four primary slots, then the logical drives in chain order.
+    # WHY: rows of the artifact are numbered as Linux and mmls do: four primary slots, then the logical drives in chain order.
     found = [
         (slot, ptype, start, count, active)
         for slot, ptype, start, count, active in _mbr_entries(sector0)

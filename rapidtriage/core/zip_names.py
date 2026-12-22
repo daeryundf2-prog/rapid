@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import zipfile
 
-# WHY: zipfile answers a central directory it cannot read (APPNOTE 4.3.12) with these, not only with BadZipFile:
+# WHY: zipfile answers a damaged ZIP central directory (APPNOTE 4.3.12) with these, not only with BadZipFile:
 # a version-needed above 6.3, or a name that is not UTF-8 although flag bit 11 says so.
 ZIP_DIRECTORY_ERRORS = (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError)
 

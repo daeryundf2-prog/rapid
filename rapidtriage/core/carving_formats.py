@@ -84,9 +84,7 @@ def _length_boundary(declared: int, window: bytes, method: str) -> Boundary:
     return len(window), STATUS_LENGTH_FIELD_TRUNCATED, method
 
 
-# --- jpeg -----------------------------------------------------------------------------
-
-# In entropy-coded data 0xFF is followed by 0x00, a restart marker or a fill 0xFF (ITU-T T.81 B.1.1).
+# WHY: ITU-T T.81 B.1.1: in entropy-coded bytes 0xFF is followed by 0x00, a restart marker or a fill 0xFF.
 _JPEG_MARKER = re.compile(rb"\xff[^\x00\xff\xd0-\xd7]", re.DOTALL)
 JPEG_EOI = b"\xff\xd9"
 
@@ -95,14 +93,14 @@ def walk_jpeg(window: bytes) -> Boundary:
     """End of the EOI marker of the outer image (ITU-T T.81 B.1.1.4: APPn segments are skipped by length)."""
     position = 2
     while True:
-        while window[position : position + 2] == b"\xff\xff":  # fill bytes before a marker
+        while window[position : position + 2] == b"\xff\xff":
             position += 1
         if position + 2 > len(window) or window[position] != 0xFF:
             break
         marker = window[position + 1]
         if marker == 0xD9:
             return position + 2, STATUS_FOOTER_VALIDATED, "marker-walk"
-        if marker == 0x01 or 0xD0 <= marker <= 0xD7:  # no length field
+        if marker == 0x01 or 0xD0 <= marker <= 0xD7:
             position += 2
             continue
         length = int.from_bytes(window[position + 2 : position + 4], "big")
@@ -114,12 +112,9 @@ def walk_jpeg(window: bytes) -> Boundary:
             if following is None:
                 return len(window), STATUS_BOUNDED_NO_FOOTER, "marker-walk"
             position = following.start()
-    # The segment chain is damaged: the next EOI bytes are only a guess.
+    # WHY: the segment chain is damaged, so the next EOI bytes are only a guess.
     end = window.find(JPEG_EOI, position)
     return (end + 2 if end >= 0 else len(window)), STATUS_BOUNDED_NO_FOOTER, "signature-footer"
-
-
-# --- gif ------------------------------------------------------------------------------
 
 
 def _gif_sub_blocks(window: bytes, position: int) -> int | None:
@@ -145,16 +140,16 @@ def walk_gif(window: bytes) -> Boundary | str:
             if not images:
                 return "gif-no-image"
             return position + 1, STATUS_FOOTER_VALIDATED, "block-walk"
-        if kind == 0x21:  # extension: label, sub-blocks
+        if kind == 0x21:
             following = _gif_sub_blocks(window, position + 2)
-        elif kind == 0x2C:  # image descriptor, local colour table, LZW code size, sub-blocks
+        elif kind == 0x2C:
             if position + 10 > len(window):
                 break
             packed = window[position + 9]
             local_table = 3 << ((packed & 0x07) + 1) if packed & 0x80 else 0
             following = _gif_sub_blocks(window, position + 11 + local_table)
             images += 1
-        elif images:  # damaged after at least one image: keep what the walk verified
+        elif images:
             return verified, STATUS_BOUNDED_NO_FOOTER, "block-walk"
         else:
             return f"gif-invalid-block:0x{kind:02x}"
@@ -163,8 +158,6 @@ def walk_gif(window: bytes) -> Boundary | str:
         position = verified = following
     return len(window), STATUS_BOUNDED_NO_FOOTER, "block-walk"
 
-
-# --- pdf ------------------------------------------------------------------------------
 
 _PDF_EOF = b"%%EOF"
 _PDF_TAIL = re.compile(rb"startxref[\x00\t\n\x0c\r ]+(\d{1,20})[\x00\t\n\x0c\r ]+%%EOF")

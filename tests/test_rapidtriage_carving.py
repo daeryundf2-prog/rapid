@@ -69,7 +69,7 @@ class RapidTriageCarvingTests(unittest.TestCase):
                 + b"\x00\x00\x00\x01"  # change counter
                 + (3).to_bytes(4, "big")  # database size in pages
                 + b"\x00" * 60
-                + b"\x00\x00\x00\x01"  # version-valid-for: equal to the change counter
+                + b"\x00\x00\x00\x01"
             )
             blob = b"pad" + header + b"\x00" * (3 * 1024 - len(header)) + b"trailing"
             (root / "free.bin").write_bytes(blob)

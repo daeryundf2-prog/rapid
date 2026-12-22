@@ -87,7 +87,7 @@ def compute_partition_gaps(
         if cursor <= upper:
             ranges.append((cursor, upper - cursor + 1))
         if gpt is not None and gpt.source == "gpt-primary":
-            # WHY: UEFI 5.3.1: the backup header ends the disk; a copy to a larger disk has more sectors after it.
+            # WHY: UEFI specification 5.3.1: the backup header ends the disk; a copy to a larger disk has more sectors after it.
             table_end = max(gpt.alternate_lba, upper, cursor - 1) + 1
             ranges.append((table_end, media_sectors - table_end))
         results: list[dict[str, object]] = []

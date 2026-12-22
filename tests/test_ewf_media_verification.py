@@ -12,7 +12,6 @@ from rapidtriage.core import e01_hash
 from rapidtriage.core.e01 import build_e01_segment_set_profile
 from tests.ewf_writer import CHUNK, ewf_segments
 
-# Nine whole chunks and a short last one.
 MEDIA = random.Random(1).randbytes(CHUNK * 9 + 512 * 7)
 
 

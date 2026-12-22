@@ -105,7 +105,7 @@ class VolumeImageTests(unittest.TestCase):
         builder = VolumeBuilder()
         builder.add_file(builder.root, "a.txt", b"hello")
         volume = bytearray(builder.build_volume())
-        # WHY: the message text of the Windows boot code covers the place of the MBR entries (0x1BE to 0x1FD).
+        # WHY: the message text of the Windows boot code covers the bytes of the MBR entries (0x1BE to 0x1FD).
         volume[0x1BE:0x1FE] = b"\r\nPress Ctrl+Alt+Del to restart\r\n".ljust(64, b"\0")
         cls.ntfs = bytes(volume)
 

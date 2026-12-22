@@ -35,7 +35,7 @@ def ewf_segment_number(path: Path) -> int | None:
 def discover_e01_segments(source_path: Path) -> list[Path]:
     if ewf_segment_number(source_path) is None:
         return [source_path]
-    # WHY: .E01 and .Ex01 sets can share a folder; the length of the extension tells the two schemes apart.
+    # WHY: EWF: .E01 and .Ex01 sets can share a folder; the length of the extension tells the two schemes apart.
     suffix_length = len(source_path.suffix)
     candidates: dict[Path, int] = {}
     for candidate in source_path.parent.iterdir():

@@ -96,7 +96,7 @@ def load_known_good_hash_feeds(
         accepted_for_feed = 0
         rejected_for_feed = 0
         duplicates_for_feed = 0
-        # WHY: the NSRL RDS also lists malicious files (NIST, FILE record, SpecialCode M); no feed can make them known good.
+        # WHY: NIST RDS format, FILE record: SpecialCode M marks a malicious file; no feed can make them known good.
         malicious_in_feed = nsrl_malicious_hashes(raw_records)
         malicious |= malicious_in_feed
         for algorithm, value in malicious_in_feed:

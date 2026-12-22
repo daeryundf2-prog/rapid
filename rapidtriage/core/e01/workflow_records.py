@@ -38,7 +38,7 @@ def sector_offset_arguments(start_sector: int | None, sector_size: int = 512) ->
     """
     if start_sector is None:
         return []
-    # WHY: mmls tries larger sectors for a GPT by itself; the other tools take 512 for a raw image without -b.
+    # WHY: mmls tries larger sectors for a GPT by itself; the other tools take 512 bytes for a raw image without -b.
     return [*(["-b", str(sector_size)] if sector_size != 512 else []), "-o", str(start_sector)]
 
 

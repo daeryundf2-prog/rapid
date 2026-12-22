@@ -143,7 +143,7 @@ class RawMediaHandle:
     bytes_per_sector = 512
 
     def __init__(self, path: Path, more_parts: Sequence[Path] = ()):
-        self._files: list[tuple[BinaryIO, int]] = []  # with the media offset where each file ends
+        self._files: list[tuple[BinaryIO, int]] = []
         self._size = 0
         self._position = 0
         try:
@@ -178,7 +178,7 @@ class RawMediaHandle:
                 pieces.append(piece)
                 self._position += len(piece)
                 if self._position < min(stop, end):
-                    break  # the file became shorter
+                    break
             start = stop
         return pieces[0] if len(pieces) == 1 else b"".join(pieces)
 
