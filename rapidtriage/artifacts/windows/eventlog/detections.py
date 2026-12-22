@@ -401,7 +401,8 @@ BUILTIN_EVENT_RULES = (
         "level": "critical",
         "event_ids": {"4103", "4104", "4688", "1"},
         "categories": {"powershell-module", "powershell-script-block", "process-created", "sysmon-process-created"},
-        "terms": {"vssadmin delete shadows"},
+        # A process creation records the image as typed or quoted by its parent: with .exe, and with a closing quote.
+        "terms": {"vssadmin delete shadows", "vssadmin.exe delete shadows", 'vssadmin.exe" delete shadows'},
         "mitre_tags": ["attack.impact", "attack.t1490"],
         "risk_flags": ["vsc-deletion-command"],
         "description": "Command text indicates volume shadow copy deletion; correlate with VSC deltas and ransomware indicators.",

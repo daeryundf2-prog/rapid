@@ -212,6 +212,15 @@ class EncodedCommandTests(unittest.TestCase):
             data = [("NewProcessName", r"C:\Windows\System32\cmd.exe"), ("CommandLine", command)]
             self.assertNotIn("eventlog.encoded_powershell", run_rows({"eventlog": collect_events([event_xml(4688, 5, 0, data)])})[0])
 
+class ShadowCopyDeletionTests(unittest.TestCase):
+    def test_vssadmin_is_recognised_as_windows_records_it(self) -> None:
+        """MS event 4688 CommandLine holds the command as started, usually "vssadmin.exe" and often quoted (T1490)."""
+        for command in ("vssadmin delete shadows /all", "vssadmin.exe Delete Shadows /All /Quiet", '"C:\\Windows\\system32\\vssadmin.exe" delete shadows /all'):
+            data = [("NewProcessName", r"C:\Windows\System32\vssadmin.exe"), ("CommandLine", command)]
+            rows = collect_events([event_xml(4688, 5, 0, data)])
+            ids = [row["details"]["rule"]["id"] for row in rows if row["artifact_type"] == "eventlog-detection"]
+            self.assertEqual(ids, ["RT-EVTX-VSC-DELETION"], command)
+
 
 if __name__ == "__main__":
     unittest.main()
