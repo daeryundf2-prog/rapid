@@ -319,7 +319,9 @@ def benchmark_duckdb_parquet_query(
             "reason": "duckdb-not-installed",
             "install_hint": capabilities.get("install_hint", "pip install .[columnar]"),
         }
-    keyword_pattern = f"%{keyword.lower()}%"
+    from .source_reader.sqlite_tables import escape_sqlite_like
+
+    keyword_pattern = f"%{escape_sqlite_like(keyword.lower())}%"
     samples = []
     match_count = 0
     for _ in range(query_iterations):
@@ -329,7 +331,7 @@ def benchmark_duckdb_parquet_query(
                 """
                 SELECT COUNT(*) AS match_count
                 FROM read_parquet(?)
-                WHERE lower(fields_json) LIKE ?
+                WHERE lower(fields_json) LIKE ? ESCAPE '\\'
                 """,
                 [str(parquet_path), keyword_pattern],
             ).fetchone()
@@ -342,7 +344,7 @@ def benchmark_duckdb_parquet_query(
         "query_seconds_p50": percentile(samples, "seconds", 50),
         "query_seconds_p95": percentile(samples, "seconds", 95),
         "query_match_count": match_count,
-        "query": "SELECT COUNT(*) FROM read_parquet(?) WHERE lower(fields_json) LIKE ?",
+        "query": "SELECT COUNT(*) FROM read_parquet(?) WHERE lower(fields_json) LIKE ? ESCAPE '\\'",
     }
 
 
@@ -594,6 +596,8 @@ def query_columnar_artifact_records(
             "install_hint": capabilities.get("install_hint", "pip install .[columnar]"),
             "parquet_path": str(parquet_path),
         }
+    from .source_reader.sqlite_tables import escape_sqlite_like
+
     bounded_limit = max(1, min(int(limit), COLUMNAR_ARTIFACTS_QUERY_MAX_LIMIT))
     bounded_offset = max(0, int(offset))
     conditions: list[str] = []
@@ -608,8 +612,8 @@ def query_columnar_artifact_records(
         lowered = keyword.lower()
         # WHY: fields_json is JSON text, where a backslash, quote or tab inside a value is written escaped (RFC 8259 s7).
         patterns = dict.fromkeys((lowered, json.dumps(lowered, ensure_ascii=False)[1:-1]))
-        conditions.append(f"({' OR '.join(['lower(fields_json) LIKE ?'] * len(patterns))})")
-        parameters.extend(f"%{pattern}%" for pattern in patterns)
+        conditions.append("(" + " OR ".join(["lower(fields_json) LIKE ? ESCAPE '\\'"] * len(patterns)) + ")")
+        parameters.extend(f"%{escape_sqlite_like(pattern)}%" for pattern in patterns)
     where_clause = f"WHERE {' AND '.join(conditions)}" if conditions else ""
     started = time.perf_counter()
     with duckdb.connect(database=":memory:") as connection:

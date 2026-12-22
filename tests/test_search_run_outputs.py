@@ -160,10 +160,14 @@ class EscapedValueSearchTests(RunOutputCase):
             "schema": "ArtifactRecordV1", "artifact_id": "A1", "artifact_family": "f", "artifact_type": "t", "parser": "p", "parser_version": "1",
             "source": {"case_id": "C", "source_id": "S", "source_path": "x", "offset": 0, "length": 1, "hashes": {"sha256": "ab" * 32}},
             "confidence": 0.5, "validation_required": True, "commercial_grade_ready": False, "commercial_grade_blockers": ["v"],
-            "legal_limitations": ["l"], "fields": {"event_id": 7, "target": self.ROW["path"]},
+            "legal_limitations": ["l"], "fields": {"event_id": 7, "target": self.ROW["path"], "note": "100% of file_1"},
         }
         self.assertEqual(write_parquet_artifacts([record], output_path=store).record_count, 1)
-        for keyword, count in (("C:\\Users\\KIM", 1), ('"event_id": 7', 1), ("C:\\Users\\lee", 0)):
+        for keyword, count in (
+            ("C:\\Users\\KIM", 1), ('"event_id": 7', 1), ("C:\\Users\\lee", 0), ("100% OF", 1), ("file_1", 1),
+            # WHY: % and _ stand for other text in the LIKE pattern format; the evidence has no such text.
+            ("k_m", 0), ("100%file", 0), ("file%1", 0), ("_", 1), ("50%", 0),
+        ):
             self.assertEqual(query_columnar_artifact_records(parquet_path=store, keyword=keyword)["total_count"], count, keyword)
 
 
