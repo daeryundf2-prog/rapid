@@ -7,7 +7,9 @@ import plistlib
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
+from rapidtriage.artifacts.android.provider import AndroidApkProvider
 from rapidtriage.artifacts.email.sources import emlx_trailer_metadata
 from rapidtriage.artifacts.mobile.collector.ios_sources import (
     collect_ios_plist_metadata,
@@ -21,6 +23,7 @@ from rapidtriage.artifacts.mobile.correlation.media_timeline import (
 from rapidtriage.artifacts.mobile.detect import detect_artifact_type
 from rapidtriage.artifacts.mobile.helpers import normalize_keys
 from rapidtriage.artifacts.mobile.normalize import normalize_mobile_row
+from rapidtriage.artifacts.mobile.roots import detect_mobile_acquisition_roots
 
 
 def normalized(row: dict[str, object], name: str) -> tuple[str, dict[str, object]]:
@@ -116,6 +119,32 @@ class MobileRowAttributionTests(unittest.TestCase):
         profile = build_mobile_timeline_correlation_profile(
             message_rows=messages[:2], media_rows=[], contact_rows=[], call_rows=calls[:1], message_media_links=[])
         self.assertEqual([event["message_id"] for event in profile["events"]], ["1", "2", ""])
+
+    def test_every_user_and_the_device_protected_storage_are_collected(self) -> None:
+        """AOSP "File-Based Encryption": credential-protected data lies in /data/user/<user>, device-protected data in
+        /data/user_de/<user>; the text messages are in user_de/<user>/com.android.providers.telephony."""
+        names = ("data/data/com.a.b/files/x", "data/user/10/com.a.b/files/x", "data/user_de/0/com.android.providers.telephony/databases/mmssms.db",
+                 "data/user/readme/com.a.b/x")
+        for name in names:
+            path = self.root / "dump" / name
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"x")
+        provider = AndroidApkProvider()
+        found = {}
+        for record in provider.collect(self.root):
+            layout = record.details["android_app_data_profile"]["source_layout_profile"]
+            found[Path(record.path).relative_to(self.root.resolve() / "dump").as_posix()] = (
+                record.details["package"], layout["android_user_number"], layout["layout"])
+        self.assertEqual(found, {
+            names[0]: ("com.a.b", "", "private-app-data"), names[1]: ("com.a.b", "10", "private-app-data"),
+            names[2]: ("com.android.providers.telephony", "0", "device-protected-app-data")})
+        self.assertEqual(provider.collection_notes, [])
+        files = sorted(path for path in self.root.rglob("*") if path.is_file())
+        self.assertEqual([item.signature for item in detect_mobile_acquisition_roots(self.root, files[2:])], ["data/data"])
+        with mock.patch("rapidtriage.artifacts.android.provider.MAX_APP_DATA_FILES", 1):
+            self.assertEqual(len(list(provider.collect(self.root))), 1)
+        self.assertEqual(len(provider.collection_notes), 1)
+        self.assertIn("2개", provider.collection_notes[0])
 
 
 if __name__ == "__main__":
