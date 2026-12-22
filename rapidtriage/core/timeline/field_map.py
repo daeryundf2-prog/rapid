@@ -396,7 +396,7 @@ TIMELINE_FIELD_MAP: dict[str, tuple[TimelineField, ...]] = {
     "media-image": (F("exif_gps_profile.gps_datetime_utc_candidate", "gps-fix"),),
     "media-image-unreadable": (F("exif_gps_profile.gps_datetime_utc_candidate", "gps-fix"),),
     "media-video": (),
-    "sticky-note": (F("created_at", "note-created"), F("updated_at", "note-updated")),
+    "sticky-note": (F("created_at", "note-created"), F("updated_at", "last-updated")),
     # --- R5 L3: P2P, GA cookies, Phone Link photos -----------------------------------------
     # The row ``timestamp`` carries one of these times (transfer-completed > transfer-added,
     # last-shared > file-date, ga-current-visit > ga-campaign-set > ga-first-visit, photo-taken >

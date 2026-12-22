@@ -10,6 +10,8 @@ from contextlib import closing
 from pathlib import Path
 
 from rapidtriage.artifacts.cloud.activity import normalize_google_location
+from rapidtriage.artifacts.generic.sticky_notes import collect_sticky_notes_sqlite
+from rapidtriage.artifacts.generic.values import normalize_sqlite_time
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
 from rapidtriage.artifacts.windows.browser.ai_export_rows import ai_export_timestamp
 from rapidtriage.artifacts.windows.browser.chromium_profile import (
@@ -17,6 +19,10 @@ from rapidtriage.artifacts.windows.browser.chromium_profile import (
 )
 from rapidtriage.artifacts.windows.browser.firefox import (
     collect_firefox_profile_rows,
+)
+from rapidtriage.artifacts.windows.phone_link import decode_phone_time
+from rapidtriage.artifacts.windows.system.sqlite_inventory import (
+    normalize_sqlite_time_value,
 )
 from rapidtriage.core.timeline.detail_events import iter_artifact_detail_events
 
@@ -150,6 +156,52 @@ class EpochUnitTests(TempCase):
         ):
             with self.subTest(raw=raw):
                 self.assertEqual(normalize_google_location({"timestampMs": raw, "latitudeE7": 1, "longitudeE7": 1})["timestamp"], expected)
+
+    def test_windows_store_times_keep_every_microsecond(self) -> None:
+        """[MS-DTYP] 2.3.3: a FILETIME is a 64-bit integer, above the 2**53 a double holds exactly (wpndatabase, Phone Link)."""
+        ticks = (UNIX_S + 11_644_473_600) * 10_000_000 + 4_084_073
+        exact = "2023-11-14T22:13:20.408407+00:00"
+        self.assertEqual(normalize_sqlite_time_value(ticks), {"iso8601": exact, "parse_status": "windows-filetime-100ns"})
+        for value in (ticks, str(ticks)):
+            self.assertEqual(decode_phone_time(value), (exact, "windows-filetime"))
+        for value, text, status in (
+            (WEBKIT_US + 1, "2023-11-14T22:13:20.000001+00:00", "webkit-microseconds"),
+            (UNIX_S * 1_000_000 + 1, "2023-11-14T22:13:20.000001+00:00", "unix-microseconds"),
+            (UNIX_S * 1_000 + 1, "2023-11-14T22:13:20.001000+00:00", "unix-milliseconds"),
+            (957_899_253_103, "2000-05-09T19:07:33.103000+00:00", "unix-milliseconds"),
+            (UNIX_S, "2023-11-14T22:13:20+00:00", "unix-seconds"),
+            (2**63 - 1, None, "numeric-out-of-range"),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(normalize_sqlite_time_value(value), {"iso8601": text, "parse_status": status})
+
+    def test_app_database_times_use_the_epoch_their_size_fits(self) -> None:
+        """Sticky Notes ``plum.sqlite`` stores .NET ticks (100 ns since 0001-01-01, ``DateTime.Ticks``: 1970 is
+        621355968000000000); other apps store Unix s / ms / us, Chromium us or FILETIME. What fits none stays raw."""
+        dotnet = 621_355_968_000_000_000 + UNIX_S * 10_000_000 + 1_234_560
+        for raw, expected in (
+            (dotnet, "2023-11-14T22:13:20.123456+00:00"),
+            (WEBKIT_US, "2023-11-14T22:13:20+00:00"),
+            (WEBKIT_US * 10, "2023-11-14T22:13:20+00:00"),
+            (UNIX_S * 1_000_000 + 7, "2023-11-14T22:13:20.000007+00:00"),
+            (UNIX_S * 1_000 + 7, "2023-11-14T22:13:20.007000+00:00"),
+            (UNIX_S + 0.25, "2023-11-14T22:13:20.250000+00:00"),
+            (1, "1"),
+            (2**63 - 1, str(2**63 - 1)),
+        ):
+            with self.subTest(raw=raw):
+                self.assertEqual(normalize_sqlite_time(raw), expected)
+        path = sqlite_file(
+            self.root / "plum.sqlite",
+            f"CREATE TABLE Note (Text TEXT, CreatedAt INTEGER, UpdatedAt INTEGER); INSERT INTO Note VALUES ('memo', {dotnet}, {dotnet + 10_000_000});",
+        )
+        self.assertEqual(
+            timeline_of(collect_sticky_notes_sqlite(path), "sticky-note"),
+            [
+                ("artifact-sticky-note-created", "2023-11-14T22:13:20.123456+00:00", "created"),
+                ("artifact-sticky-note-last-updated", "2023-11-14T22:13:21.123456+00:00", "last-updated"),
+            ],
+        )
 
 
 if __name__ == "__main__":
