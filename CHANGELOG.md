@@ -12,6 +12,9 @@
   `typed` when no record carries it, for a person to check. The idea follows
   autoresearcher's `ars paper check-numbers`
   (https://github.com/betive37/autoresearcher, Apache-2.0); no code is copied.
+- `scripts/third-party-notices.py` writes the third-party licence notice of a distribution
+  (Python packages, console packages and fonts, Rust crates) and fails on an unknown or
+  disallowed licence.
 - Near-duplicate text grouping of the files stage has a Rust engine
   (`rapid-textdup`, module `rapid_textdup_native`, default `auto`,
   `RAPIDTRIAGE_TEXTDUP_ENGINE` pins it). It ports CPython 3.12
@@ -54,6 +57,11 @@
   gives the reason). The case report and the case-DB report export add an opt-in
   "분석 메모(참고)" appendix that keeps facts apart from analyst interpretation. Local only:
   no LLM summaries or embeddings. See `docs/ai-action-api.md` (#211).
+- The app keeps a log file (`RapidTriage/logs/rapidtriage.log` in the app data folder, at most five
+  files of 2 MB) with the traceback of a failed run. A failure names its cause and next step in
+  Korean (`failure` on the run, in API 500 answers and on the command line).
+  `rapidtriage support-bundle` and `GET /api/support-bundle` write one scrubbed ZIP for support,
+  with no evidence content or evidence file names.
 - Prefetch uses the staged rapid-memscan XPRESS Huffman decoder for bounded MAM streams. The Python decoder remains available through `RAPIDTRIAGE_MEMSCAN_ENGINE=python`. The run audit's `memscan` entry reports `segment_scan` and `prefetch_xpress` separately; a residue pass the Rust engine fails partway is recorded only as its Python redo, with the failure as fallback reason, as its rows say.
 - The streaming Prefetch, registry, recent-files and shellbags collectors can use rapidcore for JSONL encoding and profile folding. Select the Python writer with `RAPIDTRIAGE_ROW_ENGINE=python`. A kernel that fails at run time hands the rest of the collection to the Python writer; the artifact summary (`row_kernel_fallback_reason`) and the run audit's `row-pipeline` entry (`executed`, fallback counts) record it. A value a kernel declines (outside the exact JSON shapes it reproduces) is written by the Python reference within the Rust writer and is not counted as a fallback.
 - The `herdr-sessions` collector reads terminal layouts, named sessions and recovery
@@ -363,12 +371,20 @@
   unchanged (`tests/test_search_query.py` compares it with the word-index definition);
   on a synthetic 48-document index, a repeated-word query went from 154 ms to 11 ms.
 - 제품 표기를 Rapid로 통일.
+- E01/Ex01 images are extracted in-process with `pyewf` and the Rust engine alone.
+  `dissect.ntfs` (AGPL-3.0-or-later) is no longer installed by `native-e01` or `full`;
+  `native-e01-reference` installs it as a comparison and fallback engine. `rapidtriage doctor`,
+  the evidence check and run records name the engine that was used. Without `dissect.ntfs`, a run
+  that would reach the output drive's free-space reserve extracts the priority Windows sources
+  and reports how many entries it skipped.
 - The API refuses a request with no `Host` header (403), the same as a host outside
   `RAPIDTRIAGE_ALLOWED_HOSTS`. A 500 response gives the `crash_id` only; the crash
   report's local path is no longer sent to the client (read it through
   `/api/crash-reports/{crash_id}`).
 - `qc-runs/` (May 2026 macOS QC records) and `SPEED-REPORT2.md` are removed; they held
   local machine paths. `PROJECT_STATUS.md` now describes the current state only.
+- Starting Rapid twice on one port ends the second start with a message before it opens the run
+  list. The browser opens once the server answers.
 - Image arrays read pixels through Pillow's `get_flattened_data` when it exists
   (`getdata` is deprecated for removal in Pillow 14).
 - Several Python parsers avoid repeated work; output is byte-identical (old-vs-new
@@ -691,6 +707,30 @@
 
 ### Fixed
 
+- Event logs no longer crash the program on Python 3.11.0–3.11.4. `mmap.find` in those releases
+  reads one byte past the searched range (CPython gh-105235), which killed the process on an
+  undamaged EVTX whose last 64 KiB chunk was preallocated and empty, on records whose declared
+  size runs past the file, and on some `.evt`, PDF, JPEG and HEIC files.
+- EVTX records decoded without the Rust engine's object model no longer take a template from the
+  previous chunk. Records of different chunks whose templates sit at the same offset showed the
+  first chunk's channel and other template fields.
+- The EVTX grammar profile names and counts `unsupported-template-token` and
+  `definition-unsupported-token` warnings; such rows no longer claim known token coverage.
+- Account fields decoded from a `.reg` export of the SAM hive read the V value at the right
+  offsets. `profile_path` held the logon script, `logon_script` the home drive, `home_drive` the
+  home directory and `workstations` the profile path. Native hives were not affected.
+- A Wi-Fi profile whose `useOneX` is `false` or `0` is no longer flagged `wifi-enterprise-profile`.
+- Browser rows count storage context profiles, extension manifests, cache signatures, SQLite
+  schemas and session structures in functional profile 47; the counts were always 0.
+- Console: "레코드 JSON 복사" works; it was always disabled. A report flag that was just switched off stays
+  off when the verdict of the row is cleared.
+- `dashcam-rename --roi` applies to one call only instead of adding the region to the vendor profile
+  for later calls in the same process.
+
+- An exported crash report no longer carries paths, names, e-mail addresses and tokens from the
+  exception text. A CLI command no longer marks the active runs of a running server as
+  interrupted. A damaged run list is kept aside instead of overwritten, and a run whose state
+  cannot be saved no longer stays "running".
 - Run search `re:` terms no longer match at the guard's internal slice boundaries
   (`rapidtriage/core/search_index/regex_guard.py`). Each 384-character window is now
   searched in place on the whole row (`pos`/`endpos`), so `^`, `\b` and lookbehinds see the

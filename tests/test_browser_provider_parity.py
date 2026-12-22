@@ -12,6 +12,7 @@ from contextlib import closing
 from pathlib import Path
 
 from rapidtriage.artifacts.windows import browser
+from tests.windows_artifact_fixtures import build_windows_artifact_fixture
 
 LONG_URL = "https://long.example/" + "a" * 100_000 + "?q=" + "가" * 20_000 + "#" + "%41" * 500
 
@@ -207,6 +208,35 @@ class BrowserDamagedStoreParityTests(unittest.TestCase):
                 self.assertEqual(
                     [(error.artifact_type, error.details["error_type"]) for error in errors],
                     [("browser-parse-error", "DatabaseError")],
+                )
+
+
+class BrowserStorageProfileCountTests(unittest.TestCase):
+    def test_item_47_profile_repeats_the_storage_review_counts(self) -> None:
+        checks = {
+            "source_context_profile_count": "browser-storage-source-context-profiles-emitted",
+            "extension_manifest_candidate_count": "extension-manifest-context-candidates-emitted",
+            "cache_signature_candidate_count": "cache-signature-context-candidates-emitted",
+            "sqlite_schema_inventory_count": "sqlite-storage-schema-or-header-inventory-emitted",
+            "session_structure_candidate_count": "session-structure-context-candidates-emitted",
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            build_windows_artifact_fixture(Path(temporary))
+            records = list(browser.WindowsBrowserArtifactsProvider().collect(Path(temporary)))
+        for artifact_type in ("browser-history-downloads", "browser-storage-inventory"):
+            with self.subTest(artifact_type=artifact_type):
+                details = next(
+                    row.details for row in records if row.artifact_type == artifact_type and row.details["browser"] == "chrome"
+                )
+                review = details["browser_storage_review_profile"]
+                item_47 = details["commercial_uplift_evidence"]["functional_priority_profiles"][1]
+                self.assertEqual(item_47["item_number"], 47)
+                for count_key, check in checks.items():
+                    self.assertGreater(review[count_key], 0)
+                    self.assertEqual(item_47["implemented_controls"][count_key], review[count_key])
+                    self.assertIn(check, item_47["passed_validation_check_ids"])
+                self.assertNotIn(
+                    "browser-storage-source-context-profiles-not-emitted", item_47["failed_validation_check_ids"]
                 )
 
 

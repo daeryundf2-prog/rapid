@@ -1,0 +1,217 @@
+"""Why an operation failed and what to do next, in Korean: ``{code, cause, action}``.
+
+The code comes from the exception type and the number of the layer that raised it
+(Win32 ``winerror``, SQLite result code, POSIX ``errno``), never from message text,
+which Windows localizes.
+"""
+
+from __future__ import annotations
+
+import errno
+import os
+import sqlite3
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+from typing import TypedDict, TypeVar
+
+from .app_log import configured_log_file, log_file_path
+from .collector_errors import (
+    REASON_BUSY,
+    REASON_LOCKED,
+    REASON_PERMISSION,
+    classify_collector_error,
+)
+
+
+class Failure(TypedDict):
+    code: str
+    cause: str
+    action: str
+
+
+DISK_FULL = "disk_full"
+ACCESS_DENIED = "access_denied"
+WRITE_PROTECTED = "write_protected"
+DRIVE_MISSING = "drive_missing"
+PATH_MISSING = "path_missing"
+PATH_TOO_LONG = "path_too_long"
+FILE_LOCKED = "file_locked"
+MEMORY_CAP = "memory_cap"
+OUT_OF_MEMORY = "out_of_memory"
+DATABASE_DAMAGED = "database_damaged"
+DEVICE_ERROR = "device_error"
+MISSING_TOOL = "missing_tool"
+UNKNOWN = "unknown"
+
+_TEXT: dict[str, tuple[str, str]] = {
+    DISK_FULL: (
+        "저장할 드라이브의 남은 공간이 부족합니다.",
+        "불필요한 파일을 지우거나 여유 공간이 있는 드라이브로 출력 폴더를 바꾼 뒤 다시 실행하세요.",
+    ),
+    ACCESS_DENIED: (
+        "파일이나 폴더에 접근할 권한이 없습니다.",
+        "출력 폴더를 쓰기 권한이 있는 위치로 바꾸거나, 원본을 읽는 중이었다면 관리자 권한으로 다시 실행하세요.",
+    ),
+    WRITE_PROTECTED: (
+        "쓰기가 금지된 저장 매체에 저장하려고 했습니다.",
+        "쓰기 방지 장치에 연결된 매체에는 저장할 수 없습니다. 출력 폴더를 다른 드라이브로 지정하세요.",
+    ),
+    DRIVE_MISSING: (
+        "드라이브나 네트워크 폴더를 찾을 수 없습니다. 연결이 끊겼을 수 있습니다.",
+        "외장 드라이브의 케이블과 드라이브 문자, 네트워크 연결을 확인한 뒤 다시 실행하세요.",
+    ),
+    PATH_MISSING: (
+        "필요한 파일이나 폴더를 찾지 못했습니다.",
+        "입력 경로와 출력 폴더가 옮겨지거나 지워지지 않았는지 확인한 뒤 다시 실행하세요.",
+    ),
+    PATH_TOO_LONG: (
+        "파일 경로가 너무 길어 Windows가 처리하지 못했습니다.",
+        "출력 폴더를 C:\\Rapid처럼 짧은 경로로 바꾸거나 Windows의 긴 경로 지원을 켠 뒤 다시 실행하세요.",
+    ),
+    FILE_LOCKED: (
+        "다른 프로그램이 파일을 사용하고 있습니다.",
+        "파일을 연 프로그램(엑셀, 백신, 동기화 프로그램, 다른 RapidTriage 창 등)을 닫은 뒤 다시 실행하세요.",
+    ),
+    MEMORY_CAP: (
+        "처리 작업이 설정된 메모리 상한에 도달해 중단되었습니다.",
+        "다른 프로그램을 닫고, 처리 범위를 줄이거나 메모리 상한(--memory-cap-bytes)을 늘린 뒤 다시 실행하세요.",
+    ),
+    OUT_OF_MEMORY: (
+        "PC의 메모리가 부족합니다.",
+        "다른 프로그램을 닫거나 처리 범위를 줄인 뒤 다시 실행하세요.",
+    ),
+    DATABASE_DAMAGED: (
+        "데이터베이스 파일이 손상되었거나 데이터베이스 형식이 아닙니다.",
+        "RapidTriage가 만든 케이스 DB라면 백업본으로 되돌리거나 처리 작업을 새 출력 폴더에서 다시 실행하세요. "
+        "손상된 파일은 지우지 말고 보관하세요.",
+    ),
+    DEVICE_ERROR: (
+        "저장 장치에서 읽거나 쓰는 중 오류가 났습니다.",
+        "케이블과 연결 상태를 확인하세요. 같은 오류가 되풀이되면 매체가 손상되었을 수 있으니 먼저 이미지를 뜬 뒤 분석하세요.",
+    ),
+}
+
+_WINERROR_CODES = {
+    **dict.fromkeys((39, 112, 1295), DISK_FULL),
+    19: WRITE_PROTECTED,
+    **dict.fromkeys((15, 20, 21, 53, 55, 59, 64, 67, 433, 1006, 1167, 1231, 1232), DRIVE_MISSING),
+    **dict.fromkeys((111, 206), PATH_TOO_LONG),
+    **dict.fromkeys((8, 14, 1455), OUT_OF_MEMORY),
+    **dict.fromkeys((23, 483, 1117), DEVICE_ERROR),
+}
+_ERRNO_CODES = {
+    errno.ENOSPC: DISK_FULL,
+    getattr(errno, "EDQUOT", errno.ENOSPC): DISK_FULL,
+    errno.EROFS: WRITE_PROTECTED,
+    errno.ENODEV: DRIVE_MISSING,
+    errno.ENXIO: DRIVE_MISSING,
+    errno.ENAMETOOLONG: PATH_TOO_LONG,
+    errno.ENOMEM: OUT_OF_MEMORY,
+    errno.EIO: DEVICE_ERROR,
+}
+_SQLITE_CODES = {7: OUT_OF_MEMORY, 8: ACCESS_DENIED, 10: DEVICE_ERROR, 11: DATABASE_DAMAGED, 13: DISK_FULL, 26: DATABASE_DAMAGED}
+_REASON_CODES = {REASON_LOCKED: FILE_LOCKED, REASON_BUSY: FILE_LOCKED, REASON_PERMISSION: ACCESS_DENIED}
+_WINDOWS_MAX_PATH = 260
+_CONTEXT_CODES = frozenset({DISK_FULL, WRITE_PROTECTED, DRIVE_MISSING, DEVICE_ERROR, OUT_OF_MEMORY, MEMORY_CAP})
+
+ErrorT = TypeVar("ErrorT", bound=BaseException)
+
+
+def missing_tools_error(exc: ErrorT, tools: Iterable[str]) -> ErrorT:
+    """``exc`` marked as raised because the external programs ``tools`` are not installed."""
+    exc.missing_tools = tuple(tools)
+    return exc
+
+
+def _raised_by_subprocess(exc: BaseException) -> bool:
+    trace = exc.__traceback__
+    while trace is not None and trace.tb_next is not None:
+        trace = trace.tb_next
+    return trace is not None and trace.tb_frame.f_globals.get("__name__") == "subprocess"
+
+
+def _missing_path_code(exc: OSError) -> str:
+    if _raised_by_subprocess(exc):
+        return MISSING_TOOL
+    name = exc.filename
+    if not isinstance(name, (str, bytes, os.PathLike)):
+        return PATH_MISSING
+    path = os.path.abspath(os.fsdecode(name))
+    if os.name == "nt" and len(path) >= _WINDOWS_MAX_PATH and not path.startswith("\\\\?\\"):
+        return PATH_TOO_LONG
+    anchor = Path(path).anchor
+    return DRIVE_MISSING if anchor and not os.path.exists(anchor) else PATH_MISSING
+
+
+def _os_error_code(exc: OSError) -> str | None:
+    code = _WINERROR_CODES.get(getattr(exc, "winerror", None)) or _ERRNO_CODES.get(exc.errno)
+    if code is not None:
+        return code
+    if isinstance(exc, FileNotFoundError):
+        return _missing_path_code(exc)
+    return _REASON_CODES.get(classify_collector_error(exc))
+
+
+def _failure_code(exc: BaseException) -> str | None:
+    if getattr(exc, "code", None) == "memory-cap":
+        return MEMORY_CAP
+    if isinstance(exc, MemoryError):
+        return OUT_OF_MEMORY
+    if getattr(exc, "missing_tools", None) or isinstance(exc, ImportError):
+        return MISSING_TOOL
+    if isinstance(exc, sqlite3.Error):
+        number = getattr(exc, "sqlite_errorcode", None)
+        if number is None:
+            return DATABASE_DAMAGED if type(exc) is sqlite3.DatabaseError else None
+        return _SQLITE_CODES.get(number & 0xFF) or _REASON_CODES.get(classify_collector_error(exc))
+    return _os_error_code(exc) if isinstance(exc, OSError) else None
+
+
+def _chain(exc: BaseException) -> Iterator[tuple[BaseException, bool]]:
+    """``exc`` and what caused it; ``True`` for one that was only being handled when the next was raised."""
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    implicit = False
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        yield current, implicit
+        if current.__cause__ is not None:
+            current = current.__cause__
+        else:
+            current = None if current.__suppress_context__ else current.__context__
+            implicit = True
+
+
+def failure_text(failure: Failure) -> str:
+    """The two lines a console shows for ``failure``."""
+    return f"원인: {failure['cause']}\n조치: {failure['action']}"
+
+
+def explain_failure(exc: BaseException) -> Failure:
+    """The Korean cause and next action for ``exc``.
+
+    An error that was only being handled when ``exc`` was raised (a missing file with a fallback, say)
+    explains it only for conditions no code treats as normal: a full disk, a lost drive, no memory.
+    """
+    for error, implicit in _chain(exc):
+        code = _failure_code(error)
+        if code is None or (implicit and code not in _CONTEXT_CODES):
+            continue
+        if code == MISSING_TOOL:
+            tools = getattr(error, "missing_tools", None) or [getattr(error, "name", None)]
+            names = ", ".join(str(tool) for tool in tools if tool)
+            return Failure(
+                code=code,
+                cause=f"필요한 외부 프로그램이나 구성 요소가 설치되어 있지 않습니다{f': {names}' if names else ''}.",
+                action="rapidtriage doctor로 빠진 항목과 설치 방법을 확인하세요. "
+                "디스크 이미지라면 다른 도구로 읽기 전용 마운트하거나 추출한 폴더를 입력으로 지정할 수도 있습니다.",
+            )
+        cause, action = _TEXT[code]
+        return Failure(code=code, cause=cause, action=action)
+    log_path = configured_log_file() or log_file_path()
+    return Failure(
+        code=UNKNOWN,
+        cause="원인을 자동으로 구분하지 못한 오류입니다.",
+        action=f"로그 파일({log_path})에서 자세한 내용을 확인하세요. "
+        "해결되지 않으면 'rapidtriage support-bundle --output 파일.zip'으로 지원 묶음을 만들어 문의하세요.",
+    )

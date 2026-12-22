@@ -33,6 +33,7 @@ from ..e01.checkpoint import load_e01_stage_checkpoint, write_e01_stage_checkpoi
 from ..e01.contract import CommandRunner, ToolResolver
 from ..e01.workflow_records import sector_offset_arguments
 from ..e01_native import partition_gap_facts
+from ..failures import missing_tools_error
 from ..process_bounds import run_bounded_command
 from ..vsc import build_vsc_image_workflow_handoff
 from .contract import (
@@ -316,11 +317,12 @@ def extract_raw_image_to_directory(
     tool_preflight = collect_tool_preflight(RAW_IMAGE_REQUIRED_TOOLS, runner=runner, tool_resolver=tool_resolver)
     if missing:
         joined = ", ".join(missing)
-        raise DiskImageExtractionError(
+        error = DiskImageExtractionError(
             f"Raw/split image direct input requires external tools: {joined}. "
             "Install Sleuth Kit, run `rapidtriage evidence IMAGE.001 --json` for preflight, "
             "or mount/recover the image read-only with a trusted forensic tool and scan that folder."
         )
+        raise missing_tools_error(error, missing)
 
     image_paths = tuple(discover_split_image_parts(source_path))
     split_set_profile = build_split_set_profile(image_paths, selected_path=source_path)

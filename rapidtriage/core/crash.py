@@ -18,6 +18,7 @@ from pathlib import Path
 from .. import __version__
 from . import telemetry
 from .forensic_accuracy import build_accuracy_gate
+from .redaction import Scrubber
 from .telemetry.derive import crash_component
 from .trusted_diff import canonical_mismatches, trusted_diff_result
 
@@ -44,6 +45,14 @@ CRASH_REPORT_GRADE_BLOCKERS = [
 ]
 FUNCTIONAL_OPS_BATCH_ID = "commercial-uplift-061-065"
 SENSITIVE_CONTEXT_TOKENS = ("token", "secret", "password", "credential", "cookie")
+LOCAL_REPORT_NOTE = (
+    "이 PC에만 저장되는 오류 보고서입니다. 오류 메시지와 추적 기록을 원문 그대로 담아 파일 경로나 이름이 들어 있을 수 있습니다. "
+    "자동으로 전송하지 않습니다. 외부에 보낼 때는 이 파일 대신 내보내기나 지원 묶음을 사용하세요."
+)
+EXPORTED_REPORT_NOTE = (
+    "내보내기용 사본입니다. 파일 경로, 사용자 이름, 이메일 주소, 토큰, IP 주소를 자동으로 지웠습니다. "
+    "보내기 전에 내용을 확인하세요."
+)
 
 
 def crash_log_dir() -> Path:
@@ -114,12 +123,12 @@ def export_crash_report_bundle(
         "commercial_gap_ids": [CRASH_REPORTING_GAP_ID],
         "commercial_claim_allowed": False,
         "crash_id": crash_id,
-        "source_report": str(report_path),
+        "source_report": report_path.name,
         "source_report_sha256": hashlib.sha256(report_path.read_bytes()).hexdigest(),
         "local_only": True,
         "automatic_upload_enabled": False,
         "included_files": [
-            {"name": report_path.name, "role": "redacted-local-crash-report"},
+            {"name": report_path.name, "role": "scrubbed-crash-report-copy"},
             {"name": "crash-export-manifest.json", "role": "export-manifest"},
         ],
         "redaction_matrix_hash": payload.get("crash_redaction_matrix_hash", ""),
@@ -132,11 +141,17 @@ def export_crash_report_bundle(
     }
     manifest["manifest_hash"] = stable_crash_sha256(manifest)
     with zipfile.ZipFile(bundle_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        archive.write(report_path, arcname=report_path.name)
+        archive.writestr(report_path.name, json.dumps(scrub_crash_report(payload), ensure_ascii=False, indent=2) + "\n")
         archive.writestr("crash-export-manifest.json", json.dumps(manifest, ensure_ascii=False, indent=2) + "\n")
     manifest["bundle_path"] = str(bundle_path)
     manifest["bundle_sha256"] = hashlib.sha256(bundle_path.read_bytes()).hexdigest()
     return manifest
+
+
+def scrub_crash_report(payload: Mapping[str, object], scrubber: Scrubber | None = None) -> dict[str, object]:
+    """The copy of a crash report that may leave this PC."""
+    scrubbed = (scrubber or Scrubber()).payload(payload)
+    return {**scrubbed, "privacy_note": EXPORTED_REPORT_NOTE, "contains_original_text": False}
 
 
 def resolve_crash_report_path(crash_id: str, *, output_dir: Path | None = None) -> Path:
@@ -199,16 +214,21 @@ def build_crash_trend_dashboard(reports: list[dict[str, object]], *, directory: 
     return dashboard
 
 
+def new_crash_id() -> str:
+    return f"crash-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
+
+
 def write_crash_report(
     exc: BaseException,
     *,
+    crash_id: str | None = None,
     context: Mapping[str, object] | None = None,
     output_dir: Path | None = None,
     trusted_diff: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     directory = (output_dir or crash_log_dir()).expanduser().resolve()
     _ensure_private_crash_dir(directory)
-    crash_id = f"crash-{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
+    crash_id = crash_id or new_crash_id()
     report_path = directory / f"{crash_id}.json"
     if trusted_diff is None:
         trusted_diff = missing_crash_report_trusted_diff()
@@ -232,7 +252,8 @@ def write_crash_report(
             trusted_diff=trusted_diff,
         ),
         "local_only": True,
-        "privacy_note": "Crash reports are written locally and are never uploaded by RapidTriage.",
+        "privacy_note": LOCAL_REPORT_NOTE,
+        "contains_original_text": True,
         "trusted_crash_report_diff": trusted_diff,
         "blockers": blockers,
         "exception": {
@@ -317,8 +338,12 @@ def _ensure_private_crash_dir(directory: Path) -> None:
 
 def _write_private_text(path: Path, text: str) -> None:
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as stream:
-        stream.write(text)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", errors="backslashreplace") as stream:
+            stream.write(text)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
 
 
 def _prune_crash_reports(directory: Path, *, keep: Path) -> None:
@@ -665,7 +690,7 @@ def build_crash_report_grade_validation_plan(
             "slot_id": "local-crash-report-json",
             "status": "ready",
             "evidence_ref": "crash_report_path",
-            "evidence_hash": stable_crash_sha256(str(report_path)),
+            "evidence_hash": stable_crash_sha256(report_path.name),
         },
         {
             "slot_id": "redaction-matrix",
