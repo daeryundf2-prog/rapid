@@ -4,12 +4,18 @@ from __future__ import annotations
 
 import io
 import struct
+import tempfile
 import unittest
 import uuid
 import zlib
+from pathlib import Path
 from typing import ClassVar
+from unittest.mock import patch
 
 from rapidtriage.core import e01_native
+from rapidtriage.core.e01_native import extraction
+from rapidtriage.core.e01_native.partitions import select_native_partition
+from tests.ntfs_volume_gen import VolumeBuilder
 
 BASIC_DATA = "ebd0a0a2-b9e5-4433-87c0-68b6b72699c7"
 
@@ -89,6 +95,42 @@ def gpt_disk(parts: list[tuple[str, int, int, str]], *, sectors: int = 4096, sec
         0: boot_record(mbr_entry(0xEE, 1, sectors - 1)), 1: header(1, sectors - 1, 2), 2: entries,
         sectors - 1 - table: entries, sectors - 1: header(sectors - 1, 1, sectors - 1 - table),
     }, sector)
+
+
+class VolumeImageTests(unittest.TestCase):
+    """A boot sector also ends in 55 AA, so an image of one volume must not be read as a partition table."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        builder = VolumeBuilder()
+        builder.add_file(builder.root, "a.txt", b"hello")
+        volume = bytearray(builder.build_volume())
+        # WHY: the message text of the Windows boot code covers the place of the MBR entries (0x1BE to 0x1FD).
+        volume[0x1BE:0x1FE] = b"\r\nPress Ctrl+Alt+Del to restart\r\n".ljust(64, b"\0")
+        cls.ntfs = bytes(volume)
+
+    def test_volume_boot_sectors(self) -> None:
+        fat32 = bytearray(self.ntfs)
+        fat32[3:11], fat32[0x52:0x5A] = b"MSDOS5.0", b"FAT32   "
+        fat16 = bytearray(self.ntfs)
+        fat16[3:11], fat16[0x36:0x3E] = b"mkfs.fat", b"FAT16   "
+        exfat = bytearray(self.ntfs)
+        exfat[3:11] = b"EXFAT   "
+        for name, image in (("NTFS", self.ntfs), ("FAT", bytes(fat32)), ("FAT", bytes(fat16)), ("exFAT", bytes(exfat))):
+            with self.subTest(name):
+                table, _sector = e01_native.native_partition_table(Media(image))
+                self.assertEqual([(row["start_sector"], row["sector_count"], row["description"]) for row in table],
+                                 [(0, len(image) // 512, f"{name} volume image")])
+                self.assertTrue(table[0]["whole_media"])
+                self.assertEqual(select_native_partition(table), 0)
+                self.assertEqual(select_native_partition(table, preferred_start_sector=0), 0)
+
+    @unittest.skipIf(e01_native.NTFS is None, "dissect.ntfs is not installed")
+    def test_files_of_an_ntfs_volume_image_are_recovered(self) -> None:
+        with tempfile.TemporaryDirectory() as temp, patch.object(extraction, "open_ewf_segments", lambda _segments: Media(self.ntfs)):
+            result = e01_native.extract_e01_native(Path("x.E01"), [Path("x.E01")], Path(temp) / "fs")
+            self.assertEqual((Path(temp) / "fs" / "a.txt").read_bytes(), b"hello")
+        self.assertEqual((result["selected_start_sector"], result["selected_partition"]["size_bytes"]), (0, len(self.ntfs)))
 
 
 class GptTests(unittest.TestCase):

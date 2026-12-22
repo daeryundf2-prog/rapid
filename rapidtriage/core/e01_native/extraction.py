@@ -156,7 +156,7 @@ def extract_e01_native(
         start_sector = select_native_partition(partitions, preferred_start_sector=partition_start_sector)
         if start_sector is None:
             raise ValueError("no supported filesystem partition found in the native partition table")
-        selected = next(p for p in partitions if int(p.get("start_sector") or -1) == start_sector)
+        selected = next(p for p in partitions if p.get("start_sector") == start_sector)
         byte_offset = int(selected.get("byte_offset") or start_sector * sector_size)
         partition_size = int(selected.get("size_bytes") or 0)
         reader = EwfSectorReader(handle, base=byte_offset, size=partition_size)
