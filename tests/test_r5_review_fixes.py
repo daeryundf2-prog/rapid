@@ -393,7 +393,7 @@ class AdbBackupHardeningTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             self.write(temp, b"ANDROID BACKUP\n5\n1\nnone\n" + zlib.compress(b"\0" * 1024))
             provider = MobileExportProvider()
-            with mock.patch("rapidtriage.artifacts.mobile.collector.collect_adb_backup", side_effect=RuntimeError("boom")):
+            with mock.patch("rapidtriage.artifacts.mobile.collector.provider.collect_adb_backup", side_effect=RuntimeError("boom")):
                 rows = list(provider.collect(Path(temp)))
         self.assertEqual([row.artifact_type for row in rows], ["android-backup"])
         self.assertEqual(rows[0].details["status"], "unreadable")

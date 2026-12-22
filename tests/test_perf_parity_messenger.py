@@ -528,8 +528,8 @@ def old_matrix_ignoring_cache(**kwargs: object) -> dict[str, object]:
 @contextlib.contextmanager
 def old_code():
     with (
-        mock.patch.object(collector, "collect_mobile_export", old_collect_mobile_export),
-        mock.patch.object(collector, "build_mobile_schema_compatibility_matrix", old_matrix_ignoring_cache),
+        mock.patch.object(collector.provider, "collect_mobile_export", old_collect_mobile_export),
+        mock.patch.object(collector.records, "build_mobile_schema_compatibility_matrix", old_matrix_ignoring_cache),
     ):
         yield
 
