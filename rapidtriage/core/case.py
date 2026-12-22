@@ -320,7 +320,7 @@ def upsert_bookmark(
     snapshot = build_bookmark_snapshot(
         source_path=extracted_path,
         source_hash=source_hash,
-        source_timestamp=source_timestamp,
+        source_timestamp=source_row_time(item),
         artifact_key=artifact_key,
         summary=summary,
         record_state=find_first_string(item, RECORD_STATE_KEYS),
@@ -852,6 +852,20 @@ def find_first_string(item: object, keys: tuple[str, ...]) -> str | None:
                 if isinstance(value, str) and value:
                     return value
     return None
+
+
+def source_row_time(item: Mapping[str, object]) -> str | None:
+    """The row's evidence time, as :data:`TIMESTAMP_KEYS` orders them.
+
+    A file row's ``modified_at`` is the host's extraction time when its origin is
+    ``acquisition-copy`` (core/files/candidates.py); the original's own time is ``fs_modified_at``.
+    """
+    original = item.get("fs_modified_at")
+    if isinstance(original, str) and original:
+        return find_first_string({**item, "modified_at": original}, TIMESTAMP_KEYS)
+    if item.get("modified_at_origin") == "acquisition-copy":
+        return find_first_string({**item, "modified_at": None}, TIMESTAMP_KEYS)
+    return find_first_string(item, TIMESTAMP_KEYS)
 
 
 def find_artifact_key(item: object) -> str | None:
