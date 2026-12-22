@@ -98,6 +98,14 @@ class LogonBurstTests(unittest.TestCase):
         self.assertEqual(bursts, {(10, "10:00:00", "10:00:09"), (10, "09:00:00", "09:00:09")})
         self.assertNotIn("eventlog.burst_then_success", flags)
 
+    def test_same_account_name_on_many_computers_is_not_one_burst(self) -> None:
+        """MS event 4625: Computer names the machine that refused the logon; without a source address it was local."""
+        rows = collect_events([failed_logon(100 + i, i, ip="-", user="administrator", computer=f"WS{i:02d}") for i in range(10)])
+        self.assertNotIn("eventlog.failed_logon_burst", run_rows({"eventlog": rows})[0])
+        rows = collect_events([failed_logon(100 + i, i, ip="-", user="administrator") for i in range(10)])
+        flags, _ = run_rows({"eventlog": rows})
+        self.assertEqual({flag["evidence"]["computer"] for flag in flags["eventlog.failed_logon_burst"]}, {"ws01"})
+
     def test_policy_source_count_is_the_number_of_records(self) -> None:
         """MS event 4688: the audit policy count names records, so a detection row beside one must not add to it."""
         data = [("NewProcessName", r"C:\Windows\System32\certutil.exe"), ("CommandLine", "certutil -urlcache")]

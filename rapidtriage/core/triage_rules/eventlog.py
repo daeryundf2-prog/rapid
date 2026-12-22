@@ -80,13 +80,23 @@ class RdpExternalLogon(Rule):
         return RuleResult(evidence(event_id="4624", logon_type="10", source_ip=ip, target_user_name=target_user(row)))
 
 
-def _failed_logons(rows: list[tuple[dt.datetime, RowRef, str, str]], window: dt.timedelta, minimum: int):
-    """Bursts of 4625 per source IP (or per target user when the IP is empty): ``[(key, group)]``."""
-    buckets: dict[str, list[tuple[dt.datetime, RowRef]]] = defaultdict(list)
-    for moment, ref, ip, user in rows:
-        key = f"ip:{ip}" if ip else f"user:{user.lower()}"
-        if key in {"ip:", "user:"}:
-            continue
+LogonBucket = tuple[str, str]
+
+
+def logon_buckets(row: RowView) -> list[LogonBucket]:
+    """``(bucket, computer)`` of a logon: its source IP on any computer, and its account on its own computer."""
+    ip, user = logon_ip(row), target_user(row).lower()
+    buckets = [(f"ip:{ip}", "")] if ip else []
+    if user:
+        # A logon without a source address happened at that computer: the same name elsewhere is another account.
+        buckets.append((f"user:{user}", row.text("computer").lower()))
+    return buckets
+
+
+def _failed_logons(rows: list[tuple[dt.datetime, RowRef, LogonBucket]], window: dt.timedelta, minimum: int):
+    """Bursts of 4625 per source IP (or per account of one computer when the IP is empty): ``[(bucket, group)]``."""
+    buckets: dict[LogonBucket, list[tuple[dt.datetime, RowRef]]] = defaultdict(list)
+    for moment, ref, key in rows:
         buckets[key].append((moment, ref))
     for key, items in buckets.items():
         for group in window_groups(items, window, minimum):
@@ -95,28 +105,29 @@ def _failed_logons(rows: list[tuple[dt.datetime, RowRef, str, str]], window: dt.
 
 @register("eventlog.failed_logon_burst")
 class FailedLogonBurst(Rule):
-    """≥ ``min_count`` 4625 from one source IP (or for one account) within ``window_minutes``."""
+    """≥ ``min_count`` 4625 from one source IP (or for one account of one computer) within ``window_minutes``."""
 
     selector = EVENTLOG
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.rows: list[tuple[dt.datetime, RowRef, str, str]] = []
+        self.rows: list[tuple[dt.datetime, RowRef, LogonBucket]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row.event_id() == "4625" and not row.is_duplicate():
             moment = row.time("timestamp", "time_created", "event_created_at")
-            if moment is not None:
-                self.rows.append((moment, row.ref, logon_ip(row), target_user(row)))
+            buckets = logon_buckets(row)
+            if moment is not None and buckets:
+                self.rows.append((moment, row.ref, buckets[0]))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(minutes=float(self.param("window_minutes", 5)))
-        for key, group in _failed_logons(self.rows, window, int(self.param("min_count", 10))):
+        for (key, computer), group in _failed_logons(self.rows, window, int(self.param("min_count", 10))):
             first, last = group[0][0], group[-1][0]
             for _moment, ref in group:
                 yield ref, RuleResult(
-                    evidence(bucket=key, burst_count=len(group), burst_start=first, burst_end=last),
+                    evidence(bucket=key, computer=computer, burst_count=len(group), burst_start=first, burst_end=last),
                     note=f"{len(group)}건 실패가 {int((last - first).total_seconds())}초 안에 발생",
                 )
 
@@ -129,38 +140,37 @@ class BurstThenSuccess(Rule):
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.failed: list[tuple[dt.datetime, RowRef, str, str]] = []
-        self.success: list[tuple[dt.datetime, RowRef, str, str, str]] = []
+        self.failed: list[tuple[dt.datetime, RowRef, LogonBucket]] = []
+        self.success: list[tuple[dt.datetime, RowRef, list[LogonBucket], str]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         event_id = row.event_id()
         if event_id not in {"4624", "4625"} or row.is_duplicate():
             return None
         moment = row.time("timestamp", "time_created", "event_created_at")
-        if moment is None:
+        buckets = logon_buckets(row)
+        if moment is None or not buckets:
             return None
         if event_id == "4625":
-            self.failed.append((moment, row.ref, logon_ip(row), target_user(row)))
+            self.failed.append((moment, row.ref, buckets[0]))
         else:
-            self.success.append((moment, row.ref, logon_ip(row), target_user(row), logon_type(row)))
+            self.success.append((moment, row.ref, buckets, logon_type(row)))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         window = dt.timedelta(minutes=float(self.param("window_minutes", 5)))
         after = dt.timedelta(minutes=float(self.param("success_within_minutes", 60)))
-        bursts: dict[str, list[tuple[dt.datetime, dt.datetime, int]]] = defaultdict(list)
+        bursts: dict[LogonBucket, list[tuple[dt.datetime, dt.datetime, int]]] = defaultdict(list)
         for key, group in _failed_logons(self.failed, window, int(self.param("min_count", 10))):
             bursts[key].append((group[0][0], group[-1][0], len(group)))
         if not bursts:
             return
-        for moment, ref, ip, user, kind in self.success:
-            keys = [f"ip:{ip}"] if ip else []
-            keys.append(f"user:{user.lower()}")
+        for moment, ref, keys, kind in self.success:
             for key in keys:
                 for start, end, count in bursts.get(key, ()):
                     if start <= moment <= end + after:
                         yield ref, RuleResult(
-                            evidence(bucket=key, logon_type=kind, burst_count=count, burst_start=start, burst_end=end),
+                            evidence(bucket=key[0], computer=key[1], logon_type=kind, burst_count=count, burst_start=start, burst_end=end),
                             note="실패 폭주 뒤(또는 도중) 같은 출처의 로그온 성공",
                         )
                         break
