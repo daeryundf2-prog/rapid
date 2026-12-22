@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import math
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from pathlib import Path
@@ -50,6 +51,8 @@ MAX_SHEET_ROWS = 1_048_576
 MAX_SHEET_DATA_ROWS = MAX_SHEET_ROWS - 2
 # WHY: the .xlsx format refuses a sheet title over 31 characters (openpyxl raises InvalidSheetNameException past it).
 EXCEL_SHEET_NAME_MAX = 31
+# WHY: a spreadsheet number holds 15 decimal digits, so a longer evidence ID (file reference, SteamID, FILETIME ticks) is written as text.
+EXCEL_EXACT_INTEGER_MAX = 999_999_999_999_999
 _INVALID_SHEET_CHARS = frozenset("[]:*?/\\")
 CONTROL_CHARS_COVER_KEY = "제어 문자 제거"
 
@@ -102,8 +105,15 @@ def unique_sheet_title(label: str, used: set[str]) -> str:
         counter += 1
 
 
+def _is_exact_xlsx_number(value: int | float) -> bool:
+    """Whether a numeric cell keeps ``value``: openpyxl writes 16 significant digits and Excel shows 15."""
+    if isinstance(value, float):
+        return math.isfinite(value) and float(f"{value:.16g}") == value
+    return abs(value) <= EXCEL_EXACT_INTEGER_MAX
+
+
 def _safe_cell_value(sheet: WriteOnlyWorksheet, value: object, altered: Counter[str]) -> object:
-    if value is None or isinstance(value, (int, float, bool)):
+    if value is None or isinstance(value, bool) or (isinstance(value, (int, float)) and _is_exact_xlsx_number(value)):
         return value
     text = value if isinstance(value, str) else str(value)
     # WHY: openpyxl raises IllegalCharacterError on control characters a forensic parser can legitimately recover (e.g. a NUL-padded registry string); each altered cell is counted so the cover discloses the changed evidence text.
