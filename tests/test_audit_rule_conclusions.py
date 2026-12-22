@@ -419,6 +419,21 @@ class RemoteDesktopTests(unittest.TestCase):
         flags, _ = run_rows({"eventlog": collect_events([*logons, reconnect("10.0.0.99")])})
         self.assertEqual([flag["evidence"]["previous_logon_ip"] for flag in flags["rdp.session_hijack"]], ["10.0.0.5"])
 
+    def test_authentication_followed_by_a_reconnect_has_its_session(self) -> None:
+        """Local Session Manager 25 is the reconnect to an existing session: the authentication 1149 then has no logon 21."""
+
+        def session(event_id: int, record_id: int, seconds: float) -> str:
+            data = [("User", r"CORP\kim"), ("SessionID", "3"), ("Address", "10.0.0.5")]
+            return event_xml(event_id, record_id, seconds, data, source=RDP_LSM)
+
+        def authenticated(record_id: int, seconds: float) -> str:
+            return event_xml(1149, record_id, seconds, [("Param1", "kim"), ("Param2", "CORP"), ("Param3", "10.0.0.5")], source=RDP_RCM)
+
+        events = [authenticated(1, 0), session(21, 1, 5), authenticated(2, 3600), session(25, 2, 3605)]
+        self.assertNotIn("rdp.pairing_mismatch", run_rows({"eventlog": collect_events(events)})[0])
+        flags, _ = run_rows({"eventlog": collect_events([*events, authenticated(3, 9000)])})
+        self.assertEqual({flag["evidence"]["event_id"] for flag in flags["rdp.pairing_mismatch"]}, {"1149"})
+
     def test_credentials_for_another_server_are_not_the_rdp_logon(self) -> None:
         """MS event 4648: TargetServerName / TargetInfo name the server the credentials were used for (TERMSRV/host for RDP)."""
         client = event_xml(1024, 1, 0, [("Name", "Server Name"), ("Value", "srv01.corp.example"), ("CustomLevel", "Info")], source=RDP_CLIENT)

@@ -67,7 +67,7 @@ class RdpExternalAddress(Rule):
 
 @register("rdp.pairing_mismatch")
 class PairingMismatch(Rule):
-    """1149 (network authentication) without a session 21 for the user within ``window_seconds``, or 21 without 1149."""
+    """1149 (network authentication) without a session 21 (or reconnect 25) for the user within ``window_seconds``, or 21 without 1149."""
 
     selector = EVENTLOG
 
@@ -75,17 +75,18 @@ class PairingMismatch(Rule):
         super().__init__(params)
         self.auth: list[tuple[dt.datetime, RowRef, str, str]] = []
         self.sessions: list[tuple[dt.datetime, RowRef, str, str]] = []
+        self.reconnects: list[tuple[dt.datetime, RowRef, str, str]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         event_id = row.event_id()
         channel = row.channel()
         if event_id == "1149" and channel == RCM_CHANNEL:
             bucket = self.auth
-        elif event_id == "21" and channel == LSM_CHANNEL:
+        elif event_id in {"21", "25"} and channel == LSM_CHANNEL:
             ip = rdp_ip(row)
             if not ip:
                 return None  # console (LOCAL) session: no network authentication expected
-            bucket = self.sessions
+            bucket = self.sessions if event_id == "21" else self.reconnects
         else:
             return None
         moment = row.time("timestamp", "time_created")
@@ -99,7 +100,7 @@ class PairingMismatch(Rule):
         window = dt.timedelta(seconds=float(self.param("window_seconds", 120)))
         sessions_by_user: dict[str, list[dt.datetime]] = defaultdict(list)
         auth_by_user: dict[str, list[dt.datetime]] = defaultdict(list)
-        for moment, _ref, user, _ip in self.sessions:
+        for moment, _ref, user, _ip in (*self.sessions, *self.reconnects):
             sessions_by_user[user].append(moment)
         for moment, _ref, user, _ip in self.auth:
             auth_by_user[user].append(moment)
