@@ -564,7 +564,7 @@ def build_native_evtx_event_record(
         context.bump("fallback_record_count")
         if decode_error:
             context.bump("decode_error_count")
-        fields = _token_scan_record_fields(context, candidate, chunk, chunk_header)
+        fields = _token_scan_record_fields(context, candidate, chunk)
     binxml = fields.binxml
     binxml_status = str(binxml.get("status") or NATIVE_EVTX_BINXML_STATUS)
     system_fields = fields.promoted["system_fields"]
@@ -758,12 +758,11 @@ def _token_scan_record_fields(
     context: NativeEvtxFileContext,
     candidate: NativeEvtxRecordCandidate,
     chunk: bytes | None,
-    chunk_header: Mapping[str, object] | None,
 ) -> _NativeRecordFields:
     """Fields of a record its chunk decoder could not read: BinXML token scan plus recovered strings."""
     payload = candidate.record_blob[EVTX_RECORD_HEADER_SIZE:]
     binxml = parse_native_evtx_binxml(payload)
-    chunk_data, relative = _record_chunk(context, candidate.offset, chunk, chunk_header)
+    chunk_data, relative = _record_chunk(context, candidate.offset, chunk)
     system_decode = (
         decode_evtx_system_section(chunk_data, relative, template_cache=context.legacy_template_cache)
         if chunk_data and relative >= 0
@@ -793,17 +792,17 @@ def _token_scan_record_fields(
     )
 
 
-def _record_chunk(
-    context: NativeEvtxFileContext, offset: int, chunk: bytes | None, chunk_header: Mapping[str, object] | None
-) -> tuple[bytes, int]:
-    """``(chunk bytes, record offset in the chunk)``; a record outside any chunk gets its 64 KiB slot."""
-    if chunk is not None:
-        return chunk, offset - int(chunk_header.get("chunk_offset") or 0) if chunk_header else -1
+def _record_chunk(context: NativeEvtxFileContext, offset: int, chunk: bytes | None) -> tuple[bytes, int]:
+    """``(chunk bytes, record offset in the chunk)``; a record outside any chunk gets its 64 KiB slot.
+
+    Template offsets are chunk-relative, so moving to another chunk empties the template cache."""
     if offset < EVTX_FILE_HEADER_SIZE:
         return b"", -1
     chunk_offset = EVTX_FILE_HEADER_SIZE + ((offset - EVTX_FILE_HEADER_SIZE) // EVTX_CHUNK_SIZE) * EVTX_CHUNK_SIZE
     if chunk_offset != context.legacy_chunk_offset:
-        context.legacy_chunk_data = bytes(context.blob[chunk_offset : chunk_offset + EVTX_CHUNK_SIZE])
+        context.legacy_chunk_data = (
+            chunk if chunk is not None else bytes(context.blob[chunk_offset : chunk_offset + EVTX_CHUNK_SIZE])
+        )
         context.legacy_chunk_offset = chunk_offset
         context.legacy_template_cache = {}
     return context.legacy_chunk_data, offset - chunk_offset

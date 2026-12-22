@@ -466,6 +466,19 @@ def direct_payload(chunk: Chunk, tree: El) -> Callable[[int], bytes]:
     return lambda position: b"\x0f\x01\x01\x00" + encode_element(tree, position + 4, chunk.names) + b"\x00"
 
 
+def undecodable_chunk(record_id: int, when: int, channel: str, *event_data: object) -> bytes:
+    """One record the chunk decoder rejects (a 1-byte UInt16 value) but whose template definition reads.
+
+    Chunks built with channel names of equal length place their templates at the same chunk offset."""
+    system = el("System", children=[el("Channel", children=[Text(channel)]), el("Task", children=[Sub(0, 0x06)])])
+    tree = el("Event", children=[system, el("EventData", children=event_data)])
+    chunk = Chunk()
+    values = [(0x06, b"\x01")]
+    if not chunk.add(record_id, when, lambda position: b"\x0f\x01\x01\x00" + chunk.instance(position + 4, "undecodable", tree, values)):
+        raise RuntimeError("event larger than a chunk")
+    return chunk.finish()
+
+
 # -- event families -----------------------------------------------------------------
 KOREAN_USERS = ("진료실1$", "관리자", "홍길동", "원격PC", "사용자😀")
 
@@ -969,6 +982,12 @@ def build_edge_corpus() -> dict[str, bytes]:
     corpus["inline-names.evtx"] = file_bytes([chunk.finish()])
     corpus["descriptor-index-error.evtx"] = file_bytes([descriptor_index_error_chunk(when)])
     corpus["header-only.evtx"] = file_bytes([])
+
+    # 6. Records only the token scan reads: one template offset in several chunks, a slot whose
+    #    chunk signature is lost, and a definition token the definition walk does not support.
+    undecodable = [undecodable_chunk(7000 + index, when, channel) for index, channel in enumerate(("Alpha", "Bravo", "Delta"))]
+    undecodable[1] = bytes(8) + undecodable[1][8:]
+    corpus["undecodable-records.evtx"] = file_bytes([*undecodable, undecodable_chunk(7003, when, "Gamma", CharRef(0x41))])
     return corpus
 
 
