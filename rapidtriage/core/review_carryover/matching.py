@@ -12,7 +12,7 @@ from ..artifact_profiles import (
     PROFILE_REF_KEY,
     PROFILES_PAYLOAD_KEY,
     expand_profile,
-    iter_payload_records,
+    read_payload_record,
 )
 from ..case import (
     CASE_SOURCE_EXTRA_ROWS,
@@ -195,7 +195,7 @@ def _matches_indexed_artifact(
         stored.pop(ARTIFACT_LOCATOR_KEY, None)
         payload = rows.payload(path)
         index = int(pointer.rsplit("/", 1)[1])
-        raw = next(iter_payload_records(payload, expand=False, offset=index, limit=1), None)
+        raw = read_payload_record(payload, index, expand=False)
         if raw is None:
             return False
         profiles = payload.get(PROFILES_PAYLOAD_KEY)

@@ -21,11 +21,13 @@ try:
 
     from rapidtriage.api.app import json_rows
     from rapidtriage.api.app.derived_graph import read_sample_rows
+    from rapidtriage.api.app.jsonl_records import iter_artifact_records
     from rapidtriage.api.app.memory_sources import RunRows, check_source, memory_sources
     from rapidtriage.api.app.routes_ioc import build_ioc_router
     from rapidtriage.api.app.routes_review_tools.row_context import (
         files_with_same_content,
     )
+    from rapidtriage.core.case import CaseBookmarkError, resolve_case_source_row
     from rapidtriage.core.jobs import RunJobStore
     from tests.search_index_fixture import build_fixture_run
 
@@ -107,6 +109,30 @@ class CitedRowTests(_RunCase):
         records.write_bytes(lines[0] + lines[1][:40] + b"\n" + lines[2])
         self.assertIsNone(self.rows().read("artifacts", "windows-registry", "/artifacts/1"))
         self.assertEqual(self.rows().read("artifacts", "windows-registry", "/artifacts/2")["details"]["vendor"], "SanDisk")
+
+    def test_notes_and_bookmarks_number_rows_like_the_grid(self) -> None:
+        """Numbering rule of ``jsonl_records``: only ``{`` lines take an index, whatever else the file holds."""
+        records = self.dir / "artifacts" / "rapidtriage-artifacts-windows-registry.jsonl"
+        output = records.with_suffix(".json")
+        payload = json.loads(output.read_text(encoding="utf-8"))
+        first, *rest = records.read_bytes().splitlines(keepends=True)
+        for name, damage in (
+            ("line fragment", b'"x": 1}\n'),
+            ("other JSON", b"[1, 2]\n\n3\n"),
+            ("record that is not UTF-8", b'{"path": "\xff"}\n'),
+            ("cut record", b'{"path": "a\n'),
+        ):
+            records.write_bytes(first + damage + b"".join(rest))
+            grid = list(iter_artifact_records(payload, payload_path=output))
+            self.assertEqual(len(grid), 3)
+            for index, row in grid:
+                with self.subTest(name, index=index):
+                    locator = f"/artifacts/{index}"
+                    self.assertEqual(self.rows().read("artifacts", "windows-registry", locator), row)
+                    self.assertEqual(resolve_case_source_row(payload, source_command="artifacts", source_pointer=locator), row)
+        self.assertIsNone(self.rows().read("artifacts", "windows-registry", "/artifacts/1"))
+        with self.assertRaises(CaseBookmarkError):
+            resolve_case_source_row(payload, source_command="artifacts", source_pointer="/artifacts/1")
 
     def test_rows_a_running_analysis_has_not_flushed_are_not_citable(self) -> None:
         state_path = self.dir / "analyses" / CARVE / "analysis.json"
