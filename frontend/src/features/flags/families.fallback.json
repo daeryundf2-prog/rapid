@@ -1,5 +1,5 @@
 {
- "version": "9f12e70712a0da0f",
+ "version": "383ab80cb55f8d33",
  "families": [
   {
    "id": "sam-account",
@@ -8562,6 +8562,14 @@
      "label": "생성(XMP)",
      "format": "time",
      "ts_kind": "created"
+    },
+    {
+     "key": "iptc_date_created",
+     "label": "생성(IPTC)"
+    },
+    {
+     "key": "iptc_digital_creation_date",
+     "label": "디지털화(IPTC)"
     },
     {
      "key": "xmp_modify_date",
@@ -18377,14 +18385,14 @@
    "family": "archive",
    "grade": "B",
    "label_ko": "파일 목록 암호화 압축",
-   "rationale_ko": "압축 파일 목록 자체가 암호화(EGG, RAR -hp, 7z -mhe): 의도적 은닉. ZIP 중앙 디렉터리 암호화는 확인하지 않음.",
+   "rationale_ko": "압축 파일 목록 자체가 암호화(EGG, RAR -hp, 7z -mhe, PKZIP 중앙 디렉터리 암호화): 의도적 은닉.",
    "false_positive_ko": "보안 관행.",
    "sources": [
     "https://www.elastic.co/guide/en/security/8.19/prebuilt-rule-8-3-3-encrypting-files-with-winrar-or-7z.html",
     "https://pds-ppi.igpp.ucla.edu/volume/PV01_0001/SOFTWARE/SOURCE/ZIP_WARE/APPNOTE.TXT",
     "https://host-aws.elcomsoft.com/presentations/20190504_forensic_anlysis_cryptocontainers_en.pdf"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {}
   },
@@ -19172,7 +19180,7 @@
    "family": "document",
    "grade": "B",
    "label_ko": "매크로·OLE·DDE",
-   "rationale_ko": "vbaProject.bin·OLE 개체·DDE 존재: 악성 또는 자동화. OLE 개체는 OOXML·DOC·XLS에서, DDE는 OOXML에서만 확인.",
+   "rationale_ko": "vbaProject.bin·OLE 개체·DDE 존재: 악성 또는 자동화. OLE 개체는 OOXML·ODF·DOC·XLS에서, DDE는 OOXML·ODF·DOC에서 확인하고 XLS·PPT의 DDE는 확인하지 않음.",
    "false_positive_ko": "업무 매크로, 문서에 넣은 표·수식 개체. 한컴이 모든 HWPX에 넣는 기본 스크립트(Scripts/headerScripts.js·sourceScripts.js)는 제외.",
    "sources": [
     "https://learn.microsoft.com/en-us/previous-versions/office/developer/sharepoint-2007/bb447589(v=office.12)",
@@ -19180,7 +19188,7 @@
     "https://learn.microsoft.com/en-us/windows/win32/stg/implementing-the-summary-information-property-set",
     "https://api-reference.pdf-tools.com/pdfsdk/1.20/dotnet/html/T_PdfTools_Pdf_Metadata.htm"
    ],
-   "version": 3,
+   "version": 4,
    "status": "verified",
    "params": {
     "ignored_script_paths": [
@@ -19284,7 +19292,7 @@
    "family": "document",
    "grade": "C",
    "label_ko": "변경 추적 작성자 다수",
-   "rationale_ko": "변경 추적·메모 작성자가 여럿이거나 작성자와 다른 이름: 협업·타인 개입. OOXML 문서에서만 확인.",
+   "rationale_ko": "변경 추적·메모 작성자가 여럿이거나 작성자와 다른 이름: 협업·타인 개입. OOXML과 ODF 문서에서만 확인.",
    "false_positive_ko": "정상 검토.",
    "sources": [
     "https://learn.microsoft.com/en-us/previous-versions/office/developer/sharepoint-2007/bb447589(v=office.12)",
@@ -19292,7 +19300,7 @@
     "https://learn.microsoft.com/en-us/windows/win32/stg/implementing-the-summary-information-property-set",
     "https://api-reference.pdf-tools.com/pdfsdk/1.20/dotnet/html/T_PdfTools_Pdf_Metadata.htm"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "min_authors": 3
@@ -20415,14 +20423,14 @@
    "family": "media-image",
    "grade": "C",
    "label_ko": "메타데이터 날짜 충돌",
-   "rationale_ko": "EXIF 원본/디지털화·XMP 날짜가 서로 다름: 후처리·동기화 도구 개입. IPTC 날짜는 수집하지 않음.",
+   "rationale_ko": "EXIF 원본/디지털화·XMP·IPTC 날짜가 서로 다름: 후처리·동기화 도구 개입. XMP와 IPTC는 JPEG과 PSD에서만 읽음.",
    "false_positive_ko": "MWG 규칙을 적용하는 도구.",
    "sources": [
     "https://exiftool.org/TagNames/EXIF.html",
     "https://exiftool.org/forum/index.php?msg=85494",
     "https://exiftool.org/TagNames/Composite.html"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "tolerance_minutes": 1
@@ -20717,7 +20725,7 @@
    "family": "mobile",
    "grade": "C",
    "label_ko": "연락처에 없는 반복 상대",
-   "rationale_ko": "연락처에 없는 번호와 통화·문자가 임계값 이상: 은닉 연락.",
+   "rationale_ko": "같은 추출물의 연락처에 없는 번호와 통화·문자가 임계값 이상: 은닉 연락.",
    "false_positive_ko": "일반 사업자 번호.",
    "sources": [
     "https://theapplewiki.com/wiki/ITunes_Backup",
@@ -20725,7 +20733,7 @@
     "https://www.magnetforensics.com/blog/android-messaging-forensics-sms-mms-and-beyond/",
     "https://epochconverter.com/coredata"
    ],
-   "version": 1,
+   "version": 2,
    "status": "verified",
    "params": {
     "min_calls": 5
@@ -20736,7 +20744,7 @@
    "family": "mobile",
    "grade": "C",
    "label_ko": "통화·문자 급증",
-   "rationale_ko": "짧은 시간에 통화·문자가 임계값 이상(사건 시간대 지정 시 그 안): 연관 정황.",
+   "rationale_ko": "한 추출물에서 짧은 시간에 통화·문자가 임계값 이상(사건 시간대 지정 시 그 안): 연관 정황.",
    "false_positive_ko": "우연.",
    "sources": [
     "https://theapplewiki.com/wiki/ITunes_Backup",
@@ -20744,7 +20752,7 @@
     "https://www.magnetforensics.com/blog/android-messaging-forensics-sms-mms-and-beyond/",
     "https://epochconverter.com/coredata"
    ],
-   "version": 2,
+   "version": 3,
    "status": "verified",
    "params": {
     "window_minutes": 30,
@@ -20788,7 +20796,7 @@
    "family": "mobile",
    "grade": "C",
    "label_ko": "평소 반경 밖 위치",
-   "rationale_ko": "위치가 전체 중앙 위치에서 임계 반경 밖: 동선 단서.",
+   "rationale_ko": "위치가 그 추출물의 중앙 위치에서 임계 반경 밖: 동선 단서.",
    "false_positive_ko": "위치 오차, 여행.",
    "sources": [
     "https://theapplewiki.com/wiki/ITunes_Backup",
@@ -20796,7 +20804,7 @@
     "https://www.magnetforensics.com/blog/android-messaging-forensics-sms-mms-and-beyond/",
     "https://epochconverter.com/coredata"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "min_points": 20,
@@ -20833,7 +20841,7 @@
     "https://www.magnetforensics.com/blog/android-messaging-forensics-sms-mms-and-beyond/",
     "https://epochconverter.com/coredata"
    ],
-   "version": 1,
+   "version": 2,
    "status": "provisional",
    "params": {
     "gap_days": 180

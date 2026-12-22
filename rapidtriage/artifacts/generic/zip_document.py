@@ -42,6 +42,8 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
                 family = suffix.lstrip(".")
                 container = "odf-zip"
                 encryption = zip_manifest_encryption(archive, names, unreadable_parts)
+                if not encryption.get("encrypted"):
+                    content = odf_content_facts(archive, names, unreadable_parts)
             elif suffix == ".hwpx" or any(name.lower().startswith("contents/") for name in names):
                 props = extract_hwpx_properties(archive, names, unreadable_parts)
                 field_map = OOXML_TOP_LEVEL_KEYS
@@ -346,9 +348,45 @@ def ooxml_content_facts(
         for name, attributes in relationships
         if str(attributes.get("Type") or "").endswith("/oleObject") and str(attributes.get("TargetMode") or "").lower() != "external"
     }
-    facts: dict[str, object] = {"ole_object_count": len(objects), "dde_present": dde}
+    return _content_facts(len(objects), dde, tracked, commented, not_read)
+
+
+ODF_CONTENT_PARTS = ("content.xml", "styles.xml")
+ODF_CHANGE_AUTHOR_RE = re.compile(rb"<(?:[\w.-]+:)?change-info(?:\s[^<>]*)?>\s*<(?:[\w.-]+:)?creator(?:\s[^<>]*)?>([^<]*)<()")
+ODF_ANNOTATION_AUTHOR_RE = re.compile(rb"<(?:[\w.-]+:)?annotation(?:\s[^<>]*)?>\s*<(?:[\w.-]+:)?creator(?:\s[^<>]*)?>([^<]*)<()")
+ODF_OLE_OBJECT_RE = re.compile(rb"<(?:[\w.-]+:)?object-ole[\s/>]")
+ODF_DDE_RE = re.compile(rb"<(?:[\w.-]+:)?(?:dde-connection-decl|dde-source)[\s/>]")
+
+
+def odf_content_facts(archive: zipfile.ZipFile, names: set[str], unreadable_parts: list[str]) -> dict[str, object]:
+    """Authors of tracked changes and comments, OLE objects and DDE sources (ODF 1.3 part 3: 5.5, 9.9, 10.4.6, 14.1, 14.3, 14.6)."""
+    tracked: list[str] = []
+    commented: list[str] = []
+    objects = 0
+    dde = False
+    not_read: list[str] = []
+    for name in ODF_CONTENT_PARTS:
+        if name not in names:
+            continue
+        if archive.getinfo(name).file_size > CONTENT_PART_MAX_BYTES:
+            not_read.append(name)
+            continue
+        data = read_part(archive, name, unreadable_parts)
+        if data is None:
+            continue
+        tracked.extend(_attribute_values(ODF_CHANGE_AUTHOR_RE, data))
+        commented.extend(_attribute_values(ODF_ANNOTATION_AUTHOR_RE, data))
+        objects += sum(1 for _ in ODF_OLE_OBJECT_RE.finditer(data))
+        dde = dde or ODF_DDE_RE.search(data) is not None
+    return _content_facts(objects, dde, tracked, commented, not_read)
+
+
+def _content_facts(
+    objects: int, dde: bool, tracked: Sequence[str], commented: Sequence[str], not_read: list[str]
+) -> dict[str, object]:
+    facts: dict[str, object] = {"ole_object_count": objects, "dde_present": dde}
     for key, values in (("tracked_change_authors", tracked), ("comment_authors", commented)):
-        unique = unique_values(values)
+        unique = unique_values(list(values))
         if unique:
             facts[key] = unique[:AUTHOR_NAME_LIMIT]
     if not_read:
