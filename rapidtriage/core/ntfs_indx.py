@@ -165,8 +165,12 @@ def parse_index_entry(
     The gate is deliberately strict for slack: random bytes trivially look like
     an entry header, so a candidate must carry four plausible FILETIMEs, a known
     namespace, a non-zero parent reference and a printable name whose length
-    fits the region.
+    fits the region. An entry of the used area is named by the node itself: an
+    unusual time, size or name character is a warning there, not a reason to
+    leave the file out.
     """
+    lenient = region == "allocated"
+    warnings: list[str] = []
     end = min(len(data), limit if limit is not None else len(data))
     if offset + ENTRY_HEADER_SIZE + FILE_NAME_HEADER_SIZE > end:
         return None, "entry-past-end-of-buffer"
@@ -180,10 +184,14 @@ def parse_index_entry(
         return None, "parent-reference-zero"
     times = struct.unpack_from("<QQQQ", data, key + 8)
     if not all(_filetime_plausible(value) for value in times):
-        return None, "filetime-implausible"
+        if not lenient:
+            return None, "filetime-implausible"
+        warnings.append("filetime-implausible")
     allocated_size, file_size = struct.unpack_from("<QQ", data, key + 40)
     if allocated_size >= MAX_PLAUSIBLE_SIZE or file_size >= MAX_PLAUSIBLE_SIZE:
-        return None, "size-field-implausible"
+        if not lenient:
+            return None, "size-field-implausible"
+        warnings.append("size-field-implausible")
     file_attributes = int.from_bytes(data[key + 56 : key + 60], "little")
     name_length = data[key + 64]
     namespace = data[key + 65]
@@ -194,14 +202,19 @@ def parse_index_entry(
     name_end = key + FILE_NAME_HEADER_SIZE + 2 * name_length
     if name_end > end:
         return None, "name-past-end-of-buffer"
-    try:
-        file_name = data[key + FILE_NAME_HEADER_SIZE : name_end].decode("utf-16le")
-    except UnicodeDecodeError:
-        return None, "name-not-utf16"
-    if not file_name or any(not char.isprintable() for char in file_name):
-        return None, "name-control-characters"
-    if any(char in ILLEGAL_NAME_CHARS for char in file_name):
-        return None, "name-illegal-characters"
+    name_bytes = data[key + FILE_NAME_HEADER_SIZE : name_end]
+    file_name = name_bytes.decode("utf-16le", errors="replace")
+    name_issue = (
+        "name-not-utf16" if file_name.encode("utf-16le") != name_bytes
+        else "name-control-characters" if any(not char.isprintable() for char in file_name)
+        # WHY: Record format: a POSIX name can hold every character but NUL and "/".
+        else "name-illegal-characters" if any(char in ("/" if lenient and namespace == 0 else ILLEGAL_NAME_CHARS) for char in file_name)
+        else ""
+    )
+    if name_issue:
+        if not lenient:
+            return None, name_issue
+        warnings.append(name_issue)
     record_number, sequence_number = split_reference(file_reference)
     consumed = max(entry_length if region == "allocated" else 0, name_end - offset)
     return (
@@ -235,7 +248,7 @@ def parse_index_entry(
             "file_size": file_size,
             "file_attributes": file_attributes,
             "directory": bool(file_attributes & FILE_ATTRIBUTE_DIRECTORY),
-            "warnings": [],
+            "warnings": warnings,
         },
         "",
     )
@@ -274,6 +287,8 @@ def _walk_allocated(
             return rows, offset + max(entry_length, ENTRY_HEADER_SIZE)
         if entry_length < ENTRY_HEADER_SIZE or entry_length % SLACK_ALIGNMENT or offset + entry_length > used_end:
             scan.reject(offset, f"allocated-entry-length-invalid:{entry_length}")
+            for row in _carve(buffer, offset + SLACK_ALIGNMENT, used_end, scan):
+                rows.append({**row, "entry_region": "allocated", "warnings": [*row["warnings"], "found-after-damaged-entry"]})
             return rows, used_end
         row, reason = parse_index_entry(buffer, offset, region="allocated", limit=used_end)
         if row is None:
@@ -284,8 +299,8 @@ def _walk_allocated(
     return rows, offset
 
 
-def _carve_slack(buffer: bytes, start: int, end: int, scan: IndxScan) -> list[dict[str, object]]:
-    """Carve former index entries from the node slack, 8-byte aligned."""
+def _carve(buffer: bytes, start: int, end: int, scan: IndxScan) -> list[dict[str, object]]:
+    """Carve index entries from the node slack or from the used area behind a damaged entry, 8-byte aligned."""
     rows: list[dict[str, object]] = []
     offset = start + (-start % SLACK_ALIGNMENT)
     while offset + ENTRY_HEADER_SIZE + FILE_NAME_HEADER_SIZE <= end and len(rows) < MAX_ENTRIES_PER_BUFFER:
@@ -341,10 +356,10 @@ def parse_index_buffer(buffer: bytes, scan: IndxScan) -> list[dict[str, object]]
         # The header cannot say where the used area ends, so nothing is "allocated":
         # the whole node body is carved as slack and every row carries the warning.
         allocated_rows: list[dict[str, object]] = []
-        slack_rows = _carve_slack(data, NODE_HEADER_OFFSET + ENTRY_HEADER_SIZE, len(data), scan)
+        slack_rows = _carve(data, NODE_HEADER_OFFSET + ENTRY_HEADER_SIZE, len(data), scan)
     else:
         allocated_rows, stopped_at = _walk_allocated(data, first, used_end, scan)
-        slack_rows = _carve_slack(data, max(stopped_at, used_end), allocated_end, scan)
+        slack_rows = _carve(data, max(stopped_at, used_end), allocated_end, scan)
 
     for row in (*allocated_rows, *slack_rows):
         row["index_buffer_vcn"] = vcn

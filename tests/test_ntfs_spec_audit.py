@@ -482,5 +482,26 @@ class IndexSlackTests(unittest.TestCase):
         self.assertEqual((former["file_name"], former["deleted_hint"], former["current_file_name"]), ("contract.docx", False, "contract signed.docx"))
 
 
+    def test_live_entries_with_unusual_values_are_listed(self) -> None:
+        """libfsntfs: POSIX names hold ":" and names hold unpaired surrogates; a time can be any FILETIME (1970 from an archive)."""
+        unix_epoch = 116_444_736_000_000_000
+        odd_times = indx.index_entry(70, "from-tar.txt", (unix_epoch, unix_epoch, indx.ALPHA[2], 0))
+        posix = bytearray(indx.index_entry(71, "a:b.txt", indx.ALPHA))
+        posix[0x10 + 65] = 0
+        surrogate = bytearray(indx.index_entry(72, "x?y.txt", indx.ALPHA))
+        struct.pack_into("<H", surrogate, 0x10 + 66 + 2, 0xD800)
+        inventory, *rows = self.rows(indx.index_buffer([odd_times, bytes(posix), bytes(surrogate)]))
+        self.assertEqual([(row["file_name"], row["entry_region"]) for row in rows], [("from-tar.txt", "allocated"), ("a:b.txt", "allocated"), ("x\ufffdy.txt", "allocated")])
+        self.assertEqual((rows[0]["fn_created_at"], rows[0]["fn_accessed_at"]), ("1970-01-01T00:00:00+00:00", ""))
+        self.assertEqual([row["validation_warnings"] for row in rows], [["filetime-implausible"], [], ["name-not-utf16"]])
+        self.assertEqual(inventory["allocated_entry_count"], 3)
+
+    def test_damaged_live_entry_does_not_hide_the_entries_behind_it(self) -> None:
+        damaged = bytearray(indx.index_entry(70, "alpha.docx", indx.ALPHA))
+        struct.pack_into("<H", damaged, 8, 7)
+        _inventory, *rows = self.rows(indx.index_buffer([bytes(damaged), indx.index_entry(71, "bravo.docx", indx.ALPHA), indx.index_entry(72, "charlie.docx", indx.ALPHA)]))
+        self.assertEqual([(row["file_name"], row["entry_region"], row["deleted_hint"]) for row in rows], [("bravo.docx", "allocated", False), ("charlie.docx", "allocated", False)])
+
+
 if __name__ == "__main__":
     unittest.main()
