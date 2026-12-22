@@ -31,8 +31,8 @@ from rapidtriage.api.app import create_app, report_download, routes_reports
 from rapidtriage.api.app.analyses import ANALYSIS_RUNNER
 from rapidtriage.api.app.helpers import REQUEST_TOKEN_ACTOR
 from rapidtriage.api.app.search_index_service import AUTO_INDEX_ENV, SEARCH_HISTORY
-from rapidtriage.core import bundle as bundle_module
 from rapidtriage.core.analysis_state import TERMINAL_STATUSES
+from rapidtriage.core.bundle import builder as bundle_module
 from rapidtriage.core.case_db import open_case_database
 from rapidtriage.core.jobs import RunControlConflict, RunJobStore, RunRequest
 from rapidtriage.core.schema_validation import load_schema, validate
