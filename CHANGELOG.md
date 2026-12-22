@@ -562,6 +562,17 @@
   and empty columns still go to the selection CSV, and a column with an
   active filter or sort is never auto-hidden.
 
+- NTFS timestamp mismatches of operating system and program folders (`Windows`, `Program Files`,
+  `ProgramData` and similar) have their own list, 타임스탬프 불일치(운영체제·프로그램 폴더).
+  Installers and updates keep old creation times there, so on an ordinary PC those rows hid the
+  few that matter. 타임스탬프 불일치 now shows the other files, plus any system file with a wiped
+  or future time. User profiles of Windows XP and of `Windows.old`, the recycle bin and files
+  whose full path is unknown also stay in that list. Creation, modification or access times
+  before 1980 are a new reason, 지워진 시각(1601년 부근), which wiping tools leave behind; for
+  deleted files look in 타임스탬프 불일치(삭제된 레코드). The
+  notable-item rules `ntfs.si_before_fn` and `ntfs.zero_subsecond` no longer flag files in those
+  folders, so check the new list when a system file may have been altered. Finished analyses
+  stay as they were; run the NTFS metadata analysis again to split them.
 - Rust engines are installed and used by default. The EVTX decoder,
   registry hive reader, $MFT/$UsnJrnl parser and E01 extraction default to
   `auto` (`RAPIDTRIAGE_*_ENGINE`, `--eventlog-evtx-engine`,
