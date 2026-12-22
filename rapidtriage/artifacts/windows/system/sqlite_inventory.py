@@ -9,6 +9,11 @@ import sqlite3
 from collections.abc import Mapping
 from pathlib import Path
 
+from ....core.filetime import (
+    filetime_to_datetime,
+    unix_to_datetime,
+    webkit_to_datetime,
+)
 from ....core.sqlite_snapshot import sqlite_snapshot_reference
 from ..._markup import strip_certain_tags
 from ..._shared import mapping_field, read_prefix
@@ -359,25 +364,19 @@ def normalize_sqlite_time_value(value: object) -> dict[str, object]:
 def parse_numeric_timestamp(text: str) -> dict[str, object] | None:
     if not re.fullmatch(r"-?\d+(?:\.\d+)?", text):
         return None
-    try:
-        value = float(text)
-    except ValueError:
-        return None
-    candidates: list[tuple[str, float]] = []
+    # WHY: a FILETIME timestamp has more digits than a float keeps: integers stay integers.
+    value = float(text) if "." in text else int(text)
+    candidates: list[tuple[str, dt.datetime | None]] = []
     if value > 11_644_473_600_000_000:
-        candidates.append(("windows-filetime-100ns", (value - 116_444_736_000_000_000) / 10_000_000))
+        candidates.append(("windows-filetime-100ns", filetime_to_datetime(int(value))))
     if value > 11_644_473_600_000:
-        candidates.append(("webkit-microseconds", (value / 1_000_000) - 11_644_473_600))
+        candidates.append(("webkit-microseconds", webkit_to_datetime(int(value))))
     if value > 1_000_000_000_000:
-        candidates.append(("unix-milliseconds", value / 1_000))
+        candidates.append(("unix-milliseconds", unix_to_datetime(value, unit="ms")))
     if 0 < value < 4_102_444_800:
-        candidates.append(("unix-seconds", value))
-    for parse_status, seconds in candidates:
-        try:
-            moment = dt.datetime.fromtimestamp(seconds, dt.timezone.utc)
-        except (OverflowError, OSError, ValueError):
-            continue
-        if 1970 <= moment.year <= 2100:
+        candidates.append(("unix-seconds", unix_to_datetime(value)))
+    for parse_status, moment in candidates:
+        if moment is not None and 1970 <= moment.year <= 2100:
             return {"iso8601": moment.isoformat(), "parse_status": parse_status}
     return {"iso8601": None, "parse_status": "numeric-out-of-range"}
 
