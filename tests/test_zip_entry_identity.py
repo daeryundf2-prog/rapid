@@ -80,3 +80,20 @@ class ZipEntryIdentityTests(unittest.TestCase):
             _, metadata = build_archived_source_preview(path, entry_name="memo.txt", max_chars=100, hex_bytes=20)
             self.assertEqual(metadata["archive_entry_modified_at"], "2024-05-01T09:30:02")
             self.assertEqual(metadata["archive_entry_modified_at_timezone"], "local-unknown")
+
+    def test_korean_names_written_without_the_utf8_flag(self):
+        """APPNOTE appendix D: without flag bit 11 the name is in the writer's code page; Korean Windows writes cp949."""
+        name = "수사보고서/진술 조서.hwp"
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "explorer.zip"
+            info = zipfile.ZipInfo("X" * len(name.encode("cp949")))
+            with zipfile.ZipFile(path, "w") as archive:
+                archive.writestr(info, "body")
+                archive.writestr("plain.txt", "other")
+            path.write_bytes(path.read_bytes().replace(info.filename.encode(), name.encode("cp949")))
+            page = list_archive_entries(path, offset=0, limit=10, name_contains="보고서")
+            self.assertEqual([(entry["name"], entry["name_encoding"]) for entry in page["entries"]], [(name, "cp949")])
+            located = page["entries"][0]["path"].split("::", 1)[1]
+            self.assertEqual(resolve_archive_entry(path, located).size, 4)
+            everything = list_archive_entries(path, offset=0, limit=10)
+            self.assertEqual([entry["name"] for entry in everything["entries"]], [name, "plain.txt"])

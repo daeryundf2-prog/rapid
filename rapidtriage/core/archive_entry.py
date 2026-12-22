@@ -25,6 +25,7 @@ from .source_reader import (
     find_zip_entry,
     zip_info_modified_at,
 )
+from .zip_names import zip_entry_name
 
 # Largest member served as bytes (the console renders PDFs up to the same size inline).
 ARCHIVE_ENTRY_MAX_BYTES = 256 * 1024 * 1024
@@ -275,7 +276,8 @@ def list_archive_entries(
 ) -> dict[str, object]:
     """A page of the archive's members as the console lists them (central directory only).
 
-    ``name_contains`` (case-insensitive) and ``kind`` filter the **whole** central directory before
+    ``name`` is the decoded member name; ``path`` keeps the name :mod:`zipfile` gives, which the
+    entry routes look up. ``name_contains`` (case-insensitive) and ``kind`` filter the **whole** central directory before
     the page is cut, so a name in a 10,000-member archive is found without paging through it.
     ``kind_counts`` always counts the whole archive, filter or not: that is the "안에 뭐가 있나".
     """
@@ -291,10 +293,11 @@ def list_archive_entries(
     # WHY: zipfile owns the ZIP directory list. Keep only the requested page and counters here,
     # not a second collection proportional to the number of archive members.
     for info in infos:
-        own = entry_kind(info.filename, is_directory=info.is_dir())
+        name, name_encoding = zip_entry_name(info)
+        own = entry_kind(name, is_directory=info.is_dir())
         kind_counts[own] = kind_counts.get(own, 0) + 1
         encrypted_count += bool(info.flag_bits & 0x1)
-        if (wanted and own != wanted) or (needle and needle not in info.filename.lower()):
+        if (wanted and own != wanted) or (needle and needle not in name.lower()):
             continue
         index = matched
         matched += 1
@@ -303,7 +306,8 @@ def list_archive_entries(
         reason = refusal_reason(info)
         entries.append(
             {
-                "name": info.filename,
+                "name": name,
+                "name_encoding": name_encoding,
                 "path": f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{info.filename}",
                 "is_directory": info.is_dir(),
                 "kind": own,
@@ -318,13 +322,14 @@ def list_archive_entries(
             }
         )
     # WHY: a ZIP name may repeat on another page. Count only this page's names to bound memory.
-    counts = {entry["name"]: 0 for entry in entries if entry["openable"]}
+    counts = {entry["path"]: 0 for entry in entries if entry["openable"]}
     if counts:
         for info in infos:
-            if info.filename in counts:
-                counts[info.filename] += 1
+            path = f"{archive_path}{ARCHIVED_SOURCE_SEPARATOR}{info.filename}"
+            if path in counts:
+                counts[path] += 1
         for entry in entries:
-            if counts.get(entry["name"], 0) > 1:
+            if counts.get(entry["path"], 0) > 1:
                 entry.update(openable=False, refusal_reason=AMBIGUOUS_ENTRY_MESSAGE)
     return {
         "path": str(archive_path),
