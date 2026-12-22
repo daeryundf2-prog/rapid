@@ -77,6 +77,13 @@ class ExecutionPrimitiveTests(WebSourceTestCase):
                 spans = webshell_evidence_spans(source, found)
                 self.assertEqual([(span["line_number"], span["column"]) for span in spans], [place])
 
+    def test_a_call_behind_twenty_thousand_characters_is_found(self) -> None:
+        """A source file runs whole; c99 and r57 are longer than 100,000 characters."""
+        details = self.source("<?php\n" + "// filler\n" * 3_000 + "passthru($a);\n", "long.php")
+        self.assertEqual(details["webshell_semantic_profile"]["execution_primitives"], ["passthru"])
+        self.assertEqual(details["webshell_evidence_spans"][0]["line_number"], 3_002)
+        self.assertFalse(details["scan_truncated"])
+
 
 if __name__ == "__main__":
     unittest.main()

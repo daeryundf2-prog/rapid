@@ -13,11 +13,11 @@ from pathlib import Path
 from ....core.audit import compute_sha256
 from ....core.models import ArtifactRecord
 from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
-from ..._shared import mapping_field, stable_json_sha256_lossy
+from ..._shared import mapping_field, read_prefix, stable_json_sha256_lossy
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PARSER_VERSION, PROVIDER_NAME
-from .values import preview_text, source_details
+from .values import decode_text_auto, preview_text, source_details
 from .web_logs import (
     WEB_SOURCE_SUFFIXES,
     build_web_server_log_record,
@@ -30,6 +30,7 @@ from .web_logs import (
     web_request_suspicion_profile,
 )
 
+WEB_SOURCE_READ_LIMIT = 16 * 1024 * 1024
 REQUEST_VALUE = r"\s*\(?\s*request\b"
 # WHY: a web page names ``System.Web`` or binds ``Eval("Title")`` without running anything, so the evidence
 # for an execution primitive is the call, not the word.
@@ -62,7 +63,7 @@ def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRe
 
 
 def build_webshell_candidate(path: Path, root: Path) -> ArtifactRecord:
-    text = preview_text(path, limit=20_000)
+    text = decode_text_auto(read_prefix(path, WEB_SOURCE_READ_LIMIT))
     lowered = text.lower()
     semantic_profile = webshell_semantic_profile(path, text)
     primitives = list(semantic_profile.get("execution_primitives", []))
@@ -116,6 +117,7 @@ def build_webshell_candidate(path: Path, root: Path) -> ArtifactRecord:
             "webshell_report_citation_package_hash": citation_package["manifest_sha256"],
             "risk_score": risk_score,
             "preview": text[:1000],
+            "scan_truncated": stat_result.st_size > WEB_SOURCE_READ_LIMIT,
             "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
             "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
             "coverage_status": "source-rule-triage",
