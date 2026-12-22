@@ -142,6 +142,14 @@ class HeaderTests(unittest.TestCase):
         for size in (256, 255, 254, 25):
             with self.subTest(size=size):
                 self.assertEqual(body_signature(text[:size]), "text")
+        for size in (256, 255, 24):
+            with self.subTest(encoding="cp949", size=size):
+                self.assertEqual(body_signature(("한글 텍스트 본문\r\n" * 20).encode("cp949")[:size]), "text")
+        self.assertEqual(body_signature("똠방각하".encode("cp949")), "text")
+        for fill in (b"\xb0", b"\xa1", b"\x8f\x90"):
+            with self.subTest(fill=fill):
+                self.assertEqual(body_signature(fill * 128), "binary")
+        self.assertEqual(body_signature("한글".encode("cp949") + bytes(range(20))), "binary")
         self.assertEqual(body_signature(b"\x80\x81\x82\x83" * 64), "binary")
         self.assertEqual(body_signature("한글".encode() + bytes(20)), "binary")
 

@@ -314,9 +314,20 @@ def body_signature(head: bytes) -> str:
         codecs.getincrementaldecoder("utf-8")().decode(head)
         first_text_byte = 0x80
     except UnicodeDecodeError:
-        first_text_byte = 0xC0
+        first_text_byte = 0x80 if is_cp949_korean(head) else 0xC0
     printable = sum(1 for byte in head if byte in (9, 10, 13) or 32 <= byte < 127 or byte >= first_text_byte)
     return "text" if printable / len(head) > 0.9 else "binary"
+
+
+def is_cp949_korean(head: bytes) -> bool:
+    """Whether ``head`` is valid CP949/EUC-KR whose characters beyond ASCII are mostly Hangul syllables."""
+    try:
+        text = codecs.getincrementaldecoder("cp949")().decode(head)
+    except UnicodeDecodeError:
+        return False
+    hangul = [char for char in text if "\uac00" <= char <= "\ud7a3"]
+    # WHY: One repeated byte pair is a fill pattern, not evidence of Korean text.
+    return len(set(hangul)) > 1 and 2 * len(hangul) >= sum(1 for char in text if char > "\x7f")
 
 
 def body_profile_from_reader(chunks: Iterator[bytes], size: int) -> dict[str, object]:
