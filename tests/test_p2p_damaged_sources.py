@@ -136,7 +136,7 @@ class TorrentTests(unittest.TestCase):
         """BEP 3: SHA-1 of the substring of the file, not of a re-encoded dictionary (keys here are unsorted, an
         integer has a leading zero, and a nested dictionary has its own ``info`` key)."""
         info = b"d6:pieces20:" + b"\x01" * 20 + b"4:name5:a.bin6:lengthi0042ee"
-        data = b"d3:abcd4:infod4:name3:badee4:info" + info + b"13:creation datei%dee" % DATE
+        data = b"d3:abcd4:infod4:name3:badee4:info" + info + b"13:creation datei%de4:zetad4:infod4:name3:badeee" % DATE
         summary = p2p.torrent_summary(data)
         self.assertEqual(summary["info_hash"], hashlib.sha1(info).hexdigest())
         self.assertEqual((summary["name"], summary["total_size"], summary["torrent_version"], summary["created_at"]), ("a.bin", 42, "v1", INSTANT))

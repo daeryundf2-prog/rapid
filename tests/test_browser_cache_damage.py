@@ -166,14 +166,14 @@ class BlockfileDamageTests(_Temp):
         """disk_format.h: ``long_key`` holds the address of a key too long for the entry; addr.h: file type 0
         is ``f_%06x`` with a 28-bit number."""
         long_url = "https://files.example.test/" + "k" * 1200
-        (self.root / "f_00000a").write_bytes(long_url.encode())
+        (self.root / "f_012345").write_bytes(long_url.encode() + b"/slack")
         meta = pickle(WEBKIT_US, WEBKIT_US + 1_000_000)
-        (self.root / "f_0000ab").write_bytes(meta + b"slack behind the stream")
+        (self.root / "f_0100ab").write_bytes(meta + b"slack behind the stream")
 
         def edit(entry: bytearray) -> None:
-            struct.pack_into("<iI", entry, 32, len(long_url), cfx.ADDR_INITIALIZED | 0xA)
+            struct.pack_into("<iI", entry, 32, len(long_url), cfx.ADDR_INITIALIZED | 0x12345)
             struct.pack_into("<i", entry, 40, len(meta))
-            struct.pack_into("<I", entry, 56, cfx.ADDR_INITIALIZED | 0xAB)
+            struct.pack_into("<I", entry, 56, cfx.ADDR_INITIALIZED | 0x100AB)
 
         self.build(edit=edit)
         entries, result = self.entries()
@@ -235,7 +235,7 @@ class BlockfileDamageTests(_Temp):
         self.build()
         path = self.root / "data_2"
         image = bytearray(path.read_bytes())
-        struct.pack_into("<i", image, 12, 4096)
+        struct.pack_into("<i", image, 12, 256)
         path.write_bytes(bytes(image))
         self.assertTrue(str(self.entries()[0][URL]["headers_status"]).startswith("unparsed:"))
         struct.pack_into("<i", image, 12, 777)

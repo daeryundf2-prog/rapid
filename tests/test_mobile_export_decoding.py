@@ -189,7 +189,7 @@ class AcquisitionRootTests(_Temp):
     def test_android_user_tree_and_ios_folder(self) -> None:
         """Android multi-user: /data/user/<n>/<package>. An iOS backup needs Manifest.db (SQLite) and a companion plist."""
         self.write("dump/data/user/10/com.example.app/databases/a.db", b"x")
-        self.write("dump/data/user/readme/com.example.app/x", b"x")
+        self.write("notes/data/user/readme/com.example.app/x", b"x")
         self.write("ios/Manifest.db", b"SQLite format 3\x00")
         self.write("ios/Info.plist", b"x")
         self.write("fake/Manifest.db", b"not sqlite at all")
@@ -244,6 +244,7 @@ class IosBackupTests(_Temp):
         self.assertEqual((profile["is_full_backup"], profile["snapshot_state"]), (False, "finished"))
         self.assertEqual(profile["top_domains"], [{"domain": "HomeDomain", "file_count": 2}, {"domain": "CameraRollDomain", "file_count": 1}])
         self.assertEqual(profile["category_counts"], {"media": 1, "message-or-chat-store": 1, "other": 1})
+        self.assertEqual(ios_backup.build_ios_backup_scope_profile(rows, {})["top_domains"], profile["top_domains"])
 
 
 class AdbBackupTests(_Temp):

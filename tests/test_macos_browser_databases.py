@@ -95,10 +95,10 @@ class BrowserEpochTests(_Temp):
 
     def test_profile_without_history_keeps_its_storage(self) -> None:
         """Cleared history leaves cookies and web storage behind; the profile must stay visible with its name."""
-        self.sqlite(f"{SUPPORT}/Microsoft Edge/Default/Cookies", "CREATE TABLE cookies (host_key TEXT)")
+        self.sqlite(f"{SUPPORT}/Microsoft Edge/Profile 3/Cookies", "CREATE TABLE cookies (host_key TEXT)")
         (row,) = macos.collect_macos_browsers(self.home)
         self.assertEqual(row.artifact_type, "macos-browser-storage-inventory")
-        self.assertEqual((row.details["browser"], row.details["profile"], row.details["user"]), ("edge", "Default", "sample"))
+        self.assertEqual((row.details["browser"], row.details["profile"], row.details["user"]), ("edge", "Profile 3", "sample"))
 
 
 class SafariTests(_Temp):
@@ -165,6 +165,7 @@ class TccTests(_Temp):
         )
         self.assertEqual([r["allowed"] for r in macos.extract_tcc_rows(new)], [True, False, "", ""])
         self.assertEqual(macos.extract_tcc_rows(new)[0]["indirect_object_identifier"], "com.apple.finder")
+        self.assertIsNot(macos.allowed_from_tcc(auth_value=1, allowed=None), True)  # 1 = unknown
 
     def test_a_denied_request_is_not_scored_as_a_grant(self) -> None:
         denied = {"service": "kTCCServiceScreenCapture", "client": "/bin/sh", "allowed": False}

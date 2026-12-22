@@ -77,6 +77,7 @@ class V8ScalarTests(unittest.TestCase):
         between += b'"\x06sparse' + b"a\x90\x03" + b"N" + struct.pack("<d", 1.0) + b"@\x01\x90\x03"
         between += b'"\x03ref' + b"^\x01" + b'"\x04when' + b"D" + struct.pack("<d", 5.0) + b'"\x04null0' + b'"\x04utf8' + b"S\x03\xea\xb0\x80"
         blob = b"\xff\x0fo" + b'"\x04text"\x05hello' + between + b'"\x06author"\x03Kim' + b"{\x07"
+        self.assertEqual(carving._v8_gap_marks(between, 0, len(between)), [])
         groups = carving.v8_key_objects(blob + b"o" + b'"\x04text"\x05other' + b"{\x01")
         self.assertEqual([group for _position, group in groups], [{"text": "hello", "author": "Kim"}, {"text": "other"}])
 
@@ -182,6 +183,7 @@ class GzipTests(unittest.TestCase):
         self.assertTrue(b"first".startswith(body) and truncated)
         self.assertEqual(inflate(gzip.compress(b"a" * 1000), 10)[::2], (b"a" * 10, True))
         self.assertEqual(inflate(one + two, 5)[::2], (b"first", True))
+        self.assertEqual(inflate(one + two, 7)[::2], (b"firstse", True))
         with self.assertRaises(zlib.error):
             inflate(b"\x1f\x8b\x08" + b"\xff" * 20)
 

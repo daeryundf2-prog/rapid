@@ -80,7 +80,7 @@ class TiffValueTests(unittest.TestCase):
 
     def test_cut_directory_keeps_the_entries_that_are_there(self) -> None:
         data = build_tiff("<", [(0x010F, 2, "ABC"), (0x0110, 2, "XYZ"), (0x0112, 3, [6])])
-        cut = data[: 8 + 2 + 12 * 2 + 5]
+        cut = data[: 8 + 2 + 12 * 2 + 11]
         parsed = tiff.parse_tiff_exif(cut, 0, len(cut))
         self.assertEqual((parsed["fields"], parsed["notes"]), ({"make": "ABC", "model": "XYZ"}, ["ifd0-entries-truncated"]))
 
@@ -273,7 +273,7 @@ class ImageStructureTests(unittest.TestCase):
 
     def test_jpeg_markers_without_length_and_damage(self) -> None:
         """T.81 B.1.1.2: any number of FF fill bytes may precede a marker; RSTn and TEM have no length field."""
-        filled = TINY_JPEG[:2] + b"\xff\xff\xff\x01\xff\xd3" + TINY_JPEG[2:]
+        filled = TINY_JPEG[:2] + b"\xff\xff\x01\xff\xff\xff\xd3" + TINY_JPEG[2:]
         result = structure.jpeg_structure(filled + b"tail")
         self.assertEqual((result["status"], result["image_end_offset"]), ("parsed", len(filled)))
         self.assertEqual(structure.jpeg_structure(TINY_JPEG[:2] + b"\x00\x00\x00\x00")["status"], "marker-sync-lost")
@@ -380,7 +380,7 @@ class AudioAndByteScanTests(unittest.TestCase):
         program = bytearray(b"MZ" + bytes(0x90))
         struct.pack_into("<I", program, 0x3C, 0x80)
         program[0x80:0x84] = b"PE\x00\x00"
-        prefix = bytes(40) + b"MZ" + bytes(100) + bytes(program)
+        prefix = bytes(40) + b"MZ" + bytes(0x3A) + struct.pack("<I", 0x40) + bytes(38) + bytes(program)
         found = byte_scan.embedded_payload_signature_candidates(prefix=prefix, tail=b"", tail_offset=0, image_end_offset=40)
         self.assertEqual([(c["signature"], c["absolute_offset"]) for c in found], [("portable-executable-header", 142)])
         self.assertEqual(byte_scan.embedded_payload_signature_candidates(prefix=prefix, tail=b"", tail_offset=0, image_end_offset=200), [])
