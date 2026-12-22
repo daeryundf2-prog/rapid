@@ -358,7 +358,7 @@ class EmlxTests(unittest.TestCase):
         self.assertEqual(details["body_preview"], "body")
         self.assertEqual(
             details["emlx_container"]["trailer_metadata"],
-            {"flags": 8590195713, "remote-id": {"bytes_hex": "00ff", "length": 2}, "seen": True, "dates": ["2024-03-05T01:02:03"]},
+            {"flags": 8590195713, "remote-id": {"bytes_hex": "00ff", "length": 2}, "seen": True, "dates": ["2024-03-05T01:02:03+00:00"]},
         )
         _message, container = split_emlx(b"%d\n" % len(self.MESSAGE) + self.MESSAGE + trailer[:-30])
         self.assertEqual(container["trailer_format"], "unparsed")

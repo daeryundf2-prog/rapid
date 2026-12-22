@@ -420,7 +420,7 @@ class IosBackupTests(_Temp):
         info = {"Device Name": "시험 폰", "Product Version": "17.1", "Last Backup Date": dt.datetime(2023, 11, 14, 22, 13, 20), "Applications": {}}
         for fmt in (plistlib.FMT_BINARY, plistlib.FMT_XML):
             metadata = ios_backup.load_ios_plist_metadata(self.write("Info.plist", plistlib.dumps(info, fmt=fmt)))
-            self.assertEqual((metadata["device_name"], metadata["product_version"], metadata["last_backup_date"]), ("시험 폰", "17.1", "2023-11-14T22:13:20"))
+            self.assertEqual((metadata["device_name"], metadata["product_version"], metadata["last_backup_date"]), ("시험 폰", "17.1", "2023-11-14T22:13:20+00:00"))
             self.assertEqual(metadata["available_key_count"], 4)
         cut = self.write("Info.plist", plistlib.dumps(info, fmt=plistlib.FMT_BINARY)[:-20])
         self.assertEqual(ios_backup.load_ios_plist_metadata(cut), {})

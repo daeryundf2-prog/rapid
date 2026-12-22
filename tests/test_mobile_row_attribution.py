@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
+import datetime as dt
+import plistlib
 import tempfile
 import unittest
 from pathlib import Path
 
+from rapidtriage.artifacts.email.sources import emlx_trailer_metadata
+from rapidtriage.artifacts.mobile.collector.ios_sources import (
+    collect_ios_plist_metadata,
+)
 from rapidtriage.artifacts.mobile.detect import detect_artifact_type
 from rapidtriage.artifacts.mobile.helpers import normalize_keys
 from rapidtriage.artifacts.mobile.normalize import normalize_mobile_row
@@ -73,6 +79,17 @@ class MobileRowAttributionTests(unittest.TestCase):
         ):
             with self.subTest(change):
                 self.assertEqual(normalized({**sms, **change}, "sms.csv")[1]["direction"], expected)
+
+    def test_property_list_dates_are_utc(self) -> None:
+        """Apple CFBinaryPList.c: a date is seconds since 2001-01-01T00:00:00 GMT; plist DTD: ``<date>`` is ISO 8601 with Z."""
+        written = dt.datetime(2024, 1, 1, 12, 0, 0)
+        for fmt in (plistlib.FMT_BINARY, plistlib.FMT_XML):
+            with self.subTest(fmt):
+                data = plistlib.dumps({"Last Backup Date": written, "Device Name": "x"}, fmt=fmt)
+                path = self.root / "Info.plist"
+                path.write_bytes(data)
+                self.assertEqual(collect_ios_plist_metadata(path).details["timestamp"], "2024-01-01T12:00:00+00:00")
+                self.assertEqual(emlx_trailer_metadata(data)["trailer_metadata"]["Last Backup Date"], "2024-01-01T12:00:00+00:00")
 
 
 if __name__ == "__main__":
