@@ -1,0 +1,220 @@
+"""SQLite source viewer: the row a locator cites, literal filters, resumed searches and WAL headers.
+
+Sources: https://www.sqlite.org/lang_createtable.html#rowid (rowid, WITHOUT ROWID),
+https://www.sqlite.org/lang_expr.html#like (LIKE wildcards), https://www.sqlite.org/fileformat2.html#walformat.
+The ``sqlite3`` library itself writes every database and WAL.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import struct
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+try:
+    from fastapi import HTTPException
+
+    from rapidtriage.api.app.sqlite import (
+        build_sqlite_table_page,
+        search_sqlite_file,
+        sqlite_wal_sidecar_info,
+    )
+
+    HAS_FASTAPI = True
+except ModuleNotFoundError:  # pragma: no cover - optional dependency
+    HAS_FASTAPI = False
+
+# FIPS 180-4 example: SHA-256("abc") starts with these 8 bytes.
+ABC_SHA256_PREFIX = "ba7816bf8f01cfea"
+
+
+@unittest.skipUnless(HAS_FASTAPI, "fastapi is required for the SQLite viewer")
+class _DatabaseCase(unittest.TestCase):
+    def setUp(self) -> None:
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.path = Path(temp.name) / "증거.db"
+
+    def create(self, script: str, table: str = "", rows: list[tuple] | None = None) -> None:
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.executescript(script)
+            if rows:
+                marks = ",".join("?" * len(rows[0]))
+                connection.executemany(f"INSERT INTO {table} VALUES ({marks})", rows)
+            connection.commit()
+
+    def page(self, table: str, **changes: object) -> dict:
+        request = {"offset": 0, "limit": 50, "where_column": None, "where_contains": None, "order_by": None, "descending": False}
+        return build_sqlite_table_page(run_id="r", source_path=self.path, table=table, **{**request, **changes})
+
+    def search(self, *keywords: str, **changes: object) -> tuple[list[dict], bool, dict]:
+        return search_sqlite_file(self.path, list(keywords), **{"limit": 50, "context": 10, **changes})
+
+
+class TablePageTests(_DatabaseCase):
+    def test_page_rows_name_the_rowid_of_the_original_row(self) -> None:
+        """Deleted rows leave gaps: position 3 of the table is not rowid 3, and a filter or order moves positions only."""
+        self.create("CREATE TABLE t (v TEXT)")
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.executemany("INSERT INTO t(rowid, v) VALUES (?, ?)", [(2, "b"), (5, "a"), (9, "keep c"), (2**62, "keep d")])
+            connection.commit()
+
+        def rows(**changes: object) -> list[tuple]:
+            page = self.page("t", **changes)
+            for row in page["rows"]:
+                locator = row["source_viewer_locator"]
+                self.assertEqual((locator["rowid"], locator["row_number"]), (row["rowid"], row["row_number"]))
+            return [(row["row_number"], row["rowid"], row["values"]["v"]) for row in page["rows"]]
+
+        self.assertEqual(rows(offset=1, limit=2), [(2, 5, "a"), (3, 9, "keep c")])
+        self.assertEqual(rows(where_column="v", where_contains="keep"), [(1, 9, "keep c"), (2, 2**62, "keep d")])
+        self.assertEqual(rows(order_by="v", descending=True, limit=2), [(1, 2**62, "keep d"), (2, 9, "keep c")])
+
+    def test_paging_reaches_every_row_once(self) -> None:
+        self.create("CREATE TABLE t (v INTEGER)", "t", [(n,) for n in range(7)])
+        seen: list[int] = []
+        offset: int | None = 0
+        while offset is not None:
+            page = self.page("t", offset=offset, limit=3)
+            seen += [row["values"]["v"] for row in page["rows"]]
+            self.assertEqual(page["pagination"]["total"], 7)
+            offset = page["pagination"]["next_offset"]
+        self.assertEqual(seen, list(range(7)))
+
+    def test_without_rowid_rows_are_cited_by_their_key_in_key_order(self) -> None:
+        self.create(
+            "CREATE TABLE k (note TEXT, minor INTEGER, major TEXT, PRIMARY KEY (major, minor)) WITHOUT ROWID",
+            "k", [("second", 2, "x"), ("first", 1, "x")],
+        )
+        page = self.page("k")
+        self.assertEqual(page["primary_key_columns"], ["major", "minor"])
+        self.assertEqual(
+            [(row["rowid"], row["primary_key_values"], row["values"]["note"]) for row in page["rows"]],
+            [("", {"major": "x", "minor": 1}, "first"), ("", {"major": "x", "minor": 2}, "second")],
+        )
+
+    def test_filter_text_and_identifiers_are_literal(self) -> None:
+        """``%``, ``_`` and ``\\`` are LIKE wildcards or the escape; quotes in evidence names are data, not SQL."""
+        table = 'we"ird; --'
+        self.create('CREATE TABLE "we""ird; --" ("co""l \'x" TEXT)', '"we""ird; --"',
+                    [("100%",), ("100 pct",), ("a_b",), ("axb",), ("C:\\Users",), ("C:Users",)])
+        column = "co\"l 'x"
+        for needle, expected in (("0%", ["100%"]), ("a_b", ["a_b"]), ("C:\\U", ["C:\\Users"]), ("PCT", ["100 pct"])):
+            with self.subTest(needle):
+                page = self.page(table, where_column=column, where_contains=needle)
+                self.assertEqual([row["values"][column] for row in page["rows"]], expected)
+                self.assertEqual(page["pagination"]["total"], len(expected))
+
+    def test_request_cannot_name_sql_or_drop_half_a_filter(self) -> None:
+        self.create("CREATE TABLE t (v TEXT)", "t", [("a",)])
+        for changes, status in (
+            ({"where_column": 'v" OR 1=1 --', "where_contains": "x"}, 400),
+            ({"where_column": "v"}, 400),
+            ({"where_contains": "x"}, 400),
+            ({"order_by": "v; DROP TABLE t"}, 400),
+        ):
+            with self.subTest(changes), self.assertRaises(HTTPException) as raised:
+                self.page("t", **changes)
+            self.assertEqual(raised.exception.status_code, status)
+        with self.assertRaises(HTTPException) as raised:
+            self.page("sqlite_master")
+        self.assertEqual(raised.exception.status_code, 404)
+
+    def test_values_are_shown_by_type_and_a_changed_cell_changes_the_row_hash(self) -> None:
+        self.create("CREATE TABLE t (b BLOB, long TEXT, n)", "t", [(b"abc", "가" * 241, None), (b"", "가" * 240, -2.5)])
+        page = self.page("t")
+        first, second = (row["values"] for row in page["rows"])
+        self.assertEqual(first["b"], f"<blob 3 bytes sha256={ABC_SHA256_PREFIX}>")
+        self.assertEqual((first["long"], first["n"]), ("가" * 240 + "...[truncated]", None))
+        self.assertEqual((second["long"], second["n"]), ("가" * 240, -2.5))
+        before = [row["row_hash"] for row in page["sqlite_table_page_manifest"]["rows"]]
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.execute("UPDATE t SET n = -2.25 WHERE rowid = 2")
+            connection.commit()
+        after = [row["row_hash"] for row in self.page("t")["sqlite_table_page_manifest"]["rows"]]
+        self.assertEqual((before[0] == after[0], before[1] == after[1]), (True, False))
+
+
+class KeywordSearchTests(_DatabaseCase):
+    def test_hit_names_table_column_rowid_and_offset(self) -> None:
+        self.create("CREATE TABLE a (n INTEGER, v TEXT); CREATE TABLE msg (id INTEGER PRIMARY KEY, title TEXT, body TEXT)")
+        with closing(sqlite3.connect(self.path)) as connection:
+            connection.executemany("INSERT INTO msg VALUES (?, ?, ?)", [(10, "x", None), (40, "subject", "보낸 NEEDLE 파일")])
+            connection.commit()
+        matches, truncated, state = self.search("needle")
+        self.assertEqual(
+            [(m["table"], m["column"], m["row_number"], m["rowid"], m["primary_key_values"], m["offset"]) for m in matches],
+            [("msg", "body", 2, 40, {"id": 40}, 3)],
+        )
+        self.assertIn("NEEDLE", matches[0]["snippet"])
+        self.assertEqual((truncated, state["sqlite_scanned_row_count"]), (False, 2))
+
+    def test_resumed_search_neither_loses_nor_repeats_rows(self) -> None:
+        """Both stops (row-scan limit, result limit) continue at the next unread row, across tables."""
+        self.create("CREATE TABLE a (v TEXT); CREATE TABLE b (v TEXT)")
+        with closing(sqlite3.connect(self.path)) as connection:
+            for table, count in (("a", 5), ("b", 3)):
+                connection.executemany(f"INSERT INTO {table} VALUES (?)", [(f"needle {n}",) for n in range(count)])
+            connection.execute("DELETE FROM a WHERE rowid = 2")
+            connection.commit()
+        every = [f"a:{n}" for n in range(1, 5)] + [f"b:{n}" for n in range(1, 4)]
+        lines: list[str] = []
+        state = None
+        for _ in range(len(every)):
+            matches, truncated, found = self.search("needle", limit=2, resume_state=state)
+            lines += [match["line"] for match in matches]
+            state = found["sqlite_resume_state"]
+            if state is None:
+                break
+            self.assertTrue(truncated)
+            self.assertFalse(found["sqlite_full_cursor_scan"])
+        self.assertEqual((lines, state), (every, None))
+
+        self.create("DROP TABLE b")
+        matches, truncated, found = self.search("needle", row_scan_limit=3)
+        self.assertEqual((len(matches), truncated, found["sqlite_truncated_tables"]), (3, True, ["a"]))
+        rest, truncated, _ = self.search("needle", row_scan_limit=3, resume_state=found["sqlite_resume_state"])
+        self.assertEqual(([m["line"] for m in rest], truncated), (["a:4"], False))
+        self.assertEqual([m["rowid"] for m in rest], [5])
+
+    def test_resume_point_of_a_table_that_is_gone_is_not_a_clean_empty_result(self) -> None:
+        self.create("CREATE TABLE a (v TEXT)", "a", [("needle",)])
+        matches, _, state = self.search("needle", resume_state={"table": "gone", "next_row_number": 4})
+        self.assertEqual((matches, state["sqlite_resume_consumed"], state["sqlite_scanned_table_count"]), ([], False, 0))
+
+
+class WalSidecarTests(_DatabaseCase):
+    def test_header_and_frame_count_of_a_real_wal(self) -> None:
+        """WAL file: 32-byte big-endian header, then frames of 24 bytes + one page."""
+        for page_size in (512, 4096, 65536):
+            with self.subTest(page_size), tempfile.TemporaryDirectory() as temp:
+                database = Path(temp) / "live.db"
+                with closing(sqlite3.connect(database)) as connection:
+                    connection.execute(f"PRAGMA page_size = {page_size}")
+                    connection.execute("PRAGMA journal_mode = WAL")
+                    connection.execute("CREATE TABLE t (v)")
+                    connection.execute(f"INSERT INTO t VALUES (zeroblob({min(page_size, 4096) * 200}))")
+                    connection.commit()
+                    frames = connection.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchone()[1]
+                    wal = Path(f"{database}-wal")
+                    salts = struct.unpack(">2I", wal.read_bytes()[16:24])
+                    header = sqlite_wal_sidecar_info(wal)["header"]
+                self.assertEqual(
+                    (header["status"], header["version"], header["page_size"], header["estimated_frame_count"]),
+                    ("parsed", 3007000, page_size, frames),
+                )
+                self.assertEqual((header["salt1"], header["salt2"]), salts)
+
+    def test_cut_or_foreign_header_is_not_reported_as_parsed(self) -> None:
+        wal = self.path.with_name("x.db-wal")
+        wal.write_bytes(struct.pack(">I", 0x377F0682) + bytes(27))
+        self.assertEqual(sqlite_wal_sidecar_info(wal)["header"], {"status": "invalid-short-header", "bytes_read": 31})
+        wal.write_bytes(bytes.fromhex("82067f37") + bytes(28))
+        self.assertEqual(sqlite_wal_sidecar_info(wal)["header"]["status"], "unknown-magic")
+
+
+if __name__ == "__main__":
+    unittest.main()
