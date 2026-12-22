@@ -55,19 +55,16 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
                 container = "zip"
     except (OSError, zipfile.BadZipFile, ValueError):
         return {"analysis_status": "not-a-zip-document", "document_family": suffix.lstrip(".")}
+    metadata = ooxml_normalized_metadata(props, field_map)
     author_candidates = unique_values(
-        [
-            str(props.get(key) or "")
-            for key in ("creator", "lastModifiedBy", "initialCreator", "generator", "company", "manager", "Company", "Manager")
-        ]
+        [str(metadata.get(key) or "") for key in ("author", "last_modified_by", "company", "manager")]
     )
     timestamp_candidates = {
         key: value
         for key, value in props.items()
-        if key.lower() in {"created", "modified", "creationdate", "date", "lastprinted"} and value
+        if value and field_map.get(key) in TIMESTAMP_FIELDS
     }
-    metadata = ooxml_normalized_metadata(props, field_map)
-    risk_flags = document_metadata_risk_flags(author_candidates, macro_paths, external_refs, props)
+    risk_flags = document_metadata_risk_flags(author_candidates, macro_paths, external_refs, metadata)
     if encryption.get("encrypted"):
         risk_flags.append("document-encrypted")
     if unreadable_parts:
@@ -183,6 +180,7 @@ ODF_TOP_LEVEL_KEYS = {
     "generator": "application",
     "editing-cycles": "revision",
 }
+TIMESTAMP_FIELDS = ("created_at", "modified_at", "last_printed_at", "date_string")
 ISO_DURATION_RE = re.compile(r"^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)(?:\.\d+)?S)?$")
 
 
@@ -285,7 +283,7 @@ def document_metadata_risk_flags(
     author_candidates: Sequence[str],
     macro_paths: Sequence[str],
     external_refs: Sequence[Mapping[str, str]],
-    props: Mapping[str, str],
+    metadata: Mapping[str, object],
 ) -> list[str]:
     flags = ["document-metadata-profile"]
     if author_candidates:
@@ -294,6 +292,6 @@ def document_metadata_risk_flags(
         flags.append("document-macro-present")
     if external_refs:
         flags.append("document-external-reference-candidate")
-    if any(str(value).strip() for key, value in props.items() if key.lower() in {"created", "modified"}):
+    if metadata.get("created_at") or metadata.get("modified_at"):
         flags.append("document-timestamp-metadata")
     return flags

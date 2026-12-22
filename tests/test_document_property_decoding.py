@@ -110,6 +110,26 @@ class ZipDocumentTests(unittest.TestCase):
         self.assertEqual(found["timestamps_without_zone"], ["created_at"])
         self.assertEqual((found["total_edit_time_seconds"], found["total_edit_time"], found["revision"]), (93784, "PT26H3M4S", "7"))
 
+    def test_people_and_times_of_odf_and_hwpx_are_candidates(self) -> None:
+        """OpenDocument 1.3 part 3, 4.3.2: initial-creator, creator, creation-date, date and print-date; generator is the
+        program, not a person. OWPML content.hpf: creator, lastsaveby, CreatedDate, ModifiedDate and the date text."""
+        odf = zip_profile(".odt", {"meta.xml": ODF_META})
+        self.assertEqual(odf["author_candidates"], ["\ud64d\uae38\ub3d9", "\uae40\ucca0\uc218"])
+        self.assertEqual(
+            odf["timestamp_candidates"],
+            {"creation-date": "2024-03-04T05:06:07.000000000", "date": "2024-03-05T01:02:03Z", "print-date": "2024-03-06T01:02:03Z"},
+        )
+        hwpx = zip_profile(".hwpx", {"Contents/content.hpf": HWPX_CONTENT})
+        self.assertEqual(hwpx["author_candidates"], ["\ud64d\uae38\ub3d9", "\uae40\ucca0\uc218"])
+        self.assertEqual(
+            hwpx["timestamp_candidates"],
+            {"CreatedDate": "2024-03-04T05:06:07Z", "ModifiedDate": "2024-03-05T01:02:03Z", "date": "2024\ub144 3\uc6d4 4\uc77c \uc6d4\uc694\uc77c \uc624\ud6c4 2:06:07"},
+        )
+        for found in (odf, hwpx):
+            self.assertLessEqual({"document-author-metadata", "document-timestamp-metadata"}, set(found["risk_flags"]))
+        nameless = zip_profile(".odt", {"meta.xml": "<a><generator>LibreOffice/7.4</generator></a>"})
+        self.assertEqual((nameless["author_candidates"], nameless["normalized_metadata"]), ([], {"application": "LibreOffice/7.4"}))
+
     def test_package_encryption_is_read_from_the_manifest(self) -> None:
         """OpenDocument 1.3 part 2, 4.4: an encrypted entry has a manifest:encryption-data element."""
         entry = '<m:manifest xmlns:m="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0"><m:file-entry m:full-path="content.xml">%s</m:file-entry></m:manifest>'
