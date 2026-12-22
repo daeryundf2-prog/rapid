@@ -38,7 +38,7 @@ export function reviewCount(review: ReviewCounts | undefined, status: ReviewStat
   if (!review) return undefined;
   if (status === "include-in-report") return review.report_candidates ?? 0;
   const own = review.by_status?.[status] ?? 0;
-  // The case DB also stores "not-relevant"; every row and filter shows it as 제외.
+  // WHY: evidence rows stored as "not-relevant" are shown and filtered as 제외.
   return status === "excluded" ? own + (review.by_status?.["not-relevant"] ?? 0) : own;
 }
 

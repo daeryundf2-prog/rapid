@@ -162,7 +162,7 @@ def recorded_source_handling(store: RunJobStore, run_id: str, workspace: CaseWor
                     workspace.intake.get_evidence(str(snapshot["case_id"]), str(snapshot["evidence_citation_id"]))
                 )
         except (CaseDatabaseError, sqlite3.Error, OSError):
-            pass  # the report then prints the check as not recorded
+            pass  # WHY: the report then prints the evidence hash check as not recorded.
     return handling
 
 

@@ -33,7 +33,7 @@ from .base import GRADES
 CATALOG_DIR = Path(__file__).with_name("catalog")
 RULE_ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]*\.[a-z0-9_]+$")
 FAMILY_ID_PATTERN = re.compile(r"^[a-z][a-z0-9-]*$")
-#: ``unsupported``: no collector reads the value the rule compares, so the rule is never evaluated.
+# WHY: ``unsupported`` means that no evidence collector reads the value the rule compares.
 STATUSES = ("verified", "provisional", "unsupported")
 COLUMN_KEYS = frozenset(
     {"key", "label", "format", "ts_kind", "width", "aliases", "semantic", "semantic_when", "derive", "value_labels"}

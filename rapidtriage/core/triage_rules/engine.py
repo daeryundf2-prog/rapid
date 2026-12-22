@@ -712,7 +712,7 @@ def _write_outputs(
         # WHY: evidence rows a rule left out of its comparison are stated, not hidden.
         "rule_limits": dict(ctx.shared.get("rule_limits") or {}),
         "rule_errors": dict(errors),
-        # Rules that judged nothing in this run: no hit of theirs is no result.
+        # WHY: a rule without evidence input has no result; no hit of it is not a negative finding.
         "not_evaluated": [dict(entry) for entry in not_evaluated],
         "incident_window": {"start": ctx.incident_start.isoformat() if ctx.incident_start else None, "end": ctx.incident_end.isoformat() if ctx.incident_end else None},
         "params_override": dict(params or {}),

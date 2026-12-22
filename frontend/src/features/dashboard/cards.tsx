@@ -134,7 +134,7 @@ export function CaseNotesCard({ runId, notes }: { runId: string; notes: CaseNote
 
 // --- 케이스 처리 세부 ---------------------------------------------------------
 
-/** Rows one card lists; the rest is counted under the list. */
+/** WHY: evidence rows one card lists; the rest is counted under the list. */
 const ISSUE_LIST_LIMIT = 100;
 
 const PROVIDER_STATUS: Record<string, string> = {

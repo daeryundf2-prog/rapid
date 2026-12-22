@@ -28,7 +28,7 @@ import { typeOptionsFor } from "./typeLabels";
 
 export const STATUS_ORDER: ReviewStatus[] = ["relevant", "needs-review", "excluded", "include-in-report"];
 
-/** Matching rules one list shows; the rest is counted under it. */
+/** WHY: evidence rules one list shows; the rest is counted under it. */
 const RULE_LIST_LIMIT = 40;
 const REVERSED_RANGE_MESSAGE = "시작이 종료보다 늦어 두 시각을 바꿔 적용합니다.";
 

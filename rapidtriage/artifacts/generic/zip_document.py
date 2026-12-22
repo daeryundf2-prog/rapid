@@ -359,7 +359,7 @@ def ooxml_content_facts(
 def _attribute_values(pattern: re.Pattern[bytes], data: bytes) -> list[str]:
     values = (match.group(1) or match.group(2) or b"" for match in pattern.finditer(data))
     names = (html.unescape(value.decode("utf-8", errors="replace")).strip() for value in dict.fromkeys(values))
-    # WHY: Excel writes a threaded comment also as a legacy comment whose author is the record "tc={GUID}", not a name.
+    # WHY: the XLSX format stores a threaded comment also as a legacy comment whose author is "tc={GUID}", not a name.
     return [name for name in names if name and not name.startswith("tc={")]
 
 

@@ -619,7 +619,7 @@ def tree_flags_section(output_dir: Path | None) -> tuple[dict[str, object] | Non
         "total": int(summary.get("flagged_rows") or 0),
         "by_grade": _grade_counts(summary.get("rows_by_best_grade")),
         "by_rule": rules,
-        # ``None``: a flag set from before the engine recorded it.
+        # WHY: ``None`` marks a flag set whose recorded summary has no such field.
         "not_evaluated": not_evaluated if isinstance(summary.get("not_evaluated"), list) else None,
         "policy": [dict(item) for item in policy if isinstance(item, Mapping)] if isinstance(policy, list) else [],
         "versions": dict(summary.get("rule_versions") or {}) if isinstance(summary.get("rule_versions"), Mapping) else {},

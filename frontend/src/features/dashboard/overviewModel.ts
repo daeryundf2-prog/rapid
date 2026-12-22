@@ -226,7 +226,7 @@ export function questionCards(model: readonly TreeModelNode[]): QuestionCard[] {
   });
 }
 
-/** Part of a whole in percent; a part that is neither nothing nor all never reads 0% or 100%. */
+/** WHY: a share of evidence events that is neither nothing nor all must never read 0% or 100%. */
 export function shareText(part: number, total: number): string {
   if (!total || !part) return "0%";
   if (part === total) return "100%";

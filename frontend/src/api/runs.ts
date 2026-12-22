@@ -304,7 +304,7 @@ export interface TreeFlagsSection {
   by_grade?: Partial<Record<"A" | "B" | "C", number>>;
   by_rule?: Record<string, number> | Array<{ id: string; count: number; grade?: string; label?: string }>;
   policy?: Array<{ id: string; label?: string; count: number; note?: string }>;
-  /** Rules that judged nothing in this run and why; null for a flag set from before the server recorded it. */
+  /** WHY: rules without evidence input have no result; null for a flag set from before the server recorded it. */
   not_evaluated?: Array<{
     id: string;
     label?: string;

@@ -6,7 +6,7 @@ import { shareText } from "./overviewModel";
 
 describe("headline numbers against the API data", () => {
   it("counts the stored not-relevant verdict as 제외, so the breakdown adds up to the total", () => {
-    // Source: REVIEW_STATUSES of rapidtriage/core/case.py; toReviewStatus shows both as 제외.
+    // WHY: evidence verdicts, source REVIEW_STATUSES of rapidtriage/core/case.py; toReviewStatus shows both as 제외.
     const review: ReviewCounts = {
       run_id: "r1",
       database: "/o/case.db",

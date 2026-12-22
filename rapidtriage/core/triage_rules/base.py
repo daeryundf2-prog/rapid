@@ -244,7 +244,7 @@ class Rule:
 
     rule_id: ClassVar[str] = ""
     selector: ClassVar[Select] = select()
-    #: Run-wide input the rule cannot judge without: ``incident-window``, ``file-listing`` or ``host-name``.
+    # WHY: evidence input the rule cannot judge without: ``incident-window``, ``file-listing`` or ``host-name``.
     needs: ClassVar[str] = ""
 
     def __init__(self, params: Mapping[str, Any] | None = None) -> None:

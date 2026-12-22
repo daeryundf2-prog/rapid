@@ -27,7 +27,7 @@ export interface FlagsSummary {
   byGrade: Record<Grade, number>;
   rules: FlagRuleCount[];
   policy: Array<{ id: string; label?: string; count: number; note?: string }>;
-  /** Rules that judged nothing in this run; undefined when the flag set does not say. */
+  /** WHY: rules without evidence input; undefined when the flag set does not record them. */
   notEvaluated?: Array<{ id: string; label: string; reason: string }>;
   /** Flag-set provenance (`source.status`: "joined" / "skipped" / "too_large" …). */
   source?: Record<string, unknown>;
@@ -244,7 +244,7 @@ export function flagsSectionNode(tree: RunTree | undefined): TreeModelNode {
   };
 }
 
-/** "판정하지 않은 지표": a rule without input has no result; its absence above does not mean "checked, nothing found". */
+/** WHY: a rule without evidence input has no result; it is not "checked, nothing found". */
 function notEvaluatedNode(entries: NonNullable<FlagsSummary["notEvaluated"]>): TreeModelNode {
   return {
     id: "flags:not-evaluated",

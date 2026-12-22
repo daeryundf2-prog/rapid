@@ -64,7 +64,7 @@ export interface CatalogRule {
   false_positive_ko: string;
   sources: string[];
   version: string | number;
-  /** "unsupported": no collector reads the value the rule compares, so it is never evaluated. */
+  /** WHY: "unsupported" means that no evidence collector reads the value the rule compares. */
   status: "verified" | "provisional" | "unsupported";
   params: Record<string, unknown>;
 }
