@@ -18,6 +18,79 @@ from ..helpers import (
 from ..schema import artifact_data_select_sql, artifact_row_data_json
 
 
+def fts_has_rows(connection: sqlite3.Connection, table: str, case_id: str) -> bool:
+    """True when ``<table>_fts`` indexes any row of the case."""
+    try:
+        row = connection.execute(
+            f"""
+            SELECT 1
+            FROM {table}_fts
+            JOIN {table} ON {table}_fts.rowid = {table}.id
+            WHERE {table}.case_id = ?
+            LIMIT 1
+            """,
+            (case_id,),
+        ).fetchone()
+    except sqlite3.OperationalError:
+        return False
+    return row is not None
+
+
+def _file_match(row: sqlite3.Row, hits: list[str], preview: str, *, from_fts: bool) -> dict[str, object]:
+    return {
+        "source": "files",
+        "citation_id": str(row["citation_id"]),
+        "target_type": "file_record",
+        "target_id": str(row["id"]),
+        "title": Path(str(row["path"])).name,
+        "kind": str(row["extension"] or ""),
+        "path": str(row["path"]),
+        "matched_keywords": hits,
+        "preview": preview,
+        "metadata": {
+            "size_bytes": optional_int(row["size_bytes"]),
+            "modified_at": optional_str(row["modified_at"]),
+            **({"search_backend": "sqlite-fts5"} if from_fts else {}),
+            "source_hashes": {
+                key: str(row[column])
+                for key, column in (("md5", "hash_md5"), ("sha1", "hash_sha1"), ("sha256", "hash_sha256"))
+                if row[column]
+            },
+        },
+    }
+
+
+def _artifact_match(row: sqlite3.Row, data_json: str, hits: list[str], preview: str) -> dict[str, object]:
+    artifact_row = parse_json_object(data_json)
+    return {
+        "source": artifact_match_source(str(row["artifact_type"])),
+        "citation_id": str(row["citation_id"]),
+        "target_type": "artifact",
+        "target_id": str(row["id"]),
+        "title": str(row["title"] or row["artifact_type"]),
+        "kind": str(row["artifact_type"]),
+        "path": artifact_source_path(artifact_row),
+        "matched_keywords": hits,
+        "preview": preview,
+        "metadata": artifact_search_metadata(artifact_row),
+    }
+
+
+def _event_match(row: sqlite3.Row, hits: list[str], preview: str) -> dict[str, object]:
+    return {
+        "source": "timeline",
+        "citation_id": str(row["citation_id"]),
+        "target_type": "event",
+        "target_id": str(row["id"]),
+        "title": str(row["description"] or row["event_type"]),
+        "kind": str(row["event_type"]),
+        "timestamp": str(row["timestamp"]),
+        "path": str(row["target"] or ""),
+        "matched_keywords": hits,
+        "preview": preview,
+    }
+
+
 def search_file_records(
     connection: sqlite3.Connection,
     case_id: str,
@@ -25,7 +98,7 @@ def search_file_records(
     limit: int,
     scan_candidate_limit: int,
 ) -> list[dict[str, object]]:
-    if file_record_fts_has_rows(connection, case_id):
+    if fts_has_rows(connection, "file_record", case_id):
         fts_matches = search_file_records_fts(connection, case_id, keywords, limit)
         if fts_matches:
             return fts_matches[:limit] if limit else fts_matches
@@ -48,48 +121,10 @@ def search_file_records(
         hits = matched_keywords(haystack, keywords)
         if not hits:
             continue
-        matches.append(
-            {
-                "source": "files",
-                "citation_id": str(row["citation_id"]),
-                "target_type": "file_record",
-                "target_id": str(row["id"]),
-                "title": Path(str(row["path"])).name,
-                "kind": str(row["extension"] or ""),
-                "path": str(row["path"]),
-                "matched_keywords": hits,
-                "preview": str(row["path"]),
-                "metadata": {
-                    "size_bytes": optional_int(row["size_bytes"]),
-                    "modified_at": optional_str(row["modified_at"]),
-                    "source_hashes": {
-                        key: str(row[column])
-                        for key, column in (("md5", "hash_md5"), ("sha1", "hash_sha1"), ("sha256", "hash_sha256"))
-                        if row[column]
-                    },
-                },
-            }
-        )
+        matches.append(_file_match(row, hits, str(row["path"]), from_fts=False))
         if limit and len(matches) >= limit:
             break
     return matches
-
-
-def file_record_fts_has_rows(connection: sqlite3.Connection, case_id: str) -> bool:
-    try:
-        row = connection.execute(
-            """
-            SELECT 1
-            FROM file_record_fts
-            JOIN file_record ON file_record_fts.rowid = file_record.id
-            WHERE file_record.case_id = ?
-            LIMIT 1
-            """,
-            (case_id,),
-        ).fetchone()
-    except sqlite3.OperationalError:
-        return False
-    return row is not None
 
 
 def search_file_records_fts(
@@ -128,27 +163,7 @@ def search_file_records_fts(
     for row in rows:
         haystack = " ".join(str(row[key] or "") for key in ("path", "extension", "hash_md5", "hash_sha1", "hash_sha256"))
         matches.append(
-            {
-                "source": "files",
-                "citation_id": str(row["citation_id"]),
-                "target_type": "file_record",
-                "target_id": str(row["id"]),
-                "title": Path(str(row["path"])).name,
-                "kind": str(row["extension"] or ""),
-                "path": str(row["path"]),
-                "matched_keywords": matched_keywords(haystack, keywords),
-                "preview": str(row["snippet"] or row["path"]),
-                "metadata": {
-                    "size_bytes": optional_int(row["size_bytes"]),
-                    "modified_at": optional_str(row["modified_at"]),
-                    "search_backend": "sqlite-fts5",
-                    "source_hashes": {
-                        key: str(row[column])
-                        for key, column in (("md5", "hash_md5"), ("sha1", "hash_sha1"), ("sha256", "hash_sha256"))
-                        if row[column]
-                    },
-                },
-            }
+            _file_match(row, matched_keywords(haystack, keywords), str(row["snippet"] or row["path"]), from_fts=True)
         )
     return matches
 
@@ -160,7 +175,7 @@ def search_artifacts(
     limit: int,
     scan_candidate_limit: int,
 ) -> list[dict[str, object]]:
-    if artifact_fts_has_rows(connection, case_id):
+    if fts_has_rows(connection, "artifact", case_id):
         fts_matches = search_artifacts_fts(connection, case_id, keywords, limit)
         if fts_matches:
             return fts_matches[:limit] if limit else fts_matches
@@ -191,42 +206,10 @@ def search_artifacts_scan(
         hits = matched_keywords(haystack, keywords)
         if not hits:
             continue
-        artifact_row = parse_json_object(data_json)
-        metadata = artifact_search_metadata(artifact_row)
-        matches.append(
-            {
-                "source": artifact_match_source(str(row["artifact_type"])),
-                "citation_id": str(row["citation_id"]),
-                "target_type": "artifact",
-                "target_id": str(row["id"]),
-                "title": str(row["title"] or row["artifact_type"]),
-                "kind": str(row["artifact_type"]),
-                "path": artifact_source_path(artifact_row),
-                "matched_keywords": hits,
-                "preview": str(row["summary"] or row["artifact_type"]),
-                "metadata": metadata,
-            }
-        )
+        matches.append(_artifact_match(row, data_json, hits, str(row["summary"] or row["artifact_type"])))
         if limit and len(matches) >= limit:
             break
     return matches
-
-
-def artifact_fts_has_rows(connection: sqlite3.Connection, case_id: str) -> bool:
-    try:
-        row = connection.execute(
-            """
-            SELECT 1
-            FROM artifact_fts
-            JOIN artifact ON artifact_fts.rowid = artifact.id
-            WHERE artifact.case_id = ?
-            LIMIT 1
-            """,
-            (case_id,),
-        ).fetchone()
-    except sqlite3.OperationalError:
-        return False
-    return row is not None
 
 
 def search_artifacts_fts(
@@ -260,22 +243,13 @@ def search_artifacts_fts(
         return []
     matches = []
     for row in rows:
-        artifact_row = parse_json_object(artifact_row_data_json(row))
-        metadata = artifact_search_metadata(artifact_row)
-        preview = str(row["summary"] or row["snippet"] or row["artifact_type"])
         matches.append(
-            {
-                "source": artifact_match_source(str(row["artifact_type"])),
-                "citation_id": str(row["citation_id"]),
-                "target_type": "artifact",
-                "target_id": str(row["id"]),
-                "title": str(row["title"] or row["artifact_type"]),
-                "kind": str(row["artifact_type"]),
-                "path": artifact_source_path(artifact_row),
-                "matched_keywords": matched_keywords(f"{row['title']} {row['summary']} {row['snippet']}", keywords),
-                "preview": preview,
-                "metadata": metadata,
-            }
+            _artifact_match(
+                row,
+                artifact_row_data_json(row),
+                matched_keywords(f"{row['title']} {row['summary']} {row['snippet']}", keywords),
+                str(row["summary"] or row["snippet"] or row["artifact_type"]),
+            )
         )
     return matches
 
@@ -287,7 +261,7 @@ def search_events(
     limit: int,
     scan_candidate_limit: int,
 ) -> list[dict[str, object]]:
-    if event_fts_has_rows(connection, case_id):
+    if fts_has_rows(connection, "event", case_id):
         fts_matches = search_events_fts(connection, case_id, keywords, limit)
         if fts_matches:
             return fts_matches[:limit] if limit else fts_matches
@@ -307,40 +281,10 @@ def search_events(
         hits = matched_keywords(haystack, keywords)
         if not hits:
             continue
-        matches.append(
-            {
-                "source": "timeline",
-                "citation_id": str(row["citation_id"]),
-                "target_type": "event",
-                "target_id": str(row["id"]),
-                "title": str(row["description"] or row["event_type"]),
-                "kind": str(row["event_type"]),
-                "timestamp": str(row["timestamp"]),
-                "path": str(row["target"] or ""),
-                "matched_keywords": hits,
-                "preview": str(row["description"] or row["target"] or row["event_type"]),
-            }
-        )
+        matches.append(_event_match(row, hits, str(row["description"] or row["target"] or row["event_type"])))
         if limit and len(matches) >= limit:
             break
     return matches
-
-
-def event_fts_has_rows(connection: sqlite3.Connection, case_id: str) -> bool:
-    try:
-        row = connection.execute(
-            """
-            SELECT 1
-            FROM event_fts
-            JOIN event ON event_fts.rowid = event.id
-            WHERE event.case_id = ?
-            LIMIT 1
-            """,
-            (case_id,),
-        ).fetchone()
-    except sqlite3.OperationalError:
-        return False
-    return row is not None
 
 
 def search_events_fts(
@@ -376,22 +320,14 @@ def search_events_fts(
     matches = []
     for row in rows:
         haystack = " ".join(str(row[key] or "") for key in ("event_type", "timestamp", "target", "description", "source"))
-        matches.append(
-            {
-                "source": "timeline",
-                "citation_id": str(row["citation_id"]),
-                "target_type": "event",
-                "target_id": str(row["id"]),
-                "title": str(row["description"] or row["event_type"]),
-                "kind": str(row["event_type"]),
-                "timestamp": str(row["timestamp"]),
-                "path": str(row["target"] or ""),
-                "matched_keywords": matched_keywords(haystack, keywords),
-                "preview": str(row["snippet"] or row["description"] or row["target"] or row["event_type"]),
-                "metadata": {
-                    "timeline_source": str(row["source"] or ""),
-                    "search_backend": "sqlite-fts5",
-                },
-            }
+        match = _event_match(
+            row,
+            matched_keywords(haystack, keywords),
+            str(row["snippet"] or row["description"] or row["target"] or row["event_type"]),
         )
+        match["metadata"] = {
+            "timeline_source": str(row["source"] or ""),
+            "search_backend": "sqlite-fts5",
+        }
+        matches.append(match)
     return matches

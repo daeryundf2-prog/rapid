@@ -16,7 +16,7 @@ from ..fts import case_db_search_index_health
 from ..helpers import stable_payload_sha256
 from ..review import build_review_queue_source_viewer_locator
 from .cursors import case_search_source_requested
-from .records import artifact_fts_has_rows, event_fts_has_rows, file_record_fts_has_rows
+from .records import fts_has_rows
 
 
 def case_table_has_more_than_scan_limit(
@@ -119,7 +119,7 @@ def build_case_search_execution_plan(
         notes=("full-text index over extracted/OCR/document text",),
     )
     file_requested = case_search_source_requested(source_filter, "files")
-    file_uses_fts = file_requested and file_record_fts_has_rows(connection, case_id)
+    file_uses_fts = file_requested and fts_has_rows(connection, "file_record", case_id)
     add_source(
         source="files",
         requested=file_requested,
@@ -130,7 +130,7 @@ def build_case_search_execution_plan(
         notes=("file path/extension/hash metadata search uses FTS5 when file_record_fts rows are present",),
     )
     artifact_requested = case_search_source_requested(source_filter, "artifacts", "indicators")
-    artifact_uses_fts = artifact_requested and artifact_fts_has_rows(connection, case_id)
+    artifact_uses_fts = artifact_requested and fts_has_rows(connection, "artifact", case_id)
     add_source(
         source="artifacts",
         requested=artifact_requested,
@@ -141,7 +141,7 @@ def build_case_search_execution_plan(
         notes=("artifact and indicator rows share this backend; source filters are applied after matching",),
     )
     timeline_requested = case_search_source_requested(source_filter, "timeline")
-    timeline_uses_fts = timeline_requested and event_fts_has_rows(connection, case_id)
+    timeline_uses_fts = timeline_requested and fts_has_rows(connection, "event", case_id)
     add_source(
         source="timeline",
         requested=timeline_requested,
@@ -170,6 +170,33 @@ def build_case_search_execution_plan(
         if search_index_health["status"] == "healthy"
         else "search-index-rebuild-required-before-absence-claims",
     }
+
+
+def _window_match_row(position: int, match: Mapping[str, object]) -> dict[str, object]:
+    source_reference = match.get("source_reference") if isinstance(match.get("source_reference"), Mapping) else {}
+    locator = build_review_queue_source_viewer_locator(match, {})
+    raw_matched_terms = match.get("matched_keywords")
+    matched_terms = raw_matched_terms if isinstance(raw_matched_terms, (list, tuple, set)) else []
+    row_core = {
+        "window_position": position,
+        "source": str(match.get("source") or "unknown"),
+        "target_type": str(match.get("target_type") or ""),
+        "target_id": str(match.get("target_id") or ""),
+        "citation_id": str(match.get("citation_id") or ""),
+        "kind": str(match.get("kind") or ""),
+        "title": str(match.get("title") or match.get("path") or ""),
+        "path": str(match.get("path") or source_reference.get("path") or ""),
+        "matched_keywords": [str(item) for item in matched_terms],
+        "review_status": str((match.get("review") or {}).get("status") or "unreviewed")
+        if isinstance(match.get("review"), Mapping)
+        else "unreviewed",
+        "verification_status": str((match.get("review") or {}).get("verification_status") or "unverified")
+        if isinstance(match.get("review"), Mapping)
+        else "unverified",
+        "source_reference_hash": stable_payload_sha256(source_reference) if source_reference else "",
+        "source_viewer_locator": locator,
+    }
+    return {**row_core, "row_hash": stable_payload_sha256(row_core)}
 
 
 def build_case_search_result_window_manifest(
@@ -210,33 +237,10 @@ def build_case_search_result_window_manifest(
         backend = str(row.get("backend") or "unknown")
         backend_counts[backend] = backend_counts.get(backend, 0) + 1
 
-    match_rows: list[dict[str, object]] = []
-    for index, match in enumerate(returned_matches[:200]):
-        source_reference = match.get("source_reference") if isinstance(match.get("source_reference"), Mapping) else {}
-        locator = build_review_queue_source_viewer_locator(match, {})
-        raw_matched_terms = match.get("matched_keywords")
-        matched_terms = raw_matched_terms if isinstance(raw_matched_terms, (list, tuple, set)) else []
-        row_core = {
-            "window_position": page_offset + index + 1,
-            "source": str(match.get("source") or "unknown"),
-            "target_type": str(match.get("target_type") or ""),
-            "target_id": str(match.get("target_id") or ""),
-            "citation_id": str(match.get("citation_id") or ""),
-            "kind": str(match.get("kind") or ""),
-            "title": str(match.get("title") or match.get("path") or ""),
-            "path": str(match.get("path") or source_reference.get("path") or ""),
-            "matched_keywords": [str(item) for item in matched_terms],
-            "review_status": str((match.get("review") or {}).get("status") or "unreviewed")
-            if isinstance(match.get("review"), Mapping)
-            else "unreviewed",
-            "verification_status": str((match.get("review") or {}).get("verification_status") or "unverified")
-            if isinstance(match.get("review"), Mapping)
-            else "unverified",
-            "source_reference_hash": stable_payload_sha256(source_reference) if source_reference else "",
-            "source_viewer_locator": locator,
-        }
-        match_rows.append({**row_core, "row_hash": stable_payload_sha256(row_core)})
-
+    match_rows = [
+        _window_match_row(position, match)
+        for position, match in enumerate(returned_matches[:200], start=page_offset + 1)
+    ]
     filter_after_retrieval = bool(metadata_filter or review_status or verification_status)
     page_core = {
         "case_id": case_id,
