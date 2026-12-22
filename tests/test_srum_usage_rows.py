@@ -10,11 +10,13 @@ import struct
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
-from rapidtriage.artifacts.windows.execution import collect_srum_dat_inventory
+from rapidtriage.artifacts.windows.execution import collect_srum_dat_inventory, srum_schema_rows
 from tests.test_d19_formats import ESE_PAGE, ese_catalog_entry, ese_page, id_map_row
 from tests.windows_artifact_fixtures import _minimal_ese_database_with_catalog
 
+NETWORK_USAGE = "{973F5D5C-1D90-4944-BE8E-24B94231A174}"
 ENERGY_USAGE_LONG_TERM = "{FEE4E14F-02A9-4550-B5CE-5FA2DA202E37}LT"
 
 
@@ -69,6 +71,19 @@ class SrumUsageRowTests(unittest.TestCase):
         _inventory, rows = collect([self.MAP, (ENERGY_USAGE_LONG_TERM, USAGE_COLUMNS, [usage_row(3, 45292.75, 7, 9)])])
         [row] = [row for row in rows if row["table_name"] == ENERGY_USAGE_LONG_TERM]
         self.assertEqual(row["row_fields"]["AutoIncId"], 3)
+
+    def test_rows_cut_by_the_limit_are_disclosed(self) -> None:
+        tables = [self.MAP, (NETWORK_USAGE, USAGE_COLUMNS, [usage_row(number, 45292.75, 7, 9) for number in range(1, 6)])]
+        with mock.patch.object(srum_schema_rows, "MAX_NATIVE_SRUM_SCHEMA_ROWS", 5):
+            inventory, rows = collect(tables)
+        self.assertEqual(len(rows), 5)
+        self.assertEqual((inventory["schema_row_total"], inventory["schema_row_limit"]), (8, 5))
+        self.assertTrue(inventory["schema_rows_truncated"])
+        self.assertEqual(
+            inventory["schema_row_tables_cut"], [{"table_name": NETWORK_USAGE, "row_count": 5, "emitted_row_count": 2}]
+        )
+        inventory, rows = collect(tables)
+        self.assertEqual((len(rows), inventory["schema_rows_truncated"], inventory["schema_row_tables_cut"]), (8, False, []))
 
 
 if __name__ == "__main__":

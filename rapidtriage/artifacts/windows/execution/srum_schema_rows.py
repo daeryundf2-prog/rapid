@@ -10,10 +10,33 @@ from ..._shared import file_hashes
 from ..common import build_forensic_review
 from ..ese_native import RECORD_STRUCTURE_INVALID, TABLE_CATALOG_INCOMPLETE
 from ..os_account import decode_sid
-from ..srum_ese import iter_srudb_schema_rows
+from ..srum_ese import is_srum_data_table, iter_srudb_schema_rows
 from .constants import MAX_NATIVE_SRUM_SCHEMA_ROWS, PARSER_VERSION, PROVIDER_NAME
 from .srum_evidence import srum_candidate_risk_flags
 from .validation import execution_report_grade_assessment, execution_validation_matrix
+
+
+def srum_schema_row_coverage(catalog: Mapping[str, object]) -> dict[str, object]:
+    """How many decoded table rows become ``srum-schema-row`` records, and which tables the row limit cuts."""
+    remaining = MAX_NATIVE_SRUM_SCHEMA_ROWS
+    total = 0
+    cut: list[dict[str, object]] = []
+    for table in catalog.get("tables") or []:  # type: ignore[attr-defined]
+        name = str(table.get("name") or "")
+        if not is_srum_data_table(name):
+            continue
+        rows = int(table.get("row_count") or 0)
+        emitted = min(rows, remaining)
+        remaining -= emitted
+        total += rows
+        if emitted < rows:
+            cut.append({"table_name": name, "row_count": rows, "emitted_row_count": emitted})
+    return {
+        "schema_row_total": total,
+        "schema_row_limit": MAX_NATIVE_SRUM_SCHEMA_ROWS,
+        "schema_rows_truncated": bool(cut),
+        "schema_row_tables_cut": cut,
+    }
 
 
 def build_srum_schema_row_records(path: Path, inventory_details: Mapping[str, object]) -> Iterable[ArtifactRecord]:
