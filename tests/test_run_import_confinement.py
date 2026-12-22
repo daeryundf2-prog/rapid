@@ -518,7 +518,7 @@ class LegacyImportWriteConfinementTests(_Sandbox):
         write_summary(confined_dir)
         store = RunJobStore(state_path=self.state)
         store.import_completed_run(confined_dir / run_summary_file.RUN_SUMMARY_NAME, owner="operator-a")
-        with mock.patch.object(factory, "ensure_lazy_trees_below") as serve:
+        with mock.patch.object(factory.application, "ensure_lazy_trees_below") as serve:
             with TestClient(create_app(store, auth_token=TOKEN)):
                 pass
         served = [call.args[0] for call in serve.call_args_list]

@@ -32,8 +32,8 @@ from ...core.jobs import RunJobStore
 from ...core.submission import REPORT_MAX_ITEMS
 from .analyses import ACTIVE_STATUSES, ANALYSIS_RUNNER, public_state, run_scope
 from .analysis_kinds import ARTIFACT_EXPORT_KIND
-from .finished_runs import get_finished_job
 from .case_workspace import CaseWorkspace
+from .finished_runs import get_finished_job
 from .helpers import (
     allowed_source_roots,
     default_artifact_export_path,
@@ -45,7 +45,6 @@ from .helpers import (
     get_job,
     get_output_path,
     resolve_request_reviewer,
-    run_not_finished_message,
 )
 from .models import (
     BookmarkCreateRequest,
