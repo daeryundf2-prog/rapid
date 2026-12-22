@@ -1006,6 +1006,26 @@ class MergedFreeCellTests(CollectorTestCase):
         ]
         self.assertEqual(rows, ["First", "Gone", "Second"])
 
+    def test_cells_inside_a_cell_that_was_joined_twice_are_listed(self) -> None:
+        """A cell joined with its right neighbour covers it with its size; its own left neighbour then absorbs both. yarp
+        RegistryRecover.py goes on right after the name of a record: it finds 203,765 records in the COMPONENTS hive of
+        the CFReDS 2015 "Data Leakage Case" PC image, 61,349 of them before this rule."""
+
+        def vk(name: bytes) -> bytes:
+            return b"vk" + struct.pack("<HIIIHH", len(name), 0x80000004, 7, REG_DWORD, 1, 0) + name
+
+        left, middle, right = (self.cell(vk(name), free=True) for name in (b"Left", b"Middle", b"Right"))
+        joined = struct.pack("<i", len(middle) + len(right)) + middle[4:] + right
+        blob = self.with_free_bin(HiveWriter().build(Key("ROOT")), left + joined)
+        for engine in engines():
+            with self.subTest(engine):
+                opened = open_engine(blob, engine)
+                try:
+                    found, _stats = iter_registry_free_cell_candidates(opened)
+                finally:
+                    opened.close()
+                self.assertEqual([item["name"] for item in found], ["Left", "Middle", "Right"])
+
     def test_a_components_hive_lists_a_part_of_its_deleted_cells_and_says_so(self) -> None:
         """CFReDS "Data Leakage Case" (2015) PC image: COMPONENTS has 203,668 deleted cells (yarp: 203,765), all other hives
         about 3,500. Only COMPONENTS is limited; cells with their own free cell come before those of a joined one."""
