@@ -10,6 +10,7 @@ from pathlib import Path
 from .artifact_store import sha256_file
 from .docs import write_result
 
+REPO_ROOT = Path(__file__).resolve().parents[2]
 COMMERCIAL_READINESS_JSON_NAME = "rapidtriage-commercial-readiness.json"
 COMMERCIAL_READINESS_MARKDOWN_NAME = "rapidtriage-commercial-readiness.md"
 KNOWN_ANSWER_TEMPLATE_MARKDOWN_SUFFIX = ".md"
@@ -437,7 +438,7 @@ class CommercialReadinessError(ValueError):
 
 
 def default_backlog_path() -> Path:
-    return Path(__file__).resolve().parents[2] / "docs" / "rapidtriage-commercial-parity-backlog.md"
+    return REPO_ROOT / "docs" / "rapidtriage-commercial-parity-backlog.md"
 
 
 def sha256_json(value: object) -> str:
@@ -1024,7 +1025,6 @@ def validation_evidence_paths_present(dataset: Mapping[str, object], *, manifest
     raw_paths = dataset.get("evidence_paths")
     if not isinstance(raw_paths, list) or not raw_paths:
         return bool(explicit is True)
-    repo_root = Path(__file__).resolve().parents[2]
     for raw_path in raw_paths:
         text = str(raw_path).strip()
         if not text:
@@ -1033,7 +1033,7 @@ def validation_evidence_paths_present(dataset: Mapping[str, object], *, manifest
         candidates = [candidate] if candidate.is_absolute() else [
             Path.cwd() / candidate,
             manifest_path.parent / candidate,
-            repo_root / candidate,
+            REPO_ROOT / candidate,
         ]
         if not any(path.exists() for path in candidates):
             return False
