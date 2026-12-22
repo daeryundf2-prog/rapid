@@ -160,6 +160,11 @@ class ServerLogTests(WebSourceTestCase):
         self.assertEqual((found["first_seen"], found["last_seen"]), ("2026-05-01T09:00:00+00:00", "2026-05-01T09:00:59+00:00"))
         self.assertEqual((len(found["matches"]), found["matches"][0]["source_ip"]), (25, "10.0.0.0"))
 
+    def test_user_agent_of_an_iis_row_is_examined(self) -> None:
+        self.put(self.LOG, W3C_FIELDS + "2026-05-01 09:00:00 10.0.0.9 GET / - 200 WindowsPowerShell/5.1\r\n")
+        (request,) = self.rows()[self.LOG]["parsed_log"]["suspicious_requests"]
+        self.assertEqual(request["risk_flags"], ["powershell", "shell"])
+
 
 if __name__ == "__main__":
     unittest.main()

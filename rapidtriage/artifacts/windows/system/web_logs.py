@@ -319,7 +319,7 @@ def web_log_timeline_sample(row: Mapping[str, str], uri: str, time_profile: Mapp
 def web_request_risk_flags(row: Mapping[str, str], uri: str) -> list[str]:
     query = row.get("cs-uri-query") or ""
     haystack = " ".join(
-        [uri, query, *(row.get(name) or "" for name in ("user_agent", "referer"))]
+        [uri, query, *(row.get(name) or "" for name in ("user_agent", "referer", "cs(User-Agent)", "cs(Referer)"))]
     )
     if "%" in haystack or "+" in haystack:
         haystack = " ".join((haystack, decode_url_for_triage(uri), decode_url_for_triage(query)))
