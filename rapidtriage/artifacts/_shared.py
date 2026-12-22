@@ -32,6 +32,8 @@ SNAPSHOT_MEMORY_LIMIT = 16 * 1024 * 1024
 SNAPSHOT_NO_SCRATCH_MEMORY_LIMIT = 64 * 1024 * 1024
 _SNAPSHOT_CHUNK = 1024 * 1024
 FILETIME_EPOCH = dt.datetime(1601, 1, 1, tzinfo=dt.timezone.utc)
+# WHY: cells beyond the header row are evidence too; csv's own key for them (None) breaks sorted JSON output.
+CSV_EXTRA_FIELDS_KEY = "csv_extra_fields"
 
 
 def file_hashes(path: Path) -> dict[str, str]:

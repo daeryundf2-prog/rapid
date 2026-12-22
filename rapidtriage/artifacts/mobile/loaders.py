@@ -7,6 +7,7 @@ from contextlib import nullcontext
 from pathlib import Path
 from typing import TextIO
 
+from .._shared import CSV_EXTRA_FIELDS_KEY
 from .detect import (
     detect_artifact_type,
 )
@@ -15,18 +16,24 @@ from .helpers import (
 )
 
 
-def load_rows(path: Path, *, stream: TextIO | None = None) -> list[Mapping[str, object]]:
+def load_rows(path: Path, *, stream: TextIO | None = None, errors: list[str] | None = None) -> list[Mapping[str, object]]:
+    """Rows of an export; a CSV that breaks keeps the rows before the break, and the reason goes to ``errors``."""
     suffix = path.suffix.lower()
+    rows: list[Mapping[str, object]] = []
     try:
         source = nullcontext(stream) if stream is not None else path.open(
             "r", encoding="utf-8-sig", errors="replace", newline="" if suffix == ".csv" else None,
         )
         with source as handle:
             if suffix == ".csv":
-                return [dict(row) for row in csv.DictReader(handle) if any((value or "").strip() for value in row.values())]
+                for row in csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY):
+                    extra = row.get(CSV_EXTRA_FIELDS_KEY)
+                    cells = [*row.values(), *extra] if isinstance(extra, list) else row.values()
+                    if any(cell.strip() for cell in cells if isinstance(cell, str)):
+                        rows.append(row)
+                return rows
             if suffix not in {".jsonl", ".ndjson"}:
                 return list(extract_mapping_rows(json.load(handle)))
-            rows: list[Mapping[str, object]] = []
             for line in handle:
                 line = line.strip()
                 if not line:
@@ -43,7 +50,11 @@ def load_rows(path: Path, *, stream: TextIO | None = None) -> list[Mapping[str, 
             # WHY: The collector needs the snapshot read error to report unreadable evidence.
             raise
         return []
-    except (csv.Error, json.JSONDecodeError):
+    except csv.Error as exc:
+        if errors is not None:
+            errors.append(f"csv: {exc}")
+        return rows
+    except json.JSONDecodeError:
         return []
 
 

@@ -75,7 +75,8 @@ class _ExportSnapshot:
             reader = _HashingReader(stream)
             newline = "" if path.suffix.lower() == ".csv" else None
             with io.TextIOWrapper(io.BufferedReader(reader), encoding="utf-8-sig", errors="replace", newline=newline) as text:
-                self.rows = load_rows(path, stream=text)
+                self.read_errors: list[str] = []
+                self.rows = load_rows(path, stream=text, errors=self.read_errors)
             self.hashes = {hasher.name: hasher.hexdigest() for hasher in reader.hashers}
         self.checked_version = self.version
         self.matches = True

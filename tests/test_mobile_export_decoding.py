@@ -7,6 +7,7 @@ AES-256 user salt, checksum salt, PBKDF2 rounds, user IV, master-key blob; one l
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import io
 import json
@@ -194,6 +195,34 @@ class ExportLoadingTests(_Temp):
         """RFC 4180: quoted fields may hold commas, quotes and line breaks. Excel writes a UTF-8 BOM first."""
         path = self.write("sms.csv", "\ufeffsender,text\r\na,\"one, \"\"two\"\"\r\nthree\"\r\n ,\r\nb,last\r\n")
         self.assertEqual(loaders.load_rows(path), [{"sender": "a", "text": 'one, "two"\r\nthree'}, {"sender": "b", "text": "last"}])
+
+    def test_cells_beyond_the_csv_header_are_kept(self) -> None:
+        """Python ``csv.DictReader`` hands surplus cells over as a list; a row of blank cells before one raised
+        AttributeError and ended the export."""
+        path = self.write("sms.csv", "sender,text,date\na,hi,1700000000,more\n,,,tail\n , ,, \nb,yo,1700000000\n")
+        self.assertEqual(loaders.load_rows(path), [
+            {"sender": "a", "text": "hi", "date": "1700000000", "csv_extra_fields": ["more"]},
+            {"sender": "", "text": "", "date": "", "csv_extra_fields": ["tail"]},
+            {"sender": "b", "text": "yo", "date": "1700000000"},
+        ])
+        rows = [r.details for r in collect_mobile_export(path) if r.artifact_type == "mobile-message"]
+        self.assertEqual([r["message_text"] for r in rows], ["hi", "", "yo"])
+        self.assertEqual(rows[0]["raw"]["csvextrafields"], ["more"])
+
+    def test_a_long_csv_field_does_not_lose_the_file(self) -> None:
+        """RFC 4180 sets no field length; Python's csv module stops at 131,072 characters by default."""
+        path = self.write("sms.csv", "sender,text\na,hi\nb," + "x" * 140_000 + "\nc,yo\n")
+        self.assertEqual([(r["sender"], len(r["text"])) for r in loaders.load_rows(path)], [("a", 2), ("b", 140_000), ("c", 2)])
+
+    def test_a_csv_that_breaks_keeps_the_rows_before_it(self) -> None:
+        path = self.write("sms.csv", "sender,text,date\na,hi,1700000000\nb," + "x" * 2_000 + ",1700000000\n")
+        previous = csv.field_size_limit(1_000)
+        self.addCleanup(csv.field_size_limit, previous)
+        rows = list(collect_mobile_export(path))
+        self.assertEqual([r.details["message_text"] for r in rows if r.artifact_type == "mobile-message"], ["hi"])
+        (source,) = (r.details for r in rows if r.artifact_type == "mobile-export-source")
+        self.assertEqual(source["coverage_status"], "partial")
+        self.assertEqual(len(source["source_read_errors"]), 1)
 
     def test_call_rows_from_the_file_name(self) -> None:
         """A call log without a call column is recognised by its file name; the same row in any other file is not a call."""
