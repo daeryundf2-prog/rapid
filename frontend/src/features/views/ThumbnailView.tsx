@@ -22,18 +22,13 @@ import {
   type CSSProperties,
   type KeyboardEvent,
   type MouseEvent,
-  memo,
   useEffect,
   useId,
   useMemo,
   useRef,
   useState,
 } from "react";
-import { create } from "zustand";
 import { announce, DisabledReason } from "../../a11y";
-import { ApiError } from "../../api/client";
-import { fetchSourceImage, fetchSourceThumbnailBlob, isArchiveEntryPath } from "../../api/viewer";
-import { VerdictShape } from "../../components/VerdictGlyph";
 import type { CollectionRef, GridRow } from "../../contracts/collection";
 import { encodeRowRef } from "../../contracts/rowRef";
 import { useAppStore } from "../../state/store";
@@ -46,266 +41,27 @@ import {
   NO_ACTIVE_IMAGE_REASON,
 } from "../explorers/MediaExplorerPanel";
 import { useRoute, useSelection, useViewerTarget } from "../grid/adapter";
-import { formatBytes, rowMark } from "../grid/columns/common";
 import { buildViewerTarget, rowFocusTarget } from "../grid/gridCommands";
 import { PAGE_SIZE, useCollectionQuery } from "../grid/useCollectionQuery";
 import { MediaBlurToggle, RelatedMediaBadge } from "../review/MediaTools";
 import { registerRowSource } from "../review/rowSource";
-import { DEFAULT_THUMB_SIZE, THUMB_SIZES, type ThumbSizeName, useViewPrefs } from "../review/viewPrefs";
-import { errorText, useBlobUrl } from "../viewer/useAsync";
+import { THUMB_SIZES, type ThumbSizeName, useViewPrefs } from "../review/viewPrefs";
+import { errorText } from "../viewer/useAsync";
+import { isFolded, mergeImageRows, narrowedActiveIndex, narrowRows, tileIndexForPath } from "./mediaRows";
 import { SelectionBar } from "./SelectionBar";
-import {
-  createLimiter,
-  gridMove,
-  isTileRow,
-  isVideoRow,
-  rowSize,
-  sortThumbs,
-  THUMB_SORT_LABELS,
-  type ThumbSort,
-} from "./thumbnails";
-import { useAutoLoad, useElementWidth, useViewRows } from "./useViewRows";
+import { Tile } from "./ThumbTile";
+import { useThumbsOff } from "./thumbnailBlobs";
+import { gridMove, isTileRow, sortThumbs, THUMB_SORT_LABELS, type ThumbSort } from "./thumbnails";
+import { useThumbScan } from "./useThumbScan";
+import { useElementWidth, useViewRows } from "./useViewRows";
 import { EmptyState, ErrorState, LoadingCard } from "./ViewState";
 
-export const TILE_WIDTH = THUMB_SIZES[DEFAULT_THUMB_SIZE].tile;
-export const TILE_HEIGHT = TILE_WIDTH + 20;
 /** Tile height for a tile edge: the frame is square, the caption line adds 20 px. */
-export function tileHeightFor(tile: number): number {
+function tileHeightFor(tile: number): number {
   return tile + 20;
 }
-/**
- * Rows scanned automatically while looking for images (then "더 불러오기"). An examiner going
- * through a phone's pictures has tens of thousands of them, so the scan runs far past the first
- * screens; "더 불러오기" then pulls a block at a time rather than one page per click.
- */
-export const THUMB_AUTOLOAD_PAGES = 48;
-export const THUMB_AUTOLOAD_ROWS = THUMB_AUTOLOAD_PAGES * PAGE_SIZE;
-/** Pages one "더 불러오기" click pulls (a click per 250 rows was dozens of clicks for 10,000). */
-export const THUMB_LOAD_MORE_PAGES = 8;
+
 const MEDIA_IMAGE_REF: CollectionRef = { id: "artifacts", kind: "media-image" };
-
-/** Parallel thumbnail requests (browser + server decode budget). */
-export const THUMB_CONCURRENCY = 6;
-/** Requested thumbnail edge in px at the default tile size. */
-export const THUMB_SIZE = THUMB_SIZES[DEFAULT_THUMB_SIZE].request;
-const thumbSlots = createLimiter(THUMB_CONCURRENCY);
-/**
- * Parallel poster frames: each one decodes a full video frame on the server (8K: hundreds of
- * MB), so films take at most this many of the thumbnail slots (the server enforces the same).
- */
-export const POSTER_CONCURRENCY = 2;
-const posterSlots = createLimiter(POSTER_CONCURRENCY);
-
-/**
- * The server's 503 message while it cannot make thumbnails (썸네일 꺼짐(Pillow 없음)); null once one loads.
- * Tiles then show the originals, so the grid says why instead of silently loading full-size files.
- */
-export const useThumbsOff = create<{ reason: string | null }>(() => ({ reason: null }));
-
-/** Thumbnail first; the original only if the thumbnail call fails (not when aborted), an SVG as a data: URL. */
-export function loadThumbBlob(
-  runId: string,
-  path: string,
-  signal: AbortSignal,
-  size: number = THUMB_SIZE,
-): Promise<Blob | string> {
-  return thumbSlots(signal, async () => {
-    try {
-      const thumb = await fetchSourceThumbnailBlob(runId, path, size, signal);
-      if (useThumbsOff.getState().reason !== null) useThumbsOff.setState({ reason: null });
-      return thumb;
-    } catch (error) {
-      if (signal.aborted) throw error;
-      if (error instanceof ApiError && error.status === 503) useThumbsOff.setState({ reason: error.message });
-      return fetchSourceImage(runId, path, signal);
-    }
-  });
-}
-
-/** Why the server gave a film no poster frame, short enough for a tile. */
-export function posterFailureText(error: unknown): string {
-  if (!(error instanceof ApiError)) return errorText(error);
-  if (error.status === 503 && /opencv/i.test(error.message)) return "서버에 OpenCV 없음";
-  if (error.status === 413) return "영상이 너무 큼";
-  if (error.status === 415) return "첫 장면을 읽을 수 없음";
-  if (error.status === 504) return "첫 장면 읽기 시간 초과";
-  return error.message;
-}
-
-/**
- * A film's poster frame, and never the original: a video is gigabytes, so the image fallback of
- * loadThumbBlob would pull every whole clip into the tab (no OpenCV on the server = every clip).
- * A failure stays a placeholder that says why. A film waits for a poster slot before it takes a
- * thumbnail slot, so pictures keep loading while films queue.
- */
-export function loadPosterBlob(
-  runId: string,
-  path: string,
-  signal: AbortSignal,
-  size: number = THUMB_SIZE,
-): Promise<Blob> {
-  return posterSlots(signal, () =>
-    thumbSlots(signal, async () => {
-      try {
-        return await fetchSourceThumbnailBlob(runId, path, size, signal);
-      } catch (error) {
-        if (signal.aborted) throw error;
-        throw new Error(posterFailureText(error));
-      }
-    }),
-  );
-}
-
-function Thumb({ runId, path, size, video }: { runId: string; path: string; size: number; video: boolean }) {
-  const archive = isArchiveEntryPath(path);
-  // The size is part of the key: a bigger tile asks the server for a bigger rendition.
-  const image = useBlobUrl(archive ? null : `thumb|${runId}|${size}|${path}`, (signal) =>
-    video ? loadPosterBlob(runId, path, signal, size) : loadThumbBlob(runId, path, signal, size),
-  );
-  // WHY: on real evidence a text log can be named .jpg; its original fails to decode and left an empty tile.
-  const [undecodable, setUndecodable] = useState<string | null>(null);
-  if (image.url && image.url !== undecodable) {
-    const url = image.url;
-    return (
-      <img className="thumb-img" src={url} alt="" draggable={false} onError={() => setUndecodable(url)} />
-    );
-  }
-  if (video && image.status === "error") {
-    return (
-      <span className="thumb-placeholder" title={image.error ?? undefined}>
-        영상 미리 보기 없음
-        <span className="thumb-reason">{image.error}</span>
-      </span>
-    );
-  }
-  const failed = archive || image.status === "error" || image.url !== null;
-  return <span className="thumb-placeholder">{failed ? "미리 보기 없음" : "불러오는 중…"}</span>;
-}
-
-const Tile = memo(function Tile({
-  row,
-  index,
-  column,
-  runId,
-  thumbSize,
-  active,
-  selected,
-  onKeyDown,
-  onClick,
-  onOpen,
-  onFocus,
-}: {
-  row: GridRow;
-  index: number;
-  column: number;
-  runId: string;
-  thumbSize: number;
-  active: boolean;
-  selected: boolean;
-  onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
-  onClick: (event: MouseEvent<HTMLDivElement>, index: number) => void;
-  onOpen: (index: number) => void;
-  onFocus: (index: number) => void;
-}) {
-  const name = (row.sourcePath ?? row.title).split(/[\\/]/).pop() || row.title;
-  const size = formatBytes(rowSize(row));
-  // The grid's verdict (review status, else a 북마크 tag).
-  const mark = rowMark(row);
-  const video = isVideoRow(row);
-  const label = [
-    name,
-    video ? "영상" : "",
-    size,
-    row.timestamp ?? "",
-    mark?.label ?? "",
-    selected ? "선택됨" : "",
-  ]
-    .filter(Boolean)
-    .join(", ");
-  return (
-    <div
-      role="gridcell"
-      className="thumb-tile"
-      aria-colindex={column + 1}
-      aria-selected={selected}
-      aria-label={label}
-      tabIndex={active ? 0 : -1}
-      data-thumb-index={index}
-      data-active={active || undefined}
-      data-review={row.reviewStatus ?? undefined}
-      onKeyDown={onKeyDown}
-      onClick={(event) => onClick(event, index)}
-      onDoubleClick={() => onOpen(index)}
-      onFocus={() => onFocus(index)}
-    >
-      <span className="thumb-frame">
-        <Thumb runId={runId} path={row.sourcePath ?? ""} size={thumbSize} video={video} />
-        {/* The poster frame looks like a photograph: the badge says it is a film. */}
-        {video ? (
-          <span className="thumb-video-badge" aria-hidden="true">
-            ▶
-          </span>
-        ) : null}
-      </span>
-      <span className="thumb-caption">
-        {/* The tile's aria-label names the verdict; the shape is its visual twin (F2). */}
-        {mark ? <VerdictShape status={mark.id} /> : null}
-        <span className="thumb-name" title={row.sourcePath ?? name}>
-          {name}
-        </span>
-      </span>
-    </div>
-  );
-});
-
-/** Image rows de-duplicated by source path (the files listing and media-image artifacts overlap). */
-export function mergeImageRows(primary: readonly GridRow[], extra: readonly GridRow[]): GridRow[] {
-  const seen = new Set<string>();
-  const out: GridRow[] = [];
-  for (const row of [...primary, ...extra]) {
-    const key = row.sourcePath ?? row.rowKey;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    out.push(row);
-  }
-  return out;
-}
-
-/** The rows a media set narrows the grid to (null = every row). */
-export function narrowRows(rows: readonly GridRow[], set: MediaSet | null): GridRow[] {
-  if (!set) return rows as GridRow[];
-  const wanted = new Set(set.paths.map(mediaPathKey));
-  return rows.filter((row) => wanted.has(mediaPathKey(row.sourcePath ?? "")));
-}
-
-function tileIndexForPath(rows: readonly GridRow[], path: string): number {
-  const exact = rows.findIndex((row) => row.sourcePath === path);
-  if (exact !== -1) return exact;
-  const key = mediaPathKey(path);
-  return rows.findIndex((row) => mediaPathKey(row.sourcePath ?? "") === key);
-}
-
-/** Where the active tile lands after narrowing / widening: the same image if still shown, else 0. */
-export function narrowedActiveIndex(
-  rows: readonly GridRow[],
-  set: MediaSet | null,
-  activePath: string | null | undefined,
-): number {
-  if (!activePath) return 0;
-  const index = tileIndexForPath(narrowRows(rows, set), activePath);
-  return index >= 0 ? index : 0;
-}
-
-const UNREADABLE_TYPE = "media-image-unreadable";
-const ICON_MAX_SIDE = 100;
-
-function isFolded(row: GridRow): boolean {
-  if (row.artifactType === UNREADABLE_TYPE) return true;
-  const details = row.fields.details as Record<string, unknown> | undefined;
-  const width = details?.width;
-  const height = details?.height;
-  return typeof width === "number" && typeof height === "number" && Math.max(width, height) < ICON_MAX_SIDE;
-}
 
 export function ThumbnailView() {
   const route = useRoute();
@@ -368,29 +124,8 @@ export function ThumbnailView() {
   const activeIndex = Math.min(active, Math.max(sorted.length - 1, 0));
   const pendingFocus = useRef<number | null>(null);
 
-  // "더 불러오기" raises the automatic scan's ceiling by a block, so one click pulls
-  // THUMB_LOAD_MORE_PAGES pages instead of one: ten thousand pictures used to be dozens of clicks.
-  const [extraRows, setExtraRows] = useState(0);
-  const scanCeiling = THUMB_AUTOLOAD_ROWS + extraRows;
   const wantMore = sorted.length < (lastVisibleRow + 3) * columns;
-  const filesCapped = useAutoLoad(cq, wantMore, scanCeiling);
-  const mediaCapped = useAutoLoad(media, wantMore, scanCeiling);
-  const capped = filesCapped || mediaCapped;
-  const scanned = cq.loadedCount + (withArtifacts ? media.loadedCount : 0);
-  // WHY: on real evidence the scan waits for a scroll once the screen is full, and 불러오는 중 read as a stall.
-  const fetching = cq.isFetching || (withArtifacts && media.isFetching);
-  const paging =
-    cq.isFetching ||
-    (withArtifacts && media.isFetching) ||
-    (cq.canLoadMore && !filesCapped) ||
-    (withArtifacts && media.canLoadMore && !mediaCapped);
-  // Raise the ceiling AND fetch now: the scan otherwise waits for the viewport to reach the end, so
-  // a click while looking at the top showed "불러오는 중…" and fetched nothing until a scroll.
-  const loadMoreAll = () => {
-    setExtraRows((rows) => rows + THUMB_LOAD_MORE_PAGES * PAGE_SIZE);
-    if (filesCapped) cq.loadMore();
-    if (mediaCapped) media.loadMore();
-  };
+  const { capped, scanned, fetching, paging, loadMoreAll } = useThumbScan(cq, media, withArtifacts, wantMore);
 
   // Move DOM focus onto the target tile once it is rendered (tiles are virtualized).
   useEffect(() => {
