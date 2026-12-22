@@ -66,7 +66,7 @@ class AndroidApkPerfParityTests(unittest.TestCase):
                 for entries in (list(payloads), ["missing.dex", *list(payloads)[:6]], []):
                     self.assertEqual(
                         dump(old_scan_apk_string_pivots(archive, entries)),
-                        dump(android.scan_apk_string_pivots(archive, entries)),
+                        dump(android.scan_apk_string_pivots(archive, entries, set())),
                     )
 
 

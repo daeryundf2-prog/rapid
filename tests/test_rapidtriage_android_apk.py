@@ -12,7 +12,9 @@ from rapidtriage.artifacts.android import (
     android_core_accuracy_gates,
     build_android_trusted_diff,
 )
+from rapidtriage.artifacts.android.provider import AndroidApkProvider
 from rapidtriage.cli import build_parser, main
+from tests.test_document_property_decoding import damage_member
 
 
 class RapidTriageAndroidApkTests(unittest.TestCase):
@@ -443,6 +445,30 @@ class RapidTriageAndroidApkTests(unittest.TestCase):
                 app_data_uplift["reportability_decision"]["blockers"],
             )
 
+    def test_damaged_apk_entries_cost_only_themselves(self) -> None:
+        """RFC 1951 3.2.3: a deflate block of type 11 is an error. The other entries and the other APKs are still read; an
+        entry version above the reader's (APPNOTE.TXT 4.4.3) refuses the whole archive, not the collection."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            for name in ("a.apk", "b.apk", "c.apk", "z.apk"):
+                write_apk_fixture(root / name, zipfile.ZIP_DEFLATED)
+            damage_member(root / "a.apk", "AndroidManifest.xml")
+            for entry in ("classes.dex", "META-INF/CERT.RSA"):
+                damage_member(root / "b.apk", entry)
+            data = bytearray((root / "c.apk").read_bytes())
+            data[data.rfind(b"PK\x01\x02") + 6] = 250
+            (root / "c.apk").write_bytes(data)
+            rows = {Path(record.path).name: record.details for record in AndroidApkProvider().collect(root)}
+        self.assertEqual(sorted(rows), ["a.apk", "b.apk", "c.apk", "z.apk"])
+        a, b, c, z = (rows[name] for name in sorted(rows))
+        self.assertEqual((a["manifest_format"], a["unreadable_entries"], len(a["entry_hashes"])), ("unreadable", ["AndroidManifest.xml"], 4))
+        self.assertIn("manifest-not-decoded", a["risk_flags"])
+        self.assertEqual((b["package"], b["unreadable_entries"]), ("com.example.spy", ["META-INF/CERT.RSA", "classes.dex"]))
+        self.assertEqual([item["entry"] for item in b["entry_hashes"]], ["classes2.dex", "lib/arm64-v8a/libpayload.so"])
+        self.assertFalse(c["valid_zip"])
+        self.assertEqual(z["package"], "com.example.spy")
+        self.assertNotIn("unreadable_entries", z)
+
     def test_android_trusted_diffs_gate_app_data_and_apk_claims(self) -> None:
         app_data_diff = build_android_trusted_diff(
             29,
@@ -507,7 +533,7 @@ class RapidTriageAndroidApkTests(unittest.TestCase):
         self.assertIn("apk-tool-analysis-trusted-diff-required", diff["reportability_decision"]["blockers"])
 
 
-def write_apk_fixture(path: Path) -> None:
+def write_apk_fixture(path: Path, compression: int = zipfile.ZIP_STORED) -> None:
     manifest = """<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.example.spy"
@@ -523,7 +549,7 @@ def write_apk_fixture(path: Path) -> None:
   </application>
 </manifest>
 """
-    with zipfile.ZipFile(path, "w") as archive:
+    with zipfile.ZipFile(path, "w", compression) as archive:
         archive.writestr("AndroidManifest.xml", manifest)
         archive.writestr(
             "classes.dex",

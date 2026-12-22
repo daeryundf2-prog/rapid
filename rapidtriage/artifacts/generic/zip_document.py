@@ -53,7 +53,7 @@ def zip_document_profile(path: Path, suffix: str) -> dict[str, object]:
                 external_refs = []
                 family = suffix.lstrip(".")
                 container = "zip"
-    except (OSError, zipfile.BadZipFile, ValueError):
+    except (OSError, RuntimeError, zipfile.BadZipFile, ValueError):
         return {"analysis_status": "not-a-zip-document", "document_family": suffix.lstrip(".")}
     metadata = ooxml_normalized_metadata(props, field_map)
     author_candidates = unique_values(

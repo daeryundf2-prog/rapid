@@ -6,6 +6,7 @@ import hashlib
 import xml.etree.ElementTree as ET
 import zipfile
 
+from ...core.doc_text.inflate import ZIP_MEMBER_ERRORS
 from ...core.safe_xml import UnsafeXmlError, safe_xml_fromstring
 from .._shared import local_name
 from .constants import (
@@ -25,10 +26,11 @@ def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
     dex_entries = sorted(name for name in names if name.endswith(".dex"))
     native_libraries = sorted(name for name in names if name.startswith("lib/") and name.endswith(".so"))
     certificate_entries = sorted(name for name in names if name.startswith("META-INF/") and name.upper().endswith((".RSA", ".DSA", ".EC")))
-    signing_inventory = build_apk_signing_inventory(archive, names)
-    manifest = parse_manifest(archive)
+    unreadable_entries: set[str] = set()
+    signing_inventory = build_apk_signing_inventory(archive, names, unreadable_entries)
+    manifest = parse_manifest(archive, unreadable_entries)
     permissions = sorted(manifest.get("permissions", []))
-    string_pivots = scan_apk_string_pivots(archive, [*dex_entries, *native_libraries])
+    string_pivots = scan_apk_string_pivots(archive, [*dex_entries, *native_libraries], unreadable_entries)
     risk_flags = build_risk_flags(
         permissions=permissions,
         dex_entries=dex_entries,
@@ -48,8 +50,12 @@ def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
         signing_inventory=signing_inventory,
         string_pivots=string_pivots,
     )
+    entry_hashes = apk_entry_hashes(
+        archive, [*dex_entries[:25], *native_libraries[:25], *certificate_entries[:10]], unreadable_entries
+    )
     return {
         "valid_zip": True,
+        **({"unreadable_entries": sorted(unreadable_entries)} if unreadable_entries else {}),
         "zip_entry_count": len(names),
         "dex_count": len(dex_entries),
         "dex_entries": dex_entries[:25],
@@ -57,7 +63,7 @@ def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
         "native_libraries": native_libraries[:25],
         "certificate_entries": certificate_entries[:10],
         "apk_signing_inventory": signing_inventory,
-        "entry_hashes": apk_entry_hashes(archive, [*dex_entries[:25], *native_libraries[:25], *certificate_entries[:10]]),
+        "entry_hashes": entry_hashes,
         "native_architectures": native_architectures(native_libraries),
         "permissions": permissions,
         "dangerous_permissions": dangerous_permissions(permissions),
@@ -76,11 +82,21 @@ def parse_apk_zip(archive: zipfile.ZipFile) -> dict[str, object]:
     }
 
 
-def parse_manifest(archive: zipfile.ZipFile) -> dict[str, object]:
+def read_apk_entry(archive: zipfile.ZipFile, entry: str, unreadable_entries: set[str]) -> bytes | None:
+    """The bytes of one entry; a damaged or encrypted one is added to ``unreadable_entries`` and skipped."""
     try:
-        raw = archive.read("AndroidManifest.xml")
-    except KeyError:
+        return archive.read(entry)
+    except ZIP_MEMBER_ERRORS:
+        unreadable_entries.add(entry)
+        return None
+
+
+def parse_manifest(archive: zipfile.ZipFile, unreadable_entries: set[str]) -> dict[str, object]:
+    if "AndroidManifest.xml" not in archive.namelist():
         return {"manifest_format": "missing", "package": "", "permissions": []}
+    raw = read_apk_entry(archive, "AndroidManifest.xml", unreadable_entries)
+    if raw is None:
+        return {"manifest_format": "unreadable", "package": "", "permissions": []}
     text = decode_text_manifest(raw)
     if not text:
         return {
@@ -250,12 +266,11 @@ def build_apk_analysis_profile(
     }
 
 
-def apk_entry_hashes(archive: zipfile.ZipFile, entries: list[str]) -> list[dict[str, object]]:
+def apk_entry_hashes(archive: zipfile.ZipFile, entries: list[str], unreadable_entries: set[str]) -> list[dict[str, object]]:
     hashes: list[dict[str, object]] = []
     for entry in entries[:75]:
-        try:
-            blob = archive.read(entry)
-        except (KeyError, OSError, zipfile.BadZipFile):
+        blob = read_apk_entry(archive, entry, unreadable_entries)
+        if blob is None:
             continue
         hashes.append(
             {
@@ -267,7 +282,7 @@ def apk_entry_hashes(archive: zipfile.ZipFile, entries: list[str]) -> list[dict[
     return hashes
 
 
-def build_apk_signing_inventory(archive: zipfile.ZipFile, names: list[str]) -> dict[str, object]:
+def build_apk_signing_inventory(archive: zipfile.ZipFile, names: list[str], unreadable_entries: set[str]) -> dict[str, object]:
     signing_entries = sorted(
         name
         for name in names
@@ -276,9 +291,8 @@ def build_apk_signing_inventory(archive: zipfile.ZipFile, names: list[str]) -> d
     )
     entry_profiles: list[dict[str, object]] = []
     for entry in signing_entries[:25]:
-        try:
-            blob = archive.read(entry)
-        except (KeyError, OSError, zipfile.BadZipFile):
+        blob = read_apk_entry(archive, entry, unreadable_entries)
+        if blob is None:
             continue
         upper = entry.upper()
         if upper.endswith((".RSA", ".DSA", ".EC")):
@@ -356,14 +370,14 @@ def apk_blockers() -> list[str]:
     ]
 
 
-def scan_apk_string_pivots(archive: zipfile.ZipFile, entries: list[str]) -> list[dict[str, str]]:
+def scan_apk_string_pivots(archive: zipfile.ZipFile, entries: list[str], unreadable_entries: set[str]) -> list[dict[str, str]]:
     pivots: list[dict[str, str]] = []
     seen: set[tuple[str, str, str]] = set()
     for entry in entries[:50]:
-        try:
-            blob = archive.read(entry)[:APK_STRING_SCAN_LIMIT]
-        except (KeyError, OSError, zipfile.BadZipFile):
+        content = read_apk_entry(archive, entry, unreadable_entries)
+        if content is None:
             continue
+        blob = content[:APK_STRING_SCAN_LIMIT]
         lowered_text = blob.decode("latin-1", errors="ignore").lower()
         for term in APK_SUSPICIOUS_STRING_TERMS:
             if term.lower() in lowered_text:

@@ -182,13 +182,17 @@ class ZipDocumentTests(unittest.TestCase):
         self.assertNotIn("document-parse-failed", rows["z.docx"]["risk_flags"])
 
     def test_wrong_checksum_does_not_drop_the_document(self) -> None:
-        """APPNOTE.TXT 4.4.7: the CRC-32 of a member. A stored part whose bytes changed fails it."""
+        """APPNOTE.TXT 4.4.7: the CRC-32 of a member. A stored part whose bytes changed fails it.
+        4.4.3: a file whose entry needs a newer reader cannot be opened, and does not stop the ones after it."""
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "a.docx"
             with zipfile.ZipFile(path, "w") as archive:
                 archive.writestr("docProps/app.xml", "<a><Company>Example</Company></a>")
                 archive.writestr("docProps/core.xml", "<a><creator>kim</creator></a>")
             path.write_bytes(path.read_bytes().replace(b"kim", b"kin"))
+            newer = bytearray(path.read_bytes())
+            newer[newer.rfind(b"PK\x01\x02") + 6] = 250
+            (Path(tmp) / "0.docx").write_bytes(newer)
             rows = [record.details for record in collect_document_metadata_risk(Path(tmp))]
         self.assertEqual([(row["company"], row["metadata_profile"]["unreadable_parts"]) for row in rows], [("Example", ["docProps/core.xml"])])
 
