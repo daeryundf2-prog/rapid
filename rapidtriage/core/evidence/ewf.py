@@ -39,15 +39,7 @@ class EwfAdapter:
 
         missing = missing_e01_tools()
         supported = source.suffix.lower() in self.supported_suffixes
-        direct_ewf_read = False
-        if supported and source.is_file() and missing == ["ewfmount"]:
-            # EWF-capable Sleuth Kit builds read E01/Ex01 segment sets directly
-            # without an ewfmount FUSE layer; probe once so `can_extract`
-            # reflects what `run` will actually attempt.
-            direct_ewf_read = (
-                sleuthkit_direct_e01_probe(source) is not None
-                or sleuthkit_direct_fs_probe(source) is not None
-            )
+        direct_ewf_read = supported and source.is_file() and missing == ["ewfmount"] and _sleuthkit_reads_ewf(source)
         native_decode = supported and source.is_file() and not direct_ewf_read and bool(missing) and native_e01_available()
         ready = supported and (not missing or direct_ewf_read or native_decode)
         report_grade = image_report_grade_assessment("#22", E01_REPORT_GRADE_BLOCKERS)
@@ -99,31 +91,7 @@ class EwfAdapter:
             "python_native_ewf_extraction": bool(native_decode),
             "encrypted_volume_unlock_workflow": False,
         }
-        if direct_ewf_read:
-            message = (
-                "E01/Ex01 will be read directly by the installed Sleuth Kit (EWF-capable build); "
-                "ewfmount is not installed."
-            )
-            warnings = [
-                "ewfmount is absent; extraction relies on this Sleuth Kit build's EWF support. "
-                "Verify TSK provenance before report use."
-            ]
-        elif native_decode:
-            message = (
-                "E01/Ex01 will be decoded natively (pyewf + dissect.ntfs); "
-                "external ewfmount/Sleuth Kit tools are absent. Engineering-grade path."
-            )
-            warnings = [
-                "ewfmount/Sleuth Kit are absent; the run will decode EWF segments with pyewf and "
-                "recover files with dissect.ntfs. This is an engineering-grade native path — "
-                "validate recovered content against case requirements before report use."
-            ]
-        elif ready:
-            message = "E01/Ex01 can be extracted with libewf and Sleuth Kit tools."
-            warnings = []
-        else:
-            message = "E01/Ex01 detected, but required external tools are missing. Install an EWF-capable Sleuth Kit build, use WSL2, or scan a mounted/extracted folder."
-            warnings = [_EXTRACTION_DISABLED_WARNING]
+        message, warnings = _readiness_message(direct_ewf_read=direct_ewf_read, native_decode=native_decode, ready=ready)
         return EvidenceAdapterResult(
             adapter=self.name,
             source_path=str(source),
@@ -203,3 +171,40 @@ class EwfAdapter:
                 },
             ),
         )
+
+
+def _sleuthkit_reads_ewf(source: Path) -> bool:
+    # EWF-capable Sleuth Kit builds read E01/Ex01 segment sets directly
+    # without an ewfmount FUSE layer; probe once so `can_extract`
+    # reflects what `run` will actually attempt.
+    return sleuthkit_direct_e01_probe(source) is not None or sleuthkit_direct_fs_probe(source) is not None
+
+
+def _readiness_message(*, direct_ewf_read: bool, native_decode: bool, ready: bool) -> tuple[str, list[str]]:
+    """The adapter message and warnings of the extraction path a run will take."""
+    if direct_ewf_read:
+        message = (
+            "E01/Ex01 will be read directly by the installed Sleuth Kit (EWF-capable build); "
+            "ewfmount is not installed."
+        )
+        warnings = [
+            "ewfmount is absent; extraction relies on this Sleuth Kit build's EWF support. "
+            "Verify TSK provenance before report use."
+        ]
+    elif native_decode:
+        message = (
+            "E01/Ex01 will be decoded natively (pyewf + dissect.ntfs); "
+            "external ewfmount/Sleuth Kit tools are absent. Engineering-grade path."
+        )
+        warnings = [
+            "ewfmount/Sleuth Kit are absent; the run will decode EWF segments with pyewf and "
+            "recover files with dissect.ntfs. This is an engineering-grade native path — "
+            "validate recovered content against case requirements before report use."
+        ]
+    elif ready:
+        message = "E01/Ex01 can be extracted with libewf and Sleuth Kit tools."
+        warnings = []
+    else:
+        message = "E01/Ex01 detected, but required external tools are missing. Install an EWF-capable Sleuth Kit build, use WSL2, or scan a mounted/extracted folder."
+        warnings = [_EXTRACTION_DISABLED_WARNING]
+    return message, warnings

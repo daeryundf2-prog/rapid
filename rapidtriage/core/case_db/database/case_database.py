@@ -79,6 +79,15 @@ def _keyword_list(keywords: Iterable[str] | str) -> list[str]:
     return [keyword.strip() for keyword in ([keywords] if isinstance(keywords, str) else keywords) if keyword.strip()]
 
 
+def _search_index_counts(plan: Mapping[str, object]) -> dict[str, object]:
+    health = plan.get("search_index_health") or {}
+    summary = health.get("summary")
+    return {
+        "search_index_health_status": str(health.get("status") or "unknown"),
+        "search_index_missing_rows": int(summary.get("missing_index_rows", 0)) if isinstance(summary, Mapping) else 0,
+    }
+
+
 class CaseDatabase(RunImports):
     def __init__(self, path: Path, *, bulk_load: bool = False):
         """``bulk_load`` is for building a fresh, disposable DB (the run
@@ -468,19 +477,7 @@ class CaseDatabase(RunImports):
                 "next_cursor": next_cursor,
                 **counts,
                 "document_error_count": len(document_errors),
-                "search_index_health_status": str(
-                    (large_case_search_plan.get("search_index_health") or {}).get("status") or "unknown"
-                )
-                if isinstance(large_case_search_plan.get("search_index_health"), Mapping)
-                else "unknown",
-                "search_index_missing_rows": int(
-                    ((large_case_search_plan.get("search_index_health") or {}).get("summary") or {}).get(
-                        "missing_index_rows",
-                        0,
-                    )
-                )
-                if isinstance((large_case_search_plan.get("search_index_health") or {}).get("summary"), Mapping)
-                else 0,
+                **_search_index_counts(large_case_search_plan),
                 "cursor_api": {
                     "profile_version": CASE_SEARCH_CURSOR_VERSION,
                     "offset": page_offset,

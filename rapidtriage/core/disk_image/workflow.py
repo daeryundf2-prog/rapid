@@ -22,6 +22,7 @@ from ..e01.workflow_records import (
     recovery_command_succeeded,
     run_stage_dir,
     search_indexing_stage,
+    sector_offset_arguments,
     split_evidence_slots,
     trusted_workflow_diff_command,
     validation_command,
@@ -244,136 +245,15 @@ def build_raw_split_report_grade_validation_plan(
     command_rows = [dict(row) for row in command_history or []]
     recovered_manifest = dict(recovered_root_manifest or {})
     expected_file_rows = expected_comparison_rows("expected-file", expected_files)
-    tsk_recover_argv = ["tsk_recover", *TSK_RECOVER_SCOPE_FLAGS]
-    if expected_partition_start_sector is not None:
-        tsk_recover_argv.extend(["-o", str(expected_partition_start_sector)])
-    tsk_recover_argv.extend([*[str(path) for path in parts], str(output_root / "filesystem")])
-    fsstat_argv = ["fsstat"]
-    if expected_partition_start_sector is not None:
-        fsstat_argv.extend(["-o", str(expected_partition_start_sector)])
-    fsstat_argv.extend(str(path) for path in parts)
-    validation_commands = [
-        validation_command(
-            "source-part-hashes",
-            ["rapidtriage", "e01-hash", str(source), "--output-dir", str(output_root / "source-hash"), "--json"],
-            purpose="Compute full source or split-part hashes with checkpoint evidence.",
-            expected_output=str(output_root / "source-hash" / "e01-streaming-hash.json"),
-        ),
-        validation_command(
-            "evidence-preflight",
-            ["rapidtriage", "evidence", str(source), "--output", str(output_root / "rapidtriage-evidence-preflight.json"), "--json"],
-            purpose="Record RAW/split adapter readiness, split inventory, FDE hints, and dependency versions.",
-            expected_output=str(output_root / "rapidtriage-evidence-preflight.json"),
-        ),
-        validation_command(
-            "trusted-partition-enumeration",
-            ["mmls", *[str(path) for path in parts]],
-            purpose="Preserve Sleuth Kit partition table transcript used for automatic or manual partition selection.",
-            expected_output=str(output_root / "mmls-partitions.txt"),
-            trusted_tool=True,
-        ),
-        validation_command(
-            "trusted-filesystem-stats",
-            fsstat_argv,
-            purpose="Preserve filesystem metadata transcript for the selected partition or whole-image fallback.",
-            expected_output=str(output_root / "fsstat-selected-filesystem.txt"),
-            trusted_tool=True,
-            status="pending-partition-selection" if expected_partition_start_sector is None else "pending-run",
-        ),
-        validation_command(
-            "read-only-recovery",
-            tsk_recover_argv,
-            purpose="Recover supported filesystem content read-only with deleted-file expectations preserved.",
-            expected_output=str(output_root / "filesystem"),
-            trusted_tool=True,
-        ),
-        trusted_workflow_diff_command(
-            23,
-            rapid_output=output_root / "rapidtriage-disk-image.json",
-            trusted_output=output_root / "trusted-raw-workflow.csv",
-            trusted_tool="sleuthkit",
-            output=output_root / "raw-trusted-diff.json",
-            purpose="Compare split order, selected partition, recovery mode, and recovered file hashes against trusted rows.",
-        ),
-    ]
-    source_hash_complete = bool(source_rows) and all(row.get("sha256") for row in source_rows)
-    split_complete = bool(split_profile.get("part_count"))
-    split_warnings = list(split_profile.get("warnings") or [])
-    partition_ready = bool(partition_rows and expected_partition_start_sector is not None)
-    recovered_count = recovered_file_count(recovered_manifest)
-    recovery_command_seen = any(row.get("purpose") == "read-only-filesystem-recovery" for row in command_rows)
-    evidence_slots = [
-        {
-            "id": "split-part-inventory",
-            "label": "Split part inventory and order",
-            "status": "complete" if split_complete else "pending-source-scan",
-            "required_before_report": True,
-            "part_count": split_profile.get("part_count", 0),
-            "segment_numbers": list(split_profile.get("segment_numbers") or []),
-        },
-        {
-            "id": "per-part-source-hashes",
-            "label": "Per-part source hash evidence",
-            "status": "complete" if source_hash_complete else "pending-source-part-hashes",
-            "required_before_report": True,
-            "hash_count": sum(1 for row in source_rows if row.get("sha256")),
-        },
-        {
-            "id": "gap-order-size-review",
-            "label": "Gap/order/size anomaly review",
-            "status": "review-required" if split_warnings else ("complete" if split_complete else "pending-source-scan"),
-            "required_before_report": True,
-            "warnings": split_warnings,
-            "contiguous": split_profile.get("contiguous"),
-            "starts_at_expected_segment": split_profile.get("starts_at_expected_segment"),
-        },
-        {
-            "id": "partition-selection-and-fsstat",
-            "label": "Partition selection plus filesystem stats",
-            "status": "complete" if partition_ready else "pending-mmls-fsstat",
-            "required_before_report": True,
-            "selected_start_sector": expected_partition_start_sector,
-            "partition_row_count": len(partition_rows),
-            "selection_policy": "largest supported filesystem from mmls unless analyst override is documented",
-        },
-        {
-            "id": "read-only-recovery-provenance",
-            "label": "tsk_recover command and recovered-root manifest",
-            "status": "complete" if recovery_command_seen and recovered_count else "pending-read-only-recovery",
-            "required_before_report": True,
-            "recovered_file_count": recovered_count,
-            "deleted_file_expectation": "-e flag should be present in recovery command history",
-        },
-        {
-            "id": "trusted-recovery-diff",
-            "label": "Trusted recovered path/hash diff",
-            "status": "pending-image-workflow-validate",
-            "required_before_report": True,
-            "required_fields": [
-                "source_sha256",
-                "selected_start_sector",
-                "workflow",
-                "split_part_count",
-                "split_segment_numbers",
-                "recovered_file_count",
-                "recovered_file_sha256",
-            ],
-        },
-        {
-            "id": "damaged-gapped-corpus",
-            "label": "Damaged/gapped split-set known-answer corpus",
-            "status": "external-corpus-required",
-            "required_before_commercial_grade": True,
-            "minimum_cases": ["single-raw", "contiguous-split", "missing-segment", "out-of-order-selection", "damaged-segment"],
-        },
-        {
-            "id": "encrypted-volume-workflow",
-            "label": "Encrypted-volume unlock and decrypted export evidence",
-            "status": "external-unlock-required-if-detected",
-            "required_before_commercial_grade": True,
-            "accepted_evidence": ["lawful unlock log", "decrypted export hash", "rerun on decrypted root"],
-        },
-    ]
+    validation_commands = _raw_split_validation_commands(source, parts, output_root, start_sector=expected_partition_start_sector)
+    evidence_slots = _raw_split_evidence_slots(
+        split_profile=split_profile,
+        source_rows=source_rows,
+        command_rows=command_rows,
+        partition_rows=partition_rows,
+        recovered_count=recovered_file_count(recovered_manifest),
+        start_sector=expected_partition_start_sector,
+    )
     ready_slots, blocker_slots = split_evidence_slots(evidence_slots)
     payload: dict[str, object] = {
         "profile_version": RAW_SPLIT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
@@ -417,6 +297,150 @@ def build_raw_split_report_grade_validation_plan(
     }
     payload["manifest_sha256"] = stable_manifest_sha256(payload)
     return payload
+
+
+def _raw_split_validation_commands(
+    source: Path, parts: Sequence[Path], output_root: Path, *, start_sector: int | None
+) -> list[dict[str, object]]:
+    image_arguments = [str(path) for path in parts]
+    return [
+        validation_command(
+            "source-part-hashes",
+            ["rapidtriage", "e01-hash", str(source), "--output-dir", str(output_root / "source-hash"), "--json"],
+            purpose="Compute full source or split-part hashes with checkpoint evidence.",
+            expected_output=str(output_root / "source-hash" / "e01-streaming-hash.json"),
+        ),
+        validation_command(
+            "evidence-preflight",
+            ["rapidtriage", "evidence", str(source), "--output", str(output_root / "rapidtriage-evidence-preflight.json"), "--json"],
+            purpose="Record RAW/split adapter readiness, split inventory, FDE hints, and dependency versions.",
+            expected_output=str(output_root / "rapidtriage-evidence-preflight.json"),
+        ),
+        validation_command(
+            "trusted-partition-enumeration",
+            ["mmls", *image_arguments],
+            purpose="Preserve Sleuth Kit partition table transcript used for automatic or manual partition selection.",
+            expected_output=str(output_root / "mmls-partitions.txt"),
+            trusted_tool=True,
+        ),
+        validation_command(
+            "trusted-filesystem-stats",
+            ["fsstat", *sector_offset_arguments(start_sector), *image_arguments],
+            purpose="Preserve filesystem metadata transcript for the selected partition or whole-image fallback.",
+            expected_output=str(output_root / "fsstat-selected-filesystem.txt"),
+            trusted_tool=True,
+            status="pending-partition-selection" if start_sector is None else "pending-run",
+        ),
+        validation_command(
+            "read-only-recovery",
+            [
+                "tsk_recover",
+                *TSK_RECOVER_SCOPE_FLAGS,
+                *sector_offset_arguments(start_sector),
+                *image_arguments,
+                str(output_root / "filesystem"),
+            ],
+            purpose="Recover supported filesystem content read-only with deleted-file expectations preserved.",
+            expected_output=str(output_root / "filesystem"),
+            trusted_tool=True,
+        ),
+        trusted_workflow_diff_command(
+            23,
+            rapid_output=output_root / "rapidtriage-disk-image.json",
+            trusted_output=output_root / "trusted-raw-workflow.csv",
+            trusted_tool="sleuthkit",
+            output=output_root / "raw-trusted-diff.json",
+            purpose="Compare split order, selected partition, recovery mode, and recovered file hashes against trusted rows.",
+        ),
+    ]
+
+
+def _raw_split_evidence_slots(
+    *,
+    split_profile: dict[str, object],
+    source_rows: Sequence[dict[str, object]],
+    command_rows: Sequence[dict[str, object]],
+    partition_rows: Sequence[dict[str, object]],
+    recovered_count: int,
+    start_sector: int | None,
+) -> list[dict[str, object]]:
+    source_hash_complete = bool(source_rows) and all(row.get("sha256") for row in source_rows)
+    split_complete = bool(split_profile.get("part_count"))
+    split_warnings = list(split_profile.get("warnings") or [])
+    partition_ready = bool(partition_rows and start_sector is not None)
+    recovery_command_seen = any(row.get("purpose") == "read-only-filesystem-recovery" for row in command_rows)
+    return [
+        {
+            "id": "split-part-inventory",
+            "label": "Split part inventory and order",
+            "status": "complete" if split_complete else "pending-source-scan",
+            "required_before_report": True,
+            "part_count": split_profile.get("part_count", 0),
+            "segment_numbers": list(split_profile.get("segment_numbers") or []),
+        },
+        {
+            "id": "per-part-source-hashes",
+            "label": "Per-part source hash evidence",
+            "status": "complete" if source_hash_complete else "pending-source-part-hashes",
+            "required_before_report": True,
+            "hash_count": sum(1 for row in source_rows if row.get("sha256")),
+        },
+        {
+            "id": "gap-order-size-review",
+            "label": "Gap/order/size anomaly review",
+            "status": "review-required" if split_warnings else ("complete" if split_complete else "pending-source-scan"),
+            "required_before_report": True,
+            "warnings": split_warnings,
+            "contiguous": split_profile.get("contiguous"),
+            "starts_at_expected_segment": split_profile.get("starts_at_expected_segment"),
+        },
+        {
+            "id": "partition-selection-and-fsstat",
+            "label": "Partition selection plus filesystem stats",
+            "status": "complete" if partition_ready else "pending-mmls-fsstat",
+            "required_before_report": True,
+            "selected_start_sector": start_sector,
+            "partition_row_count": len(partition_rows),
+            "selection_policy": "largest supported filesystem from mmls unless analyst override is documented",
+        },
+        {
+            "id": "read-only-recovery-provenance",
+            "label": "tsk_recover command and recovered-root manifest",
+            "status": "complete" if recovery_command_seen and recovered_count else "pending-read-only-recovery",
+            "required_before_report": True,
+            "recovered_file_count": recovered_count,
+            "deleted_file_expectation": "-e flag should be present in recovery command history",
+        },
+        {
+            "id": "trusted-recovery-diff",
+            "label": "Trusted recovered path/hash diff",
+            "status": "pending-image-workflow-validate",
+            "required_before_report": True,
+            "required_fields": [
+                "source_sha256",
+                "selected_start_sector",
+                "workflow",
+                "split_part_count",
+                "split_segment_numbers",
+                "recovered_file_count",
+                "recovered_file_sha256",
+            ],
+        },
+        {
+            "id": "damaged-gapped-corpus",
+            "label": "Damaged/gapped split-set known-answer corpus",
+            "status": "external-corpus-required",
+            "required_before_commercial_grade": True,
+            "minimum_cases": ["single-raw", "contiguous-split", "missing-segment", "out-of-order-selection", "damaged-segment"],
+        },
+        {
+            "id": "encrypted-volume-workflow",
+            "label": "Encrypted-volume unlock and decrypted export evidence",
+            "status": "external-unlock-required-if-detected",
+            "required_before_commercial_grade": True,
+            "accepted_evidence": ["lawful unlock log", "decrypted export hash", "rerun on decrypted root"],
+        },
+    ]
 
 
 def _raw_source_integrity_rows(

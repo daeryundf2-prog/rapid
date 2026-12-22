@@ -59,6 +59,31 @@ def _measure_searches(
     return search_payload, search_latencies, search_peak_memory, len(match_hashes) == 1
 
 
+def _measure_run(
+    evidence_root: Path, run_output_dir: Path, *, mode: str, overwrite: bool, resume: bool
+) -> tuple[dict[str, object], float, int]:
+    """``(run payload, wall seconds, peak traced bytes)`` of one read-only run."""
+    tracemalloc.start()
+    run_started = time.perf_counter()
+    run_payload = run_triage_mode(
+        evidence_root,
+        mode=mode,
+        output_dir=run_output_dir,
+        read_only=True,
+        overwrite=overwrite,
+        resume=resume,
+    )
+    ingest_seconds = time.perf_counter() - run_started
+    _, peak_memory = tracemalloc.get_traced_memory()
+    tracemalloc.stop()
+    return run_payload, ingest_seconds, peak_memory
+
+
+def _summary_count(payload: Mapping[str, object], key: str) -> object:
+    summary = payload.get("summary")
+    return summary.get(key, 0) if isinstance(summary, Mapping) else 0
+
+
 def run_benchmark(
     *,
     output_dir: Path,
@@ -82,19 +107,9 @@ def run_benchmark(
         raise BenchmarkError(f"benchmark root is not a directory: {evidence_root}")
 
     run_output_dir = output_dir / "run-output"
-    tracemalloc.start()
-    run_started = time.perf_counter()
-    run_payload = run_triage_mode(
-        evidence_root,
-        mode=mode,
-        output_dir=run_output_dir,
-        read_only=True,
-        overwrite=overwrite,
-        resume=resume,
+    run_payload, ingest_seconds, peak_memory = _measure_run(
+        evidence_root, run_output_dir, mode=mode, overwrite=overwrite, resume=resume
     )
-    ingest_seconds = time.perf_counter() - run_started
-    _, peak_memory = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
 
     search_payload, search_latencies, search_peak_memory, search_deterministic = _measure_searches(
         run_output_dir, keyword, iterations=max(1, search_iterations)
@@ -172,15 +187,9 @@ def run_benchmark(
             "records_per_second": round(float(metric_values["records_per_second"] or 0), 3) if ingest_seconds else None,
         },
         "summary": {
-            "document_match_count": run_payload.get("summary", {}).get("document_match_count", 0)
-            if isinstance(run_payload.get("summary"), Mapping)
-            else 0,
-            "file_candidate_count": run_payload.get("summary", {}).get("file_candidate_count", 0)
-            if isinstance(run_payload.get("summary"), Mapping)
-            else 0,
-            "search_match_count": search_payload.get("summary", {}).get("match_count", 0)
-            if isinstance(search_payload.get("summary"), Mapping)
-            else 0,
+            "document_match_count": _summary_count(run_payload, "document_match_count"),
+            "file_candidate_count": _summary_count(run_payload, "file_candidate_count"),
+            "search_match_count": _summary_count(search_payload, "match_count"),
             "commercial_gap_ids": [BENCHMARK_GAP_ID],
             "commercial_grade_ready": False,
         },

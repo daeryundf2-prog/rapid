@@ -31,6 +31,7 @@ from .e01.workflow_records import (
     classify_run_outputs,
     expected_comparison_rows,
     recovered_file_count,
+    sector_offset_arguments,
     split_evidence_slots,
     trusted_workflow_diff_command,
     validation_command,
@@ -404,15 +405,81 @@ def build_virtual_disk_report_grade_validation_plan(
     partition_rows = [dict(row) for row in partition_table or []]
     recovered_manifest = dict(recovered_root_manifest or {})
     expected_file_rows = expected_comparison_rows("expected-file", expected_files)
-    fsstat_argv = ["fsstat"]
-    if expected_partition_start_sector is not None:
-        fsstat_argv.extend(["-o", str(expected_partition_start_sector)])
-    fsstat_argv.append(str(converted_raw))
-    tsk_recover_argv = ["tsk_recover", *TSK_RECOVER_SCOPE_FLAGS]
-    if expected_partition_start_sector is not None:
-        tsk_recover_argv.extend(["-o", str(expected_partition_start_sector)])
-    tsk_recover_argv.extend([str(converted_raw), str(output_root / "filesystem")])
-    validation_commands = [
+    validation_commands = _virtual_disk_validation_commands(
+        source,
+        converted_raw,
+        output_root,
+        start_sector=expected_partition_start_sector,
+        converted_hashed=bool(converted_row.get("sha256")),
+    )
+    evidence_slots = _virtual_disk_evidence_slots(
+        source_row=source_row,
+        converted_row=converted_row,
+        converted_raw=converted_raw,
+        info_profile=info_profile,
+        chain_profile=chain_profile,
+        command_rows=command_rows,
+        partition_rows=partition_rows,
+        recovered_count=recovered_file_count(recovered_manifest),
+        start_sector=expected_partition_start_sector,
+    )
+    ready_slots, blocker_slots = split_evidence_slots(evidence_slots)
+    payload: dict[str, object] = {
+        "profile_version": VIRTUAL_DISK_REPORT_GRADE_VALIDATION_PLAN_VERSION,
+        "item_number": 24,
+        "gap_id": "#24",
+        "source_path": str(source),
+        "output_root": str(output_root),
+        "converted_raw_path": str(converted_raw),
+        "status": "report-validation-blocked" if blocker_slots else "ready-for-report-review",
+        "commercial_grade_ready": False,
+        "recovery_mode": recovery_mode or ("partition-offset" if expected_partition_start_sector is not None else "unknown"),
+        "recovery_scope": build_tsk_recover_recovery_scope(),
+        "expected_partition_start_sector": expected_partition_start_sector,
+        "expected_files": expected_file_rows,
+        "source_integrity": source_row,
+        "converted_raw_integrity": converted_row,
+        "tool_preflight": tool_rows,
+        "qemu_img_info_profile": info_profile,
+        "virtual_disk_chain_profile": chain_profile,
+        "command_history": command_rows,
+        "partition_table": partition_rows,
+        "recovered_root_manifest": recovered_manifest,
+        "validation_commands": validation_commands,
+        "evidence_slots": evidence_slots,
+        "ready_slot_ids": ready_slots,
+        "blocking_slot_ids": blocker_slots,
+        "chain_review_policy": {
+            "single_base_disk": "qemu-img info must show no backing file and acquisition notes must not indicate snapshots.",
+            "snapshot_or_differencing": "preserve all parent/backing files and hypervisor metadata before converting.",
+            "manual_override": "allowed only when analyst records missing-parent limitation and trusted tool output.",
+        },
+        "report_claim_boundary": (
+            "This plan can make one qemu-converted VM disk workflow reviewable when report-required slots pass; "
+            "commercial-grade VM claims still require snapshot/differencing, hypervisor metadata, encrypted/compressed/corrupt, and large-corpus validation."
+        ),
+        "commercial_grade_blockers": list(VIRTUAL_DISK_REPORT_GRADE_BLOCKERS),
+        "operator_next_steps": [
+            "Run source-disk-hash, evidence-preflight, and qemu-img-info-json first.",
+            "Preserve qemu-img conversion transcript and converted RAW hash before nested recovery.",
+            "Preserve mmls/fsstat and tsk_recover transcripts from the converted RAW.",
+            "Run trusted-workflow-diff before citing recovered paths, hashes, timestamps, or chain completeness.",
+        ],
+    }
+    payload["manifest_sha256"] = stable_manifest_sha256(payload)
+    return payload
+
+
+def _virtual_disk_validation_commands(
+    source: Path,
+    converted_raw: Path,
+    output_root: Path,
+    *,
+    start_sector: int | None,
+    converted_hashed: bool,
+) -> list[dict[str, object]]:
+    nested_status = "pending-run" if converted_hashed else "pending-conversion"
+    return [
         validation_command(
             "source-disk-hash",
             ["rapidtriage", "e01-hash", str(source), "--output-dir", str(output_root / "source-hash"), "--json"],
@@ -444,7 +511,7 @@ def build_virtual_disk_report_grade_validation_plan(
             ["rapidtriage", "e01-hash", str(converted_raw), "--output-dir", str(output_root / "converted-raw-hash"), "--json"],
             purpose="Hash the derived RAW before nested partition/filesystem recovery.",
             expected_output=str(output_root / "converted-raw-hash" / "e01-streaming-hash.json"),
-            status="pending-conversion" if not converted_row.get("sha256") else "pending-run",
+            status=nested_status,
         ),
         validation_command(
             "trusted-partition-enumeration",
@@ -452,23 +519,29 @@ def build_virtual_disk_report_grade_validation_plan(
             purpose="Preserve Sleuth Kit partition transcript from the converted RAW.",
             expected_output=str(output_root / "mmls-converted-raw.txt"),
             trusted_tool=True,
-            status="pending-conversion" if not converted_row.get("sha256") else "pending-run",
+            status=nested_status,
         ),
         validation_command(
             "trusted-filesystem-stats",
-            fsstat_argv,
+            ["fsstat", *sector_offset_arguments(start_sector), str(converted_raw)],
             purpose="Preserve filesystem metadata transcript for the selected converted-RAW partition.",
             expected_output=str(output_root / "fsstat-selected-filesystem.txt"),
             trusted_tool=True,
-            status="pending-partition-selection" if expected_partition_start_sector is None else "pending-run",
+            status="pending-partition-selection" if start_sector is None else "pending-run",
         ),
         validation_command(
             "read-only-recovery",
-            tsk_recover_argv,
+            [
+                "tsk_recover",
+                *TSK_RECOVER_SCOPE_FLAGS,
+                *sector_offset_arguments(start_sector),
+                str(converted_raw),
+                str(output_root / "filesystem"),
+            ],
             purpose="Recover supported filesystem content from the converted RAW with deleted-file expectations preserved.",
             expected_output=str(output_root / "filesystem"),
             trusted_tool=True,
-            status="pending-conversion" if not converted_row.get("sha256") else "pending-run",
+            status=nested_status,
         ),
         trusted_workflow_diff_command(
             24,
@@ -479,6 +552,20 @@ def build_virtual_disk_report_grade_validation_plan(
             purpose="Compare source hash, qemu conversion provenance, selected partition, and recovered file hashes against trusted rows.",
         ),
     ]
+
+
+def _virtual_disk_evidence_slots(
+    *,
+    source_row: dict[str, object],
+    converted_row: dict[str, object],
+    converted_raw: Path,
+    info_profile: dict[str, object],
+    chain_profile: dict[str, object],
+    command_rows: Sequence[dict[str, object]],
+    partition_rows: Sequence[dict[str, object]],
+    recovered_count: int,
+    start_sector: int | None,
+) -> list[dict[str, object]]:
     source_hash_complete = bool(source_row.get("sha256"))
     info_complete = bool(info_profile) and info_profile.get("command_status") in {"ok", None}
     chain_warnings = list(chain_profile.get("warnings") or [])
@@ -489,10 +576,9 @@ def build_virtual_disk_report_grade_validation_plan(
     )
     conversion_command_seen = any(row.get("purpose") == "qemu-img-raw-conversion" for row in command_rows)
     converted_hash_complete = bool(converted_row.get("sha256"))
-    partition_ready = bool(partition_rows and expected_partition_start_sector is not None)
-    recovered_count = recovered_file_count(recovered_manifest)
+    partition_ready = bool(partition_rows and start_sector is not None)
     recovery_command_seen = any(row.get("purpose") == "read-only-filesystem-recovery" for row in command_rows)
-    evidence_slots = [
+    return [
         {
             "id": "source-disk-integrity",
             "label": "Original virtual disk source hash",
@@ -537,7 +623,7 @@ def build_virtual_disk_report_grade_validation_plan(
             "label": "Converted RAW partition selection plus fsstat",
             "status": "complete" if partition_ready else "pending-mmls-fsstat",
             "required_before_report": True,
-            "selected_start_sector": expected_partition_start_sector,
+            "selected_start_sector": start_sector,
             "partition_row_count": len(partition_rows),
         },
         {
@@ -584,51 +670,6 @@ def build_virtual_disk_report_grade_validation_plan(
             "minimum_cases": ["encrypted-vmdk", "compressed-qcow2", "corrupt-header", "missing-backing-file"],
         },
     ]
-    ready_slots, blocker_slots = split_evidence_slots(evidence_slots)
-    payload: dict[str, object] = {
-        "profile_version": VIRTUAL_DISK_REPORT_GRADE_VALIDATION_PLAN_VERSION,
-        "item_number": 24,
-        "gap_id": "#24",
-        "source_path": str(source),
-        "output_root": str(output_root),
-        "converted_raw_path": str(converted_raw),
-        "status": "report-validation-blocked" if blocker_slots else "ready-for-report-review",
-        "commercial_grade_ready": False,
-        "recovery_mode": recovery_mode or ("partition-offset" if expected_partition_start_sector is not None else "unknown"),
-        "recovery_scope": build_tsk_recover_recovery_scope(),
-        "expected_partition_start_sector": expected_partition_start_sector,
-        "expected_files": expected_file_rows,
-        "source_integrity": source_row,
-        "converted_raw_integrity": converted_row,
-        "tool_preflight": tool_rows,
-        "qemu_img_info_profile": info_profile,
-        "virtual_disk_chain_profile": chain_profile,
-        "command_history": command_rows,
-        "partition_table": partition_rows,
-        "recovered_root_manifest": recovered_manifest,
-        "validation_commands": validation_commands,
-        "evidence_slots": evidence_slots,
-        "ready_slot_ids": ready_slots,
-        "blocking_slot_ids": blocker_slots,
-        "chain_review_policy": {
-            "single_base_disk": "qemu-img info must show no backing file and acquisition notes must not indicate snapshots.",
-            "snapshot_or_differencing": "preserve all parent/backing files and hypervisor metadata before converting.",
-            "manual_override": "allowed only when analyst records missing-parent limitation and trusted tool output.",
-        },
-        "report_claim_boundary": (
-            "This plan can make one qemu-converted VM disk workflow reviewable when report-required slots pass; "
-            "commercial-grade VM claims still require snapshot/differencing, hypervisor metadata, encrypted/compressed/corrupt, and large-corpus validation."
-        ),
-        "commercial_grade_blockers": list(VIRTUAL_DISK_REPORT_GRADE_BLOCKERS),
-        "operator_next_steps": [
-            "Run source-disk-hash, evidence-preflight, and qemu-img-info-json first.",
-            "Preserve qemu-img conversion transcript and converted RAW hash before nested recovery.",
-            "Preserve mmls/fsstat and tsk_recover transcripts from the converted RAW.",
-            "Run trusted-workflow-diff before citing recovered paths, hashes, timestamps, or chain completeness.",
-        ],
-    }
-    payload["manifest_sha256"] = stable_manifest_sha256(payload)
-    return payload
 
 
 def is_virtual_disk_path(path: Path) -> bool:
