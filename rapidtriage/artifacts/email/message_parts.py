@@ -72,7 +72,8 @@ def attachment_payloads(
     """(part, hashed bytes, provenance) of every attachment of ``message``, numbered ``index = position + 1``.
 
     The one attachment enumeration for collector rows and attachment export: ``Content-Disposition:
-    attachment`` parts and enclosed messages of ``message``'s own MIME tree (an enclosed message counts once;
+    attachment`` parts, other parts that carry a file name (RFC 2183 2: the header is optional) and enclosed
+    messages of ``message``'s own MIME tree (an enclosed message counts once;
     its own attachments belong to it). ``raw`` are the bytes ``message`` was parsed from (``raw_offset`` bytes
     into the source file); with them an enclosed message is sized and hashed as stored in the source.
     ``provenance["hash_basis"]`` names the hashed byte range (see ``ATTACHMENT_HASH_BASIS``).
@@ -92,7 +93,7 @@ def _attachment_payloads(
 ) -> list[tuple[EmailMessage, bytes, dict[str, object]]]:
     entries: list[tuple[EmailMessage, bytes, dict[str, object]]] = []
     for part in own_message_parts(message):
-        if part is message or not (part.get_content_disposition() == "attachment" or is_enclosed_message(part)):
+        if part is message or not is_attachment_part(part):
             continue
         if len(entries) >= MAX_MESSAGE_ATTACHMENTS:
             break
@@ -143,6 +144,12 @@ def _attachment_summaries(
             entry.update(enclosed_message_summary(part.get_payload(0), raw, raw_offset, stored, depth=depth))
         attachments.append(entry)
     return attachments
+
+
+def is_attachment_part(part: EmailMessage) -> bool:
+    if part.get_content_disposition() == "attachment" or is_enclosed_message(part):
+        return True
+    return not part.is_multipart() and bool(part.get_filename())
 
 
 def is_enclosed_message(part: EmailMessage) -> bool:
