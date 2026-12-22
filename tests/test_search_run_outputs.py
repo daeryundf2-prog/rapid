@@ -206,6 +206,11 @@ class KeywordPackFileTests(RunOutputCase):
         self.assertEqual(self.resolve({"keywords": ["wire"], "packs": {"ko": ["\ub300\ud3ec\ud1b5\uc7a5"], "en": ["mule", "drop"]}}),
                          ["wire", "\ub300\ud3ec\ud1b5\uc7a5", "mule", "drop"])
 
+    def test_numbers_without_quotes_are_keywords(self) -> None:
+        path = self.root / "numbers.json"
+        path.write_text('{"keywords": [1012345678, 1.10, true, null], "packs": {"accounts": [35200123456789012345]}}', encoding="utf-8")
+        self.assertEqual(resolve_keyword_packs([], pack_files=[path]), ["1012345678", "1.10", "35200123456789012345"])
+
     def test_typed_keywords_come_first_and_case_variants_are_one_keyword(self) -> None:
         self.assertEqual(self.resolve([" WIRE ", "", "drop"], "wire", "Mule"), ["wire", "Mule", "drop"])
 
