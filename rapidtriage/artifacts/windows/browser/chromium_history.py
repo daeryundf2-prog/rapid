@@ -1,0 +1,551 @@
+"""Chromium history, download, shortcut, top site and favicon rows."""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Iterable, Mapping
+from pathlib import Path
+
+from ....core.models import ArtifactRecord
+from ..common import isoformat_from_webkit_micros, open_sqlite_snapshot
+from .row_records import BrowserRowContext, browser_row_record
+from .urls import extract_query_hint, normalize_host, safe_parse_url
+from .values import (
+    browser_int,
+    chromium_transition_profile,
+    column_or_null,
+    select_columns,
+    sqlite_table_columns,
+    sqlite_table_exists,
+    webkit_micros_to_iso,
+)
+
+CHROMIUM_DOWNLOAD_STATES = {0: "IN_PROGRESS", 1: "COMPLETE", 2: "CANCELLED", 3: "INTERRUPTED_LEGACY", 4: "INTERRUPTED"}
+CHROMIUM_DOWNLOAD_DANGER = {
+    0: "NOT_DANGEROUS",
+    1: "DANGEROUS_FILE",
+    2: "DANGEROUS_URL",
+    3: "DANGEROUS_CONTENT",
+    4: "MAYBE_DANGEROUS_CONTENT",
+    5: "UNCOMMON_CONTENT",
+    6: "USER_VALIDATED",
+    7: "DANGEROUS_HOST",
+    8: "POTENTIALLY_UNWANTED",
+    9: "ALLOWLISTED_BY_POLICY",
+    10: "ASYNC_SCANNING",
+    11: "BLOCKED_PASSWORD_PROTECTED",
+    12: "BLOCKED_TOO_LARGE",
+    13: "SENSITIVE_CONTENT_WARNING",
+    14: "SENSITIVE_CONTENT_BLOCK",
+    15: "DEEP_SCANNED_SAFE",
+    16: "DEEP_SCANNED_OPENED_DANGEROUS",
+    17: "PROMPT_FOR_SCANNING",
+    18: "BLOCKED_UNSUPPORTED_FILETYPE",
+    19: "DANGEROUS_ACCOUNT_COMPROMISE",
+}
+
+
+def collect_sqlite_deleted_record_rows(*, provider: str, source_path: Path) -> Iterable[ArtifactRecord]:
+    """``sqlite-deleted-record`` rows carved from this database's own freelist pages.
+
+    WHY: a History-like SQLite file this provider already opened is read a second time (its own
+    bytes, not another provider's data) as evidence of rows a DELETE left behind without VACUUM.
+    """
+    # WHY: a module-level import of the SQLite freelist reader would cycle back through core.docs into this package.
+    from ....core.sqlite_wal import (
+        SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION,
+        sqlite_freelist_deleted_table_rows,
+    )
+
+    try:
+        candidates = sqlite_freelist_deleted_table_rows(source_path)
+    except (OSError, ValueError):
+        return
+    for candidate in candidates:
+        yield ArtifactRecord(
+            provider=provider,
+            artifact_type="sqlite-deleted-record",
+            path=str(source_path.resolve()),
+            supported=True,
+            details={
+                "parser": "sqlite-freelist-deleted-record-recovery",
+                "parser_version": SQLITE_FREELIST_DELETED_RECORD_PROFILE_VERSION,
+                "source_path": str(source_path.resolve()),
+                "source_format": "sqlite",
+                "source_db": str(source_path.resolve()),
+                "table_guess": candidate.get("table_guess", "unknown"),
+                "table_guess_reason": candidate.get("table_guess_reason", ""),
+                "page_number": candidate.get("page_number", 0),
+                "byte_offset": candidate.get("byte_offset", 0),
+                "rowid": candidate.get("rowid"),
+                "recovered_values_preview": candidate.get("values_preview", []),
+                "schema_mapping": candidate.get("schema_mapping", {}),
+                "payload_sha256": candidate.get("payload_sha256", ""),
+                "evidence_strength": "carve-candidate",
+                "validation_required": True,
+                "validation_guidance": (
+                    "These rows are carved from freelist pages that still carry pre-DELETE bytes; "
+                    "confirm with a trusted SQLite recovery tool before reporting as recovered rows."
+                ),
+            },
+        )
+
+
+def extract_chromium_history_and_downloads(
+    history_db: Path, *, errors: list[dict[str, object]] | None = None
+) -> tuple[list[dict[str, object]], list[dict[str, object]]]:
+    provenance: dict[str, object] = {}
+    try:
+        with open_sqlite_snapshot(history_db, provenance=provenance) as connection:
+            if not sqlite_table_exists(connection, "urls"):
+                return [], []
+
+            has_visits = sqlite_table_exists(connection, "visits")
+            url_columns = sqlite_table_columns(connection, "urls")
+            visit_join = (
+                """
+                    LEFT JOIN (
+                        SELECT url, transition, visit_duration, MAX(visit_time) AS max_visit_time
+                        FROM visits
+                        GROUP BY url
+                    ) AS latest_visit ON latest_visit.url = urls.id
+                """
+                if has_visits
+                else ""
+            )
+            transition_column = "latest_visit.transition" if has_visits else "NULL"
+            duration_column = "latest_visit.visit_duration" if has_visits else "NULL"
+            typed_count_column = "urls.typed_count" if "typed_count" in url_columns else "NULL"
+            history_rows = [
+                {
+                    "source_table": "urls",
+                    "source_row_id": int(row["source_row_id"]),
+                    "url": row["url"],
+                    "title": row["title"] or "",
+                    "visit_count": int(row["visit_count"] or 0),
+                    "typed_count": int(row["typed_count"] or 0),
+                    "last_visited_at": isoformat_from_webkit_micros(row["last_visit_time"]),
+                    "last_visit_time_source": "urls.last_visit_time",
+                    # 0 is Chromium's LINK core; only NULL is unknown.
+                    "transition": "" if row["transition"] is None else str(row["transition"]),
+                    "transition_core": chromium_transition_profile(row["transition"])["transition_core"],
+                    "visit_duration_micros": int(row["visit_duration"] or 0),
+                    "query_hint": extract_query_hint(row["url"] or ""),
+                }
+                for row in connection.execute(
+                    f"""
+                    SELECT
+                        urls.id AS source_row_id,
+                        urls.url AS url,
+                        urls.title AS title,
+                        urls.visit_count AS visit_count,
+                        {typed_count_column} AS typed_count,
+                        urls.last_visit_time AS last_visit_time,
+                        {transition_column} AS transition,
+                        {duration_column} AS visit_duration
+                    FROM urls
+                    {visit_join}
+                    WHERE urls.url IS NOT NULL AND urls.url != ''
+                    ORDER BY urls.last_visit_time DESC, urls.url ASC
+                    """
+                )
+            ]
+
+            download_rows: list[dict[str, object]] = []
+            if sqlite_table_exists(connection, "downloads"):
+                download_rows = extract_chromium_downloads(connection)
+            for row in [*history_rows, *download_rows]:
+                row["sqlite_snapshot"] = provenance
+            return history_rows, download_rows
+    except (sqlite3.DatabaseError, OSError) as exc:
+        if errors is not None:
+            errors.append(
+                {
+                    "source_path": str(history_db),
+                    "reason": "SQLite 스냅숏/질의 실패",
+                    "error_type": type(exc).__name__,
+                    "error_message": str(exc),
+                }
+            )
+        return [], []
+
+
+def extract_chromium_downloads(connection: sqlite3.Connection) -> list[dict[str, object]]:
+    columns = sqlite_table_columns(connection, "downloads")
+    if "id" not in columns:
+        return []
+
+    url_chains: dict[int, list[str]] = {}
+    if sqlite_table_exists(connection, "downloads_url_chains"):
+        for row in connection.execute(
+            "SELECT id, url FROM downloads_url_chains WHERE url IS NOT NULL AND url != '' ORDER BY id ASC, chain_index ASC"
+        ):
+            url_chains.setdefault(int(row["id"]), []).append(str(row["url"]))
+    selected = [
+        "id",
+        *(
+            column_or_null(columns, name)
+            for name in (
+                "target_path", "current_path", "tab_url", "total_bytes", "state", "start_time", "end_time",
+                "received_bytes", "referrer", "tab_referrer_url", "site_url", "danger_type", "interrupt_reason",
+                "mime_type", "original_mime_type", "opened", "last_access_time", "guid", "by_ext_id", "by_ext_name",
+                "http_method", "last_modified",
+            )
+        ),
+    ]
+    order_column = "start_time" if "start_time" in columns else "id"
+    query = f"SELECT {', '.join(selected)} FROM downloads ORDER BY {order_column} DESC, id ASC"
+
+    rows: list[dict[str, object]] = []
+    for row in connection.execute(query):
+        download_id = int(row["id"])
+        target_path = row["target_path"] or row["current_path"] or ""
+        url_chain = url_chains.get(download_id, [])
+        state = int(row["state"] or 0)
+        danger_type = browser_int(row["danger_type"])
+        rows.append(
+            {
+                "source_table": "downloads",
+                "source_row_id": download_id,
+                "source_url": url_chain[0] if url_chain else row["tab_url"] or "",
+                "target_path": str(target_path),
+                "tab_url": row["tab_url"] or "",
+                "total_bytes": int(row["total_bytes"] or 0),
+                "state": state,
+                "started_at": isoformat_from_webkit_micros(row["start_time"]),
+                "ended_at": isoformat_from_webkit_micros(row["end_time"]),
+                "current_path": str(row["current_path"] or ""),
+                "received_bytes": int(row["received_bytes"] or 0),
+                "state_name": CHROMIUM_DOWNLOAD_STATES.get(state, ""),
+                "danger_type": danger_type,
+                "danger_type_name": (
+                    CHROMIUM_DOWNLOAD_DANGER.get(danger_type or 0, "") if row["danger_type"] is not None else ""
+                ),
+                "interrupt_reason": browser_int(row["interrupt_reason"]),
+                "referrer": str(row["referrer"] or ""),
+                "tab_referrer_url": str(row["tab_referrer_url"] or ""),
+                "site_url": str(row["site_url"] or ""),
+                "url_chain": url_chain,
+                "mime_type": str(row["mime_type"] or ""),
+                "original_mime_type": str(row["original_mime_type"] or ""),
+                "opened": bool(row["opened"]) if row["opened"] is not None else None,
+                "last_accessed_at": isoformat_from_webkit_micros(row["last_access_time"]),
+                "guid": str(row["guid"] or ""),
+                "by_extension_id": str(row["by_ext_id"] or ""),
+                "by_extension_name": str(row["by_ext_name"] or ""),
+                "http_method": str(row["http_method"] or ""),
+                "server_last_modified": str(row["last_modified"] or ""),
+            }
+        )
+    return rows
+
+
+def chromium_history_row_reader(context: BrowserRowContext):
+    def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
+        if not sqlite_table_exists(connection, "urls"):
+            return []
+        urls: dict[int, tuple[str, str, str]] = {}
+        records = chromium_url_rows(context, connection, source, urls)
+        records.extend(chromium_visit_rows(context, connection, source, urls))
+        records.extend(chromium_search_rows(context, connection, source, urls))
+        if sqlite_table_exists(connection, "downloads"):
+            for download in extract_chromium_downloads(connection):
+                records.append(
+                    browser_row_record(
+                        context,
+                        "browser-download",
+                        source,
+                        timestamp=download.get("started_at"),
+                        timestamp_kind="download-started",
+                        source_table="downloads",
+                        source_row_id=download.get("source_row_id"),
+                        fields={key: value for key, value in download.items() if key not in {"source_table", "source_row_id"}},
+                    )
+                )
+        return records
+
+    return reader
+
+
+def chromium_url_rows(
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, urls: dict[int, tuple[str, str, str]]
+) -> list[ArtifactRecord]:
+    """``urls`` rows; fills ``urls`` with the (url, title, domain) of each id for the tables that refer to it."""
+    records: list[ArtifactRecord] = []
+    url_select = select_columns(connection, "urls", ("id", "url", "title", "visit_count", "typed_count", "last_visit_time", "hidden"))
+    for row in connection.execute(f"SELECT {url_select} FROM urls ORDER BY id"):
+        url_id = int(row["id"])
+        url = str(row["url"] or "")
+        title = str(row["title"] or "")
+        domain = normalize_host(safe_parse_url(url).netloc)
+        urls[url_id] = (url, title, domain)
+        records.append(
+            browser_row_record(
+                context,
+                "browser-history",
+                source,
+                timestamp=webkit_micros_to_iso(row["last_visit_time"]),
+                timestamp_kind="last-visited",
+                source_table="urls",
+                source_row_id=url_id,
+                fields={
+                    "row_kind": "url",
+                    "url": url,
+                    "title": title,
+                    "domain": domain,
+                    "visit_count": browser_int(row["visit_count"]) or 0,
+                    "typed_count": browser_int(row["typed_count"]) or 0,
+                    "hidden": bool(row["hidden"]),
+                    "last_visit_time_raw": browser_int(row["last_visit_time"]),
+                },
+            )
+        )
+    return records
+
+
+def chromium_visit_rows(
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, urls: Mapping[int, tuple[str, str, str]]
+) -> list[ArtifactRecord]:
+    if not sqlite_table_exists(connection, "visits"):
+        return []
+    visit_select = select_columns(
+        connection,
+        "visits",
+        ("id", "url", "visit_time", "from_visit", "transition", "segment_id", "visit_duration", "opener_visit", "external_referrer_url", "app_id"),
+    )
+    visit_rows = list(connection.execute(f"SELECT {visit_select} FROM visits ORDER BY visit_time, id"))
+    visit_url = {int(row["id"]): browser_int(row["url"]) for row in visit_rows}
+    records: list[ArtifactRecord] = []
+    for row in visit_rows:
+        url_id = browser_int(row["url"])
+        url, title, domain = urls.get(url_id or -1, ("", "", ""))
+        from_visit = browser_int(row["from_visit"]) or 0
+        from_url_id = visit_url.get(from_visit)
+        duration = browser_int(row["visit_duration"]) or 0
+        records.append(
+            browser_row_record(
+                context,
+                "browser-visit",
+                source,
+                timestamp=webkit_micros_to_iso(row["visit_time"]),
+                timestamp_kind="visited",
+                source_table="visits",
+                source_row_id=int(row["id"]),
+                fields={
+                    "url": url,
+                    "title": title,
+                    "url_id": url_id,
+                    "domain": domain,
+                    "visit_time_raw": browser_int(row["visit_time"]),
+                    "from_visit": from_visit,
+                    "from_url": urls.get(from_url_id or -1, ("", "", ""))[0] if from_visit else "",
+                    "opener_visit": browser_int(row["opener_visit"]) or 0,
+                    **chromium_transition_profile(row["transition"]),
+                    "visit_duration_micros": duration,
+                    "visit_duration_seconds": duration // 1_000_000,
+                    "segment_id": browser_int(row["segment_id"]),
+                    "external_referrer_url": str(row["external_referrer_url"] or ""),
+                    "app_id": str(row["app_id"] or ""),
+                    "url_resolved": url_id in urls,
+                },
+            )
+        )
+    return records
+
+
+def chromium_search_rows(
+    context: BrowserRowContext, connection: sqlite3.Connection, source: Path, urls: Mapping[int, tuple[str, str, str]]
+) -> list[ArtifactRecord]:
+    if not sqlite_table_exists(connection, "keyword_search_terms"):
+        return []
+    term_select = select_columns(connection, "keyword_search_terms", ("keyword_id", "url_id", "term", "normalized_term"))
+    last_visit = {
+        int(row["id"]): browser_int(row["last_visit_time"])
+        for row in connection.execute("SELECT id, last_visit_time FROM urls")
+    }
+    records: list[ArtifactRecord] = []
+    for index, row in enumerate(connection.execute(f"SELECT rowid AS source_rowid, {term_select} FROM keyword_search_terms ORDER BY rowid")):
+        url_id = browser_int(row["url_id"])
+        url, title, domain = urls.get(url_id or -1, ("", "", ""))
+        records.append(
+            browser_row_record(
+                context,
+                "browser-search",
+                source,
+                timestamp=webkit_micros_to_iso(last_visit.get(url_id or -1)),
+                timestamp_kind="search-url-last-visited",
+                source_table="keyword_search_terms",
+                source_row_id=browser_int(row["source_rowid"]) if row["source_rowid"] is not None else index,
+                fields={
+                    "term": str(row["term"] or ""),
+                    "normalized_term": str(row["normalized_term"] or ""),
+                    "keyword_id": browser_int(row["keyword_id"]),
+                    "url_id": url_id,
+                    "url": url,
+                    "title": title,
+                    "search_engine_host": domain,
+                },
+            )
+        )
+    return records
+
+
+def chromium_shortcut_reader(context: BrowserRowContext):
+    def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
+        if not sqlite_table_exists(connection, "omni_box_shortcuts"):
+            return []
+        select = select_columns(
+            connection,
+            "omni_box_shortcuts",
+            ("id", "text", "fill_into_edit", "url", "contents", "description", "transition", "type", "keyword", "last_access_time", "number_of_hits"),
+        )
+        records = []
+        for row in connection.execute(f"SELECT {select} FROM omni_box_shortcuts ORDER BY last_access_time, id"):
+            records.append(
+                browser_row_record(
+                    context,
+                    "browser-omnibox-shortcut",
+                    source,
+                    timestamp=webkit_micros_to_iso(row["last_access_time"]),
+                    timestamp_kind="last-accessed",
+                    source_table="omni_box_shortcuts",
+                    source_row_id=str(row["id"] or ""),
+                    fields={
+                        "typed_text": str(row["text"] or ""),
+                        "fill_into_edit": str(row["fill_into_edit"] or ""),
+                        "url": str(row["url"] or ""),
+                        "contents": str(row["contents"] or ""),
+                        "description": str(row["description"] or ""),
+                        "keyword": str(row["keyword"] or ""),
+                        "number_of_hits": browser_int(row["number_of_hits"]) or 0,
+                        **chromium_transition_profile(row["transition"]),
+                    },
+                )
+            )
+        return records
+
+    return reader
+
+
+def chromium_top_sites_reader(context: BrowserRowContext):
+    def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
+        if not sqlite_table_exists(connection, "top_sites"):
+            return []
+        select = select_columns(connection, "top_sites", ("url", "url_rank", "title"))
+        return [
+            browser_row_record(
+                context,
+                "browser-top-site",
+                source,
+                timestamp=None,
+                timestamp_kind="",
+                source_table="top_sites",
+                source_row_id=browser_int(row["source_rowid"]),
+                fields={
+                    "url": str(row["url"] or ""),
+                    "title": str(row["title"] or ""),
+                    "url_rank": browser_int(row["url_rank"]),
+                    "timestamp_note": "Top Sites에는 시각 정보가 없음",
+                },
+            )
+            for row in connection.execute(f"SELECT rowid AS source_rowid, {select} FROM top_sites ORDER BY url_rank, rowid")
+        ]
+
+    return reader
+
+
+def chromium_favicon_reader(context: BrowserRowContext):
+    """Favicons DB 의 ``icon_mapping`` — 방문 기록을 지워도 남는 "어느 사이트에 갔나".
+
+    기록 삭제는 ``History`` 를 비우지만 Favicons 는 따로 관리되는 DB 라 같이 지워지지
+    않는 경우가 많다. ``icon_mapping.page_url`` 이 그 사이트의 주소를 그대로 들고 있고,
+    ``favicon_bitmaps.last_updated`` 와 ``last_requested`` 가 언제 쓰였는지를 말한다.
+
+    아이콘 이미지 자체(``image_data``)는 꺼내지 않는다 — 여기서 묻는 것은 그림이 아니라
+    주소다. 크기만 적는다.
+    """
+
+    def reader(connection: sqlite3.Connection, source: Path) -> list[ArtifactRecord]:
+        if not sqlite_table_exists(connection, "icon_mapping"):
+            return []
+        icons = favicon_icons(connection)
+        bitmap_latest, bitmap_count = favicon_bitmaps(connection)
+        records: list[ArtifactRecord] = []
+        mapping_select = select_columns(connection, "icon_mapping", ("page_url", "icon_id"))
+        for row in connection.execute(
+            f"SELECT rowid AS source_rowid, {mapping_select} FROM icon_mapping ORDER BY rowid"
+        ):
+            icon_id = browser_int(row["icon_id"])
+            icon_key = icon_id if icon_id is not None else -1
+            icon_url, icon_type = icons.get(icon_key, ("", None))
+            bitmap = bitmap_latest.get(icon_key, {})
+            last_updated = bitmap.get("last_updated")
+            records.append(
+                browser_row_record(
+                    context,
+                    "browser-favicon-mapping",
+                    source,
+                    timestamp=last_updated,
+                    timestamp_kind="favicon-updated" if last_updated else "",
+                    source_table="icon_mapping",
+                    source_row_id=browser_int(row["source_rowid"]),
+                    fields={
+                        "page_url": str(row["page_url"] or ""),
+                        "icon_url": icon_url,
+                        "icon_id": icon_id,
+                        "icon_type": icon_type,
+                        "favicon_last_updated": last_updated,
+                        "favicon_last_requested": bitmap.get("last_requested"),
+                        "icon_width": bitmap.get("width"),
+                        "icon_height": bitmap.get("height"),
+                        "icon_bitmap_count": bitmap_count.get(icon_key, 0),
+                        "parse_note": (
+                            "방문 기록을 지워도 Favicons 는 남는 경우가 많다. 시각은 아이콘을 "
+                            "받아온 때이지 페이지를 본 때가 아니다."
+                        ),
+                    },
+                )
+            )
+        return records
+
+    return reader
+
+
+def favicon_icons(connection: sqlite3.Connection) -> dict[int, tuple[str, int | None]]:
+    """Icon URL and type by ``favicons`` id."""
+    icons: dict[int, tuple[str, int | None]] = {}
+    if sqlite_table_exists(connection, "favicons"):
+        favicon_select = select_columns(connection, "favicons", ("url", "icon_type"))
+        for row in connection.execute(f"SELECT id, {favicon_select} FROM favicons"):
+            icon_id = browser_int(row["id"])
+            if icon_id is not None:
+                icons[icon_id] = (str(row["url"] or ""), browser_int(row["icon_type"]))
+    return icons
+
+
+def favicon_bitmaps(connection: sqlite3.Connection) -> tuple[dict[int, dict[str, object]], dict[int, int]]:
+    """Most recently updated bitmap and bitmap count by icon id."""
+    # 한 아이콘에 크기별 비트맵이 여럿 달린다: 가장 최근 것과 개수만 남긴다.
+    bitmap_latest: dict[int, dict[str, object]] = {}
+    bitmap_count: dict[int, int] = {}
+    if sqlite_table_exists(connection, "favicon_bitmaps"):
+        bitmap_select = select_columns(
+            connection,
+            "favicon_bitmaps",
+            ("icon_id", "last_updated", "last_requested", "width", "height"),
+        )
+        for row in connection.execute(f"SELECT {bitmap_select} FROM favicon_bitmaps"):
+            icon_id = browser_int(row["icon_id"])
+            if icon_id is None:
+                continue
+            bitmap_count[icon_id] = bitmap_count.get(icon_id, 0) + 1
+            updated = webkit_micros_to_iso(row["last_updated"])
+            current = bitmap_latest.get(icon_id)
+            if current is None or (updated or "") > str(current.get("last_updated") or ""):
+                bitmap_latest[icon_id] = {
+                    "last_updated": updated,
+                    "last_requested": webkit_micros_to_iso(row["last_requested"]),
+                    "width": browser_int(row["width"]),
+                    "height": browser_int(row["height"]),
+                }
+    return bitmap_latest, bitmap_count

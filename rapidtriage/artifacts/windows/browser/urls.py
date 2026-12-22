@@ -1,0 +1,170 @@
+"""URL classification and AI service detection."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from urllib.parse import parse_qs, unquote_plus, urlparse
+
+from .constants import (
+    AI_SERVICE_DOMAIN_PATTERNS,
+    AI_SERVICE_DOMAINS,
+    CLOUD_HOST_HINTS,
+    EMAIL_HOST_HINTS,
+    M365_COPILOT_CHAT_HOST,
+    M365_COPILOT_CHAT_PATH,
+    QUERY_HINT_KEYS,
+    SEARCH_HOST_HINTS,
+    SOCIAL_HOST_HINTS,
+)
+
+
+def infer_ai_service_from_path(path: Path) -> str:
+    lowered = str(path).lower()
+    for pattern, service in AI_SERVICE_DOMAIN_PATTERNS:
+        if pattern.search(lowered):
+            return service
+    if "chatgpt" in lowered:
+        return "ChatGPT"
+    if "openai" in lowered:
+        return "OpenAI"
+    if "gemini" in lowered or "bard" in lowered:
+        return "Gemini"
+    if "anthropic" in lowered:
+        return "Claude"
+    return ""
+
+
+def summarize_internet_usage(history_rows: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+    usage_rows: list[dict[str, object]] = []
+    for index, row in enumerate(history_rows):
+        url = str(row.get("url") or "")
+        parsed = safe_parse_url(url)
+        if not parsed.scheme.startswith("http") or not parsed.netloc:
+            continue
+        title = str(row.get("title") or "")
+        service = detect_ai_service(url, title)
+        usage_rows.append(
+            {
+                "source_index": index,
+                "url": url,
+                "title": title,
+                "domain": normalize_host(parsed.netloc),
+                "category": classify_url(parsed, title, service),
+                "visit_count": int(row.get("visit_count") or 0),
+                "last_visited_at": row.get("last_visited_at"),
+                "ai_service": service,
+                "query_hint": extract_query_hint(url),
+            }
+        )
+    return usage_rows
+
+
+def extract_ai_usage(history_rows: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+    ai_rows: list[dict[str, object]] = []
+    for index, row in enumerate(history_rows):
+        url = str(row.get("url") or "")
+        title = str(row.get("title") or "")
+        service = detect_ai_service(url, title)
+        if not service:
+            continue
+        parsed = safe_parse_url(url)
+        query_hint = extract_query_hint(url)
+        ai_rows.append(
+            {
+                "source_index": index,
+                "ai_service": service,
+                "url": url,
+                "domain": normalize_host(parsed.netloc),
+                "title": title,
+                "visit_count": int(row.get("visit_count") or 0),
+                "last_visited_at": row.get("last_visited_at"),
+                "query_hint": query_hint,
+                "prompt_hint": query_hint,
+                "confidence": ai_usage_confidence(service, url, title, query_hint),
+                "evidence_note": "AI service visit detected from browser history; prompt contents may be absent from history.",
+            }
+        )
+    return ai_rows
+
+
+def detect_ai_service(url: str, title: str = "") -> str:
+    parsed = safe_parse_url(url)
+    host = normalize_host(parsed.netloc)
+    lowered = f"{url} {title}".lower()
+    if host_matches(host, M365_COPILOT_CHAT_HOST):
+        path = parsed.path.lower().rstrip("/")
+        if path == M365_COPILOT_CHAT_PATH or path.startswith(M365_COPILOT_CHAT_PATH + "/"):
+            return "Microsoft 365 Copilot"
+    for domain, service in AI_SERVICE_DOMAINS:
+        if not host_matches(host, domain):
+            continue
+        if domain == "bing.com" and not any(token in lowered for token in ("copilot", "bing chat", "chat")):
+            continue
+        if domain == "notion.so" and "ai" not in lowered:
+            continue
+        return service
+    if "chatgpt" in lowered:
+        return "ChatGPT"
+    if "claude" in lowered:
+        return "Claude"
+    if "perplexity" in lowered:
+        return "Perplexity"
+    if "copilot" in lowered or "bing chat" in lowered:
+        return "Microsoft Copilot"
+    return ""
+
+
+def classify_url(parsed, title: str, ai_service: str) -> str:
+    host = normalize_host(parsed.netloc)
+    lowered = f"{host} {parsed.path} {parsed.query} {title}".lower()
+    if ai_service:
+        return "ai"
+    if any(token in host for token in SEARCH_HOST_HINTS):
+        return "search"
+    if any(host_matches(host, token) for token in EMAIL_HOST_HINTS):
+        return "email"
+    if any(host_matches(host, token) for token in SOCIAL_HOST_HINTS):
+        return "social"
+    if any(host_matches(host, token) for token in CLOUD_HOST_HINTS):
+        return "cloud"
+    if any(token in lowered for token in ("download", ".zip", ".exe", ".dmg", ".pkg", ".msi")):
+        return "download"
+    return "web"
+
+
+def extract_query_hint(url: str) -> str:
+    query = parse_qs(safe_parse_url(url).query, keep_blank_values=False)
+    for key in QUERY_HINT_KEYS:
+        values = query.get(key)
+        if not values:
+            continue
+        value = unquote_plus(str(values[0])).strip()
+        if value:
+            return value[:240]
+    return ""
+
+
+def ai_usage_confidence(service: str, url: str, title: str, query_hint: str) -> float:
+    if query_hint:
+        return 0.9
+    lowered = f"{url} {title}".lower()
+    if service and service.lower().split()[0] in lowered:
+        return 0.85
+    return 0.75
+
+
+def safe_parse_url(url: str):
+    try:
+        return urlparse(url)
+    except ValueError:
+        return urlparse("")
+
+
+def normalize_host(host: str) -> str:
+    return host.lower().split("@")[-1].split(":")[0].strip(".")
+
+
+def host_matches(host: str, domain: str) -> bool:
+    domain = domain.lower()
+    return host == domain or host.endswith(f".{domain}")

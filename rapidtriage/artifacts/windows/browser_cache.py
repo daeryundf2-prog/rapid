@@ -1,6 +1,6 @@
 """Chromium HTTP cache entry decoding (plan r2-communication §3.3 M3).
 
-Three on-disk layouts are decoded into plain ``dict`` rows (``browser.py`` wraps
+Three on-disk layouts are decoded into plain ``dict`` rows (the ``browser`` package wraps
 them as ``browser-cache-entry`` records):
 
 - **Simple Cache** (``<16 hex>_0`` files; net/disk_cache/simple/simple_entry_format.h):

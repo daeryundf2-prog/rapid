@@ -1,0 +1,190 @@
+"""Windows browser artifact provider."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from pathlib import Path
+
+from ....core.link_safe_walk import RootLinkGuard
+from ....core.models import ArtifactRecord
+from ..browser_cache import MAX_CACHE_ENTRIES, CacheBudget
+from ..browser_webstorage import MAX_WEB_STORAGE_ENTRIES, WebStorageBudget
+from ..common import iter_windows_user_homes
+from ..location_urls import LocationUrlScanner
+from ..web_upload import WebUploadScanner
+from .ai_exports import collect_ai_service_export_artifacts
+from .cache_storage import (
+    collect_chromium_cache_rows,
+    collect_chromium_web_storage_rows,
+)
+from .chromium_history import (
+    collect_sqlite_deleted_record_rows,
+    extract_chromium_history_and_downloads,
+)
+from .chromium_profile import chromium_local_state_rows, collect_chromium_profile_rows
+from .cloud_sync import collect_desktop_cloud_sync_db_artifacts
+from .constants import (
+    CHROMIUM_BROWSER_ROOTS,
+    CHROMIUM_SINGLE_PROFILE_ROOTS,
+    FIREFOX_PROFILE_ROOT,
+    PROVIDER_NAME,
+)
+from .firefox import collect_firefox_profile_rows, extract_firefox_history
+from .profile_records import (
+    build_browser_artifacts,
+    build_browser_storage_only_artifacts,
+)
+from .row_records import BrowserRowContext, browser_parse_error_record
+from .webcache import collect_webcachev01_artifacts
+
+
+class WindowsBrowserArtifactsProvider:
+    collector_kind = "browser"
+    name = PROVIDER_NAME
+    description = "Windows browser history/download collectors backed by real profile files"
+    target_platform = "windows"
+
+    def supported(self) -> bool:
+        return True
+
+    def collect(self, root: Path) -> Iterable[ArtifactRecord]:
+        scanner = WebUploadScanner()
+        locations = LocationUrlScanner()
+        for record in self._collect_rows(root):
+            # Map URLs are read before the upload scanner redacts token-bearing query values.
+            locations.observe(record)
+            scanner.observe(record)
+            yield record
+        yield from scanner.candidates
+        yield from locations.candidates
+        if locations.capped:
+            yield browser_parse_error_record(
+                BrowserRowContext(provider=self.name, user="", browser="", profile=""),
+                Path("location-url-candidate"),
+                reason="location-url-candidate-cap-reached",
+            )
+        if scanner.error or scanner.capped:
+            yield browser_parse_error_record(
+                BrowserRowContext(provider=self.name, user="", browser="", profile=""),
+                Path("web_upload_patterns.yaml"),
+                reason="web-upload-patterns-unavailable" if scanner.error else "web-upload-candidate-cap-reached",
+                error=ValueError(scanner.error) if scanner.error else None,
+            )
+
+    def _collect_rows(self, root: Path) -> Iterable[ArtifactRecord]:
+        cache_budget = CacheBudget(MAX_CACHE_ENTRIES)
+        storage_budget = WebStorageBudget(MAX_WEB_STORAGE_ENTRIES)
+        storage_guard = RootLinkGuard(root)
+        for user_root in iter_windows_user_homes(root):
+            user_name = user_root.name
+            for browser_name, relative_parts in CHROMIUM_BROWSER_ROOTS:
+                user_data_root = user_root.joinpath(*relative_parts)
+                if not user_data_root.is_dir():
+                    continue
+                yield from chromium_local_state_rows(
+                    provider=self.name, user=user_name, browser=browser_name, user_data_root=user_data_root
+                )
+                for profile_dir in sorted(user_data_root.iterdir(), key=lambda item: item.name.lower()):
+                    if not profile_dir.is_dir():
+                        continue
+                    yield from self._collect_chromium_profile(
+                        user_name, browser_name, profile_dir, cache_budget, storage_budget, storage_guard
+                    )
+            for browser_name, roaming_parts, local_parts in CHROMIUM_SINGLE_PROFILE_ROOTS:
+                profile_dir = user_root.joinpath(*roaming_parts)
+                if not profile_dir.is_dir():
+                    continue
+                yield from chromium_local_state_rows(
+                    provider=self.name, user=user_name, browser=browser_name, user_data_root=profile_dir
+                )
+                local_root = user_root.joinpath(*local_parts)
+                yield from self._collect_chromium_profile(
+                    user_name,
+                    browser_name,
+                    profile_dir,
+                    cache_budget,
+                    storage_budget,
+                    storage_guard,
+                    extra_cache_roots=(local_root,) if local_root.is_dir() else (),
+                )
+
+            firefox_root = user_root.joinpath(*FIREFOX_PROFILE_ROOT)
+            if not firefox_root.is_dir():
+                firefox_root = user_root / "Application Data" / "Mozilla" / "Firefox" / "Profiles"
+            if not firefox_root.is_dir():
+                continue
+            for profile_dir in sorted(firefox_root.iterdir(), key=lambda item: item.name.lower()):
+                if not profile_dir.is_dir():
+                    continue
+                places_path = profile_dir / "places.sqlite"
+                # WHY: a partial Firefox collection can contain independent SQLite
+                # files for cookies, forms and legacy downloads without places.sqlite.
+                history_rows = extract_firefox_history(places_path) if places_path.is_file() else []
+                if history_rows:
+                    yield from build_browser_artifacts(
+                        provider=self.name,
+                        artifact_type="browser-history",
+                        user=user_name,
+                        browser="firefox",
+                        profile=profile_dir.name,
+                        source_path=places_path,
+                        history_rows=history_rows,
+                        download_rows=[],
+                    )
+                yield from collect_firefox_profile_rows(
+                    provider=self.name, user=user_name, profile=profile_dir.name, places_path=places_path
+                )
+        yield from collect_webcachev01_artifacts(root)
+        yield from collect_desktop_cloud_sync_db_artifacts(root)
+        yield from collect_ai_service_export_artifacts(root)
+
+    def _collect_chromium_profile(
+        self,
+        user_name: str,
+        browser_name: str,
+        profile_dir: Path,
+        cache_budget: CacheBudget,
+        storage_budget: WebStorageBudget,
+        storage_guard: RootLinkGuard,
+        *,
+        extra_cache_roots: tuple[Path, ...] = (),
+    ) -> Iterable[ArtifactRecord]:
+        history_path = profile_dir / "History"
+        history_rows: list[dict[str, object]] = []
+        download_rows: list[dict[str, object]] = []
+        if history_path.is_file():
+            # Snapshot/SQLite failures are reported as browser-parse-error
+            # rows by collect_chromium_profile_rows below.
+            history_rows, download_rows = extract_chromium_history_and_downloads(history_path)
+            yield from collect_sqlite_deleted_record_rows(provider=self.name, source_path=history_path)
+        if not history_rows and not download_rows:
+            # An unreadable or empty History must not hide the rest of
+            # the profile: keep the storage-only inventory.
+            yield from build_browser_storage_only_artifacts(
+                provider=self.name,
+                user=user_name,
+                browser=browser_name,
+                profile=profile_dir.name,
+                profile_dir=profile_dir,
+            )
+        else:
+            yield from build_browser_artifacts(
+                provider=self.name,
+                artifact_type="browser-history-downloads",
+                user=user_name,
+                browser=browser_name,
+                profile=profile_dir.name,
+                source_path=history_path,
+                history_rows=history_rows,
+                download_rows=download_rows,
+            )
+        yield from collect_chromium_profile_rows(
+            provider=self.name,
+            user=user_name,
+            browser=browser_name,
+            profile=profile_dir.name,
+            profile_dir=profile_dir,
+        )
+        context = BrowserRowContext(provider=self.name, user=user_name, browser=browser_name, profile=profile_dir.name)
+        yield from collect_chromium_cache_rows(context, profile_dir, cache_budget, extra_roots=extra_cache_roots)
+        yield from collect_chromium_web_storage_rows(context, profile_dir, storage_budget, guard=storage_guard)
