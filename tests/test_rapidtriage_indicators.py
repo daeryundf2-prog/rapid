@@ -414,7 +414,7 @@ def add_indicator_fixture_content(root: Path) -> Path:
     return payload_installer
 
 
-# Top-level members of the three scanned output schemas that the tool writes about its own work.
+# WHY: top-level members of the three scanned output schemas that the tool writes about its own work; none is evidence.
 TOOL_PAYLOAD_MEMBERS = {
     "artifacts": {
         "artifact_record_contract", "artifacts_preview", "collector_options", "command", "decoder_history", "generated_at",
@@ -432,7 +432,7 @@ TOOL_PAYLOAD_MEMBERS = {
         "scan_scope_root", "stage_reuse", "summary",
     },
 }
-# Members that repeat rows or rule values already read elsewhere, or files hidden by the known-good feed.
+# WHY: members that repeat evidence rows or rule values already read elsewhere, or files hidden by the known-good feed.
 REPEATED_PAYLOAD_MEMBERS = {
     "artifacts": {"ioc_hits", "matched_rules"},
     "files": {
