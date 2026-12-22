@@ -22,6 +22,7 @@ from . import (
     readiness,
     runops,
     scan,
+    support,
     telemetry,
 )
 from . import validation as _validation
@@ -48,6 +49,7 @@ HANDLERS = {
     **readiness.HANDLERS,
     **runops.HANDLERS,
     **scan.HANDLERS,
+    **support.HANDLERS,
     **telemetry.HANDLERS,
     **_validation.HANDLERS,
 }

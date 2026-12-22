@@ -103,7 +103,7 @@ def _include_routers(
     def resolve_request_catalog_path(raw_path: str | Path) -> Path:
         return resolve_case_catalog_path(store, raw_path, case_db_roots)
 
-    api.include_router(build_meta_router(store))
+    api.include_router(build_meta_router(store, case_workspace))
     case_db_router = build_case_db_router(store, open_request_case_database, resolve_request_catalog_path)
     api.include_router(case_db_router)
     api.include_router(build_actions_router(store, case_db_router))
