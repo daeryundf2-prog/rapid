@@ -92,8 +92,6 @@ def _validate_sqlite(probe: bytes) -> str | None:
     # Byte 20 (reserved space) and 21-23 (payload fractions) have fixed ranges.
     if probe[21] != 64 or probe[22] != 32 or probe[23] != 32:
         return "invalid-sqlite-payload-fractions"
-    if int.from_bytes(probe[28:32], "big") < 1:
-        return "invalid-sqlite-page-count"
     return None
 
 
@@ -102,7 +100,9 @@ def _sqlite_size_hint(probe: bytes) -> int | None:
     if page_size is None:
         return None
     page_count = int.from_bytes(probe[28:32], "big")
-    if page_count < 1:
+    # WHY: SQLite file format 1.3.7: the size is valid only when it is non-zero and the change counter (24)
+    # equals the version-valid-for number (92); a writer older than 3.7.0 leaves it stale or zero.
+    if page_count < 1 or probe[24:28] != probe[92:96]:
         return None
     declared = page_size * page_count
     # The in-header size is only trustworthy when it does not exceed a

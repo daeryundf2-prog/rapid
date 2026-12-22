@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import io
 import random
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -142,3 +144,31 @@ class PdfTests(unittest.TestCase):
         head = b"%PDF-1.5\n"
         data = head + b"7 0 obj\n<< /Type /XRef >>\nstream\n\nendstream\nendobj\nstartxref\r\n%d\r\n%%%%EOF" % len(head)
         self.assertEqual(carve(data + SLACK, "pdf"), [(0, len(data), "footer-validated")])
+
+
+class SqliteTests(unittest.TestCase):
+    """SQLite file format 1.3.7: the in-header size counts only when non-zero and the change counter equals field 92."""
+
+    def database(self) -> bytes:
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "x.db"
+            with contextlib.closing(sqlite3.connect(path, isolation_level=None)) as connection:
+                connection.execute("CREATE TABLE t(a)")
+                connection.execute("INSERT INTO t VALUES('kept')")
+            return path.read_bytes()
+
+    def test_declared_size(self) -> None:
+        data = self.database()
+        self.assertEqual(carve(data + SLACK, "sqlite"), [(0, len(data), "length-field")])
+
+    def test_size_left_by_an_old_writer_is_not_the_length(self) -> None:
+        data = self.database()
+        for name, field in (("never written", bytes(4)), ("stale", (1).to_bytes(4, "big"))):
+            with self.subTest(name):
+                old = data[:28] + field + data[32:92] + (77).to_bytes(4, "big") + data[96:]
+                with tempfile.TemporaryDirectory() as temp:
+                    path = Path(temp) / "old.db"
+                    path.write_bytes(old)
+                    with contextlib.closing(sqlite3.connect(path)) as connection:
+                        self.assertEqual(connection.execute("SELECT a FROM t").fetchall(), [("kept",)])
+                self.assertEqual(carve(old + SLACK, "sqlite"), [(0, len(old) + len(SLACK), "bounded-header-candidate")])
