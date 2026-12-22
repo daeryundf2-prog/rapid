@@ -31,6 +31,12 @@ class _FakeEwfHandle:
     def get_media_size(self) -> int:
         return len(self._media)
 
+    def get_chunk_size(self) -> int:
+        return 32768
+
+    def tell(self) -> int:
+        return self._pos
+
     def read(self, size: int) -> bytes:
         chunk = self._media[self._pos : self._pos + size]
         self._pos += len(chunk)

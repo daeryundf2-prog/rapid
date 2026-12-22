@@ -6,6 +6,7 @@ import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..ewf_chunks import acquisition_error_facts
 from ..extraction_failures import (
     StreamRunner,
     default_stream_runner,
@@ -30,6 +31,7 @@ from .contract import (
     E01ExtractionError,
     ToolResolver,
 )
+from .damage_warnings import UNCHECKED_CHUNKS_WARNING, acquisition_error_warnings
 from .partitions import (
     build_partition_selection_metadata,
     fsstat_filesystem_description,
@@ -43,7 +45,7 @@ from .recovered_root import (
     recovered_inventory_fingerprint,
 )
 from .result import E01ExtractionResult
-from .segments import describe_source_integrity
+from .segments import describe_source_integrity, discover_e01_segments
 from .tools import (
     command_record,
     default_runner,
@@ -235,7 +237,8 @@ def extract_e01_external(
         recover_result = _run_tsk_recover(
             context, checkpoint_payload, raw_image, start_sector, partition_table, runner
         )
-        recovered_manifest = build_recovered_root_manifest(extract_dir)
+        container_damage = {"chunk_check": "not-checked", **acquisition_error_facts(discover_e01_segments(source_path))}
+        recovered_manifest = {**build_recovered_root_manifest(extract_dir), "container_damage": container_damage}
         checkpoint_payload["completed"] = True
         checkpoint_payload["resume_ready"] = True
         checkpoint_payload["raw_image_path"] = str(raw_image)
@@ -271,6 +274,7 @@ def extract_e01_external(
         warnings.append(
             "E01/Ex01 direct extraction is an orchestrated libewf/Sleuth Kit workflow; validate results against case requirements."
         )
+        warnings.extend((UNCHECKED_CHUNKS_WARNING, *acquisition_error_warnings(container_damage)))
         warnings.extend(gap_warnings)
         return E01ExtractionResult(
             source_path=source_path,

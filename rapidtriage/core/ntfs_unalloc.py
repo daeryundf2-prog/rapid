@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .ewf_chunks import sector_total
 from .ntfs_volume import apply_fixups, parse_ntfs_vbr
 
 CHUNK_BYTES = 8 * 1024 * 1024
@@ -314,6 +315,12 @@ class UnallocatedImage:
     @property
     def partition_offset(self) -> int:
         return int(self.partition["byte_offset"])  # type: ignore[call-overload]
+
+    @property
+    def damaged_sector_count(self) -> int:
+        """Sectors read so far that an EWF container gave back as zeros because their chunk is damaged."""
+        damage = self.reader.damage
+        return sector_total(damage.damaged_sectors()) if damage is not None else 0
 
     @property
     def unallocated_bytes(self) -> int:

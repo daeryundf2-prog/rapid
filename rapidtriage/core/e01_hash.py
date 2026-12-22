@@ -15,6 +15,8 @@ from .e01 import (
     is_e01_path,
     stable_manifest_sha256,
 )
+from .e01_native.media import EwfMediaHandle
+from .ewf_chunks import acquisition_error_rows, damaged_chunk_rows
 
 try:
     import pyewf  # type: ignore[import-not-found]
@@ -54,6 +56,7 @@ def compute_ewf_media_hash(
         filenames = pyewf.glob(str(segment_paths[0]))
         handle = pyewf.handle()
         handle.open(filenames)
+        handle = EwfMediaHandle(handle, [Path(name) for name in filenames])
     except Exception as exc:
         return _media_hash_unavailable(f"EWF 이미지를 열 수 없어 매체 해시를 계산하지 못했습니다: {exc}")
     try:
@@ -75,6 +78,7 @@ def compute_ewf_media_hash(
             # WHY: the acquisition hash covers the whole media, so a digest of a part is no media hash.
             return _media_hash_unavailable(f"EWF 매체 {media_size:,}바이트 중 {bytes_read:,}바이트만 읽어 매체 해시를 계산하지 못했습니다")
         digests = {name: hasher.hexdigest() for name, hasher in hashers.items()}
+        damage = {**damaged_chunk_rows(handle.damage), **acquisition_error_rows(handle.damage.container)}
     except OSError as exc:
         return _media_hash_unavailable(f"EWF 매체를 끝까지 읽지 못해 매체 해시를 계산하지 못했습니다(세그먼트 누락 또는 손상): {exc}")
     finally:
@@ -86,6 +90,7 @@ def compute_ewf_media_hash(
         "digests": digests,
         "media_size_bytes": media_size,
         "bytes_hashed": bytes_read,
+        **damage,
     }
 
 
@@ -321,6 +326,19 @@ def render_e01_streaming_hash_markdown(payload: dict[str, object]) -> str:
     ]
     lines.extend(f"- {name}: `{value}`" for name, value in digests.items())
     lines.append("")
+    media = payload.get("media") if isinstance(payload.get("media"), dict) else {}
+    if media.get("available"):
+        lines.extend(
+            [
+                "## EWF Media",
+                "",
+                f"- Sectors in damaged chunks (read as zeros): `{media['damaged_sector_count']}`",
+                *(f"  - {row['start_sector']} + {row['sector_count']}" for row in media["damaged_sector_ranges"]),
+                f"- Sectors the acquisition could not read (zeros): `{media['acquisition_error_sector_count']}`",
+                *(f"  - {row['start_sector']} + {row['sector_count']}" for row in media["acquisition_error_ranges"]),
+                "",
+            ]
+        )
     if segment_rows:
         lines.append("## Segment Digests")
         lines.append("")
