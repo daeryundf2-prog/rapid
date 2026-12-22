@@ -187,10 +187,17 @@ class _PdfDocument:
             content = self.stream_bytes(obj)
             if content is None:
                 continue
-            count = int((_pdf_dict_value(obj.dictionary, b"N") or b"0").strip() or 0)
-            first = int((_pdf_dict_value(obj.dictionary, b"First") or b"0").strip() or 0)
-            header = content[:first].split()
-            pairs = [(int(header[i]), int(header[i + 1])) for i in range(0, min(len(header) - 1, count * 2), 2)]
+            count = _pdf_int(obj.dictionary, b"N", -1)
+            first = _pdf_int(obj.dictionary, b"First", -1)
+            header = content[: max(0, first)].split()
+            entries = [(header[i], header[i + 1]) for i in range(0, min(len(header) - 1, count * 2), 2)]
+            pairs = [
+                (int(number), int(offset))
+                for number, offset in entries
+                if number.isdigit() and offset.isdigit() and len(number) <= 10 and len(offset) <= 10
+            ]
+            if count < 0 or first < 0 or len(pairs) < count:
+                self.warnings.append("객체 스트림 머리글 손상: 일부 객체를 읽지 못함")
             for position, (number, offset) in enumerate(pairs):
                 end = pairs[position + 1][1] if position + 1 < len(pairs) else len(content) - first
                 body = content[first + offset : first + end]

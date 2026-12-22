@@ -121,6 +121,24 @@ class DocumentStructureTests(unittest.TestCase):
         found = extract(pdf({4: stream(show % b"first"), 8: stream(show % b"second"), 7: object_stream(members)}))
         self.assertEqual((found.status, found.text), ("ok", "first \u017d\nsecond \u00e9"))
 
+    def test_damaged_object_stream_costs_only_its_damaged_entries(self) -> None:
+        """7.5.7: the header holds N pairs of integers. A pair, an N or a First that is no integer loses its own
+        object; the other objects of that stream and of the file are kept."""
+        page = b"<< /Type /Page /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>"
+        content = stream(b"BT /F1 10 Tf 72 720 Td (kept) Tj ET")
+        header = b"9 zz 3 6 "
+        inside = stream(header + b"<< >> " + page, b"/Type /ObjStm /N 2 /First %d" % len(header))
+        for name, objects in (
+            ("bad offset", {3: page, 10: stream(b"9 zz << >>", b"/Type /ObjStm /N 1 /First 5")}),
+            ("bad pair before a good one", {10: inside}),
+            ("bad N", {3: page, 10: stream(b"9 0 << >>", b"/Type /ObjStm /N x /First 4")}),
+            ("bad First", {3: page, 10: stream(b"9 0 << >>", b"/Type /ObjStm /N 1 /First x")}),
+        ):
+            with self.subTest(name=name):
+                found = extract(pdf({4: content, 5: WIN_FONT, **objects}))
+                self.assertEqual(found.text, "kept")
+                self.assertEqual(len(found.warnings), 1)
+
     def test_resources_are_inherited_from_the_nearest_parent(self) -> None:
         """7.7.3.4: a page without /Resources uses those of its ancestor, not of another branch with the same font name."""
         content = stream(b"BT /F1 10 Tf 72 720 Td (\\216) Tj ET")
