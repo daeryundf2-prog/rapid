@@ -78,8 +78,9 @@ def run_unified_search(
     (``case_db_path`` or the run's ``rapidtriage-case.db``), else scans the
     outputs (``backend: "scan"``). Both backends stop at ``limit`` and at the
     wall-clock budget (``scan_budget_seconds``, default
-    ``RAPIDTRIAGE_SEARCH_SCAN_BUDGET_SECONDS`` or 20 s); a budget stop
-    returns the matches found so far with ``truncated: true``.
+    ``RAPIDTRIAGE_SEARCH_SCAN_BUDGET_SECONDS`` or 20 s); either stop
+    returns the matches found so far with ``truncated: true``, its
+    ``truncated_reasons`` and a sentence in ``warnings``.
     """
     summary = load_run_summary(run_summary)
     normalized = normalize_keywords(keywords, search_mode=search_mode)
@@ -121,7 +122,8 @@ def run_unified_search(
         path_fragment=normalized_path_fragment,
         hide_known_good=hide_known_good,
         include_ocr=include_ocr,
-        limit=limit,
+        # One more than asked for: only a further match shows that the limit cut the result.
+        limit=limit + 1 if limit else 0,
     )
     matches = filter_matches(
         matches,
@@ -134,6 +136,7 @@ def run_unified_search(
         hide_known_good=hide_known_good,
     )
 
+    limit_cut = bool(limit) and len(matches) > limit
     if limit:
         matches = matches[:limit]
     matches = enrich_unified_search_matches(matches, search_options=search_options)
@@ -192,11 +195,23 @@ def run_unified_search(
     if include_analysis:
         payload["analysis"] = build_search_analysis(matches, normalized)
     payload["backend"] = backend
-    payload["truncated"] = budget.truncated
+    payload["truncated"] = budget.truncated or limit_cut
+    payload["truncated_reasons"] = [reason for reason, cut in (("budget", budget.truncated), ("limit", limit_cut)) if cut]
     payload["scanned"] = budget.scanned()
     payload["scan_budget_seconds"] = budget.seconds
+    warnings: list[str] = []
+    if backend == SEARCH_BACKEND_FTS and case_db is not None:
+        from ..search_fts import case_index_warnings
+
+        warnings.extend(case_index_warnings(case_db, summary))
     if index_error:
         payload["index_error"] = index_error
+        warnings.append(f"케이스 DB 색인을 쓰지 못해 산출물을 훑어 검색했습니다: {index_error}")
+    if budget.truncated:
+        warnings.append(f"시간 제한({budget.seconds:g}초)에 걸려 산출물 일부는 검색하지 못했습니다. 범위를 줄이거나 케이스 DB 색인을 만드세요")
+    if limit_cut:
+        warnings.append(f"결과가 {limit:,}건을 넘어 처음 {limit:,}건만 보여 줍니다. 조건을 좁히거나 한도를 늘리세요")
+    payload["warnings"] = warnings
     payload["elapsed_ms"] = budget.elapsed_ms()
     return payload
 
