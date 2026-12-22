@@ -47,6 +47,7 @@ class LegacyAmcacheTests(unittest.TestCase):
             entry.value("6", REG_DWORD, dword(4096)).value("f", REG_DWORD, dword(1_704_067_200))
             entry.value("11", REG_QWORD, NEW_YEAR_2024.to_bytes(8, "little"))
             entry.value("12", REG_QWORD, (NEW_YEAR_2024 - 10_000_000).to_bytes(8, "little"))
+            entry.value("17", REG_QWORD, (NEW_YEAR_2024 + 10_000_000).to_bytes(8, "little"))
             entry.value("15", REG_SZ, sz("C:\\Tools\\a.exe")).value("100", REG_SZ, sz(PROGRAM_ID))
             entry.value("101", REG_SZ, sz("0000" + SHA1))
         first, second = rows_of(root)
@@ -62,6 +63,7 @@ class LegacyAmcacheTests(unittest.TestCase):
             "link_date": "2024-01-01T00:00:00+00:00",
             "file_modified_at": "2024-01-01T00:00:00+00:00",
             "file_created_at": "2023-12-31T23:59:59+00:00",
+            "file_modified_second_at": "2024-01-01T00:00:01+00:00",
         }
         self.assertEqual({name: first[name] for name in expected}, expected)
         self.assertEqual(first["key_name"], f"{VOLUME}\\20000a1b2")
