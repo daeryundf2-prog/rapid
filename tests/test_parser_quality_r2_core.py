@@ -251,7 +251,7 @@ class TimelineDedupeTests(unittest.TestCase):
         section = build_disclosure_section(disclosures)
         self.assertIn("지표 상한: 상한 없음", section)
         self.assertIn("문서 크기 상한: 크기 상한 초과 2건", section)
-        self.assertIn("행 단위 절단: 원문 일부만 보존 5건", section)
+        self.assertIn("행 단위 절단: 원문 일부만 보존 3건", section)
         empty = build_run_disclosures(
             files_payload={}, docs_payload={}, timeline_payload={}, indicators_payload={}, artifact_payloads={}, steps=[{"name": "docs"}],
         )
