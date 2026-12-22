@@ -188,6 +188,17 @@ class SystemSectionFallbackTests(unittest.TestCase):
                 self.assertEqual([row["text"] for row in decoded["value_fields"] if row["element_path"] == "Event/EventData/Data"], values)
         self.assertEqual(len(cache), 1)
 
+    def test_inline_definition_linked_to_the_next_template(self) -> None:
+        """libevtx EVTX format, "Template definition": its first dword is the next definition's offset, not a marker."""
+        chunk = bytearray(chunk_of(evtx.Event(7, WHEN)))
+        definition = struct.unpack_from("<I", chunk, FIRST_RECORD + 24 + 10)[0]
+        self.assertEqual(definition, FIRST_RECORD + 24 + 14)
+        for next_offset in (0, 0x3000):
+            struct.pack_into("<I", chunk, definition, next_offset)
+            with self.subTest(next_offset=next_offset):
+                decoded = decode_evtx_system_section(bytes(chunk), FIRST_RECORD)
+                self.assertEqual((decoded["system_fields"].get("EventRecordID"), decoded["warnings"]), ("7", []))
+
     def test_constant_text_of_the_definition_is_labelled_static(self) -> None:
         chunk = evtx.Chunk()
         tree = evtx.el(
