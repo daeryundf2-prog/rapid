@@ -31,7 +31,6 @@ from .fls_listing import (
     FlsEntry,
     classify_listing_entry,
     iter_fls_listing,
-    legacy_listing_encoding,
     parse_fls_line,
     parse_fls_listing_bytes,
 )
@@ -110,7 +109,6 @@ __all__ = [
     "iter_extraction_sidecar_files",
     "iter_fls_listing",
     "iter_recovered_ads_rows",
-    "legacy_listing_encoding",
     "load_extraction_inode_index",
     "match_extracted_to_listing",
     "normalize_relative_key",
