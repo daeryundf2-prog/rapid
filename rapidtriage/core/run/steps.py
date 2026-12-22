@@ -311,6 +311,7 @@ def apply_other_build_warnings(rows: list[dict[str, object]], other_builds: Mapp
                 *row.get("warning_messages", []),
                 "다른 빌드가 만든 산출물을 재사용했습니다. 지금 빌드의 규칙으로 다시 만들려면 --resume 없이 실행하세요.",
             ]
+            row["warning_level"] = highest_warning_level([str(row.get("warning_level") or "none"), "warning"])
 
 
 def apply_unlinked_review_warning(rows: list[dict[str, object]], case_db_record: Mapping[str, object]) -> None:
@@ -324,7 +325,6 @@ def apply_unlinked_review_warning(rows: list[dict[str, object]], case_db_record:
         if left and row.get("name") == "persist":
             message = f"이전 판정·북마크 {left:,}건은 새 산출물에서 같은 증거 행을 찾지 못해 표시되지 않습니다. 실행 요약의 case_db.review_marks·bookmarks를 확인하세요."
             row["warning_messages"] = [*(row.get("warning_messages") or []), message]
-            row["warning_level"] = highest_warning_level([str(row.get("warning_level") or "none"), "warning"])
             row["warning_level"] = highest_warning_level([str(row.get("warning_level") or "none"), "warning"])
 
 
