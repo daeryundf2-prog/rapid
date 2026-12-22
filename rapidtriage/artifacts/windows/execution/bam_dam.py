@@ -281,8 +281,10 @@ def build_bam_dam_schema_entry_record(
         "native_binary_layout_decoding_available": True,
         "correlation_targets": execution_correlation_targets("bam-entry"),
     }
+    source_path = str(path.resolve())
+    validation_matrix = execution_validation_matrix(validation_checks)
     report_grade = execution_report_grade_assessment(
-        execution_validation_matrix(validation_checks),
+        validation_matrix,
         validation_required=True,
         gap_ids=["#9"],
         extra_blockers=["bam-dam-filetime-row-validation-required"],
@@ -297,14 +299,14 @@ def build_bam_dam_schema_entry_record(
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="bam-schema-entry",
-        path=str(path.resolve()),
+        path=source_path,
         supported=True,
         details={
             "parser": "windows-bam-dam-schema-entry",
             "parser_version": PARSER_VERSION,
             "coverage_status": "native-schema-decode",
             "reportability": "review",
-            "source_path": str(path.resolve()),
+            "source_path": source_path,
             "source_format": "system-hive-native-bam-dam-decode",
             "source_hashes": dict(source_hashes),
             "source_key": source_key,
@@ -327,7 +329,7 @@ def build_bam_dam_schema_entry_record(
             "evidence_strength": "recent-execution-indicator-candidate",
             "validation_required": True,
             "validation_checks": validation_checks,
-            "execution_validation_matrix": execution_validation_matrix(validation_checks),
+            "execution_validation_matrix": validation_matrix,
             "execution_report_grade_assessment": report_grade,
             "forensic_review": build_forensic_review(
                 gap_id="#9",

@@ -79,8 +79,10 @@ def build_srum_schema_row_record(
         "requires_correlation": True,
         "requires_second_parser_validation": True,
     }
+    source_path = str(path.resolve())
+    validation_matrix = execution_validation_matrix(validation_checks)
     report_grade = execution_report_grade_assessment(
-        execution_validation_matrix(validation_checks),
+        validation_matrix,
         validation_required=True,
         gap_ids=["#10"],
         extra_blockers=[
@@ -92,14 +94,14 @@ def build_srum_schema_row_record(
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="srum-schema-row",
-        path=str(path.resolve()),
+        path=source_path,
         supported=record_decoded,
         details={
             "parser": "windows-srum-ese-schema-row",
             "parser_version": PARSER_VERSION,
             "coverage_status": coverage_status,
             "reportability": "review",
-            "source_path": str(path.resolve()),
+            "source_path": source_path,
             "source_format": "ese-srum-native-decode",
             "source_hashes": dict(source_hashes),
             "source_index": index,
@@ -130,7 +132,7 @@ def build_srum_schema_row_record(
             "evidence_strength": "srum-row-indicator-candidate" if record_decoded else "none-record-undecodable",
             "validation_required": True,
             "validation_checks": validation_checks,
-            "execution_validation_matrix": execution_validation_matrix(validation_checks),
+            "execution_validation_matrix": validation_matrix,
             "execution_report_grade_assessment": report_grade,
             "forensic_review": build_forensic_review(
                 gap_id="#10",

@@ -37,60 +37,9 @@ def build_execution_summary(root: Path, records: Iterable[ArtifactRecord]) -> Ar
         key = execution_group_key(record.artifact_type, details)
         if not key:
             continue
-        group = groups.setdefault(
-            key,
-            {
-                "executable_key": key,
-                "display_name": display_name_for_execution_key(key),
-                "signal_count": 0,
-                "signal_types": set(),
-                "evidence_strengths": set(),
-                "users": set(),
-                "timestamps": set(),
-                "risk_flags": set(),
-                "source_paths": set(),
-                "command_line_samples": [],
-                "validation_required_count": 0,
-                "correlation_targets": set(),
-                "source_formats": set(),
-                "source_artifact_refs": [],
-            },
-        )
-        group["signal_count"] = int(group["signal_count"]) + 1
-        cast_set(group["signal_types"]).add(record.artifact_type)
-        if details.get("evidence_strength"):
-            cast_set(group["evidence_strengths"]).add(str(details["evidence_strength"]))
-        if details.get("user"):
-            cast_set(group["users"]).add(str(details["user"]))
-        if details.get("timestamp"):
-            cast_set(group["timestamps"]).add(str(details["timestamp"]))
-        if details.get("source_path"):
-            cast_set(group["source_paths"]).add(str(details["source_path"]))
-        if details.get("source_format"):
-            cast_set(group["source_formats"]).add(str(details["source_format"]))
-        refs = group.get("source_artifact_refs")
-        if isinstance(refs, list) and len(refs) < 25:
-            refs.append(
-                {
-                    "artifact_type": record.artifact_type,
-                    "source_path": str(details.get("source_path") or ""),
-                    "source_format": str(details.get("source_format") or ""),
-                    "timestamp": str(details.get("timestamp") or ""),
-                    "evidence_strength": str(details.get("evidence_strength") or ""),
-                    "validation_required": bool(details.get("validation_required")),
-                }
-            )
-        for flag in details.get("risk_flags", []):
-            cast_set(group["risk_flags"]).add(str(flag))
-        if details.get("validation_required"):
-            group["validation_required_count"] = int(group["validation_required_count"]) + 1
-        checks = details.get("validation_checks") if isinstance(details.get("validation_checks"), Mapping) else {}
-        for target in checks.get("correlation_targets", []) if isinstance(checks.get("correlation_targets"), list) else []:
-            cast_set(group["correlation_targets"]).add(str(target))
-        command_line = str(details.get("command_line") or "")
-        samples = group["command_line_samples"]
-        if command_line and isinstance(samples, list) and command_line not in samples and len(samples) < 3:
-            samples.append(command_line)
+        if key not in groups:
+            groups[key] = new_execution_group(key)
+        add_execution_signal(groups[key], record.artifact_type, details)
     if not groups:
         return None
 
@@ -117,6 +66,62 @@ def build_execution_summary(root: Path, records: Iterable[ArtifactRecord]) -> Ar
             "reporting_note": "Summary groups execution-related signals; review each source artifact before concluding proof of execution.",
         },
     )
+
+
+def new_execution_group(key: str) -> dict[str, object]:
+    return {
+        "executable_key": key,
+        "display_name": display_name_for_execution_key(key),
+        "signal_count": 0,
+        "signal_types": set(),
+        "evidence_strengths": set(),
+        "users": set(),
+        "timestamps": set(),
+        "risk_flags": set(),
+        "source_paths": set(),
+        "command_line_samples": [],
+        "validation_required_count": 0,
+        "correlation_targets": set(),
+        "source_formats": set(),
+        "source_artifact_refs": [],
+    }
+
+
+def add_execution_signal(group: dict[str, object], artifact_type: str, details: Mapping[str, object]) -> None:
+    group["signal_count"] = int(group["signal_count"]) + 1
+    cast_set(group["signal_types"]).add(artifact_type)
+    for group_field, detail_field in (
+        ("evidence_strengths", "evidence_strength"),
+        ("users", "user"),
+        ("timestamps", "timestamp"),
+        ("source_paths", "source_path"),
+        ("source_formats", "source_format"),
+    ):
+        if details.get(detail_field):
+            cast_set(group[group_field]).add(str(details[detail_field]))
+    refs = group["source_artifact_refs"]
+    if isinstance(refs, list) and len(refs) < 25:
+        refs.append(
+            {
+                "artifact_type": artifact_type,
+                "source_path": str(details.get("source_path") or ""),
+                "source_format": str(details.get("source_format") or ""),
+                "timestamp": str(details.get("timestamp") or ""),
+                "evidence_strength": str(details.get("evidence_strength") or ""),
+                "validation_required": bool(details.get("validation_required")),
+            }
+        )
+    cast_set(group["risk_flags"]).update(str(flag) for flag in details.get("risk_flags", []))
+    if details.get("validation_required"):
+        group["validation_required_count"] = int(group["validation_required_count"]) + 1
+    checks = details.get("validation_checks")
+    targets = checks.get("correlation_targets") if isinstance(checks, Mapping) else None
+    if isinstance(targets, list):
+        cast_set(group["correlation_targets"]).update(str(target) for target in targets)
+    command_line = str(details.get("command_line") or "")
+    samples = group["command_line_samples"]
+    if command_line and isinstance(samples, list) and command_line not in samples and len(samples) < 3:
+        samples.append(command_line)
 
 
 def execution_group_key(artifact_type: str, details: Mapping[str, object]) -> str:

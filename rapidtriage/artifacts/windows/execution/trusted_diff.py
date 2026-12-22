@@ -119,226 +119,207 @@ def _missing_required_execution_fields(row: Mapping[str, str], required_fields: 
 
 def _normalize_execution_diff_row(row: Mapping[str, object], artifact_family: str) -> tuple[str, dict[str, str]]:
     payload = execution_diff_row_payload(row)
-    executable_path = str(
-        execution_first_value(
-            payload,
-            "executable_path",
-            "path",
-            "file_path",
-            "FilePath",
-            "Path",
-            "app_id",
-            "AppId",
-            "device_path",
-            "DevicePath",
-        )
-        or ""
-    ).strip()
-    device_path = str(execution_first_value(payload, "device_path", "DevicePath") or "").strip().lower()
-    timestamp = str(
-        execution_first_value(payload, "timestamp", "last_run", "LastRun", "last_execution", "LastExecution", "LastModified")
-        or ""
-    ).strip().replace("Z", "+00:00")
-    timestamp_source = str(execution_first_value(payload, "timestamp_source", "TimestampSource") or "").strip().lower()
-    sha1 = str(execution_first_value(payload, "sha1", "SHA1", "hash", "Hash") or "").strip().lower()
-    user_sid = str(execution_first_value(payload, "user_sid", "UserSid", "sid", "SID") or "").strip()
-    user = str(execution_first_value(payload, "user", "User", "username", "UserName") or "").strip().lower()
-    table_family = str(
-        execution_first_value(payload, "table_family", "TableFamily", "srum_table_family", "SrumTableFamily") or ""
-    ).strip().lower()
-    url = str(execution_first_value(payload, "url", "URL", "Uri", "uri") or "").strip().lower()
-    network_profile = str(execution_first_value(payload, "network_profile", "NetworkProfile", "profile", "Profile") or "").strip().lower()
-    interface_luid = str(execution_first_value(payload, "interface_luid", "InterfaceLuid", "interface", "Interface") or "").strip().lower()
-    bytes_sent = normalize_number_text(execution_first_value(payload, "bytes_sent", "BytesSent"))
-    bytes_received = normalize_number_text(execution_first_value(payload, "bytes_received", "BytesReceived"))
-    energy_usage = normalize_number_text(execution_first_value(payload, "energy_usage", "EnergyUsage"))
-    cpu_time = normalize_number_text(execution_first_value(payload, "cpu_time", "CpuTime"))
-    program_name = str(execution_first_value(payload, "program_name", "ProgramName", "name", "Name") or "").strip().lower()
-    publisher = str(execution_first_value(payload, "publisher", "Publisher", "company", "CompanyName") or "").strip().lower()
-    file_description = str(
-        execution_first_value(payload, "file_description", "FileDescription", "description", "Description") or ""
-    ).strip().lower()
-    product_name = str(execution_first_value(payload, "product_name", "ProductName", "product", "Product") or "").strip().lower()
-    source_format = str(execution_first_value(payload, "source_format", "SourceFormat") or "").strip().lower()
-    source_key = str(execution_first_value(payload, "source_key", "SourceKey", "key", "Key") or "").strip().lower()
-    source_offset = normalize_int_text(execution_first_value(payload, "source_offset", "SourceOffset", "offset", "Offset"))
-    cache_order = normalize_int_text(execution_first_value(payload, "cache_order", "CacheOrder", "order", "Order"))
-    os_build = str(execution_first_value(payload, "os_build", "OSBuild", "windows_build", "WindowsBuild") or "").strip().lower()
+
+    def text(*keys: str) -> str:
+        return str(execution_first_value(payload, *keys) or "").strip()
+
+    def number(*keys: str) -> str:
+        return normalize_number_text(execution_first_value(payload, *keys))
+
+    executable_path = text(
+        "executable_path",
+        "path",
+        "file_path",
+        "FilePath",
+        "Path",
+        "app_id",
+        "AppId",
+        "device_path",
+        "DevicePath",
+    ).lower()
+    timestamp = text(
+        "timestamp", "last_run", "LastRun", "last_execution", "LastExecution", "LastModified"
+    ).replace("Z", "+00:00")
+    sha1 = text("sha1", "SHA1", "hash", "Hash").lower()
+    user_sid = text("user_sid", "UserSid", "sid", "SID")
     counters = {
-        "bytes_sent": bytes_sent,
-        "bytes_received": bytes_received,
-        "energy_usage": energy_usage,
-        "cpu_time": cpu_time,
+        "bytes_sent": number("bytes_sent", "BytesSent"),
+        "bytes_received": number("bytes_received", "BytesReceived"),
+        "energy_usage": number("energy_usage", "EnergyUsage"),
+        "cpu_time": number("cpu_time", "CpuTime"),
     }
-    key_parts: tuple[object, ...] = (artifact_family, executable_path.lower(), timestamp, sha1)
+    key_parts: tuple[object, ...] = (artifact_family, executable_path, timestamp, sha1)
     if str(artifact_family).lower() != "bam-dam":
         key_parts = (*key_parts, user_sid)
     key_basis = "|".join(str(item) for item in key_parts if item)
     if not key_basis:
         return "", {}
     counter_text = json.dumps(counters, sort_keys=True, ensure_ascii=True)
-    semantics_warning = str(
-        execution_first_value(payload, "execution_caveat", "semantics_warning", "warning", "Warning") or ""
-    )
     return hashlib.sha256(key_basis.encode("utf-8", errors="replace")).hexdigest(), {
-        "executable_path": executable_path.lower(),
-        "device_path": device_path,
+        "executable_path": executable_path,
+        "device_path": text("device_path", "DevicePath").lower(),
         "timestamp": timestamp,
-        "timestamp_source": timestamp_source,
+        "timestamp_source": text("timestamp_source", "TimestampSource").lower(),
         "sha1": sha1,
         "user_sid": user_sid,
-        "user": user,
-        "table_family": table_family,
-        "url": url,
-        "network_profile": network_profile,
-        "interface_luid": interface_luid,
-        "bytes_sent": bytes_sent,
-        "bytes_received": bytes_received,
-        "energy_usage": energy_usage,
-        "cpu_time": cpu_time,
-        "program_name": program_name,
-        "publisher": publisher,
-        "file_description": file_description,
-        "product_name": product_name,
-        "source_format": source_format,
-        "source_key": source_key,
-        "source_offset": source_offset,
-        "cache_order": cache_order,
-        "os_build": os_build,
-        "counter_sha256": hashlib.sha256(counter_text.encode("utf-8")).hexdigest()
-        if any(str(value) for value in counters.values())
-        else "",
-        "semantics_warning": re.sub(r"\s+", " ", semantics_warning).strip().lower(),
+        "user": text("user", "User", "username", "UserName").lower(),
+        "table_family": text("table_family", "TableFamily", "srum_table_family", "SrumTableFamily").lower(),
+        "url": text("url", "URL", "Uri", "uri").lower(),
+        "network_profile": text("network_profile", "NetworkProfile", "profile", "Profile").lower(),
+        "interface_luid": text("interface_luid", "InterfaceLuid", "interface", "Interface").lower(),
+        **counters,
+        "program_name": text("program_name", "ProgramName", "name", "Name").lower(),
+        "publisher": text("publisher", "Publisher", "company", "CompanyName").lower(),
+        "file_description": text("file_description", "FileDescription", "description", "Description").lower(),
+        "product_name": text("product_name", "ProductName", "product", "Product").lower(),
+        "source_format": text("source_format", "SourceFormat").lower(),
+        "source_key": text("source_key", "SourceKey", "key", "Key").lower(),
+        "source_offset": normalize_int_text(
+            execution_first_value(payload, "source_offset", "SourceOffset", "offset", "Offset")
+        ),
+        "cache_order": normalize_int_text(execution_first_value(payload, "cache_order", "CacheOrder", "order", "Order")),
+        "os_build": text("os_build", "OSBuild", "windows_build", "WindowsBuild").lower(),
+        "counter_sha256": hashlib.sha256(counter_text.encode("utf-8")).hexdigest() if any(counters.values()) else "",
+        "semantics_warning": re.sub(
+            r"\s+", " ", text("execution_caveat", "semantics_warning", "warning", "Warning")
+        ).lower(),
     }
 
 
+COUNTER_FIELDS = ("bytes_sent", "bytes_received", "energy_usage", "cpu_time")
+HIVE_EVIDENCE_FIELDS = {
+    "amcache": (
+        "file_description",
+        "program_name",
+        "publisher",
+        "source_key",
+        "source_format",
+        "source_offset",
+        "cache_order",
+    ),
+    "shimcache": (
+        "source_key",
+        "source_format",
+        "source_offset",
+        "cache_order",
+        "execution_caveat",
+        "timestamp_source",
+    ),
+    "bam_dam": (
+        "source_key",
+        "source_format",
+        "source_offset",
+        "device_path",
+        "user_sid",
+        "execution_caveat",
+        "timestamp_source",
+    ),
+}
+HIVE_IDENTITY_FIELDS = {
+    "amcache": ("source_format", "source_key", "source_offset", "executable_path", "timestamp", "timestamp_source"),
+    "shimcache": (
+        "source_format",
+        "source_key",
+        "source_offset",
+        "cache_order",
+        "executable_path",
+        "timestamp",
+        "timestamp_source",
+        "os_build",
+    ),
+    "bam_dam": (
+        "source_format",
+        "source_key",
+        "source_offset",
+        "executable_path",
+        "device_path",
+        "user_sid",
+        "timestamp",
+        "timestamp_source",
+    ),
+}
+HIVE_MANIFEST_CAVEATS = {
+    "shimcache": "ShimCache/AppCompatCache can show program presence/order, but it is not standalone proof of execution.",
+    "bam_dam": "BAM/DAM is a strong recent-execution pivot but should be correlated with Prefetch, SRUM, UserAssist, and event logs.",
+}
+SRUM_IDENTITY_FIELDS = (
+    "source_format",
+    "source_key",
+    "source_offset",
+    "table_family",
+    "app_id",
+    "user",
+    "timestamp",
+    "url",
+    "network_profile",
+    "interface_luid",
+)
+
+
 def execution_diff_row_payload(row: Mapping[str, object]) -> Mapping[str, object]:
-    details = row.get("details") if isinstance(row.get("details"), Mapping) else {}
+    """Row details completed from their nested evidence and manifests; a field the row states itself wins."""
+    details = _mapping(row.get("details"))
     if not details:
         return row
     payload = dict(details)
     for key, value in row.items():
-        if key == "details":
-            continue
-        payload.setdefault(key, value)
-    evidence = payload.get("amcache_evidence")
+        if key != "details":
+            payload.setdefault(key, value)
+    for family in ("amcache", "shimcache", "bam_dam"):
+        _fill_from_hive_family(payload, family)
+    _fill_from_srum(payload)
+    return payload
+
+
+def _fill_from_hive_family(payload: dict[str, object], family: str) -> None:
+    evidence = payload.get(f"{family}_evidence")
     if isinstance(evidence, Mapping):
-        payload.setdefault("file_description", evidence.get("file_description", ""))
-        payload.setdefault("program_name", evidence.get("program_name", ""))
-        payload.setdefault("publisher", evidence.get("publisher", ""))
-        payload.setdefault("source_key", evidence.get("source_key", ""))
-        payload.setdefault("source_format", evidence.get("source_format", ""))
-        payload.setdefault("source_offset", evidence.get("source_offset", ""))
-        payload.setdefault("cache_order", evidence.get("cache_order", ""))
-        sha1_candidates = evidence.get("sha1_candidates")
-        if isinstance(sha1_candidates, Sequence) and not isinstance(sha1_candidates, (str, bytes)):
-            payload.setdefault("sha1", next((str(item) for item in sha1_candidates if str(item).strip()), ""))
-    manifest = payload.get("amcache_row_manifest")
+        _fill_missing(payload, evidence, HIVE_EVIDENCE_FIELDS[family])
+        if family == "amcache":
+            _fill_missing_sha1(payload, evidence)
+    manifest = payload.get(f"{family}_row_manifest")
     if isinstance(manifest, Mapping):
-        identity = manifest.get("row_identity") if isinstance(manifest.get("row_identity"), Mapping) else {}
-        payload.setdefault("source_format", identity.get("source_format", ""))
-        payload.setdefault("source_key", identity.get("source_key", ""))
-        payload.setdefault("source_offset", identity.get("source_offset", ""))
-        payload.setdefault("executable_path", identity.get("executable_path", ""))
-        payload.setdefault("timestamp", identity.get("timestamp", ""))
-        payload.setdefault("timestamp_source", identity.get("timestamp_source", ""))
-        sha1_candidates = identity.get("sha1_candidates")
-        if isinstance(sha1_candidates, Sequence) and not isinstance(sha1_candidates, (str, bytes)):
-            payload.setdefault("sha1", next((str(item) for item in sha1_candidates if str(item).strip()), ""))
-    evidence = payload.get("shimcache_evidence")
-    if isinstance(evidence, Mapping):
-        payload.setdefault("source_key", evidence.get("source_key", ""))
-        payload.setdefault("source_format", evidence.get("source_format", ""))
-        payload.setdefault("source_offset", evidence.get("source_offset", ""))
-        payload.setdefault("cache_order", evidence.get("cache_order", ""))
-        payload.setdefault("execution_caveat", evidence.get("execution_caveat", ""))
-        payload.setdefault("timestamp_source", evidence.get("timestamp_source", ""))
-    manifest = payload.get("shimcache_row_manifest")
-    if isinstance(manifest, Mapping):
-        identity = manifest.get("row_identity") if isinstance(manifest.get("row_identity"), Mapping) else {}
-        reportability = manifest.get("reportability") if isinstance(manifest.get("reportability"), Mapping) else {}
-        payload.setdefault("source_format", identity.get("source_format", ""))
-        payload.setdefault("source_key", identity.get("source_key", ""))
-        payload.setdefault("source_offset", identity.get("source_offset", ""))
-        payload.setdefault("cache_order", identity.get("cache_order", ""))
-        payload.setdefault("executable_path", identity.get("executable_path", ""))
-        payload.setdefault("timestamp", identity.get("timestamp", ""))
-        payload.setdefault("timestamp_source", identity.get("timestamp_source", ""))
-        payload.setdefault("os_build", identity.get("os_build", ""))
-        if reportability:
-            payload.setdefault(
-                "execution_caveat",
-                "ShimCache/AppCompatCache can show program presence/order, but it is not standalone proof of execution.",
-            )
-    evidence = payload.get("bam_dam_evidence")
-    if isinstance(evidence, Mapping):
-        payload.setdefault("source_key", evidence.get("source_key", ""))
-        payload.setdefault("source_format", evidence.get("source_format", ""))
-        payload.setdefault("source_offset", evidence.get("source_offset", ""))
-        payload.setdefault("device_path", evidence.get("device_path", ""))
-        payload.setdefault("user_sid", evidence.get("user_sid", ""))
-        payload.setdefault("execution_caveat", evidence.get("execution_caveat", ""))
-        payload.setdefault("timestamp_source", evidence.get("timestamp_source", ""))
-    manifest = payload.get("bam_dam_row_manifest")
-    if isinstance(manifest, Mapping):
-        identity = manifest.get("row_identity") if isinstance(manifest.get("row_identity"), Mapping) else {}
-        reportability = manifest.get("reportability") if isinstance(manifest.get("reportability"), Mapping) else {}
-        payload.setdefault("source_format", identity.get("source_format", ""))
-        payload.setdefault("source_key", identity.get("source_key", ""))
-        payload.setdefault("source_offset", identity.get("source_offset", ""))
-        payload.setdefault("executable_path", identity.get("executable_path", ""))
-        payload.setdefault("device_path", identity.get("device_path", ""))
-        payload.setdefault("user_sid", identity.get("user_sid", ""))
-        payload.setdefault("timestamp", identity.get("timestamp", ""))
-        payload.setdefault("timestamp_source", identity.get("timestamp_source", ""))
-        if reportability:
-            payload.setdefault(
-                "execution_caveat",
-                "BAM/DAM is a strong recent-execution pivot but should be correlated with Prefetch, SRUM, UserAssist, and event logs.",
-            )
+        identity = _mapping(manifest.get("row_identity"))
+        _fill_missing(payload, identity, HIVE_IDENTITY_FIELDS[family])
+        if family == "amcache":
+            _fill_missing_sha1(payload, identity)
+        elif _mapping(manifest.get("reportability")):
+            payload.setdefault("execution_caveat", HIVE_MANIFEST_CAVEATS[family])
+
+
+def _fill_from_srum(payload: dict[str, object]) -> None:
     evidence = payload.get("srum_usage_evidence")
     if isinstance(evidence, Mapping):
-        payload.setdefault("table_family", evidence.get("table_family", ""))
-        payload.setdefault("app_id", evidence.get("app_id", ""))
-        payload.setdefault("user", evidence.get("user", ""))
-        payload.setdefault("timestamp", evidence.get("timestamp", ""))
-        payload.setdefault("timestamp_source", evidence.get("timestamp_source", ""))
+        _fill_missing(payload, evidence, ("table_family", "app_id", "user", "timestamp", "timestamp_source"))
         counters = evidence.get("counter_values")
         if isinstance(counters, Mapping):
-            payload.setdefault("bytes_sent", counters.get("bytes_sent", ""))
-            payload.setdefault("bytes_received", counters.get("bytes_received", ""))
-            payload.setdefault("energy_usage", counters.get("energy_usage", ""))
-            payload.setdefault("cpu_time", counters.get("cpu_time", ""))
-            payload.setdefault("interface_luid", counters.get("interface_luid", ""))
-            payload.setdefault("network_profile", counters.get("network_profile", ""))
+            _fill_missing(payload, counters, (*COUNTER_FIELDS, "interface_luid", "network_profile"))
     evidence = payload.get("srum_row_evidence")
     if isinstance(evidence, Mapping):
-        payload.setdefault("table_family", evidence.get("table_family", ""))
+        _fill_missing(payload, evidence, ("table_family",))
         counters = payload.get("counter_candidates")
         if isinstance(counters, Mapping):
-            payload.setdefault("bytes_sent", counters.get("bytes_sent", ""))
-            payload.setdefault("bytes_received", counters.get("bytes_received", ""))
-            payload.setdefault("energy_usage", counters.get("energy_usage", ""))
-            payload.setdefault("cpu_time", counters.get("cpu_time", ""))
+            _fill_missing(payload, counters, COUNTER_FIELDS)
     manifest = payload.get("srum_report_citation_manifest")
     if isinstance(manifest, Mapping):
-        identity = manifest.get("row_identity") if isinstance(manifest.get("row_identity"), Mapping) else {}
-        reportability = manifest.get("reportability") if isinstance(manifest.get("reportability"), Mapping) else {}
-        payload.setdefault("source_format", identity.get("source_format", ""))
-        payload.setdefault("source_key", identity.get("source_key", ""))
-        payload.setdefault("source_offset", identity.get("source_offset", ""))
-        payload.setdefault("table_family", identity.get("table_family", ""))
-        payload.setdefault("app_id", identity.get("app_id", ""))
-        payload.setdefault("user", identity.get("user", ""))
-        payload.setdefault("timestamp", identity.get("timestamp", ""))
-        payload.setdefault("url", identity.get("url", ""))
-        payload.setdefault("network_profile", identity.get("network_profile", ""))
-        payload.setdefault("interface_luid", identity.get("interface_luid", ""))
-        counter_values = identity.get("counter_values") if isinstance(identity.get("counter_values"), Mapping) else {}
-        payload.setdefault("bytes_sent", counter_values.get("bytes_sent", ""))
-        payload.setdefault("bytes_received", counter_values.get("bytes_received", ""))
-        payload.setdefault("energy_usage", counter_values.get("energy_usage", ""))
-        payload.setdefault("cpu_time", counter_values.get("cpu_time", ""))
+        identity = _mapping(manifest.get("row_identity"))
+        _fill_missing(payload, identity, SRUM_IDENTITY_FIELDS)
+        _fill_missing(payload, _mapping(identity.get("counter_values")), COUNTER_FIELDS)
+        reportability = _mapping(manifest.get("reportability"))
         if reportability:
             payload.setdefault("execution_caveat", reportability.get("semantics_warning", srum_execution_caveat("")))
-    return payload
+
+
+def _mapping(value: object) -> Mapping[str, object]:
+    return value if isinstance(value, Mapping) else {}
+
+
+def _fill_missing(payload: dict[str, object], source: Mapping[str, object], fields: Sequence[str]) -> None:
+    for field in fields:
+        payload.setdefault(field, source.get(field, ""))
+
+
+def _fill_missing_sha1(payload: dict[str, object], source: Mapping[str, object]) -> None:
+    candidates = source.get("sha1_candidates")
+    if isinstance(candidates, Sequence) and not isinstance(candidates, (str, bytes)):
+        payload.setdefault("sha1", next((str(item) for item in candidates if str(item).strip()), ""))

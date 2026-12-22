@@ -78,8 +78,11 @@ def build_amcache_schema_row_record(
         "has_cell_offset": bool(row.get("cell_offset")),
         "native_schema_decoding_available": True,
     }
+    source_path = str(path.resolve())
+    risk_flags = execution_path_risk_flags(fields["executable_path"])
+    validation_matrix = execution_validation_matrix(validation_checks)
     report_grade = execution_report_grade_assessment(
-        execution_validation_matrix(validation_checks),
+        validation_matrix,
         validation_required=True,
         gap_ids=["#7"],
         extra_blockers=["amcache-schema-row-field-semantics-validation-required"],
@@ -87,14 +90,14 @@ def build_amcache_schema_row_record(
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type="amcache-schema-row",
-        path=str(path.resolve()),
+        path=source_path,
         supported=True,
         details={
             "parser": "windows-amcache-schema-row",
             "parser_version": PARSER_VERSION,
             "coverage_status": "native-schema-row",
             "reportability": "review",
-            "source_path": str(path.resolve()),
+            "source_path": source_path,
             "source_format": "amcache-hive",
             "source_hashes": dict(source_hashes),
             "source_index": index,
@@ -114,7 +117,7 @@ def build_amcache_schema_row_record(
             "native_schema_decoding_available": True,
             "validation_checks": validation_checks,
             "validation_required": True,
-            "execution_validation_matrix": execution_validation_matrix(validation_checks),
+            "execution_validation_matrix": validation_matrix,
             "execution_report_grade_assessment": report_grade,
             "forensic_review": build_forensic_review(
                 gap_id="#7",
@@ -132,8 +135,8 @@ def build_amcache_schema_row_record(
             ),
             "commercial_grade_ready": False,
             "commercial_grade_blockers": report_grade["blockers"],
-            "risk_flags": execution_path_risk_flags(fields["executable_path"]),
-            "risk_score": min(100, len(execution_path_risk_flags(fields["executable_path"])) * 25),
+            "risk_flags": risk_flags,
+            "risk_score": min(100, len(risk_flags) * 25),
             "raw_preview": f"{row.get('section', '')}\\{row.get('key_name', '')}",
         },
     )
@@ -158,10 +161,11 @@ def build_amcache_inventory_record(
         if name.endswith(("_time", "_date", "_at")) and value
     }
     key_path = f"Root\\{section}" + (f"\\{key_name}" if key_name else "")
+    source_path = str(path.resolve())
     return ArtifactRecord(
         provider=PROVIDER_NAME,
         artifact_type=artifact_type,
-        path=str(path.resolve()),
+        path=source_path,
         supported=True,
         details={
             "parser": "windows-amcache-inventory-row",
@@ -169,7 +173,7 @@ def build_amcache_inventory_record(
             "coverage_status": "native-schema-row",
             "reportability": "review",
             "label": label,
-            "source_path": str(path.resolve()),
+            "source_path": source_path,
             "source_format": "amcache-hive",
             "source_hashes": dict(source_hashes),
             "source_index": index,
