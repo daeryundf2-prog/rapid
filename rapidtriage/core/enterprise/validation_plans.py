@@ -37,6 +37,55 @@ from .constants import (
 from .manifests import stable_enterprise_sha256
 
 
+def _blocking_slots(
+    trusted_diff: Mapping[str, object],
+    trusted_slot_id: str,
+    trusted_blocker: str,
+    trusted_evidence: str,
+    external_slots: tuple[tuple[str, str, str], ...],
+) -> list[dict[str, object]]:
+    """The trusted-diff slot unless that diff passed, then every (slot id, blocker, required evidence)."""
+    slots: list[dict[str, object]] = []
+    if trusted_diff.get("status") != "pass":
+        slots.append(
+            {
+                "slot_id": trusted_slot_id,
+                "status": "blocking",
+                "blocker": trusted_blocker,
+                "required_evidence": trusted_evidence,
+            }
+        )
+    for slot_id, blocker, required_evidence in external_slots:
+        slots.append(
+            {
+                "slot_id": slot_id,
+                "status": "blocking",
+                "current_attachment_status": "not-attached",
+                "blocker": blocker,
+                "required_evidence": required_evidence,
+            }
+        )
+    return slots
+
+
+def _slot_summary(
+    trusted_diff: Mapping[str, object],
+    ready_slots: list[dict[str, object]],
+    blocking_slots: list[dict[str, object]],
+    blocker_catalog: list[str],
+) -> dict[str, object]:
+    return {
+        "trusted_diff_status": str(trusted_diff.get("status") or ""),
+        "trusted_diff_blocker": trusted_diff.get("blocker"),
+        "ready_slots": ready_slots,
+        "blocking_slots": blocking_slots,
+        "ready_slot_count": len(ready_slots),
+        "blocking_slot_count": len(blocking_slots),
+        "external_blocker_catalog": list(blocker_catalog),
+        "blockers": sorted({str(slot["blocker"]) for slot in blocking_slots}),
+    }
+
+
 def build_license_activation_report_grade_validation_plan(
     *,
     license_activation: Mapping[str, object],
@@ -97,58 +146,44 @@ def build_license_activation_report_grade_validation_plan(
             "evidence_hash": stable_enterprise_sha256(trusted_diff),
         },
     ]
-    blocking_slots = []
-    if trusted_diff.get("status") != "pass":
-        blocking_slots.append(
-            {
-                "slot_id": "trusted-license-authority-diff",
-                "status": "blocking",
-                "blocker": LICENSE_TRUSTED_DIFF_BLOCKER_107,
-                "required_evidence": "trusted license authority review proving activation state, hash recording, and no evidence access",
-            }
-        )
-    for slot_id, blocker, required_evidence in (
+    blocking_slots = _blocking_slots(
+        trusted_diff,
+        "trusted-license-authority-diff",
+        LICENSE_TRUSTED_DIFF_BLOCKER_107,
+        "trusted license authority review proving activation state, hash recording, and no evidence access",
         (
-            "offline-activation-smoke",
-            "offline-activation-smoke-required",
-            "release-host smoke proving offline license validation records hash/size without network activation",
+            (
+                "offline-activation-smoke",
+                "offline-activation-smoke-required",
+                "release-host smoke proving offline license validation records hash/size without network activation",
+            ),
+            (
+                "license-evidence-touch-audit",
+                "license-evidence-touch-audit-required",
+                "audit log or harness proving license checks never read evidence content paths",
+            ),
+            (
+                "paid-flow-decision-signoff",
+                "paid-flow-decision-signoff-required",
+                "operator signoff that paid activation is disabled, optional, or separately implemented before commercial claims",
+            ),
+            (
+                "release-host-license-policy-smoke",
+                "release-host-license-policy-smoke-required",
+                "enterprise-policy license JSON produced from the actual release package and host",
+            ),
+            (
+                "independent-license-authority-review",
+                "independent-license-authority-review-required",
+                "independent reviewer/lab confirmation of license authority behavior and limitations",
+            ),
+            (
+                "license-key-custody-review",
+                "license-key-custody-review-required",
+                "key custody/signing procedure review if paid or signed license activation is enabled",
+            ),
         ),
-        (
-            "license-evidence-touch-audit",
-            "license-evidence-touch-audit-required",
-            "audit log or harness proving license checks never read evidence content paths",
-        ),
-        (
-            "paid-flow-decision-signoff",
-            "paid-flow-decision-signoff-required",
-            "operator signoff that paid activation is disabled, optional, or separately implemented before commercial claims",
-        ),
-        (
-            "release-host-license-policy-smoke",
-            "release-host-license-policy-smoke-required",
-            "enterprise-policy license JSON produced from the actual release package and host",
-        ),
-        (
-            "independent-license-authority-review",
-            "independent-license-authority-review-required",
-            "independent reviewer/lab confirmation of license authority behavior and limitations",
-        ),
-        (
-            "license-key-custody-review",
-            "license-key-custody-review-required",
-            "key custody/signing procedure review if paid or signed license activation is enabled",
-        ),
-    ):
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "blocking",
-                "current_attachment_status": "not-attached",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-            }
-        )
-    blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
+    )
     plan: dict[str, object] = {
         "profile_version": LICENSE_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 107,
@@ -164,14 +199,7 @@ def build_license_activation_report_grade_validation_plan(
         "evidence_touch": bool(license_activation.get("evidence_touch")),
         "license_evidence_manifest_hash": str(evidence_manifest.get("manifest_hash") or ""),
         "control_evidence_matrix_hash": str(evidence_manifest.get("control_evidence_matrix_hash") or ""),
-        "trusted_diff_status": str(trusted_diff.get("status") or ""),
-        "trusted_diff_blocker": trusted_diff.get("blocker"),
-        "ready_slots": ready_slots,
-        "blocking_slots": blocking_slots,
-        "ready_slot_count": len(ready_slots),
-        "blocking_slot_count": len(blocking_slots),
-        "external_blocker_catalog": list(LICENSE_REPORT_GRADE_BLOCKERS),
-        "blockers": blockers,
+        **_slot_summary(trusted_diff, ready_slots, blocking_slots, LICENSE_REPORT_GRADE_BLOCKERS),
         "reporting_boundary": "Offline license handling is implemented and usable; commercial activation claims require release-host smoke, authority review, evidence-touch audit, and key-custody evidence.",
     }
     plan["validation_plan_hash"] = stable_enterprise_sha256(plan)
@@ -237,58 +265,44 @@ def build_rbac_report_grade_validation_plan(
             "evidence_hash": stable_enterprise_sha256(trusted_diff),
         },
     ]
-    blocking_slots = []
-    if trusted_diff.get("status") != "pass":
-        blocking_slots.append(
-            {
-                "slot_id": "trusted-rbac-enforcement-diff",
-                "status": "blocking",
-                "blocker": RBAC_TRUSTED_DIFF_BLOCKER_108,
-                "required_evidence": "trusted RBAC enforcement test comparing role, permission, matrix, and export-control behavior",
-            }
-        )
-    for slot_id, blocker, required_evidence in (
+    blocking_slots = _blocking_slots(
+        trusted_diff,
+        "trusted-rbac-enforcement-diff",
+        RBAC_TRUSTED_DIFF_BLOCKER_108,
+        "trusted RBAC enforcement test comparing role, permission, matrix, and export-control behavior",
         (
-            "per-action-rbac-enforcement-test",
-            "per-action-rbac-enforcement-test-required",
-            "server/API test proving run, review, export, configure, and backup actions enforce permissions",
+            (
+                "per-action-rbac-enforcement-test",
+                "per-action-rbac-enforcement-test-required",
+                "server/API test proving run, review, export, configure, and backup actions enforce permissions",
+            ),
+            (
+                "export-control-enforcement-test",
+                "export-control-enforcement-test-required",
+                "viewer/analyst/admin export-control smoke proving evidence metadata and report export boundaries",
+            ),
+            (
+                "role-matrix-signoff",
+                "role-matrix-signoff-required",
+                "operator signoff for supported roles, permissions, and commercial deployment defaults",
+            ),
+            (
+                "multi-user-identity-binding",
+                "multi-user-identity-binding-required",
+                "identity-provider or authenticated user binding evidence before multi-user RBAC claims",
+            ),
+            (
+                "release-host-rbac-smoke",
+                "release-host-rbac-smoke-required",
+                "enterprise-policy RBAC JSON and permission smoke produced from the actual release package",
+            ),
+            (
+                "independent-rbac-review",
+                "independent-rbac-review-required",
+                "independent reviewer/lab confirmation of per-action RBAC enforcement and export controls",
+            ),
         ),
-        (
-            "export-control-enforcement-test",
-            "export-control-enforcement-test-required",
-            "viewer/analyst/admin export-control smoke proving evidence metadata and report export boundaries",
-        ),
-        (
-            "role-matrix-signoff",
-            "role-matrix-signoff-required",
-            "operator signoff for supported roles, permissions, and commercial deployment defaults",
-        ),
-        (
-            "multi-user-identity-binding",
-            "multi-user-identity-binding-required",
-            "identity-provider or authenticated user binding evidence before multi-user RBAC claims",
-        ),
-        (
-            "release-host-rbac-smoke",
-            "release-host-rbac-smoke-required",
-            "enterprise-policy RBAC JSON and permission smoke produced from the actual release package",
-        ),
-        (
-            "independent-rbac-review",
-            "independent-rbac-review-required",
-            "independent reviewer/lab confirmation of per-action RBAC enforcement and export controls",
-        ),
-    ):
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "blocking",
-                "current_attachment_status": "not-attached",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-            }
-        )
-    blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
+    )
     plan: dict[str, object] = {
         "profile_version": RBAC_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 108,
@@ -302,14 +316,7 @@ def build_rbac_report_grade_validation_plan(
         "enforcement_scope": rbac.get("enforcement_scope", ""),
         "rbac_evidence_manifest_hash": str(evidence_manifest.get("manifest_hash") or ""),
         "control_evidence_matrix_hash": str(evidence_manifest.get("control_evidence_matrix_hash") or ""),
-        "trusted_diff_status": str(trusted_diff.get("status") or ""),
-        "trusted_diff_blocker": trusted_diff.get("blocker"),
-        "ready_slots": ready_slots,
-        "blocking_slots": blocking_slots,
-        "ready_slot_count": len(ready_slots),
-        "blocking_slot_count": len(blocking_slots),
-        "external_blocker_catalog": list(RBAC_REPORT_GRADE_BLOCKERS),
-        "blockers": blockers,
+        **_slot_summary(trusted_diff, ready_slots, blocking_slots, RBAC_REPORT_GRADE_BLOCKERS),
         "reporting_boundary": "Local role policy is implemented and usable; commercial RBAC claims require per-action enforcement, identity binding, export-control, and independent review evidence.",
     }
     plan["validation_plan_hash"] = stable_enterprise_sha256(plan)
@@ -378,58 +385,44 @@ def build_multi_user_report_grade_validation_plan(
             "evidence_hash": stable_enterprise_sha256(trusted_diff),
         },
     ]
-    blocking_slots = []
-    if trusted_diff.get("status") != "pass":
-        blocking_slots.append(
-            {
-                "slot_id": "trusted-multi-user-server-review-diff",
-                "status": "blocking",
-                "blocker": MULTI_USER_TRUSTED_DIFF_BLOCKER_109,
-                "required_evidence": "trusted architecture/security review comparing enabled state, guardrails, and enablement checklist",
-            }
-        )
-    for slot_id, blocker, required_evidence in (
+    blocking_slots = _blocking_slots(
+        trusted_diff,
+        "trusted-multi-user-server-review-diff",
+        MULTI_USER_TRUSTED_DIFF_BLOCKER_109,
+        "trusted architecture/security review comparing enabled state, guardrails, and enablement checklist",
         (
-            "multi-user-server-implementation",
-            "multi-user-server-implementation-required",
-            "actual shared case server with authentication, authorization, search scalability, and database migrations",
+            (
+                "multi-user-server-implementation",
+                "multi-user-server-implementation-required",
+                "actual shared case server with authentication, authorization, search scalability, and database migrations",
+            ),
+            (
+                "identity-provider-smoke",
+                "identity-provider-smoke-required",
+                "identity provider integration and authenticated session smoke evidence",
+            ),
+            (
+                "case-locking-conflict-test",
+                "case-locking-conflict-test-required",
+                "case locking, conflict resolution, and concurrent reviewer workflow test log",
+            ),
+            (
+                "concurrency-migration-test",
+                "concurrency-migration-test-required",
+                "database migration/concurrency regression suite for multi-user case access",
+            ),
+            (
+                "security-architecture-review",
+                "security-architecture-review-required",
+                "independent security architecture review before enabling shared case server claims",
+            ),
+            (
+                "release-host-multi-user-smoke",
+                "release-host-multi-user-smoke-required",
+                "multi-user enablement/disabled-state smoke produced from the actual release package",
+            ),
         ),
-        (
-            "identity-provider-smoke",
-            "identity-provider-smoke-required",
-            "identity provider integration and authenticated session smoke evidence",
-        ),
-        (
-            "case-locking-conflict-test",
-            "case-locking-conflict-test-required",
-            "case locking, conflict resolution, and concurrent reviewer workflow test log",
-        ),
-        (
-            "concurrency-migration-test",
-            "concurrency-migration-test-required",
-            "database migration/concurrency regression suite for multi-user case access",
-        ),
-        (
-            "security-architecture-review",
-            "security-architecture-review-required",
-            "independent security architecture review before enabling shared case server claims",
-        ),
-        (
-            "release-host-multi-user-smoke",
-            "release-host-multi-user-smoke-required",
-            "multi-user enablement/disabled-state smoke produced from the actual release package",
-        ),
-    ):
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "blocking",
-                "current_attachment_status": "not-attached",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-            }
-        )
-    blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
+    )
     plan: dict[str, object] = {
         "profile_version": MULTI_USER_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 109,
@@ -441,14 +434,7 @@ def build_multi_user_report_grade_validation_plan(
         "required_before_enablement_count": len(required_before_enablement),
         "multi_user_evidence_manifest_hash": str(evidence_manifest.get("manifest_hash") or ""),
         "control_evidence_matrix_hash": str(evidence_manifest.get("control_evidence_matrix_hash") or ""),
-        "trusted_diff_status": str(trusted_diff.get("status") or ""),
-        "trusted_diff_blocker": trusted_diff.get("blocker"),
-        "ready_slots": ready_slots,
-        "blocking_slots": blocking_slots,
-        "ready_slot_count": len(ready_slots),
-        "blocking_slot_count": len(blocking_slots),
-        "external_blocker_catalog": list(MULTI_USER_REPORT_GRADE_BLOCKERS),
-        "blockers": blockers,
+        **_slot_summary(trusted_diff, ready_slots, blocking_slots, MULTI_USER_REPORT_GRADE_BLOCKERS),
         "reporting_boundary": "Multi-user server remains intentionally disabled; commercial shared-case claims require implementation, identity, locking, concurrency, and independent security evidence.",
     }
     plan["validation_plan_hash"] = stable_enterprise_sha256(plan)
@@ -512,58 +498,44 @@ def build_collaboration_audit_report_grade_validation_plan(
             "evidence_hash": stable_enterprise_sha256(trusted_diff),
         },
     ]
-    blocking_slots = []
-    if trusted_diff.get("status") != "pass":
-        blocking_slots.append(
-            {
-                "slot_id": "trusted-collaboration-audit-diff",
-                "status": "blocking",
-                "blocker": COLLABORATION_AUDIT_TRUSTED_DIFF_BLOCKER_110,
-                "required_evidence": "trusted collaboration audit review comparing scope, fields, tamper-evidence, and identity model",
-            }
-        )
-    for slot_id, blocker, required_evidence in (
+    blocking_slots = _blocking_slots(
+        trusted_diff,
+        "trusted-collaboration-audit-diff",
+        COLLABORATION_AUDIT_TRUSTED_DIFF_BLOCKER_110,
+        "trusted collaboration audit review comparing scope, fields, tamper-evidence, and identity model",
         (
-            "append-only-audit-enforcement",
-            "append-only-audit-enforcement-required",
-            "database or storage enforcement proof that audit events cannot be silently updated or deleted",
+            (
+                "append-only-audit-enforcement",
+                "append-only-audit-enforcement-required",
+                "database or storage enforcement proof that audit events cannot be silently updated or deleted",
+            ),
+            (
+                "identity-attribution-review",
+                "identity-attribution-review-required",
+                "review proving each collaborative audit event is bound to an authenticated user identity",
+            ),
+            (
+                "collaboration-conflict-test",
+                "collaboration-conflict-test-required",
+                "collaboration conflict handling test for simultaneous review/export activity",
+            ),
+            (
+                "multi-user-conflict-handling",
+                "multi-user-conflict-handling-required",
+                "multi-user conflict resolution evidence before claiming shared reviewer audit completeness",
+            ),
+            (
+                "release-host-collaboration-audit-smoke",
+                "release-host-collaboration-audit-smoke-required",
+                "collaboration audit export/hash-chain smoke produced from the actual release package",
+            ),
+            (
+                "independent-collaboration-audit-review",
+                "independent-collaboration-audit-review-required",
+                "independent reviewer/lab confirmation of append-only audit behavior and conflict handling",
+            ),
         ),
-        (
-            "identity-attribution-review",
-            "identity-attribution-review-required",
-            "review proving each collaborative audit event is bound to an authenticated user identity",
-        ),
-        (
-            "collaboration-conflict-test",
-            "collaboration-conflict-test-required",
-            "collaboration conflict handling test for simultaneous review/export activity",
-        ),
-        (
-            "multi-user-conflict-handling",
-            "multi-user-conflict-handling-required",
-            "multi-user conflict resolution evidence before claiming shared reviewer audit completeness",
-        ),
-        (
-            "release-host-collaboration-audit-smoke",
-            "release-host-collaboration-audit-smoke-required",
-            "collaboration audit export/hash-chain smoke produced from the actual release package",
-        ),
-        (
-            "independent-collaboration-audit-review",
-            "independent-collaboration-audit-review-required",
-            "independent reviewer/lab confirmation of append-only audit behavior and conflict handling",
-        ),
-    ):
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "blocking",
-                "current_attachment_status": "not-attached",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-            }
-        )
-    blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
+    )
     plan: dict[str, object] = {
         "profile_version": COLLABORATION_AUDIT_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 110,
@@ -575,14 +547,7 @@ def build_collaboration_audit_report_grade_validation_plan(
         "multi_user_conflict_handling": collaboration_audit.get("multi_user_conflict_handling", ""),
         "collaboration_audit_evidence_manifest_hash": str(evidence_manifest.get("manifest_hash") or ""),
         "control_evidence_matrix_hash": str(evidence_manifest.get("control_evidence_matrix_hash") or ""),
-        "trusted_diff_status": str(trusted_diff.get("status") or ""),
-        "trusted_diff_blocker": trusted_diff.get("blocker"),
-        "ready_slots": ready_slots,
-        "blocking_slots": blocking_slots,
-        "ready_slot_count": len(ready_slots),
-        "blocking_slot_count": len(blocking_slots),
-        "external_blocker_catalog": list(COLLABORATION_AUDIT_REPORT_GRADE_BLOCKERS),
-        "blockers": blockers,
+        **_slot_summary(trusted_diff, ready_slots, blocking_slots, COLLABORATION_AUDIT_REPORT_GRADE_BLOCKERS),
         "reporting_boundary": "Local Case DB audit/export hash-chain scope is usable; commercial collaboration audit claims require append-only enforcement, identity attribution, conflict handling, and independent review evidence.",
     }
     plan["validation_plan_hash"] = stable_enterprise_sha256(plan)
@@ -647,53 +612,39 @@ def build_local_only_report_grade_validation_plan(
             "evidence_hash": stable_enterprise_sha256(trusted_diff),
         },
     ]
-    blocking_slots = []
-    if trusted_diff.get("status") != "pass":
-        blocking_slots.append(
-            {
-                "slot_id": "trusted-local-only-deployment-policy-diff",
-                "status": "blocking",
-                "blocker": LOCAL_ONLY_TRUSTED_DIFF_BLOCKER_106,
-                "required_evidence": "trusted local-only policy diff proving policy fields and manifest hashes are unchanged",
-            }
-        )
-    for slot_id, blocker, required_evidence in (
+    blocking_slots = _blocking_slots(
+        trusted_diff,
+        "trusted-local-only-deployment-policy-diff",
+        LOCAL_ONLY_TRUSTED_DIFF_BLOCKER_106,
+        "trusted local-only policy diff proving policy fields and manifest hashes are unchanged",
         (
-            "network-egress-smoke",
-            "network-egress-smoke-required",
-            "packet/log capture proving no telemetry, evidence, or crash upload endpoints are contacted",
+            (
+                "network-egress-smoke",
+                "network-egress-smoke-required",
+                "packet/log capture proving no telemetry, evidence, or crash upload endpoints are contacted",
+            ),
+            (
+                "remote-bind-auth-smoke",
+                "remote-bind-auth-smoke-required",
+                "release-host remote bind smoke proving non-local API exposure requires RAPIDTRIAGE_AUTH_TOKEN",
+            ),
+            (
+                "deployment-policy-signoff",
+                "deployment-policy-signoff-required",
+                "operator enterprise deployment policy signoff for local-only operation",
+            ),
+            (
+                "release-host-local-only-smoke",
+                "release-host-local-only-smoke-required",
+                "enterprise-policy JSON and no-egress smoke produced from the actual release host/package",
+            ),
+            (
+                "independent-network-egress-review",
+                "independent-network-egress-review-required",
+                "independent reviewer/lab network-egress review for the release artifact set",
+            ),
         ),
-        (
-            "remote-bind-auth-smoke",
-            "remote-bind-auth-smoke-required",
-            "release-host remote bind smoke proving non-local API exposure requires RAPIDTRIAGE_AUTH_TOKEN",
-        ),
-        (
-            "deployment-policy-signoff",
-            "deployment-policy-signoff-required",
-            "operator enterprise deployment policy signoff for local-only operation",
-        ),
-        (
-            "release-host-local-only-smoke",
-            "release-host-local-only-smoke-required",
-            "enterprise-policy JSON and no-egress smoke produced from the actual release host/package",
-        ),
-        (
-            "independent-network-egress-review",
-            "independent-network-egress-review-required",
-            "independent reviewer/lab network-egress review for the release artifact set",
-        ),
-    ):
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "blocking",
-                "current_attachment_status": "not-attached",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-            }
-        )
-    blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
+    )
     plan: dict[str, object] = {
         "profile_version": LOCAL_ONLY_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 106,
@@ -708,14 +659,7 @@ def build_local_only_report_grade_validation_plan(
         "local_only_evidence_manifest_hash": str(evidence_manifest.get("manifest_hash") or ""),
         "local_only_deployment_manifest_hash": str(deployment_manifest.get("manifest_hash") or ""),
         "control_evidence_matrix_hash": str(evidence_manifest.get("control_evidence_matrix_hash") or ""),
-        "trusted_diff_status": str(trusted_diff.get("status") or ""),
-        "trusted_diff_blocker": trusted_diff.get("blocker"),
-        "ready_slots": ready_slots,
-        "blocking_slots": blocking_slots,
-        "ready_slot_count": len(ready_slots),
-        "blocking_slot_count": len(blocking_slots),
-        "external_blocker_catalog": list(LOCAL_ONLY_REPORT_GRADE_BLOCKERS),
-        "blockers": blockers,
+        **_slot_summary(trusted_diff, ready_slots, blocking_slots, LOCAL_ONLY_REPORT_GRADE_BLOCKERS),
         "reporting_boundary": "Local-only policy is implemented and usable; commercial local-only enterprise claims require release-host no-egress, remote-auth, and independent deployment evidence.",
     }
     plan["validation_plan_hash"] = stable_enterprise_sha256(plan)
@@ -788,68 +732,54 @@ def build_security_hardening_report_grade_validation_plan(
             "evidence_hash": stable_enterprise_sha256(trusted_diff),
         },
     ]
-    blocking_slots = []
-    if trusted_diff.get("status") != "pass":
-        blocking_slots.append(
-            {
-                "slot_id": "trusted-security-hardening-review-diff",
-                "status": "blocking",
-                "blocker": SECURITY_HARDENING_TRUSTED_DIFF_BLOCKER_118,
-                "required_evidence": "trusted independent AppSec review diff proving hardening policy fields and evidence hashes are unchanged",
-            }
-        )
-    for slot_id, blocker, required_evidence in (
+    blocking_slots = _blocking_slots(
+        trusted_diff,
+        "trusted-security-hardening-review-diff",
+        SECURITY_HARDENING_TRUSTED_DIFF_BLOCKER_118,
+        "trusted independent AppSec review diff proving hardening policy fields and evidence hashes are unchanged",
         (
-            "independent-appsec-review",
-            "independent-appsec-review-required",
-            "independent AppSec review covering auth, path handling, export rendering, crash redaction, and parser safety",
+            (
+                "independent-appsec-review",
+                "independent-appsec-review-required",
+                "independent AppSec review covering auth, path handling, export rendering, crash redaction, and parser safety",
+            ),
+            (
+                "threat-model-review",
+                "threat-model-review-required",
+                "threat model and abuse-path review for local/remote deployment and hostile evidence handling",
+            ),
+            (
+                "path-traversal-test",
+                "path-traversal-test-required",
+                "path/archive traversal fixture suite for preview, export, and archive handling paths",
+            ),
+            (
+                "auth-network-hardening-review",
+                "auth-network-hardening-review-required",
+                "remote bind/auth-token review or smoke log proving unsafe network exposure remains blocked",
+            ),
+            (
+                "export-rendering-safety-test",
+                "export-rendering-safety-test-required",
+                "HTML/script injection regression suite for report and viewer rendering",
+            ),
+            (
+                "crash-redaction-review",
+                "crash-redaction-review-required",
+                "crash export/redaction review proving sensitive context is removed before operator sharing",
+            ),
+            (
+                "parser-safety-review",
+                "parser-safety-review-required",
+                "parser crash isolation and hostile-evidence review, including OS sandbox limitation signoff",
+            ),
+            (
+                "release-host-hardening-smoke",
+                "release-host-hardening-smoke-required",
+                "release-host smoke proving security-hardening policy, manifests, and blockers are packaged and visible",
+            ),
         ),
-        (
-            "threat-model-review",
-            "threat-model-review-required",
-            "threat model and abuse-path review for local/remote deployment and hostile evidence handling",
-        ),
-        (
-            "path-traversal-test",
-            "path-traversal-test-required",
-            "path/archive traversal fixture suite for preview, export, and archive handling paths",
-        ),
-        (
-            "auth-network-hardening-review",
-            "auth-network-hardening-review-required",
-            "remote bind/auth-token review or smoke log proving unsafe network exposure remains blocked",
-        ),
-        (
-            "export-rendering-safety-test",
-            "export-rendering-safety-test-required",
-            "HTML/script injection regression suite for report and viewer rendering",
-        ),
-        (
-            "crash-redaction-review",
-            "crash-redaction-review-required",
-            "crash export/redaction review proving sensitive context is removed before operator sharing",
-        ),
-        (
-            "parser-safety-review",
-            "parser-safety-review-required",
-            "parser crash isolation and hostile-evidence review, including OS sandbox limitation signoff",
-        ),
-        (
-            "release-host-hardening-smoke",
-            "release-host-hardening-smoke-required",
-            "release-host smoke proving security-hardening policy, manifests, and blockers are packaged and visible",
-        ),
-    ):
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "blocking",
-                "current_attachment_status": "not-attached",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-            }
-        )
-    blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
+    )
     plan: dict[str, object] = {
         "profile_version": SECURITY_HARDENING_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 118,
@@ -864,14 +794,7 @@ def build_security_hardening_report_grade_validation_plan(
         "security_hardening_baseline_manifest_hash": str(baseline_manifest.get("manifest_hash") or ""),
         "baseline_control_count": len(controls),
         "security_control_inventory_hash": stable_enterprise_sha256(controls),
-        "trusted_diff_status": str(trusted_diff.get("status") or ""),
-        "trusted_diff_blocker": trusted_diff.get("blocker"),
-        "ready_slots": ready_slots,
-        "blocking_slots": blocking_slots,
-        "ready_slot_count": len(ready_slots),
-        "blocking_slot_count": len(blocking_slots),
-        "external_blocker_catalog": list(SECURITY_HARDENING_REPORT_GRADE_BLOCKERS),
-        "blockers": blockers,
+        **_slot_summary(trusted_diff, ready_slots, blocking_slots, SECURITY_HARDENING_REPORT_GRADE_BLOCKERS),
         "reporting_boundary": "Security hardening baseline is implemented and reportable as an internal readiness boundary; commercial hardening claims require independent AppSec, threat-model, path/auth/export/crash/parser, and release-host evidence.",
     }
     plan["validation_plan_hash"] = stable_enterprise_sha256(plan)
@@ -941,68 +864,54 @@ def build_malicious_evidence_sandbox_report_grade_validation_plan(
             "evidence_hash": stable_enterprise_sha256(trusted_diff),
         },
     ]
-    blocking_slots = []
-    if trusted_diff.get("status") != "pass":
-        blocking_slots.append(
-            {
-                "slot_id": "trusted-malicious-evidence-sandbox-diff",
-                "status": "blocking",
-                "blocker": MALICIOUS_SANDBOX_TRUSTED_DIFF_BLOCKER_119,
-                "required_evidence": "trusted malicious-evidence sandbox corpus diff proving sandbox policy fields and evidence hashes are unchanged",
-            }
-        )
-    for slot_id, blocker, required_evidence in (
+    blocking_slots = _blocking_slots(
+        trusted_diff,
+        "trusted-malicious-evidence-sandbox-diff",
+        MALICIOUS_SANDBOX_TRUSTED_DIFF_BLOCKER_119,
+        "trusted malicious-evidence sandbox corpus diff proving sandbox policy fields and evidence hashes are unchanged",
         (
-            "os-level-parser-sandbox",
-            "os-level-parser-sandbox-required",
-            "OS-level parser/preview sandbox proof for the release package and supported platforms",
+            (
+                "os-level-parser-sandbox",
+                "os-level-parser-sandbox-required",
+                "OS-level parser/preview sandbox proof for the release package and supported platforms",
+            ),
+            (
+                "malicious-corpus-validation",
+                "malicious-corpus-validation-required",
+                "hostile evidence corpus/fuzz validation proving previews and parsers fail closed",
+            ),
+            (
+                "active-content-renderer-test",
+                "active-content-renderer-test-required",
+                "renderer test proving active content is blocked in previews, reports, and exports",
+            ),
+            (
+                "parser-crash-isolation-test",
+                "parser-crash-isolation-test-required",
+                "parser crash isolation test proving one hostile artifact cannot terminate the case job",
+            ),
+            (
+                "preview-sandbox-escape-test",
+                "preview-sandbox-escape-test-required",
+                "sandbox escape regression suite covering archive, media, HTML, PDF, and document preview paths",
+            ),
+            (
+                "quarantine-workflow-test",
+                "quarantine-workflow-test-required",
+                "quarantine workflow proof for artifacts that trigger parser crashes or active-content warnings",
+            ),
+            (
+                "release-host-malicious-sandbox-smoke",
+                "release-host-malicious-sandbox-smoke-required",
+                "release-host smoke proving malicious-sandbox policy, manifests, and blockers are packaged and visible",
+            ),
+            (
+                "independent-malicious-evidence-review",
+                "independent-malicious-evidence-review-required",
+                "independent reviewer/lab signoff for hostile evidence handling and OS sandbox limits",
+            ),
         ),
-        (
-            "malicious-corpus-validation",
-            "malicious-corpus-validation-required",
-            "hostile evidence corpus/fuzz validation proving previews and parsers fail closed",
-        ),
-        (
-            "active-content-renderer-test",
-            "active-content-renderer-test-required",
-            "renderer test proving active content is blocked in previews, reports, and exports",
-        ),
-        (
-            "parser-crash-isolation-test",
-            "parser-crash-isolation-test-required",
-            "parser crash isolation test proving one hostile artifact cannot terminate the case job",
-        ),
-        (
-            "preview-sandbox-escape-test",
-            "preview-sandbox-escape-test-required",
-            "sandbox escape regression suite covering archive, media, HTML, PDF, and document preview paths",
-        ),
-        (
-            "quarantine-workflow-test",
-            "quarantine-workflow-test-required",
-            "quarantine workflow proof for artifacts that trigger parser crashes or active-content warnings",
-        ),
-        (
-            "release-host-malicious-sandbox-smoke",
-            "release-host-malicious-sandbox-smoke-required",
-            "release-host smoke proving malicious-sandbox policy, manifests, and blockers are packaged and visible",
-        ),
-        (
-            "independent-malicious-evidence-review",
-            "independent-malicious-evidence-review-required",
-            "independent reviewer/lab signoff for hostile evidence handling and OS sandbox limits",
-        ),
-    ):
-        blocking_slots.append(
-            {
-                "slot_id": slot_id,
-                "status": "blocking",
-                "current_attachment_status": "not-attached",
-                "blocker": blocker,
-                "required_evidence": required_evidence,
-            }
-        )
-    blockers = sorted({str(slot["blocker"]) for slot in blocking_slots if slot.get("blocker")})
+    )
     plan: dict[str, object] = {
         "profile_version": MALICIOUS_SANDBOX_REPORT_GRADE_VALIDATION_PLAN_VERSION,
         "item_number": 119,
@@ -1012,14 +921,7 @@ def build_malicious_evidence_sandbox_report_grade_validation_plan(
         "parser_sandboxing": security_hardening.get("parser_sandboxing", ""),
         "malicious_sandbox_evidence_manifest_hash": str(evidence_manifest.get("manifest_hash") or ""),
         "control_evidence_matrix_hash": str(evidence_manifest.get("control_evidence_matrix_hash") or ""),
-        "trusted_diff_status": str(trusted_diff.get("status") or ""),
-        "trusted_diff_blocker": trusted_diff.get("blocker"),
-        "ready_slots": ready_slots,
-        "blocking_slots": blocking_slots,
-        "ready_slot_count": len(ready_slots),
-        "blocking_slot_count": len(blocking_slots),
-        "external_blocker_catalog": list(MALICIOUS_SANDBOX_REPORT_GRADE_BLOCKERS),
-        "blockers": blockers,
+        **_slot_summary(trusted_diff, ready_slots, blocking_slots, MALICIOUS_SANDBOX_REPORT_GRADE_BLOCKERS),
         "reporting_boundary": "Preview and parser sandbox policy is internally visible; commercial hostile-evidence claims require OS sandbox proof, malicious corpus/fuzz validation, renderer escape tests, quarantine workflow proof, and independent review.",
     }
     plan["validation_plan_hash"] = stable_enterprise_sha256(plan)

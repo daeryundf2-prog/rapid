@@ -56,18 +56,24 @@ from .validation_plans import (
 )
 
 
-def build_enterprise_policy() -> dict[str, object]:
-    auth_required = bool(os.environ.get("RAPIDTRIAGE_AUTH_TOKEN") or os.environ.get(TOKENS_FILE_ENV))
-    configured_role = os.environ.get("RAPIDTRIAGE_USER_ROLE") or "local-analyst"
-    license_file = os.environ.get("RAPIDTRIAGE_LICENSE_FILE") or ""
-    license_record = build_license_record(license_file)
-    roles = {
-        "local-analyst": ["read_case", "run_scan", "review", "export_report", "export_evidence_metadata"],
-        "viewer": ["read_case", "export_report"],
-        "admin": ["read_case", "run_scan", "review", "export_report", "export_evidence_metadata", "configure", "backup_restore"],
-    }
-    active_permissions = roles.get(configured_role, roles["local-analyst"])
-    policy = {
+def _attach_report_grade_plan(section: dict[str, object], prefix: str, plan: Mapping[str, object]) -> None:
+    section[f"{prefix}_report_grade_validation_plan"] = plan
+    section[f"{prefix}_report_grade_validation_plan_hash"] = plan["validation_plan_hash"]
+    section[f"{prefix}_report_grade_ready_slot_count"] = plan["ready_slot_count"]
+    section[f"{prefix}_report_grade_blocking_slot_count"] = plan["blocking_slot_count"]
+    section["blockers"] = sorted({*section.get("blockers", []), *plan["blockers"]})
+
+
+def _policy_baseline(
+    *,
+    auth_required: bool,
+    configured_role: str,
+    roles: dict[str, list[str]],
+    active_permissions: list[str],
+    license_record: dict[str, object],
+) -> dict[str, object]:
+    """Every section before its evidence manifest and report-grade plan are attached."""
+    return {
         "command": "enterprise-policy",
         "policy_version": "enterprise-policy-v2",
         "commercial_gap_ids": [
@@ -206,334 +212,264 @@ def build_enterprise_policy() -> dict[str, object]:
             "blockers": [SECURITY_HARDENING_TRUSTED_DIFF_BLOCKER_118, MALICIOUS_SANDBOX_TRUSTED_DIFF_BLOCKER_119],
         },
     }
+
+
+def _attach_local_only_evidence(policy: dict[str, object], *, auth_required: bool) -> None:
+    section = policy["telemetry"]
+    trusted_diff = section["trusted_local_only_diff"]
     attach_enterprise_control_manifest(
-        policy["telemetry"],
+        section,
         item_number=106,
         profile_version="local-only-enterprise-evidence-manifest-v1",
         manifest_key="local_only_evidence_manifest",
         hash_key="local_only_evidence_manifest_hash",
         slots_key="local_only_evidence_slots",
-        trusted_diff=policy["telemetry"]["trusted_local_only_diff"],
+        trusted_diff=trusted_diff,
         evidence_slots={
             "network_egress_smoke": "Network egress smoke proving no telemetry/evidence/crash upload paths are active",
             "remote_bind_auth_smoke": "Remote bind smoke proving RAPIDTRIAGE_AUTH_TOKEN is required outside localhost",
             "enterprise_policy_review": "Trusted deployment policy review for local-only enterprise mode",
         },
     )
-    policy["telemetry"]["core_accuracy_gates"] = telemetry_core_accuracy_gates(
-        trusted_diff=policy["telemetry"]["trusted_local_only_diff"],
-        evidence_manifest=policy["telemetry"]["local_only_evidence_manifest"],
-    )
-    policy["telemetry"]["local_only_deployment_manifest"] = build_local_only_deployment_manifest(policy)
-    policy["telemetry"]["local_only_deployment_manifest_hash"] = policy["telemetry"][
-        "local_only_deployment_manifest"
-    ]["manifest_hash"]
-    policy["telemetry"]["local_only_report_grade_validation_plan"] = build_local_only_report_grade_validation_plan(
-        telemetry=policy["telemetry"],
+    evidence_manifest = section["local_only_evidence_manifest"]
+    deployment_manifest = build_local_only_deployment_manifest(policy)
+    section["local_only_deployment_manifest"] = deployment_manifest
+    section["local_only_deployment_manifest_hash"] = deployment_manifest["manifest_hash"]
+    plan = build_local_only_report_grade_validation_plan(
+        telemetry=section,
         network=policy["network"],
-        deployment_manifest=policy["telemetry"]["local_only_deployment_manifest"],
-        evidence_manifest=policy["telemetry"]["local_only_evidence_manifest"],
-        trusted_diff=policy["telemetry"]["trusted_local_only_diff"],
+        deployment_manifest=deployment_manifest,
+        evidence_manifest=evidence_manifest,
+        trusted_diff=trusted_diff,
     )
-    policy["telemetry"]["local_only_report_grade_validation_plan_hash"] = policy["telemetry"][
-        "local_only_report_grade_validation_plan"
-    ]["validation_plan_hash"]
-    policy["telemetry"]["local_only_report_grade_ready_slot_count"] = policy["telemetry"][
-        "local_only_report_grade_validation_plan"
-    ]["ready_slot_count"]
-    policy["telemetry"]["local_only_report_grade_blocking_slot_count"] = policy["telemetry"][
-        "local_only_report_grade_validation_plan"
-    ]["blocking_slot_count"]
-    local_only_report_blockers = policy["telemetry"]["local_only_report_grade_validation_plan"]["blockers"]
-    policy["telemetry"]["blockers"] = sorted({*policy["telemetry"].get("blockers", []), *local_only_report_blockers})
-    policy["telemetry"]["functional_priority_profile"] = local_only_enterprise_functional_profile(
+    _attach_report_grade_plan(section, "local_only", plan)
+    section["functional_priority_profile"] = local_only_enterprise_functional_profile(
         auth_required=auth_required,
-        deployment_manifest=policy["telemetry"]["local_only_deployment_manifest"],
-        report_grade_validation_plan=policy["telemetry"]["local_only_report_grade_validation_plan"],
+        deployment_manifest=deployment_manifest,
+        report_grade_validation_plan=plan,
     )
-    policy["telemetry"]["core_accuracy_gates"] = telemetry_core_accuracy_gates(
-        trusted_diff=policy["telemetry"]["trusted_local_only_diff"],
-        evidence_manifest=policy["telemetry"]["local_only_evidence_manifest"],
-        deployment_manifest=policy["telemetry"]["local_only_deployment_manifest"],
-        report_grade_validation_plan=policy["telemetry"]["local_only_report_grade_validation_plan"],
+    section["core_accuracy_gates"] = telemetry_core_accuracy_gates(
+        trusted_diff=trusted_diff,
+        evidence_manifest=evidence_manifest,
+        deployment_manifest=deployment_manifest,
+        report_grade_validation_plan=plan,
     )
+
+
+def _attach_license_evidence(section: dict[str, object], license_record: dict[str, object]) -> None:
+    trusted_diff = section["trusted_license_diff"]
     attach_enterprise_control_manifest(
-        policy["license_activation"],
+        section,
         item_number=107,
         profile_version="license-activation-evidence-manifest-v1",
         manifest_key="license_evidence_manifest",
         hash_key="license_evidence_manifest_hash",
         slots_key="license_evidence_slots",
-        trusted_diff=policy["license_activation"]["trusted_license_diff"],
+        trusted_diff=trusted_diff,
         evidence_slots={
             "license_authority_review": "Trusted license authority review if activation is enabled",
             "offline_activation_smoke": "Offline license activation smoke proving no evidence content is read",
             "paid_flow_review": "Optional paid activation flow review before commercial licensing claims",
         },
     )
-    policy["license_activation"]["core_accuracy_gates"] = license_activation_core_accuracy_gates(
+    evidence_manifest = section["license_evidence_manifest"]
+    plan = build_license_activation_report_grade_validation_plan(
+        license_activation=section,
+        license_record=license_record,
+        evidence_manifest=evidence_manifest,
+        trusted_diff=trusted_diff,
+    )
+    _attach_report_grade_plan(section, "license", plan)
+    section["core_accuracy_gates"] = license_activation_core_accuracy_gates(
         license_record,
-        trusted_diff=policy["license_activation"]["trusted_license_diff"],
-        evidence_manifest=policy["license_activation"]["license_evidence_manifest"],
+        trusted_diff=trusted_diff,
+        evidence_manifest=evidence_manifest,
+        report_grade_validation_plan=plan,
     )
-    policy["license_activation"]["license_report_grade_validation_plan"] = (
-        build_license_activation_report_grade_validation_plan(
-            license_activation=policy["license_activation"],
-            license_record=license_record,
-            evidence_manifest=policy["license_activation"]["license_evidence_manifest"],
-            trusted_diff=policy["license_activation"]["trusted_license_diff"],
-        )
-    )
-    policy["license_activation"]["license_report_grade_validation_plan_hash"] = policy["license_activation"][
-        "license_report_grade_validation_plan"
-    ]["validation_plan_hash"]
-    policy["license_activation"]["license_report_grade_ready_slot_count"] = policy["license_activation"][
-        "license_report_grade_validation_plan"
-    ]["ready_slot_count"]
-    policy["license_activation"]["license_report_grade_blocking_slot_count"] = policy["license_activation"][
-        "license_report_grade_validation_plan"
-    ]["blocking_slot_count"]
-    license_report_blockers = policy["license_activation"]["license_report_grade_validation_plan"]["blockers"]
-    policy["license_activation"]["blockers"] = sorted(
-        {*policy["license_activation"].get("blockers", []), *license_report_blockers}
-    )
-    policy["license_activation"]["core_accuracy_gates"] = license_activation_core_accuracy_gates(
-        license_record,
-        trusted_diff=policy["license_activation"]["trusted_license_diff"],
-        evidence_manifest=policy["license_activation"]["license_evidence_manifest"],
-        report_grade_validation_plan=policy["license_activation"]["license_report_grade_validation_plan"],
-    )
+
+
+def _attach_rbac_evidence(section: dict[str, object]) -> None:
+    trusted_diff = section["trusted_rbac_diff"]
     attach_enterprise_control_manifest(
-        policy["rbac"],
+        section,
         item_number=108,
         profile_version="rbac-enforcement-evidence-manifest-v1",
         manifest_key="rbac_evidence_manifest",
         hash_key="rbac_evidence_manifest_hash",
         slots_key="rbac_evidence_slots",
-        trusted_diff=policy["rbac"]["trusted_rbac_diff"],
+        trusted_diff=trusted_diff,
         evidence_slots={
             "per_action_enforcement_test": "Per-action RBAC enforcement test log for run, review, export, admin actions",
             "export_control_review": "Trusted export-control review for viewer/analyst/admin roles",
             "role_matrix_signoff": "Operator role matrix signoff before commercial RBAC claims",
         },
     )
-    policy["rbac"]["core_accuracy_gates"] = rbac_core_accuracy_gates(
-        configured_role,
-        active_permissions,
-        trusted_diff=policy["rbac"]["trusted_rbac_diff"],
-        evidence_manifest=policy["rbac"]["rbac_evidence_manifest"],
+    evidence_manifest = section["rbac_evidence_manifest"]
+    plan = build_rbac_report_grade_validation_plan(
+        rbac=section,
+        evidence_manifest=evidence_manifest,
+        trusted_diff=trusted_diff,
     )
-    policy["rbac"]["rbac_report_grade_validation_plan"] = build_rbac_report_grade_validation_plan(
-        rbac=policy["rbac"],
-        evidence_manifest=policy["rbac"]["rbac_evidence_manifest"],
-        trusted_diff=policy["rbac"]["trusted_rbac_diff"],
+    _attach_report_grade_plan(section, "rbac", plan)
+    section["core_accuracy_gates"] = rbac_core_accuracy_gates(
+        section["active_role"],
+        section["active_permissions"],
+        trusted_diff=trusted_diff,
+        evidence_manifest=evidence_manifest,
+        report_grade_validation_plan=plan,
     )
-    policy["rbac"]["rbac_report_grade_validation_plan_hash"] = policy["rbac"][
-        "rbac_report_grade_validation_plan"
-    ]["validation_plan_hash"]
-    policy["rbac"]["rbac_report_grade_ready_slot_count"] = policy["rbac"][
-        "rbac_report_grade_validation_plan"
-    ]["ready_slot_count"]
-    policy["rbac"]["rbac_report_grade_blocking_slot_count"] = policy["rbac"][
-        "rbac_report_grade_validation_plan"
-    ]["blocking_slot_count"]
-    rbac_report_blockers = policy["rbac"]["rbac_report_grade_validation_plan"]["blockers"]
-    policy["rbac"]["blockers"] = sorted({*policy["rbac"].get("blockers", []), *rbac_report_blockers})
-    policy["rbac"]["core_accuracy_gates"] = rbac_core_accuracy_gates(
-        configured_role,
-        active_permissions,
-        trusted_diff=policy["rbac"]["trusted_rbac_diff"],
-        evidence_manifest=policy["rbac"]["rbac_evidence_manifest"],
-        report_grade_validation_plan=policy["rbac"]["rbac_report_grade_validation_plan"],
-    )
+
+
+def _attach_multi_user_evidence(section: dict[str, object]) -> None:
+    trusted_diff = section["trusted_multi_user_diff"]
     attach_enterprise_control_manifest(
-        policy["multi_user_case_server"],
+        section,
         item_number=109,
         profile_version="multi-user-server-evidence-manifest-v1",
         manifest_key="multi_user_evidence_manifest",
         hash_key="multi_user_evidence_manifest_hash",
         slots_key="multi_user_evidence_slots",
-        trusted_diff=policy["multi_user_case_server"]["trusted_multi_user_diff"],
+        trusted_diff=trusted_diff,
         evidence_slots={
             "architecture_security_review": "Independent multi-user architecture and security review",
             "locking_conflict_test": "Case locking/conflict/concurrency test log",
             "identity_provider_smoke": "Identity provider integration and auth session smoke log",
         },
     )
-    policy["multi_user_case_server"]["core_accuracy_gates"] = multi_user_case_server_core_accuracy_gates(
-        trusted_diff=policy["multi_user_case_server"]["trusted_multi_user_diff"],
-        evidence_manifest=policy["multi_user_case_server"]["multi_user_evidence_manifest"],
+    evidence_manifest = section["multi_user_evidence_manifest"]
+    plan = build_multi_user_report_grade_validation_plan(
+        multi_user=section,
+        evidence_manifest=evidence_manifest,
+        trusted_diff=trusted_diff,
     )
-    policy["multi_user_case_server"]["multi_user_report_grade_validation_plan"] = (
-        build_multi_user_report_grade_validation_plan(
-            multi_user=policy["multi_user_case_server"],
-            evidence_manifest=policy["multi_user_case_server"]["multi_user_evidence_manifest"],
-            trusted_diff=policy["multi_user_case_server"]["trusted_multi_user_diff"],
-        )
+    _attach_report_grade_plan(section, "multi_user", plan)
+    section["core_accuracy_gates"] = multi_user_case_server_core_accuracy_gates(
+        trusted_diff=trusted_diff,
+        evidence_manifest=evidence_manifest,
+        report_grade_validation_plan=plan,
     )
-    policy["multi_user_case_server"]["multi_user_report_grade_validation_plan_hash"] = policy[
-        "multi_user_case_server"
-    ]["multi_user_report_grade_validation_plan"]["validation_plan_hash"]
-    policy["multi_user_case_server"]["multi_user_report_grade_ready_slot_count"] = policy[
-        "multi_user_case_server"
-    ]["multi_user_report_grade_validation_plan"]["ready_slot_count"]
-    policy["multi_user_case_server"]["multi_user_report_grade_blocking_slot_count"] = policy[
-        "multi_user_case_server"
-    ]["multi_user_report_grade_validation_plan"]["blocking_slot_count"]
-    multi_user_report_blockers = policy["multi_user_case_server"]["multi_user_report_grade_validation_plan"]["blockers"]
-    policy["multi_user_case_server"]["blockers"] = sorted(
-        {*policy["multi_user_case_server"].get("blockers", []), *multi_user_report_blockers}
-    )
-    policy["multi_user_case_server"]["core_accuracy_gates"] = multi_user_case_server_core_accuracy_gates(
-        trusted_diff=policy["multi_user_case_server"]["trusted_multi_user_diff"],
-        evidence_manifest=policy["multi_user_case_server"]["multi_user_evidence_manifest"],
-        report_grade_validation_plan=policy["multi_user_case_server"]["multi_user_report_grade_validation_plan"],
-    )
+
+
+def _attach_collaboration_audit_evidence(section: dict[str, object]) -> None:
+    trusted_diff = section["trusted_collaboration_audit_diff"]
     attach_enterprise_control_manifest(
-        policy["collaboration_audit_trail"],
+        section,
         item_number=110,
         profile_version="collaboration-audit-evidence-manifest-v1",
         manifest_key="collaboration_audit_evidence_manifest",
         hash_key="collaboration_audit_evidence_manifest_hash",
         slots_key="collaboration_audit_evidence_slots",
-        trusted_diff=policy["collaboration_audit_trail"]["trusted_collaboration_audit_diff"],
+        trusted_diff=trusted_diff,
         evidence_slots={
             "audit_append_only_review": "Trusted append-only audit review and tamper-evidence verification",
             "identity_attribution_review": "Reviewer identity attribution and conflict-handling review",
             "collaboration_conflict_test": "Multi-user collaboration conflict test log",
         },
     )
-    policy["collaboration_audit_trail"]["core_accuracy_gates"] = collaboration_audit_core_accuracy_gates(
-        trusted_diff=policy["collaboration_audit_trail"]["trusted_collaboration_audit_diff"],
-        evidence_manifest=policy["collaboration_audit_trail"]["collaboration_audit_evidence_manifest"],
+    evidence_manifest = section["collaboration_audit_evidence_manifest"]
+    plan = build_collaboration_audit_report_grade_validation_plan(
+        collaboration_audit=section,
+        evidence_manifest=evidence_manifest,
+        trusted_diff=trusted_diff,
     )
-    policy["collaboration_audit_trail"]["collaboration_audit_report_grade_validation_plan"] = (
-        build_collaboration_audit_report_grade_validation_plan(
-            collaboration_audit=policy["collaboration_audit_trail"],
-            evidence_manifest=policy["collaboration_audit_trail"]["collaboration_audit_evidence_manifest"],
-            trusted_diff=policy["collaboration_audit_trail"]["trusted_collaboration_audit_diff"],
-        )
+    _attach_report_grade_plan(section, "collaboration_audit", plan)
+    section["core_accuracy_gates"] = collaboration_audit_core_accuracy_gates(
+        trusted_diff=trusted_diff,
+        evidence_manifest=evidence_manifest,
+        report_grade_validation_plan=plan,
     )
-    policy["collaboration_audit_trail"]["collaboration_audit_report_grade_validation_plan_hash"] = policy[
-        "collaboration_audit_trail"
-    ]["collaboration_audit_report_grade_validation_plan"]["validation_plan_hash"]
-    policy["collaboration_audit_trail"]["collaboration_audit_report_grade_ready_slot_count"] = policy[
-        "collaboration_audit_trail"
-    ]["collaboration_audit_report_grade_validation_plan"]["ready_slot_count"]
-    policy["collaboration_audit_trail"]["collaboration_audit_report_grade_blocking_slot_count"] = policy[
-        "collaboration_audit_trail"
-    ]["collaboration_audit_report_grade_validation_plan"]["blocking_slot_count"]
-    collaboration_report_blockers = policy["collaboration_audit_trail"][
-        "collaboration_audit_report_grade_validation_plan"
-    ]["blockers"]
-    policy["collaboration_audit_trail"]["blockers"] = sorted(
-        {*policy["collaboration_audit_trail"].get("blockers", []), *collaboration_report_blockers}
-    )
-    policy["collaboration_audit_trail"]["core_accuracy_gates"] = collaboration_audit_core_accuracy_gates(
-        trusted_diff=policy["collaboration_audit_trail"]["trusted_collaboration_audit_diff"],
-        evidence_manifest=policy["collaboration_audit_trail"]["collaboration_audit_evidence_manifest"],
-        report_grade_validation_plan=policy["collaboration_audit_trail"][
-            "collaboration_audit_report_grade_validation_plan"
-        ],
-    )
+
+
+def _attach_security_hardening_evidence(section: dict[str, object]) -> None:
+    hardening_diff = section["trusted_security_hardening_diff"]
     attach_enterprise_control_manifest(
-        policy["security_hardening"],
+        section,
         item_number=118,
         profile_version="security-hardening-evidence-manifest-v1",
         manifest_key="security_hardening_evidence_manifest",
         hash_key="security_hardening_evidence_manifest_hash",
         slots_key="security_hardening_evidence_slots",
-        trusted_diff=policy["security_hardening"]["trusted_security_hardening_diff"],
+        trusted_diff=hardening_diff,
         evidence_slots={
             "independent_appsec_review": "Independent AppSec review covering auth, paths, export rendering, crash redaction, and parser safety",
             "threat_model_review": "Threat model and abuse-path review for local and remote deployment",
         },
     )
-    policy["security_hardening"]["security_hardening_baseline_manifest"] = build_security_hardening_baseline_manifest(
-        policy["security_hardening"],
+    hardening_manifest = section["security_hardening_evidence_manifest"]
+    baseline_manifest = build_security_hardening_baseline_manifest(section)
+    section["security_hardening_baseline_manifest"] = baseline_manifest
+    section["security_hardening_baseline_manifest_hash"] = baseline_manifest["manifest_hash"]
+    hardening_plan = build_security_hardening_report_grade_validation_plan(
+        security_hardening=section,
+        evidence_manifest=hardening_manifest,
+        baseline_manifest=baseline_manifest,
+        trusted_diff=hardening_diff,
     )
-    policy["security_hardening"]["security_hardening_baseline_manifest_hash"] = policy["security_hardening"][
-        "security_hardening_baseline_manifest"
-    ]["manifest_hash"]
-    policy["security_hardening"]["security_hardening_report_grade_validation_plan"] = (
-        build_security_hardening_report_grade_validation_plan(
-            security_hardening=policy["security_hardening"],
-            evidence_manifest=policy["security_hardening"]["security_hardening_evidence_manifest"],
-            baseline_manifest=policy["security_hardening"]["security_hardening_baseline_manifest"],
-            trusted_diff=policy["security_hardening"]["trusted_security_hardening_diff"],
-        )
+    _attach_report_grade_plan(section, "security_hardening", hardening_plan)
+    section["functional_priority_profile"] = security_hardening_functional_profile(
+        baseline_manifest=baseline_manifest,
+        report_grade_validation_plan=hardening_plan,
     )
-    policy["security_hardening"]["security_hardening_report_grade_validation_plan_hash"] = policy[
-        "security_hardening"
-    ]["security_hardening_report_grade_validation_plan"]["validation_plan_hash"]
-    policy["security_hardening"]["security_hardening_report_grade_ready_slot_count"] = policy["security_hardening"][
-        "security_hardening_report_grade_validation_plan"
-    ]["ready_slot_count"]
-    policy["security_hardening"]["security_hardening_report_grade_blocking_slot_count"] = policy["security_hardening"][
-        "security_hardening_report_grade_validation_plan"
-    ]["blocking_slot_count"]
-    security_hardening_report_blockers = policy["security_hardening"][
-        "security_hardening_report_grade_validation_plan"
-    ]["blockers"]
-    policy["security_hardening"]["blockers"] = sorted(
-        {*policy["security_hardening"].get("blockers", []), *security_hardening_report_blockers}
-    )
-    policy["security_hardening"]["functional_priority_profile"] = security_hardening_functional_profile(
-        baseline_manifest=policy["security_hardening"]["security_hardening_baseline_manifest"],
-        report_grade_validation_plan=policy["security_hardening"]["security_hardening_report_grade_validation_plan"],
-    )
+    sandbox_diff = section["trusted_malicious_sandbox_diff"]
     attach_enterprise_control_manifest(
-        policy["security_hardening"],
+        section,
         item_number=119,
         profile_version="malicious-evidence-sandbox-evidence-manifest-v1",
         manifest_key="malicious_sandbox_evidence_manifest",
         hash_key="malicious_sandbox_evidence_manifest_hash",
         slots_key="malicious_sandbox_evidence_slots",
-        trusted_diff=policy["security_hardening"]["trusted_malicious_sandbox_diff"],
+        trusted_diff=sandbox_diff,
         evidence_slots={
             "malicious_corpus_validation": "Trusted malicious corpus validation for parser crash isolation and preview safety",
             "os_sandbox_proof": "OS-level parser and preview sandbox proof",
         },
     )
-    policy["security_hardening"]["malicious_sandbox_report_grade_validation_plan"] = (
-        build_malicious_evidence_sandbox_report_grade_validation_plan(
-            security_hardening=policy["security_hardening"],
-            evidence_manifest=policy["security_hardening"]["malicious_sandbox_evidence_manifest"],
-            trusted_diff=policy["security_hardening"]["trusted_malicious_sandbox_diff"],
-        )
+    sandbox_manifest = section["malicious_sandbox_evidence_manifest"]
+    sandbox_plan = build_malicious_evidence_sandbox_report_grade_validation_plan(
+        security_hardening=section,
+        evidence_manifest=sandbox_manifest,
+        trusted_diff=sandbox_diff,
     )
-    policy["security_hardening"]["malicious_sandbox_report_grade_validation_plan_hash"] = policy["security_hardening"][
-        "malicious_sandbox_report_grade_validation_plan"
-    ]["validation_plan_hash"]
-    policy["security_hardening"]["malicious_sandbox_report_grade_ready_slot_count"] = policy["security_hardening"][
-        "malicious_sandbox_report_grade_validation_plan"
-    ]["ready_slot_count"]
-    policy["security_hardening"]["malicious_sandbox_report_grade_blocking_slot_count"] = policy["security_hardening"][
-        "malicious_sandbox_report_grade_validation_plan"
-    ]["blocking_slot_count"]
-    malicious_sandbox_report_blockers = policy["security_hardening"][
-        "malicious_sandbox_report_grade_validation_plan"
-    ]["blockers"]
-    policy["security_hardening"]["blockers"] = sorted(
-        {*policy["security_hardening"].get("blockers", []), *malicious_sandbox_report_blockers}
-    )
-    policy["security_hardening"]["core_accuracy_gates"] = [
+    _attach_report_grade_plan(section, "malicious_sandbox", sandbox_plan)
+    section["core_accuracy_gates"] = [
         *security_hardening_core_accuracy_gates(
-            trusted_diff=policy["security_hardening"]["trusted_security_hardening_diff"],
-            evidence_manifest=policy["security_hardening"]["security_hardening_evidence_manifest"],
-            baseline_manifest=policy["security_hardening"]["security_hardening_baseline_manifest"],
-            report_grade_validation_plan=policy["security_hardening"][
-                "security_hardening_report_grade_validation_plan"
-            ],
+            trusted_diff=hardening_diff,
+            evidence_manifest=hardening_manifest,
+            baseline_manifest=baseline_manifest,
+            report_grade_validation_plan=hardening_plan,
         ),
         *malicious_evidence_sandbox_core_accuracy_gates(
-            trusted_diff=policy["security_hardening"]["trusted_malicious_sandbox_diff"],
-            evidence_manifest=policy["security_hardening"]["malicious_sandbox_evidence_manifest"],
-            report_grade_validation_plan=policy["security_hardening"][
-                "malicious_sandbox_report_grade_validation_plan"
-            ],
+            trusted_diff=sandbox_diff,
+            evidence_manifest=sandbox_manifest,
+            report_grade_validation_plan=sandbox_plan,
         ),
     ]
+
+
+def build_enterprise_policy() -> dict[str, object]:
+    auth_required = bool(os.environ.get("RAPIDTRIAGE_AUTH_TOKEN") or os.environ.get(TOKENS_FILE_ENV))
+    configured_role = os.environ.get("RAPIDTRIAGE_USER_ROLE") or "local-analyst"
+    license_file = os.environ.get("RAPIDTRIAGE_LICENSE_FILE") or ""
+    license_record = build_license_record(license_file)
+    roles = {
+        "local-analyst": ["read_case", "run_scan", "review", "export_report", "export_evidence_metadata"],
+        "viewer": ["read_case", "export_report"],
+        "admin": ["read_case", "run_scan", "review", "export_report", "export_evidence_metadata", "configure", "backup_restore"],
+    }
+    active_permissions = roles.get(configured_role, roles["local-analyst"])
+    policy = _policy_baseline(
+        auth_required=auth_required,
+        configured_role=configured_role,
+        roles=roles,
+        active_permissions=active_permissions,
+        license_record=license_record,
+    )
+    _attach_local_only_evidence(policy, auth_required=auth_required)
+    _attach_license_evidence(policy["license_activation"], license_record)
+    _attach_rbac_evidence(policy["rbac"])
+    _attach_multi_user_evidence(policy["multi_user_case_server"])
+    _attach_collaboration_audit_evidence(policy["collaboration_audit_trail"])
+    _attach_security_hardening_evidence(policy["security_hardening"])
     return policy
 
 

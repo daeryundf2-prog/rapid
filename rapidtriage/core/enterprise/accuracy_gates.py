@@ -7,6 +7,36 @@ from collections.abc import Mapping
 from ..forensic_accuracy import build_accuracy_gate
 
 
+def _manifest_checks(label: str, slots_key: str, manifest: Mapping[str, object] | None) -> list[str]:
+    if not manifest:
+        return []
+    checks = {
+        "manifest_hash": f"{label} evidence manifest hash emitted",
+        slots_key: f"{label} evidence slots emitted",
+        "control_evidence_matrix_hash": f"{label} control evidence matrix hash emitted",
+    }
+    return [check for key, check in checks.items() if manifest.get(key)]
+
+
+def _plan_checks(label: str, plan: Mapping[str, object] | None) -> list[str]:
+    if not plan:
+        return []
+    checks = [f"{label} report-grade validation plan"] if plan.get("validation_plan_hash") else []
+    if int(plan.get("ready_slot_count") or 0) > 0:
+        checks.append(f"{label} report-grade ready slots")
+    return checks
+
+
+def _plan_refs(prefix: str, plan: Mapping[str, object] | None) -> list[str]:
+    if not plan or not plan.get("validation_plan_hash"):
+        return []
+    return [
+        f"{prefix}_report_grade_validation_plan_sha256:{plan['validation_plan_hash']}",
+        f"{prefix}_report_grade_ready_slots:{plan.get('ready_slot_count')}",
+        f"{prefix}_report_grade_blocking_slots:{plan.get('blocking_slot_count')}",
+    ]
+
+
 def crash_reporting_policy_core_accuracy_gates() -> list[dict[str, object]]:
     return [
         build_accuracy_gate(
@@ -36,13 +66,7 @@ def telemetry_core_accuracy_gates(
         "remote auth token requirement recorded",
         "local-only limitation disclosed",
     ]
-    if evidence_manifest:
-        if evidence_manifest.get("manifest_hash"):
-            satisfied.append("local-only evidence manifest hash emitted")
-        if evidence_manifest.get("local_only_evidence_slots"):
-            satisfied.append("local-only evidence slots emitted")
-        if evidence_manifest.get("control_evidence_matrix_hash"):
-            satisfied.append("local-only control evidence matrix hash emitted")
+    satisfied.extend(_manifest_checks("local-only", "local_only_evidence_slots", evidence_manifest))
     if deployment_manifest:
         if deployment_manifest.get("manifest_hash"):
             satisfied.append("local-only deployment manifest hash emitted")
@@ -50,26 +74,13 @@ def telemetry_core_accuracy_gates(
             satisfied.append("local-only upload surface inventory emitted")
         if deployment_manifest.get("known_outbound_endpoint_count") == 0:
             satisfied.append("known outbound endpoint inventory empty")
-    if report_grade_validation_plan:
-        if report_grade_validation_plan.get("validation_plan_hash"):
-            satisfied.append("local-only report-grade validation plan")
-        if int(report_grade_validation_plan.get("ready_slot_count") or 0) > 0:
-            satisfied.append("local-only report-grade ready slots")
+    satisfied.extend(_plan_checks("local-only", report_grade_validation_plan))
     if trusted_diff and trusted_diff.get("status") == "pass":
         satisfied.append("trusted local-only deployment policy diff pass")
     evidence_refs = ["enterprise_policy.telemetry", "enterprise_policy.network"]
     if deployment_manifest and deployment_manifest.get("manifest_hash"):
         evidence_refs.append(f"local_only_deployment_manifest_sha256:{deployment_manifest['manifest_hash']}")
-    if report_grade_validation_plan and report_grade_validation_plan.get("validation_plan_hash"):
-        evidence_refs.append(
-            f"local_only_report_grade_validation_plan_sha256:{report_grade_validation_plan['validation_plan_hash']}"
-        )
-        evidence_refs.append(
-            f"local_only_report_grade_ready_slots:{report_grade_validation_plan.get('ready_slot_count')}"
-        )
-        evidence_refs.append(
-            f"local_only_report_grade_blocking_slots:{report_grade_validation_plan.get('blocking_slot_count')}"
-        )
+    evidence_refs.extend(_plan_refs("local_only", report_grade_validation_plan))
     return [
         build_accuracy_gate(
             106,
@@ -93,31 +104,12 @@ def license_activation_core_accuracy_gates(
     ]
     if license_record.get("sha256") or license_record.get("status") in {"not-required", "operator-provided-file-missing", "operator-provided-file-unreadable"}:
         satisfied.append("offline license hash captured when present")
-    if evidence_manifest:
-        if evidence_manifest.get("manifest_hash"):
-            satisfied.append("license evidence manifest hash emitted")
-        if evidence_manifest.get("license_evidence_slots"):
-            satisfied.append("license evidence slots emitted")
-        if evidence_manifest.get("control_evidence_matrix_hash"):
-            satisfied.append("license control evidence matrix hash emitted")
-    if report_grade_validation_plan:
-        if report_grade_validation_plan.get("validation_plan_hash"):
-            satisfied.append("license report-grade validation plan")
-        if int(report_grade_validation_plan.get("ready_slot_count") or 0) > 0:
-            satisfied.append("license report-grade ready slots")
+    satisfied.extend(_manifest_checks("license", "license_evidence_slots", evidence_manifest))
+    satisfied.extend(_plan_checks("license", report_grade_validation_plan))
     if trusted_diff and trusted_diff.get("status") == "pass":
         satisfied.append("trusted license authority diff pass")
     evidence_refs = [f"license_status:{license_record.get('status', 'not-required')}"]
-    if report_grade_validation_plan and report_grade_validation_plan.get("validation_plan_hash"):
-        evidence_refs.append(
-            f"license_report_grade_validation_plan_sha256:{report_grade_validation_plan['validation_plan_hash']}"
-        )
-        evidence_refs.append(
-            f"license_report_grade_ready_slots:{report_grade_validation_plan.get('ready_slot_count')}"
-        )
-        evidence_refs.append(
-            f"license_report_grade_blocking_slots:{report_grade_validation_plan.get('blocking_slot_count')}"
-        )
+    evidence_refs.extend(_plan_refs("license", report_grade_validation_plan))
     return [
         build_accuracy_gate(
             107,
@@ -141,29 +133,12 @@ def rbac_core_accuracy_gates(
         "export controls recorded",
         "per-action enforcement blocker disclosed",
     ]
-    if evidence_manifest:
-        if evidence_manifest.get("manifest_hash"):
-            satisfied.append("rbac evidence manifest hash emitted")
-        if evidence_manifest.get("rbac_evidence_slots"):
-            satisfied.append("rbac evidence slots emitted")
-        if evidence_manifest.get("control_evidence_matrix_hash"):
-            satisfied.append("rbac control evidence matrix hash emitted")
-    if report_grade_validation_plan:
-        if report_grade_validation_plan.get("validation_plan_hash"):
-            satisfied.append("rbac report-grade validation plan")
-        if int(report_grade_validation_plan.get("ready_slot_count") or 0) > 0:
-            satisfied.append("rbac report-grade ready slots")
+    satisfied.extend(_manifest_checks("rbac", "rbac_evidence_slots", evidence_manifest))
+    satisfied.extend(_plan_checks("rbac", report_grade_validation_plan))
     if trusted_diff and trusted_diff.get("status") == "pass":
         satisfied.append("trusted RBAC enforcement diff pass")
     evidence_refs = [f"active_role:{active_role}", f"permission_count:{len(active_permissions)}"]
-    if report_grade_validation_plan and report_grade_validation_plan.get("validation_plan_hash"):
-        evidence_refs.append(
-            f"rbac_report_grade_validation_plan_sha256:{report_grade_validation_plan['validation_plan_hash']}"
-        )
-        evidence_refs.append(f"rbac_report_grade_ready_slots:{report_grade_validation_plan.get('ready_slot_count')}")
-        evidence_refs.append(
-            f"rbac_report_grade_blocking_slots:{report_grade_validation_plan.get('blocking_slot_count')}"
-        )
+    evidence_refs.extend(_plan_refs("rbac", report_grade_validation_plan))
     return [
         build_accuracy_gate(
             108,
@@ -185,31 +160,12 @@ def multi_user_case_server_core_accuracy_gates(
         "locking/conflict requirement recorded",
         "security review blocker disclosed",
     ]
-    if evidence_manifest:
-        if evidence_manifest.get("manifest_hash"):
-            satisfied.append("multi-user evidence manifest hash emitted")
-        if evidence_manifest.get("multi_user_evidence_slots"):
-            satisfied.append("multi-user evidence slots emitted")
-        if evidence_manifest.get("control_evidence_matrix_hash"):
-            satisfied.append("multi-user control evidence matrix hash emitted")
-    if report_grade_validation_plan:
-        if report_grade_validation_plan.get("validation_plan_hash"):
-            satisfied.append("multi-user report-grade validation plan")
-        if int(report_grade_validation_plan.get("ready_slot_count") or 0) > 0:
-            satisfied.append("multi-user report-grade ready slots")
+    satisfied.extend(_manifest_checks("multi-user", "multi_user_evidence_slots", evidence_manifest))
+    satisfied.extend(_plan_checks("multi-user", report_grade_validation_plan))
     if trusted_diff and trusted_diff.get("status") == "pass":
         satisfied.append("trusted multi-user server review diff pass")
     evidence_refs = ["enterprise_policy.multi_user_case_server"]
-    if report_grade_validation_plan and report_grade_validation_plan.get("validation_plan_hash"):
-        evidence_refs.append(
-            f"multi_user_report_grade_validation_plan_sha256:{report_grade_validation_plan['validation_plan_hash']}"
-        )
-        evidence_refs.append(
-            f"multi_user_report_grade_ready_slots:{report_grade_validation_plan.get('ready_slot_count')}"
-        )
-        evidence_refs.append(
-            f"multi_user_report_grade_blocking_slots:{report_grade_validation_plan.get('blocking_slot_count')}"
-        )
+    evidence_refs.extend(_plan_refs("multi_user", report_grade_validation_plan))
     return [
         build_accuracy_gate(
             109,
@@ -231,31 +187,12 @@ def collaboration_audit_core_accuracy_gates(
         "identity model caveat recorded",
         "multi-user conflict blocker disclosed",
     ]
-    if evidence_manifest:
-        if evidence_manifest.get("manifest_hash"):
-            satisfied.append("collaboration audit evidence manifest hash emitted")
-        if evidence_manifest.get("collaboration_audit_evidence_slots"):
-            satisfied.append("collaboration audit evidence slots emitted")
-        if evidence_manifest.get("control_evidence_matrix_hash"):
-            satisfied.append("collaboration audit control evidence matrix hash emitted")
-    if report_grade_validation_plan:
-        if report_grade_validation_plan.get("validation_plan_hash"):
-            satisfied.append("collaboration audit report-grade validation plan")
-        if int(report_grade_validation_plan.get("ready_slot_count") or 0) > 0:
-            satisfied.append("collaboration audit report-grade ready slots")
+    satisfied.extend(_manifest_checks("collaboration audit", "collaboration_audit_evidence_slots", evidence_manifest))
+    satisfied.extend(_plan_checks("collaboration audit", report_grade_validation_plan))
     if trusted_diff and trusted_diff.get("status") == "pass":
         satisfied.append("trusted collaboration audit diff pass")
     evidence_refs = ["enterprise_policy.collaboration_audit_trail"]
-    if report_grade_validation_plan and report_grade_validation_plan.get("validation_plan_hash"):
-        evidence_refs.append(
-            f"collaboration_audit_report_grade_validation_plan_sha256:{report_grade_validation_plan['validation_plan_hash']}"
-        )
-        evidence_refs.append(
-            f"collaboration_audit_report_grade_ready_slots:{report_grade_validation_plan.get('ready_slot_count')}"
-        )
-        evidence_refs.append(
-            f"collaboration_audit_report_grade_blocking_slots:{report_grade_validation_plan.get('blocking_slot_count')}"
-        )
+    evidence_refs.extend(_plan_refs("collaboration_audit", report_grade_validation_plan))
     return [
         build_accuracy_gate(
             110,
@@ -278,39 +215,19 @@ def security_hardening_core_accuracy_gates(
         "crash redaction documented",
         "independent AppSec blocker disclosed",
     ]
-    if evidence_manifest:
-        if evidence_manifest.get("manifest_hash"):
-            satisfied.append("security hardening evidence manifest hash emitted")
-        if evidence_manifest.get("security_hardening_evidence_slots"):
-            satisfied.append("security hardening evidence slots emitted")
-        if evidence_manifest.get("control_evidence_matrix_hash"):
-            satisfied.append("security hardening control evidence matrix hash emitted")
+    satisfied.extend(_manifest_checks("security hardening", "security_hardening_evidence_slots", evidence_manifest))
     if baseline_manifest:
         if baseline_manifest.get("manifest_hash"):
             satisfied.append("security hardening baseline manifest hash emitted")
         if baseline_manifest.get("controls"):
             satisfied.append("security hardening control inventory emitted")
-    if report_grade_validation_plan:
-        if report_grade_validation_plan.get("validation_plan_hash"):
-            satisfied.append("security hardening report-grade validation plan")
-        if int(report_grade_validation_plan.get("ready_slot_count") or 0) > 0:
-            satisfied.append("security hardening report-grade ready slots")
+    satisfied.extend(_plan_checks("security hardening", report_grade_validation_plan))
     if trusted_diff and trusted_diff.get("status") == "pass":
         satisfied.append("trusted independent AppSec review diff pass")
     evidence_refs = ["enterprise_policy.security_hardening", "docs/rapidtriage-security-policy.md"]
     if baseline_manifest and baseline_manifest.get("manifest_hash"):
         evidence_refs.append(f"security_hardening_baseline_manifest_sha256:{baseline_manifest['manifest_hash']}")
-    if report_grade_validation_plan and report_grade_validation_plan.get("validation_plan_hash"):
-        evidence_refs.append(
-            "security_hardening_report_grade_validation_plan_sha256:"
-            f"{report_grade_validation_plan['validation_plan_hash']}"
-        )
-        evidence_refs.append(
-            f"security_hardening_report_grade_ready_slots:{report_grade_validation_plan.get('ready_slot_count')}"
-        )
-        evidence_refs.append(
-            f"security_hardening_report_grade_blocking_slots:{report_grade_validation_plan.get('blocking_slot_count')}"
-        )
+    evidence_refs.extend(_plan_refs("security_hardening", report_grade_validation_plan))
     return [
         build_accuracy_gate(
             118,
@@ -332,32 +249,12 @@ def malicious_evidence_sandbox_core_accuracy_gates(
         "hostile evidence guidance documented",
         "OS sandbox blocker disclosed",
     ]
-    if evidence_manifest:
-        if evidence_manifest.get("manifest_hash"):
-            satisfied.append("malicious sandbox evidence manifest hash emitted")
-        if evidence_manifest.get("malicious_sandbox_evidence_slots"):
-            satisfied.append("malicious sandbox evidence slots emitted")
-        if evidence_manifest.get("control_evidence_matrix_hash"):
-            satisfied.append("malicious sandbox control evidence matrix hash emitted")
-    if report_grade_validation_plan:
-        if report_grade_validation_plan.get("validation_plan_hash"):
-            satisfied.append("malicious sandbox report-grade validation plan")
-        if int(report_grade_validation_plan.get("ready_slot_count") or 0) > 0:
-            satisfied.append("malicious sandbox report-grade ready slots")
+    satisfied.extend(_manifest_checks("malicious sandbox", "malicious_sandbox_evidence_slots", evidence_manifest))
+    satisfied.extend(_plan_checks("malicious sandbox", report_grade_validation_plan))
     if trusted_diff and trusted_diff.get("status") == "pass":
         satisfied.append("trusted malicious evidence sandbox corpus diff pass")
     evidence_refs = ["enterprise_policy.security_hardening", "docs/rapidtriage-admin-deployment-guide.md"]
-    if report_grade_validation_plan and report_grade_validation_plan.get("validation_plan_hash"):
-        evidence_refs.append(
-            "malicious_sandbox_report_grade_validation_plan_sha256:"
-            f"{report_grade_validation_plan['validation_plan_hash']}"
-        )
-        evidence_refs.append(
-            f"malicious_sandbox_report_grade_ready_slots:{report_grade_validation_plan.get('ready_slot_count')}"
-        )
-        evidence_refs.append(
-            f"malicious_sandbox_report_grade_blocking_slots:{report_grade_validation_plan.get('blocking_slot_count')}"
-        )
+    evidence_refs.extend(_plan_refs("malicious_sandbox", report_grade_validation_plan))
     return [
         build_accuracy_gate(
             119,
