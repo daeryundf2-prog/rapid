@@ -41,9 +41,9 @@ import {
   runPropagation,
 } from "../review/gridTools";
 import { useViewerRowContext, useViewerTarget } from "./adapter";
-import { markDisabledReason, targetAsGridRow } from "./citation";
 import { VIEWER_COMMAND_IDS } from "./commands";
 import { type PivotId, recordPivots } from "./pivots";
+import { markDisabledReason, targetAsGridRow } from "./reviewTarget";
 
 /** The verdicts with a header button and a key (F20): 관련 있음 R · 재검토 I · 제외 X · 북마크 B. */
 const HEADER_VERDICTS: readonly string[] = ["relevant", "needs-review", "excluded", "bookmark"];

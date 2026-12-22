@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { GridRow } from "../../contracts/collection";
 import { parseHighlightTerms } from "./adapter";
-import { bookmarkPointer, bookmarkSource, buildCitation, markDisabledReason } from "./citation";
+import { buildCitation } from "./citation";
 import { bytesFromHexRows, formatOffset, parseOffsetInput, scanSignatures } from "./hex";
 import { TargetHistory } from "./history";
 import { groupRecordFields, recordByteRange } from "./record";
+import { bookmarkPointer, bookmarkSource, markDisabledReason } from "./reviewTarget";
 import { target } from "./testSupport";
 import { parseCueTime } from "./views/MediaView";
 

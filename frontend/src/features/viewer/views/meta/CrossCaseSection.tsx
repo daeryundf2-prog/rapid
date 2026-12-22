@@ -7,12 +7,12 @@ import {
   crossCaseRunIds,
   occurrenceRoute,
 } from "../../../analysis/crossCase";
-import { isPlainObject } from "./recordValues";
+import { isRecord } from "../../fieldSheets";
 
 /** Cross-case result row: every case (run) the indicator occurs in, each a link to open it there. */
 export function CrossCaseSection({ row, runId }: { row: GridRow | null; runId: string }) {
   if (row?.ref.collection !== "analysis" || row.fields.kind !== "cross-case") return null;
-  const details = isPlainObject(row.fields.details) ? row.fields.details : {};
+  const details = isRecord(row.fields.details) ? row.fields.details : {};
   const occurrences = crossCaseOccurrences(details);
   const indicator = typeof details.indicator === "string" ? details.indicator : null;
   const others = crossCaseRunIds(details).filter((id) => id !== runId);

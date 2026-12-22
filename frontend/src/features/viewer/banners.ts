@@ -8,7 +8,7 @@
 
 import type { GridRow } from "../../contracts/collection";
 import { flatValue } from "../../utils/flatValue";
-import { layoutFields } from "./fieldSheets";
+import { isRecord, layoutFields } from "./fieldSheets";
 import { metaValueLabel } from "./views/metaLabels";
 
 export type BannerTone = "danger" | "warning" | "info";
@@ -21,10 +21,6 @@ export interface RecordBanner {
   detail: string;
   /** Record keys the banner reads (tooltip / tests). */
   keys: string[];
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function text(value: unknown): string {

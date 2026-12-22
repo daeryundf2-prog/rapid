@@ -1,14 +1,14 @@
 import type { GridRow } from "../../../../contracts/collection";
 import { recordBanners } from "../../banners";
 import { eventMeaning, eventTimestampMeaning } from "../../eventMeaning";
-import { layoutFields, type RecordLayout } from "../../fieldSheets";
+import { isRecord, layoutFields, type RecordLayout } from "../../fieldSheets";
 import { PARTIAL_COPY_REASON, useFullRecordStatus } from "../../fullRecord";
 import { eventRecordXml, hasEventRecord, RECONSTRUCTED_LABEL } from "../../recordXml";
 import { MobileMessagePanel } from "../MobileMessagePanel";
 import { CopyButton } from "./CopyButton";
 import { type ColumnToggle, EntryList } from "./EntryList";
 import { BinaryPanel } from "./EntryValue";
-import { isPlainObject, NestedValue, ScalarText } from "./recordValues";
+import { NestedValue, ScalarText } from "./recordValues";
 
 // ---------------------------------------------------------------------------
 // Record view (viewer redesign §1–§9): banners · 핵심 (field sheet) · EventData / values table ·
@@ -74,7 +74,7 @@ function ValueTable({
               <td className="viewer-break meta-kv-cell">
                 {typeof item.value === "string" && BINARY_TEXT.test(item.value) ? (
                   <BinaryPanel value={item.value} label={item.name} />
-                ) : isPlainObject(item.value) ? (
+                ) : isRecord(item.value) ? (
                   <NestedValue value={item.value} name={`${table.key}.${item.name}`} />
                 ) : (
                   <ScalarText name={`${table.key}.${item.name}`} value={item.value} />
@@ -131,7 +131,7 @@ export function RecordSection({
   columns?: ColumnToggle;
 }) {
   const fields = layoutFields(row);
-  const json = JSON.stringify(isPlainObject(row?.fields.details) ? row?.fields.details : fields, null, 2);
+  const json = JSON.stringify(isRecord(row?.fields.details) ? row?.fields.details : fields, null, 2);
   // A `view=list` grid row until its full record is loaded: say what is missing, never copy it as the record.
   const partial = useFullRecordStatus(row, runId);
   // WHY: File, chunk and summary artifacts share the event-log sheet but do not carry one event's timestamp provenance.

@@ -1,5 +1,5 @@
 import { Fragment, useState } from "react";
-import { humanizeKey } from "../../fieldSheets";
+import { humanizeKey, isRecord } from "../../fieldSheets";
 import { makeRecordField, type RecordField } from "../../record";
 import { isRawToken, metaLabel, metaValueLabel, sectionLabels } from "../metaLabels";
 import { CopyButton, HashValue } from "./CopyButton";
@@ -9,10 +9,6 @@ const HASH_KEYS = new Set(["md5", "sha1", "sha256", "sha512", "sha384", "ssdeep"
 
 /** Nested objects with more keys than this start collapsed. */
 const NESTED_OPEN_MAX = 8;
-
-export function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
 function isHashBundle(value: Record<string, unknown>): boolean {
   const entries = Object.entries(value);
@@ -93,10 +89,10 @@ export function NestedValue({
 
 /** One value inside a nested group: a deeper group (to NESTED_MAX_DEPTH), a list, or a scalar. */
 function NestedEntry({ name, value, depth }: { name: string; value: unknown; depth: number }) {
-  if (depth < NESTED_MAX_DEPTH && isPlainObject(value)) {
+  if (depth < NESTED_MAX_DEPTH && isRecord(value)) {
     return <NestedValue value={value} name={name} depth={depth + 1} />;
   }
-  if (depth < NESTED_MAX_DEPTH && Array.isArray(value) && value.some(isPlainObject)) {
+  if (depth < NESTED_MAX_DEPTH && Array.isArray(value) && value.some(isRecord)) {
     return <NestedList name={name} items={value} depth={depth + 1} />;
   }
   return <ScalarText name={name} value={value} />;
@@ -111,7 +107,7 @@ function NestedList({ name, items, depth }: { name: string; items: unknown[]; de
         {items.map((item, index) => (
           // biome-ignore lint/suspicious/noArrayIndexKey: read-only snapshot of a record array
           <li key={index}>
-            {isPlainObject(item) ? (
+            {isRecord(item) ? (
               <NestedValue value={item} name={`${name}[${index}]`} depth={depth} />
             ) : (
               <ScalarText name={`${name}[${index}]`} value={item} />
@@ -149,7 +145,7 @@ export function ScalarText({ name, value }: { name: string; value: unknown }) {
 
 export function FieldValue({ field }: { field: RecordField }) {
   const { raw } = field;
-  if (isPlainObject(raw)) return <NestedValue value={raw} name={field.key} />;
+  if (isRecord(raw)) return <NestedValue value={raw} name={field.key} />;
   if (Array.isArray(raw) && raw.some((item) => typeof item === "object" && item !== null)) {
     return <NestedList name={field.key} items={raw} depth={1} />;
   }

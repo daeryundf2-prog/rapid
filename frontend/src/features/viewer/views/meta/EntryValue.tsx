@@ -13,11 +13,11 @@ import {
   numberLabel,
   severityLabel,
 } from "../../fieldFormat";
-import type { SheetEntry } from "../../fieldSheets";
+import { isRecord, type SheetEntry } from "../../fieldSheets";
 import { TIMELINE_WINDOW_MS, timelineWindowRoute } from "../../pivots";
 import { makeRecordField } from "../../record";
 import { isSid, useSidName } from "../../sidNames";
-import { FieldValue, isPlainObject, LongValue, ScalarReading } from "./recordValues";
+import { FieldValue, LongValue, ScalarReading } from "./recordValues";
 
 /** Sub-second-precise sibling of a time key (EVTX `timestamp_100ns`) and its raw FILETIME. */
 function preciseTime(
@@ -160,7 +160,7 @@ function cleanUtf16(value: unknown, depth = 0): { value: unknown; hidden: number
     });
     return { value: out, hidden };
   }
-  if (!isPlainObject(value)) return { value, hidden: 0 };
+  if (!isRecord(value)) return { value, hidden: 0 };
   let hidden = 0;
   const out: Record<string, unknown> = {};
   for (const [key, inner] of Object.entries(value)) {
