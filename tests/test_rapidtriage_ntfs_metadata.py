@@ -351,6 +351,13 @@ class SyntheticDiskTests(unittest.TestCase):
         self.assertEqual(found["outputs"]["mft"]["incomplete_reason"], "icat exit 1: Error reading image")
         self.assertNotIn("incomplete_reason", found["outputs"]["usn_journal"])
 
+    def test_ex01_image_is_not_read_as_a_raw_disk(self) -> None:
+        """libewf, "Expert Witness Compression Format version 2": the file header begins with "EVF2" 0d 0a 81 00."""
+        disk = SyntheticDisk(self.folder, {2048: (90_000, "Basic data partition", ""), 100_000: (50_000, "Basic data partition", "C")})
+        disk.image.write_bytes(b"EVF2\r\n\x81\x00" + bytes(1024))
+        partition = disk.extract()["partition"]
+        self.assertEqual((partition["start_sector"], partition["selection_method"], partition["filesystem_verified"]), (100_000, "fsstat-probe", True))
+
 
 if __name__ == "__main__":
     unittest.main()

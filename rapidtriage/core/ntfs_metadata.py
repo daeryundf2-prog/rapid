@@ -187,10 +187,10 @@ def partition_has_ntfs_oem_id(image: Path, byte_offset: int) -> bool:
 
 
 def image_is_ewf(image: Path) -> bool:
-    """Detect Expert Witness Format by its 8-byte file signature."""
+    """Detect Expert Witness Format (E01 and Ex01) by its 8-byte file signature."""
     try:
         with image.open("rb") as handle:
-            return handle.read(8) == b"EVF\x09\x0d\x0a\xff\x00"
+            return handle.read(8) in {b"EVF\x09\x0d\x0a\xff\x00", b"EVF2\x0d\x0a\x81\x00"}
     except OSError:
         return False
 
