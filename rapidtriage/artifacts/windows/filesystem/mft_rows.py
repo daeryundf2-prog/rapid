@@ -24,7 +24,7 @@ from .constants import (
     PROVIDER_NAME,
 )
 from .manifests import attach_record_review
-from .mft_paths import mft_path_reconstruction_profile
+from .mft_paths import mft_own_path_string, mft_path_reconstruction_profile
 from .mft_records import parse_mft_record_headers
 from .mft_timestamps import mft_timestamp_stomping_analysis
 from .review import (
@@ -220,7 +220,7 @@ def build_native_mft_record(
     # per record on every volume; the collector resolves it once and passes it down.
     source_path_text = resolved_source_path or str(path.resolve())
     path_candidates = list(record.get("path_candidates") or [])
-    file_path = str(path_candidates[0]) if path_candidates else ""
+    file_path = mft_own_path_string(record)
     standard_information = mapping_field(record, "standard_information")
     file_name_entries = list(record.get("file_name_entries") or [])
     primary_file_name = file_name_entries[0] if file_name_entries and isinstance(file_name_entries[0], Mapping) else {}

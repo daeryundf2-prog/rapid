@@ -124,5 +124,28 @@ class AttributeListTests(unittest.TestCase):
         self.assertEqual((profile["present"], profile["resolution_status"]), (True, "attribute-list-entries-not-read"))
 
 
+class MftNameTests(unittest.TestCase):
+    """libfsntfs, "The file name attribute": the name of a file is its $FILE_NAME attribute, a short name has the DOS namespace."""
+
+    def rows(self, *specs: synth.MftSpec) -> dict[str, dict[str, object]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "$MFT").write_bytes(synth.build_mft(list(specs)))
+            found = filesystem.collect_native_ntfs_artifacts(Path(tmp))
+            return {str(row.details["record_number"]): row.details for row in found if row.artifact_type == "mft-record"}
+
+    def test_path_in_the_content_is_not_the_path_of_the_file(self) -> None:
+        note = "C:\\Users\\kim\\secret.docx".encode("utf-16le")
+        rows = self.rows(
+            synth.MftSpec(5, sequence=5, directory=True, names=[(".", synth.WIN32_AND_DOS, synth.reference(5, 5))]),
+            synth.MftSpec(40, names=[("todo.txt", synth.WIN32, synth.reference(5, 5))], resident_data=note),
+            synth.MftSpec(41, resident_data=note),
+            synth.MftSpec(42, names=[("secret.docx", synth.WIN32, synth.reference(5, 5))], resident_data=note),
+        )
+        self.assertEqual([rows[number]["file_path"] for number in ("40", "41", "42")], ["todo.txt", "", "C:\\Users\\kim\\secret.docx"])
+        self.assertEqual(rows["40"]["path_candidates"], ["C:\\Users\\kim\\secret.docx"])
+        self.assertEqual(rows["40"]["mft_path_reconstruction_profile"]["best_available_path"], "\\todo.txt")
+        self.assertEqual(rows["41"]["mft_bounded_parent_path"]["path"], "")
+
+
 if __name__ == "__main__":
     unittest.main()

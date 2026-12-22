@@ -41,9 +41,6 @@ def build_mft_bounded_path_cache(records: Sequence[Mapping[str, object]]) -> dic
         file_name_entry = mft_preferred_file_name_entry(record)
         parent_reference = mapping_field(file_name_entry, "parent_reference")
         name = str(file_name_entry.get("file_name") or "")
-        if not name:
-            path_candidates = [str(item) for item in record.get("path_candidates") or [] if item]
-            name = path_candidates[0].rsplit("\\", 1)[-1].rsplit("/", 1)[-1] if path_candidates else ""
         nodes[record_number] = {
             "record_number": record_number,
             "sequence_number": int(record.get("sequence_number") or 0),
@@ -116,6 +113,16 @@ def mft_preferred_file_name_entry(record: Mapping[str, object]) -> dict[str, obj
             ),
         )[0]
     )
+
+
+def mft_own_path_string(record: Mapping[str, object]) -> str:
+    """The first path text in the record whose last part is one of the record's ``$FILE_NAME`` names, else ``""``.
+
+    Any other path text belongs to what the file says (a shortcut target, a resident document), not to the file.
+    """
+    names = {str(entry.get("file_name") or "").casefold() for entry in mapping_items(record, "file_name_entries")} - {""}
+    paths = (str(item) for item in record.get("path_candidates") or [])
+    return next((path for path in paths if path.replace("/", "\\").rsplit("\\", 1)[-1].casefold() in names), "")
 
 
 def resolve_mft_bounded_path(record_number: int, nodes: Mapping[int, Mapping[str, object]]) -> dict[str, object]:
@@ -203,7 +210,7 @@ def mft_path_reconstruction_profile(
     path_candidates = [str(item) for item in record.get("path_candidates") or [] if item]
     best_name = str(primary.get("file_name") or file_path or "")
     bounded_path = bounded_parent_path if isinstance(bounded_parent_path, Mapping) else {}
-    has_full_path_string = any(("\\" in item or "/" in item) and best_name and best_name.lower() in item.lower() for item in path_candidates)
+    has_full_path_string = bool(mft_own_path_string(record))
     confidence = (
         "bounded-scan-parent-cache"
         if bounded_path.get("complete_within_bounded_scan")
