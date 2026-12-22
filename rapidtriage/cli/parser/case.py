@@ -297,8 +297,11 @@ def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
 
     bundle = sub.add_parser(
         "bundle",
-        help="Build a submission bundle with report, selected evidence list, hashes, and audit",
-        description="Build a submission bundle with report, selected evidence list, hashes, and audit",
+        help="Build a review bundle: report drafts, selected evidence list, hashes, and audit (no evidence files)",
+        description=(
+            "Build a review bundle: report drafts, selected evidence list, hashes, and audit. "
+            "It carries no evidence files, only their paths and hashes."
+        ),
     )
     bundle.add_argument("case_json", help="rapidtriage case JSON")
     bundle.add_argument("--allowed-root", action="append", required=True, help="Allowed evidence root for hashing/copy checks")
@@ -306,6 +309,13 @@ def register_case_report_commands(sub: argparse._SubParsersAction) -> None:
     bundle.add_argument("--include-all", action="store_true", help="Hash all bookmarks instead of only report candidates")
     bundle.add_argument("--max-items", type=int, default=REPORT_MAX_ITEMS, help="Maximum evidence rows to include")
     bundle.add_argument("--title", help="Report title")
+    bundle.add_argument(
+        "--run-summary",
+        help=(
+            "Summary JSON of the run the case came from; the report takes tool version, source hash and processing "
+            "limits from it and the run audit beside it (default: rapidtriage-run-summary.json beside CASE_JSON)"
+        ),
+    )
     bundle.add_argument("--json", action="store_true", help="Print machine-readable JSON")
 
     report_numbers = sub.add_parser(

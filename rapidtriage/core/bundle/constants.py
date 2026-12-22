@@ -7,6 +7,25 @@ import json
 
 COURT_EXHIBIT_EXPORT_GAP_ID = "#94"
 TAMPER_EVIDENT_AUDIT_BUNDLE_GAP_ID = "#100"
+BUNDLE_MEMBERS = (
+    ("rapidtriage-reviewer.html", "검토용 안내 페이지(먼저 열어 볼 파일)"),
+    ("rapidtriage-case-report.md", "보고서 초안(Markdown)"),
+    ("rapidtriage-case-report.html", "보고서 초안(HTML)"),
+    ("rapidtriage-case-report.docx", "보고서 초안(Word)"),
+    ("rapidtriage-case-report.pdf", "보고서 초안(PDF)"),
+    ("rapidtriage-case-report.exports.json", "보고서 파일별 해시"),
+    ("rapidtriage-submission-manifest.json", "선택한 증거의 경로·크기·해시 목록"),
+    ("rapidtriage-selected-evidence.json", "선택한 증거의 검토 상태·메모"),
+    ("rapidtriage-court-exhibit-index.json", "증거 번호 색인"),
+    ("rapidtriage-tamper-evident-audit-bundle.json", "번들 파일의 해시 체인"),
+    ("rapidtriage-submission-readiness.json", "제출 전 확인 항목"),
+    ("rapidtriage-bundle-audit.json", "번들 생성 기록"),
+    ("rapidtriage-bundle-manifest.json", "번들 파일별 SHA-256 목록"),
+)
+BUNDLE_CONTENT_NOTE = (
+    "이 번들에는 증거 파일이 들어 있지 않음. 원본 이미지도, 선택한 증거 파일의 사본도 없으며 "
+    "선택한 증거의 경로·해시·검토 기록과 보고서 초안만 들어 있음."
+)
 SUBMISSION_READINESS_PROFILE_VERSION = "submission-package-readiness-matrix-v1"
 SUBMISSION_READINESS_ITEM_NUMBERS = (64, 89, 90, 94, 100)
 COURT_EXHIBIT_TRUSTED_DIFF_BLOCKER_94 = "trusted-court-exhibit-manifest-diff-missing"

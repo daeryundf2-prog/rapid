@@ -12,13 +12,13 @@ from ..audit import keep_previous_version
 from ..case import load_case_payload
 from ..case_report import build_case_report_markdown, write_case_report_exports
 from ..docs import write_result
+from ..hash_cache import compute_hashes_fresh
 from ..submission import (
     REPORT_MAX_ITEMS,
     build_submission_manifest,
-    compute_hashes,
     missing_submission_message,
 )
-from .constants import BundleError
+from .constants import BUNDLE_CONTENT_NOTE, BUNDLE_MEMBERS, BundleError
 from .court_exhibit import build_court_exhibit_index
 from .readiness import build_submission_readiness_matrix
 from .reviewer_html import render_reviewer_html
@@ -35,8 +35,12 @@ def _member_manifest(
     bundle_manifest_path: Path,
     court_exhibit_path: Path,
     outputs: Mapping[str, str],
+    member_hashes: Mapping[str, Mapping[str, object]],
 ) -> dict[str, object]:
-    """The manifest stored inside the archive, which cannot carry the archive's own hash."""
+    """The manifest stored inside the archive, which cannot carry the archive's own hash.
+
+    ``member_hashes`` covers every other member, so ``rapidtriage verify`` can tell a changed,
+    missing or added file from the archive alone."""
     summary = manifest.get("summary") if isinstance(manifest.get("summary"), Mapping) else {}
     return {
         "command": "bundle-member-manifest",
@@ -56,6 +60,7 @@ def _member_manifest(
             "skipped_count": summary.get("skipped_count", 0),
         },
         "outputs": outputs,
+        "member_hashes": member_hashes,
         "submission_readiness_matrix_hash": submission_readiness["matrix_hash"],
         "submission_readiness_state": {
             "profile_version": submission_readiness["profile_version"],
@@ -64,13 +69,26 @@ def _member_manifest(
             "blockers": submission_readiness["blockers"],
             "archive_hash_scope": "detached-external-manifest-only",
         },
-        "custody_note": "Reviewer bundle contains review metadata, selected evidence hashes, and report drafts; it does not include the original evidence image.",
+        "custody_note": BUNDLE_CONTENT_NOTE,
         "court_exhibit_package": {
             "index": str(court_exhibit_path),
             "status": "review-package-ready",
-            "note": "Use the exhibit index with the archive SHA256; original evidence images remain outside this bundle.",
+            "note": "Use the exhibit index with the archive SHA256; no evidence file is inside this bundle.",
         },
     }
+
+
+def bundle_member_hashes(paths: Sequence[Path]) -> dict[str, dict[str, object]]:
+    """SHA-256 and size of each bundle file, read from disk now, by archive member name."""
+    return {
+        path.name: {"sha256": compute_hashes_fresh(path, algorithms=("sha256",))["sha256"], "size": path.stat().st_size}
+        for path in paths
+    }
+
+
+def archive_sha256_path(archive: Path) -> Path:
+    """The detached ``<archive>.sha256`` beside the archive (``sha256sum`` format)."""
+    return archive.with_name(f"{archive.name}.sha256")
 
 
 def build_submission_bundle(
@@ -84,6 +102,8 @@ def build_submission_bundle(
     case_payload: Mapping[str, object] | None = None,
     generated_by: str | None = None,
     history_dir: Path | None = None,
+    run_summary: Mapping[str, object] | None = None,
+    run_audit: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Reviewer bundle of the case's report candidates.
 
@@ -91,6 +111,9 @@ def build_submission_bundle(
     case JSON (a run's bookmarks plus its case-DB review marks); ``case_json``
     is read otherwise and recorded either way. A report candidate the
     manifest cannot carry stops the bundle (:class:`BundleError`).
+
+    ``run_summary`` and ``run_audit`` are the records of the run the evidence came from; without
+    them the report states tool, source and processing limits as unknown.
 
     ``generated_by`` (the web server's actor) is recorded in the bundle audit and
     manifests. With ``history_dir`` an existing bundle folder and archive move into
@@ -110,7 +133,10 @@ def build_submission_bundle(
     if missing:
         raise BundleError(missing)
     zip_path = output_dir.with_suffix(".zip")
-    previous_version = keep_previous_version([output_dir, zip_path], history_dir, move=True) if history_dir else None
+    sidecar_path = archive_sha256_path(zip_path)
+    previous_version = (
+        keep_previous_version([output_dir, zip_path, sidecar_path], history_dir, move=True) if history_dir else None
+    )
     attribution = {"generated_by": generated_by} if generated_by else {}
     output_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = output_dir / "rapidtriage-submission-manifest.json"
@@ -127,10 +153,13 @@ def build_submission_bundle(
     selected = build_selected_evidence_list(manifest)
     write_result(selected, selected_path)
     report_markdown = build_case_report_markdown(
-        run_summary={},
+        run_summary=run_summary or {},
+        run_audit=run_audit,
         case_payload=case_payload,
         submission_manifest=manifest,
         metadata={"title": title or case_payload.get("title") or "RapidTriage submission bundle"},
+        attachments=BUNDLE_MEMBERS,
+        attachments_note=BUNDLE_CONTENT_NOTE,
     )
     report_exports = write_case_report_exports(report_markdown, report_path, generated_by=generated_by)
     reviewer_path.write_text(render_reviewer_html(manifest, selected, report_markdown), encoding="utf-8")
@@ -197,6 +226,13 @@ def build_submission_bundle(
     )
     submission_readiness = build_readiness(archive_hashes={})
     write_result(submission_readiness, submission_readiness_path)
+    members = [
+        *(path for _, path in review_outputs),
+        court_exhibit_path,
+        tamper_audit_path,
+        submission_readiness_path,
+        audit_path,
+    ]
     preliminary_manifest = _member_manifest(
         manifest,
         submission_readiness,
@@ -206,19 +242,14 @@ def build_submission_bundle(
         bundle_manifest_path=bundle_manifest_path,
         court_exhibit_path=court_exhibit_path,
         outputs=audit["outputs"] | {"audit": str(audit_path), "archive": str(zip_path)},
+        member_hashes=bundle_member_hashes(members),
     )
     write_result(preliminary_manifest, bundle_manifest_path)
     with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
-        for path in (
-            *(path for _, path in review_outputs),
-            court_exhibit_path,
-            tamper_audit_path,
-            submission_readiness_path,
-            audit_path,
-            bundle_manifest_path,
-        ):
+        for path in (*members, bundle_manifest_path):
             archive.write(path, path.name)
-    integrity = compute_hashes(zip_path)
+    integrity = compute_hashes_fresh(zip_path)
+    sidecar_path.write_text(f"{integrity['sha256']}  {zip_path.name}\n", encoding="utf-8", newline="\n")
     submission_readiness = build_readiness(archive_hashes=integrity)
     write_result(submission_readiness, submission_readiness_path)
     bundle_manifest = {
@@ -229,11 +260,15 @@ def build_submission_bundle(
         "output_dir": str(output_dir),
         "archive": str(zip_path),
         "archive_hashes": integrity,
+        "archive_hashes_status": "computed-after-zip-creation",
+        # WHY: the readiness file was rewritten with the archive digest, so the folder needs its own member hashes.
+        "member_hashes": bundle_member_hashes(members),
         "outputs": {
             **outputs,
             "audit": str(audit_path),
             "bundle_manifest": str(bundle_manifest_path),
             "archive": str(zip_path),
+            "archive_sha256": str(sidecar_path),
         },
         "submission_readiness_matrix_hash": submission_readiness["matrix_hash"],
         "submission_readiness_matrix": submission_readiness,

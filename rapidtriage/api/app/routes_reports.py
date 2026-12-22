@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 import threading
 import time
@@ -29,6 +30,7 @@ from ...core.case_report import (
     write_case_report_exports,
 )
 from ...core.jobs import RunJobStore
+from ...core.report_run_record import load_run_audit
 from ...core.submission import REPORT_MAX_ITEMS
 from .analyses import ACTIVE_STATUSES, ANALYSIS_RUNNER, public_state, run_scope
 from .analysis_kinds import ARTIFACT_EXPORT_KIND
@@ -45,6 +47,7 @@ from .helpers import (
     get_job,
     get_output_path,
     resolve_request_reviewer,
+    served_run_output_dir,
 )
 from .models import (
     BookmarkCreateRequest,
@@ -139,6 +142,8 @@ def _build_reviewer_bundle(store: RunJobStore, run_id: str, *, include_all: bool
             title=title,
             generated_by=recorded_actor(),
             history_dir=bundle_dir.with_name(REVIEWER_BUNDLE_HISTORY_DIR),
+            run_summary=job.summary,
+            run_audit=load_run_audit(served_run_output_dir(job)),
         )
     except BundleError as exc:
         raise HTTPException(status_code=409, detail=str(exc))
@@ -375,7 +380,8 @@ def _register_case_report_routes(router: APIRouter, store: RunJobStore) -> None:
     ) -> Response:
         """The bundle the last ``POST …/reviewer-bundle`` built; built here only when none exists
         (a download is not a new version in the history folder). The archive is read under the
-        run's lock, so a bundle generated meanwhile never moves it away mid-download."""
+        run's lock, so a bundle generated meanwhile never moves it away mid-download. The SHA-256
+        of the bytes sent is in ``X-RapidTriage-SHA256``, for the recipient to compare after transfer."""
         archive = default_reviewer_bundle_dir_path(store, run_id).with_suffix(".zip")
         with run_deliverable_lock(run_id):
             if not archive.is_file():
@@ -385,7 +391,10 @@ def _register_case_report_routes(router: APIRouter, store: RunJobStore) -> None:
         return Response(
             content,
             media_type="application/zip",
-            headers={"Content-Disposition": f'attachment; filename="{archive.name}"'},
+            headers={
+                "Content-Disposition": f'attachment; filename="{archive.name}"',
+                "X-RapidTriage-SHA256": hashlib.sha256(content).hexdigest(),
+            },
         )
 
 

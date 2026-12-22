@@ -27,7 +27,9 @@ from ..core.cross_case import (
 from ..core.docs import write_result
 from ..core.keyword_packs import KeywordPackError, resolve_keyword_packs
 from ..core.report_number_check import check_report_numbers
+from ..core.report_run_record import load_run_records
 from ..core.run import RunModeError
+from ..core.run_summary_file import RUN_SUMMARY_NAME
 from ..core.sample_case import SampleCaseError, create_sample_case, run_sample_workflow
 from .helpers import (
     build_source_read_review_note,
@@ -543,7 +545,10 @@ def handle_sample(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
 
 
 def handle_bundle(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
+        beside = resolved_path(args.case_json).with_name(RUN_SUMMARY_NAME)
+        summary_path = resolved_path(args.run_summary) if args.run_summary else beside if beside.is_file() else None
         try:
+            run_summary, run_audit = load_run_records(summary_path) if summary_path else (None, None)
             payload = build_submission_bundle(
                 case_json=resolved_path(args.case_json),
                 output_dir=resolved_path(args.output_dir),
@@ -551,6 +556,8 @@ def handle_bundle(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
                 include_all=args.include_all,
                 max_items=args.max_items,
                 title=args.title,
+                run_summary=run_summary,
+                run_audit=run_audit,
             )
         except (BundleError, CaseBookmarkError, OSError, ValueError) as exc:
             parser.error(str(exc))
@@ -560,6 +567,11 @@ def handle_bundle(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
             print(f"Saved bundle manifest: {payload['outputs']['manifest']}")
             print(f"Saved bundle archive: {payload['outputs']['archive']}")
             print(f"Archive SHA256: {payload['archive_hashes']['sha256']}")
+            if summary_path is None:
+                print(
+                    f"실행 요약({RUN_SUMMARY_NAME})을 찾지 못해 보고서의 도구 버전·원본 해시·처리 한계를 '알 수 없음'으로 적었습니다. "
+                    "--run-summary로 지정하고 다시 만드십시오."
+                )
         return 0
 
 

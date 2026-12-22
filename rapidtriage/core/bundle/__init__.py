@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .builder import build_submission_bundle
+from .builder import archive_sha256_path, build_submission_bundle
 from .constants import BundleError
 from .court_exhibit import (
     build_court_exhibit_trusted_diff,
@@ -16,6 +16,7 @@ from .tamper_evident import (
 
 __all__ = [
     "BundleError",
+    "archive_sha256_path",
     "build_court_exhibit_trusted_diff",
     "build_submission_bundle",
     "build_tamper_evident_trusted_diff",

@@ -6,6 +6,7 @@ import html
 from collections.abc import Mapping
 
 from ..case_report import report_export_csp
+from .constants import BUNDLE_CONTENT_NOTE, BUNDLE_MEMBERS
 
 
 def render_reviewer_html(
@@ -27,7 +28,7 @@ def render_reviewer_html(
         rows.append(
             "<tr>"
             f"<td>{escape(item.get('bookmark_id', ''))}</td>"
-            f"<td>{escape(item.get('summary', ''))}<br><small>{escape(item.get('path', ''))}</small><br><small>Tags: {escape(', '.join(str(tag) for tag in tags) or 'none')}</small></td>"
+            f"<td>{escape(item.get('summary', ''))}<br><small>{escape(item.get('path', ''))}</small><br><small>태그: {escape(', '.join(str(tag) for tag in tags) or '없음')}</small></td>"
             f"<td>{escape(review.get('status', ''))}<br><small>{escape(item.get('note', ''))}</small></td>"
             f"<td><code>{escape(hashes.get('sha256', ''))}</code></td>"
             "</tr>"
@@ -35,7 +36,7 @@ def render_reviewer_html(
     return "\n".join(
         [
             "<!doctype html>",
-            '<html lang="en">',
+            '<html lang="ko">',
             "<head>",
             '<meta charset="utf-8" />',
             '<meta name="viewport" content="width=device-width, initial-scale=1" />',
@@ -43,7 +44,7 @@ def render_reviewer_html(
             f'<meta http-equiv="Content-Security-Policy" content="{escape(report_export_csp())}" />',
             "<title>Rapid Reviewer Bundle</title>",
             "<style>",
-            "body{font-family:Georgia,serif;margin:32px;background:#f7f2ea;color:#1f2528}",
+            "body{font-family:'Malgun Gothic','Apple SD Gothic Neo','Noto Sans KR',sans-serif;margin:32px;background:#f7f2ea;color:#1f2528}",
             "main{max-width:1100px;margin:auto;background:white;border:1px solid #ddd0bf;border-radius:12px;padding:24px}",
             "table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border-bottom:1px solid #eee;padding:10px;text-align:left;vertical-align:top}",
             "code,pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#f8f5ef;padding:2px 4px;border-radius:4px}",
@@ -53,28 +54,34 @@ def render_reviewer_html(
             "</head>",
             "<body><main>",
             "<h1>Rapid Reviewer Bundle</h1>",
-            "<p>This portable review package contains selected artifact metadata, analyst review state, hashes, and report text. It does not include the original evidence image.</p>",
-            "<p><strong>Integrity:</strong> verify <code>rapidtriage-submission-manifest.json</code>, <code>rapidtriage-case-report.exports.json</code>, and <code>rapidtriage-bundle-manifest.json</code> before external handoff.</p>",
-            f"<span class=\"metric\">Case: {escape(manifest.get('case_id', ''))}</span>",
-            f"<span class=\"metric\">Hashed items: {escape(manifest_summary.get('hashed_item_count', 0))}</span>",
-            f"<span class=\"metric\">Skipped: {escape(manifest_summary.get('skipped_count', 0))}</span>",
-            f"<span class=\"metric\">Relevant: {escape(status_counts.get('relevant', 0))}</span>",
-            f"<span class=\"metric\">Needs review: {escape(status_counts.get('needs-review', 0))}</span>",
-            "<h2>Reviewer Checklist</h2>",
-            "<ul>",
-            "<li>Open the selected evidence list first, then compare each row against the hash manifest.</li>",
-            "<li>Use the report draft as a narrative aid, not as a substitute for source-evidence validation.</li>",
-            "<li>If a path is unavailable, request the examiner's authoritative evidence copy instead of using this bundle as source evidence.</li>",
-            "</ul>",
-            "<h2>Quick Preview</h2>",
-            '<section class="preview">',
-            selected_preview or '<article class="card">No selected evidence preview.</article>',
-            "</section>",
-            "<h2>Selected Evidence</h2>",
-            "<table><thead><tr><th>Bookmark</th><th>Evidence</th><th>Review / note</th><th>SHA256</th></tr></thead><tbody>",
-            "\n".join(rows) if rows else '<tr><td colspan="4">No selected evidence.</td></tr>',
+            f"<p><strong>{escape(BUNDLE_CONTENT_NOTE)}</strong></p>",
+            "<p><strong>무결성 확인:</strong> 받은 ZIP 파일을 그대로 두고 <code>rapidtriage verify 번들.zip</code>을 실행하면 "
+            "<code>rapidtriage-bundle-manifest.json</code>에 기록된 파일별 해시와 해시 체인을 다시 계산합니다. "
+            "ZIP 전체의 SHA-256은 전달자에게 따로 받은 값과 비교하십시오. 서명이 없으므로 누가 만들었는지는 증명하지 않습니다.</p>",
+            f"<span class=\"metric\">사건: {escape(manifest.get('case_id', ''))}</span>",
+            f"<span class=\"metric\">해시한 증거: {escape(manifest_summary.get('hashed_item_count', 0))}</span>",
+            f"<span class=\"metric\">제외: {escape(manifest_summary.get('skipped_count', 0))}</span>",
+            f"<span class=\"metric\">관련 있음: {escape(status_counts.get('relevant', 0))}</span>",
+            f"<span class=\"metric\">추가 검토: {escape(status_counts.get('needs-review', 0))}</span>",
+            "<h2>들어 있는 파일</h2>",
+            "<table><thead><tr><th>파일</th><th>내용</th></tr></thead><tbody>",
+            *(f"<tr><td><code>{escape(name)}</code></td><td>{escape(text)}</td></tr>" for name, text in BUNDLE_MEMBERS),
             "</tbody></table>",
-            "<h2>Report Draft</h2>",
+            "<h2>검토 순서</h2>",
+            "<ul>",
+            "<li>아래 선택 증거 목록을 먼저 보고, 각 행의 해시를 제출 해시 목록과 비교하십시오.</li>",
+            "<li>보고서 초안은 설명 자료입니다. 원본 증거 확인을 대신하지 않습니다.</li>",
+            "<li>증거 파일이 필요하면 분석 담당자에게 증거 사본을 요청하고, 받은 파일의 SHA-256을 아래 값과 비교하십시오.</li>",
+            "</ul>",
+            "<h2>미리 보기</h2>",
+            '<section class="preview">',
+            selected_preview or '<article class="card">선택한 증거가 없습니다.</article>',
+            "</section>",
+            "<h2>선택 증거</h2>",
+            "<table><thead><tr><th>북마크</th><th>증거</th><th>검토 상태·메모</th><th>SHA-256</th></tr></thead><tbody>",
+            "\n".join(rows) if rows else '<tr><td colspan="4">선택한 증거가 없습니다.</td></tr>',
+            "</tbody></table>",
+            "<h2>보고서 초안</h2>",
             f"<pre>{escape(report_markdown)}</pre>",
             "</main></body></html>",
         ]
@@ -112,7 +119,7 @@ def build_selected_preview(items: object, *, limit: int = 6) -> str:
             "<article class=\"card\">"
             f"<strong>{escape(item.get('summary') or item.get('bookmark_id') or 'Evidence')}</strong><br>"
             f"<small>{escape(item.get('path', ''))}</small><br>"
-            f"<span>Status: {escape(review.get('status', 'unreviewed'))}</span><br>"
+            f"<span>상태: {escape(review.get('status', 'unreviewed'))}</span><br>"
             f"<span>SHA256: <code>{escape(sha256[:24] + ('...' if len(sha256) > 24 else ''))}</code></span>"
             "</article>"
         )
