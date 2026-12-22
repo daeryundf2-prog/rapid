@@ -52,6 +52,24 @@ def _string_list(value: object) -> list[str]:
     return rows
 
 
+def _mapping(source: Mapping[str, object], key: str) -> Mapping[str, object]:
+    value = source.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
+def _count(value: object) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _append_new(rows: list[str], values: Iterable[str]) -> None:
+    for value in values:
+        if value and value not in rows:
+            rows.append(value)
+
+
 def _mac_first_evidence_command(raw: Mapping[str, object]) -> str:
     command = str(raw.get("command") or "")
     if command:
@@ -89,7 +107,7 @@ def _cloud_export_evidence_summary(raw: Mapping[str, object]) -> dict[str, objec
         artifact_type = str(artifact.get("artifact_type") or "")
         if artifact_type:
             artifact_type_counts[artifact_type] = artifact_type_counts.get(artifact_type, 0) + 1
-        details = artifact.get("details") if isinstance(artifact.get("details"), Mapping) else {}
+        details = _mapping(artifact, "details")
         service = str(details.get("service") or details.get("profile") or "")
         family = str(details.get("cloud_family") or "").lower()
         service_key = (service or family or artifact_type or "unknown").lower()
@@ -100,18 +118,9 @@ def _cloud_export_evidence_summary(raw: Mapping[str, object]) -> dict[str, objec
             ai_conversation_count += 1
             if service_key:
                 ai_service_counts[service_key] = ai_service_counts.get(service_key, 0) + 1
-            try:
-                ai_complete_pair_count += int(details.get("complete_pair_count") or 0)
-            except (TypeError, ValueError):
-                pass
-            try:
-                ai_orphan_question_count += int(details.get("orphan_question_count") or 0)
-            except (TypeError, ValueError):
-                pass
-            try:
-                ai_orphan_answer_count += int(details.get("orphan_answer_count") or 0)
-            except (TypeError, ValueError):
-                pass
+            ai_complete_pair_count += _count(details.get("complete_pair_count"))
+            ai_orphan_question_count += _count(details.get("orphan_question_count"))
+            ai_orphan_answer_count += _count(details.get("orphan_answer_count"))
             try:
                 ai_completeness_scores.append(float(details.get("transcript_completeness_score") or 0.0))
             except (TypeError, ValueError):
@@ -140,26 +149,15 @@ def _cloud_export_evidence_summary(raw: Mapping[str, object]) -> dict[str, objec
             archive_manifest_hashes.add(archive_hash)
         blockers = details.get("commercial_grade_blockers")
         if isinstance(blockers, list):
-            for blocker in blockers:
-                text = str(blocker)
-                if text and text not in commercial_blockers:
-                    commercial_blockers.append(text)
-        uplift = details.get("commercial_uplift_evidence") if isinstance(details.get("commercial_uplift_evidence"), Mapping) else {}
-        reportability = (
-            uplift.get("reportability_decision")
-            if isinstance(uplift.get("reportability_decision"), Mapping)
-            else {}
-        )
+            _append_new(commercial_blockers, map(str, blockers))
+        uplift = _mapping(details, "commercial_uplift_evidence")
+        reportability = _mapping(uplift, "reportability_decision")
         if reportability.get("ready_for_court_report") is True:
             ready_for_court_report_count += 1
-        for blocker in _string_list(reportability.get("blockers")):
-            if blocker not in reportability_blockers:
-                reportability_blockers.append(blocker)
-        for requirement in _string_list(reportability.get("required_before_report")):
-            if requirement not in required_before_report:
-                required_before_report.append(requirement)
+        _append_new(reportability_blockers, _string_list(reportability.get("blockers")))
+        _append_new(required_before_report, _string_list(reportability.get("required_before_report")))
 
-    summary = raw.get("summary") if isinstance(raw.get("summary"), Mapping) else {}
+    summary = _mapping(raw, "summary")
     return {
         "artifact_count": summary.get("artifact_count", len(artifacts)),
         "artifact_type_counts": dict(sorted(artifact_type_counts.items())),
@@ -181,7 +179,9 @@ def _cloud_export_evidence_summary(raw: Mapping[str, object]) -> dict[str, objec
     }
 
 
-def _mac_first_evidence_target_items(raw: Mapping[str, object]) -> list[int]:
+def _mac_first_evidence_target_items(
+    raw: Mapping[str, object], cloud_export_summary: Mapping[str, object]
+) -> list[int]:
     target_items: list[int] = []
     candidate_containers = [
         raw.get("readiness_attachment"),
@@ -220,7 +220,7 @@ def _mac_first_evidence_target_items(raw: Mapping[str, object]) -> list[int]:
             if item_number in {22, 23, 24, 25}:
                 target_items.append(item_number)
         elif command == "cloud-export":
-            target_items.extend(_cloud_export_evidence_summary(raw)["supported_backlog_items"])
+            target_items.extend(cloud_export_summary["supported_backlog_items"])
     return target_items
 
 
@@ -266,85 +266,15 @@ def resolve_mac_first_evidence_paths(paths: Iterable[Path] | None = None) -> lis
     return resolved_paths
 
 
-def load_mac_first_evidence(path: Path) -> dict[str, object]:
-    resolved = path.expanduser().resolve()
-    try:
-        raw = json.loads(resolved.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise CommercialReadinessError(f"failed to read Mac-first evidence: {exc}") from exc
-    if not isinstance(raw, Mapping):
-        raise CommercialReadinessError("Mac-first evidence must be a JSON object")
-    command = _mac_first_evidence_command(raw)
-    if command not in MAC_FIRST_EVIDENCE_COMMANDS:
-        raise CommercialReadinessError(
-            f"unsupported Mac-first evidence command in {resolved}: {command or '<missing>'}"
-        )
-    summary = raw.get("summary") if isinstance(raw.get("summary"), Mapping) else {}
-    outputs = raw.get("outputs") if isinstance(raw.get("outputs"), Mapping) else {}
-    blockers = raw.get("commercial_grade_blockers")
-    blocker_list = list(blockers) if isinstance(blockers, list) else []
-    embedded_large_case = raw.get("large_case_readiness") if isinstance(raw.get("large_case_readiness"), Mapping) else {}
-    large_case = raw if command == "large-case-readiness" else embedded_large_case
-    selected_tool = raw.get("selected_tool") if isinstance(raw.get("selected_tool"), Mapping) else {}
-    evidence_manifest = raw.get("evidence_manifest") if isinstance(raw.get("evidence_manifest"), Mapping) else {}
-    uplift = raw.get("commercial_uplift_evidence") if isinstance(raw.get("commercial_uplift_evidence"), Mapping) else {}
-    source_locator = raw.get("source_locator") if isinstance(raw.get("source_locator"), Mapping) else {}
-    source_citation_package = (
-        raw.get("source_citation_package") if isinstance(raw.get("source_citation_package"), Mapping) else {}
-    )
-    reportability_decision = (
-        raw.get("reportability_decision") if isinstance(raw.get("reportability_decision"), Mapping) else {}
-    )
-    source_accuracy_gates = (
-        source_citation_package.get("core_accuracy_gates")
-        if isinstance(source_citation_package.get("core_accuracy_gates"), Mapping)
-        else {}
-    )
-    source_required_before_report = _string_list(reportability_decision.get("required_before_report"))
-    source_reportability_blockers = [
-        *_string_list(reportability_decision.get("blockers")),
-        *_string_list(source_accuracy_gates.get("remaining_blockers")),
-    ]
-    source_reportability_blockers = list(dict.fromkeys(source_reportability_blockers))
-    large_case_summary = large_case.get("summary") if isinstance(large_case.get("summary"), Mapping) else {}
-    case_db_profile = large_case.get("case_db_profile") if isinstance(large_case.get("case_db_profile"), Mapping) else {}
-    search_diagnostics = (
-        case_db_profile.get("search_diagnostics") if isinstance(case_db_profile.get("search_diagnostics"), Mapping) else {}
-    )
-    cursor_diagnostics = (
-        search_diagnostics.get("cursor_diagnostics")
-        if isinstance(search_diagnostics.get("cursor_diagnostics"), Mapping)
-        else {}
-    )
-    cursor_diagnostics_summary = (
-        cursor_diagnostics.get("summary") if isinstance(cursor_diagnostics.get("summary"), Mapping) else {}
-    )
-    search_index_health = (
-        case_db_profile.get("search_index_health") if isinstance(case_db_profile.get("search_index_health"), Mapping) else {}
-    )
-    search_index_health_summary = (
-        search_index_health.get("summary") if isinstance(search_index_health.get("summary"), Mapping) else {}
-    )
-    cloud_export_summary = _cloud_export_evidence_summary(raw) if command == "cloud-export" else {}
-    image_reportability = (
-        raw.get("reportability_decision") if isinstance(raw.get("reportability_decision"), Mapping) else {}
-    )
-    for blocker in cloud_export_summary.get("commercial_grade_blockers", []):
-        text = str(blocker)
-        if text and text not in blocker_list:
-            blocker_list.append(text)
+def _large_case_columns(large_case: Mapping[str, object]) -> dict[str, object]:
+    large_case_summary = _mapping(large_case, "summary")
+    case_db_profile = _mapping(large_case, "case_db_profile")
+    search_diagnostics = _mapping(case_db_profile, "search_diagnostics")
+    cursor_diagnostics = _mapping(search_diagnostics, "cursor_diagnostics")
+    cursor_diagnostics_summary = _mapping(cursor_diagnostics, "summary")
+    search_index_health = _mapping(case_db_profile, "search_index_health")
+    search_index_health_summary = _mapping(search_index_health, "summary")
     return {
-        "path": str(resolved),
-        "path_sha256": sha256_file(resolved),
-        "command": command,
-        "profile_version": str(raw.get("profile_version") or ""),
-        "status": str(raw.get("status") or large_case.get("status") or "observed"),
-        "local_smoke_score": summary.get("local_smoke_score"),
-        "passed_count": summary.get("passed_count"),
-        "failed_count": summary.get("failed_count"),
-        "failed_check_ids": list(summary.get("failed_check_ids") or []),
-        "failed_or_blocked_checks": list(uplift.get("failed_or_blocked_checks") or []),
-        "commercial_grade_blockers": blocker_list,
         "large_case_status": str(large_case.get("status") or ""),
         "large_case_largest_record_count": large_case_summary.get("largest_benchmark_record_count"),
         "large_case_search_diagnostics_ready": large_case_summary.get("case_db_search_diagnostics_ready"),
@@ -365,14 +295,21 @@ def load_mac_first_evidence(path: Path) -> dict[str, object]:
         "large_case_search_index_health_status": str(search_index_health.get("status") or ""),
         "large_case_search_index_health_hash": str(search_index_health.get("profile_hash") or ""),
         "large_case_search_index_missing_rows": search_index_health_summary.get("missing_index_rows"),
-        "supported_backlog_items": _mac_first_evidence_target_items(raw),
-        "evidence_manifest_hash": str(
-            evidence_manifest.get("manifest_sha256") or uplift.get("evidence_manifest_hash") or ""
-        ),
-        "export_file_count": summary.get("export_file_count"),
-        "ready_for_trusted_diff": summary.get("ready_for_trusted_diff"),
-        "selected_tool": str(selected_tool.get("tool") or ""),
-        "selected_tool_available": selected_tool.get("available"),
+    }
+
+
+def _source_viewer_columns(raw: Mapping[str, object], summary: Mapping[str, object]) -> dict[str, object]:
+    source_locator = _mapping(raw, "source_locator")
+    source_citation_package = _mapping(raw, "source_citation_package")
+    reportability_decision = _mapping(raw, "reportability_decision")
+    source_accuracy_gates = _mapping(source_citation_package, "core_accuracy_gates")
+    source_required_before_report = _string_list(reportability_decision.get("required_before_report"))
+    source_reportability_blockers = [
+        *_string_list(reportability_decision.get("blockers")),
+        *_string_list(source_accuracy_gates.get("remaining_blockers")),
+    ]
+    source_reportability_blockers = list(dict.fromkeys(source_reportability_blockers))
+    return {
         "source_relative_path": str(raw.get("relative_path") or raw.get("path") or ""),
         "source_locator_type": str(source_locator.get("locator_type") or ""),
         "source_match_count": summary.get("match_count"),
@@ -385,6 +322,11 @@ def load_mac_first_evidence(path: Path) -> dict[str, object]:
         "source_required_before_report_count": len(source_required_before_report),
         "source_reportability_blockers": source_reportability_blockers,
         "source_reportability_blocker_count": len(source_reportability_blockers),
+    }
+
+
+def _cloud_export_columns(cloud_export_summary: Mapping[str, object]) -> dict[str, object]:
+    return {
         "cloud_export_artifact_count": cloud_export_summary.get("artifact_count"),
         "cloud_export_artifact_type_counts": cloud_export_summary.get("artifact_type_counts", {}),
         "cloud_export_service_counts": cloud_export_summary.get("service_counts", {}),
@@ -402,19 +344,72 @@ def load_mac_first_evidence(path: Path) -> dict[str, object]:
         "cloud_export_reportability_blocker_count": len(cloud_export_summary.get("reportability_blockers", [])),
         "cloud_export_required_before_report": cloud_export_summary.get("required_before_report", []),
         "cloud_export_required_before_report_count": len(cloud_export_summary.get("required_before_report", [])),
-        "image_workflow_status": str(raw.get("status") or "") if command == "image-workflow-validate" else "",
-        "image_workflow_gap_id": str(raw.get("gap_id") or "") if command == "image-workflow-validate" else "",
-        "image_workflow_trusted_tool": str(raw.get("trusted_tool") or "") if command == "image-workflow-validate" else "",
-        "image_workflow_matched_count": raw.get("matched_count") if command == "image-workflow-validate" else None,
-        "image_workflow_mismatch_count": raw.get("mismatch_count") if command == "image-workflow-validate" else None,
-        "image_workflow_missing_count": raw.get("missing_count") if command == "image-workflow-validate" else None,
-        "image_workflow_extra_count": raw.get("extra_count") if command == "image-workflow-validate" else None,
-        "image_workflow_commercial_grade_evidence": (
-            raw.get("commercial_grade_evidence") if command == "image-workflow-validate" else None
+    }
+
+
+def _image_workflow_columns(raw: Mapping[str, object]) -> dict[str, object]:
+    """Image-workflow columns; every other evidence command passes an empty mapping."""
+    return {
+        "image_workflow_status": str(raw.get("status") or ""),
+        "image_workflow_gap_id": str(raw.get("gap_id") or ""),
+        "image_workflow_trusted_tool": str(raw.get("trusted_tool") or ""),
+        "image_workflow_matched_count": raw.get("matched_count"),
+        "image_workflow_mismatch_count": raw.get("mismatch_count"),
+        "image_workflow_missing_count": raw.get("missing_count"),
+        "image_workflow_extra_count": raw.get("extra_count"),
+        "image_workflow_commercial_grade_evidence": raw.get("commercial_grade_evidence"),
+        "image_workflow_reportability_decision": str(_mapping(raw, "reportability_decision").get("decision") or ""),
+    }
+
+
+def load_mac_first_evidence(path: Path) -> dict[str, object]:
+    resolved = path.expanduser().resolve()
+    try:
+        raw = json.loads(resolved.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise CommercialReadinessError(f"failed to read Mac-first evidence: {exc}") from exc
+    if not isinstance(raw, Mapping):
+        raise CommercialReadinessError("Mac-first evidence must be a JSON object")
+    command = _mac_first_evidence_command(raw)
+    if command not in MAC_FIRST_EVIDENCE_COMMANDS:
+        raise CommercialReadinessError(
+            f"unsupported Mac-first evidence command in {resolved}: {command or '<missing>'}"
+        )
+    summary = _mapping(raw, "summary")
+    outputs = _mapping(raw, "outputs")
+    blockers = raw.get("commercial_grade_blockers")
+    blocker_list = list(blockers) if isinstance(blockers, list) else []
+    embedded_large_case = _mapping(raw, "large_case_readiness")
+    large_case = raw if command == "large-case-readiness" else embedded_large_case
+    selected_tool = _mapping(raw, "selected_tool")
+    evidence_manifest = _mapping(raw, "evidence_manifest")
+    uplift = _mapping(raw, "commercial_uplift_evidence")
+    cloud_export_summary = _cloud_export_evidence_summary(raw) if command == "cloud-export" else {}
+    _append_new(blocker_list, cloud_export_summary.get("commercial_grade_blockers", []))
+    return {
+        "path": str(resolved),
+        "path_sha256": sha256_file(resolved),
+        "command": command,
+        "profile_version": str(raw.get("profile_version") or ""),
+        "status": str(raw.get("status") or large_case.get("status") or "observed"),
+        "local_smoke_score": summary.get("local_smoke_score"),
+        "passed_count": summary.get("passed_count"),
+        "failed_count": summary.get("failed_count"),
+        "failed_check_ids": list(summary.get("failed_check_ids") or []),
+        "failed_or_blocked_checks": list(uplift.get("failed_or_blocked_checks") or []),
+        "commercial_grade_blockers": blocker_list,
+        **_large_case_columns(large_case),
+        "supported_backlog_items": _mac_first_evidence_target_items(raw, cloud_export_summary),
+        "evidence_manifest_hash": str(
+            evidence_manifest.get("manifest_sha256") or uplift.get("evidence_manifest_hash") or ""
         ),
-        "image_workflow_reportability_decision": (
-            str(image_reportability.get("decision") or "") if command == "image-workflow-validate" else ""
-        ),
+        "export_file_count": summary.get("export_file_count"),
+        "ready_for_trusted_diff": summary.get("ready_for_trusted_diff"),
+        "selected_tool": str(selected_tool.get("tool") or ""),
+        "selected_tool_available": selected_tool.get("available"),
+        **_source_viewer_columns(raw, summary),
+        **_cloud_export_columns(cloud_export_summary),
+        **_image_workflow_columns(raw if command == "image-workflow-validate" else {}),
         "output_keys": sorted(str(key) for key in outputs),
     }
 

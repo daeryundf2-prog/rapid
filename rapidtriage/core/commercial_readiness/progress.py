@@ -52,6 +52,74 @@ from .evidence_chains import (
 from .maturity import gate_remaining_text
 
 
+def _items_in_range(items: Iterable[dict[str, object]], start: int, end: int) -> list[dict[str, object]]:
+    return [
+        item for item in sorted(items, key=lambda current: int(current.get("number") or 0))
+        if start <= int(item.get("number") or 0) <= end
+    ]
+
+
+def _mapped_numbers_in_range(evidence_summary: Mapping[str, object], start: int, end: int) -> list[int]:
+    mapped_numbers = evidence_summary.get("mapped_item_numbers")
+    if not isinstance(mapped_numbers, list):
+        return []
+    mapped_set = {
+        int(number)
+        for number in mapped_numbers
+        if isinstance(number, int) or (isinstance(number, str) and number.isdigit())
+    }
+    return sorted(number for number in mapped_set if start <= number <= end)
+
+
+def _evidence_chain_progress(
+    items: Iterable[dict[str, object]],
+    start: int,
+    end: int,
+    validation_evidence_summary: Mapping[str, object] | None,
+    *,
+    version: str,
+    batch_id: str,
+    evidence_chain: list[dict[str, object]],
+    required_outputs: list[str],
+    reportability_rule: str,
+) -> dict[str, object]:
+    """Progress of one backlog range against the outputs and trusted diffs it must produce."""
+    item_list = _items_in_range(items, start, end)
+    validation_evidence_summary = validation_evidence_summary or {}
+    gate_counts = functional_progress_gate_counts(item_list)
+    chain_by_number = {row["item_number"]: row for row in evidence_chain}
+    return {
+        "version": version,
+        "batch_id": batch_id,
+        "target_range": {"start": start, "end": end},
+        "item_count": len(item_list),
+        "item_numbers": [int(item.get("number") or 0) for item in item_list],
+        "status": functional_progress_status(gate_counts, len(item_list)),
+        "commercial_claim_allowed": False,
+        "gate_counts": gate_counts,
+        "next_gate_counts": functional_next_gate_counts(item_list),
+        "validation_package_attached": bool(validation_evidence_summary.get("validation_package_attached")),
+        "mapped_item_numbers_in_range": _mapped_numbers_in_range(validation_evidence_summary, start, end),
+        "evidence_chain": evidence_chain,
+        "items": [_evidence_chain_item_digest(item, chain_by_number) for item in item_list],
+        "required_outputs_before_commercial_claim": required_outputs,
+        "reportability_rule": reportability_rule,
+    }
+
+
+def _evidence_chain_item_digest(
+    item: dict[str, object], chain_by_number: Mapping[object, dict[str, object]]
+) -> dict[str, object]:
+    digest = functional_progress_item_digest(item)
+    row = chain_by_number.get(digest["number"])
+    if row:
+        digest["component"] = row["component"]
+        digest["produces"] = row["produces"]
+        digest["primary_outputs"] = row["primary_outputs"]
+        digest["trusted_diff_required"] = row["trusted_diff"]
+    return digest
+
+
 def build_functional_defensibility_progress(
     items: Iterable[dict[str, object]],
     *,
@@ -61,10 +129,7 @@ def build_functional_defensibility_progress(
 ) -> dict[str, object]:
     """Summarize the analyst-facing #42-#70 uplift without overstating commercial parity."""
 
-    item_list = [
-        item for item in sorted(items, key=lambda current: int(current.get("number") or 0))
-        if start <= int(item.get("number") or 0) <= end
-    ]
+    item_list = _items_in_range(items, start, end)
     safe_batch_size = max(1, batch_size)
     gate_counts = functional_progress_gate_counts(item_list)
     next_gate_counts: dict[str, int] = {}
@@ -190,10 +255,7 @@ def build_review_scale_resilience_progress(
 ) -> dict[str, object]:
     """Track #76-#80 review-scale controls across file, API, UI, and job surfaces."""
 
-    item_list = [
-        item for item in sorted(items, key=lambda current: int(current.get("number") or 0))
-        if start <= int(item.get("number") or 0) <= end
-    ]
+    item_list = _items_in_range(items, start, end)
     gate_counts = functional_progress_gate_counts(item_list)
     return {
         "version": "review-scale-resilience-progress-v1",
@@ -240,33 +302,15 @@ def build_validation_spine_progress(
 ) -> dict[str, object]:
     """Track the #81-#85 evidence spine that turns implemented parsers into defensible claims."""
 
-    item_list = [
-        item for item in sorted(items, key=lambda current: int(current.get("number") or 0))
-        if start <= int(item.get("number") or 0) <= end
-    ]
-    validation_evidence_summary = validation_evidence_summary or {}
-    mapped_numbers = validation_evidence_summary.get("mapped_item_numbers")
-    mapped_set = {
-        int(number)
-        for number in mapped_numbers
-        if isinstance(number, int) or (isinstance(number, str) and number.isdigit())
-    } if isinstance(mapped_numbers, list) else set()
-    gate_counts = functional_progress_gate_counts(item_list)
-    return {
-        "version": "validation-spine-progress-v1",
-        "batch_id": VALIDATION_SPINE_PROGRESS_BATCH_ID,
-        "target_range": {"start": start, "end": end},
-        "item_count": len(item_list),
-        "item_numbers": [int(item.get("number") or 0) for item in item_list],
-        "status": functional_progress_status(gate_counts, len(item_list)),
-        "commercial_claim_allowed": False,
-        "gate_counts": gate_counts,
-        "next_gate_counts": functional_next_gate_counts(item_list),
-        "validation_package_attached": bool(validation_evidence_summary.get("validation_package_attached")),
-        "mapped_item_numbers_in_range": sorted(number for number in mapped_set if start <= number <= end),
-        "evidence_chain": validation_spine_evidence_chain(),
-        "items": [validation_spine_item_digest(item) for item in item_list],
-        "required_outputs_before_commercial_claim": [
+    return _evidence_chain_progress(
+        items,
+        start,
+        end,
+        validation_evidence_summary,
+        version="validation-spine-progress-v1",
+        batch_id=VALIDATION_SPINE_PROGRESS_BATCH_ID,
+        evidence_chain=validation_spine_evidence_chain(),
+        required_outputs=[
             "known-answer-manifest-with-existing-evidence-paths",
             "fixture-corpus-manifest",
             "fp-fn-risk-register",
@@ -274,27 +318,11 @@ def build_validation_spine_progress(
             "validation-package-hash-manifest",
             "commercial-readiness-rerun-showing-commercial-grade-gates-with-no-blockers",
         ],
-        "reportability_rule": (
+        reportability_rule=(
             "#81-#85 are validation infrastructure controls. They can promote internal validated gates, "
             "but commercial-grade claims still require matching external/trusted evidence and no remaining item blockers."
         ),
-    }
-
-
-def validation_spine_item_digest(item: dict[str, object]) -> dict[str, object]:
-    digest = functional_progress_item_digest(item)
-    chain = {
-        int(row["item_number"]): row
-        for row in validation_spine_evidence_chain()
-        if isinstance(row.get("item_number"), int)
-    }
-    row = chain.get(int(digest["number"]))
-    if row:
-        digest["component"] = row["component"]
-        digest["produces"] = row["produces"]
-        digest["primary_outputs"] = row.get("primary_outputs", [row["produces"]])
-        digest["trusted_diff_required"] = row["trusted_diff"]
-    return digest
+    )
 
 
 def build_forensic_integrity_progress(
@@ -306,33 +334,15 @@ def build_forensic_integrity_progress(
 ) -> dict[str, object]:
     """Track #86-#90 custody, hash, audit, reproducibility, and provenance controls."""
 
-    item_list = [
-        item for item in sorted(items, key=lambda current: int(current.get("number") or 0))
-        if start <= int(item.get("number") or 0) <= end
-    ]
-    validation_evidence_summary = validation_evidence_summary or {}
-    mapped_numbers = validation_evidence_summary.get("mapped_item_numbers")
-    mapped_set = {
-        int(number)
-        for number in mapped_numbers
-        if isinstance(number, int) or (isinstance(number, str) and number.isdigit())
-    } if isinstance(mapped_numbers, list) else set()
-    gate_counts = functional_progress_gate_counts(item_list)
-    return {
-        "version": "forensic-integrity-progress-v1",
-        "batch_id": FORENSIC_INTEGRITY_PROGRESS_BATCH_ID,
-        "target_range": {"start": start, "end": end},
-        "item_count": len(item_list),
-        "item_numbers": [int(item.get("number") or 0) for item in item_list],
-        "status": functional_progress_status(gate_counts, len(item_list)),
-        "commercial_claim_allowed": False,
-        "gate_counts": gate_counts,
-        "next_gate_counts": functional_next_gate_counts(item_list),
-        "validation_package_attached": bool(validation_evidence_summary.get("validation_package_attached")),
-        "mapped_item_numbers_in_range": sorted(number for number in mapped_set if start <= number <= end),
-        "evidence_chain": forensic_integrity_evidence_chain(),
-        "items": [forensic_integrity_item_digest(item) for item in item_list],
-        "required_outputs_before_commercial_claim": [
+    return _evidence_chain_progress(
+        items,
+        start,
+        end,
+        validation_evidence_summary,
+        version="forensic-integrity-progress-v1",
+        batch_id=FORENSIC_INTEGRITY_PROGRESS_BATCH_ID,
+        evidence_chain=forensic_integrity_evidence_chain(),
+        required_outputs=[
             "trusted-custody-event-manifest",
             "trusted-acquisition-hash-manifest",
             "trusted-audit-hash-chain-manifest",
@@ -340,27 +350,11 @@ def build_forensic_integrity_progress(
             "trusted-report-provenance-manifest",
             "case-export-json-bundled-with-citation-index-and-source-hashes",
         ],
-        "reportability_rule": (
+        reportability_rule=(
             "#86-#90 make single-case review exports more defensible, but commercial/report-defensible claims "
             "still require trusted custody, acquisition hash, audit, replay, and provenance manifests."
         ),
-    }
-
-
-def forensic_integrity_item_digest(item: dict[str, object]) -> dict[str, object]:
-    digest = functional_progress_item_digest(item)
-    chain = {
-        int(row["item_number"]): row
-        for row in forensic_integrity_evidence_chain()
-        if isinstance(row.get("item_number"), int)
-    }
-    row = chain.get(int(digest["number"]))
-    if row:
-        digest["component"] = row["component"]
-        digest["produces"] = row["produces"]
-        digest["primary_outputs"] = row.get("primary_outputs", [row["produces"]])
-        digest["trusted_diff_required"] = row["trusted_diff"]
-    return digest
+    )
 
 
 def build_report_quality_progress(
@@ -372,60 +366,26 @@ def build_report_quality_progress(
 ) -> dict[str, object]:
     """Track #91-#95 reportability, warning, legal, exhibit, and tool-version controls."""
 
-    item_list = [
-        item for item in sorted(items, key=lambda current: int(current.get("number") or 0))
-        if start <= int(item.get("number") or 0) <= end
-    ]
-    validation_evidence_summary = validation_evidence_summary or {}
-    mapped_numbers = validation_evidence_summary.get("mapped_item_numbers")
-    mapped_set = {
-        int(number)
-        for number in mapped_numbers
-        if isinstance(number, int) or (isinstance(number, str) and number.isdigit())
-    } if isinstance(mapped_numbers, list) else set()
-    gate_counts = functional_progress_gate_counts(item_list)
-    return {
-        "version": "report-quality-progress-v1",
-        "batch_id": REPORT_QUALITY_PROGRESS_BATCH_ID,
-        "target_range": {"start": start, "end": end},
-        "item_count": len(item_list),
-        "item_numbers": [int(item.get("number") or 0) for item in item_list],
-        "status": functional_progress_status(gate_counts, len(item_list)),
-        "commercial_claim_allowed": False,
-        "gate_counts": gate_counts,
-        "next_gate_counts": functional_next_gate_counts(item_list),
-        "validation_package_attached": bool(validation_evidence_summary.get("validation_package_attached")),
-        "mapped_item_numbers_in_range": sorted(number for number in mapped_set if start <= number <= end),
-        "evidence_chain": report_quality_evidence_chain(),
-        "items": [report_quality_item_digest(item) for item in item_list],
-        "required_outputs_before_commercial_claim": [
+    return _evidence_chain_progress(
+        items,
+        start,
+        end,
+        validation_evidence_summary,
+        version="report-quality-progress-v1",
+        batch_id=REPORT_QUALITY_PROGRESS_BATCH_ID,
+        evidence_chain=report_quality_evidence_chain(),
+        required_outputs=[
             "trusted-parser-confidence-calibration-manifest",
             "trusted-validation-warning-checklist",
             "jurisdiction-approved-legal-limitation-wording",
             "signed-or-notarized-court-exhibit-manifest",
             "trusted-external-tool-transcripts-and-version-log",
         ],
-        "reportability_rule": (
+        reportability_rule=(
             "#91-#95 make report exports safer to review, cite, and package, but commercial/report-defensible "
             "claims still require trusted calibration, warning, legal, exhibit, and external-tool evidence."
         ),
-    }
-
-
-def report_quality_item_digest(item: dict[str, object]) -> dict[str, object]:
-    digest = functional_progress_item_digest(item)
-    chain = {
-        int(row["item_number"]): row
-        for row in report_quality_evidence_chain()
-        if isinstance(row.get("item_number"), int)
-    }
-    row = chain.get(int(digest["number"]))
-    if row:
-        digest["component"] = row["component"]
-        digest["produces"] = row["produces"]
-        digest["primary_outputs"] = row.get("primary_outputs", [row["produces"]])
-        digest["trusted_diff_required"] = row["trusted_diff"]
-    return digest
+    )
 
 
 def build_acquisition_quality_progress(
@@ -437,60 +397,26 @@ def build_acquisition_quality_progress(
 ) -> dict[str, object]:
     """Track #96-#100 acquisition metadata, time normalization, contamination, and tamper controls."""
 
-    item_list = [
-        item for item in sorted(items, key=lambda current: int(current.get("number") or 0))
-        if start <= int(item.get("number") or 0) <= end
-    ]
-    validation_evidence_summary = validation_evidence_summary or {}
-    mapped_numbers = validation_evidence_summary.get("mapped_item_numbers")
-    mapped_set = {
-        int(number)
-        for number in mapped_numbers
-        if isinstance(number, int) or (isinstance(number, str) and number.isdigit())
-    } if isinstance(mapped_numbers, list) else set()
-    gate_counts = functional_progress_gate_counts(item_list)
-    return {
-        "version": "acquisition-quality-progress-v1",
-        "batch_id": ACQUISITION_QUALITY_PROGRESS_BATCH_ID,
-        "target_range": {"start": start, "end": end},
-        "item_count": len(item_list),
-        "item_numbers": [int(item.get("number") or 0) for item in item_list],
-        "status": functional_progress_status(gate_counts, len(item_list)),
-        "commercial_claim_allowed": False,
-        "gate_counts": gate_counts,
-        "next_gate_counts": functional_next_gate_counts(item_list),
-        "validation_package_attached": bool(validation_evidence_summary.get("validation_package_attached")),
-        "mapped_item_numbers_in_range": sorted(number for number in mapped_set if start <= number <= end),
-        "evidence_chain": acquisition_quality_evidence_chain(),
-        "items": [acquisition_quality_item_digest(item) for item in item_list],
-        "required_outputs_before_commercial_claim": [
+    return _evidence_chain_progress(
+        items,
+        start,
+        end,
+        validation_evidence_summary,
+        version="acquisition-quality-progress-v1",
+        batch_id=ACQUISITION_QUALITY_PROGRESS_BATCH_ID,
+        evidence_chain=acquisition_quality_evidence_chain(),
+        required_outputs=[
             "signed-acquisition-handoff-with-write-blocker-metadata",
             "trusted-timezone-normalization-matrix",
             "trusted-clock-skew-baseline",
             "trusted-contamination-checklist",
             "external-signature-or-notarization-attestation",
         ],
-        "reportability_rule": (
+        reportability_rule=(
             "#96-#100 make evidence handling and export warnings visible, but commercial/report-defensible "
             "claims still require signed acquisition, trusted time/skew/contamination manifests, and external notarization."
         ),
-    }
-
-
-def acquisition_quality_item_digest(item: dict[str, object]) -> dict[str, object]:
-    digest = functional_progress_item_digest(item)
-    chain = {
-        int(row["item_number"]): row
-        for row in acquisition_quality_evidence_chain()
-        if isinstance(row.get("item_number"), int)
-    }
-    row = chain.get(int(digest["number"]))
-    if row:
-        digest["component"] = row["component"]
-        digest["produces"] = row["produces"]
-        digest["primary_outputs"] = row.get("primary_outputs", [row["produces"]])
-        digest["trusted_diff_required"] = row["trusted_diff"]
-    return digest
+    )
 
 
 def build_release_operations_progress(
@@ -502,60 +428,26 @@ def build_release_operations_progress(
 ) -> dict[str, object]:
     """Track #101-#105 installer, package, update, and crash-reporting release controls."""
 
-    item_list = [
-        item for item in sorted(items, key=lambda current: int(current.get("number") or 0))
-        if start <= int(item.get("number") or 0) <= end
-    ]
-    validation_evidence_summary = validation_evidence_summary or {}
-    mapped_numbers = validation_evidence_summary.get("mapped_item_numbers")
-    mapped_set = {
-        int(number)
-        for number in mapped_numbers
-        if isinstance(number, int) or (isinstance(number, str) and number.isdigit())
-    } if isinstance(mapped_numbers, list) else set()
-    gate_counts = functional_progress_gate_counts(item_list)
-    return {
-        "version": "release-operations-progress-v1",
-        "batch_id": RELEASE_OPERATIONS_PROGRESS_BATCH_ID,
-        "target_range": {"start": start, "end": end},
-        "item_count": len(item_list),
-        "item_numbers": [int(item.get("number") or 0) for item in item_list],
-        "status": functional_progress_status(gate_counts, len(item_list)),
-        "commercial_claim_allowed": False,
-        "gate_counts": gate_counts,
-        "next_gate_counts": functional_next_gate_counts(item_list),
-        "validation_package_attached": bool(validation_evidence_summary.get("validation_package_attached")),
-        "mapped_item_numbers_in_range": sorted(number for number in mapped_set if start <= number <= end),
-        "evidence_chain": release_operations_evidence_chain(),
-        "items": [release_operations_item_digest(item) for item in item_list],
-        "required_outputs_before_commercial_claim": [
+    return _evidence_chain_progress(
+        items,
+        start,
+        end,
+        validation_evidence_summary,
+        version="release-operations-progress-v1",
+        batch_id=RELEASE_OPERATIONS_PROGRESS_BATCH_ID,
+        evidence_chain=release_operations_evidence_chain(),
+        required_outputs=[
             "signed-windows-msi-or-exe-with-authenticode-timestamp-log",
             "notarized-macos-pkg-or-dmg-with-gatekeeper-assessment",
             "linux-deb-rpm-appimage-with-clean-install-smoke-logs",
             "hosted-signed-update-channel-with-rollback-test-evidence",
             "trusted-local-crash-redaction-export-review",
         ],
-        "reportability_rule": (
+        reportability_rule=(
             "#101-#105 make local release artifacts and crash reports inspectable, but commercial deployment "
             "claims still require real platform signing, notarization, package smoke logs, hosted update evidence, and crash export review."
         ),
-    }
-
-
-def release_operations_item_digest(item: dict[str, object]) -> dict[str, object]:
-    digest = functional_progress_item_digest(item)
-    chain = {
-        int(row["item_number"]): row
-        for row in release_operations_evidence_chain()
-        if isinstance(row.get("item_number"), int)
-    }
-    row = chain.get(int(digest["number"]))
-    if row:
-        digest["component"] = row["component"]
-        digest["produces"] = row["produces"]
-        digest["primary_outputs"] = row.get("primary_outputs", [row["produces"]])
-        digest["trusted_diff_required"] = row["trusted_diff"]
-    return digest
+    )
 
 
 def build_enterprise_governance_progress(
@@ -567,60 +459,26 @@ def build_enterprise_governance_progress(
 ) -> dict[str, object]:
     """Track #106-#110 local-only, license, RBAC, multi-user, and collaboration audit controls."""
 
-    item_list = [
-        item for item in sorted(items, key=lambda current: int(current.get("number") or 0))
-        if start <= int(item.get("number") or 0) <= end
-    ]
-    validation_evidence_summary = validation_evidence_summary or {}
-    mapped_numbers = validation_evidence_summary.get("mapped_item_numbers")
-    mapped_set = {
-        int(number)
-        for number in mapped_numbers
-        if isinstance(number, int) or (isinstance(number, str) and number.isdigit())
-    } if isinstance(mapped_numbers, list) else set()
-    gate_counts = functional_progress_gate_counts(item_list)
-    return {
-        "version": "enterprise-governance-progress-v1",
-        "batch_id": ENTERPRISE_GOVERNANCE_PROGRESS_BATCH_ID,
-        "target_range": {"start": start, "end": end},
-        "item_count": len(item_list),
-        "item_numbers": [int(item.get("number") or 0) for item in item_list],
-        "status": functional_progress_status(gate_counts, len(item_list)),
-        "commercial_claim_allowed": False,
-        "gate_counts": gate_counts,
-        "next_gate_counts": functional_next_gate_counts(item_list),
-        "validation_package_attached": bool(validation_evidence_summary.get("validation_package_attached")),
-        "mapped_item_numbers_in_range": sorted(number for number in mapped_set if start <= number <= end),
-        "evidence_chain": enterprise_governance_evidence_chain(),
-        "items": [enterprise_governance_item_digest(item) for item in item_list],
-        "required_outputs_before_commercial_claim": [
+    return _evidence_chain_progress(
+        items,
+        start,
+        end,
+        validation_evidence_summary,
+        version="enterprise-governance-progress-v1",
+        batch_id=ENTERPRISE_GOVERNANCE_PROGRESS_BATCH_ID,
+        evidence_chain=enterprise_governance_evidence_chain(),
+        required_outputs=[
             "trusted-local-only-deployment-policy-and-network-egress-smoke",
             "trusted-license-authority-review-if-activation-is-enabled",
             "per-action-rbac-enforcement-test-log",
             "multi-user-case-server-security-architecture-review",
             "trusted-collaboration-audit-and-conflict-handling-review",
         ],
-        "reportability_rule": (
+        reportability_rule=(
             "#106-#110 document local-first enterprise guardrails and review/audit scope, but commercial "
             "multi-user or RBAC claims still require a real shared server, enforcement tests, identity handling, and trusted audit review."
         ),
-    }
-
-
-def enterprise_governance_item_digest(item: dict[str, object]) -> dict[str, object]:
-    digest = functional_progress_item_digest(item)
-    chain = {
-        int(row["item_number"]): row
-        for row in enterprise_governance_evidence_chain()
-        if isinstance(row.get("item_number"), int)
-    }
-    row = chain.get(int(digest["number"]))
-    if row:
-        digest["component"] = row["component"]
-        digest["produces"] = row["produces"]
-        digest["primary_outputs"] = row.get("primary_outputs", [row["produces"]])
-        digest["trusted_diff_required"] = row["trusted_diff"]
-    return digest
+    )
 
 
 def build_operations_continuity_progress(
@@ -632,60 +490,26 @@ def build_operations_continuity_progress(
 ) -> dict[str, object]:
     """Track #111-#115 backup, release-note, LTS, support, and training controls."""
 
-    item_list = [
-        item for item in sorted(items, key=lambda current: int(current.get("number") or 0))
-        if start <= int(item.get("number") or 0) <= end
-    ]
-    validation_evidence_summary = validation_evidence_summary or {}
-    mapped_numbers = validation_evidence_summary.get("mapped_item_numbers")
-    mapped_set = {
-        int(number)
-        for number in mapped_numbers
-        if isinstance(number, int) or (isinstance(number, str) and number.isdigit())
-    } if isinstance(mapped_numbers, list) else set()
-    gate_counts = functional_progress_gate_counts(item_list)
-    return {
-        "version": "operations-continuity-progress-v1",
-        "batch_id": OPERATIONS_CONTINUITY_PROGRESS_BATCH_ID,
-        "target_range": {"start": start, "end": end},
-        "item_count": len(item_list),
-        "item_numbers": [int(item.get("number") or 0) for item in item_list],
-        "status": functional_progress_status(gate_counts, len(item_list)),
-        "commercial_claim_allowed": False,
-        "gate_counts": gate_counts,
-        "next_gate_counts": functional_next_gate_counts(item_list),
-        "validation_package_attached": bool(validation_evidence_summary.get("validation_package_attached")),
-        "mapped_item_numbers_in_range": sorted(number for number in mapped_set if start <= number <= end),
-        "evidence_chain": operations_continuity_evidence_chain(),
-        "items": [operations_continuity_item_digest(item) for item in item_list],
-        "required_outputs_before_commercial_claim": [
+    return _evidence_chain_progress(
+        items,
+        start,
+        end,
+        validation_evidence_summary,
+        version="operations-continuity-progress-v1",
+        batch_id=OPERATIONS_CONTINUITY_PROGRESS_BATCH_ID,
+        evidence_chain=operations_continuity_evidence_chain(),
+        required_outputs=[
             "trusted-backup-restore-rehearsal-log-and-migration-corpus",
             "release-notes-ci-gate-with-known-limits-validation-and-migration-notes",
             "operator-maintained-lts-branch-and-hotfix-backport-proof",
             "staffed-support-desk-sla-attestation",
             "training-delivery-log-with-scoring-rubric",
         ],
-        "reportability_rule": (
+        reportability_rule=(
             "#111-#115 provide local continuity commands and packaged operations documents, but commercial "
             "operations claims still require real restore drills, CI release-note gates, maintained LTS/hotfix process, staffed SLA, and training delivery evidence."
         ),
-    }
-
-
-def operations_continuity_item_digest(item: dict[str, object]) -> dict[str, object]:
-    digest = functional_progress_item_digest(item)
-    chain = {
-        int(row["item_number"]): row
-        for row in operations_continuity_evidence_chain()
-        if isinstance(row.get("item_number"), int)
-    }
-    row = chain.get(int(digest["number"]))
-    if row:
-        digest["component"] = row["component"]
-        digest["produces"] = row["produces"]
-        digest["primary_outputs"] = row.get("primary_outputs", [row["produces"]])
-        digest["trusted_diff_required"] = row["trusted_diff"]
-    return digest
+    )
 
 
 def build_final_delivery_progress(
@@ -697,57 +521,23 @@ def build_final_delivery_progress(
 ) -> dict[str, object]:
     """Track #116-#120 quickstart, admin, hardening, sandbox, and dependency release controls."""
 
-    item_list = [
-        item for item in sorted(items, key=lambda current: int(current.get("number") or 0))
-        if start <= int(item.get("number") or 0) <= end
-    ]
-    validation_evidence_summary = validation_evidence_summary or {}
-    mapped_numbers = validation_evidence_summary.get("mapped_item_numbers")
-    mapped_set = {
-        int(number)
-        for number in mapped_numbers
-        if isinstance(number, int) or (isinstance(number, str) and number.isdigit())
-    } if isinstance(mapped_numbers, list) else set()
-    gate_counts = functional_progress_gate_counts(item_list)
-    return {
-        "version": "final-delivery-progress-v1",
-        "batch_id": FINAL_DELIVERY_PROGRESS_BATCH_ID,
-        "target_range": {"start": start, "end": end},
-        "item_count": len(item_list),
-        "item_numbers": [int(item.get("number") or 0) for item in item_list],
-        "status": functional_progress_status(gate_counts, len(item_list)),
-        "commercial_claim_allowed": False,
-        "gate_counts": gate_counts,
-        "next_gate_counts": functional_next_gate_counts(item_list),
-        "validation_package_attached": bool(validation_evidence_summary.get("validation_package_attached")),
-        "mapped_item_numbers_in_range": sorted(number for number in mapped_set if start <= number <= end),
-        "evidence_chain": final_delivery_evidence_chain(),
-        "items": [final_delivery_item_digest(item) for item in item_list],
-        "required_outputs_before_commercial_claim": [
+    return _evidence_chain_progress(
+        items,
+        start,
+        end,
+        validation_evidence_summary,
+        version="final-delivery-progress-v1",
+        batch_id=FINAL_DELIVERY_PROGRESS_BATCH_ID,
+        evidence_chain=final_delivery_evidence_chain(),
+        required_outputs=[
             "trusted-quickstart-lab-run-log",
             "trusted-admin-deployment-proof",
             "independent-appsec-review",
             "trusted-malicious-evidence-sandbox-corpus",
             "scheduled-ci-advisory-scan-and-sbom-publication",
         ],
-        "reportability_rule": (
+        reportability_rule=(
             "#116-#120 package the final analyst/admin/security/dependency materials, but commercial release "
             "claims still require real lab runs, admin deployment proof, independent AppSec, OS/corpus sandbox evidence, and CI/SBOM monitoring."
         ),
-    }
-
-
-def final_delivery_item_digest(item: dict[str, object]) -> dict[str, object]:
-    digest = functional_progress_item_digest(item)
-    chain = {
-        int(row["item_number"]): row
-        for row in final_delivery_evidence_chain()
-        if isinstance(row.get("item_number"), int)
-    }
-    row = chain.get(int(digest["number"]))
-    if row:
-        digest["component"] = row["component"]
-        digest["produces"] = row["produces"]
-        digest["primary_outputs"] = row.get("primary_outputs", [row["produces"]])
-        digest["trusted_diff_required"] = row["trusted_diff"]
-    return digest
+    )

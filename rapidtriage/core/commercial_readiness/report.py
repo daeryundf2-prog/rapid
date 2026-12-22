@@ -18,32 +18,12 @@ from .claim_discipline import (
     build_claim_discipline_profile,
 )
 from .constants import (
-    ACQUISITION_QUALITY_PROGRESS_END,
-    ACQUISITION_QUALITY_PROGRESS_START,
     COMMERCIAL_READINESS_JSON_NAME,
     COMMERCIAL_READINESS_MARKDOWN_NAME,
     COMMERCIAL_UPLIFT_DEFAULT_BATCH_SIZE,
     COMMERCIAL_UPLIFT_DEFAULT_TARGET_COUNT,
-    ENTERPRISE_GOVERNANCE_PROGRESS_END,
-    ENTERPRISE_GOVERNANCE_PROGRESS_START,
-    FINAL_DELIVERY_PROGRESS_END,
-    FINAL_DELIVERY_PROGRESS_START,
-    FORENSIC_INTEGRITY_PROGRESS_END,
-    FORENSIC_INTEGRITY_PROGRESS_START,
-    FUNCTIONAL_DEFENSIBILITY_PROGRESS_END,
-    FUNCTIONAL_DEFENSIBILITY_PROGRESS_START,
     MATURITY_GATE_DEFINITIONS,
-    OPERATIONS_CONTINUITY_PROGRESS_END,
-    OPERATIONS_CONTINUITY_PROGRESS_START,
-    RELEASE_OPERATIONS_PROGRESS_END,
-    RELEASE_OPERATIONS_PROGRESS_START,
     REPO_ROOT,
-    REPORT_QUALITY_PROGRESS_END,
-    REPORT_QUALITY_PROGRESS_START,
-    REVIEW_SCALE_PROGRESS_END,
-    REVIEW_SCALE_PROGRESS_START,
-    VALIDATION_SPINE_PROGRESS_END,
-    VALIDATION_SPINE_PROGRESS_START,
     CommercialReadinessError,
 )
 from .mac_first import build_mac_first_evidence_summary
@@ -78,6 +58,14 @@ def default_backlog_path() -> Path:
     return REPO_ROOT / "docs" / "rapidtriage-commercial-parity-backlog.md"
 
 
+def _counts_by(items: list[dict[str, object]], key: str) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for item in items:
+        value = str(item[key])
+        counts[value] = counts.get(value, 0) + 1
+    return counts
+
+
 def build_commercial_readiness_report(
     *,
     backlog_path: Path | None = None,
@@ -110,17 +98,6 @@ def build_commercial_readiness_report(
     ]
     mac_first_evidence_summary = build_mac_first_evidence_summary(mac_first_evidence_paths)
     non_commercial = [item for item in items if not item["commercial_grade_ready"]]
-    status_counts: dict[str, int] = {}
-    severity_counts: dict[str, int] = {}
-    category_counts: dict[str, int] = {}
-    for item in items:
-        status = str(item["status"])
-        severity = str(item["severity"])
-        category = str(item["category"])
-        status_counts[status] = status_counts.get(status, 0) + 1
-        severity_counts[severity] = severity_counts.get(severity, 0) + 1
-        category_counts[category] = category_counts.get(category, 0) + 1
-
     commercial_claim_allowed = not non_commercial
     readiness_score = calculate_readiness_score(items)
     maturity_gate_summary = build_maturity_gate_summary(items)
@@ -143,65 +120,6 @@ def build_commercial_readiness_report(
         readiness_score=readiness_score,
         target_count=uplift_targets,
         batch_size=uplift_batch_size,
-    )
-    functional_defensibility_progress = build_functional_defensibility_progress(
-        items,
-        start=FUNCTIONAL_DEFENSIBILITY_PROGRESS_START,
-        end=FUNCTIONAL_DEFENSIBILITY_PROGRESS_END,
-        batch_size=uplift_batch_size,
-    )
-    review_scale_resilience_progress = build_review_scale_resilience_progress(
-        items,
-        start=REVIEW_SCALE_PROGRESS_START,
-        end=REVIEW_SCALE_PROGRESS_END,
-    )
-    validation_spine_progress = build_validation_spine_progress(
-        items,
-        start=VALIDATION_SPINE_PROGRESS_START,
-        end=VALIDATION_SPINE_PROGRESS_END,
-        validation_evidence_summary=validation_evidence_summary,
-    )
-    forensic_integrity_progress = build_forensic_integrity_progress(
-        items,
-        start=FORENSIC_INTEGRITY_PROGRESS_START,
-        end=FORENSIC_INTEGRITY_PROGRESS_END,
-        validation_evidence_summary=validation_evidence_summary,
-    )
-    report_quality_progress = build_report_quality_progress(
-        items,
-        start=REPORT_QUALITY_PROGRESS_START,
-        end=REPORT_QUALITY_PROGRESS_END,
-        validation_evidence_summary=validation_evidence_summary,
-    )
-    acquisition_quality_progress = build_acquisition_quality_progress(
-        items,
-        start=ACQUISITION_QUALITY_PROGRESS_START,
-        end=ACQUISITION_QUALITY_PROGRESS_END,
-        validation_evidence_summary=validation_evidence_summary,
-    )
-    release_operations_progress = build_release_operations_progress(
-        items,
-        start=RELEASE_OPERATIONS_PROGRESS_START,
-        end=RELEASE_OPERATIONS_PROGRESS_END,
-        validation_evidence_summary=validation_evidence_summary,
-    )
-    enterprise_governance_progress = build_enterprise_governance_progress(
-        items,
-        start=ENTERPRISE_GOVERNANCE_PROGRESS_START,
-        end=ENTERPRISE_GOVERNANCE_PROGRESS_END,
-        validation_evidence_summary=validation_evidence_summary,
-    )
-    operations_continuity_progress = build_operations_continuity_progress(
-        items,
-        start=OPERATIONS_CONTINUITY_PROGRESS_START,
-        end=OPERATIONS_CONTINUITY_PROGRESS_END,
-        validation_evidence_summary=validation_evidence_summary,
-    )
-    final_delivery_progress = build_final_delivery_progress(
-        items,
-        start=FINAL_DELIVERY_PROGRESS_START,
-        end=FINAL_DELIVERY_PROGRESS_END,
-        validation_evidence_summary=validation_evidence_summary,
     )
     claim_discipline_manifest = build_claim_discipline_manifest(
         commercial_claim_allowed=commercial_claim_allowed,
@@ -233,9 +151,9 @@ def build_commercial_readiness_report(
         "item_count": len(items),
         "commercial_ready_count": len(items) - len(non_commercial),
         "non_commercial_count": len(non_commercial),
-        "status_counts": status_counts,
-        "severity_counts": severity_counts,
-        "category_counts": category_counts,
+        "status_counts": _counts_by(items, "status"),
+        "severity_counts": _counts_by(items, "severity"),
+        "category_counts": _counts_by(items, "category"),
         "maturity_gate_definitions": dict(MATURITY_GATE_DEFINITIONS),
         "maturity_gate_summary": maturity_gate_summary,
         "commercial_blocker_matrix": commercial_blocker_matrix,
@@ -243,16 +161,34 @@ def build_commercial_readiness_report(
         "blocker_execution_package": blocker_execution_package,
         "platform_uplift_actionability": platform_uplift_actionability,
         "commercial_uplift_plan": commercial_uplift_plan,
-        "functional_defensibility_progress": functional_defensibility_progress,
-        "review_scale_resilience_progress": review_scale_resilience_progress,
-        "validation_spine_progress": validation_spine_progress,
-        "forensic_integrity_progress": forensic_integrity_progress,
-        "report_quality_progress": report_quality_progress,
-        "acquisition_quality_progress": acquisition_quality_progress,
-        "release_operations_progress": release_operations_progress,
-        "enterprise_governance_progress": enterprise_governance_progress,
-        "operations_continuity_progress": operations_continuity_progress,
-        "final_delivery_progress": final_delivery_progress,
+        "functional_defensibility_progress": build_functional_defensibility_progress(
+            items, batch_size=uplift_batch_size
+        ),
+        "review_scale_resilience_progress": build_review_scale_resilience_progress(items),
+        "validation_spine_progress": build_validation_spine_progress(
+            items, validation_evidence_summary=validation_evidence_summary
+        ),
+        "forensic_integrity_progress": build_forensic_integrity_progress(
+            items, validation_evidence_summary=validation_evidence_summary
+        ),
+        "report_quality_progress": build_report_quality_progress(
+            items, validation_evidence_summary=validation_evidence_summary
+        ),
+        "acquisition_quality_progress": build_acquisition_quality_progress(
+            items, validation_evidence_summary=validation_evidence_summary
+        ),
+        "release_operations_progress": build_release_operations_progress(
+            items, validation_evidence_summary=validation_evidence_summary
+        ),
+        "enterprise_governance_progress": build_enterprise_governance_progress(
+            items, validation_evidence_summary=validation_evidence_summary
+        ),
+        "operations_continuity_progress": build_operations_continuity_progress(
+            items, validation_evidence_summary=validation_evidence_summary
+        ),
+        "final_delivery_progress": build_final_delivery_progress(
+            items, validation_evidence_summary=validation_evidence_summary
+        ),
         "validation_evidence_summary": validation_evidence_summary,
         "mac_first_evidence_summary": mac_first_evidence_summary,
         "priority_work_plan": build_priority_work_plan(items),
