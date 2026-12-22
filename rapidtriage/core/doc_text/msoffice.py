@@ -8,7 +8,7 @@ from collections.abc import Iterator
 from dataclasses import replace
 from pathlib import Path
 
-from .decoding import DocumentText, finalize
+from .decoding import DocumentText, code_page_codec, finalize
 from .ole import OleError, open_ole
 
 # --- Word .doc (OLE2) -------------------------------------------------------------
@@ -90,7 +90,7 @@ def extract_doc_text(path: Path) -> DocumentText:
     return finalize(_clean_word_text(text), method=method, warnings=warnings)
 
 
-# --- Excel .xls (BIFF8) -----------------------------------------------------------------
+# --- Excel .xls (BIFF5, BIFF8) -----------------------------------------------------------------
 
 
 def _iter_biff_records(data: bytes) -> Iterator[tuple[int, bytes]]:
@@ -160,6 +160,20 @@ class _ContinuedReader:
         return text
 
 
+    def plain_string(self) -> str:
+        """[MS-XLS] 2.5.294 XLUnicodeString."""
+        header = self.read(3)
+        if len(header) < 3:
+            return ""
+        cch, option = struct.unpack("<HB", header)
+        return self.read_chars(cch, bool(option & 0x01))
+
+    def byte_string(self, codec: str) -> str:
+        """BIFF5 string: a 16-bit byte count and characters in the workbook's code page."""
+        header = self.read(2)
+        return self.read(int.from_bytes(header, "little")).decode(codec, errors="replace")
+
+
 def extract_xls_text(path: Path) -> DocumentText:
     try:
         ole = open_ole(path)
@@ -170,6 +184,11 @@ def extract_xls_text(path: Path) -> DocumentText:
         return DocumentText("", status="unsupported", method="xls-biff8", reason="Workbook 스트림 없음")
     data = ole.read(stream_name)
     records = list(_iter_biff_records(data))
+    version = next((payload[:2] for record_type, payload in records if record_type == 0x0809), b"")
+    # WHY: BIFF5 (Excel 5.0/95, stream "Book") and BIFF8 share these record types but not the string format.
+    biff5 = version == b"\x00\x05" or (stream_name == "Book" and version != b"\x00\x06")
+    codec = "cp1252"
+    method = "xls-biff5" if biff5 else "xls-biff8"
     texts: list[str] = []
     sheet_names: list[str] = []
     warnings: list[str] = []
@@ -177,8 +196,13 @@ def extract_xls_text(path: Path) -> DocumentText:
     while index < len(records):
         record_type, payload = records[index]
         if record_type == 0x002F:  # FILEPASS
-            return finalize("\n".join(sheet_names), method="xls-biff8", encrypted=True, empty_reason="암호 설정 Excel 문서(FILEPASS)")
-        if record_type == 0x0085 and len(payload) > 8:  # BOUNDSHEET8
+            return finalize("\n".join(sheet_names), method=method, encrypted=True, empty_reason="암호 설정 Excel 문서(FILEPASS)")
+        if record_type == 0x0042 and len(payload) >= 2:  # CODEPAGE
+            codec = code_page_codec(struct.unpack_from("<H", payload)[0])
+        elif record_type == 0x0085 and biff5:
+            if len(payload) > 7:
+                sheet_names.append(payload[7 : 7 + payload[6]].decode(codec, errors="replace"))
+        elif record_type == 0x0085 and len(payload) > 8:  # BOUNDSHEET8
             cch, option = payload[6], payload[7]
             sheet_names.append(payload[8 : 8 + cch * (2 if option & 1 else 1)].decode("utf-16le" if option & 1 else "latin-1", errors="replace"))
         elif record_type == 0x00FC:  # SST (+ CONTINUE)
@@ -198,15 +222,18 @@ def extract_xls_text(path: Path) -> DocumentText:
                     break
                 if value.strip():
                     texts.append(value)
-        elif record_type == 0x0204 and len(payload) > 8:  # LABEL
-            cch = struct.unpack_from("<H", payload, 6)[0]
-            option = payload[8]
-            value = payload[9 : 9 + cch * (2 if option & 1 else 1)].decode("utf-16le" if option & 1 else "latin-1", errors="replace")
+        elif record_type in (0x0204, 0x00D6, 0x0207):  # LABEL, RSTRING, STRING (result of a formula)
+            chunks = [payload if record_type == 0x0207 else payload[6:]]
+            while index + 1 < len(records) and records[index + 1][0] == 0x003C:
+                index += 1
+                chunks.append(records[index][1])
+            reader = _ContinuedReader(chunks)
+            value = reader.byte_string(codec) if biff5 else reader.plain_string()
             if value.strip():
                 texts.append(value)
         index += 1
     body = "\n".join([*(f"[{name}]" for name in sheet_names), *texts])
-    result = finalize(body, method="xls-biff8", warnings=warnings, empty_reason="문자열 셀 없음(숫자만 있거나 빈 통합 문서)")
+    result = finalize(body, method=method, warnings=warnings, empty_reason="문자열 셀 없음(숫자만 있거나 빈 통합 문서)")
     if result.status == "ok" and not texts:
         # Only sheet names: the cells (numbers, or nothing) were not read as text. Saying "ok" with
         # a few characters would rank a numbers-only ledger with the hollow files; the sheet names

@@ -255,6 +255,41 @@ class ExcelTests(unittest.TestCase):
         self.assertEqual((locked.status, locked.text), ("encrypted", ""))
 
 
+    def test_result_of_a_string_formula(self) -> None:
+        """2.4.127 Formula and 2.4.268 String: the cached string of a formula follows it, over 8,224 bytes in Continue
+        records whose first byte is the new fHighByte. Office copies text cells as RSTRING (BIFF8: runs after the text)."""
+        formula = biff(0x0006, bytes(6) + b"\x00" * 6 + b"\xff\xff" + bytes(8))
+        self.assertEqual(self.workbook(formula, biff(0x0207, struct.pack("<HB", 5, 0) + b"hello"), formula, biff(0x0207, struct.pack("<HB", 2, 1) + utf16("\uacc4\uc57d"))).text, "hello\n\uacc4\uc57d")
+        long = self.workbook(formula, biff(0x0207, struct.pack("<HB", 5, 0) + b"abc"), biff(0x003C, b"\x01" + utf16("\uacc4\uc57d")))
+        self.assertEqual((long.status, long.text), ("ok", "abc\uacc4\uc57d"))
+        rich = struct.pack("<HHHHB", 1, 2, 3, 4, 0) + b"rich" + struct.pack("<HHH", 1, 0, 5)
+        self.assertEqual(self.workbook(biff(0x00D6, rich), biff(0x0207, b"\x01")).text, "rich")
+
+    def test_biff5_workbook(self) -> None:
+        """Excel 5.0/95 (OpenOffice "Excel File Format" 2.5.2, 5.17, 5.63, 5.89, 5.95, 5.102): stream "Book", BOF version 0x0500,
+        byte strings without option flags in the code page of the CODEPAGE record."""
+
+        def book(page: int | None, *records: bytes, version: int = 0x0500, stream: str = "Book") -> DocumentText:
+            head = biff(0x0809, struct.pack("<HHHH", version, 5, 0, 0)) + (biff(0x0042, struct.pack("<H", page)) if page is not None else b"")
+            return read(extract_xls_text, build_ole({stream: head + b"".join(records) + self.EOF}))
+
+        def cell(kind: int, text: bytes, tail: bytes = b"") -> bytes:
+            return biff(kind, struct.pack("<HHHH", 0, 0, 0, len(text)) + text + tail)
+
+        name = "\ub9e4\ucd9c".encode("cp949")
+        sheet = biff(0x0085, struct.pack("<IHB", 0, 0, len(name)) + name)
+        label, rich = cell(0x0204, "\uacc4\uc57d".encode("cp949")), cell(0x00D6, "\uae08\uc561".encode("cp949"), b"\x01\x00\x05")
+        result = biff(0x0207, struct.pack("<H", 4) + "\ud569\uacc4".encode("cp949"))
+        found = book(949, sheet, label, rich, biff(0x0006, bytes(22)), result)
+        self.assertEqual((found.status, found.method, found.text), ("ok", "xls-biff5", "[\ub9e4\ucd9c]\n\uacc4\uc57d\n\uae08\uc561\n\ud569\uacc4"))
+        self.assertEqual(book(949, label, stream="Workbook").text, "\uacc4\uc57d")
+        for page, raw, text in ((None, b"caf\xe9", "caf\u00e9"), (32769, b"\x80", "\u20ac"), (32768, b"\x8e", "\u00e9"), (1251, b"\xc4\xe0", "\u0414\u0430"), (999, b"a\xe9", "a\ufffd")):
+            with self.subTest(page=page):
+                self.assertEqual(book(page, cell(0x0204, raw)).text, text)
+        self.assertEqual(book(949, biff(0x0085, b"\x00" * 6), biff(0x0204, bytes(7)), biff(0x0207, b""), label).text, "\uacc4\uc57d")
+        self.assertEqual(book(949, biff(0x002F, bytes(4)), label).status, "encrypted")
+
+
 class PowerPointTests(unittest.TestCase):
     def test_text_atoms_in_nested_containers(self) -> None:
         """[MS-PPT] 2.3.1 RecordHeader: recVer 0xF is a container; 2.9.43 TextCharsAtom is UTF-16LE and
