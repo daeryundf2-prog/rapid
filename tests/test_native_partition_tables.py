@@ -5,6 +5,9 @@ from __future__ import annotations
 import io
 import struct
 import unittest
+import uuid
+import zlib
+from typing import ClassVar
 
 from rapidtriage.core import e01_native
 
@@ -66,6 +69,50 @@ class LogicalPartitionTests(unittest.TestCase):
                 image = disk(4000, {0: boot_record(mbr_entry(0x05, 1000, 3000)), 1000: first, 2000: second})
                 self.assertEqual(rows(Media(image))[0], (4, 1063, 937, "NTFS / exFAT"))
                 self.assertEqual(len(rows(Media(image))), 1 if name == "no signature" else 2)
+
+
+def gpt_disk(parts: list[tuple[str, int, int, str]], *, sectors: int = 4096, sector: int = 512, grown: int = 0) -> bytes:
+    """A GPT disk (UEFI 5.3) with valid checksums in both headers; ``grown`` sectors follow the backup header."""
+    entries = b"".join(
+        uuid.UUID(kind).bytes_le + uuid.UUID(int=7).bytes_le + struct.pack("<QQQ", first, last, 0)
+        + name.encode("utf-16-le").ljust(72, b"\0")
+        for kind, first, last, name in parts
+    ).ljust(128 * 128, b"\0")
+    table = len(entries) // sector
+
+    def header(own: int, other: int, entries_at: int) -> bytes:
+        fields = struct.pack("<8sIIIIQQQQ16sQIII", b"EFI PART", 0x10000, 92, 0, 0, own, other, 2 + table, sectors - 2 - table,
+                             uuid.UUID(int=9).bytes_le, entries_at, 128, 128, zlib.crc32(entries))
+        return fields[:16] + struct.pack("<I", zlib.crc32(fields)) + fields[20:]
+
+    return disk(sectors + grown, {
+        0: boot_record(mbr_entry(0xEE, 1, sectors - 1)), 1: header(1, sectors - 1, 2), 2: entries,
+        sectors - 1 - table: entries, sectors - 1: header(sectors - 1, 1, sectors - 1 - table),
+    }, sector)
+
+
+class GptTests(unittest.TestCase):
+    PARTS: ClassVar[list[tuple[str, int, int, str]]] = [
+        ("c12a7328-f81f-11d2-ba4b-00a0c93ec93b", 64, 255, "EFI"), (BASIC_DATA, 256, 3999, "Basic data partition"),
+    ]
+    ROWS: ClassVar[list[tuple[object, ...]]] = [(0, 64, 192, "EFI system partition"), (1, 256, 3744, "Basic data partition")]
+
+    def test_backup_header_serves_a_damaged_primary(self) -> None:
+        """UEFI 5.3.2: a primary header with a wrong signature or checksum is replaced by the backup in the last sector."""
+        for sector in (512, 4096):
+            good = gpt_disk(self.PARTS, sector=sector)
+            self.assertEqual(rows(Media(good, sector)), self.ROWS)
+            for name, offset, size in (("wiped", sector, 34 * 512), ("header byte", sector + 73, 1), ("entry byte", 2 * sector + 33, 1)):
+                with self.subTest(name, sector=sector):
+                    damaged = good[:offset] + b"\x5a" * size + good[offset + size :]
+                    self.assertEqual(rows(Media(damaged, sector)), self.ROWS)
+                    table, _size = e01_native.native_partition_table(Media(damaged, sector))
+                    self.assertEqual({row["partition_table_source"] for row in table}, {"gpt-backup"})
+
+    def test_backup_left_by_an_earlier_layout_is_not_used(self) -> None:
+        old = gpt_disk(self.PARTS)
+        image = boot_record(mbr_entry(0x07, 128, 512)) + bytes(33 * 512) + old[34 * 512 :]
+        self.assertEqual(rows(Media(image)), [(0, 128, 512, "NTFS / exFAT")])
 
 
 if __name__ == "__main__":

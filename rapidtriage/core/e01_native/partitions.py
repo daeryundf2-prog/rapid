@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import io
 import struct
 import uuid
+import zlib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -207,19 +210,58 @@ def _mbr_partitions(reader: EwfSectorReader, sector0: bytes, sector_size: int) -
     ]
 
 
-def _gpt_partitions(reader: EwfSectorReader, sector_size: int) -> list[dict[str, object]]:
-    reader.seek(sector_size)
+@dataclass(frozen=True, slots=True)
+class GptTable:
+    """One of the two copies of a GPT: its header fields and partition entry array."""
+
+    source: str
+    alternate_lba: int
+    first_usable_lba: int
+    last_usable_lba: int
+    entry_count: int
+    entry_size: int
+    entries: bytes
+    checksums_valid: bool
+
+
+def _read_gpt_copy(reader: EwfSectorReader, sector_size: int, lba: int, source: str) -> GptTable | None:
+    reader.seek(lba * sector_size)
     header = reader.read(sector_size)
     if len(header) < 92 or header[:8] != GPT_HEADER_SIGNATURE:
-        return []
-    entry_lba, entry_count, entry_size = struct.unpack_from("<QII", header, 72)
-    if entry_size < 128 or entry_count > 4096:
-        return []
-    parts: list[dict[str, object]] = []
+        return None
+    header_size, header_crc = struct.unpack_from("<II", header, 12)
+    alternate, first_usable, last_usable = struct.unpack_from("<QQQ", header, 32)
+    entry_lba, entry_count, entry_size, entries_crc = struct.unpack_from("<QIII", header, 72)
+    if entry_size < 128 or entry_size > 4096 or entry_count > 4096:
+        return None
     reader.seek(entry_lba * sector_size)
     entries = reader.read(entry_count * entry_size)
-    for index in range(entry_count):
-        entry = entries[index * entry_size : (index + 1) * entry_size]
+    checked = header[:16] + bytes(4) + header[20:header_size] if 92 <= header_size <= len(header) else b""
+    valid = zlib.crc32(checked) == header_crc and zlib.crc32(entries) == entries_crc
+    return GptTable(source, alternate, first_usable, last_usable, entry_count, entry_size, entries, valid)
+
+
+def read_gpt(reader: EwfSectorReader, sector0: bytes, sector_size: int) -> GptTable | None:
+    """The GPT of a disk: the primary copy, or the backup in the last sector when the primary is damaged (UEFI 5.3.2).
+
+    A backup counts only on a disk that says it is GPT (primary signature or protective MBR entry): a disk
+    partitioned again as MBR can still hold an old one. A primary whose checksums fail is used when the backup
+    is no better.
+    """
+    primary = _read_gpt_copy(reader, sector_size, 1, "gpt-primary")
+    if primary is not None and primary.checksums_valid:
+        return primary
+    if primary is None and all(ptype != MBR_GPT_PROTECTIVE for _slot, ptype, *_rest in _mbr_entries(sector0)):
+        return None
+    last_lba = reader.seek(0, io.SEEK_END) // sector_size - 1
+    backup = _read_gpt_copy(reader, sector_size, last_lba, "gpt-backup") if last_lba > 1 else None
+    return backup if backup is not None and backup.checksums_valid else primary
+
+
+def _gpt_partitions(table: GptTable, sector_size: int) -> list[dict[str, object]]:
+    parts: list[dict[str, object]] = []
+    for index in range(table.entry_count):
+        entry = table.entries[index * table.entry_size : (index + 1) * table.entry_size]
         if len(entry) < 128:
             break
         type_guid = _guid_le(entry[:16])
@@ -242,6 +284,7 @@ def _gpt_partitions(reader: EwfSectorReader, sector_size: int) -> list[dict[str,
                 "gpt_type_guid": type_guid,
                 "gpt_name": name,
                 "boot_flag": False,
+                **({"partition_table_source": table.source} if table.source != "gpt-primary" else {}),
             }
         )
     return parts
@@ -271,7 +314,8 @@ def native_partition_table(handle: Any) -> tuple[list[dict[str, object]], int]:
                 "whole_media": True,
             }
         ], sector_size
-    parts = _gpt_partitions(reader, sector_size)
+    gpt = read_gpt(reader, sector0, sector_size)
+    parts = _gpt_partitions(gpt, sector_size) if gpt is not None else []
     if not parts:
         parts = _mbr_partitions(reader, sector0, sector_size)
     return parts, sector_size

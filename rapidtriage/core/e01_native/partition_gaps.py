@@ -2,25 +2,20 @@
 
 from __future__ import annotations
 
-import struct
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from .media import EwfSectorReader, open_image_media
-from .partitions import GPT_HEADER_SIGNATURE
+from .partitions import read_gpt
 
 GAP_SCAN_CHUNK_SECTORS = 2048  # WHY: bytes read per chunk while scanning a gap sector range for evidence data (1 MiB at 512-byte sectors).
 
 
 def _gpt_usable_lba_range(reader: EwfSectorReader, sector_size: int) -> tuple[int, int] | None:
-    """``(first_usable_lba, last_usable_lba)`` from the primary GPT header; None when sector 1
-    is not a GPT header (MBR or volume image)."""
-    reader.seek(sector_size)
-    header = reader.read(sector_size)
-    if len(header) < 56 or header[:8] != GPT_HEADER_SIGNATURE:
-        return None
-    first_usable_lba, last_usable_lba = struct.unpack_from("<QQ", header, 40)
-    return int(first_usable_lba), int(last_usable_lba)
+    """``(first_usable_lba, last_usable_lba)`` of the GPT; None when the disk has none (MBR or volume image)."""
+    reader.seek(0)
+    table = read_gpt(reader, reader.read(sector_size), sector_size)
+    return None if table is None else (table.first_usable_lba, table.last_usable_lba)
 
 
 def _gap_data_scan(
