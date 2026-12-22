@@ -40,7 +40,7 @@ import time
 from fastapi import HTTPException
 
 from ....core.local_paths import ANALYSIS_OUTPUT_ROOTS_ENV, ANALYSIS_ROOTS_ENV
-from ....core.run.plan import boot_id
+from ....core.run.plan import boot_id, owner_record, pid_alive, utc_now
 from .browse import browse_analysis_scope, browse_server_roots
 from .context import AnalysisContext, AnalysisOwner, AnalysisSpec
 from .path_policy import (
@@ -125,6 +125,8 @@ __all__ = [
     "get_spec",
     "lexical_absolute_path",
     "os",
+    "owner_record",
+    "pid_alive",
     "public_state",
     "read_analysis_row",
     "read_analysis_rows",
@@ -133,6 +135,7 @@ __all__ = [
     "same_folder_spelling",
     "time",
     "under_configured_roots",
+    "utc_now",
     "with_josa",
     "write_terminal_json",
 ]
