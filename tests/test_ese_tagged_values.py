@@ -163,7 +163,7 @@ class TypedValueTests(unittest.TestCase):
             (5, struct.pack("<q", -(2**40)), -(2**40)),
             (6, struct.pack("<f", -1.5), -1.5),
             (7, struct.pack("<d", 1234.0625), 1234.0625),
-            # WHY: OLE automation date: days since 1899-12-30; 45292.75 is 2024-01-01 18:00.
+            # WHY: OLE automation date format: days since 1899-12-30; 45292.75 is 2024-01-01 18:00.
             (8, struct.pack("<d", 45292.75), "2024-01-01T18:00:00"),
             (14, b"\xfe\xff\xff\xff", 4294967294),
             (15, struct.pack("<q", 2**62), 2**62),
