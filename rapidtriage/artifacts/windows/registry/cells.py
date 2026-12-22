@@ -11,6 +11,7 @@ from .constants import (
     MAX_HIVE_CELL_RECORDS,
     MAX_HIVE_CELL_SCAN_BYTES,
     MAX_HIVE_CELL_SIZE,
+    REG_QWORD,
     REGF_KEY_COMP_NAME,
     REGISTRY_HBIN_SIGNATURE,
 )
@@ -193,7 +194,10 @@ def parse_registry_vk_cell(
     signature_offset: int,
     cell_size: int,
     cell_size_raw: int,
+    *,
+    allow_default: bool = False,
 ) -> dict[str, object] | None:
+    """Fields of a vk cell; ``allow_default`` also takes the unnamed default value of a predefined type."""
     name_length = read_u16(blob, signature_offset + 2)
     data_size = read_u32(blob, signature_offset + 4)
     data_offset = read_u32(blob, signature_offset + 8)
@@ -202,7 +206,8 @@ def parse_registry_vk_cell(
     name_start = signature_offset + 20
     name_end = min(name_start + name_length, cell_offset + cell_size)
     name, encoding = decode_registry_cell_name(blob[name_start:name_end], compressed=bool(flags & 0x0001))
-    if not is_plausible_registry_cell_name(name):
+    default_value = allow_default and not name_length and 1 <= value_type <= REG_QWORD
+    if not default_value and not is_plausible_registry_cell_name(name):
         return None
     value_data_inline = bool(data_size & 0x80000000)
     return {
@@ -253,7 +258,7 @@ def decode_registry_cell_name(raw_name: bytes, *, compressed: bool) -> tuple[str
 def is_plausible_registry_cell_name(name: str) -> bool:
     if not name or len(name) > 260:
         return False
-    return bool(re.search(r"[A-Za-z0-9_.$%{}() -]", name)) and not any(ord(char) < 32 for char in name)
+    return bool(re.search(r"[A-Za-z0-9_.$%{}() \u0100-\U0010FFFF-]", name)) and not any(ord(char) < 32 for char in name)
 
 
 def registry_cell_allocation_status(cell_size_raw: int) -> str:

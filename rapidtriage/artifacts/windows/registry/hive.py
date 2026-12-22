@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import struct
 from collections import Counter
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -44,7 +45,16 @@ from .values import (
 # ---------------------------------------------------------------------------
 
 
+def registry_base_block_checksum(header: bytes) -> int:
+    """XOR-32 of the first 508 bytes of a base block; 0 is stored as 1 and 0xFFFFFFFF as 0xFFFFFFFE."""
+    checksum = 0
+    for (word,) in struct.iter_unpack("<I", header[:508]):
+        checksum ^= word
+    return {0: 1, 0xFFFFFFFF: 0xFFFFFFFE}.get(checksum, checksum)
+
+
 def parse_registry_hive_header(header: bytes) -> dict[str, object]:
+    """Fields of a base block; the hive is dirty when its last write did not end or its checksum is wrong."""
     valid = header.startswith(REGISTRY_HIVE_SIGNATURE)
     sequence_primary = read_u32(header, 4)
     sequence_secondary = read_u32(header, 8)
@@ -58,11 +68,12 @@ def parse_registry_hive_header(header: bytes) -> dict[str, object]:
     clustering_factor = read_u32(header, 44)
     embedded_name = decode_utf16le_string(header[48:112])
     checksum = read_u32(header, 508)
+    checksum_valid = len(header) >= 512 and checksum == registry_base_block_checksum(header)
     return {
         "regf_valid": valid,
         "sequence_primary": sequence_primary,
         "sequence_secondary": sequence_secondary,
-        "dirty": bool(sequence_primary and sequence_secondary and sequence_primary != sequence_secondary),
+        "dirty": valid and (sequence_primary != sequence_secondary or not checksum_valid),
         "last_written_at": timestamp,
         "major_version": major,
         "minor_version": minor,
@@ -73,6 +84,7 @@ def parse_registry_hive_header(header: bytes) -> dict[str, object]:
         "clustering_factor": clustering_factor,
         "embedded_name": embedded_name,
         "base_block_checksum": checksum,
+        "base_block_checksum_valid": checksum_valid,
     }
 
 
@@ -339,6 +351,8 @@ class NativeRegistryHive:
         if cell is None:
             return []
         start, length, _allocated = cell
+        if count > length // 4:
+            self.errors["value-list-truncated"] += 1
         result: list[NativeRegistryValue] = []
         for index in range(min(count, length // 4)):
             value = self.value_at(self._u32(start + index * 4))
@@ -447,7 +461,11 @@ class NativeRegistryHive:
                 remaining -= take
                 if remaining <= 0:
                     break
+            if remaining > 0:
+                self.errors["value-data-truncated"] += 1
             return b"".join(parts)
+        if size > length:
+            self.errors["value-data-truncated"] += 1
         return bytes(self._data[start : start + min(size, length)])  # type: ignore[index]
 
     def value_data(self, value: NativeRegistryValue) -> object:
@@ -568,7 +586,7 @@ def iter_registry_free_cell_candidates(hive: NativeRegistryHive) -> tuple[list[d
                 if signature == b"nk":
                     candidate = parse_registry_nk_cell(cell, 0, 4, size, raw_size)
                 else:
-                    candidate = parse_registry_vk_cell(cell, 0, 4, size, raw_size)
+                    candidate = parse_registry_vk_cell(cell, 0, 4, size, raw_size, allow_default=True)
                 if candidate is not None:
                     candidate["cell_offset"] = cursor
                     candidate["cell_relative_offset"] = cursor - HIVE_BIN_BASE_OFFSET

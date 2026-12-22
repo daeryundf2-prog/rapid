@@ -57,7 +57,7 @@ def registry_cell_risk_flags(candidate: Mapping[str, object]) -> list[str]:
 
 
 def executable_hint(command: str) -> str:
-    match = re.search(r"(?i)([a-z]:\\\\[^\"']+?\.exe|[\w.-]+\.exe)", command)
+    match = re.search(r"(?i)([a-z]:\\[^\"']+?\.exe|[\w.-]+\.exe)", command)
     return match.group(1) if match else ""
 
 
