@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { timestampKindLabel } from "./timeKinds";
@@ -8,16 +8,16 @@ const HANGUL = /[가-힣]/;
 
 /** R2 parsers whose `timestamp_kind` values reach the timeline grid / record chips. */
 const PARSER_SOURCES = [
-  "rapidtriage/artifacts/windows/messenger.py",
-  "rapidtriage/artifacts/kakaotalk_messages.py",
-  "rapidtriage/artifacts/kakaotalk_windows.py",
-  "rapidtriage/artifacts/email_pst.py",
-  "rapidtriage/artifacts/email.py",
-  "rapidtriage/artifacts/cloud_sync.py",
-  "rapidtriage/artifacts/cloud.py",
-  "rapidtriage/artifacts/windows/browser_cache.py",
-  "rapidtriage/artifacts/windows/browser_webcache.py",
-  "rapidtriage/artifacts/windows/browser.py",
+  "rapidtriage/artifacts/windows/messenger",
+  "rapidtriage/artifacts/kakaotalk_messages",
+  "rapidtriage/artifacts/kakaotalk_windows",
+  "rapidtriage/artifacts/email_pst",
+  "rapidtriage/artifacts/email",
+  "rapidtriage/artifacts/cloud_sync",
+  "rapidtriage/artifacts/cloud",
+  "rapidtriage/artifacts/windows/browser_cache",
+  "rapidtriage/artifacts/windows/browser_webcache",
+  "rapidtriage/artifacts/windows/browser",
 ];
 const TIMELINE_SOURCE = "rapidtriage/core/timeline/field_map.py";
 // 카탈로그 전부를 읽는다. 전에는 네 개(messenger·email·cloud·browser)만 읽어서
@@ -49,6 +49,17 @@ const R2_KINDS = [
 
 function read(relative: string): string {
   return readFileSync(join(REPO_ROOT, relative), "utf8");
+}
+
+/** Source of a Python parser: one module file, or every module of the package it was split into. */
+function readParser(name: string): string {
+  const folder = join(REPO_ROOT, name);
+  if (!existsSync(folder)) return read(`${name}.py`);
+  return readdirSync(folder)
+    .filter((file) => file.endsWith(".py"))
+    .sort()
+    .map((file) => read(`${name}/${file}`))
+    .join("\n");
 }
 
 /** `"a"` or `"a" if <cond> else "b"` right after an assignment / tuple slot. */
@@ -108,8 +119,8 @@ describe("timestampKindLabel", () => {
   });
 
   it("labels every literal kind emitted by the R2 parsers", () => {
-    const kinds = PARSER_SOURCES.flatMap((path) => pythonKinds(read(path)));
-    const cloud = cloudOperationKinds(read("rapidtriage/artifacts/cloud_sync.py"));
+    const kinds = PARSER_SOURCES.flatMap((path) => pythonKinds(readParser(path)));
+    const cloud = cloudOperationKinds(readParser("rapidtriage/artifacts/cloud_sync"));
     // Guard the extractors themselves: a regex drift must not silently pass with nothing found.
     expect(kinds).toEqual(
       expect.arrayContaining(["sent", "cache-response", "cache-stored", "download-started"]),
