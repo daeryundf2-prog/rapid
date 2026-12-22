@@ -15,7 +15,7 @@ def windows_user_profile_attribution(path: Path, *, root: Path | None = None) ->
         try:
             parts = list(resolved_path.relative_to(root.resolve()).parts)
         except ValueError:
-            parts = list(resolved_path.parts)
+            parts = []
     else:
         parts = list(resolved_path.parts)
     lowered = [part.lower() for part in parts]

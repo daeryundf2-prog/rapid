@@ -9,7 +9,11 @@ from ...core.audit import compute_sha256
 from ...core.models import ArtifactRecord
 from .._shared import hashed_source_or_refusal, regex_candidates
 from .._walk import iter_evidence_paths, sorted_evidence_files
-from .common import isoformat_from_timestamp, iter_windows_user_homes
+from .common import (
+    evidence_profile_folder,
+    isoformat_from_timestamp,
+    iter_windows_user_homes,
+)
 from .prefetch import prefetch_header_hints
 from .recent_files import parse_lnk_metadata_from_bytes
 from .system import (
@@ -163,8 +167,8 @@ def collect_third_party_remote_control_artifacts(root: Path) -> Iterable[Artifac
         # path.stat() could stat; collection_index.indexed_stat answers it from the catalog row.
         stat_result = collection_index.indexed_stat(path)
         suffix = path.suffix.lower()
-        lowered_parts = {part.lower() for part in path.parts}
-        profile_template = bool(lowered_parts & TEMPLATE_PROFILE_PARTS) and "users" in lowered_parts
+        profile = evidence_profile_folder(path, root)
+        profile_template = profile is not None and profile.name.lower() in TEMPLATE_PROFILE_PARTS
         details: dict[str, object] = {
             **source_details(path, "third-party-remote-control"),
             "product": product,

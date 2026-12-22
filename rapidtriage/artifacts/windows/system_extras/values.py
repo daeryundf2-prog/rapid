@@ -78,7 +78,7 @@ def user_of(path: Path, root: Path) -> str:
     try:
         parts = path.resolve().relative_to(root.resolve()).parts
     except (OSError, ValueError):
-        parts = path.parts
+        return ""
     lowered = [part.lower() for part in parts]
     if "users" in lowered:
         index = lowered.index("users")

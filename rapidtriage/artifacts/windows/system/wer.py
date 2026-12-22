@@ -39,7 +39,7 @@ def collect_wer_reports(root: Path) -> Iterable[ArtifactRecord]:
         fields = parse_key_value_file(path, limit=None)
         stat_result = path.stat()
         source_hashes = {"sha256": compute_sha256(path)}
-        normalized = normalized_wer_report(path, fields, source_hashes)
+        normalized = normalized_wer_report(path, fields, source_hashes, root=root)
         yield ArtifactRecord(
             provider=PROVIDER_NAME,
             artifact_type="wer-report",
@@ -90,7 +90,9 @@ def wer_signature_fields(fields: Mapping[str, str]) -> dict[str, str]:
     return result
 
 
-def normalized_wer_report(path: Path, fields: dict[str, str], source_hashes: Mapping[str, object]) -> dict[str, object]:
+def normalized_wer_report(
+    path: Path, fields: dict[str, str], source_hashes: Mapping[str, object], *, root: Path
+) -> dict[str, object]:
     signature = wer_signature_fields(fields)
     app_name = first_field(fields, "AppName", "ApplicationName") or signature.get("application_name", "") or first_field(fields, "FriendlyEventName")
     module_name = first_field(fields, "FaultModuleName", "FaultingModule") or signature.get("fault_module_name", "")
@@ -117,7 +119,7 @@ def normalized_wer_report(path: Path, fields: dict[str, str], source_hashes: Map
         "evidence_strength": "application-fault-report",
         "parser_confidence": "high" if app_name and first_field(fields, "EventType") else "medium",
         "report_id": report_id,
-        "report_store": wer_report_store(path),
+        "report_store": wer_report_store(path, root),
         "application_name": app_name,
         "application_path": first_field(fields, "ApplicationPath", "AppPath", "TargetAppId"),
         "fault_module_name": module_name,
@@ -182,8 +184,8 @@ def wer_problem_signature(fields: dict[str, str]) -> list[dict[str, str]]:
     return signatures
 
 
-def wer_report_store(path: Path) -> str:
-    lowered = [part.lower() for part in path.parts]
+def wer_report_store(path: Path, root: Path) -> str:
+    lowered = [part.lower() for part in path.relative_to(root).parts]
     for store in ("reportarchive", "reportqueue", "reporttemp"):
         if store in lowered:
             return store

@@ -327,7 +327,7 @@ def user_of(path: Path, root: Path) -> str:
     try:
         parts = path.relative_to(root).parts
     except ValueError:
-        parts = path.parts
+        return ""
     lowered = [part.lower() for part in parts[:-1]]
     for index, part in enumerate(lowered[:-1]):
         if part in ("users", "documents and settings"):
