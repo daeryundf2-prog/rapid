@@ -814,5 +814,21 @@ class KnownPathTests(unittest.TestCase):
         mft = synth.build_mft([synth.MftSpec(0, names=[("list.txt", synth.WIN32, ROOT)], resident_data=(text + "\0").encode("utf-16le"))])
         self.assertEqual(collected({"$MFT": mft})[0]["row"]["details"]["path_candidates"], [text])
 
+
+class TrustedDiffTests(unittest.TestCase):
+    def test_rows_without_a_common_value_do_not_pass(self) -> None:
+        """The rows are paired by record number and path; with every other field blank nothing was compared."""
+        rapid = {"record_number": "40", "file_path": "\\a.txt", "timestamp": "2024-01-01T00:00:00Z"}
+        named = {"EntryNumber": "40", "file_path": "\\a.txt"}
+        for trusted, status, matched, coverage in (
+            (named, "diffs-present", 0, {"blank-in-trusted": 1}),
+            ({**named, "timestamp": rapid["timestamp"]}, "pass", 1, {"equal": 1}),
+        ):
+            with self.subTest(trusted=trusted):
+                result = filesystem.build_mft_trusted_diff([rapid], [trusted], trusted_tool="MFTECmd")
+                self.assertEqual((result["status"], result["matched_count"], result["commercial_grade_evidence"]), (status, matched, status == "pass"))
+                self.assertEqual((result["uncompared_count"], result["field_comparison_counts"]["timestamp"]), (1 - matched, coverage))
+                self.assertEqual(result["field_comparison_counts"]["resident_data_sha256"], {"blank-in-both": 1})
+
 if __name__ == "__main__":
     unittest.main()

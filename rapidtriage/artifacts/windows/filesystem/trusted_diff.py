@@ -18,6 +18,11 @@ from .values import exported_file_path
 MFT_TRUSTED_TOOLS = {"mftecmd", "tsk", "sleuthkit", "fls", "istat", "velociraptor"}
 USN_TRUSTED_TOOLS = {"mftecmd", "usnjrnl2csv", "usnparser", "velociraptor", "tsk", "sleuthkit"}
 
+# WHY: Schema: the fields that choose which two rows are compared: their being equal says nothing about the other values.
+MFT_KEY_FIELDS = frozenset({"record_number", "file_path", "record_offset"})
+USN_KEY_FIELDS = frozenset({"usn", "file_reference_number", "file_name", "record_cursor"})
+REPLAY_KEY_FIELDS = USN_KEY_FIELDS | {"transition", "previous_path", "new_path"}
+
 
 def build_mft_trusted_diff(
     rapid_rows: Sequence[Mapping[str, object]],
@@ -33,6 +38,7 @@ def build_mft_trusted_diff(
         mode="mft-trusted-record-diff-v1",
         blocker="mft-trusted-record-diff-required",
         key_label="file_reference",
+        key_fields=MFT_KEY_FIELDS,
     )
 
 
@@ -50,6 +56,7 @@ def build_usn_trusted_diff(
         mode="usn-trusted-timeline-diff-v1",
         blocker="usn-trusted-timeline-diff-required",
         key_label="usn_key",
+        key_fields=USN_KEY_FIELDS,
     )
 
 
@@ -67,6 +74,7 @@ def build_usn_state_replay_trusted_diff(
         mode="usn-trusted-state-replay-diff-v1",
         blocker="usn-trusted-state-replay-diff-required",
         key_label="state_replay_key",
+        key_fields=REPLAY_KEY_FIELDS,
     )
 
 
@@ -376,6 +384,7 @@ def build_ntfs_trusted_diff(
     mode: str,
     blocker: str,
     key_label: str,
+    key_fields: frozenset[str],
 ) -> dict[str, object]:
     recognized_names = {item.replace(" ", "").lower() for item in recognized_tools}
     recognized = trusted_tool.strip().lower().replace(" ", "") in recognized_names
@@ -383,10 +392,21 @@ def build_ntfs_trusted_diff(
     missing = sorted(set(rapid_index) - set(trusted_index))
     extra = sorted(set(trusted_index) - set(rapid_index))
     mismatches: list[dict[str, object]] = []
+    uncompared: list[str] = []
+    coverage: dict[str, dict[str, int]] = {}
     for key in common:
+        compared = different = False
         for field, rapid_value in rapid_index[key].items():
             trusted_value = trusted_index[key].get(field, "")
-            if rapid_value and trusted_value and rapid_value != trusted_value:
+            if not rapid_value or not trusted_value:
+                outcome = "blank-in-trusted" if rapid_value else "blank-in-rapid" if trusted_value else "blank-in-both"
+            else:
+                outcome = "equal" if rapid_value == trusted_value else "different"
+                compared |= field not in key_fields
+            counts = coverage.setdefault(field, {})
+            counts[outcome] = counts.get(outcome, 0) + 1
+            if outcome == "different" and not different:
+                different = True
                 mismatches.append(
                     {
                         key_label: key,
@@ -395,8 +415,10 @@ def build_ntfs_trusted_diff(
                         "trusted_value": trusted_value,
                     }
                 )
-                break
-    status = "pass" if recognized and common and not missing and not extra and not mismatches else "diffs-present"
+        if not compared and not different:
+            uncompared.append(key)
+    complete = common and not (missing or extra or mismatches or uncompared)
+    status = "pass" if recognized and complete else "diffs-present"
     return {
         "mode": mode,
         "status": status,
@@ -404,8 +426,11 @@ def build_ntfs_trusted_diff(
         "trusted_tool_recognized": recognized,
         "rapid_indexed_count": len(rapid_index),
         "trusted_indexed_count": len(trusted_index),
-        "matched_count": len(common) - len(mismatches),
+        "matched_count": len(common) - len(mismatches) - len(uncompared),
         "mismatch_count": len(mismatches),
+        "uncompared_count": len(uncompared),
+        "uncompared_sample": uncompared[:25],
+        "field_comparison_counts": coverage,
         "missing_in_trusted_count": len(missing),
         "extra_in_trusted_count": len(extra),
         "mismatches": mismatches[:25],
