@@ -66,11 +66,29 @@ class SrumUsageRowTests(unittest.TestCase):
         id_map_row(0, 1, b""),
     )
 
+    def usage(self, app_id: int, user_id: int) -> dict:
+        _inventory, rows = collect([self.MAP, (NETWORK_USAGE, USAGE_COLUMNS, [usage_row(1, 45292.75, app_id, user_id)])])
+        return next(row for row in rows if row["table_name"] == NETWORK_USAGE)
+
+    def test_app_and_user_numbers_are_resolved_through_the_id_map(self) -> None:
+        row = self.usage(7, 9)
+        self.assertEqual(row["row_fields"]["AppId"], 7)
+        self.assertEqual((row["app_identity"], row["user_sid"]), ("cmd.exe", "S-1-5-18"))
+        self.assertEqual(row["app_id_text"], "!!cmd.exe!2024/01/01:10:00:00!1a2b!svc")
+        self.assertEqual((row["app_id_status"], row["user_id_status"]), ("resolved", "resolved"))
+        self.assertTrue(row["validation_checks"]["has_user_sid"])
+
+    def test_a_number_that_leads_nowhere_is_not_an_identity(self) -> None:
+        row = self.usage(1, 55)
+        self.assertEqual((row["app_identity"], row["user_sid"]), ("", ""))
+        self.assertEqual((row["app_id_status"], row["user_id_status"]), ("id-map-entry-without-value", "not-in-id-map"))
+        self.assertFalse(row["validation_checks"]["has_app_identity"])
+
     def test_long_term_energy_table_is_a_data_table(self) -> None:
         """esedb-kb: {FEE4E14F-02A9-4550-B5CE-5FA2DA202E37}LT holds long-term energy usage rows."""
         _inventory, rows = collect([self.MAP, (ENERGY_USAGE_LONG_TERM, USAGE_COLUMNS, [usage_row(3, 45292.75, 7, 9)])])
         [row] = [row for row in rows if row["table_name"] == ENERGY_USAGE_LONG_TERM]
-        self.assertEqual(row["row_fields"]["AutoIncId"], 3)
+        self.assertEqual((row["app_identity"], row["row_fields"]["AutoIncId"]), ("cmd.exe", 3))
 
     def test_rows_cut_by_the_limit_are_disclosed(self) -> None:
         tables = [self.MAP, (NETWORK_USAGE, USAGE_COLUMNS, [usage_row(number, 45292.75, 7, 9) for number in range(1, 6)])]

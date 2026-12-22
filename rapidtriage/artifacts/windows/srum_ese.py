@@ -14,7 +14,7 @@ from .ese import (
     iter_utf16le_runs,
     read_prefix,
 )
-from .ese_native import EseDatabase
+from .ese_native import EseDatabase, EseTable
 
 ESE_PAGE_SIZES = {2048, 4096, 8192, 16384, 32768}
 SRUM_NATIVE_DECODE_MAX_BYTES = 512 * 1024 * 1024
@@ -190,6 +190,18 @@ def is_srum_data_table(name: str) -> bool:
     return not name.startswith("MSys")
 
 
+def srum_id_map(tables: Iterable[EseTable], db: EseDatabase) -> dict[int, dict[str, object]]:
+    """``IdIndex`` -> SruDbIdMapTable row: what the AppId and UserId numbers of the usage tables point at."""
+    entries: dict[int, dict[str, object]] = {}
+    for table in tables:
+        if table.name == "SruDbIdMapTable":
+            for _node, row, _markers in db.iter_table_rows(table):
+                index = row.get("IdIndex")
+                if isinstance(index, int):
+                    entries.setdefault(index, row)
+    return entries
+
+
 def iter_srudb_schema_rows(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MAX_BYTES) -> Iterable[dict[str, object]]:
     try:
         stat_result = path.stat()
@@ -199,6 +211,7 @@ def iter_srudb_schema_rows(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MA
     except OSError:
         return
     db = EseDatabase(blob)
+    id_map = srum_id_map(db.tables, db)
     for table in db.tables:
         if not is_srum_data_table(table.name):
             continue
@@ -211,6 +224,7 @@ def iter_srudb_schema_rows(path: Path, *, max_bytes: int = SRUM_NATIVE_DECODE_MA
                 "record_file_offset": node.record_file_offset,
                 "deleted": node.deleted,
                 "row": row,
+                "id_map": id_map,
                 "markers": list(markers),
                 "unreadable_values": dict(row.unreadable_values),
             }
