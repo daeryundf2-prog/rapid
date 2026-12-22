@@ -98,6 +98,11 @@ class E01StreamingHashError(ValueError):
     """Raised when E01 streaming hash input is invalid."""
 
 
+def _file_state(path: Path) -> tuple[int, int]:
+    state = path.stat()
+    return state.st_size, state.st_mtime_ns
+
+
 def _hash_segments(
     segment_sizes: Mapping[Path, int],
     hashers: Mapping[str, hashlib._Hash],
@@ -176,7 +181,8 @@ def run_e01_streaming_hash(
     is_e01 = is_e01_path(source_path)
     segment_profile = build_e01_segment_set_profile(source_path) if is_e01 else {}
     segment_paths = tuple(discover_e01_segments(source_path)) if is_e01 else (source_path,)
-    segment_sizes = {path: path.stat().st_size for path in segment_paths}
+    states = {path: _file_state(path) for path in segment_paths}
+    segment_sizes = {path: size for path, (size, _modified) in states.items()}
     segment_set_size = sum(segment_sizes.values())
     stat = source_path.stat()
     save_checkpoint = partial(
@@ -195,6 +201,16 @@ def run_e01_streaming_hash(
         checkpoint_interval_bytes=checkpoint_interval_bytes,
         save_checkpoint=save_checkpoint,
     )
+    duration = time.perf_counter() - started
+    digest_rows = {name: hasher.hexdigest() for name, hasher in hashers.items()}
+    media = compute_ewf_media_hash(segment_paths) if is_e01 else _media_hash_unavailable("not an EWF image")
+    changed = [path.name for path, state in states.items() if _file_state(path) != state]
+    if changed or bytes_hashed != segment_set_size:
+        # WHY: a digest of bytes read before and after a change belongs to no state of the evidence file.
+        raise E01StreamingHashError(
+            f"해시를 계산하는 동안 원본 파일이 바뀌었습니다: {', '.join(changed or [source_path.name])}. "
+            "수집이나 복사가 끝난 뒤 다시 계산하십시오"
+        )
     checkpoint_count += 1
     save_checkpoint(
         bytes_hashed=bytes_hashed,
@@ -203,9 +219,6 @@ def run_e01_streaming_hash(
         current_segment=str(segment_paths[-1]),
         segments_completed=len(segment_paths),
     )
-    duration = time.perf_counter() - started
-    digest_rows = {name: hasher.hexdigest() for name, hasher in hashers.items()}
-    media = compute_ewf_media_hash(segment_paths) if is_e01 else _media_hash_unavailable("not an EWF image")
     payload_core: dict[str, object] = {
         "command": "e01-streaming-hash",
         "profile_version": E01_STREAMING_HASH_VERSION,
