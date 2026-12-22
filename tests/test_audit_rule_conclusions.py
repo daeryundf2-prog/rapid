@@ -106,6 +106,14 @@ class LogonBurstTests(unittest.TestCase):
         flags, _ = run_rows({"eventlog": rows})
         self.assertEqual({flag["evidence"]["computer"] for flag in flags["eventlog.failed_logon_burst"]}, {"ws01"})
 
+    def test_second_copy_of_a_log_file_adds_no_failed_logon(self) -> None:
+        """MS-EVEN6 EventRecordID: the same computer, channel, record number and time is the same record."""
+        events = [failed_logon(100 + i, i) for i in range(5)]
+        self.assertNotIn("eventlog.failed_logon_burst", run_rows({"eventlog": collect_events(events, events)})[0])
+        cleared = [failed_logon(100 + i, 60 + i) for i in range(5)]
+        flags, _ = run_rows({"eventlog": collect_events(events, cleared)})
+        self.assertEqual({flag["evidence"]["burst_count"] for flag in flags["eventlog.failed_logon_burst"]}, {10})
+
     def test_policy_source_count_is_the_number_of_records(self) -> None:
         """MS event 4688: the audit policy count names records, so a detection row beside one must not add to it."""
         data = [("NewProcessName", r"C:\Windows\System32\certutil.exe"), ("CommandLine", "certutil -urlcache")]

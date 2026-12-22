@@ -80,6 +80,26 @@ class RdpExternalLogon(Rule):
         return RuleResult(evidence(event_id="4624", logon_type="10", source_ip=ip, target_user_name=target_user(row)))
 
 
+class CountedEvents:
+    """Event records a rule has already counted, so a second copy of the same log file adds nothing.
+
+    An EventRecordID restarts when a log is cleared, so the identity holds the record's time too.
+    """
+
+    def __init__(self) -> None:
+        self.seen: set[tuple[str, str, str, dt.datetime]] = set()
+
+    def is_repeat(self, row: RowView, moment: dt.datetime) -> bool:
+        record_id = row.text("record_id", "event_record_id")
+        if not record_id:
+            return False
+        identity = (row.text("computer").lower(), row.channel(), record_id, moment)
+        if identity in self.seen:
+            return True
+        self.seen.add(identity)
+        return False
+
+
 LogonBucket = tuple[str, str]
 
 
@@ -112,12 +132,13 @@ class FailedLogonBurst(Rule):
     def __init__(self, params=None) -> None:
         super().__init__(params)
         self.rows: list[tuple[dt.datetime, RowRef, LogonBucket]] = []
+        self.counted = CountedEvents()
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row.event_id() == "4625" and not row.is_duplicate():
             moment = row.time("timestamp", "time_created", "event_created_at")
             buckets = logon_buckets(row)
-            if moment is not None and buckets:
+            if moment is not None and buckets and not self.counted.is_repeat(row, moment):
                 self.rows.append((moment, row.ref, buckets[0]))
         return None
 
@@ -142,6 +163,7 @@ class BurstThenSuccess(Rule):
         super().__init__(params)
         self.failed: list[tuple[dt.datetime, RowRef, LogonBucket]] = []
         self.success: list[tuple[dt.datetime, RowRef, list[LogonBucket], str]] = []
+        self.counted = CountedEvents()
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         event_id = row.event_id()
@@ -149,7 +171,7 @@ class BurstThenSuccess(Rule):
             return None
         moment = row.time("timestamp", "time_created", "event_created_at")
         buckets = logon_buckets(row)
-        if moment is None or not buckets:
+        if moment is None or not buckets or (event_id == "4625" and self.counted.is_repeat(row, moment)):
             return None
         if event_id == "4625":
             self.failed.append((moment, row.ref, buckets[0]))
@@ -427,6 +449,7 @@ class OffHoursLogon(Rule):
     def __init__(self, params=None) -> None:
         super().__init__(params)
         self.logons: dict[str, list[tuple[int, RowRef, dt.datetime]]] = defaultdict(list)
+        self.counted = CountedEvents()
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         if row.event_id() != "4624" or logon_type(row) not in INTERACTIVE_LOGON_TYPES or row.is_duplicate():
@@ -435,7 +458,7 @@ class OffHoursLogon(Rule):
         if is_service_account(user):
             return None
         moment = row.time("timestamp", "time_created")
-        if moment is None:
+        if moment is None or self.counted.is_repeat(row, moment):
             return None
         self.logons[user.lower()].append((hour_of(moment, float(self.param("tz_offset_hours", 9))), row.ref, moment))
         return None
