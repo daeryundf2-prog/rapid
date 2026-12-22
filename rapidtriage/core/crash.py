@@ -717,18 +717,6 @@ def build_crash_report_grade_validation_plan(
             "evidence_hash": stable_crash_sha256("local crash dashboard/list/detail/export API"),
         },
         {
-            "slot_id": "release-smoke-tooling",
-            "status": "ready",
-            "evidence_ref": "scripts/crash-export-smoke.py",
-            "evidence_hash": stable_crash_sha256("crash-export-release-smoke-v1"),
-        },
-        {
-            "slot_id": "redaction-review-tooling",
-            "status": "ready",
-            "evidence_ref": "scripts/crash-redaction-review.py",
-            "evidence_hash": stable_crash_sha256("crash-redaction-export-review-v1"),
-        },
-        {
             "slot_id": "trusted-diff-boundary",
             "status": "ready" if trusted_diff.get("status") == "pass" else "ready-with-blocker",
             "evidence_ref": "trusted_crash_report_diff",

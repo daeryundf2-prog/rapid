@@ -343,7 +343,6 @@ def build_search_dedup_report_grade_validation_plan(
         "validation_commands": [
             "rapidtriage search <case-db-or-output> --keyword <keyword> --output search-results.json",
             "rapidtriage cross-tool-validate --rapid-output search-results.json --reference-output <trusted-duplicate-manifest> --backlog-item 60 --json",
-            "rapidtriage commercial-readiness --validation-package docs/validation/rapidtriage-core-forensics-051-060-known-answer.json --limit 60 --json",
         ],
         "report_guidance": {
             "allowed_use": "duplicate-hit-triage-pivot",

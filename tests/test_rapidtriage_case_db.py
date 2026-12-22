@@ -111,8 +111,6 @@ class RapidTriageCaseDatabaseTests(unittest.TestCase):
         self.assertIn("case-db-report", commands)
         self.assertIn("--include-all", commands["case-db-report"].format_help())
         self.assertIn("evidence", commands)
-        self.assertIn("rapidtriage case-db", parser.format_help())
-        self.assertIn("rapidtriage case-search", parser.format_help())
 
     def test_initialize_creates_schema_v1_tables_idempotently(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

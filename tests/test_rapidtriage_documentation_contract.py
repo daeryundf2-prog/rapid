@@ -120,7 +120,6 @@ class RapidTriageDocumentationContractTests(unittest.TestCase):
         self.assertIn("Examples:", result.stdout)
 
     def test_cli_help_includes_examples(self) -> None:
-        self.assert_help_contains(expected="rapidtriage docs . -k incident -k registry")
         self.assert_help_contains("manifest", expected="rapidtriage manifest /cases/image-mount --output case-manifest.json")
         self.assert_help_contains("docs", expected="rapidtriage docs /cases/image-mount -k password --limit 250 --output docs-hits.json")
         self.assert_help_contains("files", expected="rapidtriage files . --name-contains note --path-contains desktop --output desktop-notes.json")

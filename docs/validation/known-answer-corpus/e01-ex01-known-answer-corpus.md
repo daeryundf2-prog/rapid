@@ -185,19 +185,10 @@ This plan separates internal MVP confidence from production or release evidence.
 These commands are current or repo-aligned execution surfaces. Paths are placeholders and must point to approved external corpus storage.
 
 ```bash
-rapidtriage e01-known-answer /evidence/corpus/T1/case.E01 \
-  --case-id E01-T1-ALLOCATED-DELETED \
-  --expected-partition-start-sector 2048 \
-  --expected-artifact "allocated file hashes match manifest" \
-  --expected-artifact "deleted resident file candidate is recovered" \
-  --output /validation/E01-T1/truth-draft.json \
-  --json
-
-rapidtriage e01-smoke /evidence/corpus/T1/case.E01 \
-  --output-dir /validation/E01-T1/rapid \
-  --case-id E01-T1-ALLOCATED-DELETED \
-  --resume \
-  --json
+rapidtriage run /evidence/corpus/T1/case.E01 \
+  --mode recovery \
+  --output-dir /validation/E01-T1/rapid/run \
+  --read-only
 
 rapidtriage image-workflow-validate \
   --item-number 22 \

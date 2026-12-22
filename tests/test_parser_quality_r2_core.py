@@ -25,7 +25,6 @@ from rapidtriage.artifacts.windows.filesystem import (
 )
 from rapidtriage.cli import build_parser
 from rapidtriage.core import doc_text
-from rapidtriage.core.artifact_taxonomy import KNOWN_DYNAMIC_ARTIFACT_TYPES
 from rapidtriage.core.case_db import CaseDatabase
 from rapidtriage.core.case_db.schema import apply_schema
 from rapidtriage.core.case_db.search import search_indexed_documents
@@ -590,12 +589,10 @@ class CheckpointAndTreeTests(unittest.TestCase):
             self.assertNotIn("output path and size captured", missing)
         self.assertIn("persist", [item["stage"] for item in payload["checkpoints"]])
 
-    def test_tree_routes_network_interface_to_os_and_registers_amcache_types(self) -> None:
+    def test_tree_routes_network_interface_to_os_and_amcache_types(self) -> None:
         self.assertEqual(artifact_type_domain("windows-registry", "windows-network-interface"), "os")
         self.assertEqual(artifact_type_domain("windows-execution", "amcache-device-pnp"), "devices")
         self.assertEqual(artifact_type_domain("windows-execution", "amcache-driver-binary"), "execution")
-        for artifact_type in ("amcache-driver-binary", "amcache-device-pnp", "amcache-application-shortcut", "amcache-device-census"):
-            self.assertIn(artifact_type, KNOWN_DYNAMIC_ARTIFACT_TYPES)
 
 
 if __name__ == "__main__":

@@ -18,27 +18,12 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from rapidtriage.core.commercial_readiness import build_commercial_readiness_report
 from scripts.build_release import (
-    build_operations_document_trusted_diff,
-    build_release_packaging_trusted_diff,
     is_windows_bundle,
-    operations_documents_core_accuracy_gates,
-    release_packaging_core_accuracy_gate,
     verify_sha256s,
-    write_packaging_plan,
     write_release_manifest,
     write_sha256s,
-    write_update_manifest,
 )
-
-__all__ = [
-    "build_operations_document_trusted_diff",
-    "build_release_packaging_trusted_diff",
-    "main",
-    "operations_documents_core_accuracy_gates",
-    "release_packaging_core_accuracy_gate",
-]
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -77,10 +62,7 @@ def main(argv: list[str] | None = None) -> int:
     # in the artifact inventory and covered by SHA256SUMS.
     if run_repo_script(repo, "generate-sbom.py", "--output", str(output_dir / "sbom.cyclonedx.json")):
         print(f"Wrote SBOM: {output_dir / 'sbom.cyclonedx.json'}")
-    commercial_readiness = build_commercial_readiness_report(output_dir=output_dir)
-    write_packaging_plan(output_dir)
-    write_update_manifest(output_dir)
-    write_release_manifest(output_dir, repo, commercial_readiness)
+    write_release_manifest(output_dir, repo)
     write_sha256s(output_dir)
     # Manifest signing runs last so it covers SHA256SUMS and every payload.
     if run_repo_script(repo, "sign-release.py", "--release-dir", str(output_dir)):

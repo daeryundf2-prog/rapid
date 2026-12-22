@@ -734,6 +734,21 @@
 ### Removed
 
 - `rapidtriage-portable.zip`: it held no program. The Windows bundle replaces it.
+- Everything that only described or graded the product itself: 27 commands
+  (`commercial-readiness`, `forensic-validation-*`, `confidence-dashboard`,
+  `parser-explainability`, `validation-diff-runners`, `final-qc-report`,
+  `rearchitecture-status`, `enterprise-policy`, `taxonomy-audit`,
+  `large-case-readiness`, `stress-plan`, `sqlite-fts-benchmark`,
+  `browser-stress`, `macos-live-smoke`, `columnar-benchmark`,
+  `columnar-convert`, `normalize`, `plugins`, `e01-smoke`, `e01-known-answer`,
+  `usn-state-replay-template`), 7 API routes that returned fixed readiness
+  text, the readiness manifests of a release, and 173 finished plans, trackers
+  and screenshots under `docs/`. Collection, parsing, hashes, audit records,
+  warnings and stored cases are unchanged. `rapidtriage --help` now lists the
+  commands in Korean in the order of an examination and leaves out release
+  checks, which still run. The run and timeline reports are in Korean, name
+  collectors without rows on one line and put warnings first; the summary and
+  timeline JSON keep their fields, while step warning messages are Korean.
 
 - Root-level legacy scripts outside the package: the old dashcam renamer and
   ingester (`dashcam-rename` and `dashcam-ingest` replace them), `hash_videos.py`,

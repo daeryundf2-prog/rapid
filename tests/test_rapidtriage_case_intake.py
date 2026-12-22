@@ -1123,6 +1123,7 @@ class ProblemClassificationTests(unittest.TestCase):
             "문서 80건: 비인쇄 문자 비율 초과로 본문 미색인 (binary-rejected)": "binary-rejected",
             "recent-files: 행 단위 절단 10행 — 원문 일부만 보존됨": "row-truncated",
             "No email artifact rows were collected.": "no-rows",
+            "email: 수집된 행 없음": "no-rows",
             "cloud-export: 클라우드 내보내기 루트 없음": "input-missing",
             "mobile-export: 모바일 추출물 없음": "input-missing",
             "synthetic-media: 후보 1104개 중 592개 파일 미선별 (파일 수 상한 512개)": "file-count-cap",

@@ -285,11 +285,6 @@ def build_android_apk_report_grade_validation_plan(details: dict[str, object]) -
                 "purpose": "Compare package, manifest, permissions, DEX/native, and signing rows with trusted APK tooling",
                 "command": "rapidtriage cross-tool-validate --rapid-output <case>/android-apk.json --reference-output apkanalyzer=<trusted-apk-output.json> --backlog-item 30 --json",
             },
-            {
-                "id": "apk-behavior-known-answer-run",
-                "purpose": "Attach malware/behavior known-answer corpus before behavior or maliciousness claims",
-                "command": "rapidtriage commercial-readiness --validation-package <android-apk-known-answer.json> --limit 30 --json",
-            },
         ],
         **evidence_slot_summary(evidence_slots),
         "commercial_grade_blockers": list(ANDROID_APK_REPORT_GRADE_BLOCKERS),

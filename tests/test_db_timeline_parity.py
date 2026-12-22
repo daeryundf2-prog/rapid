@@ -182,11 +182,11 @@ build_run_case_db(Path(sys.argv[1]), json.loads(sys.argv[2]), root=sys.argv[1])
             # WHY: the r0 zone fix only added summary disclosure keys (wall-clock timestamp span, undeclared-zone
             # count, valid_range bounds, time_policy text) to open schema objects; event rows are unchanged.
             self.assertEqual(hashlib.sha256(data).hexdigest(), "5b3ee178ffcbbea087a5e96010284583246065de7e06648d6311c71289ac31a6")
-            # The report gained #40's unmapped-row/unconfirmed-timezone lines and
-            # the activity-count section; D27 #11 replaced the storage line with
-            # counted bases. Event rows are unchanged (JSON above).
-            report = build_timeline_report(result).encode("utf-8")
-            self.assertEqual(hashlib.sha256(report).hexdigest(), "4d2e18b62504b141b6a29bc25e9690b7a0d2636c01482998ec5ac3b7721604d4")
+            rows = build_timeline_report(result).split("## 타임라인\n\n", 1)[1].splitlines()
+            self.assertEqual(len(rows), len(result["events"]))
+            for row, event in zip(rows, result["events"]):
+                self.assertTrue(row.startswith(f"- `{event['timestamp']}`"), row)
+                self.assertIn(f"`{event['event_type']}` `{event['path']}` — {event['summary']}", row)
 
             original = root / "reference.db"
             # The original importer expanded each row twice, independently

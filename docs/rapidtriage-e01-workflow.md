@@ -82,7 +82,7 @@ rapidtriage evidence .\case.E01 --output .\case-run\rapidtriage-evidence-preflig
 
 The saved JSON includes `ingest_workflow.operator_runbook` with:
 
-- exact command templates for `evidence`, `e01-smoke`, `run`, and web review
+- exact command templates for `evidence`, `run`, and web review
 - GUI-oriented steps from E01 selection through report export
 - expected output files such as `rapidtriage-e01.json` and `rapidtriage-run-summary.json`
 - large-case controls for `--resume`, extraction caps, cursor tables, and virtualized review

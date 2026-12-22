@@ -200,7 +200,7 @@ class ReportTimeBasisTests(unittest.TestCase):
                 self.assertEqual(f"오프셋 없는 현지 벽시계 시각 {local}건" in header, bool(local), header)
                 self.assertEqual("UTC 아님" in disclosure["note"], bool(local))
                 self.assertIn(f"- 시간대 미확정 이벤트: {local}건", report)
-                timeline = report.split("## Timeline", 1)[1].splitlines()
+                timeline = report.split("## 타임라인", 1)[1].splitlines()
                 event_lines = [line for line in timeline if line.startswith("- `")]
                 self.assertEqual(len(event_lines), utc + local)
                 for line in event_lines:

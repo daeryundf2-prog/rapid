@@ -279,14 +279,6 @@ class TelemetryApiTests(unittest.TestCase):
             self.assertEqual(self.client.put("/api/telemetry/settings", json=body).status_code, 422)
         self.assertTrue(self.client.get("/api/telemetry/settings").json()["recording"])
 
-    def test_enterprise_policy_states_the_real_recording_state(self) -> None:
-        policy = self.client.get("/api/enterprise/policy").json()["telemetry"]
-        self.assertEqual((policy["enabled"], policy["uploads_enabled"]), (True, False))
-        self.client.put("/api/telemetry/settings", json={"enabled": False})
-        policy = self.client.get("/api/enterprise/policy").json()["telemetry"]
-        self.assertFalse(policy["enabled"])
-        self.assertTrue(policy["disabled_reason"])
-
     def test_unknown_event_names_are_rejected(self) -> None:
         response = self.client.post("/api/telemetry/events", json={"event": "search_term_typed", "props": {}})
         self.assertEqual(response.status_code, 422)

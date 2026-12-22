@@ -29,7 +29,6 @@ Rapid가 이 PC 안에만 남기는 제품 사용 기록입니다. 목적은 제
 - 설정으로 끄고 켜기: `rapidtriage telemetry disable` / `rapidtriage telemetry enable`
 - 상태 확인: `rapidtriage telemetry status`(기록 여부, 끈 이유, 이벤트 수)
 - API: `GET /api/telemetry/settings`는 `{recording, reason, locked}`를, `PUT /api/telemetry/settings`는 `{"enabled": true}` 또는 `{"enabled": false}`를 받아 바뀐 상태를 돌려줍니다(인증 토큰 필요). 환경 변수로 껐으면 `locked`가 `true`이고 `PUT`은 409와 이유를 돌려줍니다. `reason`은 화면에 그대로 보일 한국어 문장입니다.
-- `rapidtriage enterprise-policy --json`의 `telemetry.enabled`는 실제 기록 여부입니다. 업로드는 `telemetry.uploads_enabled`이고 항상 `false`입니다.
 
 ## 무엇을 기록하는가
 
