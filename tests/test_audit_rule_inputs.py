@@ -179,5 +179,17 @@ class ShortcutTimeTests(unittest.TestCase):
             self.assertEqual("usb.mass_storage_activity" in flags, fires, field)
 
 
+class SuperfetchTests(unittest.TestCase):
+    def test_superfetch_paths_reach_the_rules_of_their_family(self) -> None:
+        """libagdb: paths are volume-relative UTF-16 strings of the loaded files; they hold no run time."""
+        rows = [
+            {"artifact_type": "superfetch-path-candidate", "path": "AgGlGlobalHistory.db", "details": {"path_candidate": path}}
+            for path in (r"\USERS\KIM\DOWNLOADS\SDELETE64.EXE", r"\USERS\KIM\DOWNLOADS\HELPER.DLL", r"\WINDOWS\SYSTEM32\NOTEPAD.EXE")
+        ]
+        flags, _ = run_rows({"windows-prefetch": rows})
+        self.assertEqual([item["index"] for item in flags["execution.suspicious_path"]], [0])
+        self.assertEqual([item["index"] for item in flags["antiforensics.tool_present"]], [0])
+
+
 if __name__ == "__main__":
     unittest.main()

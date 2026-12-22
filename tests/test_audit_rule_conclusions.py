@@ -322,7 +322,7 @@ class LinuxServiceTests(unittest.TestCase):
 
 class CatalogueCoverageTests(unittest.TestCase):
     # WHY: families whose own artifact rows name no executable: the listed rules read other rows of the same subject.
-    NO_READER = frozenset({"antiforensics", "archive", "superfetch"})
+    NO_READER = frozenset({"antiforensics", "archive"})
 
     def test_a_family_lists_only_rules_that_read_its_rows(self) -> None:
         """The catalogue offers each listed rule as a filter: one that reads no row type of the family is always 0."""
