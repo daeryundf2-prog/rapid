@@ -1,5 +1,5 @@
 import { QueryClientContext } from "@tanstack/react-query";
-import { Fragment, type ReactNode, useContext, useEffect, useState } from "react";
+import { type ReactNode, useContext, useEffect, useState } from "react";
 import { getRunDashboard, type RunDashboard } from "../../../../api/dashboard";
 import { runDisplayName } from "../../../../app/collections";
 import type { GridRow } from "../../../../contracts/collection";
@@ -12,6 +12,7 @@ import { evidenceInfo, RECOVERY_LABELS } from "../../evidenceInfo";
 import { artifactRowRoute } from "../../pivots";
 import { recordByteRange } from "../../record";
 import { hasRecordHead } from "../../recordHeadModel";
+import { Fact } from "./Fact";
 
 /**
  * The run's evidence source (partition) from the dashboard query the tree / 접수 already load (same
@@ -65,6 +66,18 @@ export const TAIL_REASONS = {
   origin: "없음 — 파생 행이 아닙니다(이 행이 원본)",
 } as const;
 
+function selectedPartition(state: RunEvidenceState): string | null {
+  const evidence = state.status === "ok" ? state.evidence : null;
+  const partition = evidence?.partitions.find((p) => p.number === evidence.selected_partition);
+  if (!partition) return null;
+  return `파티션 ${partition.number}${partition.filesystem ? ` (${partition.filesystem.toUpperCase()})` : ""}`;
+}
+
+function missingPartition({ status }: RunEvidenceState): string {
+  if (status === "loading") return TAIL_REASONS.partitionLoading;
+  return status === "error" ? TAIL_REASONS.partitionError : TAIL_REASONS.partition;
+}
+
 function parserText(row: GridRow | null): string | null {
   const fields = row?.fields ?? {};
   const details = (fields.details && typeof fields.details === "object" ? fields.details : {}) as Record<
@@ -115,17 +128,8 @@ export function EvidenceTail({
   // Decoded records carry their byte range (EVTX record offset …) when no recovery offset exists.
   const info = { ...evidenceFacts, offset: evidenceFacts.offset ?? recordByteRange(row)?.offset ?? null };
   const evidence = useRunEvidence(target.runId);
-  const partition =
-    evidence.status === "ok"
-      ? evidence.evidence?.partitions.find((p) => p.number === evidence.evidence?.selected_partition)
-      : undefined;
-  const partitionText = partition
-    ? `파티션 ${partition.number}${partition.filesystem ? ` (${partition.filesystem.toUpperCase()})` : ""}`
-    : evidence.status === "loading"
-      ? TAIL_REASONS.partitionLoading
-      : evidence.status === "error"
-        ? TAIL_REASONS.partitionError
-        : TAIL_REASONS.partition;
+  const partition = selectedPartition(evidence);
+  const partitionText = partition ?? missingPartition(evidence);
   const parser = parserText(row);
   const sourceRecord = row?.fields.sourceRecord as { output?: unknown; row_index?: unknown } | undefined;
   const origin =
@@ -232,10 +236,9 @@ export function EvidenceTail({
       {known.length ? (
         <dl className="viewer-dl">
           {known.map((fact) => (
-            <Fragment key={fact.term}>
-              <dt>{fact.term}</dt>
-              <dd className="viewer-break">{fact.value}</dd>
-            </Fragment>
+            <Fact key={fact.term} term={fact.term} className="viewer-break">
+              {fact.value}
+            </Fact>
           ))}
         </dl>
       ) : null}
@@ -246,10 +249,9 @@ export function EvidenceTail({
           </summary>
           <dl className="viewer-dl">
             {absent.map((fact) => (
-              <Fragment key={fact.term}>
-                <dt>{fact.term}</dt>
-                <dd className="viewer-break">{fact.missing}</dd>
-              </Fragment>
+              <Fact key={fact.term} term={fact.term} className="viewer-break">
+                {fact.missing}
+              </Fact>
             ))}
           </dl>
         </details>
