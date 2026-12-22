@@ -91,6 +91,13 @@ class ExecutionPrimitiveTests(WebSourceTestCase):
         self.assertEqual((span["line_number"], span["column"]), (4, 5))
         self.assertEqual(text[span["text_offset"] :][:16], "ProcessStartInfo")
 
+    def test_request_values_of_each_language_are_listed(self) -> None:
+        """HttpRequest collections (C# indexes with ``[]``, VB and classic ASP with ``()``); PHP superglobals."""
+        for text in ('Request.Form["k"]', 'Request.QueryString("k")', 'Request.Item["k"]', 'Request("k")', "$_COOKIE['k']"):
+            with self.subTest(text):
+                found = webshell_semantic_profile(Path("a.aspx"), text)["request_parameters"]
+                self.assertEqual([item["name"] for item in found], ["k"])
+
 
 if __name__ == "__main__":
     unittest.main()

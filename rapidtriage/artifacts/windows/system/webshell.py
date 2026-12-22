@@ -754,9 +754,9 @@ def webshell_language_family(path: Path) -> str:
 
 def extract_webshell_request_parameters(text: str, *, limit: int = 25) -> list[dict[str, object]]:
     patterns = [
-        ("asp-request-indexer", r"(?i)\bRequest\s*\[\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\]"),
-        ("asp-request-querystring", r"(?i)\bRequest\.(?:QueryString|Form)\s*\(\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\)"),
-        ("php-request-array", r"(?i)\$_(?:REQUEST|GET|POST)\s*\[\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\]"),
+        ("asp-request-indexer", r"(?i)\bRequest\s*[(\[]\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*[)\]]"),
+        ("asp-request-querystring", r"(?i)\bRequest\.(?:QueryString|Form|Item|Params|Cookies|Headers)\s*[(\[]\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*[)\]]"),
+        ("php-request-array", r"(?i)\$_(?:REQUEST|GET|POST|COOKIE)\s*\[\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\]"),
         ("jsp-get-parameter", r"(?i)\brequest\.getParameter\s*\(\s*['\"](?P<name>[A-Za-z0-9_.:-]{1,80})['\"]\s*\)"),
     ]
     seen: set[tuple[str, str]] = set()
