@@ -497,16 +497,16 @@ class PlausibleFindingTests(unittest.TestCase):
         reader = _Met(struct.pack("<I", 2) + payload)
         self.assertEqual(reader.tags().get("file_size"), 77)
 
-    def test_ntfs_volume_fixups_use_sector_size(self) -> None:
+    def test_ntfs_volume_label_of_a_4k_record(self) -> None:
+        """One update sequence word per 512 bytes whatever the sector size (libfsntfs, "The fix-up values")."""
         from rapidtriage.artifacts.windows.system_extras import parse_volume_record
 
         record = bytearray(4096)
         record[0:4] = b"FILE"
         record[4:6] = (48).to_bytes(2, "little")
-        record[6:8] = (2).to_bytes(2, "little")  # 4Kn: one 4096-byte sector -> USN + 1 entry
+        record[6:8] = (9).to_bytes(2, "little")
         record[48:50] = b"\x07\x00"
-        record[50:52] = b"\xaa\xbb"
-        record[0x14:0x16] = (56).to_bytes(2, "little")
+        record[0x14:0x16] = (72).to_bytes(2, "little")
         label = "합성".encode("utf-16-le")
         attribute = bytearray(24 + len(label))
         attribute[0:4] = (0x60).to_bytes(4, "little")
@@ -514,13 +514,15 @@ class PlausibleFindingTests(unittest.TestCase):
         attribute[0x10:0x14] = len(label).to_bytes(4, "little")
         attribute[0x14:0x16] = (24).to_bytes(2, "little")
         attribute[24:] = label
-        record[56 : 56 + len(attribute)] = attribute
-        end = 56 + len(attribute)
+        record[72 : 72 + len(attribute)] = attribute
+        end = 72 + len(attribute)
         record[end : end + 4] = b"\xff\xff\xff\xff"
-        record[4094:4096] = b"\x07\x00"
-        parsed = parse_volume_record(bytes(record), 4096)
+        for block in range(1, 9):
+            record[block * 512 - 2 : block * 512] = b"\x07\x00"
+        parsed = parse_volume_record(bytes(record))
         self.assertEqual((parsed["volume_record_status"], parsed["volume_label"]), ("parsed", "합성"))
-        self.assertEqual(parse_volume_record(bytes(record), 512)["volume_record_status"], "invalid-file-record")
+        record[1022:1024] = b"\x08\x00"
+        self.assertEqual(parse_volume_record(bytes(record))["volume_record_status"], "invalid-file-record")
 
     def test_iso_directory_read_budget(self) -> None:
         from rapidtriage.core import iso9660

@@ -1,0 +1,73 @@
+"""NTFS values checked against the format documents, with bytes from encoders that are not Rapid's.
+
+Sources: libfsntfs "New Technologies File System (NTFS)", [MS-FSCC], winioctl.h (USN_RECORD_V2/V3/V4), Linux
+``fs/ntfs3`` (``ntfs.h``, ``fslog.c``, ``fsntfs.c``) and The Sleuth Kit ``tsk_ntfs.h``.
+"""
+
+from __future__ import annotations
+
+import struct
+import tempfile
+import unittest
+from pathlib import Path
+
+from rapidtriage.core import ntfs_unalloc, ntfs_volume
+from tests import ntfs_synthetic as synth
+
+USERS = synth.reference(64, 2)
+
+
+def large_sector_record(attributes: list[bytes]) -> bytes:
+    """A 4,096-byte FILE record as NTFS writes it on a 4Kn disk: nine update sequence words, one per 512 bytes."""
+    record = bytearray(4096)
+    record[0:4] = b"FILE"
+    struct.pack_into("<HH", record, 4, 0x30, 9)
+    struct.pack_into("<HHHHII", record, 0x10, 1, 1, 0x48, 1, 0, 4096)
+    at = 0x48
+    for attribute in attributes:
+        record[at : at + len(attribute)] = attribute
+        at += len(attribute)
+    record[at : at + 4] = b"\xff\xff\xff\xff"
+    struct.pack_into("<I", record, 0x18, at + 8)
+    struct.pack_into("<H", record, 0x30, 0x0007)
+    for block in range(1, 9):
+        tail = block * 512 - 2
+        record[0x30 + 2 * block : 0x32 + 2 * block] = record[tail : tail + 2]
+        struct.pack_into("<H", record, tail, 0x0007)
+    return bytes(record)
+
+
+class FixupStrideTests(unittest.TestCase):
+    """libfsntfs, "The fix-up values": the last 2 bytes of each 512-byte block; ``NTFS_UPDATE_SEQ_STRIDE`` is 512 (TSK)."""
+
+    def boot_sector(self) -> bytes:
+        """[MS] boot sector fields: 4,096 bytes per sector, one per cluster, $MFT at cluster 0x01020304, 2^12-byte records."""
+        boot = bytearray(512)
+        boot[3:11] = b"NTFS    "
+        struct.pack_into("<HB", boot, 0x0B, 4096, 1)
+        struct.pack_into("<QQ", boot, 0x28, 0x02000000, 0x01020304)
+        boot[0x40] = 0xF4
+        return bytes(boot)
+
+    def test_volume_label_across_a_block_end_of_a_4kn_record(self) -> None:
+        label = "가나다라마바사아자차카타파하거너더러머버서어저처커터퍼허"
+        padding = synth._resident(0x50, bytes(376), attribute_id=1)
+        record = large_sector_record([padding, synth._resident(0x60, label.encode("utf-16le"), attribute_id=2)])
+        self.assertFalse(label.encode("utf-16le") in record)
+        with tempfile.TemporaryDirectory() as tmp:
+            boot, mft = Path(tmp, "$Boot"), Path(tmp, "$MFT")
+            boot.write_bytes(self.boot_sector())
+            mft.write_bytes(bytes(3 * 4096) + record)
+            fields = ntfs_volume.read_volume_information(boot, mft)
+        self.assertEqual((fields["bytes_per_sector"], fields["mft_record_size"], fields["volume_label"]), (4096, 4096, label))
+
+    def test_first_run_across_a_block_end_of_a_4kn_record(self) -> None:
+        padding = synth._resident(0x50, bytes(344), attribute_id=1)
+        runs = b"\x43" + (16).to_bytes(3, "little") + struct.pack("<I", 0x01020304) + b"\x00"
+        record = large_sector_record([padding, synth._nonresident(0x80, runs, attribute_id=2, real_size=65536)])
+        self.assertFalse(runs in record)
+        self.assertEqual(ntfs_unalloc.boot_mft_consistency(self.boot_sector(), record, 4096), ("match", ""))
+
+
+if __name__ == "__main__":
+    unittest.main()

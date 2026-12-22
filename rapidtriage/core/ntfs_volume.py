@@ -15,6 +15,9 @@ VBR_OEM_NTFS = b"NTFS    "
 BOOT_SECTOR_BYTES = 512
 MFT_RECORD_SIZES = (1024, 2048, 4096)
 VOLUME_RECORD_NUMBER = 3
+# WHY: Record format: the update sequence array holds one word per 512 bytes on every volume, 4Kn disks too (libfsntfs
+# "fix-up values", TSK NTFS_UPDATE_SEQ_STRIDE), so the sector size of the disk is not the stride.
+FIXUP_STRIDE = 512
 
 
 def parse_ntfs_vbr(boot: bytes) -> dict[str, object]:
@@ -58,7 +61,7 @@ def parse_ntfs_vbr(boot: bytes) -> dict[str, object]:
     }
 
 
-def apply_fixups(record: bytes, sector_size: int = 512) -> bytes | None:
+def apply_fixups(record: bytes) -> bytes | None:
     if len(record) < 48 or record[:4] != b"FILE":
         return None
     usa_offset = int.from_bytes(record[4:6], "little")
@@ -68,7 +71,7 @@ def apply_fixups(record: bytes, sector_size: int = 512) -> bytes | None:
     data = bytearray(record)
     check = data[usa_offset : usa_offset + 2]
     for index in range(1, usa_count):
-        end = index * sector_size
+        end = index * FIXUP_STRIDE
         if end > len(data):
             break
         if data[end - 2 : end] != check:
@@ -88,11 +91,9 @@ NTFS_VOLUME_FLAGS = {
 }
 
 
-def parse_volume_record(record: bytes, sector_size: int = 512) -> dict[str, object]:
-    """``$VOLUME_NAME`` (0x60) and ``$VOLUME_INFORMATION`` (0x70) of MFT record 3.
-
-    The fixup stride is the volume's ``bytes_per_sector`` (4Kn disks: 4096), not a fixed 512."""
-    data = apply_fixups(record, sector_size if sector_size in (512, 1024, 2048, 4096) else 512)
+def parse_volume_record(record: bytes) -> dict[str, object]:
+    """``$VOLUME_NAME`` (0x60) and ``$VOLUME_INFORMATION`` (0x70) of MFT record 3."""
+    data = apply_fixups(record)
     if data is None:
         return {"volume_record_status": "invalid-file-record"}
     offset = int.from_bytes(data[0x14:0x16], "little")
@@ -131,8 +132,7 @@ def parse_volume_record(record: bytes, sector_size: int = 512) -> dict[str, obje
 def read_volume_information(boot_path: Path | None, mft_path: Path | None) -> dict[str, object]:
     """VBR fields of ``boot_path`` plus the ``$Volume`` record (#3) of ``mft_path`` (either may be ``None``).
 
-    The MFT record size comes from the VBR when it states 1024/2048/4096, else 1024; the fixup
-    stride is the VBR's ``bytes_per_sector``."""
+    The MFT record size comes from the VBR when it states 1024/2048/4096, else 1024."""
     fields: dict[str, object] = {}
     if boot_path is not None:
         try:
@@ -146,8 +146,7 @@ def read_volume_information(boot_path: Path | None, mft_path: Path | None) -> di
         try:
             with mft_path.open("rb") as handle:
                 handle.seek(VOLUME_RECORD_NUMBER * size)
-                sector = fields.get("bytes_per_sector")
-                fields.update(parse_volume_record(handle.read(size), sector if isinstance(sector, int) else 512))
+                fields.update(parse_volume_record(handle.read(size)))
         except OSError as exc:
             fields["volume_record_status"] = f"unreadable: {type(exc).__name__}"
     return fields
