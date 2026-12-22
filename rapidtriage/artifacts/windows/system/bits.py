@@ -43,6 +43,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         ):
             continue
         stat_result = path.stat()
+        source_hashes = {"sha256": compute_sha256(path)}
         blob = read_prefix(path, BITS_QMGR_SCAN_LIMIT)
         strings = unique_strings([*extract_ascii_strings(blob), *extract_utf16_strings(blob)])
         urls = regex_candidates(strings, URL_RE)[:30]
@@ -55,7 +56,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
             supported=True,
             details={
                 **source_details(path, "bits-qmgr-file"),
-                "source_hashes": {"sha256": compute_sha256(path)},
+                "source_hashes": source_hashes,
                 "size": stat_result.st_size,
                 "modified_at": isoformat_from_timestamp(stat_result.st_mtime),
                 "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
@@ -87,8 +88,7 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 ],
             },
         )
-        row_candidates = sqlite_profile.get("row_candidates")
-        for candidate in row_candidates if isinstance(row_candidates, list) else []:
+        for candidate in sqlite_profile["row_candidates"]:
             yield ArtifactRecord(
                 provider=PROVIDER_NAME,
                 artifact_type="bits-qmgr-sqlite-job-candidate",
@@ -96,24 +96,24 @@ def collect_bits_qmgr_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 supported=True,
                 details={
                     **source_details(path, "bits-qmgr-sqlite-row"),
-                    "source_hashes": {"sha256": compute_sha256(path)},
+                    "source_hashes": source_hashes,
                     "timestamp": isoformat_from_timestamp(stat_result.st_mtime),
                     "timestamp_source": "qmgr_file_modified_at",
                     "bits_qmgr_sqlite_row": candidate,
-                    "table": candidate.get("table"),
-                    "rowid": candidate.get("rowid"),
-                    "url_candidates": candidate.get("url_candidates", []),
-                    "path_candidates": candidate.get("path_candidates", []),
-                    "owner_candidates": candidate.get("owner_candidates", []),
-                    "state_candidates": candidate.get("state_candidates", []),
-                    "job_id_candidates": candidate.get("job_id_candidates", []),
-                    "row_hash": candidate.get("row_hash"),
+                    "table": candidate["table"],
+                    "rowid": candidate["rowid"],
+                    "url_candidates": candidate["url_candidates"],
+                    "path_candidates": candidate["path_candidates"],
+                    "owner_candidates": candidate["owner_candidates"],
+                    "state_candidates": candidate["state_candidates"],
+                    "job_id_candidates": candidate["job_id_candidates"],
+                    "row_hash": candidate["row_hash"],
                     "coverage_status": "bits-qmgr-sqlite-row-candidate",
                     "reportability": "triage",
                     "parser_confidence": "medium",
                     "risk_flags": bits_qmgr_risk_flags(
-                        candidate.get("url_candidates", []),
-                        candidate.get("path_candidates", []),
+                        candidate["url_candidates"],
+                        candidate["path_candidates"],
                         sqlite_profile,
                     )
                     + ["bits-sqlite-row-candidate"],
@@ -178,46 +178,7 @@ def bits_qmgr_sqlite_profile(path: Path) -> dict[str, object]:
                     ).fetchall()
                 except sqlite3.Error:
                     continue
-                for row in rows:
-                    row_values = {column: stringify_sqlite_value(row[column]) for column in selected}
-                    row_text = " ".join(value for value in row_values.values() if value)
-                    url_columns = bits_column_values(row_values, ("url", "uri", "remote"))
-                    path_columns = bits_column_values(row_values, ("local", "path", "file"))
-                    urls = unique_preserve_order([*url_columns, *regex_candidates([row_text], URL_RE)])[:10]
-                    paths = unique_preserve_order([*path_columns, *regex_candidates([row_text], WINDOWS_PATH_RE)])[:10]
-                    owner_candidates = bits_column_values(row_values, ("owner", "user", "account", "sid"))
-                    state_candidates = bits_column_values(row_values, ("state", "status", "priority", "type"))
-                    job_id_candidates = bits_column_values(row_values, ("job", "id", "name", "display"))
-                    row_hash = hashlib.sha256(
-                        json.dumps(
-                            {"table": table_name, "rowid": row["rowid"], "values": row_values},
-                            ensure_ascii=False,
-                            sort_keys=True,
-                        ).encode("utf-8")
-                    ).hexdigest()
-                    candidates.append(
-                        {
-                            "table": table_name,
-                            "rowid": int(row["rowid"]),
-                            "columns": selected,
-                            "values": row_values,
-                            "url_candidates": urls,
-                            "path_candidates": paths,
-                            "owner_candidates": owner_candidates,
-                            "state_candidates": state_candidates,
-                            "job_id_candidates": job_id_candidates,
-                            "row_hash": row_hash,
-                            "citation_text": f"SQLite table {table_name} rowid {row['rowid']}",
-                            "source_locator": {
-                                "locator_type": "sqlite-table-row",
-                                "table": table_name,
-                                "rowid": int(row["rowid"]),
-                                "columns": selected,
-                            },
-                        }
-                    )
-                    if len(candidates) >= BITS_QMGR_SQLITE_ROW_LIMIT:
-                        break
+                candidates.extend(bits_qmgr_row_candidate(table_name, selected, row) for row in rows)
                 if len(candidates) >= BITS_QMGR_SQLITE_ROW_LIMIT:
                     break
             profile.update(
@@ -241,6 +202,39 @@ def bits_qmgr_sqlite_profile(path: Path) -> dict[str, object]:
         profile["open_status"] = "sqlite-open-failed"
         profile["sqlite_error"] = str(exc)[:240]
     return profile
+
+
+def bits_qmgr_row_candidate(table_name: str, selected: list[str], row: sqlite3.Row) -> dict[str, object]:
+    row_values = {column: stringify_sqlite_value(row[column]) for column in selected}
+    row_text = " ".join(value for value in row_values.values() if value)
+    url_columns = bits_column_values(row_values, ("url", "uri", "remote"))
+    path_columns = bits_column_values(row_values, ("local", "path", "file"))
+    row_hash = hashlib.sha256(
+        json.dumps(
+            {"table": table_name, "rowid": row["rowid"], "values": row_values},
+            ensure_ascii=False,
+            sort_keys=True,
+        ).encode("utf-8")
+    ).hexdigest()
+    return {
+        "table": table_name,
+        "rowid": int(row["rowid"]),
+        "columns": selected,
+        "values": row_values,
+        "url_candidates": unique_preserve_order([*url_columns, *regex_candidates([row_text], URL_RE)])[:10],
+        "path_candidates": unique_preserve_order([*path_columns, *regex_candidates([row_text], WINDOWS_PATH_RE)])[:10],
+        "owner_candidates": bits_column_values(row_values, ("owner", "user", "account", "sid")),
+        "state_candidates": bits_column_values(row_values, ("state", "status", "priority", "type")),
+        "job_id_candidates": bits_column_values(row_values, ("job", "id", "name", "display")),
+        "row_hash": row_hash,
+        "citation_text": f"SQLite table {table_name} rowid {row['rowid']}",
+        "source_locator": {
+            "locator_type": "sqlite-table-row",
+            "table": table_name,
+            "rowid": int(row["rowid"]),
+            "columns": selected,
+        },
+    }
 
 
 def bits_qmgr_candidate_columns(columns: Sequence[str]) -> list[str]:
@@ -296,16 +290,16 @@ def stringify_sqlite_value(value: object) -> str:
 def bits_qmgr_risk_flags(
     urls: Sequence[str],
     paths: Sequence[str],
-    sqlite_profile: Mapping[str, object] | None = None,
+    sqlite_profile: Mapping[str, object],
 ) -> list[str]:
     flags = ["bits-qmgr-file"]
     if urls:
         flags.append("bits-url-candidate")
     if paths:
         flags.append("bits-local-path-candidate")
-    if sqlite_profile and sqlite_profile.get("opened_readonly"):
+    if sqlite_profile["opened_readonly"]:
         flags.append("bits-sqlite-opened")
-    if sqlite_profile and sqlite_profile.get("row_candidate_count"):
+    if sqlite_profile["row_candidate_count"]:
         flags.append("bits-sqlite-transfer-row-candidate")
     lowered_urls = " ".join(urls).lower()
     if any(term in lowered_urls for term in ("http://", "pastebin", "discord", "mega.", "anonfiles", "transfer")):

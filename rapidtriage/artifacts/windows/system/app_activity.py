@@ -13,7 +13,12 @@ from ..common import isoformat_from_timestamp
 from .constants import PARSER_VERSION, PROVIDER_NAME
 from .profile_attribution import windows_user_profile_attribution
 from .sqlite_inventory import sqlite_schema_inventory
-from .values import safe_child_names, source_details, unique_preserve_order
+from .values import (
+    mapping_field,
+    safe_child_names,
+    source_details,
+    unique_preserve_order,
+)
 
 
 def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[ArtifactRecord]:
@@ -21,11 +26,11 @@ def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[Artifact
     for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
         name = path.name.lower()
         if path.is_file() and name == "activitiescache.db":
-            record = build_activity_style_record(path, "activities-cache-db", "connected-devices-activities", root=root)
+            record = build_activity_style_record(path, "activities-cache-db", "connected-devices-activities", root)
             yield record
             yield from build_activity_style_row_records(record)
         elif path.is_file() and name in {"wpndatabase.db", "notifications.db"}:
-            record = build_activity_style_record(path, "notification-database", "windows-notifications", root=root)
+            record = build_activity_style_record(path, "notification-database", "windows-notifications", root)
             yield record
             yield from build_activity_style_row_records(record)
         elif path.is_dir() and path.parent.name.lower() == "packages" and "appdata" in str(path).lower():
@@ -68,11 +73,11 @@ def collect_activity_notification_uwp_artifacts(root: Path) -> Iterable[Artifact
             )
 
 
-def build_activity_style_record(path: Path, artifact_type: str, source_format: str, *, root: Path | None = None) -> ArtifactRecord:
+def build_activity_style_record(path: Path, artifact_type: str, source_format: str, root: Path) -> ArtifactRecord:
     stat_result = path.stat()
     schema_inventory = sqlite_schema_inventory(path)
     profile_attribution = windows_user_profile_attribution(path, root=root)
-    package_index = uwp_package_index(root) if root else []
+    package_index = uwp_package_index(root)
     apply_profile_attribution_to_schema_inventory(schema_inventory, profile_attribution)
     apply_uwp_package_correlation_to_schema_inventory(schema_inventory, package_index)
     return ArtifactRecord(
@@ -117,7 +122,7 @@ def build_activity_style_row_records(parent: ArtifactRecord) -> Iterable[Artifac
     if not row_artifact_type:
         return
     source_path = Path(parent.path)
-    source_hashes = details.get("source_hashes") if isinstance(details.get("source_hashes"), Mapping) else {}
+    source_hashes = mapping_field(details, "source_hashes")
     tables = schema_inventory.get("tables")
     if not isinstance(tables, list):
         return
@@ -171,11 +176,9 @@ def activity_style_row_details(
     row_index: int,
 ) -> dict[str, object]:
     timeline_type = str(sample.get("timeline_type") or "generic-system-sqlite")
-    decoded_text_hint = sample.get("decoded_text_hint") if isinstance(sample.get("decoded_text_hint"), Mapping) else {}
-    source_locator = dict(sample.get("source_locator") or {}) if isinstance(sample.get("source_locator"), Mapping) else {}
-    schema_inventory = parent.details.get("sqlite_schema_inventory")
-    snapshot = schema_inventory.get("source_snapshot") if isinstance(schema_inventory, Mapping) else None
-    snapshot = snapshot if isinstance(snapshot, Mapping) else {}
+    decoded_text_hint = mapping_field(sample, "decoded_text_hint")
+    source_locator = dict(mapping_field(sample, "source_locator"))
+    snapshot = mapping_field(mapping_field(parent.details, "sqlite_schema_inventory"), "source_snapshot")
     source_locator.update(
         {
             "source_path": str(source_path.resolve()),
@@ -191,7 +194,7 @@ def activity_style_row_details(
         "timeline_type": timeline_type,
         "has_normalized_time": bool(sample.get("normalized_time")),
         "has_decoded_text_hint": bool(decoded_text_hint.get("preview")),
-        "has_app_hint": bool((sample.get("app_preview") or {}).get("preview") if isinstance(sample.get("app_preview"), Mapping) else False),
+        "has_app_hint": bool(mapping_field(sample, "app_preview").get("preview")),
         "uwp_package_status": (sample.get("uwp_package_correlation") or {}).get("status")
         if isinstance(sample.get("uwp_package_correlation"), Mapping)
         else "",
@@ -230,7 +233,7 @@ def activity_style_row_details(
         "timestamp": sample.get("normalized_time"),
         "timestamp_source": sample.get("time_column") or "sqlite_timeline_candidate",
         "time_parse_status": sample.get("time_parse_status"),
-        "secondary_times": dict(sample.get("secondary_times") or {}) if isinstance(sample.get("secondary_times"), Mapping) else {},
+        "secondary_times": dict(mapping_field(sample, "secondary_times")),
         "app_preview": sample.get("app_preview", {}),
         "text_preview": sample.get("text_preview", {}),
         "decoded_text_hint": decoded_text_hint,
@@ -270,8 +273,6 @@ def uwp_package_identity(package_name: str) -> dict[str, object]:
 
 def uwp_package_index(root: Path, *, limit: int = 500) -> list[dict[str, object]]:
     packages: list[dict[str, object]] = []
-    if root is None:
-        return packages
     for path in sorted(iter_evidence_paths(root, "*"), key=lambda item: str(item).lower()):
         if len(packages) >= limit:
             break
@@ -341,8 +342,7 @@ def correlate_app_preview_to_uwp_package(
     sample: Mapping[str, object],
     package_index: Sequence[Mapping[str, object]],
 ) -> dict[str, object]:
-    app_preview = sample.get("app_preview") if isinstance(sample.get("app_preview"), Mapping) else {}
-    preview = str(app_preview.get("preview") or "").lower() if isinstance(app_preview, Mapping) else ""
+    preview = str(mapping_field(sample, "app_preview").get("preview") or "").lower()
     if not preview or not package_index:
         return {
             "status": "not-evaluated" if not preview else "no-package-index",
@@ -352,8 +352,7 @@ def correlate_app_preview_to_uwp_package(
         }
     for package in package_index:
         package_name = str(package.get("package_name") or "")
-        identity = package.get("identity") if isinstance(package.get("identity"), Mapping) else {}
-        identity_name = str(identity.get("name") or "") if isinstance(identity, Mapping) else ""
+        identity_name = str(mapping_field(package, "identity").get("name") or "")
         candidates = [package_name.lower(), identity_name.lower()]
         if any(candidate and candidate in preview for candidate in candidates):
             return {

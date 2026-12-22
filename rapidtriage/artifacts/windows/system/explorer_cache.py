@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
 from ....core.audit import compute_sha256
@@ -16,7 +16,7 @@ from ..thumbcache import DAMAGED_ENTRY_STATUSES as THUMBCACHE_DAMAGED_STATUSES
 from ..thumbcache import PARSER_VERSION as THUMBCACHE_PARSER_VERSION
 from ..thumbcache import parse_thumbcache_file
 from .constants import PROVIDER_NAME
-from .values import source_details, unique_preserve_order
+from .values import mapping_field, source_details, unique_preserve_order
 
 
 def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
@@ -73,10 +73,16 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
                 ),
             },
         )
-        yield from build_explorer_cache_candidate_records(
+        yield from build_explorer_cache_entry_records(
             path,
             parent_artifact_type=artifact_type,
-            signature_profile=signature_profile,
+            entries=signature_profile["cache_entry_candidates"],
+            source_sha256=source_sha256,
+        )
+        yield from build_explorer_cache_media_records(
+            path,
+            parent_artifact_type=artifact_type,
+            media_candidates=signature_profile["embedded_media_candidates"],
             source_sha256=source_sha256,
         )
         yield from build_thumbcache_entry_records(
@@ -87,146 +93,145 @@ def collect_explorer_cache_artifacts(root: Path) -> Iterable[ArtifactRecord]:
         )
 
 
-def build_explorer_cache_candidate_records(
+def build_explorer_cache_entry_records(
     path: Path,
     *,
     parent_artifact_type: str,
-    signature_profile: Mapping[str, object],
+    entries: Sequence[Mapping[str, object]],
     source_sha256: str,
 ) -> Iterable[ArtifactRecord]:
+    """One ``*-cache-entry-candidate`` row per ``CMMM`` signature window."""
     cache_family = "thumbnail" if parent_artifact_type == "thumbnail-cache-file" else "icon"
     source_path = str(path.resolve())
-    entries = signature_profile.get("cache_entry_candidates")
-    if isinstance(entries, list):
-        for entry in entries:
-            if not isinstance(entry, Mapping):
-                continue
-            offset = explorer_cache_candidate_int(entry.get("offset"))
-            length = explorer_cache_candidate_int(entry.get("candidate_length"))
-            nearest_media = entry.get("nearest_embedded_media") if isinstance(entry.get("nearest_embedded_media"), Mapping) else {}
-            row_hash = explorer_cache_candidate_hash(source_sha256, "entry", entry)
-            yield ArtifactRecord(
-                provider=PROVIDER_NAME,
-                artifact_type=f"{cache_family}-cache-entry-candidate",
-                path=source_path,
-                supported=True,
-                details={
-                    **source_details(path, "windows-explorer-cache-entry"),
-                    "source_hashes": {"sha256": source_sha256},
+    for entry in entries:
+        nearest_media = entry["nearest_embedded_media"] or {}
+        row_hash = explorer_cache_candidate_hash(source_sha256, "entry", entry)
+        yield ArtifactRecord(
+            provider=PROVIDER_NAME,
+            artifact_type=f"{cache_family}-cache-entry-candidate",
+            path=source_path,
+            supported=True,
+            details={
+                **source_details(path, "windows-explorer-cache-entry"),
+                "source_hashes": {"sha256": source_sha256},
+                "parent_artifact_type": parent_artifact_type,
+                "cache_family": cache_family,
+                "cache_name": path.name,
+                "entry_index": entry["entry_index"],
+                "signature": entry["signature"],
+                "offset": entry["offset"],
+                "candidate_end_offset": entry["candidate_end_offset"],
+                "candidate_length": entry["candidate_length"],
+                "context_sha256": entry["context_sha256"],
+                "context_preview_hex": entry["context_preview_hex"],
+                "nearest_embedded_media": dict(nearest_media),
+                "row_hash": row_hash,
+                "source_locator": {
+                    "viewer": "hex",
+                    "source_path": source_path,
                     "parent_artifact_type": parent_artifact_type,
-                    "cache_family": cache_family,
-                    "cache_name": path.name,
-                    "entry_index": explorer_cache_candidate_int(entry.get("entry_index")),
-                    "signature": str(entry.get("signature") or ""),
-                    "offset": offset,
-                    "candidate_end_offset": explorer_cache_candidate_int(entry.get("candidate_end_offset")),
-                    "candidate_length": length,
-                    "context_sha256": str(entry.get("context_sha256") or ""),
-                    "context_preview_hex": str(entry.get("context_preview_hex") or ""),
-                    "nearest_embedded_media": dict(nearest_media) if nearest_media else {},
+                    "offset": entry["offset"],
+                    "length": entry["candidate_length"],
+                    "source_sha256": source_sha256,
                     "row_hash": row_hash,
-                    "source_locator": {
-                        "viewer": "hex",
-                        "source_path": source_path,
-                        "parent_artifact_type": parent_artifact_type,
-                        "offset": offset,
-                        "length": length,
-                        "source_sha256": source_sha256,
-                        "row_hash": row_hash,
-                    },
-                    "cache_entry_review_profile": {
-                        "profile_version": "explorer-cache-entry-review-v1",
-                        "decode_status": str(entry.get("decode_status") or "signature-window-candidate"),
-                        "embedded_media_nearby": bool(nearest_media),
-                        "nearest_media_type": str(nearest_media.get("type") or "") if nearest_media else "",
-                        "nearest_media_offset": nearest_media.get("offset") if nearest_media else None,
-                        "nearest_media_sha256": str(nearest_media.get("sha256") or "") if nearest_media else "",
-                        "reportability": "triage-cache-entry-candidate",
-                        "next_validation": [
-                            "validate with a dedicated thumbnail/icon cache decoder",
-                            "correlate with file open evidence such as LNK, JumpList, ShellBags, MFT, and USN",
-                        ],
-                    },
-                    "risk_flags": unique_preserve_order(
-                        [
-                            "explorer-cache-entry-candidate",
-                            f"{cache_family}-cache-entry-candidate",
-                            "embedded-media-near-entry" if nearest_media else "",
-                        ]
-                    ),
-                    "validation_required": True,
-                    "validation_guidance": "CMMM signature windows are review pivots, not full thumbnail-cache entry decoding.",
-                    "commercial_grade_ready": False,
-                    "commercial_grade_blockers": [
-                        "thumbnail-cache-entry-structure-decoder-required",
-                        "thumbnail-cache-trusted-tool-diff-required",
+                },
+                "cache_entry_review_profile": {
+                    "profile_version": "explorer-cache-entry-review-v1",
+                    "decode_status": entry["decode_status"],
+                    "embedded_media_nearby": bool(nearest_media),
+                    "nearest_media_type": nearest_media.get("type", ""),
+                    "nearest_media_offset": nearest_media.get("offset"),
+                    "nearest_media_sha256": nearest_media.get("sha256", ""),
+                    "reportability": "triage-cache-entry-candidate",
+                    "next_validation": [
+                        "validate with a dedicated thumbnail/icon cache decoder",
+                        "correlate with file open evidence such as LNK, JumpList, ShellBags, MFT, and USN",
                     ],
                 },
-            )
-    media_candidates = signature_profile.get("embedded_media_candidates")
-    if isinstance(media_candidates, list):
-        for index, media in enumerate(media_candidates):
-            if not isinstance(media, Mapping):
-                continue
-            offset = explorer_cache_candidate_int(media.get("offset"))
-            length = explorer_cache_candidate_int(media.get("length"))
-            row_hash = explorer_cache_candidate_hash(source_sha256, "embedded-media", media)
-            yield ArtifactRecord(
-                provider=PROVIDER_NAME,
-                artifact_type=f"{cache_family}-cache-media-candidate",
-                path=source_path,
-                supported=True,
-                details={
-                    **source_details(path, "windows-explorer-cache-embedded-media"),
-                    "source_hashes": {"sha256": source_sha256},
+                "risk_flags": unique_preserve_order(
+                    [
+                        "explorer-cache-entry-candidate",
+                        f"{cache_family}-cache-entry-candidate",
+                        "embedded-media-near-entry" if nearest_media else "",
+                    ]
+                ),
+                "validation_required": True,
+                "validation_guidance": "CMMM signature windows are review pivots, not full thumbnail-cache entry decoding.",
+                "commercial_grade_ready": False,
+                "commercial_grade_blockers": [
+                    "thumbnail-cache-entry-structure-decoder-required",
+                    "thumbnail-cache-trusted-tool-diff-required",
+                ],
+            },
+        )
+
+
+def build_explorer_cache_media_records(
+    path: Path,
+    *,
+    parent_artifact_type: str,
+    media_candidates: Sequence[Mapping[str, object]],
+    source_sha256: str,
+) -> Iterable[ArtifactRecord]:
+    """One ``*-cache-media-candidate`` row per embedded picture range."""
+    cache_family = "thumbnail" if parent_artifact_type == "thumbnail-cache-file" else "icon"
+    source_path = str(path.resolve())
+    for index, media in enumerate(media_candidates):
+        row_hash = explorer_cache_candidate_hash(source_sha256, "embedded-media", media)
+        yield ArtifactRecord(
+            provider=PROVIDER_NAME,
+            artifact_type=f"{cache_family}-cache-media-candidate",
+            path=source_path,
+            supported=True,
+            details={
+                **source_details(path, "windows-explorer-cache-embedded-media"),
+                "source_hashes": {"sha256": source_sha256},
+                "parent_artifact_type": parent_artifact_type,
+                "cache_family": cache_family,
+                "cache_name": path.name,
+                "media_index": index,
+                "media_type": media["type"],
+                "offset": media["offset"],
+                "end_offset": media["end_offset"],
+                "length": media["length"],
+                "media_sha256": media["sha256"],
+                "header_hex": media["header_hex"],
+                "footer_hex": media["footer_hex"],
+                "extraction_status": media["extraction_status"],
+                "row_hash": row_hash,
+                "source_locator": {
+                    "viewer": "embedded-media-range",
+                    "source_path": source_path,
                     "parent_artifact_type": parent_artifact_type,
-                    "cache_family": cache_family,
-                    "cache_name": path.name,
-                    "media_index": index,
-                    "media_type": str(media.get("type") or ""),
-                    "offset": offset,
-                    "end_offset": explorer_cache_candidate_int(media.get("end_offset")),
-                    "length": length,
-                    "media_sha256": str(media.get("sha256") or ""),
-                    "header_hex": str(media.get("header_hex") or ""),
-                    "footer_hex": str(media.get("footer_hex") or ""),
-                    "extraction_status": str(media.get("extraction_status") or "bounded-candidate"),
+                    "offset": media["offset"],
+                    "length": media["length"],
+                    "media_type": media["type"],
+                    "source_sha256": source_sha256,
                     "row_hash": row_hash,
-                    "source_locator": {
-                        "viewer": "embedded-media-range",
-                        "source_path": source_path,
-                        "parent_artifact_type": parent_artifact_type,
-                        "offset": offset,
-                        "length": length,
-                        "media_type": str(media.get("type") or ""),
-                        "source_sha256": source_sha256,
-                        "row_hash": row_hash,
-                    },
-                    "cache_media_review_profile": {
-                        "profile_version": "explorer-cache-media-review-v1",
-                        "bounded_extraction_available": True,
-                        "image_content_not_rendered_inline": True,
-                        "reportability": "triage-embedded-media-candidate",
-                        "next_validation": [
-                            "export and hash the candidate range before report inclusion",
-                            "correlate with source file path evidence and user activity artifacts",
-                        ],
-                    },
-                    "risk_flags": unique_preserve_order(
-                        [
-                            "explorer-cache-embedded-media-candidate",
-                            f"{cache_family}-cache-media-candidate",
-                        ]
-                    ),
-                    "validation_required": True,
-                    "validation_guidance": "Embedded media signatures inside Explorer cache are bounded candidates; confirm with a full cache decoder and source-file correlation.",
-                    "commercial_grade_ready": False,
-                    "commercial_grade_blockers": [
-                        "thumbnail-cache-media-extraction-validation-required",
-                        "thumbnail-cache-source-file-correlation-required",
+                },
+                "cache_media_review_profile": {
+                    "profile_version": "explorer-cache-media-review-v1",
+                    "bounded_extraction_available": True,
+                    "image_content_not_rendered_inline": True,
+                    "reportability": "triage-embedded-media-candidate",
+                    "next_validation": [
+                        "export and hash the candidate range before report inclusion",
+                        "correlate with source file path evidence and user activity artifacts",
                     ],
                 },
-            )
+                "risk_flags": [
+                    "explorer-cache-embedded-media-candidate",
+                    f"{cache_family}-cache-media-candidate",
+                ],
+                "validation_required": True,
+                "validation_guidance": "Embedded media signatures inside Explorer cache are bounded candidates; confirm with a full cache decoder and source-file correlation.",
+                "commercial_grade_ready": False,
+                "commercial_grade_blockers": [
+                    "thumbnail-cache-media-extraction-validation-required",
+                    "thumbnail-cache-source-file-correlation-required",
+                ],
+            },
+        )
 
 
 def explorer_cache_entry_summary(cache_profile: Mapping[str, object]) -> dict[str, object]:
@@ -290,7 +295,7 @@ def build_thumbcache_entry_records(
         thumbnail_cache_id = str(entry.get("thumbnail_cache_id") or "")
         decode_status = str(entry.get("decode_status") or "")
         decoded = decode_status == "decoded"
-        preview = entry.get("thumbnail_preview") if isinstance(entry.get("thumbnail_preview"), Mapping) else {}
+        preview = mapping_field(entry, "thumbnail_preview")
         row_hash = explorer_cache_candidate_hash(
             source_sha256,
             "thumbcache-entry",
@@ -327,7 +332,7 @@ def build_thumbcache_entry_records(
             "header_checksum": str(entry.get("header_checksum") or ""),
             "decode_status": decode_status,
             "decode_reason": str(entry.get("decode_reason") or ""),
-            "decoded": decode_status == "decoded",
+            "decoded": decoded,
             # Cache entries carry no timestamp of their own; the cache file time is the only one.
             "source_file_mtime": isoformat_from_timestamp(stat_result.st_mtime),
             "timestamp": None,
@@ -355,7 +360,7 @@ def build_thumbcache_entry_records(
             "thumbcache_entry_review_profile": {
                 "profile_version": "thumbcache-entry-review-v1",
                 "decode_status": decode_status,
-                "image_recovered_without_source_file": decode_status == "decoded",
+                "image_recovered_without_source_file": decoded,
                 "preview_inline_only": True,
                 "preview_written_to_disk": False,
                 "source_path_recoverable": False,
@@ -370,8 +375,7 @@ def build_thumbcache_entry_records(
                 [
                     "thumbcache-entry",
                     f"{cache_family}-cache-entry",
-                    *(["thumbnail-image-recovered-from-cache"] if decode_status == "decoded" else []),
-                    *(["thumbcache-entry-undecoded"] if decode_status != "decoded" else []),
+                    "thumbnail-image-recovered-from-cache" if decoded else "thumbcache-entry-undecoded",
                     *(["thumbcache-entry-damaged"] if decode_status in THUMBCACHE_DAMAGED_STATUSES else []),
                 ]
             ),

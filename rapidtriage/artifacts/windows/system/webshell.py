@@ -16,10 +16,17 @@ from ....core.safe_xml import UnsafeXmlError, safe_xml_parse
 from ..._walk import iter_evidence_paths, sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PARSER_VERSION, PROVIDER_NAME
-from .values import preview_text, source_details, stable_windows_system_json_sha256
+from .values import (
+    mapping_field,
+    preview_text,
+    source_details,
+    stable_windows_system_json_sha256,
+)
 from .web_logs import (
+    WEB_SOURCE_SUFFIXES,
     build_web_server_log_record,
     decode_url_for_triage,
+    is_web_server_log_path,
     normalize_web_log_time,
     normalized_request_uri,
     parse_web_server_log_lines,
@@ -30,15 +37,13 @@ from .web_logs import (
 
 def collect_webshell_and_server_log_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     for path in sorted_evidence_files(root):
-        lowered = str(path).lower()
-        suffix = path.suffix.lower()
-        if suffix in {".asp", ".aspx", ".ashx", ".asmx", ".php", ".jsp", ".jspx", ".cshtml"}:
-            yield build_webshell_candidate(path, root=root)
-        elif suffix in {".log", ".txt"} and any(token in lowered for token in ("inetpub", "logfiles", "apache", "nginx")):
+        if path.suffix.lower() in WEB_SOURCE_SUFFIXES:
+            yield build_webshell_candidate(path, root)
+        elif is_web_server_log_path(path):
             yield build_web_server_log_record(path, root)
 
 
-def build_webshell_candidate(path: Path, *, root: Path | None = None) -> ArtifactRecord:
+def build_webshell_candidate(path: Path, root: Path) -> ArtifactRecord:
     text = preview_text(path, limit=20_000)
     lowered = text.lower()
     semantic_profile = webshell_semantic_profile(path, text)
@@ -63,8 +68,8 @@ def build_webshell_candidate(path: Path, *, root: Path | None = None) -> Artifac
     suspicious_terms = sorted(set(suspicious_terms + list(semantic_profile.get("execution_primitives", []))))
     evidence_spans = webshell_evidence_spans(text, suspicious_terms)
     rule_sidecars = find_webshell_rule_sidecars(path)
-    iis_site_correlation = correlate_webshell_to_iis_config(root, path) if root else {"status": "not-evaluated", "matches": []}
-    web_log_correlation = correlate_webshell_to_web_logs(root, path) if root else {"status": "not-evaluated", "matches": []}
+    iis_site_correlation = correlate_webshell_to_iis_config(root, path)
+    web_log_correlation = correlate_webshell_to_web_logs(root, path)
     stat_result = path.stat()
     timeline_correlation = webshell_timeline_correlation(stat_result, web_log_correlation)
     source_hash = compute_sha256(path)
@@ -136,105 +141,11 @@ def webshell_report_citation_package(
     timeline_correlation: Mapping[str, object],
     risk_score: int,
 ) -> dict[str, object]:
-    evidence_refs: list[dict[str, object]] = []
-    for index, span in enumerate(evidence_spans[:10], start=1):
-        evidence_refs.append(
-            {
-                "kind": "source-code-span",
-                "ref_id": f"webshell-span-{index}",
-                "source_sha256": source_hash,
-                "term": str(span.get("term") or "")[:120],
-                "line_number": span.get("line_number"),
-                "column": span.get("column"),
-                "text_offset": span.get("text_offset"),
-                "line_sha256": span.get("line_sha256", ""),
-                "source_viewer_locator": {
-                    "viewer": "text-line-offset",
-                    "line_number": span.get("line_number"),
-                    "column": span.get("column"),
-                    "text_offset": span.get("text_offset"),
-                },
-                "citation_text": (
-                    f"{path.name}:L{span.get('line_number')}:"
-                    f"C{span.get('column')} term={str(span.get('term') or '')[:80]}"
-                ),
-            }
-        )
-    for sidecar_index, sidecar in enumerate(rule_sidecars[:5], start=1):
-        matches = sidecar.get("matches") if isinstance(sidecar.get("matches"), list) else []
-        sidecar_hashes = sidecar.get("sidecar_hashes") if isinstance(sidecar.get("sidecar_hashes"), Mapping) else {}
-        for match_index, match in enumerate(matches[:10], start=1):
-            if not isinstance(match, Mapping):
-                continue
-            evidence_refs.append(
-                {
-                    "kind": "external-rule-sidecar",
-                    "ref_id": f"webshell-rule-{sidecar_index}-{match_index}",
-                    "rule": str(match.get("rule") or "")[:160],
-                    "rule_sha256": str(match.get("rule_sha256") or ""),
-                    "severity": str(match.get("severity") or "")[:80],
-                    "tags": match.get("tags", []),
-                    "sidecar_path": sidecar.get("path", ""),
-                    "sidecar_sha256": sidecar_hashes.get("sha256", ""),
-                    "validation_status": sidecar.get("validation_status", ""),
-                    "source_viewer_locator": {
-                        "viewer": "rule-sidecar-json",
-                        "match_index": match_index - 1,
-                    },
-                }
-            )
-    iis_matches = iis_site_correlation.get("matches") if isinstance(iis_site_correlation.get("matches"), list) else []
-    if iis_matches:
-        match = iis_matches[0]
-        if isinstance(match, Mapping):
-            evidence_refs.append(
-                {
-                    "kind": "iis-site-correlation",
-                    "ref_id": "webshell-iis-site-1",
-                    "site_name": match.get("site_name", ""),
-                    "application_pool": match.get("application_pool", ""),
-                    "relative_webshell_path": match.get("relative_webshell_path", ""),
-                    "config_path": match.get("config_path", ""),
-                    "config_sha256": match.get("config_sha256", ""),
-                    "match_basis": match.get("match_basis", ""),
-                    "source_viewer_locator": {
-                        "viewer": "iis-applicationhost-config",
-                        "site_name": match.get("site_name", ""),
-                        "application_path": match.get("application_path", ""),
-                    },
-                }
-            )
-    if web_log_correlation.get("status") == "matched":
-        evidence_refs.append(
-            {
-                "kind": "web-log-correlation",
-                "ref_id": "webshell-web-log-summary",
-                "matched_request_count": web_log_correlation.get("matched_request_count", 0),
-                "suspicious_request_count": web_log_correlation.get("suspicious_request_count", 0),
-                "first_seen": web_log_correlation.get("first_seen"),
-                "last_seen": web_log_correlation.get("last_seen"),
-                "source_ips": web_log_correlation.get("source_ips", []),
-                "source_viewer_locator": {
-                    "viewer": "web-log-correlation",
-                    "match_count": web_log_correlation.get("matched_request_count", 0),
-                },
-            }
-        )
-    if timeline_correlation.get("relation") and timeline_correlation.get("relation") != "log-correlation-not-available":
-        evidence_refs.append(
-            {
-                "kind": "filesystem-log-timeline",
-                "ref_id": "webshell-timeline-1",
-                "relation": timeline_correlation.get("relation"),
-                "source_modified_at": timeline_correlation.get("source_modified_at"),
-                "first_log_seen": timeline_correlation.get("first_log_seen"),
-                "seconds_from_modified_to_first_log": timeline_correlation.get("seconds_from_modified_to_first_log"),
-                "source_viewer_locator": {
-                    "viewer": "timeline",
-                    "basis": "source-mtime-to-web-log-first-seen",
-                },
-            }
-        )
+    evidence_refs = [
+        *webshell_span_refs(path, source_hash, evidence_spans),
+        *webshell_rule_sidecar_refs(rule_sidecars),
+        *webshell_correlation_refs(iis_site_correlation, web_log_correlation, timeline_correlation),
+    ]
     package: dict[str, object] = {
         "manifest_version": "webshell-report-citation-package-v1",
         "artifact_type": "webshell-source-candidate",
@@ -271,10 +182,126 @@ def webshell_report_citation_package(
             ],
         },
     }
-    package["manifest_sha256"] = stable_windows_system_json_sha256(
-        {key: value for key, value in package.items() if key != "manifest_sha256"}
-    )
+    package["manifest_sha256"] = stable_windows_system_json_sha256(package)
     return package
+
+
+def webshell_span_refs(
+    path: Path, source_hash: str, evidence_spans: Sequence[Mapping[str, object]]
+) -> list[dict[str, object]]:
+    return [
+        {
+            "kind": "source-code-span",
+            "ref_id": f"webshell-span-{index}",
+            "source_sha256": source_hash,
+            "term": str(span.get("term") or "")[:120],
+            "line_number": span.get("line_number"),
+            "column": span.get("column"),
+            "text_offset": span.get("text_offset"),
+            "line_sha256": span.get("line_sha256", ""),
+            "source_viewer_locator": {
+                "viewer": "text-line-offset",
+                "line_number": span.get("line_number"),
+                "column": span.get("column"),
+                "text_offset": span.get("text_offset"),
+            },
+            "citation_text": (
+                f"{path.name}:L{span.get('line_number')}:"
+                f"C{span.get('column')} term={str(span.get('term') or '')[:80]}"
+            ),
+        }
+        for index, span in enumerate(evidence_spans[:10], start=1)
+    ]
+
+
+def webshell_rule_sidecar_refs(rule_sidecars: Sequence[Mapping[str, object]]) -> list[dict[str, object]]:
+    refs: list[dict[str, object]] = []
+    for sidecar_index, sidecar in enumerate(rule_sidecars[:5], start=1):
+        matches = sidecar.get("matches") if isinstance(sidecar.get("matches"), list) else []
+        sidecar_hashes = mapping_field(sidecar, "sidecar_hashes")
+        for match_index, match in enumerate(matches[:10], start=1):
+            if not isinstance(match, Mapping):
+                continue
+            refs.append(
+                {
+                    "kind": "external-rule-sidecar",
+                    "ref_id": f"webshell-rule-{sidecar_index}-{match_index}",
+                    "rule": str(match.get("rule") or "")[:160],
+                    "rule_sha256": str(match.get("rule_sha256") or ""),
+                    "severity": str(match.get("severity") or "")[:80],
+                    "tags": match.get("tags", []),
+                    "sidecar_path": sidecar.get("path", ""),
+                    "sidecar_sha256": sidecar_hashes.get("sha256", ""),
+                    "validation_status": sidecar.get("validation_status", ""),
+                    "source_viewer_locator": {
+                        "viewer": "rule-sidecar-json",
+                        "match_index": match_index - 1,
+                    },
+                }
+            )
+    return refs
+
+
+def webshell_correlation_refs(
+    iis_site_correlation: Mapping[str, object],
+    web_log_correlation: Mapping[str, object],
+    timeline_correlation: Mapping[str, object],
+) -> list[dict[str, object]]:
+    """References for the first matching IIS site, the matching requests and the file/log order."""
+    refs: list[dict[str, object]] = []
+    iis_matches = iis_site_correlation.get("matches") if isinstance(iis_site_correlation.get("matches"), list) else []
+    if iis_matches:
+        match = iis_matches[0]
+        if isinstance(match, Mapping):
+            refs.append(
+                {
+                    "kind": "iis-site-correlation",
+                    "ref_id": "webshell-iis-site-1",
+                    "site_name": match.get("site_name", ""),
+                    "application_pool": match.get("application_pool", ""),
+                    "relative_webshell_path": match.get("relative_webshell_path", ""),
+                    "config_path": match.get("config_path", ""),
+                    "config_sha256": match.get("config_sha256", ""),
+                    "match_basis": match.get("match_basis", ""),
+                    "source_viewer_locator": {
+                        "viewer": "iis-applicationhost-config",
+                        "site_name": match.get("site_name", ""),
+                        "application_path": match.get("application_path", ""),
+                    },
+                }
+            )
+    if web_log_correlation.get("status") == "matched":
+        refs.append(
+            {
+                "kind": "web-log-correlation",
+                "ref_id": "webshell-web-log-summary",
+                "matched_request_count": web_log_correlation.get("matched_request_count", 0),
+                "suspicious_request_count": web_log_correlation.get("suspicious_request_count", 0),
+                "first_seen": web_log_correlation.get("first_seen"),
+                "last_seen": web_log_correlation.get("last_seen"),
+                "source_ips": web_log_correlation.get("source_ips", []),
+                "source_viewer_locator": {
+                    "viewer": "web-log-correlation",
+                    "match_count": web_log_correlation.get("matched_request_count", 0),
+                },
+            }
+        )
+    if timeline_correlation.get("relation") and timeline_correlation.get("relation") != "log-correlation-not-available":
+        refs.append(
+            {
+                "kind": "filesystem-log-timeline",
+                "ref_id": "webshell-timeline-1",
+                "relation": timeline_correlation.get("relation"),
+                "source_modified_at": timeline_correlation.get("source_modified_at"),
+                "first_log_seen": timeline_correlation.get("first_log_seen"),
+                "seconds_from_modified_to_first_log": timeline_correlation.get("seconds_from_modified_to_first_log"),
+                "source_viewer_locator": {
+                    "viewer": "timeline",
+                    "basis": "source-mtime-to-web-log-first-seen",
+                },
+            }
+        )
+    return refs
 
 
 def find_webshell_rule_sidecars(path: Path) -> list[dict[str, object]]:
@@ -340,7 +367,7 @@ def normalize_webshell_rule_matches(payload: Mapping[str, object], *, limit: int
             continue
         rule_name = str(raw_match.get("rule") or raw_match.get("rule_name") or raw_match.get("name") or "")[:160]
         tags = raw_match.get("tags") if isinstance(raw_match.get("tags"), Sequence) and not isinstance(raw_match.get("tags"), (str, bytes, bytearray)) else []
-        meta = raw_match.get("meta") if isinstance(raw_match.get("meta"), Mapping) else {}
+        meta = mapping_field(raw_match, "meta")
         matches.append(
             {
                 "rule": rule_name,
@@ -415,11 +442,11 @@ def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80
     scanned_logs = 0
     for log_path in sorted_evidence_files(root):
         if scanned_logs >= max_logs:
-            continue
-        lowered = str(log_path).lower()
-        if log_path.suffix.lower() not in {".log", ".txt"} or not any(token in lowered for token in ("inetpub", "logfiles", "apache", "nginx")):
+            break
+        if not is_web_server_log_path(log_path):
             continue
         scanned_logs += 1
+        log_sha256 = ""
         text = preview_text(log_path, limit=20_000)
         parsed_log = parse_web_server_log_lines([line for line in text.splitlines() if line.strip()])
         rows = parsed_log.get("row_samples") if isinstance(parsed_log.get("row_samples"), list) else []
@@ -443,10 +470,11 @@ def correlate_webshell_to_web_logs(root: Path, path: Path, *, max_logs: int = 80
             risk_flags = suspicion.get("risk_flags") if isinstance(suspicion.get("risk_flags"), list) else []
             if risk_flags:
                 suspicious_count += 1
+            log_sha256 = log_sha256 or compute_sha256(log_path)
             matches.append(
                 {
                     "log_path": str(log_path.resolve()),
-                    "log_sha256": compute_sha256(log_path),
+                    "log_sha256": log_sha256,
                     "log_format": parsed_log.get("format", "unknown"),
                     "method": row.get("cs-method") or row.get("method") or "",
                     "status": row.get("sc-status") or row.get("status") or "",

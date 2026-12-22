@@ -18,6 +18,8 @@ from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
 from .values import preview_text, source_details
 
+WEB_SOURCE_SUFFIXES = {".asp", ".aspx", ".ashx", ".asmx", ".php", ".jsp", ".jspx", ".cshtml"}
+
 
 def parse_web_server_log_lines(lines: list[str], *, max_rows: int = 200) -> dict[str, object]:
     fields: list[str] = []
@@ -109,13 +111,13 @@ def parse_json_web_log_line(line: str) -> dict[str, str] | None:
         return None
     if not isinstance(payload, dict):
         return None
-    uri = first_json_log_value(payload, "uri", "request_uri", "path", "url", "request")
-    method = first_json_log_value(payload, "method", "request_method", "http_method")
-    status = first_json_log_value(payload, "status", "status_code", "response_status")
-    timestamp = first_json_log_value(payload, "time", "timestamp", "@timestamp", "time_iso8601", "datetime")
-    remote = first_json_log_value(payload, "remote", "remote_addr", "client_ip", "source_ip", "ip")
-    user_agent = first_json_log_value(payload, "user_agent", "http_user_agent", "agent")
-    referer = first_json_log_value(payload, "referer", "http_referer", "referrer")
+    uri = first_log_value(payload, "uri", "request_uri", "path", "url", "request")
+    method = first_log_value(payload, "method", "request_method", "http_method")
+    status = first_log_value(payload, "status", "status_code", "response_status")
+    timestamp = first_log_value(payload, "time", "timestamp", "@timestamp", "time_iso8601", "datetime")
+    remote = first_log_value(payload, "remote", "remote_addr", "client_ip", "source_ip", "ip")
+    user_agent = first_log_value(payload, "user_agent", "http_user_agent", "agent")
+    referer = first_log_value(payload, "referer", "http_referer", "referrer")
     if not any((uri, method, status, timestamp, remote)):
         return None
     return {
@@ -130,7 +132,7 @@ def parse_json_web_log_line(line: str) -> dict[str, str] | None:
     }
 
 
-def first_json_log_value(payload: Mapping[str, object], *keys: str) -> str:
+def first_log_value(payload: Mapping[str, object], *keys: str) -> str:
     for key in keys:
         value = payload.get(key)
         if value not in (None, ""):
@@ -156,14 +158,14 @@ def parse_key_value_web_log_line(line: str) -> dict[str, str] | None:
             pairs[key] = value
     if len(pairs) < 2:
         return None
-    uri = first_key_value_log_value(pairs, "uri", "request_uri", "path", "url", "request", "cs_uri_stem")
-    method = first_key_value_log_value(pairs, "method", "request_method", "http_method", "cs_method")
-    status = first_key_value_log_value(pairs, "status", "status_code", "response_status", "sc_status")
-    timestamp = first_key_value_log_value(pairs, "time", "ts", "timestamp", "datetime", "time_iso8601", "@timestamp")
-    remote = first_key_value_log_value(pairs, "remote", "remote_addr", "client_ip", "source_ip", "src", "ip", "c_ip")
-    user_agent = first_key_value_log_value(pairs, "user_agent", "ua", "agent", "http_user_agent")
-    referer = first_key_value_log_value(pairs, "referer", "referrer", "http_referer")
-    query = first_key_value_log_value(pairs, "query", "cs_uri_query")
+    uri = first_log_value(pairs, "uri", "request_uri", "path", "url", "request", "cs_uri_stem")
+    method = first_log_value(pairs, "method", "request_method", "http_method", "cs_method")
+    status = first_log_value(pairs, "status", "status_code", "response_status", "sc_status")
+    timestamp = first_log_value(pairs, "time", "ts", "timestamp", "datetime", "time_iso8601", "@timestamp")
+    remote = first_log_value(pairs, "remote", "remote_addr", "client_ip", "source_ip", "src", "ip", "c_ip")
+    user_agent = first_log_value(pairs, "user_agent", "ua", "agent", "http_user_agent")
+    referer = first_log_value(pairs, "referer", "referrer", "http_referer")
+    query = first_log_value(pairs, "query", "cs_uri_query")
     if not any((uri, method, status, timestamp, remote)):
         return None
     return {
@@ -178,14 +180,6 @@ def parse_key_value_web_log_line(line: str) -> dict[str, str] | None:
         "key_value_log": "true",
         "raw_key_count": str(len(pairs)),
     }
-
-
-def first_key_value_log_value(payload: Mapping[str, str], *keys: str) -> str:
-    for key in keys:
-        value = payload.get(key)
-        if value not in (None, ""):
-            return str(value)
-    return ""
 
 
 WEB_REQUEST_SUSPICIOUS_TOKENS = (
@@ -249,7 +243,7 @@ def normalize_web_log_time(row: Mapping[str, str]) -> dict[str, object]:
 def web_log_timeline_sample(row: Mapping[str, str], uri: str, time_profile: Mapping[str, object]) -> dict[str, object]:
     method = row.get("cs-method") or row.get("method") or ""
     status = row.get("sc-status") or row.get("status") or ""
-    source_ip = row.get("c-ip") or row.get("remote") or row.get("remote_addr") or row.get("client_ip") or row.get("source_ip") or ""
+    source_ip = web_log_source_ip(row)
     row_material = {
         "time": time_profile.get("raw"),
         "method": method,
@@ -277,7 +271,7 @@ def web_log_timeline_sample(row: Mapping[str, str], uri: str, time_profile: Mapp
     }
 
 
-def web_request_suspicion_profile(row: Mapping[str, str], uri: str, *, time_profile: Mapping[str, object] | None = None) -> dict[str, object]:
+def web_request_suspicion_profile(row: Mapping[str, str], uri: str, *, time_profile: Mapping[str, object]) -> dict[str, object]:
     decoded_uri = decode_url_for_triage(uri)
     decoded_query = decode_url_for_triage(row.get("cs-uri-query", ""))
     haystack = " ".join(
@@ -295,7 +289,6 @@ def web_request_suspicion_profile(row: Mapping[str, str], uri: str, *, time_prof
     query_keys = extract_query_keys(uri)
     method = row.get("cs-method") or row.get("method") or ""
     status = row.get("sc-status") or row.get("status") or ""
-    current_time_profile = time_profile or normalize_web_log_time(row)
     return {
         "method": method,
         "status": status,
@@ -307,13 +300,13 @@ def web_request_suspicion_profile(row: Mapping[str, str], uri: str, *, time_prof
         "query_keys": query_keys,
         "risk_flags": flags,
         "risk_score": min(100, len(flags) * 20 + (10 if method.upper() == "POST" else 0)),
-        "source_ip": row.get("c-ip") or row.get("remote") or row.get("remote_addr") or row.get("client_ip") or row.get("source_ip") or "",
-        "time": current_time_profile.get("raw"),
-        "normalized_time": current_time_profile.get("iso8601"),
-        "time_parse_status": current_time_profile.get("parse_status"),
+        "source_ip": web_log_source_ip(row),
+        "time": time_profile.get("raw"),
+        "normalized_time": time_profile.get("iso8601"),
+        "time_parse_status": time_profile.get("parse_status"),
         **(
-            {"local_time": current_time_profile["local_time"], "timezone": current_time_profile.get("timezone")}
-            if current_time_profile.get("local_time")
+            {"local_time": time_profile["local_time"], "timezone": time_profile.get("timezone")}
+            if time_profile.get("local_time")
             else {}
         ),
     }
@@ -351,25 +344,24 @@ def extract_query_keys(uri: str, *, limit: int = 25) -> list[str]:
 def correlate_web_requests_to_files(root: Path, parsed_log: Mapping[str, object]) -> dict[str, object]:
     uri_samples = parsed_log.get("uri_samples") if isinstance(parsed_log.get("uri_samples"), list) else []
     basename_sources = web_request_basename_sources(uri_samples)
-    basenames = set(basename_sources)
     matches: list[dict[str, object]] = []
-    if basenames:
+    if basename_sources:
         for candidate in sorted_evidence_files(root):
             if len(matches) >= 50:
                 break
-            if candidate.name.lower() not in basenames:
+            basename_source = basename_sources.get(candidate.name.lower())
+            if basename_source is None:
                 continue
-            basename_source = basename_sources.get(candidate.name.lower(), {})
             matches.append(
                 {
                     "request_basename": candidate.name,
-                    "request_basename_source": basename_source.get("source", "raw"),
-                    "request_uri_sample": basename_source.get("uri", ""),
-                    "request_decoded_uri_sample": basename_source.get("decoded_uri", ""),
+                    "request_basename_source": basename_source["source"],
+                    "request_uri_sample": basename_source["uri"],
+                    "request_decoded_uri_sample": basename_source["decoded_uri"],
                     "source_path": str(candidate.resolve()),
                     "source_sha256": compute_sha256(candidate),
                     "extension": candidate.suffix.lower(),
-                    "webshell_extension": candidate.suffix.lower() in {".asp", ".aspx", ".ashx", ".asmx", ".php", ".jsp", ".jspx", ".cshtml"},
+                    "webshell_extension": candidate.suffix.lower() in WEB_SOURCE_SUFFIXES,
                 }
             )
     return {
@@ -394,6 +386,13 @@ def web_request_basename_sources(uri_samples: Sequence[object]) -> dict[str, dic
                     "decoded_uri": decoded_uri[:500],
                 }
     return sources
+
+
+def is_web_server_log_path(path: Path) -> bool:
+    if path.suffix.lower() not in {".log", ".txt"}:
+        return False
+    lowered = str(path).lower()
+    return any(token in lowered for token in ("inetpub", "logfiles", "apache", "nginx"))
 
 
 def web_log_source_ip(row: Mapping[str, str]) -> str:

@@ -19,7 +19,7 @@ from .strings import (
     regex_candidates,
     unique_strings,
 )
-from .values import source_details, unique_preserve_order
+from .values import source_details
 
 SPOOLER_SCAN_LIMIT = 2 * 1024 * 1024
 PRINT_DOCUMENT_SUFFIXES = {
@@ -224,7 +224,7 @@ def print_user_name_candidates(strings: Sequence[str], path_candidates: Sequence
 
 def print_spooler_risk_flags(
     profile: Mapping[str, object],
-    companion_profile: Mapping[str, object] | None = None,
+    companion_profile: Mapping[str, object],
 ) -> list[str]:
     flags = ["possible-printed-document"]
     if profile.get("document_name_candidates"):
@@ -233,7 +233,5 @@ def print_spooler_risk_flags(
         flags.append("printer-name-candidate")
     if profile.get("user_name_candidates"):
         flags.append("print-owner-candidate")
-    pair_status = str((companion_profile or {}).get("pair_status") or "")
-    if pair_status:
-        flags.append(pair_status)
-    return unique_preserve_order(flags)
+    flags.append(str(companion_profile["pair_status"]))
+    return flags

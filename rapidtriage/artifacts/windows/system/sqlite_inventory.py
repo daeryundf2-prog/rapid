@@ -12,6 +12,7 @@ from pathlib import Path
 from ....core.sqlite_snapshot import sqlite_snapshot_reference
 from ..._shared import read_prefix
 from ..common import open_sqlite_snapshot
+from .values import mapping_field
 
 
 def sqlite_schema_inventory(path: Path, *, max_tables: int = 40, max_columns: int = 80) -> dict[str, object]:
@@ -160,7 +161,7 @@ def sqlite_semantic_summary(tables: list[dict[str, object]]) -> dict[str, object
     time_column_count = 0
     timeline_candidate_count = 0
     for table in tables:
-        profile = table.get("semantic_profile") if isinstance(table.get("semantic_profile"), Mapping) else {}
+        profile = mapping_field(table, "semantic_profile")
         family = str(profile.get("family") or "unknown")
         families[family] = families.get(family, 0) + 1
         app_column_count += len(profile.get("app_columns", [])) if isinstance(profile.get("app_columns"), list) else 0

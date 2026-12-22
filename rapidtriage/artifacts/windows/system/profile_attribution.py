@@ -27,7 +27,7 @@ def windows_user_profile_attribution(path: Path, *, root: Path | None = None) ->
             profile_root = root / Path(*parts[: index + 2]) if root is not None else Path(*parts[: index + 2])
             return {
                 "profile_name": user_name,
-                "profile_root": str(profile_root) if index + 2 > 0 else "",
+                "profile_root": str(profile_root),
                 "relative_path": str(Path(*relative_parts)) if relative_parts else "",
                 "attribution_basis": "path-under-users-profile",
                 "sid_candidates": sid_candidates,

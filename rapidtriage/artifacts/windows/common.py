@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import datetime as dt
-import sqlite3
 from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 
-from ...core.sqlite_snapshot import open_sqlite_snapshot as _open_sqlite_snapshot
+from ...core.sqlite_snapshot import (
+    open_sqlite_snapshot,  # noqa: F401 - re-exported for artifact modules.
+)
 from ..review import (
     build_forensic_review,  # noqa: F401 - re-exported for Windows artifact modules.
 )
@@ -26,14 +26,6 @@ def iter_windows_user_homes(root: Path) -> Iterator[Path]:
 
     if (root / "AppData").is_dir() or (root / "Application Data").is_dir():
         yield root
-
-
-@contextmanager
-def open_sqlite_snapshot(
-    path: Path, *, provenance: dict[str, object] | None = None
-) -> Iterator[sqlite3.Connection]:
-    with _open_sqlite_snapshot(path, provenance=provenance) as connection:
-        yield connection
 
 
 def isoformat_from_timestamp(timestamp: float | None) -> str | None:

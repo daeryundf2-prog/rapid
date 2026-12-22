@@ -12,7 +12,7 @@ from ....core.models import ArtifactRecord
 from ..._walk import sorted_evidence_files
 from ..common import isoformat_from_timestamp
 from .constants import PROVIDER_NAME
-from .values import source_details
+from .values import mapping_field, source_details
 
 # Listed SetupAPI devices/entries per row; totals are always counted in full.
 SETUPAPI_DEVICE_SAMPLE_LIMIT = 100
@@ -150,10 +150,11 @@ def parse_setupapi_usb_entries(path: Path, scanned: list[int] | None = None) -> 
         device_match = USB_DEVICE_RE.search(line)
         if not device_match:
             continue
+        device_id = device_match.group(0).rstrip(".,);]")
         entry: dict[str, object] = {
             "line_number": line_number,
-            "device_id": device_match.group(0).rstrip(".,);]"),
-            "device_profile": parse_usb_device_id(device_match.group(0).rstrip(".,);]")),
+            "device_id": device_id,
+            "device_profile": parse_usb_device_id(device_id),
             "timestamp_hint": "",
             "section_start": "",
             "section_end": "",
@@ -227,7 +228,7 @@ def setupapi_usb_review_profile(entries: Sequence[Mapping[str, object]]) -> dict
         timestamp = str(entry.get("timestamp_hint") or "")
         if timestamp:
             timestamps.append(timestamp)
-        profile = entry.get("device_profile") if isinstance(entry.get("device_profile"), Mapping) else {}
+        profile = mapping_field(entry, "device_profile")
         device_id = str(entry.get("device_id") or profile.get("normalized_device_id") or "")
         if not device_id:
             continue

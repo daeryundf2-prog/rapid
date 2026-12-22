@@ -27,14 +27,14 @@ def collect_windows_recall_artifacts(root: Path) -> Iterable[ArtifactRecord]:
     emitted = 0
     for path in sorted_evidence_files(root):
         if emitted >= 2000:
-            continue
+            break
         role = windows_recall_path_role(path)
         if not role:
             continue
         emitted += 1
         if role == "database":
             yield build_windows_recall_database_record(root, path)
-        elif role == "snapshot":
+        else:
             yield build_windows_recall_snapshot_record(root, path)
 
 

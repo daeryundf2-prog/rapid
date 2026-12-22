@@ -323,33 +323,38 @@ def parse_minidump_header(data: bytes) -> dict[str, object]:
             result["minidump_thread_count"] = read_u32_le(data, rva)
         elif stream_type == 4 and size >= 4:
             count = read_u32_le(data, rva)
-            modules: list[dict[str, object]] = []
-            for module_index in range(min(count, MINIDUMP_MAX_MODULES)):
-                base = rva + 4 + module_index * 108
-                if base + 108 > len(data):
-                    break
-                version_ms = read_u32_le(data, base + 24 + 8)
-                version_ls = read_u32_le(data, base + 24 + 12)
-                stamp = read_u32_le(data, base + 16)
-                modules.append(
-                    {
-                        "name": read_minidump_string(data, read_u32_le(data, base + 20)),
-                        "base_of_image": f"0x{int.from_bytes(data[base : base + 8], 'little'):016X}",
-                        "size_of_image": read_u32_le(data, base + 8),
-                        "checksum": read_u32_le(data, base + 12),
-                        # PE TimeDateStamp; reproducible Windows builds store a hash here, not a time.
-                        "time_date_stamp": stamp,
-                        "file_version": (
-                            f"{version_ms >> 16}.{version_ms & 0xFFFF}.{version_ls >> 16}.{version_ls & 0xFFFF}"
-                            if read_u32_le(data, base + 24) == 0xFEEF04BD
-                            else ""
-                        ),
-                    }
-                )
+            modules = minidump_modules(data, rva + 4, min(count, MINIDUMP_MAX_MODULES))
             result["minidump_module_count"] = count
             result["minidump_modules"] = modules
             result["minidump_modules_truncated"] = count > len(modules)
     return result
+
+
+def minidump_modules(data: bytes, offset: int, count: int) -> list[dict[str, object]]:
+    """MINIDUMP_MODULE entries (108 bytes each) that lie inside ``data``."""
+    modules: list[dict[str, object]] = []
+    for index in range(count):
+        base = offset + index * 108
+        if base + 108 > len(data):
+            break
+        version_ms = read_u32_le(data, base + 24 + 8)
+        version_ls = read_u32_le(data, base + 24 + 12)
+        modules.append(
+            {
+                "name": read_minidump_string(data, read_u32_le(data, base + 20)),
+                "base_of_image": f"0x{int.from_bytes(data[base : base + 8], 'little'):016X}",
+                "size_of_image": read_u32_le(data, base + 8),
+                "checksum": read_u32_le(data, base + 12),
+                # PE TimeDateStamp; reproducible Windows builds store a hash here, not a time.
+                "time_date_stamp": read_u32_le(data, base + 16),
+                "file_version": (
+                    f"{version_ms >> 16}.{version_ms & 0xFFFF}.{version_ls >> 16}.{version_ls & 0xFFFF}"
+                    if read_u32_le(data, base + 24) == 0xFEEF04BD
+                    else ""
+                ),
+            }
+        )
+    return modules
 
 
 def read_minidump_string(data: bytes, rva: int) -> str:
