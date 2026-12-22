@@ -153,7 +153,7 @@ function RunProgress({ run }: { run: RunWithProgress }) {
   const [staleHead, ...staleAge] = stale.split(" · ");
 
   // WHY: the run ID and 오류 0 are processing details, not evidence; the ID stays in the tooltip and the 처리 stage, and 오류 n appears only when n > 0.
-  // WHY: the bar folds lower-priority facts first (shell.css) so the run's 수집 status, 오류 n and its action stay on it at every width.
+  // WHY: the bar folds lower-priority facts first (statusbar.css) so the run's 수집 status, 오류 n and its action stay on it at every width.
   return (
     <div className="status-run" data-testid="status-run">
       <span className="status-group" title={`처리 작업 ${run.run_id}`}>
