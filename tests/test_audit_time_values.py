@@ -10,6 +10,7 @@ from contextlib import closing
 from pathlib import Path
 
 from rapidtriage.artifacts.macos import MacOsSystemArtifactsProvider
+from rapidtriage.artifacts.windows.browser.ai_export_rows import ai_export_timestamp
 from rapidtriage.artifacts.windows.browser.chromium_profile import (
     collect_chromium_profile_rows,
 )
@@ -126,6 +127,15 @@ class FirefoxDownloadTests(TempCase):
         rows = collect_firefox_profile_rows(provider="p", user="kim", profile="x.default", places_path=self.root / "places.sqlite")
         times = [(row.details["started_at"], row.details["ended_at"]) for row in rows if row.artifact_type == "browser-download"]
         self.assertEqual(times, [("2023-11-14T22:13:20+00:00", "2023-11-14T22:13:25+00:00"), ("2023-11-14T22:13:22+00:00", None)])
+
+
+class EpochUnitTests(TempCase):
+    def test_ai_export_milliseconds(self) -> None:
+        """ECMA-262 ``Date.now()`` / ``getTime()`` is ms since 1970; a value of 0 is no time and the next key is read."""
+        for value in ({"createdAt": UNIX_S * 1000 + 123}, {"createdAt": f"{UNIX_S * 1000 + 123}"}, {"create_time": 0, "updated_at": UNIX_S + 0.123}):
+            with self.subTest(value=value):
+                self.assertEqual(ai_export_timestamp(value), "2023-11-14T22:13:20.123000+00:00")
+        self.assertEqual(ai_export_timestamp({"create_time": UNIX_S}), "2023-11-14T22:13:20+00:00")
 
 
 if __name__ == "__main__":
