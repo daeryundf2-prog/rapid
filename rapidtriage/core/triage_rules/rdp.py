@@ -113,14 +113,14 @@ class PairingMismatch(Rule):
 
 @register("rdp.session_hijack")
 class SessionHijack(Rule):
-    """4778 / LSM 25 reconnect from an address other than the account's preceding RDP logon."""
+    """4778 / LSM 25 reconnect from an address other than the account's preceding RDP logon on that computer."""
 
     selector = EVENTLOG
 
     def __init__(self, params=None) -> None:
         super().__init__(params)
-        self.logons: dict[str, list[tuple[dt.datetime, str]]] = defaultdict(list)
-        self.reconnects: list[tuple[dt.datetime, RowRef, str, str, str]] = []
+        self.logons: dict[tuple[str, str], list[tuple[dt.datetime, str]]] = defaultdict(list)
+        self.reconnects: list[tuple[dt.datetime, RowRef, tuple[str, str], str, str]] = []
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         event_id = row.event_id()
@@ -132,22 +132,22 @@ class SessionHijack(Rule):
             ip = logon_ip(row) if event_id == "4624" else rdp_ip(row)
             user = _user_part(target_user(row)) if event_id == "4624" else rdp_user(row)
             if ip and user:
-                self.logons[user].append((moment, ip))
+                self.logons[row.text("computer").lower(), user].append((moment, ip))
         elif event_id == "4778" or (event_id == "25" and channel == LSM_CHANNEL):
             ip = rdp_ip(row)
             user = rdp_user(row)
             if ip and user:
-                self.reconnects.append((moment, row.ref, user, ip, event_id))
+                self.reconnects.append((moment, row.ref, (row.text("computer").lower(), user), ip, event_id))
         return None
 
     def finalize(self, ctx: FlagContext) -> Iterator[tuple[RowRef, RuleResult]]:
         for items in self.logons.values():
             items.sort()
-        for moment, ref, user, ip, event_id in self.reconnects:
-            previous = [item for item in self.logons.get(user, ()) if item[0] <= moment]
+        for moment, ref, session, ip, event_id in self.reconnects:
+            previous = [item for item in self.logons.get(session, ()) if item[0] <= moment]
             if previous and previous[-1][1] != ip:
                 yield ref, RuleResult(
-                    evidence(event_id=event_id, user=user, reconnect_ip=ip, previous_logon_ip=previous[-1][1], previous_logon_at=previous[-1][0]),
+                    evidence(event_id=event_id, user=session[1], reconnect_ip=ip, previous_logon_ip=previous[-1][1], previous_logon_at=previous[-1][0]),
                     note="재연결 주소가 직전 RDP 로그온 주소와 다름",
                 )
 

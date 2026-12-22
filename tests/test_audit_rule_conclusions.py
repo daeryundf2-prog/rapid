@@ -408,6 +408,17 @@ RDP_LSM = ("Microsoft-Windows-TerminalServices-LocalSessionManager/Operational",
 
 
 class RemoteDesktopTests(unittest.TestCase):
+    def test_reconnect_is_compared_with_the_logon_on_the_same_computer(self) -> None:
+        """MS event 4778: the session belongs to the computer that logged it; a logon elsewhere is another session."""
+
+        def reconnect(ip: str) -> str:
+            return event_xml(4778, 3, 7200, [("AccountName", "kim"), ("ClientAddress", ip)], computer="SRV01")
+
+        logons = [logon(1, 0, ip="10.0.0.5", computer="SRV01"), logon(2, 3600, ip="10.0.0.99", computer="SRV02")]
+        self.assertNotIn("rdp.session_hijack", run_rows({"eventlog": collect_events([*logons, reconnect("10.0.0.5")])})[0])
+        flags, _ = run_rows({"eventlog": collect_events([*logons, reconnect("10.0.0.99")])})
+        self.assertEqual([flag["evidence"]["previous_logon_ip"] for flag in flags["rdp.session_hijack"]], ["10.0.0.5"])
+
     def test_credentials_for_another_server_are_not_the_rdp_logon(self) -> None:
         """MS event 4648: TargetServerName / TargetInfo name the server the credentials were used for (TERMSRV/host for RDP)."""
         client = event_xml(1024, 1, 0, [("Name", "Server Name"), ("Value", "srv01.corp.example"), ("CustomLevel", "Info")], source=RDP_CLIENT)
