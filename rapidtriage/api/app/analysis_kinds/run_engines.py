@@ -21,6 +21,7 @@ from ..analyses import (
     RunScope,
     analyses_root,
 )
+from ..helpers import run_source_filter
 from .base import _Options, iter_evidence_files
 
 # --- memory import --------------------------------------------------------------------
@@ -119,6 +120,7 @@ def run_search_index(ctx: AnalysisContext) -> None:
             hooks=hooks,
             domain_of=artifact_type_domain,
             load_state=ANALYSIS_RUNNER.load_state,
+            source_allowed=run_source_filter(ctx.scope.summary),
         )
     except IndexSwapFailed as exc:
         # The old index stays; ``summary.status = build-failed-swap`` feeds GET …/search/index.

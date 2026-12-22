@@ -96,6 +96,23 @@ class SearchApiTests(unittest.TestCase):
 
     # -- tests --------------------------------------------------------------
 
+    def test_index_build_under_server_roots_never_opens_a_document_outside_them(self) -> None:
+        secret = Path(self.temp.name) / "server-secret.txt"
+        secret.write_text("OUTSIDE7731", encoding="utf-8")
+        docs_path = Path(self.fixture["summary"]["outputs"]["docs"])
+        docs = json.loads(docs_path.read_text(encoding="utf-8"))
+        docs["candidates"].append({"path": str(secret), "kind": "txt", "text_status": "ok"})
+        docs_path.write_text(json.dumps(docs), encoding="utf-8")
+        roots = {
+            analyses.ANALYSIS_ROOTS_ENV: str(self.fixture["evidence"]), analyses.ANALYSIS_OUTPUT_ROOTS_ENV: str(self.run_dir),
+        }
+        with mock.patch.dict(os.environ, roots):
+            finished = self.build_index()
+            self.assertEqual(finished["summary"]["skipped"].get("doc-outside-allowed-roots"), 1, finished["summary"])
+            self.assertEqual(self.query("OUTSIDE7731")["page"]["total"], 0)
+        self.build_index()
+        self.assertEqual(self.query("OUTSIDE7731")["page"]["total"], 1)
+
     def test_requires_auth_token(self) -> None:
         anonymous = TestClient(self.app)
         self.assertEqual(anonymous.get(self.url("/search/index")).status_code, 401)
