@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import tempfile
 import unittest
@@ -12,6 +13,7 @@ from rapidtriage.artifacts.cloud import (
     cloud_core_accuracy_gates,
     normalize_cloud_audit,
 )
+from rapidtriage.artifacts.cloud.values import load_csv_rows, load_csv_rows_bytes
 from rapidtriage.cli import build_parser, main
 
 
@@ -405,6 +407,33 @@ class RapidTriageCloudExportTests(unittest.TestCase):
             self.assertEqual(details["csv_row_index"], 0)
             self.assertIn("provider-csv-row", details["risk_flags"])
             self.assertTrue(details["validation_checks"]["bounded_csv_row_parse"])
+
+    def test_csv_cells_beyond_the_header_stay_in_the_raw_row(self) -> None:
+        """RFC 4180 expects equal field counts; a longer row is damaged evidence, and its cells are shown."""
+        data = "CreationTime,Operation,UserId,ClientIP,ObjectId\n2026-05-01T03:00:00Z,FileAccessed,bob@example.com,198.51.100.8,/a.txt,extra,more\n"
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "m365-audit.csv").write_text(data, encoding="utf-8")
+            with zipfile.ZipFile(root / "m365-export.zip", "w") as archive:
+                archive.writestr("Takeout/archive_browser.html", "<html></html>")
+                archive.writestr("M365/Audit/UnifiedAuditLog.csv", data)
+            rows = [record.details for record in CloudExportProvider().collect(root) if record.artifact_type == "cloud-audit"]
+        self.assertEqual(sorted(row["source_format"] for row in rows), ["csv", "zip-csv-entry"])
+        for row in rows:
+            self.assertEqual((row["actor"], row["raw"]["csv_extra_fields"]), ("bob@example.com", ["extra", "more"]))
+
+    def test_csv_that_breaks_half_way_names_the_error_and_keeps_the_rows_before_it(self) -> None:
+        data = b"Operation,UserId\nFileAccessed,bob\n" + b"x" * (csv.field_size_limit() + 1) + b",eve\n"
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "audit.csv"
+            path.write_bytes(data)
+            for name, load in (("path", lambda **kw: load_csv_rows(path, limit=10, **kw)), ("bytes", lambda **kw: load_csv_rows_bytes(data, limit=10, **kw))):
+                with self.subTest(reader=name):
+                    errors: list[str] = []
+                    self.assertEqual(load(errors=errors), [{"Operation": "FileAccessed", "UserId": "bob"}])
+                    self.assertEqual(len(errors), 1)
+                    self.assertTrue(errors[0].startswith("csv: field larger than field limit"), errors)
+                    self.assertEqual(load(), [])
 
     def test_m365_unified_audit_csv_preserves_actor_operation_and_time_in_citation(self) -> None:
         with tempfile.TemporaryDirectory() as tmp_dir:

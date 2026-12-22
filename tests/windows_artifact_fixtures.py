@@ -784,7 +784,7 @@ def build_minimal_binxml_template_instance(command: str) -> bytes:
         + encoded_command
     )
     template_id = bytes.fromhex("00112233445566778899aabbccddeeff")
-    return b"\x0c\xb0" + template_id + len(template_body).to_bytes(4, "little") + template_body + value_spec
+    return b"\x0c\x00" + template_id + len(template_body).to_bytes(4, "little") + template_body + value_spec
 
 
 def build_minimal_binxml_fragment(strings: list[str]) -> bytes:
@@ -853,10 +853,12 @@ def _binxml_element_with_attributes(name: str, attributes: list[tuple[str, str]]
 
 
 def _binxml_element_with_raw_attributes(name: str, attributes: list[tuple[str, bytes]], children: list[bytes]) -> bytes:
+    attribute_list = b"".join(_binxml_attribute_raw(attribute_name, value) for attribute_name, value in attributes)
     return (
         b"\x41\xff\xff\x00\x00\x00\x00"
         + _binxml_name(name)
-        + b"".join(_binxml_attribute_raw(attribute_name, value) for attribute_name, value in attributes)
+        + len(attribute_list).to_bytes(4, "little")
+        + attribute_list
         + b"\x02"
         + b"".join(children)
         + b"\x04"

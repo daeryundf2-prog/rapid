@@ -23,8 +23,8 @@ const XML_PREVIEW_LIMIT: usize = 4000;
 enum TemplateNode {
     Elem(TemplateElement),
     Val(ValueRef),
-    /// Substitution index (its declared value type is not used for rendering).
-    Sub(u16),
+    /// Substitution index and whether it is optional (its declared value type is not used for rendering).
+    Sub(u16, bool),
     Instance(Arc<Vec<Item>>, i64, u32),
 }
 
@@ -192,8 +192,8 @@ impl ChunkDecoder {
         if depth >= MAX_DEPTH {
             return decode_err("nested BinXml too deep".to_string());
         }
-        let nested = match self.parse(offset, end, depth + 1, true) {
-            Ok((nodes, _)) => self.instantiate(&nodes, &[], depth + 1),
+        let nested = match self.parse(offset, end, depth + 1, true, false) {
+            Ok((nodes, _)) => self.instantiate(&nodes, &[], depth + 1, false),
             Err(error) => Err(error),
         };
         match nested {
@@ -217,6 +217,7 @@ impl ChunkDecoder {
         end: i64,
         depth: u32,
         stop_after_instance: bool,
+        in_template: bool,
     ) -> Res<(Vec<TemplateNode>, i64)> {
         let end = end.min(self.len());
         let mut stack = vec![TemplateElement::new(Arc::from(""))];
@@ -234,7 +235,11 @@ impl ChunkDecoder {
                 }
                 0x0F => pos += 4,
                 0x01 => {
-                    let (name, mut after) = self.name_reference(pos + 7)?;
+                    // WHY: MS-EVEN6 2.2.12 format: the dependency id is optional outside a template definition.
+                    // When it is there it says "no dependency"; else these bytes are the low half of the length.
+                    let has_dependency_id = in_template || self.u16_at(pos + 1)? == 0xFFFF;
+                    let (name, mut after) =
+                        self.name_reference(pos + if has_dependency_id { 7 } else { 5 })?;
                     if token & 0x40 != 0 {
                         after += 4;
                     }
@@ -323,7 +328,7 @@ impl ChunkDecoder {
                     }
                     let index = self.u16_at(pos + 1)? as u16;
                     debug_assert!(kind == 0x0D || kind == 0x0E);
-                    push_node(&mut stack, in_attr, TemplateNode::Sub(index));
+                    push_node(&mut stack, in_attr, TemplateNode::Sub(index, kind == 0x0E));
                     pos += 4;
                 }
             }
@@ -344,7 +349,7 @@ impl ChunkDecoder {
         if data_length <= 0 || body + data_length > self.len() {
             return decode_err(format!("template out of bounds @{template_offset}"));
         }
-        let (nodes, _) = self.parse(body, body + data_length, depth, false)?;
+        let (nodes, _) = self.parse(body, body + data_length, depth, false, true)?;
         let nodes = Arc::new(nodes);
         self.templates
             .insert(template_offset, (Arc::clone(&nodes), data_length));
@@ -376,7 +381,7 @@ impl ChunkDecoder {
             values.push(self.value(cursor, size, value_type, depth)?);
             cursor += size;
         }
-        let items = self.instantiate(&nodes, &values, depth)?;
+        let items = self.instantiate(&nodes, &values, depth, false)?;
         Ok((
             TemplateNode::Instance(Arc::new(items), template_offset, count as u32),
             cursor,
@@ -388,12 +393,13 @@ impl ChunkDecoder {
         nodes: &[TemplateNode],
         values: &[ValueRef],
         depth: u32,
+        inner: bool,
     ) -> Res<Vec<Item>> {
         self.nesting += 1;
         let result = if self.nesting > MAX_NESTING {
             Err(DecodeError::Unsupported("element-nesting-too-deep"))
         } else {
-            self.instantiate_nodes(nodes, values, depth)
+            self.instantiate_nodes(nodes, values, depth, inner)
         };
         self.nesting -= 1;
         result
@@ -404,6 +410,7 @@ impl ChunkDecoder {
         nodes: &[TemplateNode],
         values: &[ValueRef],
         depth: u32,
+        inner: bool,
     ) -> Res<Vec<Item>> {
         let mut output = Vec::with_capacity(nodes.len());
         for node in nodes {
@@ -414,11 +421,25 @@ impl ChunkDecoder {
                         attrs.push((Arc::clone(name), attribute));
                     }
                 }
-                let children = self.instantiate(&template.children, values, depth)?;
+                // WHY: format of MS-EVEN6 2.2.12.1 and 3.1.4.7.2, as wevtapi renders it: a NULL optional substitution
+                // leaves out the element around it. The dependency id alone does not, and the root of the record always stays.
+                let omitted = (inner || depth > 0)
+                    && template.children.iter().any(|part| match part {
+                        TemplateNode::Sub(index, true) => values
+                            .get(usize::from(*index))
+                            .is_some_and(|found| found.value_type == 0x00),
+                        _ => false,
+                    });
+                let children = if omitted {
+                    Vec::new()
+                } else {
+                    self.instantiate(&template.children, values, depth, true)?
+                };
                 output.push(Item::Elem(Arc::new(Element {
                     name: Arc::clone(&template.name),
                     attrs,
                     children,
+                    omitted,
                 })));
             } else {
                 resolve_into(node, values, &mut output);
@@ -438,7 +459,7 @@ impl ChunkDecoder {
         self.nesting = 0;
         let body_start = record_offset + RECORD_HEADER_SIZE;
         let body_end = record_offset + record_size - 4;
-        let (nodes, _) = self.parse(body_start, body_end, 0, true)?;
+        let (nodes, _) = self.parse(body_start, body_end, 0, true, false)?;
         let mut template_offsets = Vec::new();
         let mut substitution_count = 0u64;
         for node in &nodes {
@@ -447,7 +468,7 @@ impl ChunkDecoder {
                 substitution_count += u64::from(*count);
             }
         }
-        let items = self.instantiate(&nodes, &[], 0)?;
+        let items = self.instantiate(&nodes, &[], 0, false)?;
         let root = items
             .into_iter()
             .find_map(|item| match item {
@@ -490,7 +511,7 @@ fn attribute_value(parts: &[TemplateNode], values: &[ValueRef]) -> Option<ValueR
 
 fn resolve_into(node: &TemplateNode, values: &[ValueRef], output: &mut Vec<Item>) {
     match node {
-        TemplateNode::Sub(index) => {
+        TemplateNode::Sub(index, _) => {
             let Some(found) = values.get(usize::from(*index)) else {
                 return;
             };

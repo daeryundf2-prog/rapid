@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import re
 import sqlite3
@@ -315,7 +316,7 @@ def local_llm_jsonl_prompt_fragments(text: str) -> list[tuple[int, str]]:
     """
     fragments: list[tuple[int, str]] = []
     offset = 0
-    for line in text.splitlines(keepends=True):
+    for line in io.StringIO(text, newline=""):
         message = jsonl_role_message(line)
         if message:
             fragments.append((offset, message[:2000]))

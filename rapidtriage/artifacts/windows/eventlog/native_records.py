@@ -482,6 +482,8 @@ def native_evtx_decoded_parts(decoded: Mapping[str, object], *, render_xml: bool
             }
         )
     for item in sequence:
+        if item.get("omitted"):
+            continue
         value_fields.append(
             {
                 "element": str(item.get("name") or ""),
@@ -493,6 +495,8 @@ def native_evtx_decoded_parts(decoded: Mapping[str, object], *, render_xml: bool
         )
     values_by_name: dict[str, list[str]] = {}
     for item in sequence:
+        if item.get("omitted"):
+            continue
         values_by_name.setdefault(str(item.get("name") or ""), []).append(str(item.get("value") or ""))
     user_data_fields = {f"UserData.{key}": value for key, value in event_data.items()} if source == "UserData" else {}
     root = decoded.get("root")

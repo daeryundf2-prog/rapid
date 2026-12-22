@@ -50,13 +50,13 @@ def build_search_row_candidates(pivots: Mapping[str, object], *, limit: int = 50
     if page_rows or len(rows) >= limit:
         return rows[:limit]
     for index, item_path in enumerate(paths[:limit]):
-        content = contents[index] if index < len(contents) else (contents[0] if contents else "")
+        content = contents[index] if index < len(contents) else ""
         url = urls[index] if index < len(urls) else ""
         add_search_row_candidate(rows, seen, item_path, url, content, "path-content-url-position-correlation")
         if len(rows) >= limit:
             return rows
     for index, url in enumerate(urls[:limit]):
-        content = contents[index] if index < len(contents) else (contents[0] if contents else "")
+        content = contents[index] if index < len(contents) else ""
         add_search_row_candidate(rows, seen, "", url, content, "url-content-position-correlation")
         if len(rows) >= limit:
             return rows
@@ -81,9 +81,9 @@ def build_page_local_search_row_candidates(pivots: Mapping[str, object], *, limi
         page_offset = int(sample.get("page_offset") or 0)
         max_items = max(len(path_candidates), len(url_candidates), len(content_candidates), 1)
         for index in range(max_items):
-            item_path = path_candidates[index] if index < len(path_candidates) else (path_candidates[0] if path_candidates else "")
-            url = url_candidates[index] if index < len(url_candidates) else (url_candidates[0] if url_candidates else "")
-            content = content_candidates[index] if index < len(content_candidates) else (content_candidates[0] if content_candidates else "")
+            item_path = path_candidates[index] if index < len(path_candidates) else ""
+            url = url_candidates[index] if index < len(url_candidates) else ""
+            content = content_candidates[index] if index < len(content_candidates) else ""
             key = (item_path, url, content, page_offset)
             if key in seen or not any((item_path, url, content)):
                 continue

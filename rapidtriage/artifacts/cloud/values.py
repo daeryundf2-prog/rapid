@@ -10,7 +10,7 @@ import zipfile
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
-from .._shared import mapping_field, normalize_key, optional_text
+from .._shared import CSV_EXTRA_FIELDS_KEY, mapping_field, normalize_key, optional_text
 
 
 def load_json(path: Path) -> object | None:
@@ -27,34 +27,40 @@ def load_json_bytes(data: bytes) -> object | None:
         return None
 
 
-def load_csv_rows(path: Path, *, limit: int) -> list[Mapping[str, object]]:
+def load_csv_rows(path: Path, *, limit: int, errors: list[str] | None = None) -> list[Mapping[str, object]]:
+    """Rows of a CSV file; a read failure gives none, or with ``errors`` the rows before it and its reason."""
     rows: list[Mapping[str, object]] = []
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as handle:
-            reader = csv.DictReader(handle)
+            reader = csv.DictReader(handle, restkey=CSV_EXTRA_FIELDS_KEY)
             for index, row in enumerate(reader):
                 if index >= limit:
                     break
-                rows.append({str(key): value for key, value in row.items() if key is not None})
-    except (OSError, UnicodeDecodeError, csv.Error):
-        return []
+                rows.append({str(key): value for key, value in row.items()})
+    except (OSError, UnicodeDecodeError, csv.Error) as exc:
+        if errors is None:
+            return []
+        errors.append(f"csv: {exc}")
     return rows
 
 
-def load_csv_rows_bytes(data: bytes, *, limit: int) -> list[Mapping[str, object]]:
+def load_csv_rows_bytes(data: bytes, *, limit: int, errors: list[str] | None = None) -> list[Mapping[str, object]]:
+    """``load_csv_rows`` for bytes already read."""
     try:
         text = data.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = data.decode("utf-8", errors="replace")
     rows: list[Mapping[str, object]] = []
     try:
-        reader = csv.DictReader(io.StringIO(text))
+        reader = csv.DictReader(io.StringIO(text, newline=""), restkey=CSV_EXTRA_FIELDS_KEY)
         for index, row in enumerate(reader):
             if index >= limit:
                 break
-            rows.append({str(key): value for key, value in row.items() if key is not None})
-    except csv.Error:
-        return []
+            rows.append({str(key): value for key, value in row.items()})
+    except csv.Error as exc:
+        if errors is None:
+            return []
+        errors.append(f"csv: {exc}")
     return rows
 
 

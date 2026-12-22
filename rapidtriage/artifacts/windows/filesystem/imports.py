@@ -13,6 +13,7 @@ from typing import BinaryIO
 
 from ....core import collection_index
 from ....core.models import ArtifactRecord
+from ..._shared import CSV_EXTRA_FIELDS_KEY
 from ..row_values import first_value, normalized_fields
 from .constants import NTFS_FILESYSTEM_CAPABILITIES, PARSER_VERSION, PROVIDER_NAME
 from .review import (
@@ -57,7 +58,7 @@ def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
 
 def _json_rows(path: Path, text: str) -> Iterable[Mapping[str, object]]:
     if path.suffix.lower() in {".jsonl", ".ndjson"}:
-        for line in text.splitlines():
+        for line in text.split("\n"):
             line = line.strip()
             if not line:
                 continue
@@ -72,8 +73,8 @@ def _json_rows(path: Path, text: str) -> Iterable[Mapping[str, object]]:
         payload = json.loads(text)
     except json.JSONDecodeError:
         return
-    rows = payload if isinstance(payload, list) else payload.get("rows", []) if isinstance(payload, Mapping) else []
-    for row in rows:
+    rows = payload.get("rows") if isinstance(payload, Mapping) else payload
+    for row in rows if isinstance(rows, list) else []:
         if isinstance(row, Mapping):
             yield row
 
@@ -84,7 +85,7 @@ def _import_rows(path: Path, stream: BinaryIO) -> Generator[Mapping[str, object]
     text = io.TextIOWrapper(stream, encoding="utf-8-sig", newline="" if csv_input else None)
     try:
         if csv_input:
-            yield from csv.DictReader(text)
+            yield from csv.DictReader(text, restkey=CSV_EXTRA_FIELDS_KEY)
         else:
             yield from _json_rows(path, text.read())
     finally:

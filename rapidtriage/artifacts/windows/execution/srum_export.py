@@ -310,7 +310,7 @@ def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
     except (OSError, UnicodeError):
         return
     if path.suffix.lower() in {".jsonl", ".ndjson"}:
-        for line in text.splitlines():
+        for line in text.split("\n"):
             line = line.strip()
             if not line:
                 continue
@@ -325,8 +325,8 @@ def iter_json_rows(path: Path) -> Iterable[Mapping[str, object]]:
         payload = json.loads(text)
     except json.JSONDecodeError:
         return
-    rows = payload if isinstance(payload, list) else payload.get("rows", []) if isinstance(payload, Mapping) else []
-    for row in rows:
+    rows = payload.get("rows") if isinstance(payload, Mapping) else payload
+    for row in rows if isinstance(rows, list) else []:
         if isinstance(row, Mapping):
             yield row
 

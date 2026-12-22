@@ -165,16 +165,13 @@ def decode_evtx_system_section(
         if template_cache is not None:
             template_cache[cache_key] = cached
     mapping, static_values, warnings = cached
-    # Records carry two TemplateInstance layouts: the first record using a
-    # template embeds the definition inline (u32 0 marker, then a 24-byte
-    # template-entry header + definition); later records reference the chunk
-    # template table and store the substitution value count directly.
-    values_cursor = payload_offset + 14
-    values_offset = values_cursor
-    if values_cursor + 24 <= len(chunk_data) and read_u32(chunk_data, values_cursor) == 0:
-        inline_length = read_u32(chunk_data, values_cursor + 20)
-        if 0 < inline_length <= len(chunk_data) - (values_cursor + 24):
-            values_offset = values_cursor + 24 + inline_length
+    # WHY: EVTX records carry two TemplateInstance layouts. The first record
+    # using a template embeds the definition right here (the template offset
+    # points at it); later records store the substitution values directly. The
+    # definition's own first dword is the next template's offset, 0 or not.
+    values_offset = payload_offset + 14
+    if template_offset == values_offset:
+        values_offset += 24 + data_length
     values, _, value_warnings = read_binxml_template_values(chunk_data, values_offset)
     result["warnings"] = [*warnings, *value_warnings]
     value_fields: list[dict[str, object]] = []

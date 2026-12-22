@@ -190,6 +190,7 @@ class El:
     name: str
     attrs: tuple = ()
     children: tuple = ()
+    dependency: int = 0xFFFF
 
 
 def el(name: str, attrs: Sequence[tuple[str, object]] = (), children: Sequence[object] = ()) -> El:
@@ -242,7 +243,7 @@ def encode_content(item: object, base: int, names: ChunkNames) -> bytes:
 
 def encode_element(node: El, base: int, names: ChunkNames) -> bytes:
     out = bytearray()
-    out.extend(bytes([0x41 if node.attrs else 0x01]) + b"\xff\xff" + b"\x00\x00\x00\x00")
+    out.extend(bytes([0x41 if node.attrs else 0x01]) + struct.pack("<HI", node.dependency, 0))
     out.extend(names.encode(node.name, base + len(out)))
     if node.attrs:
         out.extend(b"\x00\x00\x00\x00")
@@ -260,6 +261,109 @@ def encode_element(node: El, base: int, names: ChunkNames) -> bytes:
         out.extend(encode_content(child, base + len(out), names))
     out.append(0x04)
     return bytes(out)
+
+
+def binxml_name_hash(name: str) -> int:
+    """MS-EVEN6 2.2.12 NameHash: low 16 bits of ``hash * 65599 + unit`` over the UTF-16 units."""
+    value = 0
+    for (unit,) in struct.iter_unpack("<H", utf16(name)):
+        value = (value * 65599 + unit) & 0xFFFF
+    return value
+
+
+def encode_plain_element(node: El, base: int) -> bytes:
+    """An on-disk element outside a template definition: no dependency id, real lengths and name hashes."""
+
+    def name(text: str, position: int) -> bytes:
+        head = struct.pack("<IIHH", position + 4, 0, binxml_name_hash(text), units(text))
+        return head + utf16(text) + b"\x00\x00"
+
+    token = b"\x41" if node.attrs else b"\x01"
+    body = bytearray(name(node.name, base + 5))
+    if node.attrs:
+        attributes = bytearray()
+        start = base + 5 + len(body) + 4
+        for index, (attr_name, parts) in enumerate(node.attrs):
+            attributes.append(0x46 if index + 1 < len(node.attrs) else 0x06)
+            attributes += name(attr_name, start + len(attributes))
+            for part in parts:
+                attributes += encode_content(part, start + len(attributes), ChunkNames(False))
+        body += struct.pack("<I", len(attributes)) + attributes
+    body += b"\x02" if node.children else b"\x03"
+    for child in node.children:
+        position = base + 5 + len(body)
+        body += encode_plain_element(child, position) if isinstance(child, El) else encode_content(child, position, ChunkNames(False))
+    if node.children:
+        body += b"\x04"
+    return token + struct.pack("<I", len(body)) + bytes(body)
+
+
+def plain_fragment(tree: El, *, header: bool = True) -> Value:
+    """0x21 BinXml value holding the element itself, not a template instance."""
+    head = b"\x0f\x01\x01\x00" if header else b""
+    return 0x21, lambda offset: head + encode_plain_element(tree, offset + len(head)) + b"\x00"
+
+
+def plain_fragment_chunk(when: int) -> bytes:
+    """Records whose UserData is a BinXml value without a template: with and without its fragment header."""
+    chunk = Chunk()
+    tree = el("Detail", attrs=[("Kind", Text("on-disk"))], children=[el("User", children=[Text("홍길동")]), el("Code", children=[Inline(0x08, b"\x05\0\0\0")])])
+    for record_id, header in ((1, True), (2, False)):
+        section = el("UserData", children=[Sub(SYSTEM_VALUE_COUNT, 0x21)])
+        add_event(chunk, Event(record_id, when, section=section, section_values=[plain_fragment(tree, header=header)]))
+    return chunk.finish()
+
+
+# WHY: format oracle: the XML and the event properties wevtapi (Windows 11 build 26300, EventLogReader ToXml and
+# Properties) returned for NULL_SUBSTITUTION_ITEMS with values "a", NULL, "" and "d", written to a valid .evtx file.
+WINDOWS_NULL_SUBSTITUTION_XML = (
+    "<EventData><normal_null></normal_null><normal_null_dependent></normal_null_dependent><static_dependent_on_null>static"
+    "</static_dependent_on_null><child_dependent_on_null><In>static</In></child_dependent_on_null><optional_empty></optional_empty>"
+    "<set_dependent_on_null>d</set_dependent_on_null><attribute_only/><nested_optional_null></nested_optional_null></EventData>"
+)
+
+
+def null_substitution_items(first: int) -> list[El]:
+    def item(name: str, *children: object, dependency: int | None = None, attrs: Sequence[tuple[str, object]] = ()) -> El:
+        built = el(name, attrs, children)
+        return built if dependency is None else El(name, built.attrs, built.children, first + dependency)
+
+    def optional(index: int) -> Sub:
+        return Sub(first + index, 0x01, True)
+
+    def normal(index: int) -> Sub:
+        return Sub(first + index, 0x01, False)
+
+    return [
+        item("optional_null", optional(1)),
+        item("optional_null_dependent", optional(1), dependency=1),
+        item("normal_null", normal(1)),
+        item("normal_null_dependent", normal(1), dependency=1),
+        item("static_dependent_on_null", Text("static"), dependency=1),
+        item("child_dependent_on_null", item("In", Text("static")), dependency=1),
+        item("optional_empty", optional(2), dependency=2),
+        item("set_dependent_on_null", optional(3), dependency=1),
+        item("static_and_optional_null", Text("static"), optional(1)),
+        item("attribute_only", attrs=[("Q", optional(1))]),
+        item("nested_optional_null", item("In", optional(1))),
+    ]
+
+
+def null_substitution_chunk(when: int) -> bytes:
+    """Elements around NULL values, Data items whose first, optional value is NULL, and UserData that is or holds one."""
+    values = [wstr("a"), null(), wstr(""), wstr("d")]
+    first = SYSTEM_VALUE_COUNT
+    chunk = Chunk()
+    sections = [
+        el("EventData", children=null_substitution_items(first)),
+        el("EventData", children=[el("Data", [("Name", Text(name))], [Sub(first + index, 0x01, True)]) for name, index in (("param1", 1), ("param2", 3))]),
+        el("UserData", children=[Sub(first + 1, 0x21, True)]),
+    ]
+    for record_id, section in enumerate(sections, 1):
+        add_event(chunk, Event(record_id, when, section=section, section_values=values))
+    nested = chunk.nested("nested-root", el("Root", children=[Sub(0, 0x01, True)]), [null()])
+    add_event(chunk, Event(4, when, section=el("UserData", children=[Sub(first, 0x21, True)]), section_values=[nested]))
+    return chunk.finish()
 
 
 Value = tuple[int, "bytes | Callable[[int], bytes]"]

@@ -88,12 +88,14 @@ pub struct Element {
     pub name: Arc<str>,
     pub attrs: Vec<(Arc<str>, ValueRef)>,
     pub children: Vec<Item>,
+    /// Its optional substitution is NULL: not rendered, but it keeps its place in the event data.
+    pub omitted: bool,
 }
 
 impl Element {
     fn child(&self, name: &str) -> Option<&Element> {
         self.children.iter().find_map(|item| match item {
-            Item::Elem(element) if &*element.name == name => Some(&**element),
+            Item::Elem(element) if &*element.name == name && !element.omitted => Some(&**element),
             _ => None,
         })
     }

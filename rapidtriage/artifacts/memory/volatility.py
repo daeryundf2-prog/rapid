@@ -65,10 +65,7 @@ def load_rows(path: Path, handle: BinaryIO) -> list[Mapping[str, object]]:
     if path.suffix.lower() in {".jsonl", ".ndjson"}:
         rows = []
         try:
-            # WHY: UTF-8 never encodes byte 0x0A inside a multi-byte sequence, so decoding each
-            # "\n"-terminated byte line accepts exactly the files a whole-file decode accepts.
-            lines = (text for raw in handle for text in raw.decode("utf-8").splitlines())
-            for line in lines:
+            for line in io.TextIOWrapper(handle, encoding="utf-8"):
                 if not line.strip():
                     continue
                 try:

@@ -3902,6 +3902,23 @@ class RapidTriageWindowsArtifactsCollectorTests(unittest.TestCase):
         self.assertTrue(row["field_presence_profile"]["deleted_state_marker"])
         self.assertGreaterEqual(row["parser_confidence"], 0.7)
 
+    def test_windows_edb_row_candidates_never_reuse_another_items_value(self) -> None:
+        """``correlation_method`` states a pairing by position: an item without a partner at its position has none."""
+        paths = [r"C:\a\one.txt", r"C:\b\two.txt"]
+        url = "https://example.com/one"
+        content = "text of one only here"
+        names = ("item_path", "url", "content_snippet")
+        rows = build_search_row_candidates({"path_candidates": paths, "url_candidates": [url], "content_candidates": [content]})
+        self.assertEqual([row[names[2]] for row in rows if row["item_path"]], [content, ""])
+        rows = build_search_row_candidates({"url_candidates": [url, f"{url}2"], "content_candidates": [content]})
+        self.assertEqual([tuple(row[name] for name in names) for row in rows][:2], [("", url, content), ("", f"{url}2", "")])
+        sample = {"path_candidates": paths, "url_candidates": [url], "content_candidates": [content, "second text", "third text"]}
+        rows = build_search_row_candidates({"ese_page_map": {"page_samples": [sample]}})
+        self.assertEqual(
+            [tuple(row[name] for name in names) for row in rows],
+            [(paths[0], url, content), (paths[1], "", "second text"), ("", "", "third text")],
+        )
+
     def test_native_evtx_binxml_promotes_duplicate_event_data_without_losing_order(self) -> None:
         value_fields = [
             {

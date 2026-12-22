@@ -13,11 +13,13 @@ pub struct SequenceItem {
     pub path: String,
     pub section: &'static str,
     pub value_type: Cow<'static, str>,
+    /// The element is not rendered; the item only keeps its place.
+    pub omitted: bool,
 }
 
 /// `decode_record` output (Python `decoded` dict without `root`). The
-/// `event_data` dict is `event_data_sequence` as name -> value (names are
-/// unique), so it is not stored twice.
+/// `event_data` dict is `event_data_sequence` as name -> value without the
+/// omitted items (names are unique), so it is not stored twice.
 #[derive(Debug)]
 pub struct DecodedRecord {
     pub system_fields: Vec<(&'static str, String)>,
@@ -83,10 +85,14 @@ fn dict_set<V>(entries: &mut Vec<(&'static str, V)>, key: &'static str, item: V)
     }
 }
 
-fn leaf_fields(element: &Element, output: &mut Vec<(String, ValueRef)>) {
+fn leaf_fields(element: &Element, output: &mut Vec<(String, ValueRef, bool)>) {
     let mut children = element.elements().peekable();
     if children.peek().is_none() {
-        output.push((element.name.to_string(), element.text_value()));
+        output.push((
+            element.name.to_string(),
+            element.text_value(),
+            element.omitted,
+        ));
         return;
     }
     for child in children {
@@ -100,7 +106,7 @@ type SystemFields = (Vec<(&'static str, String)>, Vec<(&'static str, Raw)>);
 fn system_fields(system: &Element) -> SystemFields {
     let mut fields: Vec<(&'static str, String)> = Vec::new();
     let mut raws: Vec<(&'static str, Raw)> = Vec::new();
-    for element in system.elements() {
+    for element in system.elements().filter(|element| !element.omitted) {
         if let Some(text_key) = system_text_field(&element.name) {
             let found = element.text_value();
             let present = fields.iter().any(|(key, _)| *key == text_key);
@@ -119,11 +125,11 @@ fn system_fields(system: &Element) -> SystemFields {
     (fields, raws)
 }
 
-/// `(name, value, path)` of every leaf below `section`, before names are made unique.
-fn section_values(section_name: &str, section: &Element) -> Vec<(String, ValueRef, String)> {
-    let with_path = |(name, found): (String, ValueRef)| {
+/// `(name, value, path, omitted)` of every leaf below `section`, before names are made unique.
+fn section_values(section_name: &str, section: &Element) -> Vec<(String, ValueRef, String, bool)> {
+    let with_path = |(name, found, omitted): (String, ValueRef, bool)| {
         let path = ["Event/", section_name, "/", &name].concat();
-        (name, found, path)
+        (name, found, path, omitted)
     };
     let mut leaves = Vec::new();
     if section_name != "EventData" {
@@ -131,7 +137,7 @@ fn section_values(section_name: &str, section: &Element) -> Vec<(String, ValueRe
             leaf_fields(child, &mut leaves);
         }
         if section.elements().next().is_none() {
-            leaves.push((section_name.to_string(), section.text_value()));
+            leaves.push((section_name.to_string(), section.text_value(), false));
         }
         return leaves.into_iter().map(with_path).collect();
     }
@@ -147,7 +153,7 @@ fn section_values(section_name: &str, section: &Element) -> Vec<(String, ValueRe
                 }
             };
             let path = format!("Event/EventData/Data[{key}]");
-            pairs.push((key, child.text_value(), path));
+            pairs.push((key, child.text_value(), path, child.omitted));
         } else {
             leaf_fields(child, &mut leaves);
             pairs.extend(leaves.drain(..).map(with_path));
@@ -173,7 +179,7 @@ fn unique_name(taken: &HashSet<String>, key: String) -> String {
 /// Python `extract_evtx_event_fields`.
 pub(super) fn extract_event_fields(event: &Element) -> DecodedRecord {
     let (system_fields, system_raw) = event.child("System").map(system_fields).unwrap_or_default();
-    // Unique EventData names (the `event_data` dict keys).
+    // Unique EventData names, omitted ones included.
     let mut taken: HashSet<String> = HashSet::new();
     let mut sequence: Vec<SequenceItem> = Vec::new();
     let mut source: &'static str = "";
@@ -190,7 +196,7 @@ pub(super) fn extract_event_fields(event: &Element) -> DecodedRecord {
         if source.is_empty() {
             source = section_name;
         }
-        for (key, found, path) in section_values(section_name, section) {
+        for (key, found, path, omitted) in section_values(section_name, section) {
             let unique = unique_name(&taken, key);
             taken.insert(unique.clone());
             sequence.push(SequenceItem {
@@ -199,6 +205,7 @@ pub(super) fn extract_event_fields(event: &Element) -> DecodedRecord {
                 path,
                 section: section_name,
                 value_type: value_type_name(found.value_type),
+                omitted,
             });
         }
     }
