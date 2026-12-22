@@ -1,5 +1,5 @@
 {
- "version": "0e79ebbff74c680d",
+ "version": "9b5c6a0137764e52",
  "families": [
   {
    "id": "sam-account",
@@ -10356,11 +10356,8 @@
      "label": "디렉터리"
     },
     {
-     "key": "used_size",
+     "key": "file_size",
      "label": "크기",
-     "aliases": [
-      "allocated_size"
-     ],
      "format": "bytes"
     }
    ],
@@ -10379,11 +10376,16 @@
      ]
     },
     {
-     "key": "file_attributes_names",
+     "key": "file_attribute_names",
      "label": "파일 속성",
      "aliases": [
       "file_attributes"
      ]
+    },
+    {
+     "key": "used_size",
+     "label": "FILE 레코드 사용 크기",
+     "format": "bytes"
     },
     {
      "key": "time_stomping_suspected",

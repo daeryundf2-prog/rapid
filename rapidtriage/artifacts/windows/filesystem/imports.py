@@ -250,6 +250,8 @@ def build_filesystem_record(
         "file_path": file_path,
         "timestamp": timestamp,
         "deleted_hint": deleted,
+        "file_size": whole_number(first_value(lowered, "filesize")),
+        "file_attribute_names": [name for name in str(first_value(lowered, "siflags", "fileattributes")).split("|") if name],
         **(mftecmd_time_fields(lowered) if family == "mft" else mftecmd_reason_fields(lowered)),
         "reason": str(first_value(lowered, "reason", "reasonflags", "usnreason", "updatereasons") or ""),
         "raw": dict(row),

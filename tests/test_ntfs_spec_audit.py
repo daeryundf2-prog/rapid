@@ -830,5 +830,17 @@ class TrustedDiffTests(unittest.TestCase):
                 self.assertEqual((result["uncompared_count"], result["field_comparison_counts"]["timestamp"]), (1 - matched, coverage))
                 self.assertEqual(result["field_comparison_counts"]["resident_data_sha256"], {"blank-in-both": 1})
 
+
+class FileSizeTests(unittest.TestCase):
+    def test_row_has_the_size_and_attributes_of_the_file(self) -> None:
+        """libfsntfs: the "used size" of an entry (offset 24) is that of the FILE record; a file's size is in its unnamed $DATA."""
+        big = synth.MftSpec(40, names=[("big.bin", synth.WIN32, ROOT)], nonresident_runlist=synth.RUNLIST_MIXED)
+        small = synth.MftSpec(41, names=[("small.txt", synth.WIN32, ROOT)], resident_data=b"meeting at nine")
+        stream = synth.MftSpec(42, names=[("only.txt", synth.WIN32, ROOT)], extra_attribute=synth._resident(0x80, b"x" * 26, attribute_id=6, name="s"))
+        rows = [spec["row"]["details"] for spec in collected({"$MFT": synth.build_mft([ROOT_RECORD, big, small, stream])})]
+        found = {row["record_number"]: row for row in rows if row.get("record_number")}
+        self.assertEqual([found[number]["file_size"] for number in ("5", "40", "41", "42")], [None, 123_457, 15, None])
+        self.assertEqual(found["41"]["file_attribute_names"], ["ARCHIVE"])
+
 if __name__ == "__main__":
     unittest.main()

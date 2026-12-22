@@ -31,6 +31,7 @@ from .indx import (
 )
 from .mft_attributes import (
     decode_mft_runlist,
+    mft_data_size,
     parse_file_name_attribute,
     parse_mft_attribute,
     parse_standard_information,
@@ -144,6 +145,7 @@ __all__ = [
     "load_native_ntfs_parser",
     "looks_like_text",
     "mft_bounded_path_cache_profile",
+    "mft_data_size",
     "mft_preferred_file_name_entry",
     "mft_timestamp_stomping_analysis",
     "ntfs_core_accuracy_gates",

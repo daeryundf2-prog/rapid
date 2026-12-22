@@ -349,3 +349,17 @@ def parse_file_name_attribute(value: bytes) -> dict[str, object]:
         "namespace": FILE_NAME_NAMESPACE_NAMES.get(namespace, str(namespace)),
         "file_name": name_bytes.decode("utf-16le", errors="replace"),
     }
+
+
+def mft_data_size(record: Mapping[str, object]) -> int | None:
+    """Size of the unnamed ``$DATA`` stream; ``None`` when this record does not hold its first extent."""
+    for item in record.get("attributes") or []:
+        if item.get("attribute_type_name") != "$DATA" or item.get("name"):
+            continue
+        extent = item.get("nonresident_metadata")
+        if extent is None:
+            return int(item["resident_metadata"]["value_length"])
+        # WHY: Record format: the sizes of an extent whose first VCN is not zero are not valid.
+        if extent["lowest_vcn"] == 0:
+            return int(extent["real_size"])
+    return None

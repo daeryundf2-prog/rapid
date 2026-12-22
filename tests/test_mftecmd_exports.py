@@ -30,7 +30,7 @@ FILE_LISTING_COLUMNS = ["FullPath", "Extension", "IsDirectory", "FileSize", "Cre
 
 MFT = {
     "EntryNumber": "50", "SequenceNumber": "3", "InUse": "False", "ParentEntryNumber": "40", "ParentPath": ".\\Users\\kim",
-    "FileName": "보고서.docx", "SiFlags": "Archive", "Created0x10": "2024-01-01 00:00:00.1234567", "SI<FN": "True",
+    "FileName": "보고서.docx", "FileSize": "1200", "SiFlags": "Archive", "Created0x10": "2024-01-01 00:00:00.1234567", "SI<FN": "True",
 }
 J = {
     "Name": "보고서.docx", "EntryNumber": "50", "SequenceNumber": "3", "ParentEntryNumber": "40", "ParentPath": ".\\Users\\kim",
@@ -76,6 +76,7 @@ class MftecmdExportTests(unittest.TestCase):
                     },
                 )
                 self.assertFalse(kept["deleted_hint"])
+                self.assertEqual((kept["file_size"], kept["file_attribute_names"], kept["sequence_number"]), (1200, ["Archive"], 3))
 
     def test_file_listing_columns(self) -> None:
         listing = {"FullPath": PATH, "Created0x10": "2024-01-01 00:00:00.1234567"}

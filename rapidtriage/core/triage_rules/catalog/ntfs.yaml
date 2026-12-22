@@ -39,10 +39,8 @@ families:
     label: 이름 변경 추정
   - key: directory
     label: 디렉터리
-  - key: used_size
+  - key: file_size
     label: 크기
-    aliases:
-    - allocated_size
     format: bytes
   aux_columns:
   - key: usn
@@ -53,10 +51,13 @@ families:
     aliases:
     - reason
     - reason_raw
-  - key: file_attributes_names
+  - key: file_attribute_names
     label: 파일 속성
     aliases:
     - file_attributes
+  - key: used_size
+    label: FILE 레코드 사용 크기
+    format: bytes
   - key: time_stomping_suspected
     label: 타임스톰핑 의심
   - key: standard_information
