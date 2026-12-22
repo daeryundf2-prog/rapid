@@ -15,6 +15,10 @@
   warnings. A BitLocker To Go stick is named as encrypted: only its unencrypted reader files are there.
 - The run report names the partitions of an image that were not extracted. An image with NTFS and
   FAT partitions still extracts the NTFS one unless a start sector is given.
+- Alternate data streams of NTFS images are recovered without Sleuth Kit, up to 1 MB each and
+  50,000 per partition. `Zone.Identifier` rows (where a file was downloaded from) now also appear
+  for E01 and raw images read by the built-in reader. Streams of deleted files are not recovered,
+  and streams over a limit or that cannot be read are counted in the warnings.
 - `rapidtriage report-numbers REPORT.md --case … --manifest … --run-summary …`
   checks a case report's numbers against the records it was made from
   (`rapidtriage/core/report_number_check.py`). The count and size lines the
