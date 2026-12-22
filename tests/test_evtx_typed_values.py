@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import struct
 import unittest
+import xml.etree.ElementTree as ET
 
 from rapidtriage.artifacts.windows.eventlog import (
     EvtxChunkDecoder,
@@ -19,6 +20,10 @@ from rapidtriage.artifacts.windows.eventlog.binxml_system import (
     decode_evtx_system_section,
 )
 from rapidtriage.artifacts.windows.eventlog.binxml_values import systime_to_iso
+from rapidtriage.artifacts.windows.eventlog.messages import render_message_template
+from rapidtriage.artifacts.windows.eventlog.native_records import (
+    native_evtx_decoded_parts,
+)
 from tests import evtx_engine_corpus as evtx
 
 FIRST_RECORD = 512
@@ -83,7 +88,7 @@ class ScalarValueTests(unittest.TestCase):
     def test_each_value_type(self) -> None:
         cases = [*self.VALUES, *self.ARRAYS]
         event = evtx.Event(7, WHEN, data=[(name, value) for name, value, _text in cases])
-        data = decode(chunk_of(event))["event_data"]
+        data = {row["name"]: row["value"] for row in decode(chunk_of(event))["event_data_sequence"]}
         for name, _value, text in cases:
             with self.subTest(name=name):
                 self.assertEqual(data[name], text)
@@ -174,6 +179,52 @@ class TokenTests(unittest.TestCase):
                 decoded = decode(chunk, offset)
                 self.assertEqual((decoded["event_data"], decoded["event_data_source"]), ({"User": "홍길동", "Code": "5"}, "UserData"))
                 self.assertIn('<Detail Kind="on-disk"><User>', render_evtx_element_xml(decoded["root"]))
+
+
+class NullSubstitutionTests(unittest.TestCase):
+    """[MS-EVEN6] §2.2.12.1 and §3.1.4.7.2: a NULL optional substitution leaves out the element around it."""
+
+    def setUp(self) -> None:
+        self.chunk = evtx.null_substitution_chunk(WHEN)
+        offsets = [FIRST_RECORD]
+        for _ in range(3):
+            offsets.append(offsets[-1] + record_size(self.chunk, offsets[-1]))
+        self.records = [decode(self.chunk, offset) for offset in offsets]
+
+    def test_the_same_elements_as_windows(self) -> None:
+        def outline(node: ET.Element) -> tuple[object, ...]:
+            return node.tag, node.text or "", dict(node.attrib), [outline(child) for child in node]
+
+        event = ET.fromstring(render_evtx_element_xml(self.records[0]["root"]))
+        self.assertEqual(outline(event.find("EventData")), outline(ET.fromstring(evtx.WINDOWS_NULL_SUBSTITUTION_XML)))
+
+    def test_an_omitted_element_is_no_field_but_keeps_its_insert_number(self) -> None:
+        record = self.records[1]
+        self.assertEqual(record["event_data"], {"param2": "d"})
+        self.assertEqual(
+            [(row["index"], row["name"], row["value"], row.get("omitted", False)) for row in record["event_data_sequence"]],
+            [(0, "param1", "", True), (1, "param2", "d", False)],
+        )
+        message, missing, _used = render_message_template("%1 entered %2", {"binxml_event_data_sequence": record["event_data_sequence"]})
+        self.assertEqual((message, missing), ("entered d", ["%1"]))
+        parts = native_evtx_decoded_parts(record)
+        self.assertEqual(parts["promoted"]["event_data_values_by_name"], {"param2": ["d"]})
+        self.assertNotIn("param1", parts["rendered"])
+
+    def test_omitted_section_and_nested_root(self) -> None:
+        self.assertEqual((self.records[2]["event_data"], self.records[2]["event_data_source"]), ({}, ""))
+        self.assertTrue(render_evtx_element_xml(self.records[3]["root"]).endswith("<UserData></UserData></Event>"))
+        self.assertEqual(self.records[3]["event_data"], {})
+
+    def test_other_system_fields_are_unchanged(self) -> None:
+        fields = self.records[1]["system_fields"]
+        self.assertEqual(
+            (fields["EventRecordID"], fields["EventID"], fields["Channel"], fields["UserID"]), ("2", "4624", "Security", "S-1-5-18")
+        )
+        system = evtx.el("System", children=[evtx.el("Task", children=[evtx.Sub(0, 0x06)]), evtx.el("Channel", children=[evtx.Sub(1)])])
+        chunk = evtx.Chunk()
+        chunk.add(7, WHEN, lambda at: b"\x0f\x01\x01\x00" + chunk.instance(at + 4, "task", evtx.el("Event", children=[system]), [evtx.null(), evtx.wstr("Setup")]))
+        self.assertEqual(decode(chunk.finish())["system_fields"], {"Channel": "Setup"})
 
 
 class SystemSectionFallbackTests(unittest.TestCase):

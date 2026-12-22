@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import html
 import struct
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Container, Iterable, Sequence
 from typing import NamedTuple
 
 from .binxml_values import binxml_value_type_name, format_guid_le, sid_to_string
@@ -107,10 +107,13 @@ class EvtxValue(NamedTuple):
 
 
 class EvtxElement:
-    __slots__ = ("attrs", "children", "name")
+    """``omitted``: its optional substitution is NULL, so it is not rendered but keeps its place in the event data."""
+
+    __slots__ = ("attrs", "children", "name", "omitted")
 
     def __init__(self, name: str) -> None:
         self.name = name
+        self.omitted = False
         self.attrs: list[tuple[str, EvtxValue]] = []
         self.children: list[EvtxElement | EvtxValue] = []
 
@@ -122,7 +125,7 @@ class EvtxElement:
 
     def child(self, name: str) -> EvtxElement | None:
         for item in self.children:
-            if isinstance(item, EvtxElement) and item.name == name:
+            if isinstance(item, EvtxElement) and item.name == name and not item.omitted:
                 return item
         return None
 
@@ -539,7 +542,9 @@ class EvtxChunkDecoder:
             return list(part.items)
         return [part]
 
-    def _instantiate(self, nodes: Sequence[object], values: Sequence[EvtxValue], depth: int) -> list[object]:
+    def _instantiate(
+        self, nodes: Sequence[object], values: Sequence[EvtxValue], depth: int, *, inner: bool = False
+    ) -> list[object]:
         output: list[object] = []
         for node in nodes:
             if isinstance(node, _EvtxTemplateElement):
@@ -558,7 +563,17 @@ class EvtxChunkDecoder:
                     element.attrs.append(
                         (name, resolved[0] if len(resolved) == 1 else EvtxValue("".join(item.text for item in resolved), None, 0x01))
                     )
-                element.children = self._instantiate(node.children, values, depth)
+                # WHY: format of MS-EVEN6 2.2.12.1 and 3.1.4.7.2, as wevtapi renders it: a NULL optional substitution
+                # leaves out the element around it. The dependency id alone does not, and the root of the record always stays.
+                element.omitted = (inner or depth > 0) and any(
+                    isinstance(part, _EvtxSubstitution)
+                    and part.optional
+                    and part.index < len(values)
+                    and values[part.index].value_type == 0x00
+                    for part in node.children
+                )
+                if not element.omitted:
+                    element.children = self._instantiate(node.children, values, depth, inner=True)
                 output.append(element)
             else:
                 output.extend(self._resolve(node, values))
@@ -596,17 +611,17 @@ def _evtx_flatten_text(items: Iterable[object]) -> list[str]:
     return texts
 
 
-def _evtx_leaf_fields(element: EvtxElement, output: list[tuple[str, EvtxValue]], prefix: str = "") -> None:
+def _evtx_leaf_fields(element: EvtxElement, output: list[tuple[str, EvtxValue, bool]], prefix: str = "") -> None:
     children = element.elements()
     if not children:
         value = element.text_value()
-        output.append((element.name, value))
+        output.append((element.name, value, element.omitted))
         return
     for child in children:
         _evtx_leaf_fields(child, output, prefix)
 
 
-def _evtx_unique_key(fields: Mapping[str, object], key: str) -> str:
+def _evtx_unique_key(fields: Container[str], key: str) -> str:
     if key not in fields:
         return key
     index = 2
@@ -622,6 +637,8 @@ def extract_evtx_event_fields(event: EvtxElement) -> dict[str, object]:
     system = event.child("System")
     if system is not None:
         for element in system.elements():
+            if element.omitted:
+                continue
             text_key = EVTX_SYSTEM_TEXT_FIELDS.get(element.name)
             if text_key:
                 value = element.text_value()
@@ -634,6 +651,7 @@ def extract_evtx_event_fields(event: EvtxElement) -> dict[str, object]:
                     system_fields[key] = value.text
                     system_raw[key] = value.raw
     event_data: dict[str, str] = {}
+    names: set[str] = set()
     sequence: list[dict[str, object]] = []
     source = ""
     section_names = ("EventData", "UserData", "ProcessingErrorData", "DebugData", "BinaryEventData")
@@ -642,7 +660,7 @@ def extract_evtx_event_fields(event: EvtxElement) -> dict[str, object]:
         if section is None:
             continue
         source = source or section_name
-        pairs: list[tuple[str, EvtxValue, str]] = []
+        pairs: list[tuple[str, EvtxValue, str, bool]] = []
         if section_name == "EventData":
             unnamed = 0
             for child in section.elements():
@@ -653,21 +671,23 @@ def extract_evtx_event_fields(event: EvtxElement) -> dict[str, object]:
                     else:
                         unnamed += 1
                         key = f"data_{unnamed}"
-                    pairs.append((key, child.text_value(), f"Event/EventData/Data[{key}]"))
+                    pairs.append((key, child.text_value(), f"Event/EventData/Data[{key}]", child.omitted))
                 else:
-                    leaves: list[tuple[str, EvtxValue]] = []
+                    leaves: list[tuple[str, EvtxValue, bool]] = []
                     _evtx_leaf_fields(child, leaves)
-                    pairs.extend((name, value, f"Event/EventData/{name}") for name, value in leaves)
+                    pairs.extend((name, value, f"Event/EventData/{name}", omitted) for name, value, omitted in leaves)
         else:
             leaves = []
             for child in section.elements():
                 _evtx_leaf_fields(child, leaves)
             if not section.elements():
-                leaves.append((section_name, section.text_value()))
-            pairs.extend((name, value, f"Event/{section_name}/{name}") for name, value in leaves)
-        for key, value, path in pairs:
-            unique = _evtx_unique_key(event_data, key)
-            event_data[unique] = value.text
+                leaves.append((section_name, section.text_value(), False))
+            pairs.extend((name, value, f"Event/{section_name}/{name}", omitted) for name, value, omitted in leaves)
+        for key, value, path, omitted in pairs:
+            unique = _evtx_unique_key(names, key)
+            names.add(unique)
+            if not omitted:
+                event_data[unique] = value.text
             sequence.append(
                 {
                     "index": len(sequence),
@@ -677,6 +697,7 @@ def extract_evtx_event_fields(event: EvtxElement) -> dict[str, object]:
                     "section": section_name,
                     "value_type": binxml_value_type_name(value.value_type),
                     "confidence": "binxml-template-decoded",
+                    **({"omitted": True} if omitted else {}),
                 }
             )
     return {
@@ -707,7 +728,7 @@ def render_evtx_element_xml(element: EvtxElement, limit: int = 4000) -> str:
             return False
         for child in node.children:
             if isinstance(child, EvtxElement):
-                if not walk(child):
+                if not child.omitted and not walk(child):
                     return False
             elif not emit(html.escape(child.text, quote=False)):
                 return False

@@ -52,7 +52,7 @@ impl XmlWriter {
         for child in &node.children {
             match child {
                 Item::Elem(element) => {
-                    if !self.walk(element) {
+                    if !element.omitted && !self.walk(element) {
                         return false;
                     }
                 }

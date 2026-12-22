@@ -190,6 +190,7 @@ class El:
     name: str
     attrs: tuple = ()
     children: tuple = ()
+    dependency: int = 0xFFFF
 
 
 def el(name: str, attrs: Sequence[tuple[str, object]] = (), children: Sequence[object] = ()) -> El:
@@ -242,7 +243,7 @@ def encode_content(item: object, base: int, names: ChunkNames) -> bytes:
 
 def encode_element(node: El, base: int, names: ChunkNames) -> bytes:
     out = bytearray()
-    out.extend(bytes([0x41 if node.attrs else 0x01]) + b"\xff\xff" + b"\x00\x00\x00\x00")
+    out.extend(bytes([0x41 if node.attrs else 0x01]) + struct.pack("<HI", node.dependency, 0))
     out.extend(names.encode(node.name, base + len(out)))
     if node.attrs:
         out.extend(b"\x00\x00\x00\x00")
@@ -310,6 +311,58 @@ def plain_fragment_chunk(when: int) -> bytes:
     for record_id, header in ((1, True), (2, False)):
         section = el("UserData", children=[Sub(SYSTEM_VALUE_COUNT, 0x21)])
         add_event(chunk, Event(record_id, when, section=section, section_values=[plain_fragment(tree, header=header)]))
+    return chunk.finish()
+
+
+# WHY: format oracle: the XML and the event properties wevtapi (Windows 11 build 26300, EventLogReader ToXml and
+# Properties) returned for NULL_SUBSTITUTION_ITEMS with values "a", NULL, "" and "d", written to a valid .evtx file.
+WINDOWS_NULL_SUBSTITUTION_XML = (
+    "<EventData><normal_null></normal_null><normal_null_dependent></normal_null_dependent><static_dependent_on_null>static"
+    "</static_dependent_on_null><child_dependent_on_null><In>static</In></child_dependent_on_null><optional_empty></optional_empty>"
+    "<set_dependent_on_null>d</set_dependent_on_null><attribute_only/><nested_optional_null></nested_optional_null></EventData>"
+)
+
+
+def null_substitution_items(first: int) -> list[El]:
+    def item(name: str, *children: object, dependency: int | None = None, attrs: Sequence[tuple[str, object]] = ()) -> El:
+        built = el(name, attrs, children)
+        return built if dependency is None else El(name, built.attrs, built.children, first + dependency)
+
+    def optional(index: int) -> Sub:
+        return Sub(first + index, 0x01, True)
+
+    def normal(index: int) -> Sub:
+        return Sub(first + index, 0x01, False)
+
+    return [
+        item("optional_null", optional(1)),
+        item("optional_null_dependent", optional(1), dependency=1),
+        item("normal_null", normal(1)),
+        item("normal_null_dependent", normal(1), dependency=1),
+        item("static_dependent_on_null", Text("static"), dependency=1),
+        item("child_dependent_on_null", item("In", Text("static")), dependency=1),
+        item("optional_empty", optional(2), dependency=2),
+        item("set_dependent_on_null", optional(3), dependency=1),
+        item("static_and_optional_null", Text("static"), optional(1)),
+        item("attribute_only", attrs=[("Q", optional(1))]),
+        item("nested_optional_null", item("In", optional(1))),
+    ]
+
+
+def null_substitution_chunk(when: int) -> bytes:
+    """Elements around NULL values, Data items whose first, optional value is NULL, and UserData that is or holds one."""
+    values = [wstr("a"), null(), wstr(""), wstr("d")]
+    first = SYSTEM_VALUE_COUNT
+    chunk = Chunk()
+    sections = [
+        el("EventData", children=null_substitution_items(first)),
+        el("EventData", children=[el("Data", [("Name", Text(name))], [Sub(first + index, 0x01, True)]) for name, index in (("param1", 1), ("param2", 3))]),
+        el("UserData", children=[Sub(first + 1, 0x21, True)]),
+    ]
+    for record_id, section in enumerate(sections, 1):
+        add_event(chunk, Event(record_id, when, section=section, section_values=values))
+    nested = chunk.nested("nested-root", el("Root", children=[Sub(0, 0x01, True)]), [null()])
+    add_event(chunk, Event(4, when, section=el("UserData", children=[Sub(first, 0x21, True)]), section_values=[nested]))
     return chunk.finish()
 
 
