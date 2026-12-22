@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import json
 import os
 from pathlib import Path
 
@@ -23,13 +22,18 @@ from ..core.kakaotalk import (
         run_kakaotalk_windows_collect,
 )
 from ..core.kakaotalk_v2_pagecrypto import run_kakaotalk_v2_page_decrypt
-from .helpers import write_kakaotalk_message_residue_csv
+from .helpers import (
+    optional_path,
+    print_json,
+    resolved_path,
+    write_kakaotalk_message_residue_csv,
+)
 
 
 def handle_kakaotalk_v2_page_decrypt(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
-        export_dir = Path(args.export_dir).expanduser().resolve() if args.export_dir else None
+        root = resolved_path(args.root)
+        output = resolved_path(args.output)
+        export_dir = optional_path(args.export_dir)
         try:
             payload = run_kakaotalk_v2_page_decrypt(root, output=output, export_dir=export_dir)
         except KakaoTalkDecryptError as exc:
@@ -50,7 +54,7 @@ def handle_kakaotalk_v2_page_decrypt(args: argparse.Namespace, parser: argparse.
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(
@@ -62,9 +66,9 @@ def handle_kakaotalk_v2_page_decrypt(args: argparse.Namespace, parser: argparse.
 
 
 def handle_kakaotalk_decrypt(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
-        decrypted_dir = Path(args.decrypted_dir).expanduser().resolve() if args.decrypted_dir else None
+        root = resolved_path(args.root)
+        output = resolved_path(args.output)
+        decrypted_dir = optional_path(args.decrypted_dir)
         try:
             payload = run_kakaotalk_decrypt(
                 root,
@@ -114,13 +118,11 @@ def handle_kakaotalk_decrypt(args: argparse.Namespace, parser: argparse.Argument
             },
             output_files=[("kakaotalk-decrypt-json", output)]
             + (
-                [
-                    ("decrypted-dir", Path(str(payload["entries"][0]["decrypted_path"])).parent)
-                    for _ in [0]
-                    if args.write_decrypted
-                    and payload.get("entries")
-                    and payload["entries"][0].get("decrypted_path")
-                ]
+                [("decrypted-dir", Path(str(payload["entries"][0]["decrypted_path"])).parent)]
+                if args.write_decrypted
+                and payload.get("entries")
+                and payload["entries"][0].get("decrypted_path")
+                else []
             ),
             notes=[
                 "KakaoTalk secrets are intentionally redacted from the audit log.",
@@ -128,7 +130,7 @@ def handle_kakaotalk_decrypt(args: argparse.Namespace, parser: argparse.Argument
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved KakaoTalk decrypt JSON: {output}")
@@ -151,11 +153,11 @@ def handle_kakaotalk_decrypt(args: argparse.Namespace, parser: argparse.Argument
 
 
 def handle_kakaotalk_macos_report(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
-        output_dir = Path(args.output_dir).expanduser().resolve()
+        root = resolved_path(args.root)
+        output_dir = resolved_path(args.output_dir)
         previous_user_id_file = os.environ.get("RAPIDTRIAGE_KAKAO_MAC_USER_ID_FILE")
         if args.user_id_file:
-            os.environ["RAPIDTRIAGE_KAKAO_MAC_USER_ID_FILE"] = str(Path(args.user_id_file).expanduser().resolve())
+            os.environ["RAPIDTRIAGE_KAKAO_MAC_USER_ID_FILE"] = str(resolved_path(args.user_id_file))
         try:
             payload = run_kakaotalk_macos_report(
                 root,
@@ -189,7 +191,7 @@ def handle_kakaotalk_macos_report(args: argparse.Namespace, parser: argparse.Arg
                 "include_message_text": args.include_message_text,
                 "max_messages": args.max_messages,
                 "max_context_rows": args.max_context_rows,
-                "user_id_file": str(Path(args.user_id_file).expanduser().resolve()) if args.user_id_file else None,
+                "user_id_file": str(resolved_path(args.user_id_file)) if args.user_id_file else None,
                 "sqlcipher_bin": args.sqlcipher_bin,
                 "raw_user_id_exported": False,
                 "sqlcipher_key_exported": False,
@@ -204,7 +206,7 @@ def handle_kakaotalk_macos_report(args: argparse.Namespace, parser: argparse.Arg
         )
         payload["audit_output"] = str(audit_output)
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved macOS KakaoTalk report JSON: {outputs.get('report_json')}")
@@ -223,8 +225,8 @@ def handle_kakaotalk_macos_report(args: argparse.Namespace, parser: argparse.Arg
 
 
 def handle_kakaotalk_collect_windows(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        output_root = Path(args.output_root).expanduser().resolve()
-        kakao_root = Path(args.kakao_root).expanduser().resolve() if args.kakao_root else None
+        output_root = resolved_path(args.output_root)
+        kakao_root = optional_path(args.kakao_root)
         try:
             payload = run_kakaotalk_windows_collect(
                 output_root=output_root,
@@ -265,7 +267,7 @@ def handle_kakaotalk_collect_windows(args: argparse.Namespace, parser: argparse.
         )
         payload["audit_output"] = str(audit_output)
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved KakaoTalk collection ZIP: {summary['collection_zip']}")
@@ -283,7 +285,7 @@ def handle_kakaotalk_collect_windows(args: argparse.Namespace, parser: argparse.
 
 
 def handle_kakaotalk_collect_macos(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        output_root = Path(args.output_root).expanduser().resolve()
+        output_root = resolved_path(args.output_root)
         try:
             payload = run_kakaotalk_macos_collect(
                 output_root=output_root,
@@ -324,7 +326,7 @@ def handle_kakaotalk_collect_macos(args: argparse.Namespace, parser: argparse.Ar
         )
         payload["audit_output"] = str(audit_output)
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved KakaoTalk macOS collection manifest: {summary['manifest_path']}")
@@ -342,10 +344,10 @@ def handle_kakaotalk_collect_macos(args: argparse.Namespace, parser: argparse.Ar
 
 
 def handle_kakaotalk_memory_carve(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
-        carve_dir = Path(args.carve_dir).expanduser().resolve() if args.carve_dir else None
-        message_csv = Path(args.message_csv).expanduser().resolve() if args.message_csv else None
+        root = resolved_path(args.root)
+        output = resolved_path(args.output)
+        carve_dir = optional_path(args.carve_dir)
+        message_csv = optional_path(args.message_csv)
         try:
             payload = run_kakaotalk_memory_carve(
                 root,
@@ -390,7 +392,7 @@ def handle_kakaotalk_memory_carve(args: argparse.Namespace, parser: argparse.Arg
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved KakaoTalk memory carve JSON: {output}")
@@ -411,9 +413,9 @@ def handle_kakaotalk_memory_carve(args: argparse.Namespace, parser: argparse.Arg
 
 
 def handle_kakaotalk_sqlcipher_probe(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
-        export_opened_dir = Path(args.export_opened_dir).expanduser().resolve() if args.export_opened_dir else None
+        root = resolved_path(args.root)
+        output = resolved_path(args.output)
+        export_opened_dir = optional_path(args.export_opened_dir)
         try:
             payload = run_kakaotalk_sqlcipher_probe(
                 root,
@@ -452,7 +454,7 @@ def handle_kakaotalk_sqlcipher_probe(args: argparse.Namespace, parser: argparse.
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved KakaoTalk SQLCipher probe JSON: {output}")
@@ -476,8 +478,8 @@ def handle_kakaotalk_sqlcipher_probe(args: argparse.Namespace, parser: argparse.
 
 
 def handle_kakaotalk_key_store_inspect(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
+        root = resolved_path(args.root)
+        output = resolved_path(args.output)
         try:
             payload = run_kakaotalk_key_store_inspect(
                 root,
@@ -503,7 +505,7 @@ def handle_kakaotalk_key_store_inspect(args: argparse.Namespace, parser: argpars
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved KakaoTalk key-store JSON: {output}")
@@ -520,8 +522,8 @@ def handle_kakaotalk_key_store_inspect(args: argparse.Namespace, parser: argpars
 
 
 def handle_kakaotalk_userdir_bruteforce(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
+        root = resolved_path(args.root)
+        output = resolved_path(args.output)
         try:
             payload = run_kakaotalk_userdir_bruteforce(
                 root,
@@ -562,7 +564,7 @@ def handle_kakaotalk_userdir_bruteforce(args: argparse.Namespace, parser: argpar
             ],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(f"Saved KakaoTalk userDir brute force JSON: {output}")

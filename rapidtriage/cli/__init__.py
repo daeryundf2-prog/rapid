@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-from pathlib import Path
 
 from ..artifacts.windows.registry_engine import REGISTRY_ENGINE_ENV
 from ..core import telemetry as _telemetry
@@ -30,17 +29,10 @@ from .helpers import (
     load_image_workflow_rows,
     load_source_read_review_package,
     parse_named_cli_values,
+    resolved_path,
     write_kakaotalk_message_residue_csv,
 )
-from .parser import (
-    DOCS_EPILOG,
-    EXTRACT_EPILOG,
-    FILES_EPILOG,
-    HELP_FORMATTER,
-    MANIFEST_EPILOG,
-    TOP_LEVEL_EPILOG,
-    build_parser,
-)
+from .parser import build_parser
 from .web import build_web_parser, run_web_server, web_main
 
 HANDLERS = {
@@ -71,7 +63,7 @@ def main(argv=None) -> int:
     rule_set = None
     if getattr(args, "rules", None):
         try:
-            rule_set = load_rule_set(Path(args.rules).expanduser().resolve())
+            rule_set = load_rule_set(resolved_path(args.rules))
         except (FileNotFoundError, OSError, json.JSONDecodeError, RuleConfigError) as exc:
             parser.error(f"invalid rules file: {exc}")
 
@@ -94,13 +86,7 @@ def web_app_main(argv=None) -> int:
     return web_main(argv)
 
 __all__ = [
-    "DOCS_EPILOG",
-    "EXTRACT_EPILOG",
-    "FILES_EPILOG",
     "HANDLERS",
-    "HELP_FORMATTER",
-    "MANIFEST_EPILOG",
-    "TOP_LEVEL_EPILOG",
     "add_rules_argument",
     "add_web_arguments",
     "app_main",

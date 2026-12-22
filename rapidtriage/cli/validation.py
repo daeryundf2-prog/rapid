@@ -27,24 +27,28 @@ from ..core.validation_final_qc import (
         build_final_qc_execution_report,
         write_final_qc_execution_report,
 )
-from .helpers import load_image_workflow_rows, parse_named_cli_values
+from .helpers import (
+    load_image_workflow_rows,
+    optional_path,
+    parse_named_cli_values,
+    print_json,
+    resolved_path,
+)
 
 
 def handle_validation(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_validation_package(
-                output_dir=Path(args.output_dir).expanduser().resolve(),
+                output_dir=resolved_path(args.output_dir),
                 overwrite=args.overwrite,
-                known_answer_manifest=Path(args.known_answer_manifest).expanduser().resolve()
-                if args.known_answer_manifest
-                else None,
-                fixture_root=Path(args.fixture_root).expanduser().resolve() if args.fixture_root else None,
-                independent_report=Path(args.independent_report).expanduser().resolve() if args.independent_report else None,
+                known_answer_manifest=optional_path(args.known_answer_manifest),
+                fixture_root=optional_path(args.fixture_root),
+                independent_report=optional_path(args.independent_report),
             )
         except (ValidationError, OSError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved validation JSON: {payload['outputs']['json']}")
             print(f"Saved validation report: {payload['outputs']['markdown']}")
@@ -62,10 +66,10 @@ def handle_validation_diff_runners(args: argparse.Namespace, parser: argparse.Ar
         if args.output:
             payload["output_manifest"] = write_validation_diff_runner_matrix(
                 payload,
-                Path(args.output).expanduser().resolve(),
+                resolved_path(args.output),
             )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print("RapidTriage validation diff runner matrix")
@@ -82,22 +86,22 @@ def handle_validation_diff_runners(args: argparse.Namespace, parser: argparse.Ar
 
 def handle_final_qc_report(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         payload = build_final_qc_execution_report(
-            validation_package=Path(args.validation_package).expanduser().resolve() if args.validation_package else None,
-            runner_matrix=Path(args.runner_matrix).expanduser().resolve() if args.runner_matrix else None,
-            chain_of_custody=Path(args.chain_of_custody).expanduser().resolve() if args.chain_of_custody else None,
-            audit_bundle=Path(args.audit_bundle).expanduser().resolve() if args.audit_bundle else None,
-            exhibit_bundle=Path(args.exhibit_bundle).expanduser().resolve() if args.exhibit_bundle else None,
-            performance_runs=[Path(path).expanduser().resolve() for path in args.performance_run or []],
-            browser_traces=[Path(path).expanduser().resolve() for path in args.browser_trace or []],
-            reviewer_signoffs=[Path(path).expanduser().resolve() for path in args.reviewer_signoff or []],
+            validation_package=optional_path(args.validation_package),
+            runner_matrix=optional_path(args.runner_matrix),
+            chain_of_custody=optional_path(args.chain_of_custody),
+            audit_bundle=optional_path(args.audit_bundle),
+            exhibit_bundle=optional_path(args.exhibit_bundle),
+            performance_runs=[resolved_path(path) for path in args.performance_run or []],
+            browser_traces=[resolved_path(path) for path in args.browser_trace or []],
+            reviewer_signoffs=[resolved_path(path) for path in args.reviewer_signoff or []],
         )
         if args.output:
             payload["output_manifest"] = write_final_qc_execution_report(
                 payload,
-                Path(args.output).expanduser().resolve(),
+                resolved_path(args.output),
             )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print("RapidTriage final QC execution report")
             print(f"QC items: {payload['qc_prep_item_numbers']}")
@@ -112,15 +116,15 @@ def handle_final_qc_report(args: argparse.Namespace, parser: argparse.ArgumentPa
 def handle_known_answer_qc(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = run_known_answer_qc(
-                manifest_path=Path(args.manifest).expanduser().resolve(),
-                trusted_manifest_path=Path(args.trusted_manifest).expanduser().resolve() if args.trusted_manifest else None,
-                output_dir=Path(args.output_dir).expanduser().resolve(),
+                manifest_path=resolved_path(args.manifest),
+                trusted_manifest_path=optional_path(args.trusted_manifest),
+                output_dir=resolved_path(args.output_dir),
                 overwrite=args.overwrite,
             )
         except (ValidationError, OSError, json.JSONDecodeError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved known-answer QC JSON: {payload['outputs']['json']}")
             print(f"Saved known-answer QC report: {payload['outputs']['markdown']}")
@@ -137,26 +141,26 @@ def handle_cross_tool_validate(args: argparse.Namespace, parser: argparse.Argume
             name, path = value.split("=", 1)
             if not name.strip() or not path.strip():
                 parser.error("--reference-output must use NAME=PATH")
-            references[name.strip()] = Path(path).expanduser().resolve()
+            references[name.strip()] = resolved_path(path)
         tool_versions = parse_named_cli_values(args.tool_version or [], option_name="--tool-version", parser=parser)
         tool_commands = parse_named_cli_values(args.tool_command or [], option_name="--tool-command", parser=parser)
         try:
             payload = build_cross_tool_validation_report(
-                rapid_output=Path(args.rapid_output).expanduser().resolve(),
+                rapid_output=resolved_path(args.rapid_output),
                 reference_outputs=references,
-                output=Path(args.output).expanduser().resolve() if args.output else None,
+                output=optional_path(args.output),
                 min_overlap=args.min_overlap,
                 backlog_items=args.backlog_item or [],
                 tool_versions=tool_versions,
                 tool_commands=tool_commands,
-                source_evidence=[Path(path).expanduser().resolve() for path in args.source_evidence or []],
-                independent_reports=[Path(path).expanduser().resolve() for path in args.independent_report or []],
+                source_evidence=[resolved_path(path) for path in args.source_evidence or []],
+                independent_reports=[resolved_path(path) for path in args.independent_report or []],
                 corpus_scope=args.corpus_scope or "",
             )
         except (CrossToolValidationError, OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print("RapidTriage cross-tool validation")
             print(f"Status: {payload['status']}")
@@ -172,8 +176,8 @@ def handle_cross_tool_validate(args: argparse.Namespace, parser: argparse.Argume
 
 
 def handle_image_workflow_validate(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        rapid_path = Path(args.rapid_output).expanduser().resolve()
-        trusted_path = Path(args.trusted_output).expanduser().resolve()
+        rapid_path = resolved_path(args.rapid_output)
+        trusted_path = resolved_path(args.trusted_output)
         try:
             rapid_rows = load_image_workflow_rows(rapid_path, max_rows=50000)
             trusted_rows = load_image_workflow_rows(trusted_path, max_rows=50000)
@@ -189,14 +193,14 @@ def handle_image_workflow_validate(args: argparse.Namespace, parser: argparse.Ar
             payload["rapid_row_count"] = len(rapid_rows)
             payload["trusted_row_count"] = len(trusted_rows)
             if args.output:
-                output_path = Path(args.output).expanduser().resolve()
+                output_path = resolved_path(args.output)
                 output_path.parent.mkdir(parents=True, exist_ok=True)
                 output_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
                 payload["output"] = str(output_path)
         except (CrossToolValidationError, OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print("RapidTriage image workflow validation")
             print(f"Status: {payload['status']}")
@@ -210,13 +214,13 @@ def handle_image_workflow_validate(args: argparse.Namespace, parser: argparse.Ar
 def handle_usn_state_replay_template(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = write_usn_state_replay_known_answer_template(
-                Path(args.output).expanduser().resolve(),
+                resolved_path(args.output),
                 include_examples=not args.empty,
             )
         except OSError as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print("RapidTriage USN state replay known-answer template")
             print(f"Saved CSV: {payload['csv_path']}")
@@ -229,7 +233,7 @@ def handle_usn_state_replay_template(args: argparse.Namespace, parser: argparse.
 
 def handle_run_attach_validation_diff(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         diff_outputs = {
-            name: Path(path).expanduser().resolve()
+            name: resolved_path(path)
             for name, path in parse_named_cli_values(
                 args.diff_output or [],
                 option_name="--diff-output",
@@ -238,14 +242,14 @@ def handle_run_attach_validation_diff(args: argparse.Namespace, parser: argparse
         }
         try:
             payload = attach_validation_diff_outputs(
-                Path(args.run_output).expanduser().resolve(),
+                resolved_path(args.run_output),
                 diff_outputs,
                 overwrite=args.overwrite,
             )
         except (RunValidationAttachmentError, OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print("RapidTriage run validation diff attachment")
             print(f"Summary: {payload['summary_path']}")

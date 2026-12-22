@@ -26,13 +26,18 @@ from ..core.source_reader import (
 )
 from ..core.timeline import TimelineError, build_timeline_report, run_timeline
 from ..core.timeline_export import TimelineExportError, build_unified_timeline_export
+from .helpers import optional_path, print_json, resolved_path
+
+
+def _run_summary_file(run_output: Path) -> Path:
+    return run_output / "rapidtriage-run-summary.json" if run_output.is_dir() else run_output
 
 
 def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
+        root = resolved_path(args.root)
+        output = resolved_path(args.output)
         report_output = (
-            Path(args.report).expanduser().resolve()
+            resolved_path(args.report)
             if args.report
             else output.with_name(f"{output.stem}-report.md")
         )
@@ -82,7 +87,7 @@ def handle_timeline(args: argparse.Namespace, parser: argparse.ArgumentParser, r
 def handle_timeline_export(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         try:
             payload = build_unified_timeline_export(
-                Path(args.run_output).expanduser().resolve(),
+                resolved_path(args.run_output),
                 start=args.start,
                 end=args.end,
                 source=args.source,
@@ -93,10 +98,10 @@ def handle_timeline_export(args: argparse.Namespace, parser: argparse.ArgumentPa
             )
         except (TimelineExportError, OSError, json.JSONDecodeError) as exc:
             parser.error(str(exc))
-        output = Path(args.output).expanduser().resolve()
+        output = resolved_path(args.output)
         write_result(payload, output)
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved timeline export JSON: {output}")
             print(f"Events: {payload['summary']['event_count']}")
@@ -126,7 +131,7 @@ def handle_search_index(args: argparse.Namespace, parser: argparse.ArgumentParse
                 output_dir,
                 summary,
                 run_id=args.run_id or output_dir.name,
-                index_path=Path(args.output).expanduser().resolve() if args.output else None,
+                index_path=optional_path(args.output),
                 mode=args.mode,
                 analysis_ids=args.analysis_id or [],
                 hooks=BuildHooks(advance=progress),
@@ -134,7 +139,7 @@ def handle_search_index(args: argparse.Namespace, parser: argparse.ArgumentParse
         except (OSError, ValueError) as exc:
             parser.error(str(exc))
         if args.json:
-            print(json.dumps(result, ensure_ascii=False, indent=2))
+            print_json(result)
         else:
             print(f"Documents: {result['doc_count']}  DB bytes: {result['db_bytes']}  Elapsed: {result['elapsed_s']}s  Tokenizer: {result.get('tokenizer')}")
         return 0
@@ -142,8 +147,8 @@ def handle_search_index(args: argparse.Namespace, parser: argparse.ArgumentParse
 
 
 def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        run_output = Path(args.run_output).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
+        run_output = resolved_path(args.run_output)
+        output = resolved_path(args.output)
         try:
             resolved_keywords = resolve_keyword_packs(
                 args.keyword,
@@ -175,7 +180,6 @@ def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
             parser.error(str(exc))
         write_result(payload, output)
         audit_output = audit_path_for(output)
-        input_summary = run_output / "rapidtriage-run-summary.json" if run_output.is_dir() else run_output
         write_audit_record(
             audit_output,
             command="search",
@@ -192,7 +196,7 @@ def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
                 "keyword_pack": args.keyword_pack or [],
                 "keyword_pack_file": args.keyword_pack_file or [],
             },
-            input_files=[("run-summary", input_summary)],
+            input_files=[("run-summary", _run_summary_file(run_output))],
             output_files=[("search-json", output)],
         )
         print(f"Saved search JSON: {output}")
@@ -203,8 +207,8 @@ def handle_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rul
 
 
 def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        run_output = Path(args.run_output).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
+        run_output = resolved_path(args.run_output)
+        output = resolved_path(args.output)
         try:
             payload = run_source_read(
                 run_output,
@@ -222,7 +226,6 @@ def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser
             parser.error(str(exc))
         write_result(payload, output)
         audit_output = audit_path_for(output)
-        input_summary = run_output / "rapidtriage-run-summary.json" if run_output.is_dir() else run_output
         write_audit_record(
             audit_output,
             command="source-read",
@@ -238,13 +241,13 @@ def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser
                 "sqlite_where_contains": bool(args.sqlite_where_contains),
                 "hash": args.hash,
             },
-            input_files=[("run-summary", input_summary), ("source-file", Path(str(payload["path"])))],
+            input_files=[("run-summary", _run_summary_file(run_output)), ("source-file", Path(str(payload["path"])))],
             output_files=[("source-read-json", output)],
         )
         print(f"Saved source-read JSON: {output}")
         print(f"Saved audit JSON: {audit_output}")
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(render_source_read_text(payload))
         return 0
@@ -252,8 +255,8 @@ def handle_source_read(args: argparse.Namespace, parser: argparse.ArgumentParser
 
 
 def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        run_output = Path(args.run_output).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
+        run_output = resolved_path(args.run_output)
+        output = resolved_path(args.output)
         try:
             payload = run_source_search(
                 run_output,
@@ -270,7 +273,6 @@ def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentPars
             parser.error(str(exc))
         write_result(payload, output)
         audit_output = audit_path_for(output)
-        input_summary = run_output / "rapidtriage-run-summary.json" if run_output.is_dir() else run_output
         write_audit_record(
             audit_output,
             command="source-search",
@@ -285,7 +287,7 @@ def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentPars
                 "max_search_bytes": args.max_search_bytes,
                 "sqlite_row_scan_limit": args.sqlite_row_scan_limit,
             },
-            input_files=[("run-summary", input_summary), ("source-file", Path(str(payload["path"])))],
+            input_files=[("run-summary", _run_summary_file(run_output)), ("source-file", Path(str(payload["path"])))],
             output_files=[("source-search-json", output)],
             notes=[
                 "source-search is bounded current-source hit context; verify matches in source-read/source viewer before reporting.",
@@ -294,7 +296,7 @@ def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentPars
         print(f"Saved source-search JSON: {output}")
         print(f"Saved audit JSON: {audit_output}")
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             summary = payload["summary"]
             print(
@@ -308,9 +310,9 @@ def handle_source_search(args: argparse.Namespace, parser: argparse.ArgumentPars
 
 
 def handle_ocr_queue(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        root = Path(args.root).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
-        previous = Path(args.previous).expanduser().resolve() if args.previous else None
+        root = resolved_path(args.root)
+        output = resolved_path(args.output)
+        previous = optional_path(args.previous)
         try:
             payload = build_ocr_queue(
                 root,
@@ -336,7 +338,7 @@ def handle_ocr_queue(args: argparse.Namespace, parser: argparse.ArgumentParser, 
             output_files=[("ocr-queue-json", output)],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved OCR queue JSON: {output}")
             print(f"Saved audit JSON: {audit_output}")
@@ -346,8 +348,8 @@ def handle_ocr_queue(args: argparse.Namespace, parser: argparse.ArgumentParser, 
 
 
 def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
-        run_output = Path(args.run_output).expanduser().resolve()
-        output = Path(args.output).expanduser().resolve()
+        run_output = resolved_path(args.run_output)
+        output = resolved_path(args.output)
         try:
             payload = build_indicator_summary(
                 run_output,
@@ -360,7 +362,6 @@ def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser,
             parser.error(str(exc))
         write_result(payload, output)
         audit_output = audit_path_for(output)
-        input_summary = run_output / "rapidtriage-run-summary.json" if run_output.is_dir() else run_output
         write_audit_record(
             audit_output,
             command="indicators",
@@ -371,11 +372,11 @@ def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser,
                 "rules": str(rule_set.path) if rule_set else None,
                 "ti_feed": args.ti_feed or [],
             },
-            input_files=[("run-summary", input_summary)],
+            input_files=[("run-summary", _run_summary_file(run_output))],
             output_files=[("indicators-json", output)],
         )
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Saved indicators JSON: {output}")
             print(f"Saved audit JSON: {audit_output}")
@@ -387,9 +388,9 @@ def handle_indicators(args: argparse.Namespace, parser: argparse.ArgumentParser,
 def handle_evidence(args: argparse.Namespace, parser: argparse.ArgumentParser, rule_set) -> int:
         payload = identify_evidence(Path(args.source)).to_dict()
         if args.output:
-            write_result(payload, Path(args.output).expanduser().resolve())
+            write_result(payload, resolved_path(args.output))
         if args.json:
-            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            print_json(payload)
         else:
             print(f"Adapter: {payload['adapter']}")
             print(f"Format: {payload['detected_format']}")
@@ -410,7 +411,7 @@ def handle_evidence(args: argparse.Namespace, parser: argparse.ArgumentParser, r
                 for warning in warnings:
                     print(f"- {warning}")
             if args.output:
-                print(f"Saved: {Path(args.output).expanduser().resolve()}")
+                print(f"Saved: {resolved_path(args.output)}")
             runbook = payload.get("ingest_workflow", {}).get("operator_runbook") if isinstance(payload.get("ingest_workflow"), dict) else None
             if isinstance(runbook, dict):
                 commands = runbook.get("recommended_commands") if isinstance(runbook.get("recommended_commands"), dict) else {}

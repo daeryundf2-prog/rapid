@@ -19,7 +19,7 @@ from ..core.local_paths import (
     path_within,
 )
 from ..core.user_tokens import TOKENS_FILE_ENV, configured_tokens_file, load_user_tokens
-from .helpers import add_web_arguments
+from .helpers import add_web_arguments, resolved_path
 
 try:
     import resource
@@ -35,6 +35,10 @@ DEFAULT_LIMIT_CONCURRENCY = 1000
 KEEP_ALIVE_SECONDS = 5
 #: In-flight requests get this long after SIGTERM / Ctrl-C before uvicorn cancels them.
 GRACEFUL_SHUTDOWN_SECONDS = 10
+
+
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
 
 
 def raise_open_file_limit() -> tuple[int, int] | None:
@@ -125,6 +129,79 @@ def require_server_roots(reason: str) -> None:
         )
 
 
+def _use_per_user_tokens(tokens_path: Path, auth_token: str | None, *, auth_off: bool) -> None:
+    """Check that per-user tokens are the only authentication setting and hand the file to the app."""
+    # Per-user tokens name who acts on every API call; a shared token or no-auth beside
+    # them would let someone act unattributed. Only a count is printed, never the file.
+    if auth_off:
+        raise RuntimeError(
+            f"{TOKENS_FILE_ENV} needs API authentication: drop RAPIDTRIAGE_DISABLE_AUTH / --allow-remote-without-auth."
+        )
+    if auth_token or os.environ.get("RAPIDTRIAGE_TOKEN") or os.environ.get("RAPIDTRIAGE_AUTH_TOKEN"):
+        raise RuntimeError(
+            f"{TOKENS_FILE_ENV} replaces the single API token: drop --token/--auth-token "
+            "and RAPIDTRIAGE_TOKEN / RAPIDTRIAGE_AUTH_TOKEN."
+        )
+    users = load_user_tokens(tokens_path)
+    # The uvicorn-imported app reads the same file whatever its working directory.
+    os.environ[TOKENS_FILE_ENV] = str(tokens_path.resolve())
+    print(
+        f"RapidTriage API: per-user tokens for {len(users.entries)} users; "
+        "each person opens the console with their own token.",
+        flush=True,
+    )
+    for warning in users.warnings:
+        print(f"WARNING: {warning}", file=sys.stderr, flush=True)
+
+
+def _use_case_access_policy(policy_value: str, tokens_path: Path | None) -> None:
+    """Validate the case access policy and hand its absolute path to the app."""
+    if tokens_path is None:
+        raise RuntimeError(f"{CASE_ACCESS_ENV} requires per-user tokens")
+    try:
+        policy_path = resolved_path(policy_value)
+        if any(
+            path_within(str(policy_path), root)
+            for env in (ANALYSIS_ROOTS_ENV, ANALYSIS_OUTPUT_ROOTS_ENV, CASE_DB_ROOTS_ENV)
+            for root in configured_root_entries(env)
+        ):
+            raise ValueError("case access file must be outside case data roots")
+        load_case_access_policy(policy_path)
+    except (OSError, ValueError) as exc:
+        raise RuntimeError(f"{CASE_ACCESS_ENV} must name a readable, valid policy outside case data roots") from exc
+    os.environ[CASE_ACCESS_ENV] = str(policy_path)
+
+
+def _announce_session_token(host: str, port: int) -> str:
+    """Set and print the API token of a local session (``RAPIDTRIAGE_AUTH_TOKEN``, else a fresh one)."""
+    import secrets
+
+    auth_token = os.environ.get("RAPIDTRIAGE_AUTH_TOKEN") or secrets.token_urlsafe(32)
+    os.environ["RAPIDTRIAGE_AUTH_TOKEN"] = auth_token
+    print("RapidTriage API token required for /api routes.", flush=True)
+    print(flush=True)
+    url_host = f"[{host}]" if ":" in host else host
+    print(f"    Open this URL in your browser:  http://{url_host}:{port}/#token={auth_token}", flush=True)
+    print(flush=True)
+    print(f"(or paste this token into the console token field / localStorage rapidtriage.authToken: {auth_token})", flush=True)
+    return auth_token
+
+
+def _print_open_file_limit(before: int, now: int, limit_concurrency: int) -> None:
+    raised = f" (raised from {before})" if now > before else ""
+    print(
+        f"Open-file limit {now}{raised}; at most {limit_concurrency} concurrent connections "
+        f"(503 beyond; {LIMIT_CONCURRENCY_ENV}).",
+        flush=True,
+    )
+    if now <= 1024:
+        print(
+            f"Open-file limit is only {now}: for many LAN clients raise it before starting "
+            "(`ulimit -n 4096`, or LimitNOFILE for a service).",
+            flush=True,
+        )
+
+
 def run_web_server(
     host: str,
     port: int,
@@ -137,7 +214,7 @@ def run_web_server(
     loopback_hosts = {"127.0.0.1", "localhost", "::1"}
     if remote and allow_remote_without_auth:
         raise RuntimeError("--remote and --allow-remote-without-auth are mutually exclusive: --remote keeps API auth on.")
-    disable_auth = os.environ.get("RAPIDTRIAGE_DISABLE_AUTH", "").strip().lower() in {"1", "true", "yes", "on"}
+    disable_auth = _env_flag("RAPIDTRIAGE_DISABLE_AUTH")
     if remote and disable_auth:
         raise RuntimeError(
             "--remote requires API authentication but RAPIDTRIAGE_DISABLE_AUTH is set. "
@@ -150,27 +227,7 @@ def run_web_server(
         )
     tokens_path = configured_tokens_file()
     if tokens_path is not None:
-        # Per-user tokens name who acts on every API call; a shared token or no-auth beside
-        # them would let someone act unattributed. Only a count is printed, never the file.
-        if disable_auth or allow_remote_without_auth:
-            raise RuntimeError(
-                f"{TOKENS_FILE_ENV} needs API authentication: drop RAPIDTRIAGE_DISABLE_AUTH / --allow-remote-without-auth."
-            )
-        if auth_token or os.environ.get("RAPIDTRIAGE_TOKEN") or os.environ.get("RAPIDTRIAGE_AUTH_TOKEN"):
-            raise RuntimeError(
-                f"{TOKENS_FILE_ENV} replaces the single API token: drop --token/--auth-token "
-                "and RAPIDTRIAGE_TOKEN / RAPIDTRIAGE_AUTH_TOKEN."
-            )
-        users = load_user_tokens(tokens_path)
-        # The uvicorn-imported app reads the same file whatever its working directory.
-        os.environ[TOKENS_FILE_ENV] = str(tokens_path.resolve())
-        print(
-            f"RapidTriage API: per-user tokens for {len(users.entries)} users; "
-            "each person opens the console with their own token.",
-            flush=True,
-        )
-        for warning in users.warnings:
-            print(f"WARNING: {warning}", file=sys.stderr, flush=True)
+        _use_per_user_tokens(tokens_path, auth_token, auth_off=disable_auth or allow_remote_without_auth)
     if remote and tokens_path is None:
         # --remote is the supported non-loopback path: a token is mandatory so
         # /api auth and the Host/Origin gates stay on. RAPIDTRIAGE_TOKEN is the
@@ -193,20 +250,7 @@ def run_web_server(
     if tokens_path is not None and (remote or host not in loopback_hosts) and not policy_value:
         raise RuntimeError(f"remote per-user operation requires {CASE_ACCESS_ENV}: assign workspace case grants.")
     if policy_value:
-        if tokens_path is None:
-            raise RuntimeError(f"{CASE_ACCESS_ENV} requires per-user tokens")
-        try:
-            policy_path = Path(policy_value).expanduser().resolve()
-            if any(
-                path_within(str(policy_path), root)
-                for env in (ANALYSIS_ROOTS_ENV, ANALYSIS_OUTPUT_ROOTS_ENV, CASE_DB_ROOTS_ENV)
-                for root in configured_root_entries(env)
-            ):
-                raise ValueError("case access file must be outside case data roots")
-            load_case_access_policy(policy_path)
-        except (OSError, ValueError) as exc:
-            raise RuntimeError(f"{CASE_ACCESS_ENV} must name a readable, valid policy outside case data roots") from exc
-        os.environ[CASE_ACCESS_ENV] = str(policy_path)
+        _use_case_access_policy(policy_value, tokens_path)
     if remote and host not in loopback_hosts:
         print(
             "WARNING: RapidTriage remote mode is localhost-tool-grade: API token auth and "
@@ -223,16 +267,7 @@ def run_web_server(
         os.environ.pop("RAPIDTRIAGE_AUTH_TOKEN", None)
         print("RapidTriage API authentication DISABLED for this local session.", flush=True)
     elif not auth_token and tokens_path is None and not allow_remote_without_auth:
-        import secrets
-
-        auth_token = os.environ.get("RAPIDTRIAGE_AUTH_TOKEN") or secrets.token_urlsafe(32)
-        os.environ["RAPIDTRIAGE_AUTH_TOKEN"] = auth_token
-        print("RapidTriage API token required for /api routes.", flush=True)
-        print(flush=True)
-        url_host = f"[{host}]" if ":" in host else host
-        print(f"    Open this URL in your browser:  http://{url_host}:{port}/#token={auth_token}", flush=True)
-        print(flush=True)
-        print(f"(or paste this token into the console token field / localStorage rapidtriage.authToken: {auth_token})", flush=True)
+        auth_token = _announce_session_token(host, port)
     if allow_remote_without_auth:
         # uvicorn re-imports `rapidtriage.api.app:app` (module-scope
         # `app = create_app()`), so auth cannot be passed as an explicit flag;
@@ -250,8 +285,8 @@ def run_web_server(
     if auth_token:
         os.environ["RAPIDTRIAGE_AUTH_TOKEN"] = auth_token
     if crash_log_dir:
-        os.environ["RAPIDTRIAGE_CRASH_LOG_DIR"] = str(Path(crash_log_dir).expanduser().resolve())
-    no_browser = os.environ.get("RAPIDTRIAGE_NO_BROWSER", "").strip().lower() in {"1", "true", "yes", "on"}
+        os.environ["RAPIDTRIAGE_CRASH_LOG_DIR"] = str(resolved_path(crash_log_dir))
+    no_browser = _env_flag("RAPIDTRIAGE_NO_BROWSER")
     if host in loopback_hosts and not reload and not no_browser:
         # First-run friction: open the console automatically. The #token=
         # fragment is never sent over the wire; the page reads it once,
@@ -264,19 +299,7 @@ def run_web_server(
     limits = raise_open_file_limit()
     limit_concurrency = server_limit_concurrency(limits[1] if limits else None)
     if limits is not None:
-        before, now = limits
-        raised = f" (raised from {before})" if now > before else ""
-        print(
-            f"Open-file limit {now}{raised}; at most {limit_concurrency} concurrent connections "
-            f"(503 beyond; {LIMIT_CONCURRENCY_ENV}).",
-            flush=True,
-        )
-        if now <= 1024:
-            print(
-                f"Open-file limit is only {now}: for many LAN clients raise it before starting "
-                "(`ulimit -n 4096`, or LimitNOFILE for a service).",
-                flush=True,
-            )
+        _print_open_file_limit(*limits, limit_concurrency)
     uvicorn.run(
         "rapidtriage.api.app:app",
         host=host,
