@@ -63,7 +63,7 @@ function BuildProgress({ runId, index }: { runId: string; index: SearchIndexStat
         max={total ?? undefined}
         aria-label="검색 색인 만들기 진행"
       />
-      {percent !== null ? <span className="num">{Math.round(percent)}%</span> : null}
+      {percent !== null ? <span className="num">{Math.floor(percent)}%</span> : null}
       {total ? (
         <span className="num">
           {unit} {formatCount(done)}/{formatCount(total)}
