@@ -44,5 +44,15 @@ class LinkFlagTests(unittest.TestCase):
                     self.assertEqual(link(0x80, attributes=1 << bit)["file_attribute_names"], [name])
 
 
+class StringDataTests(unittest.TestCase):
+    def test_white_space_around_the_arguments_is_kept(self) -> None:
+        """Padding hides arguments in the Windows dialog (ZDI-CAN-25373); the stored string is the evidence."""
+        arguments = " \t\r\n" * 60 + "/c calc.exe "
+        for flags, raw in ((0x20, arguments.encode("ascii")), (0xA0, arguments.encode("utf-16-le"))):
+            with self.subTest(unicode=bool(flags & 0x80)):
+                details = link(flags, strings=struct.pack("<H", len(arguments)) + raw)
+                self.assertEqual(details["command_line_arguments"], arguments)
+
+
 if __name__ == "__main__":
     unittest.main()

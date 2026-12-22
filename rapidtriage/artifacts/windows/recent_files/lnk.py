@@ -32,8 +32,7 @@ from .report_grade import recent_report_grade_assessment, recent_validation_matr
 from .values import (
     UUID_NODE_MAC_CANDIDATE,
     decode_destlist_hostname,
-    decode_lnk_ansi,
-    decode_text,
+    decode_lnk_ansi_exact,
     extract_windows_paths,
     filetime_100ns_fields,
     first_non_empty,
@@ -493,6 +492,6 @@ def read_lnk_counted_string(data: bytes, offset: int, is_unicode: bool) -> tuple
     offset += 2
     byte_count = char_count * 2 if is_unicode else char_count
     raw = data[offset : offset + byte_count]
-    if is_unicode:
-        return decode_text(raw, "utf-16le"), min(len(data), offset + byte_count)
-    return decode_lnk_ansi(raw), min(len(data), offset + byte_count)
+    # WHY: evidence of padding: arguments pushed out of view with leading white space keep that white space.
+    text = raw.decode("utf-16le", errors="replace") if is_unicode else decode_lnk_ansi_exact(raw)
+    return text.rstrip("\x00"), min(len(data), offset + byte_count)

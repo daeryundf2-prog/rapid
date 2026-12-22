@@ -114,21 +114,21 @@ def read_c_string(data: bytes, offset: int, encoding: str) -> str:
 
 
 def decode_lnk_ansi(data: bytes) -> str:
+    return decode_lnk_ansi_exact(data.strip(b"\x00")).strip("\x00\r\n\t ")
+
+
+def decode_lnk_ansi_exact(raw: bytes) -> str:
+    """ANSI text with its white space as stored."""
     # MS-SHLLINK ANSI strings use the *writer's* system codepage. The evidence
     # codepage is tried first (Korean cp949 for this tool's casework), then the
     # analysis host's ANSI codepage, then cp1252, so results do not depend on
     # the analyst workstation locale.
-    raw = data.strip(b"\x00")
-    try:
-        return raw.decode("ascii").strip("\x00\r\n\t ")
-    except UnicodeDecodeError:
-        pass
-    for encoding in (*LNK_ANSI_CODEPAGES, "mbcs" if os.name == "nt" else "cp1252"):
+    for encoding in ("ascii", *LNK_ANSI_CODEPAGES, "mbcs" if os.name == "nt" else "cp1252"):
         try:
-            return raw.decode(encoding).strip("\x00\r\n\t ")
+            return raw.decode(encoding)
         except (UnicodeDecodeError, LookupError):
             continue
-    return decode_text(raw, "cp1252")
+    return raw.decode("cp1252", errors="ignore")
 
 
 LNK_ANSI_CODEPAGES = ("cp949",)
