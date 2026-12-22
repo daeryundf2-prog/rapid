@@ -169,6 +169,9 @@ def build_ocr_queue_item(
     metadata = sidecar.get("metadata") if isinstance(sidecar.get("metadata"), Mapping) else {}
     language_hint = str(metadata.get("language") or sidecar.get("language_hint") or language_hint_for_path_or_text(resolved, text))
     confidence = optional_float(metadata.get("confidence"))
+    quality_metrics = ocr_quality_metrics(text) if text else {}
+    recommended_languages = recommended_ocr_languages(language_hint)
+    translation_status = "sidecar-imported" if translation_sidecar else ("required-not-run" if "ko" in language_hint.lower() else "not-required")
     item_context = {
         "source_path": str(resolved),
         "status": status,
@@ -177,7 +180,7 @@ def build_ocr_queue_item(
         "language_hint": language_hint,
         "confidence": confidence,
         "metadata": metadata,
-        "quality_metrics": ocr_quality_metrics(text) if text else {},
+        "quality_metrics": quality_metrics,
     }
     item_gates = ocr_queue_item_core_accuracy_gates(item_context=item_context)
     item = {
@@ -191,11 +194,11 @@ def build_ocr_queue_item(
         "attempt_count": int(previous.get("attempt_count") or 0) + (1 if status == "failed-retry-queued" else 0),
         "language_hint": language_hint,
         "confidence": confidence,
-        "recommended_languages": recommended_ocr_languages(language_hint),
+        "recommended_languages": recommended_languages,
         "sidecar": sidecar,
         "translation_sidecar": translation_sidecar,
-        "translation_status": "sidecar-imported" if translation_sidecar else ("required-not-run" if "ko" in language_hint.lower() else "not-required"),
-        "quality_metrics": ocr_quality_metrics(text) if text else {},
+        "translation_status": translation_status,
+        "quality_metrics": quality_metrics,
         "retryable": status in {"queued", "failed-retry-queued"},
         "validation_status": "review-sidecar-text" if sidecar else "requires-ocr-run",
         "commercial_gap_ids": ["#58", "#59"],
@@ -207,9 +210,9 @@ def build_ocr_queue_item(
         "korean_ocr_translation_workflow": {
             "commercial_gap_ids": ["#59"],
             "language_hint": language_hint,
-            "recommended_languages": recommended_ocr_languages(language_hint),
-            "korean_language_pack_required": any(language == "kor" for language in recommended_ocr_languages(language_hint)),
-            "translation_status": "sidecar-imported" if translation_sidecar else ("required-not-run" if "ko" in language_hint.lower() else "not-required"),
+            "recommended_languages": recommended_languages,
+            "korean_language_pack_required": "kor" in recommended_languages,
+            "translation_status": translation_status,
             "ready_for_court_report": False,
         },
         "report_grade_assessment": ocr_queue_item_assessment(status=status, language_hint=language_hint),

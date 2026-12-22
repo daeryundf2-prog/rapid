@@ -412,6 +412,20 @@ def ocr_queue_commercial_uplift_evidence(
     }
     queue_manifest = queue_manifest if isinstance(queue_manifest, Mapping) else {}
     validation_plan = validation_plan if isinstance(validation_plan, Mapping) else {}
+    failed_by_item = {
+        "#58": [
+            "native-ocr-engine-execution",
+            "engine-specific-retry-logs",
+            "case-db-ocr-job-persistence",
+            OCR_QUEUE_TRUSTED_DIFF_BLOCKERS[58],
+        ],
+        "#59": [
+            "built-in-korean-ocr-execution",
+            "machine-translation-worker",
+            "certified-translation-workflow",
+            OCR_QUEUE_TRUSTED_DIFF_BLOCKERS[59],
+        ],
+    }
     return {
         "batch_id": "commercial-uplift-056-060",
         "item_numbers": [58, 59],
@@ -422,38 +436,12 @@ def ocr_queue_commercial_uplift_evidence(
             f"ocr_queue_report_grade_validation_plan_sha256:{validation_plan.get('validation_plan_sha256', '')}",
         ],
         "reportability_decision": ocr_queue_reportability_decision(
-            failed_by_item={
-                "#58": [
-                    "native-ocr-engine-execution",
-                    "engine-specific-retry-logs",
-                    "case-db-ocr-job-persistence",
-                    OCR_QUEUE_TRUSTED_DIFF_BLOCKERS[58],
-                ],
-                "#59": [
-                    "built-in-korean-ocr-execution",
-                    "machine-translation-worker",
-                    "certified-translation-workflow",
-                    OCR_QUEUE_TRUSTED_DIFF_BLOCKERS[59],
-                ],
-            },
+            failed_by_item=failed_by_item,
             item_count=len(items),
             sidecar_imported_count=sum(1 for item in items if str(item.get("status")) == "sidecar-imported"),
         ),
         "passed_validation_check_ids_by_item": passed_by_item,
-        "failed_validation_check_ids_by_item": {
-            "#58": [
-                "native-ocr-engine-execution",
-                "engine-specific-retry-logs",
-                "case-db-ocr-job-persistence",
-                OCR_QUEUE_TRUSTED_DIFF_BLOCKERS[58],
-            ],
-            "#59": [
-                "built-in-korean-ocr-execution",
-                "machine-translation-worker",
-                "certified-translation-workflow",
-                OCR_QUEUE_TRUSTED_DIFF_BLOCKERS[59],
-            ],
-        },
+        "failed_validation_check_ids_by_item": failed_by_item,
         "trusted_diffs": missing_ocr_queue_trusted_diffs(),
         "commercial_blockers": list(OCR_QUEUE_REPORT_GRADE_BLOCKERS),
         "large_data_controls": {
