@@ -10,10 +10,33 @@ from ..._shared import file_hashes
 from ..common import build_forensic_review
 from ..ese_native import RECORD_STRUCTURE_INVALID, TABLE_CATALOG_INCOMPLETE
 from ..os_account import decode_sid
-from ..srum_ese import iter_srudb_schema_rows
+from ..srum_ese import is_srum_data_table, iter_srudb_schema_rows
 from .constants import MAX_NATIVE_SRUM_SCHEMA_ROWS, PARSER_VERSION, PROVIDER_NAME
 from .srum_evidence import srum_candidate_risk_flags
 from .validation import execution_report_grade_assessment, execution_validation_matrix
+
+
+def srum_schema_row_coverage(catalog: Mapping[str, object]) -> dict[str, object]:
+    """How many decoded table rows become ``srum-schema-row`` records, and which tables the row limit cuts."""
+    remaining = MAX_NATIVE_SRUM_SCHEMA_ROWS
+    total = 0
+    cut: list[dict[str, object]] = []
+    for table in catalog.get("tables") or []:  # type: ignore[attr-defined]
+        name = str(table.get("name") or "")
+        if not is_srum_data_table(name):
+            continue
+        rows = int(table.get("row_count") or 0)
+        emitted = min(rows, remaining)
+        remaining -= emitted
+        total += rows
+        if emitted < rows:
+            cut.append({"table_name": name, "row_count": rows, "emitted_row_count": emitted})
+    return {
+        "schema_row_total": total,
+        "schema_row_limit": MAX_NATIVE_SRUM_SCHEMA_ROWS,
+        "schema_rows_truncated": bool(cut),
+        "schema_row_tables_cut": cut,
+    }
 
 
 def build_srum_schema_row_records(path: Path, inventory_details: Mapping[str, object]) -> Iterable[ArtifactRecord]:
@@ -47,9 +70,10 @@ def build_srum_schema_row_record(
     markers = [str(marker) for marker in entry.get("markers") or []]
     table_name = str(entry.get("table_name") or "")
     record_offset = int(entry.get("record_file_offset") or 0)
-    app_identity = srum_schema_row_identity(row)
-    user_sid = srum_schema_row_user_sid(row)
-    timestamp = str(row.get("TimeStamp") or row.get("EndTime") or row.get("Timestamp") or "")
+    identity = srum_schema_row_identities(row, entry.get("id_map"))
+    app_identity = identity["app_identity"]
+    user_sid = identity["user_sid"]
+    timestamp = srum_timestamp_utc(row.get("TimeStamp") or row.get("Timestamp"))
     # A record whose structure could not be decoded is still emitted at its
     # offset (counted, never dropped) but carries no decoded values; a row of
     # a table whose catalog is incomplete may lack columns (fixed values past
@@ -112,9 +136,8 @@ def build_srum_schema_row_record(
             "tag_num": entry.get("tag_num", 0),
             "deleted_row": bool(entry.get("deleted")),
             "table_walk_status": str(entry.get("table_walk_status") or ""),
-            "app_identity": app_identity,
-            # IdType 3 IdBlob decoded as a binary SID (the raw bytes stay in row_fields).
-            "user_sid": user_sid,
+            # WHY: SRUM format: AppId/UserId are IdIndex numbers of SruDbIdMapTable; the raw numbers stay in row_fields.
+            **identity,
             "id_map_identity_kind": (
                 ("user-sid" if user_sid else "user-sid-undecodable")
                 if srum_id_map_row_is_user_sid(row)
@@ -219,14 +242,52 @@ def srum_schema_row_user_sid(row: Mapping[str, object]) -> str:
     return decode_sid(bytes(blob))
 
 
-def srum_schema_row_identity(row: Mapping[str, object]) -> str:
-    """App identifier of a row; never set for an IdType 3 (user SID) row."""
-    if srum_id_map_row_is_user_sid(row):
-        return ""
+def srum_id_blob_text(row: Mapping[str, object]) -> str:
+    """Whole IdBlob text of an application row; empty for an IdType 3 (user SID) row."""
     blob = row.get("IdBlob")
-    if isinstance(blob, (bytes, bytearray)):
-        text = bytes(blob).decode("utf-16le", errors="replace").strip("\x00")
-        # SruDbIdMapTable IdBlob values are "!"-separated: identity, install
-        # timestamp, and context tokens; the leading segment is the app/user path.
-        return next((part for part in text.split("!") if part.strip()), text.strip())
-    return str(row.get("IdBlob") or row.get("AppId") or row.get("UserId") or "")
+    if srum_id_map_row_is_user_sid(row) or not isinstance(blob, (bytes, bytearray)):
+        return ""
+    return bytes(blob).decode("utf-16le", errors="replace").strip("\x00")
+
+
+def srum_schema_row_identity(row: Mapping[str, object]) -> str:
+    """App identifier of a SruDbIdMapTable row (or a textual AppId); never set for an IdType 3 (user SID) row."""
+    if isinstance(row.get("AppId"), str):
+        return str(row["AppId"])
+    text = srum_id_blob_text(row)
+    # SruDbIdMapTable IdBlob values are "!"-separated: identity, install
+    # timestamp, and context tokens; the leading segment is the app/user path.
+    return next((part for part in text.split("!") if part.strip()), text.strip())
+
+
+def srum_schema_row_identities(row: Mapping[str, object], id_map: object) -> dict[str, str]:
+    """Application and user of a row: from its own IdBlob, or through the AppId/UserId numbers of a usage row.
+
+    ``app_id_status``/``user_id_status`` say what the number led to; an unresolved number is never the identity.
+    """
+    if "IdBlob" in row or "IdType" in row:
+        return {"app_identity": srum_schema_row_identity(row), "user_sid": srum_schema_row_user_sid(row)}
+    entries = id_map if isinstance(id_map, Mapping) else {}
+    app = entries.get(row.get("AppId"))
+    user = entries.get(row.get("UserId"))
+    if isinstance(row.get("AppId"), str):
+        app = row
+    identities = {
+        "app_identity": srum_schema_row_identity(app or {}),
+        "app_id_text": srum_id_blob_text(app or {}),
+        "user_sid": srum_schema_row_user_sid(user or {}),
+    }
+    for column, entry, value in (("AppId", app, identities["app_identity"]), ("UserId", user, identities["user_sid"])):
+        if row.get(column) is None:
+            status = "not-present"
+        elif entry is None:
+            status = "not-in-id-map"
+        else:
+            status = "resolved" if value else "id-map-entry-without-value"
+        identities["app_id_status" if column == "AppId" else "user_id_status"] = status
+    return identities
+
+
+def srum_timestamp_utc(value: object) -> str:
+    """SRUM TimeStamp (OLE Automation date, UTC) with its offset; empty when the column holds no date."""
+    return f"{value}+00:00" if isinstance(value, str) and value else ""

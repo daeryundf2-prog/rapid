@@ -13,7 +13,7 @@ a full JET engine:
 Deliberately not implemented (emitted as explicit limitations):
 
 - ESE transaction-log replay (dirty databases miss tail writes)
-- XPRESS9/XPRESS10 column compression (marked per field)
+- XPRESS9/XPRESS10/LZ4 column compression (value withheld, marked per field)
 - Page checksum verification
 
 The format layout follows the public Extensible-Storage-Engine sources

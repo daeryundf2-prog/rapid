@@ -7,6 +7,15 @@ import struct
 ESE_MAGIC = 0x89ABCDEF
 ESE_CATALOG_PAGE = 4  # pgnoFDPMSO
 ESE_PAGE_SIZES = (2048, 4096, 8192, 16384, 32768)
+# WHY: format values of the DBFILEHDR dbstate field (esent.h, JET_dbstate*).
+ESE_CLEAN_SHUTDOWN = 3
+ESE_DATABASE_STATES = {
+    1: "just-created",
+    2: "dirty-shutdown",
+    ESE_CLEAN_SHUTDOWN: "clean-shutdown",
+    4: "being-converted",
+    5: "force-detach",
+}
 ESE_MAX_PAGES = 1_000_000
 # Long-value (LV) reassembly bounds: a corrupt or crafted LV btree must not loop
 # (page next-pointers forming a cycle) or grow past the size its header declares.

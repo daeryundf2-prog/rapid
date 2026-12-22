@@ -5755,6 +5755,7 @@
             },
             "property_store_blocks": [],
             "string_data_offset": 210,
+            "string_data_truncated_fields": [],
             "validation_checks": {
               "has_valid_header": true,
               "has_target_path": true,
@@ -6686,7 +6687,7 @@
               "ese_table_count": 0,
               "ese_total_rows": 0,
               "ese_decode_limitations": [
-                "database dirty-state=0: transaction-log replay not performed, tail rows may be missing"
+                "database state=0 (unknown), not a clean shutdown: transaction-log replay not performed, tail rows may be missing"
               ],
               "ese_decode_complete": false,
               "ese_pages_read": 0,
@@ -6827,12 +6828,16 @@
               "table_count": 0,
               "total_rows": 0,
               "limitations": [
-                "database dirty-state=0: transaction-log replay not performed, tail rows may be missing"
+                "database state=0 (unknown), not a clean shutdown: transaction-log replay not performed, tail rows may be missing"
               ],
               "errors": [
                 "unsupported-format-major=0"
               ]
             },
+            "schema_row_total": 0,
+            "schema_row_limit": 20000,
+            "schema_rows_truncated": false,
+            "schema_row_tables_cut": [],
             "srum_database_evidence": {
               "ese_signature_valid": true,
               "page_size": 8192,
@@ -16053,14 +16058,19 @@
               "catalog_decoded": false,
               "tables": [],
               "limitations": [
-                "database dirty-state=0: transaction-log replay not performed, tail rows may be missing"
+                "database state=0 (unknown), not a clean shutdown: transaction-log replay not performed, tail rows may be missing"
               ],
               "errors": [
                 "unsupported-format-major=0"
               ],
+              "file_size": 16384,
+              "read_bytes": 16384,
+              "read_truncated": false,
               "catalog_record_failure_count": 0,
               "catalog_anomaly_count": 0,
-              "catalog_incomplete_tables": []
+              "catalog_incomplete_tables": [],
+              "catalog_unreadable_pages": [],
+              "table_count": 0
             },
             "parser_confidence": 0.65,
             "evidence_strength": "search-index-database-presence",

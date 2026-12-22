@@ -21,6 +21,7 @@ from .amcache_evidence import (
 )
 from .amcache_rows import (
     amcache_inventory_fields,
+    amcache_legacy_file_times,
     amcache_link_date_iso,
     amcache_masked_values,
     amcache_schema_row_fields,
@@ -109,6 +110,7 @@ def build_amcache_schema_row_record(
             "key_last_written_at": row.get("last_written_at", ""),
             **fields,
             "link_date": amcache_link_date_iso(fields["link_date_raw"]),
+            **amcache_legacy_file_times(row),
             "timestamp": row.get("last_written_at", ""),
             "timestamp_label": "last_written",
             "timestamp_semantics": "Amcache 항목 키 최종 수정 시각(최초 기록·갱신) — 실행 시각이 아닙니다.",

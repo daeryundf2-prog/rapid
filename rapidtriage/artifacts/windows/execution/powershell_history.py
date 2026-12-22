@@ -45,9 +45,12 @@ def collect_powershell_history(root: Path) -> Iterable[ArtifactRecord]:
         if not path.is_file():
             continue
         try:
-            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+            # WHY: file format: only CR and LF end a line; splitlines() also cuts a command at U+2028, U+0085 or form feed.
+            lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
         except OSError:
             continue
+        if not lines[-1]:
+            lines.pop()
         source_path = str(path.resolve())
         source_hashes = file_hashes(path)
         modified_at = path_modified_at(path)

@@ -74,7 +74,7 @@ def shortcut_fields(path: Path) -> dict[str, object]:
         "item_kind_label": "바로 가기(LNK)",
         "lnk_parse_status": lnk.get("lnk_parse_status", ""),
         "target_path": target,
-        "command_line_arguments": arguments[:1000],
+        "command_line_arguments": arguments,
         "command": f"{target} {arguments}".strip(),
         "working_directory": str(lnk.get("working_dir") or ""),
         "target_created_at": lnk.get("target_created_at", ""),

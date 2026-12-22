@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from collections.abc import Mapping, Sequence
 
-from ..registry.values import filetime_to_iso_ticks
+from ..registry.values import filetime_to_iso_ticks, registry_unix_time_iso
 from .constants import (
     AMCACHE_EXTENDED_SECTIONS,
     AMCACHE_INVENTORY_SECTIONS,
@@ -18,15 +18,40 @@ def decode_amcache_schema_rows(blob: object) -> tuple[list[dict[str, object]], d
     return decode_native_hive(blob, decode_amcache_schema_rows_native)
 
 
+# WHY: format of Windows 8 to 10 1511 (Root\File, Root\Programs): the value names are hexadecimal field numbers.
+AMCACHE_LEGACY_VALUE_NAMES = {
+    "File": {
+        "0": "ProductName",
+        "1": "Publisher",
+        "5": "Version",
+        "6": "Size",
+        "f": "LinkDate",
+        "15": "LowerCaseLongPath",
+        "100": "ProgramId",
+        "101": "FileId",
+    },
+    "Programs": {"0": "Name", "1": "Version", "2": "Publisher"},
+}
+
+
+def amcache_file_id_sha1(file_id: str) -> str:
+    """SHA-1 of a ``FileId`` (``0000`` + 40 hexadecimal digits, or the bare digits)."""
+    if len(file_id) == 44 and file_id.startswith("0000"):
+        return file_id[4:].lower()
+    return file_id.lower() if len(file_id) == 40 else ""
+
+
 def amcache_schema_row_fields(row: Mapping[str, object]) -> dict[str, str]:
     values = row.get("values") if isinstance(row.get("values"), Mapping) else {}
+    section = str(row.get("section") or "")
+    legacy_names = AMCACHE_LEGACY_VALUE_NAMES.get(section)
+    if legacy_names:
+        named = {name: values.get(number) for number, name in legacy_names.items()}  # type: ignore[union-attr]
+        if section == "Programs":
+            named["ProgramId"] = row.get("key_name")
+        values = {**values, **{name: value for name, value in named.items() if value}}  # type: ignore[dict-item]
     file_id = str(values.get("FileId") or "")
-    if len(file_id) == 44 and file_id.lower().startswith("0000"):
-        sha1 = file_id[4:].lower()
-    elif len(file_id) == 40:
-        sha1 = file_id.lower()
-    else:
-        sha1 = ""
+    sha1 = amcache_file_id_sha1(file_id)
     return {
         "executable_path": str(values.get("LowerCaseLongPath") or values.get("FullPath") or ""),
         "program_name": str(values.get("Name") or ""),
@@ -40,6 +65,17 @@ def amcache_schema_row_fields(row: Mapping[str, object]) -> dict[str, str]:
         "program_id": str(values.get("ProgramId") or ""),
         "binary_type": str(values.get("BinaryType") or ""),
         "original_file_name": str(values.get("OriginalFileName") or ""),
+    }
+
+
+def amcache_legacy_file_times(row: Mapping[str, object]) -> dict[str, str]:
+    """File system times that a Root\\File row stores as FILETIME numbers (values ``11`` and ``12``)."""
+    if row.get("section") != "File":
+        return {}
+    values = row.get("values") if isinstance(row.get("values"), Mapping) else {}
+    return {
+        "file_modified_at": filetime_to_iso_ticks(values.get("11")),  # type: ignore[union-attr]
+        "file_created_at": filetime_to_iso_ticks(values.get("12")),  # type: ignore[union-attr]
     }
 
 
@@ -239,7 +275,9 @@ def decode_amcache_schema_rows_native(hive: object) -> tuple[list[dict[str, obje
         decoded = 0
         free_rows = 0
         for ancestors, entry in entries:
-            row = entry_row(section, ancestors, entry, str(entry.name))
+            # WHY: a file id is only unique inside its volume, so the evidence locator keeps the volume GUID key.
+            key_name = "\\".join(str(key.name) for key in (*ancestors[2:], entry))
+            row = entry_row(section, ancestors, entry, key_name)
             if row is None:
                 continue
             decoded += 1
@@ -288,7 +326,10 @@ def decode_amcache_schema_rows_native(hive: object) -> tuple[list[dict[str, obje
 
 
 def amcache_link_date_iso(value: str) -> str:
+    """ISO text of a link date: ``MM/DD/YYYY HH:MM:SS`` text, or Unix seconds in Root\\File."""
     text = str(value or "").strip()
+    if text.isdigit():
+        return registry_unix_time_iso(int(text))
     for pattern in ("%m/%d/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
         try:
             return dt.datetime.strptime(text, pattern).replace(tzinfo=dt.timezone.utc).isoformat()

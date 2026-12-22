@@ -10,6 +10,8 @@ from .constants import (
     CATALOG_COLUMNS,
     COLUMN_TYPES,
     ESE_CATALOG_PAGE,
+    ESE_CLEAN_SHUTDOWN,
+    ESE_DATABASE_STATES,
     ESE_MAGIC,
     ESE_MAX_BTREE_DEPTH,
     ESE_MAX_LONG_VALUE_BYTES,
@@ -101,9 +103,10 @@ class EseDatabase:
         self.format_major = read_u32(self.blob, 232)
         self.format_minor = read_u32(self.blob, 644) if len(self.blob) >= 648 else 0
         dbstate = read_u32(self.blob, 52)
-        if dbstate != 2:
+        if dbstate != ESE_CLEAN_SHUTDOWN:
             self.limitations.append(
-                f"database dirty-state={dbstate}: transaction-log replay not performed, tail rows may be missing"
+                f"database state={dbstate} ({ESE_DATABASE_STATES.get(dbstate, 'unknown')}), not a clean shutdown: "
+                "transaction-log replay not performed, tail rows may be missing"
             )
         if self.format_major < 9:
             self.errors.append(f"unsupported-format-major={self.format_major}")
@@ -379,7 +382,8 @@ class EseDatabase:
         form. The header node (key == rkey) carries the total size; chunk
         nodes share the rkey prefix and end with a big-endian cumulative
         offset. Chunks whose stored length differs from their span are
-        compressed.
+        compressed. A value with a missing chunk is unreadable (``None``),
+        never the bytes up to the gap.
         """
         if not key or not table.lv_root_page:
             return None
@@ -428,20 +432,18 @@ class EseDatabase:
             chunks.append(data)
             cursor = self._next_node(cur_page, cur_node)
         offsets.append(size)
+        if offsets[0] != 0 or len(offsets) != len(chunks) + 1:
+            return None
         out: list[bytes] = []
-        position = 0
-        for chunk, next_offset in zip(chunks, offsets[1:], strict=False):
-            span = next_offset - position
-            if span <= 0:
-                break
+        for index, chunk in enumerate(chunks):
+            span = offsets[index + 1] - offsets[index]
             if len(chunk) != span:
                 decompressed = decompress_ese_value(chunk, max_output=span)
-                if decompressed is None:
+                if decompressed is None or len(decompressed) != span:
                     return None
                 chunk = decompressed
-            out.append(chunk[:span])
-            position = next_offset
-        return b"".join(out)[:size]
+            out.append(chunk)
+        return b"".join(out)
 
     def _record_failure(
         self, node: EseNode, table_name: str, exc: Exception, *, scope: str = "table"
@@ -503,6 +505,14 @@ class EseDatabase:
                         isinstance(value, list) and value and all(item is None for item in value)
                     ):
                         row[column.name] = value
+                    compressed = record.undecompressed_values.get(column.identifier)
+                    if compressed is not None:
+                        row.unreadable_values[column.name] = {
+                            "status": "compressed-value-not-decompressed",
+                            "compression_scheme": compressed[0] >> 3 if compressed else None,
+                            "stored_size": len(compressed),
+                            "stored_hex": compressed[:256].hex(),
+                        }
                     keys = record.unresolved_long_value_keys.get(column.identifier)
                     if keys:
                         row.unreadable_values[column.name] = {

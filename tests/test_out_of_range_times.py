@@ -115,6 +115,18 @@ class IsoTimeTests(unittest.TestCase):
             {"raw": "31/Dec/9999:23:59:59 -0500", "iso8601": None, "parse_status": "apache-nginx-out-of-range"},
         )
 
+    def test_numeric_database_times_are_exact(self) -> None:
+        """[MS-DTYP] §2.3.3: FILETIME counts 100 ns; wpndatabase.db ArrivalTime ...3756 ends in .865375, not in a float's .865376."""
+        for value, status, text in (
+            (133265528858653756, "windows-filetime-100ns", "2023-04-21T12:14:45.865375+00:00"),
+            (13326552885865375, "webkit-microseconds", "2023-04-21T12:14:45.865375+00:00"),
+            (1682079285865, "unix-milliseconds", "2023-04-21T12:14:45.865000+00:00"),
+            (1682079285, "unix-seconds", "2023-04-21T12:14:45+00:00"),
+            ("1682079285.5", "unix-seconds", "2023-04-21T12:14:45.500000+00:00"),
+        ):
+            with self.subTest(value=value):
+                self.assertEqual(normalize_sqlite_time_value(value), {"iso8601": text, "parse_status": status})
+
     def test_a_filter_bound_out_of_range_is_a_filter_error(self) -> None:
         for value in ISO_EDGES:
             with self.subTest(value=value), self.assertRaises(FileScanError):
