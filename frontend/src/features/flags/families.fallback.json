@@ -1,5 +1,5 @@
 {
- "version": "eb3f2d6ff81374be",
+ "version": "2db7faa964f019ae",
  "families": [
   {
    "id": "sam-account",
@@ -6984,7 +6984,7 @@
      "format": "path"
     },
     {
-     "key": "source_offset",
+     "key": "source_index",
      "label": "이력 줄 번호",
      "format": "number"
     },
@@ -7011,7 +7011,7 @@
    "core_columns": [
     {
      "key": "timestamp_hint",
-     "label": "로그 시각(원문)",
+     "label": "로그 시각(연도 없음)",
      "format": "mono",
      "width": 140
     },
@@ -7022,7 +7022,6 @@
       "ssh-accepted": "SSH 로그인 성공",
       "ssh-failed": "SSH 로그인 실패",
       "sudo-command": "sudo 명령",
-      "sudo-denied": "sudo 거부(실행 안 됨)",
       "user-added": "사용자 추가",
       "cron-command": "cron 명령"
      }
@@ -7057,31 +7056,6 @@
    ],
    "aux_columns": [
     {
-     "key": "timestamp",
-     "label": "로그 시각(시간대가 적힌 로그만)",
-     "format": "time",
-     "ts_kind": "event"
-    },
-    {
-     "key": "years_before_last_line",
-     "label": "로그 끝까지 남은 해 바뀜 횟수",
-     "format": "number"
-    },
-    {
-     "key": "run_as",
-     "label": "sudo 대상 계정",
-     "format": "mono"
-    },
-    {
-     "key": "denied_reason",
-     "label": "sudo 거부 사유"
-    },
-    {
-     "key": "repeat_count",
-     "label": "반복 횟수",
-     "format": "number"
-    },
-    {
      "key": "message",
      "label": "로그 원문"
     },
@@ -7097,7 +7071,7 @@
      "format": "path"
     },
     {
-     "key": "source_offset",
+     "key": "source_index",
      "label": "로그 줄 번호",
      "format": "number"
     },
@@ -7145,12 +7119,6 @@
      "format": "path"
     },
     {
-     "key": "command_line",
-     "label": "명령줄 (EXECVE·PROCTITLE)",
-     "format": "mono",
-     "width": 320
-    },
-    {
      "key": "name",
      "label": "대상 경로",
      "format": "path"
@@ -7186,16 +7154,6 @@
      "format": "path"
     },
     {
-     "key": "acct",
-     "label": "대상 계정 (acct)",
-     "format": "mono"
-    },
-    {
-     "key": "addr",
-     "label": "원격 주소 (addr)",
-     "format": "mono"
-    },
-    {
      "key": "ses",
      "label": "세션 ID",
      "format": "mono"
@@ -7215,7 +7173,7 @@
      "format": "path"
     },
     {
-     "key": "source_offset",
+     "key": "source_index",
      "label": "로그 줄 번호",
      "format": "number"
     },
@@ -7268,7 +7226,7 @@
    ],
    "aux_columns": [
     {
-     "key": "source_offset",
+     "key": "source_index",
      "label": "파일 줄 번호",
      "format": "number"
     },
@@ -7385,19 +7343,9 @@
    ],
    "aux_columns": [
     {
-     "key": "fingerprint_sha256",
-     "label": "공개키 지문 (SHA256)",
-     "format": "mono"
-    },
-    {
      "key": "key_sha256",
      "semantic": "hash",
      "label": "공개키 SHA-256",
-     "format": "mono"
-    },
-    {
-     "key": "marker",
-     "label": "known_hosts 표시(@revoked 등)",
      "format": "mono"
     },
     {
@@ -7406,7 +7354,7 @@
      "format": "path"
     },
     {
-     "key": "source_offset",
+     "key": "source_index",
      "label": "파일 줄 번호",
      "format": "number"
     },
@@ -7483,8 +7431,8 @@
      "format": "path"
     },
     {
-     "key": "source_offset",
-     "label": "로그 줄 번호",
+     "key": "source_index",
+     "label": "원본 줄 번호",
      "format": "number"
     }
    ],
@@ -7607,7 +7555,7 @@
      "format": "path"
     },
     {
-     "key": "source_offset",
+     "key": "source_index",
      "label": "passwd 줄 번호",
      "format": "number"
     },
@@ -8357,16 +8305,8 @@
      "label": "실행 인자"
     },
     {
-     "key": "start_conditions",
-     "label": "자동 시작 조건"
-    },
-    {
      "key": "run_at_load",
-     "label": "등록 즉시 실행 (RunAtLoad)"
-    },
-    {
-     "key": "disabled",
-     "label": "사용 안 함 (Disabled)"
+     "label": "로그인 시 자동 실행"
     },
     {
      "key": "owner",
@@ -8387,10 +8327,6 @@
     }
    ],
    "aux_columns": [
-    {
-     "key": "run_as_user",
-     "label": "실행 계정 (UserName)"
-    },
     {
      "key": "coverage_status",
      "label": "해석 상태",
@@ -20903,20 +20839,21 @@
    "id": "ntfs.si_before_fn",
    "family": "mft",
    "grade": "A",
-   "label_ko": "$SI 생성 < $FN 생성(타임스톰핑)",
-   "rationale_ko": "$STANDARD_INFORMATION 생성 시각이 $FILE_NAME 생성 시각보다 임계값 이상 앞섬: 사용자 모드 타임스톰핑.",
-   "false_positive_ko": "이동·복사, 설치기(시각 보존 복사).",
+   "label_ko": "만든 뒤 과거로 되돌린 $SI 시각(타임스톰핑)",
+   "rationale_ko": "USN에 생성(FILE_CREATE)이 기록된 파일의 속성만 따로 바뀌었고(BASIC_INFO_CHANGE), 지금의 $SI 생성·수정 시각이 그 생성과 $FN 생성보다 앞섬: 만든 뒤에 시각을 다시 씀. MFT 수정 시각까지 앞서거나 1980년 이전(원본일 수 없는 값)이면 A, 아니면 B, 1분 안팎에 5개 이상이면 한 등급 낮춤(1980년 이전 값은 제외). $SI 생성이 $FN 생성보다 앞서는 것만으로는 표시하지 않음(설치·압축 해제의 정상 모습).",
+   "false_positive_ko": "파일을 받은 뒤 원본 시각을 넣는 동기화·설치·복원 프로그램(주로 B·C). USN에 생성 기록이 남아 있지 않으면 판단하지 않음.",
    "sources": [
-    "https://www.inversecos.com/2022/04/defence-evasion-technique-timestomping.html",
-    "https://opus.bibliothek.uni-augsburg.de/opus4/117569",
-    "https://andreafortuna.org/2017/10/18/windows-forensics-usn-journal/",
-    "https://www.sans.org/blog/ntfs-i30-index-attributes-evidence-of-deleted-and-overwritten-files/",
-    "https://andreafortuna.org/2019/09/26/windows-forensics-analysis-of-recycle-bin-artifacts/"
+    "https://doi.org/10.1016/j.fsidi.2020.300920",
+    "https://doi.org/10.1145/3465481.3470016",
+    "https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfiletime",
+    "https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-usn_record_v2"
    ],
-   "version": 1,
-   "status": "verified",
+   "version": 2,
+   "status": "provisional",
    "params": {
-    "min_delta_seconds": 60
+    "min_delta_seconds": 60,
+    "batch_seconds": 60,
+    "batch_files": 5
    }
   },
   {

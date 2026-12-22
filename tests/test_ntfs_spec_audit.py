@@ -18,6 +18,8 @@ from rapidtriage.artifacts.windows import filesystem
 from rapidtriage.core import ntfs_unalloc, ntfs_volume
 from rapidtriage.core.files import classify_file_categories
 from rapidtriage.core.ntfs_logfile import LogFileScan, iter_logfile_rows
+from rapidtriage.core.triage_rules.base import FlagContext, RowView
+from rapidtriage.core.triage_rules.ntfs import SiSetBack
 from tests import ntfs_r3_fixtures as log
 from tests import ntfs_synthetic as synth
 from tests import test_rapidtriage_ntfs_indx as indx
@@ -402,9 +404,9 @@ class TimestampRuleTests(unittest.TestCase):
         """Microsoft KB 299648: a copy "keeps the same modified date and time but changes the created date and time"."""
         copied, written = synth.ticks(1), synth.ticks(1) - 90 * 86_400 * 10_000_000
         copy = self.analysis((copied, written, copied, copied), (copied,) * 4)
-        self.assertEqual((copy["suspected"], copy["risk_flags"], copy["mismatch_count"]), (False, [], 1))
+        self.assertEqual((copy["suspected"], copy["risk_flags"], copy["mismatch_count"]), (None, [], 1))
         backdated = self.analysis((written, written, copied, copied), (copied,) * 4)
-        self.assertEqual(backdated["anomaly_indicators"], ["created_at:sia-earlier-than-fna"])
+        self.assertEqual((backdated["suspected"], backdated["anomaly_indicators"]), (None, ["created_at:sia-earlier-than-fna"]))
 
 
 class UsnPathClaimTests(unittest.TestCase):
@@ -773,9 +775,71 @@ class CollectorRowRuleTests(unittest.TestCase):
         old, new = (synth.BASE_FILETIME - 400 * 86_400 * 10_000_000,) * 4, (synth.ticks(1),) * 4
         mft = synth.build_mft([ROOT_RECORD, synth.MftSpec(40, names=[("svc.exe", synth.WIN32, ROOT)], si_times=old, fn_times=new)])
         rows = collected({"$MFT": mft})
-        for rule in ("ntfs.si_before_fn", "ntfs.zero_subsecond"):
-            with self.subTest(rule=rule):
-                self.assertEqual([path.rsplit("\\", 1)[-1] for path in flagged_paths(rows, rule)], ["svc.exe"])
+        self.assertEqual([path.rsplit("\\", 1)[-1] for path in flagged_paths(rows, "ntfs.zero_subsecond")], ["svc.exe"])
+
+
+class SetBackTimesTests(unittest.TestCase):
+    """Palmbach/Breitinger, DFRWS EU 2020 (doi 10.1016/j.fsidi.2020.300920), 5.3; USN_RECORD_V2.Reason adds up until the file is closed."""
+
+    MADE, CHANGED = synth.ticks(0), synth.ticks(86_400)
+    OLD = synth.BASE_FILETIME - 400 * 86_400 * 10_000_000
+
+    def collected(self, *files: tuple[str, tuple[int, int, int, int], tuple[int, ...]]) -> list[dict[str, object]]:
+        """Rows for files (name, $SI times, reasons of its two journal records); $FN has the time of the creation."""
+        specs, journal = [ROOT_RECORD], b""
+        for number, (name, si_times, reasons) in enumerate(files, 40):
+            specs.append(synth.MftSpec(number, sequence=7, names=[(name, synth.WIN32, ROOT)], si_times=si_times, fn_times=(self.MADE,) * 4))
+            for moment, reason in zip((self.MADE, self.CHANGED), reasons):
+                journal += synth.usn_v2(name, reason, synth.reference(number, 7), ROOT, len(journal), moment)
+        return collected({"$MFT": synth.build_mft(specs), "$Extend/$UsnJrnl/$J": journal})
+
+    def check(self, rows: list[dict[str, object]], expected: dict[str, str]) -> None:
+        """The rule and ``time_stomping_suspected`` agree; the plain $SI/$FN difference stays in every row."""
+        found: dict[str, str] = {}
+        rule = SiSetBack({})
+        views = [RowView(kind="windows-filesystem", collection="artifacts", source_kind="windows-filesystem", index=index, row=spec["row"]) for index, spec in enumerate(rows)]
+        for view in views:
+            rule.apply(view, FlagContext())
+        for (_kind, index), result in rule.finalize(FlagContext()):
+            found[views[index].text("file_path").rsplit("\\", 1)[-1]] = result.grade
+        self.assertEqual(found, expected)
+        records = [view for view in views if view.type == "mft-record" and view.number("record_number") >= 40]
+        for view in records:
+            name = view.text("file_path").rsplit("\\", 1)[-1]
+            with self.subTest(name=name):
+                self.assertEqual(view.details["time_stomping_suspected"], expected.get(name, "C") != "C")
+                self.assertEqual("time-stomping-suspected" in view.details["risk_flags"], expected.get(name, "C") != "C")
+                self.assertIn("created_at:sia-earlier-than-fna", view.details["timestamp_stomping_analysis"]["anomaly_indicators"])
+
+    WRITTEN, ATTRIBUTES, INSTALLED = 0x8000_0102, 0x8000_8000, 0x8000_8102
+
+    def test_files_whose_times_were_set_after_they_were_made(self) -> None:
+        old, copied, made, changed = self.OLD, self.OLD + 7_654_321, self.MADE, self.CHANGED
+        self.check(
+            self.collected(
+                ("all-four.exe", (old,) * 4, (self.WRITTEN, self.ATTRIBUTES)),
+                ("whole-second.exe", (old, old, changed, old), (self.WRITTEN, self.ATTRIBUTES)),
+                ("copied-times.exe", (copied, copied, changed, copied), (self.WRITTEN, self.ATTRIBUTES)),
+                ("installed.dll", (old, old, made, old), (self.INSTALLED,)),
+                ("from-setup.dll", (old, old, made, old), ()),
+            ),
+            {"all-four.exe": "A", "whole-second.exe": "B", "copied-times.exe": "B"},
+        )
+
+    def test_extraction_of_several_files_is_the_weakest_grade(self) -> None:
+        """CFReDS data leakage image: 20 files of the .NET setup get their times within a second after they were closed."""
+        files = [(f"SetupResources{index}.dll", (self.OLD, self.OLD, self.CHANGED, self.OLD), (self.WRITTEN, self.ATTRIBUTES)) for index in range(5)]
+        self.check(self.collected(*files), {name: "C" for name, _times, _reasons in files})
+
+    def test_wiped_files_are_found_together(self) -> None:
+        """CFReDS data leakage image, NIST answer document v1.32 (Eraser, 11:13:39 to 11:14:44): nine files, all with $SI 1601-01-01 00:00:00.001."""
+        files = [(f"$R{index}.jpg", (10_000, 10_000, self.CHANGED, 10_000), (self.WRITTEN, self.ATTRIBUTES)) for index in range(9)]
+        self.check(self.collected(*files), {name: "A" for name, _times, _reasons in files})
+
+    def test_without_the_journal_nothing_is_said(self) -> None:
+        mft = synth.build_mft([ROOT_RECORD, synth.MftSpec(40, names=[("a.exe", synth.WIN32, ROOT)], si_times=(self.OLD,) * 4, fn_times=(self.MADE,) * 4)])
+        (details,) = [spec["row"]["details"] for spec in collected({"$MFT": mft}) if spec["row"]["details"].get("record_number") == "40"]
+        self.assertEqual((details["time_stomping_suspected"], details["risk_flags"]), (None, []))
 
 
 class SeveralVolumesTests(unittest.TestCase):
