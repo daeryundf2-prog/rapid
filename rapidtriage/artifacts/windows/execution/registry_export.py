@@ -12,6 +12,7 @@ from ..._shared import file_hashes, normalize_key, parse_hex_bytes
 from ..._walk import iter_evidence_paths
 from ..common import build_forensic_review
 from ..os_account import decode_reg_export
+from ..registry.values import filetime_to_iso_ticks
 from ..row_values import first_value
 from .amcache_evidence import (
     amcache_entry_evidence,
@@ -521,7 +522,9 @@ def parse_reg_value(line: str) -> tuple[str, str]:
         parsed_time = parse_timestamp_value(value)
         value = parsed_time or value
     elif value.lower().startswith("hex:"):
-        value = parse_hex_bytes(value.split(":", 1)[1]).hex()
+        octets = value.split(":", 1)[1]
+        # WHY: Damaged octets are evidence: they stay as written instead of becoming an empty value.
+        value = parse_hex_bytes(octets).hex() or (value if octets.strip() else "")
     elif value.lower().startswith("dword:"):
         try:
             value = str(int(value.split(":", 1)[1], 16))
@@ -543,13 +546,20 @@ def extract_executable_path(key: str, values: Mapping[str, str]) -> str:
     return tail if looks_like_executable_path(tail) else ""
 
 
+def bam_value_timestamp(value: str) -> str:
+    """Last-run time of a BAM/DAM value: the FILETIME in the first 8 of its REG_BINARY octets, as in a SYSTEM hive."""
+    if re.fullmatch(r"(?:[0-9a-f]{2}){8,}", value):
+        return filetime_to_iso_ticks(int.from_bytes(bytes.fromhex(value[:16]), "little"))
+    return parse_timestamp_value(value)
+
+
 def extract_execution_timestamp(artifact_type: str, values: Mapping[str, str]) -> tuple[str, str]:
     for name, value in values.items():
         lowered_name = name.lower()
         if artifact_type == "bam-entry" and looks_like_executable_path(name):
-            parsed = parse_timestamp_value(value)
-            if parsed:
-                return parsed, "bam_value_filetime"
+            # WHY: The row names the first program of the key; a later program's timestamp must not stand in for it.
+            parsed = bam_value_timestamp(value)
+            return parsed, "bam_value_filetime" if parsed else ""
         if "time" not in lowered_name and "last" not in lowered_name and "date" not in lowered_name:
             continue
         parsed = parse_timestamp_value(value)

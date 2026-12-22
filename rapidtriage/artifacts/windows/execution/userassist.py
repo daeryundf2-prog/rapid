@@ -36,7 +36,8 @@ def userassist_reg_export_rows(guid: str, values: Mapping[str, str]) -> list[dic
         if decoded_name.upper() in USERASSIST_METADATA_NAMES:
             continue
         try:
-            data = bytes.fromhex(value)
+            # WHY: A literal left as "hex:..." has damaged octets; its program is still evidence, without counters.
+            data = b"" if value.lower().startswith("hex:") else bytes.fromhex(value)
         except ValueError:
             continue
         display_name, folder_guid = resolve_userassist_known_folder(decoded_name)
