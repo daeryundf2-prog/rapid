@@ -6,6 +6,7 @@ import datetime as dt
 import math
 import sqlite3
 from collections import Counter
+from collections.abc import Mapping
 
 from ..query import QueryError
 from ..textutil import format_offset, ms_to_iso
@@ -45,6 +46,45 @@ def choose_bucket(span_ms: int, requested: str) -> tuple[int, str | None]:
 def _after_hours_sql(column: str) -> str:
     expression = f"((({column} / 1000 + ?) % 86400) + 86400) % 86400"
     return f"({column} IS NOT NULL AND ({expression} >= ? OR {expression} < ?))"
+
+
+def _facet_payload(counters: Mapping[str, Counter[str]], ts_kinds: Counter[str], *, exact: bool) -> dict[str, object]:
+    payload: dict[str, object] = {"exact": exact}
+    for name, limit in FACET_LIMITS:
+        ordered = sorted(counters[name].items(), key=lambda item: (-item[1], item[0]))[:limit]
+        payload[name] = [{"key": key, "count": count} for key, count in ordered]
+    ordered_kinds = sorted(((key, count) for key, count in ts_kinds.items() if count > 0), key=lambda item: (-item[1], item[0]))[:30]
+    payload["ts_kind"] = [{"key": key, "count": count} for key, count in ordered_kinds]
+    order = ["exact", "domain", "collection", "artifact_type", "ts_kind", "actor", "computer"]
+    return {key: payload[key] for key in order}
+
+
+def _histogram_payload(
+    buckets: Mapping[int, Counter[str]],
+    spec: tuple[int, int, int, int, int],
+    *,
+    tz: dt.timedelta,
+    collapse: bool,
+    exact: bool,
+    after_hours: int,
+) -> dict[str, object]:
+    start, step, high, low, seconds = spec
+    count = min(MAX_BUCKETS, int((high - start) // step) + 1)  # choose_bucket keeps two buckets of slack
+    series = []
+    for index in range(count):
+        by_domain = {key: value for key, value in sorted(buckets.get(index, Counter()).items()) if value > 0}
+        series.append({"start": ms_to_iso(start + index * step, tz), "count": sum(by_domain.values()), "by_domain": by_domain})
+    return {
+        "bucket_seconds": seconds,
+        "range_start": ms_to_iso(low, tz),
+        "range_end": ms_to_iso(high, tz),
+        "tz": format_offset(tz),
+        "buckets": series,
+        "counts": "groups" if collapse else "rows",
+        "exact": exact,
+        "after_hours_count": after_hours,
+        "after_hours": {"start_hour": AFTER_HOURS_START, "end_hour": AFTER_HOURS_END},
+    }
 
 
 def build_aggregates(
@@ -136,35 +176,10 @@ def build_aggregates(
                 [*after_params, *after_params],
             ).fetchone()
             after_hours -= int(dup_after[0]) if dup_after else 0
-    facet_payload: dict[str, object] | None = None
-    if facets:
-        facet_payload = {"exact": exact}
-        for name, limit in FACET_LIMITS:
-            ordered = sorted(counters[name].items(), key=lambda item: (-item[1], item[0]))[:limit]
-            facet_payload[name] = [{"key": key, "count": count} for key, count in ordered]
-        ordered_kinds = sorted(((key, count) for key, count in ts_kinds.items() if count > 0), key=lambda item: (-item[1], item[0]))[:30]
-        facet_payload["ts_kind"] = [{"key": key, "count": count} for key, count in ordered_kinds]
-        order = ["exact", "domain", "collection", "artifact_type", "ts_kind", "actor", "computer"]
-        facet_payload = {key: facet_payload[key] for key in order}
+    facet_payload = _facet_payload(counters, ts_kinds, exact=exact) if facets else None
     histogram: dict[str, object] | None = None
     if histogram_spec is not None:
-        start, step, high, low, seconds = histogram_spec
-        count = min(MAX_BUCKETS, int((high - start) // step) + 1)  # choose_bucket keeps two buckets of slack
-        series = []
-        for index in range(count):
-            by_domain = {key: value for key, value in sorted(buckets.get(index, Counter()).items()) if value > 0}
-            series.append({"start": ms_to_iso(start + index * step, tz), "count": sum(by_domain.values()), "by_domain": by_domain})
-        histogram = {
-            "bucket_seconds": seconds,
-            "range_start": ms_to_iso(low, tz),
-            "range_end": ms_to_iso(high, tz),
-            "tz": format_offset(tz),
-            "buckets": series,
-            "counts": "groups" if collapse else "rows",
-            "exact": exact,
-            "after_hours_count": after_hours,
-            "after_hours": {"start_hour": AFTER_HOURS_START, "end_hour": AFTER_HOURS_END},
-        }
+        histogram = _histogram_payload(buckets, histogram_spec, tz=tz, collapse=collapse, exact=exact, after_hours=after_hours)
         if gap_seconds is not None:
             histogram["gaps"] = find_gaps(connection, gap_seconds, tz)
     return facet_payload, histogram

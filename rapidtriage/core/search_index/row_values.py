@@ -58,7 +58,6 @@ CONTAINER_TYPES = frozenset({"prefetch-reference"})
 ACTOR_KEYS = ("target_user_name", "user_name", "username", "user", "account_name", "subject_user_name", "owner")
 SID_KEYS = ("target_user_sid", "user_sid", "sid", "subject_user_sid")
 TITLE_KEYS = ("title", "name", "entry_name", "program_name", "executable_hint", "item_name", "label", "key_name")
-PATH_DETAIL_KEYS = ("target_path", "executable_path", "local_base_path", "shell_path", "key_path", "source_path", "url")
 # The row's target (``path2``): LNK/Jump List target, Amcache/ShimCache/BAM executable,
 # Amcache shortcut target, download target, Prefetch reference.
 TARGET_PATH_KEYS = (

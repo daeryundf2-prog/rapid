@@ -33,6 +33,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import sqlite3
 import time
 import uuid
 from collections import Counter
@@ -127,6 +128,70 @@ def default_domain_of(kind: str, artifact_type: str) -> str:
     return artifact_type_domain(kind, artifact_type)
 
 
+def _index_documents(
+    writer: IndexWriter,
+    ctx: BuildContext,
+    docs_path: Path | None,
+    summary: Mapping[str, object],
+    case_db: Path,
+    hooks: BuildHooks,
+    sources: dict[str, object],
+) -> None:
+    """Index the document candidates with their case DB bodies, extracting a body the case DB cannot supply."""
+    if docs_path is None or not docs_path.is_file():
+        return
+    sources[str(docs_path)] = source_signature(docs_path)
+    bodies = load_document_bodies(case_db)
+    for index, row in enumerate(iter_array_items(docs_path, "candidates")):
+        if index % CANCEL_EVERY_ROWS == 0:
+            hooks.check_cancel()
+        if not isinstance(row, dict):
+            ctx.skipped["invalid-record"] += 1
+            continue
+        path = str(row.get("path") or "")
+        stored = bodies.get(os.path.normcase(path))
+        loaded = stored[:2] if stored is not None and not stored[2] else None
+        kind = str(row.get("kind") or "")
+        status = row.get("text_status")
+        if loaded is None and (stored is not None or status == "ok" or _legacy_empty_office_source(path, kind, status, summary)):
+            loaded = extract_document_body(path, kind)
+            if loaded is None and stored is not None:
+                # WHY: the case DB still holds the pre-revision Office body of evidence that cannot be re-extracted; index it and disclose the legacy text through summary.skipped and stale_reasons.
+                loaded = stored[:2]
+                ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if _source_present(path) else LEGACY_OFFICE_BODY_SKIP] += 1
+            elif loaded is None:
+                ctx.skipped["doc-body-unavailable"] += 1
+        body, body_cut = loaded if loaded is not None else (None, False)
+        writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
+
+
+def _index_files(
+    writer: IndexWriter, ctx: BuildContext, files_path: Path | None, hooks: BuildHooks, sources: dict[str, object]
+) -> None:
+    if files_path is None or not files_path.is_file():
+        return
+    sources[str(files_path)] = source_signature(files_path)
+    for scope in ("candidates", "inventory"):
+        for index, row in enumerate(iter_array_items(files_path, scope)):
+            if index % CANCEL_EVERY_ROWS == 0:
+                hooks.check_cancel()
+            if isinstance(row, dict):
+                writer.add(flatten_file(ctx, scope, index, row))
+
+
+def _index_indicators(
+    writer: IndexWriter, ctx: BuildContext, indicators_path: Path | None, hooks: BuildHooks, sources: dict[str, object]
+) -> None:
+    if indicators_path is None or not indicators_path.is_file():
+        return
+    sources[str(indicators_path)] = source_signature(indicators_path)
+    for index, row in enumerate(iter_array_items(indicators_path, "indicators")):
+        if index % CANCEL_EVERY_ROWS == 0:
+            hooks.check_cancel()
+        if isinstance(row, dict):
+            writer.add(flatten_indicator(ctx, index, row))
+
+
 def build_search_index(
     output_dir: Path,
     summary: Mapping[str, object],
@@ -185,55 +250,16 @@ def build_search_index(
         connection.execute("BEGIN")
         # documents first (index order = relevance order): bodies from the case DB.
         _collect_doc_meta(ctx, outputs.get("artifacts_generic-documents"), hooks)
-        docs_path = outputs.get("docs")
-        if docs_path is not None and docs_path.is_file():
-            sources[str(docs_path)] = source_signature(docs_path)
-            bodies = load_document_bodies(case_db if case_db is not None else output_dir / "rapidtriage-case.db")
-            for index, row in enumerate(iter_array_items(docs_path, "candidates")):
-                if index % CANCEL_EVERY_ROWS == 0:
-                    hooks.check_cancel()
-                if not isinstance(row, dict):
-                    ctx.skipped["invalid-record"] += 1
-                    continue
-                path = str(row.get("path") or "")
-                stored = bodies.get(os.path.normcase(path))
-                loaded = stored[:2] if stored is not None and not stored[2] else None
-                kind = str(row.get("kind") or "")
-                status = row.get("text_status")
-                if loaded is None and (stored is not None or status == "ok" or _legacy_empty_office_source(path, kind, status, summary)):
-                    loaded = extract_document_body(path, kind)
-                    if loaded is None and stored is not None:
-                        # WHY: the case DB still holds the pre-revision Office body of evidence that cannot be re-extracted; index it and disclose the legacy text through summary.skipped and stale_reasons.
-                        loaded = stored[:2]
-                        ctx.skipped[LEGACY_OFFICE_BODY_UNEXTRACTED_SKIP if _source_present(path) else LEGACY_OFFICE_BODY_SKIP] += 1
-                    elif loaded is None:
-                        ctx.skipped["doc-body-unavailable"] += 1
-                body, body_cut = loaded if loaded is not None else (None, False)
-                writer.add(flatten_doc(ctx, index, row, body, body_cut=body_cut))
+        _index_documents(writer, ctx, outputs.get("docs"), summary, case_db if case_db is not None else output_dir / "rapidtriage-case.db", hooks, sources)
         hooks.advance("문서를 색인했습니다")
-        files_path = outputs.get("files")
-        if files_path is not None and files_path.is_file():
-            sources[str(files_path)] = source_signature(files_path)
-            for scope, member in (("candidates", "candidates"), ("inventory", "inventory")):
-                for index, row in enumerate(iter_array_items(files_path, member)):
-                    if index % CANCEL_EVERY_ROWS == 0:
-                        hooks.check_cancel()
-                    if isinstance(row, dict):
-                        writer.add(flatten_file(ctx, scope, index, row))
+        _index_files(writer, ctx, outputs.get("files"), hooks, sources)
         hooks.advance("파일 목록을 색인했습니다")
         for name in kinds:
             kind = name.removeprefix("artifacts_")
             _write_kind(writer, ctx, kind, outputs[name], hooks, sources)
             writer.flush()
             hooks.advance(f"{kind} 아티팩트를 색인했습니다")
-        indicators_path = outputs.get("indicators")
-        if indicators_path is not None and indicators_path.is_file():
-            sources[str(indicators_path)] = source_signature(indicators_path)
-            for index, row in enumerate(iter_array_items(indicators_path, "indicators")):
-                if index % CANCEL_EVERY_ROWS == 0:
-                    hooks.check_cancel()
-                if isinstance(row, dict):
-                    writer.add(flatten_indicator(ctx, index, row))
+        _index_indicators(writer, ctx, outputs.get("indicators"), hooks, sources)
         hooks.advance("지표 후보를 색인했습니다")
         indexed: list[dict[str, object]] = []
         for analysis in analyses:
@@ -343,6 +369,19 @@ def _terminal_checkpoint_unread(output_dir: Path, analysis_id: str) -> bool:
     return not isinstance(state, Mapping) or state.get("status") not in TERMINAL_STATUSES
 
 
+def _delete_analysis_rows(connection: sqlite3.Connection, analysis_id: str) -> None:
+    """Remove one analysis's rows from the documents, the full-text index, the fields and the hashes."""
+    removed = connection.execute(
+        "SELECT doc_id, text FROM search_doc WHERE analysis_id = ? AND text IS NOT NULL", (analysis_id,)
+    ).fetchall()
+    connection.executemany(
+        "INSERT INTO search_text(search_text, rowid, text) VALUES ('delete', ?, ?)", [(item[0], item[1]) for item in removed]
+    )
+    connection.execute("DELETE FROM search_field WHERE doc_id IN (SELECT doc_id FROM search_doc WHERE analysis_id = ?)", (analysis_id,))
+    connection.execute("DELETE FROM search_hash WHERE doc_id IN (SELECT doc_id FROM search_doc WHERE analysis_id = ?)", (analysis_id,))
+    connection.execute("DELETE FROM search_doc WHERE analysis_id = ?", (analysis_id,))
+
+
 def _build_incremental(
     output_dir: Path,
     summary: Mapping[str, object],
@@ -392,15 +431,7 @@ def _build_incremental(
         connection.execute("BEGIN IMMEDIATE")
         for analysis_id in wanted:
             hooks.check_cancel()
-            removed = connection.execute(
-                "SELECT doc_id, text FROM search_doc WHERE analysis_id = ? AND text IS NOT NULL", (analysis_id,)
-            ).fetchall()
-            connection.executemany(
-                "INSERT INTO search_text(search_text, rowid, text) VALUES ('delete', ?, ?)", [(item[0], item[1]) for item in removed]
-            )
-            connection.execute("DELETE FROM search_field WHERE doc_id IN (SELECT doc_id FROM search_doc WHERE analysis_id = ?)", (analysis_id,))
-            connection.execute("DELETE FROM search_hash WHERE doc_id IN (SELECT doc_id FROM search_doc WHERE analysis_id = ?)", (analysis_id,))
-            connection.execute("DELETE FROM search_doc WHERE analysis_id = ?", (analysis_id,))
+            _delete_analysis_rows(connection, analysis_id)
             analysis = available[analysis_id]
             written = _write_analysis(writer, ctx, analysis, hooks)
             writer.flush()

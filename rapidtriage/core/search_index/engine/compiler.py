@@ -53,7 +53,6 @@ EXTSETS: dict[str, tuple[str, ...]] = {
 }
 REVIEW_FIELDS = frozenset({"review", "tag", "note", "bookmark"})
 BOOKMARK_TAG = "북마크"
-TEXT_SQL_FIELDS = frozenset({"kw", "word", "near"})
 
 
 @dataclass

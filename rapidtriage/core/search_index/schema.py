@@ -140,10 +140,6 @@ def media_missing_hash_counts(connection: sqlite3.Connection) -> dict[str, int]:
     return {algorithm: count for algorithm, count in zip(("md5", "sha1", "sha256"), counts) if count}
 
 
-def index_path_for(output_dir: Path | str) -> Path:
-    return Path(output_dir) / INDEX_FILE_NAME
-
-
 def sqlite_version_tuple() -> tuple[int, ...]:
     return tuple(int(part) for part in sqlite3.sqlite_version.split(".")[:3])
 

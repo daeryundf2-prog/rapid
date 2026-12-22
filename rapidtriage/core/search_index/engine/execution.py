@@ -110,6 +110,24 @@ def run_query(
         raise QueryError(f"검색 색인을 읽을 수 없습니다(손상): {exc}. 색인을 다시 만드세요", status=409) from exc
 
 
+def _regex_pre_pass(index: SearchIndex, prepared: Prepared, warnings: list[str]) -> str | None:
+    """Run the regex jobs; warn about rows left unchecked and return why the result is partial (``None``: it is not)."""
+    truncated_reason: str | None = None
+    try:
+        index.run_regex_jobs(prepared)
+    except Interrupted as exc:
+        truncated_reason = exc.reason
+        warnings.append("시간 예산이 끝나 정규식 후보를 모두 확인하지 못했습니다(일부 결과)")
+        index.grace()
+    if prepared.regex_unchecked:
+        warnings.append(f"정규식 확인이 행당 시간 한도를 넘어 {prepared.regex_unchecked:,}개 행은 확인하지 못했습니다")
+        truncated_reason = truncated_reason or "정규식 확인이 오래 걸리는 행이 있어 일부 행을 확인하지 못했습니다"
+    if prepared.regex_long_rows:
+        warnings.append(long_row_warning(prepared))
+        truncated_reason = truncated_reason or "정규식은 긴 행의 앞부분만 확인해 일부 행을 끝까지 확인하지 못했습니다"
+    return truncated_reason
+
+
 def _run_query(
     index: SearchIndex,
     parsed: ParsedQuery,
@@ -139,19 +157,7 @@ def _run_query(
     missing_hash_counts = index.hash_coverage(ctx.hash_algorithms, warnings)
     if stale:
         warnings.append("색인이 처리 작업 출력보다 오래되었습니다. 결과가 최신이 아닐 수 있습니다")
-    truncated_reason: str | None = None
-    try:
-        index.run_regex_jobs(prepared)
-    except Interrupted as exc:
-        truncated_reason = exc.reason
-        warnings.append("시간 예산이 끝나 정규식 후보를 모두 확인하지 못했습니다(일부 결과)")
-        index.grace()
-    if prepared.regex_unchecked:
-        warnings.append(f"정규식 확인이 행당 시간 한도를 넘어 {prepared.regex_unchecked:,}개 행은 확인하지 못했습니다")
-        truncated_reason = truncated_reason or "정규식 확인이 오래 걸리는 행이 있어 일부 행을 확인하지 못했습니다"
-    if prepared.regex_long_rows:
-        warnings.append(long_row_warning(prepared))
-        truncated_reason = truncated_reason or "정규식은 긴 행의 앞부분만 확인해 일부 행을 끝까지 확인하지 못했습니다"
+    truncated_reason = _regex_pre_pass(index, prepared, warnings)
     connection = index.connection
     total: int | None = None
     complete = False
@@ -194,17 +200,8 @@ def _run_query(
                     warnings.append(f"결과가 {SORT_TS_CAP:,}건을 넘어 시간순 대신 색인 순서로 정렬합니다")
                     effective = "relevance"
             if not index.budget.expired():
-                source, source_params = ("temp.m", [])
-                if effective == "path":
-                    source = "(SELECT m.doc_id, m.group_id, m.ts, d.path_fold FROM temp.m m JOIN search_doc d ON d.doc_id = m.doc_id)"
-                if capped:
-                    # Past the cap temp.m holds only the first rows: the live predicate pages.
-                    source = f"(SELECT d.doc_id, d.group_id, d.ts, d.path_fold FROM search_doc d WHERE {prepared.where})"
-                    source_params = list(prepared.params)
                 try:
-                    fetched = page_ids(connection, source, source_params, sort=effective, collapse=request.collapse, limit=limit + 1, after=after, direction=direction)
-                    more = len(fetched) > limit
-                    page_rows = fetched[:limit] if direction == "next" else (fetched[-limit:] if more else fetched)
+                    page_rows, more = _materialized_page(connection, prepared, request, limit, after, direction, sort=effective, capped=capped)
                 except sqlite3.OperationalError:
                     if not index.budget.expired():
                         raise
@@ -221,18 +218,7 @@ def _run_query(
                     raise
                 truncated_reason = truncated_reason or index.budget.reason
     rows_payload = _page_payload(index, prepared, request, page_rows, review_lookup, materialized=materialized)
-    next_cursor = previous_cursor = None
-    if page_rows:
-        first, last = page_rows[0], page_rows[-1]
-        if direction == "next":
-            if more:
-                next_cursor = encode_cursor(qhash, sort, effective, last[2], last[0], "next")
-            if after is not None:
-                previous_cursor = encode_cursor(qhash, sort, effective, first[2], first[0], "prev")
-        else:
-            next_cursor = encode_cursor(qhash, sort, effective, last[2], last[0], "next")
-            if more:
-                previous_cursor = encode_cursor(qhash, sort, effective, first[2], first[0], "prev")
+    next_cursor, previous_cursor = _page_cursors(qhash, sort, effective, page_rows, more=more, direction=direction, resumed=after is not None)
     facets: dict[str, object] | None = None
     histogram: dict[str, object] | None = None
     matched_domains: set[str] = {str(row.get("domain") or "") for row in rows_payload}
@@ -289,6 +275,52 @@ def _run_query(
         "truncated_reason": truncated_reason,
         "uses_review": ctx.uses_review,
     }
+
+
+def _materialized_page(
+    connection: sqlite3.Connection,
+    prepared: Prepared,
+    request: QueryRequest,
+    limit: int,
+    after: tuple[object, int] | None,
+    direction: str,
+    *,
+    sort: str,
+    capped: bool,
+) -> tuple[list[tuple[int, int, object]], bool]:
+    """Page of the materialised result, and whether rows follow it."""
+    source = "temp.m"
+    source_params: list[object] = []
+    if capped:
+        # Past the cap temp.m holds only the first rows: the live predicate pages.
+        source = f"(SELECT d.doc_id, d.group_id, d.ts, d.path_fold FROM search_doc d WHERE {prepared.where})"
+        source_params = prepared.params
+    elif sort == "path":
+        source = "(SELECT m.doc_id, m.group_id, m.ts, d.path_fold FROM temp.m m JOIN search_doc d ON d.doc_id = m.doc_id)"
+    fetched = page_ids(connection, source, source_params, sort=sort, collapse=request.collapse, limit=limit + 1, after=after, direction=direction)
+    more = len(fetched) > limit
+    return (fetched[:limit] if direction == "next" else (fetched[-limit:] if more else fetched)), more
+
+
+def _page_cursors(
+    qhash: str,
+    sort: str,
+    effective: str,
+    page_rows: list[tuple[int, int, object]],
+    *,
+    more: bool,
+    direction: str,
+    resumed: bool,
+) -> tuple[str | None, str | None]:
+    """``(next, previous)`` cursors; ``more``: rows follow in ``direction``, ``resumed``: the page came from a cursor."""
+    if not page_rows:
+        return None, None
+    first, last = page_rows[0], page_rows[-1]
+    has_next, has_previous = (more, resumed) if direction == "next" else (True, more)
+    return (
+        encode_cursor(qhash, sort, effective, last[2], last[0], "next") if has_next else None,
+        encode_cursor(qhash, sort, effective, first[2], first[0], "prev") if has_previous else None,
+    )
 
 
 def _fast_page(

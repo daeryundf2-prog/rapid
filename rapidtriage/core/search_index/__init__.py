@@ -15,6 +15,6 @@ be deleted and rebuilt at any time.
 
 from __future__ import annotations
 
-from .schema import INDEX_FILE_NAME, INDEX_VERSION, index_path_for
+from .schema import INDEX_FILE_NAME, INDEX_VERSION
 
-__all__ = ["INDEX_FILE_NAME", "INDEX_VERSION", "index_path_for"]
+__all__ = ["INDEX_FILE_NAME", "INDEX_VERSION"]
