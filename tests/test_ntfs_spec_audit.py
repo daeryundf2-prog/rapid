@@ -515,7 +515,7 @@ class IndexSlackTests(unittest.TestCase):
 class LogFilePageTests(unittest.TestCase):
     """Linux ntfs3 fslog.c: ``read_log_rec_buf`` (last LSN of the page, wrap to the first page), ``log_init_pg_hdr`` (first page 4)."""
 
-    def fill(self, page: int, sequence: int, rest: bytes, names: list[str], last: str = "") -> tuple[bytes, bytes]:
+    def fill(self, page: int, sequence: int, rest: bytes, names: list[str], last: str = "", *, copy: bool = False) -> tuple[bytes, bytes]:
         """``(page, rest of its last record)``: ``rest`` of an earlier record, one record per name, then one that crosses the end."""
         blob = rest + bytes(-len(rest) % 8)
         lsn = 0
@@ -527,7 +527,7 @@ class LogFilePageTests(unittest.TestCase):
                 image = image.rjust(log.PAGE - at + 60, b"\x11")
             blob += log.log_record(lsn=lsn, redo_op=0x02, undo_op=0, redo=image)
         room = log.PAGE - log.DATA_OFFSET
-        return log.page_with(blob[:room], log.PAGE if last else log.DATA_OFFSET + len(blob), last_lsn=lsn), blob[room:]
+        return log.page_with(blob[:room], log.PAGE if last else log.DATA_OFFSET + len(blob), last_lsn=lsn, copy_of=page * log.PAGE if copy else 0), blob[room:]
 
     def parse(self, *pages: bytes) -> tuple[list[tuple[object, object]], LogFileScan]:
         restart = log.rstr_page(log.lsn_for(4 * log.PAGE))
@@ -548,6 +548,17 @@ class LogFilePageTests(unittest.TestCase):
         rows, scan = self.parse(fifth, other, other, fifth, sixth, self.EMPTY)
         self.assertEqual(rows, [("one.txt", None), ("payroll.xlsx", True), ("x.txt", None), ("two.txt", None)])
         self.assertEqual((scan.unresolved_spanning_records, scan.duplicate_lsn_records), (0, 3))
+
+    def test_newest_page_that_is_only_in_the_tail_copies(self) -> None:
+        """As in the CFReDS data leakage image: both tail copies hold page 6, the page itself is still that of the round before."""
+        fifth, rest = self.fill(5, 4, b"", ["one.txt"], last="payroll.xlsx")
+        newest, _ = self.fill(6, 4, rest, ["two.txt", "three.txt"], copy=True)
+        copy, _ = self.fill(6, 4, rest, ["two.txt"], copy=True)
+        stale, _ = self.fill(6, 3, b"", ["earlier.txt"])
+        for copies in ((newest, copy), (copy, newest)):
+            rows, scan = self.parse(*copies, self.EMPTY, fifth, stale)
+            self.assertEqual(sorted(rows, key=str), sorted([("one.txt", None), ("payroll.xlsx", True), ("two.txt", None), ("three.txt", None), ("earlier.txt", None)], key=str))
+            self.assertEqual((scan.unresolved_spanning_records, scan.duplicate_lsn_records), (0, 1))
 
     def test_page_of_an_earlier_round_does_not_complete_a_record(self) -> None:
         fifth, _rest = self.fill(5, 4, b"", ["new.txt"], last="payroll.xlsx")

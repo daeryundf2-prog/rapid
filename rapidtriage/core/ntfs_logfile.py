@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import datetime as dt
 import struct
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
@@ -525,34 +525,54 @@ def _first_log_page(scan: LogFileScan) -> int:
     return (LFS2_FIRST_PAGE if scan.lfs_version.startswith("2.") else LFS1_FIRST_PAGE) * scan.page_size
 
 
-def _read_continuation(handle: BinaryIO, header: _Header, scan: LogFileScan) -> int:
-    """Append the rest of a page-spanning record to ``header.client``; the length of the last piece.
+def _tail_copy(fixed: bytes, scan: LogFileScan) -> tuple[int, int] | None:
+    """``(offset of the log page that a tail copy stands for, LSN of the last record that ends on it)``."""
+    # WHY: Log format: LFS 1.x writes the file offset of the page at 8, where a log page has its last LSN; LFS 2.x at 0x3C.
+    home = struct.unpack_from("<I", fixed, 0x3C)[0] if scan.lfs_version.startswith("2.") else struct.unpack_from("<Q", fixed, 8)[0]
+    last_end_lsn = struct.unpack_from("<Q", fixed, 0x20)[0]
+    return (home, last_end_lsn) if home % scan.page_size == 0 and _first_log_page(scan) <= home < scan.file_size else None
+
+
+def _read_continuation(
+    handle: BinaryIO, header: _Header, scan: LogFileScan, tail_copies: Mapping[int, tuple[int, bytes]]
+) -> int:
+    """Append the rest of a page-spanning record to ``header.client``; the length of the last piece, 0 after a tail copy.
 
     The rest is on the page behind the one the LSN names, not behind a tail copy of it, and wraps to the first log
     page at the end of the file. A page whose last LSN is older than the record belongs to an earlier round of the
-    log, so the record stays incomplete.
+    log: its newer content is in a tail copy (``tail_copies``: offset -> last LSN and page) or the record stays incomplete.
     """
     page_size = scan.page_size
     expected = _lsn_offset(header.this_lsn, scan.seq_number_bits)
     offset = (header.page_offset if expected is None else expected - expected % page_size) + page_size
     piece = 0
+    copied = False
     while header.missing > 0:
         if offset + page_size > scan.file_size:
             offset = _first_log_page(scan)
-        handle.seek(offset)
-        page = handle.read(page_size)
-        if len(page) < page_size or page[:4] != b"RCRD":
-            break
-        try:
-            fixed = apply_fixups(page)
-        except FixupError:
-            break
-        if struct.unpack_from("<Q", fixed, 8)[0] < header.this_lsn:
-            break
+        fixed = _log_page_since(handle, offset, page_size, header.this_lsn)
+        if fixed is None:
+            last_end_lsn, copy = tail_copies.get(offset, (0, b""))
+            if last_end_lsn < header.this_lsn:
+                break
+            fixed, copied = copy, True
         piece = min(header.missing, page_size - scan.page_data_offset)
         header.client += fixed[scan.page_data_offset : scan.page_data_offset + piece]
         offset += page_size
-    return piece
+    return 0 if copied else piece
+
+
+def _log_page_since(handle: BinaryIO, offset: int, page_size: int, lsn: int) -> bytes | None:
+    """The record page at ``offset`` when it is intact and its last LSN is not older than ``lsn``."""
+    handle.seek(offset)
+    page = handle.read(page_size)
+    if len(page) < page_size or page[:4] != b"RCRD":
+        return None
+    try:
+        fixed = apply_fixups(page)
+    except FixupError:
+        return None
+    return fixed if struct.unpack_from("<Q", fixed, 8)[0] >= lsn else None
 
 
 def iter_logfile_rows(
@@ -588,6 +608,7 @@ def iter_logfile_rows(
     scan.file_size = size
     rows = 0
     tail_lsns: set[int] = set()
+    tail_copies: dict[int, tuple[int, bytes]] = {}
     with path.open("rb") as handle:
         head = handle.read(min(size, 2 * 65536 + 65536))
         system_page_size = _read_restart_pages(head, scan)
@@ -614,11 +635,11 @@ def iter_logfile_rows(
             """``True`` = yield, ``False`` = a tail-copy duplicate (dropped), ``None`` = row cap reached."""
             nonlocal rows
             lsn = int(row["lsn"])  # type: ignore[arg-type]
-            if int(row["page_offset"]) < first_log_page:  # type: ignore[arg-type]
-                tail_lsns.add(lsn)
-            elif lsn in tail_lsns:
+            if lsn in tail_lsns:
                 scan.duplicate_lsn_records += 1
                 return False
+            if int(row["page_offset"]) < first_log_page:  # type: ignore[arg-type]
+                tail_lsns.add(lsn)
             if rows >= max_rows:
                 scan.row_cap_reached = True
                 return None
@@ -644,6 +665,9 @@ def iter_logfile_rows(
             if fixed is None:
                 continue
             scan.record_pages += 1
+            copied = _tail_copy(fixed, scan) if page_offset < first_log_page else None
+            if copied is not None and copied[1] > tail_copies.get(copied[0], (0, b""))[0]:
+                tail_copies[copied[0]] = copied[1], fixed
             data_offset = scan.page_data_offset
             next_record = struct.unpack_from("<H", fixed, 0x18)[0]
             page_end = next_record if data_offset < next_record <= page_size else page_size
@@ -668,7 +692,7 @@ def iter_logfile_rows(
                         header.client += fixed[data_start + available : data_start + header.data_length]
                     else:
                         in_page = len(header.client)
-                        piece = _read_continuation(handle, header, scan)
+                        piece = _read_continuation(handle, header, scan, tail_copies)
                         complete = header.missing <= 0
                         row = finish(header, complete=complete)
                         verdict = accept(row)
@@ -677,7 +701,7 @@ def iter_logfile_rows(
                         if verdict:
                             yield row
                         expected = _lsn_offset(header.this_lsn, scan.seq_number_bits)
-                        if complete and (expected is None or expected // page_size == page_offset // page_size):
+                        if complete and piece and (expected is None or expected // page_size == page_offset // page_size):
                             pieces = -(-(header.data_length - in_page) // (page_size - data_offset))
                             rest_end = page_offset + pieces * page_size, data_offset + ((piece + 7) & ~7)
                         break
