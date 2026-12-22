@@ -14,7 +14,7 @@ from rapidtriage.core.search_index.engine import (
     run_query,
 )
 from rapidtriage.core.search_index.schema import INDEX_FILE_NAME
-from tests.search_index_fixture import write_kind
+from tests.search_index_fixture import write_analysis, write_kind
 
 
 class IndexedRowsCase(unittest.TestCase):
@@ -129,6 +129,19 @@ class HashLookupTests(IndexedRowsCase):
         self.build([{"details": {"message": "행", "sha256": digest}} for _ in range(5)])
         result = run_hashes(self.index, index_meta(self.index) or {}, [("sha256", digest)], budget=Budget(15), docs_per_hash=2)
         self.assertEqual((len(result["matched"][0]["docs"]), result["matched"][0]["doc_count"]), (2, 5))
+
+
+class IncrementalTests(IndexedRowsCase):
+    def test_indexing_an_analysis_again_does_not_count_its_cuts_twice(self) -> None:
+        self.build([{"details": {"message": "가" * 2000}}])
+        analysis_id = "20251018T000000-ffffffff"
+        write_analysis(self.run_dir, analysis_id, "carve", [{"artifact_type": "carve-row", "path": "x", "details": {"text": "z" * 40000}}])
+        rebuilt = build_search_index(self.run_dir, self.summary)
+        self.assertEqual(rebuilt["skipped"], {"value-truncated": 1, "text-truncated": 2})
+        for _ in range(2):
+            refreshed = build_search_index(self.run_dir, self.summary, mode="incremental", analysis_ids=[analysis_id])
+            self.assertEqual(refreshed["skipped"], rebuilt["skipped"])
+            self.assertEqual(refreshed["skipped_fields"], rebuilt["skipped_fields"])
 
 
 if __name__ == "__main__":
