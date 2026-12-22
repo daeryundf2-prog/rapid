@@ -123,7 +123,6 @@ def metadata_matches(metadata: object, filters: Mapping[str, str]) -> bool:
     return True
 
 
-# Details of an imported artifact row that every row of its type has (left out of ``details``), kept so search finds them.
 SHARED_DETAILS_KEY = "shared_details"
 
 

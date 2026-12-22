@@ -18,7 +18,6 @@ from ..helpers import (
 )
 from ..schema import artifact_data_select_sql, artifact_row_data_json
 
-# The two sources artifact rows are shown as (``artifact_match_source``).
 ARTIFACT_SOURCES = frozenset({"artifacts", "indicators"})
 
 

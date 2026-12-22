@@ -152,7 +152,8 @@ def load_known_good_hash_feeds(
                 feed_summary[extra_key] = parsed_feed[extra_key]
         feed_summaries.append(feed_summary)
 
-    # WHY: NSRL lists one hash per product; a hash with SpecialCode M in any record is not known-good.
+    # WHY: NIST "Data Formats of the NSRL RDS" (table 2) marks malicious files with SpecialCode M, and one
+    # hash can have several product records. One M record is enough to keep the hash out of the known-good set.
     for algorithm, value in malicious:
         index[algorithm].discard(value)
         source_index[algorithm].pop(value, None)
