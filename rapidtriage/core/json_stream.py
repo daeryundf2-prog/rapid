@@ -27,16 +27,19 @@ from __future__ import annotations
 import io
 import itertools
 import json
+import os
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 __all__ = [
+    "ARRAY_TYPES",
     "JsonStreamError",
     "LazyArray",
     "LazyObject",
+    "RowSpool",
     "Scalar",
     "StoredArray",
     "iter_array_items",
@@ -45,11 +48,14 @@ __all__ = [
     "open_json",
     "parse_jsonl_line",
     "read_member",
+    "update_each_row",
 ]
 
 _WS = " \t\r\n"
 _SPECIAL = re.compile(r'["{}\[\]\\]')
 _NUMBER_TAIL = re.compile(r"[.eE][+-]?")
+_SPOOL_BUFFER_BYTES = 1 << 20
+_encode_row = json.JSONEncoder(separators=(",", ":")).encode
 
 
 class JsonStreamError(ValueError):
@@ -382,6 +388,58 @@ class StoredArray(Sequence):
         if isinstance(index, slice):
             return list(itertools.islice(self, *index.indices(self._count)))
         return next(itertools.islice(self, range(self._count)[index], None))
+
+
+class RowSpool:
+    """JSON object rows in a JSON Lines file, read in the order they were added."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._rewritten = path.with_name(path.name + ".new")
+        self._count = 0
+        self._writer = path.open("w", encoding="ascii", newline="\n", buffering=_SPOOL_BUFFER_BYTES)
+
+    def __enter__(self) -> RowSpool:
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._writer.close()
+        self.path.unlink(missing_ok=True)
+        self._rewritten.unlink(missing_ok=True)
+
+    def append(self, row: dict[str, Any]) -> None:
+        self._writer.write(_encode_row(row) + "\n")
+        self._count += 1
+
+    def __len__(self) -> int:
+        return self._count
+
+    def __iter__(self) -> Iterator[dict[str, Any]]:
+        self._writer.flush()
+        with self.path.open("r", encoding="ascii", buffering=_SPOOL_BUFFER_BYTES) as lines:
+            yield from map(json.loads, lines)
+
+    def update_each(self, change: Callable[[dict[str, Any]], object]) -> None:
+        """Apply ``change`` to every row and keep the changed rows."""
+        with self._rewritten.open("w", encoding="ascii", newline="\n", buffering=_SPOOL_BUFFER_BYTES) as output:
+            for row in self:
+                change(row)
+                output.write(_encode_row(row) + "\n")
+        self._writer.close()
+        os.replace(self._rewritten, self.path)
+        self._writer = self.path.open("a", encoding="ascii", newline="\n", buffering=_SPOOL_BUFFER_BYTES)
+
+
+ARRAY_TYPES = (list, StoredArray, RowSpool)
+"""What an array of a run payload can be: a list, or rows left in a file."""
+
+
+def update_each_row(rows: list[dict[str, Any]] | RowSpool, change: Callable[[dict[str, Any]], object]) -> None:
+    if isinstance(rows, RowSpool):
+        rows.update_each(change)
+        return
+    for row in rows:
+        change(row)
 
 
 def iter_jsonl_items(

@@ -78,6 +78,7 @@ class RunPaths:
         self.docs_index = output_dir / "rapidtriage-docs-index.json"
         self.docs_text_spool = output_dir / DOCS_TEXT_SPOOL_NAME
         self.files = output_dir / "rapidtriage-files.json"
+        self.inventory_spool = output_dir / "rapidtriage-files-inventory.tmp.jsonl"
         self.artifacts_dir = output_dir / "artifacts"
         self.docs_extract_dir = output_dir / "docs-extract"
         self.files_extract_dir = output_dir / "files-extract"

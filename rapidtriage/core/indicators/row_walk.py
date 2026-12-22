@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 
+from ..json_stream import ARRAY_TYPES
 from .field_policy import is_provenance_leaf, is_provenance_subtree
 
 MAX_SCALAR_LENGTH = 4096
@@ -15,7 +16,7 @@ def iter_scalar_contexts(value: object, pointer: str = "") -> Iterable[tuple[str
         for key, item in value.items():
             key_text = str(key)
             child_pointer = f"{pointer}/{escape_pointer(key_text)}"
-            if isinstance(item, (Mapping, list)):
+            if isinstance(item, (Mapping, *ARRAY_TYPES)):
                 if is_provenance_subtree(key_text):
                     continue
                 yield from iter_scalar_contexts(item, child_pointer)
@@ -26,7 +27,7 @@ def iter_scalar_contexts(value: object, pointer: str = "") -> Iterable[tuple[str
             if text and len(text) <= MAX_SCALAR_LENGTH:
                 yield child_pointer, text, context
         return
-    if isinstance(value, list):
+    if isinstance(value, ARRAY_TYPES):
         for index, item in enumerate(value):
             yield from iter_scalar_contexts(item, f"{pointer}/{index}")
 

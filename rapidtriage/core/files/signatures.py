@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from .. import collection_index, hash_cache
+from ..json_stream import RowSpool, update_each_row
 from ..models import FileCandidate
 from ..provider_progress import StageCancelled, stage_tick
 from .categories import (
@@ -177,7 +178,7 @@ def apply_file_signature_profile(
     candidates: Sequence[FileCandidate],
     candidate_payloads: Sequence[dict[str, object]],
     *,
-    inventory: Sequence[dict[str, object]] = (),
+    inventory: list[dict[str, object]] | RowSpool | None = None,
     hash_targets: set[str] | None = None,
     hashes_out: dict[str, dict[str, str]] | None = None,
     hash_stats_out: dict[str, os.stat_result] | None = None,
@@ -236,7 +237,8 @@ def apply_file_signature_profile(
             return signature_scan_from_head(name, extension, b"", read_error=exc.__class__.__name__)
         return signature_scan_from_head(name, extension, header)
 
-    population = len(candidate_payloads) + len(inventory)
+    inventory_count = 0 if inventory is None else len(inventory)
+    population = len(candidate_payloads) + inventory_count
 
     def check(path_text: str, name: str, extension: str) -> dict[str, object]:
         if stage_tick("파일 서명 검사 중 · 파일", counts["visited"], population):
@@ -291,8 +293,8 @@ def apply_file_signature_profile(
         payload["file_signature"] = signature
         if signature and signature.get("mismatch"):
             record_mismatch(candidate.path, candidate.name, candidate.extension, candidate.size, candidate.modified_at, signature)
-    inventory_mismatches = 0
-    for record in inventory:
+
+    def check_inventory_row(record: dict[str, object]) -> None:
         path_text = str(record.get("path") or "")
         name = str(record.get("name") or Path(path_text).name)
         extension = str(record.get("extension") or Path(path_text).suffix.lower())
@@ -300,8 +302,11 @@ def apply_file_signature_profile(
         if signature and signature.get("status") not in ("not-applicable",):
             record["file_signature"] = signature
         if signature and signature.get("mismatch"):
-            inventory_mismatches += 1
+            counts["inventory_mismatch"] += 1
             record_mismatch(path_text, name, extension, record.get("size"), record.get("source_file_mtime") or record.get("fs_modified_at"), signature)
+
+    if inventory is not None:
+        update_each_row(inventory, check_inventory_row)
 
     profile_core = {
         "profile": "file-signature-mismatch-v1",
@@ -320,14 +325,14 @@ def apply_file_signature_profile(
         "signature_table": "rapidtriage.artifacts.windows.filesystem" if rules["sniff"] is not None else "core.files",
         "population": {
             "candidate_count": len(candidate_payloads),
-            "inventory_count": len(inventory),
-            "inventory_mismatch_count": inventory_mismatches,
+            "inventory_count": inventory_count,
+            "inventory_mismatch_count": counts["inventory_mismatch"],
             "skip_counts": dict(sorted(skip_counts.items())),
             "note": (
                 "windows-filesystem 시그니처 아티팩트와 같은 규칙(sniff_content_kind·건너뛰기·불일치 방향)으로 "
                 "후보와 inventory(비후보 파일)를 모두 검사합니다. 스캔 루트가 입력 루트와 다르면(프로필 scan_root) "
                 "모집단이 달라 두 수치가 다를 수 있습니다."
-                if inventory
+                if inventory_count
                 else "후보 파일만 검사했습니다(inventory 미기록): windows-filesystem 아티팩트는 입력 전체 파일을 검사하므로 수치가 더 클 수 있습니다."
             ),
         },

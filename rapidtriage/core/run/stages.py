@@ -22,7 +22,7 @@ from ..files import run_files_scan
 from ..incremental import merge_delta_files_payload, qualify_legacy_delta_report
 from ..indicators import build_indicator_summary
 from ..input_root import InputRoot, derive_child_input_root
-from ..json_stream import StoredArray
+from ..json_stream import RowSpool, StoredArray
 from ..timeline import (
     EventSpool,
     run_timeline,
@@ -125,11 +125,18 @@ def _run_triage_stages(
     reuse = StageReuse(proof.resume and not stage_reuse_blocked, bindings)
     manifest_payload = _run_manifest_stage(input_root, options, state, artifacts, reuse)
     docs_payload = _run_docs_stage(scan_input_root, options, state, manifest_payload, reuse)
-    files_payload, files_profile_reused = _run_files_stage(input_root, scan_input_root, options, state, proof, reuse)
-    carve_payload, carve_step = _run_carve_stage(scan_input_root, options, state) if options.carve else (None, None)
+    with RowSpool(paths.inventory_spool) as inventory_spool:
+        files_payload, files_profile_reused = _run_files_stage(
+            input_root, scan_input_root, options, state, proof, reuse, inventory_spool
+        )
+        carve_payload, carve_step = _run_carve_stage(scan_input_root, options, state) if options.carve else (None, None)
 
-    write_result(docs_payload, paths.docs)
-    write_result(files_payload, paths.files)
+        write_result(docs_payload, paths.docs)
+        write_result(files_payload, paths.files)
+        # The later stages read the file rows from the output instead of keeping them in memory.
+        for member in ("candidates", "inventory"):
+            if member in files_payload:
+                files_payload[member] = StoredArray(paths.files, member, len(files_payload[member]))
 
     docs_extract_payload, files_extract_payload = _run_extract_stage(options, state, docs_payload, files_payload, reuse)
     timeline_payload, partial_kinds = _run_timeline_stage(
@@ -440,6 +447,7 @@ def _run_files_stage(
     state: StageState,
     proof: InputProof,
     reuse: StageReuse,
+    inventory_spool: RowSpool,
 ) -> tuple[dict[str, object], bool]:
     """The files payload, and whether its duplicate-text profile comes from an earlier run."""
     paths, profile = state.paths, options.profile
@@ -473,6 +481,7 @@ def _run_files_stage(
                     hide_known_good=options.hide_known_good,
                     known_good_max_hash_bytes=options.known_good_max_hash_bytes,
                     inventory_all_files=profile.inventory_all_files,
+                    inventory_spool=inventory_spool,
                 ),
                 _listed_file_count,
             ),

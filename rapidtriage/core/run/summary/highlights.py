@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import heapq
 from collections.abc import Mapping, Sequence
+
+from ...json_stream import ARRAY_TYPES
 
 # WHY: generic Windows/profile boilerplate matches the same evidence-free text in every run
 # (desktop.ini, thumbs.db, default-profile layout XML); demoting it keeps real hits visible
@@ -51,7 +54,7 @@ def summarize_document_hits(results: object, *, limit: int) -> list[dict[str, ob
 
 
 def summarize_file_candidates(candidates: object, *, limit: int) -> list[dict[str, object]]:
-    if not isinstance(candidates, list):
+    if not isinstance(candidates, ARRAY_TYPES):
         return []
     items: list[dict[str, object]] = []
     for candidate in candidates[:limit]:
@@ -72,14 +75,15 @@ def summarize_file_candidates(candidates: object, *, limit: int) -> list[dict[st
 
 
 def summarize_large_file_candidates(candidates: object, *, limit: int) -> list[dict[str, object]]:
-    if not isinstance(candidates, list):
+    if not isinstance(candidates, ARRAY_TYPES):
         return []
-    sorted_candidates = sorted(
+    largest = heapq.nsmallest(
+        limit,
         (candidate for candidate in candidates if isinstance(candidate, dict)),
         key=lambda item: (-int(item.get("size", 0)), str(item.get("path", ""))),
     )
     items: list[dict[str, object]] = []
-    for candidate in sorted_candidates[:limit]:
+    for candidate in largest:
         items.append(
             {
                 "path": candidate.get("path"),
@@ -94,7 +98,7 @@ def summarize_large_file_candidates(candidates: object, *, limit: int) -> list[d
 
 
 def collect_preferred_candidates(candidates: object, *, preferred_locations: Sequence[str]) -> list[dict[str, object]]:
-    if not isinstance(candidates, list) or not preferred_locations:
+    if not isinstance(candidates, ARRAY_TYPES) or not preferred_locations:
         return []
     normalized_locations = [value.lower() for value in preferred_locations]
     selected = []

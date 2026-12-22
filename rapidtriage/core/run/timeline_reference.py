@@ -53,7 +53,7 @@ def files_listing_latest_mtime(files_payload: Mapping[str, object] | None) -> dt
     latest: dt.datetime | None = None
     for key in ("candidates", "inventory"):
         rows = files_payload.get(key)
-        for row in rows if isinstance(rows, list) else ():
+        for row in rows or ():
             if not isinstance(row, Mapping):
                 continue
             parsed = parse_iso_utc(row.get("source_file_mtime"))
