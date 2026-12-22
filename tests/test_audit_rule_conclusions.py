@@ -1,0 +1,92 @@
+"""Conclusions the triage rules draw, checked on rows the collectors make from independently written source files."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from xml.sax.saxutils import escape, quoteattr
+
+from rapidtriage.artifacts.windows.eventlog import WindowsEventLogProvider
+from rapidtriage.core.triage_rules.engine import (
+    FLAGS_FILE_NAME,
+    TriageInputs,
+    run_triage_flags,
+)
+
+SECURITY = ("Security", "Microsoft-Windows-Security-Auditing")
+BASE = dt.datetime(2024, 5, 1, 10, 0, tzinfo=dt.timezone.utc)
+
+
+def event_xml(
+    event_id: int,
+    record_id: int,
+    seconds: float,
+    data: list[tuple[str, str]],
+    *,
+    source: tuple[str, str] = SECURITY,
+    computer: str = "WS01",
+) -> str:
+    """One event as ``wevtutil qe /f:xml`` writes it (MS-EVEN6 2.2.13 Event schema); a nameless item has no Name."""
+    channel, provider = source
+    moment = (BASE + dt.timedelta(seconds=seconds)).strftime("%Y-%m-%dT%H:%M:%S.%f0Z")
+    items = "".join(f"<Data{f' Name={quoteattr(name)}' if name else ''}>{escape(value)}</Data>" for name, value in data)
+    return (
+        "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'><System>"
+        f"<Provider Name={quoteattr(provider)}/><EventID>{event_id}</EventID><Version>0</Version><Level>4</Level>"
+        f"<TimeCreated SystemTime='{moment}'/><EventRecordID>{record_id}</EventRecordID>"
+        f"<Channel>{escape(channel)}</Channel><Computer>{computer}</Computer></System><EventData>{items}</EventData></Event>"
+    )
+
+
+def run_rows(kinds: dict[str, list[dict[str, object]]], **options: object) -> tuple[dict[str, list[dict[str, object]]], dict[str, object]]:
+    """Engine pass over artifact rows: ``({rule id: [flag + kind/index]}, summary)``."""
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        paths: dict[str, Path] = {}
+        for kind, rows in kinds.items():
+            paths[kind] = root / f"{kind}.json"
+            paths[kind].write_text(json.dumps({"artifacts": rows, "record_count": len(rows)}, default=str), encoding="utf-8")
+        summary = run_triage_flags(TriageInputs(output_dir=root, artifact_payloads=paths), root / "out", source_label="test", **options)
+        flags: dict[str, list[dict[str, object]]] = {}
+        for line in (root / "out" / FLAGS_FILE_NAME).read_text(encoding="utf-8").splitlines():
+            entry = json.loads(line)
+            for flag in entry["flags"]:
+                flags.setdefault(flag["id"], []).append({**flag, "kind": entry["kind"], "index": entry["record_index"]})
+    return flags, summary
+
+
+def collect_events(*files: list[str], record_detail: str = "triage") -> list[dict[str, object]]:
+    """Rows the event log collector makes from exported event files (the pipeline's triage form)."""
+    with tempfile.TemporaryDirectory() as temp:
+        for index, events in enumerate(files):
+            text = "<?xml version='1.0' encoding='utf-8'?><Events>" + "".join(events) + "</Events>"
+            (Path(temp) / f"evtx-export-{index}.xml").write_text(text, encoding="utf-8")
+        return [record.to_dict() for record in WindowsEventLogProvider(record_detail=record_detail).collect(Path(temp))]
+
+
+def failed_logon(record_id: int, seconds: float, *, ip: str = "203.0.113.9", user: str = "kim", computer: str = "WS01") -> str:
+    data = [("SubjectUserName", "-"), ("TargetUserName", user), ("LogonType", "3"), ("IpAddress", ip)]
+    return event_xml(4625, record_id, seconds, data, computer=computer)
+
+
+class LogonBurstTests(unittest.TestCase):
+    def test_built_in_detection_row_is_not_a_second_failed_logon(self) -> None:
+        """MS event 4625: one record per failed attempt; RT-EVTX-FAILED-LOGON adds a row, not an attempt."""
+        flags, _ = run_rows({"eventlog": collect_events([failed_logon(100 + i, i) for i in range(5)])})
+        self.assertNotIn("eventlog.failed_logon_burst", flags)
+        flags, _ = run_rows({"eventlog": collect_events([failed_logon(100 + i, i) for i in range(10)])})
+        self.assertEqual({flag["evidence"]["burst_count"] for flag in flags["eventlog.failed_logon_burst"]}, {10})
+
+    def test_policy_source_count_is_the_number_of_records(self) -> None:
+        """MS event 4688: the audit policy count names records, so a detection row beside one must not add to it."""
+        data = [("NewProcessName", r"C:\Windows\System32\certutil.exe"), ("CommandLine", "certutil -urlcache")]
+        _, summary = run_rows({"eventlog": collect_events([event_xml(4688, 7, 0, data)])})
+        counts = {item["id"]: item["count"] for item in summary["policy_sources"]}
+        self.assertEqual(counts["process_creation_4688"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

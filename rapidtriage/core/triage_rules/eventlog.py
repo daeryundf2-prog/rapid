@@ -489,7 +489,7 @@ class AuditGap(Rule):
 
     def apply(self, row: RowView, ctx: FlagContext) -> RuleResult | None:
         channel = "security" if is_security(row) else row.channel()
-        if channel not in {"security", POWERSHELL_OPERATIONAL}:
+        if channel not in {"security", POWERSHELL_OPERATIONAL} or row.is_duplicate():
             return None
         self.first.setdefault(channel, row.ref)
         self.counts[channel] += 1

@@ -25,6 +25,9 @@ GRADE_RANK = {"A": 0, "B": 1, "C": 2}
 EVIDENCE_TEXT_MAX = 300
 EVENT_DATA_KEYS = ("event_data", "data", "user_data", "binxml_event_data_values_by_name", "event_data_values_by_name")
 
+# ``parser`` of the rows ``artifacts.windows.eventlog.detections`` derives from an event of the same output.
+BUILTIN_DETECTION_PARSER = "windows-eventlog-builtin-rulepack"
+
 RowRef = tuple[str, int]
 
 
@@ -153,8 +156,11 @@ class RowView:
         return self.text("provider_name", "ProviderName", "provider").lower()
 
     def is_duplicate(self) -> bool:
-        """A recovered EVTX copy of a live record (counted once by aggregate rules)."""
-        return as_bool(self.details.get("duplicate_of_live_record")) is True
+        """A second row of a counted event: a recovered EVTX copy of a live record, or the row a built-in
+        detection rule adds beside its event (counted once by aggregate rules)."""
+        return as_bool(self.details.get("duplicate_of_live_record")) is True or (
+            self.type == "eventlog-detection" and self.details.get("parser") == BUILTIN_DETECTION_PARSER
+        )
 
 
 def _empty(value: object) -> bool:

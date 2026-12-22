@@ -279,7 +279,7 @@ def _collect_context(view: RowView, ctx: FlagContext) -> None:
         if computer and len(ctx.hostnames) < 64:
             ctx.hostnames.add(computer.split(".")[0])
         moment = parse_time(view.get("timestamp"))
-        if moment is not None:
+        if moment is not None and not view.is_duplicate():
             ctx.shared.setdefault("activity_days", Counter())[moment.date().isoformat()] += 1
         _count_policy(view, ctx)
         if view.event_id() == "1006" and view.channel() == _PARTITION_DIAGNOSTIC:
@@ -296,7 +296,7 @@ def _collect_context(view: RowView, ctx: FlagContext) -> None:
 
 
 def _count_policy(view: RowView, ctx: FlagContext) -> None:
-    """Records of the policy-dependent sources (``POLICY_SOURCES``); duplicates of live records count once."""
+    """Records of the policy-dependent sources (``POLICY_SOURCES``); a second row of one event is not counted."""
     if view.is_duplicate():
         return
     channel, event_id = view.channel(), view.event_id()
