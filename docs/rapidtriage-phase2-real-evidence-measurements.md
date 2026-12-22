@@ -264,9 +264,10 @@ the hive `nk`/`vk` cells, locates `ControlSet*\Control\Session
 Manager\AppCompatCache`, reads the (potentially `db`-segmented) binary
 value, detects the Win8/8.1/10/10-Creators `00ts`/`10ts` layouts, and
 emits `shimcache-schema-entry` records with ordered
-(`cache_order`, path, last-mod FILETIME) rows. NT5.2/NT6.1/XP magics
-are detected but reported `detected-unsupported-layout` rather than
-silently misparsed.
+(`cache_order`, path, last-mod FILETIME) rows. At the time of this
+measurement the NT5.2/NT6.1/XP caches were reported
+`detected-unsupported-layout`; they are decoded now (libyal winreg-kb and
+AppCompatCacheParser layouts).
 
 Final result on the real hive:
 
@@ -283,8 +284,8 @@ not independently validated; ShimCache presence remains
 presence-not-execution and schema-entry records stay
 `reportability: review` with
 `shimcache-entry-semantic-validation-required` /
-`os-build-layout-validation-required` blockers. NT5.2/NT6.1/XP layouts
-are detected but not decoded. regipy is an engineering reference, not
+`os-build-layout-validation-required` blockers. The measured hive has no
+NT5.2/NT6.1/XP cache. regipy is an engineering reference, not
 a recognized trusted tool.
 
 Report: `D:\devin\trusted-ref\shimcache-diff-report.json`.
