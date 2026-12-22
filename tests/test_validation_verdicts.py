@@ -408,7 +408,9 @@ class EvidenceBundleInventoryTests(_TempCase):
         self.assertEqual((result.exit_code, result.document["summary"]["total_size_bytes"]), (0, 3))
 
     def test_raw_images_block_wherever_they_are_and_whatever_their_case(self) -> None:
-        for name in ("disk.E01", "disk.ex01", "deep/er/disk.DD", "disk.raw", "disk.img", "disk.vhd", "disk.VHDX", "disk.aff", "disk.001"):
+        whole = ("disk.E01", "disk.ex01", "deep/er/disk.DD", "disk.raw", "disk.img", "disk.vhd", "disk.VHDX", "disk.aff", "disk.001")
+        later_segments = ("disk.E02", "disk.e99", "disk.Ex02", "disk.002", "disk.123", "disk.0001", "disk.00002")
+        for name in (*whole, *later_segments):
             with self.subTest(name), tempfile.TemporaryDirectory() as temp:
                 target = Path(temp) / name
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -416,6 +418,11 @@ class EvidenceBundleInventoryTests(_TempCase):
                 result = build_bundle_manifest(Path(temp))
                 self.assertEqual((result.exit_code, result.document["release_evidence_status"]), (1, "release_blocked"))
                 self.assertEqual([i["relative_path"] for i in result.document["policy_issues"]], [name])
+
+    def test_names_that_only_resemble_a_segment_do_not_block(self) -> None:
+        for name in ("mail.eml", "tool.exe.txt", "run.2026", "notes.12", "e02", "table.e2"):
+            (self.dir / name).write_bytes(b"x")
+        self.assertEqual(build_bundle_manifest(self.dir).document["policy_issues"], [])
 
     def test_only_a_file_over_one_mebibyte_is_reported_as_large(self) -> None:
         for size, warnings in ((1024 * 1024, 0), (1024 * 1024 + 1, 1)):
