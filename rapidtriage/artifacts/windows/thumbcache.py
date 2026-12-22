@@ -113,7 +113,7 @@ DAMAGED_ENTRY_STATUSES = frozenset(
         "image-decode-failed",
     }
 )
-# Statuses that break the entry chain: offsets after them cannot be trusted.
+# Statuses that break the entry chain: the walk goes on at the next entry signature, if there is one.
 STOP_SCAN_STATUSES = frozenset({"signature-mismatch", "entry-size-out-of-range", "beyond-scan-window"})
 # BMP data is stored without the 14-byte BITMAPFILEHEADER in some cache types;
 # the raw data then starts with the 40-byte BITMAPINFOHEADER size field.
@@ -250,12 +250,23 @@ def iter_thumbcache_entries(
         )
         yield entry
         index += 1
-        step = int(entry.get("entry_size") or 0)
-        if entry.get("decode_status") in STOP_SCAN_STATUSES:
+        if entry.get("decode_status") not in STOP_SCAN_STATUSES:
+            offset += int(entry["entry_size"])
+        elif entry["decode_status"] == "beyond-scan-window":
             return
-        if step < header_size:
-            return
-        offset += step
+        else:
+            offset = next_plausible_entry(blob, offset + 4, header_size)
+
+
+def next_plausible_entry(blob: bytes, offset: int, header_size: int) -> int:
+    """Offset of the next ``CMMM`` whose entry size stays inside ``blob``; the end of ``blob`` when there is none."""
+    while (offset := blob.find(CACHE_SIGNATURE, offset)) >= 0:
+        if offset + header_size <= len(blob):
+            size = struct.unpack_from("<I", blob, offset + 4)[0]
+            if header_size <= size <= len(blob) - offset:
+                return offset
+        offset += 4
+    return len(blob)
 
 
 def parse_thumbcache_entry(
@@ -278,7 +289,7 @@ def parse_thumbcache_entry(
             **entry,
             "entry_size": 0,
             "decode_status": "signature-mismatch",
-            "decode_reason": "캐시 항목 시그니처(CMMM)가 아닙니다. 이 지점부터 항목 연결이 끊어집니다.",
+            "decode_reason": "캐시 항목 시그니처(CMMM)가 아닙니다. 다음 시그니처부터 이어서 읽습니다.",
         }
     entry_size = struct.unpack_from("<I", blob, offset + 4)[0]
     entry["entry_size"] = int(entry_size)

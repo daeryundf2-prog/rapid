@@ -288,6 +288,24 @@ class ThumbcacheParserTests(unittest.TestCase):
             self.assertEqual(mismatch["signature"], "XXXX")
             self.assertEqual(profile["decoded_image_count"], 0)
 
+    def test_entries_behind_a_damaged_entry_are_read(self) -> None:
+        """Thumbcache Viewer (read_thumbcache.cpp, scan_memory) goes on at the next ``CMMM`` signature."""
+        png = png_bytes((1, 2, 3), (2, 2))
+        good, last = (build_cache_entry(entry_hash=index, identifier=f"{index:x}", data=png) for index in (1, 3))
+        broken = bytearray(build_cache_entry(entry_hash=2, identifier="2", data=png))
+        zero_size = bytes(broken[:4]) + bytes(4) + bytes(broken[8:])
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "thumbcache_256.db"
+            for name, damaged, status in (
+                ("signature", b"\x00\x00\x00\x00" + bytes(broken[4:]), "signature-mismatch"),
+                ("size", zero_size, "entry-size-out-of-range"),
+            ):
+                with self.subTest(name):
+                    path.write_bytes(build_cache_file([good, damaged, last]))
+                    entries = parse_thumbcache_file(path)["entries"]
+                    self.assertEqual([entry["decode_status"] for entry in entries], ["decoded", status, "decoded"])
+                    self.assertEqual(entries[-1]["identifier_string"], "3")
+
     def test_non_thumbcache_file_reports_header_status_without_entries(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "thumbcache_32.db"
