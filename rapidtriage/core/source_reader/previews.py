@@ -8,6 +8,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from ..docs import SUPPORTED_DOC_EXTS, extract_text
+from ..source_paths import is_relative_to
 from .citation import build_source_locator
 from .constants import (
     ARCHIVED_SOURCE_SEPARATOR,
@@ -17,7 +18,7 @@ from .constants import (
     SourceReadError,
 )
 from .locate import find_zip_entry, zip_info_modified_at
-from .values import is_probably_binary, is_probably_binary_bytes, is_relative_to
+from .values import is_probably_binary, is_probably_binary_bytes
 
 
 def build_source_read_preview(source_path: Path, *, max_chars: int, hex_bytes: int) -> dict[str, object]:

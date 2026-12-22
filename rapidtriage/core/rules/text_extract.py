@@ -11,7 +11,6 @@ from xml.etree import ElementTree as ET
 from ..safe_xml import UnsafeXmlError, safe_xml_fromstring
 
 TEXT_EXTS = {".txt", ".md", ".log", ".json", ".csv", ".tsv", ".xml"}
-DOC_EXTS = {".docx", ".pdf"}
 
 
 def extract_text_for_rule_matching(path: Path) -> list[str]:

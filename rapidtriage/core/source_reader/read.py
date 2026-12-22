@@ -7,6 +7,7 @@ import json
 from collections.abc import Mapping
 from pathlib import Path
 
+from ..source_paths import is_relative_to
 from ..submission import compute_hashes
 from .citation import build_source_citation_package, build_source_locator
 from .constants import (
@@ -32,7 +33,7 @@ from .previews import (
     forensic_read_profile,
 )
 from .sqlite_tables import build_sqlite_table_preview
-from .values import is_relative_to, normalize_limit
+from .values import normalize_limit
 
 
 def run_source_read(

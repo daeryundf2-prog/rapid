@@ -39,7 +39,6 @@ UTF16_URL = re.compile(rb"h\x00t\x00t\x00p\x00(?:s\x00)?:\x00/\x00/\x00(?:[\x21-
 TRAILING = ".,;:!?)]}'\"*"
 HOST_LABEL = re.compile(r"^[a-z0-9-]{1,63}$")
 TLD = re.compile(r"^[a-z]{2,24}$|^xn--[a-z0-9-]{2,59}$")
-SOURCE_KINDS = ("pagefile", "unallocated", "memory-dump", "image-unallocated")
 # ``image-unallocated`` is not a file kind: the unallocated clusters of the NTFS volume of a disk
 # image, read through ``core.ntfs_unalloc`` (R6 S2) and scanned with ``scan_url_windows``.
 IMAGE_UNALLOCATED = "image-unallocated"

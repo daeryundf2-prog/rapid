@@ -51,11 +51,3 @@ def is_probably_binary_bytes(blob: bytes, *, sample_size: int = 4096) -> bool:
         return True
     control = sum(1 for byte in sample if byte < 9 or (13 < byte < 32))
     return control / len(sample) > 0.08
-
-
-def is_relative_to(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-        return True
-    except ValueError:
-        return False
