@@ -266,6 +266,11 @@ class ContactTests(unittest.TestCase):
         self.assertEqual(parse_vcards("BEGIN:VCARD\nFN:Johnny\nN:Stevenson;John\nEND:VCARD\n")[0]["display_name"], "Johnny")
         self.assertEqual(parse_vcards("BEGIN:VCARD\nN:홍길동;;;;\nEND:VCARD\n")[0]["display_name"], "홍길동")
 
+    def test_escaped_semicolon_is_part_of_its_component(self) -> None:
+        """RFC 6350 3.4: an escaped SEMICOLON is never a field separator; ``\\\\`` before ``;`` is an escaped backslash."""
+        card = parse_vcards("BEGIN:VCARD\nN:Lee\\; Jr;Bob\nORG:A\\;B;C\\\\;D\\nE\nEND:VCARD\n")[0]
+        self.assertEqual((card["display_name"], card["organization"]), ("Bob Lee; Jr", "A;B C\\ D\nE"))
+
     def test_cut_card_does_not_mix_with_its_neighbours(self) -> None:
         cards = parse_vcards(
             "EMAIL:outside@example.com\nBEGIN:VCARD\nFN:First\nEMAIL:first@example.com\nEND:VCARD\n"

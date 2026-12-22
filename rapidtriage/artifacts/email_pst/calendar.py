@@ -61,6 +61,18 @@ def unescape_text(value: str) -> str:
     return re.sub(r"\\([\\;,nN])", lambda match: "\n" if match.group(1) in "nN" else match.group(1), value)
 
 
+def text_components(value: str) -> list[str]:
+    """Unescaped fields of a compound value (N, ORG); ``\\;`` is text, not a separator (RFC 6350 3.4)."""
+    parts: list[str] = []
+    start = 0
+    for match in re.finditer(r"\\.|;", value):
+        if match.group() == ";":
+            parts.append(unescape_text(value[start : match.start()]))
+            start = match.end()
+    parts.append(unescape_text(value[start:]))
+    return parts
+
+
 def _nth_sunday(year: int, month: int, nth: int) -> dt.date:
     first = dt.date(year, month, 1)
     return first + dt.timedelta(days=(6 - first.weekday()) % 7 + 7 * (nth - 1))
@@ -229,14 +241,14 @@ def parse_vcards(text: str, *, limit: int = EXPORT_ITEM_LIMIT) -> list[dict[str,
             if name == "FN":
                 current["display_name"] = unescape_text(value)
             elif name == "N" and not current.get("display_name"):
-                parts = [unescape_text(part) for part in value.split(";")]
+                parts = text_components(value)
                 current["display_name"] = " ".join(part for part in (parts[1:2] + parts[:1]) if part)
             elif name == "EMAIL":
                 current["emails"].append(value.strip())  # type: ignore[union-attr]
             elif name == "TEL":
                 current["phones"].append(re.sub(r"^tel:", "", value.strip(), flags=re.IGNORECASE))  # type: ignore[union-attr]
             elif name == "ORG":
-                current["organization"] = unescape_text(value).replace(";", " ").strip()
+                current["organization"] = " ".join(text_components(value)).strip()
             elif name == "TITLE":
                 current["title"] = unescape_text(value)
     return cards
