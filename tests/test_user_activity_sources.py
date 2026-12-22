@@ -171,7 +171,7 @@ class CollectedActivityTests(unittest.TestCase):
         self.assertIn(("C:\\Users\\alice\\Downloads\\installer.exe", "2024-02-04T05:06:07+00:00"), [(row.target, row.time) for row in self.rows["browser-download"]])
         self.assertEqual({(row.action, row.time, row.other_time) for row in self.rows["shellbag-entry"]}, {("folder-open", "", KEY_TIME_TEXT)})
         [device] = self.rows["windows-usb-device"]
-        self.assertEqual((device.time[:19], device.other_time[:19], device.other_time_label), ("2025-05-30T03:27:49", "2025-05-30T03:27:48", "처음 설치 시각"))
+        self.assertEqual((device.time[:19], device.other_time[:19], device.other_time_label), ("2025-05-30T03:27:49", "2025-05-30T03:27:48", "설치 시각"))
         [installed] = self.rows["usb-setupapi-device"]
         self.assertEqual((installed.time, installed.other_time), ("", "2024-03-05T08:00:00.000"))
         [logon] = self.rows["eventlog-logon-session"]
