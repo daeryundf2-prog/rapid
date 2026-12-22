@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import base64
 import datetime as dt
+import io
 import json
 import tempfile
 import unittest
+import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape, quoteattr
 
@@ -504,6 +506,16 @@ class FileRuleTests(unittest.TestCase):
         """docs/rapidtriage-rule-engine.md: keyword = a part of the text; Notepad saves Korean text as UTF-16LE or CP949."""
         for codec in ("utf-8", "cp949", "utf-16", "utf-8-sig"):
             self.assertEqual(self.matched("memo.txt", "비밀번호는 다음과 같다".encode(codec), {"keyword": "비밀번호"}), ["r"], codec)
+
+    def test_keyword_is_found_across_the_runs_of_a_word_document(self) -> None:
+        """ECMA-376 17.3.2: a run is a formatting unit; Word splits one word over several, a paragraph ends the text."""
+        w = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+        body = "<w:p><w:r><w:t>pass</w:t></w:r><w:r><w:t>word</w:t></w:r></w:p><w:p><w:r><w:t>end</w:t></w:r></w:p>"
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("word/document.xml", f'<w:document xmlns:w="{w}"><w:body>{body}</w:body></w:document>')
+        self.assertEqual(self.matched("a.docx", buffer.getvalue(), {"keyword": "password"}), ["r"])
+        self.assertEqual(self.matched("a.docx", buffer.getvalue(), {"keyword": "wordend"}), [])
 
 
 if __name__ == "__main__":
