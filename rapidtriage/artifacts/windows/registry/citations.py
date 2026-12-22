@@ -6,8 +6,9 @@ from collections.abc import Mapping, Sequence
 
 from ..._shared import sha256_text
 from .constants import PARSER_VERSION
+from .report_grade import matrix_ids
 from .transaction_logs import registry_transaction_replay_profile
-from .values import stable_registry_json_sha256
+from .values import mapping_or_empty, stable_registry_json_sha256
 
 
 def registry_record_source_viewer_locator(
@@ -81,6 +82,60 @@ def registry_report_citation_manifest(
     recovery_profile: Mapping[str, object] | None = None,
     citation_scope: str,
 ) -> dict[str, object]:
+    citation_refs = _citation_refs(
+        source_path=source_path,
+        source_hashes=source_hashes,
+        row_identity=row_identity,
+        transaction_log_evidence=transaction_log_evidence,
+        recovery_profile=recovery_profile,
+    )
+    manifest: dict[str, object] = {
+        "manifest_version": "registry-report-citation-manifest-v1",
+        "artifact_type": artifact_type,
+        "parser": PARSER_VERSION,
+        "citation_scope": citation_scope,
+        "source": {
+            "path": source_path,
+            "sha256": source_hashes.get("sha256", ""),
+            "format": "registry-hive",
+        },
+        "row_identity": dict(row_identity),
+        "row_identity_hash": stable_registry_json_sha256(dict(row_identity)),
+        "citation_refs": citation_refs,
+        "citation_ref_count": len(citation_refs),
+        "validation_summary": {
+            "passed_matrix_ids": matrix_ids(validation_matrix, passed=True),
+            "failed_matrix_ids": matrix_ids(validation_matrix, passed=False),
+            "report_grade_status": report_grade_assessment.get("status", ""),
+            "transaction_log_status": transaction_log_evidence.get("status", "not-evaluated"),
+            "transaction_log_replay_applied": bool(transaction_log_evidence.get("transaction_log_replay_applied")),
+            "transaction_replay_validation_status": mapping_or_empty(
+                transaction_log_evidence.get("replay_validation_profile")
+            ).get("validation_status", ""),
+            "transaction_replay_validation_hash": transaction_log_evidence.get(
+                "replay_validation_profile_hash",
+                "",
+            ),
+        },
+        "reportability": {
+            "allowed_use": "registry-native-triage-review-pivot",
+            "ready_for_court_report": bool(report_grade_assessment.get("report_grade_ready")),
+            "validation_required": not bool(report_grade_assessment.get("report_grade_ready")),
+            "blockers": list(report_grade_assessment.get("blockers") or []),
+        },
+    }
+    manifest["manifest_sha256"] = stable_registry_json_sha256(manifest)
+    return manifest
+
+
+def _citation_refs(
+    *,
+    source_path: str,
+    source_hashes: Mapping[str, str],
+    row_identity: Mapping[str, object],
+    transaction_log_evidence: Mapping[str, object],
+    recovery_profile: Mapping[str, object] | None,
+) -> list[dict[str, object]]:
     cell_offset = int(row_identity.get("cell_offset") or 0)
     citation_refs: list[dict[str, object]] = [
         {
@@ -142,11 +197,7 @@ def registry_report_citation_manifest(
             }
         )
     if int(transaction_log_evidence.get("present_count") or 0):
-        replay_validation_profile = (
-            transaction_log_evidence.get("replay_validation_profile")
-            if isinstance(transaction_log_evidence.get("replay_validation_profile"), Mapping)
-            else {}
-        )
+        replay_validation_profile = mapping_or_empty(transaction_log_evidence.get("replay_validation_profile"))
         citation_refs.append(
             {
                 "kind": "registry-transaction-log-context",
@@ -183,54 +234,4 @@ def registry_report_citation_manifest(
                 },
             }
         )
-    passed = [
-        str(item.get("id"))
-        for item in validation_matrix
-        if isinstance(item, Mapping) and item.get("id") and item.get("passed")
-    ]
-    failed = [
-        str(item.get("id"))
-        for item in validation_matrix
-        if isinstance(item, Mapping) and item.get("id") and not item.get("passed")
-    ]
-    manifest: dict[str, object] = {
-        "manifest_version": "registry-report-citation-manifest-v1",
-        "artifact_type": artifact_type,
-        "parser": PARSER_VERSION,
-        "citation_scope": citation_scope,
-        "source": {
-            "path": source_path,
-            "sha256": source_hashes.get("sha256", ""),
-            "format": "registry-hive",
-        },
-        "row_identity": dict(row_identity),
-        "row_identity_hash": stable_registry_json_sha256(dict(row_identity)),
-        "citation_refs": citation_refs,
-        "citation_ref_count": len(citation_refs),
-        "validation_summary": {
-            "passed_matrix_ids": passed,
-            "failed_matrix_ids": failed,
-            "report_grade_status": report_grade_assessment.get("status", ""),
-            "transaction_log_status": transaction_log_evidence.get("status", "not-evaluated"),
-            "transaction_log_replay_applied": bool(transaction_log_evidence.get("transaction_log_replay_applied")),
-            "transaction_replay_validation_status": (
-                transaction_log_evidence.get("replay_validation_profile", {}).get("validation_status", "")
-                if isinstance(transaction_log_evidence.get("replay_validation_profile"), Mapping)
-                else ""
-            ),
-            "transaction_replay_validation_hash": transaction_log_evidence.get(
-                "replay_validation_profile_hash",
-                "",
-            ),
-        },
-        "reportability": {
-            "allowed_use": "registry-native-triage-review-pivot",
-            "ready_for_court_report": bool(report_grade_assessment.get("report_grade_ready")),
-            "validation_required": not bool(report_grade_assessment.get("report_grade_ready")),
-            "blockers": list(report_grade_assessment.get("blockers") or []),
-        },
-    }
-    manifest["manifest_sha256"] = stable_registry_json_sha256(
-        {key: value for key, value in manifest.items() if key != "manifest_sha256"}
-    )
-    return manifest
+    return citation_refs

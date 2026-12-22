@@ -9,6 +9,7 @@ from ....core.recovery import build_recovery_record
 from ..._shared import decode_utf16le_string, read_u32, sha256_text
 from ..registry_depth import SECRET_VALUE_NAMES
 from .cells import registry_relative_to_file_offset
+from .report_grade import matrix_ids
 from .values import stable_registry_json_sha256
 
 
@@ -250,11 +251,7 @@ def registry_recovery_validation_profile(
 ) -> dict[str, object]:
     cell_kind = str(candidate.get("cell_kind") or "")
     signature = str(candidate.get("cell_signature") or "")
-    failed_checks = [
-        str(item.get("id"))
-        for item in validation_checks
-        if isinstance(item, Mapping) and not item.get("passed")
-    ]
+    failed_checks = matrix_ids(validation_checks, passed=False)
     required_checks = [
         "hive-allocator-positive-size-confirmation",
         "second-registry-parser-offset-confirmation",
@@ -302,9 +299,7 @@ def registry_recovery_validation_profile(
         "parent_confidence": str(recovery_evidence.get("parent_confidence") or ""),
         "decoded_data_present": bool(recovery_evidence.get("decoded_data_present")),
         "allocator_neighbor_context_present": bool(recovery_evidence.get("allocator_neighbor_context")),
-        "allocator_neighbor_context": dict(recovery_evidence.get("allocator_neighbor_context") or {})
-        if isinstance(recovery_evidence.get("allocator_neighbor_context"), Mapping)
-        else {},
+        "allocator_neighbor_context": dict(recovery_evidence["allocator_neighbor_context"]),
         "allocator_context_hash": str(recovery_evidence.get("allocator_context_hash") or ""),
         "allocator_neighbor_context_hash": str(recovery_evidence.get("allocator_neighbor_context_hash") or ""),
         "recovery_identity_profile": dict(recovery_identity_profile or {}),
@@ -406,13 +401,11 @@ def registry_value_parent_map(
 def registry_key_path_for_node(
     key_node: Mapping[str, object],
     key_by_offset: Mapping[int, Mapping[str, object]],
-    *,
-    root_cell_offset: int = 0,
 ) -> tuple[str, str]:
     names = [str(key_node.get("name") or "")]
     current = key_node
     seen = {int(key_node.get("cell_offset") or 0)}
-    confidence = "root-cell" if root_cell_offset and int(key_node.get("cell_offset") or 0) == root_cell_offset else "orphan-name"
+    confidence = "orphan-name"
     for _ in range(32):
         parent_offset = int(current.get("parent_cell_offset") or 0)
         if not parent_offset or parent_offset in seen or parent_offset not in key_by_offset:
